@@ -10,7 +10,7 @@ import type { FileAction } from "./fileRequests";
 import type { Slot } from "./slots";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "chain" | "dialog";
+export type Area = "global" | "grid" | "roll" | "clip" | "chain" | "dialog";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;
@@ -24,7 +24,7 @@ export interface Focus {
   field: Field;
   /** フォーカスのあるノート (ピアノロールのノート)。なければ null。 */
   note: NoteId | null;
-  /** フォーカスのあるデバイスかセンド (トラックの欄)。なければ null。 */
+  /** フォーカスのあるデバイスかセンド (トラックの欄)、オーディオクリップ。なければ null。 */
   owner?: Owner | null;
   /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
   params?: readonly KnobParam[];

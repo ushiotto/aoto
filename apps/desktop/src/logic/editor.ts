@@ -2,9 +2,10 @@
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
 import type { View } from "../types";
 import { commandsOf, type Action } from "./action";
+import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
-import { valuesIn } from "./knobs";
+import { settingValues, valuesIn } from "./knobs";
 import type { Built, Delivery, Outbox } from "./outbox";
 import { checkedRequest } from "./premise";
 import { believedOf } from "./request";
@@ -48,15 +49,17 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
 
   /**
    * 値の書き換えを送る。まだ送っていない同じジェスチャーの値とは入れ替わる。列で待つあいだに未確定でなくなったら
-   * (ほかの誰かが変えた、デバイスが抜かれた)・前の自分の依頼が持ち主を消していたら、送らない。
+   * (ほかの誰かが変えた、デバイスが抜かれた)・前の自分の依頼が持ち主を消していたら、送らない。Command は、送る直前の中身から作り直す:
+   * 動かしていないほうの端を、前の自分の Undo が戻す前の値で送ると、Undo を打ち消してしまう。
    */
   const post = async (view: View, { edit, commands, grip }: Send, show: Show) => {
-    gesture = grippedGesture(gesture, commands, believedOf(view), now(), grip);
+    gesture = grippedGesture(gesture, commands, believedOf(view), now(), grip, placeEdge(edit.values[0]?.param));
     const key = gesture?.key ?? "";
     const { id, touches } = edit;
-    const delivery = await outbox.replace(view, { same: key, touches }, (base) =>
-      hand.edits.some((held) => held.id === id) ? checkedRequest(commands, view, base, key) : null,
-    );
+    const delivery = await outbox.replace(view, { same: key, touches }, (base) => {
+      const latest = hand.edits.some((held) => held.id === id) ? settingValues(base.project, edit) : null;
+      return latest && checkedRequest(latest, view, base, key);
+    });
     apply({ kind: "delivered", edit: id, delivery });
     show(delivery);
   };

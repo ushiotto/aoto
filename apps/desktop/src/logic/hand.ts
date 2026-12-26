@@ -9,11 +9,11 @@
 import type { Project, View } from "../types";
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
-import { findKnobs, withValues, type Owner, type Values } from "./knobs";
+import { sharedName } from "./clipKnobs";
+import { findKnobs, settingValues, withValues, type Owner, type Values } from "./knobs";
 import { dependents, type Delivery } from "./outbox";
-import { findDevice } from "./devices";
+import { displaced } from "./displaced";
 import { reloadsAfter } from "./refusal";
-import { isPlace, soundOf } from "./sampler";
 import { changed, grab, turned, undone, type Turn } from "./turn";
 import { isNewer } from "./viewOrder";
 
@@ -54,7 +54,9 @@ export type HandEvent =
   /** 自分の依頼への答えではない表示 (CLI の変更、読み直し)。 */
   | { kind: "foreign"; view: View };
 
-/** 送るもの。`grip` が同じなら、Undo の 1 段になる (null なら、間の長さで区切る: src/logic/gesture.ts)。 */
+/**
+ * 送るもの。`commands` は、いまのアプリの値で作ったもの。前の自分の依頼 (Undo など) が中身を変えるかもしれないので、送る直前に、
+ * その答えの中身から作り直す (`settingValues`)。`grip` が同じなら、Undo の 1 段になる (null なら、間の長さで区切る: src/logic/gesture.ts)。 */
 export interface Send {
   edit: Edit;
   commands: readonly ScreenCommand[];
@@ -66,7 +68,8 @@ interface Step {
   send: Send | null;
 }
 
-const touchesOf = (owner: Owner, params: readonly KnobParam[]) => params.map((param) => `${owner}:${param}`);
+const touchesOf = (owner: Owner, params: readonly KnobParam[]) =>
+  params.map((param) => `${owner}:${sharedName(param)}`);
 const heldBy = (drag: Turn) => ({
   touches: touchesOf(
     drag.owner,
@@ -81,8 +84,8 @@ export const withHand = ({ edits, drag }: Hand, project: Project): Project =>
 
 /** 書き換えを 1 つ、未確定の列に足して、送る。持ち主がもう無ければ、何もしない。 */
 function edited(hand: Hand, { owner, values }: Values, grip: string | null): Step {
-  const found = hand.seen && findKnobs(hand.seen.project, owner);
-  if (found === null) return quiet(hand);
+  const commands = hand.seen && settingValues(hand.seen.project, { owner, values });
+  if (commands === null) return quiet(hand);
   const touches = touchesOf(
     owner,
     values.map(({ param }) => param),
@@ -90,7 +93,7 @@ function edited(hand: Hand, { owner, values }: Values, grip: string | null): Ste
   const edit: Edit = { id: hand.next, owner, values, touches };
   return {
     hand: { ...hand, edits: [...hand.edits, edit], next: hand.next + 1 },
-    send: { edit, commands: values.map(({ param, value }) => found.set(param, value)), grip },
+    send: { edit, commands, grip },
   };
 }
 
@@ -116,13 +119,6 @@ function moved(drag: Turn, before: View, after: View): boolean {
   const [was, is] = [findKnobs(before.project, drag.owner), findKnobs(after.project, drag.owner)];
   if (was === null || is === null) return true;
   return drag.axes.some(({ param }) => was.read(param) !== is.read(param));
-}
-
-/** 音の中の場所を指す値が、別の音 (中身) のものになったか。同じ値でも、もう見ていた場所ではない。 */
-function displaced(owner: Owner, params: readonly KnobParam[], before: View, after: View): boolean {
-  if (typeof owner === "string" || !params.some((param) => isPlace(param))) return false;
-  const found = findDevice(before.project, owner);
-  return found !== null && soundOf(before.project, found.track.id) !== soundOf(after.project, found.track.id);
 }
 
 /**

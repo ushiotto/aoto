@@ -6,7 +6,7 @@ import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
-  operation: "track_add" | "return_add" | "group_add";
+  operation: "track_add" | "audio_track_add" | "return_add" | "group_add";
   kind: TrackRole;
   label: string;
   add: Action;

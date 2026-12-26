@@ -1,6 +1,6 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Clip, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
+import type { Asset, Clip, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips, takesNotes } from "./clips";
 
@@ -9,6 +9,13 @@ export interface Slot {
   track: TrackId;
   scene: SceneId;
 }
+
+/** 依頼に書く、スロットの指し方。 */
+export interface SlotIds {
+  track: { id: TrackId };
+  scene: { id: SceneId };
+}
+export const slotIds = ({ track, scene }: Slot): SlotIds => ({ track: { id: track }, scene: { id: scene } });
 
 /** 描くスロット 1 つ。 */
 export interface SlotView {
@@ -48,6 +55,28 @@ export function openClip(project: Project, selected: Slot | null): { track: Trac
   const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === selected.scene);
   return track && slot?.clip ? { track, clip: slot.clip } : null;
 }
+
+/**
+ * 選ばれている、オーディオトラックの空のスロット: 音声ファイルを置けるところ。クリップがある・ほかのトラック・もう無いなら null。
+ */
+export function openEmpty(project: Project, selected: Slot | null): { track: Track; slot: SlotView } | null {
+  const track = project.tracks.find((candidate) => candidate.id === selected?.track);
+  const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === selected?.scene);
+  return track?.role === "audio" && slot?.clip === null ? { track, slot } : null;
+}
+
+/** 空のスロットに、音声ファイル `asset` のクリップを置く。空でなければ、アプリが断る。 */
+export const putSound = (at: Slot, asset: Asset): ScreenCommand => ({
+  type: "clip_set_audio",
+  ...slotIds(at),
+  asset: { id: asset.id },
+  // 名前は、ファイルの名前から (アプリが付ける)。
+  name: null,
+});
+
+/** 依頼が指すスロットが、いまも、音声ファイルを置ける空のスロットか。 */
+export const isEmptyFor = (project: Project, { track, scene }: SlotIds): boolean =>
+  openEmpty(project, { track: track.id, scene: scene.id }) !== null;
 
 /**
  * スロットを 1 度押したときの操作。`active` は、そのトラックの、止まっていないスロット (src/logic/launch.ts の activeSlots)。

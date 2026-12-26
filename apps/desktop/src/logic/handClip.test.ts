@@ -1,0 +1,91 @@
+// オーディオクリップの値を掴んでいる・待っているあいだに、クリップや音が替わったとき (src/logic/hand.ts)。
+import { expect, test } from "vitest";
+import { audioClip, BREAK, loops } from "../test/clipFixtures";
+import { project, view } from "../test/fixtures";
+import { passed, refused, stage } from "../test/handStage";
+import type { Asset, AudioClip, View } from "../types";
+import { CLIP_KNOBS } from "./chain";
+import { withHand } from "./hand";
+import { soundClipIn } from "./clips";
+import { clipKey } from "./knobs";
+
+const COPY: Asset = { ...BREAK, id: 71 };
+const OTHER: Asset = { ...BREAK, source: { ...BREAK.source, content: { bytes: 1, sha256: "other" } } };
+const OWNER = clipKey(51);
+
+const at = (revision: number, change: Partial<AudioClip> = {}, more: Partial<View> = {}, assets = [BREAK, COPY]) =>
+  view({
+    revision,
+    sequence: String(revision),
+    project: project({
+      tracks: [loops([{ ...audioClip({ id: 51 }), audio: { ...audioClip({ id: 51 }).audio, ...change } }])],
+      assets,
+    }),
+    ...more,
+  });
+const LOOPED = { looping: true, loop_span: { start: 12_000, end: 36_000 } };
+
+function open(first = at(2)) {
+  const on = stage();
+  on.on({ kind: "foreign", view: first });
+  const audio = () => {
+    const { hand } = on.state;
+    return hand.seen && soundClipIn(withHand(hand, hand.seen.project), 51)?.clip.audio;
+  };
+  return { ...on, audio };
+}
+
+const CHANGES = [
+  ["another file with the same content", at(3, { asset: 71 })],
+  ["new content under the same file", at(3, {}, {}, [OTHER, COPY])],
+  ["no clip in the slot", { ...at(3), project: project({ tracks: [loops([null])], assets: [BREAK] }) }],
+  [
+    "another clip in the slot",
+    { ...at(3), project: project({ tracks: [loops([audioClip({ id: 52 })])], assets: [BREAK] }) },
+  ],
+  ["another document with the same clip", at(2, {}, { document: "00000000000000a1.1", sequence: "3" })],
+] as const;
+
+test.each(CHANGES.flatMap(([what, after]) => CLIP_KNOBS.map((param) => [param, what, after] as const)))(
+  "%s is let go as soon as there is %s, even if no value moved",
+  (param, _what, after) => {
+    const { on, press, move, values, state } = open();
+    press("a", { owner: OWNER, params: [param] });
+    expect(state.hand.drag).not.toBeNull();
+    on({ kind: "foreign", view: after });
+    expect(state.hand.drag).toBeNull();
+    move("a", 0.5);
+    expect(values()).toEqual([]);
+  },
+);
+
+test("an own operation that replaces the sound drops the value still waiting", () => {
+  const { on, press, move, state, audio } = open();
+  press("a", { owner: OWNER, params: ["clip_start"] });
+  move("a", 0.5);
+  expect(audio()?.start).toBe(24_000);
+  on({ kind: "delivered", edit: null, delivery: passed(at(3, {}, {}, [OTHER, COPY])) });
+  expect(state.hand.edits).toEqual([]);
+  expect(state.hand.drag).toBeNull();
+  expect(audio()?.start).toBe(0);
+});
+
+test("both edges moved one after the other are shown together, and the refused one takes the other with it", () => {
+  const { press, move, release, answer, audio } = open(at(2, LOOPED));
+  press("a", { owner: OWNER, params: ["clip_loop_start"] });
+  move("a", 0.1);
+  release("a");
+  press("b", { owner: OWNER, params: ["clip_loop_end"] });
+  move("b", -0.1);
+  release("b");
+  expect(audio()?.loop_span).toEqual({ start: 16_800, end: 31_200 });
+  answer(0, refused("rejected"));
+  expect(audio()?.loop_span).toEqual(LOOPED.loop_span);
+});
+
+test("a value of the same clip that another edit left alone stays held", () => {
+  const { on, press, state } = open();
+  press("a", { owner: OWNER, params: ["clip_gain_db"] });
+  on({ kind: "foreign", view: at(3, { transpose: 3 }) });
+  expect(state.hand.drag?.grip).toBe("a");
+});

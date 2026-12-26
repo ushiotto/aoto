@@ -7,7 +7,7 @@
 // ファイルを扱う依頼 (音声ファイル、開く・保存・終える・取り戻す) は、送る直前にアプリの状態を読み直して、その状態を前提に送る。
 // 読み直した文書は、押したときに見ていた文書とは限らない: ID も中身も同じ、別の文書かもしれない。だから、こちらも種類ごとに
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
-import type { Request, View } from "../types";
+import type { Request, SlotRef, View } from "../types";
 import type { ScreenCommand } from "./action";
 import { mappables } from "./mapTargets";
 import { targetText } from "./mapWords";
@@ -29,6 +29,7 @@ import {
   sameSend,
 } from "./premiseParts";
 import { isPlace } from "./sampler";
+import { isEmptyFor } from "./slots";
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: ScreenCommand, between: Between): boolean {
@@ -154,7 +155,12 @@ export type Aim = Aimed<DocumentRequest>;
 
 const ANOTHER_DOCUMENT = "別の文書に替わりました。何も送っていません";
 const ANOTHER_CONTENT = "見ていた音声ファイルが、もう無いか、別の中身に替わっています。一覧から選び直してください";
+const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何も取り込んでいません";
 const NO_JOURNAL = "その作業は、もう残っていません";
+
+/** 依頼が指すスロットが、まだ空のスロットか。画面は、いつも ID で指す。 */
+const emptyThere = ({ track, scene }: SlotRef, { project }: View) =>
+  typeof track !== "number" && typeof scene !== "number" && isEmptyFor(project, { track, scene });
 
 /** 残っている作業 `journal` が、見ていた一覧と、いまの一覧の、どちらにもあるか。 */
 const journalThere = (journal: string, ...views: readonly View[]) =>
@@ -172,6 +178,10 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
       const same = typeof asset !== "number" && sameAsset({ asset }, { seen: seen.project, now: now.project });
       return same ? null : ANOTHER_CONTENT;
     }
+    case "asset_import": {
+      const { slot } = aim;
+      return slot === undefined || emptyThere(slot, now) ? null : SLOT_TAKEN;
+    }
     case "recover":
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
@@ -180,7 +190,6 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "open":
     case "save":
     case "quit":
-    case "asset_import":
     case "asset_verify":
     case "asset_unused":
     case "asset_purge":

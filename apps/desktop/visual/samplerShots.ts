@@ -1,4 +1,4 @@
-// サンプラーの欄と、音声ファイルの一覧を撮る状態。台本は visual/scripts/dialogs.ts (読み込みの状態は、アプリの答えで決まる)。
+// サンプラーとオーディオクリップの欄と、音声ファイルの一覧を撮る状態。台本は visual/scripts/dialogs.ts (読み込みの状態は、アプリの答えで決まる)。
 import type { Shot } from "./shots";
 
 export const SAMPLER_SHOTS: Shot[] = [
@@ -19,6 +19,24 @@ export const SAMPLER_SHOTS: Shot[] = [
     shows: "音のファイルが見つからない。欄に理由とできることが、下の帯にしるしが出る。区間は動かせる",
     script: "demo",
     dialogs: { script: "sampler_missing", presses: ["Break のデバイスチェーン", "Break 1 Source"], shows: null },
+  },
+  {
+    name: "clip-sound",
+    shows: "オーディオクリップ: スロットに鳴らす区間の波形、下の欄に区間・始まり・ループ・フェードのハンドルとつまみ",
+    script: "demo",
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 0 }, shows: null },
+  },
+  {
+    name: "clip-missing",
+    shows: "オーディオクリップのファイルが見つからない。理由とできることが出て、区間は動かせる",
+    script: "demo",
+    dialogs: { script: "clips_missing", presses: [], slot: { right: 6, down: 0 }, shows: null },
+  },
+  {
+    name: "clip-empty",
+    shows: "オーディオトラックの空のスロット: 置く音声ファイルを選ぶか、取り込む",
+    script: "demo",
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 5 }, shows: null },
   },
   {
     name: "assets-missing",

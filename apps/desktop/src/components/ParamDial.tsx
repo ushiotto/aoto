@@ -15,8 +15,8 @@ interface Props {
   turning: Turning;
   /** 読み上げの名前 (どのトラックの、どのデバイスの、何か。どこへのセンドか)。 */
   label: string;
-  /** 割り当ての先としての名前。 */
-  map: ScreenTarget;
+  /** 割り当ての先としての名前。MIDI で動かせない値 (オーディオクリップ) には、ない。 */
+  map?: ScreenTarget | undefined;
   /** 打ち込まれた値にする。 */
   set: (value: number) => void;
   /** 既定値に戻す。 */

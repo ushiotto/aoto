@@ -1,0 +1,109 @@
+import { expect, test, vi } from "vitest";
+import type { SampleOutline } from "../types";
+import { tick } from "../test/closeHarness";
+import { createOutlineStore, type OutlineWish } from "./outlineStore";
+
+const outline = (sha256: string): SampleOutline => ({ asset: 1, content: { bytes: 1, sha256 }, points: [[-1, 1]] });
+const wish = (sha256: string, asset = 40): OutlineWish => ({ sha256, asset });
+
+/** 答えを、テストが決めるまで返さないアプリ役。 */
+function open() {
+  const answers: ((outline: SampleOutline | null) => void)[] = [];
+  const ask = vi.fn<(asset: number) => Promise<SampleOutline | null>>(
+    () =>
+      new Promise((resolve) => {
+        answers.push(resolve);
+      }),
+  );
+  const store = createOutlineStore(ask);
+  const answer = async (sha256: string | null) => {
+    answers.shift()?.(sha256 === null ? null : outline(sha256));
+    await tick();
+  };
+  return { store, ask, answer };
+}
+
+test("each content is asked for once, one at a time, however many parts show it", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x"));
+  store.want(wish("x"));
+  store.want(wish("y", 41));
+  expect(ask.mock.calls).toEqual([[40]]);
+  await answer("x");
+  expect(store.outline("x")?.content.sha256).toBe("x");
+  expect(ask.mock.calls).toEqual([[40], [41]]);
+  await answer("y");
+  store.want(wish("x", 42));
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+test("an answer about another content is not shown, and is asked for again under the name it has now", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x", 40));
+  // 待っているあいだに文書が替わり、同じ中身は 50 番になった。40 番は、別の音。
+  store.want(wish("x", 50));
+  await answer("other");
+  expect(store.outline("x")).toBeNull();
+  expect(store.outline("other")).toBeNull();
+  expect(ask.mock.calls).toEqual([[40], [50]]);
+  await answer("x");
+  expect(store.outline("x")).not.toBeNull();
+});
+
+test("a refused outline is not asked for in a loop, only when it is wanted again", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x"));
+  await answer(null);
+  expect(ask).toHaveBeenCalledTimes(1);
+  store.want(wish("x"));
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+test("a failure to ask does not stop the others", async () => {
+  const ask = vi.fn<(asset: number) => Promise<SampleOutline | null>>().mockRejectedValueOnce(new Error("gone"));
+  ask.mockResolvedValueOnce(outline("y"));
+  const store = createOutlineStore(ask);
+  store.want(wish("x"));
+  store.want(wish("y", 41));
+  await tick();
+  expect(store.outline("y")).not.toBeNull();
+});
+
+test("an outline is let go when nothing shows it any more, but not between two parts that take turns", async () => {
+  const { store, ask, answer } = open();
+  const changed = vi.fn<() => void>();
+  const drop = store.want(wish("x"));
+  store.subscribe(changed);
+  await answer("x");
+  expect(changed).toHaveBeenCalledTimes(1);
+  drop();
+  const next = store.want(wish("x"));
+  await tick();
+  expect(store.outline("x")).not.toBeNull();
+  expect(ask).toHaveBeenCalledTimes(1);
+  next();
+  next();
+  await tick();
+  expect(store.outline("x")).toBeNull();
+});
+
+test("a content nobody wants any more is not asked for", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x"));
+  store.want(wish("y", 41))();
+  await tick();
+  await answer("x");
+  expect(ask.mock.calls).toEqual([[40]]);
+});
+
+test("an outline refused before is asked for again, even while another one is on its way", async () => {
+  const { store, ask, answer } = open();
+  store.want(wish("x"));
+  await answer(null);
+  store.want(wish("y", 41));
+  store.want(wish("x"));
+  await answer("y");
+  expect(ask.mock.calls).toEqual([[40], [41], [40]]);
+  await answer("x");
+  expect(store.outline("x")).not.toBeNull();
+});

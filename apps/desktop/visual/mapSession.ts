@@ -151,11 +151,17 @@ async function restore(page: Page) {
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();
 }
 
+/** ピアノロールの、互いに打ち消すボタン。 */
+const OCTAVES = ["表示を 1 オクターブ下げる", "表示を 1 オクターブ上げる"];
+
 async function perform(page: Page, control: Control, { gesture, act }: Gesture): Promise<Row> {
   await restore(page);
   await takeReceived(page);
   await act(page);
   const sends = sendsOf(await takeReceived(page));
+  // ずらした表示は、戻す: 次の部品 (別の組に分かれることもある) を、ノートの見えないグリッドで数えないように。
+  const back = OCTAVES.find((name) => control.name !== name && control.name.includes("オクターブ"));
+  if (back !== undefined) await page.getByRole("button", { name: back }).click();
   return { ...control, name: control.name.replaceAll(noteName(48), "<pitch>"), gesture, sends };
 }
 

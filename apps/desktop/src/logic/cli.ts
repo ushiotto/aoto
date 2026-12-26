@@ -1,4 +1,4 @@
-import type { AssetSource, Command, Expected, Request } from "../types";
+import type { AssetSource, Command, Expected, Request, SlotRef } from "../types";
 import { argument, audioWords, quote } from "./cliWords";
 import { sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
@@ -66,6 +66,10 @@ function optionWords(expected: Expected, gesture?: string): string[] {
   ];
 }
 
+/** 取り込んだ音を置くスロットの書き方。無ければ空。 */
+const slotWords = (slot: SlotRef | undefined): string[] =>
+  slot === undefined ? [] : ["--track", argument(slot.track), "--scene", argument(slot.scene)];
+
 /**
  * GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。
  * `gesture` は、つまみを続けて動かしたときの合言葉 (src/logic/gesture.ts)。
@@ -127,7 +131,7 @@ export function requestToCli(request: Request): string {
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
     case "asset_import":
-      return liveLine("asset-import", [request.path], optionWords(request));
+      return liveLine("asset-import", [request.path], [...slotWords(request.slot), ...optionWords(request)]);
     case "asset_locate":
       return liveLine(
         "asset-locate",

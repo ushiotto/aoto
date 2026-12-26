@@ -1,20 +1,20 @@
 import { useState } from "react";
-import { isNoteClip, notesOf } from "../logic/clips";
+import type { Session } from "../hooks/useSession";
+import { isNoteClip, notesOf, soundClipIn } from "../logic/clips";
 import { initialLowest, shiftOctave } from "../logic/rollMath";
-import { openClip, type Slot } from "../logic/slots";
+import { openClip, openEmpty, type Slot } from "../logic/slots";
 import type { View } from "../types";
 import { AudioClipFace } from "./AudioClipFace";
 import { ClipEditor } from "./ClipEditor";
-import type { Action } from "../logic/action";
+import { EmptySlot } from "./EmptySlot";
 
-interface Props {
+interface Props extends Pick<Session, "run" | "assets" | "grasp"> {
   view: View;
   selected: Slot | null;
-  run: (action: Action) => void;
 }
 
 /** 選択中のクリップの中身の欄 (ノートなら編集し、オーディオなら音声ファイルを見せる)。クリップを開いていなければ案内を出す。 */
-export function PianoRoll({ view, selected, run }: Props) {
+export function PianoRoll({ view, selected, assets, grasp, run }: Props) {
   // 表示範囲はクリップを開いたときに一度だけ決める。ノートを足すたびに動くと狙いがずれる。
   const [range, setRange] = useState({ key: "", lowest: 36 });
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
@@ -24,18 +24,31 @@ export function PianoRoll({ view, selected, run }: Props) {
     setRange({ key, lowest: initialLowest(notesOf(open.clip).map((n) => n.pitch)) });
   }
 
+  const empty = openEmpty(view.project, selected);
+  if (empty) {
+    const { track, slot } = empty;
+    return (
+      <EmptySlot key={`${track.id}:${slot.scene.id}`} view={view} track={track} slot={slot} assets={assets} run={run} />
+    );
+  }
+
   if (!open) {
     return (
       <section className="roll">
         <div className="roll-empty dim">
-          クリップをクリックするとここでノートを編集できます。何も鳴っていないトラックの空のスロットをダブルクリックすると、新しいクリップができます。
+          クリップをクリックするとここでノートを編集できます。何も鳴っていないトラックの空のスロットをダブルクリックすると、新しいクリップができます
+          (オーディオトラックなら、音声ファイルを選ぶ欄が開きます)。
         </div>
       </section>
     );
   }
 
   const { track, clip } = open;
-  if (!isNoteClip(clip)) return <AudioClipFace key={key} view={view} track={track} clip={clip} run={run} />;
+  if (!isNoteClip(clip)) {
+    const sound = soundClipIn(view.project, clip.id);
+    // クリップの指すアセットは、いつもある (アプリが守る)。
+    return sound && <AudioClipFace key={key} view={view} {...sound} assets={assets} grasp={grasp} run={run} />;
+  }
   return (
     <ClipEditor
       key={key}

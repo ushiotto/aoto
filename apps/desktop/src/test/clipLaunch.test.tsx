@@ -2,10 +2,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { PianoRoll } from "../components/PianoRoll";
 import type { Action } from "../logic/action";
 import type { SlotState } from "../types";
 import { playhead, slotState, view } from "./fixtures";
+import { StillRoll } from "./StillRoll";
 
 const SELECTED = { track: 10, scene: 1 };
 const TARGET = { track: { id: 10 }, scene: { clip: 50 } };
@@ -13,7 +13,7 @@ const TARGET = { track: { id: 10 }, scene: { clip: 50 } };
 function renderAt(...slots: SlotState[]) {
   const run = vi.fn<(action: Action) => void>();
   const now = view({ playhead: playhead({ beats: 9, slots }) });
-  const { container } = render(<PianoRoll view={now} selected={SELECTED} run={run} />);
+  const { container } = render(<StillRoll view={now} selected={SELECTED} run={run} />);
   return { run, line: container.querySelector<HTMLElement>(".clip-playhead") };
 }
 

@@ -2,7 +2,7 @@ import type { Slot } from "../logic/slots";
 import type { Flow } from "../logic/routing";
 import type { PanelFace } from "../logic/session";
 import type { MeterFeed } from "../hooks/useMeters";
-import type { Scene, SlotState, Track, TrackId } from "../types";
+import type { Scene, SlotState, Track, TrackId, View } from "../types";
 import { RouteRow } from "./RouteRow";
 import { Slots } from "./Slots";
 import { TrackHead } from "./TrackHead";
@@ -10,6 +10,7 @@ import { TrackStrip } from "./TrackStrip";
 import type { Action } from "../logic/action";
 
 interface Props {
+  view: View;
   track: Track;
   scenes: Scene[];
   /** 表示するトラック番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
@@ -31,7 +32,7 @@ interface Props {
 
 /** 1 トラックの列: 名前、音の行き先、クリップのスロット (リターンとグループなら、ここへ来る音)、音作り、ミキサー。 */
 export function TrackColumn(props: Props) {
-  const { track, scenes, number, active, moving, selected, meters, face, flow } = props;
+  const { view, track, scenes, number, active, moving, selected, meters, face, flow } = props;
   const { run, select, showChain } = props;
   const toggle = (which: PanelFace) => {
     showChain(face === which ? null : track.id, which);
@@ -50,6 +51,7 @@ export function TrackColumn(props: Props) {
         />
       )}
       <Slots
+        view={view}
         track={track}
         scenes={scenes}
         feeds={flow.feeds}

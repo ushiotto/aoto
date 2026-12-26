@@ -91,14 +91,13 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
   clip_set_follow: "once",
   clip_clear_follow: "once",
-  // オーディオクリップ。値を続けて動かす操作 (とそのまとめ方) は、画面と一緒に入る。
   audio_track_add: "once",
   clip_set_audio: "once",
-  clip_set_region: "once",
-  clip_set_start: "once",
-  clip_set_loop: "once",
+  clip_set_region: "steps",
+  clip_set_start: "steps",
+  clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
-  clip_set_sound: "once",
+  clip_set_sound: "steps",
   follow_set_seed: "playback",
   scene_add: "once",
   scene_launch: "playback",
@@ -121,6 +120,10 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   redo: "once",
 };
 
+/** スロットのクリップの、合言葉での名前。画面は、いつもクリップを ID で指す。 */
+const clipName = (scene: Extract<ScreenCommand, { type: "clip_set_sound" }>["scene"]) =>
+  "clip" in scene ? scene.clip : `scene-${scene.id}`;
+
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
  * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
@@ -132,6 +135,9 @@ export function gestureTarget(command: ScreenCommand): string | null {
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
+  if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")
+    return `${command.type}:${clipName(command.scene)}`;
+  if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }
@@ -180,6 +186,7 @@ export const gestureKey = (gesture: Gesture | null, command: ScreenCommand): str
  * つまみの値の書き換え `commands` (1 つか、同じデバイスの 2 つ) を送るときのジェスチャー。
  * `grip` はドラッグの名前 (null なら、ボタンやキーで動かしたもの: 間の長さで区切る)。同じドラッグのあいだは、どれだけ間が空いても同じ合言葉を続ける。
  * 保存・読み直し・Undo・ほかの編集のあとは、同じドラッグでも、別の合言葉で始まる。
+ * `edge` は、両端を運ぶ Command (オーディオクリップの区間・ループ) の、動かしている端 (src/logic/clipKnobs.ts の `placeEdge`)。
  */
 export function grippedGesture(
   previous: Gesture | null,
@@ -187,10 +194,12 @@ export function grippedGesture(
   seen: Believed,
   now: number,
   grip: string | null,
+  edge = "",
 ): Gesture | null {
   const [first] = commands.map((command) => gestureTarget(command));
   if (first === undefined || first === null) return null;
-  return continued(previous, commands.length > 1 ? `${first}+${commands.length - 1}` : first, seen, now, grip);
+  const others = commands.length > 1 ? `+${commands.length - 1}` : "";
+  return continued(previous, `${first}${edge}${others}`, seen, now, grip);
 }
 
 /** `target` を動かす操作の合言葉: `previous` の続きならそのまま、そうでなければ新しいもの。 */

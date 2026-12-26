@@ -2,10 +2,10 @@
 // どの終わり方も、掴むフック (src/hooks/usePointerHold.ts) 1 つが受け持つ。
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { PianoRoll } from "../components/PianoRoll";
 import type { Action } from "../logic/action";
 import { clip, note, project, track, view } from "./fixtures";
 import { releasePointerCapture } from "./pointerCapture";
+import { StillRoll } from "./StillRoll";
 
 const ROLL = view({
   project: project({ tracks: [track({ clips: [clip({ name: "Riff", notes: [note({ pitch: 50 })] }), null] })] }),
@@ -40,7 +40,7 @@ const shape = () => [theNote().getAttribute("style"), theBar().getAttribute("ari
 /** ノートを掴んで動かしたところ。 */
 function dragging(grip: () => Element) {
   const run = vi.fn<(action: Action) => void>();
-  render(<PianoRoll view={ROLL} selected={{ track: 10, scene: 1 }} run={run} />);
+  render(<StillRoll view={ROLL} selected={{ track: 10, scene: 1 }} run={run} />);
   const home = shape();
   const held = grip();
   fireEvent.pointerDown(held, { button: 0, pointerId: POINTER, clientX: 25, clientY: 100 });
@@ -85,7 +85,7 @@ test("the right edge of a note, which lies inside the note, sends one command wh
 
 test("the window going to the back without a drag changes nothing", () => {
   const run = vi.fn<(action: Action) => void>();
-  render(<PianoRoll view={ROLL} selected={{ track: 10, scene: 1 }} run={run} />);
+  render(<StillRoll view={ROLL} selected={{ track: 10, scene: 1 }} run={run} />);
   const home = shape();
   fireEvent.blur(window);
   expect(shape()).toEqual(home);

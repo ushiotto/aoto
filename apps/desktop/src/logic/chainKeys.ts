@@ -5,6 +5,16 @@ import type { Context } from "./keyPress";
 import { resetKnob, stepKnob } from "./knobs";
 import type { Direction } from "./trackCommands";
 
+/** つまみのキーが送る Command: デバイスの値、センドの量、オーディオクリップの値。 */
+export const KNOB_COMMANDS = [
+  "device_set_param",
+  "send_set",
+  "clip_set_region",
+  "clip_set_start",
+  "clip_set_loop",
+  "clip_set_sound",
+] as const;
+
 /** 矢印の向き: 右と上が増える。 */
 const directionOf = (key: string): Direction => (key === "ArrowRight" || key === "ArrowUp" ? 1 : -1);
 
