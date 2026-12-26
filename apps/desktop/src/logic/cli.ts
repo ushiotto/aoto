@@ -1,4 +1,5 @@
-import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
+import type { AssetSource, Command, Expected, Request } from "../types";
+import { audioWords, quote } from "./cliWords";
 import { byteWords, inputWords } from "./midi";
 import type { FileAction } from "./fileRequests";
 
@@ -87,9 +88,6 @@ export const FILE_CLI: Readonly<Record<FileAction, string>> = {
   close: "aoto --live quit [--discard]",
 };
 
-/** シェルが 1 語として読む形にする。 */
-const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-
 /**
  * 起動中のアプリに対して実行する CLI の行。サブコマンドとその引数を先に書き、`options` (`--expected-revision 12` など) は
  * そのあとに置く: 行は長いので、狭い画面で切れても「何をしたか」が残る (前提は、どの操作にも付く同じ形のもの)。
@@ -166,16 +164,6 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
       .flatMap((field) => (field === "source" && asset !== null ? sourceWords(asset) : [argument(fields[field])])),
     optionWords(expected, gesture),
   );
-}
-
-/** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256 --channels 3/4`)。 */
-function audioWords({ device, sample_rate: rate, buffer, pair }: AudioChange): string[] {
-  return [
-    ...(device === undefined ? [] : ["--device", quote(device === "default" ? device : device.id)]),
-    ...(rate === undefined ? [] : ["--sample-rate", rate === "default" ? rate : String(rate.hz)]),
-    ...(buffer === undefined ? [] : ["--buffer", buffer === "default" ? buffer : String(buffer.frames)]),
-    ...(pair === undefined ? [] : ["--channels", pair]),
-  ];
 }
 
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
