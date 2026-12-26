@@ -16,371 +16,521 @@ use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
 use crate::transport::SongPosition;
 
+/// `Command` を、組に分けて書く。できる `Command` は、組のない 1 つの enum (JSON も型も、組を知らない)。
+///
+/// 組は、CLI のためにある: clap の derive は、enum 1 つのサブコマンドを、すべて 1 つの関数の中で組み立てる。最適化しないビルドでは、
+/// その関数のスタックが variant 1 つにつき 25 KB ほど増え、まとめて 1 つだと、スレッドの 2 MB に届いた。組ごとに関数を分ければ、
+/// 使うのは、いちばん大きい組のぶんで済む。サブコマンドの順は、書いた順のまま。
+macro_rules! commands {
+    ($(
+        $group:ident {
+            $(
+                $(#[doc = $doc:tt])*
+                $variant:ident $({
+                    $(
+                        $(#[doc = $about:tt])*
+                        $(#[serde($($serde:tt)*)])?
+                        $(#[cfg_attr(feature = "ts", $($ts:tt)*)])?
+                        $(#[cfg_attr(feature = "cli", $($cli:tt)*)])?
+                        $field:ident: $type:ty
+                    ),* $(,)?
+                })?
+            ),* $(,)?
+        }
+    )*) => {
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        pub enum Command {
+            $($(
+                $(#[doc = $doc])*
+                $variant $({
+                    $(
+                        $(#[doc = $about])*
+                        $(#[serde($($serde)*)])?
+                        $(#[cfg_attr(feature = "ts", $($ts)*)])?
+                        $field: $type,
+                    )*
+                })?,
+            )*)*
+        }
+
+        #[cfg(feature = "cli")]
+        #[expect(
+            clippy::enum_variant_names,
+            reason = "variant の名前は Command のもの。似た名前を集めたのが組"
+        )]
+        mod cli {
+            use super::*;
+
+            $(
+                #[derive(clap::Subcommand)]
+                enum $group {
+                    $(
+                        $(#[doc = $doc])*
+                        $variant $({
+                            $(
+                                $(#[doc = $about])*
+                                $(#[$($cli)*])?
+                                $field: $type,
+                            )*
+                        })?,
+                    )*
+                }
+
+                impl From<$group> for Command {
+                    fn from(group: $group) -> Self {
+                        match group {
+                            $($group::$variant $({ $($field),* })? => Self::$variant $({ $($field),* })?,)*
+                        }
+                    }
+                }
+            )*
+
+            impl clap::FromArgMatches for Command {
+                fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+                    Self::from_arg_matches_mut(&mut matches.clone())
+                }
+
+                fn from_arg_matches_mut(matches: &mut clap::ArgMatches) -> Result<Self, clap::Error> {
+                    let name = matches.subcommand_name().unwrap_or_default().to_owned();
+                    $(
+                        if <$group as clap::Subcommand>::has_subcommand(&name) {
+                            return $group::from_arg_matches_mut(matches).map(Self::from);
+                        }
+                    )*
+                    Err(clap::Error::raw(
+                        clap::error::ErrorKind::InvalidSubcommand,
+                        format!("the subcommand '{name}' wasn't recognized"),
+                    ))
+                }
+
+                fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+                    *self = Self::from_arg_matches(matches)?;
+                    Ok(())
+                }
+            }
+
+            impl clap::Subcommand for Command {
+                fn augment_subcommands(command: clap::Command) -> clap::Command {
+                    $(let command = <$group as clap::Subcommand>::augment_subcommands(command);)*
+                    command
+                }
+
+                fn augment_subcommands_for_update(command: clap::Command) -> clap::Command {
+                    Self::augment_subcommands(command)
+                }
+
+                fn has_subcommand(name: &str) -> bool {
+                    $(<$group as clap::Subcommand>::has_subcommand(name))||*
+                }
+            }
+        }
+    };
+}
+
 // 状態を変える唯一の手段。プロジェクトを変える「編集」と、再生の状態だけを変える「再生」がある (`Command::class`)。
 // 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
 // CLI では `3` が番号、`id:17` が ID。クリップを指す scene には `clip:17` (クリップの ID) も書ける。
 // ここに variant を足すと CLI のサブコマンドにも自動で現れる
-// (`aoto-cli` が `clap::Subcommand` として flatten している)。
+// (`aoto-cli` が `clap::Subcommand` として flatten している)。近い組に足す。組は CLI のスタックのためだけにある (`commands!`)。
 // doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Command {
-    /// トラックを末尾に追加する
-    TrackAdd { name: String },
-    /// オーディオのクリップを鳴らすトラックを末尾に追加する。音源はなく、ノートのクリップは置けない (ノートは track-add のトラックに)
-    AudioTrackAdd { name: String },
-    /// リターンを末尾に追加する (センドを受け取るトラック。クリップはなく、出力はいつもマスター。12 本まで)
-    ReturnAdd { name: String },
-    /// グループを末尾に追加する (中に入れたトラックの出力を集めるトラック。クリップはない)
-    GroupAdd { name: String },
-    /// トラックの出力をグループに入れる。group を省くとマスターに戻す。グループもグループに入れられる (8 段まで)。リターンは入れられない
-    TrackSetOutput {
-        track: TrackRef,
-        group: Option<TrackRef>,
-    },
-    /// トラック・グループ・リターンからリターン to へのセンドの量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。なければ、ストリップのあとから送るセンドを作る。輪になる送り方は断る
-    SendSet {
-        track: TrackRef,
-        to: TrackRef,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        level_db: f32,
-    },
-    /// センドを、ストリップ (音量・パン・ミュート) の前から送る (true) / あとから送る (false)。前から送るセンドは、ミュートしても鳴る
-    SendSetPre {
-        track: TrackRef,
-        to: TrackRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        pre: bool,
-    },
-    /// センドを消す
-    SendRemove { track: TrackRef, to: TrackRef },
-    /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鍵にしていたコンプレッサーは、自分に入ってくる音を鍵にする。鳴っている音は、余韻も残さず、すぐ切れる
-    TrackRemove { track: TrackRef },
-    /// トラック名を変える
-    TrackRename { track: TrackRef, name: String },
-    /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターン・グループ・マスターでは 1 から)。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
-    DeviceInsert {
-        track: HostRef,
-        position: usize,
-        kind: DeviceKind,
-    },
-    /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
-    DeviceRemove { track: HostRef, device: DeviceRef },
-    /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
-    DeviceMove {
-        track: HostRef,
-        device: DeviceRef,
-        position: usize,
-    },
-    /// デバイスをバイパスする (true) / 戻す (false)。音は、5 ms かけてつなぐ (デバイスの遅れは、バイパスしても変わらない)
-    DeviceSetBypass {
-        track: HostRef,
-        device: DeviceRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        bypassed: bool,
-    },
-    /// デバイスのパラメータを設定する。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
-    DeviceSetParam {
-        track: HostRef,
-        device: DeviceRef,
-        param: ParamId,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        value: ParamValue,
-    },
-    /// コンプレッサーの鍵 (大きさを測る音) を、トラック・リターン・グループ source にする。省くと、自分に入ってくる音。測るのは source のチェーンを出たところで、音量・ミュート・ソロは効かない。輪になる鍵は断る。マスターのコンプレッサーも鍵を取れるが、マスターは鍵にできない
-    DeviceSetKey {
-        track: HostRef,
-        device: DeviceRef,
-        source: Option<TrackRef>,
-    },
-    /// トラックのチャンネルストリップの値 (音量・パン) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `mix_parameters`
-    TrackSetMix {
-        track: TrackRef,
-        param: MixParam,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        value: f32,
-    },
-    /// トラックをミュートする (true) / 戻す (false)。同じトラックでは、ミュートがソロに勝つ
-    TrackSetMute {
-        track: TrackRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        muted: bool,
-    },
-    /// トラックをソロにする (true) / 戻す (false)。ソロが 1 本でもあれば、ソロのものを通る音だけが聞こえる (グループのソロは中身ごと。リターンは、トラックのソロでは黙らない)
-    TrackSetSolo {
-        track: TrackRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        soloed: bool,
-    },
-    /// トラックを録音の対象にする (true) / 戻す (false)。音源のあるトラックでは、入れてあるあいだ、MIDI の入力から弾いた音が鳴る。
-    /// 何本でも入れられる (どれも鳴る)。外すと、弾いて鳴っている音は離れる。オーディオトラックでは、入力の録音 (`record-start`) の行き先になり、
-    /// 弾いた音は届かない。リターンとグループにはない
-    TrackSetArm {
-        track: TrackRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        armed: bool,
-    },
-    /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。マスターのデバイス (device-insert master ...) の前で効く
-    MasterSetVolume {
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        volume_db: f32,
-    },
-    /// トラックの再生を、次の境界で止める (エフェクトの余韻は、聞こえなくなるまで鳴る。境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
-    TrackStop { track: TrackRef },
-    /// トラックの再生を、境界を待たずに止める (エフェクトの余韻は、聞こえなくなるまで鳴る)。待っている起動も取り消す (再生のコマンド)
-    TrackStopNow { track: TrackRef },
-    /// トラックの音源をサンプラーにして、asset の音を鳴らす (アセットの足し方は asset-import)
-    TrackSetSample { track: TrackRef, asset: AssetRef },
-    /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
-    TrackClearSample { track: TrackRef },
-    /// シーンを末尾に追加する
-    SceneAdd { name: String },
-    /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
-    SceneLaunch { scene: SceneRef },
-    /// スロットにクリップを置く (既存のクリップは置き換え)
-    ClipSet {
-        track: TrackRef,
-        scene: SceneRef,
-        name: String,
-    },
-    /// 空いているスロットに、アセットの音を鳴らすクリップを置く (audio-track-add のトラックだけ)。はじめは、音の全体を、もとの速さで 1 度鳴らす。
-    /// クリップの長さは、いまのテンポで音が収まる整数の拍 (はみ出しが 0.02 拍に満たなければ切り捨てる。上限は 1024 拍で、それより長い音は途中で頭へ戻る。
-    /// 音の終わりが切れるクリップは、結果の `cut_clips` に出る。直すのは clip-set-length)。名前を省くと、アセットの名前
-    ClipSetAudio {
-        track: TrackRef,
-        scene: SceneRef,
-        asset: AssetRef,
-        name: Option<String>,
-    },
-    /// オーディオクリップの、鳴らす区間を設定する (ファイルのフレーム。start は範囲の中、end は範囲の外)
-    ClipSetRegion {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "ts", ts(type = "number"))]
-        start: u64,
-        #[cfg_attr(feature = "ts", ts(type = "number"))]
-        end: u64,
-    },
-    /// オーディオクリップが、クリップの頭で鳴り始めるフレームを設定する (区間の外なら、区間の頭から鳴る)
-    ClipSetStart {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "ts", ts(type = "number"))]
-        frame: u64,
-    },
-    /// オーディオクリップの、くり返す範囲を設定する (ファイルのフレーム。区間からはみ出したところは、くり返さない)
-    ClipSetLoop {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "ts", ts(type = "number"))]
-        start: u64,
-        #[cfg_attr(feature = "ts", ts(type = "number"))]
-        end: u64,
-    },
-    /// オーディオクリップの音をくり返す (true) / 1 度だけ鳴らす (false)。どちらでも、クリップの頭に戻るたびに鳴り直す
-    ClipSetLoopEnabled {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        enabled: bool,
-    },
-    /// オーディオクリップの値 (音量・高さ・フェード) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `clip_parameters`
-    ClipSetSound {
-        track: TrackRef,
-        scene: ClipRef,
-        param: ClipParam,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        value: f32,
-    },
-    /// スロットを空にする
-    ClipClear { track: TrackRef, scene: ClipRef },
-    /// クリップの長さを拍数で設定する (はみ出すノートは削除)
-    ClipSetLength {
-        track: TrackRef,
-        scene: ClipRef,
-        beats: f64,
-    },
-    /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
-    NoteAdd {
-        track: TrackRef,
-        scene: ClipRef,
-        pitch: u8,
-        start: f64,
-        length: f64,
-        #[serde(default = "default_velocity")]
-        #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
-        velocity: u8,
-    },
-    /// クリップのノートを 1 つ消す。note はクリップ内の番号 (1 始まり、`show` の並び順) か id:<n>
-    NoteRemove {
-        track: TrackRef,
-        scene: ClipRef,
-        note: NoteRef,
-    },
-    /// ノートを動かす。pitch と start は移動先 (番号は変わらない)
-    NoteMove {
-        track: TrackRef,
-        scene: ClipRef,
-        note: NoteRef,
-        pitch: u8,
-        start: f64,
-    },
-    /// ノートの長さを拍数で設定する
-    NoteSetLength {
-        track: TrackRef,
-        scene: ClipRef,
-        note: NoteRef,
-        length: f64,
-    },
-    /// ノートの強さ (velocity、1-127) を設定する
-    NoteSetVelocity {
-        track: TrackRef,
-        scene: ClipRef,
-        note: NoteRef,
-        velocity: u8,
-    },
-    /// クリップのノートをすべて消す
-    NotesClear { track: TrackRef, scene: ClipRef },
-    /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
-    ClipLaunch { track: TrackRef, scene: ClipRef },
-    /// 起動と停止が待つ境界を設定する (クリップごとの設定がなければ、これに従う)
-    LaunchSetQuantize {
-        #[cfg_attr(feature = "cli", arg(value_enum))]
-        quantize: LaunchQuantize,
-    },
-    /// シーンを起動したとき、その行にクリップがないトラックを止める (stop) か、そのまま続ける (leave) か
-    LaunchSetEmptySlots {
-        #[cfg_attr(feature = "cli", arg(value_enum))]
-        empty_slots: EmptySlots,
-    },
-    /// 鳴っているクリップをもう一度起動したとき、頭から鳴らし直す (trigger) か、止める (toggle) か
-    ClipSetLaunchMode {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "cli", arg(value_enum))]
-        mode: LaunchMode,
-    },
-    /// クリップの起動が待つ境界を設定する。省くと、プロジェクトの設定 (launch-set-quantize) に従う
-    ClipSetLaunchQuantize {
-        track: TrackRef,
-        scene: ClipRef,
-        #[cfg_attr(feature = "cli", arg(value_enum))]
-        quantize: Option<LaunchQuantize>,
-    },
-    /// クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を決める。<count> <unit> ごとに A か B を、重みで選んで行う。
-    /// することは nothing (続ける)、again (頭から)、stop、next、previous、first、last、any、other か、同じトラックのクリップ
-    /// (シーンの番号、id:<n>、clip:<n>)。next〜other は、空きスロットをはさまずに続いているクリップの中で選ぶ
-    ClipSetFollow {
-        track: TrackRef,
-        scene: ClipRef,
-        /// 間隔 (1〜1024)
-        count: u16,
-        #[cfg_attr(feature = "cli", arg(value_enum))]
-        unit: FollowUnit,
-        /// A: すること
-        a: FollowDeed<ClipRef>,
-        /// A を選ぶ重み (0〜100)
-        #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
-        chance_a: u8,
-        /// B: すること
-        #[cfg_attr(feature = "cli", arg(default_value = "nothing"))]
-        b: FollowDeed<ClipRef>,
-        /// B を選ぶ重み (0〜100)
-        #[cfg_attr(feature = "cli", arg(default_value_t = 0))]
-        chance_b: u8,
-    },
-    /// クリップのフォローアクションをなくす (鳴り続ける)
-    ClipClearFollow { track: TrackRef, scene: ClipRef },
-    /// フォローアクションの選び方の種を決める。同じ種なら、同じ起動はいつも同じ順に進む (再生のコマンド。保存されない)
-    FollowSetSeed { seed: u32 },
-    /// テンポを BPM で設定する
-    TempoSet { bpm: f64 },
-    /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
-    AssetAdd {
-        #[cfg_attr(feature = "cli", command(flatten))]
-        source: Box<AssetSource>,
-    },
-    /// 音声ファイルへの参照を消す (ファイルは消さない。使われているものは消せない)
-    AssetRemove { asset: AssetRef },
-    /// 参照の中身を別のファイルに替える (ID は変わらない。ファイルを調べて写すところからするのは asset-locate --replace)
-    AssetReplace {
-        asset: AssetRef,
-        #[cfg_attr(feature = "cli", command(flatten))]
-        source: Box<AssetSource>,
-    },
-    /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
-    TimeSignatureSet { numerator: u8, denominator: u8 },
-    /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
-    LoopSet {
-        start: SongPosition,
-        end: SongPosition,
-    },
-    /// ループを入れる (true) / 切る (false)
-    LoopSetEnabled {
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        enabled: bool,
-    },
-    /// パンチの範囲を設定する (録音が使う)。書き方は loop-set と同じ。start は範囲の中、end は範囲の外
-    PunchSet {
-        start: SongPosition,
-        end: SongPosition,
-    },
-    /// パンチを入れる (true) / 切る (false)
-    PunchSetEnabled {
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        enabled: bool,
-    },
-    /// メトロノームを入れる (true) / 切る (false)。切ってあるあいだは、音に何も足さない。拍の音は、マスターのデバイスとメーターのあとで
-    /// 足す: マスターのリミッターの天井も、拍の音には効かない
-    MetronomeSetEnabled {
-        #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
-        enabled: bool,
-    },
-    /// メトロノームの音量を dB で設定する (-60〜6)
-    MetronomeSetLevel {
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        db: f64,
-    },
-    /// カウントインの小節数を設定する (0 で切、4 まで)。transport-start の前に、その小節数ぶんメトロノームだけが鳴る
-    /// (メトロノームを切っていても)。クリックは、マスターのデバイスのあとで足す: リミッターの天井は効かない
-    CountInSet { bars: u8 },
-    /// 再生を始める。再生中なら、いまの位置から鳴らし直す (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
-    TransportStart,
-    /// 再生を止める (ノートをすべて離す。エフェクトの余韻は、聞こえなくなるまで鳴る。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
-    TransportStop,
-    /// 止まっていれば再生を始め (transport-start と同じ)、再生中なら止める (transport-stop と同じ)。どちらにするかは、
-    /// 実行するときの状態で決まる (再生のコマンド)
-    TransportToggle,
-    /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
-    TransportSeek { position: SongPosition },
-    /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
-    /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`。
-    /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
-    MappingAdd {
-        source: MapSource,
-        target: MapTargetRef,
-    },
-    /// 割り当ての出どころ (つまみ・パッド) を替える。書き方は mapping-add と同じ
-    MappingSetSource {
-        mapping: MappingRef,
-        source: MapSource,
-    },
-    /// 値の割り当ての範囲を決める。from が 0、to が 127 のときの値 (from のほうが大きければ逆向き)。単位は先のもの。選択肢は番号 (1 始まり)
-    MappingSetRange {
-        mapping: MappingRef,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        from: f32,
-        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
-        to: f32,
-    },
-    /// 割り当てを消す。一覧は show の mappings
-    MappingRemove { mapping: MappingRef },
-    /// 直前の変更を取り消す
-    Undo,
-    /// 取り消した変更をやり直す
-    Redo,
+commands! {
+    Tracks {
+        /// トラックを末尾に追加する
+        TrackAdd { name: String },
+        /// オーディオのクリップを鳴らすトラックを末尾に追加する。音源はなく、ノートのクリップは置けない (ノートは track-add のトラックに)
+        AudioTrackAdd { name: String },
+        /// リターンを末尾に追加する (センドを受け取るトラック。クリップはなく、出力はいつもマスター。12 本まで)
+        ReturnAdd { name: String },
+        /// グループを末尾に追加する (中に入れたトラックの出力を集めるトラック。クリップはない)
+        GroupAdd { name: String },
+        /// トラックの出力をグループに入れる。group を省くとマスターに戻す。グループもグループに入れられる (8 段まで)。リターンは入れられない
+        TrackSetOutput {
+            track: TrackRef,
+            group: Option<TrackRef>,
+        },
+        /// トラック・グループ・リターンからリターン to へのセンドの量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。なければ、ストリップのあとから送るセンドを作る。輪になる送り方は断る
+        SendSet {
+            track: TrackRef,
+            to: TrackRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            level_db: f32,
+        },
+        /// センドを、ストリップ (音量・パン・ミュート) の前から送る (true) / あとから送る (false)。前から送るセンドは、ミュートしても鳴る
+        SendSetPre {
+            track: TrackRef,
+            to: TrackRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            pre: bool,
+        },
+        /// センドを消す
+        SendRemove { track: TrackRef, to: TrackRef },
+        /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鍵にしていたコンプレッサーは、自分に入ってくる音を鍵にする。鳴っている音は、余韻も残さず、すぐ切れる
+        TrackRemove { track: TrackRef },
+        /// トラック名を変える
+        TrackRename { track: TrackRef, name: String },
+    }
+    Devices {
+        /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで。トラックでは 1 が音源なので 2 から、リターン・グループ・マスターでは 1 から)。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
+        DeviceInsert {
+            track: HostRef,
+            position: usize,
+            kind: DeviceKind,
+        },
+        /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源 (1) は抜けない
+        DeviceRemove { track: HostRef, device: DeviceRef },
+        /// チェーンの中でデバイスを動かす。position は動かしたあとの位置 (末尾まで。トラックでは 2 から)。エンジンの状態はデバイスについていく
+        DeviceMove {
+            track: HostRef,
+            device: DeviceRef,
+            position: usize,
+        },
+        /// デバイスをバイパスする (true) / 戻す (false)。音は、5 ms かけてつなぐ (デバイスの遅れは、バイパスしても変わらない)
+        DeviceSetBypass {
+            track: HostRef,
+            device: DeviceRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            bypassed: bool,
+        },
+        /// デバイスのパラメータを設定する。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
+        DeviceSetParam {
+            track: HostRef,
+            device: DeviceRef,
+            param: ParamId,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            value: ParamValue,
+        },
+        /// コンプレッサーの鍵 (大きさを測る音) を、トラック・リターン・グループ source にする。省くと、自分に入ってくる音。測るのは source のチェーンを出たところで、音量・ミュート・ソロは効かない。輪になる鍵は断る。マスターのコンプレッサーも鍵を取れるが、マスターは鍵にできない
+        DeviceSetKey {
+            track: HostRef,
+            device: DeviceRef,
+            source: Option<TrackRef>,
+        },
+    }
+    Mixing {
+        /// トラックのチャンネルストリップの値 (音量・パン) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `mix_parameters`
+        TrackSetMix {
+            track: TrackRef,
+            param: MixParam,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            value: f32,
+        },
+        /// トラックをミュートする (true) / 戻す (false)。同じトラックでは、ミュートがソロに勝つ
+        TrackSetMute {
+            track: TrackRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            muted: bool,
+        },
+        /// トラックをソロにする (true) / 戻す (false)。ソロが 1 本でもあれば、ソロのものを通る音だけが聞こえる (グループのソロは中身ごと。リターンは、トラックのソロでは黙らない)
+        TrackSetSolo {
+            track: TrackRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            soloed: bool,
+        },
+        /// トラックを録音の対象にする (true) / 戻す (false)。音源のあるトラックでは、入れてあるあいだ、MIDI の入力から弾いた音が鳴る。
+        /// 何本でも入れられる (どれも鳴る)。外すと、弾いて鳴っている音は離れる。オーディオトラックでは、入力の録音 (`record-start`) の行き先になり、
+        /// 弾いた音は届かない。リターンとグループにはない
+        TrackSetArm {
+            track: TrackRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            armed: bool,
+        },
+        /// マスターの音量を dB で設定する (範囲は track-set-mix の `volume_db` と同じ)。マスターのデバイス (device-insert master ...) の前で効く
+        MasterSetVolume {
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            volume_db: f32,
+        },
+        /// トラックの再生を、次の境界で止める (エフェクトの余韻は、聞こえなくなるまで鳴る。境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        TrackStop { track: TrackRef },
+        /// トラックの再生を、境界を待たずに止める (エフェクトの余韻は、聞こえなくなるまで鳴る)。待っている起動も取り消す (再生のコマンド)
+        TrackStopNow { track: TrackRef },
+        /// トラックの音源をサンプラーにして、asset の音を鳴らす (アセットの足し方は asset-import)
+        TrackSetSample { track: TrackRef, asset: AssetRef },
+        /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
+        TrackClearSample { track: TrackRef },
+    }
+    ClipContents {
+        /// シーンを末尾に追加する
+        SceneAdd { name: String },
+        /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
+        SceneLaunch { scene: SceneRef },
+        /// スロットにクリップを置く (既存のクリップは置き換え)
+        ClipSet {
+            track: TrackRef,
+            scene: SceneRef,
+            name: String,
+        },
+        /// 空いているスロットに、アセットの音を鳴らすクリップを置く (audio-track-add のトラックだけ)。はじめは、音の全体を、もとの速さで 1 度鳴らす。
+        /// クリップの長さは、いまのテンポで音が収まる整数の拍 (はみ出しが 0.02 拍に満たなければ切り捨てる。上限は 1024 拍で、それより長い音は途中で頭へ戻る。
+        /// 音の終わりが切れるクリップは、結果の `cut_clips` に出る。直すのは clip-set-length)。名前を省くと、アセットの名前
+        ClipSetAudio {
+            track: TrackRef,
+            scene: SceneRef,
+            asset: AssetRef,
+            name: Option<String>,
+        },
+        /// オーディオクリップの、鳴らす区間を設定する (ファイルのフレーム。start は範囲の中、end は範囲の外)
+        ClipSetRegion {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            start: u64,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            end: u64,
+        },
+        /// オーディオクリップが、クリップの頭で鳴り始めるフレームを設定する (区間の外なら、区間の頭から鳴る)
+        ClipSetStart {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            frame: u64,
+        },
+        /// オーディオクリップの、くり返す範囲を設定する (ファイルのフレーム。区間からはみ出したところは、くり返さない)
+        ClipSetLoop {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            start: u64,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            end: u64,
+        },
+        /// オーディオクリップの音をくり返す (true) / 1 度だけ鳴らす (false)。どちらでも、クリップの頭に戻るたびに鳴り直す
+        ClipSetLoopEnabled {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            enabled: bool,
+        },
+        /// オーディオクリップの値 (音量・高さ・フェード) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `clip_parameters`
+        ClipSetSound {
+            track: TrackRef,
+            scene: ClipRef,
+            param: ClipParam,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            value: f32,
+        },
+    }
+    ClipPlaces {
+        /// スロットを空にする
+        ClipClear { track: TrackRef, scene: ClipRef },
+        /// クリップを、空いているスロット (行き先のトラックとシーン) へ移す。クリップの ID は変わらない。同じ種類のトラックにだけ移せる。
+        /// 同じトラックの中なら、鳴っていても鳴り続け、クリップを名指しするフォローアクションもついていく。
+        /// 別のトラックへ移すと、鳴っていれば止まり、トラックをまたぐ名指しは「何もしない」になる。MIDI の割り当ては、もとのスロットに残る
+        ClipMove {
+            track: TrackRef,
+            scene: ClipRef,
+            to_track: TrackRef,
+            to_scene: SceneRef,
+        },
+        /// クリップを、空いているスロット (行き先のトラックとシーン) へ写す。クリップとノートの ID は新しくなり、起動・フォローアクション・音の設定は同じになる。
+        /// 自分を名指しするフォローアクションは、写しでは写しを指す。オーディオクリップの写しは、同じアセットを使う (ファイルは増えない)
+        ClipCopy {
+            track: TrackRef,
+            scene: ClipRef,
+            to_track: TrackRef,
+            to_scene: SceneRef,
+        },
+        /// クリップを、同じトラックの、すぐ下からかぞえて最初の空いているスロットへ写す。なければ断る (シーンは足さない)
+        ClipDuplicate { track: TrackRef, scene: ClipRef },
+        /// クリップの長さを拍数で設定する (はみ出すノートは削除)
+        ClipSetLength {
+            track: TrackRef,
+            scene: ClipRef,
+            beats: f64,
+        },
+    }
+    Notes {
+        /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
+        NoteAdd {
+            track: TrackRef,
+            scene: ClipRef,
+            pitch: u8,
+            start: f64,
+            length: f64,
+            #[serde(default = "default_velocity")]
+            #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
+            velocity: u8,
+        },
+        /// クリップのノートを 1 つ消す。note はクリップ内の番号 (1 始まり、`show` の並び順) か id:<n>
+        NoteRemove {
+            track: TrackRef,
+            scene: ClipRef,
+            note: NoteRef,
+        },
+        /// ノートを動かす。pitch と start は移動先 (番号は変わらない)
+        NoteMove {
+            track: TrackRef,
+            scene: ClipRef,
+            note: NoteRef,
+            pitch: u8,
+            start: f64,
+        },
+        /// ノートの長さを拍数で設定する
+        NoteSetLength {
+            track: TrackRef,
+            scene: ClipRef,
+            note: NoteRef,
+            length: f64,
+        },
+        /// ノートの強さ (velocity、1-127) を設定する
+        NoteSetVelocity {
+            track: TrackRef,
+            scene: ClipRef,
+            note: NoteRef,
+            velocity: u8,
+        },
+        /// クリップのノートをすべて消す
+        NotesClear { track: TrackRef, scene: ClipRef },
+    }
+    Launching {
+        /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        ClipLaunch { track: TrackRef, scene: ClipRef },
+        /// 起動と停止が待つ境界を設定する (クリップごとの設定がなければ、これに従う)
+        LaunchSetQuantize {
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            quantize: LaunchQuantize,
+        },
+        /// シーンを起動したとき、その行にクリップがないトラックを止める (stop) か、そのまま続ける (leave) か
+        LaunchSetEmptySlots {
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            empty_slots: EmptySlots,
+        },
+        /// 鳴っているクリップをもう一度起動したとき、頭から鳴らし直す (trigger) か、止める (toggle) か
+        ClipSetLaunchMode {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            mode: LaunchMode,
+        },
+        /// クリップの起動が待つ境界を設定する。省くと、プロジェクトの設定 (launch-set-quantize) に従う
+        ClipSetLaunchQuantize {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            quantize: Option<LaunchQuantize>,
+        },
+        /// クリップが決めた長さだけ鳴ったあとにすること (フォローアクション) を決める。<count> <unit> ごとに A か B を、重みで選んで行う。
+        /// することは nothing (続ける)、again (頭から)、stop、next、previous、first、last、any、other か、同じトラックのクリップ
+        /// (シーンの番号、id:<n>、clip:<n>)。next〜other は、空きスロットをはさまずに続いているクリップの中で選ぶ
+        ClipSetFollow {
+            track: TrackRef,
+            scene: ClipRef,
+            /// 間隔 (1〜1024)
+            count: u16,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            unit: FollowUnit,
+            /// A: すること
+            a: FollowDeed<ClipRef>,
+            /// A を選ぶ重み (0〜100)
+            #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
+            chance_a: u8,
+            /// B: すること
+            #[cfg_attr(feature = "cli", arg(default_value = "nothing"))]
+            b: FollowDeed<ClipRef>,
+            /// B を選ぶ重み (0〜100)
+            #[cfg_attr(feature = "cli", arg(default_value_t = 0))]
+            chance_b: u8,
+        },
+        /// クリップのフォローアクションをなくす (鳴り続ける)
+        ClipClearFollow { track: TrackRef, scene: ClipRef },
+        /// フォローアクションの選び方の種を決める。同じ種なら、同じ起動はいつも同じ順に進む (再生のコマンド。保存されない)
+        FollowSetSeed { seed: u32 },
+    }
+    Assets {
+        /// テンポを BPM で設定する
+        TempoSet { bpm: f64 },
+        /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
+        AssetAdd {
+            #[cfg_attr(feature = "cli", command(flatten))]
+            source: Box<AssetSource>,
+        },
+        /// 音声ファイルへの参照を消す (ファイルは消さない。使われているものは消せない)
+        AssetRemove { asset: AssetRef },
+        /// 参照の中身を別のファイルに替える (ID は変わらない。ファイルを調べて写すところからするのは asset-locate --replace)
+        AssetReplace {
+            asset: AssetRef,
+            #[cfg_attr(feature = "cli", command(flatten))]
+            source: Box<AssetSource>,
+        },
+    }
+    Timeline {
+        /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
+        TimeSignatureSet { numerator: u8, denominator: u8 },
+        /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
+        LoopSet {
+            start: SongPosition,
+            end: SongPosition,
+        },
+        /// ループを入れる (true) / 切る (false)
+        LoopSetEnabled {
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            enabled: bool,
+        },
+        /// パンチの範囲を設定する (録音が使う)。書き方は loop-set と同じ。start は範囲の中、end は範囲の外
+        PunchSet {
+            start: SongPosition,
+            end: SongPosition,
+        },
+        /// パンチを入れる (true) / 切る (false)
+        PunchSetEnabled {
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            enabled: bool,
+        },
+        /// メトロノームを入れる (true) / 切る (false)。切ってあるあいだは、音に何も足さない。拍の音は、マスターのデバイスとメーターのあとで
+        /// 足す: マスターのリミッターの天井も、拍の音には効かない
+        MetronomeSetEnabled {
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            enabled: bool,
+        },
+        /// メトロノームの音量を dB で設定する (-60〜6)
+        MetronomeSetLevel {
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            db: f64,
+        },
+        /// カウントインの小節数を設定する (0 で切、4 まで)。transport-start の前に、その小節数ぶんメトロノームだけが鳴る
+        /// (メトロノームを切っていても)。クリックは、マスターのデバイスのあとで足す: リミッターの天井は効かない
+        CountInSet { bars: u8 },
+    }
+    Transport {
+        /// 再生を始める。再生中なら、いまの位置から鳴らし直す (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        TransportStart,
+        /// 再生を止める (ノートをすべて離す。エフェクトの余韻は、聞こえなくなるまで鳴る。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
+        TransportStop,
+        /// 止まっていれば再生を始め (transport-start と同じ)、再生中なら止める (transport-stop と同じ)。どちらにするかは、
+        /// 実行するときの状態で決まる (再生のコマンド)
+        TransportToggle,
+        /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
+        TransportSeek { position: SongPosition },
+    }
+    Mappings {
+        /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
+        /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`。
+        /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
+        MappingAdd {
+            source: MapSource,
+            target: MapTargetRef,
+        },
+        /// 割り当ての出どころ (つまみ・パッド) を替える。書き方は mapping-add と同じ
+        MappingSetSource {
+            mapping: MappingRef,
+            source: MapSource,
+        },
+        /// 値の割り当ての範囲を決める。from が 0、to が 127 のときの値 (from のほうが大きければ逆向き)。単位は先のもの。選択肢は番号 (1 始まり)
+        MappingSetRange {
+            mapping: MappingRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            from: f32,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            to: f32,
+        },
+        /// 割り当てを消す。一覧は show の mappings
+        MappingRemove { mapping: MappingRef },
+        /// 直前の変更を取り消す
+        Undo,
+        /// 取り消した変更をやり直す
+        Redo,
+    }
 }
 
 fn default_velocity() -> u8 {
@@ -478,6 +628,9 @@ impl Command {
             | Self::ClipSetLoopEnabled { .. }
             | Self::ClipSetSound { .. }
             | Self::ClipClear { .. }
+            | Self::ClipMove { .. }
+            | Self::ClipCopy { .. }
+            | Self::ClipDuplicate { .. }
             | Self::ClipSetLength { .. }
             | Self::NoteAdd { .. }
             | Self::NoteRemove { .. }
@@ -589,6 +742,9 @@ pub enum CommandError {
     /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
     #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
     SlotTaken { track: TrackRef, scene: SceneRef },
+    /// クリップを下へ複製しようとしたが、その下に空いているスロットがない。何も変えていない。
+    #[error("track {track} has no empty slot below scene {scene}: add a scene first (scene-add)")]
+    NoEmptySlotBelow { track: TrackRef, scene: ClipRef },
     /// ノートを、オーディオのクリップで編集しようとした。何も変えていない。
     #[error("the clip at track {track} / scene {scene} plays a sound: it has no notes")]
     NotANoteClip { track: TrackRef, scene: ClipRef },

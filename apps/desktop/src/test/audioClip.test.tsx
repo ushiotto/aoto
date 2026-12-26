@@ -2,12 +2,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { Slots } from "../components/Slots";
 import type { Action } from "../logic/action";
 import type { Slot } from "../logic/slots";
 import { audioClip, BREAK, loops } from "./clipFixtures";
 import { project, view } from "./fixtures";
-import { StillRoll } from "./StillRoll";
+import { StillRoll, StillSlots } from "./StillRoll";
 
 const LOOPS = loops([audioClip({ id: 51 }), null]);
 const SONG = project({ tracks: [LOOPS], assets: [BREAK] });
@@ -30,7 +29,7 @@ test("a slot of an audio track launches its clip; an empty one opens on a double
   const run = vi.fn<(action: Action) => void>();
   const select = vi.fn<(at: Slot) => void>();
   const rest = { feeds: [], active: [], moving: false, selected: null, run, select };
-  render(<Slots view={view({ project: SONG })} track={LOOPS} scenes={SONG.scenes} {...rest} />);
+  render(<StillSlots view={view({ project: SONG })} track={LOOPS} scenes={SONG.scenes} {...rest} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Loops シーン1 Break" }));
   expect(run).toHaveBeenLastCalledWith({ type: "clip_launch", track: { id: 90 }, scene: { clip: 51 } });

@@ -193,17 +193,24 @@ impl FollowAction {
         })
     }
 
-    /// クリップ `gone` がなくなったあとの設定: 名指ししていた側は、何もしないことになる。名指ししていなければ、そのまま。
-    pub(crate) fn without(self, gone: ClipId) -> Self {
-        let forget = |deed| match deed {
-            FollowDeed::Clip { clip } if clip == gone => FollowDeed::Nothing,
+    /// 名指ししているクリップを `find` で読み替えた設定。`None` になった側は、何もしないことになる。
+    pub(crate) fn renamed(self, find: impl Fn(ClipId) -> Option<ClipId>) -> Self {
+        let rename = |deed| match deed {
+            FollowDeed::Clip { clip } => {
+                find(clip).map_or(FollowDeed::Nothing, |clip| FollowDeed::Clip { clip })
+            }
             kept => kept,
         };
         Self {
-            a: forget(self.a),
-            b: forget(self.b),
+            a: rename(self.a),
+            b: rename(self.b),
             ..self
         }
+    }
+
+    /// クリップ `gone` がなくなったあとの設定: 名指ししていた側は、何もしないことになる。名指ししていなければ、そのまま。
+    pub(crate) fn without(self, gone: ClipId) -> Self {
+        self.renamed(|clip| (clip != gone).then_some(clip))
     }
 
     /// 間隔。`length` は、クリップの (実際に回す) 長さ。いつも [`MIN_FOLLOW`] 以上。

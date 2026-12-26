@@ -5,6 +5,7 @@ import { hasClips, notesOf } from "./clips";
 import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { STEP_BEATS } from "./rollMath";
+import { duplicateClip, pasteClip, type Way } from "./clipMoves";
 import { createClip, openClip, slotsOf, type Slot } from "./slots";
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
@@ -17,6 +18,27 @@ export function deleteClip({ state }: Context): readonly Action[] {
 /** ⇧⌘M (セッションのマス目): 選んでいる空のスロットに、クリップを作る。トラックが鳴っていても、止めない。 */
 export const createSelected = ({ state }: Context): readonly Action[] =>
   state.selected === null ? [] : [createClip(state.selected)];
+
+/** ⌘X / ⌘C (セッションのマス目): 選んでいるスロットのクリップを持つ。⌘V で置くまで、何も送らない。 */
+export const liftSelected =
+  (way: Way) =>
+  ({ state }: Context): UiOp | null => {
+    const open = state.view && openClip(state.view.project, state.selected);
+    if (state.selected === null || !open) return null;
+    return { type: "lift", lifted: { way, clip: open.clip.id, from: state.selected } };
+  };
+
+/** ⌘V (セッションのマス目): 持っているクリップを、選んでいるスロットに置く。 */
+export function pasteLifted({ state }: Context): readonly Action[] {
+  const command = state.view && pasteClip(state.view.project, state.lifted, state.selected);
+  return command === null ? [] : [command];
+}
+
+/** ⌘D (セッションのマス目): 選んでいるクリップを、下の最初の空いているスロットへ複製する。 */
+export function duplicateSelected({ state }: Context): readonly Action[] {
+  const open = state.view && openClip(state.view.project, state.selected);
+  return open ? [duplicateClip(open.clip.id)] : [];
+}
 
 /** フォーカスのあるノートと、それが入っているクリップ (開いているクリップ)。 */
 function focusedNote(project: Project, selected: Slot | null, note: NoteId | null) {

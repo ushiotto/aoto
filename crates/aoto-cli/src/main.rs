@@ -1362,6 +1362,27 @@ mod tests {
             .contains("NOT changed"));
     }
 
+    /// CLI の定義とヘルプを、テストのスレッド (2 MB) の半分のスタックで組み立てられる。最適化しないビルドの clap は、
+    /// enum 1 つのサブコマンドを 1 つの関数で組み立てるので、variant が増えると、そのうち、どのテストでもスタックがあふれる。
+    #[test]
+    fn the_whole_cli_is_built_and_read_in_a_small_stack() {
+        const KIB: usize = 1024;
+        eprintln!(
+            "このテストが stack overflow で落ちたら、1 つの enum のサブコマンドが多すぎます。\
+             crates/aoto-core/src/command.rs の commands! の、いちばん大きい組を 2 つに分けてください \
+             (スタックは増やさない)。"
+        );
+        let small = std::thread::Builder::new().stack_size(KIB << 10);
+        let built = small.spawn(|| {
+            let help = command().render_long_help().to_string();
+            let read = Cli::try_parse_from(["aoto", "tempo-set", "99"]).expect("parse");
+            (help, read.action)
+        });
+        let (help, action) = built.expect("a thread").join().expect("built");
+        assert!(help.contains("clip-duplicate"));
+        assert_eq!(action, Action::Command(Command::TempoSet { bpm: 99.0 }));
+    }
+
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();

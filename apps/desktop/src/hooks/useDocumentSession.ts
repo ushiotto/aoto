@@ -11,6 +11,8 @@ import {
   type PanelFace,
   type SessionState,
   type HostId,
+  type Lifted,
+  type SessionEvent,
   type Slot,
 } from "../logic/session";
 import type { View } from "../types";
@@ -19,12 +21,18 @@ import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
 import { useViewSync } from "./useViewSync";
 
-/** 文書についての操作と、文書の外の依頼を送る口。 */
-export interface DocumentSession extends SessionState, FileActions, Omit<Edits, "shown"> {
+/** 画面だけの、選ぶ・持つ・開く。 */
+interface Picking {
   /** トラックかマスターの欄の、その面を開く (null なら閉じる)。 */
   showChain: (host: HostId | null, face?: PanelFace) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
+  /** クリップを持つ (⌘X / ⌘C)。null なら、放す。 */
+  lift: (lifted: Lifted | null) => void;
+}
+
+/** 文書についての操作と、文書の外の依頼を送る口。 */
+export interface DocumentSession extends SessionState, Picking, FileActions, Omit<Edits, "shown"> {
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /** 文書の依頼を、ほかの操作と同じ列で送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
@@ -52,6 +60,18 @@ function after(ms: number, run: () => void): () => void {
 const start = (read: () => Promise<unknown>) => () => {
   void read();
 };
+
+const picking = (emit: (event: SessionEvent) => void): Picking => ({
+  select: (at) => {
+    emit({ kind: "selected", at });
+  },
+  lift: (lifted) => {
+    emit({ kind: "lifted", lifted });
+  },
+  showChain: (host, face = "devices") => {
+    emit({ kind: "chain", host, face });
+  },
+});
 
 /** 画面全体の状態と、文書を動かす操作。音声の操作を足したものが、src/hooks/useSession.ts。 */
 export function useDocumentSession(): DocumentSession {
@@ -137,13 +157,7 @@ export function useDocumentSession(): DocumentSession {
     failed,
   });
 
-  const select = useCallback((at: Slot) => {
-    emit({ kind: "selected", at });
-  }, []);
-
-  const showChain = useCallback((host: HostId | null, face: PanelFace = "devices") => {
-    emit({ kind: "chain", host, face });
-  }, []);
+  const [picks] = useState(() => picking(emit));
 
   const send = useCallback(
     async (build: (answered: View | null) => AsideRequest | null): Promise<Delivery> => {
@@ -163,8 +177,7 @@ export function useDocumentSession(): DocumentSession {
     ...files,
     run,
     grasp,
-    showChain,
-    select,
+    ...picks,
     read,
     sendFile,
     send,

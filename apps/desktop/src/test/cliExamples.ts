@@ -1,6 +1,7 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
 import { RECORDING } from "./cliRecording";
+import { CLIP_EXAMPLES } from "./clipExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
 
@@ -133,19 +134,6 @@ export const LAUNCH_EXAMPLES: Command[] = [
   },
   { type: "clip_clear_follow", track: { id: 7 }, scene: { clip: 9 } },
   { type: "follow_set_seed", seed: 7 },
-];
-
-/** オーディオクリップ (CLI だけ。画面の外から来たものを、画面の下に出す)。 */
-export const CLIP_EXAMPLES: Command[] = [
-  { type: "audio_track_add", name: "Loops" },
-  { type: "clip_set_audio", track: { id: 7 }, scene: { id: 9 }, asset: { id: 40 }, name: null },
-  { type: "clip_set_audio", track: 1, scene: 2, asset: 3, name: "-Break 1" },
-  { type: "clip_set_region", track: { id: 7 }, scene: { clip: 9 }, start: 0, end: 48000 },
-  { type: "clip_set_start", track: 1, scene: { clip: 9 }, frame: 1200 },
-  { type: "clip_set_loop", track: 1, scene: 2, start: 100, end: 24000 },
-  { type: "clip_set_loop_enabled", track: 1, scene: { clip: 9 }, enabled: true },
-  { type: "clip_set_sound", track: { id: 7 }, scene: { clip: 9 }, param: "transpose", value: -12.5 },
-  { type: "clip_set_sound", track: 1, scene: 2, param: "fade_in_ms", value: 3.5 },
 ];
 
 /** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */

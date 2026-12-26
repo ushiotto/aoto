@@ -761,6 +761,71 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
     }
 }
 
+/// クリップを移すのは、録っているあいだも、入れているあいだもできる。録る先のスロットに来たら、そのクリップが残り、テイクも残る。
+/// 隣から出ていっただけなら、録音には関わらない。
+#[test]
+fn a_clip_moved_around_a_recording_is_never_replaced_and_never_costs_the_take() {
+    for into_the_slot in [true, false] {
+        for while_publishing in [true, false] {
+            let name = format!("{into_the_slot} {while_publishing}");
+            let mut desk = Desk::new(Jobs::ByHand);
+            let track = desk.track;
+            let other = desk.edit(Command::AudioTrackAdd {
+                name: "Other".to_owned(),
+            });
+            let other = other.project.tracks.len();
+            let wav = desk.folder.0.join("kick.wav");
+            std::fs::write(&wav, kick()).expect("wav");
+            desk.run(&Request::AssetImport {
+                path: wav,
+                slot: Some(SlotRef {
+                    track: track.into(),
+                    scene: 2.into(),
+                }),
+                expected: ANY,
+            });
+            desk.work().expect("the neighbour");
+            let mover = Command::ClipMove {
+                track: track.into(),
+                scene: 2.into(),
+                to_track: if into_the_slot { track } else { other }.into(),
+                to_scene: 1.into(),
+            };
+            desk.begin();
+            if !while_publishing {
+                desk.edit(mover.clone());
+            }
+            desk.end(TakeEnd::Asked);
+            desk.deliver();
+            let (take, _) = desk.take();
+            if while_publishing {
+                desk.edit(mover);
+            }
+            if desk.waiting() > 0 {
+                assert_eq!(desk.work().is_ok(), !into_the_slot, "{name}");
+            }
+            let view = desk.show();
+            assert!(view.recording.is_none(), "{name}");
+            let clips = |view: &View| {
+                let clips = view.project.tracks.iter().flat_map(|it| &it.clips);
+                clips.flatten().count()
+            };
+            if into_the_slot {
+                assert!(why(&view).contains(&take), "{name}");
+                assert_eq!((clips(&view), view.project.assets.len()), (1, 1), "{name}");
+                assert_eq!(desk.take().1, StoredTakeState::Finished, "{name}");
+                let recover = desk.recover(&take, 2);
+                desk.run(&recover);
+                desk.work().expect("the slot it left is free");
+            } else {
+                assert!(matches!(fate(&view), TakeFate::Placed { .. }), "{name}");
+            }
+            let view = desk.show();
+            assert_eq!((clips(&view), view.project.assets.len()), (2, 2), "{name}");
+        }
+    }
+}
+
 #[test]
 fn saving_elsewhere_while_the_take_is_put_in_only_starts_it_again() {
     let mut desk = Desk::new(Jobs::ByHand);

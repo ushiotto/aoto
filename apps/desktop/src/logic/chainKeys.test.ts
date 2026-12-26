@@ -11,7 +11,7 @@ const eq = eqDevice({ eq_bell1_hz: 1000, eq_bell1_db: 3 });
 const song: Project = project({ tracks: [track({ devices: [...track().devices, eq] })] });
 
 const at = (key: string, focus: Partial<Focus>): Context => ({
-  state: { view: view({ project: song }), selected: null },
+  state: { view: view({ project: song }), selected: null, lifted: null },
   focus: { area: "chain", field: null, note: null, local: [], ...focus },
   key,
 });
