@@ -60,6 +60,7 @@ export type { FollowAction } from "./FollowAction";
 export type { FollowDeed } from "./FollowDeed";
 export type { FollowUnit } from "./FollowUnit";
 export type { FrameSpan } from "./FrameSpan";
+export type { Host } from "./Host";
 export type { Identity } from "./Identity";
 export type { Instrument } from "./Instrument";
 export type { Job } from "./Job";

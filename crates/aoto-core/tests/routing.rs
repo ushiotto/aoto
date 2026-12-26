@@ -4,9 +4,9 @@
 
 use aoto_core::strategies::{edit, routing};
 use aoto_core::{
-    ChainError, Command, CommandError, DeviceKind, DeviceSettings, LaunchAction, LaunchReport,
-    MixParam, Project, RefusedAdd, RefusedTargets, RoutingError, Session, TrackId, TrackRole,
-    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_KEYED_DEVICES, MAX_RETURNS, MAX_TRACKS,
+    ChainError, Command, CommandError, DeviceKind, DeviceSettings, Host, LaunchAction,
+    LaunchReport, MixParam, Project, RefusedAdd, RefusedTargets, RoutingError, Session, TrackId,
+    TrackRole, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_KEYED_DEVICES, MAX_RETURNS, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -419,8 +419,10 @@ fn assert_refusals_agree(s: &Session) {
         assert!(mine.is_none_or(|routes| !routes.outputs.is_empty() || !routes.sends.is_empty()));
     }
     let mut keys = project.refused_keys().into_iter();
-    for track in &project.tracks {
-        let devices = track.devices.iter();
+    let tracks = project.tracks.iter();
+    let hosts = tracks.map(|track| (Host::Track(track.id), &track.devices));
+    for (host, devices) in hosts.chain([(Host::Master, &project.master.devices)]) {
+        let devices = devices.iter();
         for device in devices.filter(|own| own.kind() == DeviceKind::Compressor) {
             let listed = keys.next().expect("every compressor");
             assert_eq!(listed.device, device.id);
@@ -435,7 +437,7 @@ fn assert_refusals_agree(s: &Session) {
                 .iter()
                 .filter_map(|from| {
                     let error = s.clone().dispatch(&Command::DeviceSetKey {
-                        track: track.id.into(),
+                        track: host.into(),
                         device: device.id.into(),
                         source: Some(from.id.into()),
                     });

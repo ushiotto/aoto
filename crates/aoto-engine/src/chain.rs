@@ -73,6 +73,7 @@
 //! 値は 1 フレームずつ進み、向かっている途中のフレームでは、そのフレームの値で係数を作り直す。
 //! だから、同じフレームで同じ計画に取り替えるかぎり、ブロックをどう切っても出力は 1 ビットも変わらない。
 
+mod ceiling;
 mod delay;
 mod dynamics;
 mod eq;
@@ -83,12 +84,13 @@ mod saturator;
 use std::cell::Cell;
 
 use aoto_core::{
-    Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, ParamId, ParamValue,
+    Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host, ParamId, ParamValue,
     SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 
+use ceiling::Grip;
 use delay::{Delay, ROUNDING};
 use dynamics::{Compressor, Limiter};
 pub use eq::eq_response_db;
@@ -951,8 +953,13 @@ struct DeviceSlot {
     /// チェーンにいることにした割合。挿したフレームから、待たずに上がる: 天井のあるデバイスが、遅れた音が出てくる前の、通さない音にも
     /// 天井を効かせ始めるため ([`Unit::restrain`])。
     within: Smoothed,
+    /// リミッターが、並べ替えのつなぎのあいだに、前の並びの音を収める割合。
+    grip: Grip,
     /// 挿したデバイスから、遅れた音が出てくるまでの、残りのフレーム数。そのあいだは、入力をそのまま通す。
     wait: u32,
+    /// 鳴っているチェーンに挿してから通した音のフレーム数。はじめからいたデバイスでは、どこまでも ([`Self::waits_enough`])。
+    #[cfg(debug_assertions)]
+    passed: u32,
     /// 計画にはもうない (抜いた) デバイス。`presence` が 0 になったら、何もしない。
     leaving: bool,
     /// 休んでいるか: チェーンの余韻のあいだに、入る音も、出しうる音もなくなって、まっさらに戻した ([`Chain::settle`])。
@@ -971,7 +978,10 @@ impl DeviceSlot {
             unit: Unit::new(&plan, tanks, rate),
             presence: Smoothed::at(1.0),
             within: Smoothed::at(1.0),
+            grip: Grip::fresh(false),
             wait: 0,
+            #[cfg(debug_assertions)]
+            passed: u32::MAX,
             leaving: false,
             resting: false,
         };
@@ -985,6 +995,10 @@ impl DeviceSlot {
         self.presence.snap(if self.leaving { 0.0 } else { 1.0 });
         self.within = self.presence;
         self.wait = 0;
+        #[cfg(debug_assertions)]
+        {
+            self.passed = u32::MAX;
+        }
         self.gate.snap(self.plan.gate());
         self.arrive();
         self.tune(rate);
@@ -1029,6 +1043,11 @@ impl DeviceSlot {
         self.gate.ramping() || self.values.iter().any(Smoothed::ramping)
     }
 
+    /// 天井のあるデバイスが、チェーンで効いている割合 ([`Self::within`] とバイパス)。
+    fn held(&self) -> f64 {
+        self.within.current() * self.gate.current()
+    }
+
     /// 挿している途中か、抜いている途中か。
     const fn joining(&self) -> bool {
         self.wait > 0 || self.presence.ramping() || self.within.ramping()
@@ -1044,6 +1063,10 @@ impl DeviceSlot {
     /// 同じ時間でつなぐ。
     fn enter(&mut self, rate: SampleRate) {
         self.wait = self.plan.delay;
+        #[cfg(debug_assertions)]
+        {
+            self.passed = 0;
+        }
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
@@ -1077,8 +1100,24 @@ impl DeviceSlot {
     /// `old` の中身を受け取った。いまの値から、この計画の目標値へ向かう。
     fn go_on_from(&mut self, old: &Self, rate: SampleRate) {
         (self.presence, self.within, self.wait) = (old.presence, old.within, old.wait);
+        #[cfg(debug_assertions)]
+        {
+            self.passed = old.passed;
+        }
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within.aim(1.0, SWITCH.frames(rate));
+        self.head_for_plan(rate);
+        if old.wait > 0 {
+            // まだつなぎ始めていないので、通した音は聞こえていない。遅れが変わったら、新しい遅れのぶんを待つ
+            // (前の遅れで待って開くと、挿す前の、通っていない音を読む)。
+            let waited = old.plan.delay.saturating_sub(old.wait);
+            self.wait = self.plan.delay.saturating_sub(waited);
+            self.unit.settle_delay();
+        }
+    }
+
+    /// いまの値から、計画の目標値へ向かう。
+    fn head_for_plan(&mut self, rate: SampleRate) {
         if self.is_shut() {
             // バイパス中に動かした値は、戻したときに、向かう途中なしで効く。
             self.arrive();
@@ -1089,13 +1128,6 @@ impl DeviceSlot {
         }
         self.gate.aim(self.plan.gate(), BYPASS.frames(rate));
         self.tune(rate);
-        if old.wait > 0 {
-            // まだつなぎ始めていないので、通した音は聞こえていない。遅れが変わったら、新しい遅れのぶんを待つ
-            // (前の遅れで待って開くと、挿す前の、通っていない音を読む)。
-            let waited = old.plan.delay.saturating_sub(old.wait);
-            self.wait = self.plan.delay.saturating_sub(waited);
-            self.unit.settle_delay();
-        }
     }
 
     fn is_at_rest(&self) -> bool {
@@ -1140,18 +1172,45 @@ impl DeviceSlot {
         self.tune(rate);
     }
 
+    /// つなぎ始めてから読むところが、どれも、挿したあとに通した音か。抜いたデバイスの、聞こえない音は見ない。
+    #[cfg(debug_assertions)]
+    fn waits_enough(&self) -> bool {
+        let heard = self.passed.saturating_add(self.wait);
+        let silent = self.leaving && self.presence.current() <= 0.0;
+        silent
+            || match &self.unit {
+                Unit::Compressor(compressor) => compressor.reads_within(heard),
+                _ => self.plan.delay <= heard,
+            }
+    }
+
+    /// 線に入った音を数える ([`Self::passed`])。
+    #[cfg(debug_assertions)]
+    fn count(&mut self, frames: usize) {
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        self.passed = self.passed.saturating_add(frames);
+    }
+
     fn process(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
         let mut done = 0;
         while self.joining() {
             let Some(frame) = buf.get_mut(done..=done) else {
                 return;
             };
+            #[cfg(debug_assertions)]
+            {
+                assert!(
+                    self.waits_enough(),
+                    "挿す前の、通っていない音を読むデバイスがあります。つなぎ始める前に遅れが変わったら、DeviceSlot::go_on_from で wait を新しい遅れまで延ばし、Unit::settle_delay で読む位置をそろえてください"
+                );
+                self.count(1);
+            }
             let mut wet = [[0.0; 2]; 1];
             wet.copy_from_slice(frame);
             self.run(around.later(done), rate, &mut wet);
             done += 1;
             self.within.advance();
-            let held = self.within.current() * self.gate.current();
+            let held = self.held();
             self.unit.restrain(held, frame);
             if self.wait > 0 {
                 self.wait -= 1;
@@ -1173,6 +1232,8 @@ impl DeviceSlot {
             }
         }
         if let Some(rest) = buf.get_mut(done..).filter(|_| !self.leaving) {
+            #[cfg(debug_assertions)]
+            self.count(rest.len());
             self.run(around.later(done), rate, rest);
         }
     }
@@ -1263,10 +1324,10 @@ fn pass(slots: &mut [DeviceSlot], around: Around<'_>, rate: SampleRate, buf: &mu
     }
 }
 
-/// トラック 1 つぶんの、エフェクトの置き場 (計画の並び順)。
+/// トラック 1 つか、マスターの、エフェクトの置き場 (計画の並び順)。
 #[derive(Debug)]
 pub(crate) struct Chain {
-    track: TrackId,
+    host: Host<TrackId>,
     rate: SampleRate,
     slots: Vec<DeviceSlot>,
     /// 並べ替える前の並び (古い順に [`MAX_LAYERS`] 個まで)。
@@ -1284,7 +1345,7 @@ pub(crate) struct Chain {
 impl Chain {
     /// `effects` ([`MAX_EFFECTS`] 個まで) の、まっさらな置き場。確保する (制御側で呼ぶ)。
     pub(crate) fn new(
-        track: TrackId,
+        host: Host<TrackId>,
         effects: &[DevicePlan],
         edges: &[EdgePlan],
         tanks: &mut Tanks,
@@ -1295,7 +1356,7 @@ impl Chain {
         let mut slots = Vec::with_capacity(MAX_SLOTS);
         slots.extend(effects.map(|plan| DeviceSlot::new(*plan, tanks, rate)));
         Self {
-            track,
+            host,
             rate,
             slots,
             layers: Vec::with_capacity(MAX_LAYERS),
@@ -1306,8 +1367,58 @@ impl Chain {
         }
     }
 
-    pub(crate) const fn track(&self) -> TrackId {
-        self.track
+    pub(crate) const fn host(&self) -> Host<TrackId> {
+        self.host
+    }
+
+    /// 通しても、何も変わらないか: デバイスがない (抜ききったものだけが残っている)。
+    fn is_bare(&self) -> bool {
+        self.slots.iter().all(DeviceSlot::is_gone)
+            && !self.crossing()
+            && !self.fade.ramping()
+            && self.fade.current() >= 1.0
+    }
+
+    /// マスターのチェーン: すべてのトラックの和 `mixed` を通す。`fed` フレームめまで、どれかのトラックが鳴っていて、`steady` なら
+    /// そのあとも続く。余韻の決まりは、ほかのチェーンと同じ ([`Self::ring`])。`wet` は、作業するところ (`mixed` と同じ長さ)。
+    ///
+    /// デバイスがなければ、和に触らない: 1 ビットも変わらない。
+    pub(crate) fn master(
+        &mut self,
+        around: Around<'_>,
+        tail: TailBound,
+        (fed, steady): (usize, bool),
+        mixed: &mut [[f32; 2]],
+        wet: &mut [Frame],
+    ) {
+        if fed > 0 {
+            self.wake();
+        }
+        if !self.live {
+            return;
+        }
+        let bare = self.is_bare();
+        if !bare {
+            for (wet, mixed) in wet.iter_mut().zip(mixed.iter()) {
+                *wet = mixed.map(f64::from);
+            }
+        }
+        let (sounding, silent) = wet.split_at_mut(fed.min(wet.len()));
+        if !bare {
+            self.process(around, sounding);
+        }
+        let mut lived = fed;
+        if !steady {
+            lived += self.ring(around.later(fed), tail, silent);
+        }
+        if !bare {
+            for (mixed, wet) in mixed.iter_mut().zip(wet).take(lived) {
+                *mixed = wet.map(crate::to_sample);
+            }
+        }
+        if !steady && !self.live {
+            self.clear();
+        }
     }
 
     /// まっさらに戻す (止まっているトラック)。確保も解放もしない。
@@ -1364,6 +1475,8 @@ impl Chain {
             return;
         }
         let moved = self.reorders(old);
+        let pushed = moved && old.is_heard();
+        ceiling::follow(&mut self.slots, old, pushed, self.rate);
         // ここまでに、鳴っているデバイスがあるか: なければ、新しく現れたデバイスには無音しか入らないので、つなぐものがない。
         let mut sounding = old.rung.is_none();
         for slot in &mut self.slots {
@@ -1382,6 +1495,7 @@ impl Chain {
             }
         }
         self.keep_layers(old, moved);
+        ceiling::renew(&self.slots, &mut self.layers, self.rate);
         if !moved {
             // 並べ替えたときは、抜いたデバイスの音は、前の並びの中でつながる。
             self.keep_leaving(old);
@@ -1396,6 +1510,12 @@ impl Chain {
         self.fade = old.fade;
     }
 
+    /// いまの並びが、鳴っている音を決めているか。まだ待たれていて聞こえていないなら、並べ替えたときに飛ばしてよい。
+    fn is_heard(&self) -> bool {
+        let last = self.layers.iter().rfind(|layer| layer.sounds());
+        last.is_none_or(|last| last.wait == 0) || ceiling::is_holding(&self.slots)
+    }
+
     /// 続けているデバイスの順が、`old` と違うか。
     fn reorders(&self, old: &Self) -> bool {
         let places = self.slots.iter().filter_map(|slot| {
@@ -1408,11 +1528,8 @@ impl Chain {
     /// つなぎ終えていない前の並びを引き継ぐ。`moved` なら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
     /// つなぎ終えた並びは `old` に残り、制御側へ返る。
     fn keep_layers(&mut self, old: &mut Self, moved: bool) {
-        let mut sounding = old.layers.iter().filter(|layer| layer.sounds());
-        // `old` のいまの並びが、まだ待たれていて聞こえていないなら、飛ばしてよい。
-        let last = sounding.clone().next_back();
-        let heard = last.is_none_or(|last| last.wait == 0);
-        let kept = sounding.by_ref().count();
+        let heard = old.is_heard();
+        let kept = old.layers.iter().filter(|layer| layer.sounds()).count();
         let extra = (kept + usize::from(moved && heard)).saturating_sub(MAX_LAYERS);
         let sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
         for layer in sounding.skip(extra) {
@@ -1527,6 +1644,8 @@ impl Chain {
             if !slot.is_gone() {
                 let shut = slot.is_shut();
                 slot.unit.rest(frames, shut);
+                #[cfg(debug_assertions)]
+                slot.count(frames);
             }
         }
     }
@@ -1550,11 +1669,12 @@ impl Chain {
     fn cross(&mut self, around: Around<'_>, buf: &mut [Frame]) -> usize {
         let mut done = 0;
         loop {
+            let piece = if self.ceiling_moves() { 1 } else { PIECE };
             let sounding = self.layers.iter().filter(|layer| layer.sounds());
             let left = sounding.map(Layer::left).min();
             let left = left.and_then(|left| usize::try_from(left).ok());
             let rest = buf.get_mut(done..).unwrap_or_default();
-            let run = left.unwrap_or(0).min(PIECE).min(rest.len());
+            let run = left.unwrap_or(0).min(piece).min(rest.len());
             let (mut input, mut heard, mut other) =
                 ([[0.0; 2]; PIECE], [[0.0; 2]; PIECE], [[0.0; 2]; PIECE]);
             let (Some(now), Some(input), Some(heard), Some(other)) = (
@@ -1568,18 +1688,25 @@ impl Chain {
             input.copy_from_slice(now);
             // いちばん古い並びから順に、次の並びへつないでいく。
             let mut before: Option<&mut Layer> = None;
+            let mut governed = true;
             for layer in self.layers.iter_mut().filter(|layer| layer.sounds()) {
                 other.copy_from_slice(input);
                 pass(&mut layer.slots, around.later(done), self.rate, other);
                 match before.take() {
-                    Some(before) => before.blend(heard, other),
+                    Some(before) => {
+                        ceiling::hold(&mut layer.slots, heard);
+                        before.blend(heard, other);
+                        governed = ceiling::finish(&layer.slots, governed, heard);
+                    }
                     None => heard.copy_from_slice(other),
                 }
                 before = Some(layer);
             }
             pass(&mut self.slots, around.later(done), self.rate, now);
             if let Some(before) = before {
+                ceiling::hold(&mut self.slots, heard);
                 before.blend(heard, now);
+                ceiling::finish(&self.slots, governed, heard);
             }
             now.copy_from_slice(heard);
             done += run;
@@ -1678,7 +1805,7 @@ impl Chain {
     }
 }
 
-/// 計画 1 つぶんの、エフェクトの置き場 (トラックの並び順)。制御側が計画と一緒に作り、エンジンが 1 度だけ受け取る。
+/// 計画 1 つぶんの、エフェクトの置き場 (トラックの並び順。最後がマスター)。制御側が計画と一緒に作り、エンジンが 1 度だけ受け取る。
 ///
 /// 計画は借りて読むだけなので ([`crate::Engine::render`])、受け渡しは [`Cell`] でする (音声スレッドが計画を借りているあいだ、
 /// 制御側は同じ計画に触らない。`Cell` は、2 つのスレッドから同時に見ることを、型で禁じる)。
@@ -1875,8 +2002,8 @@ impl Svf {
 #[cfg(test)]
 mod tests {
     use aoto_core::{
-        DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, ParamId, ParamValue, SampleRate,
-        TrackId,
+        DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host, ParamId, ParamValue,
+        SampleRate, TrackId,
     };
     use proptest::prelude::*;
 
@@ -1912,7 +2039,13 @@ mod tests {
         pub(super) fn new(rate: u32) -> Self {
             let rate = SampleRate::clamped(rate);
             Self {
-                chain: Chain::new(id::<TrackId>(1), &[], &[], &mut Tanks::default(), rate),
+                chain: Chain::new(
+                    Host::Track(id::<TrackId>(1)),
+                    &[],
+                    &[],
+                    &mut Tanks::default(),
+                    rate,
+                ),
                 effects: Vec::new(),
                 tables: Tables::new(),
                 tanks: Tanks::default(),
@@ -1936,8 +2069,8 @@ mod tests {
                     ..*plan
                 })
                 .collect();
-            let track = self.chain.track();
-            let mut next = Chain::new(track, &effects, &[], &mut self.tanks, self.rate);
+            let host = self.chain.host();
+            let mut next = Chain::new(host, &effects, &[], &mut self.tanks, self.rate);
             next.follow(&mut self.chain, |_| None, |_| None);
             next.wake();
             self.chain = next;
@@ -1945,6 +2078,16 @@ mod tests {
 
         pub(super) fn process(&mut self, buf: &mut [Frame]) {
             self.chain.process(silent(&self.tables), buf);
+        }
+
+        /// マスターのチェーンとして、短いブロックで通す ([`Chain::master`])。
+        pub(super) fn master(&mut self, sound: &mut [[f32; 2]]) {
+            let bound = super::TailBound::at(self.rate);
+            for block in sound.chunks_mut(16) {
+                let (fed, mut wet) = ((block.len(), true), vec![[0.0; 2]; block.len()]);
+                self.chain
+                    .master(silent(&self.tables), bound, fed, block, &mut wet);
+            }
         }
 
         /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。

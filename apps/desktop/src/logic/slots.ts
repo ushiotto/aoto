@@ -1,8 +1,11 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Asset, Clip, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
+import type { Asset, Clip, Host, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips, takesNotes } from "./clips";
+
+/** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
+export type HostId = Host<TrackId>;
 
 /** スロット (あるトラックの、あるシーンの行)。並びが変わっても、同じスロットを指し続ける。 */
 export interface Slot {

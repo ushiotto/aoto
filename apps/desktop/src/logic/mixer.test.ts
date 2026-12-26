@@ -43,8 +43,11 @@ test("nothing is sent for a track that is gone", () => {
 });
 
 test("the master steps its own volume", () => {
-  expect(stepMaster(-1)(project({ master: { volume_db: -2 } }))).toEqual({ type: "master_set_volume", volume_db: -3 });
-  expect(stepMaster(1)(project({ master: { volume_db: 6 } }))).toBeNull();
+  expect(stepMaster(-1)(project({ master: { volume_db: -2, devices: [] } }))).toEqual({
+    type: "master_set_volume",
+    volume_db: -3,
+  });
+  expect(stepMaster(1)(project({ master: { volume_db: 6, devices: [] } }))).toBeNull();
 });
 
 test("pan reads as a side and an amount", () => {

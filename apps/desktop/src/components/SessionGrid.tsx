@@ -2,10 +2,10 @@ import type { MeterFeed } from "../hooks/useMeters";
 import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { activeSlots } from "../logic/launch";
-import type { Slot } from "../logic/slots";
+import type { HostId, Slot } from "../logic/slots";
 import { flowOf, isRouted } from "../logic/routing";
 import type { PanelFace } from "../logic/session";
-import type { TrackId, View } from "../types";
+import type { View } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
 
@@ -13,11 +13,11 @@ interface Props {
   view: View;
   selected: Slot | null;
   meters: MeterFeed;
-  /** 右の欄を開いているトラックと、その面。 */
-  panel: { track: TrackId; face: PanelFace } | null;
+  /** 右の欄を開いているトラック (かマスター) と、その面。 */
+  panel: { host: HostId; face: PanelFace } | null;
   run: (action: Action) => void;
   select: (at: Slot) => void;
-  showChain: (track: TrackId | null, face?: PanelFace) => void;
+  showChain: (host: HostId | null, face?: PanelFace) => void;
 }
 
 /**
@@ -41,7 +41,7 @@ export function SessionGrid({ view, selected, meters, panel, run, select, showCh
             moving={view.playhead.rolling}
             selected={selected}
             meters={meters}
-            face={track.id === panel?.track ? panel.face : null}
+            face={track.id === panel?.host ? panel.face : null}
             flow={flowOf(project.tracks, track)}
             run={run}
             select={select}
@@ -49,7 +49,14 @@ export function SessionGrid({ view, selected, meters, panel, run, select, showCh
           />
         ))}
       </div>
-      <SceneColumn routed={routed} view={view} meters={meters} run={run} />
+      <SceneColumn
+        routed={routed}
+        view={view}
+        meters={meters}
+        chained={panel?.host === "master"}
+        run={run}
+        showChain={showChain}
+      />
     </main>
   );
 }

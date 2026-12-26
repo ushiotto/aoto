@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, ClipId, ClipParam, ClipRef, Command, DeviceId, DeviceKind,
-    DeviceRef, EmptySlots, FollowDeed, FollowUnit, Identity, Instrument, LaunchMode,
+    DeviceRef, EmptySlots, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
     LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
     MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef, SongPosition,
     TrackId, TrackRef, LEGACY_CHAIN,
@@ -33,6 +33,11 @@ fn selector<I: Raw + std::fmt::Debug>(positions: usize) -> impl Strategy<Value =
 
 fn track() -> impl Strategy<Value = TrackRef> {
     selector::<TrackId>(9)
+}
+
+/// デバイスのチェーンの持ち主。マスターが、トラック 1 本よりよく出る。
+fn host() -> impl Strategy<Value = HostRef> {
+    prop_oneof![3 => track().prop_map(Host::Track), 1 => Just(Host::Master)]
 }
 
 fn scene() -> impl Strategy<Value = SceneRef> {
@@ -93,7 +98,7 @@ fn insert_added() -> impl Strategy<Value = Command> {
         .into_iter()
         .filter(|kind| !LEGACY_CHAIN.contains(kind))
         .collect();
-    (track(), prop::sample::select(added)).prop_map(|(track, kind)| Command::DeviceInsert {
+    (host(), prop::sample::select(added)).prop_map(|(track, kind)| Command::DeviceInsert {
         track,
         position: ADDED_AT,
         kind,
@@ -135,6 +140,7 @@ pub fn routing() -> impl Strategy<Value = Command> {
     let target =
         || prop_oneof![3 => (7usize..12).prop_map(Ref::Position), 1 => selector::<TrackId>(12)];
     let source = || prop_oneof![1 => target(), 1 => track()];
+    let host = || prop_oneof![4 => source().prop_map(Host::Track), 1 => Just(Host::Master)];
     prop_oneof![
         2 => name.prop_map(|name| Command::ReturnAdd { name }),
         2 => name.prop_map(|name| Command::GroupAdd { name }),
@@ -146,12 +152,12 @@ pub fn routing() -> impl Strategy<Value = Command> {
             .prop_map(|(track, to, pre)| Command::SendSetPre { track, to, pre }),
         1 => (source(), target()).prop_map(|(track, to)| Command::SendRemove { track, to }),
         1 => target().prop_map(|track| Command::TrackRemove { track }),
-        2 => (source(), 1usize..3).prop_map(|(track, position)| Command::DeviceInsert {
+        2 => (host(), 1usize..3).prop_map(|(track, position)| Command::DeviceInsert {
             track,
             position,
             kind: DeviceKind::Compressor,
         }),
-        4 => (source(), 1usize..3, prop::option::weighted(0.9, source())).prop_map(
+        4 => (host(), 1usize..3, prop::option::weighted(0.9, source())).prop_map(
             |(track, device, from)| Command::DeviceSetKey {
                 track,
                 device: Ref::Position(device),
@@ -278,7 +284,7 @@ pub fn map_source() -> impl Strategy<Value = MapSource> {
 /// 割り当ての先。すべての種類が出る。
 pub fn map_target() -> impl Strategy<Value = MapTargetRef> {
     prop_oneof![
-        4 => (track(), set_param()).prop_map(|(track, (device, param, _))| {
+        4 => (host(), set_param()).prop_map(|(track, (device, param, _))| {
             MapTarget::DeviceParam { track, device, param }
         }),
         2 => (track(), any_value::<MixParam>())
@@ -325,7 +331,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         name.prop_map(|name| Command::TrackAdd { name }),
         (track()).prop_map(|track| Command::TrackRemove { track }),
         (track(), name).prop_map(|(track, name)| Command::TrackRename { track, name }),
-        (track(), 0usize..9, any_value::<DeviceKind>()).prop_map(|(track, position, kind)| {
+        (host(), 0usize..9, any_value::<DeviceKind>()).prop_map(|(track, position, kind)| {
             Command::DeviceInsert {
                 track,
                 position,
@@ -333,22 +339,22 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
             }
         }),
         insert_added(),
-        (track(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
-        (track(), device(), 0usize..9).prop_map(|(track, device, position)| {
+        (host(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
+        (host(), device(), 0usize..9).prop_map(|(track, device, position)| {
             Command::DeviceMove {
                 track,
                 device,
                 position,
             }
         }),
-        (track(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
+        (host(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
             Command::DeviceSetBypass {
                 track,
                 device,
                 bypassed,
             }
         }),
-        (track(), set_param()).prop_map(|(track, (device, param, value))| {
+        (host(), set_param()).prop_map(|(track, (device, param, value))| {
             Command::DeviceSetParam {
                 track,
                 device,
@@ -356,7 +362,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 value,
             }
         }),
-        (track(), device(), prop::option::weighted(0.8, track())).prop_map(
+        (host(), device(), prop::option::weighted(0.8, track())).prop_map(
             |(track, device, source)| Command::DeviceSetKey {
                 track,
                 device,

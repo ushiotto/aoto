@@ -1,5 +1,6 @@
 import { useMeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
+import { findHost } from "../logic/host";
 import type { View } from "../types";
 import { TrackPanel } from "./TrackPanel";
 import { PianoRoll } from "./PianoRoll";
@@ -10,13 +11,13 @@ interface Props {
   session: Session;
 }
 
-/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックの欄 (デバイスチェーンか、音の行き先)。 */
+/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
 export function Desk({ view, session }: Props) {
   const { selected, run, grasp, select, showChain } = session;
   const { project } = view;
   const meters = useMeterFeed();
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
-  const chained = project.tracks.find((track) => track.id === session.chain);
+  const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
     <div className="desk">
       <div className="stage">
@@ -24,7 +25,7 @@ export function Desk({ view, session }: Props) {
           view={view}
           selected={selected}
           meters={meters}
-          panel={chained ? { track: chained.id, face: session.face } : null}
+          panel={chained ? { host: chained.id, face: session.face } : null}
           run={run}
           select={select}
           showChain={showChain}
@@ -36,7 +37,7 @@ export function Desk({ view, session }: Props) {
           key={chained.id}
           view={view}
           face={session.face}
-          track={chained}
+          host={chained}
           audio={session.audio.status}
           assets={session.assets}
           meters={meters}

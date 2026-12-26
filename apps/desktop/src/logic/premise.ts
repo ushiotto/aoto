@@ -14,6 +14,7 @@ import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import {
   type Between,
+  hostIn,
   trackIn,
   trackThere,
   deviceThere,
@@ -42,8 +43,9 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_set_arm":
     case "track_stop":
     case "track_stop_now":
-    case "device_insert":
       return trackThere(command, between);
+    case "device_insert":
+      return hostIn(now, command.track) !== undefined;
     case "track_clear_sample":
       return trackThere(command, between) && sameSound(command, between);
     case "track_set_sample":

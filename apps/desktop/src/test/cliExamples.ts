@@ -11,6 +11,7 @@ export const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision
 /** 画面から選べる、割り当ての先の種類のすべて。 */
 const LEARNED: readonly ScreenTarget[] = [
   { type: "device_param", track: { id: 7 }, device: { id: 12 }, param: "cutoff_hz" },
+  { type: "device_param", track: "master", device: { id: 12 }, param: "lim_ceiling_db" },
   { type: "track_mix", track: { id: 7 }, param: "pan" },
   { type: "send_level", track: { id: 7 }, to: { id: 9 } },
   { type: "master_volume" },
@@ -215,6 +216,8 @@ export const DEVICE_CHAIN_EXAMPLES: Command[] = [
   { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
   { type: "device_insert", track: 1, position: 2, kind: "compressor" },
   { type: "device_insert", track: 2, position: 2, kind: "limiter" },
+  { type: "device_insert", track: "master", position: 1, kind: "limiter" },
+  { type: "device_set_param", track: "master", device: 1, param: "lim_ceiling_db", value: -1 },
   { type: "device_set_key", track: { id: 7 }, device: { id: 21 }, source: { id: 9 } },
   { type: "device_set_key", track: 1, device: 2, source: 3 },
   { type: "device_set_key", track: 1, device: 2, source: null },

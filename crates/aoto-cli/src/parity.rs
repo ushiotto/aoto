@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use aoto_app::{App, Document};
 use aoto_core::{
     BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots, Filter,
-    FollowDeed, FollowUnit, Generation, Instrument, LaunchMode, LaunchQuantize, MixParam, ParamId,
-    SatShape, Session,
+    FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchMode, LaunchQuantize, MixParam,
+    ParamId, SatShape, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
@@ -1666,62 +1666,62 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::tune(track, ParamId::CutoffHz, 800.0)),
         ok(Command::tune(track, ParamId::Resonance, 0.5)),
         ok(Command::DeviceInsert {
-            track,
+            track: track.into(),
             position: 2,
             kind: DeviceKind::Filter,
         }),
         ok(Command::DeviceMove {
-            track,
+            track: track.into(),
             device: 2.into(),
             position: 6,
         }),
         ok(Command::DeviceSetBypass {
-            track,
+            track: track.into(),
             device: 6.into(),
             bypassed: true,
         }),
         ok(Command::DeviceRemove {
-            track,
+            track: track.into(),
             device: 6.into(),
         }),
         ok(Command::DeviceInsert {
-            track,
+            track: track.into(),
             position: 2,
             kind: DeviceKind::Eq,
         }),
         ok(Command::DeviceSetParam {
-            track,
+            track: track.into(),
             device: 2.into(),
             param: ParamId::EqLowCut,
             value: BandSwitch::Enabled.into(),
         }),
         ok(Command::DeviceSetParam {
-            track,
+            track: track.into(),
             device: 2.into(),
             param: ParamId::EqBell1Db,
             value: (-7.5).into(),
         }),
         ok(Command::DeviceRemove {
-            track,
+            track: track.into(),
             device: 2.into(),
         }),
         ok(Command::DeviceInsert {
-            track,
+            track: track.into(),
             position: 2,
             kind: DeviceKind::Saturator,
         }),
         ok(Command::DeviceSetParam {
-            track,
+            track: track.into(),
             device: 2.into(),
             param: ParamId::SatShape,
             value: SatShape::Diode.into(),
         }),
         ok(Command::DeviceRemove {
-            track,
+            track: track.into(),
             device: 2.into(),
         }),
         no(Command::DeviceRemove {
-            track,
+            track: track.into(),
             device: 1.into(),
         }),
         ok(Command::TrackSetMix {
@@ -1760,27 +1760,27 @@ fn table() -> Vec<(Request, bool)> {
             group: Some(3.into()),
         }),
         ok(Command::DeviceInsert {
-            track,
+            track: track.into(),
             position: 2,
             kind: DeviceKind::Compressor,
         }),
         no(Command::DeviceSetKey {
-            track,
+            track: track.into(),
             device: 2.into(),
             source: Some(track),
         }),
         ok(Command::DeviceSetKey {
-            track,
+            track: track.into(),
             device: 2.into(),
             source: Some(2.into()),
         }),
         ok(Command::DeviceSetKey {
-            track,
+            track: track.into(),
             device: 2.into(),
             source: None,
         }),
         ok(Command::DeviceRemove {
-            track,
+            track: track.into(),
             device: 2.into(),
         }),
         ok(Command::SendSet {
@@ -1805,6 +1805,50 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::TrackSetOutput { track, group: None }),
         ok(Command::MasterSetVolume { volume_db: -3.0 }),
         no(Command::MasterSetVolume { volume_db: 7.0 }),
+        ok(Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Limiter,
+        }),
+        ok(Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Compressor,
+        }),
+        no(Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Instrument,
+        }),
+        ok(Command::DeviceSetParam {
+            track: Host::Master,
+            device: 2.into(),
+            param: ParamId::LimCeilingDb,
+            value: (-1.0).into(),
+        }),
+        ok(Command::DeviceSetKey {
+            track: Host::Master,
+            device: 1.into(),
+            source: Some(track),
+        }),
+        ok(Command::DeviceMove {
+            track: Host::Master,
+            device: 1.into(),
+            position: 2,
+        }),
+        ok(Command::DeviceSetBypass {
+            track: Host::Master,
+            device: 2.into(),
+            bypassed: true,
+        }),
+        ok(Command::DeviceRemove {
+            track: Host::Master,
+            device: 2.into(),
+        }),
+        no(Command::DeviceRemove {
+            track: Host::Master,
+            device: 2.into(),
+        }),
         ok(Command::SceneAdd {
             name: "Intro".to_owned(),
         }),

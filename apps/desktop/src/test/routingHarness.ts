@@ -19,7 +19,7 @@ export const ROUTED = project({
   ],
 });
 
-const idOf = (target: number | { id: number }) => (typeof target === "number" ? -1 : target.id);
+const idOf = (target: "master" | number | { id: number }) => (typeof target === "object" ? target.id : -1);
 
 /** `one` の一部を `change` にしたもの。 */
 const replaced = (one: Track, change: Partial<Track>): Track => ({ ...one, ...change });

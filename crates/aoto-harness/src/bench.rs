@@ -40,6 +40,7 @@ const ECHOING: &str = "all_strips_echoing";
 const KEYED: &str = "all_strips_keyed";
 const KEYED_TWICE: &str = "all_strips_keyed_twice";
 const KEYED_MOVING: &str = "all_strips_keyed_moving";
+const MASTERED: &str = "all_tracks_mastered";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
@@ -141,6 +142,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             KEYED,
             KEYED_TWICE,
             KEYED_MOVING,
+            MASTERED,
             SAMPLED,
             SAMPLED_HIGH,
             SAMPLED_FAST,
@@ -178,6 +180,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         ECHOING => Some(projects::all_strips_echoing()?),
         KEYED => Some(projects::all_strips_keyed(1)?),
         KEYED_TWICE | KEYED_MOVING => Some(projects::all_strips_keyed(2)?),
+        MASTERED => Some(projects::all_tracks_mastered()?),
         SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
@@ -215,9 +218,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
-        (BUSY | DEVICES | MOVING | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING, Mode::Full) => {
-            (98_304, 5)
-        }
+        (
+            BUSY | DEVICES | MOVING | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING | MASTERED,
+            Mode::Full,
+        ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
         (KEYED | KEYED_TWICE | KEYED_MOVING, Mode::Smoke) => (12_288, 1),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
@@ -981,6 +985,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_strips_keyed` は、上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサー (二乗平均、鍵のフィルター 2 つ) を挿したもの、\n  \
          `all_strips_keyed_twice` は、それを 2 つずつ (鍵の上限いっぱい)、`all_strips_keyed_moving` は、さらに、\n  \
          ブロックごとに計画を取り替え、しきい値を動かし続けるもの、\n  \
+         `all_tracks_mastered` は、`all_tracks_busy` のマスターに、リバーブ、コンプレッサー、リミッターを挿したもの、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \
          `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの、\n  \
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \

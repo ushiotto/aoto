@@ -82,6 +82,7 @@
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Group` | クリック | `group_add` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
@@ -205,6 +206,7 @@
 | Workspace › Desk › TrackPanel | button | `デバイスチェーンの面` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel | button | `行き先の面` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel | button | `トラックの欄を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel | button | `マスターの欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › Selector › Choice | combobox | `<track> 1 Source Instrument` | 選択 | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 2 Drive Drive` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 2 Drive Drive` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
