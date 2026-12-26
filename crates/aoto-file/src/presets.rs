@@ -98,10 +98,6 @@ impl PresetDevice {
     /// プロジェクトの `device` の設定。`sound` は、そのサンプラーの音。
     #[must_use]
     pub fn of(device: &Device, sound: Option<AssetSource>) -> Self {
-        let sound = sound.map(|sound| AssetSource {
-            name: sound_name(&sound.content),
-            ..sound
-        });
         let mut settings = DeviceSettings::default_of(device.kind());
         for param in device.kind().params() {
             if let Some(value) = device.settings.get(*param) {

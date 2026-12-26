@@ -375,9 +375,11 @@ fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
     }
     match request.class() {
         // 音声の設定が変わったことは、`audio_changed` で届く (状態が変わるたびに。画面の外からでも、ひとりでにでも)。
-        RequestClass::Read | RequestClass::Check | RequestClass::Settings => {}
         // ライブラリは文書の外で、画面にはまだ出ない。
-        RequestClass::Library => {}
+        RequestClass::Read
+        | RequestClass::Check
+        | RequestClass::Settings
+        | RequestClass::Library => {}
         RequestClass::Command(_) | RequestClass::Document => {
             let change = ExternalChange { view, request };
             if let Err(e) = handle.emit("external_change", change) {

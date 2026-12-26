@@ -468,10 +468,14 @@ fn a_sound_becomes_one_asset_and_a_refusal_adds_no_file() {
     edit(&mut app, Command::Redo);
     // サンプラーでない音源のプリセットを当てると、サンプルも外れる。
     run(&mut app, &load("factory:Acid Saw", voice));
-    assert!(project(&app)
+    let now = project(&app);
+    let own = now
         .tracks
         .iter()
-        .all(|own| own.sounds().count() == 0));
+        .find(|own| own.id == voice)
+        .expect("there");
+    // `Track::sounds` は、サンプラーのときだけ数えるので、設定そのものを見る。
+    assert_eq!(own.devices[0].settings.sample(), None);
 
     // 音がなくなったプリセットは、黙って無音にならず、断られる。
     std::fs::remove_dir_all(work.dir.join("library/sounds")).expect("remove");
@@ -556,6 +560,20 @@ fn a_load_never_lands_on_another_document_or_a_changed_chain() {
         );
         assert_eq!(app.document(), &before);
     }
+}
+
+/// 何も置き換えない読み込みも、位置は頼まれたときの並びのもの。並びが変わったら、違うところに挿さず、やめる。
+#[test]
+fn a_load_at_a_position_stops_when_the_devices_moved() {
+    let work = Workspace::new("moved");
+    let (mut app, works) = work.working();
+    run(&mut app, &load_at("factory:Wide Room", 1, Some(3), None));
+    let finished = works.recv().expect("work").run();
+    insert(&mut app, 1, 2, DeviceKind::Gain);
+    let before = project(&app);
+    let error = app.execute(finished).expect_err("stopped");
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Cancelled);
+    assert_eq!(project(&app), before);
 }
 
 /// ライブラリの仕事は、文書が替わっても続く。やめるのが間に合わなかったら、済んだと答える。

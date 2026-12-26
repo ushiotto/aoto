@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::Work;
+use aoto_app::{LibraryHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
@@ -33,6 +33,7 @@ impl Bench {
         std::fs::write(dir.join("kick.wav"), wav(1000)).expect("wav");
         let (state, _) = state();
         let (state, works) = state.with_jobs();
+        let state = state.with_library(Ok(LibraryHome::at(dir.join("library"))));
         let bench = Self { dir, state, works };
         // 音声ファイルの置き場所は、保存したファイルの隣。
         handle(&bench.state, &bench.save("song.aoto")).expect("save");
@@ -378,13 +379,7 @@ fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_docum
 /// プリセットの保存と読み込みは仕事になり、ライブラリに触るあいだ、アプリの錠は空いている。
 #[test]
 fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() {
-    let Bench { dir, state, works } = Bench::new("presets");
-    let home = aoto_app::LibraryHome::at(dir.join("library"));
-    let bench = Bench {
-        state: state.with_library(Ok(home)),
-        dir,
-        works,
-    };
+    let bench = Bench::new("presets");
     let save = Request::PresetSave {
         name: "Bass".to_owned(),
         track: 1.into(),
