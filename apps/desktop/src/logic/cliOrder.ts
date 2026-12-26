@@ -27,6 +27,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   track_set_mute: ["track", "muted"],
   track_set_solo: ["track", "soloed"],
   track_set_arm: ["track", "armed"],
+  track_set_monitor: ["track", "monitor"],
   master_set_volume: ["volume_db"],
   track_stop: ["track"],
   track_stop_now: ["track"],

@@ -43,10 +43,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
-use crate::envelope::Automated;
 use crate::ids::{ClipId, ClipRef, DeviceId, Revision, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
-use crate::overrides::{self, Override, Sounding};
+use crate::overrides::{self, Hand, Override, Sounding};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
 use crate::transport::TransportState;
@@ -322,7 +321,7 @@ impl Runtime {
     }
 
     /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、エンベロープは何も動かしていない。
-    pub(crate) fn take_over(&mut self, project: &Project, hands: &[(TrackId, Automated)]) {
+    pub(crate) fn take_over(&mut self, project: &Project, hands: &[Hand]) {
         if self.transport.playing() {
             overrides::take_over(&mut self.overrides, &self.sounding, project, hands);
         }

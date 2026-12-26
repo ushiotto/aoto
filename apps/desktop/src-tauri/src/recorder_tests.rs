@@ -21,6 +21,14 @@ use super::preferences::Preferences;
 use super::tests::handle;
 use super::{closing, tell_recording, AppState};
 
+/// 入力を聞くテスト。
+#[path = "listen_tests.rs"]
+mod listen;
+
+/// 聞いてよいのは、頼まれているあいだだけ。
+#[path = "consent_tests.rs"]
+mod consent;
+
 const ANY: Expected = Expected::NOTHING;
 const RATE: u64 = 48_000;
 /// 10 ミリ秒のフレーム数。
@@ -44,6 +52,7 @@ struct Studio {
 
 impl Drop for Studio {
     fn drop(&mut self) {
+        self.leave_the_input();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -152,16 +161,17 @@ impl Studio {
         self.blocks += 1;
     }
 
-    /// 両方のコールバックを、`frames` フレームで 1 度ずつ。
-    fn pump(&mut self, frames: usize) {
-        self.mock
-            .pump_out(frames, Speaker::leaves_at(self.now + OUT));
+    /// 両方のコールバックを、`frames` フレームで 1 度ずつ。スピーカーに出たものを返す。
+    fn pump(&mut self, frames: usize) -> Option<Vec<f32>> {
+        let speaker = Speaker::leaves_at(self.now + OUT);
+        let out = self.mock.pump_out(frames, speaker);
         let heard = self.now - IN;
         let data: Vec<f32> = (0..frames as u64)
             .flat_map(|frame| [sound_at(heard + frame * 1_000_000_000 / RATE), -0.5])
             .collect();
         self.mock.hear(&data, Microphone::reached_at(heard));
         self.now += frames as u64 * 1_000_000_000 / RATE;
+        out
     }
 
     /// `blocks` ブロック進める。50 ミリ秒ごとに、アプリの刻み。
@@ -1102,6 +1112,7 @@ fn the_callback_hands_its_side_of_a_recording_back_instead_of_dropping_it() {
         48_000,
         2,
         link,
+        crate::consent::Watch::default(),
     );
     let mut buffer = vec![0.0f32; BLOCK * 2];
     let mut call = || assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut buffer, None, None));

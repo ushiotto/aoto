@@ -476,6 +476,7 @@ impl Session {
             {
                 dropped.extend(self.project.left_behind((*track, *scene), *to_track));
             }
+            let hand = hand_of(&self.project, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
@@ -484,7 +485,10 @@ impl Session {
             };
             match applied {
                 Ok(planned) => {
-                    hands.extend(hand_of(&self.project, command));
+                    // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、触ったことにしない。
+                    hands.extend(
+                        hand.filter(|hand| commands.len() == 1 || hand.moved_in(&self.project)),
+                    );
                     changes.extend(planned);
                 }
                 Err(error) => {

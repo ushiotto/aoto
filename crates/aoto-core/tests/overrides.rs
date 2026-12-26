@@ -216,6 +216,12 @@ fn a_batch_overrides_what_it_turns_and_a_failed_one_nothing() {
     s.transact(&good, None, None).expect("batch");
     let both = [(1, id(&s, 1, PAN)), (1, id(&s, 1, VOLUME))];
     assert_eq!(shown(&s), both);
+    // 割り当てたつまみの 1 回しは、前に動かした先も、いまの値のまま並べて送る: 触ったのは、値の変わったほうだけ。
+    run(&mut s, &launch(1, 1));
+    settle(&mut s);
+    let turned = [turn(1, PAN, 0.1), turn(1, VOLUME, -4.0)];
+    s.transact(&turned, None, None).expect("batch");
+    assert_eq!(shown(&s), [(1, id(&s, 1, VOLUME))]);
 }
 
 #[test]

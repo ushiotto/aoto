@@ -40,6 +40,12 @@ const HEADER_BYTES: u64 = 4_096;
 pub struct Microphone(Instant);
 
 impl Microphone {
+    /// ホストの時計の時刻 (ナノ秒)。
+    #[must_use]
+    pub const fn nanos(self) -> u64 {
+        self.0.nanos
+    }
+
     /// バッファの頭のフレームがマイクに届いた時刻 (cpal の `capture`: デバイスの遅れを引いてあるもの)。
     #[must_use]
     pub const fn reached_at(nanos: u64) -> Self {
@@ -61,6 +67,12 @@ impl Microphone {
 pub struct Speaker(Instant);
 
 impl Speaker {
+    /// ホストの時計の時刻 (ナノ秒)。
+    #[must_use]
+    pub const fn nanos(self) -> u64 {
+        self.0.nanos
+    }
+
     /// バッファの頭のフレームがスピーカーから出る時刻 (cpal の `playback`: デバイスの遅れを足してあるもの)。
     #[must_use]
     pub const fn leaves_at(nanos: u64) -> Self {

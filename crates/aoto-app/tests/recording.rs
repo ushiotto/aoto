@@ -17,8 +17,8 @@ use std::time::Duration;
 use aoto_app::{App, AudioAsk, Document, Error, InputEnd, Scribe, Scribing, Sound, Work, Worker};
 use aoto_core::{Beats, Command, RecordEdge, SampleFrame, Session, TakeEnd, TakeTurn};
 use aoto_ipc::{
-    AudioRefusal, AudioRefusalReason, AudioReport, Expected, RecordState, Request, SlotRef,
-    StoredTakeState, TakeFate, View,
+    AudioRefusal, AudioRefusalReason, AudioReport, Expected, KeptReason, RecordState, Request,
+    SlotRef, StoredTakeState, TakeFate, View,
 };
 use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
@@ -398,7 +398,25 @@ fn fate(view: &View) -> &TakeFate {
 
 fn why(view: &View) -> &str {
     match fate(view) {
-        TakeFate::Kept { why } => why,
+        TakeFate::Kept { why, .. } => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// 残した種類と、入れるはずだったトラックとシーンの名前。
+fn kept(view: &View) -> (KeptReason, &str, &str) {
+    match fate(view) {
+        TakeFate::Kept {
+            reason,
+            track,
+            scene,
+            next,
+            ..
+        } => {
+            let take = &view.take.as_ref().expect("a result").take;
+            assert!(next.contains(&format!("take-recover {take} ")), "{next}");
+            (*reason, track, scene)
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -484,7 +502,12 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
         Err(Error::TakeInUse { .. })
     ));
     desk.end(TakeEnd::Asked);
-    // 録っているあいだに、同じスロットに別の音を置く。
+    // 録っているあいだに名前を変えて、同じスロットに別の音を置く。
+    let track = desk.track.into();
+    desk.edit(Command::TrackRename {
+        track,
+        name: "Vocal".to_owned(),
+    });
     let wav = desk.folder.0.join("kick.wav");
     std::fs::write(&wav, kick()).expect("wav");
     let slot = desk.slot();
@@ -494,7 +517,7 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
         expected: ANY,
     });
     let view = desk.deliver();
-    assert!(why(&view).contains("take-recover"), "{}", why(&view));
+    assert_eq!(kept(&view), (KeptReason::SlotTaken, "Vocal", "A"));
     assert_eq!(view.project, filled.project, "置いたクリップは、そのまま");
     assert_eq!(desk.take(), (take.clone(), StoredTakeState::Finished));
     let request = desk.recover(&take, 2);
@@ -528,7 +551,7 @@ fn a_track_that_was_deleted_while_recording_leaves_the_take_and_the_recording_st
     desk.end(TakeEnd::Asked);
     let view = desk.deliver();
     assert!(view.recording.is_none() && view.project.assets.is_empty());
-    assert_ne!(why(&view), "");
+    assert_eq!(kept(&view), (KeptReason::TrackGone, "Voice", "A"));
     assert_eq!(desk.take().1, StoredTakeState::Finished);
     // 同じ場所に別のトラックがあっても、そこには入らない。
     desk.edit(Command::Undo);
@@ -545,7 +568,7 @@ fn another_document_never_receives_the_take_even_when_it_has_the_same_slot() {
     assert_eq!(desk.state(), Some(RecordState::Recording));
     desk.end(TakeEnd::DocumentReplaced);
     let view = desk.deliver();
-    assert!(why(&view).contains("another project"), "{}", why(&view));
+    assert_eq!(kept(&view), (KeptReason::OtherDocument, "Voice", "A"));
     assert!(view.project.assets.is_empty() && !desk.filled());
     let end = view.take.expect("take").summary.expect("summary").end;
     assert_eq!(end, TakeEnd::DocumentReplaced);
@@ -768,11 +791,11 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
             expected: ANY,
         });
     };
-    for (name, act) in [
-        ("cancel", cancel),
-        ("remove", remove),
-        ("replace", replace),
-        ("quit", quit),
+    for (name, act, reason) in [
+        ("cancel", cancel, KeptReason::Cancelled),
+        ("remove", remove, KeptReason::TrackGone),
+        ("replace", replace, KeptReason::OtherDocument),
+        ("quit", quit, KeptReason::Quitting),
     ] {
         let mut desk = Desk::new(Jobs::ByHand);
         desk.begin();
@@ -789,7 +812,7 @@ fn while_the_take_is_put_in_every_way_to_lose_the_slot_keeps_the_take() {
         let view = desk.show();
         // 行き先が決まったことは、番号で分かる: 同じ番号のものは、画面では、録音が進んだだけに見える。
         assert!(view.sequence > before, "{name}");
-        assert!(why(&view).contains(&take), "{name}");
+        assert_eq!(kept(&view).0, reason, "{name}");
         assert!(view.recording.is_none(), "{name}");
         assert!(view.project.assets.is_empty(), "{name}");
         desk.app.resume();
@@ -847,7 +870,7 @@ fn a_clip_moved_around_a_recording_is_never_replaced_and_never_costs_the_take() 
                 clips.flatten().count()
             };
             if into_the_slot {
-                assert!(why(&view).contains(&take), "{name}");
+                assert_eq!(kept(&view).0, KeptReason::SlotTaken, "{name}");
                 assert_eq!((clips(&view), view.project.assets.len()), (1, 1), "{name}");
                 assert_eq!(desk.take().1, StoredTakeState::Finished, "{name}");
                 let recover = desk.recover(&take, 2);

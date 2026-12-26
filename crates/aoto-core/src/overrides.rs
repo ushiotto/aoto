@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Command;
 use crate::envelope::{Automated, EnvelopeTarget};
 use crate::ids::{ClipId, Host, TrackId};
+use crate::parameters::ParamValue;
 use crate::project::Project;
 use crate::runtime::LaunchReport;
 
@@ -40,8 +41,28 @@ pub(crate) struct Sounding {
     pub(crate) clip: ClipId,
 }
 
-/// `command` が手で動かした値。エンベロープの先になる値の書き換えでなければ `None`。`project` は、`command` のあとのもの。
-pub(crate) fn hand_of(project: &Project, command: &Command) -> Option<(TrackId, Automated)> {
+/// 手が触る値と、その前の値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hand {
+    track: TrackId,
+    target: Automated,
+    before: ParamValue,
+}
+
+impl Hand {
+    /// `project` での値が、触る前と違うか。
+    pub(crate) fn moved_in(&self, project: &Project) -> bool {
+        stored(project, self.track, self.target) != Some(self.before)
+    }
+}
+
+fn stored(project: &Project, track: TrackId, target: Automated) -> Option<ParamValue> {
+    let mut tracks = project.tracks.iter();
+    tracks.find(|own| own.id == track)?.stored(target)
+}
+
+/// `command` が書く、エンベロープの先になる値。そうでなければ `None`。`project` は、`command` の前のもの。
+pub(crate) fn hand_of(project: &Project, command: &Command) -> Option<Hand> {
     let (track, target) = match *command {
         Command::DeviceSetParam {
             track: Host::Track(track),
@@ -54,7 +75,13 @@ pub(crate) fn hand_of(project: &Project, command: &Command) -> Option<(TrackId, 
         _ => return None,
     };
     let target = project.envelope_target(track, target).ok()?;
-    Some((project.track(track).ok()?.id, target))
+    let track = project.track(track).ok()?.id;
+    let before = stored(project, track, target)?;
+    Some(Hand {
+        track,
+        target,
+        before,
+    })
 }
 
 /// 手が `hands` を動かした。鳴っているクリップのエンベロープが動かしていたものを、上書きにする。
@@ -62,9 +89,9 @@ pub(crate) fn take_over(
     overrides: &mut Vec<Override>,
     sounding: &[Sounding],
     project: &Project,
-    hands: &[(TrackId, Automated)],
+    hands: &[Hand],
 ) {
-    for &(track, target) in hands {
+    for &Hand { track, target, .. } in hands {
         let Some(playing) = sounding.iter().find(|own| own.track == track) else {
             continue;
         };

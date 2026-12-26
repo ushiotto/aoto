@@ -15,7 +15,7 @@ async function expectInReach(control: Locator) {
 }
 
 test("the longest warning, the takes and the question stay in reach with every drawer open", async ({ page }) => {
-  await open(page, SCRIPTS.demo, { path: null, audio: "running", dialogs: "takes" });
+  await open(page, SCRIPTS.demo, { path: null, audio: "deaf", dialogs: "takes_monitored" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("パンチの範囲").click();
   await page.locator("main.session").focus();
@@ -28,6 +28,10 @@ test("the longest warning, the takes and the question stay in reach with every d
   await expect(result.getByRole("status")).toBeInViewport(whole);
   for (const words of ["無音", "欠け 1 か所", "知らせ 3 回", "空いているスロットに入れられます"])
     await expect(result.getByRole("status")).toContainText(words);
+  // モニターの帯も、いちばん長い知らせを出している。
+  const monitor = page.getByRole("region", { name: "入力を聞く" });
+  await expect(monitor.getByRole("status")).toBeInViewport(whole);
+  await expectInReach(button("入力を聞く"));
   await expectInReach(button("録ったテイクの一覧"));
   await expectInReach(button("録音の結果を片づける"));
   await expectInReach(page.locator(".roll").getByRole("button", { name: "録音", exact: true }));

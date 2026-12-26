@@ -9,8 +9,8 @@
 mod sampler_support;
 
 use aoto_core::{
-    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, ParamId,
-    SongPosition,
+    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Monitor,
+    ParamId, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
@@ -1492,5 +1492,125 @@ proptest! {
         let _ = render(&mut whole, &studio.plan(), 1_000);
         let rest = render(&mut whole, &studio.plan(), 1_000);
         prop_assert!(rest.iter().all(|frame| *frame == [0.0; 2]));
+    }
+}
+
+/// 値がいつも 0.5 の入力を聞きながら 0.1 秒鳴らした、終わりの大きさ。
+fn level_heard(engine: &mut Engine, plan: &RenderPlan) -> f32 {
+    let mut out = vec![0.0; 9_600];
+    engine.render_heard(plan, &[], &vec![[0.5; 2]; 4_800], &mut out);
+    out[9_598]
+}
+
+/// `auto` は、このトラックのクリップが鳴り出したら、クリップだけにする。止めたら、また聞く。`in` は、足し続ける。
+#[test]
+fn auto_gives_way_to_a_clip_of_the_track_and_in_adds_to_it() {
+    for monitor in [Monitor::Auto, Monitor::In] {
+        let mut studio = Studio::new(4.0, &[]);
+        studio.run(&[Command::AudioTrackAdd {
+            name: "Mic".to_owned(),
+        }]);
+        let track = studio.session.project().tracks.len();
+        let asset = studio.add(sound(SR, &[vec![0.25; SR as usize * 4]]));
+        studio.run(&[
+            Command::TrackSetArm {
+                track: track.into(),
+                armed: true,
+            },
+            Command::TrackSetMonitor {
+                track: track.into(),
+                monitor,
+            },
+        ]);
+        let scene = studio.session.project().scenes.len();
+        studio.run(&[Command::ClipSetAudio {
+            track: track.into(),
+            scene: scene.into(),
+            asset: asset.into(),
+            name: None,
+        }]);
+        let mut engine = Engine::new(SR);
+        assert_eq!(level_heard(&mut engine, &studio.plan()), 0.5);
+        studio.run(&[Command::ClipLaunch {
+            track: track.into(),
+            scene: scene.into(),
+        }]);
+        let playing = level_heard(&mut engine, &studio.plan());
+        let wanted = if monitor == Monitor::Auto { 0.25 } else { 0.75 };
+        assert!((playing - wanted).abs() < 1e-6, "{monitor}: {playing}");
+        studio.run(&[Command::TransportStop]);
+        let stopped = level_heard(&mut engine, &studio.plan());
+        assert!((stopped - 0.5).abs() < 1e-6, "{monitor}: {stopped}");
+    }
+}
+
+/// `auto` が替わるのは、クリップが鳴り出す・止まる境界のフレームちょうどで、ブロックの切り方によらない: 起動を待つあいだ、
+/// カウントインのあいだは聞こえ、ほかの録音待ちのトラックには響かない。録音のパンチはクリップを鳴らさないので、変わらない。
+#[test]
+fn auto_changes_exactly_on_the_boundaries_of_the_clip() {
+    const BAR: usize = 2 * SR as usize;
+    // 門が動ききるまで (5 ミリ秒)。
+    const RAMP: usize = 240;
+    let armed = |track: usize| {
+        [
+            Command::TrackSetArm {
+                track: track.into(),
+                armed: true,
+            },
+            Command::TrackSetMonitor {
+                track: track.into(),
+                monitor: Monitor::Auto,
+            },
+        ]
+    };
+    for count_in in [0, 1] {
+        for block in [64, 480, 1_000] {
+            let mut studio = with_clip(sound(SR, &[vec![0.125; SR as usize * 9]]), 16.0);
+            studio.run(&armed(TRACK));
+            studio.run(&[
+                Command::AudioTrackAdd {
+                    name: "Other".to_owned(),
+                },
+                Command::CountInSet { bars: count_in },
+                Command::TempoSet { bpm: 120.0 },
+            ]);
+            studio.run(&armed(TRACK + 1));
+            let mut engine = Engine::new(SR);
+            let mut heard = Vec::new();
+            let mut roll = |studio: &Studio, frames: usize| {
+                let plan = studio.plan();
+                for start in (0..frames).step_by(block) {
+                    let frames = block.min(frames - start);
+                    let mut out = vec![0.0; frames * STEREO];
+                    engine.render_heard(&plan, &[], &vec![[0.25; 2]; frames], &mut out);
+                    heard.extend(out.iter().step_by(STEREO).copied());
+                }
+            };
+            studio.run(&[Command::TransportStart]);
+            roll(&studio, 10_000);
+            studio.run(&[launch(1)]);
+            let lead = usize::from(count_in) * BAR;
+            roll(&studio, lead + BAR + 20_000 - 10_000);
+            studio.run(&[Command::TrackStop {
+                track: TRACK.into(),
+            }]);
+            roll(&studio, 2 * BAR);
+            // 起動の境界は、待っていた小節の頭 (カウントインのあいだに頼めば、その終わり)。聞こえる 0.25 が 2 本 → 1 本と
+            // クリップの 0.125 → また 2 本。
+            let edges = [BAR, lead + 2 * BAR];
+            let levels = [
+                // カウントインのクリックが鳴り終わったところから。
+                (&heard[edges[0] - 2_000..edges[0]], 0.5),
+                (&heard[edges[0] + RAMP..edges[1]], 0.375),
+                (&heard[edges[1] + RAMP..], 0.5),
+            ];
+            for (heard, wanted) in levels {
+                let steady = heard.iter().all(|it| (it - wanted).abs() < 1e-6);
+                assert!(steady, "{count_in} {block}: {wanted}");
+            }
+            for edge in edges {
+                assert!(heard[edge] != heard[edge - 1], "{count_in} {block}: {edge}");
+            }
+        }
     }
 }

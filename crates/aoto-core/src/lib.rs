@@ -71,7 +71,7 @@ pub use mapping::{
     Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS, PRESSED_FROM,
 };
 pub use midi::{MidiMessage, MidiParser};
-pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Strip};
+pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use overrides::Override;
 pub use parameters::{

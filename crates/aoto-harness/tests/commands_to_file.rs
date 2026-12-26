@@ -134,6 +134,7 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::TrackSetMute { .. }
                 | Command::TrackSetSolo { .. }
                 | Command::TrackSetArm { .. }
+                | Command::TrackSetMonitor { .. }
                 | Command::MasterSetVolume { .. }
                 | Command::AssetAdd { .. }
                 | Command::AssetRemove { .. }

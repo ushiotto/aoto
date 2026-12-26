@@ -17,7 +17,7 @@ import {
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { recordingBecomes, tellRecording } from "./recordingHarness";
-import { filled, openEmptySlot, recording, studio, TAKE, takeResult } from "./recordingScene";
+import { kept, filled, openEmptySlot, recording, studio, TAKE, takeResult } from "./recordingScene";
 
 vi.mock(import("../api"));
 
@@ -112,7 +112,7 @@ test("undo, another document and closing while recording leave the recording to 
   });
   expect(bar()?.textContent).toContain("前の文書のスロット");
   expect(button("Voice シーン2 空").className).not.toContain("recording");
-  recordingBecomes({ take: takeResult({ fate: { state: "kept", why: "another project was opened" } }) });
+  recordingBecomes({ take: takeResult({ fate: kept("other_document") }) });
   expect(result()?.textContent).toContain("テイクとして残しました");
   // 閉じる依頼は、録音のために変えない (アプリが、録れたところまでをテイクに残す)。
   recordingBecomes({ recording: recording({ document: NEXT_DOC }) });

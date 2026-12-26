@@ -13,6 +13,7 @@ mod audio_input;
 #[cfg(test)]
 mod audio_tests;
 mod closing;
+mod consent;
 mod deck;
 #[cfg(test)]
 mod deck_tests;
