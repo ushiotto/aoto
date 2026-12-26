@@ -49,10 +49,12 @@ use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
-    AssetCheck, AssetFolder, Belief, Files, Held, Identity, Progress, Target, LOCK_WAIT,
+    AssetCheck, AssetFolder, Belief, Files, Held, Identity, LibraryHome, Progress, Target,
+    LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request};
+use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request};
 
+use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
@@ -136,6 +138,17 @@ pub(crate) enum Plan {
         takes: Takes,
         take: String,
     },
+    /// 利用者のライブラリを読み書きする。プロジェクトには触らないので、書くのも、ここで済ませる。
+    Library {
+        home: LibraryHome,
+        act: Act,
+    },
+    /// プリセットを読んで、要る音を写す。
+    Preset {
+        home: LibraryHome,
+        name: String,
+        folder: Option<AssetFolder>,
+    },
     /// 置いてあるテイクの記録を、すべて読む。
     ListTakes {
         takes: Takes,
@@ -153,6 +166,8 @@ pub(crate) enum Prepared {
     Restore(Restorable<Disk>),
     Take(Box<TakeReady>),
     Takes(Listing),
+    Library(Box<PresetReport>),
+    Preset(Box<PresetReady>),
 }
 
 /// 取り込む準備のできたテイク。
@@ -286,6 +301,10 @@ impl Plan {
                     hold,
                 }))
             }
+            Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
+            Self::Preset { home, name, folder } => {
+                Prepared::Preset(Box::new(fetch(&home, &name, folder.as_ref(), task)?))
+            }
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
@@ -311,6 +330,12 @@ pub(crate) enum Commit {
         slot: (TrackId, SceneId),
     },
     ListTakes,
+    /// 済んだことを答えるだけ。
+    Library,
+    Preset {
+        name: String,
+        spot: Spot,
+    },
     Locate {
         asset: AssetId,
         wanted: Identity,
@@ -339,6 +364,8 @@ impl Commit {
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
+            Self::Library => JobKind::Library,
+            Self::Preset { .. } => JobKind::Preset,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
             Self::Verify => JobKind::Verify,
@@ -366,6 +393,8 @@ pub enum Stopped {
     Retargeted,
     #[error("the slot it was for is no longer an empty slot, so nothing was put into it")]
     SlotLost,
+    #[error("the device chain it was for was changed or removed, so the preset was not loaded")]
+    ChainChanged,
     #[error("the app is quitting")]
     Quitting,
 }

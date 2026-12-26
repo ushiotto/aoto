@@ -1,0 +1,99 @@
+//! 利用者のライブラリ: プリセットの一覧と、プリセットの依頼がしたこと。
+//!
+//! ここにあるのは型だけ。ファイルの読み書きは `aoto_file::library`、プロジェクトへの当て方は `aoto_app::presets`。
+
+use aoto_core::DeviceKind;
+use serde::{Deserialize, Serialize};
+
+use crate::AssetFile;
+
+/// プリセットの依頼 (`preset_*` と `library_set`) への答え。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PresetReport {
+    /// ライブラリのフォルダ。まだなくてもよい (初めて保存するときに作る)。
+    pub folder: String,
+    /// `preset_list` の答え。aoto に入っているものが先で、そのあとは名前の順。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub presets: Option<Vec<PresetEntry>>,
+    /// 多すぎるので、並べなかった数。0 なら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub omitted: u32,
+    /// 何をしたか。`preset_list` の答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub done: Option<PresetDone>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde が、参照を渡す関数を求める"
+)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// 並べたプリセット 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PresetEntry {
+    /// `preset_load` などに、そのまま書く名前。`factory:` で始まるものは、aoto に入っているもの。
+    pub name: String,
+    pub state: PresetState,
+    /// チェーン 1 本か (偽なら、デバイス 1 つ)。読めなければ偽。
+    pub chain: bool,
+    /// 入っているデバイス。チェーンの順。
+    pub devices: Vec<DeviceKind>,
+    /// サンプラーの音の名前。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sound: Option<String>,
+    /// 使えないなら、その理由。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
+}
+
+/// プリセットを使えるか。使えないものは、読み込みも、置き換えも、名前の変更も、消すのも断る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PresetState {
+    Ready,
+    /// 新しい aoto が書いたもの。
+    Newer,
+    Unreadable,
+    /// 読めるが、音がライブラリにない。読み込みだけを断る。
+    SoundMissing,
+}
+
+/// プリセットの依頼がしたこと。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "did", rename_all = "snake_case")]
+pub enum PresetDone {
+    Saved {
+        name: String,
+        /// コンプレッサーの鍵 (ほかのトラック) は入れなかった。
+        key_left_out: bool,
+    },
+    Loaded {
+        name: String,
+        /// 保存したときに、入れなかった鍵がある。要るなら `device-set-key` で付ける。
+        key_left_out: bool,
+    },
+    Renamed {
+        from: String,
+        to: String,
+    },
+    Deleted {
+        name: String,
+        /// 使うプリセットがもうない音 (ライブラリの `sounds/` の中)。消さずに残してある。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        unused_sound: Option<AssetFile>,
+    },
+    FolderSet,
+}

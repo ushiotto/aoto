@@ -195,7 +195,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
     // 文書そのものと、その音声ファイルすべてについてのもの。録音とテイクは、どれのことかをアプリが確かめる
-    // (進んでいる録音は 1 つだけで、テイクの名前は使い回さない)。
+    // (進んでいる録音は 1 つだけで、テイクの名前は使い回さない)。プリセットも、当てる先とライブラリの中身は、アプリが確かめる。
     case "new":
     case "open":
     case "save":
@@ -207,6 +207,11 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "asset_collect":
     case "record_stop":
     case "take_discard":
+    case "preset_save":
+    case "preset_load":
+    case "preset_rename":
+    case "preset_delete":
+    case "library_set":
       return null;
     default:
       return aim satisfies never;

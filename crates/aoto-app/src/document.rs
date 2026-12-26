@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
-use aoto_file::{Belief, FileError, Files, Identity, LeftFile, Target, LOCK_WAIT};
+use aoto_file::{Belief, FileError, Files, Identity, LeftFile, LibraryHome, Target, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 use aoto_pcm::Samples;
 
@@ -343,6 +343,8 @@ impl Document {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectFile {
     path: PathBuf,
+    /// プリセットの依頼が使うライブラリ。
+    library: Result<LibraryHome, String>,
 }
 
 impl ProjectFile {
@@ -356,7 +358,18 @@ impl ProjectFile {
                 .unwrap_or(absolute),
             _ => absolute,
         };
-        Self { path }
+        let library = Err(crate::NO_LIBRARY.to_owned());
+        Self { path, library }
+    }
+
+    /// 利用者のライブラリの場所を教える。[`crate::App::with_library`] と同じ。
+    #[must_use]
+    pub fn with_library(self, library: Result<LibraryHome, String>) -> Self {
+        Self { library, ..self }
+    }
+
+    pub(crate) fn library(&self) -> Result<LibraryHome, String> {
+        self.library.clone()
     }
 
     /// 決めた場所。読み書きは、ここに対して行う。

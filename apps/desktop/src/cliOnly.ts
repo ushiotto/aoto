@@ -10,6 +10,9 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 録音の画面 (始める・終える、パンチの範囲、テイクの一覧、入力の選択) は、録音の操作の次の PR でまとめて足す。 */
 const RECORD_UI =
   "recording gets its screen in the next PR of #44 (いまは CLI から: 始める・終える・テイク・パンチの範囲)";
+/** ライブラリ (プリセットと、そのフォルダ)。画面のブラウザから使う。 */
+const LIBRARY_UI =
+  "the browser on the screen arrives with R27-B of #42 (いまは CLI から: プリセットの保存・一覧・読み込み)";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   punch_set: RECORD_UI,
@@ -42,6 +45,12 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   take_list: RECORD_UI,
   take_recover: RECORD_UI,
   take_discard: RECORD_UI,
+  preset_save: LIBRARY_UI,
+  preset_list: LIBRARY_UI,
+  preset_load: LIBRARY_UI,
+  preset_rename: LIBRARY_UI,
+  preset_delete: LIBRARY_UI,
+  library_set: LIBRARY_UI,
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   meters:

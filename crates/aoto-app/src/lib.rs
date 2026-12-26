@@ -120,6 +120,7 @@
 
 mod document;
 mod jobs;
+mod presets;
 mod recording;
 mod recovery;
 mod samples;
@@ -134,8 +135,10 @@ use aoto_core::{
     MidiMessage, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
+use aoto_file::library::{LibraryError, PresetName};
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::takes::{About, Hold, TakeError, Takes, TAKE_VERSION};
+pub use aoto_file::LibraryHome;
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Held, Identity, LeftFile,
     Progress, Quarantined, References, Target, Unused, UnusedFile,
@@ -143,7 +146,7 @@ use aoto_file::{
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
-    LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
+    LeftBehind, MidiInputs, Playhead, PlayheadChange, PresetReport, Protection, ProtectionChange,
     QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
     SampleOutline, SlotRef, TakeList, View,
 };
@@ -152,6 +155,8 @@ use aoto_recording::{Husk, Reel};
 pub use document::{file_document, Document, ProjectFile};
 use jobs::{Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
+pub use presets::Misfit;
+use presets::{Act, Spot};
 use recording::{Aim, Life, Recordings};
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
@@ -259,6 +264,13 @@ pub enum Error {
     UnknownTake { take: String },
     #[error("take {take} has no sound in it: it was stopped before anything reached the disk")]
     EmptyTake { take: String },
+    /// ライブラリの場所を決められないので、プリセットを扱えない。
+    #[error("the library cannot be used: {0}")]
+    NoLibrary(String),
+    #[error(transparent)]
+    Library(LibraryError),
+    #[error("the preset {name:?} does not fit there: {why}. Nothing was changed")]
+    PresetMisfit { name: String, why: Misfit },
     /// 終わった仕事が通らなかった理由 (尋ねるたびに、同じものを返す)。
     #[error(transparent)]
     Job(Arc<Error>),
@@ -305,6 +317,7 @@ impl Error {
             }
             Self::File(error) => error.written().is_some(),
             Self::Take(TakeError::Unfinished { .. }) => true,
+            Self::Library(error) => error.is_done(),
             _ => false,
         }
     }
@@ -491,6 +504,8 @@ pub struct App {
     library: Library,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
+    /// 利用者のライブラリ (プリセット) がどこにあるか。渡されていなければ、使わない理由。
+    home: Result<LibraryHome, String>,
 }
 
 /// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
@@ -502,6 +517,8 @@ struct AssetWork {
     of: Option<Box<ResultOf>>,
     /// `take-list` の答え。
     takes: Option<Box<TakeList>>,
+    /// プリセットの依頼の答え。
+    presets: Option<Box<PresetReport>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
@@ -559,6 +576,9 @@ enum Begun {
 
 /// [`App::new`] で作ったアプリが、編集を書き留めない理由。
 const NO_RECOVERY_FOLDER: &str = "this aoto was started without a recovery folder";
+
+/// [`App::with_library`] を呼んでいないアプリが、プリセットを扱わない理由。
+const NO_LIBRARY: &str = "this aoto was started without one";
 
 impl App {
     /// `session` を、まだ保存していない文書として開いた状態から始める。
@@ -672,6 +692,7 @@ impl App {
             recovery_area: None,
             library: Library::new(),
             recordings: Recordings::new(),
+            home: Err(NO_LIBRARY.to_owned()),
         };
         app.hold_assets();
         app.sound.publish(&app.document);
@@ -682,6 +703,14 @@ impl App {
     #[must_use]
     pub fn with_worker(mut self, worker: impl Worker + 'static) -> Self {
         self.jobs.worker = Some(Box::new(worker));
+        self
+    }
+
+    /// 利用者のライブラリの場所を教える (決められなかったのなら、その理由)。教えていないアプリは、プリセットの依頼を断る:
+    /// テストが、利用者の本物のフォルダに触ることはない。
+    #[must_use]
+    pub fn with_library(mut self, home: Result<LibraryHome, String>) -> Self {
+        self.home = home;
         self
     }
 
@@ -877,6 +906,7 @@ impl App {
             recording: self.recordings.shown(),
             take: self.recordings.newest().cloned().map(Box::new),
             takes: None,
+            presets: None,
         }
     }
 
@@ -1088,6 +1118,69 @@ impl App {
         self.begin(request, commit, plan)
     }
 
+    /// 利用者のライブラリを読み書きする仕事を始める。
+    fn shelve(
+        &mut self,
+        request: &Request,
+        act: impl FnOnce(&Self) -> Result<Act, Error>,
+    ) -> Result<Begun, Error> {
+        let home = self.home.clone().map_err(Error::NoLibrary)?;
+        let act = act(self)?;
+        let begun = self.begin(request, Commit::Library, Plan::Library { home, act });
+        begun.map_err(|error| self.applied_but_not_durable(error))
+    }
+
+    /// プリセットを当てる仕事を始める。
+    fn load_preset(&mut self, request: &Request, name: &str, spot: Spot) -> Result<Begun, Error> {
+        let home = self.home.clone().map_err(Error::NoLibrary)?;
+        let name = name.to_owned();
+        let commit = Commit::Preset {
+            name: name.clone(),
+            spot,
+        };
+        let folder = self.asset_folder().ok();
+        self.begin(request, commit, Plan::Preset { home, name, folder })
+    }
+
+    /// 読んだプリセットを、編集として当てる。
+    fn apply_preset(
+        &mut self,
+        name: String,
+        spot: &Spot,
+        ready: presets::PresetReady,
+    ) -> Result<PresetReport, Error> {
+        let presets::PresetReady {
+            preset,
+            sound,
+            report,
+        } = ready;
+        let (source, copied) = sound.unzip();
+        let session = self.document.session();
+        let edits = presets::edits(session.project(), spot, &preset, source.as_ref());
+        let refused = |why| Error::PresetMisfit {
+            name: name.clone(),
+            why,
+        };
+        let edits = edits.map_err(refused)?;
+        let misfit = |error| match error {
+            Error::Command(error) => refused(Misfit::Refused(presets::plainly(error))),
+            other => other,
+        };
+        if let Some(copied) = copied {
+            // 断られるなら、音のファイルを置く前に。
+            if !edits.is_empty() {
+                let trial = session.clone().transact(&edits, None, None);
+                trial.map_err(Error::from).map_err(misfit)?;
+            }
+            copied.commit(&self.asset_folder()?)?;
+        }
+        // もう同じ設定なら、Undo の段を増やさない。
+        if !edits.is_empty() {
+            self.edit_together(edits).map_err(misfit)?;
+        }
+        Ok(report)
+    }
+
     /// 使っている音声ファイルの中身を、すべて確かめる仕事を始める。
     fn verify(&mut self, request: &Request) -> Result<Begun, Error> {
         let contents = aoto_file::used_now(self.document.session());
@@ -1184,7 +1277,10 @@ impl App {
     ///
     /// やめた仕事なら、準備したものを手放すだけ (書きかけが消える)。
     fn commit(&mut self, running: Running, finished: Finished) -> Result<AssetWork, Error> {
-        if let Some(why) = running.stopped {
+        // ライブラリの仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
+        let done = matches!(running.commit, Commit::Library)
+            && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
+        if let Some(why) = running.stopped.filter(|_| !done) {
             return Err(Error::Cancelled { why });
         }
         let prepared = finished.outcome?;
@@ -1232,6 +1328,11 @@ impl App {
                 }
                 self.edit_together(edits)?;
                 self.took(&take, hold, slot);
+            }
+            (Commit::Library, Prepared::Library(report)) => work.presets = Some(report),
+            (Commit::Preset { name, spot }, Prepared::Preset(ready)) => {
+                let report = self.apply_preset(name, &spot, *ready)?;
+                work.presets = Some(Box::new(report));
             }
             (Commit::ListTakes, Prepared::Takes(listing)) => {
                 work.takes = Some(Box::new(self.recordings.listed(listing)));
@@ -1595,11 +1696,12 @@ impl App {
                 let empty = project.empty_audio_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
             }
+            Commit::Preset { spot, .. } => spot.overtaken(project),
             _ => None,
         };
         let why = if quitting {
             Stopped::Quitting
-        } else if matches!(running.commit, Commit::ListTakes) {
+        } else if matches!(running.commit, Commit::ListTakes | Commit::Library) {
             // 文書のことではない。
             return;
         } else if document.id() != running.document {
@@ -1860,6 +1962,7 @@ impl App {
             job: view.job,
             sample_outline: view.sample_outline,
             takes: view.takes,
+            presets: view.presets,
             ..self.view()
         }
     }
@@ -2113,6 +2216,61 @@ impl App {
                     return Err(self.applied_but_not_durable(error));
                 }
             }
+            Request::PresetList => {
+                self.may_begin(aoto_ipc::Expected::NOTHING)?;
+                begun = self.shelve(request, |_| Ok(Act::List))?;
+            }
+            Request::PresetSave {
+                name,
+                track,
+                device,
+                overwrite,
+                expected,
+            } => {
+                self.may_begin(*expected)?;
+                let act = |app: &Self| {
+                    let project = app.document.session().project();
+                    Ok(Act::Save {
+                        name: PresetName::new(name)?,
+                        preset: Box::new(presets::snapshot(project, *track, *device)?),
+                        overwrite: *overwrite,
+                        from: app.asset_folder().ok(),
+                    })
+                };
+                begun = self.shelve(request, act)?;
+            }
+            Request::PresetLoad {
+                name,
+                track,
+                position,
+                replaces,
+                expected,
+            } => {
+                self.may_begin(*expected)?;
+                let project = self.document.session().project();
+                let spot = Spot::find(project, *track, *position, *replaces)?;
+                begun = self.load_preset(request, name, spot)?;
+            }
+            Request::PresetRename { from, to, expected } => {
+                self.may_begin(*expected)?;
+                let act = |_: &Self| {
+                    let (from, to) = (PresetName::new(from)?, PresetName::new(to)?);
+                    Ok(Act::Rename { from, to })
+                };
+                begun = self.shelve(request, act)?;
+            }
+            Request::PresetDelete { name, expected } => {
+                self.may_begin(*expected)?;
+                let act = |_: &Self| {
+                    let name = PresetName::new(name)?;
+                    Ok(Act::Delete { name })
+                };
+                begun = self.shelve(request, act)?;
+            }
+            Request::LibrarySet { folder, expected } => {
+                self.may_begin(*expected)?;
+                begun = self.shelve(request, |_| Ok(Act::Choose(folder.clone())))?;
+            }
             // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
             Request::Quit { discard, expected } => {
                 self.document.expect(*expected)?;
@@ -2155,6 +2313,7 @@ impl App {
             asset_report: work.report.clone(),
             result_of: work.of.clone(),
             takes: work.takes.clone(),
+            presets: work.presets.clone(),
             ..self.view()
         }
     }
@@ -2337,7 +2496,12 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
-        | Request::TakeDiscard { .. } => false,
+        | Request::TakeDiscard { .. }
+        | Request::PresetList
+        | Request::PresetSave { .. }
+        | Request::PresetRename { .. }
+        | Request::PresetDelete { .. }
+        | Request::LibrarySet { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -2346,6 +2510,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }
+        | Request::PresetLoad { .. }
         | Request::New { .. }
         | Request::Open { .. }
         | Request::Recover { .. } => true,
@@ -2362,6 +2527,7 @@ fn may_mend_samples(request: &Request) -> bool {
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::AssetRestore { .. }
+            | Request::PresetLoad { .. }
             | Request::New { .. }
             | Request::Open { .. }
             | Request::Recover { .. }
@@ -2409,7 +2575,8 @@ impl ProjectFile {
                 Document::on_file(self, session),
                 NO_RECOVERY_FOLDER,
                 Publish(|_: &Document| {}),
-            );
+            )
+            .with_library(self.library());
             let view = app.execute(request)?;
             Ok((app.document.into_session(), view))
         };
@@ -2434,7 +2601,8 @@ impl ProjectFile {
             return Err(Error::DocumentNeedsApp);
         }
         match request.class() {
-            RequestClass::Read | RequestClass::Check => {
+            // ライブラリの依頼は、プロジェクトを読むだけ。
+            RequestClass::Read | RequestClass::Check | RequestClass::Library => {
                 Ok(run(aoto_file::load_or_default(path)?)?.1)
             }
             RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {

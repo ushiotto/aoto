@@ -374,3 +374,40 @@ fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_docum
     let (latest, expected) = plan(&state);
     assert_eq!(latest, expected);
 }
+
+/// プリセットの保存と読み込みは仕事になり、ライブラリに触るあいだ、アプリの錠は空いている。
+#[test]
+fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() {
+    let Bench { dir, state, works } = Bench::new("presets");
+    let home = aoto_app::LibraryHome::at(dir.join("library"));
+    let bench = Bench {
+        state: state.with_library(Ok(home)),
+        dir,
+        works,
+    };
+    let save = Request::PresetSave {
+        name: "Bass".to_owned(),
+        track: 1.into(),
+        device: None,
+        overwrite: false,
+        expected: Expected::NOTHING,
+    };
+    let load = Request::PresetLoad {
+        name: "Bass".to_owned(),
+        track: 1.into(),
+        position: None,
+        replaces: None,
+        expected: Expected::NOTHING,
+    };
+    for request in [save, load] {
+        let begun = handle(&bench.state, &request).expect("begin");
+        assert!(begun.started.is_some() && begun.presets.is_none());
+        let work = bench.work();
+        handle(&bench.state, &Request::Show).expect("the lock is free");
+        bench.state.work_through(work);
+    }
+    let undone = handle(&bench.state, &dispatch(Command::Undo));
+    undone.expect("the load is one step");
+    let more = handle(&bench.state, &dispatch(Command::Undo));
+    more.expect_err("the save is not in the history");
+}

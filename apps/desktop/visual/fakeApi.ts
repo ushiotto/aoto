@@ -49,7 +49,7 @@ type AudioRequest = Extract<
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<
   Request,
-  { op: "asset_verify" | "asset_unused" | "take_status" | "take_list" | "job_status" | "job_cancel" }
+  { op: "asset_verify" | "asset_unused" | "take_status" | "take_list" | "preset_list" | "job_status" | "job_cancel" }
 >;
 /** 画面が、操作されなくても自分で読むもの。 */
 type OwnRead = Extract<Request, { op: "show" | "sample_outline" }>;
@@ -71,6 +71,7 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_unused",
   "take_status",
   "take_list",
+  "preset_list",
   "job_status",
   "job_cancel",
 ]);

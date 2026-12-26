@@ -263,6 +263,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         recording: None,
         take: None,
         takes: None,
+        presets: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

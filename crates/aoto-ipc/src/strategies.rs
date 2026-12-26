@@ -48,7 +48,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::TakeStatus { .. }
-        | Request::TakeList => {}
+        | Request::TakeList
+        | Request::PresetList => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -66,6 +67,11 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::RecordStop { expected }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
+        | Request::PresetSave { expected, .. }
+        | Request::PresetLoad { expected, .. }
+        | Request::PresetRename { expected, .. }
+        | Request::PresetDelete { expected, .. }
+        | Request::LibrarySet { expected, .. }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
@@ -340,6 +346,37 @@ pub fn recording() -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 生成器が書くプリセットの名前: aoto に入っているもの、利用者が付けられるもの、名前にできないもの。
+pub const PRESETS: [&str; 4] = ["factory:Wide Room", "factory:Deep Kick", "Mine", "../out"];
+
+/// プリセットの依頼。ライブラリを持たない実行先では、どれも断られる (通るものは `aoto-app/tests/presets.rs`)。
+/// `paths` は、文書の操作と同じ場所。
+pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
+    let name = || prop::sample::select(PRESETS.to_vec()).prop_map(str::to_owned);
+    let track = || (0_usize..9).prop_map(aoto_core::HostRef::from);
+    let device = || prop::option::of((0_usize..6).prop_map(aoto_core::DeviceRef::from));
+    let folder = prop::option::of(prop::sample::select(paths));
+    prop_oneof![
+        1 => Just(Request::PresetList),
+        2 => (name(), track(), device(), any::<bool>(), expected()).prop_map(
+            |(name, track, device, overwrite, expected)| {
+                Request::PresetSave { name, track, device, overwrite, expected }
+            }
+        ),
+        2 => (name(), track(), prop::option::of(0_usize..6), device(), expected()).prop_map(
+            |(name, track, position, replaces, expected)| {
+                Request::PresetLoad { name, track, position, replaces, expected }
+            }
+        ),
+        1 => (name(), name(), expected())
+            .prop_map(|(from, to, expected)| Request::PresetRename { from, to, expected }),
+        1 => (name(), expected())
+            .prop_map(|(name, expected)| Request::PresetDelete { name, expected }),
+        1 => (folder, expected())
+            .prop_map(|(folder, expected)| Request::LibrarySet { folder, expected }),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -356,9 +393,10 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         6 => dispatch().boxed(),
         2 => batch().boxed(),
         3 => document(paths.clone()).boxed(),
-        1 => assets(paths).boxed(),
+        1 => assets(paths.clone()).boxed(),
         2 => audio().boxed(),
         1 => jobs().boxed(),
         1 => recording().boxed(),
+        1 => presets(paths).boxed(),
     ]
 }

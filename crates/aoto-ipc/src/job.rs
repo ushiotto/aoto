@@ -90,6 +90,10 @@ pub enum JobKind {
     Take,
     /// 置いてあるテイクの記録を読む。
     Takes,
+    /// 利用者のライブラリを読み書きする (プリセットの一覧・保存・名前の変更・削除、フォルダの選択)。
+    Library,
+    /// プリセットを読んで、プロジェクトに当てる。
+    Preset,
 }
 
 impl JobKind {
@@ -108,6 +112,8 @@ impl JobKind {
             Self::Recover => "recover",
             Self::Take => "take",
             Self::Takes => "takes",
+            Self::Library => "library",
+            Self::Preset => "preset",
         }
     }
 }

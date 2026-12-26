@@ -1,0 +1,714 @@
+//! プリセットの依頼。当てるのは Undo 1 回で ID まで戻る 1 つの編集で、当てられなければ何も変わらない。
+//! ライブラリの依頼は、プロジェクトを変えない。長いところは、依頼の外で進む。
+
+#![cfg(test)]
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
+use aoto_core::{
+    ChainError, Command, CommandError, Device, DeviceKind, HostRef, MapTargetRef, ParamId, Project,
+    Session,
+};
+use aoto_file::library::LibraryError;
+use aoto_file::removal::Permit;
+use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
+use aoto_ipc::{Expected, FailureKind, JobKind, PresetDone, PresetState, Request, View};
+
+const ANY: Expected = Expected::NOTHING;
+
+struct Workspace {
+    dir: PathBuf,
+}
+
+impl Workspace {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("aoto-presets-{name}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        Self { dir }
+    }
+
+    fn home(&self) -> LibraryHome {
+        LibraryHome::chosen_in(self.dir.join("library.json"), self.dir.join("library"))
+    }
+
+    fn app(&self) -> App {
+        App::with_recovery(Session::demo(), &self.dir.join("recovery"), |_| {})
+            .with_library(Ok(self.home()))
+    }
+
+    /// 仕事を、手で進めるアプリ。
+    fn working(&self) -> (App, Receiver<Work>) {
+        let (sender, works) = channel();
+        (self.app().with_worker(Queue(sender)), works)
+    }
+
+    /// 取り込める音声ファイル。
+    fn wav(&self) -> PathBuf {
+        let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
+        out.resize(out.len() + 100, 7);
+        let path = self.dir.join("tone.wav");
+        std::fs::write(&path, out).expect("wav");
+        path
+    }
+
+    /// `dir` より下にある音声ファイルの数。
+    fn wavs(&self, dir: &str) -> usize {
+        let mut todo = vec![self.dir.join(dir)];
+        let mut found = 0;
+        while let Some(dir) = todo.pop() {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else if path.extension() == Some(OsStr::new("wav")) {
+                    found += 1;
+                }
+            }
+        }
+        found
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct Queue(Sender<Work>);
+
+impl Worker for Queue {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
+fn save(name: &str, track: impl Into<HostRef>, device: Option<usize>) -> Request {
+    Request::PresetSave {
+        name: name.to_owned(),
+        track: track.into(),
+        device: device.map(Into::into),
+        overwrite: false,
+        expected: ANY,
+    }
+}
+
+fn load(name: &str, track: impl Into<HostRef>) -> Request {
+    load_at(name, track, None, None)
+}
+
+fn load_at(
+    name: &str,
+    track: impl Into<HostRef>,
+    position: Option<usize>,
+    replaces: Option<usize>,
+) -> Request {
+    Request::PresetLoad {
+        name: name.to_owned(),
+        track: track.into(),
+        position,
+        replaces: replaces.map(Into::into),
+        expected: ANY,
+    }
+}
+
+fn delete(name: &str) -> Request {
+    Request::PresetDelete {
+        name: name.to_owned(),
+        expected: ANY,
+    }
+}
+
+fn run(app: &mut App, request: &Request) -> View {
+    app.execute(request)
+        .unwrap_or_else(|error| panic!("{request:?}: {error}"))
+}
+
+fn edit(app: &mut App, command: Command) {
+    run(app, &Request::dispatch(command));
+}
+
+fn insert(app: &mut App, track: usize, position: usize, kind: DeviceKind) {
+    let track = track.into();
+    edit(
+        app,
+        Command::DeviceInsert {
+            track,
+            position,
+            kind,
+        },
+    );
+}
+
+fn project(app: &App) -> Project {
+    app.document().session().project().clone()
+}
+
+fn kinds(devices: &[Device]) -> Vec<DeviceKind> {
+    devices.iter().map(Device::kind).collect()
+}
+
+/// 何も変えずに断られること。返すのは、当てられない理由。
+fn misfit(app: &mut App, request: &Request) -> Misfit {
+    let before = app.document().clone();
+    let error = app.execute(request).expect_err("refused");
+    assert_eq!(app.document(), &before);
+    match error {
+        Error::PresetMisfit { why, .. } => why,
+        other => panic!("{request:?}: {other}"),
+    }
+}
+
+fn done(view: &View) -> PresetDone {
+    let report = view.presets.as_ref().expect("a report");
+    report.done.clone().expect("something was done")
+}
+
+#[test]
+fn the_library_requests_leave_the_project_alone() {
+    let work = Workspace::new("library");
+    let mut app = work.app();
+    let before = app.document().clone();
+    let sequence = run(&mut app, &Request::Show).sequence;
+    let saved = run(&mut app, &save("One", 1, None));
+    assert_eq!(saved.sequence, sequence + 1);
+    run(&mut app, &save("Two", 2, Some(1)));
+    let rename = Request::PresetRename {
+        from: "Two".to_owned(),
+        to: "Three".to_owned(),
+        expected: ANY,
+    };
+    run(&mut app, &rename);
+    let listed = run(&mut app, &Request::PresetList);
+    let report = listed.presets.expect("a report");
+    let own = report.presets.expect("a list");
+    let own: Vec<_> = own
+        .iter()
+        .filter(|it| !it.name.starts_with("factory:"))
+        .collect();
+    assert_eq!(
+        own.iter()
+            .map(|it| (it.name.as_str(), it.chain, it.state))
+            .collect::<Vec<_>>(),
+        [
+            ("One", true, PresetState::Ready),
+            ("Three", false, PresetState::Ready)
+        ]
+    );
+    assert_eq!(own[0].devices, kinds(&project(&app).tracks[0].devices));
+    let gone = run(&mut app, &delete("Three"));
+    let name = "Three".to_owned();
+    assert_eq!(
+        done(&gone),
+        PresetDone::Deleted {
+            name,
+            unused_sound: None
+        }
+    );
+    assert_eq!(app.document(), &before);
+    // あとの答えには、もう載らない。
+    assert_eq!(run(&mut app, &Request::Show).presets, None);
+}
+
+#[test]
+fn loading_a_chain_is_one_edit_that_undo_and_redo_restore_to_the_ids() {
+    let work = Workspace::new("undo");
+    let mut app = work.app();
+    insert(&mut app, 2, 1, DeviceKind::Arpeggiator);
+    let last = project(&app).tracks[1].devices.len();
+    edit(
+        &mut app,
+        Command::DeviceSetBypass {
+            track: 2.into(),
+            device: last.into(),
+            bypassed: true,
+        },
+    );
+    run(&mut app, &save("bass", 2, None));
+    let saved = project(&app).tracks[1].devices.clone();
+    // 当てる先: 音源と、エフェクト 1 つに、割り当てがある。
+    let instrument = project(&app).tracks[0].devices[0];
+    for (cc, device, param) in [
+        ("1/cc/1", 1_usize, ParamId::SmpGainDb),
+        (
+            "1/cc/2",
+            2,
+            project(&app).tracks[0].devices[1].kind().params()[0],
+        ),
+    ] {
+        let target = MapTargetRef::DeviceParam {
+            track: 1.into(),
+            device: device.into(),
+            param,
+        };
+        let source = cc.parse().expect("source");
+        edit(&mut app, Command::MappingAdd { source, target });
+    }
+    let before = project(&app);
+    let depth = app.document().session().undo_depth();
+    run(&mut app, &load("bass", 1));
+    let after = project(&app);
+    assert_eq!(app.document().session().undo_depth(), depth + 1);
+    let now = &after.tracks[0].devices;
+    let plain = |devices: &[Device]| -> Vec<_> {
+        devices
+            .iter()
+            .map(|own| (own.bypassed, own.settings))
+            .collect()
+    };
+    assert_eq!(plain(now), plain(&saved));
+    for own in now
+        .iter()
+        .filter(|own| own.kind() != DeviceKind::Instrument)
+    {
+        assert!(before
+            .chains()
+            .all(|(_, chain)| chain.iter().all(|old| old.id != own.id)));
+    }
+    assert!(
+        now.iter().any(|own| own.id == instrument.id),
+        "the instrument stays"
+    );
+    assert_eq!(after.mappings.len(), 1, "a mapping goes with its device");
+    edit(&mut app, Command::Undo);
+    assert_eq!(project(&app), before);
+    edit(&mut app, Command::Redo);
+    assert_eq!(project(&app), after);
+}
+
+#[test]
+fn a_device_goes_to_the_end_of_its_part_to_a_position_or_in_place_of_another() {
+    let work = Workspace::new("place");
+    let mut app = work.app();
+    insert(&mut app, 2, 1, DeviceKind::Scale);
+    run(&mut app, &save("scale", 2, Some(1)));
+    run(&mut app, &save("sound", 2, Some(2)));
+    let chain = |app: &App| kinds(&project(app).tracks[0].devices);
+    let mut wanted = chain(&app);
+    run(&mut app, &load("factory:Wide Room", 1));
+    wanted.push(DeviceKind::Reverb);
+    assert_eq!(chain(&app), wanted);
+    run(&mut app, &load("scale", 1));
+    wanted.insert(0, DeviceKind::Scale);
+    assert_eq!(chain(&app), wanted);
+    run(&mut app, &load_at("factory:Dub Delay", 1, Some(3), None));
+    wanted.insert(2, DeviceKind::Delay);
+    assert_eq!(chain(&app), wanted);
+    run(&mut app, &load_at("factory:Wide Room", 1, None, Some(3)));
+    wanted[2] = DeviceKind::Reverb;
+    assert_eq!(chain(&app), wanted);
+    // 音源は、入れ替えずに設定する。もう同じ設定なら、Undo の段は増えない。
+    let id = project(&app).tracks[0].devices[1].id;
+    run(&mut app, &load_at("sound", 1, None, Some(2)));
+    let project_now = project(&app);
+    assert_eq!(project_now.tracks[0].devices[1].id, id);
+    assert_eq!(
+        project_now.tracks[0].instrument(),
+        project_now.tracks[1].instrument()
+    );
+    let revision = app.document().session().revision();
+    run(&mut app, &load("sound", 1));
+    assert_eq!(app.document().session().revision(), revision);
+}
+
+#[test]
+fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
+    let work = Workspace::new("misfit");
+    let mut app = work.app();
+    let master = HostRef::Master;
+    run(&mut app, &save("master", master, None));
+    insert(&mut app, 2, 1, DeviceKind::Chord);
+    run(&mut app, &save("chord", 2, Some(1)));
+    run(&mut app, &save("sound", 2, Some(2)));
+    let app = &mut app;
+    assert_eq!(
+        misfit(app, &load("factory:Deep Kick", master)),
+        Misfit::NoInstrumentHere
+    );
+    assert_eq!(
+        misfit(app, &load("sound", master)),
+        Misfit::NoInstrumentHere
+    );
+    assert_eq!(misfit(app, &load("master", 1)), Misfit::NeedsInstrument);
+    for (position, replaces) in [(Some(1), None), (None, Some(2))] {
+        let request = load_at("factory:Deep Kick", 1, position, replaces);
+        assert_eq!(misfit(app, &request), Misfit::WholeChain);
+        let request = load_at("sound", 1, position, replaces);
+        assert_eq!(misfit(app, &request), Misfit::InstrumentIsFixed);
+    }
+    let both = load_at("factory:Wide Room", 1, Some(2), Some(2));
+    assert_eq!(misfit(app, &both), Misfit::TwoPlaces);
+    let no_notes = Misfit::Refused(ChainError::NoPlaceForNotes.into());
+    assert_eq!(misfit(app, &load("chord", master)), no_notes);
+    let early = load_at("factory:Wide Room", 1, Some(1), None);
+    assert!(matches!(
+        misfit(app, &early),
+        Misfit::Refused(CommandError::Chain(ChainError::NoSuchPosition { .. }))
+    ));
+    while app.execute(&load("factory:Master Ceiling", 1)).is_ok() {}
+    let full = Misfit::Refused(ChainError::Full.into());
+    assert_eq!(misfit(app, &load("factory:Master Ceiling", 1)), full);
+    // 満杯でも、入れ替えとチェーンごとの置き換えはできる。
+    run(app, &load_at("factory:Wide Room", 1, None, Some(3)));
+    run(app, &load("factory:Hard Kick", 1));
+    let before = app.document().clone();
+    for request in [load("factory:Wide Room", 99), save("x", 1, Some(99))] {
+        assert!(matches!(app.execute(&request), Err(Error::Command(_))));
+    }
+    assert!(matches!(
+        app.execute(&load("nothing", 1)),
+        Err(Error::Library(LibraryError::NoSuchPreset { .. }))
+    ));
+    assert_eq!(app.document(), &before);
+}
+
+#[test]
+fn a_key_to_another_track_is_left_out_and_said_so() {
+    let work = Workspace::new("key");
+    let mut app = work.app();
+    let position = project(&app).tracks[1].devices.len() + 1;
+    insert(&mut app, 2, position, DeviceKind::Compressor);
+    edit(
+        &mut app,
+        Command::DeviceSetKey {
+            track: 2.into(),
+            device: position.into(),
+            source: Some(1.into()),
+        },
+    );
+    let saved = run(&mut app, &save("duck", 2, Some(position)));
+    assert!(matches!(
+        done(&saved),
+        PresetDone::Saved {
+            key_left_out: true,
+            ..
+        }
+    ));
+    let loaded = run(&mut app, &load("duck", 3));
+    assert!(matches!(
+        done(&loaded),
+        PresetDone::Loaded {
+            key_left_out: true,
+            ..
+        }
+    ));
+    let added = project(&app).tracks[2]
+        .devices
+        .last()
+        .copied()
+        .expect("added");
+    assert_eq!(
+        (added.kind(), added.settings.key()),
+        (DeviceKind::Compressor, None)
+    );
+}
+
+/// 音を取り込み、トラック 2 のサンプラーに持たせて、`sampled` として保存する。
+fn sampled(work: &Workspace, app: &mut App) {
+    let import = Request::AssetImport {
+        path: work.wav(),
+        slot: None,
+        expected: ANY,
+    };
+    run(app, &import);
+    let (track, asset) = (2.into(), 1.into());
+    edit(app, Command::TrackSetSample { track, asset });
+    run(app, &save("sampled", 2, None));
+}
+
+#[test]
+fn a_sound_becomes_one_asset_and_a_refusal_adds_no_file() {
+    let work = Workspace::new("sound");
+    let mut app = work.app();
+    sampled(&work, &mut app);
+    // 同じ音がもうあれば、それを使う。
+    run(&mut app, &load("sampled", 1));
+    let now = project(&app);
+    assert_eq!(now.assets.len(), 1);
+    assert_eq!(
+        now.tracks[0].devices[0].settings.sample(),
+        Some(now.assets[0].id)
+    );
+
+    run(&mut app, &Request::New { expected: ANY });
+    let track = "Bus".to_owned();
+    edit(&mut app, Command::ReturnAdd { name: track });
+    let files = work.wavs("recovery");
+    assert_eq!(
+        misfit(&mut app, &load("sampled", 1)),
+        Misfit::NoInstrumentHere
+    );
+    assert_eq!(work.wavs("recovery"), files, "no sound is left behind");
+    edit(
+        &mut app,
+        Command::TrackAdd {
+            name: "Voice".to_owned(),
+        },
+    );
+    let before = project(&app);
+    let voice = before
+        .tracks
+        .iter()
+        .find(|own| own.name == "Voice")
+        .expect("added")
+        .id;
+    let view = run(&mut app, &load("sampled", voice));
+    assert_eq!(view.assets.len(), 1);
+    assert_eq!(view.assets[0].state, aoto_ipc::AssetStatus::Ok);
+    edit(&mut app, Command::Undo);
+    assert_eq!(project(&app), before);
+    edit(&mut app, Command::Redo);
+    // サンプラーでない音源のプリセットを当てると、サンプルも外れる。
+    run(&mut app, &load("factory:Acid Saw", voice));
+    assert!(project(&app)
+        .tracks
+        .iter()
+        .all(|own| own.sounds().count() == 0));
+
+    // 音がなくなったプリセットは、黙って無音にならず、断られる。
+    std::fs::remove_dir_all(work.dir.join("library/sounds")).expect("remove");
+    let before = app.document().clone();
+    let error = app.execute(&load("sampled", voice)).expect_err("no sound");
+    assert!(
+        matches!(
+            error,
+            Error::File(FileError::Asset(AssetError::NoSound { .. }))
+        ),
+        "{error}"
+    );
+    assert_eq!(app.document(), &before);
+}
+
+#[test]
+fn nothing_is_read_or_written_before_the_work_runs() {
+    let work = Workspace::new("jobs");
+    let (mut app, works) = work.working();
+    let started = run(&mut app, &save("One", 1, None));
+    assert_eq!(started.job.expect("a job").kind, JobKind::Library);
+    assert!(!work.dir.join("library").exists());
+    assert!(matches!(
+        app.execute(&Request::PresetList),
+        Err(Error::JobRunning { .. })
+    ));
+    let finished = works.recv().expect("work").run();
+    let id = finished.job();
+    app.execute(finished).expect("finish");
+    let asked = run(&mut app, &Request::JobStatus { job: id });
+    assert!(matches!(done(&asked), PresetDone::Saved { .. }));
+
+    let before = project(&app);
+    let started = run(&mut app, &load("One", 2));
+    assert_eq!(started.job.expect("a job").kind, JobKind::Preset);
+    assert_eq!(project(&app), before);
+    // ほかのトラックの編集は、じゃまをしない。
+    edit(&mut app, Command::TempoSet { bpm: 99.0 });
+    insert(&mut app, 1, 2, DeviceKind::Gain);
+    app.execute(works.recv().expect("work").run())
+        .expect("finish");
+    let after = project(&app);
+    assert_eq!(
+        kinds(&after.tracks[1].devices),
+        kinds(&before.tracks[0].devices)
+    );
+}
+
+/// 当てる先が変わったら、仕事のほうをやめる。別の文書にも、別のチェーンにも、当たることはない。
+#[test]
+fn a_load_never_lands_on_another_document_or_a_changed_chain() {
+    let work = Workspace::new("overtaken");
+    let overtaking: [(Request, Stopped); 4] = [
+        (Request::New { expected: ANY }, Stopped::Replaced),
+        (
+            Request::dispatch(Command::TrackRemove { track: 1.into() }),
+            Stopped::ChainChanged,
+        ),
+        (
+            Request::dispatch(Command::DeviceRemove {
+                track: 1.into(),
+                device: 2.into(),
+            }),
+            Stopped::ChainChanged,
+        ),
+        (Request::JobCancel { job: None }, Stopped::Asked),
+    ];
+    for (request, wanted) in overtaking {
+        let (mut app, works) = work.working();
+        run(&mut app, &load("factory:Hard Kick", 1));
+        // 仕事の前にも、途中にも、終わってからでも、同じ。
+        let finished = works.recv().expect("work").run();
+        run(&mut app, &request);
+        let before = app.document().clone();
+        let error = app.execute(finished).expect_err("stopped");
+        let Error::Job(cause) = &error else {
+            panic!("{error}");
+        };
+        assert!(
+            matches!(&**cause, Error::Cancelled { why } if *why == wanted),
+            "{request:?}: {error}"
+        );
+        assert_eq!(app.document(), &before);
+    }
+}
+
+/// ライブラリの仕事は、文書が替わっても続く。やめるのが間に合わなかったら、済んだと答える。
+#[test]
+fn a_library_job_outlives_the_document_and_tells_what_it_did() {
+    let work = Workspace::new("outlives");
+    let (mut app, works) = work.working();
+    run(&mut app, &save("One", 1, None));
+    run(&mut app, &Request::New { expected: ANY });
+    app.execute(works.recv().expect("work").run())
+        .expect("saved");
+    run(&mut app, &save("Two", HostRef::Master, None));
+    let finished = works.recv().expect("work").run();
+    run(&mut app, &Request::JobCancel { job: None });
+    let view = app.execute(finished).expect("it was already done");
+    assert!(matches!(done(&view), PresetDone::Saved { .. }));
+    run(&mut app, &save("Three", HostRef::Master, None));
+    run(&mut app, &Request::JobCancel { job: None });
+    let error = app.execute(works.recv().expect("work").run());
+    let error = error.expect_err("cancelled before it began");
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Cancelled);
+    assert!(!work.dir.join("library/presets/Three.aotopreset").exists());
+}
+
+#[test]
+fn a_stale_or_quitting_app_and_an_app_without_a_library_refuse() {
+    let work = Workspace::new("refuse");
+    let mut app = work.app();
+    let stale = Expected::revision(99_u64.into());
+    let request = |expected| Request::PresetSave {
+        name: "One".to_owned(),
+        track: 1.into(),
+        device: None,
+        overwrite: false,
+        expected,
+    };
+    assert!(app.execute(&request(stale)).expect_err("stale").is_stale());
+    run(
+        &mut app,
+        &Request::Quit {
+            discard: true,
+            expected: ANY,
+        },
+    );
+    assert!(matches!(app.execute(&request(ANY)), Err(Error::Quitting)));
+    assert!(!work.dir.join("library").exists());
+    let mut without = App::new(Session::demo(), |_| {});
+    for request in [
+        request(ANY),
+        Request::PresetList,
+        load("factory:Wide Room", 1),
+        delete("One"),
+    ] {
+        assert!(matches!(
+            without.execute(&request),
+            Err(Error::NoLibrary(_))
+        ));
+    }
+}
+
+#[test]
+fn on_a_file_only_loading_writes_the_project() {
+    let work = Workspace::new("file");
+    let path = work.dir.join("song.aoto");
+    aoto_file::save(&path, &Session::demo(), aoto_file::Belief::Absent).expect("save");
+    let file = ProjectFile::at(&path).with_library(Ok(work.home()));
+    let before = std::fs::read(&path).expect("read");
+    file.answer(&save("One", 2, None)).expect("save");
+    let listed = file.answer(&Request::PresetList).expect("list");
+    assert!(
+        listed
+            .presets
+            .expect("a report")
+            .presets
+            .expect("a list")
+            .len()
+            > 1
+    );
+    assert_eq!(std::fs::read(&path).expect("read"), before);
+    let view = file.answer(&load("One", 1)).expect("load");
+    let on_disk = aoto_file::load(&path).expect("load");
+    assert_eq!(on_disk.project(), &view.project);
+    assert_ne!(std::fs::read(&path).expect("read"), before);
+    assert!(matches!(
+        ProjectFile::at(&path).answer(&load("One", 1)),
+        Err(Error::NoLibrary(_))
+    ));
+}
+
+#[test]
+fn choosing_the_folder_moves_nothing_and_later_requests_use_it() {
+    let work = Workspace::new("folder");
+    let mut app = work.app();
+    run(&mut app, &save("One", 1, None));
+    let other = work.dir.join("other");
+    let choose = |folder| Request::LibrarySet {
+        folder,
+        expected: ANY,
+    };
+    let view = run(&mut app, &choose(Some(other.clone())));
+    let report = view.presets.expect("a report");
+    assert_eq!(report.done, Some(PresetDone::FolderSet));
+    assert_eq!(report.folder, other.to_string_lossy());
+    assert!(app.execute(&load("One", 2)).is_err());
+    run(&mut app, &save("Two", 1, None));
+    assert!(other.join("presets/Two.aotopreset").exists());
+    run(&mut app, &choose(None));
+    run(&mut app, &load("One", 2));
+}
+
+/// フォルダの変更を、ディスクに届けられないファイルシステム。
+#[derive(Clone)]
+struct Unflushed;
+
+impl Files for Unflushed {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
+    }
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        Disk.rename(dir, from, to, replace)
+    }
+    fn sync_dir(&self, _dir: &Dir) -> std::io::Result<()> {
+        Err(std::io::Error::other("no flush"))
+    }
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+/// 済んだが届いたと確かめられなかったことは、「断られた」とは別の種類で伝わる (送り直すと 2 度めになる)。
+#[test]
+fn a_change_that_could_not_be_flushed_is_reported_as_done() {
+    let work = Workspace::new("flush");
+    run(&mut work.app(), &save("One", 1, None));
+    let recovery = work.dir.join("other-recovery");
+    let mut app = App::with_recovery_on(Session::demo(), &recovery, Unflushed, |_| {})
+        .with_library(Ok(work.home()));
+    let sequence = run(&mut app, &Request::Show).sequence;
+    let error = app.execute(&delete("One")).expect_err("not flushed");
+    assert_eq!(
+        aoto_app::refusal(&error).kind,
+        FailureKind::NotDurable,
+        "{error}"
+    );
+    assert!(!work.dir.join("library/presets/One.aotopreset").exists());
+    assert_eq!(run(&mut app, &Request::Show).sequence, sequence + 1);
+}
