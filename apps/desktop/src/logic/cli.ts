@@ -91,6 +91,32 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   );
 }
 
+/** 利用者のライブラリの依頼の行。 */
+function libraryLine(request: Extract<Request, { op: `preset_${string}` | "library_set" }>): string {
+  switch (request.op) {
+    case "preset_save":
+      return liveLine("preset-save", [request.name, argument(request.track)], optionWords(request), [
+        ...(request.device === undefined ? [] : ["--device", argument(request.device)]),
+        ...(request.overwrite === true ? ["--overwrite"] : []),
+      ]);
+    case "preset_list":
+      return liveLine("preset-list", []);
+    case "preset_load":
+      return liveLine("preset-load", [request.name, argument(request.track)], optionWords(request), [
+        ...(request.position === undefined ? [] : ["--position", String(request.position)]),
+        ...(request.replaces === undefined ? [] : ["--replaces", argument(request.replaces)]),
+      ]);
+    case "preset_rename":
+      return liveLine("preset-rename", [request.from, request.to], optionWords(request));
+    case "preset_delete":
+      return liveLine("preset-delete", [request.name], optionWords(request));
+    case "library_set":
+      return liveLine("library-set", request.folder === null ? [] : [request.folder], optionWords(request));
+    default:
+      return request satisfies never;
+  }
+}
+
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   switch (request.op) {
@@ -152,6 +178,7 @@ export function requestToCli(request: Request): string {
       return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
+    case "take_list":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "asset_purge":
       return liveLine("asset-purge", [], optionWords(request));
@@ -171,8 +198,6 @@ export function requestToCli(request: Request): string {
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":
       return liveLine("take-status", [request.take]);
-    case "take_list":
-      return liveLine("take-list", []);
     case "take_recover":
       return liveLine(
         "take-recover",
@@ -181,6 +206,13 @@ export function requestToCli(request: Request): string {
       );
     case "take_discard":
       return liveLine("take-discard", [request.take], optionWords(request));
+    case "preset_save":
+    case "preset_list":
+    case "preset_load":
+    case "preset_rename":
+    case "preset_delete":
+    case "library_set":
+      return libraryLine(request);
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":

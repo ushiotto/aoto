@@ -53,7 +53,9 @@ test("the bar shows what the app says, and the button stops it", async () => {
   await tell({ state: "opening" });
   expect(within(present(bar())).getByRole("status").textContent).toContain("入力を開いています");
   await tell({ state: "on" }, 21);
-  expect(within(present(bar())).getByRole("status").textContent).toContain("遅れ 21 ms");
+  expect(present(bar()).textContent).toContain("遅れ 21 ms");
+  // 動き続ける数は、読み上げる場所の外。
+  expect(within(present(bar())).getByRole("status").textContent).not.toContain("21 ms");
   await press("聞くのをやめる");
   expect(requests()).toEqual([{ op: "monitor_listen", listening: false, expected_document: DOC }]);
   // 押しただけでは、まだ聞いている: 替わるのは、アプリがそう言ってから。

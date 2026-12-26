@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { audioStatus, monitoring, project, track } from "../test/fixtures";
 import type { AudioRefusalReason, Monitor, Monitoring, MonitorState } from "../types";
-import { listenRequest, monitorText } from "./monitor";
+import { listenRequest, monitorText, qualityText } from "./monitor";
 
 const strip = track().strip;
 const song = (monitor: Monitor) =>
@@ -31,11 +31,14 @@ test("a song that wants to hear the input says that it does not yet, and warns a
 });
 
 test("while it is heard, the delay and what was lost are told, and the button stops it", () => {
-  const text = said({ state: "on" }, "in", { latency_ms: 24, underruns: 2, overruns: 1 });
+  const text = said({ state: "on" });
   expect(text).toMatchObject({ title: "入力を聞いています", listen: false, look: "live" });
-  expect(text?.detail).toContain("遅れ 24 ms · 途切れ 2 回 · 読み飛ばし 1 回");
   expect(text?.detail).toContain("ヘッドホン");
-  expect(said({ state: "on" })?.detail).not.toMatch(/遅れ|途切れ|読み飛ばし/u);
+  const numbers = { latency_ms: 24, underruns: 2, overruns: 1 };
+  expect(qualityText(monitoring({ state: "on" }, numbers))).toBe("遅れ 24 ms · 途切れ 2 回 · 読み飛ばし 1 回");
+  expect(qualityText(monitoring({ state: "on" }))).toBe("");
+  // 聞いていないあいだ、前の数を出さない。
+  expect(qualityText(monitoring({ state: "idle" }, numbers))).toBe("");
 });
 
 test("what it waits for has its own words", () => {

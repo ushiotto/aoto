@@ -15,7 +15,7 @@ pub const STEP: Step = Step {
     run: |session| {
         strips(session, &mut |strip| {
             strip.insert("monitor".to_owned(), json!("off"));
-        })
+        });
     },
 };
 

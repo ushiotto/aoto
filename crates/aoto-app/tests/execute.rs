@@ -475,7 +475,13 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
-        | Request::TakeDiscard { .. } => None,
+        | Request::TakeDiscard { .. }
+        | Request::PresetSave { .. }
+        | Request::PresetList
+        | Request::PresetLoad { .. }
+        | Request::PresetRename { .. }
+        | Request::PresetDelete { .. }
+        | Request::LibrarySet { .. } => None,
     }
 }
 
@@ -530,6 +536,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::PresetList
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -544,6 +551,11 @@ fn expected_of(request: &Request) -> Expected {
         | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
+        | Request::PresetSave { expected, .. }
+        | Request::PresetLoad { expected, .. }
+        | Request::PresetRename { expected, .. }
+        | Request::PresetDelete { expected, .. }
+        | Request::LibrarySet { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
@@ -572,6 +584,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::PresetList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -588,6 +601,11 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::RecordStop { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
+        | Request::PresetSave { expected: slot, .. }
+        | Request::PresetLoad { expected: slot, .. }
+        | Request::PresetRename { expected: slot, .. }
+        | Request::PresetDelete { expected: slot, .. }
+        | Request::LibrarySet { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
@@ -1644,13 +1662,15 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::MonitorListen { .. }
-                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. } => false,
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
+                | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
                 | Request::AssetLocate { .. }
                 | Request::TakeRecover { .. }
+                | Request::PresetLoad { .. }
                 | Request::New { .. }
                 | Request::Open { .. }
                 | Request::Recover { .. } => true,
@@ -1691,6 +1711,15 @@ proptest! {
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
                     prop_assert!(false, "始めていない仕事があります: {:?}", request);
+                }
+                // このアプリは、ライブラリを持たない (あるときのことは `tests/presets.rs`)。
+                Request::PresetList
+                | Request::PresetSave { .. }
+                | Request::PresetLoad { .. }
+                | Request::PresetRename { .. }
+                | Request::PresetDelete { .. }
+                | Request::LibrarySet { .. } => {
+                    prop_assert!(false, "ライブラリのないアプリで通りました: {:?}", request);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
@@ -1927,6 +1956,7 @@ proptest! {
                     | Request::MidiStatus
                     | Request::TakeStatus { .. }
                     | Request::TakeList
+                    | Request::PresetList
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -1948,6 +1978,7 @@ proptest! {
             let on_file = match request.class() {
                 RequestClass::Read
                 | RequestClass::Check
+                | RequestClass::Library
                 | RequestClass::Command(CommandClass::Edit) => true,
                 RequestClass::Command(CommandClass::Runtime)
                 | RequestClass::Document
@@ -1991,7 +2022,7 @@ proptest! {
             let expected = expected.expect("App::execute でも通る依頼");
             prop_assert_eq!(&view, &expected.view());
             match request.class() {
-                RequestClass::Read | RequestClass::Check => {
+                RequestClass::Read | RequestClass::Check | RequestClass::Library => {
                     prop_assert_eq!(workspace.files(), files);
                 },
                 RequestClass::Command(CommandClass::Edit) => {
@@ -2116,7 +2147,13 @@ impl Workspace {
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
-            | Request::TakeDiscard { .. } => request.clone(),
+            | Request::TakeDiscard { .. }
+            | Request::PresetSave { .. }
+            | Request::PresetList
+            | Request::PresetLoad { .. }
+            | Request::PresetRename { .. }
+            | Request::PresetDelete { .. }
+            | Request::LibrarySet { .. } => request.clone(),
         }
     }
 }

@@ -1,0 +1,2 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[
+{"kind":"reverb","bypassed":false,"params":{"reverb_size":0.35,"reverb_decay_s":1.2,"reverb_damping":0.5,"reverb_width":1.0,"reverb_mix":0.25}}]}}

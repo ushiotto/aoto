@@ -7,6 +7,7 @@ import type { DeviceChoice } from "./DeviceChoice";
 import type { DeviceId } from "./DeviceId";
 import type { DocumentId } from "./DocumentId";
 import type { FileIdentity } from "./FileIdentity";
+import type { Host } from "./Host";
 import type { InputChange } from "./InputChange";
 import type { JobId } from "./JobId";
 import type { MapTarget } from "./MapTarget";
@@ -174,6 +175,46 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "take_discard", take: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "preset_save", name: string, track: Host<Ref<TrackId>>, device?: Ref<DeviceId>, overwrite?: boolean, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "preset_list" } | { "op": "preset_load", name: string, track: Host<Ref<TrackId>>, position?: number, replaces?: Ref<DeviceId>, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "preset_rename", from: string, to: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "preset_delete", name: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "library_set", folder: string | null, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

@@ -21,10 +21,11 @@ use aoto_ipc::{
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
-    LeftBehind, MidiInputs, MidiPort, MidiPortState, MidiStatus, Protection, QuarantinedAssets,
-    RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request, Response, ResultOf,
-    SampleState, SampleStatus, SlotRef, StoredTake, StoredTakeState, TakeFate, TakeList,
-    TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
+    PresetEntry, PresetReport, PresetState, Protection, QuarantinedAssets, RateChoice, RecordState,
+    Recording, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
+    SlotRef, SoundUse, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -334,6 +335,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
         recording: full.then_some(recording),
         take: full.then(|| Box::new(take)),
         takes: full.then(|| Box::new(takes)),
+        presets: full.then(|| Box::new(presets())),
         assets: states
             .into_iter()
             .filter(|_| full)
@@ -379,6 +381,30 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 path: Some(String::new()),
                 revision: session.revision(),
             })
+        }),
+    }
+}
+
+/// プリセットの依頼の答えの見本。
+fn presets() -> PresetReport {
+    PresetReport {
+        folder: String::new(),
+        presets: Some(vec![PresetEntry {
+            name: String::new(),
+            state: PresetState::Newer,
+            chain: false,
+            devices: vec![aoto_core::DeviceKind::Gain],
+            sound: Some(String::new()),
+            problem: Some(String::new()),
+        }]),
+        omitted: 1,
+        done: Some(PresetDone::Deleted {
+            name: String::new(),
+            left_sound: Some(LeftSound {
+                file: String::new(),
+                bytes: 0,
+                state: SoundUse::Unknown,
+            }),
         }),
     }
 }
@@ -662,6 +688,48 @@ fn samples() -> Vec<String> {
             take: String::new(),
             expected: Expected::NOTHING,
         },
+        Request::PresetList,
+        Request::PresetSave {
+            name: String::new(),
+            track: 0.into(),
+            device: None,
+            overwrite: false,
+            expected: Expected::NOTHING,
+        },
+        Request::PresetSave {
+            name: String::new(),
+            track: 0.into(),
+            device: Some(0.into()),
+            overwrite: true,
+            expected,
+        },
+        Request::PresetLoad {
+            name: String::new(),
+            track: 0.into(),
+            position: None,
+            replaces: None,
+            expected: Expected::NOTHING,
+        },
+        Request::PresetLoad {
+            name: String::new(),
+            track: 0.into(),
+            position: Some(0),
+            replaces: Some(0.into()),
+            expected,
+        },
+        Request::PresetRename {
+            from: String::new(),
+            to: String::new(),
+            expected,
+        },
+        Request::PresetDelete {
+            name: String::new(),
+            expected,
+        },
+        Request::LibrarySet {
+            folder: None,
+            expected,
+        },
         Request::JobStatus { job: job_id() },
         Request::JobCancel { job: None },
         Request::JobCancel {
@@ -754,7 +822,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 19] = [
+const WIRE_ROOTS: [&str; 20] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -773,6 +841,7 @@ const WIRE_ROOTS: [&str; 19] = [
     "Recording",
     "TakeResult",
     "TakeList",
+    "PresetReport",
     "DroppedEnvelope",
 ];
 

@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 34;
+const VARIANTS: usize = 40;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -54,7 +54,13 @@ fn index(request: &Request) -> usize {
         Request::TakeRecover { .. } => 31,
         Request::TakeDiscard { .. } => 32,
         Request::TakeStatus { .. } => 33,
-        Request::MonitorListen { .. } => 34,
+        Request::PresetSave { .. } => 34,
+        Request::PresetList => 35,
+        Request::PresetLoad { .. } => 36,
+        Request::PresetRename { .. } => 37,
+        Request::PresetDelete { .. } => 38,
+        Request::LibrarySet { .. } => 39,
+        Request::MonitorListen { .. } => 40,
     }
 }
 
@@ -76,6 +82,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::PresetList
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -90,6 +97,11 @@ fn expected_of(request: &Request) -> Expected {
         | Request::RecordStop { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
+        | Request::PresetSave { expected, .. }
+        | Request::PresetLoad { expected, .. }
+        | Request::PresetRename { expected, .. }
+        | Request::PresetDelete { expected, .. }
+        | Request::LibrarySet { expected, .. }
         | Request::MidiLearn { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::AssetRestore { expected, .. }

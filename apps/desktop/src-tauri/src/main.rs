@@ -38,7 +38,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, ProtectionWatch};
+use aoto_app::{App, LibraryHome, ProtectionWatch};
 use aoto_core::Session;
 use aoto_ipc::{
     AudioStatus, ExternalChange, JobChange, Meters, PlayheadChange, Protection, Recording,
@@ -375,7 +375,11 @@ fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
     }
     match request.class() {
         // 音声の設定が変わったことは、`audio_changed` で届く (状態が変わるたびに。画面の外からでも、ひとりでにでも)。
-        RequestClass::Read | RequestClass::Check | RequestClass::Settings => {}
+        // ライブラリは文書の外で、画面にはまだ出ない。
+        RequestClass::Read
+        | RequestClass::Check
+        | RequestClass::Settings
+        | RequestClass::Library => {}
         RequestClass::Command(_) | RequestClass::Document => {
             let change = ExternalChange { view, request };
             if let Err(e) = handle.emit("external_change", change) {
@@ -556,6 +560,11 @@ fn main() -> ExitCode {
             let (state, works) = state.with_jobs();
             let (state, loads) = state.with_loads();
             let (state, scribings) = state.with_recorder();
+            // CLI と同じ決め方: 画面から保存したプリセットは、`aoto preset-list` にも出る。
+            let state = state.with_library(LibraryHome::from_env(
+                std::env::var_os("AOTO_LIBRARY"),
+                std::env::var_os("HOME"),
+            ));
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();

@@ -42,13 +42,14 @@ const TROUBLES: Readonly<Partial<Record<AudioRefusalReason, string>>> = {
 const listeners = ({ tracks }: Project): string[] =>
   tracks.filter((track) => hearsInput(track) && track.strip.monitor !== "off").map(({ name }) => name);
 
-/** 遅れと、途切れ・捨てた回数。 */
-function qualityText({ latency_ms: latency, underruns, overruns }: Monitoring): string[] {
+/** 遅れと、途切れ・捨てた回数。動き続けるので、帯の文とは別に出す (文の中だと、変わるたびに読み上げられる)。 */
+export function qualityText({ state, latency_ms: latency, underruns, overruns }: Monitoring): string {
+  if (state !== "on") return "";
   return [
     ...(latency === null ? [] : [`遅れ ${latency} ms`]),
     ...(underruns > 0 ? [`途切れ ${underruns} 回`] : []),
     ...(overruns > 0 ? [`読み飛ばし ${overruns} 回`] : []),
-  ];
+  ].join(" · ");
 }
 
 const lines = (...text: string[]) => text.join(" · ");
@@ -88,7 +89,7 @@ export function monitorText(project: Project, status: AudioStatus | null): Monit
     case "on":
       return {
         title: "入力を聞いています",
-        detail: lines(...qualityText(monitoring), HOWL),
+        detail: HOWL,
         listen: false,
         look: "live",
       };

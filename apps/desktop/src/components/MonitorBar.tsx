@@ -1,6 +1,6 @@
 import type { SendAside } from "../hooks/useMidi";
 import { tooltipOf } from "../logic/keyHelp";
-import { listenRequest, monitorText } from "../logic/monitor";
+import { listenRequest, monitorText, qualityText } from "../logic/monitor";
 import type { AudioStatus, View } from "../types";
 import { OpButton } from "./OpButton";
 
@@ -17,6 +17,7 @@ interface Props {
 export function MonitorBar({ view, status, send }: Props) {
   const text = monitorText(view.project, status);
   if (text === null) return null;
+  const quality = status === null ? "" : qualityText(status.monitoring);
   const { title, detail, listen, look } = text;
   return (
     <section className={`recording-bar ${look}`} aria-label="入力を聞く">
@@ -24,6 +25,7 @@ export function MonitorBar({ view, status, send }: Props) {
         <span className="recording-title">{title}</span>
         <span className="recording-notes">{detail}</span>
       </output>
+      {quality !== "" && <span>{quality}</span>}
       <OpButton
         operation="monitor_listen"
         title={tooltipOf("monitor_listen")}

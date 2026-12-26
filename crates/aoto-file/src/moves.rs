@@ -145,3 +145,36 @@ pub(crate) fn relocate(
     files.relocate(to, name, from, name)?;
     Err(changed())
 }
+
+/// 読んで確かめたファイル `from` (`seen` は、そのときの見た目) の名前を、同じフォルダの `to` に変える。
+///
+/// `to` に別のファイルがあれば失敗する (`AlreadyExists`)。大文字と小文字を区別しないボリュームで、書き方だけを変えるとき
+/// (`Kick` → `kick`) は、`to` にあるのも `from` そのものなので、変える。
+pub(crate) fn retitle(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    from: &OsStr,
+    seen: &Stamp,
+    to: &OsStr,
+) -> std::io::Result<()> {
+    if dir.look(from)? != Look::File(*seen) {
+        return Err(replaced(from));
+    }
+    let replace = match dir.look(to)? {
+        Look::File(there) if there.file() == seen.file() => Replace::Existing,
+        _ => Replace::Never,
+    };
+    let renamed = files.rename(dir, from, to, replace);
+    let there = matches!(dir.look(to), Ok(Look::File(now)) if now.file() == seen.file());
+    // 書き方だけを変えるときは、変わる前も `to` で見つかるので、見ただけでは済んだと言えない。
+    if there && replace == Replace::Never {
+        return Ok(());
+    }
+    renamed?;
+    if there {
+        return Ok(());
+    }
+    // 確かめたあとで、別のファイルに替わっていた。戻す。
+    files.rename(dir, to, from, Replace::Never)?;
+    Err(replaced(from))
+}

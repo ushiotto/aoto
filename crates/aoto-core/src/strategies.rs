@@ -143,10 +143,12 @@ fn note() -> impl Strategy<Value = NoteRef> {
 /// リターンとグループを足し、行き先と、コンプレッサーの鍵をつなぎ替え、消す編集。宛先は、足したもの (デモのうしろ) に当たりやすくしてある。
 pub fn routing() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
-    let target =
-        || prop_oneof![3 => (7usize..12).prop_map(Ref::Position), 1 => selector::<TrackId>(12)];
-    let source = || prop_oneof![1 => target(), 1 => track()];
-    let host = || prop_oneof![4 => source().prop_map(Host::Track), 1 => Just(Host::Master)];
+    // 選択肢が 3 段に重なり、どの腕にも入る。ヒープに置かなければ、腕の数だけスタックに積まれる。
+    let target = || {
+        prop_oneof![3 => (7usize..12).prop_map(Ref::Position), 1 => selector::<TrackId>(12)].boxed()
+    };
+    let source = || prop_oneof![1 => target(), 1 => track()].boxed();
+    let host = || prop_oneof![4 => source().prop_map(Host::Track), 1 => Just(Host::Master)].boxed();
     prop_oneof![
         2 => name.prop_map(|name| Command::ReturnAdd { name }),
         2 => name.prop_map(|name| Command::GroupAdd { name }),
@@ -627,9 +629,10 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
 /// クリップを移す・写す・複製する編集。空のスロット、埋まったスロット、役割の合わないトラック、ないものに当たる。
 /// 埋まったプロジェクトでも通るものが出るように、消す・シーンを足す・置くも、少し混ぜる。
 pub fn relocation() -> impl Strategy<Value = Command> {
-    let near = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => track()];
-    let row = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => scene()];
-    let at = || prop_oneof![4 => row().prop_map(ClipRef::Scene), 1 => clip()];
+    // [`routing`] と同じわけで、ヒープに置く。
+    let near = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => track()].boxed();
+    let row = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => scene()].boxed();
+    let at = || prop_oneof![4 => row().prop_map(ClipRef::Scene), 1 => clip()].boxed();
     prop_oneof![
         4 => (near(), at(), near(), row()).prop_map(|(track, scene, to_track, to_scene)| {
             Command::ClipMove { track, scene, to_track, to_scene }
@@ -707,14 +710,14 @@ pub fn runtime() -> impl Strategy<Value = Command> {
 
 /// Undo / Redo 以外のすべて (編集と再生)。対象を selector で指すコマンドは、すべてここから出る。
 pub fn direct() -> impl Strategy<Value = Command> {
-    prop_oneof![8 => edit(), 3 => runtime()]
+    prop_oneof![8 => edit().boxed(), 3 => runtime().boxed()]
 }
 
 /// 編集に、再生のコマンドと Undo / Redo を混ぜたもの。
 pub fn any_command() -> impl Strategy<Value = Command> {
     prop_oneof![
-        8 => edit(),
-        3 => runtime(),
+        8 => edit().boxed(),
+        3 => runtime().boxed(),
         1 => Just(Command::Undo),
         1 => Just(Command::Redo)
     ]
@@ -723,8 +726,8 @@ pub fn any_command() -> impl Strategy<Value = Command> {
 /// まとめて実行する編集の並び (バッチ)。空の並び、通らない編集、編集ではないコマンドが混ざることもある。
 pub fn batch() -> impl Strategy<Value = Vec<Command>> {
     let member = prop_oneof![
-        20 => edit(),
-        1 => runtime(),
+        20 => edit().boxed(),
+        1 => runtime().boxed(),
         1 => Just(Command::Undo),
     ];
     prop::collection::vec(member, 0..6)

@@ -388,6 +388,91 @@
   },
   {
     "request": {
+      "op": "preset_save",
+      "name": "Acid, slow",
+      "track": 3
+    },
+    "line": "aoto --live preset-save 'Acid, slow' 3"
+  },
+  {
+    "request": {
+      "op": "preset_save",
+      "name": "-dash",
+      "track": "master",
+      "device": {
+        "id": 12
+      },
+      "overwrite": true,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-save --device id:12 --overwrite --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12 -- -dash master"
+  },
+  {
+    "request": {
+      "op": "preset_list"
+    },
+    "line": "aoto --live preset-list"
+  },
+  {
+    "request": {
+      "op": "preset_load",
+      "name": "factory:Wide Room",
+      "track": {
+        "id": 90
+      },
+      "position": 2,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-load --position 2 'factory:Wide Room' id:90 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "preset_load",
+      "name": "Bass",
+      "track": 1,
+      "replaces": 3
+    },
+    "line": "aoto --live preset-load --replaces 3 Bass 1"
+  },
+  {
+    "request": {
+      "op": "preset_rename",
+      "from": "Bass",
+      "to": "低音 1",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-rename Bass '低音 1' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "preset_delete",
+      "name": "Bass",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-delete Bass --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "library_set",
+      "folder": "/Volumes/Sound disk/aoto",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live library-set '/Volumes/Sound disk/aoto' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "library_set",
+      "folder": null
+    },
+    "line": "aoto --live library-set"
+  },
+  {
+    "request": {
       "op": "midi_status"
     },
     "line": "aoto --live midi-status"

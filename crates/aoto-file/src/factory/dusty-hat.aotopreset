@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"hat"}},
+{"kind":"crush","bypassed":false,"params":{"crush_bits":7.0,"crush_rate_hz":16000.0}},
+{"kind":"filter","bypassed":false,"params":{"filter":"highpass","cutoff_hz":5000.0,"resonance":0.2}}]}}
