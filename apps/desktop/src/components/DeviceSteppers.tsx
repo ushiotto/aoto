@@ -28,13 +28,14 @@ interface DeviceProps {
   run: (action: Action) => void;
 }
 
-/** 帯に出るデバイスの項目。チェーンに無い種類のものは出ない。 */
+/** 帯に出るデバイスの項目。チェーンに無い種類のものは出ない。別のデバイスに替わったら作り直す: 開いた選択欄で、替わったほうの値を変えない。 */
 export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Chain }) {
   const { drive, crush, filter, gain } = chain;
   return (
     <>
       {gain && (
         <Stepper
+          key={`gain ${gain.id}`}
           operation="device_param"
           name="Gain"
           label={`${track.name} のGain`}
@@ -48,6 +49,7 @@ export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Cha
       )}
       {drive && (
         <Stepper
+          key={`drive ${drive.id}`}
           operation="device_param"
           name={
             <Choice
@@ -69,8 +71,8 @@ export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Cha
           }}
         />
       )}
-      {crush && <CrushSteppers track={track} crush={crush} run={run} />}
-      {filter && <FilterSteppers track={track} filter={filter} run={run} />}
+      {crush && <CrushSteppers key={`crush ${crush.id}`} track={track} crush={crush} run={run} />}
+      {filter && <FilterSteppers key={`filter ${filter.id}`} track={track} filter={filter} run={run} />}
     </>
   );
 }

@@ -1,9 +1,10 @@
 // 押して回るテスト (src/test/operations.test.tsx) が確かめる画面と、その作り方。始まりは、クリップと保存先のある、未保存の文書。
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import type { Mapping, Refusal } from "../types";
-import { eqDevice } from "./deviceFixtures";
+import { arpeggiatorDevice, chordDevice, eqDevice, scaleDevice } from "./deviceFixtures";
 import { loaded, song } from "./samplerHarness";
+import { button, dialog, nameOf, press, shown } from "./screenSteps";
 import { bus, clip, FOLLOW, note, project, recoverable, track, view } from "./fixtures";
 
 /** 始まりの状態。 */
@@ -37,30 +38,6 @@ const MAPPED: Mapping = {
 };
 
 const CONFLICT: Refusal = { kind: "conflict", message: "changed", found: { bytes: 12, sha256: "ab".repeat(32) } };
-
-export const nameOf = (element: Element) => element.getAttribute("aria-label") ?? element.textContent;
-
-/**
- * `selector` に当たって `matches` を満たす要素が出るのを待つ。ボタンを 1 つ押すたびに画面を作り直し、ここを何百回も通るので、
- * すべての要素の役割・名前・見え方を計算する `findByRole` は使わない (画面のボタンが増えるほど、1 回も回数も増える)。
- */
-function shown(selector: string, what: string, matches: (element: Element) => boolean): Promise<Element> {
-  const look = () => Array.from(document.querySelectorAll(selector)).find((element) => matches(element));
-  // 操作のあと、もう出ていることが多い。
-  const already = look();
-  if (already !== undefined) return Promise.resolve(already);
-  return waitFor(() => {
-    const found = look();
-    if (found === undefined) throw new Error(`「${what}」が出ていません`);
-    return found;
-  });
-}
-const button = (name: string) => shown("button", name, (element) => nameOf(element) === name);
-const press = async (name: string) => {
-  fireEvent.click(await button(name));
-};
-/** `title` を見出しに持つダイアログ。 */
-const dialog = (title = "") => shown("[role=alertdialog]", title, (element) => element.textContent.includes(title));
 
 /** 前の起動が残した作業の一覧を出す (この文書には、保存していない編集もある)。 */
 async function leftBehind() {
@@ -105,6 +82,14 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("Bass のデバイスチェーン");
     await shown("section", "デバイスチェーン", (element) => nameOf(element) === "デバイスチェーン");
     await press("Bass 6 EQ");
+  },
+  "the devices before the source": async () => {
+    const devices = [scaleDevice(), chordDevice(), arpeggiatorDevice(), ...track().devices];
+    act(() => {
+      external({ project: project({ tracks: [track({ devices })] }) }, { op: "show" });
+    });
+    await press("Bass のデバイスチェーン");
+    await press("Bass 3 Arpeggiator");
   },
   "a sampler whose file is missing, with the list to choose from": async () => {
     act(() => {

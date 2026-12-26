@@ -1,8 +1,9 @@
 // トラック・シーン・テンポを画面から動かすときの Command と、値の表示。DOM に依存しない。
-import type { DeviceKind, Distortion, Filter, Instrument, ParamId, ParamValue, Project, Scene, Track } from "../types";
+import type { DeviceKind, Distortion, Filter, Instrument, ParamValue, Project, Scene, Track } from "../types";
 import { CHOICES } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
 import type { Placed } from "./chain";
+import type { FreeParam } from "./sampler";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
 
 /** トラックを ID で指す (`id:7`)。並びが変わっても、同じトラックを指し続ける。 */
@@ -46,7 +47,7 @@ export const REDO: ScreenCommand = { type: "redo" };
  * デバイスのパラメータ 1 つを書き換える。トラックもデバイスも ID で指す (`id:7`): CLI がチェーンを並べ替えても、
  * 同じデバイスを指し続ける。
  */
-const setParam = (track: Track, device: Placed<DeviceKind>, param: ParamId, value: ParamValue): ScreenCommand => ({
+const setParam = (track: Track, device: Placed<DeviceKind>, param: FreeParam, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",
   track: byId(track),
   device: { id: device.id },
@@ -64,7 +65,7 @@ function current<K extends DeviceKind>(project: Project, track: Track, device: P
 
 /** デバイスの数のパラメータを、いまの値から 1 刻み動かす。デバイスがもう無ければ、何も送らない。 */
 const step =
-  <K extends DeviceKind>(track: Track, device: Placed<K>, param: ParamId, next: (now: Placed<K>) => number): Intent =>
+  <K extends DeviceKind>(track: Track, device: Placed<K>, param: FreeParam, next: (now: Placed<K>) => number): Intent =>
   (project) => {
     const now = current(project, track, device);
     return now === undefined ? null : setParam(track, now, param, next(now));

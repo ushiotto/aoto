@@ -4,6 +4,7 @@ import type { Mapping, MappingId, MapSource, MidiStatus, Project, Unit } from ".
 import type { Intent, ScreenCommand } from "./action";
 import { descriptor } from "./chain";
 import { choicesOf } from "./devices";
+import type { Texts } from "./draft";
 import { mappables, pointing } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { exact, unitText } from "./paramValue";
@@ -99,12 +100,27 @@ export const removeMapping = (mapping: MappingId): ScreenCommand => ({
   mapping: { id: mapping },
 });
 
-/** 範囲の欄に書かれたもの。数として読めないか、変わっていなければ null。 */
-export function typedRange(row: Pick<MappingRow, "id" | "range">, from: string, to: string): ScreenCommand | null {
-  const [low, high] = [from, to].map((text) => (text.trim() === "" ? Number.NaN : Number(text)));
-  if (low === undefined || high === undefined || !Number.isFinite(low) || !Number.isFinite(high)) return null;
-  if (low === row.range?.from && high === row.range.to) return null;
-  return { type: "mapping_set_range", mapping: { id: row.id }, from: low, to: high };
+/** 欄の文字を、数として読む (読めなければ NaN)。書き換えていなければ、`now`。 */
+function numberIn(text: string | undefined, now: number | undefined): number | undefined {
+  if (text === undefined) return now;
+  return text.trim() === "" ? Number.NaN : Number(text);
+}
+
+/** 範囲の、書き換えた側だけを替える。数として読めないか、変わっていなければ null。書き換えていない側は、送る直前の値のまま。 */
+export function typedRange(
+  { id, range }: Pick<MappingRow, "id" | "range">,
+  texts: Texts<"from" | "to">,
+): Intent | null {
+  const [low, high] = [numberIn(texts.from, range?.from), numberIn(texts.to, range?.to)];
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
+  if (low === range?.from && high === range?.to) return null;
+  return (project) => {
+    const now = project.mappings?.find((mapping) => mapping.id === id)?.range;
+    if (!now) return null;
+    const from = texts.from === undefined ? now.from : Number(texts.from);
+    const to = texts.to === undefined ? now.to : Number(texts.to);
+    return { type: "mapping_set_range", mapping: { id }, from, to };
+  };
 }
 
 /** 向きを逆にする (左端と右端の値を入れ替える)。 */

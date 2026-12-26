@@ -1,20 +1,20 @@
 import { expect, test } from "vitest";
 import { commandVariants } from "../test/sources";
 import type { ParamId, ParamValue } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { endGesture, GESTURE_WINDOW_MS, gestureTarget, nextGesture, STEPPED, gestureKey } from "./gesture";
 
 const DOC = "00000000000000a1.0";
-const tempo = (bpm: number): ScreenCommand => ({ type: "tempo_set", bpm });
+const tempo = (bpm: number): SentCommand => ({ type: "tempo_set", bpm });
 /** 画面が送る形: トラックもデバイスも ID で指す。 */
-const param = (track: number, device: number, name: ParamId, value: ParamValue): ScreenCommand => ({
+const param = (track: number, device: number, name: ParamId, value: ParamValue): SentCommand => ({
   type: "device_set_param",
   track: { id: track },
   device: { id: device },
   param: name,
   value,
 });
-const gain = (track: number, db: number): ScreenCommand => param(track, track * 100 + 5, "gain_db", db);
+const gain = (track: number, db: number): SentCommand => param(track, track * 100 + 5, "gain_db", db);
 const at = (revision: number, document = DOC) => ({ document, revision });
 
 test("stepped values have a target, everything else has none", () => {

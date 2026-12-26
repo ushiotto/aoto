@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { flushSync } from "react-dom";
 import type { Action } from "../logic/action";
 import {
@@ -13,6 +13,7 @@ import {
 } from "../logic/clipMoves";
 import { parseSlot, SLOT_ATTRIBUTE, type Slot } from "../logic/slots";
 import type { Clip, Project } from "../types";
+import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 import { useKeyTarget } from "./useKeyTarget";
 import { useScrolled } from "./useScrolled";
@@ -48,9 +49,7 @@ export function useClipDrag(project: Project, run: (action: Action) => void): Cl
   const spent = useRef(false);
   /** ポインターが最後にいた点。止まっているあいだに下のものが変わったら、ここから探し直す。 */
   const last = useRef<Point>({ x: 0, y: 0 });
-  const [held, setHeld] = useState<Hold | null>(null);
-  const hold = liveHold(held, project);
-  if (held !== null && hold === null) setHeld(null);
+  const [hold, setHeld] = useBound<Hold>((held) => liveHold(held, project));
   const drag = dragOf(hold);
 
   const cancel = () => {

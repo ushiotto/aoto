@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { bus, project, track, view } from "../test/fixtures";
 import { midiStatus } from "../test/midiFixtures";
 import type { Mapping, MapSource, Project } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 import { invertRange, learningLabel, mappingRows, removeMapping, sourceLabel, typedRange } from "./mapping";
 import { checkedRequest } from "./premise";
 
@@ -69,22 +69,16 @@ test("what is being learned is named, also once its target is gone", () => {
   expect(learningLabel(project({ tracks: [] }), midiStatus({ learning }))).toBe("device_param/id:10/id:1004/cutoff_hz");
 });
 
-test("a typed range is sent only when both are numbers and something changed", () => {
+test("a typed range is sent only when it is a number and something changed", () => {
   const row = { id: 90, range: { from: 100, to: 8000, unit: "Hz", hint: "" } };
-  expect(typedRange(row, "8000", " 100 ")).toEqual({
-    type: "mapping_set_range",
-    mapping: { id: 90 },
-    from: 8000,
-    to: 100,
-  });
-  for (const [from, to] of [
-    ["100", "8000"],
-    ["", "8000"],
-    ["100", "high"],
-    ["100", "Infinity"],
-  ] as const)
-    expect(typedRange(row, from, to), `${from}–${to}`).toBeNull();
-  expect(typedRange(row, "0", "8000")).toMatchObject({ from: 0 });
+  const at = { type: "mapping_set_range", mapping: { id: 90 } };
+  expect(typedRange(row, { from: "8000", to: " 100 " })?.(SONG)).toEqual({ ...at, from: 8000, to: 100 });
+  for (const texts of [{ from: "100" }, { from: "" }, { to: "high" }, { from: "100", to: "Infinity" }])
+    expect(typedRange(row, texts), JSON.stringify(texts)).toBeNull();
+  // 打っていない側は、送る直前の値。
+  const now = { ...SONG, mappings: [{ ...CUTOFF, range: { from: 100, to: 500 } }] };
+  expect(typedRange(row, { from: "0" })?.(now)).toEqual({ ...at, from: 0, to: 500 });
+  expect(typedRange(row, { from: "0" })?.(project())).toBeNull();
 });
 
 test("inverting swaps the range of the moment, and does nothing to an operation", () => {
@@ -104,7 +98,7 @@ test("a mapping is changed or removed only while it is there, and added only whi
     tracks: sending,
     mappings: [{ id: 90, source, target: { type: "send_level", track: 10, to: 20 }, range: { from: -60, to: 0 } }],
   });
-  const sent = (now: Project, command: ScreenCommand) =>
+  const sent = (now: Project, command: SentCommand) =>
     checkedRequest([command], view({ project: seen }), view({ project: now })) !== null;
   const mapping = { id: 90 };
   for (const command of [
@@ -115,7 +109,7 @@ test("a mapping is changed or removed only while it is there, and added only whi
     expect(sent(seen, command), `${command.type} as seen`).toBe(true);
     expect(sent(project({ tracks: sending }), command), command.type).toBe(false);
   }
-  const add: ScreenCommand = { type: "mapping_add", source, target };
+  const add: SentCommand = { type: "mapping_add", source, target };
   expect(sent(seen, add)).toBe(true);
   expect(sent(project({ tracks: [track({ id: 10 }), bus("return", { id: 20 })] }), add)).toBe(false);
 });
