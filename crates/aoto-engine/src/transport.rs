@@ -157,7 +157,7 @@ pub struct Applied {
 }
 
 impl Applied {
-    const fn of(plan: &TransportPlan) -> Self {
+    pub(crate) const fn of(plan: &TransportPlan) -> Self {
         Self {
             playing: plan.playing,
             starts: plan.starts,

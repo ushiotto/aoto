@@ -69,7 +69,7 @@ impl TrackRole {
         matches!(self, Self::Track | Self::Audio)
     }
 
-    /// チェーンが音源から始まるか。弾いた音が鳴る (アームできる) のも、音源のあるトラックだけ。
+    /// チェーンが音源から始まるか。弾いた音が鳴るのも、音源のあるトラックだけ ([`Track::plays_notes`])。
     #[must_use]
     pub const fn has_instrument(self) -> bool {
         matches!(self, Self::Track)
@@ -215,10 +215,19 @@ pub struct Heard {
 }
 
 impl Track {
+    /// 弾いた音 (MIDI の入力、画面の鍵盤) が、このトラックで鳴るか。
+    ///
+    /// 録音待ち (`strip.armed`) は 2 つの役をする: 音源のあるトラックでは弾いた音の行き先、オーディオトラックでは
+    /// 入力の録音の行き先。どちらかは役割で決まるので、オーディオトラックに弾いた音が届くことはない。
+    #[must_use]
+    pub const fn plays_notes(&self) -> bool {
+        self.strip.armed && self.role.has_instrument()
+    }
+
     /// 役割にないものを持っていないか: スロットの数と録音待ち (チェーンは [`crate::devices::check_chain`])。
     /// トラックを戻す変更も、切り替えの変更も、ファイルの検査も、ここを通る。
     pub(crate) fn check_role(&self, scenes: usize) -> Result<(), String> {
-        if self.strip.armed && !self.role.has_instrument() {
+        if self.strip.armed && !self.role.has_clips() {
             return Err(format!("a {} cannot be armed", self.role));
         }
         if self.clips.len() != self.slots(scenes) {
