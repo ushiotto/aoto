@@ -20,6 +20,12 @@ use aoto_core::SampleRate;
 /// 音の前後に置く、無音のフレーム数。補間が端の外を読むとき、場合分けをせずに 0 を読めるようにする。
 pub const PAD_FRAMES: usize = 192;
 
+/// 波形の絵 ([`Pcm::outline`]) の点の数の上限。どれだけ長い音でも、これより細かくはしない。
+pub const OUTLINE_POINTS: usize = 1024;
+
+/// 波形の絵の値で、フルスケール (1.0) にあたる数。
+pub const OUTLINE_UNIT: i16 = 1000;
+
 /// 読み込んだ音 1 つ (32-bit float、チャンネルごとの列、もとのファイルのレートのまま)。
 pub struct Pcm {
     /// 左 (モノラルなら、それだけ) と右。どちらも前後に [`PAD_FRAMES`] の 0 がつく。
@@ -28,6 +34,8 @@ pub struct Pcm {
     frames: usize,
     rate: SampleRate,
     broken: u64,
+    /// 波形の絵。多くても 4 KiB なので、[`Pcm::bytes`] には数えない。
+    outline: Vec<[i16; 2]>,
 }
 
 /// 長さだけを書く (中身は長い)。
@@ -142,6 +150,7 @@ impl Loader {
             right.resize(right.len() + PAD_FRAMES, 0.0);
         }
         Some(Pcm {
+            outline: outline(&left, right.as_deref(), frames),
             left,
             right,
             frames,
@@ -198,28 +207,42 @@ impl Pcm {
         [left, self.right.as_deref().map_or(left, at)]
     }
 
-    /// 波形の絵のための、`buckets` 個に等分した区間ごとの最小と最大 (左右を合わせて)。
+    /// 波形の絵: 長さを等分した区間 (多くても [`OUTLINE_POINTS`] 個) ごとの、最小と最大 (左右を合わせて)。
+    ///
+    /// 値は、フルスケール (1.0) を [`OUTLINE_UNIT`] とする整数で、外側へ丸めてある (0 でない音は、0 に見えない)。
+    /// 仕上げるとき ([`Loader::finish`]) に 1 度だけ作ったもので、尋ねるたびに音を読み直さない。
     #[must_use]
-    pub fn outline(&self, buckets: usize) -> Vec<[f32; 2]> {
-        let buckets = buckets.min(self.frames);
-        let edge = |bucket: usize| {
-            let whole = bucket as u128 * self.frames as u128 / buckets.max(1) as u128;
-            PAD_FRAMES + usize::try_from(whole).unwrap_or(self.frames)
-        };
-        let columns = [Some(self.left.as_slice()), self.right.as_deref()];
-        (0..buckets)
-            .map(|bucket| {
-                let range = edge(bucket)..edge(bucket + 1);
-                let columns = columns.iter().flatten();
-                let samples = columns.filter_map(|column| column.get(range.clone()));
-                samples
-                    .flatten()
-                    .fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], x| {
-                        [low.min(*x), high.max(*x)]
-                    })
-            })
-            .collect()
+    pub fn outline(&self) -> &[[i16; 2]] {
+        &self.outline
     }
+}
+
+/// 左右の列 (前後の無音つき) から、[`Pcm::outline`] を作る。
+fn outline(left: &[f32], right: Option<&[f32]>, frames: usize) -> Vec<[i16; 2]> {
+    let points = OUTLINE_POINTS.min(frames);
+    let edge = |point: usize| {
+        let whole = point as u128 * frames as u128 / points.max(1) as u128;
+        PAD_FRAMES + usize::try_from(whole).unwrap_or(frames)
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "i16 に収めてから替える (`as` は、はみ出した値を端に寄せる)"
+    )]
+    let rounded = |value: f32| value as i16;
+    let unit = f32::from(OUTLINE_UNIT);
+    (0..points)
+        .map(|point| {
+            let range = edge(point)..edge(point + 1);
+            let columns = [Some(left), right].into_iter().flatten();
+            let samples = columns.filter_map(|column| column.get(range.clone()));
+            let [low, high] = samples
+                .flatten()
+                .fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], x| {
+                    [low.min(*x), high.max(*x)]
+                });
+            [rounded((low * unit).floor()), rounded((high * unit).ceil())]
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -250,11 +273,31 @@ mod tests {
         assert!(left[..PAD_FRAMES].iter().all(|x| *x == 0.0));
         let bytes = (left.len() + right.len()) * 4;
         assert_eq!(pcm.bytes(), bytes as u64);
-        assert_eq!(
-            pcm.outline(100),
-            vec![[-0.25, 0.25], [0.0, 0.5], [0.0, 0.0]]
-        );
-        assert_eq!(pcm.outline(1), vec![[-0.25, 0.5]]);
+        assert_eq!(pcm.outline(), [[-250, 250], [0, 500], [0, 0]]);
+    }
+
+    /// 長い音でも点は増えず、どのサンプルも、どれか 1 つの点に入る。
+    #[test]
+    fn an_outline_is_bounded_and_misses_no_sample() {
+        let frames = OUTLINE_POINTS * 3 + 7;
+        for at in [0, 1, 2, 3, 1_500, frames - 1] {
+            let mut loader = Loader::new(frames as u64, 1, rate()).expect("memory");
+            let mut samples = vec![0.0; frames];
+            samples[at] = -0.000_01;
+            loader.push(&samples);
+            let pcm = loader.finish().expect("complete");
+            assert_eq!(pcm.outline().len(), OUTLINE_POINTS);
+            let hit: Vec<_> = pcm.outline().iter().filter(|it| **it != [0, 0]).collect();
+            assert_eq!(hit, [&[-1, 0]], "{at}");
+        }
+    }
+
+    #[test]
+    fn an_outline_shows_what_is_over_full_scale() {
+        let mut loader = Loader::new(2, 1, rate()).expect("memory");
+        loader.push(&[2.5, -1e30]);
+        let pcm = loader.finish().expect("complete");
+        assert_eq!(pcm.outline(), [[2_500, 2_500], [i16::MIN, i16::MIN]]);
     }
 
     #[test]

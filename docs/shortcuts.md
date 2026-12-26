@@ -54,6 +54,8 @@
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
 | デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ | `aoto --live device-move` |
+| サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
+| サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
 | デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |
 | デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-bypass` |
 | デバイスをチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
@@ -97,6 +99,12 @@
 | 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
 | 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live job-cancel` |
+| 音声ファイル (WAV) を取り込む | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH>` |
+| 見つからない音声ファイルを、同じ中身のファイルから戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate <ASSET> <PATH>` |
+| 音声ファイルを、別の中身のファイルに差し替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate --replace <ASSET> <PATH>` |
+| 音声ファイルを、中身まで読んで確かめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-verify` |
+| プロジェクトの音声ファイルの一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
+| サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | 音声の出力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |

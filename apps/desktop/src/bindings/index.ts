@@ -113,6 +113,7 @@ export type { ReverbSettings } from "./ReverbSettings";
 export type { Revision } from "./Revision";
 export type { Runtime } from "./Runtime";
 export type { SampleMode } from "./SampleMode";
+export type { SampleOutline } from "./SampleOutline";
 export type { SampleState } from "./SampleState";
 export type { SampleStatus } from "./SampleStatus";
 export type { SamplerSettings } from "./SamplerSettings";

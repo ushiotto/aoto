@@ -9,10 +9,12 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
 
-use aoto_app::{App, Work, Worker, PENDING_LIMIT_BYTES};
-use aoto_core::{Command, Session};
-use aoto_file::Belief;
+use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
+use aoto_audiofile::{Format, WavWriter};
+use aoto_core::{BandSwitch, Command, Identity, ParamId, Session};
+use aoto_file::{Belief, Identify};
 use aoto_ipc::{Expected, FileIdentity, Request, View};
 use serde_json::{json, Value};
 
@@ -58,6 +60,8 @@ struct Place {
     runs: Vec<(String, String)>,
     /// これまでに見つかった、ディスクの版の本物の指紋 (見つかった順)。
     versions: Vec<FileIdentity>,
+    /// 音声ファイルの中身の指紋。整数の計算だけで作る音なので、いつも同じで、置き換えない。
+    sounds: Vec<Identity>,
 }
 
 impl Place {
@@ -70,6 +74,7 @@ impl Place {
             root,
             runs: Vec::new(),
             versions: Vec::new(),
+            sounds: Vec::new(),
         }
     }
 
@@ -122,11 +127,20 @@ impl Place {
         // 置き換え残しは、形式の版を上げるたびに画像を変える。
         for run in text.split(|c: char| !c.is_ascii_hexdigit()) {
             assert!(
-                run.len() < 64 || VERSIONS.iter().any(|(_, shown)| *shown == run),
+                run.len() < 64
+                    || VERSIONS.iter().any(|(_, shown)| *shown == run)
+                    || self.is_sound(run),
                 "台本に、保存したファイルの本物の指紋が残っています ({run})。Place::found と Place::pin_versions で、決まった値に置き換えてください"
             );
         }
         text
+    }
+
+    /// `hex` は、台本の音声ファイルの指紋か。
+    fn is_sound(&self, hex: &str) -> bool {
+        self.sounds
+            .iter()
+            .any(|sound| json!(sound)["sha256"].as_str() == Some(hex))
     }
 
     /// 毎回変わるものを、決まった値に置き換える。
@@ -338,6 +352,173 @@ fn job() -> Value {
     json!({ "start": place.settle(&start), "steps": [cancelled] })
 }
 
+/// 頼まれた読み込みを、手で進めるまで持っておく。
+struct Loads(Sender<Load>);
+
+impl SampleLoader for Loads {
+    fn load(&mut self, load: Load) -> Result<(), String> {
+        self.0.send(load).map_err(|error| error.to_string())
+    }
+}
+
+/// 2 秒の、だんだん弱くなる 8 つの打音。左右で少し違う。指紋が計算機によって変わらないよう、整数だけで作る。
+fn beat(loudness: i32) -> Vec<u8> {
+    const HIT: i32 = 12_000;
+    let mut noise = 1_u32;
+    let samples: Vec<f32> = (0..8 * HIT)
+        .flat_map(|frame| {
+            let left = (HIT - frame % HIT) / 24;
+            let level = left * left / 250 * (10 - frame / HIT) / 10;
+            [3, 2].map(|side| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let grain = i32::try_from(noise >> 21).expect("11 bits") - 1024;
+                let value = grain * level / 1000 * loudness * side / 3;
+                f32::from(i16::try_from(value).expect("16 bits")) / 1000.0
+            })
+        })
+        .collect();
+    let file = std::io::Cursor::new(Vec::new());
+    let mut writer = WavWriter::new(file, 2, 48_000, Format::F32).expect("a header");
+    writer.write(&samples).expect("samples");
+    writer.finish().expect("a file").into_inner()
+}
+
+/// 保存したあとで、ファイルに起きたこと。
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    Kept,
+    Missing,
+    Damaged,
+}
+
+/// サンプラーの曲を保存して、開き直したところ。トラック 1 (`track`) が、最後に取り込んだ音 (`files` の先頭) を鳴らす。
+/// `fate` は、その音声ファイルに起きたこと。`budget` は、読み込む音の上限。
+fn sampler(track: &str, files: &[&str], tuned: &[Command], fate: Fate, budget: u64) -> Value {
+    let mut place = Place::new("sampler");
+    let song = place.song();
+    let mut app = place.start(CRASHED[0]);
+    let edit = |app: &mut App, command: &Command| {
+        let expected = expecting(&app.view());
+        run(
+            app,
+            &Request::Dispatch {
+                command: command.clone(),
+                expected,
+                gesture: None,
+            },
+        );
+    };
+    let save = |app: &mut App, path: Option<PathBuf>| {
+        let expected = expecting(&app.view());
+        run(
+            app,
+            &Request::Save {
+                path,
+                overwrite: None,
+                expected,
+            },
+        );
+    };
+    save(&mut app, Some(song.clone()));
+    for (gain, name) in (1..).zip(files.iter().rev()) {
+        let path = place.root.join(name);
+        let bytes = beat(gain);
+        place.sounds.push(Identity::of(&bytes));
+        std::fs::write(&path, bytes).expect("write");
+        let expected = expecting(&app.view());
+        run(&mut app, &Request::AssetImport { path, expected });
+    }
+    let rename = Command::TrackRename {
+        track: 1.into(),
+        name: track.to_owned(),
+    };
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: files.len().into(),
+    };
+    for command in [rename, choose].iter().chain(tuned) {
+        edit(&mut app, command);
+    }
+    save(&mut app, None);
+    drop(app);
+    let chosen = place.sounds.last().expect("a sound");
+    let stored = song
+        .with_file_name("night drive.aoto.assets")
+        .join(aoto_core::asset_file_name(chosen));
+    match fate {
+        Fate::Kept => {}
+        Fate::Missing => std::fs::remove_file(&stored).expect("remove"),
+        Fate::Damaged => std::fs::write(&stored, vec![0; bytes_of(&stored)]).expect("damage"),
+    }
+
+    let (asked, loads): (_, Receiver<Load>) = channel();
+    let mut app = place.start(NOW).with_loader(Loads(asked), budget);
+    open(&mut app, &song);
+    while let Ok(load) = loads.try_recv() {
+        app.execute(load.run()).expect("loaded");
+    }
+    let start = app.view();
+    // 波形の絵は、読めた音のものだけがある。
+    let asset = start.project.assets.last().expect("an asset").id;
+    let outline = Request::SampleOutline {
+        asset: asset.into(),
+    };
+    let outlines: Vec<Value> = app
+        .execute(&outline)
+        .ok()
+        .and_then(|view| view.sample_outline)
+        .iter()
+        .map(|outline| json!(outline))
+        .collect();
+    assert_eq!(
+        outlines.len(),
+        usize::from(fate == Fate::Kept && budget == SAMPLE_BUDGET_BYTES)
+    );
+    json!({ "start": place.settle(&start), "steps": [], "outlines": outlines })
+}
+
+fn bytes_of(path: &Path) -> usize {
+    let bytes = std::fs::metadata(path).expect("a stored file").len();
+    usize::try_from(bytes).expect("a small file")
+}
+
+/// くり返しと、つなぎ目のクロスフェードと、途中の値のサスティン。
+fn looping() -> Vec<Command> {
+    vec![
+        Command::tune(1, ParamId::SmpStart, 0.125),
+        Command::tune(1, ParamId::SmpEnd, 0.9),
+        Command::tune(1, ParamId::SmpLoop, BandSwitch::Enabled),
+        Command::tune(1, ParamId::SmpLoopStart, 0.375),
+        Command::tune(1, ParamId::SmpLoopEnd, 0.75),
+        Command::tune(1, ParamId::SmpLoopFadeMs, 120.0),
+        Command::tune(1, ParamId::SmpSustain, 0.8),
+    ]
+}
+
+/// サンプラーの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
+fn samplers() -> [(&'static str, Value); 6] {
+    const FILES: [&str; 3] = [
+        "Break 174 bpm (resampled, long take).wav",
+        "kick 909.wav",
+        "ガラスの割れる音.wav",
+    ];
+    // 2 つめは、まだ選んでいない音 (選ぶと、依頼が出る)。
+    const MAP: [&str; 2] = ["<asset>.wav", "<asset>.wav"];
+    let (kept, all) = (Fate::Kept, SAMPLE_BUDGET_BYTES);
+    let map = |fate, budget| sampler("<track>", &MAP, &looping(), fate, budget);
+    [
+        ("sampler", sampler("Break", &FILES, &looping(), kept, all)),
+        (
+            "sampler_missing",
+            sampler("Break", &FILES, &looping(), Fate::Missing, all),
+        ),
+        ("map_sampler", map(kept, all)),
+        ("map_sampler_missing", map(Fate::Missing, all)),
+        ("map_sampler_damaged", map(Fate::Damaged, all)),
+        ("map_sampler_over", map(kept, 1)),
+    ]
+}
+
 fn text() -> String {
     let scripts = [
         ("conflict", conflict()),
@@ -347,6 +528,7 @@ fn text() -> String {
     ];
     let rows: Vec<String> = scripts
         .iter()
+        .chain(&samplers())
         .map(|(name, script)| format!("  {name}: {script},\n"))
         .collect();
     format!(

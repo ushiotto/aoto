@@ -1,7 +1,7 @@
 // 機能地図 (docs/feature-map.md) の調査のすべてと、その 1 組の調べ方。
 import type { Page } from "@playwright/test";
 import type { Row } from "./featureMap";
-import { chainSurveys, routingSurveys } from "./mapChain";
+import { chainSurveys, routingSurveys, samplerSurveys } from "./mapChain";
 import { overlaySurveys } from "./mapKeys";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
 import { panelSurveys } from "./mapPanels";
@@ -15,6 +15,7 @@ export const SURVEYS: readonly Survey[] = [
   ...sessionSurveys("stopping", SCRIPTS.map_stopping),
   ...panelSurveys(SCRIPTS.map_stopped),
   ...chainSurveys(SCRIPTS.map_stopped),
+  ...samplerSurveys(SCRIPTS.map_stopped),
   ...routingSurveys(SCRIPTS.map_routing),
   ...overlaySurveys(SCRIPTS.map_stopped),
 ];

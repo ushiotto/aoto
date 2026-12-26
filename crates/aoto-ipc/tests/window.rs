@@ -36,6 +36,8 @@ const WINDOW_ONLY: &[&str] = &[
     // エンジンの答えの表 (型ではなく値。crates/aoto-harness/tests/engine_tables.rs)。
     "EQ_RESPONSE",
     "LATENCY_FRAMES",
+    "SAMPLE_REGIONS",
+    "SAMPLE_JOIN",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
@@ -52,7 +54,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 14] = [
+const WIRE_ROOTS: [&str; 15] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -63,6 +65,7 @@ const WIRE_ROOTS: [&str; 14] = [
     "AudioRefusalReason",
     "AssetState",
     "SampleState",
+    "SampleOutline",
     "LeftBehind",
     "AssetReport",
     "ResultOf",
@@ -242,6 +245,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),
+        sample_outline: None,
         asset_help: None,
         left_behind: None,
         asset_report: None,

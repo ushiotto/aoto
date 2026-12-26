@@ -156,6 +156,12 @@ const OVERLAYS: Overlay[] = [
     "残った作業とファイルが合わないとき",
     `${SONG} の作業を取り戻す`,
   ),
+  {
+    open: clicking("使えない音声ファイル 1 件"),
+    stage: { dialogs: "map_sampler_missing" },
+    dialog: "音声ファイル",
+    how: "音声ファイルの一覧で",
+  },
   recovery("作業を取り戻しました", "残った作業を取り戻したあと", `${SONG} の作業を取り戻す`, "それでも取り戻す"),
 ];
 
@@ -169,6 +175,17 @@ async function markRow(page: Page, state: Script): Promise<Row> {
   await mark.click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   return { ...control, gesture: "前の起動の作業が残っているときクリック", sends: sendsOf(await takeReceived(page)) };
+}
+
+/** 使えない音声ファイルのしるし (下の帯)。 */
+async function brokenRow(page: Page, state: Script): Promise<Row> {
+  await open(page, state, { lenient: true, dialogs: "map_sampler_missing" });
+  const mark = page.locator(".recovery-mark");
+  const control = await describeControl(mark);
+  await takeReceived(page);
+  await mark.click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  return { ...control, gesture: "使えない音声ファイルがあるときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
 /** 進んでいる仕事をやめるボタン (仕事が進んでいるあいだの、下の帯)。 */
@@ -194,6 +211,7 @@ export function overlaySurveys(state: Script): Survey[] {
       items: (page) => Promise.resolve(OVERLAYS.map((overlay) => () => overlayRows(page, state, overlay))),
     },
     { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
+    { id: "broken-mark", size: 1, items: (page) => Promise.resolve([async () => [await brokenRow(page, state)]]) },
     { id: "job", size: 1, items: (page) => Promise.resolve([async () => [await jobRow(page, state)]]) },
   ];
 }

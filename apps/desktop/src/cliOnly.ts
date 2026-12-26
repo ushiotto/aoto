@@ -3,8 +3,10 @@
 // 画面に操作を足したら、その行をここから消す。
 import type { Command, Request } from "./types";
 
-/** 音声ファイルの操作と、サンプラーの音を選ぶ操作。画面の欄 (波形・取り込み・読み込みの状態) ができるまでは、CLI だけ。 */
-const ASSET_UI = "sample UI arrives with the second part of #45 (サンプラーの欄。鳴らす側だけを先に入れた)";
+/** 音声ファイルの片づけ。 */
+const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元・収集) の画面は、GitHub の issue 129";
+/** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
+const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 
@@ -19,11 +21,9 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
-  asset_add: ASSET_UI,
-  asset_remove: ASSET_UI,
-  asset_replace: ASSET_UI,
-  track_set_sample: ASSET_UI,
-  track_clear_sample: ASSET_UI,
+  asset_add: BY_FILE,
+  asset_remove: HOUSEKEEPING,
+  asset_replace: BY_FILE,
 };
 
 /**
@@ -31,13 +31,10 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  asset_import: ASSET_UI,
-  asset_locate: ASSET_UI,
-  asset_verify: ASSET_UI,
-  asset_unused: ASSET_UI,
-  asset_purge: ASSET_UI,
-  asset_restore: ASSET_UI,
-  asset_collect: ASSET_UI,
+  asset_unused: HOUSEKEEPING,
+  asset_purge: HOUSEKEEPING,
+  asset_restore: HOUSEKEEPING,
+  asset_collect: HOUSEKEEPING,
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   meters:

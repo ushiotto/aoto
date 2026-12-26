@@ -11,7 +11,9 @@ import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { findKnobs, withValues, type Owner, type Values } from "./knobs";
 import { dependents, type Delivery } from "./outbox";
+import { findDevice } from "./devices";
 import { reloadsAfter } from "./refusal";
+import { isPlace, soundOf } from "./sampler";
 import { changed, grab, turned, undone, type Turn } from "./turn";
 import { isNewer } from "./viewOrder";
 
@@ -116,6 +118,13 @@ function moved(drag: Turn, before: View, after: View): boolean {
   return drag.axes.some(({ param }) => was.read(param) !== is.read(param));
 }
 
+/** 音の中の場所を指す値が、別の音 (中身) のものになったか。同じ値でも、もう見ていた場所ではない。 */
+function displaced(owner: Owner, params: readonly KnobParam[], before: View, after: View): boolean {
+  if (typeof owner === "string" || !params.some((param) => isPlace(param))) return false;
+  const found = findDevice(before.project, owner);
+  return found !== null && soundOf(before.project, found.track.id) !== soundOf(after.project, found.track.id);
+}
+
 /**
  * 新しい表示が届いた。`from` は、自分の値の書き換えの答え・自分のほかの操作の答え・それ以外 (ほかの誰かの変更)。
  *
@@ -123,6 +132,7 @@ function moved(drag: Turn, before: View, after: View): boolean {
  * - 自分のほかの操作 (Undo など) が、掴んでいる値を変えた: このあとに送る値が並んでいなければ、そこで放す。
  * - ほかの誰かが revision を進めた: 答えを待っていた書き換えは、もうこの表示に入っているか、前提が違って断られる。
  *   どちらでも、この表示が正しい。掴んでいる値が変わっていたら・待っていて変わったかを言えないなら、そこで放す。
+ * - サンプラーの音が替わった: だれが替えても、その音の中の場所を掴んでいたら放し、待っていた書き換えもやめる。
  */
 function arrive(hand: Hand, view: View, from: "edit" | "operation" | "foreign"): Hand {
   const { seen, drag } = hand;
@@ -132,12 +142,19 @@ function arrive(hand: Hand, view: View, from: "edit" | "operation" | "foreign"):
   const others = from === "foreign" && view.revision !== seen.revision;
   const taken = drag !== null && from !== "edit" && moved(drag, seen, view);
   const ended = others ? waiting || taken : taken && !waiting;
-  const alive = ({ owner }: { owner: Owner }) => findKnobs(view.project, owner) !== null;
+  const alive = (owner: Owner, values: readonly { param: KnobParam }[]) =>
+    findKnobs(view.project, owner) !== null &&
+    !displaced(
+      owner,
+      values.map(({ param }) => param),
+      seen,
+      view,
+    );
   return {
     ...hand,
     seen: view,
-    edits: others ? [] : hand.edits.filter((edit) => alive(edit)),
-    drag: drag === null || ended || !alive(drag) ? null : drag,
+    edits: others ? [] : hand.edits.filter(({ owner, values }) => alive(owner, values)),
+    drag: drag === null || ended || !alive(drag.owner, drag.axes) ? null : drag,
   };
 }
 

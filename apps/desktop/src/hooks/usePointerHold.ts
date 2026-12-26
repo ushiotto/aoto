@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, type PointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, type PointerEvent } from "react";
 import { useKeyTarget } from "./useKeyTarget";
 
 export type Pointer = PointerEvent<HTMLElement>;
@@ -11,7 +11,7 @@ export interface HoldEvents {
   drop: (e: Pointer) => void;
   /**
    * 離すまで見届けられなくなった: ポインターを取り上げられた (`pointercancel`、`lostpointercapture`)、窓がうしろに回った
-   * (`blur`)、ダイアログが出た。離されたことを、もう知ることができないので、ドラッグはここで終わる。
+   * (`blur`)、ダイアログが出た、つかんだ要素が消えた (CLI がループを切って、ハンドルが無くなった)。離されたことを、もう知ることができないので、ドラッグはここで終わる。
    */
   lost: () => void;
   /** やめる (Escape)。 */
@@ -70,6 +70,13 @@ export function usePointerHold(dragging: boolean, { move, drop, lost, cancel }: 
       window.removeEventListener("blur", blurred);
     };
   }, []);
+  // つかんだ要素が消えると、`pointerup` も `lostpointercapture` も、その要素には届かない。描き直すたびに見て、描く前に終える。
+  const removed = useEffectEvent(() => {
+    if (held.current?.element.isConnected === false) finish(lost);
+  });
+  useLayoutEffect(() => {
+    removed();
+  });
   useKeyTarget(
     {
       cancel: () => {

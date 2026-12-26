@@ -2,7 +2,7 @@ import type { AssetSource, AudioChange, Command, Expected, Request } from "../ty
 import { sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { POSITIONALS } from "./cliOrder";
-import type { FileAction } from "./session";
+import type { FileAction } from "./fileRequests";
 
 /**
  * ファイル操作と同じことをする CLI の書き方 (引数の形つき)。ショートカットの一覧 (src/logic/keymap.ts) に出す。
@@ -160,7 +160,7 @@ export function requestToCli(request: Request): string {
     case "asset_locate":
       return liveLine(
         "asset-locate",
-        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        [argument(request.asset), request.path],
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
@@ -168,6 +168,8 @@ export function requestToCli(request: Request): string {
       return liveLine("job-status", [request.job]);
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "sample_outline":
+      return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);

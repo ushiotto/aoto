@@ -5,6 +5,9 @@
 //!   画面の曲線の式 (`apps/desktop/src/logic/eqCurve.ts`) を、`eqCurve.test.ts` がこの表と突き合わせる。
 //!   式は Rust のものが正で、ずれたら TypeScript の側を直す。
 //! - `LATENCY_FRAMES.ts` — デバイスの種類ごとの遅れ (`aoto_engine::chain::latency`)。
+//! - `SAMPLE_REGIONS.ts` — サンプラーの鳴らす区間とループのつなぎ方 (`aoto_engine::voices::Regions`) の、設定・長さ・レート
+//!   ごとの答え。画面の波形の区間 (`apps/desktop/src/logic/waveform.ts`) を、`waveform.test.ts` が突き合わせる。
+//! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
 //! コミット済みのものと違えば `scripts/check.sh types` が落ちる。
@@ -13,8 +16,12 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{DeviceKind, DeviceSettings, EqSettings, ParamId, ParamValue};
+use aoto_core::{
+    BandSwitch, DeviceKind, DeviceSettings, EqSettings, ParamId, ParamValue, SampleMode,
+    SampleRate, SamplerSettings,
+};
 use aoto_engine::chain::{eq_response_db, latency};
+use aoto_engine::voices::{Join, Regions, EDGE_SECONDS, LONG_LOOP_SECONDS};
 use serde_json::json;
 
 const RATES: [u32; 6] = [8_000, 32_000, 44_100, 48_000, 96_000, 192_000];
@@ -198,6 +205,152 @@ fn latency_frames() -> String {
     )
 }
 
+/// 区間を調べる 1 件: 音の長さ (フレーム) とレート、設定。
+type Cut = (u64, u32, SamplerSettings);
+
+/// `[始点, 終点, ループの始点, ループの終点]` と、クロスフェード (ミリ秒)、逆再生。
+fn cut(frames: u64, rate: u32, at: [f32; 4], fade_ms: f32, reverse: bool) -> Cut {
+    let [smp_start, smp_end, smp_loop_start, smp_loop_end] = at;
+    let DeviceSettings::Instrument {
+        sampler: default, ..
+    } = DeviceSettings::default_of(DeviceKind::Instrument)
+    else {
+        panic!("an instrument has a sampler");
+    };
+    let settings = SamplerSettings {
+        smp_start,
+        smp_end,
+        smp_loop: BandSwitch::Enabled,
+        smp_loop_start,
+        smp_loop_end,
+        smp_loop_fade_ms: fade_ms,
+        smp_reverse: if reverse {
+            BandSwitch::Enabled
+        } else {
+            BandSwitch::Disabled
+        },
+        ..default
+    };
+    (frames, rate, settings)
+}
+
+/// 調べる件。わざと選んだ端 (32-bit float と 64-bit float で丸めが違う場所、つなぎ方の変わり目) と、散らばった値。
+fn cuts() -> Vec<Cut> {
+    let mut cuts = vec![
+        // 0.3 と 0.35 は、32-bit float では 3 フレームめと 3 フレームめになり、空。
+        cut(10, 48_000, [0.3, 0.35, 0.0, 1.0], 10.0, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.25, 1.0], 0.5, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.25, 1.0], 0.99, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.25, 1.0], 1.0, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.25, 1.0], 0.0, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.0, 1.0], 10.0, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.0, 0.5], 10.0, true),
+        cut(48_000, 48_000, [0.0, 1.0, 0.0, 1.0], 10.0, true),
+        // ループが 0.05 秒ちょうどと、1 フレーム短いとき。
+        cut(48_000, 48_000, [0.0, 1.0, 0.5, 0.55], 0.5, false),
+        cut(48_000, 48_000, [0.0, 1.0, 0.5, 0.549_98], 0.5, false),
+        cut(1_000, 48_000, [0.0, 1.0, 0.0, 1.0], 10.0, false),
+        cut(96_000, 48_000, [0.5, 0.6, 0.0, 1.0], 10.0, false),
+        cut(96_000, 48_000, [0.8, 1.0, 0.25, 0.75], 10.0, false),
+        cut(96_000, 48_000, [1.0, 1.0, 0.25, 0.75], 10.0, false),
+        cut(96_000, 48_000, [0.0, 1.0, 0.75, 0.25], 10.0, false),
+    ];
+    for (loops, mode) in [
+        (BandSwitch::Disabled, SampleMode::Gated),
+        (BandSwitch::Enabled, SampleMode::OneShot),
+    ] {
+        let (frames, rate, settings) = cut(96_000, 48_000, [0.1, 0.9, 0.25, 0.75], 10.0, false);
+        let settings = SamplerSettings {
+            smp_loop: loops,
+            smp_mode: mode,
+            ..settings
+        };
+        cuts.push((frames, rate, settings));
+    }
+    // 決まった並びの散らばった値 (線形合同法)。
+    let mut state = 12_345_u32;
+    let mut next = |bound: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % bound
+    };
+    for index in 0..200 {
+        let frames = [3, 10, 97, 1_000, 44_100, 480_000, 7_000_001];
+        let frames = frames[next(7) as usize];
+        let rate = [8_000, 44_100, 48_000, 96_000][next(4) as usize];
+        let mut share = |low: u32, high: u32| (low + next(high - low)) as f32 / 1_000.0;
+        let at = [
+            share(0, 400),
+            share(600, 1_001),
+            share(0, 600),
+            share(400, 1_001),
+        ];
+        let fade = [0.0, 0.3, 1.0, 5.0, 40.0, 333.3, 1_000.0][next(7) as usize];
+        cuts.push(cut(frames, rate, at, fade, index % 2 == 1));
+    }
+    cuts
+}
+
+fn sample_regions() -> String {
+    let rows: Vec<String> = cuts()
+        .iter()
+        .map(|(frames, rate, settings)| {
+            let hz = SampleRate::new(*rate).expect("a rate in range");
+            let regions = Regions::of(settings, *frames, hz);
+            let played = regions.map(|regions| [regions.start, regions.end]);
+            let repeated = regions.and_then(|regions| regions.repeated);
+            let looped = repeated.map(|repeated| [repeated.from, repeated.to]);
+            let join = repeated.map(|repeated| match repeated.join {
+                Join::Cross(fade) => json!(fade),
+                Join::Exact => json!("exact"),
+                Join::Dip => json!("dip"),
+            });
+            // 画面に届く書き方 (32-bit float のいちばん短い 10 進) のまま書く。`json!` は 64-bit float に広げてしまい、
+            // 画面の式が 32-bit float で丸めているかを確かめられない。
+            let cut = format!(
+                "{{ smp_start: {}, smp_end: {}, smp_mode: {}, smp_reverse: {}, smp_loop: {}, \
+                 smp_loop_start: {}, smp_loop_end: {}, smp_loop_fade_ms: {} }}",
+                settings.smp_start,
+                settings.smp_end,
+                json!(settings.smp_mode),
+                json!(settings.smp_reverse),
+                json!(settings.smp_loop),
+                settings.smp_loop_start,
+                settings.smp_loop_end,
+                settings.smp_loop_fade_ms,
+            );
+            format!(
+                "  {{ frames: {frames}, rate: {rate}, settings: {cut}, played: {}, loop: {}, join: {} }},\n",
+                json!(played),
+                json!(looped),
+                json!(join)
+            )
+        })
+        .collect();
+    format!(
+        "{}import type {{ DeviceSettings }} from \"./DeviceSettings\";\n\n\
+         /**\n * サンプラーの鳴らす区間 `played` と、くり返す区間 `loop` (どちらもファイルのフレームで [頭, 終わりの次])、つなぎ方 `join`\n \
+         * (重ねる長さ、`exact` はそのまま、`dip` は音量を下げてつなぐ)。エンジンの `voices::Regions` が作った。\n \
+         * 画面の式 (src/logic/waveform.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
+         export const SAMPLE_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  \
+         readonly settings: Pick<\n    Extract<DeviceSettings, {{ kind: \"instrument\" }}>,\n    \
+         | \"smp_start\"\n    | \"smp_end\"\n    | \"smp_mode\"\n    | \"smp_reverse\"\n    | \"smp_loop\"\n    \
+         | \"smp_loop_start\"\n    | \"smp_loop_end\"\n    | \"smp_loop_fade_ms\"\n  >;\n  \
+         readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
+         readonly join: number | \"exact\" | \"dip\" | null;\n}}> = [\n{}];\n",
+        header(),
+        rows.concat()
+    )
+}
+
+fn sample_join() -> String {
+    format!(
+        "{}/**\n * ループのつなぎ方を分ける長さ (秒)。`long_loop` 以上のループで、重ねる音が `edge` より短ければ、重ねずに音量を下げてつなぐ。\n \
+         * エンジンの `voices::LONG_LOOP_SECONDS` と `voices::EDGE_SECONDS` の写し。\n */\n\
+         export const SAMPLE_JOIN = {{ long_loop: {LONG_LOOP_SECONDS}, edge: {EDGE_SECONDS} }} as const;\n",
+        header()
+    )
+}
+
 fn header() -> &'static str {
     "// This file was generated by scripts/gen-types.sh (crates/aoto-harness/tests/engine_tables.rs). \
      Do not edit this file manually.\n"
@@ -209,6 +362,8 @@ fn export_bindings_engine_tables() {
     let tables = [
         ("EQ_RESPONSE.ts", eq_response()),
         ("LATENCY_FRAMES.ts", latency_frames()),
+        ("SAMPLE_REGIONS.ts", sample_regions()),
+        ("SAMPLE_JOIN.ts", sample_join()),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;
@@ -244,5 +399,30 @@ fn the_peak_of_a_narrow_bell_is_its_gain_at_every_rate() {
             let found = peak(&settings, f64::from(rate));
             assert!((found - 24.0).abs() < 0.01, "{name} at {rate} Hz: {found}");
         }
+    }
+}
+
+/// 表には、丸めで空になる区間・そのままつなぐもの・下げてつなぐもの・重ねるもの (前向きと逆再生) が、どれも入っている。
+#[test]
+fn the_table_covers_every_way_to_join_a_loop() {
+    let found: Vec<_> = cuts()
+        .iter()
+        .map(|(frames, rate, settings)| {
+            let rate = SampleRate::new(*rate).expect("a rate in range");
+            (settings.smp_reverse, Regions::of(settings, *frames, rate))
+        })
+        .collect();
+    assert_eq!(found[0].1, None);
+    for reverse in [BandSwitch::Disabled, BandSwitch::Enabled] {
+        let joins = || {
+            let same = found.iter().filter(move |(way, _)| *way == reverse);
+            same.filter_map(|(_, regions)| Some(regions.as_ref()?.repeated?.join))
+        };
+        assert!(joins().any(|join| join == Join::Exact), "{reverse:?}");
+        assert!(joins().any(|join| join == Join::Dip), "{reverse:?}");
+        assert!(
+            joins().any(|join| matches!(join, Join::Cross(_))),
+            "{reverse:?}"
+        );
     }
 }

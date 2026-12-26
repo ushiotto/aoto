@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { Job } from "../types";
-import { isNewer, jobSeen, sequenceOf } from "./viewOrder";
+import { isNewer, isSame, jobSeen, sequenceOf } from "./viewOrder";
 
 const job = (id: string, state: Job["state"]): Job => ({ id, kind: "import", state, done_bytes: 0 });
 const at = (sequence: string, overrides = {}) => view({ sequence, ...overrides });
@@ -78,4 +78,12 @@ test("the job on screen is the one the view says, whatever was shown before", ()
   expect(jobSeen(mine, view({ job: job("a.1", "done") }))).toBeNull();
   expect(jobSeen(mine, view({ job: job("a.0", "done") }))).toBe(mine);
   expect(jobSeen(null, view({ job: job("a.0", "done") }))).toBeNull();
+});
+
+test("two views are the same state only with the same document and the same readable number", () => {
+  const shown = view({ sequence: "5" });
+  expect(isSame(view({ sequence: "5" }), shown)).toBe(true);
+  expect(isSame(view({ sequence: "6" }), shown)).toBe(false);
+  expect(isSame(view({ sequence: "5", document: "00000000000000b1.0" }), shown)).toBe(false);
+  expect(isSame(view({ sequence: "05" }), view({ sequence: "05" }))).toBe(false);
 });

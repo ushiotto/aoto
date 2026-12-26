@@ -47,8 +47,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, MapTargetRef, Project, ProjectView, RefusedAdd,
-    RefusedRoutes, Revision, Runtime,
+    AssetId, AssetRef, Command, CommandClass, Identity, MapTargetRef, Project, ProjectView,
+    RefusedAdd, RefusedRoutes, Revision, Runtime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -219,6 +219,10 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// サンプラーが鳴らしている音の、波形の絵を返す ([`View::sample_outline`])。何も変えない。読み込みのときに 1 度だけ
+    /// 作ったものを返すので、長い音でも軽い。まだ読み込めていない・どのサンプラーも使っていない音なら、断る
+    /// ([`View::samples`] が `ready` のものだけにある)。
+    SampleOutline { asset: AssetRef },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
     /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
@@ -426,6 +430,7 @@ impl Request {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
             Self::Show
             | Self::JobStatus { .. }
+            | Self::SampleOutline { .. }
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
@@ -608,6 +613,9 @@ pub struct AssetAnswer {
     /// サンプラーが鳴らす音の、読み込みの状態 ([`View::samples`])。プロジェクトファイルに対する実行では、出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<SampleState>,
+    /// `sample-outline` の答え: 波形の絵 ([`SampleOutline`])。ほかの依頼への答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_outline: Option<Box<SampleOutline>>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_help: Option<String>,
@@ -647,6 +655,7 @@ impl From<&View> for AssetAnswer {
             assets: view.assets.clone(),
             asset_folder: view.asset_folder.clone(),
             samples: view.samples.clone(),
+            sample_outline: view.sample_outline.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
@@ -1104,7 +1113,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1417,6 +1426,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]
     pub samples: Vec<SampleState>,
+    /// `sample_outline` の答え: 波形の絵。ほかの依頼への答えには無い (どの答えにも添えるには、大きい)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sample_outline: Option<Box<SampleOutline>>,
     /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1480,6 +1493,17 @@ pub struct SampleState {
     /// 数でない値 (NaN・無限大) だったので、0 にして鳴らしているサンプルの数。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub broken_samples: u64,
+}
+
+/// 読み込んだ音 1 つの、波形の絵。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SampleOutline {
+    pub asset: AssetId,
+    /// どの中身の絵か (同じ `asset` でも、`asset-locate --replace` で中身が替わる)。
+    pub content: Identity,
+    /// 長さを等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。多くても 1024 個。
+    pub points: Vec<[i16; 2]>,
 }
 
 /// サンプラーの音が、鳴らせるか。

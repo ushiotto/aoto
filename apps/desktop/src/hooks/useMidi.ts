@@ -4,10 +4,11 @@ import type { ScreenTarget } from "../logic/mapTargets";
 import { MIDI_STATUS, midiLearn, midiSet, newerMidi, type MidiChoice } from "../logic/midi";
 import type { Delivery } from "../logic/outbox";
 import { refusalText } from "../logic/refusal";
-import type { DocumentId, MidiStatus, Request, View } from "../types";
+import type { AsideRequest } from "../logic/request";
+import type { DocumentId, MidiStatus, View } from "../types";
 
 /** 設定の依頼を、ほかの依頼と同じ列で送る。 */
-export type SendAside = (build: (answered: View | null) => Request | null) => Promise<Delivery>;
+export type SendAside = (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
 
 export interface Midi {
   /** まだ読めていなければ null。 */
@@ -65,7 +66,7 @@ export function useMidi(send: SendAside): Midi {
 
   /** 送る直前の状態から作った依頼を送る。 */
   const request = useCallback(
-    (build: (latest: MidiStatus) => Request | null): Promise<MidiStatus | null> => {
+    (build: (latest: MidiStatus) => AsideRequest | null): Promise<MidiStatus | null> => {
       const perform = async () => {
         // 前の依頼の答えは、この部品に届くより先に、列が次の依頼を作るときに渡してくる。
         const delivery = await send((answered) => {

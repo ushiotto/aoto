@@ -38,6 +38,7 @@ export function Desk({ view, session }: Props) {
           face={session.face}
           track={chained}
           audio={session.audio.status}
+          assets={session.assets}
           meters={meters}
           run={run}
           grasp={grasp}

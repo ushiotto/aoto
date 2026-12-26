@@ -1,19 +1,32 @@
 import type { Session } from "../hooks/useSession";
 import { topDialog, type Dialogs } from "../logic/dialogs";
 import { currentNotice } from "../logic/protection";
+import { AssetsDialog } from "./AssetsDialog";
 import { CloseDialog } from "./CloseDialog";
 import { ConflictDialog } from "./ConflictDialog";
 import { JobProgress } from "./JobProgress";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { Shortcuts } from "./Shortcuts";
 
-type Choosing = "shortcuts" | "chooseClose" | "chooseConflict" | "recoveries" | "showShortcuts" | "cancelJob";
+type Choosing =
+  | "shortcuts"
+  | "assetList"
+  | "assets"
+  | "chooseClose"
+  | "chooseConflict"
+  | "recoveries"
+  | "showShortcuts"
+  | "cancelJob";
 
 /**
  * 画面の上に重ねるもの。1 度に 1 つだけ: 保存の競合 (閉じる途中の保存でも、こちらが先)、窓を閉じる手順、
- * 前の起動が残した作業、ショートカットの一覧の順。
+ * 前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧の順。
  */
-export function Overlays({ session }: { session: Dialogs & Pick<Session, Choosing | "view" | "told" | "job"> }) {
+export function Overlays({
+  session,
+}: {
+  session: Dialogs & Pick<Session, Choosing | "view" | "told" | "job" | "checked">;
+}) {
   const top = topDialog(session);
   // うしろの下の帯は操作できないので、待っている仕事は、ダイアログからやめられるようにする。
   const progress = <JobProgress job={session.job} cancel={session.cancelJob} />;
@@ -32,7 +45,10 @@ export function Overlays({ session }: { session: Dialogs & Pick<Session, Choosin
       />
     );
   }
-  if (!session.shortcuts) return null;
+  if (!session.shortcuts) {
+    if (!session.assetList || session.view === null) return null;
+    return <AssetsDialog view={session.view} checked={session.checked} assets={session.assets} progress={progress} />;
+  }
   return (
     <Shortcuts
       close={() => {

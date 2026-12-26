@@ -1,0 +1,53 @@
+// サンプラーの音の読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
+import type { AssetId, SampleState, SampleStatus, View } from "../types";
+import { formatBytes } from "./recoveryDialog";
+
+/** 状態ごとに、利用者ができること。`choose` は別の音を選ぶ、`list` は足りないファイルの一覧を出す。 */
+export type SampleRemedy = "locate" | "verify" | "choose" | "list";
+
+export interface SampleNote {
+  text: string;
+  /** 鳴らないままで、放っておいても直らないか。 */
+  stuck: boolean;
+  remedies: readonly SampleRemedy[];
+}
+
+const wait = (text: string): SampleNote => ({ text, stuck: false, remedies: [] });
+const stuck = (text: string, ...remedies: readonly SampleRemedy[]): SampleNote => ({ text, stuck: true, remedies });
+
+/** 種類が増えると、ここで書くまで型が通らない。 */
+const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | null>> = {
+  ready: ({ broken_samples: broken }) =>
+    broken === 0 ? null : wait(`数でない値 (NaN・無限大) が ${broken} サンプルあり、0 にして鳴らしています`),
+  loading: () => wait("読み込んでいます。終わるまで鳴りません"),
+  waiting: () => wait("前の音が鳴り終わって、場所が空くのを待っています。空けば読み込みます"),
+  missing: () => stuck("ファイルが見つからないので、鳴りません。同じ中身のファイルを探してください", "locate", "list"),
+  damaged: () =>
+    stuck(
+      "ファイルの中身が、取り込んだときと違うので、鳴りません。もとのファイルを探すか、直したあとで確かめ直してください",
+      "locate",
+      "verify",
+    ),
+  unreadable: () =>
+    stuck("ファイルを読めないので、鳴りません。アクセス権などを直したあとで、確かめ直してください", "verify", "locate"),
+  over_budget: ({ bytes }) =>
+    stuck(
+      `使っている音の合計が上限を超えるので、鳴りません (この音は ${formatBytes(bytes)})。ほかのサンプラーの音を外すか、短い音を選んでください`,
+      "choose",
+    ),
+  no_memory: ({ bytes }) =>
+    stuck(
+      `メモリが足りないので、鳴りません (この音は ${formatBytes(bytes)})。空けたあとで、確かめ直してください`,
+      "verify",
+      "choose",
+    ),
+};
+
+export const stateOf = (view: Pick<View, "samples">, asset: AssetId): SampleState | undefined =>
+  view.samples?.find((state) => state.asset === asset);
+
+/** 音 `asset` の状態の説明。鳴らせて、言うことが無ければ null。 */
+export function sampleNote(view: Pick<View, "samples">, asset: AssetId): SampleNote | null {
+  const state = stateOf(view, asset);
+  return state === undefined ? null : NOTES[state.state](state);
+}

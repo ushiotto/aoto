@@ -1,3 +1,4 @@
+import type { AssetActions } from "../hooks/useAssets";
 import { type MeterFeed, useMeter } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
@@ -13,6 +14,7 @@ interface Props {
   track: Track;
   face: PanelFace;
   audio: AudioStatus | null;
+  assets: AssetActions;
   meters: MeterFeed;
   run: (action: Action) => void;
   grasp: Grasp;
@@ -29,7 +31,7 @@ const FACES = [
  * トラック 1 本の欄。デバイスチェーンか、音の行き先 (出力とセンド) の、どちらかの面を見せる。
  * 画面の右に置く: 窓が低いとき、下にはピアノロールと分け合う高さが残らない。
  */
-export function TrackPanel({ view, track, face, audio, meters, run, grasp, show }: Props) {
+export function TrackPanel({ view, track, face, audio, assets, meters, run, grasp, show }: Props) {
   return (
     <section className="chain" aria-label={FACES.find((one) => one.face === face)?.name} {...keyArea("chain")}>
       <div className="chain-head">
@@ -64,7 +66,7 @@ export function TrackPanel({ view, track, face, audio, meters, run, grasp, show 
         </OpButton>
       </div>
       {face === "devices" ? (
-        <ChainFace track={track} audio={audio} run={run} grasp={grasp} />
+        <ChainFace view={view} track={track} audio={audio} assets={assets} run={run} grasp={grasp} />
       ) : (
         <RoutingFace view={view} track={track} run={run} grasp={grasp} />
       )}

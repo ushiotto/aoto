@@ -9,6 +9,7 @@ import type { DialogOperations } from "./closeDialog";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
+import { stated, type Stated } from "./premise";
 import { openRequest, saveRequest, type FileRequest } from "./request";
 import { createSteps, readNow, UNREADABLE } from "./steps";
 import { isNewer } from "./viewOrder";
@@ -66,7 +67,7 @@ export interface ConflictDeps {
   /** アプリのいまの状態を読む。読めなければ null。 */
   read: () => Promise<View | null>;
   /** 依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、`seen` だけ。 */
-  send: (seen: View, request: FileRequest) => Promise<Delivery>;
+  send: (seen: View, request: Stated | null) => Promise<Delivery>;
   /** 保存先を選んでもらう。やめたら null。 */
   pick: (current: string | null) => Promise<string | null>;
   /** いまの段を画面に出す。 */
@@ -167,7 +168,7 @@ export function createConflicts(deps: ConflictDeps): Conflicts {
 
   /** `fresh` を前提に送り、結果で次の段を決める。 */
   const deliver = async (at: Situation, fresh: View, request: FileRequest, alive: () => boolean) => {
-    const delivery = await deps.send(fresh, request);
+    const delivery = await deps.send(fresh, stated(request, at.seen, fresh));
     if (alive()) conclude(at, fresh, delivery);
   };
 

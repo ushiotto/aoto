@@ -10,6 +10,7 @@ import type {
   RefusedRoutes,
   Request,
   Runtime,
+  SampleOutline,
   View,
 } from "../src/types";
 
@@ -67,6 +68,8 @@ export type DocumentStep = { request: Request; view: View } | { request: Request
 export interface DocumentScript {
   start: View;
   steps: DocumentStep[];
+  /** 読み込んである音の、波形の絵。書かなければ、1 つも無い。 */
+  outlines?: SampleOutline[];
 }
 
 export interface Stage {
@@ -82,9 +85,11 @@ export interface Stage {
   steps: Step[];
   /** 文書の台本の、まだ起きていない手 (先頭が次)。 */
   documentSteps: DocumentStep[];
+  /** 読み込んである音の、波形の絵。 */
+  outlines: SampleOutline[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */
   lenient: boolean;
-  /** 画面から届いた依頼 (古い順)。 */
+  /** 画面から届いた依頼 (古い順)。画面が自分で読む表示と波形の絵は、数えない。 */
   received: Request[];
 }
 

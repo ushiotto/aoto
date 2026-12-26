@@ -137,6 +137,7 @@ impl State {
             | Request::AssetLocate { .. }
             | Request::AssetVerify
             | Request::AssetUnused
+            | Request::SampleOutline { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::AssetCollect { .. } => rejected("no files in this test".to_owned()),
@@ -169,25 +170,62 @@ fn document() -> DocumentId {
     nth_document(0)
 }
 
-/// 最初の文書についての応答。通し番号は、それまでに実行した、読むだけでない依頼の数。
-fn answer(session: &Session, sequence: usize) -> Answer {
-    Answer {
-        playhead: aoto_ipc::Playhead::AT_START,
-        view: session.view(),
-        path: None,
-        dirty: false,
-        document: document(),
-        sequence: sequence as u64,
-        recovery: Vec::new(),
-        recovery_bytes: 0,
-        protection: aoto_ipc::Protection::Protected,
-        recovered: None,
-        audio: None,
-        job: None,
-        started: None,
-        files: Box::default(),
+/// 手本: 依頼を 1 つずつ 1 度だけ実行した [`Session`]。
+///
+/// 手もとの表示には、送らない覚え書き (`Runtime` の `serde(skip)` の項目) も入っているので、受け取ったものとそのまま比べると、
+/// 正しい応答でも食い違う。`Session` を外から見えなくして、比べるものは、応答と同じく JSON を通ったものしか取り出せないようにする。
+mod oracle {
+    use super::{document, Answer, Command, Response, Session};
+    use aoto_core::{CommandError, ProjectView, Revision};
+
+    pub struct Oracle(Session);
+
+    impl Oracle {
+        pub fn demo() -> Self {
+            Self(Session::demo())
+        }
+
+        pub fn dispatch_with(
+            &mut self,
+            command: &Command,
+            expected: Option<Revision>,
+            gesture: Option<&str>,
+        ) -> Result<(), CommandError> {
+            self.0.dispatch_with(command, expected, gesture)
+        }
+
+        /// 最初の文書についての、届くはずの応答。通し番号は、それまでに実行した、読むだけでない依頼の数。
+        pub fn answer(&self, sequence: usize) -> Answer {
+            let sent = Response::ok(Answer {
+                playhead: aoto_ipc::Playhead::AT_START,
+                view: self.0.view(),
+                path: None,
+                dirty: false,
+                document: document(),
+                sequence: sequence as u64,
+                recovery: Vec::new(),
+                recovery_bytes: 0,
+                protection: aoto_ipc::Protection::Protected,
+                recovered: None,
+                audio: None,
+                job: None,
+                started: None,
+                files: Box::default(),
+            });
+            let line = serde_json::to_string(&sent).expect("json");
+            match serde_json::from_str(&line).expect("json") {
+                Response::Ok(received) => *received,
+                Response::Error(failure) => panic!("{failure}"),
+            }
+        }
+
+        /// 届くはずの表示。
+        pub fn view(&self) -> ProjectView {
+            self.answer(0).view
+        }
     }
 }
+use oracle::Oracle;
 
 fn socket() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -624,7 +662,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             response
         );
     }
-    let ok = serde_json::to_string(&Response::ok(answer(&Session::demo(), 5))).expect("json");
+    let ok = serde_json::to_string(&Response::ok(Oracle::demo().answer(5))).expect("json");
     assert!(ok.starts_with(r#"{"ok":{"#), "{ok}");
     assert!(
         ok.ends_with(
@@ -1098,7 +1136,7 @@ fn assert_untouched(fixture: &Fixture) {
     let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
         panic!("expected ok");
     };
-    assert_eq!(shown.view, Session::demo().view());
+    assert_eq!(shown.view, Oracle::demo().view());
 }
 
 /// 版の違うクライアントは、古くても新しくても、依頼を読まれる前に断られる。
@@ -1889,6 +1927,33 @@ enum Cut {
     WhileReceiving(usize),
 }
 
+/// 送らない覚え書き (録音の対象から外した世代) を手本が持っていても、応答と表示は手本どおり。
+/// 覚え書きの有無だけで食い違う比べ方では落ちる。
+#[test]
+fn what_is_remembered_but_not_sent_does_not_count_as_a_difference() {
+    let fixture = start(Limits::default());
+    let mut oracle = Oracle::demo();
+    let arm = Command::TrackSetArm {
+        track: 1.into(),
+        armed: true,
+    };
+    for (n, command) in [arm, Command::Undo].into_iter().enumerate() {
+        oracle.dispatch_with(&command, None, None).expect("passes");
+        let request = Request::Dispatch {
+            command,
+            expected: Expected::NOTHING,
+            gesture: None,
+        };
+        let response = call(&fixture.path, &request).expect("call");
+        assert_eq!(response, Response::ok(oracle.answer(n + 1)));
+    }
+    let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
+        panic!("expected ok");
+    };
+    assert_eq!(shown.view, oracle.view());
+    fixture.stop();
+}
+
 fn cut() -> impl Strategy<Value = Cut> {
     prop_oneof![
         2 => Just(Cut::Nowhere),
@@ -1909,7 +1974,7 @@ proptest! {
     ) {
         use std::io::Read;
         let fixture = start(Limits::default());
-        let mut oracle = Session::demo();
+        let mut oracle = Oracle::demo();
         let mut executed = 0;
         for (request, cut) in &steps {
             let envelope = Envelope::new(request.clone());
@@ -1947,7 +2012,7 @@ proptest! {
             executed += 1;
             let expected_response =
                 match oracle.dispatch_with(command, expected.revision, gesture.as_deref()) {
-                    Ok(()) => Response::ok(answer(&oracle, executed)),
+                    Ok(()) => Response::ok(oracle.answer(executed)),
                     Err(e) => rejected(&e.to_string()),
                 };
             prop_assert_eq!(&response, &expected_response, "{:?} {:?}", cut, request);
@@ -1996,7 +2061,7 @@ const OTHER: &str = "00000000000000b2";
 
 /// 通った応答の 1 行。
 fn ok_line() -> &'static str {
-    let ok = serde_json::to_string(&Response::ok(answer(&Session::demo(), 1))).expect("json");
+    let ok = serde_json::to_string(&Response::ok(Oracle::demo().answer(1))).expect("json");
     format!("{ok}\n").leak()
 }
 
@@ -2549,7 +2614,7 @@ proptest! {
         let path = socket();
         let app = Arc::new(Mutex::new(Some(start_at(path.clone(), limits, Arc::clone(&state)))));
         let relay = Relay::to(path.clone());
-        let mut oracle = Session::demo();
+        let mut oracle = Oracle::demo();
         let mut runs = 0;
         let fails = Request::Dispatch {
             command: Command::TrackRemove { track: 99.into() },
@@ -2597,7 +2662,7 @@ proptest! {
                 runs += 1;
                 expected_response = Some(
                     match oracle.dispatch_with(command, expected.revision, gesture.as_deref()) {
-                        Ok(()) => Response::ok(answer(&oracle, runs)),
+                        Ok(()) => Response::ok(oracle.answer(runs)),
                         Err(e) => rejected(&e.to_string()),
                     },
                 );
@@ -2605,7 +2670,7 @@ proptest! {
             if matches!(fault, Fault::Forgotten) {
                 for n in 0..WINDOW {
                     let bpm = 100.0 + (step * WINDOW + n) as f64;
-                    oracle.dispatch(&Command::TempoSet { bpm }).expect("tempo");
+                    oracle.dispatch_with(&Command::TempoSet { bpm }, None, None).expect("tempo");
                 }
                 runs += 2 * WINDOW;
             }
