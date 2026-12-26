@@ -3,6 +3,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import { open, takeReceived } from "./app";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { SCRIPTS } from "./scripts/index";
+import { MIN_WINDOW } from "./windows";
 
 const whole = { ratio: 1 };
 
@@ -47,3 +48,19 @@ test("the longest warning, the takes and the question stay in reach with every d
   // 開いただけでは、何も捨てない。
   expect((await takeReceived(page)).map(({ op }) => op)).toEqual(["take_list"]);
 });
+
+/** 帯の右に残っていてほしい幅 (px)。文字の幅は OS で違うので、ぎりぎりにはしない。 */
+const SPARE = 24;
+
+for (const opener of [null, "パンチの範囲", "メトロノームの設定"]) {
+  test(`the transport row has room to spare with ${opener ?? "nothing"} open`, async ({ page }) => {
+    await open(page, SCRIPTS.click_settings, { path: null, audio: "running" });
+    const row = page.getByRole("region", { name: "トランスポート", exact: true });
+    if (opener !== null) await row.getByRole("button", { name: opener, exact: true }).click();
+    const rights = await row
+      .locator("button, select, input")
+      .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().right));
+    expect(Math.max(...rights)).toBeLessThanOrEqual(MIN_WINDOW.width - SPARE);
+    expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+  });
+}

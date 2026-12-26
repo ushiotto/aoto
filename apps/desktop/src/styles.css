@@ -2092,6 +2092,19 @@ body.mapping [data-map] {
   margin-right: 8px;
 }
 
+/* 狭い窓では、間を詰める: 設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts)。 */
+@media (width < 1100px) {
+  .transport {
+    gap: 6px;
+  }
+
+  .position,
+  .signature,
+  .loop-range {
+    margin: 0;
+  }
+}
+
 /* ループの範囲の入力欄 (小節:拍:tick か、拍)。 */
 .range {
   width: 10ch;
