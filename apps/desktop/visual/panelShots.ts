@@ -116,6 +116,6 @@ export const PANEL_SHOTS: Shot[] = [
     script: "mapped",
     chain: { track: "Bass", device: "4 Filter" },
     preferences: { audio: "running", face: "Map", learning: true, acts: [] },
-    seen: { ".mapping:first-child": 1, ".mappings .switch, .mappings select": 2, ".device.open .dial": 2 },
+    seen: { ".mapping:first-child": 1, ".mappings > button, .mappings > select": 2, ".device.open .dial": 2 },
   },
 ];
