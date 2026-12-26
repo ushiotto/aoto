@@ -17,7 +17,7 @@ use crate::{Block, Cue};
 
 /// 境が届く前の音を、いつまで持っているか。
 pub const PREROLL_SECONDS: u64 = 2;
-/// 終わりが分かるまで、出さずに持っておく長さの逆数 (1/4 秒)。
+/// 終わりが分かるまで、出さずに持っておく長さの逆数 (1/4 秒)。ずらしが負なら、そのぶんも足す: 終わりが、もう届いた音の中に来る。
 const HOLDS_PER_SECOND: u64 = 4;
 /// 入力の時刻が、番号から見込む時刻より、これだけ先へ跳んだら、デバイスが渡してこなかったとみなす。
 /// 小さな跳びは、時刻のゆらぎと見分けられないので、知らせない。
@@ -316,7 +316,8 @@ impl Assembler {
             return total.min(received);
         }
         let hold = u64::from(self.shape.input_rate) / HOLDS_PER_SECOND;
-        let hold = if self.input_ended { 0 } else { hold };
+        let early = u64::from(self.shape.offset.min(0).unsigned_abs());
+        let hold = if self.input_ended { 0 } else { hold + early };
         received.saturating_sub(hold).min(self.shape.max_frames)
     }
 

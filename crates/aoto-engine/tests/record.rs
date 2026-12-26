@@ -54,8 +54,13 @@ fn seen(edge: &RecordEdge) -> Seen {
     )
 }
 
+/// 半拍ごとの境の、すぐ手前の 1 フレームを、1 つのブロックにする切り方 (境を 1 フレーム早く起こしたら、分かる)。
+const JUST_BEFORE: &[usize] = &[0];
+
 fn play(steps: &[(usize, Step)], frames: usize, sizes: &[usize]) -> Vec<Seen> {
-    edges(steps, frames, sizes).iter().map(seen).collect()
+    let found = edges(steps, frames, sizes);
+    assert_eq!(found, edges(steps, frames, JUST_BEFORE), "{sizes:?}");
+    found.iter().map(seen).collect()
 }
 
 /// `steps` を、それぞれのフレームで通しながら鳴らして、出た印を集める。
@@ -99,7 +104,11 @@ fn edges(steps: &[(usize, Step)], frames: usize, sizes: &[usize]) -> Vec<RecordE
             }
         }
         let until = steps.peek().map_or(frames, |(frame, _)| *frame);
-        let len = (*sizes.next().expect("a size")).min(until - done);
+        let len = match *sizes.next().expect("a size") {
+            0 => (BEAT / 2 - 1).saturating_sub(done % (BEAT / 2)).max(1),
+            size => size,
+        };
+        let len = len.min(until - done);
         let mut out = vec![0.0; len * 2];
         assert_no_alloc(|| engine.render(&plan, &mut out));
         found.extend(engine.record_edges());
@@ -244,6 +253,116 @@ fn a_loop_turns_and_stopping_waits_for_its_head() {
     );
 }
 
+/// 終わりまで録れた周と言えるのは、頭から録ったものだけ。ループの頭より前から入った周は、違う。
+#[test]
+fn only_a_turn_from_its_head_to_its_end_is_complete() {
+    let [set, enable] = looped(1.0, 3.0);
+    let steps = [set, enable, (0, START), (0, record(Grid::None, Grid::Bar))];
+    let turns = |steps: &[(usize, Step)]| -> Vec<(Option<f64>, bool)> {
+        let found = edges(steps, 6 * BEAT, &[512]);
+        let turn = |edge: &RecordEdge| (edge.closed.map(Beats::to_f64), edge.complete);
+        found.iter().map(turn).collect()
+    };
+    let three = Some(3.0);
+    assert_eq!(
+        turns(&steps),
+        [(None, false), (three, false), (three, true)]
+    );
+    // ループの頭ちょうどから入った周は、全部。
+    let [set, enable] = looped(1.0, 3.0);
+    let head = [
+        set,
+        enable,
+        (0, START),
+        (BEAT, record(Grid::None, Grid::Bar)),
+    ];
+    assert_eq!(turns(&head), [(None, false), (three, true), (three, true)]);
+}
+
+/// 折り返しが拍の途中のフレームに来ても、次の周の頭は、ループの頭ちょうど。
+#[test]
+fn a_turn_starts_exactly_at_the_head_of_the_loop() {
+    let [set, enable] = looped(0.3, 1.7);
+    let tempo = (0, Step::Do(Command::TempoSet { bpm: 133.7 }));
+    let steps = [
+        tempo,
+        set,
+        enable,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+    ];
+    let found = play(&steps, 6 * BEAT, &[512]);
+    assert!(found.len() > 3);
+    for (_, closed, opened, _) in &found[1..] {
+        assert_eq!((*closed, *opened), (found[1].1, found[1].2));
+    }
+    assert_eq!(found[1].2, Some(beats(0.3).to_f64()));
+    assert_eq!(found[1].1, Some(beats(1.7).to_f64()));
+}
+
+#[test]
+fn stopping_inside_a_punch_does_not_wait_for_its_end() {
+    let [set, enable] = punched(1.0, 7.0);
+    let steps = [
+        set,
+        enable,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+        (2 * BEAT, Step::Stop),
+    ];
+    assert_eq!(
+        play(&steps, 8 * BEAT, &[4_096]),
+        [
+            (BEAT, None, Some(1.0), None),
+            (4 * BEAT, Some(4.0), None, Some(TakeEnd::Asked)),
+        ]
+    );
+}
+
+/// もっと先に起動が待っていても、録音の境でブロックを切る。
+#[test]
+fn a_launch_that_waits_later_does_not_hide_an_edge() {
+    let [set, enable] = punched(1.1, 2.3);
+    let mut steps: Vec<(usize, Step)> = [
+        Command::TrackAdd {
+            name: "A".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "S".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "C".to_owned(),
+        },
+    ]
+    .map(|command| (0, Step::Do(command)))
+    .to_vec();
+    let launch = Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    steps.extend([
+        set,
+        enable,
+        (0, START),
+        (0, record(Grid::None, Grid::Bar)),
+        (100, Step::Do(launch)),
+    ]);
+    assert_eq!(
+        play(&steps, 5 * BEAT, &[4_096]),
+        [
+            (26_400, None, Some(beats(1.1).to_f64()), None),
+            (
+                55_200,
+                Some(beats(2.3).to_f64()),
+                None,
+                Some(TakeEnd::PunchedOut)
+            ),
+        ]
+    );
+}
+
 #[test]
 fn a_boundary_that_the_loop_never_reaches_does_not_keep_a_take_waiting() {
     let [set, enable] = looped(1.0, 3.0);
@@ -382,8 +501,9 @@ fn a_take_that_never_began_ends_without_a_turn() {
 #[test]
 fn an_order_waits_for_the_plan_it_was_made_with() {
     let mut session = Session::default();
-    let old = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    // 前の計画でも、曲は動いている: 動いているだけで録り始めたら、違う再生を録ることになる。
     session.dispatch(&Command::TransportStart).expect("start");
+    let old = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
     session.dispatch(&Command::TransportStop).expect("stop");
     session.dispatch(&Command::TransportStart).expect("start");
     let new = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
@@ -407,7 +527,7 @@ fn an_order_waits_for_the_plan_it_was_made_with() {
             .record_edges()
             .map(|edge| seen(&edge))
             .collect::<Vec<_>>(),
-        [(100, None, Some(0.0), None)]
+        [(100, None, Some(100.0 / 24_000.0), None)]
     );
 }
 

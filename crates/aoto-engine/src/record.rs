@@ -177,14 +177,14 @@ impl Recorder {
             opened: None,
             end: None,
         };
-        if let Some(opened) = self.opened {
+        if self.opened.is_some() {
             let boundary = order.stop.at_or_after(position, at.signature);
             let turned = match (at.wrapped, order.punch) {
                 (Some(range), _) => Some(range.end()),
                 (None, Some(window)) if window.end() < at.next => Some(window.end()),
                 (None, _) => None,
             };
-            let asked = self.stopping && opened != at.frame && boundary < at.next;
+            let asked = self.stopping && boundary < at.next;
             edge.closed = turned.or(asked.then_some(boundary));
             if edge.closed.is_none() {
                 return;

@@ -135,8 +135,14 @@ impl Place {
 /// 録音 1 本ぶん。どこかで失敗したら、書くスレッドと同じように、終わりだけを書こうとしてやめる。
 /// 返すのは、届いたと言われたフレーム数と、最後まで通ったか。
 fn record(files: &impl Files, takes: &Takes) -> (u64, bool) {
+    let (durable, wrote, finished) = attempt(files, takes);
+    (durable, wrote && finished)
+}
+
+/// [`record`] の、書けたかと、終わりを書き留められたかを、分けて返すもの。
+fn attempt(files: &impl Files, takes: &Takes) -> (u64, bool, bool) {
     let Ok(mut writing) = takes.begin(files, NAME, &about()) else {
-        return (0, false);
+        return (0, false, false);
     };
     let wrote = write(&mut writing);
     let durable = writing.durable();
@@ -156,7 +162,7 @@ fn record(files: &impl Files, takes: &Takes) -> (u64, bool) {
         complete: false,
     };
     let finished = writing.finish(&summary, &[turn], &[]);
-    (durable, wrote.is_ok() && finished.is_ok())
+    (durable, wrote.is_ok(), finished.is_ok())
 }
 
 fn write(writing: &mut Writing<&impl Files>) -> Result<(), TakeError> {
@@ -210,6 +216,16 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
     let counting = Faulty::new(Fault::None);
     assert_eq!(record(&counting, &clean.takes()), (260, true));
     let log = counting.log();
+    // 始まりは、記録、テイクのフォルダ、置き場のフォルダの順に届いてから、戻る。
+    let begun = [
+        Op::Create,
+        Op::Create,
+        Op::Write,
+        Op::Sync,
+        Op::SyncDir,
+        Op::SyncDir,
+    ];
+    assert_eq!(log[..6], begun);
     // 音を届かせてから記録に書き、記録を届かせる。
     let ends: Vec<&[Op]> = log.split(|op| *op == Op::Write).collect();
     assert!(
@@ -231,7 +247,7 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
     let mut kept = 0;
     for fault in faults {
         let place = Place::new("take-fault");
-        let (durable, whole) = record(&Faulty::new(fault), &place.takes());
+        let (durable, _, finished) = attempt(&Faulty::new(fault), &place.takes());
         // 前の起動が止まったところから。
         let takes = place.takes();
         let listing = takes.list().expect("list");
@@ -250,7 +266,8 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
             "{fault:?}: {} < {durable}",
             take.frames
         );
-        assert!(!whole || take.state == TakeState::Finished, "{fault:?}");
+        // 終わりを書き留めたと言ったなら、前の行が書きかけで切れていても、読める。
+        assert!(!finished || take.state == TakeState::Finished, "{fault:?}");
         let gaps: &[TakeGap] = if take.frames > GAP.at { &[GAP] } else { &[] };
         assert_eq!(take.gaps, gaps, "{fault:?}");
         if take.frames > 0 {
@@ -383,6 +400,15 @@ fn a_damaged_log_loses_only_its_damaged_lines() {
         lines.concat()
     };
     assert_eq!(state_of(&whole).expect("read"), (TakeState::Finished, 260));
+    // JSON としては読めても、書いたときと違う行は使わない。
+    let forged = text.replace("{\"frames\":260}", "{\"frames\":999}");
+    assert_ne!(forged, text);
+    let forged = forged.lines().filter(|line| !line.contains("finished"));
+    let forged = forged.collect::<Vec<_>>().join("\n");
+    assert_eq!(
+        state_of(forged.as_bytes()).expect("read"),
+        (TakeState::Writing, 150)
+    );
     let durable = without(find("\"durable\""));
     assert_eq!(
         state_of(durable.as_bytes()).expect("read"),

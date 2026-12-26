@@ -429,6 +429,199 @@ fn the_offset_of_the_user_moves_the_take_by_exactly_that_many_frames() {
     }
 }
 
+/// 大きく前へずらしても、境が届いたときには過ぎていた頭の音を持っていて、終わりより先を書かない。
+#[test]
+fn a_large_negative_offset_finds_the_sound_that_already_passed() {
+    let world = World {
+        offset: -38_400,
+        ..World::default()
+    };
+    let mut script = punch(3.0, 5.0).to_vec();
+    script.extend(simple(100.0));
+    let run = run(&world, &script, 6.0);
+    // 頭は、3 拍 (72,000 フレーム) の 0.8 秒前。
+    assert_runs_from(run.samples(), 24_000 + 72_000 - 38_400);
+    assert_eq!((run.taken().frames, run.samples().len()), (48_000, 48_000));
+    assert_eq!(run.taken().gaps, []);
+}
+
+/// リミッターの先読みのぶん、拍は遅れて聞こえる。テイクも、そのぶん後ろの音から始まる。
+#[test]
+fn the_latency_of_the_devices_in_the_song_moves_the_take() {
+    let limiter = [
+        Command::TrackAdd {
+            name: "A".to_owned(),
+        },
+        Command::DeviceInsert {
+            track: 1.into(),
+            position: 2,
+            kind: aoto_core::DeviceKind::Limiter,
+        },
+    ];
+    let mut session = Session::default();
+    for command in &limiter {
+        session.dispatch(command).expect("command");
+    }
+    let (project, runtime) = (session.project(), session.runtime());
+    let plan = RenderPlan::new(Generation::FIRST, project, runtime, 48_000);
+    let latency = u64::from(plan.latency_frames());
+    assert!(latency > 0);
+    let mut script: Vec<(f64, Do)> = limiter.map(|command| (0.0, Do::Edit(command))).to_vec();
+    script.extend(simple(1.5));
+    let run = run(&World::default(), &script, 4.0);
+    assert_runs_from(run.samples(), 24_000 + latency);
+}
+
+/// 出力と入力を手で動かす組み立て。どちらも 48 kHz、10 ms ごと。
+struct Bench(aoto_recording::Assembler);
+
+impl Bench {
+    fn new() -> Self {
+        Self(aoto_recording::Assembler::new(World::default().shape(1)))
+    }
+
+    fn time(block: u64) -> Instant {
+        Instant {
+            nanos: 1_000_000_000 + block * 10_000_000,
+            timed: true,
+        }
+    }
+
+    fn output(&mut self, block: u64) {
+        self.0.cue(Cue::Clock {
+            frame: block * 480,
+            at: Self::time(block),
+            position: Beats::ZERO,
+        });
+    }
+
+    fn edge(&mut self, frame: u64, end: Option<TakeEnd>) {
+        let beat = Beats::from_f64(frame as f64 / 24_000.0).expect("beats");
+        self.0.cue(Cue::Edge(aoto_core::RecordEdge {
+            frame: aoto_core::SampleFrame::new(frame),
+            latency: 0,
+            closed: end.map(|_| beat),
+            complete: false,
+            opened: end.is_none().then_some(beat),
+            end,
+        }));
+    }
+
+    fn input(&mut self, block: u64, generation: u32, dropped: u64) {
+        let block = aoto_recording::Block {
+            at: Self::time(block),
+            generation,
+            frames: 480,
+            dropped,
+        };
+        self.0.block(block, &[0.5; 480]);
+    }
+}
+
+/// 頭を決めるのは、境の前後 1 秒の時計の点が、出力にも入力にもそろってから。
+#[test]
+fn the_head_waits_for_a_second_of_both_clocks() {
+    let mut bench = Bench::new();
+    bench.edge(0, None);
+    for block in 0..200 {
+        bench.input(block, 1, 0);
+        if block < 100 {
+            bench.output(block);
+        }
+        assert_eq!(bench.0.next_piece(), None, "output {block}");
+    }
+    bench.output(100);
+    assert!(bench.0.next_piece().is_some());
+
+    let mut bench = Bench::new();
+    bench.edge(0, None);
+    (0..200).for_each(|block| bench.output(block));
+    for block in 0..100 {
+        bench.input(block, 1, 0);
+        assert_eq!(bench.0.next_piece(), None, "input {block}");
+    }
+    bench.input(100, 1, 0);
+    assert!(bench.0.next_piece().is_some());
+}
+
+/// 別の流れの音は、番号が続かない。そこで入力が終わったものとして扱う。
+#[test]
+fn a_block_of_another_stream_ends_the_input() {
+    let mut bench = Bench::new();
+    bench.edge(0, None);
+    (0..300).for_each(|block| bench.output(block));
+    (0..150).for_each(|block| bench.input(block, 1, 0));
+    (150..300).for_each(|block| bench.input(block, 2, 0));
+    let mut frames = 0;
+    while let Some(piece) = bench.0.next_piece() {
+        match piece {
+            aoto_recording::Piece::Samples(samples) => frames += samples.len() as u64,
+            aoto_recording::Piece::Gap(gap) => panic!("{gap:?}"),
+        }
+    }
+    assert_eq!(frames, 150 * 480);
+    assert!(bench.0.is_done());
+    assert_eq!(bench.0.summary(frames, None).end, TakeEnd::InputLost);
+}
+
+/// 最後のブロックのあとに落としたぶんも、欠けとして残る。
+#[test]
+fn an_overrun_at_the_very_end_is_reported() {
+    let (mut device, writer) = capture(1, Pick { first: 0, count: 1 }, 0, 96_000);
+    let (mut sender, mut cues) = cues();
+    let sink = Memory {
+        channels: 1,
+        ..Memory::default()
+    };
+    let mut recorder = Recorder::new(writer, World::default().shape(1), sink);
+    sender.send(Cue::Edge(aoto_core::RecordEdge {
+        frame: aoto_core::SampleFrame::new(0),
+        latency: 0,
+        closed: None,
+        complete: false,
+        opened: Some(Beats::ZERO),
+        end: None,
+    }));
+    // 列は 200 ブロックぶん。書くスレッドが動かないまま、250 ブロック届いて、入力が止まる。
+    for block in 0..250 {
+        sender.send(Cue::Clock {
+            frame: block * 480,
+            at: Bench::time(block),
+            position: Beats::ZERO,
+        });
+        device.fill(&[0.5; 480], Bench::time(block));
+    }
+    recorder.input_ended();
+    recorder.output_ended(&mut cues, TakeEnd::OutputLost);
+    recorder.step(&mut cues);
+    let overrun = TakeGap {
+        at: 96_000,
+        frames: 249 * 480 - 96_000,
+        why: GapReason::Overrun,
+    };
+    let Some(Outcome::Take(taken)) = recorder.outcome() else {
+        panic!("no take");
+    };
+    assert_eq!((taken.frames, &taken.gaps[..]), (249 * 480, &[overrun][..]));
+}
+
+/// 1 点の時刻のゆらぎは、位置に出ない。
+#[test]
+fn a_clock_reads_through_the_jitter_of_single_points() {
+    let mut clock = aoto_recording::clock::Clock::new(48_000);
+    for block in 0..200u64 {
+        // 前後 60 マイクロ秒 (3 フレーム) に、交互にゆれる。
+        let jitter = if block % 2 == 0 { 0 } else { 120_000 };
+        clock.push(block * 480, 1_000_000_000 + block * 10_000_000 + jitter);
+    }
+    for block in [100u64, 101] {
+        let true_time = i64::try_from(1_000_060_000 + block * 10_000_000).expect("small");
+        let read = clock.nanos_of(block * 480).expect("points");
+        assert!((read - true_time).abs() < 3_000, "{block}: {read}");
+        assert_eq!(clock.frame_at(true_time), i64::try_from(block * 480).ok());
+    }
+}
+
 #[test]
 fn a_head_before_the_oldest_sound_is_silence_and_is_reported() {
     let world = World {
@@ -606,6 +799,25 @@ fn a_loop_keeps_the_whole_take_and_picks_the_last_complete_turn() {
     assert_eq!(taken.summary.turns, 4);
     assert!(taken.frames > 79_200);
     assert_runs_from(run.samples(), 24_000);
+}
+
+/// 終わりまで録れた周があれば、もっと長い、途中からの周より、そちらを選ぶ。
+#[test]
+fn a_complete_turn_is_picked_over_a_longer_incomplete_one() {
+    let mut script = vec![
+        (
+            0.0,
+            Do::Edit(Command::LoopSet {
+                start: at(1.0),
+                end: at(2.0),
+            }),
+        ),
+        (0.0, Do::Edit(Command::LoopSetEnabled { enabled: true })),
+    ];
+    script.extend(simple(1.7));
+    let run = run(&World::default(), &script, 5.0);
+    let clip = run.taken().summary.clip.expect("a turn");
+    assert_eq!((clip.number, clip.start, clip.frames), (2, 48_000, 24_000));
 }
 
 #[test]

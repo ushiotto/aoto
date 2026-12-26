@@ -1,6 +1,8 @@
 //! 録音のコールバックから、ディスクの置き場、プロジェクトの音声ファイルまで、通しで: 入力が渡したビットのまま届き、途中で落ちても、
 //! 届いたところまでが残り、アプリの起動と片付けは、それに触らない。
 
+#![cfg(test)]
+
 use std::path::{Path, PathBuf};
 
 use aoto_app::App;
@@ -139,7 +141,7 @@ impl Desk {
     /// `frames` フレームめまで、入力と出力を並んで動かす。
     fn run(&mut self, frames: std::ops::Range<u64>) -> State {
         let mut state = State::Waiting;
-        for from in frames.step_by(BLOCK as usize) {
+        for from in (frames.start / BLOCK..frames.end / BLOCK).map(|block| block * BLOCK) {
             let at = Instant {
                 nanos: 1_000_000_000 + from * 1_000_000_000 / u64::from(RATE),
                 timed: true,
@@ -220,8 +222,10 @@ impl Place {
             .join(aoto_core::asset_file_name(&source.content));
         let bytes = std::fs::read(file).expect("asset");
         bytes[44..]
-            .chunks_exact(4)
-            .map(|four| u32::from_le_bytes(four.try_into().expect("four")))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|four| u32::from_le_bytes(*four))
             .collect()
     }
 }

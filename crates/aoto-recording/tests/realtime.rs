@@ -71,6 +71,28 @@ fn the_picked_channels_arrive_bit_for_bit_and_a_full_ring_counts_what_it_dropped
     assert!(writer.is_released());
 }
 
+/// 音の列に空きがあっても、見出しの列がいっぱいなら落とす。届いた数と落とした数を足すと、渡した数になる。
+#[test]
+fn more_callbacks_than_headers_are_dropped_and_counted() {
+    let (mut device, mut writer) = capture(1, Pick { first: 0, count: 1 }, 0, 20_000);
+    for frame in 0..10_000 {
+        assert_no_alloc(|| device.fill(&[frame as f32], at(1)));
+    }
+    let (mut samples, mut arrived) = (Vec::new(), 0u64);
+    while let Some(block) = writer.pop(&mut samples) {
+        assert_eq!(samples, [arrived as f32]);
+        arrived += u64::from(block.frames);
+    }
+    assert_eq!(arrived + writer.dropped_since(), 10_000);
+    assert!(writer.dropped_since() > 0);
+    device.fill(&[0.25, 0.5], at(1));
+    let block = writer.pop(&mut samples).expect("a block");
+    assert_eq!(
+        (block.dropped, &samples[..]),
+        (10_000 - arrived, &[0.25, 0.5][..])
+    );
+}
+
 #[test]
 fn a_channel_that_is_not_there_is_silence_of_the_same_length() {
     let (mut device, mut writer) = capture(1, Pick { first: 0, count: 2 }, 0, 8);
