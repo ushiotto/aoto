@@ -6,10 +6,10 @@ use std::io::{BufReader, Read};
 
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
-    Detector, DeviceKind, DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Instrument,
-    InvalidProject, LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape, ScaleRoot,
-    ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
-    MAX_TRACKS,
+    Detector, DeviceKind, DeviceSettings, Distortion, Filter, FollowDeed, FollowUnit, Host,
+    Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue, SampleMode, SatShape,
+    ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP,
+    MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -140,6 +140,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_delay_reverb", echoing()?),
         ("demo_compressor_limiter", ducked()?),
         ("demo_note_devices", arpeggiated()?),
+        ("demo_master_chain", mastered()?),
         ("sampler_riff", sampled()?),
         ("audio_loops", looped()?),
     ])
@@ -282,6 +283,53 @@ fn ducked() -> Result<Session, BuildError> {
             set(track, ParamId::CompKeyHighCut, BandSwitch::Enabled.into()),
         ]);
     }
+    session(Session::demo(), &commands)
+}
+
+/// マスターに、`kinds` を並べて挿し、値を決める。
+fn on_master(kinds: [DeviceKind; 3], values: &[(usize, ParamId, f32)]) -> Vec<Command> {
+    let kinds = (1..)
+        .zip(kinds)
+        .map(|(position, kind)| Command::DeviceInsert {
+            track: Host::Master,
+            position,
+            kind,
+        });
+    let values = values
+        .iter()
+        .map(|(device, param, value)| Command::DeviceSetParam {
+            track: Host::Master,
+            device: (*device).into(),
+            param: *param,
+            value: (*value).into(),
+        });
+    kinds.chain(values).collect()
+}
+
+/// デモのドロップのマスターに、キックで下がるコンプレッサー、薄いリバーブ、最後に、よく当たるリミッターを挿したもの。
+fn mastered() -> Result<Session, BuildError> {
+    let mut commands = vec![
+        Command::SceneLaunch { scene: 3.into() },
+        Command::MasterSetVolume { volume_db: 3.0 },
+    ];
+    commands.extend(on_master(
+        [
+            DeviceKind::Compressor,
+            DeviceKind::Reverb,
+            DeviceKind::Limiter,
+        ],
+        &[
+            (1, ParamId::CompThresholdDb, -24.0),
+            (2, ParamId::ReverbMix, 0.15),
+            (3, ParamId::LimInputDb, 6.0),
+            (3, ParamId::LimCeilingDb, -1.0),
+        ],
+    ));
+    commands.push(Command::DeviceSetKey {
+        track: Host::Master,
+        device: 1.into(),
+        source: Some(1.into()),
+    });
     session(Session::demo(), &commands)
 }
 
@@ -701,7 +749,7 @@ fn every_track_playing(
     let launch = json(&aoto_core::LaunchSettings::default())?;
     let clip_launch = json(&aoto_core::ClipLaunchSettings::default())?;
     let before = format!(
-        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"launch":{launch},"master":{{"volume_db":0.0}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
+        r#"{{"revision":0,"history":{{"base":0,"undo":[],"redo":[],"next_position":1}},"project":{{"tempo":{tempo:?},"transport":{transport},"launch":{launch},"master":{{"volume_db":0.0,"devices":[]}},"scenes":[{{"id":{SCENE_ID},"name":"A"}}],"tracks":["#
     );
     let tracks = heads.into_iter().enumerate().flat_map(|(index, head)| {
         let separator = if index == 0 { "" } else { "," };
@@ -965,7 +1013,7 @@ pub fn all_strips_echoing() -> Result<Session, BuildError> {
             commands.push(set(ParamId::ReverbSize, 1.0.into()));
         } else {
             commands.extend((voices + 1..=MAX_TRACKS).map(|to| Command::SendSet {
-                track,
+                track: own.into(),
                 to: to.into(),
                 level_db: -36.0,
             }));
@@ -983,6 +1031,26 @@ pub fn all_strips_echoing() -> Result<Session, BuildError> {
         ..Stress::FULL
     };
     session(every_track_playing(stress, busy_tones)?, &commands)
+}
+
+/// [`all_tracks_busy`] のマスターに、リバーブ、コンプレッサー、リミッターを挿したもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_mastered() -> Result<Session, BuildError> {
+    let commands = on_master(
+        [
+            DeviceKind::Reverb,
+            DeviceKind::Compressor,
+            DeviceKind::Limiter,
+        ],
+        &[
+            (2, ParamId::CompThresholdDb, -30.0),
+            (3, ParamId::LimInputDb, 12.0),
+        ],
+    );
+    session(all_tracks_busy()?, &commands)
 }
 
 /// 上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサーを `per_strip` 個ずつ挿したもの (先頭のトラックだけは、

@@ -177,6 +177,15 @@ export function chainSurveys(state: Script): Survey[] {
     controlSurvey("chain-devices", at(0), `${PANEL} :is(.device-head button, .chain-add)`),
     keySurvey(state),
     controlSurvey("chain-head", at(1), `${PANEL} .chain-head button`),
+    controlSurvey(
+      "chain-master",
+      async (page) => {
+        await open(page, state, { lenient: true });
+        await page.getByRole("button", { name: "Master のデバイスチェーン", exact: true }).click();
+      },
+      `${PANEL} :is(.chain-head button, .chain-add)`,
+      1,
+    ),
     ...devices.map((_device, index) =>
       controlSurvey(`chain-device${index + 1}`, at(index), `${PANEL} .device-body :is(${CONTROLS})`),
     ),

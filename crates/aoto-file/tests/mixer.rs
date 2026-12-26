@@ -27,7 +27,7 @@ fn a_version_5_file_gets_a_neutral_strip_on_every_track_including_those_in_the_h
     let mut session: Session = decode(V5).expect("decode");
     let neutral = |session: &Session| {
         let project = session.project();
-        assert_eq!(project.master, Master { volume_db: 0.0 });
+        assert_eq!(project.master, Master::default());
         for track in &project.tracks {
             let strip = Strip {
                 volume_db: 0.0,

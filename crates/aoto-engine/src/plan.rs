@@ -54,9 +54,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, DeviceId, FollowAction, Generation,
-    LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track,
-    TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, FollowAction, Generation,
+    Host, LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature,
+    Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -784,13 +784,15 @@ pub struct RenderPlan {
     transport: TransportPlan,
     /// マスターの音量 (dB)。
     master_db: f32,
+    /// マスターの、音量のあとのエフェクト。
+    master: Vec<DevicePlan>,
     /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
     launches: u64,
     /// フォローアクションの選び方の種。
     follow_seed: u32,
     /// 処理の順 ([`crate::route`])。リターンもグループもなければ、プロジェクトの順。
     tracks: Vec<TrackPlan>,
-    /// 音がマスターに着くまでの遅れ (どのトラックも同じ)。
+    /// 音がマスターのチェーンを出るまでの遅れ (どのトラックも同じ)。
     latency: u32,
     /// 計画を受け取るエンジンが、前の計画と突き合わせるための索引。
     index: Index,
@@ -806,11 +808,12 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    fn of(tracks: &[TrackPlan]) -> Self {
+    fn of(tracks: &[TrackPlan], master: &[DevicePlan]) -> Self {
         let ids = tracks.iter().map(|track| track.id);
         let mut places: Vec<_> = ids.zip(0..).collect();
         places.sort_unstable();
         let devices = tracks.iter().flat_map(|track| &track.effects);
+        let devices = devices.chain(master);
         let mut cues: Vec<_> = devices
             .filter_map(|device| Some((device.id, device.cue?)))
             .collect();
@@ -834,15 +837,25 @@ impl Index {
     }
 }
 
-/// トラックごとの、まっさらな置き場。
-fn racks(tracks: &[TrackPlan], tanks: &mut Tanks, rate: SampleRate) -> Racks {
-    let chains = tracks.iter();
+/// トラックごとの、まっさらな置き場。最後が、マスターのもの。
+fn racks(
+    tracks: &[TrackPlan],
+    master: &[DevicePlan],
+    tanks: &mut Tanks,
+    rate: SampleRate,
+) -> Racks {
     let devices = tracks.iter().flat_map(|track| &track.effects);
+    let devices = devices.chain(master);
     let keyed = devices.filter_map(|device| device.cue).max();
     let cues = keyed.map_or(0, |last| last + 1);
+    let chains = tracks.iter().map(|track| {
+        let host = Host::Track(track.id);
+        (host, track.effects.as_slice(), track.edges.as_slice())
+    });
+    let chains = chains.chain([(Host::Master, master, &[][..])]);
     Racks::new(
         chains
-            .map(|track| Chain::new(track.id, &track.effects, &track.edges, tanks, rate))
+            .map(|(host, effects, edges)| Chain::new(host, effects, edges, tanks, rate))
             .collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
@@ -859,13 +872,14 @@ impl Clone for RenderPlan {
             bpm: self.bpm,
             transport: self.transport,
             master_db: self.master_db,
+            master: self.master.clone(),
             launches: self.launches,
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
             index: self.index.clone(),
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
-            racks: racks(&self.tracks, &mut Tanks::default(), self.rate),
+            racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
         }
     }
 }
@@ -908,11 +922,12 @@ impl PartialEq for RenderPlan {
             bpm,
             transport,
             master_db,
+            master,
             launches,
             follow_seed,
             tracks,
             latency,
-            // `tracks` から決まる。
+            // `tracks` と `master` から決まる。
             index: _,
             racks: _,
         } = self;
@@ -921,6 +936,7 @@ impl PartialEq for RenderPlan {
             rate,
             bpm,
             transport,
+            master,
             launches,
             follow_seed,
             tracks,
@@ -930,6 +946,7 @@ impl PartialEq for RenderPlan {
             &other.rate,
             &other.bpm,
             &other.transport,
+            &other.master,
             &other.launches,
             &other.follow_seed,
             &other.tracks,
@@ -1046,7 +1063,7 @@ impl RenderPlan {
         self.follow_seed
     }
 
-    /// 音がマスターに着くまでの遅れ (フレーム)。どのトラックの音も、起きるフレームから、これだけ遅れて出る。
+    /// 音がマスターのチェーンを出るまでの遅れ (フレーム)。どのトラックの音も、起きるフレームから、これだけ遅れて出る。
     #[must_use]
     pub const fn latency_frames(&self) -> u32 {
         self.latency
@@ -1206,7 +1223,7 @@ impl Planner {
         samples: &Samples,
     ) -> Result<RenderPlan, Crowded> {
         self.tanks.begin(generation);
-        let devices = project.tracks.iter().flat_map(|track| &track.devices);
+        let devices = project.chains().flat_map(|(_, chain)| chain);
         let keeping = devices.filter(|device| device.kind().keeps_history());
         let keeping = keeping.map(|device| (device.id, runtime.arrived_at(device.id)));
         if !self.tanks.has_room(keeping) {
@@ -1249,6 +1266,13 @@ impl Planner {
         let heard = project.heard();
         let compiled = route::compile(project, &heard, self.rate);
         let (keyed, latency) = (compiled.keyed, compiled.latency);
+        let effect = |(device, delay): (&Device, u32)| {
+            let cue = keyed.iter().position(|id| *id == device.id);
+            let arrived = runtime.arrived_at(device.id);
+            DevicePlan::of(device, arrived, beat, delay, cue)
+        };
+        let master = project.master.devices.iter().zip(compiled.master);
+        let master: Vec<DevicePlan> = master.take(MAX_EFFECTS).map(effect).collect();
         let order = compiled.order.iter().zip(compiled.edges);
         let order = order.zip(compiled.delays);
         let tracks: Vec<TrackPlan> = order
@@ -1272,11 +1296,7 @@ impl Planner {
                         .zip(delays)
                         .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
                         .take(MAX_EFFECTS)
-                        .map(|(device, delay)| {
-                            let cue = keyed.iter().position(|id| *id == device.id);
-                            let arrived = runtime.arrived_at(device.id);
-                            DevicePlan::of(device, arrived, beat, delay, cue)
-                        })
+                        .map(effect)
                         .collect(),
                     strip: StripPlan {
                         volume_db: track.strip.volume_db,
@@ -1345,8 +1365,9 @@ impl Planner {
             master_db: project.master.volume_db,
             launches: runtime.launches(),
             follow_seed: runtime.follow_seed(),
-            index: Index::of(&tracks),
-            racks: racks(&tracks, &mut self.tanks, self.rate),
+            index: Index::of(&tracks, &master),
+            racks: racks(&tracks, &master, &mut self.tanks, self.rate),
+            master,
             tracks,
             latency,
         }

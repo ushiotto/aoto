@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b90f8e0cc23b4fd632e3c6de7d7b4045abe1562327b5ade655afb124233106c0 # shrinks to plans = [([Move(2, 0), Insert(0, Gain, 0.0), Insert(4, Limiter, -27.278986)], 37), ([Remove(4), Move(2, 3)], 1)]
+cc 1abdaea9921c8e5d8a9c8040842e0e6751b67f802e12cb15339d5708571eba2f # shrinks to plans = [([Insert(3, Gain, 0.0), Bypass(3)], 1), ([RemoveLast], 1), ([LevelLast(-26.513975), Move(1, 0)], 20)], seed = 0.5006187279883362
+cc b436de82fab8e8da9e12634617f4303db6185ba763ed62a3a7433b8b21f154e4 # shrinks to plans = [([Insert(3, Limiter, 0.0)], 1), ([Append(Gain, 0.0)], 34), ([Move(4, 0)], 44), ([Level(4, -11.784217), Move(2, 0)], 161)]

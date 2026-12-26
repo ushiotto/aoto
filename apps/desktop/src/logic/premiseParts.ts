@@ -2,6 +2,7 @@
 import type { Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import { clipSoundOf, notesOf } from "./clips";
+import { findHost, hostIdOf } from "./host";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
 
@@ -21,8 +22,11 @@ interface Id {
 export const trackIn = (project: Project, { id }: Id): Track | undefined =>
   project.tracks.find((track) => track.id === id);
 export const trackThere: Premise<{ track: Id }> = ({ track }, { now }) => trackIn(now, track) !== undefined;
-export const deviceThere: Premise<{ track: Id; device: Id }> = ({ track, device }, { now }) =>
-  trackIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
+/** チェーンの持ち主: トラックか、マスター (いつもある)。 */
+type At = "master" | Id;
+export const hostIn = (project: Project, at: At) => findHost(project, hostIdOf(at));
+export const deviceThere: Premise<{ track: At; device: Id }> = ({ track, device }, { now }) =>
+  hostIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
 
 type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
 /** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
@@ -61,8 +65,8 @@ const contentOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
 
 /** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
-export const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
-  soundOf(now, track.id) === soundOf(seen, track.id);
+export const sameSound: Premise<{ track: At }> = ({ track }, { seen, now }) =>
+  soundOf(now, hostIdOf(track)) === soundOf(seen, hostIdOf(track));
 
 /** 見ていたサンプラーが、まだサンプラーとして鳴る (音を選ぶと、ほかの音源はサンプラーに替わってしまう)。 */
 export const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) => {

@@ -30,7 +30,8 @@
 //!
 //! 天井を守るのは、効ききっているあいだ。挿す・抜く・バイパスする・戻す 5 ms は、天井が、元の音の大きさと天井の値のあいだを動く
 //! (いきなり天井に収めると、音量が段になる)。挿したときは、遅れた音が出てくるのを待たずに、その場で収め始める ([`Limiter::restrain`])。
-//! バイパスしきれば、元の音がそのまま出る。見るのはサンプルの大きさで、サンプルのあいだの山 (true peak) は見ない。
+//! バイパスしきれば、元の音がそのまま出る。並べ替えのつなぎで前の並びの音が混ざるあいだも、末尾のリミッターなら守る
+//! ([`super::ceiling`])。見るのはサンプルの大きさで、サンプルのあいだの山 (true peak) は見ない。
 //!
 //! # 止める・切る・頭出し
 //!
@@ -255,6 +256,12 @@ impl Compressor {
             fresh.line.follow(&mut self.line, needed);
             std::mem::swap(&mut self.line, &mut fresh.line);
         }
+    }
+
+    /// 出す音を、最後の `heard` フレームの中からだけ読むか。
+    #[cfg(debug_assertions)]
+    pub(super) fn reads_within(&self, heard: u32) -> bool {
+        self.tap.reads_within(heard)
     }
 
     /// 音の時間を、つなぐ途中なしで、目標にする。

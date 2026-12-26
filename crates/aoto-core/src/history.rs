@@ -61,7 +61,7 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSou
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
-use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
+use crate::ids::{AssetId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Switch};
@@ -113,6 +113,7 @@ impl Direction {
 /// `track` / `device` / `scene` / `note` は 1 始まりの番号で、その変更を適用する時点の並びでの位置。
 /// 足す変更では「足したあとの位置」、消す変更では「消す前の位置」。
 /// `track_id` / `device_id` は ID で、並びが変わっても同じものを指す。
+/// デバイスの変更の `track` / `track_id` は、チェーンの持ち主 ([`Host`]): トラックか、マスター。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Change {
@@ -145,25 +146,25 @@ pub(crate) enum Change {
     },
     /// チェーンにデバイスを挿す。`device` は、挿したあとの位置。
     DeviceAdded {
-        track: usize,
+        track: Host<usize>,
         device: usize,
         value: Device,
     },
     /// チェーンからデバイスを抜く。`device` は、抜く前の位置。
     DeviceRemoved {
-        track: usize,
+        track: Host<usize>,
         device: usize,
         value: Device,
     },
     /// チェーンの中でデバイスを `from` から `to` へ動かす (どちらも、そのデバイスの位置)。
     DeviceMoved {
-        track: usize,
+        track: Host<usize>,
         from: usize,
         to: usize,
     },
     /// デバイスのバイパスの書き換え。宛先は、位置ではなく ID ([`Change::Param`] と同じ)。
     DeviceBypass {
-        track_id: TrackId,
+        track_id: Host<TrackId>,
         device_id: DeviceId,
         before: bool,
         after: bool,
@@ -171,7 +172,7 @@ pub(crate) enum Change {
     /// デバイスのパラメータ 1 つの書き換え。宛先は、トラックの ID とデバイスの ID と、パラメータの名前。
     /// 位置ではない: デバイスを並べ替えても、同じデバイスを指す。その ID のデバイスが、その ID のトラックになければ、断る。
     Param {
-        track_id: TrackId,
+        track_id: Host<TrackId>,
         device_id: DeviceId,
         param: ParamId,
         before: ParamValue,
@@ -179,14 +180,14 @@ pub(crate) enum Change {
     },
     /// サンプラーのサンプルの書き換え。宛先は、[`Change::Param`] と同じ。
     Sample {
-        track_id: TrackId,
+        track_id: Host<TrackId>,
         device_id: DeviceId,
         before: Option<AssetId>,
         after: Option<AssetId>,
     },
     /// コンプレッサーの鍵 (`None` なら、自分に入ってくる音) の書き換え。宛先は、[`Change::Param`] と同じ。
     Key {
-        track_id: TrackId,
+        track_id: Host<TrackId>,
         device_id: DeviceId,
         before: Option<TrackId>,
         after: Option<TrackId>,
@@ -504,9 +505,21 @@ fn put_send(sends: &mut Vec<TrackSend>, to: TrackId, send: Option<TrackSend>) {
     }
 }
 
+/// `host` のチェーンと、その最初のエフェクトの位置 (0 始まり)。
+fn chain_at(
+    project: &mut Project,
+    host: Host<usize>,
+) -> Result<(bool, &mut Vec<Device>), CommandError> {
+    let Host::Track(track) = host else {
+        return Ok((false, &mut project.master.devices));
+    };
+    let track = track_at(project, track)?;
+    Ok((track.role.has_instrument(), &mut track.devices))
+}
+
 /// エフェクト (音源ではないデバイス) の、チェーンの中の位置 (0 始まり)。音源の位置 (1) は断る。
-fn effect_at(chain: &[Device], track: usize, device: usize) -> Result<usize, CommandError> {
-    let index = position(device, chain.len(), &format!("device of track {track},"))?;
+fn effect_at(chain: &[Device], host: Host<usize>, device: usize) -> Result<usize, CommandError> {
+    let index = position(device, chain.len(), &format!("device of {},", host.named()))?;
     if chain.get(index).map(Device::kind) == Some(DeviceKind::Instrument) {
         return Err(ChainError::InstrumentIsFixed.into());
     }
@@ -515,21 +528,19 @@ fn effect_at(chain: &[Device], track: usize, device: usize) -> Result<usize, Com
 
 fn insert_device(
     project: &mut Project,
-    track: usize,
+    host: Host<usize>,
     device: usize,
     value: &Device,
 ) -> Result<(), CommandError> {
-    let target = track_at(project, track)?;
-    let role = target.role;
-    let chain = &mut target.devices;
+    let (plays, chain) = chain_at(project, host)?;
     let index = insertion(device, chain.len(), "device")?;
-    check_place(role, chain, value.kind(), device)?;
+    check_place(plays, chain, value.kind(), device)?;
     check_room(chain)?;
     value.settings.check()?;
     chain.insert(index, *value);
     let remove = |project: &mut Project| {
-        if let Ok(track) = track_at(project, track) {
-            track.devices.remove(index);
+        if let Ok((_, chain)) = chain_at(project, host) {
+            chain.remove(index);
         }
     };
     keep_histories(project, remove)?;
@@ -541,21 +552,22 @@ fn insert_device(
 
 fn remove_device(
     project: &mut Project,
-    track: usize,
+    host: Host<usize>,
     device: usize,
     value: &Device,
 ) -> Result<(), CommandError> {
-    let chain = &mut track_at(project, track)?.devices;
-    let index = effect_at(chain, track, device)?;
+    let (_, chain) = chain_at(project, host)?;
+    let index = effect_at(chain, host, device)?;
     if chain.get(index) != Some(value) {
         return Err(broken(format!(
-            "device {device} of track {track} is not the one that was recorded"
+            "device {device} of {} is not the one that was recorded",
+            host.named()
         )));
     }
     chain.remove(index);
     keep_mapped(project, |project| {
-        if let Ok(track) = track_at(project, track) {
-            track.devices.insert(index, *value);
+        if let Ok((_, chain)) = chain_at(project, host) {
+            chain.insert(index, *value);
         }
     })
 }
@@ -563,17 +575,15 @@ fn remove_device(
 /// チェーンの中のデバイスを、位置 `from` から位置 `to` へ動かす。
 fn move_device(
     project: &mut Project,
-    track: usize,
+    host: Host<usize>,
     from: usize,
     to: usize,
 ) -> Result<(), CommandError> {
-    let target = track_at(project, track)?;
-    let role = target.role;
-    let chain = &mut target.devices;
-    let from = effect_at(chain, track, from)?;
-    let index = position(to, chain.len(), &format!("device of track {track},"))?;
+    let (plays, chain) = chain_at(project, host)?;
+    let from = effect_at(chain, host, from)?;
+    let index = position(to, chain.len(), &format!("device of {},", host.named()))?;
     let moved = chain.remove(from);
-    if let Err(error) = check_place(role, chain, moved.kind(), to) {
+    if let Err(error) = check_place(plays, chain, moved.kind(), to) {
         chain.insert(from, moved);
         return Err(error.into());
     }
@@ -581,17 +591,20 @@ fn move_device(
     Ok(())
 }
 
-/// ID が `track_id` のトラックの、ID が `device_id` のデバイス。
+/// `host` のチェーンの、ID が `device_id` のデバイス。
 fn device_by_id(
     project: &mut Project,
-    track_id: TrackId,
+    host: Host<TrackId>,
     device_id: DeviceId,
 ) -> Result<&mut Device, CommandError> {
-    let track = track_by_id(project, track_id)?;
-    let mut chain = track.devices.iter_mut();
+    let chain = match host {
+        Host::Master => &mut project.master.devices,
+        Host::Track(track_id) => &mut track_by_id(project, track_id)?.devices,
+    };
+    let mut chain = chain.iter_mut();
     chain
         .find(|device| device.id == device_id)
-        .ok_or_else(|| broken(format!("track {track_id} has no device {device_id}")))
+        .ok_or_else(|| broken(format!("{} has no device {device_id}", host.named())))
 }
 
 /// スロットを持つトラック。
@@ -824,7 +837,8 @@ impl Change {
                 }
                 if target.bypassed != *from {
                     return Err(broken(format!(
-                        "the bypass of device {device_id} of track {track_id} is not the one that was recorded"
+                        "the bypass of device {device_id} of {} is not the one that was recorded",
+                        track_id.named()
                     )));
                 }
                 target.bypassed = *to;
@@ -849,7 +863,8 @@ impl Change {
                 let current = target.settings.get(*param).ok_or(missing)?;
                 if !current.same_bits(from) {
                     return Err(broken(format!(
-                        "{param} of device {device_id} of track {track_id} is not {from}"
+                        "{param} of device {device_id} of {} is not {from}",
+                        track_id.named()
                     )));
                 }
                 target.settings.set(*param, *to)?;
@@ -873,7 +888,8 @@ impl Change {
                     DeviceSettings::Instrument { sample, .. } if sample == from => *sample = *to,
                     _ => {
                         return Err(broken(format!(
-                            "the sample of track {track_id} is not the one that was recorded"
+                            "the sample of {} is not the one that was recorded",
+                            track_id.named()
                         )));
                     }
                 }
@@ -894,7 +910,8 @@ impl Change {
                     DeviceSettings::Compressor { key, .. } if key == from => *key = *to,
                     _ => {
                         return Err(broken(format!(
-                            "the key of device {device_id} of track {track_id} is not the one that was recorded"
+                            "the key of device {device_id} of {} is not the one that was recorded",
+                            track_id.named()
                         )));
                     }
                 }
@@ -2183,6 +2200,8 @@ impl Ids {
         for track in &project.tracks {
             track_ids(track, &mut all);
         }
+        let master = project.master.devices.iter();
+        all.extend(master.map(|device| (device.id.raw(), device_named(device, None))));
         let mut ids = Self {
             next_id,
             known: BTreeMap::new(),
@@ -2253,6 +2272,7 @@ impl Ids {
             let found = track.checked_sub(1).and_then(|i| project.tracks.get(i));
             found.map(|track| track.id.raw())
         };
+        let host_id = |host: Host<usize>| host.track().and_then(track_id);
         let clip_id = |track: usize, scene: usize| {
             let track = track.checked_sub(1).and_then(|i| project.tracks.get(i))?;
             let slot = scene.checked_sub(1).and_then(|i| track.clips.get(i))?;
@@ -2300,10 +2320,10 @@ impl Ids {
                          an inserted device always gets an id that was never used"
                     ));
                 }
-                added.push((id, device_named(value, track_id(*track))));
+                added.push((id, device_named(value, host_id(*track))));
             }
             Change::DeviceRemoved { track, value, .. } => {
-                removed.push((value.id.raw(), device_named(value, track_id(*track))));
+                removed.push((value.id.raw(), device_named(value, host_id(*track))));
             }
             Change::TrackAdded { value, .. } => track_ids(value, &mut added),
             Change::TrackRemoved { value, .. } => track_ids(value, &mut removed),
@@ -2509,7 +2529,7 @@ mod tests {
         assert_eq!(length(1, 4.0, 8.0).followed_by(&length(2, 8.0, 2.0)), None);
         assert_eq!(length(1, 4.0, 8.0).followed_by(&tempo(8.0, 2.0)), None);
         let param = |param: ParamId, before: f32, after: f32| Change::Param {
-            track_id: TrackId::from_raw(1),
+            track_id: Host::Track(TrackId::from_raw(1)),
             device_id: DeviceId::from_raw(5),
             param,
             before: before.into(),
@@ -2541,7 +2561,7 @@ mod tests {
             "値を変えなくても、別のパラメータの続きにはならない"
         );
         let other_device = Change::Param {
-            track_id: TrackId::from_raw(1),
+            track_id: Host::Track(TrackId::from_raw(1)),
             device_id: DeviceId::from_raw(4),
             param: ParamId::GainDb,
             before: 4.0.into(),

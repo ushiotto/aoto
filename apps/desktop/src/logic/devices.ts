@@ -1,18 +1,11 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
 import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
-import type {
-  Device,
-  DeviceId,
-  DeviceKind,
-  Instrument,
-  ParamDescriptor,
-  ParamId,
-  ParamValue,
-  Project,
-  Track,
-} from "../types";
+import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
 import type { Intent, ScreenCommand } from "./action";
+import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
 import type { Direction } from "./trackCommands";
+
+export type { ChainHost } from "./host";
 
 /** 種類の名前。種類を足したら、ここにも足す (足すまで型が通らない)。 */
 export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
@@ -38,18 +31,21 @@ const kindsIn = (part: "notes" | "audio"): readonly DeviceKind[] =>
 
 /** 音源のうしろに挿せる種類 (音を加工する)。 */
 export const EFFECT_KINDS = kindsIn("audio");
-/** 音源の前に挿せる種類 (ノートを加工する)。音源のないトラック (リターン・グループ) には挿せない。 */
+/** 音源の前に挿せる種類 (ノートを加工する)。音源のないチェーン (リターン・グループ・マスター) には挿せない。 */
 export const NOTE_KINDS = kindsIn("notes");
 
-/** `track` に足せる種類を、欄に並べる順にまとめたもの。 */
-export const kindsFor = (track: Track): readonly { label: string; kinds: readonly DeviceKind[] }[] => [
-  ...(track.role === "track" ? [{ label: "ノート (音源の前)", kinds: NOTE_KINDS }] : []),
-  { label: track.role === "track" ? "音 (音源のうしろ)" : "音", kinds: EFFECT_KINDS },
+/** `host` に足せる種類を、欄に並べる順にまとめたもの。 */
+export const kindsFor = (host: ChainHost): readonly { label: string; kinds: readonly DeviceKind[] }[] => [
+  ...(host.role === "track" ? [{ label: "ノート (音源の前)", kinds: NOTE_KINDS }] : []),
+  { label: host.role === "track" ? "音 (音源のうしろ)" : "音", kinds: EFFECT_KINDS },
 ];
 
-/** 読み上げの名前: どのトラックの、何番めの、どのデバイスか (`Bass 6 EQ`)。 */
-export const nameOf = (track: Track, device: Device): string =>
-  `${track.name} ${track.devices.indexOf(device) + 1} ${KIND_NAMES[device.kind]}`;
+/** 読み上げの名前: どのトラック (かマスター) の、何番めの、どのデバイスか (`Bass 6 EQ`)。 */
+export const nameOf = (host: ChainHost, device: Device): string =>
+  `${host.name} ${host.devices.indexOf(device) + 1} ${KIND_NAMES[device.kind]}`;
+
+/** EQ のデバイスか。 */
+export const isEq = (device: Device): device is Extract<Device, { kind: "eq" }> => device.kind === "eq";
 
 /** 音源か。音源は、消す・動かす・バイパスすることができない。 */
 export const isSource = (device: Device): boolean => device.kind === "instrument";
@@ -122,11 +118,11 @@ export function latencyText(kind: DeviceKind, rate: number, wait = 0): string | 
   return frames === 0 ? null : `遅れ ${frames} フレーム (${((frames / rate) * 1000).toFixed(2)} ms${waiting})`;
 }
 
-/** `project` の中の、デバイス `id` と、それが入っているトラック。もう無ければ null。 */
-export function findDevice(project: Project, id: DeviceId): { track: Track; device: Device } | null {
-  for (const track of project.tracks) {
-    const device = track.devices.find((candidate) => candidate.id === id);
-    if (device) return { track, device };
+/** `project` の中の、デバイス `id` と、それが入っているチェーンの持ち主。もう無ければ null。 */
+export function findDevice(project: Project, id: DeviceId): { host: ChainHost; device: Device } | null {
+  for (const host of hostsOf(project)) {
+    const device = host.devices.find((candidate) => candidate.id === id);
+    if (device) return { host, device };
   }
   return null;
 }
@@ -147,9 +143,9 @@ export function neighbourOf(devices: readonly Device[], id: DeviceId): DeviceId 
 }
 
 /** デバイスのパラメータ 1 つを、決まった値にする。 */
-export const setParam = (track: Track, device: Device, param: ParamId, value: ParamValue): ScreenCommand => ({
+export const setParam = (host: ChainHost, device: Device, param: ParamId, value: ParamValue): ScreenCommand => ({
   type: "device_set_param",
-  track: { id: track.id },
+  track: pointAt(host.id),
   device: { id: device.id },
   param,
   value,
@@ -164,17 +160,17 @@ function placesFor(devices: readonly Device[], kind: DeviceKind): { first: numbe
 
 /** デバイスを、その種類が入る部分 (音源の前か、うしろ) のいちばんうしろに挿す。 */
 export const insertDevice =
-  (track: Track, kind: DeviceKind): Intent =>
+  (host: ChainHost, kind: DeviceKind): Intent =>
   (project) => {
-    const now = project.tracks.find((candidate) => candidate.id === track.id);
+    const now = findHost(project, host.id);
     return now === undefined
       ? null
-      : { type: "device_insert", track: { id: now.id }, position: placesFor(now.devices, kind).last + 1, kind };
+      : { type: "device_insert", track: pointAt(now.id), position: placesFor(now.devices, kind).last + 1, kind };
   };
 
-export const removeDevice = (track: Track, device: Device): ScreenCommand => ({
+export const removeDevice = (host: ChainHost, device: Device): ScreenCommand => ({
   type: "device_remove",
-  track: { id: track.id },
+  track: pointAt(host.id),
   device: { id: device.id },
 });
 
@@ -184,21 +180,21 @@ export const toggleBypass =
   (project) => {
     const found = findDevice(project, id);
     if (found === null) return null;
-    const { track, device } = found;
+    const { host, device } = found;
     return {
       type: "device_set_bypass",
-      track: { id: track.id },
+      track: pointAt(host.id),
       device: { id: device.id },
       bypassed: !device.bypassed,
     };
   };
 
 /** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源を越えるなら・端の外なら、null。 */
-function moveTo(track: Track, device: Device, position: number): ScreenCommand | null {
-  const now = track.devices.indexOf(device) + 1;
-  const { first, last } = placesFor(track.devices, device.kind);
+function moveTo(host: ChainHost, device: Device, position: number): ScreenCommand | null {
+  const now = host.devices.indexOf(device) + 1;
+  const { first, last } = placesFor(host.devices, device.kind);
   if (isSource(device) || position === now || position < first || position > last) return null;
-  return { type: "device_move", track: { id: track.id }, device: { id: device.id }, position };
+  return { type: "device_move", track: pointAt(host.id), device: { id: device.id }, position };
 }
 
 /** デバイスを、チェーンの中で 1 つ前 (-1)・1 つうしろ (1) へ動かす。 */
@@ -206,7 +202,7 @@ export const shiftDevice =
   (id: DeviceId, direction: Direction): Intent =>
   (project) => {
     const found = findDevice(project, id);
-    return found && moveTo(found.track, found.device, found.track.devices.indexOf(found.device) + 1 + direction);
+    return found && moveTo(found.host, found.device, found.host.devices.indexOf(found.device) + 1 + direction);
   };
 
 /** デバイスを、`before` のすぐ前へ動かす (null なら、いちばんうしろへ)。どちらかがもう無ければ、何も送らない。 */
@@ -215,7 +211,7 @@ export const moveDevice =
   (project) => {
     const found = findDevice(project, id);
     if (found === null) return null;
-    const others = found.track.devices.filter((device) => device.id !== id);
+    const others = found.host.devices.filter((device) => device.id !== id);
     const at = before === null ? others.length : others.findIndex((device) => device.id === before);
-    return at === -1 ? null : moveTo(found.track, found.device, at + 1);
+    return at === -1 ? null : moveTo(found.host, found.device, at + 1);
   };

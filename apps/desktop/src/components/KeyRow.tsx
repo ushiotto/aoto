@@ -1,11 +1,12 @@
 import type { Action } from "../logic/action";
+import type { ChainHost } from "../logic/host";
 import { keyTargets, setKey } from "../logic/routing";
-import type { DeviceId, Track, TrackId, View } from "../types";
+import type { DeviceId, TrackId, View } from "../types";
 import { RouteSelect } from "./RouteSelect";
 
 interface Props {
   view: View;
-  track: Track;
+  host: ChainHost;
   device: DeviceId;
   /** いまの鍵。自分の入力なら null。 */
   source: TrackId | null;
@@ -15,7 +16,7 @@ interface Props {
 }
 
 /** コンプレッサーの鍵 (大きさを測る音) を選ぶ欄。 */
-export function KeyRow({ view, track, device, source, prefix, run }: Props) {
+export function KeyRow({ view, host, device, source, prefix, run }: Props) {
   return (
     <div
       className="route-output"
@@ -26,9 +27,9 @@ export function KeyRow({ view, track, device, source, prefix, run }: Props) {
         label={`${prefix} の鍵`}
         value={source}
         first="自分の入力"
-        targets={keyTargets(view, track, device)}
+        targets={keyTargets(view, host, device)}
         onChoose={(chosen) => {
-          run(setKey(track.id, device, chosen));
+          run(setKey(host.id, device, chosen));
         }}
       />
     </div>

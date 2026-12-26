@@ -31,8 +31,8 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, NoteId, Project,
-    Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, Host, NoteId,
+    Project, Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
@@ -446,7 +446,7 @@ pub struct Engine {
     /// render 中に確保しないよう、上限ぶん (トラックの数 × 発音の数) を最初に用意する。
     /// 上限を超えたトラック (コマンドでは作れない) は鳴らさない。
     slots: Slots,
-    /// 最後に受け取った計画の、トラックごとのエフェクトの状態 (計画の並び順)。その中のデバイスの状態は、デバイスの ID に
+    /// 最後に受け取った計画の、トラックごとのエフェクトの状態 (計画の並び順。最後に、マスターのものが 1 つ)。その中のデバイスの状態は、デバイスの ID に
     /// 結びつく。置き場は計画が持ってくる: render 中に確保も解放もしない ([`chain`])。
     chains: Vec<Chain>,
     /// 同じ計画が持ってきた、コンプレッサーの鍵の置き場 ([`route`])。ブロックをまたいで持ち越すものは入らない。
@@ -593,7 +593,7 @@ impl Engine {
         for (own, (chain, flow)) in chains.iter_mut().zip(&mut flows).enumerate() {
             let old = self.chains.iter_mut().zip(&mut self.flows);
             let mut old = old.into_iter();
-            if let Some((old, before)) = old.find(|(old, _)| old.track() == chain.track()) {
+            if let Some((old, before)) = old.find(|(old, _)| old.host() == chain.host()) {
                 flow.follow(before);
                 let place = |id: TrackId| index.place(id).filter(|place| *place > own);
                 chain.follow(old, place, |id: DeviceId| index.cue(id));
@@ -1129,6 +1129,8 @@ impl Engine {
             let len = chunk.len() / 2;
             let block = FrameRange::block(start, len);
             self.cues.iter_mut().for_each(Cue::clear);
+            // マスターに、どこまで音が入ってくるか ([`Inlet::expect`])。
+            let mut mixed = (0, false);
             // 音の来るものが先に並んでいるので、頭から 1 度なぞれば、入ってくる音はそろっている。
             let states = self.chains.iter_mut().zip(&mut self.flows);
             let tracks = plan.tracks().iter().zip(states).enumerate();
@@ -1235,11 +1237,8 @@ impl Engine {
                     // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
                     chain.rest(len);
                     for edge in chain.route.edges() {
-                        if let Some(next) = edge.plan.feeds().and_then(|at| self.inlets.get_mut(at))
-                        {
-                            let (fed, steady) = edge.reach(len, len, true);
-                            next.expect(fed, steady);
-                        }
+                        let reach = edge.reach(len, len, true);
+                        expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
                     }
                     continue;
                 }
@@ -1259,10 +1258,8 @@ impl Engine {
                 let (flow, draining) = chain.route.extent(lived, len);
                 let active = steady || chain.is_live() || draining;
                 for edge in chain.route.edges() {
-                    if let Some(next) = edge.plan.feeds().and_then(|at| self.inlets.get_mut(at)) {
-                        let (fed, steady) = edge.reach(flow, len, active);
-                        next.expect(fed, steady);
-                    }
+                    let reach = edge.reach(flow, len, active);
+                    expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
                 }
                 let wet = wet.get_mut(..flow).unwrap_or_default();
                 let (inlets, sent) = (&mut self.inlets, &mut self.work.sent_frames);
@@ -1274,14 +1271,13 @@ impl Engine {
                         }
                         return;
                     }
-                    match to.place {
-                        Some(at) => {
+                    match to.feeds() {
+                        Some(Host::Track(at)) => {
                             if let Some(next) = inlets.get_mut(at) {
                                 next.add(frames);
                             }
                         }
-                        // 先がマスター。先が計画の中にない道 (コマンドでは作れない) は、鳴らない。
-                        None if to.target.is_none() => mix(frames, chunk),
+                        Some(Host::Master) => mix(frames, chunk),
                         None => {}
                     }
                 };
@@ -1306,6 +1302,17 @@ impl Engine {
                     strip.clear();
                 }
             }
+            self.master.process(chunk);
+            // マスターのチェーンは、トラックのものの次 ([`plan`])。鍵の置き場は、このブロックのものなので、ここで通す。
+            let last = self.chains.get_mut(plan.tracks().len());
+            if let (Some(chain), Some(wet)) = (last, self.wet.get_mut(..len)) {
+                let around = Around {
+                    tables: &self.tables,
+                    cues: &self.cues,
+                    at: 0,
+                };
+                chain.master(around, self.tail, mixed, chunk.as_chunks_mut::<2>().0, wet);
+            }
             start = block.end();
             offset += len;
             lead = Beats::ZERO;
@@ -1313,7 +1320,6 @@ impl Engine {
         for pool in pools.iter_mut().chain(played.iter_mut()) {
             self.work.voice_visits += pool.take_work();
         }
-        self.master.process(out);
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
         let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
         let mut sounding = pools.iter().chain(played.iter());
@@ -1327,7 +1333,8 @@ impl Engine {
         self.meter_clock.advance(frames);
 
         // メトロノームは、マスターを通ったあとの出力に、測ったあとで足す: マスターの音量にも、ミュートやソロにもよらず、
-        // メーターにも数えない (曲の音ではない)。鳴らす拍も、鳴っている音もなければ、出力に触らない。
+        // マスターのデバイスにも入らず (クリックでコンプレッサーが動かない)、メーターにも数えない (曲の音ではない)。だから、鳴らして
+        // いるあいだの出力は、マスターのリミッターの天井を、クリックのぶんだけ超えることがある。鳴らす拍も、鳴っている音もなければ、出力に触らない。
         let transport = plan.transport();
         let beat = Beat {
             clock: self.transport.click_clock(transport),
@@ -1662,6 +1669,24 @@ impl Inlet {
         }
         (self.fed, self.steady, self.heard) = (0, false, false);
         taken
+    }
+}
+
+/// 道 `to` の先に、`fed` フレームめまで (`steady` なら、そのあとも) 音が来ると伝える。`mixed` は、マスターのぶん。
+fn expect(
+    inlets: &mut [Inlet],
+    mixed: &mut (usize, bool),
+    to: &route::EdgePlan,
+    (fed, steady): (usize, bool),
+) {
+    match to.feeds() {
+        Some(Host::Track(at)) => {
+            if let Some(next) = inlets.get_mut(at) {
+                next.expect(fed, steady);
+            }
+        }
+        Some(Host::Master) => *mixed = (mixed.0.max(fed), mixed.1 | steady),
+        None => {}
     }
 }
 

@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    ChainError, ChainPart, Command, CommandError, DelaySync, Device, DeviceKind, ParamId, Range,
-    ScaleRoot, ScaleType, Session, Track, MAX_EFFECTS_PER_TRACK,
+    ChainError, ChainPart, Command, CommandError, DelaySync, Device, DeviceKind, Host, ParamId,
+    Range, ScaleRoot, ScaleType, Session, Track, MAX_EFFECTS_PER_TRACK,
 };
 use proptest::prelude::*;
 
@@ -136,6 +136,23 @@ fn note_devices_live_before_the_instrument_and_effects_after_it() {
             DeviceKind::Arpeggiator,
         ] {
             let error = refused(&mut session, &insert(track, 1, kind));
+            assert_eq!(error, CommandError::Chain(ChainError::NoPlaceForNotes));
+        }
+    }
+    // マスターも。ほかのデバイスがあっても、どこにも置けない。
+    let on_master = |position, kind| Command::DeviceInsert {
+        track: Host::Master,
+        position,
+        kind,
+    };
+    run(&mut session, &on_master(1, DeviceKind::Limiter));
+    for position in 0..=3 {
+        for kind in [
+            DeviceKind::Scale,
+            DeviceKind::Chord,
+            DeviceKind::Arpeggiator,
+        ] {
+            let error = refused(&mut session, &on_master(position, kind));
             assert_eq!(error, CommandError::Chain(ChainError::NoPlaceForNotes));
         }
     }

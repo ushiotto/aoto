@@ -22,6 +22,7 @@ import {
   toggleBypass,
   valueOf,
 } from "./devices";
+import { masterOf } from "./host";
 
 const { gain, drive, crush } = fullChain();
 const { instrument } = devicesOf();
@@ -35,6 +36,7 @@ test("every kind but the source can be added, the notes' before it and the effec
   expect(NOTE_KINDS).toEqual(["scale", "chord", "arpeggiator"]);
   expect(kindsFor(bass).map(({ kinds }) => kinds)).toEqual([NOTE_KINDS, EFFECT_KINDS]);
   expect(kindsFor(bus("return")).map(({ kinds }) => kinds)).toEqual([EFFECT_KINDS]);
+  expect(kindsFor(masterOf(song)).map(({ kinds }) => kinds)).toEqual([EFFECT_KINDS]);
   expect(EFFECT_KINDS).toEqual([
     "drive",
     "crush",
@@ -123,7 +125,7 @@ test("a device that was added is found by its new id, wherever it is", () => {
 });
 
 test("a device is found with the track it is in now", () => {
-  expect(findDevice(song, 1102)?.track.id).toBe(11);
+  expect(findDevice(song, 1102)?.host.id).toBe(11);
   expect(findDevice(song, 5)).toBeNull();
 });
 

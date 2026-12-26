@@ -52,9 +52,9 @@ pub use follow::{
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, InvalidSelector,
-    MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef,
-    MAX_COUNTER,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
+    InvalidSelector, MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId, SceneRef,
+    TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,

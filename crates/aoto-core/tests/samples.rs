@@ -3,7 +3,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    AssetId, AssetSource, Command, CommandError, Identity, Instrument, Location, ParamId, Session,
+    AssetId, AssetSource, Command, CommandError, Host, Identity, Instrument, Location, ParamId,
+    Session,
 };
 
 fn asset(n: u8) -> Command {
@@ -83,7 +84,7 @@ fn a_used_asset_cannot_be_removed_even_while_another_instrument_is_chosen() {
     let refused = Err(CommandError::AssetInUse {
         asset: first,
         by: Location::Device {
-            track: 1,
+            track: Host::Track(1),
             device: 1,
         },
     });

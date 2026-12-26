@@ -14,15 +14,18 @@ const withDevices = (current: Project, id: number, change: (devices: Device[]) =
   ...current,
   tracks: current.tracks.map((one) => (one.id === id ? { ...one, devices: change(one.devices) } : one)),
 });
+const withMaster = (current: Project, change: (devices: Device[]) => Device[]): Project => ({
+  ...current,
+  master: { ...current.master, devices: change(current.master.devices) },
+});
 
 const idOf = (target: unknown): number =>
   typeof target === "object" && target !== null && "id" in target && typeof target.id === "number" ? target.id : -1;
 
 function apply(current: Project, command: Command): Project {
   if (!("device" in command) && command.type !== "device_insert") return current;
-  const trackId = idOf(command.track);
   const at = "device" in command ? idOf(command.device) : -1;
-  return withDevices(current, trackId, (devices) => {
+  const change = (devices: Device[]): Device[] => {
     switch (command.type) {
       case "device_set_param":
         // アプリは 32-bit float で持つ。
@@ -57,7 +60,8 @@ function apply(current: Project, command: Command): Project {
       default:
         return devices;
     }
-  });
+  };
+  return command.track === "master" ? withMaster(current, change) : withDevices(current, idOf(command.track), change);
 }
 
 /** 依頼が運ぶ Command。 */

@@ -27,11 +27,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::dynamics::Detector;
 use crate::echo::{DelayMode, DelaySync};
-use crate::ids::{AssetId, DeviceId, TrackId};
+use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
-use crate::routing::TrackRole;
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///
@@ -802,8 +801,8 @@ pub enum ChainError {
         first: usize,
         last: usize,
     },
-    /// 音源のないトラック (オーディオトラック・リターン・グループ) に、ノートのデバイス。
-    #[error("only a track with an instrument plays notes: an audio track, a return or a group has no place for a note device")]
+    /// 音源のないチェーン (オーディオトラック・リターン・グループ・マスター) に、ノートのデバイス。
+    #[error("only a track with an instrument plays notes: an audio track, a return, a group or the master has no place for a note device")]
     NoPlaceForNotes,
     /// トラックのチェーンに、音源がない (ファイルや履歴から来たトラック)。
     #[error("the device chain of a track has exactly one instrument, not bypassed")]
@@ -811,8 +810,8 @@ pub enum ChainError {
     /// 3 つの部分の順に並んでいない (ファイルや履歴から来たトラック)。
     #[error("a device chain is note devices, then the instrument, then effects")]
     OutOfOrder,
-    /// リターンかグループのチェーンに、音源がある (ファイルや履歴から来たもの)。
-    #[error("only a track has an instrument, not a return or a group")]
+    /// リターンかグループかマスターのチェーンに、音源がある (ファイルや履歴から来たもの)。
+    #[error("only a track has an instrument, not a return, a group or the master")]
     NoPlaceForInstrument,
 }
 
@@ -820,16 +819,16 @@ pub enum ChainError {
 ///
 /// # Errors
 ///
-/// 多すぎるとき。場所は、はじめて上限を超えたチェーンの番号 (1 始まり)。
+/// 多すぎるとき。場所は、はじめて上限を超えたチェーンの持ち主。
 pub(crate) fn check_histories<'a>(
-    chains: impl IntoIterator<Item = &'a [Device]>,
-) -> Result<(), (usize, ChainError)> {
+    chains: impl IntoIterator<Item = (Host<usize>, &'a [Device])>,
+) -> Result<(), (Host<usize>, ChainError)> {
     let mut count = 0;
-    for (number, chain) in (1..).zip(chains) {
+    for (host, chain) in chains {
         let kinds = chain.iter().map(Device::kind);
         count += kinds.filter(|kind| kind.keeps_history()).count();
         if count > MAX_HISTORY_DEVICES {
-            return Err((number, ChainError::TooManyHistories));
+            return Err((host, ChainError::TooManyHistories));
         }
     }
     Ok(())
@@ -842,14 +841,14 @@ pub(crate) fn check_histories<'a>(
 ///
 /// 上の 2 つのどちらか。
 pub(crate) fn places(
-    role: TrackRole,
+    plays: bool,
     devices: &[Device],
     part: ChainPart,
 ) -> Result<(usize, usize), ChainError> {
     let before = |part: ChainPart| devices.partition_point(|own| own.kind().part() < part);
     match part {
         ChainPart::Instrument => Err(ChainError::InstrumentIsFixed),
-        ChainPart::Notes if !role.has_instrument() => Err(ChainError::NoPlaceForNotes),
+        ChainPart::Notes if !plays => Err(ChainError::NoPlaceForNotes),
         ChainPart::Notes => Ok((0, before(ChainPart::Instrument))),
         ChainPart::Audio => Ok((before(ChainPart::Audio), devices.len())),
     }
@@ -861,13 +860,13 @@ pub(crate) fn places(
 ///
 /// 入れると並びが崩れるとき、位置がないとき。
 pub(crate) fn check_place(
-    role: TrackRole,
+    plays: bool,
     devices: &[Device],
     kind: DeviceKind,
     position: usize,
 ) -> Result<(), ChainError> {
     let part = kind.part();
-    let (first, last) = places(role, devices, part)?;
+    let (first, last) = places(plays, devices, part)?;
     let (first, last) = (first + 1, last + 1);
     if (first..=last).contains(&position) {
         return Ok(());
@@ -906,20 +905,18 @@ pub(crate) fn check_room(devices: &[Device]) -> Result<(), ChainError> {
 /// # Errors
 ///
 /// 決まりに反するとき。場所は、はじめて反したデバイスの番号 (1 始まり)。
-pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (usize, ChainError)> {
+pub(crate) fn check_order(plays: bool, devices: &[Device]) -> Result<(), (usize, ChainError)> {
     let mut instruments = 0;
     let mut reached = ChainPart::Notes;
     for (number, device) in (1..).zip(devices) {
         let part = device.kind().part();
         let error = match part {
-            ChainPart::Instrument if !role.has_instrument() => {
-                Some(ChainError::NoPlaceForInstrument)
-            }
-            ChainPart::Notes if !role.has_instrument() => Some(ChainError::NoPlaceForNotes),
+            ChainPart::Instrument if !plays => Some(ChainError::NoPlaceForInstrument),
+            ChainPart::Notes if !plays => Some(ChainError::NoPlaceForNotes),
             ChainPart::Instrument if device.bypassed => Some(ChainError::NoInstrument),
             ChainPart::Instrument if instruments > 0 => Some(ChainError::InstrumentIsFixed),
             _ if part < reached => Some(ChainError::OutOfOrder),
-            ChainPart::Audio if role.has_instrument() && instruments == 0 => {
+            ChainPart::Audio if plays && instruments == 0 => {
                 let later = devices
                     .iter()
                     .any(|own| own.kind() == DeviceKind::Instrument);
@@ -937,7 +934,7 @@ pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (us
         instruments += usize::from(part == ChainPart::Instrument);
         reached = part;
     }
-    if role.has_instrument() && instruments == 0 {
+    if plays && instruments == 0 {
         return Err((devices.len().max(1), ChainError::NoInstrument));
     }
     let most = MAX_EFFECTS_PER_TRACK + instruments;
@@ -952,8 +949,9 @@ pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (us
 /// # Errors
 ///
 /// 並びが崩れている、音源がない・2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
-pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (usize, String)> {
-    check_order(role, devices).map_err(|(number, error)| (number, error.to_string()))?;
+/// `plays` は、音源のあるチェーンか (トラックだけ)。
+pub(crate) fn check_chain(plays: bool, devices: &[Device]) -> Result<(), (usize, String)> {
+    check_order(plays, devices).map_err(|(number, error)| (number, error.to_string()))?;
     for (index, device) in devices.iter().enumerate() {
         if let Err(error) = device.settings.check() {
             return Err((index + 1, error.to_string()));

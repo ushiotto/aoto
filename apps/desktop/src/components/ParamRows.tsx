@@ -1,16 +1,16 @@
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { choicesOf, rowsOf, setParam, valueOf, type Dial, type ParamRow } from "../logic/devices";
+import { choicesOf, rowsOf, setParam, valueOf, type ChainHost, type Dial, type ParamRow } from "../logic/devices";
 import { isSwitch } from "../logic/eqCurve";
 import { resetKnob } from "../logic/knobs";
 import { mappable, paramTarget, type ScreenTarget } from "../logic/mapTargets";
-import type { Device, ParamDescriptor, Track } from "../types";
+import type { Device, ParamDescriptor } from "../types";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
 import { ParamDial } from "./ParamDial";
 
 interface Props {
-  track: Track;
+  host: ChainHost;
   device: Device;
   turning: Turning;
   /** 読み上げの名前の頭 (どのトラックの、どのデバイスか)。 */
@@ -29,24 +29,24 @@ export function ParamRows(props: Props) {
   );
 }
 
-function Row({ row, track, device, turning, prefix, run }: Props & { row: ParamRow }) {
+function Row({ row, host, device, turning, prefix, run }: Props & { row: ParamRow }) {
   return (
     <div className={`dial-row${row.numbers.length > 1 ? " band" : ""}`}>
       {row.choice && (
         <Selector
           parameter={row.choice}
           device={device}
-          map={paramTarget(track, device, row.choice.id)}
+          map={paramTarget(host, device, row.choice.id)}
           label={`${prefix} ${row.choice.label}`}
           onChange={(command) => {
-            run(command(track));
+            run(command(host));
           }}
         />
       )}
       {row.numbers.map((dial) => (
         <DeviceDial
           key={dial.param}
-          track={track}
+          host={host}
           device={device}
           dial={dial}
           turning={turning}
@@ -59,7 +59,7 @@ function Row({ row, track, device, turning, prefix, run }: Props & { row: ParamR
 }
 
 /** デバイスの数のパラメータ 1 つ。 */
-function DeviceDial({ dial, track, device, turning, prefix, run }: Props & { dial: Dial }) {
+function DeviceDial({ dial, host, device, turning, prefix, run }: Props & { dial: Dial }) {
   const value = valueOf(device, dial.param);
   if (typeof value !== "number") return null;
   return (
@@ -69,9 +69,9 @@ function DeviceDial({ dial, track, device, turning, prefix, run }: Props & { dia
       value={value}
       turning={turning}
       label={`${prefix} ${dial.label}`}
-      map={paramTarget(track, device, dial.param)}
+      map={paramTarget(host, device, dial.param)}
       set={(next) => {
-        run(setParam(track, device, dial.param, next));
+        run(setParam(host, device, dial.param, next));
       }}
       reset={() => {
         run(resetKnob(device.id, dial.param));
@@ -85,7 +85,7 @@ interface SelectorProps {
   device: Device;
   map: ScreenTarget;
   label: string;
-  onChange: (command: (track: Track) => Action) => void;
+  onChange: (command: (host: ChainHost) => Action) => void;
 }
 
 /** 選ぶパラメータ。切・入だけなら押しボタン、ほかは選択欄。 */
@@ -94,7 +94,7 @@ function Selector({ parameter, device, map, label, onChange }: SelectorProps) {
   const value = options.find((option) => option === valueOf(device, parameter.id));
   if (value === undefined) return null;
   const choose = (next: typeof value) => {
-    onChange((track) => setParam(track, device, parameter.id, next));
+    onChange((host) => setParam(host, device, parameter.id, next));
   };
   if (!isSwitch(parameter.id)) {
     return (

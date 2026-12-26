@@ -89,7 +89,7 @@ test("the master steps its volume", async () => {
 });
 
 test("a step back up from below the top, pressed before the answer, is not lost at the top, and is the same undo step", async () => {
-  serve(view({ project: project({ master: { volume_db: 6 } }) }));
+  serve(view({ project: project({ master: { volume_db: 6, devices: [] } }) }));
   answering(stepApp);
   await renderApp();
   const deliver = holdNextAnswer();
@@ -106,7 +106,7 @@ test("a step back up from below the top, pressed before the answer, is not lost 
 });
 
 test("the same step after another operation is an undo step of its own", async () => {
-  serve(view({ project: project({ master: { volume_db: 6 } }) }));
+  serve(view({ project: project({ master: { volume_db: 6, devices: [] } }) }));
   answering(stepApp);
   await renderApp();
   const deliver = holdNextAnswer();

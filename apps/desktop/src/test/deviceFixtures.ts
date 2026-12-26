@@ -47,6 +47,19 @@ export function saturatorDevice(overrides: Partial<Placed<"saturator">> = {}): P
   };
 }
 
+/** 新しく挿したリミッター (値は、表の既定値)。 */
+export function limiterDevice(overrides: Partial<Placed<"limiter">> = {}): Placed<"limiter"> {
+  return {
+    id: 1009,
+    bypassed: false,
+    kind: "limiter",
+    lim_input_db: 0,
+    lim_ceiling_db: 0,
+    lim_release_ms: 100,
+    ...overrides,
+  };
+}
+
 /** 新しく挿したコンプレッサー (値は、表の既定値。鍵は自分の入力)。 */
 export function compressorDevice(overrides: Partial<Placed<"compressor">> = {}): Placed<"compressor"> {
   return {

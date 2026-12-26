@@ -13,8 +13,8 @@ use crate::devices::{
 use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, MappingId, MappingRef,
-    NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, IdAllocator, MappingId,
+    MappingRef, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
@@ -672,6 +672,15 @@ impl Project {
         }
     }
 
+    /// すべてのデバイスチェーンと、その持ち主 (トラックなら番号。1 始まり)。マスターが最後。
+    ///
+    /// チェーンを端から見るもの (検査、ID、デバイスの数) は、どれもここを通る: マスターだけを見落とさないため。
+    pub fn chains(&self) -> impl Iterator<Item = (Host<usize>, &[Device])> {
+        let tracks = (1..).zip(&self.tracks);
+        let tracks = tracks.map(|(track, own)| (Host::Track(track), own.devices.as_slice()));
+        tracks.chain([(Host::Master, self.master.devices.as_slice())])
+    }
+
     /// このプロジェクトで使われている最大の ID。
     pub(crate) fn max_id(&self) -> Option<u64> {
         let mut max = None;
@@ -697,16 +706,16 @@ impl Project {
         for (index, mapping) in self.mappings.iter().enumerate() {
             visit(mapping.id.raw(), Location::Mapping(index + 1))?;
         }
+        for (track, found) in (1..).zip(&self.tracks) {
+            visit(found.id.raw(), Location::Track(track))?;
+        }
+        for (track, chain) in self.chains() {
+            for (device, found) in (1..).zip(chain) {
+                visit(found.id.raw(), Location::Device { track, device })?;
+            }
+        }
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
-            visit(track.id.raw(), Location::Track(track_number))?;
-            for (device_index, device) in track.devices.iter().enumerate() {
-                let here = Location::Device {
-                    track: track_number,
-                    device: device_index + 1,
-                };
-                visit(device.id.raw(), here)?;
-            }
             for (scene_index, clip) in track.clips.iter().enumerate() {
                 let Some(clip) = clip else { continue };
                 let slot = Location::Slot {
@@ -750,19 +759,26 @@ impl Project {
             location: whole,
             problem: format!("master: {error}"),
         })?;
+        check_chain(false, &self.master.devices).map_err(|(device, problem)| InvalidProject {
+            location: Location::Device {
+                track: Host::Master,
+                device,
+            },
+            problem,
+        })?;
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
         self.check_routing()
-            .map_err(|(track, error)| InvalidProject {
-                location: Location::Track(track),
+            .map_err(|(host, error)| InvalidProject {
+                location: Location::of(host),
                 problem: error.to_string(),
             })?;
         self.check_histories()
-            .map_err(|(track, error)| InvalidProject {
-                location: Location::Track(track),
+            .map_err(|(host, error)| InvalidProject {
+                location: Location::of(host),
                 problem: error.to_string(),
             })?;
         let count = self.assets.len();
@@ -797,15 +813,16 @@ impl Project {
     }
 
     /// 長い履歴を持つデバイスが、多すぎないか ([`check_histories`])。
-    pub(crate) fn check_histories(&self) -> Result<(), (usize, ChainError)> {
-        check_histories(self.tracks.iter().map(|track| track.devices.as_slice()))
+    pub(crate) fn check_histories(&self) -> Result<(), (Host<usize>, ChainError)> {
+        check_histories(self.chains())
     }
 
     fn validate_track(&self, number: usize, track: &Track) -> Result<(), InvalidProject> {
         let here = Location::Track(number);
-        check_chain(track.role, &track.devices).map_err(|(device, problem)| InvalidProject {
+        let plays = track.role.has_instrument();
+        check_chain(plays, &track.devices).map_err(|(device, problem)| InvalidProject {
             location: Location::Device {
-                track: number,
+                track: Host::Track(number),
                 device,
             },
             problem,
@@ -925,7 +942,7 @@ impl Project {
     fn instrument_of(&self, track: TrackRef) -> Result<(TrackId, &Device), CommandError> {
         let found = self.instrument_track(track)?;
         let device = found.source().ok_or(CommandError::NoSuchDevice {
-            track,
+            track: track.into(),
             device: Ref::Position(1),
         })?;
         Ok((found.id, device))
@@ -969,8 +986,10 @@ impl Project {
         let gone = self.with_members(target.id);
         let mut changes = self.unmapped(|mapped| match mapped {
             MapTarget::SendLevel { track, to } => gone.contains(track) || *to == target.id,
-            MapTarget::DeviceParam { track, .. }
-            | MapTarget::TrackMix { track, .. }
+            MapTarget::DeviceParam { track, .. } => {
+                track.track().is_some_and(|track| gone.contains(&track))
+            }
+            MapTarget::TrackMix { track, .. }
             | MapTarget::ClipLaunch { track, .. }
             | MapTarget::TrackStop { track }
             | MapTarget::TrackArm { track }
@@ -991,14 +1010,17 @@ impl Project {
             }));
         }
         let mut left = self.tracks.clone();
-        for track in &mut left {
-            for device in &mut track.devices {
+        let mut master = self.master.devices.clone();
+        let chains = left.iter_mut();
+        let chains = chains.map(|track| (Host::Track(track.id), &mut track.devices));
+        for (track_id, chain) in chains.chain([(Host::Master, &mut master)]) {
+            for device in chain {
                 let DeviceSettings::Compressor { key, .. } = &mut device.settings else {
                     continue;
                 };
                 if let Some(before) = key.take_if(|key| gone.contains(key)) {
                     changes.push(Change::Key {
-                        track_id: track.id,
+                        track_id,
                         device_id: device.id,
                         before: Some(before),
                         after: None,
@@ -1098,24 +1120,41 @@ impl Project {
         }])
     }
 
-    /// トラックと、その中のデバイスの位置 (どちらも 0 始まり)、そのデバイス。
-    pub(crate) fn device_position(
-        &self,
-        track: TrackRef,
-        device: DeviceRef,
-    ) -> Result<(usize, usize, &Device), CommandError> {
-        let track_index = self.track_index(track)?;
-        let chain = &self.track(track)?.devices;
-        let missing = CommandError::NoSuchDevice { track, device };
-        let index = position_of(chain, device).ok_or(missing.clone())?;
-        let found = chain.get(index).ok_or(missing)?;
-        Ok((track_index, index, found))
+    /// `host` のチェーン。
+    pub(crate) fn chain(&self, host: HostRef) -> Result<Chain<'_>, CommandError> {
+        Ok(match host {
+            Host::Master => Chain {
+                place: Host::Master,
+                id: Host::Master,
+                plays: false,
+                devices: &self.master.devices,
+            },
+            Host::Track(track) => {
+                let found = self.track(track)?;
+                Chain {
+                    place: Host::Track(self.track_index(track)? + 1),
+                    id: Host::Track(found.id),
+                    plays: found.role.has_instrument(),
+                    devices: &found.devices,
+                }
+            }
+        })
     }
 
-    /// 位置 `index` (0 始まり) のトラックの ID。`track` は、その位置を指していた selector。
-    fn track_id_at(&self, index: usize, track: TrackRef) -> Result<TrackId, CommandError> {
-        let found = self.tracks.get(index).map(|track| track.id);
-        found.ok_or(CommandError::NoSuchTrack(track))
+    /// `host` のチェーンと、その中のデバイスの位置 (0 始まり)、そのデバイス。
+    pub(crate) fn device_position(
+        &self,
+        host: HostRef,
+        device: DeviceRef,
+    ) -> Result<(Chain<'_>, usize, &Device), CommandError> {
+        let chain = self.chain(host)?;
+        let missing = CommandError::NoSuchDevice {
+            track: host,
+            device,
+        };
+        let index = position_of(chain.devices, device).ok_or(missing.clone())?;
+        let found = chain.devices.get(index).ok_or(missing)?;
+        Ok((chain, index, found))
     }
 
     /// ストリップの切り替え 1 つを `after` にする変更。
@@ -1137,10 +1176,10 @@ impl Project {
     /// エフェクトのデバイス (音源ではないもの) の位置。音源を指していたら断る。
     fn effect_position(
         &self,
-        track: TrackRef,
+        host: HostRef,
         device: DeviceRef,
-    ) -> Result<(usize, usize, &Device), CommandError> {
-        let found = self.device_position(track, device)?;
+    ) -> Result<(Chain<'_>, usize, &Device), CommandError> {
+        let found = self.device_position(host, device)?;
         if found.2.kind() == DeviceKind::Instrument {
             return Err(ChainError::InstrumentIsFixed.into());
         }
@@ -1316,29 +1355,28 @@ impl Project {
                 position,
                 kind,
             } => {
-                let index = self.track_index(*track)?;
-                let target = self.track(*track)?;
-                places(target.role, &target.devices, kind.part())?;
-                check_room(&target.devices)?;
-                let devices = self.tracks.iter().flat_map(|track| &track.devices);
+                let chain = self.chain(*track)?;
+                places(chain.plays, chain.devices, kind.part())?;
+                check_room(chain.devices)?;
+                let devices = self.chains().flat_map(|(_, chain)| chain);
                 let histories = devices.filter(|device| device.kind().keeps_history());
                 if kind.keeps_history() && histories.count() >= MAX_HISTORY_DEVICES {
                     return Err(ChainError::TooManyHistories.into());
                 }
-                check_place(target.role, &target.devices, *kind, *position)?;
+                check_place(chain.plays, chain.devices, *kind, *position)?;
                 Ok(vec![Change::DeviceAdded {
-                    track: index + 1,
+                    track: chain.place,
                     device: *position,
                     value: Device::new(ids.allocate()?, *kind),
                 }])
             }
             Command::DeviceRemove { track, device } => {
-                let (track_index, index, value) = self.effect_position(*track, *device)?;
+                let (chain, index, value) = self.effect_position(*track, *device)?;
                 let mut changes = self.unmapped(|mapped| {
                     matches!(mapped, MapTarget::DeviceParam { device, .. } if *device == value.id)
                 });
                 changes.push(Change::DeviceRemoved {
-                    track: track_index + 1,
+                    track: chain.place,
                     device: index + 1,
                     value: *value,
                 });
@@ -1349,13 +1387,12 @@ impl Project {
                 device,
                 position,
             } => {
-                let (track_index, index, moved) = self.effect_position(*track, *device)?;
-                let target = self.track(*track)?;
-                let mut others = target.devices.clone();
+                let (chain, index, moved) = self.effect_position(*track, *device)?;
+                let mut others = chain.devices.to_vec();
                 others.retain(|own| own.id != moved.id);
-                check_place(target.role, &others, moved.kind(), *position)?;
+                check_place(chain.plays, &others, moved.kind(), *position)?;
                 Ok(vec![Change::DeviceMoved {
-                    track: track_index + 1,
+                    track: chain.place,
                     from: index + 1,
                     to: *position,
                 }])
@@ -1365,9 +1402,9 @@ impl Project {
                 device,
                 bypassed,
             } => {
-                let (track_index, _, found) = self.effect_position(*track, *device)?;
+                let (chain, _, found) = self.effect_position(*track, *device)?;
                 Ok(vec![Change::DeviceBypass {
-                    track_id: self.track_id_at(track_index, *track)?,
+                    track_id: chain.id,
                     device_id: found.id,
                     before: found.bypassed,
                     after: *bypassed,
@@ -1379,7 +1416,7 @@ impl Project {
                 param,
                 value,
             } => {
-                let (track_index, _, found) = self.device_position(*track, *device)?;
+                let (chain, _, found) = self.device_position(*track, *device)?;
                 let missing = ParamError::NoSuchParam {
                     device: found.kind(),
                     param: *param,
@@ -1388,7 +1425,7 @@ impl Project {
                 let descriptor = param.descriptor();
                 descriptor.check(*value)?;
                 Ok(vec![Change::Param {
-                    track_id: self.track_id_at(track_index, *track)?,
+                    track_id: chain.id,
                     device_id: found.id,
                     param: *param,
                     before,
@@ -1400,13 +1437,12 @@ impl Project {
                 device,
                 source,
             } => {
-                let (_, _, found) = self.device_position(*track, *device)?;
-                let target = self.track(*track)?;
+                let (chain, _, found) = self.device_position(*track, *device)?;
                 let source = source.map(|source| self.track(source)).transpose()?;
                 let after = source.map(|source| source.id);
-                self.check_key(target, found, after)?;
+                self.check_key(chain.id, found, after)?;
                 Ok(vec![Change::Key {
-                    track_id: target.id,
+                    track_id: chain.id,
                     device_id: found.id,
                     before: found.settings.key(),
                     after,
@@ -1415,6 +1451,7 @@ impl Project {
             Command::TrackSetSample { track, asset } => {
                 let sample = Some(self.asset_position(*asset)?.1.id);
                 let (track_id, device) = self.instrument_of(*track)?;
+                let track_id = Host::Track(track_id);
                 let chosen = |instrument| ParamValue::Instrument(instrument);
                 Ok(vec![
                     Change::Param {
@@ -1435,7 +1472,7 @@ impl Project {
             Command::TrackClearSample { track } => {
                 let (track_id, device) = self.instrument_of(*track)?;
                 Ok(vec![Change::Sample {
-                    track_id,
+                    track_id: Host::Track(track_id),
                     device_id: device.id,
                     before: device.settings.sample(),
                     after: None,
@@ -1842,6 +1879,18 @@ impl Project {
     }
 }
 
+/// デバイスのコマンドが指した、チェーン 1 本 ([`Project::chain`])。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Chain<'a> {
+    /// 持ち主の、いまの番号 (1 始まり)。
+    pub(crate) place: Host<usize>,
+    /// 持ち主の ID。
+    pub(crate) id: Host<TrackId>,
+    /// 音源のあるチェーンか (トラックだけ)。
+    plays: bool,
+    devices: &'a [Device],
+}
+
 /// プロジェクトの中の場所。番号は 1 始まり。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Location {
@@ -1849,8 +1898,10 @@ pub enum Location {
     Asset(usize),
     Mapping(usize),
     Track(usize),
+    Master,
+    /// デバイス。`track` は、チェーンの持ち主。
     Device {
-        track: usize,
+        track: Host<usize>,
         device: usize,
     },
     Slot {
@@ -1864,6 +1915,15 @@ pub enum Location {
     },
 }
 
+impl Location {
+    const fn of(host: Host<usize>) -> Self {
+        match host {
+            Host::Master => Self::Master,
+            Host::Track(track) => Self::Track(track),
+        }
+    }
+}
+
 impl std::fmt::Display for Location {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1871,7 +1931,15 @@ impl std::fmt::Display for Location {
             Self::Asset(asset) => write!(f, "asset {asset}"),
             Self::Mapping(mapping) => write!(f, "MIDI mapping {mapping}"),
             Self::Track(track) => write!(f, "track {track}"),
-            Self::Device { track, device } => write!(f, "track {track} / device {device}"),
+            Self::Master => f.write_str("master"),
+            Self::Device {
+                track: Host::Master,
+                device,
+            } => write!(f, "master / device {device}"),
+            Self::Device {
+                track: Host::Track(track),
+                device,
+            } => write!(f, "track {track} / device {device}"),
             Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
             Self::Note { track, scene, note } => {
                 write!(f, "track {track} / scene {scene} / note {note}")
@@ -2113,7 +2181,7 @@ fn check_length(length: f64) -> Result<(), CommandError> {
 
 /// トラックのチェーンが、決まり ([`crate::devices`]) どおりか。
 pub(crate) fn check_devices(track: &Track) -> Result<(), CommandError> {
-    check_chain(track.role, &track.devices).map_err(|(device, problem)| {
+    check_chain(track.role.has_instrument(), &track.devices).map_err(|(device, problem)| {
         CommandError::BrokenHistory(format!("device {device}: {problem}"))
     })
 }

@@ -9,7 +9,7 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ChainPart, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation,
+    ChainPart, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host,
     MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
@@ -860,6 +860,11 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
         position: 2,
         kind,
     };
+    let master = |kind| Command::DeviceInsert {
+        track: Host::Master,
+        position: 1,
+        kind,
+    };
     let key = |track: usize, device: usize, source: Option<usize>| Command::DeviceSetKey {
         track: track.into(),
         device: device.into(),
@@ -903,7 +908,32 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
             device: 2.into(),
         },
     ];
-    for command in &cycle {
+    let (track, device) = (Host::Master, 1.into());
+    let on_master = [
+        master(DeviceKind::Limiter),
+        master(DeviceKind::Compressor),
+        Command::DeviceSetKey {
+            track,
+            device,
+            source: Some(1.into()),
+        },
+        master(DeviceKind::Reverb),
+        Command::DeviceMove {
+            track,
+            device,
+            position: 3,
+        },
+        Command::MasterSetVolume { volume_db: 3.0 },
+        Command::DeviceSetBypass {
+            track,
+            device,
+            bypassed: true,
+        },
+        Command::DeviceRemove { track, device },
+        Command::Undo,
+        Command::TransportStop,
+    ];
+    for command in cycle.iter().chain(&on_master) {
         s.dispatch(command).expect("edit");
         let plan = planner.plan(Generation::FIRST, s.project(), s.runtime());
         sender.send(plan.expect("room"));

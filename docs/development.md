@@ -226,6 +226,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | コンプレッサーの落ち着いた音量は式のとおり、アタックとリリースは 44.1 から 192 kHz のどれでも設定の時間、どのつまみを端から端へ動かしても音量は段にならない | `aoto-engine/src/chain/dynamics.rs` の `the_settled_gain_follows_the_transfer_curve` / `the_attack_and_the_release_take_the_time_they_say_at_every_rate` / `no_parameter_moves_the_gain_in_a_step` | 3 |
 | リミッターを出たどのサンプルも天井を超えず、天井を超えない音は 1 ビットも変わらない | 同 `nothing_leaves_the_limiter_above_the_ceiling` / `the_limiter_is_transparent_until_something_exceeds_the_ceiling` | 3 |
 | 鍵と、下げる音は、どちらにどれだけ遅れがあっても同じフレームで会う | `aoto-engine/tests/dynamics.rs` の `the_key_meets_the_sound_it_ducks_on_the_same_frame_whatever_is_late`、`aoto-engine/src/route.rs` の性質テスト | 3 |
+| マスターの最後のリミッターは、音量・ミュート・シーン・手前のデバイスを動かしても、出力のどのサンプルでも天井を守る。メトロノームは、そのあとで足すだけ | `aoto-engine/tests/master.rs` の `a_limiter_on_the_master_holds_its_ceiling_on_every_sample_of_the_song` | 3 |
+| 何も挿していないマスターは、音を 1 ビットも変えない | 同 `a_master_that_holds_nothing_changes_nothing` | 3 |
 | 鍵の輪は、出力とセンドの輪と同じ検査で断り、画面に出る理由も同じ検査から出る | `aoto-core/tests/routing.rs` の `a_key_closes_a_loop_with_every_other_kind_of_path_and_is_refused_by_the_same_rule` ほか | 3 |
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |

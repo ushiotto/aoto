@@ -7,9 +7,9 @@
 
 use aoto_core::strategies::routing;
 use aoto_core::{
-    Command, DelaySync, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId,
-    ParamValue, Project, Session, SongPosition, Track, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Command, DelaySync, DeviceKind, Filter, Generation, Host, HostRef, LaunchQuantize, MixParam,
+    ParamId, ParamValue, Project, Session, SongPosition, Track, TrackId, TrackRole,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::chain::TailBound;
 use aoto_engine::meters::{Board, Follower};
@@ -68,7 +68,7 @@ fn mix(track: usize, param: MixParam, value: f32) -> Command {
     }
 }
 
-fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
+fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Command {
     Command::DeviceInsert {
         track: track.into(),
         position,
@@ -76,7 +76,12 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
     }
 }
 
-fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>) -> Command {
+fn set(
+    track: impl Into<HostRef>,
+    device: usize,
+    param: ParamId,
+    value: impl Into<ParamValue>,
+) -> Command {
     Command::DeviceSetParam {
         track: track.into(),
         device: device.into(),
@@ -85,7 +90,7 @@ fn set(track: usize, device: usize, param: ParamId, value: impl Into<ParamValue>
     }
 }
 
-fn remove(track: usize, device: usize) -> Command {
+fn remove(track: impl Into<HostRef>, device: usize) -> Command {
     Command::DeviceRemove {
         track: track.into(),
         device: device.into(),
@@ -357,10 +362,16 @@ proptest! {
     }
 }
 
-/// 余韻を持つデバイスを、声とバスのどれかに挿す。
+/// 余韻を持つデバイスを、声とバスとマスターのどれかに挿す。
 fn colouring() -> impl Strategy<Value = Vec<Command>> {
-    (1..=STRIPS, 0usize..8).prop_map(|(track, kind)| {
-        let at = if track <= VOICES { 2 } else { 1 };
+    let hosts = (1..=STRIPS).map(HostRef::from).chain([Host::Master]);
+    colouring_of(hosts.collect())
+}
+
+fn colouring_of(hosts: Vec<HostRef>) -> impl Strategy<Value = Vec<Command>> {
+    (prop::sample::select(hosts), 0usize..8).prop_map(|(track, kind)| {
+        let voice = (1..=VOICES).any(|voice| track == voice.into());
+        let at = if voice { 2 } else { 1 };
         match kind {
             0 => vec![
                 insert(track, at, DeviceKind::Filter),
@@ -373,7 +384,7 @@ fn colouring() -> impl Strategy<Value = Vec<Command>> {
             ],
             2 => vec![remove(track, at)],
             3 => vec![Command::DeviceMove {
-                track: track.into(),
+                track,
                 device: at.into(),
                 position: at + 1,
             }],
@@ -470,7 +481,7 @@ proptest! {
         let stop = (1..=VOICES).map(|voice| Command::TrackStopNow { track: voice.into() });
         let stop: Vec<Command> = stop.collect();
         // 余韻は、送り元から順に 1 段ずつ終わる。
-        let stages = STRIPS * (limit + fade) as usize;
+        let stages = (STRIPS + 1) * (limit + fade) as usize;
         let end = SWITCH + stages + plan(&loud).latency_frames() as usize;
         let heard = |first: &Session| {
             let stopped = edited(first, &stop);
@@ -1000,7 +1011,7 @@ proptest! {
     /// 鳴らしていないエンジンと 1 ビットも違わない。
     #[test]
     fn deleted_strips_of_every_role_leave_nothing_even_if_the_engine_never_saw_them_go(
-        edits in prop::collection::vec(prop_oneof![2 => wiring(), 1 => colouring()], 0..20),
+        edits in prop::collection::vec(prop_oneof![2 => wiring(), 1 => colouring_of((1..=STRIPS).map(HostRef::from).collect())], 0..20),
         heard in 1usize..4_000,
         stopped in prop::option::of(1usize..400),
         seen in any::<bool>(),

@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceKind};
 use crate::dynamics::MAX_KEYED_DEVICES;
-use crate::ids::{DeviceId, TrackId};
+use crate::ids::{DeviceId, Host, TrackId};
 use crate::mixer::{MixError, MixParam};
 use crate::project::{check_track_count, ClipContent, Project, SameBits, Track};
 
@@ -309,6 +309,12 @@ impl Graph {
         ids.filter_map(|(id, seen)| seen.then_some(*id)).collect()
     }
 
+    /// `host` のデバイスの鍵にすると、輪になるもの: 自分と、その音が着くもの。マスターの音は、どのトラックにも着かない。
+    fn past(&self, host: Host<TrackId>) -> Vec<TrackId> {
+        let track = host.track();
+        track.map_or_else(Vec::new, |track| self.around(track, true))
+    }
+
     /// 輪の上のトラックの 1 つ。
     fn looping(&self) -> Option<usize> {
         let mut waiting: Vec<usize> = self.before.iter().map(Vec::len).collect();
@@ -415,24 +421,24 @@ impl Project {
         Ok(())
     }
 
-    /// `track` の `device` の鍵を、`source` にしてよいか。
+    /// `host` のチェーンにいる `device` の鍵を、`source` にしてよいか。
     pub(crate) fn check_key(
         &self,
-        track: &Track,
+        host: Host<TrackId>,
         device: &Device,
         source: Option<TrackId>,
     ) -> Result<(), RoutingError> {
         if device.kind() != DeviceKind::Compressor {
             return Err(RoutingError::NoKey(device.kind()));
         }
-        let after = Graph::of(self).around(track.id, true);
-        self.check_key_past(track, device, &after, source)
+        let after = Graph::of(self).past(host);
+        self.check_key_past(host, device, &after, source)
     }
 
-    /// [`Project::check_key`] の中身。`after` は、`track` と、その音が着くもの。
+    /// [`Project::check_key`] の中身。`after` は、`host` と、その音が着くもの ([`Graph::past`])。
     fn check_key_past(
         &self,
-        track: &Track,
+        host: Host<TrackId>,
         device: &Device,
         after: &[TrackId],
         source: Option<TrackId>,
@@ -440,8 +446,8 @@ impl Project {
         let Some(source) = source else {
             return Ok(());
         };
-        if after.contains(&source) {
-            return Err(RoutingError::Loop(track.id));
+        if let Some(track) = host.track().filter(|_| after.contains(&source)) {
+            return Err(RoutingError::Loop(track));
         }
         if device.settings.key().is_none() && self.keyed().count() >= MAX_KEYED_DEVICES {
             return Err(RoutingError::TooManyKeys);
@@ -449,11 +455,11 @@ impl Project {
         Ok(())
     }
 
-    /// ほかのトラックを鍵にしているデバイスごとの、いるトラックの番号 (1 始まり) と、鍵のトラック。
-    fn keyed(&self) -> impl Iterator<Item = (usize, TrackId)> + '_ {
-        (1..).zip(&self.tracks).flat_map(|(number, track)| {
-            let keys = track.devices.iter().filter_map(|own| own.settings.key());
-            keys.map(move |key| (number, key))
+    /// ほかのトラックを鍵にしているデバイスごとの、いるチェーンの持ち主 (番号は 1 始まり) と、鍵のトラック。
+    fn keyed(&self) -> impl Iterator<Item = (Host<usize>, TrackId)> + '_ {
+        self.chains().flat_map(|(host, chain)| {
+            let keys = chain.iter().filter_map(|own| own.settings.key());
+            keys.map(move |key| (host, key))
         })
     }
 
@@ -461,27 +467,25 @@ impl Project {
     #[must_use]
     pub fn refused_keys(&self) -> Vec<RefusedKeys> {
         let graph = Graph::of(self);
-        let own = |track: &Track| {
-            let devices = track.devices.iter();
-            let devices: Vec<Device> = devices
-                .filter(|device| device.kind() == DeviceKind::Compressor)
-                .copied()
-                .collect();
-            devices
-        };
-        let all = self.tracks.iter().map(|track| (track, own(track)));
-        all.filter(|(_, devices)| !devices.is_empty())
-            .flat_map(|(track, devices)| {
-                let after = graph.around(track.id, true);
-                let keys = devices.into_iter().map(|device| RefusedKeys {
-                    device: device.id,
-                    sources: refused(&graph.ids, |from| {
-                        self.check_key_past(track, &device, &after, Some(from))
-                    }),
-                });
-                keys.collect::<Vec<_>>()
-            })
-            .collect()
+        let tracks = self.tracks.iter();
+        let hosts = tracks.map(|track| (Host::Track(track.id), &track.devices));
+        let hosts = hosts.chain([(Host::Master, &self.master.devices)]);
+        let mut all = Vec::new();
+        for (host, chain) in hosts {
+            let compressor = |own: &&Device| own.kind() == DeviceKind::Compressor;
+            let mut devices = chain.iter().filter(compressor).peekable();
+            if devices.peek().is_none() {
+                continue;
+            }
+            let after = graph.past(host);
+            all.extend(devices.map(|device| RefusedKeys {
+                device: device.id,
+                sources: refused(&graph.ids, |from| {
+                    self.check_key_past(host, device, &after, Some(from))
+                }),
+            }));
+        }
+        all
     }
 
     /// トラックごとの、つなげないグループとリターン、その理由。つなげないものがないトラックは、載らない。
@@ -544,15 +548,15 @@ impl Project {
     ///
     /// # Errors
     ///
-    /// 決まりに反する最初の 1 つと、そのトラックの番号 (1 始まり)。
-    pub(crate) fn check_routing(&self) -> Result<(), (usize, RoutingError)> {
+    /// 決まりに反する最初の 1 つと、それのあるトラックの番号 (1 始まり) か、マスター。
+    pub(crate) fn check_routing(&self) -> Result<(), (Host<usize>, RoutingError)> {
         let returns = self.tracks.iter().enumerate();
         let mut returns = returns.filter(|(_, track)| track.role == TrackRole::Return);
         if let Some((index, _)) = returns.nth(MAX_RETURNS) {
-            return Err((index + 1, RoutingError::TooManyReturns));
+            return Err((Host::Track(index + 1), RoutingError::TooManyReturns));
         }
-        if let Some((number, _)) = self.keyed().nth(MAX_KEYED_DEVICES) {
-            return Err((number, RoutingError::TooManyKeys));
+        if let Some((host, _)) = self.keyed().nth(MAX_KEYED_DEVICES) {
+            return Err((host, RoutingError::TooManyKeys));
         }
         let roles: BTreeMap<TrackId, TrackRole> = self
             .tracks
@@ -561,20 +565,20 @@ impl Project {
             .collect();
         let numbered = || (1..).zip(&self.tracks);
         for (number, track) in numbered() {
-            Self::check_targets(track, &roles).map_err(|error| (number, error))?;
+            Self::check_targets(track, &roles).map_err(|error| (Host::Track(number), error))?;
         }
-        if let Some((number, key)) = self.keyed().find(|(_, key)| !roles.contains_key(key)) {
-            return Err((number, RoutingError::NoSuchKey(key)));
+        if let Some((host, key)) = self.keyed().find(|(_, key)| !roles.contains_key(key)) {
+            return Err((host, RoutingError::NoSuchKey(key)));
         }
         let looping = Graph::of(self).looping();
         if let Some(track) = looping.and_then(|at| self.tracks.get(at)) {
             let number = looping.unwrap_or(0) + 1;
-            return Err((number, RoutingError::Loop(track.id)));
+            return Err((Host::Track(number), RoutingError::Loop(track.id)));
         }
         for (number, track) in numbered() {
             let height = self.height(track, MAX_GROUP_DEPTH);
             self.check_nesting(track, height, &[], track.output)
-                .map_err(|error| (number, error))?;
+                .map_err(|error| (Host::Track(number), error))?;
         }
         Ok(())
     }

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use aoto_core::{
     ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion, Filter,
-    FollowDeed, FollowUnit, Generation, Instrument, LaunchQuantize, MapControl, MapSource,
+    FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl, MapSource,
     MapTarget, MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate, SatShape,
     ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
@@ -476,6 +476,35 @@ fn chain_notes() -> Vec<Command> {
     ]
 }
 
+/// マスターに、Kick で下がるコンプレッサーと、天井を守るリミッター。
+fn chain_master() -> Vec<Command> {
+    let track = Host::Master;
+    let insert = |position, kind| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+    };
+    let set = |device: usize, param, value: f32| Command::DeviceSetParam {
+        track,
+        device: device.into(),
+        param,
+        value: value.into(),
+    };
+    vec![
+        insert(1, DeviceKind::Compressor),
+        insert(2, DeviceKind::Limiter),
+        Command::DeviceSetKey {
+            track,
+            device: 1.into(),
+            source: Some(1.into()),
+        },
+        set(1, ParamId::CompThresholdDb, -30.0),
+        set(2, ParamId::LimInputDb, 21.0),
+        set(2, ParamId::LimCeilingDb, -1.0),
+        Command::SceneLaunch { scene: 3.into() },
+    ]
+}
+
 /// 同じ EQ を、バイパスしたもの。
 fn chain_bypassed() -> Vec<Command> {
     let mut commands = chain_eq();
@@ -635,7 +664,7 @@ fn mapped() -> Vec<Command> {
         map(
             MapControl::Cc(74),
             MapTarget::DeviceParam {
-                track,
+                track: Host::Track(track),
                 device: 4.into(),
                 param: ParamId::CutoffHz,
             },
@@ -643,7 +672,7 @@ fn mapped() -> Vec<Command> {
         map(
             MapControl::Cc(74),
             MapTarget::DeviceParam {
-                track,
+                track: Host::Track(track),
                 device: 2.into(),
                 param: ParamId::DriveDb,
             },
@@ -735,6 +764,7 @@ fn scripts() -> Vec<Script> {
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_notes", Session::demo()).setup(chain_notes()),
+        script("chain_master", Session::demo()).setup(chain_master()),
         script("chain_bypassed", Session::demo()).setup(chain_bypassed()),
         script("routing", Session::demo())
             .setup(routing())
@@ -875,7 +905,7 @@ fn mapped_commands() -> String {
     }
     let mut targets = vec![
         MapTarget::DeviceParam {
-            track,
+            track: Host::Track(track),
             device: 1.into(),
             param: ParamId::Instrument,
         },

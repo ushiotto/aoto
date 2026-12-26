@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, Session, TrackRole};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -51,10 +51,10 @@ fn a_version_16_file_is_a_version_17_file_as_it_is() {
         assert_eq!(old.replacen("\"version\":16", "\"version\":17", 1), new);
         let session = decode(&old).expect("version 16");
         assert_eq!(validate(&session), Ok(()));
-        // 保存すると、いまの版の番号になる。ほかは、版 17 の見本のまま。
-        let now = format!("\"version\":{CURRENT_VERSION}");
-        let expected = new.replacen("\"version\":17", &now, 1);
-        assert_eq!(encode(&session).expect("encode"), expected, "{name}");
+        // あとの版が足す項目は、どちらにも同じように入る。
+        let resaved = |session: &Session| encode(session).expect("encode");
+        let newer = decode(&new).expect("version 17");
+        assert_eq!(resaved(&session), resaved(&newer), "{name}");
     }
 }
 

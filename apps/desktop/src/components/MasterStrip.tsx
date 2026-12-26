@@ -6,20 +6,24 @@ import { formatDb } from "../logic/trackCommands";
 import type { View } from "../types";
 import { AddButton } from "./AddButton";
 import { LevelMeter } from "./LevelMeter";
+import { OpButton } from "./OpButton";
 import { Stepper } from "./Stepper";
 
 interface Props {
   view: View;
   meters: MeterFeed;
+  /** マスターのデバイスチェーンの欄が開いているか。 */
+  chained: boolean;
   run: (action: Action) => void;
+  toggleChain: () => void;
 }
 
 /**
  * 音の集まるところ: リターンとグループを足すボタンと、マスター。
  *
- * マスターは、すべてのトラックの和の音量と、最後の出力のメーター。リミッターは入れていない (0 dB を超えても止めない)。
+ * マスターは、すべてのトラックの和の音量、そのあとのデバイスチェーン、最後の出力のメーター。はじめは何も挿していない (0 dB を超えても止めない)。
  */
-export function MasterStrip({ view, meters, run }: Props) {
+export function MasterStrip({ view, meters, chained, run, toggleChain }: Props) {
   const { master } = view.project;
   return (
     <div className="strip master">
@@ -27,7 +31,6 @@ export function MasterStrip({ view, meters, run }: Props) {
         <AddButton view={view} operation="return_add" kind="return" label="+ Return" add={addReturn} run={run} />
         <AddButton view={view} operation="group_add" kind="group" label="+ Group" add={addGroup} run={run} />
       </div>
-      <span className="dim">Limiter OFF</span>
       <div className="mixer">
         <strong>Master</strong>
         <Stepper
@@ -41,6 +44,23 @@ export function MasterStrip({ view, meters, run }: Props) {
             run(stepMaster(d));
           }}
         />
+        <div className="param">
+          <span className="dim">Chain</span>
+          <OpButton
+            operation="chain_open"
+            className="switch"
+            aria-label="Master のデバイスチェーン"
+            aria-pressed={chained}
+            title={
+              chained
+                ? "デバイスチェーンを閉じる"
+                : "デバイスチェーンを開く (音量のあと。リミッターは、いちばんうしろに)"
+            }
+            onClick={toggleChain}
+          >
+            FX
+          </OpButton>
+        </div>
         <div className="param">
           <LevelMeter label="マスターのメーター" feed={meters} source="master" />
         </div>

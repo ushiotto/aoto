@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
+import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, View } from "../types";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
@@ -7,9 +7,9 @@ import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
-import type { Slot } from "./slots";
+import type { HostId, Slot } from "./slots";
 
-export type { Slot } from "./slots";
+export type { HostId, Slot } from "./slots";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
@@ -34,8 +34,8 @@ export interface SessionState extends Dialogs {
   waiting: string | null;
   /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
   selected: Slot | null;
-  /** 右の欄を開いているトラック。閉じていれば null。画面だけの状態。 */
-  chain: TrackId | null;
+  /** 右の欄を開いているトラックか、マスター。閉じていれば null。画面だけの状態。 */
+  chain: HostId | null;
   /** 右の欄に見せる面。閉じているあいだは、使わない。 */
   face: PanelFace;
   /** 音声の状態と、最後に読んだデバイスの一覧。プロジェクトの外にあるので、文書が替わっても変わらない。 */
@@ -95,7 +95,7 @@ export type SessionEvent =
   | { kind: "samples"; view: View }
   | { kind: "moved"; change: PlayheadChange }
   | { kind: "selected"; at: Slot }
-  | { kind: "chain"; track: TrackId | null; face?: PanelFace }
+  | { kind: "chain"; host: HostId | null; face?: PanelFace }
   | ListNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -197,10 +197,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
         view: state.view === null ? null : corrected(state.view, event.change),
       };
     case "selected":
-      // 右の欄は、開いていれば、選んだトラックについていく (面は同じまま)。
-      return { ...state, selected: event.at, chain: state.chain === null ? null : event.at.track };
+      // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
+      return { ...state, selected: event.at, chain: typeof state.chain === "number" ? event.at.track : state.chain };
     case "chain":
-      return { ...state, chain: event.track, face: event.face ?? state.face };
+      return { ...state, chain: event.host, face: event.face ?? state.face };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
     case "assets":
