@@ -212,10 +212,9 @@ impl Reference {
                     Heard::At(at)
                 }
             }
-            Some(_) => Heard::At(far),
             None if near(self.region.1, far) => Heard::Seam,
             None if far > self.region.1 => Heard::Silence,
-            None => Heard::At(far),
+            Some(_) | None => Heard::At(far),
         }
     }
 }
@@ -742,6 +741,35 @@ fn silence_after_the_sound_and_after_a_stop_costs_nothing() {
         (engine.work().mixed_frames, engine.work().voice_visits),
         (0, 0)
     );
+}
+
+/// オーディオトラックのチェーンは、1 番めのデバイスから効く (音源がないので、飛ばすものがない)。
+#[test]
+fn the_first_device_of_the_chain_shapes_the_sound() {
+    let mut studio = with_clip(mono(noise(18, 20_000)), 2.0);
+    studio.run(&[launch(1)]);
+    let dry = play(&studio, 10_000);
+    let devices = studio.session.project().tracks[TRACK - 1].devices.clone();
+    let gain = devices
+        .iter()
+        .position(|device| device.kind() == aoto_core::DeviceKind::Gain);
+    studio.run(&[
+        Command::DeviceMove {
+            track: TRACK.into(),
+            device: (gain.expect("a gain") + 1).into(),
+            position: 1,
+        },
+        Command::DeviceSetParam {
+            track: TRACK.into(),
+            device: 1.into(),
+            param: ParamId::GainDb,
+            value: (-24.0).into(),
+        },
+    ]);
+    let quiet = play(&studio, 10_000);
+    let peak = |out: &[[f32; 2]]| left(out).into_iter().map(f64::abs).fold(0.0, f64::max);
+    let ratio = peak(&quiet) / peak(&dry);
+    assert!((ratio - 10f64.powf(-24.0 / 20.0)).abs() < 1e-3, "{ratio}");
 }
 
 /// ほかのトラックの遅れに合わせて、クリップの音も同じだけ遅れて出る。
