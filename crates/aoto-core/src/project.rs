@@ -1625,6 +1625,17 @@ impl Project {
                 self.clip_track(*track)?;
                 self.switch(*track, Switch::Armed, *armed)
             }
+            Command::TrackSetMonitor { track, monitor } => {
+                let target = self.clip_track(*track)?;
+                if target.role != TrackRole::Audio {
+                    return Err(CommandError::NothingToMonitor { track: *track });
+                }
+                Ok(vec![Change::StripMonitor {
+                    track_id: target.id,
+                    before: target.strip.monitor,
+                    after: *monitor,
+                }])
+            }
             Command::MasterSetVolume { volume_db } => Ok(vec![Change::MasterVolume {
                 before: self.master.volume_db,
                 after: MixParam::VolumeDb.accept(*volume_db)?,

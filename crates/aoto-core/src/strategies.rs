@@ -11,8 +11,8 @@ use crate::{
     AssetId, AssetRef, AssetSource, ChainPart, ClipId, ClipParam, ClipRef, Command, DeviceId,
     DeviceKind, DeviceRef, EmptySlots, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
     LaunchMode, LaunchQuantize, MapControl, MapSource, MapTarget, MapTargetRef, MappingId,
-    MappingRef, MixParam, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId, SceneRef,
-    SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
+    MappingRef, MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue, Range, Ref, SceneId,
+    SceneRef, SongPosition, TrackId, TrackRef, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -386,6 +386,11 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         (track(), any::<bool>())
             .prop_map(|(track, soloed)| Command::TrackSetSolo { track, soloed }),
         (track(), any::<bool>()).prop_map(|(track, armed)| Command::TrackSetArm { track, armed }),
+        (
+            track(),
+            prop_oneof![Just(Monitor::Off), Just(Monitor::Auto), Just(Monitor::In)]
+        )
+            .prop_map(|(track, monitor)| Command::TrackSetMonitor { track, monitor }),
         mix_value(MixParam::VolumeDb).prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
         (track(), clip(), -1.0f64..12.0).prop_map(|(track, scene, beats)| {
             Command::ClipSetLength {

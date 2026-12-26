@@ -64,7 +64,7 @@ use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, De
 use crate::ids::{AssetId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, Mapping};
-use crate::mixer::{MixParam, Switch};
+use crate::mixer::{MixParam, Monitor, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
     check_clip, check_clip_length, check_devices, check_follows, check_note, check_note_count,
@@ -218,6 +218,12 @@ pub(crate) enum Change {
         switch: Switch,
         before: bool,
         after: bool,
+    },
+    /// 入力の音を聞くか、の書き換え。
+    StripMonitor {
+        track_id: TrackId,
+        before: Monitor,
+        after: Monitor,
     },
     /// マスターの音量。
     MasterVolume {
@@ -944,6 +950,28 @@ impl Change {
                 Ok(())
             }
             (
+                Self::StripMonitor {
+                    track_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let scenes = project.scenes.len();
+                let track = track_by_id(project, *track_id)?;
+                if track.strip.monitor != *from {
+                    return Err(broken(format!(
+                        "the monitor of track {track_id} is not {from}"
+                    )));
+                }
+                track.strip.monitor = *to;
+                track.check_role(scenes).map_err(|problem| {
+                    track.strip.monitor = *from;
+                    broken(format!("track {track_id}: {problem}"))
+                })
+            }
+            (
                 Self::StripSwitch {
                     track_id,
                     switch,
@@ -1251,6 +1279,7 @@ impl Change {
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 Some(bit(before != after, 0))
             }
+            Self::StripMonitor { before, after, .. } => Some(bit(before != after, 0)),
             Self::StripValue { before, after, .. } | Self::MasterVolume { before, after } => {
                 Some(bit(!before.same_bits(after), 0))
             }
@@ -1488,6 +1517,22 @@ impl Change {
                 })
             }
             (
+                Self::StripMonitor {
+                    track_id,
+                    before,
+                    after,
+                },
+                Self::StripMonitor {
+                    track_id: same_track,
+                    before: joint,
+                    after: newer,
+                },
+            ) if track_id == same_track && after == joint => Some(Self::StripMonitor {
+                track_id: *track_id,
+                before: *before,
+                after: *newer,
+            }),
+            (
                 Self::Output {
                     track_id,
                     before,
@@ -1602,6 +1647,7 @@ impl Change {
             | Self::Key { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
+            | Self::StripMonitor { .. }
             | Self::Output { .. }
             | Self::Send { .. }
             | Self::MasterVolume { .. }
@@ -1656,6 +1702,7 @@ impl Change {
             | Self::Key { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
+            | Self::StripMonitor { .. }
             | Self::Output { .. }
             | Self::Send { .. }
             | Self::MasterVolume { .. }
@@ -2301,6 +2348,7 @@ impl Ids {
             | Change::Key { .. }
             | Change::StripValue { .. }
             | Change::StripSwitch { .. }
+            | Change::StripMonitor { .. }
             | Change::Output { .. }
             | Change::Send { .. }
             | Change::MasterVolume { .. }
