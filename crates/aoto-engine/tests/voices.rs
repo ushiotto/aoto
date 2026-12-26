@@ -9,9 +9,9 @@
 
 use aoto_core::strategies::any_command;
 use aoto_core::{
-    Beats, Bpm, Clip, Command, DeviceKind, Filter, Generation, Instrument, LaunchAction,
-    LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate, Session,
-    MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
+    Beats, Bpm, Clip, Command, DeviceKind, Filter, FollowDeed, FollowUnit, Generation, Instrument,
+    LaunchAction, LaunchQuantize, NoteId, ParamId, Project, Runtime, SampleFrame, SampleRate,
+    Session, MAX_EFFECTS_PER_TRACK, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_engine::chain::{self, TailBound};
 use aoto_engine::launch::Lane;
@@ -469,11 +469,14 @@ fn should_sound(
     else {
         return false;
     };
+    // 鳴っているのは、起動の依頼のクリップか、フォローアクションで移った先のクリップ (依頼のほうは、もう消えていてもよい)。
     let mut requests = runtime.requests_of(track.id).iter();
-    let launched = requests.any(|request| {
-        lane.active
-            .is_some_and(|active| active.launch == request.launch)
-            && request.action == LaunchAction::Start { clip }
+    let launched = lane.active.is_some_and(|active| {
+        let request = requests.find(|request| request.launch == active.launch);
+        request.is_some_and(|request| match active.moved {
+            Some(moved) => moved == clip,
+            None => request.action == LaunchAction::Start { clip },
+        })
     });
     let mut clips = track.clips.iter().flatten();
     let (Some(playing), Some(active), true) =
@@ -660,6 +663,68 @@ proptest! {
         let mut silence = vec![1.0f32; 2_000];
         engine.render(&plan, &mut silence);
         prop_assert!(silence.iter().all(|sample| sample.to_bits() == 0));
+    }
+}
+
+/// フォローアクションで移ると、移った先のノートだけが鳴り、[`should_sound`] もそう答える。起動したクリップを消しても、同じ。
+#[test]
+fn after_a_follow_action_only_the_notes_of_the_clip_it_moved_to_are_held() {
+    let mut session = session(Instrument::Saw, 120.0, 1.0, &[(60, 0.0, 1.0, 100)]);
+    session = edited(
+        &session,
+        &[
+            Command::SceneAdd {
+                name: "B".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 2.into(),
+                name: "Next".to_owned(),
+            },
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 2.into(),
+                pitch: 67,
+                start: 0.0,
+                length: 1.0,
+                velocity: 100,
+            },
+            Command::ClipSetFollow {
+                track: 1.into(),
+                scene: 1.into(),
+                count: 1,
+                unit: FollowUnit::Beats,
+                a: FollowDeed::Next,
+                chance_a: 1,
+                b: FollowDeed::Nothing,
+                chance_b: 0,
+            },
+        ],
+    );
+    let gone = Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let without = edited(&session, &[gone]);
+    let clips = session.project().tracks[0].clips.iter().flatten();
+    let clips: Vec<_> = clips.map(|clip| (clip.id, clip.notes[0].id)).collect();
+    let mut engine = Engine::new(SR);
+    // 1 拍は 24,000 フレーム。
+    for (now, frames, sounding) in [
+        (&session, 12_000, 0),
+        (&session, 24_000, 1),
+        (&without, 100, 1),
+    ] {
+        render(&mut engine, &plan(now), frames);
+        let held: Vec<_> = engine.held().map(|(_, clip, note)| (clip, note)).collect();
+        assert_eq!(held, [clips[sounding]]);
+        let lane = engine.launches().lanes[0].expect("a lane");
+        let position = engine.beat_position().expect("rolling").beats().ticks();
+        for (at, (clip, note)) in clips.iter().enumerate() {
+            let here = (lane.track, lane.lane);
+            let answer = should_sound(now.project(), now.runtime(), here, *clip, *note, position);
+            assert_eq!(answer, at == sounding, "{at}");
+        }
     }
 }
 

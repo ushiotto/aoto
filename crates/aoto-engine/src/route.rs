@@ -31,6 +31,8 @@
 //! - **遅らせる長さが変わる** ([`Tap`]): 新しい長さのぶんの音が線に溜まるのを待ってから、古い位置で読んだ音と新しい位置で読んだ音を、
 //!   [`SWITCH`] かけてつなぐ。遅れのあるデバイスを挿したチェーンも、同じだけ待って、同じ時間でつなぐ ([`crate::chain`]) ので、
 //!   ほかのトラックと一緒に動く。
+//! - **開くのを待っている道** ([`Edge::wait_for`]) の遅れが変わったら、新しい長さで、はじめから待つ: まだ何も出していないので、
+//!   つなぐ音がない。待っているあいだに消えた道は、その場で消える。
 //! - **道が増える・消える・先が変わる** ([`Edge`]): 新しい道は 0 から開き、なくなった道は、先がまだあれば 0 へ閉じてから消える。
 //!   先のグループごと消えたら、代わりの道がすぐに開く。
 //!
@@ -594,6 +596,17 @@ impl Tap {
         (self.target, None)
     }
 
+    /// 目標の位置を読み始めるまでの、フレーム数。
+    fn ahead(&self) -> u32 {
+        if self.share.ramping() {
+            let more = self.target.saturating_sub(self.next);
+            self.share.left().saturating_add(more)
+        } else {
+            let more = self.target.saturating_sub(self.now);
+            more.saturating_sub(self.waited)
+        }
+    }
+
     /// つなぎ替えを終えたことにする。
     pub(crate) const fn settle(&mut self) {
         *self = Self::at(self.target);
@@ -710,18 +723,38 @@ impl Edge {
         }
     }
 
-    /// 前の計画の、同じ道 `old` の続きになる。
-    fn follow(&mut self, old: &Self, rate: SampleRate) {
+    /// 前の計画の、同じ道 `old` の続きになる。`line` は、もう引き継いである線。
+    ///
+    /// まだ開き始めていない道は、線を読んだことがない: つなぐ音がないので、新しい長さで、はじめから待つ。
+    fn follow(&mut self, old: &Self, line: &Line, rate: SampleRate) {
         *self = Self {
             plan: self.plan,
             leaving: false,
             ..*old
         };
-        self.tap.aim(self.plan.delay);
+        if self.hold > 0 {
+            self.wait_for(line);
+        } else {
+            self.tap.aim(self.plan.delay);
+        }
         self.gate.aim(switch(self.plan.open), SWITCH.frames(rate));
         let level = MixParam::VolumeDb.descriptor().smoothing;
         self.level_db.aim(self.plan.level_db, level.frames(rate));
         self.pre.aim(switch(self.plan.pre), SWITCH.frames(rate));
+    }
+
+    /// 線に、この道の遅れのぶんの音が溜まるのを待ってから、開き始める。
+    fn wait_for(&mut self, line: &Line) {
+        self.tap = Tap::at(self.plan.delay);
+        self.hold = line.missing(self.plan.delay);
+    }
+
+    /// 開いてから読むところが、どれも、本当に出た音か: 線にまだないぶんを、開くまでとつなぎ始めるまでに、必ず待つか。
+    fn waits_enough(&self, line: &Line) -> bool {
+        self.is_gone()
+            || (line.missing(self.tap.now) <= self.hold
+                && line.missing(self.tap.next) <= self.hold
+                && line.missing(self.tap.target) <= self.hold.saturating_add(self.tap.ahead()))
     }
 
     pub(crate) const fn is_main(&self) -> bool {
@@ -889,7 +922,7 @@ impl Route {
         for edge in &mut self.edges {
             let mut same = old.edges.iter().filter(|old| !old.is_gone());
             if let Some(same) = same.find(|old| old.plan.is_of(&edge.plan)) {
-                edge.follow(same, self.rate);
+                edge.follow(same, &self.line, self.rate);
             } else if let (Port::Out, Some(replaced)) = (edge.plan.port, replaced) {
                 // 出力の先が替わった。前の先がまだあれば、入れ替わりに開く。なければ、すぐに開く。
                 edge.tap = replaced.tap;
@@ -899,13 +932,14 @@ impl Route {
                     edge.gate.aim(1.0, SWITCH.frames(self.rate));
                 }
             } else {
-                edge.hold = self.line.missing(edge.plan.delay);
+                edge.wait_for(&self.line);
                 edge.gate = Smoothed::at(0.0);
                 edge.gate
                     .aim(switch(edge.plan.open), SWITCH.frames(self.rate));
             }
         }
-        for left in &old.edges {
+        // まだ開き始めていなかった道には、閉じる音がない: その場で消える。
+        for left in old.edges.iter().filter(|edge| edge.hold == 0) {
             let mut left = *left;
             if let Port::Key(device) = left.plan.port {
                 // コンプレッサーが自分の入力に戻ったか、なくなったなら、鍵の行き先もない。
@@ -922,7 +956,6 @@ impl Route {
             if let Some(place) = stays(&left.plan) {
                 left.plan.place = place;
                 left.leaving = true;
-                left.hold = 0;
                 left.gate.aim(0.0, SWITCH.frames(self.rate));
                 self.edges.push(left);
             }
@@ -1011,6 +1044,10 @@ impl Route {
         mut carry: impl FnMut(&EdgePlan, &[Frame]),
     ) {
         let line = &self.line;
+        debug_assert!(
+            self.edges.iter().all(|edge| edge.waits_enough(line)),
+            "線に溜まっていない音を読む道があります。遅れの変わる道は Tap::aim で、まだ開いていない道は Edge::wait_for で待たせてください"
+        );
         for edge in self.edges.iter_mut().filter(|edge| !edge.is_main()) {
             let Some(buf) = scratch.get_mut(..now.len()) else {
                 return;

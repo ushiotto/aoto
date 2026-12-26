@@ -257,6 +257,12 @@ impl Compressor {
         }
     }
 
+    /// 音の時間を、つなぐ途中なしで、目標にする。
+    pub(super) const fn settle_delay(&mut self) {
+        self.tap.settle();
+        self.ear.settle();
+    }
+
     /// `old` の写しにする。`old` もそのまま鳴る。前の並びからつなぐので、遅らせる長さは、向かう途中なしで変わる。
     pub(super) fn copy_from(&mut self, old: &Self) {
         self.line.copy_from(&old.line);

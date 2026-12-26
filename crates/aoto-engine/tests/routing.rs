@@ -1057,6 +1057,67 @@ fn a_new_path_opens_on_the_same_frame_whether_or_not_an_equal_plan_arrived_befor
     }
 }
 
+/// 足したばかりで、まだ開いていない (線に音が溜まるのを待っている) センドの、遅れを変えても、外して付け直しても、溜まっていない
+/// ところを読んで開くことはない: 音は飛ばず、開くフレームは、同じ計画がもう 1 度届いていたかどうかによらない。
+#[test]
+fn a_path_still_waiting_to_open_waits_for_its_new_delay() {
+    let plain = edited(&band(2), &[Command::ReturnAdd { name: name() }]);
+    let slower = |session: &Session| edited(session, &vec![delay(2, 2); 3].concat());
+    let once_slower = slower(&plain);
+    let sends = [send(1, 3, 0.0), pre(1, 3, true), send(2, 3, 0.0)];
+    let sent = edited(&once_slower, &sends);
+    let unsent = Command::SendRemove {
+        track: 1.into(),
+        to: 3.into(),
+    };
+    let unsent = edited(&sent, &[unsent]);
+    let steady = step(&once(&sent, 20_000)[4_000..]);
+    let deeper = slower(&sent);
+    for (what, edits) in [
+        ("deeper", vec![(&sent, 1), (&deeper, 1_000)]),
+        ("shallower", vec![(&deeper, 1), (&sent, 1_000)]),
+        ("again", vec![(&sent, 1), (&unsent, 1), (&sent, 1_000)]),
+    ] {
+        let sound = |before: &[(&Session, usize)]| {
+            let mut engine = Engine::new(RATE);
+            for (session, frames) in before {
+                play(&mut engine, session, *frames);
+            }
+            let heard = edits
+                .iter()
+                .map(|(next, frames)| play(&mut engine, next, *frames));
+            heard.collect::<Vec<_>>().concat()
+        };
+        let largest = step(&sound(&[(&plain, 6_000)]));
+        assert!(
+            largest < steady * 1.5,
+            "{what}: 差が {largest} (ふだんは {steady})"
+        );
+        // 遅れがあったあとの線は、同じ計画がもう 1 度届くまで残る。残っていても、溜まっているとは数えない。
+        let whole = sound(&[(&once_slower, 4_000), (&plain, 800)]);
+        let apart = sound(&[(&once_slower, 4_000), (&plain, 400), (&plain, 400)]);
+        assert!(bits(&apart) == bits(&whole), "{what}");
+        // 足したセンドだけを聞くと (トラックはミュートしても、前から送る)、はじめから最後の計画だったのと同じ。
+        let alone = |edits: &[(&Session, usize)]| {
+            let mut engine = Engine::new(RATE);
+            let mutes = [1, 2].map(|track| Command::TrackSetMute {
+                track: track.into(),
+                muted: true,
+            });
+            let edits = [&[(&plain, 6_000)], edits].concat();
+            let heard = edits
+                .iter()
+                .map(|(session, frames)| play(&mut engine, &edited(session, &mutes), *frames));
+            heard.collect::<Vec<_>>().concat()
+        };
+        let frames = edits.iter().map(|(_, frames)| frames).sum();
+        let last = edits.last().expect("an edit").0;
+        let (heard, direct) = (alone(&edits), alone(&[(last, frames)]));
+        assert!(peak(&heard[12_000..]) > 0.01);
+        assert!(bits(&heard) == bits(&direct), "{what}");
+    }
+}
+
 /// 遅れの出し入れとセンドだけを、少ない相手のあいだで行き来する。
 fn shuttling() -> impl Strategy<Value = Vec<Command>> {
     prop_oneof![
