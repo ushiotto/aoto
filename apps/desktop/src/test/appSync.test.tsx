@@ -164,6 +164,8 @@ test("a note that the CLI deletes in the middle of a drag is not edited: no requ
   const user = await renderApp();
   await user.click(screen.getByRole("button", { name: "Bass シーン1 Clip 1" }));
   expect(requests()).toHaveLength(1);
+  // スロットを押したときのもの (クリップも運べるので、つかむ) は、数えない。
+  releasePointerCapture.mockClear();
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));
 
   const grabbed = await screen.findByRole("button", { name: /^D2 1 拍目のノート/u });

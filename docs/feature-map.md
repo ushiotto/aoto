@@ -51,6 +51,8 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | 空のスロットへドラッグ | `clip_move` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | ⌥ を押して、空のスロットへドラッグ | `clip_copy` |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
 | Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
@@ -118,6 +120,10 @@
 | (ウィンドウ全体) | (キー) | `Space` | 押す | `transport_toggle` |
 | (ウィンドウ全体) | (キー) | `⇧⌘M` | 空のスロットを選んで押す | `clip_set` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | セッションにフォーカスを置いて押す | `clip_clear` |
+| (ウィンドウ全体) | (キー) | `⌘X` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘C` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあと、空のスロットを選んで押す | `clip_copy` |
+| (ウィンドウ全体) | (キー) | `⌘D` | セッションにフォーカスを置いて押す | `clip_duplicate` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
