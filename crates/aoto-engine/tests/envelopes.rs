@@ -342,6 +342,65 @@ proptest! {
     }
 }
 
+/// 鳴っているあいだに足したセンドは、初めからあったセンドと同じ音を送る: 途中から読み始めたフェーダーも、届いた音の拍の値を使う。
+#[test]
+fn a_send_added_while_sounding_sends_what_an_old_one_does() {
+    let mut old = band();
+    run(&mut old, &[set(1, 1, "track_mix/volume_db", "0:-24 1:0")]);
+    let clear = Command::EnvelopeClear {
+        track: 1.into(),
+        scene: 1.into(),
+        target: "send_level/3".parse().unwrap(),
+    };
+    run(
+        &mut old,
+        &[
+            clear,
+            Command::DeviceRemove {
+                track: 3.into(),
+                device: 1.into(),
+            },
+        ],
+    );
+    // トラック 1 のフェーダーまでを、つなぎの時間よりずっと長く遅らせる。
+    run(&mut old, &vec![insert(1, 6, DeviceKind::Limiter); 8]);
+    let mut new = old.clone();
+    let to = 3.into();
+    let track = 1.into();
+    run(&mut new, &[Command::SendRemove { track, to }]);
+    let added = {
+        let mut own = new.clone();
+        run(
+            &mut own,
+            &[Command::SendSet {
+                track,
+                to,
+                level_db: -12.0,
+            }],
+        );
+        own
+    };
+    let play = |before: &Session, after: &Session| {
+        let mut engine = Engine::new(SR);
+        let mut out = vec![0.0; 6_000];
+        let (first, then) = out.split_at_mut(4_000);
+        engine.render(&plan(before), first);
+        engine.render(&plan(after), then);
+        out
+    };
+    let (old, added) = (play(&old, &old), play(&new, &added));
+    // 足したセンドが、遅れ (リミッター 9 つ) のぶんの音が溜まるのを待って、開ききってから。
+    for (at, (a, b)) in old
+        .iter()
+        .zip(&added)
+        .enumerate()
+        .skip(4_000 + 2 * (648 + 240))
+    {
+        assert!((a - b).abs() < 1e-6, "frame {}: {a} {b}", at / 2);
+    }
+    assert!(old[5_000..].iter().any(|x| x.abs() > 1e-3));
+}
+
 /// 変わっていないクリップの線は使い回すが、点が同じでも、テンポか長さが変われば引き直す: まっさらから作った計画と同じ音がする。
 #[test]
 fn a_planner_draws_the_lines_again_when_the_tempo_or_the_length_changes() {

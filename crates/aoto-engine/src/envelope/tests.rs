@@ -769,18 +769,18 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 pan,
-                vec![(0, 0.0, true), (1, 1.0, true), (30_000, 0.0, true)],
+                vec![(0, 0.0, true), (1, 1.0, true), (9_000, 0.0, true)],
             )],
-            vec![(0, Deed::Length(1, 0.8))],
+            vec![(0, Deed::Length(1, 0.3))],
         ),
         (
             "a steep line cut by the end of the clip",
             vec![(
                 1,
                 pan,
-                vec![(0, 0.5, true), (19_960, 0.5, false), (20_040, 1.0, true)],
+                vec![(0, 0.5, true), (11_960, 0.5, false), (12_040, 1.0, true)],
             )],
-            vec![(0, Deed::Length(1, 0.5))],
+            vec![(0, Deed::Length(1, 0.3))],
         ),
         (
             "another length after the first loop",
@@ -908,22 +908,23 @@ fn a_value_moves_with_its_sound_when_the_key_changes() {
     assert_eq!(heard[899], 36.0);
 }
 
+/// リターンにリミッターを並べて、ほかの道をどれも遅らせる。
+fn delay_the_rest(own: &mut Played) {
+    let insert = Command::DeviceInsert {
+        track: 3.into(),
+        position: 1,
+        kind: DeviceKind::Limiter,
+    };
+    run(&mut own.session, &vec![insert; 14]);
+    own.plan = plan(&own.session);
+}
+
 /// 遅れが大きく増えて、時計の履歴を長いものに移しても、これまで通りに読める。
 #[test]
 fn a_longer_history_keeps_what_was_written() {
     let mut own = Played::new("track_mix/pan", "0:-1 1:1");
     own.hear(1_000);
-    for _ in 0..9 {
-        run(
-            &mut own.session,
-            &[Command::DeviceInsert {
-                track: 2.into(),
-                position: 2,
-                kind: DeviceKind::Limiter,
-            }],
-        );
-    }
-    own.plan = plan(&own.session);
+    delay_the_rest(&mut own);
     let late = SATURATED + LOOKAHEAD;
     for (frame, heard) in own.hear(100).into_iter().enumerate() {
         let expected = (1_000 + frame - late) as f64 / 12_000.0 - 1.0;
@@ -932,6 +933,29 @@ fn a_longer_history_keeps_what_was_written() {
             "{frame}: {heard} {expected}"
         );
     }
+}
+
+/// 線がまだ 1 つもないあいだに音の遅れが変わっても、読むところは、音と一緒に移っている途中にいる。
+#[test]
+fn a_reading_moves_with_the_sound_before_there_is_a_line() {
+    let mut own = Played::new("track_mix/pan", "0:1");
+    let clear = Command::EnvelopeClear {
+        track: 1.into(),
+        scene: 1.into(),
+        target: target("track_mix/pan"),
+    };
+    own.edit(&clear);
+    own.hear(1_000);
+    delay_the_rest(&mut own);
+    own.hear(100);
+    own.edit(&set(1, "track_mix/pan", "0:1"));
+    let heard = own.hear(1_400);
+    // 線は、前の遅れ (182) で届くとすぐに効き始める。1,008 フレーム待って音が移ると、線を足すより前の音に戻る。
+    let late = SATURATED + LOOKAHEAD;
+    let first = heard.iter().position(|value| *value > 0.0);
+    assert_eq!(first, Some(late));
+    let leaves = heard.windows(2).position(|pair| pair[1] < pair[0]);
+    assert_eq!(leaves, Some(14 * LOOKAHEAD - 100 - 1));
 }
 
 /// 鳴っているあいだに挿したデバイスには、もう音が届いている: 線は、遅れて届いた音の拍から始まる。
