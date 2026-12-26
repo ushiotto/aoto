@@ -52,7 +52,7 @@ beforeEach(() => {
 test("explains how to open a clip when none is selected", () => {
   const run = vi.fn<(action: Action) => void>();
   render(<StillRoll view={view()} selected={null} run={run} />);
-  expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
+  expect(screen.getByText(/クリップをクリックすると開きます/u)).toBeDefined();
 });
 
 test("shows the clip, its length, its notes and the visible range", () => {
@@ -213,7 +213,7 @@ test("a clip deleted from outside in the middle of a drag closes the editor: not
   fireEvent.pointerMove(target, { pointerId: 7, clientX: 65, clientY: 100 });
 
   change(project({ tracks: [track({ clips: [null, null] })] }));
-  expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
+  expect(screen.getByText(/クリップをクリックすると開きます/u)).toBeDefined();
   expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(7);
   fireEvent.pointerUp(container, { pointerId: 7, clientX: 65, clientY: 100 });
   expect(run).not.toHaveBeenCalled();
