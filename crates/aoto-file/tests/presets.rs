@@ -1,0 +1,259 @@
+//! プリセットのファイルの形。どの種類のデバイスも、どの設定値も、書いて読めば同じに戻り、
+//! 形の違うもの・新しい aoto のもの・悪意のあるものは、種類の分かる理由で断る。
+
+#![cfg(test)]
+
+use aoto_core::strategies::param_value;
+use aoto_core::{ChainPart, DeviceKind, DeviceSettings, ParamId};
+use aoto_file::presets::{
+    decode, encode, Preset, PresetDevice, PresetError, CURRENT_VERSION, FACTORY_PRESETS,
+    MAX_PRESET_BYTES,
+};
+use proptest::prelude::*;
+use serde_json::{json, Value};
+
+fn plain(settings: DeviceSettings) -> PresetDevice {
+    PresetDevice {
+        bypassed: false,
+        settings,
+        sound: None,
+        key_left_out: false,
+    }
+}
+
+fn one(settings: DeviceSettings) -> Preset {
+    Preset::Device(Box::new(plain(settings)))
+}
+
+fn file(kind: &str, devices: &Value) -> String {
+    json!({
+        "format": "aoto-preset",
+        "version": 1,
+        "payload": { "kind": kind, "devices": devices },
+    })
+    .to_string()
+}
+
+fn device(kind: &str, params: &Value) -> Value {
+    json!({ "kind": kind, "bypassed": false, "params": params })
+}
+
+fn refusal(text: &str) -> PresetError {
+    decode(text).expect_err("refused")
+}
+
+/// `kind` のデバイスの、ランダムな設定値。
+fn settings(kind: DeviceKind) -> impl Strategy<Value = DeviceSettings> {
+    let values: Vec<_> = kind
+        .params()
+        .iter()
+        .map(|param| param_value(*param))
+        .collect();
+    values.prop_map(move |values| {
+        let mut settings = DeviceSettings::default_of(kind);
+        for (param, value) in kind.params().iter().zip(values) {
+            // 範囲の外の値は、断られて既定値のまま。-0.0 は、コマンドと同じく 0.0 になる。
+            let _ = settings.set(*param, param.descriptor().canonical(value));
+        }
+        settings
+    })
+}
+
+proptest! {
+    #[test]
+    fn every_kind_of_device_comes_back_bit_for_bit(
+        all in DeviceKind::ALL.map(settings),
+        bypassed: bool,
+    ) {
+        for settings in all {
+            let device = PresetDevice {
+                bypassed: bypassed && settings.kind() != DeviceKind::Instrument,
+                key_left_out: settings.kind() == DeviceKind::Compressor,
+                ..plain(settings)
+            };
+            let preset = Preset::Device(Box::new(device));
+            prop_assert_eq!(decode(&encode(&preset)).expect("read back"), preset);
+        }
+        let mut chain: Vec<_> = all.into_iter().map(plain).collect();
+        chain.sort_by_key(|own| own.settings.kind().part());
+        let chain = Preset::Chain(chain);
+        prop_assert_eq!(decode(&encode(&chain)).expect("read back"), chain);
+    }
+
+    /// 切れたもの・1 文字違うものは、読めるか、理由つきで断られるか。落ちない。
+    #[test]
+    fn damaged_text_never_panics(cut in 0usize..4_000, at in 0usize..4_000, with in "[ -~]") {
+        let text = include_str!("fixtures/presets/every-kind.v1.aotopreset");
+        let cut: String = text.chars().take(cut).collect();
+        if cut.trim_end().len() < text.trim_end().len() {
+            prop_assert!(decode(&cut).is_err());
+        }
+        let mut damaged = text.to_owned();
+        let at = at.min(text.len() - 1);
+        damaged.replace_range(at..=at, &with);
+        let _ = decode(&damaged);
+    }
+}
+
+/// 版 1 の見本。出したあとは書き換えない: いつまでも、同じ中身として読める。
+#[test]
+fn the_version_1_sample_of_every_kind_still_opens() {
+    let text = include_str!("fixtures/presets/every-kind.v1.aotopreset");
+    let Preset::Chain(devices) = decode(text).expect("open") else {
+        panic!("a chain");
+    };
+    let mut kinds: Vec<_> = devices.iter().map(|own| own.settings.kind()).collect();
+    kinds.sort_by_key(|kind| kind.name());
+    let mut all = DeviceKind::ALL.to_vec();
+    all.sort_by_key(|kind| kind.name());
+    assert_eq!(kinds, all);
+    let written: Value = serde_json::from_str(text).expect("json");
+    let again: Value = serde_json::from_str(&encode(&Preset::Chain(devices))).expect("json");
+    assert_eq!(written["payload"], again["payload"]);
+}
+
+/// あとの版がパラメータを足したとき、前のプリセットでは、それが書かれていない。表の既定値になる。
+#[test]
+fn a_parameter_the_file_does_not_name_gets_its_default() {
+    let text = include_str!("fixtures/presets/before-a-parameter.v1.aotopreset");
+    let Preset::Device(device) = decode(text).expect("open") else {
+        panic!("a device");
+    };
+    let named = [ParamId::CompRatio, ParamId::CompThresholdDb];
+    for param in DeviceKind::Compressor.params() {
+        let value = device.settings.get(*param).expect("value");
+        let is_default = value == param.descriptor().default;
+        assert_eq!(is_default, !named.contains(param), "{param}");
+    }
+}
+
+#[test]
+fn what_a_newer_aoto_wrote_is_refused_as_newer() {
+    let newer = [
+        json!({"format": "aoto-preset", "version": CURRENT_VERSION + 1, "new": 1}).to_string(),
+        file("rack", &json!([device("gain", &json!({}))])),
+        file("device", &json!([device("vocoder", &json!({}))])),
+        file(
+            "device",
+            &json!([device("gain", &json!({"gain_curve": 1.0}))]),
+        ),
+        // ほかのデバイスのパラメータも、このデバイスのものではない。
+        file(
+            "device",
+            &json!([device("gain", &json!({"drive_db": 1.0}))]),
+        ),
+        file(
+            "device",
+            &json!([device("filter", &json!({"filter": "comb"}))]),
+        ),
+        file(
+            "device",
+            &json!([device("instrument", &json!({"instrument": "wavetable"}))]),
+        ),
+    ];
+    for text in newer {
+        let error = refusal(&text);
+        assert!(matches!(error, PresetError::Newer(_)), "{text}: {error}");
+    }
+}
+
+#[test]
+fn values_go_through_the_same_table_as_device_set_param() {
+    let gain = |value: Value| {
+        file(
+            "device",
+            &json!([device("gain", &json!({"gain_db": value}))]),
+        )
+    };
+    assert!(matches!(refusal(&gain(json!(25.0))), PresetError::Value(_)));
+    assert!(matches!(
+        refusal(&gain(json!(1e300))),
+        PresetError::Value(_) | PresetError::Broken(_)
+    ));
+    assert!(matches!(
+        refusal(&gain(json!("loud"))),
+        PresetError::Broken(_)
+    ));
+    assert!(matches!(refusal(&gain(json!([1]))), PresetError::Broken(_)));
+    let bits = file(
+        "device",
+        &json!([device("crush", &json!({"crush_bits": 7.5}))]),
+    );
+    assert!(matches!(refusal(&bits), PresetError::Value(_)));
+    let choice = file("device", &json!([device("filter", &json!({"filter": 1}))]));
+    assert!(decode(&choice).is_err());
+}
+
+#[test]
+fn a_shape_that_is_not_a_chain_is_refused() {
+    let own = |kind: &str| device(kind, &json!({}));
+    let mut bypassed = own("instrument");
+    bypassed["bypassed"] = json!(true);
+    let mut unknown = own("gain");
+    unknown["note"] = json!("hi");
+    let mut key = own("gain");
+    key["key_left_out"] = json!(true);
+    let mut sound = own("gain");
+    sound["sound"] = json!({});
+    let mut hostile = own("instrument");
+    hostile["sound"] = json!({"name": "../../etc/passwd", "sha256": "../../../x", "bytes": 1,
+        "channels": 1, "sample_rate": 48000, "frames": 1});
+    let refused = [
+        file("device", &json!([])),
+        file("device", &json!([own("gain"), own("gain")])),
+        file("chain", &json!([own("instrument"), own("instrument")])),
+        file("chain", &json!([bypassed])),
+        file("chain", &json!([own("gain"), own("instrument")])),
+        file("chain", &json!([own("instrument"), own("scale")])),
+        file("chain", &json!([own("scale"), own("gain")])),
+        file("chain", &json!(vec![own("gain"); 16])),
+        file("chain", &json!(vec![own("gain"); 5_000])),
+        file("chain", &json!([unknown])),
+        file("chain", &json!([key])),
+        file("chain", &json!([sound])),
+        file("chain", &json!([hostile])),
+        file("chain", &json!({"0": own("gain")})),
+        String::new(),
+        "[]".to_owned(),
+        "[".repeat(100_000),
+        json!({"format": "aoto", "version": 1, "payload": {}}).to_string(),
+        json!({"format": "aoto-preset", "version": 0, "payload": {}}).to_string(),
+        json!({"format": "aoto-preset", "version": 1.5, "payload": {}}).to_string(),
+        // 同じ項目が 2 つあるもの。どちらを読むかで、違うプリセットになる。
+        r#"{"format":"aoto-preset","version":1,"version":1,"payload":{"kind":"chain","devices":[]}}"#
+            .to_owned(),
+        file("chain", &json!([])).replacen('{', "{\"extra\":1,", 1),
+    ];
+    for text in refused {
+        let error = refusal(&text);
+        let start: String = text.chars().take(200).collect();
+        assert!(matches!(error, PresetError::Broken(_)), "{start}: {error}");
+    }
+    let full = vec![own("gain"); 15];
+    assert!(decode(&file("chain", &json!(full))).is_ok());
+    assert!(decode(&file("chain", &json!([]))).is_ok());
+}
+
+/// いちばん大きいチェーンでも、読む大きさの上限に収まる。
+#[test]
+fn the_largest_chain_fits_the_size_limit() {
+    let longest = |kind: &DeviceKind| encode(&one(DeviceSettings::default_of(*kind))).len();
+    let largest = DeviceKind::ALL.iter().map(longest).max().expect("kinds");
+    assert!((largest as u64) * 2 * 16 < MAX_PRESET_BYTES);
+}
+
+#[test]
+fn the_presets_that_come_with_aoto_are_readable_and_need_no_sound() {
+    assert!(FACTORY_PRESETS.len() <= 12);
+    assert!(FACTORY_PRESETS.is_sorted_by_key(|(name, _)| *name));
+    for (name, text) in FACTORY_PRESETS {
+        let preset = decode(text).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(name.starts_with("factory:"));
+        assert!(preset.sound().is_none(), "{name}");
+        let rest = preset
+            .devices()
+            .iter()
+            .map(|own| own.settings.kind().part());
+        assert!(rest.is_sorted_by_key(|part: ChainPart| part), "{name}");
+    }
+}

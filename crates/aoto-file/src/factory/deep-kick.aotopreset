@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"kick"}},
+{"kind":"eq","bypassed":false,"params":{"eq_low_shelf_hz":60.0,"eq_low_shelf_db":3.0,"eq_bell1_hz":300.0,"eq_bell1_db":-4.0,"eq_high_cut":"enabled","eq_high_cut_hz":6000.0}},
+{"kind":"gain","bypassed":false,"params":{"gain_db":-3.0}}]}}

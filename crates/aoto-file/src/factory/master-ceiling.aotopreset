@@ -1,0 +1,2 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[
+{"kind":"limiter","bypassed":false,"params":{"lim_input_db":3.0,"lim_ceiling_db":-1.0}}]}}

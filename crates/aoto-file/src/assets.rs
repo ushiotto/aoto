@@ -101,6 +101,13 @@ pub enum AssetError {
     /// 保存のために写しているあいだに、文書が、写していない音声ファイルを使うようになった。
     #[error("the project gained audio files while its files were being copied. Nothing was saved. Try again")]
     MoreAssets,
+    /// プリセットが使う音が、あるはずのところにない (書き換えられている)。
+    #[error("the sound {name:?} is not usable in {}: {reason}. Nothing was changed", path.display())]
+    NoSound {
+        name: String,
+        path: PathBuf,
+        reason: String,
+    },
     /// 隔離のフォルダに、その名前のものがない。
     #[error("there is no quarantine folder named {folder} (`aoto --live asset-unused` lists the ones that exist)")]
     NoQuarantine { folder: String },
@@ -252,6 +259,14 @@ impl AssetFolder {
         Ok(Self { parent, name })
     }
 
+    /// 開いてあるフォルダ `parent` の中の `name`。
+    pub(crate) fn within(parent: Dir, name: &str) -> Self {
+        Self {
+            parent,
+            name: OsString::from(name),
+        }
+    }
+
     /// 人に見せるパス (途中の `/./` は除く)。
     #[must_use]
     pub fn path(&self) -> PathBuf {
@@ -291,7 +306,7 @@ impl AssetFolder {
     }
 
     /// フォルダを開く。なければ作り、作ったことを装置に届くまで書き出す。
-    fn open_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Dir, FileError> {
+    pub(crate) fn open_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Dir, FileError> {
         if let Some(dir) = self.open()? {
             return Ok(dir);
         }
@@ -647,9 +662,13 @@ struct Original {
 
 impl Original {
     fn open(path: &Path) -> Result<Self, FileError> {
-        let io = || FileError::io(path);
-        let file = crate::dir::open_to_read(path).map_err(io())?;
-        let found = file.metadata().map_err(io())?;
+        let file = crate::dir::open_to_read(path).map_err(FileError::io(path))?;
+        Self::of_file(file, path)
+    }
+
+    /// 開いてある `file`。`path` は、断るときに言う場所。
+    fn of_file(file: File, path: &Path) -> Result<Self, FileError> {
+        let found = file.metadata().map_err(FileError::io(path))?;
         if !found.is_file() {
             return Err(AssetError::NotAFile {
                 path: path.to_owned(),
@@ -781,7 +800,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 impl<F: Files> Task<'_, F> {
     /// `take` を、取れるか、待つ時間を過ぎるか、やめると言われるまで、短く待っては繰り返す。
-    fn patiently<T>(
+    pub(crate) fn patiently<T>(
         &self,
         mut take: impl FnMut(Duration) -> Result<T, FileError>,
     ) -> Result<T, FileError> {
@@ -1222,6 +1241,52 @@ pub fn prepare_take<F: Files>(
     let original = Original::of_take(sound, PathBuf::from(name))?;
     let (content, ready) = copied(task, folder, held, &original, |_| Ok(Wrong::Refuse))?;
     Ok((original.source(content)?, ready))
+}
+
+/// アセット `wanted` を `from` から `to` に写す準備をする (プロジェクトとライブラリの間)。返すのは、参照に書く中身。
+/// 中身の指紋が合わなければ写さない: プリセットが、違う音を鳴らすことはない。
+/// 行き先の名前に違うファイルがあれば、確定のときに、消さずによける。
+///
+/// # Errors
+///
+/// [`prepare_import`] と同じ。音がない・書き換えられているとき ([`AssetError::NoSound`])。
+pub fn prepare_copy<F: Files>(
+    task: Task<'_, F>,
+    from: &AssetFolder,
+    to: &AssetFolder,
+    held: Held,
+    wanted: &AssetSource,
+) -> Result<(AssetSource, Ready<F>), FileError> {
+    let lost = |reason: &str| AssetError::NoSound {
+        name: wanted.name.clone(),
+        path: from.path(),
+        reason: reason.to_owned(),
+    };
+    let name = OsString::from(asset_file_name(&wanted.content));
+    let shown = from.path().join(&name);
+    let found = match from.open()? {
+        Some(dir) => dir.find(&name, None).map_err(FileError::io(&shown))?,
+        None => Found::Missing,
+    };
+    let file = match found {
+        Found::File(file, _) => file,
+        Found::Missing => return Err(lost("it is not there").into()),
+        Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
+    };
+    let original = Original::of_file(file, &shown)?;
+    let accept = |found: &Identity| {
+        if *found == wanted.content {
+            Ok(Wrong::SetAside)
+        } else {
+            Err(lost("its content was changed").into())
+        }
+    };
+    let (content, ready) = copied(task, to, held, &original, accept)?;
+    let source = AssetSource {
+        name: wanted.name.clone(),
+        ..original.source(content)?
+    };
+    Ok((source, ready))
 }
 
 /// `original` を `folder` に写し、名前を付けるばかりにする。`accept` は、写した中身を受け付けるかを決める。

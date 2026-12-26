@@ -10,6 +10,8 @@
 //! - 隔離してから [`TERM`] たち、中身が隔離したときのままで、どこからも指されていないもの ([`expired`])。
 //! - 録音したテイクのうち、捨てると頼まれたもの ([`take`])。頼まれずに消すことはない。
 //!
+//! 利用者のライブラリでは、名前を挙げて消すと頼まれた、読めるプリセットだけを消す ([`preset`])。その音は消さない。
+//!
 //! どれも、消す直前に、その名前にあるのが確かめたファイルのままかを見る。見てから消すまでのわずかなあいだに、同じ名前を
 //! 別のファイルに替えられたことだけは、分からない (「開いてあるこのファイルの名前を外す」操作が、OS にない)。
 //!
@@ -128,6 +130,21 @@ pub(crate) fn journal(
         files.unlink(dir, name, PERMIT)
     } else {
         Err(refused("not a recovery journal"))
+    }
+}
+
+/// 消すと頼まれたプリセットを消す。プリセットとして読めたファイルだと、呼び手が確かめてある (`seen` のとき)。
+/// 使っていた音は消さない (ライブラリの `sounds/` に残る)。
+pub(crate) fn preset(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    name: &OsStr,
+    seen: &Stamp,
+) -> std::io::Result<()> {
+    if Path::new(name).extension() == Some(OsStr::new(crate::library::EXTENSION)) {
+        unchanged(files, dir, name, seen)
+    } else {
+        Err(refused("not a preset"))
     }
 }
 

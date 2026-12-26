@@ -1,0 +1,562 @@
+//! ライブラリ (プリセットと、その音) の書き込みが、どこで止まっても・何が失敗しても、前のプリセットか新しいプリセットの
+//! どちらかがまるごと残り、頼まれていないファイルを変えも消しもしないこと。
+
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+
+use aoto_core::{AssetSource, DeviceKind, DeviceSettings, ParamId, ParamValue};
+use aoto_file::assets::{self, Task};
+use aoto_file::library::{Deleted, Library, LibraryError, LibraryHome, PresetName};
+use aoto_file::presets::{encode, Preset, PresetDevice, PresetError};
+use aoto_file::{AssetError, AssetFolder, Disk, FileError, Files, Held, Progress, LOCK_WAIT};
+
+use crate::assets::wav;
+use crate::faults::{files_in, Fault, Faulty, Folder, Op};
+
+struct Shelf {
+    folder: Folder,
+    library: Library,
+}
+
+fn task<F>(files: F, progress: &Progress) -> Task<'_, F> {
+    Task {
+        files,
+        wait: LOCK_WAIT,
+        progress,
+    }
+}
+
+fn gain(db: f32) -> Preset {
+    let mut settings = DeviceSettings::default_of(DeviceKind::Gain);
+    settings
+        .set(ParamId::GainDb, ParamValue::Number(db))
+        .expect("gain");
+    device(settings, None)
+}
+
+fn device(settings: DeviceSettings, sound: Option<AssetSource>) -> Preset {
+    Preset::Device(Box::new(PresetDevice {
+        bypassed: false,
+        settings,
+        sound,
+        key_left_out: false,
+    }))
+}
+
+fn name(name: &str) -> PresetName {
+    PresetName::new(name).expect("a name")
+}
+
+impl Shelf {
+    fn new(title: &str) -> Self {
+        let folder = Folder::new(title);
+        let library = Library::at(&folder.dir.join("library"));
+        Self { folder, library }
+    }
+
+    fn presets(&self) -> PathBuf {
+        self.library.path().join("presets")
+    }
+
+    fn sounds(&self) -> PathBuf {
+        self.library.path().join("sounds")
+    }
+
+    fn save_with(
+        &self,
+        files: &impl Files,
+        title: &str,
+        preset: &Preset,
+        overwrite: bool,
+    ) -> Result<(), LibraryError> {
+        let progress = Progress::default();
+        let from = self.assets();
+        let name = PresetName::new(title)?;
+        let task = task(files, &progress);
+        self.library
+            .save(task, &name, preset, overwrite, Some(&from))
+    }
+
+    fn save(&self, title: &str, preset: &Preset) -> Result<(), LibraryError> {
+        self.save_with(&Disk, title, preset, false)
+    }
+
+    fn rename_with(&self, files: &impl Files, from: &str, to: &str) -> Result<(), LibraryError> {
+        let progress = Progress::default();
+        let (from, to) = (PresetName::new(from)?, PresetName::new(to)?);
+        self.library.retitle(task(files, &progress), &from, &to)
+    }
+
+    fn delete_with(&self, files: &impl Files, title: &str) -> Result<Deleted, LibraryError> {
+        let progress = Progress::default();
+        let name = PresetName::new(title)?;
+        self.library.delete(task(files, &progress), &name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        let listing = self.library.list(&Progress::default()).expect("list");
+        let own = listing.entries.into_iter();
+        own.map(|entry| entry.name)
+            .filter(|name| !name.starts_with("factory:"))
+            .collect()
+    }
+
+    /// プロジェクトのアセットのフォルダ。
+    fn assets(&self) -> AssetFolder {
+        AssetFolder::of_project(&self.folder.song()).expect("folder")
+    }
+
+    /// プロジェクトに音を取り込み、それを鳴らすサンプラーのプリセットを作る。
+    fn sampler(&self, seed: u8) -> Preset {
+        let path = self.folder.dir.join("in.wav");
+        std::fs::write(&path, wav(500, seed)).expect("wav");
+        let (progress, folder) = (Progress::default(), self.assets());
+        let task = task(Disk, &progress);
+        let (source, ready) =
+            assets::prepare_import(task, &folder, Held::default(), &path).expect("import");
+        ready.commit(&folder).expect("commit");
+        let settings = DeviceSettings::default_of(DeviceKind::Instrument);
+        device(settings, Some(source))
+    }
+
+    fn put(&self, file: &str, bytes: &[u8]) {
+        std::fs::create_dir_all(self.presets()).expect("dir");
+        std::fs::write(self.presets().join(file), bytes).expect("put");
+    }
+}
+
+/// 書きかけと排他のファイルを除いた中身。
+fn visible(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    if !dir.exists() {
+        return Vec::new();
+    }
+    let files = files_in(dir).into_iter();
+    files.filter(|(name, _)| !name.starts_with('.')).collect()
+}
+
+#[test]
+fn a_preset_is_saved_listed_read_renamed_and_deleted() {
+    let shelf = Shelf::new("round");
+    assert_eq!(shelf.names(), [""; 0]);
+    assert!(!shelf.library.path().exists(), "listing makes nothing");
+    shelf.save("Warm 低音", &gain(3.0)).expect("save");
+    shelf.save("cold", &gain(-3.0)).expect("save");
+    assert_eq!(shelf.names(), ["cold", "Warm 低音"]);
+    assert_eq!(shelf.library.read("cold").expect("read"), gain(-3.0));
+    shelf.rename_with(&Disk, "cold", "Cold").expect("case only");
+    assert_eq!(shelf.names(), ["Cold", "Warm 低音"]);
+    shelf.rename_with(&Disk, "Cold", "ice").expect("rename");
+    assert_eq!(shelf.library.read("ice").expect("read"), gain(-3.0));
+    let deleted = shelf.delete_with(&Disk, "ice").expect("delete");
+    assert_eq!(deleted, Deleted::default());
+    assert_eq!(shelf.names(), ["Warm 低音"]);
+    assert!(shelf.library.read("factory:Deep Kick").is_ok());
+}
+
+#[test]
+fn an_existing_name_is_only_replaced_when_asked_and_spelled_exactly() {
+    let shelf = Shelf::new("taken");
+    shelf.save("Kick", &gain(1.0)).expect("save");
+    for (title, overwrite) in [("Kick", false), ("kick", false), ("kick", true)] {
+        let error = shelf.save_with(&Disk, title, &gain(2.0), overwrite);
+        assert!(matches!(error, Err(LibraryError::Taken { .. })), "{title}");
+    }
+    // 合成済みの「が」と、分けて書いた「が」。
+    shelf.save("\u{304c}", &gain(1.0)).expect("save");
+    let same = shelf.save("\u{304b}\u{3099}", &gain(2.0));
+    if cfg!(target_os = "macos") {
+        assert!(matches!(same, Err(LibraryError::Taken { .. })));
+    }
+    assert_eq!(shelf.library.read("Kick").expect("read"), gain(1.0));
+    assert!(matches!(
+        shelf.library.read("kick"),
+        Err(LibraryError::NoSuchPreset { .. })
+    ));
+    assert!(matches!(
+        shelf.delete_with(&Disk, "kick"),
+        Err(LibraryError::NoSuchPreset { .. })
+    ));
+    let taken = shelf.rename_with(&Disk, "\u{304c}", "KICK");
+    assert!(matches!(taken, Err(LibraryError::Taken { .. })));
+    assert!(matches!(
+        shelf.rename_with(&Disk, "Kick", "Kick"),
+        Err(LibraryError::SameName { .. })
+    ));
+    shelf
+        .save_with(&Disk, "Kick", &gain(2.0), true)
+        .expect("replace");
+    assert_eq!(shelf.library.read("Kick").expect("read"), gain(2.0));
+}
+
+#[test]
+fn a_name_that_leaves_the_folder_or_hides_is_refused() {
+    let long = "x".repeat(151);
+    let bad = [
+        "",
+        "..",
+        ".hidden",
+        "../up",
+        "a/b",
+        "a\\b",
+        "a:b",
+        "a\nb",
+        "a\0b",
+        " a",
+        "a ",
+        "a\u{202e}b",
+        "a\u{200b}",
+        &long,
+    ];
+    for title in bad {
+        let error = PresetName::new(title).expect_err(title);
+        assert!(matches!(error, LibraryError::BadName { .. }), "{title:?}");
+    }
+    let factory = PresetName::new("factory:Deep Kick");
+    assert!(matches!(factory, Err(LibraryError::Factory { .. })));
+    let shelf = Shelf::new("names");
+    assert!(matches!(
+        shelf.library.read("../../song"),
+        Err(LibraryError::BadName { .. })
+    ));
+    shelf
+        .save(&"x".repeat(150), &gain(0.0))
+        .expect("the longest");
+}
+
+/// 新しい aoto のもの・壊れたもの・大きすぎるもの・ファイルでないものは、そういうものとして並び、頼まれても変わらない。
+#[test]
+fn unreadable_files_are_listed_as_such_and_never_touched() {
+    let shelf = Shelf::new("unreadable");
+    shelf.put(
+        "new.aotopreset",
+        br#"{"format":"aoto-preset","version":99}"#,
+    );
+    shelf.put("cut.aotopreset", &encode(&gain(1.0)).as_bytes()[..40]);
+    shelf.put("huge.aotopreset", &vec![b' '; 300 * 1024]);
+    shelf.put("bytes.aotopreset", &[0xff, 0xfe, 0]);
+    shelf.put("notes.txt", b"mine");
+    std::fs::create_dir(shelf.presets().join("dir.aotopreset")).expect("dir");
+    let outside = shelf.folder.dir.join("outside");
+    std::fs::write(&outside, encode(&gain(1.0))).expect("outside");
+    std::os::unix::fs::symlink(&outside, shelf.presets().join("link.aotopreset")).expect("link");
+    let before = visible(&shelf.presets());
+
+    let listing = shelf.library.list(&Progress::default()).expect("list");
+    let own = listing.entries.iter();
+    let own: Vec<_> = own
+        .filter(|entry| !entry.name.starts_with("factory:"))
+        .collect();
+    let names: Vec<_> = own.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["bytes", "cut", "dir", "huge", "link", "new"]);
+    for entry in own {
+        let newer = matches!(entry.preset, Err(PresetError::Newer(_)));
+        assert!(entry.preset.is_err() && newer == (entry.name == "new"));
+        let title = &entry.name;
+        let refused = [
+            shelf.delete_with(&Disk, title).map(drop),
+            shelf.rename_with(&Disk, title, "other"),
+            shelf.save_with(&Disk, title, &gain(1.0), true),
+            shelf.library.read(title).map(drop),
+        ];
+        for refused in refused {
+            assert!(
+                matches!(refused, Err(LibraryError::Unusable { .. })),
+                "{title}: {refused:?}"
+            );
+        }
+    }
+    assert_eq!(visible(&shelf.presets()), before);
+    assert!(outside.exists());
+}
+
+#[test]
+fn the_sound_goes_with_the_preset_and_comes_back_to_a_project() {
+    let shelf = Shelf::new("sound");
+    let preset = shelf.sampler(1);
+    shelf.save("one", &preset).expect("save");
+    shelf.save("two", &preset).expect("save");
+    assert_eq!(
+        visible(&shelf.sounds()).len(),
+        1,
+        "the same sound is kept once"
+    );
+    // プロジェクトがなくなっても、音はライブラリにある。
+    std::fs::remove_dir_all(shelf.folder.dir.join("song.aoto.assets")).expect("remove");
+    let sound = preset.sound().expect("sound");
+    let progress = Progress::default();
+    let to = AssetFolder::of_project(&shelf.folder.dir.join("other.aoto")).expect("folder");
+    let (source, ready) = shelf
+        .library
+        .lend(task(Disk, &progress), sound, &to)
+        .expect("lend");
+    ready.commit(&to).expect("commit");
+    assert_eq!(&source, sound);
+    let copied = visible(&shelf.folder.dir.join("other.aoto.assets"));
+    assert_eq!(copied, visible(&shelf.sounds()));
+
+    // 使うプリセットが残っているあいだは、使われていない音とは言わない。どちらでも、消しはしない。
+    let first = shelf.delete_with(&Disk, "one").expect("delete");
+    assert_eq!(first.unused_sound, None);
+    let last = shelf.delete_with(&Disk, "two").expect("delete");
+    let (file, bytes) = last.unused_sound.expect("unused");
+    assert_eq!(visible(&shelf.sounds())[0].0, file);
+    assert_eq!(bytes, sound.content.bytes());
+}
+
+#[test]
+fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
+    let shelf = Shelf::new("lost");
+    let preset = shelf.sampler(1);
+    let assets = shelf.folder.dir.join("song.aoto.assets");
+    shelf.save("one", &preset).expect("save");
+    let no_sound = |error: LibraryError| {
+        assert!(
+            matches!(
+                &error,
+                LibraryError::File(FileError::Asset(AssetError::NoSound { .. }))
+            ),
+            "{error}"
+        );
+    };
+    let sound = preset.sound().expect("sound");
+    let file = shelf
+        .sounds()
+        .join(aoto_core::asset_file_name(&sound.content));
+    let whole = std::fs::read(&file).expect("read");
+    let mut changed = whole.clone();
+    *changed.last_mut().expect("byte") ^= 1;
+    std::fs::write(&file, &changed).expect("change");
+    let progress = Progress::default();
+    let lend = || {
+        shelf
+            .library
+            .lend(task(Disk, &progress), sound, &shelf.assets())
+    };
+    no_sound(lend().map(drop).expect_err("changed"));
+    // 保存し直すと、書き換えられた音は消さずによけて、正しい音に戻る。
+    shelf
+        .save_with(&Disk, "one", &preset, true)
+        .expect("save again");
+    assert_eq!(std::fs::read(&file).expect("read"), whole);
+    std::fs::remove_file(&file).expect("remove");
+    no_sound(lend().map(drop).expect_err("missing"));
+    let listing = shelf.library.list(&Progress::default()).expect("list");
+    let entry = listing.entries.iter().find(|entry| entry.name == "one");
+    assert!(entry.expect("listed").sound_missing);
+    // プロジェクト側にもなければ、保存も断る。前のプリセットはそのまま。
+    std::fs::remove_dir_all(&assets).expect("remove");
+    no_sound(shelf.save("three", &preset).expect_err("no sound to keep"));
+    assert_eq!(shelf.names(), ["one"]);
+}
+
+/// 保存のどの操作で止まっても・失敗しても、前の中身か新しい中身。続けてもう 1 度頼めば通る。
+#[test]
+fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
+    let trial = |title: &str| {
+        let shelf = Shelf::new(title);
+        let old = shelf.sampler(1);
+        shelf.save("p", &old).expect("save");
+        let new = shelf.sampler(2);
+        (shelf, old, new)
+    };
+    let (shelf, _, new) = trial("count");
+    let files = Faulty::new(Fault::None);
+    shelf.save_with(&files, "p", &new, true).expect("save");
+    let steps = files.log();
+    let writes = steps.iter().filter(|op| **op == Op::Rename).count();
+    assert!(writes >= 2, "a sound and a preset: {steps:?}");
+    for at in 0..steps.len() {
+        let faults = [
+            Fault::Fail { at, after: false },
+            Fault::Fail { at, after: true },
+            Fault::Crash { at, after: false },
+            Fault::Crash { at, after: true },
+            Fault::Full { at },
+        ];
+        for fault in faults {
+            let (shelf, old, new) = trial("crash");
+            let outcome = shelf.save_with(&Faulty::new(fault), "p", &new, true);
+            let now = shelf.library.read("p").expect("whole");
+            match &outcome {
+                Ok(()) => assert_eq!(now, new, "{fault:?}"),
+                Err(error) if error.is_done() => assert_eq!(now, new, "{fault:?}: {error}"),
+                Err(_) => assert!(now == old || now == new, "{fault:?}"),
+            }
+            if now == new && matches!(fault, Fault::Fail { .. } | Fault::Full { .. }) {
+                let said = outcome.as_ref().err().is_none_or(LibraryError::is_done);
+                assert!(said, "{fault:?} changed the preset and said {outcome:?}");
+            }
+            // どちらでも、読めるプリセットの音は、名前どおりの中身である。
+            let sound = now.sound().expect("sound");
+            let progress = Progress::default();
+            let lent = shelf
+                .library
+                .lend(task(Disk, &progress), sound, &shelf.assets());
+            assert!(lent.is_ok(), "{fault:?}");
+            shelf
+                .save_with(&Disk, "p", &new, true)
+                .unwrap_or_else(|error| panic!("{fault:?}: {error}"));
+            assert_eq!(shelf.library.read("p").expect("read"), new);
+        }
+    }
+}
+
+#[test]
+fn a_rename_or_delete_that_stops_anywhere_keeps_the_preset_or_is_done() {
+    for renaming in [true, false] {
+        let act = |shelf: &Shelf, files: &Faulty| {
+            if renaming {
+                shelf.rename_with(files, "p", "q")
+            } else {
+                shelf.delete_with(files, "p").map(drop)
+            }
+        };
+        let done: &[&str] = if renaming { &["q"] } else { &[] };
+        let counted = Shelf::new("count");
+        counted.save("p", &gain(1.0)).expect("save");
+        let files = Faulty::new(Fault::None);
+        act(&counted, &files).expect("act");
+        for at in 0..files.log().len() {
+            for after in [false, true] {
+                for fault in [Fault::Fail { at, after }, Fault::Crash { at, after }] {
+                    let shelf = Shelf::new("stop");
+                    shelf.save("p", &gain(1.0)).expect("save");
+                    let outcome = act(&shelf, &Faulty::new(fault));
+                    let names = shelf.names();
+                    let is_done = outcome.as_ref().err().is_none_or(LibraryError::is_done);
+                    if is_done {
+                        assert_eq!(names, done, "{fault:?}: {outcome:?}");
+                    } else if !(after && matches!(fault, Fault::Crash { .. })) {
+                        assert_eq!(names, ["p"], "{fault:?}: {outcome:?}");
+                    }
+                    for title in names {
+                        assert_eq!(shelf.library.read(&title).expect("read"), gain(1.0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 同じ名前を同時に保存すると、1 つだけが通り、ほかは「もうある」と断られる。ファイルは、通ったものの中身。
+#[test]
+fn of_two_writers_of_one_name_exactly_one_wins() {
+    for round in 0..20 {
+        let shelf = Shelf::new("race");
+        let gate = Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let run = |title: &'static str, db: f32| {
+                let (shelf, gate) = (&shelf, &gate);
+                scope.spawn(move || {
+                    gate.wait();
+                    shelf.save(title, &gain(db)).map(|()| (title, db))
+                })
+            };
+            let second = if round % 2 == 0 { "same" } else { "SAME" };
+            [run("same", 1.0), run(second, 2.0)].map(|thread| thread.join().expect("join"))
+        });
+        let won: Vec<_> = results.iter().flatten().collect();
+        let [(title, db)] = won[..] else {
+            panic!("exactly one wins: {results:?}");
+        };
+        let lost = results.iter().find_map(|result| result.as_ref().err());
+        assert!(matches!(lost, Some(LibraryError::Taken { .. })), "{lost:?}");
+        assert_eq!(shelf.library.read(title).expect("read"), gain(*db));
+        assert_eq!(shelf.names().len(), 1);
+    }
+}
+
+#[test]
+fn a_cancelled_task_writes_nothing() {
+    let shelf = Shelf::new("cancel");
+    shelf.save("p", &gain(1.0)).expect("save");
+    let progress = Progress::default();
+    progress.cancel();
+    let library = &shelf.library;
+    let cancelled = [
+        library.save(task(Disk, &progress), &name("q"), &gain(2.0), false, None),
+        library.retitle(task(Disk, &progress), &name("p"), &name("q")),
+        library.delete(task(Disk, &progress), &name("p")).map(drop),
+        library.list(&progress).map(drop),
+    ];
+    for outcome in cancelled {
+        assert!(
+            matches!(outcome, Err(LibraryError::Cancelled)),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(shelf.names(), ["p"]);
+}
+
+#[test]
+fn the_folder_is_chosen_by_the_setting_and_an_unreadable_setting_stops_everything() {
+    let folder = Folder::new("home");
+    let setting = folder.dir.join("app/library.json");
+    let default = folder.dir.join("aoto");
+    let home = LibraryHome::chosen_in(setting.clone(), default.clone());
+    assert_eq!(home.library().expect("default").path(), default);
+    assert!(!default.exists());
+    let progress = Progress::default();
+    let files = task(Disk, &progress);
+    let other = folder.dir.join("elsewhere");
+    let chosen = home.choose(&files, Some(&other)).expect("choose");
+    assert_eq!(chosen.path(), other);
+    assert_eq!(home.library().expect("read").path(), other);
+    let bad = [
+        PathBuf::from("relative"),
+        folder.dir.join("no/such/parent"),
+        setting.clone(),
+        PathBuf::from("/"),
+    ];
+    for (path, refused) in bad.iter().zip([true, true, true, false]) {
+        let outcome = home.choose(&files, Some(path));
+        assert_eq!(outcome.is_err(), refused, "{}: {outcome:?}", path.display());
+    }
+    home.choose(&files, None).expect("back to the default");
+    assert_eq!(home.library().expect("read").path(), default);
+    for text in [
+        "",
+        "{}",
+        r#"{"format":"aoto-library","version":2}"#,
+        r#"{"format":"aoto-library","version":1,"folder":"relative"}"#,
+        r#"{"format":"aoto-library","version":1,"folder":3}"#,
+    ] {
+        std::fs::write(&setting, text).expect("write");
+        assert!(
+            matches!(home.library(), Err(LibraryError::Setting { .. })),
+            "{text}"
+        );
+        assert!(home.choose(&files, None).is_err(), "{text}");
+        assert_eq!(std::fs::read_to_string(&setting).expect("read"), text);
+    }
+    let forced = LibraryHome::at(default.clone());
+    assert!(matches!(
+        forced.choose(&files, None),
+        Err(LibraryError::Forced)
+    ));
+}
+
+#[test]
+fn the_environment_decides_where_the_library_is() {
+    let home = |forced: Option<&str>, home: Option<&str>| {
+        LibraryHome::from_env(forced.map(Into::into), home.map(Into::into))
+    };
+    assert_eq!(
+        home(Some("/lib"), Some("/home")),
+        Ok(LibraryHome::at("/lib".into()))
+    );
+    assert_eq!(
+        home(None, Some("/home")),
+        Ok(LibraryHome::chosen_in(
+            "/home/Library/Application Support/dev.aoto.app/library.json".into(),
+            "/home/Music/aoto".into(),
+        ))
+    );
+    for wrong in [
+        home(Some("lib"), Some("/home")),
+        home(None, Some("me")),
+        home(None, None),
+    ] {
+        assert!(wrong.is_err());
+    }
+}

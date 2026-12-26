@@ -1,0 +1,2 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[
+{"kind":"delay","bypassed":false,"params":{"delay_sync":"1/8d","delay_mode":"ping_pong","delay_feedback":0.65,"delay_low_cut_hz":250.0,"delay_high_cut_hz":3000.0,"delay_mix":0.35}}]}}
