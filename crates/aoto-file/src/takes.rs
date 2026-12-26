@@ -54,7 +54,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dir::{ours_alone, Dir, Found, Look, Taken};
 use crate::recovery::line;
-use crate::{removal, Files};
+use crate::{removal, Files, Progress};
 
 /// 復旧用のフォルダの中での名前。
 const FOLDER: &str = "takes";
@@ -233,8 +233,16 @@ pub enum TakeError {
     AlreadyPublished { name: String, place: Published },
     #[error("take {name} is being thrown away. Nothing was changed")]
     Abandoned { name: String },
-    #[error("take {name} is not the one that was read: another take has its name now")]
-    Replaced { name: String },
+    /// aoto が作ったのではないものが、テイクのフォルダにある。何も消していない。
+    #[error("take {name} was not thrown away: {} is not a file of aoto. Move it away, then discard the take again. Nothing was changed", path.display())]
+    Foreign { name: String, path: PathBuf },
+    /// **捨てると決めたあと** (書き留めたか、消し始めたか) の失敗。テイクは、もう使えない。
+    #[error("take {name} was thrown away, but clearing its folder did not finish ({}: {source}). Discard it again to finish", path.display())]
+    Unfinished {
+        name: String,
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl TakeError {
@@ -284,6 +292,70 @@ impl Owned {
             .write(&mut file, format!("\n{encoded}").as_bytes())
             .map_err(io())?;
         files.sync(&file).map_err(io())
+    }
+}
+
+/// 取り込むために押さえたテイク ([`Takes::hold`])。持っているあいだ、捨てることも、行き先を変えることも、ほかの誰にもできない。
+/// だから、記録を読むのは押さえたときの 1 度だけで、確定するときに「読んだときと同じものか」を確かめ直さなくてよい。
+#[derive(Debug)]
+pub struct Hold {
+    owned: Owned,
+    take: Stored,
+}
+
+impl Hold {
+    #[must_use]
+    pub const fn take(&self) -> &Stored {
+        &self.take
+    }
+
+    /// 使えるところの音を開く。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき。
+    pub fn sound(&self) -> Result<Sound, TakeError> {
+        let (dir, take, audio) = (&self.owned.dir, &self.take, OsStr::new(AUDIO));
+        match dir
+            .find(audio, None)
+            .map_err(TakeError::io(dir.shown(audio)))?
+        {
+            Found::File(file, _) => Ok(Sound {
+                file,
+                channels: take.about.channels,
+                rate: take.about.sample_rate,
+                frames: take.frames,
+            }),
+            Found::Missing | Found::Other(_) => Err(TakeError::Damaged {
+                name: take.name.clone(),
+                problem: "its audio is missing".to_owned(),
+            }),
+        }
+    }
+
+    /// プロジェクトに入ったと書き留めて、手放す。音は残す。もう同じところに入っていれば、何もしない。
+    ///
+    /// # Errors
+    ///
+    /// 書けないとき、別のところに入っているとき。
+    pub fn published(
+        self,
+        files: &(impl Files + ?Sized),
+        document: &str,
+        clip: u64,
+    ) -> Result<(), TakeError> {
+        let place = Published {
+            document: document.to_owned(),
+            clip,
+        };
+        match self.take.published {
+            Some(before) if before == place => Ok(()),
+            Some(place) => Err(TakeError::AlreadyPublished {
+                name: self.take.name,
+                place,
+            }),
+            None => self.owned.mark(files, &Line::Published(place)),
+        }
     }
 }
 
@@ -370,14 +442,17 @@ impl Takes {
         })
     }
 
-    /// 置いてあるもの全部。何も変えない。
+    /// 置いてあるもの全部。何も変えない。記録をすべて読むので、時間がかかる。
     ///
     /// # Errors
     ///
-    /// フォルダを読めないとき。テイク 1 つが読めないことは、失敗にしない ([`Listing::unreadable`])。
-    pub fn list(&self) -> std::io::Result<Listing> {
+    /// フォルダを読めないとき、やめると言われたとき。テイク 1 つが読めないことは、失敗にしない ([`Listing::unreadable`])。
+    pub fn list(&self, progress: &Progress) -> std::io::Result<Listing> {
         let mut listing = Listing::default();
         for name in self.dir.names()? {
+            if progress.is_cancelled() {
+                return Err(std::io::Error::other("cancelled"));
+            }
             let Some(name) = name.to_str().filter(|name| is_name(name)) else {
                 continue;
             };
@@ -494,82 +569,67 @@ impl Takes {
         })
     }
 
-    /// テイクの、使えるところの音を開く。
-    ///
-    /// # Errors
-    ///
-    /// 読めないとき。読んだあとで捨てられて、同じ名前の別のテイクができていたとき。
-    pub fn sound(&self, take: &Stored) -> Result<Sound, TakeError> {
-        let dir = self.enter(&take.name)?;
-        if Self::read_in(&dir, &take.name)?.about != take.about {
-            return Err(TakeError::Replaced {
-                name: take.name.clone(),
-            });
-        }
-        let audio = OsStr::new(AUDIO);
-        match dir
-            .find(audio, None)
-            .map_err(TakeError::io(dir.shown(audio)))?
-        {
-            Found::File(file, _) => Ok(Sound {
-                file,
-                channels: take.about.channels,
-                rate: take.about.sample_rate,
-                frames: take.frames,
-            }),
-            Found::Missing | Found::Other(_) => Err(TakeError::Damaged {
-                name: take.name.clone(),
-                problem: "its audio is missing".to_owned(),
-            }),
-        }
-    }
-
     fn own(&self, name: &str) -> Result<Owned, TakeError> {
         Owned::claim(name, self.enter(name)?)
     }
 
-    /// プロジェクトに入ったと書き留める。音は残す。もう同じところに入っていれば、何もしない。
+    /// 取り込むために、テイクを押さえて、記録を読む。長い記録では時間がかかる。
     ///
     /// # Errors
     ///
-    /// 書けないとき、まだ書いている人がいるとき、別のところに入っているとき、捨てる途中のとき。
-    pub fn published(
-        &self,
-        files: &(impl Files + ?Sized),
-        name: &str,
-        document: &str,
-        clip: u64,
-    ) -> Result<(), TakeError> {
+    /// ないとき、記録が読めないとき、まだ書いている人がいるとき、捨てる途中のとき。
+    pub fn hold(&self, name: &str) -> Result<Hold, TakeError> {
         let owned = self.own(name)?;
-        let place = Published {
-            document: document.to_owned(),
-            clip,
-        };
         let take = Self::read_in(&owned.dir, name)?;
-        let name = take.name;
         if take.state == TakeState::Abandoned {
-            return Err(TakeError::Abandoned { name });
+            return Err(TakeError::Abandoned { name: take.name });
         }
-        match take.published {
-            Some(before) if before == place => Ok(()),
-            Some(place) => Err(TakeError::AlreadyPublished { name, place }),
-            None => owned.mark(files, &Line::Published(place)),
-        }
+        Ok(Hold { owned, take })
     }
 
-    /// 頼まれたテイクを捨てる: 捨てると書き留めてから、消す。途中で止まったら、捨てる途中 ([`TakeState::Abandoned`]) として残る。
+    /// 頼まれたテイクを捨てる。先に見て (消してよいものだけか)、捨てると書き留めて、消す。
+    ///
+    /// 書き留めたあとの失敗は、断りではない ([`TakeError::Unfinished`]): テイクはもう使えず、もう 1 度頼むと続きから片づく。
     ///
     /// # Errors
     ///
-    /// ないとき、消せないとき、まだ書いている人がいるとき。
+    /// 何も変えずに断るのは、ないとき、まだ書いている人がいるとき、aoto のものでないものがあるとき、書き留められないとき。
     pub fn discard(&self, files: &(impl Files + ?Sized), name: &str) -> Result<(), TakeError> {
         let owned = self.own(name)?;
+        removal::may_take(&owned.dir).map_err(|(part, source)| {
+            let path = part.map_or_else(
+                || owned.dir.path().to_owned(),
+                |part| owned.dir.shown(&part),
+            );
+            match source {
+                Some(source) => TakeError::Io { path, source },
+                None => TakeError::Foreign {
+                    name: name.to_owned(),
+                    path,
+                },
+            }
+        })?;
+        let unfinished = |source| TakeError::Unfinished {
+            name: name.to_owned(),
+            path: owned.dir.path().to_owned(),
+            source,
+        };
         if matches!(owned.dir.look(OsStr::new(LOG)), Ok(Look::File(_))) {
-            owned.mark(files, &Line::Abandoned {})?;
+            if let Err(error) = owned.mark(files, &Line::Abandoned {}) {
+                // 行は書けて、届かせられなかっただけかもしれない。
+                let read = Self::read_in(&owned.dir, name);
+                return Err(match (read, error) {
+                    (Ok(take), TakeError::Io { source, .. })
+                        if take.state == TakeState::Abandoned =>
+                    {
+                        unfinished(source)
+                    }
+                    (_, error) => error,
+                });
+            }
         }
-        let io = || TakeError::io(owned.dir.path().to_owned());
-        removal::take(files, &self.dir, OsStr::new(name), &owned.dir).map_err(io())?;
-        files.sync_dir(&self.dir).map_err(io())
+        removal::take(files, &self.dir, OsStr::new(name), &owned.dir).map_err(unfinished)?;
+        files.sync_dir(&self.dir).map_err(unfinished)
     }
 }
 
@@ -749,5 +809,38 @@ impl<F: Files> Writing<F> {
         }))?;
         let io = TakeError::io(self.shown.join(LOG));
         self.files.sync(&self.log).map_err(io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sound;
+    use crate::assets::{prepare_take, Task};
+    use crate::{AssetFolder, Disk, Held, Progress, LOCK_WAIT};
+
+    #[test]
+    fn a_take_longer_than_an_asset_is_refused_before_anything_is_copied() {
+        let dir = std::env::temp_dir().join(format!("aoto-take-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let audio = dir.join("audio.pcm");
+        std::fs::write(&audio, [0; 64]).expect("write");
+        let sound = Sound {
+            file: std::fs::File::open(&audio).expect("open"),
+            channels: 2,
+            rate: 48_000,
+            frames: aoto_core::MAX_ASSET_BYTES / 8,
+        };
+        let folder = AssetFolder::of_project(&dir.join("song.aoto")).expect("folder");
+        let progress = Progress::default();
+        let task = Task {
+            files: Disk,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let error = prepare_take(task, &folder, Held::default(), sound, "x.wav");
+        let error = error.map(drop).expect_err("too long");
+        assert!(error.to_string().contains("more than the limit"), "{error}");
+        assert!(!folder.path().exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -914,6 +914,7 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
                 sample_rate: Some(RateChoice::Hz(96_000)),
                 buffer: Some(BufferChoice::Frames(1)),
                 pair: None,
+                input: aoto_ipc::InputChange::default(),
             },
             AudioRefusalReason::UnsupportedBuffer,
         ),
@@ -1044,6 +1045,7 @@ fn settings_changed_while_stopped_are_validated_kept_and_used_by_the_next_start(
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(128)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     };
     let report = rig.set(chosen.clone()).expect("set");
     assert_eq!(report.status.state, AudioState::Stopped);
@@ -1130,6 +1132,7 @@ fn rapid_reconfiguration_ends_on_the_last_request_with_one_stream_and_nothing_le
             sample_rate: Some(RateChoice::Hz(rates[round % rates.len()])),
             buffer: Some(BufferChoice::Frames(64 << (round % 5))),
             pair: None,
+            input: aoto_ipc::InputChange::default(),
         };
         last = change.applied_to(&last);
         let report = rig.set(change).expect("set");
@@ -1806,6 +1809,7 @@ fn a_setting_survives_a_restart_of_the_app() {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     };
     let settings = {
         let rig = Rig::stopped(two_devices(), Preferences::at(path.clone()));
@@ -1980,6 +1984,7 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     })
     .expect("set");
     rig.set(pair("3/4")).expect("the pair");
@@ -2069,6 +2074,38 @@ fn the_callback_body_never_allocates_after_a_reconfiguration_or_a_recovery() {
     }
 }
 
+/// 入力だけの設定変更は、出力に触らない: 失われた出力を開き直しもしないし、動いている流れを止めもしない。設定は残る。
+#[test]
+fn changing_only_the_input_leaves_a_lost_or_running_output_as_it_is() {
+    let offset = |frames| AudioChange {
+        input: aoto_ipc::InputChange {
+            offset_frames: Some(frames),
+            ..aoto_ipc::InputChange::default()
+        },
+        ..AudioChange::default()
+    };
+    let rig = Rig::stopped(two_devices(), Preferences::nowhere());
+    rig.state.launch_audio();
+    for (lost, frames) in [(false, 480), (true, -480)] {
+        if lost {
+            rig.mock.set_channels("mock:a", 3);
+            rig.after(0);
+            rig.mock.unplug("mock:a");
+            rig.after(0);
+        }
+        let before = rig.status();
+        assert_eq!(before.state == AudioState::Running, !lost, "{before:?}");
+        let opened = rig.mock.opened();
+        let report = rig.set(offset(frames)).expect("set");
+        assert_eq!(report.outcome, Some(AudioOutcome::Applied));
+        assert_eq!(report.status.settings.input.offset_frames, frames);
+        assert_eq!(report.status.state, before.state);
+        assert_eq!(report.status.stream, before.stream);
+        assert_eq!(rig.mock.opened(), opened);
+        rig.assert_consistent();
+    }
+}
+
 // ---- どんな順でも ----
 
 /// 起きること 1 つ。
@@ -2133,6 +2170,7 @@ proptest! {
                 }
                 Step::Set(change) => {
                     let before = rig.status();
+                    let opened = rig.mock.opened();
                     let request = Request::audio_set(change.clone());
                     // 断った依頼は、何も変えない (状態も、番号も、開き直しの予定も)。
                     let answered = rig.ask(&request);
@@ -2144,6 +2182,7 @@ proptest! {
                         outcome: None,
                         status: before.clone(),
                         devices: None,
+                        inputs: None,
                         meters: None,
                     });
                     prop_assert_eq!(&report.status, &rig.status());
@@ -2151,8 +2190,17 @@ proptest! {
                         // (断られた。上で確かめてある。)
                     } else if report.outcome == Some(AudioOutcome::Applied) {
                         settings = change.applied_to(&settings);
-                        // 起動していて、設定が変わったなら、その設定で動いている。
-                        if launched && report.status.settings != before.settings {
+                        let output_changed = AudioSettings {
+                            input: before.settings.input.clone(),
+                            ..report.status.settings.clone()
+                        } != before.settings;
+                        if !output_changed {
+                            // 出力の設定が同じなら、出力に触らない: 動いていても、失われていても、そのまま。
+                            prop_assert_eq!(&report.status.state, &before.state);
+                            prop_assert_eq!(&report.status.stream, &before.stream);
+                            prop_assert_eq!(rig.mock.opened(), opened);
+                        } else if launched {
+                            // 起動していて、出力の設定が変わったなら、その設定で動いている。
                             prop_assert_eq!(report.status.state, AudioState::Running);
                         }
                     } else {
@@ -2287,6 +2335,7 @@ fn audio_scripts_text() -> String {
             sample_rate: Some(sample_rate),
             buffer: Some(buffer),
             pair: Some(pair.parse().expect("pair")),
+            input: aoto_ipc::InputChange::default(),
         })
     };
     // 既定の出力で動いている。サンプルレートを選び、デバイスを固定する。
@@ -2317,6 +2366,7 @@ fn audio_scripts_text() -> String {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     })
     .expect("fix");
     for _ in 0..3 {

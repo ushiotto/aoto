@@ -4,12 +4,17 @@ import type { AudioChange } from "../types";
 export const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 
 /** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256 --channels 3/4`)。 */
-export function audioWords({ device, sample_rate: rate, buffer, pair }: AudioChange): string[] {
+export function audioWords({ device, sample_rate: rate, buffer, pair, input = {} }: AudioChange): string[] {
   return [
     ...(device === undefined ? [] : ["--device", quote(device === "default" ? device : device.id)]),
     ...(rate === undefined ? [] : ["--sample-rate", rate === "default" ? rate : String(rate.hz)]),
     ...(buffer === undefined ? [] : ["--buffer", buffer === "default" ? buffer : String(buffer.frames)]),
     ...(pair === undefined ? [] : ["--channels", pair]),
+    ...(input.device === undefined
+      ? []
+      : ["--input", quote(input.device === "default" ? input.device : input.device.id)]),
+    ...(input.channels === undefined ? [] : ["--input-channels", input.channels]),
+    ...(input.offset_frames === undefined ? [] : ["--record-offset", String(input.offset_frames)]),
   ];
 }
 

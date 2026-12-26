@@ -457,7 +457,7 @@ fn the_device_callback_body_writes_silence_without_a_plan() {
 
     let silence = |renderer: &mut audio::Renderer| {
         let mut buffer = vec![1.0f32; 9_000 * 2];
-        assert_no_alloc(|| renderer.fill(&mut buffer, None));
+        assert_no_alloc(|| renderer.fill(&mut buffer, None, None));
         assert!(buffer.iter().all(|sample| sample.to_bits() == 0));
     };
     // まだ 1 つも届いていない。

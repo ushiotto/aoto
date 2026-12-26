@@ -135,6 +135,13 @@ impl Recorder {
         self.stopping = true;
     }
 
+    /// 頼みを忘れる。印は出さない: 受け取る側が、もういない。
+    pub(crate) const fn cancel(&mut self) {
+        self.order = None;
+        self.opened = None;
+        self.stopping = false;
+    }
+
     /// 頼まれていて、まだ終わっていないか。
     pub(crate) const fn is_active(&self) -> bool {
         self.order.is_some()

@@ -210,7 +210,8 @@ impl Place {
             wait: LOCK_WAIT,
             progress: &progress,
         };
-        let sound = takes.sound(&take).expect("sound");
+        let held = takes.hold(NAME).expect("hold");
+        let sound = held.sound().expect("sound");
         let (source, ready) =
             prepare_take(task, &folder, Held::default(), sound, "Voice.wav").expect("import");
         ready.commit(&folder).expect("commit");
@@ -242,7 +243,7 @@ fn a_take_reaches_the_project_folder_bit_for_bit() {
     let mut desk = Desk::new(&takes);
     assert_eq!(desk.run(0..START - BLOCK), State::Waiting);
     // 録り始めるまでは、何も作らない。
-    assert_eq!(takes.list().expect("list").bytes(), 0);
+    assert_eq!(takes.list(&Progress::default()).expect("list").bytes(), 0);
     assert_eq!(
         desk.run(START - BLOCK..END + 2 * u64::from(RATE)),
         State::Over

@@ -199,6 +199,146 @@ impl FromStr for BufferChoice {
     }
 }
 
+/// 録音する入力チャンネル。`1`・`2` … (モノラル) か、隣り合う 2 つの `1/2`・`2/3` … (ステレオ)。
+///
+/// JSON・CLI・設定ファイルとも、この書き方の文字列。デバイスにそのチャンネルがあるかは、録音を始めるときと、選ぶときに確かめる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
+#[serde(try_from = "String", into = "String")]
+pub struct InputChannels {
+    /// 最初の番号 (1 始まり)。
+    first: u16,
+    stereo: bool,
+}
+
+impl InputChannels {
+    /// 最初のチャンネルだけ。既定: 入力が 1 つしかないマイクでも使える。
+    pub const FIRST: Self = Self {
+        first: 1,
+        stereo: false,
+    };
+
+    /// フレームの中での、最初の位置 (0 始まり)。
+    #[must_use]
+    pub const fn offset(self) -> u16 {
+        self.first - 1
+    }
+
+    /// 録るチャンネルの数 (1 か 2)。
+    #[must_use]
+    pub const fn count(self) -> u16 {
+        if self.stereo {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// `channels` チャンネルのデバイスに、全部あるか。
+    #[must_use]
+    pub const fn is_on(self, channels: u16) -> bool {
+        self.offset() as u32 + self.count() as u32 <= channels as u32
+    }
+}
+
+impl Default for InputChannels {
+    fn default() -> Self {
+        Self::FIRST
+    }
+}
+
+impl fmt::Display for InputChannels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.first)?;
+        if self.stereo {
+            write!(f, "/{}", u32::from(self.first) + 1)?;
+        }
+        Ok(())
+    }
+}
+
+/// 入力チャンネルとして読めなかった。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" is not an input: write one channel, like 1, or two next to each other, like 1/2")]
+pub struct NotAnInput(String);
+
+impl FromStr for InputChannels {
+    type Err = NotAnInput;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (first, stereo) = text
+            .split_once('/')
+            .map_or((text, false), |(first, _)| (first, true));
+        first
+            .parse()
+            .ok()
+            .filter(|first| (1..u16::MAX).contains(first))
+            .map(|first| Self { first, stereo })
+            // 書き方は 1 通り ([`ChannelPair`] と同じ)。
+            .filter(|channels| channels.to_string() == text)
+            .ok_or_else(|| NotAnInput(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for InputChannels {
+    type Error = NotAnInput;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<InputChannels> for String {
+    fn from(channels: InputChannels) -> Self {
+        channels.to_string()
+    }
+}
+
+/// 録音に使う入力の設定。入力の流れが開くのは、録音のあいだだけ。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct InputSettings {
+    /// 入力デバイス。`default` は、録音を始めるときの、システムの既定の入力。
+    pub device: DeviceChoice,
+    pub channels: InputChannels,
+    /// デバイスの言う遅れだけでは残るずれの、手での直し (入力のフレーム)。正なら、録った音をそのぶん前に出す。
+    pub offset_frames: i32,
+}
+
+impl InputSettings {
+    /// ずらしの上限 (フレーム。どちらの向きも)。48 kHz で 1 秒: これより大きいずれは、デバイスの遅れではない。
+    pub const MAX_OFFSET_FRAMES: i32 = 48_000;
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// [`InputSettings`] のうち、変えるものだけ。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct InputChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub device: Option<DeviceChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub channels: Option<InputChannels>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub offset_frames: Option<i32>,
+}
+
+impl InputChange {
+    /// 何も変えないか。
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.device.is_none() && self.channels.is_none() && self.offset_frames.is_none()
+    }
+}
+
 /// 音声の設定 (選んだもの)。実際に開いているものは [`AudioStream`]。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -210,6 +350,10 @@ pub struct AudioSettings {
     /// 左右を出す、出力チャンネルの組。これが無い (組を選べる前の) 設定ファイルは、`1/2`。
     #[serde(default)]
     pub pair: ChannelPair,
+    /// 録音に使う入力。既定のままなら書かない: 選ばないうちは、前の aoto も設定ファイルを読める。
+    #[serde(default, skip_serializing_if = "InputSettings::is_default")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<InputSettings>", optional))]
+    pub input: InputSettings,
 }
 
 /// 設定のうち、変えるものだけ (`audio_set`)。書かなかった項目は、いまのまま。
@@ -230,6 +374,9 @@ pub struct AudioChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pair: Option<ChannelPair>,
+    #[serde(default, skip_serializing_if = "InputChange::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<InputChange>", optional))]
+    pub input: InputChange,
 }
 
 impl AudioChange {
@@ -240,6 +387,7 @@ impl AudioChange {
             && self.sample_rate.is_none()
             && self.buffer.is_none()
             && self.pair.is_none()
+            && self.input.is_empty()
     }
 
     /// `settings` に、この変更を当てたもの。
@@ -253,6 +401,12 @@ impl AudioChange {
             sample_rate: self.sample_rate.unwrap_or(settings.sample_rate),
             buffer: self.buffer.unwrap_or(settings.buffer),
             pair: self.pair.unwrap_or(settings.pair),
+            input: InputSettings {
+                device: (self.input.device.clone())
+                    .unwrap_or_else(|| settings.input.device.clone()),
+                channels: self.input.channels.unwrap_or(settings.input.channels),
+                offset_frames: (self.input.offset_frames).unwrap_or(settings.input.offset_frames),
+            },
         }
     }
 }
@@ -283,6 +437,19 @@ pub struct AudioDevice {
     pub sample_rates: Vec<u32>,
     /// 選べるバッファの大きさ。デバイスが言わなければ null (`default` だけが選べる)。
     pub buffer_frames: Option<BufferRange>,
+}
+
+/// 入力デバイス 1 つ (`audio_devices` の答え)。録るレートは、いつもデバイスのいまのレート。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct InputDevice {
+    /// `audio_set` の `input.device` に書く名前。
+    pub id: String,
+    pub name: String,
+    /// いま、システムの既定の入力か。
+    pub is_default: bool,
+    pub channels: u16,
+    pub sample_rate: u32,
 }
 
 /// 音声の流れが動いていない理由。
@@ -461,6 +628,10 @@ pub struct AudioReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub devices: Option<Vec<AudioDevice>>,
+    /// 入力デバイスの一覧。`audio_devices` への答えにだけ入る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub inputs: Option<Vec<InputDevice>>,
     /// いま出ている音の大きさ。`meters` への答えにだけ入る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -502,6 +673,18 @@ pub enum AudioRefusalReason {
     MidiUnavailable,
     /// `midi_send` のバイト列が、aoto の読む MIDI のメッセージの並びではない (1 つも流していない)。
     BadMidi,
+    /// 録音: 出力の流れが動いていない (曲の位置を決める時計がない)。
+    NotPlaying,
+    /// 録音: 前の録音の入力が、まだ閉じきっていない。
+    InputBusy,
+    /// 選んだ入力チャンネルが、その入力デバイスに無い。
+    UnsupportedInput,
+    /// 録音のずらしが、上限を超えている。
+    BadOffset,
+    /// OS が、aoto にマイクを使うことを許可していない。システム設定で許可してから、もう 1 度録音する。
+    PermissionDenied,
+    /// 録音の途中で、入力デバイスがいなくなったか、形が変わった。
+    InputLost,
     /// 音声の依頼に、文書の前提 (`expected_document` / `expected_revision`) が付いていた。音声の設定は文書の外に
     /// あるので、前提にできない (黙って読み飛ばさない)。
     Precondition,
@@ -509,6 +692,7 @@ pub enum AudioRefusalReason {
 
 /// 音声の依頼を断った。何も変わっていない (設定も、設定ファイルも。動いていた流れは、動いたまま)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[error("{message}")]
 pub struct AudioRefusal {
     pub reason: AudioRefusalReason,

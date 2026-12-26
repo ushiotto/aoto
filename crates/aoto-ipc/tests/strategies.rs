@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 28;
+const VARIANTS: usize = 34;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -48,6 +48,12 @@ fn index(request: &Request) -> usize {
         Request::MidiSend { .. } => 25,
         Request::MidiLearn { .. } => 26,
         Request::SampleOutline { .. } => 27,
+        Request::RecordStart { .. } => 28,
+        Request::RecordStop { .. } => 29,
+        Request::TakeList => 30,
+        Request::TakeRecover { .. } => 31,
+        Request::TakeDiscard { .. } => 32,
+        Request::TakeStatus { .. } => 33,
     }
 }
 
@@ -67,6 +73,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeStatus { .. }
+        | Request::TakeList
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -77,6 +85,10 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
+        | Request::RecordStart { expected, .. }
+        | Request::RecordStop { expected }
+        | Request::TakeRecover { expected, .. }
+        | Request::TakeDiscard { expected, .. }
         | Request::MidiLearn { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }

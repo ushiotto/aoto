@@ -9,6 +9,7 @@ import type { LeftBehind } from "./LeftBehind";
 import type { Playhead } from "./Playhead";
 import type { Project } from "./Project";
 import type { Protection } from "./Protection";
+import type { Recording } from "./Recording";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
 import type { Reduction } from "./Reduction";
@@ -20,6 +21,8 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
+import type { TakeList } from "./TakeList";
+import type { TakeResult } from "./TakeResult";
 
 /**
  * 画面が描くのに必要なものすべて。
@@ -150,4 +153,16 @@ job?: Job,
  * この依頼が始めた仕事。この答えの時点では、まだ何も変わっていない。結果は [`Request::JobStatus`] で尋ねる
  * (画面には [`JobChange`] が届く)。ほかの答えには無い。
  */
-started?: JobId, };
+started?: JobId, 
+/**
+ * 進んでいる録音。どの答えにも出る。なければ、項目ごと出ない。
+ */
+recording?: Recording, 
+/**
+ * このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
+ */
+take?: TakeResult, 
+/**
+ * `take_list` の答え。ほかの依頼への答えには無い。
+ */
+takes?: TakeList, };
