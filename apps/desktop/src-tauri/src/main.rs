@@ -9,6 +9,7 @@
 mod audio;
 mod audio_control;
 mod audio_devices;
+mod audio_input;
 #[cfg(test)]
 mod audio_tests;
 mod closing;
@@ -24,6 +25,9 @@ mod midi_devices;
 #[cfg(test)]
 mod midi_tests;
 mod preferences;
+mod recorder;
+#[cfg(test)]
+mod recorder_tests;
 #[cfg(test)]
 mod tests;
 
@@ -519,6 +523,7 @@ fn main() -> ExitCode {
             );
             let (state, works) = state.with_jobs();
             let (state, loads) = state.with_loads();
+            let (state, scribings) = state.with_recorder();
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();
@@ -528,6 +533,7 @@ fn main() -> ExitCode {
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
             jobs::keep_loading(handle.clone(), loads);
+            recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());

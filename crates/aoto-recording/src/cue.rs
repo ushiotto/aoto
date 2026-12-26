@@ -75,6 +75,11 @@ impl Cues {
         self.ring.pop().ok()
     }
 
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ring.is_empty()
+    }
+
     /// 境を落としたか。
     #[must_use]
     pub fn is_broken(&self) -> bool {

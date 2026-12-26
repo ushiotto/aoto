@@ -69,6 +69,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-file",
             "aoto-ipc",
             "aoto-pcm",
+            "aoto-recording",
             "thiserror",
         ],
     ),
@@ -95,6 +96,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-engine",
             "aoto-ipc",
             "aoto-pcm",
+            // 録音の、コールバックが持つ側と、書く側。
+            "aoto-recording",
             // MIDI の入力。届いたバイト列をそのまま渡し、抜けた知らせも届く。
             "coremidi",
             "cpal",

@@ -19,7 +19,7 @@ interface Handling {
  * 断りの種類ごとの反応。Rust の `aoto_ipc::FailureKind` に種類が増えると、ここで選ぶまで型が通らない。
  *
  * どの種類でも、依頼を自動では送り直さない (見ていた状態が違っていたのだから、同じ操作が同じ意味とは限らない)。
- * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`quitting`・`conflict`・`locked`・`not_durable`・`audio` と、仕事の `job_running`・`cancelled`・`no_such_job` だけ。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
+ * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`quitting`・`conflict`・`locked`・`not_durable`・`audio` と、仕事の `job_running`・`cancelled`・`no_such_job`、録音の `not_armed` から `no_such_take` まで。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
  * 画面が同じ通信を使うようになったときの反応を、ここで先に決めてある。
  */
 const HANDLING: Readonly<Record<FailureKind, Handling>> = {
@@ -42,13 +42,20 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   outcome_unknown: { reload: true, notice: "実行されたか分かりません。もう 1 度は実行せずに読み直しました" },
   not_durable: {
     reload: true,
-    notice: "実行されましたが、ディスクへの書き出しを確かめられませんでした。もう 1 度保存してください",
+    notice:
+      "実行されましたが、ディスクへの書き出しか片づけが、最後まで済んだと確かめられませんでした。保存なら、もう 1 度保存してください",
   },
   audio: { reload: false },
   // 仕事 (src/logic/jobs.ts)。どれも、何も変わっていない。
   job_running: { reload: false, notice: "別の仕事が進んでいるので、実行していません" },
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
+  // 録音 (いまは CLI だけが頼む)。どれも、何も変わっていない。
+  not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },
+  already_recording: { reload: false, notice: "もう録音しています。先に終えてください" },
+  not_recording: { reload: false, notice: "録音していません" },
+  take_in_use: { reload: false, notice: "そのテイクは、録音しているか、プロジェクトに入れている途中です" },
+  no_such_take: { reload: false, notice: "そのテイクはありません" },
   protocol_mismatch: { reload: false, notice: "アプリと版が合いません。aoto を更新してください" },
 };
 

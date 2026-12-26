@@ -2,6 +2,7 @@
 import type { AudioDevice } from "./AudioDevice";
 import type { AudioOutcome } from "./AudioOutcome";
 import type { AudioStatus } from "./AudioStatus";
+import type { InputDevice } from "./InputDevice";
 import type { Meters } from "./Meters";
 import type { MidiStatus } from "./MidiStatus";
 
@@ -17,6 +18,10 @@ outcome?: AudioOutcome, status: AudioStatus,
  * 出力デバイスの一覧。`audio_devices` への答えにだけ入る。
  */
 devices?: Array<AudioDevice>, 
+/**
+ * 入力デバイスの一覧。`audio_devices` への答えにだけ入る。
+ */
+inputs?: Array<InputDevice>, 
 /**
  * いま出ている音の大きさ。`meters` への答えにだけ入る。
  */

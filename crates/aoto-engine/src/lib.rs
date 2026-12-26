@@ -1142,6 +1142,11 @@ impl Engine {
         self.recorder.stop();
     }
 
+    /// 頼まれた録音を、印を出さずにやめる: 書く側が、もう終わっている。
+    pub const fn cancel_recording(&mut self) {
+        self.recorder.cancel();
+    }
+
     /// 頼まれた録音が、まだ終わっていないか。
     #[must_use]
     pub const fn is_recording(&self) -> bool {

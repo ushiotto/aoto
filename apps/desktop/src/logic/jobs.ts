@@ -101,6 +101,8 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   restore: "隔離した音声ファイルの復元",
   save: "音声ファイルごとの保存",
   recover: "作業の取り戻し",
+  take: "録音したテイクの取り込み",
+  takes: "録音したテイクの一覧",
 };
 
 const MIB = 1024 * 1024;

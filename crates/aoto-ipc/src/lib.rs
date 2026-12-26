@@ -37,6 +37,7 @@ mod meters;
 mod midi;
 mod playhead;
 mod recorded;
+mod recording;
 mod server;
 #[cfg(feature = "proptest")]
 pub mod strategies;
@@ -55,8 +56,8 @@ use serde::{Deserialize, Serialize};
 pub use audio::{
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, NotAPair,
-    RateChoice,
+    AudioStream, AudioWarning, BufferChoice, BufferRange, ChannelPair, DeviceChoice, InputChange,
+    InputChannels, InputDevice, InputSettings, NotAPair, NotAnInput, RateChoice,
 };
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
@@ -67,6 +68,10 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
+pub use recording::{
+    RecordState, Recording, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
+    UnreadableTake,
+};
 pub use server::{serve, serve_with, Reply, Server};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -306,6 +311,44 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// 入力の録音を始める ([`View::recording`])。**マイクを開くのは、この依頼だけ** (macOS は、初めてのとき、使ってよいかを尋ねる)。
+    /// 録った音は `slot` にクリップとして入る: 録音待ちにしたオーディオトラックの、空のスロット。
+    ///
+    /// 曲は動かさない。止まっていれば、動き出したフレームから録る。動いていれば、起動と同じ境界から。パンチが入っていれば、その窓だけ。
+    /// 録り終えると、取り込みと同じ仕事になる: アセットとクリップが 1 つの編集で入り、Undo 1 回で両方が戻る (音は置き場に残る)。
+    /// そのときスロットが空でなければ・トラックがなければ・別の文書になっていれば、**何も入れず、テイクを置き場に残す** ([`TakeFate::Kept`])。
+    RecordStart {
+        slot: SlotRef,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 録音を終える。次の起動の境界 (まだ始まっていなければ、すぐ) で終わり、クリップになる。答えたときには、まだ終わっていない。
+    /// 録音していなければ、断る。
+    RecordStop {
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 録音 `take` のいまを返す。何も変えない。進んでいるあいだは [`View::recording`] に、終わっていれば [`View::take`] に、
+    /// **その録音の**結果が載る (あとで別の録音が始まっても、終わっても)。覚えているのは最近のものだけで、知らない名前には
+    /// [`Failure::NoSuchTake`] と答える。
+    TakeStatus { take: String },
+    /// 置き場にあるテイクを並べる ([`View::takes`])。記録をすべて読むので、仕事になる ([`Request::AssetVerify`] と同じ)。
+    /// 何も変えない。
+    TakeList,
+    /// テイクを、空いているオーディオトラックのスロットにクリップとして入れる。仕事になる。録音が終わったときと同じ道で、
+    /// 途中で落ちたテイク・スロットが埋まっていたテイク・取り消したテイクも入れられる。
+    TakeRecover {
+        take: String,
+        slot: SlotRef,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// テイクを捨てる。**音がディスクから消え、戻せない** (プロジェクトに入ったクリップの音は、別に写してあるので残る)。
+    TakeDiscard {
+        take: String,
+        #[serde(flatten)]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -450,8 +493,9 @@ impl Request {
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
+            | Self::TakeStatus { .. }
             | Self::MidiStatus => RequestClass::Read,
-            Self::AssetVerify | Self::AssetUnused => RequestClass::Check,
+            Self::AssetVerify | Self::AssetUnused | Self::TakeList => RequestClass::Check,
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
@@ -472,6 +516,10 @@ impl Request {
             | Self::AssetPurge { .. }
             | Self::AssetRestore { .. }
             | Self::JobCancel { .. }
+            | Self::RecordStart { .. }
+            | Self::RecordStop { .. }
+            | Self::TakeRecover { .. }
+            | Self::TakeDiscard { .. }
             | Self::Quit { .. } => RequestClass::Document,
         }
     }
@@ -619,7 +667,7 @@ pub struct Answer {
 }
 
 /// 応答と CLI の出力のうち、音声ファイルのこと。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
     /// いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
@@ -647,6 +695,15 @@ pub struct AssetAnswer {
     /// 終わった仕事の結果なら、それがどの文書の、どの状態のものか ([`View::result_of`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_of: Option<Box<ResultOf>>,
+    /// 進んでいる録音 ([`View::recording`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<Recording>,
+    /// 最後に終わった録音の結果 ([`View::take`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<Box<TakeResult>>,
+    /// `take-list` の答え ([`View::takes`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Box<TakeList>>,
 }
 
 impl Answer {
@@ -679,6 +736,9 @@ impl From<&View> for AssetAnswer {
             left_behind: view.left_behind.clone(),
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
+            recording: view.recording.clone(),
+            take: view.take.clone(),
+            takes: view.takes.clone(),
         }
     }
 }
@@ -798,9 +858,9 @@ pub enum Failure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         found: Option<FileIdentity>,
     },
-    /// **依頼は実行された** (ファイルは置き換わった・記録は消えた) が、そのことをディスクに書き出せなかった。
-    /// 電源が切れると、元に戻るかもしれない。もう 1 度同じ依頼を送ると 2 度実行することになるので、送り直さない
-    /// (保存なら、もう 1 度保存すれば書き出しをやり直す)。アプリの状態は、ディスクにいまあるものと合っている。
+    /// **依頼は実行された** (ファイルは置き換わった・記録は消えた・テイクは捨てた) が、そのことをディスクに書き出せなかったか、
+    /// 片づけが途中で終わった。電源が切れると、元に戻るかもしれない。もう 1 度同じ依頼を送ると 2 度実行することになるので、
+    /// 送り直さない (保存なら、もう 1 度保存すれば書き出しをやり直す。テイクを捨てるのは、もう 1 度頼めば片づけが続く)。アプリの状態は、ディスクにいまあるものと合っている。
     #[error("{message}")]
     NotDurable { message: String },
     /// ほかの aoto がそのファイルを書き換えている最中で、待つ時間を過ぎた。状態もファイルも変わっていない。
@@ -816,6 +876,21 @@ pub enum Failure {
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
+    /// 録音を頼まれたトラックが、録音の対象ではない。何も変わっていない。
+    #[error("{message}")]
+    NotArmed { message: String },
+    /// もう録音している。先に終える (`record_stop`)。何も変わっていない。
+    #[error("{message}")]
+    AlreadyRecording { message: String },
+    /// 終える録音がない。何も変わっていない。
+    #[error("{message}")]
+    NotRecording { message: String },
+    /// そのテイクは、いま録っている・プロジェクトに入れている途中。何も変わっていない。
+    #[error("{message}")]
+    TakeInUse { message: String },
+    /// その名前のテイクを知らない (捨てた、ほかのもので埋まって忘れた、アプリが起動し直した)。何も変わっていない。
+    #[error("{message}")]
+    NoSuchTake { message: String },
     /// 音声の依頼を断った (知らないデバイス、受け付けないレート、など。`reason` が種類)。何も変わっていない。
     #[error("{message}")]
     Audio {
@@ -876,6 +951,11 @@ pub enum FailureKind {
     JobRunning,
     Cancelled,
     NoSuchJob,
+    NotArmed,
+    AlreadyRecording,
+    NotRecording,
+    TakeInUse,
+    NoSuchTake,
     Audio,
     ProtocolMismatch,
     AlreadyDone,
@@ -901,6 +981,11 @@ impl FailureKind {
             Self::JobRunning => "job_running",
             Self::Cancelled => "cancelled",
             Self::NoSuchJob => "no_such_job",
+            Self::NotArmed => "not_armed",
+            Self::AlreadyRecording => "already_recording",
+            Self::NotRecording => "not_recording",
+            Self::TakeInUse => "take_in_use",
+            Self::NoSuchTake => "no_such_take",
             Self::Audio => "audio",
             Self::ProtocolMismatch => "protocol_mismatch",
             Self::AlreadyDone => "already_done",
@@ -956,6 +1041,11 @@ impl Failure {
             Self::JobRunning { .. } => FailureKind::JobRunning,
             Self::Cancelled { .. } => FailureKind::Cancelled,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
+            Self::NotArmed { .. } => FailureKind::NotArmed,
+            Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
+            Self::NotRecording { .. } => FailureKind::NotRecording,
+            Self::TakeInUse { .. } => FailureKind::TakeInUse,
+            Self::NoSuchTake { .. } => FailureKind::NoSuchTake,
             Self::Audio { .. } => FailureKind::Audio,
             Self::ProtocolMismatch { .. } => FailureKind::ProtocolMismatch,
             Self::AlreadyDone { .. } => FailureKind::AlreadyDone,
@@ -983,6 +1073,11 @@ impl Failure {
             | Self::JobRunning { .. }
             | Self::Cancelled { .. }
             | Self::NoSuchJob { .. }
+            | Self::NotArmed { .. }
+            | Self::AlreadyRecording { .. }
+            | Self::NotRecording { .. }
+            | Self::TakeInUse { .. }
+            | Self::NoSuchTake { .. }
             | Self::Audio { .. }
             | Self::AlreadyDone { .. }
             | Self::OutcomeUnknown { .. } => true,
@@ -1136,7 +1231,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1500,6 +1595,18 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub started: Option<JobId>,
+    /// 進んでいる録音。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub recording: Option<Recording>,
+    /// このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub take: Option<Box<TakeResult>>,
+    /// `take_list` の答え。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub takes: Option<Box<TakeList>>,
 }
 
 /// アセット 1 つの、ディスクでの状態。

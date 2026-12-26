@@ -20,7 +20,7 @@ use aoto_file::recovery::{
     self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
-use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LeftFile};
+use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LeftFile, Takes};
 use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
 
 /// 記録のファイルの拡張子。
@@ -186,6 +186,11 @@ impl Recovery {
             used.extend(work.session.asset_contents());
         }
         Ok(used)
+    }
+
+    /// 録音したテイクの置き場。
+    pub(crate) fn takes(&self) -> std::io::Result<Takes> {
+        self.folder.takes(&*self.files)
     }
 
     fn file_of(&self, document: DocumentId) -> PathBuf {

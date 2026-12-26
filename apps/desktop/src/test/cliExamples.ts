@@ -1,5 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
+import { RECORDING } from "./cliRecording";
 import { CLIP_EXAMPLES } from "./clipExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
@@ -65,6 +66,7 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_restore", ...SEEN },
   { op: "asset_restore", folder: "quarantine-2026-12-25" },
   { op: "asset_collect", folder: "/tmp/old song.aoto.assets", ...SEEN },
+  ...RECORDING,
   // MIDI の入力 (CoreMIDI の ID は、負の数のことがある)。
   { op: "midi_status" },
   { op: "midi_set", inputs: "all" },

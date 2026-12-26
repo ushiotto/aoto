@@ -898,3 +898,43 @@ fn a_punch_that_ends_where_the_loop_starts_is_recorded_once() {
         [(BEAT, Some(1.0), None, Some(TakeEnd::PunchedOut))]
     );
 }
+
+/// 書く側が先に終わったら、頼みを忘れる。印は出さず、曲はそのまま鳴り、次の頼みは初めから数える。
+#[test]
+fn a_cancelled_order_leaves_no_edge_and_the_next_one_starts_afresh() {
+    let mut session = Session::default();
+    session.dispatch(&Command::TransportStart).expect("start");
+    let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let transport = session.runtime().transport();
+    let order = RecordOrder {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+        start: Grid::None,
+        stop: Grid::Bar,
+        punch: None,
+    };
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0; 200];
+    engine.record(order);
+    engine.render(&plan, &mut out);
+    assert_eq!(engine.record_edges().count(), 1);
+    engine.stop_recording();
+    engine.cancel_recording();
+    assert!(!engine.is_recording());
+    for _ in 0..1_000 {
+        engine.render(&plan, &mut out);
+        assert_eq!(engine.record_edges().count(), 0);
+    }
+    engine.record(order);
+    engine.render(&plan, &mut out);
+    let edges: Vec<_> = engine.record_edges().collect();
+    assert_eq!(edges.len(), 1);
+    assert!(edges[0].opened.is_some() && edges[0].closed.is_none());
+    // 前に頼んだ「終える」は、残っていない。
+    for _ in 0..1_000 {
+        engine.render(&plan, &mut out);
+        assert_eq!(engine.record_edges().count(), 0);
+    }
+}
