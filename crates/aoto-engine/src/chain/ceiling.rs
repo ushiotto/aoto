@@ -289,9 +289,6 @@ mod tests {
         plan.settings = changed.settings;
     }
 
-    /// 抜いた・バイパスしたデバイスが消えきるまで、最も長くて: 遅れ (1.5 ms) と 5 ms。
-    const FADES: u32 = 72 + 240;
-
     /// 末尾のリミッターが、いまのフレームで約束する天井。[`Rig`] の中は見ず、計画だけから決める。
     struct Promise {
         plan: DevicePlan,
@@ -300,9 +297,36 @@ mod tests {
         within: Smoothed,
         /// 末尾にいる割合。
         last: Smoothed,
-        /// 末尾に来てからのフレーム数。
-        since: u32,
+        /// リミッターを通ったばかりの音の限り。1 フレームに 1 つずつ。
+        lines: Vec<f64>,
     }
+
+    /// 聞く人への約束: 新しく末尾に来たリミッターは、5 ms たてば、どのサンプルも天井に収める。それまでは、天井が、鳴っていた大きさ
+    /// (`LOUDEST`) から、効き具合でまっすぐ下りる。ただし、その線に収まるのは、**リミッターを通るときの**音。うしろに、遅れのある
+    /// デバイスが抜けきらずに残っていれば、そこから出てくるのは、遅れたぶんだけ前に、まだ緩かった線を通った音で、抜けた割合だけ、
+    /// いま通った音に替わっている。
+    ///
+    /// `fades` は、いま抜けている途中の遅れのあるデバイスが、それぞれ何フレーム前から抜けているか。返すのは、`back` フレーム前に
+    /// 出てきた音の限り。
+    fn line_after(lines: &[f64], fades: &[usize], back: usize) -> f64 {
+        let Some((age, before)) = fades.split_last() else {
+            let at = lines.len().checked_sub(back + 1);
+            return at.map_or(LOUDEST, |at| lines[at]);
+        };
+        let now = line_after(lines, before, back);
+        let gone = age.saturating_sub(back) as f64 / LEAVES as f64;
+        if gone >= 1.0 {
+            return now;
+        }
+        let late = line_after(lines, before, back + LATE);
+        now.max((1.0 - gone) * late + gone * now)
+    }
+
+    /// 入れる音の、いちばん大きいところ (と、足し算の丸め)。
+    const LOUDEST: f64 = 1.0 + 1e-9;
+    /// 抜いたデバイスが消えるまで (5 ms) と、リミッターとコンプレッサーの遅れ (1.5 ms)。
+    const LEAVES: usize = 240;
+    const LATE: usize = 72;
 
     fn is_shut(gate: &Smoothed) -> bool {
         gate.current() <= 0.0 && !gate.ramping()
@@ -326,13 +350,13 @@ mod tests {
                 gate: Smoothed::at(plan.gate()),
                 within,
                 last: Smoothed::at(if last { 1.0 } else { 0.0 }),
-                since: 0,
+                lines: Vec::new(),
             }
         }
 
-        /// 末尾に来たばかりで、うしろにいたデバイスがまだ消えきらないうちに並べ替えると (`moved`)、効き始めは 1 からやり直し:
-        /// 前の並びの音は、まだ天井の外にある。
-        fn follow(&mut self, plan: DevicePlan, last: bool, moved: bool) {
+        /// 天井に収めきらないうちに、うしろに消えかけのデバイスがいる並びから並べ替えると (`astir`)、効き始めは 1 からやり直し:
+        /// 前の並びの音は、まだ天井の外にある。収めきっていれば、何があっても、収めたまま。
+        fn follow(&mut self, plan: DevicePlan, last: bool, astir: bool) {
             let rate = SampleRate::clamped(RATE);
             let top = Self::ceiling_of(&plan);
             if is_shut(&self.gate) {
@@ -342,10 +366,7 @@ mod tests {
                 self.ceiling.aim(top, ramp_frames(smoothing, rate));
             }
             self.gate.aim(plan.gate(), BYPASS.frames(rate));
-            if self.last.current() <= 0.0 && !self.last.ramping() {
-                self.since = 0;
-            }
-            if !last || (moved && self.last.ramping() && self.since < FADES) {
+            if !last || (astir && self.share() < 1.0) {
                 self.last = Smoothed::at(0.0);
             }
             if last {
@@ -354,8 +375,12 @@ mod tests {
             self.plan = plan;
         }
 
-        /// 1 フレーム進めて、効いている割合と天井。
-        fn next(&mut self) -> (f64, f64) {
+        fn share(&self) -> f64 {
+            self.gate.current() * self.within.current() * self.last.current()
+        }
+
+        /// 1 フレーム進めて、出てくる音の限り。`fades` は [`line_after`]。
+        fn next(&mut self, fades: &[usize]) -> f64 {
             self.gate.advance();
             if is_shut(&self.gate) {
                 self.ceiling.arrive();
@@ -364,9 +389,15 @@ mod tests {
             }
             self.within.advance();
             self.last.advance();
-            self.since += 1;
-            let share = self.gate.current() * self.within.current() * self.last.current();
-            (share, 10f64.powf(self.ceiling.current() / 20.0))
+            let share = self.share();
+            let limit = 10f64.powf(self.ceiling.current() / 20.0);
+            if share >= 1.0 {
+                // 効ききったら、うしろに何が残っていても、天井ちょうど。
+                self.lines.push(limit);
+                return limit;
+            }
+            self.lines.push((1.0 - share) * LOUDEST + share * limit);
+            line_after(&self.lines, fades, 0)
         }
     }
 
@@ -459,6 +490,11 @@ mod tests {
         let mut rig = Rig::new(RATE);
         let mut promises: Vec<Promise> = Vec::new();
         let mut count = 0u32;
+        // 抜いた、遅れのあるデバイスが、何フレーム前から抜けているか。
+        let mut fades: Vec<usize> = Vec::new();
+        // 抜いたデバイス (遅れのないものも) が、何フレーム前から抜けているかと、バイパスの途中。
+        let mut left: Vec<usize> = Vec::new();
+        let mut gates: Vec<(DevicePlan, Smoothed)> = Vec::new();
         let first = (Vec::new(), 1_000);
         for (step, (deeds, frames)) in std::iter::once(first).chain(plans).enumerate() {
             let before = now.clone();
@@ -472,12 +508,37 @@ mod tests {
             };
             let moved = shared(&before, &now) != shared(&now, &before);
             let last = last_of(&now);
+            // うしろに、消えかけのデバイスがいたか。抜いたものは、どこにいたかによらず、うしろにいたことにする。
+            let astir = |own: &DevicePlan| {
+                let behind = gates.iter().skip_while(|(plan, _)| plan.id != own.id);
+                let mut behind = behind.skip(1);
+                moved && (!left.is_empty() || behind.any(|(_, gate)| !is_shut(gate)))
+            };
             promises.retain(|own| now.iter().any(|plan| plan.id == own.plan.id));
             for plan in now.iter().filter(|plan| kind(plan) == DeviceKind::Limiter) {
                 let is_last = last == Some(plan.id.get());
                 match promises.iter_mut().find(|own| own.plan.id == plan.id) {
-                    Some(own) => own.follow(*plan, is_last, moved),
+                    Some(own) => own.follow(*plan, is_last, astir(plan)),
                     None => promises.push(Promise::new(*plan, step == 0, is_last)),
+                }
+            }
+            let old_gates = std::mem::take(&mut gates);
+            gates.extend(now.iter().map(|plan| {
+                let old = old_gates.iter().find(|(old, _)| old.id == plan.id);
+                let mut gate = old.map_or_else(|| Smoothed::at(plan.gate()), |(_, gate)| *gate);
+                gate.aim(plan.gate(), BYPASS.frames(SampleRate::clamped(RATE)));
+                (*plan, gate)
+            }));
+            if moved {
+                // 前の並びごと、いまの天井に収めてつなぐ: 抜けきらないデバイスは、もう、うしろにいない。
+                fades.clear();
+                left.clear();
+            } else {
+                for old in &before {
+                    if now.iter().all(|plan| plan.id != old.id) {
+                        left.push(0);
+                        fades.extend((kind(old) != DeviceKind::Gain).then_some(0));
+                    }
                 }
             }
             rig.settle(&now);
@@ -488,19 +549,18 @@ mod tests {
             });
             let mut heard: Vec<Frame> = sound.collect();
             rig.process(&mut heard);
-            let loudest = 1.0 + 1e-9;
             for (at, frame) in heard.iter().enumerate() {
+                for ages in [&mut fades, &mut left] {
+                    ages.iter_mut().for_each(|age| *age += 1);
+                    ages.retain(|age| *age < LEAVES);
+                }
+                gates.iter_mut().for_each(|(_, gate)| gate.advance());
                 for own in &mut promises {
-                    let (share, limit) = own.next();
-                    let bound = if share >= 1.0 {
-                        limit
-                    } else {
-                        (1.0 - share) * loudest + share * limit
-                    };
+                    let bound = own.next(&fades);
                     if last == Some(own.plan.id.get()) {
                         prop_assert!(
                             peak(*frame) <= bound,
-                            "{step} {at}: {frame:?} > {bound} ({share}) {deeds:?}"
+                            "{step} {at}: {frame:?} > {bound} {fades:?} {deeds:?}"
                         );
                     }
                 }
@@ -565,6 +625,28 @@ mod tests {
                 (vec![Deed::Append(DeviceKind::Gain, 0.0)], 400),
                 (vec![Deed::BypassLast], 60),
                 (vec![Deed::Move(0, 1)], 400),
+            ],
+            // 続けて並べ替えて、あとから始めたつなぎが、先に終わる。
+            vec![
+                (
+                    vec![Deed::Move(0, 7), Deed::Append(DeviceKind::Limiter, -14.0)],
+                    1,
+                ),
+                (vec![Deed::Move(3, 0), Deed::RemoveLast], 700),
+            ],
+            // 新しい末尾のリミッターの、うしろに残るデバイスのさらにうしろで、リミッターが 2 つ抜けていく。
+            vec![
+                (vec![Deed::Append(DeviceKind::Limiter, 0.0)], 1_000),
+                (
+                    vec![
+                        Deed::RemoveLast,
+                        Deed::RemoveLast,
+                        Deed::Insert(0, DeviceKind::Limiter, -30.0),
+                        Deed::Bypass(1),
+                        Deed::Bypass(2),
+                    ],
+                    700,
+                ),
             ],
         ];
         for script in scripts {
