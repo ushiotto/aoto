@@ -24,8 +24,9 @@ export const trackIn = (project: Project, { id }: Id): Track | undefined =>
 export const trackThere: Premise<{ track: Id }> = ({ track }, { now }) => trackIn(now, track) !== undefined;
 /** チェーンの持ち主: トラックか、マスター (いつもある)。 */
 type At = "master" | Id;
+export const hostIn = (project: Project, at: At) => findHost(project, hostIdOf(at));
 export const deviceThere: Premise<{ track: At; device: Id }> = ({ track, device }, { now }) =>
-  findHost(now, hostIdOf(track))?.devices.some(({ id }) => id === device.id) === true;
+  hostIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
 
 type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
 /** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */

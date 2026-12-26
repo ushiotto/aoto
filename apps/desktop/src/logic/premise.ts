@@ -14,6 +14,7 @@ import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import {
   type Between,
+  hostIn,
   trackIn,
   trackThere,
   deviceThere,
