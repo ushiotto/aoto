@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
+import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { eqDevice, saturatorDevice } from "../test/deviceFixtures";
 import { bus, fullChain, project, track } from "../test/fixtures";
-import { resetKnobs, stepKnob } from "./knobAction";
+import { resetKnobs, setKnob, settled, stepKnob } from "./knobAction";
 import { holding } from "./held";
-import { sendKey, type Owner } from "./owner";
+import { clipKey, sendKey, type Owner } from "./owner";
 import type { KnobParam } from "./chain";
 import { commandOf } from "../test/onlyCommand";
 
@@ -39,4 +40,16 @@ test("resetting gives the value a new device or send has", () => {
   // 数でない値と、もう無いもの。
   expect(reset(1006, "eq_low_cut")).toBeNull();
   expect(reset(sendKey(11, 20), "level_db")).toBeNull();
+});
+
+test("a value decided on a sound is not set on the one that replaced it; at the end there is just nothing to do", () => {
+  const playing = (asset: number) =>
+    project({ tracks: [loops([audioClip({ id: 51, asset })])], assets: [BREAK, { ...BREAK, id: 71 }] });
+  const louder = setKnob(holding(playing(70), clipKey(51)), "clip_gain_db", 3);
+  expect(settled(louder, playing(70)).setting?.values).toEqual([{ param: "clip_gain_db", value: 3 }]);
+  expect(settled(louder, playing(71))).toEqual({ setting: null, otherwise: null });
+  expect(settled(stepKnob(holding(song, sendKey(10, 21)), "level_db", 1, false), song)).toEqual({
+    setting: null,
+    otherwise: "nothing",
+  });
 });

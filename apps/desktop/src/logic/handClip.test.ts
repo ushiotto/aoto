@@ -5,7 +5,7 @@ import { project, view } from "../test/fixtures";
 import { passed, refused, stage } from "../test/handStage";
 import type { Asset, AudioClip, View } from "../types";
 import { CLIP_KNOBS } from "./chain";
-import { withHand } from "./hand";
+import { commandsNow, withHand } from "./hand";
 import { soundClipIn } from "./clips";
 import { clipKey } from "./owner";
 
@@ -122,4 +122,23 @@ test("a press that was made on another sound holds nothing", () => {
   const held = { owner: OWNER, sound: "another" };
   on({ kind: "press", grip: "a", held, params: ["clip_start"], pointer: [0] });
   expect(state.hand.drag).toBeNull();
+});
+
+test("a handle that goes away leaves the value that was already sent", () => {
+  const { on, press, move, audio, state } = open(at(2, LOOPED));
+  press("a", { owner: OWNER, params: ["clip_loop_start"] });
+  move("a", 0.1);
+  on({ kind: "gone", grip: "a" });
+  expect(state.sent).toHaveLength(1);
+  expect(audio()?.loop_span.start).toBe(16_800);
+});
+
+test("a waiting value is made into a command only for the sound it was made on", () => {
+  const { press, move, state } = open();
+  press("a", { owner: OWNER, params: ["clip_start"] });
+  move("a", 0.5);
+  const commands = state.sent.flatMap(({ edit }) =>
+    [at(3), at(3, { asset: 71 })].map((later) => commandsNow(state.hand, edit, later.project)),
+  );
+  expect(commands).toMatchObject([[{ type: "clip_set_start", frame: 24_000 }], null]);
 });

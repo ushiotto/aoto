@@ -72,6 +72,10 @@ test("when the panel with the focus goes away, the focus stays on the screen; el
   add.focus();
   changed(4, { project: song({}, null) });
   expect(document.activeElement).toBe(add);
+  // どこにもフォーカスが無いときも、欄は奪わない。
+  add.blur();
+  changed(5, { project: song() });
+  expect(document.activeElement).toBe(document.body);
 });
 
 test("fades that cover the same part, longer than the region, are drawn once each and read within their range", async () => {
