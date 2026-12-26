@@ -792,3 +792,42 @@ fn removing_a_device_that_waited_for_a_late_key_is_no_fault() {
         player.play(session, 2_000);
     }
 }
+
+/// マスターのデバイスの状態は、計画が替わっても続く: 1 つの計画で続けて鳴らしても、1 フレームごとに中身の同じ計画へ替えても、
+/// 途中で鍵をつないでも、音は 1 ビットも違わない。トラックのデバイスも同じ (ノートのデバイスのあるなしによらない)。
+#[test]
+fn the_devices_of_the_master_go_on_when_the_plan_changes() {
+    let kinds = [
+        DeviceKind::Compressor,
+        DeviceKind::Limiter,
+        DeviceKind::Delay,
+        DeviceKind::Filter,
+    ];
+    for (kind, notes) in kinds
+        .into_iter()
+        .flat_map(|kind| [(kind, false), (kind, true)])
+    {
+        for (host, at) in [(Host::Master, 1), (HostRef::from(2usize), 2)] {
+            for waited in [1usize, 71, 72, 73, 200] {
+                let mut session = trio();
+                if notes {
+                    session = edited(&session, &[insert(1, 1, DeviceKind::Arpeggiator)]);
+                }
+                let (mut whole, mut cut) = (Player::new(), Player::new());
+                let mut steps = vec![(insert(host, at, kind), waited)];
+                if kind == DeviceKind::Compressor {
+                    steps.push((key(host, at, 1), 276));
+                }
+                for (command, frames) in steps {
+                    session = edited(&session, &[command]);
+                    let expected = whole.play(&session, frames);
+                    let heard: Vec<f32> = (0..frames).flat_map(|_| cut.play(&session, 1)).collect();
+                    assert!(
+                        bits(&expected) == bits(&heard),
+                        "{kind:?} {host:?} {waited} (ノートのデバイス: {notes})"
+                    );
+                }
+            }
+        }
+    }
+}

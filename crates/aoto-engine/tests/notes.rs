@@ -24,9 +24,9 @@
 
 use aoto_core::{
     ArpStyle, BandSwitch, ChainPart, Clip, Command, DelaySync, Device, DeviceId, DeviceKind,
-    DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, Instrument, LaunchQuantize,
-    MidiMessage, NoteId, ParamId, ParamValue, Range, ScaleOutside, ScaleRoot, ScaleType, Session,
-    SongPosition, TICKS_PER_BEAT,
+    DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, HostRef, Instrument,
+    LaunchQuantize, MidiMessage, NoteId, ParamId, ParamValue, Range, ScaleOutside, ScaleRoot,
+    ScaleType, Session, SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::plan::{Planner, RenderPlan};
@@ -1412,6 +1412,32 @@ fn cut(
     out
 }
 
+/// 音を遅らせるデバイスを、マスターかトラックに足す・抜く・つなぐ: 計画の遅れが、鳴っているあいだに変わる。
+fn a_late_device() -> impl Strategy<Value = Command> {
+    let kinds = prop::sample::select(vec![DeviceKind::Compressor, DeviceKind::Limiter]);
+    // トラックでは、音源の後ろのどこか (そうでない位置は、断られる)。
+    let host = prop_oneof![
+        2 => Just((HostRef::Master, 1usize)),
+        1 => (2usize..9).prop_map(|at| (HostRef::from(1usize), at)),
+    ];
+    (host, kinds, 0u8..4).prop_map(|((track, at), kind, deed)| match deed {
+        0 | 1 => Command::DeviceInsert {
+            track,
+            position: at,
+            kind,
+        },
+        2 => Command::DeviceSetKey {
+            track,
+            device: at.into(),
+            source: Some(1.into()),
+        },
+        _ => Command::DeviceRemove {
+            track,
+            device: at.into(),
+        },
+    })
+}
+
 fn an_edit() -> impl Strategy<Value = Command> {
     let device = || (1usize..6).prop_map(Into::into);
     let own = || (1usize..6).prop_map(Into::into);
@@ -1446,6 +1472,7 @@ fn an_edit() -> impl Strategy<Value = Command> {
         2 => Just(Command::TransportStop),
         1 => any::<bool>().prop_map(arm),
         1 => any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
+        3 => a_late_device(),
     ]
 }
 

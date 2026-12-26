@@ -590,14 +590,17 @@ impl Engine {
             return false;
         };
         let index = plan.index();
-        for (own, (chain, flow)) in chains.iter_mut().zip(&mut flows).enumerate() {
-            let old = self.chains.iter_mut().zip(&mut self.flows);
-            let mut old = old.into_iter();
-            if let Some((old, before)) = old.find(|(old, _)| old.host() == chain.host()) {
+        for (own, chain) in chains.iter_mut().enumerate() {
+            let mut old = self.chains.iter_mut().enumerate();
+            let Some((before, old)) = old.find(|(_, old)| old.host() == chain.host()) else {
+                continue;
+            };
+            // ノートの流れがあるのは、トラックだけ (マスターのチェーンにはない)。
+            if let (Some(flow), Some(before)) = (flows.get_mut(own), self.flows.get_mut(before)) {
                 flow.follow(before);
-                let place = |id: TrackId| index.place(id).filter(|place| *place > own);
-                chain.follow(old, place, |id: DeviceId| index.cue(id));
             }
+            let place = |id: TrackId| index.place(id).filter(|place| *place > own);
+            chain.follow(old, place, |id: DeviceId| index.cue(id));
         }
         self.metronome.aim(plan.latency_frames());
         plan.racks().give_back((
