@@ -169,17 +169,20 @@ fn enveloped() -> Result<Session, BuildError> {
         position,
         kind,
     };
+    let demo = Session::demo();
+    let space = demo.project().tracks.len() + 1;
+    let send = format!("send_level/{space}");
     let mut commands = vec![
         Command::SceneLaunch { scene: 3.into() },
         Command::ReturnAdd {
             name: "Space".to_owned(),
         },
-        insert(5.into(), 1, DeviceKind::Reverb),
+        insert(space.into(), 1, DeviceKind::Reverb),
         insert(2.into(), 2, DeviceKind::Saturator),
         insert(3.into(), 6, DeviceKind::Eq),
         Command::SendSet {
             track: 2.into(),
-            to: 5.into(),
+            to: space.into(),
             level_db: -60.0,
         },
     ];
@@ -192,7 +195,7 @@ fn enveloped() -> Result<Session, BuildError> {
             "0:200 1:6000 1.5:300:hold 2:1200 4:200",
         ),
         (2, "track_mix/volume_db", "0:0 1.75:-6:hold 2:0"),
-        (2, "send_level/5", "0:-60 2:-6:hold 3.5:-60:hold"),
+        (2, send.as_str(), "0:-60 2:-6:hold 3.5:-60:hold"),
         (
             3,
             "device_param/3/crush_bits",
@@ -200,11 +203,11 @@ fn enveloped() -> Result<Session, BuildError> {
         ),
         (3, "device_param/6/eq_bell1_db", "0:-12 2:12"),
         (3, "track_mix/pan", "0:-1 1:1 2:-1"),
-        (4, "track_mix/volume_db", "0:-12 4:0"),
+        (5, "track_mix/volume_db", "0:-12 4:0"),
     ] {
         commands.push(envelope(track, 3, to, points)?);
     }
-    session(Session::demo(), &commands)
+    session(demo, &commands)
 }
 
 /// デモのドロップに、EQ とサチュレーターを挿したもの。EQ のバンドも、サチュレーターの形も、どれも 1 度は通る。

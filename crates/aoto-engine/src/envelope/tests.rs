@@ -427,7 +427,7 @@ fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
         clip: clip.id(),
         origin: origin.ticks(),
         length: clip.loop_length().ticks(),
-        elapsed: u64::try_from(song.ticks() as i64 - origin.ticks()).unwrap_or(0),
+        elapsed: u64::try_from(song.ticks().cast_signed() - origin.ticks()).unwrap_or(0),
     })
 }
 

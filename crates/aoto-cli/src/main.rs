@@ -691,19 +691,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             samples: sounds.states(),
         })?);
     }
-    let cut_clips = aoto_core::cut_clips(&shown.view.project);
-    let driven = if shown.view.runtime.transport().playing() {
-        let playing = shown.view.runtime.playing().into_iter();
-        let playing = playing.map(|own| (own.track, own.clip));
-        aoto_core::driven_values(&shown.view.project, playing)
-    } else {
-        Vec::new()
-    };
-    Ok(serde_json::to_string_pretty(&Answered {
-        shown,
-        cut_clips,
-        driven,
-    })?)
+    Ok(serde_json::to_string_pretty(&Answered::of(shown))?)
 }
 
 /// コマンドと `show` の結果。
@@ -717,6 +705,24 @@ struct Answered {
     /// 鳴らすことになっているクリップのエンベロープが動かす値と、そのあいだ聞こえない、つまみの値。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     driven: Vec<aoto_core::DrivenValue>,
+}
+
+impl Answered {
+    fn of(shown: Shown) -> Self {
+        let cut_clips = aoto_core::cut_clips(&shown.view.project);
+        let driven = if shown.view.runtime.transport().playing() {
+            let playing = shown.view.runtime.playing().into_iter();
+            let playing = playing.map(|own| (own.track, own.clip));
+            aoto_core::driven_values(&shown.view.project, playing)
+        } else {
+            Vec::new()
+        };
+        Self {
+            shown,
+            cut_clips,
+            driven,
+        }
+    }
 }
 
 /// 書き出しの結果。

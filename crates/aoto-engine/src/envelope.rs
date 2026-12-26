@@ -112,6 +112,10 @@ struct Segment {
 }
 
 impl Segment {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "f32 の 2 つの値のあいだにあるので、あふれない"
+    )]
     fn at(&self, tick: u64) -> ParamValue {
         let (Some(start), true) = (self.value.number(), self.shape != Shape::Hold) else {
             return self.value;

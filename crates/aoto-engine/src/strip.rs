@@ -162,12 +162,12 @@ impl Strip {
         let gate = if plan.audible { 1.0 } else { 0.0 };
         if self.live {
             // エンベロープが動かしている値は、つまみでは動かない。
-            let [volume, pan] = &self.faders;
+            let [volume, side] = &self.faders;
             if !volume.is_driven() {
                 self.volume_db
                     .aim(plan.volume_db, frames(MixParam::VolumeDb, rate));
             }
-            if !pan.is_driven() {
+            if !side.is_driven() {
                 self.pan.aim(plan.pan, frames(MixParam::Pan, rate));
             }
             self.gate.aim(gate, GATE.frames(rate));

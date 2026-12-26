@@ -1610,6 +1610,7 @@ fn played_sampler_notes_never_allocate_or_free() {
 #[test]
 fn moving_values_with_envelopes_never_allocates_or_frees() {
     let mut s = Session::demo();
+    let echo = s.project().tracks.len() + 1;
     let set = |to: &str, points: &str| Command::EnvelopeSet {
         track: 2.into(),
         scene: 3.into(),
@@ -1630,14 +1631,14 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
         insert(4, DeviceKind::Eq),
         Command::SendSet {
             track: 2.into(),
-            to: 5.into(),
+            to: echo.into(),
             level_db: -6.0,
         },
         set("device_param/2/sat_drive_db", "0:0 1:20"),
         set("device_param/3/lim_ceiling_db", "0:0 0.1:-9:hold 0.2:-3"),
         set("device_param/4/eq_bell1_db", "0:-18 1:18"),
         set("track_mix/volume_db", "0:0:hold 0.05:-9"),
-        set("send_level/5", "0:-60 0.5:0"),
+        set(&format!("send_level/{echo}"), "0:-60 0.5:0"),
         Command::SceneLaunch { scene: 3.into() },
     ];
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());

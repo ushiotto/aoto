@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 
 const SAMPLE: &str = include_str!("fixtures/v22-envelopes.aoto");
 
+/// ファイルの壊し方。
+type Damage = Box<dyn Fn(&mut Value)>;
+
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
 }
@@ -112,7 +115,7 @@ fn a_broken_envelope_is_refused() {
         own.expect("an envelope for it")
     };
     let cutoff = number("cutoff_hz");
-    let broken: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+    let broken: Vec<(&str, Damage)> = vec![
         (
             "must be between 20 and 20000",
             Box::new(move |list| {

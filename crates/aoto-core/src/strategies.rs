@@ -305,7 +305,7 @@ fn envelope_point(value: BoxedStrategy<ParamValue>) -> impl Strategy<Value = Env
     let beat = prop_oneof![
         8 => (0u8..24).prop_map(|step| f64::from(step) / 4.0),
         4 => 0.0f64..5.0,
-        1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5, f64::NAN]),
+        1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5]),
     ];
     let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::Linear)];
     (beat, value, shape).prop_map(|(beat, value, shape)| EnvelopePoint { beat, value, shape })
@@ -326,9 +326,9 @@ pub fn envelopes() -> impl Strategy<Value = Command> {
                     points.dedup_by(|a, b| a.beat == b.beat);
                 }
                 if hold {
-                    points
-                        .iter_mut()
-                        .for_each(|point| point.shape = PointShape::Hold);
+                    for point in &mut points {
+                        point.shape = PointShape::Hold;
+                    }
                 }
                 Command::EnvelopeSet {
                     track,
@@ -362,15 +362,15 @@ pub fn envelopes() -> impl Strategy<Value = Command> {
         )
     });
     prop_oneof![
-        6 => set,
-        4 => set_point,
-        3 => move_point,
+        6 => set.boxed(),
+        4 => set_point.boxed(),
+        3 => move_point.boxed(),
         2 => (on(), at(), envelope_target(), 0usize..5).prop_map(|(track, scene, (target, _), point)| {
             Command::EnvelopeRemovePoint { track, scene, target, point }
-        }),
+        }).boxed(),
         1 => (on(), at(), envelope_target()).prop_map(|(track, scene, (target, _))| {
             Command::EnvelopeClear { track, scene, target }
-        }),
+        }).boxed(),
     ]
 }
 

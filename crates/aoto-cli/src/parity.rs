@@ -1039,6 +1039,8 @@ fn saved_part(output: &str) -> serde_json::Value {
         "asset_help",
         "asset_folder",
         "runtime",
+        // エンベロープが動かしている値は、鳴っているあいだだけある。
+        "driven",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
         "document",
@@ -1255,7 +1257,7 @@ impl Rig {
                 Ok(serde_json::to_string_pretty(&answer.audio).expect("json"))
             }
             Response::Ok(answer) => {
-                let shown = Shown::from(*answer);
+                let shown = Answered::of(Shown::from(*answer));
                 let output = serde_json::to_string_pretty(&shown).expect("json");
                 Ok(neutral(&self.direct_side, &output, direct_document))
             }

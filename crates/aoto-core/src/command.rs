@@ -343,9 +343,9 @@ commands! {
     }
     Envelopes {
         /// クリップが鳴っているあいだ、トラックの値 1 つを時間で動かす (エンベロープ)。もうあれば、丸ごと置き換える。
-        /// target は device_param/<デバイス>/<パラメータ>、track_mix/volume_db、track_mix/pan、send_level/<リターン> (どれも、このトラックのもの)。
+        /// target は `device_param/<デバイス>/<パラメータ>`、`track_mix/volume_db`、`track_mix/pan`、`send_level/<リターン>` (どれも、このトラックのもの)。
         /// 点は <拍>:<値> か <拍>:<値>:hold で、値はつまみと同じ単位。次の点まで、線で動くか、hold なら動かない (選択肢と整数は hold だけ)。
-        /// 例: envelope-set 1 2 device_param/4/cutoff_hz 0:200 3.5:8000 3.75:400:hold
+        /// 例: `envelope-set 1 2 device_param/4/cutoff_hz 0:200 3.5:8000 3.75:400:hold`
         EnvelopeSet {
             track: TrackRef,
             scene: ClipRef,

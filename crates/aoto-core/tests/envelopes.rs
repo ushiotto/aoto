@@ -169,7 +169,7 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
         target: to,
     })
     .unwrap();
-    assert!(envelopes(&s).is_empty());
+    assert_eq!(envelopes(&s), []);
     let clear = Command::EnvelopeClear {
         track,
         scene,
@@ -460,14 +460,14 @@ fn a_clip_moved_to_another_track_leaves_what_has_no_target_there() {
         );
         assert!(matches!(dropped[0].target, Automated::DeviceParam { .. }));
         s.dispatch(&Command::Undo).unwrap();
-        assert!(s.dropped().is_empty());
+        assert_eq!(s.dropped(), []);
         assert_eq!(*s.project(), before);
     }
     // 同じトラックの中の写しは、すべて持っていく。
     s.dispatch(&Command::SceneAdd { name: "t".into() }).unwrap();
     s.dispatch(&Command::ClipDuplicate { track, scene })
         .unwrap();
-    assert!(s.dropped().is_empty());
+    assert_eq!(s.dropped(), []);
     let copy = s.project().tracks[0].clips[1].clone().unwrap();
     assert_eq!(copy.envelopes, source.envelopes);
 }
@@ -526,7 +526,7 @@ fn driven_values_name_the_stored_value_that_is_not_heard() {
     assert_eq!(driven.len(), 1);
     assert_eq!(driven[0].stored, ParamValue::Number(-0.25));
     assert_eq!(driven[0].target, Automated::TrackMix { param });
-    assert!(driven_values(s.project(), []).is_empty());
+    assert_eq!(driven_values(s.project(), []), []);
 }
 
 proptest! {

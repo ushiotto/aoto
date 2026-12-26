@@ -924,7 +924,7 @@ impl Edge {
     }
 
     /// [`weigh`](Self::weigh) と同じだが、エンベロープがあれば、この道の遅れで読む。`strip` の門は、見ない。
-    fn weigh_with(&mut self, strip: Strip, mix: &Mix<'_>, buf: &mut [Frame]) {
+    fn weigh_with(&mut self, strip: &Strip, mix: &Mix<'_>, buf: &mut [Frame]) {
         let send = matches!(self.plan.port, Port::Send);
         let to = self.plan.target.filter(|_| send);
         let moves = to.zip(mix.drive);
@@ -936,11 +936,11 @@ impl Edge {
         if keyed || !(moves || self.fader.is_driven() || faded) {
             self.own = None;
             self.pass(buf.len());
-            self.weigh(strip, buf);
+            self.weigh(*strip, buf);
             return;
         }
         // 出力の先を替えて閉じている道は、門も自分で通る。
-        let mut own = own.unwrap_or_else(|| if send { strip.own_fader() } else { strip });
+        let mut own = own.unwrap_or_else(|| if send { strip.own_fader() } else { *strip });
         own.settle(
             &StripPlan {
                 audible: send || mix.plan.audible,
@@ -1185,7 +1185,7 @@ impl Route {
     pub(crate) fn branch(
         &mut self,
         now: &[Frame],
-        (strip, mix): (Strip, &Mix<'_>),
+        (strip, mix): (&Strip, &Mix<'_>),
         scratch: &mut [Frame],
         mut carry: impl FnMut(&EdgePlan, &[Frame]),
     ) {

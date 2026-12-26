@@ -1447,13 +1447,13 @@ impl Engine {
                 };
                 chain
                     .route
-                    .branch(wet, (*strip, &mix), &mut self.branch, |to, frames| {
+                    .branch(wet, (&*strip, &mix), &mut self.branch, |to, frames| {
                         *sent += frames.len() as u64;
                         carry(to, frames);
                     });
                 chain.route.delay(wet, &mut self.branch);
-                let late = chain.route.main().map_or(0, |main| main.plan.late);
-                strip.process_with(&mix, late, wet);
+                let behind = chain.route.main().map_or(0, |main| main.plan.late);
+                strip.process_with(&mix, behind, wet);
                 window.add(&self.meter_clock, offset, wet);
                 if let Some(main) = chain.route.main() {
                     main.enter(wet);
