@@ -74,14 +74,6 @@ impl Reel {
         })
     }
 
-    /// まだ 1 フレームも鳴っていない発音を、`patch` の鳴らし方に替える。
-    pub(super) fn swap(&self, patch: &Patch) -> Option<Self> {
-        Some(Self {
-            sampler: self.sampler.recut(patch)?,
-            entry: self.entry,
-        })
-    }
-
     pub(super) fn release(&mut self) {
         self.sampler.stop();
     }

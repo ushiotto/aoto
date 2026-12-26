@@ -589,8 +589,6 @@ impl Pool {
         let place = u8::try_from((!self.fading & ALL).trailing_zeros()).ok();
         let tail = place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)));
         let next = match tail {
-            // 鳴っていないものは、消すものがない。
-            _ if slot.fresh => reel.swap(patch),
             Some((place, tail)) => {
                 *tail = slot
                     .voice
