@@ -790,6 +790,72 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 2,
+        "kind": "compressor"
+      }
+    },
+    "line": "aoto --live device-insert 1 2 compressor"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "limiter"
+      }
+    },
+    "line": "aoto --live device-insert 2 2 limiter"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "id": 21
+        },
+        "source": {
+          "id": 9
+        }
+      }
+    },
+    "line": "aoto --live device-set-key id:7 id:21 id:9"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": 1,
+        "device": 2,
+        "source": 3
+      }
+    },
+    "line": "aoto --live device-set-key 1 2 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": 1,
+        "device": 2,
+        "source": null
+      }
+    },
+    "line": "aoto --live device-set-key 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_set_bypass",
         "track": 1,
         "device": 4,
@@ -2151,6 +2217,82 @@
       "expected_revision": 12
     },
     "line": "aoto --live device-move 1 id:21 6 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 2,
+        "kind": "compressor"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert 1 2 compressor --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 2,
+        "position": 2,
+        "kind": "limiter"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert 2 2 limiter --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "id": 21
+        },
+        "source": {
+          "id": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-key id:7 id:21 id:9 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": 1,
+        "device": 2,
+        "source": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-key 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_key",
+        "track": 1,
+        "device": 2,
+        "source": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-key 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

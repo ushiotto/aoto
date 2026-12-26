@@ -14,7 +14,17 @@
 //!
 //! 遅らせる線 ([`Line`]) は、トラック 1 つに 1 本。チェーンを出たところの音を書き、道ごとに違う長さだけ前を読んで、
 //! そのあとでストリップやセンドの量をかける。線は計画が持ってくる (制御側が確保する)。長さは、その計画に要るだけで、
-//! いちばん長くても [`MAX_COMPENSATION_FRAMES`]。遅れのあるデバイスが 1 つもなければ、線はない。
+//! いちばん長くても [`max_compensation_frames`]。遅れのあるデバイスが 1 つもなければ、線はない。
+//!
+//! # 鍵
+//!
+//! コンプレッサーがほかのトラックの音で動くとき ([`aoto_core::Command::DeviceSetKey`])、鍵も道の 1 本 ([`Port::Key`]) になる。
+//! 出どころは、チェーンを出たところ (ストリップの前): 鍵のトラックの音量・パン・ミュート・ソロは効かない。先は、トラックの入口では
+//! なく、コンプレッサーの鍵の置き場 ([`Cue`])。順番は、出力やセンドと同じ「音の来るものが先」。
+//!
+//! 鍵と、下げる音は、同じ拍の音どうしが同じフレームで会う。鍵のほうが早く着くなら、鍵の道を遅らせる。鍵のほうが遅いなら、
+//! コンプレッサーが、自分の音をそのぶん余分に遅らせて待つ ([`Compiled::delays`])。そのトラックの遅れが増えたことは、ほかの
+//! 遅れと同じに、合流するところでそろえる。
 //!
 //! # 鳴らしながらつなぎ替える
 //!
@@ -27,8 +37,8 @@
 //! 鳴っていなかったトラックでは、どれも途中なしで効く。先が、処理の順で前になった (行き先を逆向きにつなぎ替えた) ときも、前の道はすぐに消える。どの値も 1 フレームずつ進むので、ブロックの切り方によらない。
 
 use aoto_core::{
-    DeviceKind, Heard, MixParam, Project, SampleRate, Smoothing, Track, TrackId, MAX_GROUP_DEPTH,
-    MAX_RETURNS,
+    DeviceId, DeviceKind, Heard, MixParam, Project, SampleRate, Smoothing, TrackId, MAX_RETURNS,
+    MAX_TRACKS,
 };
 
 use crate::chain::{db_to_gain, latency, Frame, Smoothed, MAX_EFFECTS};
@@ -41,28 +51,19 @@ fn switch_frames(rate: SampleRate) -> u32 {
     SWITCH.frames(rate).max(1)
 }
 
-/// 1 つの道が通るトラックの数の上限: トラック 1 つ、入れ子のグループ、リターンからリターンへ。
-const LONGEST_PATH: usize = 1 + MAX_GROUP_DEPTH + MAX_RETURNS;
+/// 遅れをそろえるために遅らせる長さの上限: いちばん遅いデバイスで埋めたチェーンが、いちばん長い道に並んだとき。
+/// 鍵はどのトラックからどのトラックへも引けるので、道は、すべてのトラックを通りうる。
+#[must_use]
+pub fn max_compensation_frames(rate: SampleRate) -> u32 {
+    let longest = u32::try_from(MAX_EFFECTS * MAX_TRACKS).unwrap_or(u32::MAX);
+    slowest_device(rate).saturating_mul(longest)
+}
 
-/// 遅れをそろえるために遅らせる長さの上限。いちばん遅いデバイスで埋めたチェーンが、いちばん長い道に並んだとき。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "どちらも小さい定数。定数式では TryFrom が使えない"
-)]
-pub const MAX_COMPENSATION_FRAMES: u32 =
-    slowest_device() * MAX_EFFECTS as u32 * LONGEST_PATH as u32;
-
-const fn slowest_device() -> u32 {
-    let mut kinds: &[DeviceKind] = &DeviceKind::ALL;
-    let mut slowest = 0;
-    while let [kind, rest @ ..] = kinds {
-        let frames = latency(*kind).get();
-        if frames > slowest {
-            slowest = frames;
-        }
-        kinds = rest;
-    }
-    slowest
+/// いちばん遅いデバイスの遅れ。
+pub(crate) fn slowest_device(rate: SampleRate) -> u32 {
+    let kinds = DeviceKind::ALL.iter();
+    let late = kinds.map(|kind| latency(*kind, rate).get()).max();
+    late.unwrap_or(0)
 }
 
 /// 道の種類。
@@ -72,6 +73,8 @@ pub(crate) enum Port {
     Out,
     /// リターンへのセンド。
     Send,
+    /// コンプレッサーの鍵。
+    Key(DeviceId),
 }
 
 /// 計画の中の、音の道 1 本 (エンジンが向かう目標値)。
@@ -82,6 +85,8 @@ pub(crate) struct EdgePlan {
     pub(crate) target: Option<TrackId>,
     /// 先の、計画のトラックの並びでの位置。いつも、出どころより後ろ。
     pub(crate) place: Option<usize>,
+    /// 鍵の道なら、先の置き場 ([`Cue`]) の番号。
+    pub(crate) cue: Option<usize>,
     /// 先でほかの道とそろえるために遅らせる長さ。
     pub(crate) delay: u32,
     /// 開いているか (ミュートとソロ)。出力では、ストリップの門が見るので、いつも真。
@@ -97,6 +102,56 @@ impl EdgePlan {
     fn is_of(&self, other: &Self) -> bool {
         (self.port, self.target) == (other.port, other.target)
     }
+
+    /// 先のトラックの入口に音を入れる道なら、その位置。
+    pub(crate) const fn feeds(&self) -> Option<usize> {
+        match self.port {
+            Port::Out | Port::Send => self.place,
+            Port::Key(_) => None,
+        }
+    }
+}
+
+/// コンプレッサー 1 つの鍵の音の置き場 (1 度に処理するフレームぶん)。計画が、鍵のあるデバイスの数だけ持ってくる。
+#[derive(Debug)]
+pub(crate) struct Cue {
+    frames: Box<[Frame]>,
+    heard: bool,
+}
+
+impl Cue {
+    /// 確保する (制御側で呼ぶ)。
+    pub(crate) fn new() -> Self {
+        Self {
+            frames: vec![[0.0; 2]; crate::CHUNK_FRAMES].into_boxed_slice(),
+            heard: false,
+        }
+    }
+
+    /// 無音に戻す。
+    pub(crate) fn clear(&mut self) {
+        if self.heard {
+            self.frames.fill([0.0; 2]);
+            self.heard = false;
+        }
+    }
+
+    pub(crate) fn add(&mut self, frames: &[Frame]) {
+        self.heard = true;
+        for (sum, frame) in self.frames.iter_mut().zip(frames) {
+            sum[0] += frame[0];
+            sum[1] += frame[1];
+        }
+    }
+
+    pub(crate) const fn is_heard(&self) -> bool {
+        self.heard
+    }
+
+    /// `at` フレームめから。
+    pub(crate) fn from(&self, at: usize) -> &[Frame] {
+        self.frames.get(at..).unwrap_or_default()
+    }
 }
 
 /// 組み立てた道の全体。
@@ -105,6 +160,10 @@ pub(crate) struct Compiled {
     pub(crate) order: Vec<usize>,
     /// トラックごと (処理の順) の道。出力が最後。
     pub(crate) edges: Vec<Vec<EdgePlan>>,
+    /// トラックごと (処理の順)、デバイスごと (チェーンの順。音源も) の、鍵を待つぶんを含めた遅れ。
+    pub(crate) delays: Vec<Vec<u32>>,
+    /// 鍵のあるデバイス。並びが、鍵の置き場 ([`Cue`]) の番号。
+    pub(crate) keyed: Vec<DeviceId>,
     /// マスターに着くまでの遅れ。どの道も同じ。
     pub(crate) latency: u32,
 }
@@ -112,7 +171,7 @@ pub(crate) struct Compiled {
 /// プロジェクトの道を組み立てる。`heard` は [`Project::heard`]。確保する (制御側で呼ぶ)。
 ///
 /// 輪になっている道 (コマンドでは作れない) に入るものは、並びに入らず、鳴らない。
-pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
+pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> Compiled {
     let tracks = &project.tracks;
     let position = |id: TrackId| tracks.iter().position(|track| track.id == id);
     // トラックごとの、道の先 (プロジェクトの中の位置。マスターは `None`)。センドの順、最後が出力。
@@ -123,8 +182,18 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
             sends.chain([track.output.and_then(position)]).collect()
         })
         .collect();
+    // 鍵の道: 出どころ、先、先のデバイス。並びが、置き場の番号。
+    let keys = tracks.iter().enumerate().flat_map(|(to, track)| {
+        let keys = track.devices.iter().filter_map(|device| {
+            let from = device.settings.key().and_then(position)?;
+            Some((from, device.id))
+        });
+        keys.map(move |(from, device)| (from, to, device))
+    });
+    let keys: Vec<(usize, usize, DeviceId)> = keys.collect();
     let mut waiting = vec![0usize; tracks.len()];
-    for to in targets.iter().flatten().flatten() {
+    let keyed = keys.iter().map(|(_, to, _)| to);
+    for to in targets.iter().flatten().flatten().chain(keyed) {
         if let Some(count) = waiting.get_mut(*to) {
             *count += 1;
         }
@@ -132,10 +201,11 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
     let mut order = Vec::with_capacity(tracks.len());
     let mut arrival = vec![0u32; tracks.len()];
     let mut total = 0;
-    let own = |track: &Track| -> u32 {
-        let devices = track.devices.iter();
-        devices.map(|device| latency(device.kind()).get()).sum()
-    };
+    // チェーンを出るまでの遅れ (並びに入ったもの) と、デバイスごとの遅れ。
+    let mut leaves = vec![0u32; tracks.len()];
+    let mut delays = vec![Vec::new(); tracks.len()];
+    // 鍵の道ごとの、遅らせる長さ。
+    let mut lags = vec![0u32; keys.len()];
     let mut done = vec![false; tracks.len()];
     // 待つもののないトラックのうち、プロジェクトの順でいちばん前のもの。
     while let Some(next) = (0..tracks.len())
@@ -145,7 +215,33 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
             *done = true;
         }
         order.push(next);
-        let left = arrival.get(next).copied().unwrap_or(0) + tracks.get(next).map_or(0, own);
+        let mut left = arrival.get(next).copied().unwrap_or(0);
+        for device in tracks.get(next).into_iter().flat_map(|own| &own.devices) {
+            let mut late = latency(device.kind(), rate).get();
+            let key = keys.iter().zip(&mut lags);
+            let key = key
+                .into_iter()
+                .find(|((_, to, id), _)| (*to, *id) == (next, device.id));
+            if let Some(((from, ..), lag)) = key {
+                // 出どころは、もう並びに入っている。
+                let ready = leaves.get(*from).copied().unwrap_or(0);
+                late += ready.saturating_sub(left);
+                *lag = left.saturating_sub(ready);
+            }
+            left += late;
+            if let Some(delays) = delays.get_mut(next) {
+                delays.push(late);
+            }
+        }
+        if let Some(leaves) = leaves.get_mut(next) {
+            *leaves = left;
+        }
+        let keyed = keys.iter().filter(|(from, ..)| *from == next);
+        for (_, to, _) in keyed {
+            if let Some(count) = waiting.get_mut(*to) {
+                *count -= 1;
+            }
+        }
         for to in targets.get(next).into_iter().flatten() {
             let slot = to.and_then(|to| arrival.get_mut(to));
             let slot = slot.unwrap_or(&mut total);
@@ -160,7 +256,7 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
         let (Some(track), Some(targets)) = (tracks.get(*index), targets.get(*index)) else {
             return Vec::new();
         };
-        let left = arrival.get(*index).copied().unwrap_or(0) + own(track);
+        let left = leaves.get(*index).copied().unwrap_or(0);
         let delay = |to: Option<usize>| {
             let meets = to.map_or(Some(total), |to| arrival.get(to).copied());
             meets.unwrap_or(left).saturating_sub(left)
@@ -173,17 +269,32 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
                 port: Port::Send,
                 target: Some(send.to),
                 place: to.and_then(place),
+                cue: None,
                 delay: delay(*to),
                 open: *open,
                 level_db: send.level_db,
                 pre: send.pre,
             })
             .collect();
+        let own = keys.iter().zip(&lags).enumerate();
+        for (cue, ((_, to, device), lag)) in own.filter(|(_, ((from, ..), _))| from == index) {
+            edges.push(EdgePlan {
+                port: Port::Key(*device),
+                target: tracks.get(*to).map(|track| track.id),
+                place: place(*to),
+                cue: Some(cue),
+                delay: *lag,
+                open: true,
+                level_db: 0.0,
+                pre: true,
+            });
+        }
         let to = targets.last().copied().flatten();
         edges.push(EdgePlan {
             port: Port::Out,
             target: track.output,
             place: to.and_then(place),
+            cue: None,
             delay: delay(to),
             open: true,
             level_db: 0.0,
@@ -193,9 +304,43 @@ pub(crate) fn compile(project: &Project, heard: &[Heard]) -> Compiled {
     });
     Compiled {
         edges: edges.collect(),
+        delays: order
+            .iter()
+            .filter_map(|index| delays.get(*index).cloned())
+            .collect(),
+        keyed: keys.iter().map(|(_, _, device)| *device).collect(),
         order,
         latency: total,
     }
+}
+
+/// 鍵のあるデバイスごとの、鍵の音を待って余計に遅らせるフレーム数 (デバイスの種類の遅れ [`latency`] に足される)。鍵のほうが
+/// 早く着くなら 0。確保する (制御側で呼ぶ)。
+#[must_use]
+pub fn key_waits(project: &Project, rate: SampleRate) -> Vec<(DeviceId, u32)> {
+    let devices = project.tracks.iter().flat_map(|track| &track.devices);
+    if devices
+        .into_iter()
+        .all(|device| device.settings.key().is_none())
+    {
+        return Vec::new();
+    }
+    let compiled = compile(project, &project.heard(), rate);
+    let tracks = compiled.order.iter().zip(&compiled.delays);
+    let devices = tracks.flat_map(|(at, delays)| {
+        let devices = project
+            .tracks
+            .get(*at)
+            .map(|track| track.devices.as_slice());
+        devices.unwrap_or_default().iter().zip(delays)
+    });
+    let keyed = devices.filter(|(device, _)| device.settings.key().is_some());
+    keyed
+        .map(|(device, late)| {
+            let own = latency(device.kind(), rate).get();
+            (device.id, late.saturating_sub(own))
+        })
+        .collect()
 }
 
 /// チェーンを出た音の、直近の履歴。
@@ -257,7 +402,7 @@ impl Line {
 
     /// 前の計画の線 `old` の続きになる。`needed` は、いま読んでいる長さ。それより前は、残っていても忘れる: もっと長く
     /// 遅らせる道は、そのぶんが溜まるのを待つ ([`Tap`]、[`Edge`] の `hold`)。`old` で足りれば入れ替え、足りなければ写す。
-    fn follow(&mut self, old: &mut Self, needed: u32) {
+    pub(crate) fn follow(&mut self, old: &mut Self, needed: u32) {
         let needed = usize::try_from(needed).unwrap_or(usize::MAX);
         let (known, quiet) = (old.known.min(needed), old.quiet.min(needed));
         if old.len() >= self.len() {
@@ -287,6 +432,64 @@ impl Line {
         }
         let at = (self.head + self.len() - back) & self.len().wrapping_sub(1);
         self.ring.get(at).copied().unwrap_or_default()
+    }
+
+    pub(crate) const fn is_longer_than(&self, other: &Self) -> bool {
+        self.len() > other.len()
+    }
+
+    /// `old` の写しにする (`old` もそのまま使う)。入りきらない古いところは、忘れる。確保も解放もしない。
+    pub(crate) fn copy_from(&mut self, old: &Self) {
+        self.clear();
+        for back in (1..=old.written.min(self.len())).rev() {
+            self.push_one(old.back(back));
+        }
+        (self.known, self.quiet) = (old.known, old.quiet);
+    }
+
+    /// これから書く `now` を、`delay` フレーム遅らせたもの。
+    #[inline]
+    pub(crate) fn delayed(&self, now: Frame, delay: u32) -> Frame {
+        match usize::try_from(delay) {
+            Ok(0) | Err(_) => now,
+            Ok(delay) => self.back(delay),
+        }
+    }
+
+    /// 1 フレームだけの [`push`](Self::push)。
+    #[inline]
+    pub(crate) fn push_one(&mut self, now: Frame) {
+        let len = self.len();
+        if let Some(place) = self.ring.get_mut(self.head) {
+            *place = now;
+            self.head = (self.head + 1) & (len - 1);
+            self.written = (self.written + 1).min(len);
+            self.known = self.known.saturating_add(1);
+            self.quiet = if now == [0.0; 2] {
+                self.quiet.saturating_add(1)
+            } else {
+                0
+            };
+        }
+    }
+
+    /// 0 を `frames` フレーム書いたのと同じ。
+    pub(crate) fn rest(&mut self, frames: usize) {
+        if self.quiet < self.written {
+            for _ in 0..frames.min(self.len()) {
+                self.push_one([0.0; 2]);
+            }
+            let left = frames.saturating_sub(self.len());
+            (self.known, self.quiet) = (
+                self.known.saturating_add(left),
+                self.quiet.saturating_add(left),
+            );
+            return;
+        }
+        // 線にあるものは、もうどれも 0 で、書いていないところは無音として読む: 何も書かずに、進めたことにできる。`written` は
+        // 進めない (書いていないところには、消す前の音が残っている)。
+        self.known = self.known.saturating_add(frames);
+        self.quiet = self.quiet.saturating_add(frames);
     }
 
     /// `now` を書く前の線から、`now` の `index` フレームめを `delay` フレーム遅らせたもの。
@@ -434,6 +637,16 @@ impl Tap {
             old[0] + share * (new[0] - old[0]),
             old[1] + share * (new[1] - old[1]),
         ]
+    }
+
+    /// 1 フレームだけの [`read`](Self::read)。
+    #[inline]
+    pub(crate) fn next(&mut self, line: &Line, now: Frame, rate: SampleRate) -> Frame {
+        if self.moving() {
+            self.step(line, &[now], 0, switch_frames(rate))
+        } else {
+            line.delayed(now, self.now)
+        }
     }
 
     /// `now` を遅らせた音を `out` (同じ長さ) に書く。`line` には、まだ `now` を書いていない。
@@ -659,8 +872,13 @@ impl Route {
     }
 
     /// 前の計画の、鳴っている同じトラックの道 `old` の続きになる。`place` は、いまの計画での、トラックの位置
-    /// (このトラックより後ろにあるものだけ)。
-    pub(crate) fn follow(&mut self, old: &mut Self, place: impl Fn(TrackId) -> Option<usize>) {
+    /// (このトラックより後ろにあるものだけ)。`cue` は、いまの計画での、デバイスの鍵の置き場の番号。
+    pub(crate) fn follow(
+        &mut self,
+        old: &mut Self,
+        place: impl Fn(TrackId) -> Option<usize>,
+        cue: impl Fn(DeviceId) -> Option<usize>,
+    ) {
         // どの道も遅らせず、これからも遅らせないなら、線は要らない。
         let needed = old.longest_read();
         if self.line.len() > 0 || needed > 0 {
@@ -688,13 +906,20 @@ impl Route {
             }
         }
         for left in &old.edges {
+            let mut left = *left;
+            if let Port::Key(device) = left.plan.port {
+                // コンプレッサーが自分の入力に戻ったか、なくなったなら、鍵の行き先もない。
+                left.plan.cue = cue(device);
+                if left.plan.cue.is_none() {
+                    continue;
+                }
+            }
             let kept = self.edges.iter().any(|edge| edge.plan.is_of(&left.plan));
             // 確保しない: 置き場がなければ、その道は、すぐに消える。
             if kept || left.is_shut() || self.edges.len() == self.edges.capacity() {
                 continue;
             }
             if let Some(place) = stays(&left.plan) {
-                let mut left = *left;
                 left.plan.place = place;
                 left.leaving = true;
                 left.hold = 0;
@@ -829,6 +1054,44 @@ mod tests {
     use super::*;
 
     proptest! {
+        /// 線は、何をどの順に書いて、消して、休ませても、「まっさらに戻してから書いたもの、その前は無音」として読める。
+        /// 消した音は、休ませたあとでも、2 度と読めない。
+        #[test]
+        fn a_line_never_reads_what_was_cleared(
+            size in 1u32..70,
+            deeds in prop::collection::vec((0u8..5, 0usize..100), 1..30),
+        ) {
+            let mut line = Line::new(size);
+            let mut model: Vec<Frame> = Vec::new();
+            let mut next = 0.0;
+            for (deed, frames) in deeds {
+                let mut sound = |frames: usize| -> Vec<Frame> {
+                    (0..frames).map(|_| { next += 1.0; [next, -next] }).collect()
+                };
+                match deed {
+                    0 => { line.clear(); model.clear(); }
+                    1 => { line.rest(frames); model.extend(vec![[0.0; 2]; frames]); }
+                    2 => { let now = sound(frames); line.push(&now); model.extend(now); }
+                    3 => for now in sound(frames) { line.push_one(now); model.push(now); },
+                    _ => {
+                        let mut longer = Line::new(size * 2);
+                        longer.copy_from(&line);
+                        let mut same = Line::new(size);
+                        same.copy_from(&longer);
+                        line = same;
+                    }
+                }
+                for back in 1..=line.len() {
+                    let wanted = model.len().checked_sub(back).map_or([0.0; 2], |at| model[at]);
+                    prop_assert_eq!(line.back(back), wanted, "{} {}", deed, back);
+                }
+                let zeros = model.iter().rev().take_while(|x| **x == [0.0; 2]).count();
+                let quiet = if zeros == model.len() { u32::MAX } else { u32::try_from(zeros).expect("short") };
+                prop_assert!(line.is_quiet_for(quiet.min(size)) );
+                prop_assert!(quiet >= size || !line.is_quiet_for(quiet + 1));
+            }
+        }
+
         /// どうつないでも、全員が 1 度ずつ並び、道の先はいつも後ろにあり、遅れは合流するところでそろう。
         #[test]
         fn every_target_comes_after_its_source_and_every_arrival_agrees(
@@ -839,19 +1102,41 @@ mod tests {
                 let _ = session.dispatch(command);
             }
             let project = session.project();
-            let compiled = compile(project, &project.heard());
+            let rate = SampleRate::new(48_000).expect("a rate");
+            let compiled = compile(project, &project.heard(), rate);
             let mut order = compiled.order.clone();
             order.sort_unstable();
             prop_assert_eq!(order, (0..project.tracks.len()).collect::<Vec<_>>());
             let mut arrival = vec![None; project.tracks.len()];
+            let mut leaves: Vec<u32> = Vec::new();
             for (at, (index, edges)) in compiled.order.iter().zip(&compiled.edges).enumerate() {
-                let devices = project.tracks[*index].devices.iter();
-                let own: u32 = devices.map(|device| latency(device.kind()).get()).sum();
-                let left = arrival[at].unwrap_or(0) + own;
+                let devices = &project.tracks[*index].devices;
+                let mut left = arrival[at].unwrap_or(0);
+                prop_assert_eq!(devices.len(), compiled.delays[at].len());
+                for (device, late) in devices.iter().zip(&compiled.delays[at]) {
+                    let own = latency(device.kind(), rate).get();
+                    if let Some(key) = device.settings.key() {
+                        // 鍵の音は、鍵を待つぶんを遅らせた自分の音と、同じフレームで着く。
+                        let from = compiled.order.iter().position(|from| project.tracks[*from].id == key);
+                        let from = from.expect("the key");
+                        prop_assert!(from < at);
+                        let mut edges = compiled.edges[from].iter();
+                        let edge = edges.find(|edge| edge.port == Port::Key(device.id)).expect("a key edge");
+                        prop_assert_eq!(compiled.keyed[edge.cue.expect("a cue")], device.id);
+                        prop_assert_eq!(leaves[from] + edge.delay, left + late - own);
+                        prop_assert!(edge.delay == 0 || *late == own, "どちらかだけが待つ");
+                    } else {
+                        prop_assert_eq!(*late, own);
+                    }
+                    left += late;
+                }
+                leaves.push(left);
                 for edge in edges {
                     let meets = left + edge.delay;
-                    prop_assert!(edge.delay <= MAX_COMPENSATION_FRAMES);
-                    if let Some(place) = edge.place {
+                    prop_assert!(edge.delay <= max_compensation_frames(rate));
+                    if matches!(edge.port, Port::Key(_)) {
+                        prop_assert!(edge.place.expect("a target") > at && edge.pre && edge.open);
+                    } else if let Some(place) = edge.place {
                         prop_assert!(place > at);
                         prop_assert_eq!(*arrival[place].get_or_insert(meets), meets);
                     } else {
@@ -866,7 +1151,11 @@ mod tests {
     #[test]
     fn a_project_without_buses_keeps_its_order_and_owns_no_line() {
         let session = Session::demo();
-        let compiled = compile(session.project(), &session.project().heard());
+        let compiled = compile(
+            session.project(),
+            &session.project().heard(),
+            SampleRate::new(48_000).expect("a rate"),
+        );
         assert!(compiled.order.is_sorted());
         for edges in &compiled.edges {
             assert_eq!(

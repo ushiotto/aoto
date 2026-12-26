@@ -34,6 +34,8 @@
 | `v13-sampler.aoto` | 同じ `aoto` で `sampler.sh` を実行。サンプルを選ぶ・替える・外す、設定を変える、使っているトラックごと消す変更が、Undo と Redo に入っている。参照だけなので、開くとどの音声ファイルもない |
 | `v14-early.aoto` / `v14-history.aoto` / `v14-mixer.aoto` / `v14-transport.aoto` / `v14-devices.aoto` / `v14-launch.aoto` / `v14-assets.aoto` / `v14-routing.aoto` / `v14-follow.aoto` / `v14-sampler.aoto` | 版 14 (デバイスの種類に、ディレイとリバーブを足した) にした最初の `aoto` で、同じスクリプトを実行。版 13 の見本とは、版の番号しか違わない (`tests/new_kinds.rs`) |
 | `v14-echoes.aoto` | 同じ `aoto` で `echoes.sh` を実行。ディレイとリバーブが、いまのチェーンにも、履歴 (足す・消す・値・バイパス・トラックごと消す。Undo・Redo の両方) にも入っている。版 14 より前には、この見本はない |
+| `v15-early.aoto` / `v15-history.aoto` / `v15-mixer.aoto` / `v15-transport.aoto` / `v15-devices.aoto` / `v15-launch.aoto` / `v15-assets.aoto` / `v15-routing.aoto` / `v15-follow.aoto` / `v15-sampler.aoto` / `v15-echoes.aoto` | 版 15 (デバイスの種類に、コンプレッサーとリミッターを足した) にした最初の `aoto` で、同じスクリプトを実行。版 14 の見本とは、版の番号しか違わない (`tests/new_kinds.rs`) |
+| `v15-dynamics.aoto` | 同じ `aoto` で `dynamics.sh` を実行。コンプレッサーとリミッターと、ほかのトラックの鍵が、いまのチェーンにも、履歴 (足す・消す・鍵を替える・鍵のトラックごと消す。Undo・Redo の両方) にも入っている。版 15 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

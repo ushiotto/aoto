@@ -1,8 +1,7 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { ChainDragging } from "../hooks/useChainDrag";
 import type { Removal } from "../hooks/useRemoval";
-import { KIND_NAMES, latencyText } from "../logic/devices";
-import { curveRate } from "../logic/eqCurve";
+import { nameOf } from "../logic/devices";
 import { keyOwner } from "../logic/keyFocus";
 import { DeviceBody } from "./DeviceBody";
 import { DeviceHead } from "./DeviceHead";
@@ -11,6 +10,8 @@ interface Props extends Omit<ComponentProps<typeof DeviceBody>, "prefix"> {
   /** 表示する番号 (1 始まり。CLI の `device` と同じ)。対象を指すのには使わない (ID で指す)。 */
   number: number;
   open: boolean;
+  /** 見出しの下に、いつも出す数値。 */
+  readings: ReactNode;
   dragging: ChainDragging;
   removal: Removal;
   /** つまみを開く。 */
@@ -19,10 +20,9 @@ interface Props extends Omit<ComponentProps<typeof DeviceBody>, "prefix"> {
 
 /** チェーンのデバイス 1 つ: 見出し (並べ替え・開く・バイパス・消す) と、開いていればつまみ。 */
 export function DeviceCard(props: Props) {
-  const { track, device, number, open, audio, dragging, run, removal, onOpen } = props;
+  const { track, device, number, open, readings, dragging, run, removal, onOpen } = props;
   const { drag } = dragging;
-  const prefix = `${track.name} ${number} ${KIND_NAMES[device.kind]}`;
-  const latency = latencyText(device.kind, curveRate(audio).rate);
+  const prefix = nameOf(track, device);
   const states = [
     "device",
     open ? "open" : "",
@@ -42,11 +42,7 @@ export function DeviceCard(props: Props) {
         onOpen={onOpen}
         removal={removal}
       />
-      {latency !== null && (
-        <p className="device-note" title="このデバイスを通すと、音がこれだけ遅れる (バイパスしても同じ)">
-          {latency}
-        </p>
-      )}
+      {readings}
       {open && <DeviceBody {...props} prefix={prefix} />}
     </li>
   );

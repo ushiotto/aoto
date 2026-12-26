@@ -26,7 +26,9 @@
 
 use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
 
-use aoto_core::{Generation, TrackId, MAX_TRACKS};
+use aoto_core::{DeviceId, Generation, TrackId, MAX_TRACKS};
+
+use crate::chain::MAX_EFFECTS;
 
 /// 区切りの数。いま書いている途中の 1 つと、終わった 8 つ (8 / [`BUCKETS_PER_SECOND`] = 0.4 秒):
 /// 窓は、いつでも少なくとも直近 0.4 秒を含み、長くても 0.45 秒。
@@ -217,6 +219,10 @@ pub struct Board {
     count: AtomicU64,
     tracks: Vec<Cell>,
     master: Cell,
+    /// `reductions` の、先頭からいくつが入っているか。
+    reducing: AtomicU64,
+    /// 音を下げるデバイスの ID と、下げた量 (dB)。
+    reductions: Vec<(AtomicU64, AtomicU32)>,
 }
 
 /// 掲示板から読んだ、ある時点の値。
@@ -225,6 +231,7 @@ pub struct Reading {
     generation: u64,
     tracks: Vec<(u64, Level)>,
     master: Level,
+    reductions: Vec<(u64, f32)>,
 }
 
 /// 掲示板から読めなかった理由。
@@ -279,6 +286,10 @@ impl Default for Board {
             count: AtomicU64::new(0),
             tracks: (0..MAX_TRACKS).map(|_| Cell::default()).collect(),
             master: Cell::default(),
+            reducing: AtomicU64::new(0),
+            reductions: (0..MAX_TRACKS * MAX_EFFECTS)
+                .map(|_| Default::default())
+                .collect(),
         }
     }
 }
@@ -294,6 +305,7 @@ impl Board {
         clock: &Clock,
         tracks: impl Iterator<Item = (TrackId, &'a Window)>,
         master: &Window,
+        reductions: impl Iterator<Item = (DeviceId, f64)>,
     ) {
         let sequence = self.sequence.load(Ordering::Relaxed);
         self.sequence
@@ -307,6 +319,13 @@ impl Board {
         }
         self.count.store(count, Ordering::Relaxed);
         self.master.store(0, master.level(clock));
+        let mut reducing = 0;
+        for ((id, down), (device, db)) in self.reductions.iter().zip(reductions) {
+            id.store(device.get(), Ordering::Relaxed);
+            down.store(crate::to_sample(db).to_bits(), Ordering::Relaxed);
+            reducing += 1;
+        }
+        self.reducing.store(reducing, Ordering::Relaxed);
         self.sequence
             .store(sequence.wrapping_add(2), Ordering::Release);
     }
@@ -325,7 +344,14 @@ impl Board {
             if before.is_multiple_of(2) {
                 let count = self.count.load(Ordering::Relaxed);
                 let count = usize::try_from(count).unwrap_or(MAX_TRACKS);
+                let reducing = self.reducing.load(Ordering::Relaxed);
+                let reducing = usize::try_from(reducing).unwrap_or(usize::MAX);
+                let reductions = self.reductions.iter().take(reducing).map(|(id, down)| {
+                    let down = f32::from_bits(down.load(Ordering::Relaxed));
+                    (id.load(Ordering::Relaxed), down)
+                });
                 let reading = Reading {
+                    reductions: reductions.collect(),
                     generation: self.generation.load(Ordering::Relaxed),
                     tracks: self.tracks.iter().take(count).map(Cell::load).collect(),
                     master: self.master.load().1,
@@ -354,6 +380,15 @@ impl Reading {
         let mut tracks = self.tracks.iter();
         let found = tracks.find(|(id, _)| *id == track.get());
         found.map_or_else(Level::default, |(_, level)| *level)
+    }
+
+    /// `device` が、直近 (0.05 秒から 0.1 秒) にいちばん大きく下げた量 (dB。0 以上)。鳴っていないものも、エンジンがまだ知らない
+    /// ものも 0。
+    #[must_use]
+    pub fn reduction_db(&self, device: DeviceId) -> f32 {
+        let mut reductions = self.reductions.iter();
+        let found = reductions.find(|(id, _)| *id == device.get());
+        found.map_or(0.0, |(_, down)| *down)
     }
 
     #[must_use]
@@ -452,7 +487,13 @@ mod tests {
             contended = Some(board.read());
             None
         });
-        board.write(Generation::FIRST, &clock, tracks, &Window::CLEAR);
+        board.write(
+            Generation::FIRST,
+            &clock,
+            tracks,
+            &Window::CLEAR,
+            std::iter::empty(),
+        );
         assert_ne!(contended, Some(unpublished));
         assert_eq!(contended, Some(Err(Unread::Contended)));
     }
@@ -471,7 +512,7 @@ mod tests {
                 during();
                 None
             });
-            board.write(generation, &clock, tracks, &window);
+            board.write(generation, &clock, tracks, &window, std::iter::empty());
         };
         let mut follower = Follower::default();
         assert_eq!(follower.read(&board, first), Ok(None), "まだ書かれていない");

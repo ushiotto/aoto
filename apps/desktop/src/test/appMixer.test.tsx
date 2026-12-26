@@ -130,6 +130,7 @@ test("meters move without a request, and only the sounding side of the sounding 
       { id: 11, meter: quiet },
     ],
     master: { ...loud, peak_db: [3, null] },
+    reductions: [],
   };
   await tellMeters(meters);
   expect(bars("Bass のメーター", "peak")).toEqual(["50%", "0%"]);

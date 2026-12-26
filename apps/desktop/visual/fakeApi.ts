@@ -21,7 +21,9 @@ const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_ov
 
 /** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。 */
 function metersNow(current: Stage): Meters {
-  return (current.view.playhead.slots ?? []).length > 0 ? current.meters : { tracks: [], master: SILENCE };
+  return (current.view.playhead.slots ?? []).length > 0
+    ? current.meters
+    : { tracks: [], master: SILENCE, reductions: [] };
 }
 
 /** 画面のメーターへの知らせ先。状態が変わるたびに、そのときの値を 1 度届ける (撮る画像が、時刻によって変わらない)。 */
@@ -159,6 +161,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     playhead: next.playhead,
     refused_routes: next.refused_routes ?? [],
     refused_adds: next.refused_adds ?? [],
+    refused_keys: next.refused_keys ?? [],
     dirty: current.view.dirty || edited,
   });
 }

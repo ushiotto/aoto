@@ -469,11 +469,13 @@ fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
 }
 
 /// あとから足した種類。
-const ADDED: [DeviceKind; 4] = [
+const ADDED: [DeviceKind; 6] = [
     DeviceKind::Eq,
     DeviceKind::Saturator,
     DeviceKind::Delay,
     DeviceKind::Reverb,
+    DeviceKind::Compressor,
+    DeviceKind::Limiter,
 ];
 
 /// [`ADDED`] のパラメータと、その範囲の値 (端を含む)。
@@ -717,6 +719,9 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 set(2, ParamId::DelayTimeMs, 20.0),
                 set(2, ParamId::DelayMix, 1.0),
             ],
+            // 入れた直後はまだ下げていないので、開きは、下げきった音との開きより大きくならない (メイクアップがないとき)。
+            DeviceKind::Compressor => vec![set(2, ParamId::CompThresholdDb, -40.0)],
+            DeviceKind::Limiter => vec![set(2, ParamId::LimCeilingDb, -30.0)],
             DeviceKind::Reverb => vec![
                 set(2, ParamId::ReverbPreDelayMs, 0.0),
                 set(2, ParamId::ReverbMix, 1.0),
@@ -772,11 +777,13 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 | DeviceKind::Filter
                 | DeviceKind::Eq
                 | DeviceKind::Delay
-                | DeviceKind::Reverb => false,
+                | DeviceKind::Reverb
+                | DeviceKind::Compressor
+                | DeviceKind::Limiter => false,
             };
             // 挿した遅れのあるデバイスは、履歴が溜まるまで待ってからつなぐ (`tests/routing.rs`)。抜いた遅れのあるデバイスは、
             // つなぐあいだ、元の音も遅れている。
-            let late = latency(kind).get() > 0;
+            let late = latency(kind, SampleRate::clamped(RATE)).get() > 0;
             let toggled = [from, to]
                 .iter()
                 .all(|session| session.project().tracks[0].devices.len() == 2);
@@ -991,10 +998,17 @@ fn a_full_chain_of_equalizers_at_maximum_gain_stays_finite() {
 /// サチュレーターの遅れは、バイパスしても割合を 0 にしても変わらず、止めたトラックの最後の 38 フレームは切れない。
 #[test]
 fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
-    let late = usize::try_from(latency(DeviceKind::Saturator).get()).expect("frames");
+    let rate = SampleRate::clamped(RATE);
+    let late = usize::try_from(latency(DeviceKind::Saturator, rate).get()).expect("frames");
     assert_eq!(late, 38);
     for kind in DeviceKind::ALL {
-        assert_eq!(latency(kind).get() > 0, kind == DeviceKind::Saturator);
+        let expected = match kind {
+            DeviceKind::Saturator => 38,
+            // 1.5 ms。
+            DeviceKind::Compressor | DeviceKind::Limiter => 72,
+            _ => 0,
+        };
+        assert_eq!(latency(kind, rate).get(), expected);
     }
     let plain = playing();
     let insert = Command::DeviceInsert {

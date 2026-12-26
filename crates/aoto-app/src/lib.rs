@@ -140,7 +140,8 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
-    QuarantinedAssets, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, View,
+    QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
+    SampleOutline, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -359,6 +360,12 @@ pub trait Sound: Send {
     fn playhead(&self, document: &Document) -> Option<Heard> {
         let _ = document;
         None
+    }
+
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。音声の流れを持たなければ空。数を読むだけ (待たない)。
+    fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        let _ = document;
+        Vec::new()
     }
 
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
@@ -719,6 +726,7 @@ impl App {
             project: session.project().clone(),
             revision: session.revision(),
             playhead: Playhead::of(session.project(), &runtime, heard),
+            reductions: self.sound.reductions(&self.document),
             runtime,
             path: self
                 .document
@@ -741,6 +749,7 @@ impl App {
             left_behind: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
+            refused_keys: session.project().refused_keys(),
             refused_adds: session.project().refused_adds(),
             job: self.job(),
             started: None,
@@ -1905,6 +1914,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             document: view.document,
             sequence: view.sequence,
             playhead: view.playhead.clone(),
+            reductions: view.reductions.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

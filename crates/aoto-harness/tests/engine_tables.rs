@@ -184,22 +184,36 @@ fn eq_response() -> String {
     )
 }
 
+/// 種類の遅れを、レートによらないフレーム数と、長さ (ms。切り上げる) に分けたもの。どのレートでも、足せばエンジンの遅れになる。
+fn latency_parts(kind: DeviceKind) -> (u32, f64) {
+    let at = |rate: u32| latency(kind, SampleRate::clamped(rate)).get();
+    let (frames, ms) = if at(48_000) == at(192_000) {
+        (at(48_000), 0.0)
+    } else {
+        (0, f64::from(at(192_000)) / 192.0)
+    };
+    for rate in [22_050, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        let expected = f64::from(frames) + (ms * f64::from(rate) / 1_000.0).ceil();
+        assert_eq!(f64::from(at(rate)), expected, "{kind:?} {rate}");
+    }
+    (frames, ms)
+}
+
 fn latency_frames() -> String {
     let rows: Vec<String> = DeviceKind::ALL
         .iter()
         .map(|kind| {
             let name = serde_json::to_value(kind).expect("json");
-            format!(
-                "  {}: {},\n",
-                name.as_str().expect("a kind is a string"),
-                latency(*kind).get()
-            )
+            let (frames, ms) = latency_parts(*kind);
+            let name = name.as_str().expect("a kind is a string");
+            format!("  {name}: {{ frames: {frames}, ms: {ms} }},\n")
         })
         .collect();
     format!(
         "{}import type {{ DeviceKind }} from \"./DeviceKind\";\n\n\
-         /**\n * デバイスの種類ごとの、出力の遅れ (フレーム)。エンジンの `chain::latency` の写し。\n */\n\
-         export const LATENCY_FRAMES: {{ readonly [kind in DeviceKind]: number }} = {{\n{}}};\n",
+         /**\n * デバイスの種類ごとの、出力の遅れ: `frames` フレームと、`ms` ミリ秒 (フレームに切り上げる) の和。\n \
+         * エンジンの `chain::latency` の写し。\n */\n\
+         export const LATENCY_FRAMES: {{ readonly [kind in DeviceKind]: {{ readonly frames: number; readonly ms: number }} }} = {{\n{}}};\n",
         header(),
         rows.concat()
     )

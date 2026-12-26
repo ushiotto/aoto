@@ -66,7 +66,7 @@ export function TrackPanel({ view, track, face, audio, assets, meters, run, gras
         </OpButton>
       </div>
       {face === "devices" ? (
-        <ChainFace view={view} track={track} audio={audio} assets={assets} run={run} grasp={grasp} />
+        <ChainFace view={view} track={track} audio={audio} meters={meters} assets={assets} run={run} grasp={grasp} />
       ) : (
         <RoutingFace view={view} track={track} run={run} grasp={grasp} />
       )}

@@ -279,6 +279,17 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::MasterSetVolume { volume_db } => ("master-set-volume", vec![s(volume_db)]),
         Command::TrackStop { track } => ("track-stop", vec![s(track)]),
         Command::AssetAdd { source } => ("asset-add", source_arguments(source)),
+        Command::DeviceSetKey {
+            track,
+            device,
+            source,
+        } => (
+            "device-set-key",
+            [s(track), s(device)]
+                .into_iter()
+                .chain(source.iter().map(s))
+                .collect(),
+        ),
         Command::TrackSetSample { track, asset } => ("track-set-sample", vec![s(track), s(asset)]),
         Command::TrackClearSample { track } => ("track-clear-sample", vec![s(track)]),
         Command::AssetRemove { asset } => ("asset-remove", vec![s(asset)]),
@@ -1624,6 +1635,30 @@ fn table() -> Vec<(Request, bool)> {
         no(Command::TrackSetOutput {
             track: 3.into(),
             group: Some(3.into()),
+        }),
+        ok(Command::DeviceInsert {
+            track,
+            position: 2,
+            kind: DeviceKind::Compressor,
+        }),
+        no(Command::DeviceSetKey {
+            track,
+            device: 2.into(),
+            source: Some(track),
+        }),
+        ok(Command::DeviceSetKey {
+            track,
+            device: 2.into(),
+            source: Some(2.into()),
+        }),
+        ok(Command::DeviceSetKey {
+            track,
+            device: 2.into(),
+            source: None,
+        }),
+        ok(Command::DeviceRemove {
+            track,
+            device: 2.into(),
         }),
         ok(Command::SendSet {
             track,

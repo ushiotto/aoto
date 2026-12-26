@@ -157,6 +157,11 @@ export const DEVICE_CHAIN_EXAMPLES: Command[] = [
   { type: "device_remove", track: 1, device: { id: 21 } },
   { type: "device_move", track: 1, device: 5, position: 2 },
   { type: "device_move", track: 1, device: { id: 21 }, position: 6 },
+  { type: "device_insert", track: 1, position: 2, kind: "compressor" },
+  { type: "device_insert", track: 2, position: 2, kind: "limiter" },
+  { type: "device_set_key", track: { id: 7 }, device: { id: 21 }, source: { id: 9 } },
+  { type: "device_set_key", track: 1, device: 2, source: 3 },
+  { type: "device_set_key", track: 1, device: 2, source: null },
   { type: "device_set_bypass", track: 1, device: 4, bypassed: true },
   { type: "device_set_bypass", track: 1, device: { id: 21 }, bypassed: false },
 ];

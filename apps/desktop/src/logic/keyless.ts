@@ -58,6 +58,12 @@ export const KEYLESS = [
     "「デバイスを足す」へ Tab で移り、選ぶ",
   ),
   pointer(
+    "device_key",
+    "コンプレッサーの鍵 (大きさを測る音) を選ぶ",
+    ["device_set_key"],
+    "コンプレッサーを開き、「鍵」へ Tab で移り、矢印で選ぶ",
+  ),
+  pointer(
     "launch_settings",
     "起動が待つ境界と、シーンの空きスロットの扱いを選ぶ",
     ["launch_set_quantize", "launch_set_empty_slots"],

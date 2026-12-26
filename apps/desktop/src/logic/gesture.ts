@@ -74,6 +74,7 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   device_remove: "once",
   device_move: "once",
   device_set_bypass: "once",
+  device_set_key: "once",
   track_add: "once",
   track_remove: "once",
   track_rename: "once",

@@ -4,9 +4,9 @@
 
 use aoto_core::strategies::{edit, routing};
 use aoto_core::{
-    ChainError, Command, CommandError, DeviceKind, LaunchAction, LaunchReport, MixParam, Project,
-    RefusedAdd, RefusedTargets, RoutingError, Session, TrackId, TrackRole, MAX_EFFECTS_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    ChainError, Command, CommandError, DeviceKind, DeviceSettings, LaunchAction, LaunchReport,
+    MixParam, Project, RefusedAdd, RefusedTargets, RoutingError, Session, TrackId, TrackRole,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_KEYED_DEVICES, MAX_RETURNS, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -105,6 +105,9 @@ fn assert_routed(project: &Project) {
             assert_eq!(role(send.to), Some(TrackRole::Return));
             MixParam::VolumeDb.check(send.level_db).expect("level");
         }
+        for key in track.devices.iter().filter_map(|own| own.settings.key()) {
+            assert!(role(key).is_some(), "鍵のトラックがありません");
+        }
         if track.role != TrackRole::Track {
             assert!(track.clips.is_empty() && !track.strip.armed);
             assert!(track.devices.len() <= MAX_EFFECTS_PER_TRACK);
@@ -116,6 +119,10 @@ fn assert_routed(project: &Project) {
         left.retain(|track| {
             let mut to = track.output.iter().chain(track.sends.iter().map(|s| &s.to));
             to.any(|to| waiting.iter().any(|other| other.id == *to))
+                || waiting.iter().any(|other| {
+                    let mut devices = other.devices.iter();
+                    devices.any(|own| own.settings.key() == Some(track.id))
+                })
         });
         assert!(left.len() < before, "輪があります: {left:?}");
     }
@@ -404,6 +411,35 @@ fn assert_refusals_agree(s: &Session) {
         assert_eq!(flat(mine.map(|routes| &routes.sends)), sends);
         assert!(mine.is_none_or(|routes| !routes.outputs.is_empty() || !routes.sends.is_empty()));
     }
+    let mut keys = project.refused_keys().into_iter();
+    for track in &project.tracks {
+        let devices = track.devices.iter();
+        for device in devices.filter(|own| own.kind() == DeviceKind::Compressor) {
+            let listed = keys.next().expect("every compressor");
+            assert_eq!(listed.device, device.id);
+            let mut flat: Vec<_> = listed
+                .sources
+                .iter()
+                .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
+                .collect();
+            flat.sort();
+            let mut tried: Vec<_> = project
+                .tracks
+                .iter()
+                .filter_map(|from| {
+                    let error = s.clone().dispatch(&Command::DeviceSetKey {
+                        track: track.id.into(),
+                        device: device.id.into(),
+                        source: Some(from.id.into()),
+                    });
+                    Some((from.id, error.err()?.to_string()))
+                })
+                .collect();
+            tried.sort();
+            assert_eq!(flat, tried);
+        }
+    }
+    assert_eq!(keys.next(), None);
 }
 
 #[test]
@@ -731,5 +767,185 @@ fn a_history_cannot_arm_a_return_or_a_group() {
             let error = refused(&mut s, &step).to_string();
             assert!(error.contains("armed"), "{error}");
         }
+    }
+}
+
+fn compress(track: usize, position: usize) -> Command {
+    Command::DeviceInsert {
+        track: track.into(),
+        position,
+        kind: DeviceKind::Compressor,
+    }
+}
+
+fn key(track: usize, device: usize, source: impl Into<Option<usize>>) -> Command {
+    Command::DeviceSetKey {
+        track: track.into(),
+        device: device.into(),
+        source: source.into().map(Into::into),
+    }
+}
+
+fn key_of(s: &Session, track: usize, device: usize) -> Option<TrackId> {
+    s.project().tracks[track - 1].devices[device - 1]
+        .settings
+        .key()
+}
+
+/// 鍵も、出力とセンドと同じグラフの道: どの 2 つの組み合わせでも、輪になるものは、どちらから先につないでも断る。
+#[test]
+fn a_key_closes_a_loop_with_every_other_kind_of_path_and_is_refused_by_the_same_rule() {
+    let looped =
+        |s: &Session, track: usize| CommandError::Routing(RoutingError::Loop(id(s, track)));
+    // (先につなぐもの, 断られるもの, 断られるトラック)
+    let cases = [
+        (vec![], key(1, 2, 1), 1),
+        (vec![key(1, 2, 2)], key(2, 2, 1), 2),
+        (vec![output(1, 3)], key(1, 2, 3), 1),
+        (vec![output(1, 3), output(3, 4)], key(1, 2, 4), 1),
+        (vec![key(1, 2, 3)], output(1, 3), 1),
+        (vec![key(1, 2, 4), output(3, 4)], output(1, 3), 1),
+        (vec![send(1, 5, 0.0)], key(1, 2, 5), 1),
+        (vec![key(1, 2, 5)], send(1, 5, 0.0), 1),
+        // リターン 6 → リターン 5 → (鍵) トラック 1 → (センド) リターン 6。
+        (vec![send(6, 5, 0.0), key(1, 2, 5)], send(1, 6, 0.0), 1),
+        // トラック 1 → グループ 3 → (鍵) トラック 2 → (鍵) トラック 1。
+        (vec![output(1, 3), key(2, 2, 3)], key(1, 2, 2), 1),
+    ];
+    for (first, last, track) in cases {
+        let mut s = desk(&[compress(1, 2), compress(2, 2), compress(3, 1)]);
+        for command in &first {
+            s.dispatch(command).expect("the first half is no loop");
+        }
+        let error = refused(&mut s, &last);
+        assert_eq!(error, looped(&s, track), "{first:?} のあとの {last:?}");
+        assert_refusals_agree(&s);
+    }
+    // 輪でないもの: メンバーがグループの鍵、同じ鍵を 2 つに、鍵の鍵。
+    let mut s = desk(&[compress(1, 2), compress(2, 2), compress(3, 1), output(1, 3)]);
+    for command in [
+        key(3, 1, 1),
+        key(2, 2, 1),
+        send(2, 5, 0.0),
+        key(2, 2, 6),
+        key(2, 2, 3),
+    ] {
+        s.dispatch(&command).expect("no loop");
+    }
+    assert_eq!(key_of(&s, 2, 2), Some(id(&s, 3)));
+    s.dispatch(&key(2, 2, None)).expect("its own input");
+    assert_eq!(key_of(&s, 2, 2), None);
+    assert_routed(s.project());
+}
+
+/// 鍵を持てるのはコンプレッサーだけ。ないトラック、ないデバイスも断る。
+#[test]
+fn only_a_compressor_has_a_key() {
+    let mut s = desk(&[compress(1, 2)]);
+    s.dispatch(&Command::DeviceInsert {
+        track: 1.into(),
+        position: 3,
+        kind: DeviceKind::Limiter,
+    })
+    .expect("a limiter");
+    for (device, kind) in [(1, DeviceKind::Instrument), (3, DeviceKind::Limiter)] {
+        for source in [Some(2), None] {
+            let error = refused(&mut s, &key(1, device, source));
+            assert_eq!(error, RoutingError::NoKey(kind).into());
+        }
+    }
+    assert_eq!(
+        refused(&mut s, &key(1, 2, 9)),
+        CommandError::NoSuchTrack(9.into())
+    );
+    assert!(matches!(
+        refused(&mut s, &key(1, 9, 2)),
+        CommandError::NoSuchDevice { .. }
+    ));
+}
+
+/// 鍵のトラックを消すと、鍵は自分の入力に戻る。グループなら、その中身を指す鍵も (一緒に消えるものどうしの鍵も)。Undo で戻る。
+#[test]
+fn removing_the_key_track_gives_the_compressor_its_own_input_and_undo_brings_the_key_back() {
+    let mut s = desk(&[
+        compress(1, 2),
+        compress(1, 3),
+        compress(2, 2),
+        compress(3, 1),
+        compress(5, 1),
+        output(1, 3),
+        output(2, 3),
+        // 一緒に消えるものどうし。
+        key(1, 2, 2),
+        key(1, 3, 6),
+        key(3, 1, 1),
+        key(5, 1, 2),
+        key(2, 2, 6),
+    ]);
+    let full = s.project().clone();
+    let remove = |track: usize| Command::TrackRemove {
+        track: track.into(),
+    };
+    s.dispatch(&remove(6)).expect("remove a key");
+    assert_eq!((key_of(&s, 1, 3), key_of(&s, 2, 2)), (None, None));
+    assert_eq!(key_of(&s, 1, 2), Some(id(&s, 2)), "ほかの鍵は残ります");
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &full);
+    s.dispatch(&remove(3)).expect("remove the group");
+    assert_eq!(s.project().tracks.len(), 3);
+    assert_eq!(key_of(&s, 2, 1), None, "中身のトラックを指していた鍵");
+    let without = s.project().clone();
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(s.project(), &full);
+    s.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(s.project(), &without);
+    let back: Session = serde_json::from_str(&json(&s)).expect("json");
+    assert_eq!(json(&back), json(&s));
+    back.validate_history().expect("history");
+}
+
+/// ほかのトラックを鍵にするコンプレッサーは、プロジェクト全体で上限まで。鍵を替えるのは、いくつあっても通る。
+#[test]
+fn a_project_holds_a_limited_number_of_keyed_compressors() {
+    let mut s = Session::default();
+    for _ in 0..2 + MAX_KEYED_DEVICES / 8 {
+        s.dispatch(&Command::TrackAdd { name: name() })
+            .expect("track");
+    }
+    for n in 0..=MAX_KEYED_DEVICES {
+        s.dispatch(&compress(2 + n / 8, 2)).expect("compressor");
+        if n < MAX_KEYED_DEVICES {
+            s.dispatch(&key(2 + n / 8, 2, 1)).expect("key");
+        }
+    }
+    let last = 2 + MAX_KEYED_DEVICES / 8;
+    let error = refused(&mut s, &key(last, 2, 1));
+    assert_eq!(error, RoutingError::TooManyKeys.into());
+    s.dispatch(&key(2, 2, last)).expect("another key");
+    assert_refusals_agree(&s);
+    s.project().validate().expect("valid");
+    // コマンドでは作れない、上限を超えたファイル。
+    let mut file = s.project().clone();
+    let source = file.tracks[0].id;
+    for device in &mut file.tracks[last - 1].devices {
+        if let DeviceSettings::Compressor { key, .. } = &mut device.settings {
+            *key = Some(source);
+        }
+    }
+    let error = file.validate().expect_err("too many").to_string();
+    assert!(error.contains("at most 128 compressors"), "{error}");
+}
+
+/// ファイルから来た、ないトラックの鍵と、鍵の輪は断る。
+#[test]
+fn a_file_with_a_dangling_or_looping_key_is_refused() {
+    let s = desk(&[compress(1, 2), compress(2, 2), key(1, 2, 2)]);
+    for (from, problem) in [(1, "would feed itself"), (999, "does not exist")] {
+        let mut file = serde_json::to_value(s.project()).expect("json");
+        let from = if from == 999 { 999 } else { id(&s, 1).get() };
+        file["tracks"][1]["devices"][1]["key"] = from.into();
+        let forged: Project = serde_json::from_value(file).expect("a project");
+        let error = forged.validate().expect_err("refused").to_string();
+        assert!(error.contains(problem), "{error}");
     }
 }
