@@ -199,7 +199,14 @@ impl Slots {
     }
 
     /// 当てた世代 `applied` のあとで録音の対象から外れたトラックの、弾いた音を離す (いまは入れ直してあっても)。
-    fn disarm(&mut self, plan: &RenderPlan, applied: u64, flows: &mut [Flow], tuning: &Tuning) {
+    /// `frame` は、次に書くフレーム。
+    fn disarm(
+        &mut self,
+        plan: &RenderPlan,
+        (applied, frame): (u64, SampleFrame),
+        flows: &mut [Flow],
+        tuning: &Tuning,
+    ) {
         for ((track, flow), route) in plan.tracks().iter().zip(flows).zip(&self.route) {
             let (Some(played), Some(hand)) =
                 (self.played.get_mut(*route), self.hands.get_mut(*route))
@@ -209,7 +216,7 @@ impl Slots {
             if track.disarmed > applied {
                 played.release_all(tuning);
                 hand.clear();
-                flow.drop_keys(Group::ALL);
+                flow.drop_keys(Group::ALL, frame);
             }
         }
     }
@@ -270,7 +277,7 @@ impl Slots {
     /// 割り当てた置き場 ([`seat`](Self::seat)) の、エフェクトとストリップの値と、押さえている発音を、計画 `plan` と、
     /// いま鳴っている起動に合わせ、鳴るトラックのチェーンを起こす (`chains` は計画の並び順)。`clock` は、曲が動いていれば、その時計と、次に書くフレーム。
     /// 止まっていれば `None`: どのトラックも、クリップを鳴らしていないものとして扱う (押さえている発音は離す)。
-    /// `live` は、ノートの流れの時計 ([`stream`]) と、次に書くフレーム (止まっていて、何も弾いていなければ `None`)。
+    /// `live` は、ノートの流れの時計 ([`stream`]。止まっていて、何も弾いていなければ `None`)。`frame` は、次に書くフレーム。
     ///
     /// 同じフレームでの順は「消音 (止まった・替わった・起動し直したトラックの発音を離す) → パラメータの目標値 → 発音
     /// (途中から鳴らすもの)」。どれも、このフレームの音を作る前に済む。
@@ -286,7 +293,7 @@ impl Slots {
         &mut self,
         plan: &RenderPlan,
         whose: Whose,
-        (clock, live): (Option<Clock<'_>>, Option<(&Timeline, SampleFrame)>),
+        (clock, live, frame): (Option<Clock<'_>>, Option<&Timeline>, SampleFrame),
         tuning: &Tuning,
         (chains, flows): (&mut [Chain], &mut [Flow]),
         index_reads: &mut u64,
@@ -328,7 +335,7 @@ impl Slots {
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
             if !same {
-                flow.drop_clip();
+                flow.drop_clip(frame);
             }
             let changed = flow.take_changed();
             if changed.is_some() {
@@ -338,11 +345,9 @@ impl Slots {
             }
             let again = flow.forget_waiting();
             let entered = pool.reconcile(clip, position, tuning) || again;
-            if flow.is_stepped() {
-                if let Some((_, frame)) = live {
-                    let clip = clip.filter(|_| same).map(|clip| (clip, position));
-                    flow.reconcile(&track.notes, clip, frame);
-                }
+            if flow.is_stepped() && live.is_some() {
+                let clip = clip.filter(|_| same).map(|clip| (clip, position));
+                flow.reconcile(&track.notes, clip, frame);
             }
             // 鳴り終わって、遅らせている音だけが残っているトラックは、ストリップの値だけを合わせる。
             // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
@@ -397,7 +402,7 @@ impl Slots {
                     clip.under_way(position, next.ticks(), picked, index_reads, &mut enter);
                 }
             }
-            let Some((live, frame)) = live else {
+            let Some(live) = live else {
                 continue;
             };
             match changed {
@@ -926,8 +931,12 @@ impl Engine {
                 seeks: transport.seeks,
                 sought,
             };
-            self.slots
-                .disarm(plan, self.launched, &mut self.flows, &self.tuning);
+            self.slots.disarm(
+                plan,
+                (self.launched, self.frame),
+                &mut self.flows,
+                &self.tuning,
+            );
             let states = (&mut *self.chains, &mut *self.flows);
             self.slots.launch(plan, self.launched, &now, states);
             self.launched = plan.launches();
@@ -1218,7 +1227,7 @@ impl Engine {
         self.slots.adopt(
             plan,
             whose,
-            (clock, live.map(|clock| (clock, self.frame))),
+            (clock, live, self.frame),
             &self.tuning,
             (&mut self.chains, &mut self.flows),
             &mut self.work.index_reads,
@@ -1558,7 +1567,7 @@ impl Player for Band<'_> {
 
     fn stop(&mut self, whose: Group) {
         for flow in self.flows.iter_mut() {
-            flow.drop_keys(whose);
+            flow.drop_keys(whose, self.frame);
         }
         for pool in &mut self.slots.played {
             pool.drop_step(whose, self.tuning);

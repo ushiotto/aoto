@@ -3560,3 +3560,85 @@ fn a_clip_moved_to_another_track_takes_its_held_notes_along() {
     frames(&mut engine, &undone, 3_000);
     assert_eq!(sounding(&engine), []);
 }
+
+/// 何かを押さえているところに来た音は、ホールドしている音に加わる。そのすぐあと、次のステップより前に、押さえていた音がなくなっても、同じ。
+/// (来たあとの様子で決めると、何も押さえていないところに来たことになり、ホールドしていた音が消える。#165)
+#[test]
+fn held_notes_stay_when_the_note_beside_them_is_taken_away_before_the_next_step() {
+    let straight = (ParamId::ArpRetrigger, BandSwitch::Disabled.into());
+    let mut session = chained(&[(ARP, &[full(), hold(), straight])]);
+    run(
+        &mut session,
+        &Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+    );
+    let lift = |source, key| by(source, MidiMessage::NoteOff { channel: 0, key });
+    // 60 は 400 フレームで離れてホールドになり、70 を押さえているあいだの 1,200 フレームに、64 が来る。1,250 フレームで 70 がなくなる。
+    let after = |session: &Session, deeds: &[(usize, LiveDeed)], edit: Option<&Command>| {
+        let mut session = session.clone();
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &planned(&session), deeds, 0, 1_250);
+        assert_eq!(sounding(&engine), [(70, 100)]);
+        let late: Vec<_> = deeds.iter().filter(|own| own.0 >= 1_250).collect();
+        let late: Vec<_> = late.iter().map(|own| (own.0 - 1_250, own.1)).collect();
+        if let Some(edit) = edit {
+            run(&mut session, edit);
+        }
+        let plan = planned(&session);
+        play(&mut engine, &plan, &late, 0, 751);
+        let step = sounding(&engine);
+        play(&mut engine, &plan, &[], 0, 1_000);
+        [step, sounding(&engine)]
+    };
+    let both = [vec![(60, 100)], vec![(64, 100)]];
+
+    // 70 は鍵、ほかはクリップ。
+    let mut song = session.clone();
+    run(&mut song, &note(60, 0.0, 0.1, 100));
+    run(&mut song, &note(64, 0.3, 0.1, 100));
+    launch(&mut song);
+    let key = (300, press(1, 0, 70));
+    assert_eq!(
+        after(&song, &[key], Some(&arm(false))),
+        both,
+        "アームを外す"
+    );
+    let gone = (1_250, LiveDeed::Release(LiveSource(1)));
+    assert_eq!(after(&song, &[key, gone], None), both, "入力がなくなる");
+
+    // 70 はクリップ、ほかは鍵。
+    let mut song = session;
+    run(&mut song, &note(70, 0.05, 2.0, 100));
+    launch(&mut song);
+    let keys = [
+        (0, press(1, 0, 60)),
+        (400, lift(1, 60)),
+        (1_200, press(1, 0, 64)),
+    ];
+    let stop = Command::TrackStop { track: 1.into() };
+    assert_eq!(after(&song, &keys, Some(&stop)), both, "クリップを止める");
+}
+
+/// ホールドを切るすぐ前に弾き直した高さは、1 つだけ持つ: 前に離れて、まだ読んでいなかったほうは、弾き直したときに捨ててある。
+#[test]
+fn a_key_struck_again_just_before_hold_goes_off_is_held_once() {
+    let mut session = chained(&[(ARP, &[full(), hold()])]);
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    let deeds = [
+        (100, on(60, 100)),
+        (100, on(72, 100)),
+        (150, off(60)),
+        (200, on(60, 50)),
+    ];
+    play(&mut engine, &planned(&session), &deeds, 0, 250);
+    run(
+        &mut session,
+        &set(1, ParamId::ArpHold, BandSwitch::Disabled),
+    );
+    let plan = planned(&session);
+    // 1 度めの頭で 72 と 60 (弾き直したほう) だけを読む: 頭は、低いほうの 60。
+    play(&mut engine, &plan, &[], 0, 751);
+    assert_eq!(sounding(&engine), [(60, 50)]);
+}
