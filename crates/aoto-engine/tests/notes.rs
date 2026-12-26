@@ -1086,7 +1086,9 @@ impl Reference {
             }
         }
         if let Some(next) = self.pending.pop_if(|_| self.rolling) {
-            self.playing = next.map(|clip| (clip, self.tick(0) * SCALE));
+            // 折り返したフレームの頭は、本当はループの始まりより少し手前。待たない起動は、そこから数える。
+            let head = self.song.div_euclid(SCALE);
+            self.playing = next.map(|clip| (clip, head * SCALE));
             self.leave();
         }
         let mut events = Vec::new();
@@ -3672,4 +3674,71 @@ fn a_key_let_go_in_its_own_frame_takes_a_voice_only_without_note_devices() {
     };
     assert_eq!(after(&with), VOICES);
     assert_eq!(after(&without), VOICES - 1);
+}
+
+/// 折り返したフレームで起きた、待たない起動は、どのフレームで起きた起動とも、ノートの長さが違わない (1 フレームに満たない端数も、余らない)。
+#[test]
+fn an_immediate_launch_on_the_wrap_plays_its_notes_as_without_a_loop() {
+    let mut session = chained(&[]);
+    run(&mut session, &Command::TempoSet { bpm: 761.0 });
+    run(
+        &mut session,
+        &Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+    );
+    run(&mut session, &note(60, 1.0 / 48.0, 1.0 / 24.0, 100));
+    let range = Command::LoopSet {
+        start: SongPosition::Beats(0.5),
+        end: SongPosition::Beats(1.4375),
+    };
+    run(&mut session, &range);
+    run(&mut session, &Command::TransportStart);
+    let heard = |enabled| {
+        let mut session = session.clone();
+        run(&mut session, &Command::LoopSetEnabled { enabled });
+        let mut engine = Engine::new(RATE);
+        // ループの終わりは、906 フレームめの途中。
+        play(&mut engine, &planned(&session), &[], 0, 906);
+        launch(&mut session);
+        let plan = planned(&session);
+        let mut each = Vec::new();
+        for _ in 0..60 {
+            play(&mut engine, &plan, &[], 0, 1);
+            each.push(sounding(&engine));
+        }
+        each
+    };
+    let looped = heard(true);
+    assert!(looped.contains(&vec![(60, 100)]));
+    assert_eq!(looped, heard(false));
+}
+
+/// 前のステップが離れるちょうどのフレームで、間のデバイスを外す。ホールドする後ろのアルペジエーターは、受け取ってすぐ離れた音を持ち続ける。
+#[test]
+fn a_step_that_ends_on_the_frame_it_is_handed_over_is_still_held() {
+    let first = [
+        rate(DelaySync::Quarter),
+        (ParamId::ArpGate, ParamValue::Number(0.25)),
+    ];
+    let last = [rate(DelaySync::Eighth), full(), hold()];
+    let mut session = chained(&[(ARP, &first), (ARP, &[]), (ARP, &last)]);
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    play(
+        &mut engine,
+        &planned(&session),
+        &[(0, on(60, 100))],
+        0,
+        1_000,
+    );
+    let bypass = Command::DeviceSetBypass {
+        track: 1.into(),
+        device: 2.into(),
+        bypassed: true,
+    };
+    run(&mut session, &bypass);
+    // 次のステップの頭は、2,000 フレーム。
+    play(&mut engine, &planned(&session), &[], 0, 1_500);
+    assert_eq!(sounding(&engine), [(60, 100)]);
 }

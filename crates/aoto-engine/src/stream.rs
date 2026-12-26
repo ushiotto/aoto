@@ -263,10 +263,12 @@ impl Player {
             self.held.retain(|own| own.fresh || !own.read);
         }
         // 弾き直した高さは、離れて持ち続けていたほうを捨てる: ループで何度弾いても、持つ音は増えない。
+        // 弾き直したほうは、もう離れていても残す (渡されたフレームで終わるステップ)。
         let fresh = self.held.iter().filter(|own| own.fresh);
         let again = fresh.fold(0u128, |all, own| all | 1 << (own.note.pitch & 127));
-        self.held
-            .retain(|own| !own.is_latched() || again >> (own.note.pitch & 127) & 1 == 0);
+        self.held.retain(|own| {
+            own.fresh || !own.is_latched() || again >> (own.note.pitch & 127) & 1 == 0
+        });
         for own in &mut self.held {
             if own.fresh {
                 own.note.origin.renew(&mut self.last, own.on);
