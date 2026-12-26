@@ -411,6 +411,7 @@ fn recordings() -> (Recording, TakeResult, TakeList) {
         gaps: vec![gap],
         xruns: 1,
         trouble: Some(String::new()),
+        silence: Some(String::new()),
         refusal: Some(aoto_ipc::AudioRefusal::precondition()),
     };
     let stored = StoredTake {

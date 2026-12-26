@@ -118,12 +118,6 @@ export const soundNotes = (gaps: readonly TakeGap[], summary: TakeSummary | null
   ...summaryNotes(summary, sampleRate),
 ];
 
-/**
- * 無音だったときの、アプリの決まった文 (crates/aoto-app/src/recording.rs の `SILENT`) の始まり。同じことを画面の言葉で書くので、
- * これだけは出さない。ほかの理由 (書けなくなった) は、無音でも出す。
- */
-const SILENCE = "every sample from the input was exactly zero";
-
 /** 終わった録音の、見出しと、知っておくこと。 */
 export interface ResultText {
   title: string;
@@ -156,7 +150,7 @@ export function resultText(result: TakeResult): ResultText {
     fate.state === "kept" ? `理由: ${reasonOf(fate.why)}` : null,
     ...soundNotes(gaps, summary, rate),
     xruns > 0 ? `入力の取りこぼしの知らせ ${xruns} 回` : null,
-    trouble === undefined || trouble.startsWith(SILENCE) ? null : trouble,
+    trouble ?? null,
     fate.state === "kept" ? "「テイク…」から、空いているスロットに入れられます" : null,
   ].filter((note) => note !== null);
   return { title: titleOf(result), notes, troubled: fate.state !== "placed" || notes.length > 0 };

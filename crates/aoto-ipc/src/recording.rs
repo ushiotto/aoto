@@ -98,10 +98,14 @@ pub struct TakeResult {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub xruns: u32,
-    /// 書けなかった理由か、音が来ていなかった (すべて 0 だった) ときに見るところ。
+    /// 書けなかった理由。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub trouble: Option<String>,
+    /// 音が来ていなかった (`summary` の `silent`) ときに、見るところ。画面は、同じことを自分の言葉で書く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub silence: Option<String>,
     /// 入力を使えなかったなら、その理由 (`permission_denied` など)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

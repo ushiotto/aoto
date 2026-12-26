@@ -19,7 +19,7 @@ export const RECORDING_CASES: Unfinished[] = [
     owner: "components/TakesDialog.tsx",
     begin: async () => {
       await openTakes();
-      const discard = screen.getByRole("button", { name: /^Voice › Verse .* を捨てる$/u });
+      const discard = screen.getByRole("button", { name: /Voice › Verse を捨てる$/u });
       fireEvent.click(discard);
       await settled();
       return () => {

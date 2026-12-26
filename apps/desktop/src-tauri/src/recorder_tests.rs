@@ -647,7 +647,9 @@ fn a_take_of_nothing_but_zeros_says_so() {
     let result = studio.finish();
     assert_eq!(end_of(&result), TakeEnd::TransportStopped);
     assert!(result.summary.expect("summary").silent);
-    assert!(result.trouble.expect("a word").contains("System Settings"));
+    // 書けなかった理由とは分けて言う (画面は、`silent` を自分の言葉で書き、`trouble` はそのまま出す)。
+    assert_eq!(result.trouble, None);
+    assert!(result.silence.expect("a word").contains("System Settings"));
 }
 
 /// 入力がいなくなる・形が変わると、届いたところまでの録音になる。出力は、鳴り続ける。
