@@ -1,7 +1,18 @@
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
 import { numberRange } from "./chain";
-import { exact, fillOf, nudged, parseParam, positionOf, rounded, showParam, spokenRange, valueAt } from "./paramValue";
+import {
+  exact,
+  fillOf,
+  nudged,
+  parseParam,
+  positionOf,
+  rounded,
+  showParam,
+  spokenNow,
+  spokenRange,
+  valueAt,
+} from "./paramValue";
 
 /** 数のパラメータと、つまみの両端の値: オフがあれば、クラッシャーは右端、時間は左端がオフ。 */
 const NUMBERS = PARAMETERS.flatMap(({ id, unit }) => {
@@ -130,6 +141,7 @@ test("the fill and the spoken range follow the same scale", () => {
   expect(fillOf("eq_bell1_db", 0)).toBe("50%");
   expect(spokenRange("eq_bell1_db")).toEqual({ min: -24, max: 24 });
   expect(spokenRange("crush_bits")).toEqual({ min: 0, max: 16 });
+  expect([-30, 3, 30].map((value) => spokenNow("eq_bell1_db", value))).toEqual([-24, 3, 24]);
 });
 
 test("a parameter that is chosen, not turned, has no scale", () => {

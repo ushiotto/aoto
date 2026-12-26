@@ -55,6 +55,17 @@ test.each(["kick.wav を探す", "kick.wav を差し替える", "中身を確か
   },
 );
 
+test("an arrow on a place pressed before an undo lands does not move the place in the sound it brings back", async () => {
+  const user = await openSampler();
+  answering(undoingTo(song(41, { smp_start: 0.5 })));
+  const deliver = hold();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  grip("始点").focus();
+  await user.keyboard("{ArrowRight}");
+  await deliver();
+  expect(requests()).toMatchObject([{ command: { type: "undo" } }]);
+});
+
 test("importing, too, belongs to the document in which it was pressed", async () => {
   const user = await openSampler();
   await pick(user, "音を選ぶ…");

@@ -27,6 +27,7 @@ export const AREA_NAMES: Readonly<Record<Area, string>> = {
   global: "どこでも",
   grid: "セッション",
   roll: "ピアノロール",
+  clip: "オーディオクリップの欄",
   chain: "デバイスチェーン",
   dialog: "ダイアログ",
 };

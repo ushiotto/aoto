@@ -2,7 +2,6 @@ import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { choicesOf, rowsOf, setParam, valueOf, type ChainHost, type Dial, type ParamRow } from "../logic/devices";
 import { isSwitch } from "../logic/eqCurve";
-import { resetKnob } from "../logic/knobs";
 import { mappable, paramTarget, type ScreenTarget } from "../logic/mapTargets";
 import type { Device, ParamDescriptor } from "../types";
 import { Choice } from "./Choice";
@@ -70,12 +69,7 @@ function DeviceDial({ dial, host, device, turning, prefix, run }: Props & { dial
       turning={turning}
       label={`${prefix} ${dial.label}`}
       map={paramTarget(host, device, dial.param)}
-      set={(next) => {
-        run(setParam(host, device, dial.param, next));
-      }}
-      reset={() => {
-        run(resetKnob(device.id, dial.param));
-      }}
+      run={run}
     />
   );
 }

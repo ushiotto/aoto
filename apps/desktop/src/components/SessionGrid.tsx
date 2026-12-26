@@ -33,6 +33,7 @@ export function SessionGrid({ view, selected, meters, panel, run, select, showCh
         {project.tracks.map((track, ti) => (
           <TrackColumn
             key={track.id}
+            view={view}
             track={track}
             scenes={project.scenes}
             number={ti + 1}

@@ -20,11 +20,11 @@
 //!   待たずに始まっていたら読んでいるはずのところから鳴る。だから、いくら短い周でも、いくら続けて編集しても、計算するのは
 //!   2 つまでで、重みの和は 1 のまま。
 
-use aoto_core::{AudioClip, FrameSpan, SampleRate};
+use aoto_core::{AudioClip, SampleRate};
 use aoto_pcm::Sample;
 
 use super::kernel::Kernels;
-use super::sampler::{Patch, Sampler};
+use super::sampler::{Patch, Regions, Sampler};
 use super::source::Tuning;
 use crate::chain::Frame;
 
@@ -250,17 +250,23 @@ impl Reel {
     }
 }
 
+/// オーディオクリップ `audio` を、`rate` のエンジンで頭から鳴らすときの、立ち上がりと、終わりの消える部分の長さ (ファイルのフレーム)。
+/// 鳴らないなら `None`。画面の波形のフェードを、発音そのものと突き合わせるためのもの。
+#[must_use]
+pub fn clip_slopes(audio: &AudioClip, sample: &Sample, rate: SampleRate) -> Option<[f64; 2]> {
+    let patch = Patch::of_clip(audio, sample, rate)?;
+    Sampler::reel(&patch, Kernels::shared(), 0, false).map(|voice| voice.slopes())
+}
+
 impl Patch {
     /// オーディオクリップ `audio` を、`rate` のエンジンで鳴らす 1 組。区間がファイルの外なら `None` (何も鳴らない)。
     pub(crate) fn of_clip(audio: &AudioClip, sample: &Sample, rate: SampleRate) -> Option<Self> {
-        let spans = audio.spans(sample.frames() as u64)?;
-        let FrameSpan { start, end } = spans.region;
-        let repeated = spans.repeated.map(|span| (span.start, span.end));
-        let mut patch = Self::tape(sample, (start, end), rate)?;
-        patch.begin(spans.start);
+        let (start, regions) = Regions::of_clip(audio, sample.frames() as u64, sample.rate())?;
+        let mut patch = Self::tape(sample, (regions.start, regions.end), rate)?;
+        patch.begin(start);
         patch.fade(audio.fade_in_ms, audio.fade_out_ms, rate);
-        if let Some(repeated) = repeated {
-            patch.repeat(repeated, audio.loop_fade_ms);
+        if let Some(repeated) = regions.repeated {
+            patch.repeat(repeated);
         }
         patch.pitch(f64::from(audio.transpose) + f64::from(audio.fine) / 100.0);
         patch.level(audio.gain_db);

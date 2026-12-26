@@ -49,6 +49,7 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "recovery_discard", journal: "9f3c2a1b00e4d571.2" },
   // 音声ファイル。
   { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
+  { op: "asset_import", path: "/tmp/-loop.wav", slot: { track: { id: 90 }, scene: { id: 2 } }, ...SEEN },
   { op: "asset_locate", asset: 1, path: "/tmp/-kick.wav" },
   { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
   { op: "asset_verify" },

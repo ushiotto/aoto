@@ -4,7 +4,7 @@ import type { Action } from "../logic/action";
 import { BANDS, curvePath, curveRate, GRID, isOn, PLOT, rateText, type Band } from "../logic/eqCurve";
 import { bandText, handleParams, handleReading, handleStyle, hzOf } from "../logic/eqHandles";
 import { keyParams } from "../logic/keyFocus";
-import { stepKnob } from "../logic/knobs";
+import { stepKnob } from "../logic/knobAction";
 import { spokenRange } from "../logic/paramValue";
 import type { AudioStatus, Device } from "../types";
 
@@ -68,9 +68,9 @@ interface HandleProps {
 
 /** バンド 1 つのハンドル。ドラッグで周波数とゲイン、⌥ ドラッグかホイールで Q、矢印でも動く。 */
 function Handle({ band, device, turning, label, run }: HandleProps) {
-  const { holding } = turning;
+  const { holding, held } = turning;
   const ref = useWheelSteps<HTMLDivElement>((direction, fine) => {
-    run(stepKnob(device.id, band.q, direction, fine));
+    run(stepKnob(held, band.q, direction, fine));
   });
   const { min, max } = spokenRange(band.hz);
   const text = bandText(device, band);

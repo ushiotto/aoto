@@ -707,6 +707,13 @@ button:disabled {
   fill: var(--accent);
 }
 
+.wave-cut {
+  stroke: var(--warn);
+  stroke-width: 2px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
 .wave-edge {
   stroke: var(--accent);
   vector-effect: non-scaling-stroke;
@@ -743,11 +750,29 @@ button:disabled {
   bottom: 0;
 }
 
-.wave-handle.fade {
-  top: 39px;
+.wave-handle.begin {
+  top: 20px;
+  margin-left: -7px;
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.wave-handle.fade,
+.wave-handle.fade-in,
+.wave-handle.fade-out {
   margin-left: -7px;
   color: var(--on-warn);
   background: var(--warn);
+}
+
+/* 入りと出は、同じところに重なることがあるので、段を分ける。出とクロスフェードは、一緒には出ない。 */
+.wave-handle.fade,
+.wave-handle.fade-out {
+  top: 39px;
+}
+
+.wave-handle.fade-in {
+  top: 58px;
 }
 
 .wave-handle:focus-visible,
@@ -844,6 +869,11 @@ button:disabled {
 
   /* 中の部品が、この領域の見えている高さ (cqh) を使う (.feeds-view)。大きさは中身によらない。 */
   container-type: size;
+}
+
+.session:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .session.routed {
@@ -1144,7 +1174,18 @@ button:disabled {
 }
 
 .clip {
+  position: relative;
   background: var(--clip);
+}
+
+.slot-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: currentcolor;
+  fill-opacity: 0.22;
+  pointer-events: none;
 }
 
 .clip.empty {
@@ -1577,9 +1618,17 @@ body.mapping [data-map] {
   border-top: var(--bw) solid var(--ink);
 }
 
+.roll-place {
+  display: contents;
+}
+
+/* 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。 */
 .roll-empty {
   padding-top: 10px;
+  overflow: hidden;
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: 1.6;
 }
 
@@ -1606,6 +1655,41 @@ body.mapping [data-map] {
 
 .roll-bar button {
   flex: none;
+}
+
+.roll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 欄の部品は、残る帯の下をくぐる。 */
+.roll .dial,
+.roll .wave-handle,
+.roll .sample-picker [data-operation],
+.roll .sample-search {
+  scroll-margin-top: var(--roll-bar-h);
+}
+
+/* 波形の右に、つまみを並べる: 低い窓でも、波形と音量を一緒に見られる。状態と理由は、その上に 1 行ずつ。 */
+.clip-sound {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 6px;
+}
+
+.clip-sound > * {
+  grid-column: 1 / -1;
+}
+
+.clip-sound > .wave {
+  grid-column: 1;
+}
+
+.clip-sound > .dial-row {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
 }
 
 .roll-body {

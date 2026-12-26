@@ -1,29 +1,35 @@
-import { clipSoundNote } from "../logic/clipSoundNote";
-import { clipSoundText, type SoundClip } from "../logic/clips";
+import { clipSoundOf, clipSoundText, toggleClipLoop } from "../logic/clips";
 import { keyArea } from "../logic/keyFocus";
-import type { Track, View } from "../types";
-import type { Action } from "../logic/action";
 import { ClipBar } from "./ClipBar";
+import { ClipSound, type ClipSoundProps } from "./ClipSound";
+import { OpButton } from "./OpButton";
 
-interface Props {
-  view: View;
-  track: Track;
-  clip: SoundClip;
-  run: (action: Action) => void;
-}
-
-/** 開いているオーディオクリップ: 音声ファイルと、その状態、起動の設定。区間やループの値は、CLI で変える (src/cliOnly.ts)。 */
-export function AudioClipFace({ view, track, clip, run }: Props) {
+/** 開いているオーディオクリップ: 起動の設定とループの入り切りの帯、その下に音の状態・波形・つまみ。 */
+export function AudioClipFace(props: ClipSoundProps) {
+  const { view, track, clip, run } = props;
+  const { looping } = clip.audio;
   return (
-    <section className="roll" tabIndex={-1} {...keyArea("roll")}>
+    <section className="roll" tabIndex={-1} aria-label={`${track.name} ${clip.name} の音`} {...keyArea("clip")}>
       <ClipBar
         track={track}
         clip={clip}
         target={{ track: track.id, clip: clip.id }}
         info={clipSoundText(view.project, clip)}
         run={run}
-      />
-      <output className="roll-empty dim">{clipSoundNote(view, clip)}</output>
+      >
+        <OpButton
+          operation="clip_loop"
+          className={looping ? "on" : undefined}
+          aria-pressed={looping}
+          title="音の中の範囲を、クリップの終わりまでくり返す"
+          onClick={() => {
+            run(toggleClipLoop(clip.id, clipSoundOf(view.project, clip)));
+          }}
+        >
+          ループ
+        </OpButton>
+      </ClipBar>
+      <ClipSound {...props} />
     </section>
   );
 }

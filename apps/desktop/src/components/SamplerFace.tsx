@@ -1,12 +1,12 @@
 import { useId, useRef, useState } from "react";
-import { problemIn, type AssetActions } from "../hooks/useAssets";
+import type { AssetActions } from "../hooks/useAssets";
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { assetOf, formatText, type Source } from "../logic/sampler";
-import { sampleNote, type SampleRemedy } from "../logic/sampleState";
-import type { Asset, Track, View } from "../types";
+import type { Track, View } from "../types";
 import { OpButton } from "./OpButton";
 import { SamplePicker } from "./SamplePicker";
+import { SoundProblem, SoundState } from "./SoundState";
 import { Waveform } from "./Waveform";
 
 interface Props {
@@ -27,7 +27,6 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
   const panel = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const asset = assetOf(view.project, sampler.sample);
-  const problem = problemIn(assets, view);
   /** 選ぶ欄を閉じる。フォーカスが欄の中にあったら、開いたボタンへ戻す。 */
   const close = () => {
     const inside = document.activeElement?.closest(".sample-picker") ?? null;
@@ -59,7 +58,7 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
       ) : (
         <>
           <p className="wave-note">{formatText(asset.source)}</p>
-          <State
+          <SoundState
             view={view}
             asset={asset}
             assets={assets}
@@ -69,11 +68,7 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
           />
         </>
       )}
-      {problem !== null && (
-        <div className="sample-state error" role="alert">
-          {problem}
-        </div>
-      )}
+      <SoundProblem view={view} assets={assets} />
       {open && (
         <SamplePicker id={panel} view={view} track={track} chosen={asset} assets={assets} run={run} close={close} />
       )}
@@ -81,43 +76,3 @@ export function SamplerFace({ view, track, sampler, assets, turning, prefix, run
     </section>
   );
 }
-
-interface StateProps extends Pick<Props, "view" | "assets"> {
-  asset: Asset;
-  choose: () => void;
-}
-
-/** 読み込みの状態の説明と、できることのボタン。鳴らせて、言うことが無ければ、何も出さない。 */
-function State({ view, asset, assets, choose }: StateProps) {
-  const note = sampleNote(view, asset.id);
-  if (note === null) return null;
-  const buttons: Readonly<Record<SampleRemedy, () => void>> = {
-    locate: () => {
-      assets.locate(view, asset, false);
-    },
-    verify: () => {
-      assets.verify(view);
-    },
-    choose,
-    list: () => {
-      assets.show(true);
-    },
-  };
-  return (
-    <div className="sample-state">
-      <output className={note.stuck ? "error" : undefined}>{note.text}</output>
-      {note.remedies.map((remedy) => (
-        <OpButton key={remedy} operation={REMEDIES[remedy].operation} onClick={buttons[remedy]}>
-          {REMEDIES[remedy].label}
-        </OpButton>
-      ))}
-    </div>
-  );
-}
-
-const REMEDIES = {
-  locate: { operation: "asset_locate", label: "探す…" },
-  verify: { operation: "asset_verify", label: "確かめ直す" },
-  choose: { operation: "sample_open", label: "別の音を選ぶ…" },
-  list: { operation: "assets_open", label: "足りないファイル…" },
-} as const;

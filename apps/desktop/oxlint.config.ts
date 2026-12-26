@@ -213,7 +213,7 @@ export default defineConfig({
     },
     {
       // エンジンの答えの表 (画面の式の答え合わせ) の、唯一の入口。アプリには入れないので、src/test/ に置く。
-      files: ["src/test/eqResponse.ts", "src/test/sampleRegions.ts"],
+      files: ["src/test/eqResponse.ts", "src/test/sampleRegions.ts", "src/test/clipRegions.ts"],
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {

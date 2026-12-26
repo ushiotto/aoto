@@ -286,6 +286,22 @@ fn an_outline_is_of_the_sound_that_is_loaded_now() {
     assert_eq!(answered.points, of(3));
 }
 
+/// 同じ中身のファイルが鳴っていても、どこも使っていないファイルの絵は、本文とヘルプのとおり、返さない。
+#[test]
+fn an_unused_asset_has_no_outline_even_if_its_content_is_loaded() {
+    let mut desk = Desk::with_song("twins", 1);
+    desk.run(&import(desk.workspace.at("kick.wav")));
+    desk.choose(1, 1);
+    desk.settle();
+    let mut outline = |asset: usize| {
+        let asset = asset.into();
+        desk.app.execute(&Request::SampleOutline { asset })
+    };
+    assert!(outline(1).expect("used").sample_outline.is_some());
+    let error = outline(4).map(|view| view.sequence).expect_err("unused");
+    assert!(error.to_string().contains("not loaded"), "{error}");
+}
+
 #[test]
 fn an_undo_brings_the_earlier_sound_back_without_reading_and_never_the_wrong_one() {
     let mut desk = Desk::with_song("undo", 1);

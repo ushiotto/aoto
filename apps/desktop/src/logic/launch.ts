@@ -113,5 +113,5 @@ export function emptyTitle(track: Track, active: readonly SlotState[]): string {
   if (active.length > 0) return "クリックで停止 (次の境界で。もう一度でいますぐ)";
   return takesNotes(track)
     ? tooltipOf("clip_create")
-    : "空のスロット (音声ファイルは、CLI の clip-set-audio で置けます)";
+    : "空のスロット (ダブルクリックか、矢印で選ぶと、下の欄で音声ファイルを選べます)";
 }

@@ -2,16 +2,14 @@
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
 import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
-import { addScene, addTrack, stepTempo } from "./trackCommands";
+import { SOUNDS } from "./keylessSounds";
+import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
 import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
 /** メトロノームの設定の欄にあるボタンへの行き方。 */
 const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
 /** フォローアクションの欄にある部品への行き方。 */
 const IN_FOLLOW_PANEL = `ピアノロールの「Follow…」を開き、${TAB_THEN_ENTER}`;
-
-/** サンプラーの欄にあるボタンへの行き方。 */
-const IN_SAMPLER = `デバイスチェーンでサンプラーの「音を選ぶ…」を開き、${TAB_THEN_ENTER}`;
 
 /** トラックの行き先の面にあるボタンへの行き方。 */
 const IN_ROUTING = `トラックの行き先 (I/O) を開き、${TAB_THEN_ENTER}`;
@@ -20,6 +18,7 @@ const IN_ROUTING = `トラックの行き先 (I/O) を開き、${TAB_THEN_ENTER}
 const IN_MAPPINGS = `音声の設定の「Map」を開き、${TAB_THEN_ENTER}`;
 
 export const KEYLESS = [
+  ...SOUNDS,
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
   button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
@@ -30,6 +29,12 @@ export const KEYLESS = [
   button("signature_up", "拍子の分子を 1 上げる", ["time_signature_set"], stepNumerator(1)),
   button("signature_down", "拍子の分子を 1 下げる", ["time_signature_set"], stepNumerator(-1)),
   button("track_add", "トラックを足す", ["track_add"], addTrack),
+  button(
+    "audio_track_add",
+    "オーディオトラックを足す (音声ファイルをクリップとして鳴らす)",
+    ["audio_track_add"],
+    addAudioTrack,
+  ),
   button("return_add", "リターンを足す (センドを受けるトラック)", ["return_add"], addReturn),
   button("group_add", "グループを足す (ほかのトラックを集めるトラック)", ["group_add"], addGroup),
   button("scene_add", "シーンを足す", ["scene_add"], addScene),
@@ -50,8 +55,6 @@ export const KEYLESS = [
     ["device_move"],
     "デバイスの中へ Tab で移り、⌘↑ / ⌘↓",
   ),
-  pointer("sample_choose", "サンプラーの音を選ぶ", ["track_set_sample"], IN_SAMPLER),
-  pointer("sample_clear", "サンプラーの音を外す", ["track_clear_sample"], IN_SAMPLER),
   pointer("device_remove", "デバイスをチェーンから消す", ["device_remove"], TAB_THEN_ENTER),
   pointer("device_bypass", "デバイスをバイパスする・戻す", ["device_set_bypass"], TAB_THEN_ENTER),
   pointer(
@@ -164,27 +167,7 @@ export const KEYLESS = [
     "aoto --live job-cancel",
   ),
   // ---- 音声ファイル (src/logic/assets.ts)。どれも仕事になる ----
-  request("asset_import", "音声ファイル (WAV) を取り込む", ["asset_import"], "aoto --live asset-import <PATH>"),
-  request(
-    "asset_locate",
-    "見つからない音声ファイルを、同じ中身のファイルから戻す",
-    ["asset_locate"],
-    "aoto --live asset-locate <ASSET> <PATH>",
-  ),
-  request(
-    "asset_swap",
-    "音声ファイルを、別の中身のファイルに差し替える",
-    ["asset_locate"],
-    "aoto --live asset-locate --replace <ASSET> <PATH>",
-  ),
-  request("asset_verify", "音声ファイルを、中身まで読んで確かめる", ["asset_verify"], "aoto --live asset-verify"),
   // ---- 画面だけのボタン ----
-  screenOnly(
-    "assets_open",
-    "プロジェクトの音声ファイルの一覧を出す",
-    "一覧を出すだけで、何も送らない (CLI では show の assets と asset_files)",
-  ),
-  screenOnly("sample_open", "サンプラーの音を選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly(
     "recovery_open",
     "前の起動の、保存していない作業の一覧を出す",

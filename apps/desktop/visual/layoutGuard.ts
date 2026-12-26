@@ -5,6 +5,7 @@
 //   3. 操作できる部品は、スクロールすれば全体が見える (overflow: hidden で切れない、固定された見出しの下に残らない)。
 //      ダイアログが出ているあいだは、ダイアログの部品だけが操作できる (うしろは inert)。
 //   4. 操作できる部品どうしが重ならない。
+//   5. 何も開いていない下の欄の案内は、1 行に収まる (長い文が欄を高くして、マス目を押し上げない)。
 import type { Page } from "@playwright/test";
 import { CONTROLS } from "./controls";
 
@@ -16,6 +17,7 @@ export const LAYOUT_MESSAGE = [
   "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
   "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--scene-w)。",
   "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
+  "  案内が 1 行に収まらない: 下の欄の案内 (.roll-empty) の文を短くする。",
   "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",
 ].join("\n");
 
@@ -36,6 +38,14 @@ function boxProblems(slack: number): string[] {
     scrolls: (overflow: string) => overflow === "auto" || overflow === "scroll",
   };
   const problems = new Set<string>();
+
+  const hint = document.querySelector(".roll-empty");
+  if (hint !== null) {
+    const text = document.createRange();
+    text.selectNodeContents(hint);
+    const lines = new Set(Array.from(text.getClientRects(), ({ top }) => Math.round(top))).size;
+    if (lines > 1 || hint.scrollWidth > hint.clientWidth) problems.add(`案内が 1 行に収まらない: ${dom.who(hint)}`);
+  }
 
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth)

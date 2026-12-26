@@ -1,9 +1,10 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
-import { assetRequest, IMPORT, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
+import { assetRequest, importing, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
 import type { Delivery } from "../logic/outbox";
 import { objection, stated, type Stated } from "../logic/premise";
 import { whyNot } from "../logic/refusal";
+import type { SlotIds } from "../logic/slots";
 import type { Asset, View } from "../types";
 
 /**
@@ -11,8 +12,11 @@ import type { Asset, View } from "../types";
  * `seen` は、押したときに見ていた表示: 別の文書に替わっていたら、ファイルを尋ねる前にやめる。
  */
 export interface AssetActions {
-  /** ファイルを選んで、取り込む。取り込むだけで、どのサンプラーの音も変えない。返すのは、取り込めたか。 */
-  importFile: (seen: View) => Promise<boolean>;
+  /**
+   * ファイルを選んで、取り込む。`slot` があれば、その空のスロットに置く。無ければ取り込むだけで、どのサンプラーの音も変えない。
+   * 返すのは、取り込めたか。
+   */
+  importFile: (seen: View, slot?: SlotIds) => Promise<boolean>;
   /** ファイルを選んで、`asset` をそこから持ってくる。`replace` なら、中身が違っても差し替える。 */
   locate: (seen: View, asset: Asset, replace: boolean) => void;
   /** すべて、中身まで読んで確かめる。 */
@@ -79,7 +83,7 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
     [perform],
   );
 
-  const importFile = useCallback((seen: View) => start(seen, IMPORT), [start]);
+  const importFile = useCallback((seen: View, slot?: SlotIds) => start(seen, importing(slot)), [start]);
   const locate = useCallback(
     (seen: View, asset: Asset, replace: boolean) => {
       void start(seen, locating(asset, replace));

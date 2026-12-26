@@ -36,9 +36,14 @@ export interface Shot {
   scrolled?: true;
   /**
    * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
-   * 出ているはずのダイアログの名前 (出ていないはずなら null)。
+   * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、左上から矢印で選ぶスロット (起動しないで開く)。
    */
-  dialogs?: { script: keyof typeof DIALOG_SCRIPTS; presses: string[]; shows: string | null };
+  dialogs?: {
+    script: keyof typeof DIALOG_SCRIPTS;
+    presses: string[];
+    slot?: { right: number; down: number };
+    shows: string | null;
+  };
   /**
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
    * `learning` なら、割り当ての面で「割り当てる」を押しておく (何も送らない)。`acts` の 1 つ 1 つが、その台本の 1 手を送る。

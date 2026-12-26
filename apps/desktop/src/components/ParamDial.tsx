@@ -3,7 +3,9 @@ import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Turning } from "../hooks/useTurn";
 import type { KnobParam } from "../logic/chain";
+import { sameHeld, type Held } from "../logic/held";
 import { keyParams } from "../logic/keyFocus";
+import { resetKnobs, setKnob, type KnobAction } from "../logic/knobAction";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 import { exact, fillOf, parseParam, showParam, spokenRange } from "../logic/paramValue";
 
@@ -15,13 +17,13 @@ interface Props {
   turning: Turning;
   /** 読み上げの名前 (どのトラックの、どのデバイスの、何か。どこへのセンドか)。 */
   label: string;
-  /** 割り当ての先としての名前。 */
-  map: ScreenTarget;
-  /** 打ち込まれた値にする。 */
-  set: (value: number) => void;
-  /** 既定値に戻す。 */
-  reset: () => void;
+  /** 割り当ての先としての名前。MIDI で動かせない値 (オーディオクリップ) には、ない。 */
+  map?: ScreenTarget | undefined;
+  run: (action: KnobAction) => void;
 }
+
+/** つまみの様子。打ち込みは、はじめたときに見ていたもの (`held`) に対してだけのもの。 */
+type Mode = { kind: "idle" | "typed" } | { kind: "typing"; held: Held };
 
 /** 端から端までドラッグする長さ (px)。欄の幅によらない。 */
 const TRAVEL = 200;
@@ -29,34 +31,38 @@ const TRAVEL = 200;
 /**
  * 数の値のつまみ。どのデバイスの、どの数も、センドの量も、これ 1 つで動かす。
  *
+ * 打ちかけのあいだに、鳴らす音が替わったら、打ちかけは捨てる (別の音には当てない)。
  * 左右にドラッグ (⇧ で細かく)、矢印 (⇧ で細かく)、ダブルクリックか Enter で値を打つ、⌥ クリックか Delete で既定値に戻す。
  */
-export function ParamDial({ param, caption, value, turning, label, map, set, reset }: Props) {
-  const [mode, setMode] = useState<"idle" | "typing" | "typed">("idle");
-  if (mode === "typing") {
+export function ParamDial({ param, caption, value, turning, label, map, run }: Props) {
+  const [mode, setMode] = useState<Mode>({ kind: "idle" });
+  const { held } = turning;
+  const stale = mode.kind === "typing" && !sameHeld(mode.held, held, [param]);
+  if (stale) setMode({ kind: "typed" });
+  if (mode.kind === "typing" && !stale) {
     return (
       <ValueInput
         caption={caption}
         label={label}
         text={String(exact(value))}
         onCancel={() => {
-          setMode("typed");
+          setMode({ kind: "typed" });
         }}
         onLeave={() => {
-          setMode("idle");
+          setMode({ kind: "idle" });
         }}
         onCommit={(typed) => {
-          setMode("typed");
+          setMode({ kind: "typed" });
           const next = parseParam(param, typed);
-          if (next !== null) set(next);
+          if (next !== null) run(setKnob(mode.held, param, next));
         }}
       />
     );
   }
   return (
     <Knob
-      key={mode}
-      refocus={mode === "typed"}
+      key={mode.kind}
+      refocus={mode.kind !== "idle"}
       param={param}
       caption={caption}
       value={value}
@@ -64,17 +70,20 @@ export function ParamDial({ param, caption, value, turning, label, map, set, res
       map={map}
       turning={turning}
       edit={() => {
-        setMode("typing");
+        setMode({ kind: "typing", held });
       }}
-      reset={reset}
+      reset={() => {
+        run(resetKnobs(held, [param]));
+      }}
     />
   );
 }
 
-interface KnobProps extends Omit<Props, "set"> {
+interface KnobProps extends Omit<Props, "run"> {
   /** 値を打ち終えたところか (フォーカスを、つまみに戻す)。 */
   refocus: boolean;
   edit: () => void;
+  reset: () => void;
 }
 
 function Knob({ param, caption, value, label, map, turning, refocus, edit, reset }: KnobProps) {

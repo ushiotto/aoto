@@ -11,7 +11,7 @@ const eq = eqDevice({ eq_bell1_hz: 500, eq_bell1_db: 0 });
 
 const grab = (grip: string, device: Device, params: readonly KnobParam[], pointer: readonly number[]) => {
   const knobs = findKnobs(project({ tracks: [track({ devices: [device] })] }), device.id);
-  return knobs && take(grip, device.id, knobs, params, pointer);
+  return knobs && take(grip, { owner: device.id, sound: null }, knobs, params, pointer);
 };
 
 function held(turn: Turn | null): Turn {

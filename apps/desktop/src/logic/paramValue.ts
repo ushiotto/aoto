@@ -1,6 +1,6 @@
 // パラメータの値と、つまみの位置 (0 から 1)・画面の文字との変換。範囲・単位・目盛りは、どれも生成された表 (src/parameters.ts) から読む。
 import type { Unit } from "../types";
-import { clamp, descriptor, gaugeOf, numberRange, type KnobParam } from "./chain";
+import { clamp, descriptor, gaugeOf, isClipPlace, isDeviceParam, numberRange, type KnobParam } from "./chain";
 import type { Direction } from "./trackCommands";
 
 /**
@@ -44,7 +44,7 @@ function range(param: KnobParam) {
 
 const isLogarithmic = (param: KnobParam) => gaugeOf(param).scaling === "logarithmic";
 const isInteger = (param: KnobParam) => {
-  if (param === "level_db") return false;
+  if (!isDeviceParam(param)) return false;
   const { range: limits } = descriptor(param);
   return "integer" in limits && limits.integer;
 };
@@ -55,10 +55,18 @@ const isInteger = (param: KnobParam) => {
  */
 const PLACE = { digits: [3, 5], step: [0.01, 0.001] } as const;
 const SHARE = { digits: [2, 3], step: [0.05, 0.01] } as const;
+/** オーディオクリップの場所は、フレームで持つ。10 分の音でも、細かいほうの桁が 1 ms より細かい。 */
+const CLIP_PLACE = { digits: [4, 6], step: [0.01, 0.001] } as const;
+/** 半音。 */
+const SEMITONES = { digits: [0, 1], step: [1, 0.1] } as const;
 const PLACES: ReadonlySet<KnobParam> = new Set(["smp_start", "smp_end", "smp_loop_start", "smp_loop_end"]);
-const shareOf = (param: KnobParam) => (PLACES.has(param) ? PLACE : SHARE);
-/** 1 dB・1 ms の刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
-const isInUnits = (param: KnobParam) => ["db", "ms"].includes(gaugeOf(param).unit);
+function shareOf(param: KnobParam) {
+  if (isClipPlace(param)) return CLIP_PLACE;
+  if (param === "clip_transpose") return SEMITONES;
+  return PLACES.has(param) ? PLACE : SHARE;
+}
+/** 1 dB・1 ms・1 セントの刻みで動かすパラメータ (ほかの、対数でない数は 0 から 1 の割合)。 */
+const isInUnits = (param: KnobParam) => ["db", "ms", "cents"].includes(gaugeOf(param).unit);
 
 /** ドラッグで選べる値にそろえる。`fine` なら、1 桁細かく。周波数と Q は有効数字、ほかは小数の桁でそろえる。 */
 export function rounded(param: KnobParam, value: number, fine: boolean): number {
@@ -93,8 +101,10 @@ export function valueAt(param: KnobParam, position: number, fine: boolean): numb
   return rounded(param, isLogarithmic(param) ? min * (max / min) ** share : min + share * (max - min), fine);
 }
 
-/** キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、端の値の 1 つ外。 */
-export function nudged(param: KnobParam, now: number, direction: Direction, fine: boolean): number | null {
+/**
+ * キー 1 回ぶん動かした値 (`fine` なら細かく)。端で動かないときは null。オフは、端の値の 1 つ外。割合で動くものは、`least` より小さくは動かない。
+ */
+export function nudged(param: KnobParam, now: number, direction: Direction, fine: boolean, least = 0): number | null {
   const { min, max, off } = range(param);
   const [edge, outward] = offAtTop(param) ? [max, 1] : [min, -1];
   if (now === off) return direction === outward ? null : edge;
@@ -105,7 +115,7 @@ export function nudged(param: KnobParam, now: number, direction: Direction, fine
   if (isInteger(param)) moved += direction;
   else if (isLogarithmic(param)) moved *= 2 ** (direction / (fine ? 48 : 6));
   else if (isInUnits(param)) moved += direction * (fine ? 0.1 : 1);
-  else moved += direction * shareOf(param).step[extra];
+  else moved += direction * Math.max(shareOf(param).step[extra], least);
   const next = rounded(param, moved, fine);
   return next === current ? null : next;
 }
@@ -151,4 +161,9 @@ export const fillOf = (param: KnobParam, value: number): string =>
 export function spokenRange(param: KnobParam): { min: number; max: number } {
   const { min, max, off } = range(param);
   return off === null ? { min, max } : { min: Math.min(min, off), max: Math.max(max, off) };
+}
+/** 読み上げる値。ファイルの外へはみ出した場所も、範囲の中で言う (本当の場所は、`aria-valuetext` にある)。 */
+export function spokenNow(param: KnobParam, value: number): number {
+  const { min, max } = spokenRange(param);
+  return Math.min(max, Math.max(min, value));
 }

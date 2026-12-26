@@ -6,7 +6,7 @@ use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{IdAllocator, Revision, MAX_COUNTER};
+use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
@@ -99,6 +99,20 @@ impl Session {
             next_id,
             runtime: Runtime::default(),
         }
+    }
+
+    /// 新しいものを `new` 個足す編集を、あと 1 つ受けられるか。revision・履歴の位置・ID のどれかが尽きるなら、エラー。
+    ///
+    /// ファイルを置いてから編集するとき ([`crate::Command::AssetAdd`]) に、置く前に確かめる。
+    ///
+    /// # Errors
+    ///
+    /// どれかが尽きるとき ([`CommandError::Exhausted`])。
+    pub fn check_room_for_edit(&self, new: usize) -> Result<(), CommandError> {
+        self.revision.next()?;
+        self.history.fresh_position()?;
+        let mut ids = self.next_id;
+        (0..new).try_for_each(|_| ids.allocate::<AssetId>().map(|_| ()))
     }
 
     /// いまのプロジェクト。

@@ -2,6 +2,7 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { hasPointerCapture, releasePointerCapture, setPointerCapture } from "./pointerCapture";
+import { scrollIntoView } from "./scrolling";
 
 /** jsdom にはない。大きさが変わったことは、伝えない (並べた大きさは、どれも 0)。 */
 class NoResize implements ResizeObserver {
@@ -11,7 +12,12 @@ class NoResize implements ResizeObserver {
 }
 vi.stubGlobal("ResizeObserver", NoResize);
 
-Object.assign(Element.prototype, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+Object.assign(Element.prototype, {
+  scrollIntoView,
+  setPointerCapture,
+  hasPointerCapture,
+  releasePointerCapture,
+});
 
 afterEach(() => {
   cleanup();

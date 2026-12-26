@@ -1,15 +1,14 @@
 import { useRef } from "react";
 import type { Action } from "../logic/action";
 import { hasClips } from "../logic/clips";
-import { clipTitle, emptyTitle, phaseOf, slotClasses } from "../logic/launch";
-import { mapSlot } from "../logic/mapTargets";
 import type { Feed } from "../logic/routing";
-import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
-import type { Scene, SceneId, SlotPhase, SlotState, Track } from "../types";
+import { creatable, isSelected, slotsOf, type Slot } from "../logic/slots";
+import type { Scene, SceneId, SlotState, Track, View } from "../types";
 import { Feeds } from "./Feeds";
-import { OpButton } from "./OpButton";
+import { SlotButton } from "./SlotButton";
 
 interface Props {
+  view: View;
   track: Track;
   scenes: Scene[];
   /** ここへ来る音 (リターンとグループだけ)。 */
@@ -23,52 +22,30 @@ interface Props {
   select: (at: Slot) => void;
 }
 
-/** 状態の印と、読み上げと説明に足す言葉。 */
-const PHASES: Readonly<Record<SlotPhase, { mark: string; words: string }>> = {
-  queued: { mark: "◷", words: "次の境界で始まる" },
-  playing: { mark: "▶", words: "再生中" },
-  stopping: { mark: "■", words: "次の境界で止まる" },
-};
-
 /** 1 トラックのクリップのスロット。リターンとグループなら、スロットの代わりに、ここへ来る音。 */
-export function Slots({ track, scenes, feeds, active, moving, selected, run, select }: Props) {
+export function Slots({ view, track, scenes, feeds, active, moving, selected, run, select }: Props) {
   /** 1 打めから何も鳴っていなかった、空のスロット。 */
   const idle = useRef<SceneId | null>(null);
   return (
     <div className="slots">
       {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
-      {slotsOf(track, scenes).map((slot) => {
-        const { scene, clip } = slot;
-        const phase = phaseOf(active, clip);
-        const state = `${slotClasses(active, clip)}${phase !== null && moving ? " moving" : ""}`;
-        const words = phase === null ? "" : PHASES[phase].words;
-        const selectedHere = isSelected(selected, track, scene);
-        return (
-          <OpButton
-            operation="slot_click"
-            {...mapSlot(track.id, scene.id)}
-            key={scene.id}
-            className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
-            aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
-            title={clip ? clipTitle(track, clip, words) : emptyTitle(track, active)}
-            onClick={({ detail }) => {
-              idle.current = creatable(idle.current, slot, active, detail);
-              const click = clipClick(track, slot, active);
-              if (click?.select === true) select({ track: track.id, scene: scene.id });
-              if (click) run(click.command);
-            }}
-            onDoubleClick={() => {
-              if (idle.current !== scene.id) return;
-              select({ track: track.id, scene: scene.id });
-              run(createClip({ track: track.id, scene: scene.id }));
-            }}
-          >
-            {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}
-            {clip && <span className="fit">{clip.name}</span>}
-            {clip?.launch.follow && <span aria-hidden="true">»</span>}
-          </OpButton>
-        );
-      })}
+      {slotsOf(track, scenes).map((slot) => (
+        <SlotButton
+          key={slot.scene.id}
+          view={view}
+          track={track}
+          slot={slot}
+          active={active}
+          moving={moving}
+          selected={isSelected(selected, track, slot.scene)}
+          pressed={(detail) => {
+            idle.current = creatable(idle.current, slot, active, detail);
+          }}
+          isIdle={() => idle.current === slot.scene.id}
+          run={run}
+          select={select}
+        />
+      ))}
     </div>
   );
 }

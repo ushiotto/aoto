@@ -3,9 +3,10 @@ import { findDevice } from "../logic/devices";
 import { EMPTY_HAND, step, withHand, type Edit, type Hand, type HandEvent, type Send } from "../logic/hand";
 import type { Delivery } from "../logic/outbox";
 import { SHOW } from "../logic/request";
-import type { Device, FailureKind, ParamId, View } from "../types";
+import type { Device, FailureKind, View } from "../types";
 import { eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
+import { pressIn, type Target } from "./steps";
 
 export const DRIVE = { owner: 1007, params: ["sat_drive_db"] } as const;
 export const OUTPUT = { owner: 1007, params: ["sat_output_db"] } as const;
@@ -55,8 +56,8 @@ export function stage() {
   return {
     state,
     on,
-    press: (grip: string, target: { owner: number; params: readonly ParamId[] }) => {
-      on({ kind: "press", grip, ...target, pointer: [0, 0] });
+    press: (grip: string, target: Target) => {
+      on(pressIn(state.hand.seen?.project ?? project(), grip, target, [0, 0]));
     },
     move: (grip: string, ...pointer: readonly number[]) => {
       on({ kind: "move", grip, pointer, fine: false });
