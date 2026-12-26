@@ -3,4 +3,4 @@
 /**
  * トラックの役割。作るときに決まり、変わらない。
  */
-export type TrackRole = "track" | "audio" | "return" | "group";
+export type TrackRole = "track" | "return" | "group";

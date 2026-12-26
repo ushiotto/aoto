@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { ASSET_COMMANDS, DEVICE_CHAIN_EXAMPLES, FILE_EXAMPLES, GROUPED_EXAMPLES, SEEN } from "../test/cliExamples";
+import {
+  ASSET_COMMANDS,
+  DEVICE_CHAIN_EXAMPLES,
+  FILE_EXAMPLES,
+  GROUPED_EXAMPLES,
+  MAPPING_EXAMPLES,
+  SEEN,
+} from "../test/cliExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -51,6 +58,7 @@ const COMMANDS: Command[] = [
   { type: "track_set_arm", track: { id: 7 }, armed: false },
   { type: "master_set_volume", volume_db: -2 },
   ...ASSET_COMMANDS,
+  ...MAPPING_EXAMPLES,
   { type: "track_stop", track: 6 },
   { type: "scene_add", name: "Drop 2" },
   { type: "scene_launch", scene: 7 },

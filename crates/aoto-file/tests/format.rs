@@ -1482,6 +1482,11 @@ proptest::proptest! {
                 | Command::AssetAdd { .. }
                 | Command::AssetRemove { .. }
                 | Command::AssetReplace { .. }
+                // MIDI の割り当ては、版 16 から。
+                | Command::MappingAdd { .. }
+                | Command::MappingSetSource { .. }
+                | Command::MappingSetRange { .. }
+                | Command::MappingRemove { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

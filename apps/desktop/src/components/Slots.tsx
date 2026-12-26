@@ -1,8 +1,8 @@
 import { useRef } from "react";
 import type { Action } from "../logic/action";
-import { hasClips, takesNotes } from "../logic/clips";
-import { tooltipOf } from "../logic/keyHelp";
-import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
+import { hasClips } from "../logic/clips";
+import { clipTitle, emptyTitle, phaseOf, slotClasses } from "../logic/launch";
+import { mapSlot } from "../logic/mapTargets";
 import type { Feed } from "../logic/routing";
 import { clipClick, creatable, createClip, isSelected, slotsOf, type Slot } from "../logic/slots";
 import type { Scene, SceneId, SlotPhase, SlotState, Track } from "../types";
@@ -30,14 +30,6 @@ const PHASES: Readonly<Record<SlotPhase, { mark: string; words: string }>> = {
   stopping: { mark: "■", words: "次の境界で止まる" },
 };
 
-/** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。 */
-const emptyTitle = (track: Track, active: readonly SlotState[]) => {
-  if (active.length > 0) return "クリックで停止 (次の境界で。もう一度でいますぐ)";
-  return takesNotes(track)
-    ? tooltipOf("clip_create")
-    : "空のスロット (音声ファイルは、CLI の clip-set-audio で置けます)";
-};
-
 /** 1 トラックのクリップのスロット。リターンとグループなら、スロットの代わりに、ここへ来る音。 */
 export function Slots({ track, scenes, feeds, active, moving, selected, run, select }: Props) {
   /** 1 打めから何も鳴っていなかった、空のスロット。 */
@@ -54,6 +46,7 @@ export function Slots({ track, scenes, feeds, active, moving, selected, run, sel
         return (
           <OpButton
             operation="slot_click"
+            {...mapSlot(track.id, scene.id)}
             key={scene.id}
             className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
             aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}

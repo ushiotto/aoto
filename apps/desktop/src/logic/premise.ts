@@ -7,79 +7,28 @@
 // ファイルを扱う依頼 (音声ファイル、開く・保存・終える・取り戻す) は、送る直前にアプリの状態を読み直して、その状態を前提に送る。
 // 読み直した文書は、押したときに見ていた文書とは限らない: ID も中身も同じ、別の文書かもしれない。だから、こちらも種類ごとに
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
-import type { Project, Request, Track, View } from "../types";
+import type { Request, View } from "../types";
 import type { ScreenCommand } from "./action";
-import { clipSoundOf, notesOf } from "./clips";
+import { mappables } from "./mapTargets";
+import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
-import { insideOf, keyOf } from "./routing";
-import { isPlace, samplerOf, soundOf } from "./sampler";
-
-/** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
-interface Between {
-  seen: Project;
-  now: Project;
-}
-
-/** 当てにしていることが、送る直前にも成り立つか。 */
-type Premise<C> = (command: C, between: Between) => boolean;
-
-interface Id {
-  id: number;
-}
-
-const trackIn = (project: Project, { id }: Id): Track | undefined => project.tracks.find((track) => track.id === id);
-const trackThere: Premise<{ track: Id }> = ({ track }, { now }) => trackIn(now, track) !== undefined;
-const deviceThere: Premise<{ track: Id; device: Id }> = ({ track, device }, { now }) =>
-  trackIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
-
-type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
-/** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
-function clipIn(project: Project, { track, scene }: InSlot) {
-  const clips = trackIn(project, track)?.clips;
-  if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
-  return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
-}
-const notesIn = (project: Project, at: InSlot) => {
-  const clip = clipIn(project, at);
-  return clip ? notesOf(clip) : [];
-};
-/** スロットにあるものが、見ていたものと同じ。 */
-const sameClip: Premise<InSlot> = (at, { seen, now }) => {
-  const clip = clipIn(now, at);
-  return clip !== undefined && clip?.id === clipIn(seen, at)?.id;
-};
-const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) => notesIn(now, at).some(({ id }) => id === at.note.id);
-
-/** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */
-const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {
-  const sound = clipSoundOf(now, clipIn(now, at));
-  return sound !== null && sound === clipSoundOf(seen, clipIn(seen, at));
-};
-
-const sendIn = (project: Project, track: Id, to: Id) =>
-  trackIn(project, track)?.sends.find((send) => send.to === to.id);
-const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) => sendIn(now, track, to) !== undefined;
-
-const contentOf = (project: Project, { id }: Id) =>
-  project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
-
-/** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
-const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
-  soundOf(now, track.id) === soundOf(seen, track.id);
-
-/** 見ていたサンプラーが、まだサンプラーとして鳴る (音を選ぶと、ほかの音源はサンプラーに替わってしまう)。 */
-const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) => {
-  const sampler = samplerOf(now, track.id);
-  return sampler !== null && sampler.id === samplerOf(seen, track.id)?.id;
-};
-/** 音声ファイルが、まだあり、中身も見ていたもの。 */
-const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
-  const content = contentOf(now, asset);
-  return content !== undefined && content === contentOf(seen, asset);
-};
-
-/** 一緒に消える中身。 */
-const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
+import {
+  type Between,
+  trackIn,
+  trackThere,
+  deviceThere,
+  sameClip,
+  noteThere,
+  sameClipSound,
+  sendThere,
+  mappingThere,
+  sameSound,
+  sameSampler,
+  sameAsset,
+  members,
+  sameSend,
+} from "./premiseParts";
+import { isPlace } from "./sampler";
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: ScreenCommand, between: Between): boolean {
@@ -104,12 +53,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "track_set_output":
       return trackThere(command, between) && (command.group === null || trackIn(now, command.group) !== undefined);
     case "send_set":
-      // 見ていたセンドの量を変えるなら、まだある。無かったところに足すなら、まだ無い。
-      return (
-        trackThere(command, between) &&
-        trackIn(now, command.to) !== undefined &&
-        sendThere(command, between) === sendThere(command, { seen, now: seen })
-      );
+      return sameSend(command, between);
     case "send_set_pre":
     case "send_remove":
       return sendThere(command, between);
@@ -149,6 +93,12 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "note_set_length":
     case "note_set_velocity":
       return noteThere(command, between);
+    case "mapping_add":
+      return mappables(now).has(targetText(command.target));
+    case "mapping_set_source":
+    case "mapping_set_range":
+    case "mapping_remove":
+      return mappingThere(command, between);
     // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":

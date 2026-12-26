@@ -97,7 +97,7 @@ fn before_devices(value: &mut Value) {
     }
 }
 
-/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定を変える。
+/// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定、MIDI の割り当てを変える。
 fn needs_a_newer_version(command: &Command) -> bool {
     aoto_core::strategies::needs_the_sampler(command)
         || aoto_core::strategies::needs_audio_clips(command)
@@ -135,6 +135,10 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::AssetAdd { .. }
                 | Command::AssetRemove { .. }
                 | Command::AssetReplace { .. }
+                | Command::MappingAdd { .. }
+                | Command::MappingSetSource { .. }
+                | Command::MappingSetRange { .. }
+                | Command::MappingRemove { .. }
         )
 }
 

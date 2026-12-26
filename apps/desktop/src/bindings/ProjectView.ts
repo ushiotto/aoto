@@ -2,6 +2,7 @@
 import type { Asset } from "./Asset";
 import type { ClipParamDescriptor } from "./ClipParamDescriptor";
 import type { LaunchSettings } from "./LaunchSettings";
+import type { Mapping } from "./Mapping";
 import type { Master } from "./Master";
 import type { MixDescriptor } from "./MixDescriptor";
 import type { ParamDescriptor } from "./ParamDescriptor";
@@ -50,4 +51,8 @@ master: Master, tracks: Array<Track>, scenes: Array<Scene>,
 /**
  * 使う音声ファイル ([`crate::Asset`])。1 つもなければ、JSON には現れない。
  */
-assets?: Array<Asset>, };
+assets?: Array<Asset>, 
+/**
+ * MIDI の割り当て ([`crate::Mapping`])。1 つもなければ、JSON には現れない。
+ */
+mappings?: Array<Mapping>, };

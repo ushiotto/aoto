@@ -13,10 +13,11 @@ use crate::devices::{
 use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, NoteId, NoteRef, Raw,
-    Ref, SceneId, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, IdAllocator, MappingId, MappingRef,
+    NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
+use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
@@ -389,6 +390,10 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Asset>>", optional))]
     pub assets: Vec<Asset>,
+    /// MIDI の割り当て ([`crate::Mapping`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Mapping>>", optional))]
+    pub mappings: Vec<Mapping>,
 }
 
 impl PartialEq for Track {
@@ -424,6 +429,7 @@ impl PartialEq for Project {
             tracks,
             scenes,
             assets,
+            mappings,
         } = self;
         tempo.same_bits(&other.tempo)
             && *transport == other.transport
@@ -432,6 +438,7 @@ impl PartialEq for Project {
             && *tracks == other.tracks
             && *scenes == other.scenes
             && *assets == other.assets
+            && *mappings == other.mappings
     }
 }
 
@@ -563,6 +570,7 @@ impl Default for Project {
             tracks: Vec::new(),
             scenes: Vec::new(),
             assets: Vec::new(),
+            mappings: Vec::new(),
         }
     }
 }
@@ -649,6 +657,7 @@ impl Project {
             tracks,
             scenes,
             assets: Vec::new(),
+            mappings: Vec::new(),
         }
     }
 
@@ -673,6 +682,9 @@ impl Project {
         }
         for (index, asset) in self.assets.iter().enumerate() {
             visit(asset.id.raw(), Location::Asset(index + 1))?;
+        }
+        for (index, mapping) in self.mappings.iter().enumerate() {
+            visit(mapping.id.raw(), Location::Mapping(index + 1))?;
         }
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
@@ -754,6 +766,11 @@ impl Project {
                 problem: format!("it uses asset {id}, which does not exist"),
             });
         }
+        self.check_mappings()
+            .map_err(|(mapping, error)| InvalidProject {
+                location: Location::Mapping(mapping),
+                problem: error.to_string(),
+            })?;
         let mut seen = BTreeSet::new();
         self.for_each_id(|raw, location| {
             if seen.insert(raw) {
@@ -762,7 +779,7 @@ impl Project {
             Err(InvalidProject {
                 location,
                 problem: format!(
-                    "id {raw} is used more than once, but every track, device, scene, clip, note and asset needs its own id"
+                    "id {raw} is used more than once, but every track, device, scene, clip, note, asset and mapping needs its own id"
                 ),
             })
         })
@@ -823,6 +840,30 @@ impl Project {
             .ok_or(CommandError::NoSuchAsset(asset))
     }
 
+    /// 割り当てと、その位置 (0 始まり)。
+    fn mapping_position(&self, mapping: MappingRef) -> Result<(usize, &Mapping), CommandError> {
+        position_of(&self.mappings, mapping)
+            .and_then(|index| Some((index, self.mappings.get(index)?)))
+            .ok_or(CommandError::NoSuchMapping(mapping))
+    }
+
+    /// 割り当て 1 つを `set` で書き換える変更。
+    fn remap(
+        &self,
+        mapping: MappingRef,
+        set: impl FnOnce(&mut Mapping),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (index, before) = self.mapping_position(mapping)?;
+        let mut after = before.clone();
+        set(&mut after);
+        self.check_mapping(&after)?;
+        Ok(vec![Change::MappingChanged {
+            mapping: index + 1,
+            before: Box::new(before.clone()),
+            after: Box::new(after),
+        }])
+    }
+
     /// `asset` が指すアセット。
     ///
     /// # Errors
@@ -861,7 +902,7 @@ impl Project {
     }
 
     /// 音源のあるトラック。オーディオトラックは断る。
-    fn instrument_track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+    pub(crate) fn instrument_track(&self, track: TrackRef) -> Result<&Track, CommandError> {
         let found = self.clip_track(track)?;
         if found.role.has_instrument() {
             return Ok(found);
@@ -914,7 +955,22 @@ impl Project {
     /// トラックを消す変更: 中身 (グループなら) を中のものから順に。そこへのセンド (リターンなら) と、そこを指す鍵を、先に消す。
     fn removal(&self, track: TrackRef) -> Result<Vec<Change>, CommandError> {
         let target = self.track(track)?;
-        let mut changes = Vec::new();
+        let gone = self.with_members(target.id);
+        let mut changes = self.unmapped(|mapped| match mapped {
+            MapTarget::SendLevel { track, to } => gone.contains(track) || *to == target.id,
+            MapTarget::DeviceParam { track, .. }
+            | MapTarget::TrackMix { track, .. }
+            | MapTarget::ClipLaunch { track, .. }
+            | MapTarget::TrackStop { track }
+            | MapTarget::TrackArm { track }
+            | MapTarget::TrackMute { track }
+            | MapTarget::TrackSolo { track } => gone.contains(track),
+            MapTarget::MasterVolume
+            | MapTarget::SceneLaunch { .. }
+            | MapTarget::PlayStop
+            | MapTarget::TransportStart
+            | MapTarget::TransportStop => false,
+        });
         for from in &self.tracks {
             changes.extend(from.send_to(target.id).map(|send| Change::Send {
                 track_id: from.id,
@@ -923,7 +979,6 @@ impl Project {
                 after: None,
             }));
         }
-        let gone = self.with_members(target.id);
         let mut left = self.tracks.clone();
         for track in &mut left {
             for device in &mut track.devices {
@@ -1033,7 +1088,7 @@ impl Project {
     }
 
     /// トラックと、その中のデバイスの位置 (どちらも 0 始まり)、そのデバイス。
-    fn device_position(
+    pub(crate) fn device_position(
         &self,
         track: TrackRef,
         device: DeviceRef,
@@ -1226,10 +1281,15 @@ impl Project {
             }
             Command::SendRemove { track, to } => {
                 let from = self.track(*track)?.id;
-                self.resend(*track, *to, |before, to| {
+                let removed = self.resend(*track, *to, |before, to| {
                     before.ok_or(RoutingError::NoSuchSend { from, to })?;
                     Ok(None)
-                })
+                })?;
+                let to = self.track(*to)?.id;
+                let mut changes =
+                    self.unmapped(|mapped| *mapped == MapTarget::SendLevel { track: from, to });
+                changes.extend(removed);
+                Ok(changes)
             }
             Command::TrackRemove { track } => self.removal(*track),
             Command::TrackRename { track, name } => {
@@ -1268,11 +1328,15 @@ impl Project {
             }
             Command::DeviceRemove { track, device } => {
                 let (track_index, index, value) = self.effect_position(*track, *device)?;
-                Ok(vec![Change::DeviceRemoved {
+                let mut changes = self.unmapped(|mapped| {
+                    matches!(mapped, MapTarget::DeviceParam { device, .. } if *device == value.id)
+                });
+                changes.push(Change::DeviceRemoved {
                     track: track_index + 1,
                     device: index + 1,
                     value: *value,
-                }])
+                });
+                Ok(changes)
             }
             Command::DeviceMove {
                 track,
@@ -1720,6 +1784,40 @@ impl Project {
             Command::ClipClearFollow { track, scene } => {
                 self.reclip(*track, *scene, |launch| launch.follow = None)
             }
+            Command::MappingAdd { source, target } => {
+                check_mapping_count(self.mappings.len() + 1)?;
+                let target = self.map_target(*target)?;
+                let value = Mapping {
+                    id: ids.allocate()?,
+                    source: source.clone(),
+                    target,
+                    range: target.full_range(),
+                };
+                self.check_mapping(&value)?;
+                Ok(vec![Change::MappingAdded {
+                    mapping: self.mappings.len() + 1,
+                    value: Box::new(value),
+                }])
+            }
+            Command::MappingSetSource { mapping, source } => self.remap(*mapping, |mapping| {
+                mapping.source.clone_from(source);
+            }),
+            Command::MappingSetRange { mapping, from, to } => {
+                // -0.0 は 0.0 にする (`crate::ParamDescriptor::canonical` と同じ理由)。
+                let clean = |value: f32| if value == 0.0 { 0.0 } else { value };
+                let range = MapRange {
+                    from: clean(*from),
+                    to: clean(*to),
+                };
+                self.remap(*mapping, |mapping| mapping.range = Some(range))
+            }
+            Command::MappingRemove { mapping } => {
+                let (index, value) = self.mapping_position(*mapping)?;
+                Ok(vec![Change::MappingRemoved {
+                    mapping: index + 1,
+                    value: Box::new(value.clone()),
+                }])
+            }
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
             | Command::TrackStopNow { .. }
@@ -1741,6 +1839,7 @@ impl Project {
 pub enum Location {
     Project,
     Asset(usize),
+    Mapping(usize),
     Track(usize),
     Device {
         track: usize,
@@ -1762,6 +1861,7 @@ impl std::fmt::Display for Location {
         match self {
             Self::Project => write!(f, "whole project"),
             Self::Asset(asset) => write!(f, "asset {asset}"),
+            Self::Mapping(mapping) => write!(f, "MIDI mapping {mapping}"),
             Self::Track(track) => write!(f, "track {track}"),
             Self::Device { track, device } => write!(f, "track {track} / device {device}"),
             Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
@@ -1861,6 +1961,13 @@ impl Entity for Scene {
 impl Entity for Asset {
     type Id = AssetId;
     fn id(&self) -> AssetId {
+        self.id
+    }
+}
+
+impl Entity for Mapping {
+    type Id = MappingId;
+    fn id(&self) -> MappingId {
         self.id
     }
 }

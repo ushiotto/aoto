@@ -10,6 +10,9 @@ import type { FollowDeed } from "./FollowDeed";
 import type { FollowUnit } from "./FollowUnit";
 import type { LaunchMode } from "./LaunchMode";
 import type { LaunchQuantize } from "./LaunchQuantize";
+import type { MapSource } from "./MapSource";
+import type { MapTarget } from "./MapTarget";
+import type { MappingId } from "./MappingId";
 import type { MixParam } from "./MixParam";
 import type { NoteId } from "./NoteId";
 import type { ParamId } from "./ParamId";
@@ -39,4 +42,4 @@ b: FollowDeed<ClipRef>,
 /**
  * B を選ぶ重み (0〜100)
  */
-chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "undo" } | { "type": "redo" };
+chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };

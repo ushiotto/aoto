@@ -24,6 +24,15 @@ fn assert_consistent(p: &Project) {
         (aoto_core::MIN_METRONOME_DB..=aoto_core::MAX_METRONOME_DB).contains(&metronome.level_db)
     );
     assert!(metronome.count_in_bars <= aoto_core::MAX_COUNT_IN_BARS);
+    // 割り当ては、どれもまだあるものを指し、同じ組は 1 つだけ。
+    for (index, mapping) in p.mappings.iter().enumerate() {
+        assert_eq!(p.map_target(mapping.target.by_id()), Ok(mapping.target));
+        assert_eq!(mapping.current(p).is_some(), mapping.range.is_some());
+        let same = |other: &aoto_core::Mapping| {
+            (&other.source, other.target) == (&mapping.source, mapping.target)
+        };
+        assert_eq!(p.mappings.iter().position(same), Some(index));
+    }
     for t in &p.tracks {
         let own = usize::from(t.role == TrackRole::Track);
         let slots = usize::from(t.role.has_clips());
@@ -37,7 +46,7 @@ fn assert_consistent(p: &Project) {
         }
         for clip in t.clips.iter().flatten() {
             assert!(clip.length_beats > 0.0);
-            for n in clip.notes().iter() {
+            for n in clip.notes() {
                 assert!(n.start >= 0.0 && n.start < clip.length_beats && n.length > 0.0);
                 assert!(n.pitch <= 127 && (1..=127).contains(&n.velocity));
             }

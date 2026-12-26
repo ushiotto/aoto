@@ -179,6 +179,11 @@ entity_id!(
     AssetId,
     "asset"
 );
+entity_id!(
+    /// MIDI の割り当ての ID。
+    MappingId,
+    "mapping"
+);
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。
@@ -242,6 +247,8 @@ pub type DeviceRef = Ref<DeviceId>;
 pub type SceneRef = Ref<SceneId>;
 /// アセットの指し方。
 pub type AssetRef = Ref<AssetId>;
+/// MIDI の割り当ての指し方。
+pub type MappingRef = Ref<MappingId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
 

@@ -1,0 +1,41 @@
+// MIDI の割り当ての先と出どころの、CLI の書き方 (crates/aoto-core/src/mapping.rs)。画面では、部品が名乗る名前にも使う。
+import type { DeviceId, MapSource, MapTarget, Ref, SceneId, TrackId } from "../types";
+
+/** 割り当ての先。番号でも ID でも指せる (CLI から来たもの)。 */
+export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>;
+
+const refText = (ref: Ref<number>): string => (typeof ref === "number" ? String(ref) : `id:${ref.id}`);
+
+/** `device_param/id:7/id:12/cutoff_hz` のような、割り当ての先の書き方。 */
+export function targetText(target: AnyTarget): string {
+  switch (target.type) {
+    case "device_param":
+      return [target.type, refText(target.track), refText(target.device), target.param].join("/");
+    case "track_mix":
+      return [target.type, refText(target.track), target.param].join("/");
+    case "send_level":
+      return [target.type, refText(target.track), refText(target.to)].join("/");
+    case "clip_launch":
+      return [target.type, refText(target.track), refText(target.scene)].join("/");
+    case "scene_launch":
+      return [target.type, refText(target.scene)].join("/");
+    case "track_stop":
+    case "track_arm":
+    case "track_mute":
+    case "track_solo":
+      return [target.type, refText(target.track)].join("/");
+    case "master_volume":
+    case "play_stop":
+    case "transport_start":
+    case "transport_stop":
+      return target.type;
+    default:
+      return target satisfies never;
+  }
+}
+
+/** `1/cc/74` か、決まった入力だけなら `1/cc/74/<入力の ID>`。 */
+export function sourceText({ input, channel, control }: MapSource): string {
+  const words = "cc" in control ? ["cc", control.cc] : ["note", control.note];
+  return [channel, ...words, ...(input === null ? [] : [input])].join("/");
+}

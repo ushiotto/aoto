@@ -11,14 +11,14 @@ use proptest::prelude::*;
 
 const TRACK: usize = 7;
 
-fn source(frames: u64) -> Box<AssetSource> {
-    Box::new(AssetSource {
+fn source(frames: u64) -> AssetSource {
+    AssetSource {
         name: "loop.wav".to_owned(),
         content: Identity::from_digest(1 << 20, [1; 32]),
         channels: 1,
         sample_rate: 48_000,
         frames,
-    })
+    }
 }
 
 fn track() -> TrackRef {
@@ -54,7 +54,7 @@ fn with_clip() -> Session {
             name: "Loops".to_owned(),
         },
         Command::AssetAdd {
-            source: source(96_000),
+            source: Box::new(source(96_000)),
         },
         create(None),
     ];
@@ -175,7 +175,7 @@ fn a_new_clip_plays_the_whole_sound_once_and_is_as_long_as_the_sound() {
     };
     let clip = clip(&session);
     assert_eq!((clip.name.as_str(), clip.length_beats), ("loop.wav", 4.0));
-    assert!(clip.notes().is_empty());
+    assert_eq!(clip.notes(), []);
     let audio = audio(&session);
     assert_eq!(audio.asset, session.project().assets[0].id);
     assert_eq!((audio.region, audio.loop_span), (whole, whole));
@@ -190,7 +190,7 @@ fn an_audio_track_has_slots_but_no_instrument() {
     let mut session = with_clip();
     let track = &session.project().tracks[TRACK - 1];
     assert_eq!(track.role, TrackRole::Audio);
-    assert!(track.devices.is_empty());
+    assert_eq!(track.devices, []);
     assert_eq!(track.clips.len(), session.project().scenes.len());
     let arm = Command::TrackSetArm {
         track: TRACK.into(),
@@ -329,7 +329,7 @@ fn a_shorter_replacement_keeps_the_region_as_written() {
     let before = audio(&session);
     let replace = Command::AssetReplace {
         asset: 1.into(),
-        source: source(1_000),
+        source: Box::new(source(1_000)),
     };
     run(&mut session, &[replace]);
     assert_eq!(audio(&session), before);

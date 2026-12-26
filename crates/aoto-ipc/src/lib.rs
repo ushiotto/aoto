@@ -47,8 +47,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, Identity, Project, ProjectView, RefusedAdd,
-    RefusedKeys, RefusedRoutes, Revision, Runtime,
+    AssetId, AssetRef, Command, CommandClass, Identity, MapTargetRef, Project, ProjectView,
+    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -279,6 +279,17 @@ pub enum Request {
         #[cfg_attr(feature = "ts", ts(skip))]
         expected: Expected,
     },
+    /// 次に動いたつまみ・パッドを、`target` に割り当てる (`mapping_add` として実行される)。`null` なら、待つのをやめる。
+    /// 待っていることは [`MidiStatus::learning`] に出る。文書は、割り当てが足されるときに変わる。`only` があれば、その番号
+    /// ([`MidiStatus::learns`]) の待ちが続いているときだけで、違えば何も変えない (待ちはもう終わっている)。
+    MidiLearn {
+        target: Option<MapTargetRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        only: Option<u32>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -387,6 +398,26 @@ impl Request {
         }
     }
 
+    /// 次に動いたつまみ・パッドを割り当てる依頼 (前提なし)。
+    #[must_use]
+    pub const fn midi_learn(target: Option<MapTargetRef>) -> Self {
+        Self::MidiLearn {
+            target,
+            only: None,
+            expected: Expected::NOTHING,
+        }
+    }
+
+    /// 前提のないコマンドの依頼。
+    #[must_use]
+    pub const fn dispatch(command: Command) -> Self {
+        Self::Dispatch {
+            command,
+            expected: Expected::NOTHING,
+            gesture: None,
+        }
+    }
+
     /// この依頼の分類。
     #[must_use]
     #[deny(
@@ -408,7 +439,8 @@ impl Request {
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
-            | Self::MidiSend { .. } => RequestClass::Settings,
+            | Self::MidiSend { .. }
+            | Self::MidiLearn { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             // 取り込みと、戻す・替えるは、ファイルを写してから参照を変える編集。
@@ -1088,7 +1120,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 25;
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

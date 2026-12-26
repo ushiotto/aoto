@@ -306,6 +306,212 @@
   },
   {
     "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "device_param",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "id": 12
+        },
+        "param": "cutoff_hz"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn device_param/id:7/id:12/cutoff_hz --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "track_mix",
+        "track": {
+          "id": 7
+        },
+        "param": "pan"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_mix/id:7/pan --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "send_level",
+        "track": {
+          "id": 7
+        },
+        "to": {
+          "id": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn send_level/id:7/id:9 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "master_volume"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn master_volume --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "clip_launch",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn clip_launch/id:7/id:3 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "scene_launch",
+        "scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn scene_launch/id:3 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "track_stop",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_stop/id:7 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "play_stop"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn play_stop --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "transport_start"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn transport_start --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "transport_stop"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn transport_stop --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "track_arm",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_arm/id:7 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "track_mute",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_mute/id:7 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "track_solo",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_solo/id:7 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "clip_launch",
+        "track": 1,
+        "scene": 2
+      }
+    },
+    "line": "aoto --live midi-learn clip_launch/1/2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
+        "type": "master_volume"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live midi-learn master_volume --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": null
+    },
+    "line": "aoto --live midi-learn off"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": null,
+      "only": 3,
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn off --only 3 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
       "op": "quit",
       "discard": false
     },
@@ -1074,6 +1280,110 @@
       }
     },
     "line": "aoto --live asset-remove 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_add",
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc": 74
+          }
+        },
+        "target": {
+          "type": "device_param",
+          "track": 1,
+          "device": 4,
+          "param": "cutoff_hz"
+        }
+      }
+    },
+    "line": "aoto --live mapping-add 1/cc/74 device_param/1/4/cutoff_hz"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_add",
+        "source": {
+          "input": "-1287654",
+          "channel": 10,
+          "control": {
+            "note": 36
+          }
+        },
+        "target": {
+          "type": "clip_launch",
+          "track": {
+            "id": 7
+          },
+          "scene": {
+            "id": 3
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-add 10/note/36/-1287654 clip_launch/id:7/id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": "92",
+          "channel": 16,
+          "control": {
+            "cc": 1
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-set-source id:90 16/cc/1/92"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_range",
+        "mapping": {
+          "id": 90
+        },
+        "from": -12,
+        "to": 6
+      }
+    },
+    "line": "aoto --live mapping-set-range id:90 -- -12 6"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_range",
+        "mapping": 1,
+        "from": 8000,
+        "to": 100.5
+      }
+    },
+    "line": "aoto --live mapping-set-range 1 8000 100.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_remove",
+        "mapping": {
+          "id": 90
+        }
+      }
+    },
+    "line": "aoto --live mapping-remove id:90"
   },
   {
     "request": {
@@ -2680,6 +2990,122 @@
       "expected_revision": 12
     },
     "line": "aoto --live asset-remove 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_add",
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc": 74
+          }
+        },
+        "target": {
+          "type": "device_param",
+          "track": 1,
+          "device": 4,
+          "param": "cutoff_hz"
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-add 1/cc/74 device_param/1/4/cutoff_hz --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_add",
+        "source": {
+          "input": "-1287654",
+          "channel": 10,
+          "control": {
+            "note": 36
+          }
+        },
+        "target": {
+          "type": "clip_launch",
+          "track": {
+            "id": 7
+          },
+          "scene": {
+            "id": 3
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-add 10/note/36/-1287654 clip_launch/id:7/id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": "92",
+          "channel": 16,
+          "control": {
+            "cc": 1
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-source id:90 16/cc/1/92 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_range",
+        "mapping": {
+          "id": 90
+        },
+        "from": -12,
+        "to": 6
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-range id:90 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -12 6"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_range",
+        "mapping": 1,
+        "from": 8000,
+        "to": 100.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-range 1 8000 100.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_remove",
+        "mapping": {
+          "id": 90
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-remove id:90 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

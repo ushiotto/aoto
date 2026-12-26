@@ -34,7 +34,7 @@ use aoto_core::{
 };
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
-use launch::{Fired, Lane, Launches, Now, TrackLane};
+use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -196,7 +196,7 @@ impl Slots {
 
     /// 計画の起動の依頼のうち、まだ当てていないもの (世代が `applied` より新しいもの) を当てる。1 度なくなったトラックの音は、
     /// エフェクトの余韻 (`chains`。計画の並び順) も捨てる。
-    fn launch(&mut self, plan: &RenderPlan, applied: u64, now: &Now, chains: &mut [Chain]) {
+    fn launch(&mut self, plan: &RenderPlan, applied: u64, now: &Now<'_>, chains: &mut [Chain]) {
         for (position, (track, chain)) in plan.tracks().iter().zip(chains).enumerate() {
             let index = self.route.get(position).copied().unwrap_or(NO_SLOT);
             let lane = self.lanes.get_mut(index);
@@ -362,6 +362,12 @@ pub struct Engine {
     generation: Option<Generation>,
     /// 当てた起動の依頼の世代の、いちばん大きいもの ([`launch`])。
     launched: u64,
+    /// 曲が、途切れずに進み始めたところ。
+    passage: Passage,
+    /// 前のテンポの時計。
+    past: Past,
+    /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
+    output: Option<u64>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
     adopted: Option<Stamp>,
     /// トラックごとの状態。並び順ではなくトラックの ID に結びつくので、トラックを消したり並べ替えたりしても、
@@ -421,6 +427,9 @@ impl Engine {
             metronome: Metronome::new(rate),
             generation: None,
             launched: 0,
+            passage: Passage::START,
+            past: Past::new(),
+            output: None,
             adopted: None,
             slots: Slots::new(),
             chains: Vec::new(),
@@ -700,6 +709,8 @@ impl Engine {
         out.fill(0.0);
         self.work = Work::default();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
+        let output = self.output;
+        self.output = output.map(|output| output.saturating_add(self.nanos(frames)));
         let changed = self.adopted != Some(plan.stamp());
         let opened = self
             .generation
@@ -741,13 +752,28 @@ impl Engine {
             self.tuning.set_tempo(plan.bpm().get());
             let unset = self.transport.position_at(self.frame).is_none();
             let sought = transport.seeks != self.transport.applied().seeks;
+            let halted = !self.is_rolling();
+            let before = self.transport.timeline().cloned();
             let turn = self
                 .transport
                 .adopt(transport, self.rate, plan.bpm(), self.frame);
             let position = self.transport.position_at(self.frame);
             let position = position.map_or(transport.origin, BeatPosition::beats);
             self.slots.seat(plan);
+            if halted || sought || turn == Turn::Retriggered {
+                self.pass_from(position, false);
+            } else if let Some(before) = before.filter(|before| before.bpm() != plan.bpm()) {
+                self.past.push(before);
+            }
+            let hearing = output.zip(self.transport.timeline());
             let now = Now {
+                hearing: hearing.map(|(output, timeline)| Hearing {
+                    frame: self.frame,
+                    output,
+                    timeline,
+                    passage: self.passage,
+                    past: &self.past,
+                }),
                 position,
                 launch_beat: match unset {
                     true if self.frame == SampleFrame::ZERO => transport.origin,
@@ -787,8 +813,9 @@ impl Engine {
                 };
                 self.work.jumps += 1;
                 match jump {
-                    Jump::Rolled => {}
+                    Jump::Rolled => self.pass_here(),
                     Jump::Aligned { from, to } => {
+                        self.pass_here();
                         let signature = plan.transport().signature;
                         for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
                             if let Some(lane) = self.slots.lanes.get_mut(*route) {
@@ -803,6 +830,7 @@ impl Engine {
                     } => {
                         // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
                         self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
+                        self.pass_from(start, true);
                         (wrapped, lead) = (Some(start), before);
                         continue;
                     }
@@ -832,6 +860,13 @@ impl Engine {
         }
     }
 
+    /// 次に書くフレームが、スピーカーから出る時刻 (ホストの時計、ナノ秒)。コールバックの頭で 1 度呼ぶ。分からなければ `None`。
+    ///
+    /// パッドで押した起動が、どの境界に数えるものだったかを決めるのにだけ使う ([`launch`])。書いた長さのぶんは、自分で進める。
+    pub const fn hear_at(&mut self, output: Option<u64>) {
+        self.output = output;
+    }
+
     /// 弾いた音のイベント 1 つを、次に書くフレームで起こす。
     fn play(&mut self, plan: &RenderPlan, deed: LiveDeed) {
         self.work.events += 1;
@@ -844,6 +879,27 @@ impl Engine {
             tuning: &self.tuning,
         };
         self.keys.apply(deed, &mut band);
+    }
+
+    /// 曲が、次に書くフレームの、拍 `from` から進み始めた。
+    const fn pass_from(&mut self, from: Beats, wrapped: bool) {
+        self.passage = Passage {
+            at: self.frame,
+            from,
+            wrapped,
+        };
+    }
+
+    /// 曲が、いまの位置から進み始めた。
+    fn pass_here(&mut self) {
+        let position = self.transport.position_at(self.frame);
+        self.pass_from(position.map_or(Beats::ZERO, BeatPosition::beats), false);
+    }
+
+    /// `frames` フレームの長さ (ナノ秒)。
+    fn nanos(&self, frames: u64) -> u64 {
+        let nanos = u128::from(frames) * 1_000_000_000 / u128::from(self.rate.hz());
+        u64::try_from(nanos).unwrap_or(u64::MAX)
     }
 
     /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。

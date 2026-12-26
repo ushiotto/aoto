@@ -1,87 +1,9 @@
 import type { AssetSource, Command, Expected, Request } from "../types";
 import { argument, audioWords, quote } from "./cliWords";
+import { sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
+import { POSITIONALS } from "./cliOrder";
 import type { FileAction } from "./fileRequests";
-
-type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
-
-/**
- * 各 Command の引数を、CLI に渡す順に並べたもの (crates/aoto-core/src/command.rs の項目の順)。
- * 実際の CLI がこの順で読めることは、crates/aoto-cli のテスト every_line_the_gui_shows_reproduces_its_request が確かめる。
- */
-const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
-  track_add: ["name"],
-  return_add: ["name"],
-  group_add: ["name"],
-  track_set_output: ["track", "group"],
-  send_set: ["track", "to", "level_db"],
-  send_set_pre: ["track", "to", "pre"],
-  send_remove: ["track", "to"],
-  track_remove: ["track"],
-  track_rename: ["track", "name"],
-  device_insert: ["track", "position", "kind"],
-  device_set_key: ["track", "device", "source"],
-  device_remove: ["track", "device"],
-  device_move: ["track", "device", "position"],
-  device_set_bypass: ["track", "device", "bypassed"],
-  device_set_param: ["track", "device", "param", "value"],
-  track_set_mix: ["track", "param", "value"],
-  track_set_mute: ["track", "muted"],
-  track_set_solo: ["track", "soloed"],
-  track_set_arm: ["track", "armed"],
-  master_set_volume: ["volume_db"],
-  track_stop: ["track"],
-  track_stop_now: ["track"],
-  launch_set_quantize: ["quantize"],
-  launch_set_empty_slots: ["empty_slots"],
-  clip_set_launch_mode: ["track", "scene", "mode"],
-  clip_set_launch_quantize: ["track", "scene", "quantize"],
-  clip_set_follow: ["track", "scene", "count", "unit", "a", "chance_a", "b", "chance_b"],
-  clip_clear_follow: ["track", "scene"],
-  audio_track_add: ["name"],
-  clip_set_audio: ["track", "scene", "asset", "name"],
-  clip_set_region: ["track", "scene", "start", "end"],
-  clip_set_start: ["track", "scene", "frame"],
-  clip_set_loop: ["track", "scene", "start", "end"],
-  clip_set_loop_enabled: ["track", "scene", "enabled"],
-  clip_set_sound: ["track", "scene", "param", "value"],
-  follow_set_seed: ["seed"],
-  scene_add: ["name"],
-  scene_launch: ["scene"],
-  clip_set: ["track", "scene", "name"],
-  clip_clear: ["track", "scene"],
-  clip_set_length: ["track", "scene", "beats"],
-  note_add: ["track", "scene", "pitch", "start", "length", "velocity"],
-  note_remove: ["track", "scene", "note"],
-  note_move: ["track", "scene", "note", "pitch", "start"],
-  note_set_length: ["track", "scene", "note", "length"],
-  note_set_velocity: ["track", "scene", "note", "velocity"],
-  notes_clear: ["track", "scene"],
-  clip_launch: ["track", "scene"],
-  tempo_set: ["bpm"],
-  asset_add: ["source"],
-  asset_remove: ["asset"],
-  asset_replace: ["asset", "source"],
-  track_set_sample: ["track", "asset"],
-  track_clear_sample: ["track"],
-  time_signature_set: ["numerator", "denominator"],
-  loop_set: ["start", "end"],
-  loop_set_enabled: ["enabled"],
-  punch_set: ["start", "end"],
-  punch_set_enabled: ["enabled"],
-  metronome_set_enabled: ["enabled"],
-  metronome_set_level: ["db"],
-  count_in_set: ["bars"],
-  transport_start: [],
-  transport_stop: [],
-  transport_toggle: [],
-  transport_seek: ["position"],
-  undo: [],
-  redo: [],
-};
-
-/** その名前の Command に、CLI の行があるか (ある = 上の表にある)。 */
-export const hasCliLine = (command: string): boolean => Object.hasOwn(POSITIONALS, command);
 
 /**
  * ファイル操作と同じことをする CLI の書き方 (引数の形つき)。ショートカットの一覧 (src/logic/keymap.ts) に出す。
@@ -123,6 +45,14 @@ const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: Ass
   ...[channels, rate, frames].map(String),
 ];
 
+/** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身と、MIDI の割り当ての出どころ・先)。 */
+function compound(command: Command): Readonly<Record<string, readonly string[]>> {
+  if (command.type === "asset_add" || command.type === "asset_replace") return { source: sourceWords(command.source) };
+  if (command.type === "mapping_add")
+    return { source: [sourceText(command.source)], target: [targetText(command.target)] };
+  return command.type === "mapping_set_source" ? { source: [sourceText(command.source)] } : {};
+}
+
 /**
  * 行に添えるオプション (`--expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture tempo:12`)。
  * 前提が付いた行は、あとで実行しても、見ていた文書の見ていた状態にしか当たらない (違っていれば CLI が断る)。
@@ -142,16 +72,12 @@ function optionWords(expected: Expected, gesture?: string): string[] {
  */
 export function toCli(command: Command, expected: Expected = {}, gesture?: string): string {
   const fields: Record<string, unknown> = command;
+  const words = compound(command);
   const order: readonly string[] = POSITIONALS[command.type];
-  // `source` は、音声ファイルの中身か、コンプレッサーの鍵のトラック。
-  const source = "source" in command ? command.source : null;
-  const asset = typeof source === "object" && source !== null && "content" in source ? source : null;
   return liveLine(
     command.type.replaceAll("_", "-"),
     // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-    order
-      .filter((field) => fields[field] !== null)
-      .flatMap((field) => (field === "source" && asset !== null ? sourceWords(asset) : [argument(fields[field])])),
+    order.flatMap((field) => words[field] ?? (fields[field] === null ? [] : [argument(fields[field])])),
     optionWords(expected, gesture),
   );
 }
@@ -178,6 +104,12 @@ export function requestToCli(request: Request): string {
       return liveLine("midi-set", inputWords(request.inputs));
     case "midi_send":
       return liveLine("midi-send", byteWords(request.bytes));
+    case "midi_learn":
+      return liveLine(
+        "midi-learn",
+        [request.target === null ? "off" : targetText(request.target)],
+        [...(request.only === undefined ? [] : ["--only", String(request.only)]), ...optionWords(request)],
+      );
     case "new":
       return liveLine(request.op, [], optionWords(request));
     case "open":

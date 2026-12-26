@@ -1,0 +1,85 @@
+// 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
+import type { Project, Track } from "../types";
+import type { ScreenCommand } from "./action";
+import { clipSoundOf, notesOf } from "./clips";
+import { insideOf, keyOf } from "./routing";
+import { samplerOf, soundOf } from "./sampler";
+
+/** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
+export interface Between {
+  seen: Project;
+  now: Project;
+}
+
+/** 当てにしていることが、送る直前にも成り立つか。 */
+type Premise<C> = (command: C, between: Between) => boolean;
+
+interface Id {
+  id: number;
+}
+
+export const trackIn = (project: Project, { id }: Id): Track | undefined =>
+  project.tracks.find((track) => track.id === id);
+export const trackThere: Premise<{ track: Id }> = ({ track }, { now }) => trackIn(now, track) !== undefined;
+export const deviceThere: Premise<{ track: Id; device: Id }> = ({ track, device }, { now }) =>
+  trackIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
+
+type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
+/** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
+function clipIn(project: Project, { track, scene }: InSlot) {
+  const clips = trackIn(project, track)?.clips;
+  if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
+  return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
+}
+const notesIn = (project: Project, at: InSlot) => {
+  const clip = clipIn(project, at);
+  return clip ? notesOf(clip) : [];
+};
+/** スロットにあるものが、見ていたものと同じ。 */
+export const sameClip: Premise<InSlot> = (at, { seen, now }) => {
+  const clip = clipIn(now, at);
+  return clip !== undefined && clip?.id === clipIn(seen, at)?.id;
+};
+export const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
+  notesIn(now, at).some(({ id }) => id === at.note.id);
+
+/** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */
+export const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {
+  const sound = clipSoundOf(now, clipIn(now, at));
+  return sound !== null && sound === clipSoundOf(seen, clipIn(seen, at));
+};
+
+const sendIn = (project: Project, track: Id, to: Id) =>
+  trackIn(project, track)?.sends.find((send) => send.to === to.id);
+export const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) =>
+  sendIn(now, track, to) !== undefined;
+
+export const mappingThere: Premise<{ mapping: Id }> = ({ mapping }, { now }) =>
+  now.mappings?.some(({ id }) => id === mapping.id) === true;
+
+const contentOf = (project: Project, { id }: Id) =>
+  project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
+
+/** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
+export const sameSound: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
+  soundOf(now, track.id) === soundOf(seen, track.id);
+
+/** 見ていたサンプラーが、まだサンプラーとして鳴る (音を選ぶと、ほかの音源はサンプラーに替わってしまう)。 */
+export const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) => {
+  const sampler = samplerOf(now, track.id);
+  return sampler !== null && sampler.id === samplerOf(seen, track.id)?.id;
+};
+/** 音声ファイルが、まだあり、中身も見ていたもの。 */
+export const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
+  const content = contentOf(now, asset);
+  return content !== undefined && content === contentOf(seen, asset);
+};
+
+/** 一緒に消える中身。 */
+export const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
+
+/** 見ていたセンドの量を変えるなら、まだある。無かったところに足すなら、まだ無い。 */
+export const sameSend: Premise<{ track: Id; to: Id }> = (at, between) =>
+  trackThere(at, between) &&
+  trackIn(between.now, at.to) !== undefined &&
+  sendThere(at, between) === sendThere(at, { seen: between.seen, now: between.seen });

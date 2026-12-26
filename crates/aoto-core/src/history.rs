@@ -39,8 +39,10 @@
 //! まとめた段は「まえの値は直前の変更のもの、あとの値は今回の変更のもの」の変更 1 つになる ([`Change::followed_by`])。
 //! 変更が 1 つで宛先もパラメータも同じなので、これは「直前の段のあとに今回の編集を適用したもの」とちょうど同じ働きをする。
 //!
-//! 変更が 2 つ以上あるバッチがまとまるのは、1 つの場合だけ: 直前の段も今回のバッチも、**同じデバイスの、同じパラメータの組**を
-//! 同じ順に書き換えるだけのとき (EQ のハンドルを動かすと、周波数とゲインが一緒に変わる)。組ごとに、上の決まりでまとめる。
+//! 変更が 2 つ以上あるバッチがまとまるのは、1 つの場合だけ: 直前の段も今回のバッチも、**互いに違うつまみ** ([`Dial`]:
+//! デバイスのパラメータ、ストリップ、センドの量、マスター) の書き換えだけで、直前の段のつまみが、今回のバッチにすべて入っているとき
+//! (EQ のハンドルは、周波数とゲインを一緒に変える。MIDI のつまみを 2 つ同時に回すと、2 つを 1 つのバッチで送る。途中で 1 つ増えても
+//! よい)。つまみごとに、上の決まりでまとめる。違うつまみの書き換えは順番によらないので、まとめても働きは変わらない。
 //!
 //! それ以外 (ほかの変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
 //! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
@@ -61,6 +63,7 @@ use crate::command::CommandError;
 use crate::devices::{ChainError, Device, DeviceKind, DeviceSettings, MAX_EFFECTS_PER_TRACK};
 use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
+use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
@@ -294,6 +297,22 @@ pub(crate) enum Change {
         before: Box<AssetSource>,
         after: Box<AssetSource>,
     },
+    /// MIDI の割り当てを足す。
+    MappingAdded {
+        mapping: usize,
+        value: Box<Mapping>,
+    },
+    /// MIDI の割り当てを消す。指す先を消す編集では、先を消す変更より前に並ぶ。
+    MappingRemoved {
+        mapping: usize,
+        value: Box<Mapping>,
+    },
+    /// MIDI の割り当ての、出どころか範囲の書き換え。ID と先は変わらない。
+    MappingChanged {
+        mapping: usize,
+        before: Box<Mapping>,
+        after: Box<Mapping>,
+    },
 }
 
 fn broken(what: impl Into<String>) -> CommandError {
@@ -405,7 +424,51 @@ fn remove_track(project: &mut Project, track: usize, value: &Track) -> Result<()
         )));
     }
     let removed = project.tracks.remove(index);
+    let back = removed.clone();
+    keep_mapped(project, |project| project.tracks.insert(index, back))?;
     keep_routed(project, |project| project.tracks.insert(index, removed))
+}
+
+/// 適用し終えた変更のあと、MIDI の割り当てが、どれもまだあるものを指しているかを確かめる。だめなら `revert` で戻して断る。
+fn keep_mapped(
+    project: &mut Project,
+    revert: impl FnOnce(&mut Project),
+) -> Result<(), CommandError> {
+    let checked = project.check_mappings();
+    checked.map_err(|(mapping, error)| {
+        revert(project);
+        broken(format!("MIDI mapping {mapping}: {error}"))
+    })
+}
+
+fn insert_mapping(
+    project: &mut Project,
+    mapping: usize,
+    value: &Mapping,
+) -> Result<(), CommandError> {
+    let index = insertion(mapping, project.mappings.len(), "MIDI mapping")?;
+    check_mapping_count(project.mappings.len() + 1)?;
+    project.check_mapping(value)?;
+    project.mappings.insert(index, value.clone());
+    Ok(())
+}
+
+/// 位置 `mapping` の割り当て。`value` (記録したもの) と違えば断る。
+fn mapping_at<'a>(
+    project: &'a mut Project,
+    mapping: usize,
+    value: &Mapping,
+) -> Result<(usize, &'a mut Mapping), CommandError> {
+    let index = position(mapping, project.mappings.len(), "MIDI mapping")?;
+    let found = project.mappings.get_mut(index);
+    found
+        .filter(|found| **found == *value)
+        .map(|found| (index, found))
+        .ok_or_else(|| {
+            broken(format!(
+                "MIDI mapping {mapping} is not the one that was recorded"
+            ))
+        })
 }
 
 /// 適用し終えた変更のあと、音の行き先が決まりどおりかを確かめる。だめなら `revert` で戻して断る。
@@ -494,7 +557,11 @@ fn remove_device(
         )));
     }
     chain.remove(index);
-    Ok(())
+    keep_mapped(project, |project| {
+        if let Ok(track) = track_at(project, track) {
+            track.devices.insert(index, *value);
+        }
+    })
 }
 
 /// チェーンの中のデバイスを、位置 `from` から位置 `to` へ動かす。
@@ -550,7 +617,8 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
     if !with_slots(project).all(|track| empty(track)) {
         return Err(broken(format!("scene {scene} still holds a clip")));
     }
-    project.scenes.remove(index);
+    let removed = project.scenes.remove(index);
+    keep_mapped(project, |project| project.scenes.insert(index, removed))?;
     for track in with_slots(project) {
         track.clips.remove(index);
     }
@@ -917,11 +985,15 @@ impl Change {
                     )));
                 }
                 put_send(&mut track.sends, *target, *to);
-                keep_routed(project, |project| {
+                let revert = |project: &mut Project| {
                     if let Ok(track) = track_by_id(project, *track_id) {
                         put_send(&mut track.sends, *target, *from);
                     }
-                })
+                };
+                if to.is_none() {
+                    keep_mapped(project, revert)?;
+                }
+                keep_routed(project, revert)
             }
             (Self::MasterVolume { before, after }, _) => {
                 let (from, to) = direction.pick(before, after);
@@ -955,6 +1027,35 @@ impl Change {
                     })?;
                 to.check()?;
                 target.source.clone_from(to);
+                Ok(())
+            }
+            (Self::MappingAdded { mapping, value }, Forward)
+            | (Self::MappingRemoved { mapping, value }, Back) => {
+                insert_mapping(project, *mapping, value)
+            }
+            (Self::MappingAdded { mapping, value }, Back)
+            | (Self::MappingRemoved { mapping, value }, Forward) => {
+                let (index, _) = mapping_at(project, *mapping, value)?;
+                project.mappings.remove(index);
+                Ok(())
+            }
+            (
+                Self::MappingChanged {
+                    mapping,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                if (from.id, from.target) != (to.id, to.target) {
+                    return Err(broken(format!(
+                        "MIDI mapping {mapping} would become another one"
+                    )));
+                }
+                mapping_at(project, *mapping, from)?;
+                project.check_mapping(to)?;
+                mapping_at(project, *mapping, from)?.1.clone_from(to);
                 Ok(())
             }
             (Self::SceneAdded { scene, value }, Forward)
@@ -1161,6 +1262,9 @@ impl Change {
             Self::AssetAdded { .. }
             | Self::AssetRemoved { .. }
             | Self::AssetReplaced { .. }
+            | Self::MappingAdded { .. }
+            | Self::MappingRemoved { .. }
+            | Self::MappingChanged { .. }
             | Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
             | Self::DeviceAdded { .. }
@@ -1490,6 +1594,12 @@ impl Change {
             Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
                 size_of::<Asset>() + value.source.name.len()
             }
+            Self::MappingAdded { value, .. } | Self::MappingRemoved { value, .. } => {
+                size_of::<Mapping>() + value.heap_bytes()
+            }
+            Self::MappingChanged { before, after, .. } => {
+                2 * size_of::<Mapping>() + before.heap_bytes() + after.heap_bytes()
+            }
             Self::AssetReplaced { before, after, .. } => {
                 2 * size_of::<AssetSource>() + before.name.len() + after.name.len()
             }
@@ -1510,6 +1620,9 @@ impl Change {
             }
             Self::AssetReplaced { before, after, .. } => [Some(before), Some(after)],
             Self::Tempo { .. }
+            | Self::MappingAdded { .. }
+            | Self::MappingRemoved { .. }
+            | Self::MappingChanged { .. }
             | Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
             | Self::TrackName { .. }
@@ -1599,47 +1712,61 @@ impl Entry {
     /// この段のすぐあとに `changes` を適用したのと同じ働きをする、変更の並び。まとめられるときだけ `Some`:
     ///
     /// - どちらも変更がちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`])。
-    /// - どちらも、1 つのデバイスの、互いに違うパラメータの書き換えだけの並びで、同じパラメータが同じ順に並び、
-    ///   1 つずつが 1 つにできる (EQ のハンドルのように、1 回の動きが周波数とゲインを一緒に変えるもの)。
-    ///   違うパラメータの書き換えは順番によらないので、組ごとにまとめても働きは変わらない。
+    /// - どちらも、互いに違うつまみ ([`Dial`]) の書き換えだけの並びで、この段のつまみが `changes` にすべて入っていて、
+    ///   つまみごとに 1 つにできる。`changes` にだけあるつまみは、そのまま足す。
     fn followed_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
-        let mergeable = match (self.changes.as_slice(), changes) {
-            ([_], [_]) => true,
-            (mine, next) => {
-                mine.len() == next.len()
-                    && one_device(mine).is_some_and(|device| one_device(next) == Some(device))
-            }
-        };
-        if !mergeable {
-            return None;
+        if let ([mine], [next]) = (self.changes.as_slice(), changes) {
+            return Some(vec![mine.followed_by(next)?]);
         }
-        self.changes
-            .iter()
-            .zip(changes)
-            .map(|(mine, next)| mine.followed_by(next))
-            .collect()
+        let mut mine = dials(&self.changes)?;
+        let merged = dials(changes)?.into_iter().map(|(dial, next)| {
+            let before = mine.iter().position(|(own, _)| *own == dial);
+            match before.map(|index| mine.swap_remove(index)) {
+                Some((_, before)) => before.followed_by(next),
+                None => Some(next.clone()),
+            }
+        });
+        let merged: Option<Vec<Change>> = merged.collect();
+        merged.filter(|_| mine.is_empty())
     }
 }
 
-/// `changes` が、1 つのデバイスの、互いに違うパラメータの書き換えだけなら、そのデバイス。
-fn one_device(changes: &[Change]) -> Option<DeviceId> {
-    let mut seen = Vec::with_capacity(changes.len());
+/// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dial {
+    Param(DeviceId, ParamId),
+    Strip(TrackId, MixParam),
+    Send(TrackId, TrackId),
+    Master,
+}
+
+/// `changes` が、互いに違うつまみの書き換えだけなら、つまみと、その変更。
+fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
+    let mut found: Vec<(Dial, &Change)> = Vec::with_capacity(changes.len());
     for change in changes {
-        let Change::Param {
-            device_id, param, ..
-        } = change
-        else {
-            return None;
+        let dial = match change {
+            Change::Param {
+                device_id, param, ..
+            } => Dial::Param(*device_id, *param),
+            Change::StripValue {
+                track_id, param, ..
+            } => Dial::Strip(*track_id, *param),
+            // 足す・消すのは、量の書き換えではない。
+            Change::Send {
+                track_id,
+                to,
+                before: Some(before),
+                after: Some(after),
+            } if before.pre == after.pre => Dial::Send(*track_id, *to),
+            Change::MasterVolume { .. } => Dial::Master,
+            _ => return None,
         };
-        if seen
-            .iter()
-            .any(|(device, other)| device != device_id || other == param)
-        {
+        if found.iter().any(|(own, _)| *own == dial) {
             return None;
         }
-        seen.push((*device_id, *param));
+        found.push((dial, change));
     }
-    seen.first().map(|(device, _)| *device)
+    Some(found)
 }
 
 /// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
@@ -1979,6 +2106,7 @@ impl History {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Asset,
+    Mapping,
     Scene,
     /// トラックは、その役割まで (役割は、作ったあとは変わらない)。
     Track(TrackRole),
@@ -1993,6 +2121,7 @@ impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Asset => f.write_str("asset"),
+            Self::Mapping => f.write_str("MIDI mapping"),
             Self::Scene => f.write_str("scene"),
             Self::Track(role) => write!(f, "{role}"),
             Self::Device(kind) => write!(f, "{kind} device"),
@@ -2046,6 +2175,8 @@ impl Ids {
         );
         let assets = project.assets.iter();
         all.extend(assets.map(|asset| (asset.id.raw(), (Kind::Asset, None))));
+        let mappings = project.mappings.iter();
+        all.extend(mappings.map(|mapping| (mapping.id.raw(), (Kind::Mapping, None))));
         for track in &project.tracks {
             track_ids(track, &mut all);
         }
@@ -2144,7 +2275,14 @@ impl Ids {
             | Change::ClipLength { .. }
             | Change::ClipAudio { .. }
             | Change::Note { .. }
+            | Change::MappingChanged { .. }
             | Change::AssetReplaced { .. } => {}
+            Change::MappingAdded { value, .. } => {
+                added.push((value.id.raw(), (Kind::Mapping, None)));
+            }
+            Change::MappingRemoved { value, .. } => {
+                removed.push((value.id.raw(), (Kind::Mapping, None)));
+            }
             Change::AssetAdded { value, .. } => added.push((value.id.raw(), (Kind::Asset, None))),
             Change::AssetRemoved { value, .. } => {
                 removed.push((value.id.raw(), (Kind::Asset, None)));

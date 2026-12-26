@@ -1,4 +1,4 @@
-//! 版 16 (オーディオクリップ) の検査: 版 15 のファイルが何も変わらないこと、履歴、版の偽り、決まりに反するファイル。
+//! 版 17 (オーディオクリップ) の検査: 版 16 のファイルが何も変わらないこと、履歴、版の偽り、決まりに反するファイル。
 
 #![cfg(test)]
 
@@ -9,8 +9,8 @@ use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
-const BEFORE: u32 = 15;
-const CLIPS: u32 = 16;
+const BEFORE: u32 = 16;
+const CLIPS: u32 = 17;
 
 fn fixture(version: u32, name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,7 +31,7 @@ fn open(file: &Value) -> Result<Session, String> {
 }
 
 #[test]
-fn a_version_15_file_is_a_version_16_file_as_it_is() {
+fn a_version_16_file_is_a_version_17_file_as_it_is() {
     for name in [
         "early",
         "history",
@@ -45,16 +45,17 @@ fn a_version_15_file_is_a_version_16_file_as_it_is() {
         "sampler",
         "echoes",
         "dynamics",
+        "mapping",
     ] {
         let (old, new) = (fixture(BEFORE, name), fixture(CLIPS, name));
-        assert_eq!(old.replacen("\"version\":15", "\"version\":16", 1), new);
-        let session = decode(&old).expect("version 15");
+        assert_eq!(old.replacen("\"version\":16", "\"version\":17", 1), new);
+        let session = decode(&old).expect("version 16");
         assert_eq!(validate(&session), Ok(()));
         assert_eq!(encode(&session).expect("encode"), new, "{name}");
     }
 }
 
-/// 版 15 と書いてあるのに新しいものがあるファイルは、いまの状態にあっても、履歴のどこかにだけあっても断る。
+/// 版 16 と書いてあるのに新しいものがあるファイルは、いまの状態にあっても、履歴のどこかにだけあっても断る。
 #[test]
 fn an_older_file_with_an_audio_clip_in_it_is_refused_wherever_it_is() {
     let mut file = sample();

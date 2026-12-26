@@ -24,6 +24,7 @@ const MAY_READ_ANY_COMMAND = new Set([
   "logic/action.ts",
   // variant の名前の表 (Command を組み立てない)。
   "cliOnly.ts",
+  "logic/cliOrder.ts",
 ]);
 const importsAnyCommand = sources
   .filter(({ path }) => !MAY_READ_ANY_COMMAND.has(path))

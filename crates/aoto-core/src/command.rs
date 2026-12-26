@@ -5,9 +5,11 @@ use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, NoteRef, Ref, Revision, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, MappingRef, NoteRef, Ref, Revision, SceneRef, TrackId,
+    TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
+use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
@@ -349,6 +351,28 @@ pub enum Command {
     TransportToggle,
     /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
     TransportSeek { position: SongPosition },
+    /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
+    /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`。
+    /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
+    MappingAdd {
+        source: MapSource,
+        target: MapTargetRef,
+    },
+    /// 割り当ての出どころ (つまみ・パッド) を替える。書き方は mapping-add と同じ
+    MappingSetSource {
+        mapping: MappingRef,
+        source: MapSource,
+    },
+    /// 値の割り当ての範囲を決める。from が 0、to が 127 のときの値 (from のほうが大きければ逆向き)。単位は先のもの。選択肢は番号 (1 始まり)
+    MappingSetRange {
+        mapping: MappingRef,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        from: f32,
+        #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+        to: f32,
+    },
+    /// 割り当てを消す。一覧は show の mappings
+    MappingRemove { mapping: MappingRef },
     /// 直前の変更を取り消す
     Undo,
     /// 取り消した変更をやり直す
@@ -474,7 +498,11 @@ impl Command {
             | Self::ClipSetLaunchMode { .. }
             | Self::ClipSetLaunchQuantize { .. }
             | Self::ClipSetFollow { .. }
-            | Self::ClipClearFollow { .. } => Route::Edit(self),
+            | Self::ClipClearFollow { .. }
+            | Self::MappingAdd { .. }
+            | Self::MappingSetSource { .. }
+            | Self::MappingSetRange { .. }
+            | Self::MappingRemove { .. } => Route::Edit(self),
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
             }
@@ -528,6 +556,8 @@ pub enum CommandError {
     NoSuchDevice { track: TrackRef, device: DeviceRef },
     #[error("asset {0} does not exist")]
     NoSuchAsset(AssetRef),
+    #[error("MIDI mapping {0} does not exist")]
+    NoSuchMapping(MappingRef),
     /// アセットが使われているので、消せない。何も変えていない。
     #[error("asset {asset} is used by {by}: remove that use first")]
     AssetInUse { asset: AssetId, by: Location },
