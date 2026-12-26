@@ -359,7 +359,9 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let folder = prop::option::of(prop::sample::select(paths));
     // 前提も、どの腕もヒープに置く ([`any_request`] と同じわけ)。
     let expected = expected().boxed();
-    let save = (name(), track(), device(), any::<bool>(), expected.clone()).prop_map(
+    let seen = || "[0-9a-f]{32}".prop_map(crate::PresetSeen);
+    let overwrite = prop::option::of(seen());
+    let save = (name(), track(), device(), overwrite, expected.clone()).prop_map(
         |(name, track, device, overwrite, expected)| Request::PresetSave {
             name,
             track,
@@ -378,10 +380,22 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             expected,
         },
     );
-    let rename = (name(), name(), expected.clone())
-        .prop_map(|(from, to, expected)| Request::PresetRename { from, to, expected });
-    let delete = (name(), expected.clone())
-        .prop_map(|(name, expected)| Request::PresetDelete { name, expected });
+    let rename =
+        (name(), seen(), name(), expected.clone()).prop_map(|(from, seen, to, expected)| {
+            Request::PresetRename {
+                from,
+                seen,
+                to,
+                expected,
+            }
+        });
+    let delete = (name(), seen(), expected.clone()).prop_map(|(name, seen, expected)| {
+        Request::PresetDelete {
+            name,
+            seen,
+            expected,
+        }
+    });
     let choose =
         (folder, expected).prop_map(|(folder, expected)| Request::LibrarySet { folder, expected });
     prop_oneof![

@@ -111,7 +111,7 @@ test("a change of the library from outside is read while the panel is open, and 
   });
   await click("プリセットの欄を閉じる");
   act(() => {
-    external({}, { op: "preset_delete", name: "New" });
+    external({}, { op: "preset_delete", seen: "x", name: "New" });
   });
   await settled();
   expect(listReads()).toBe(2);

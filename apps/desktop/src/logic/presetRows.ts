@@ -5,14 +5,8 @@ import { CHAIN_PARTS } from "../parameters";
 import type { Device, DeviceId, PresetEntry, PresetReport } from "../types";
 import { KIND_NAMES, nameOf } from "./devices";
 import type { ChainHost } from "./host";
-import type { PresetAim } from "./presets";
-
-/** aoto に入っているプリセットの名前の頭。 */
-const FACTORY = "factory:";
-export const isFactory = (name: string): boolean => name.startsWith(FACTORY);
-
-/** 画面に出す名前。 */
-export const labelOf = (name: string): string => (isFactory(name) ? name.slice(FACTORY.length) : name);
+import { isFactory, labelOf, shownName } from "./presetName";
+import type { PresetAim } from "./presetTrail";
 
 /** 当てる先の種類: チェーンの持ち主の種類と、入れ替えるデバイスの部分 (チェーンごとなら null)。 */
 export interface Place {
@@ -55,6 +49,7 @@ function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, pa
 export interface PresetRow {
   /** 依頼に書く名前。 */
   name: string;
+  /** 画面に出す・読み上げる名前。 */
   label: string;
   /** aoto に入っているものか (偽なら、利用者のもの)。 */
   factory: boolean;
@@ -62,7 +57,7 @@ export interface PresetRow {
   detail: string;
   /** 当てられない理由。当てられるなら null。 */
   why: string | null;
-  /** 名前を変える・消すことができるか。 */
+  /** 名前を変える・消すことができるか (アプリが、しるしを付けて並べたか)。 */
   editable: boolean;
   /** 行の高さ (px)。styles.css の `.preset-row` と同じ。 */
   height: number;
@@ -78,20 +73,17 @@ export function contentsOf({ chain, devices, sound }: PresetEntry): string {
   return [chain ? "チェーン" : "デバイス", names, ...(sound === undefined ? [] : [sound])].join(" · ");
 }
 
-/** 中身を読めたか。読めないものは、名前も変えず、置き換えも消しもしない。 */
-export const readable = ({ state }: PresetEntry): boolean => state === "ready" || state === "sound_missing";
-
 function rowOf(entry: PresetEntry, place: Place): PresetRow {
   const { name } = entry;
   const why = whyNotAt(entry, place);
   const factory = isFactory(name);
   return {
     name,
-    label: labelOf(name),
+    label: shownName(name),
     factory,
     detail: contentsOf(entry),
     why,
-    editable: !factory && readable(entry),
+    editable: entry.seen !== undefined,
     height: why === null ? HEIGHTS.fits : HEIGHTS.refused,
   };
 }

@@ -18,11 +18,13 @@ use aoto_core::{
     TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
-use aoto_file::library::{Entry, Library, LibraryError, LibraryHome, PresetName, SoundUse as Use};
+use aoto_file::library::{
+    Entry, Library, LibraryError, LibraryHome, PresetName, Seen, SoundUse as Use,
+};
 use aoto_file::presets::{Preset, PresetDevice, PresetError};
 use aoto_ipc::{
-    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState,
-    SoundUse,
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
+    PresetState, SoundUse,
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
@@ -55,16 +57,18 @@ pub(crate) enum Act {
     Save {
         name: PresetName,
         preset: Box<Preset>,
-        overwrite: bool,
+        overwrite: Option<Seen>,
         /// 音のもと。音のないプリセットなら `None` (プロジェクトのフォルダには触らない)。
         from: Option<AssetsOf>,
     },
     Rename {
         from: PresetName,
+        seen: Seen,
         to: PresetName,
     },
     Delete {
         name: PresetName,
+        seen: Seen,
     },
     Choose(Option<PathBuf>),
 }
@@ -98,21 +102,21 @@ impl Act {
                 from,
             } => {
                 let from = from.map(AssetsOf::find).transpose()?;
-                library.save(task, &name, &preset, overwrite, from.as_ref())?;
+                library.save(task, &name, &preset, overwrite.as_ref(), from.as_ref())?;
                 PresetDone::Saved {
                     name: name.as_str().to_owned(),
                     key_left_out: key_left_out(&preset),
                 }
             }
-            Self::Rename { from, to } => {
-                library.retitle(task, &from, &to)?;
+            Self::Rename { from, seen, to } => {
+                library.retitle(task, &from, &seen, &to)?;
                 PresetDone::Renamed {
                     from: from.as_str().to_owned(),
                     to: to.as_str().to_owned(),
                 }
             }
-            Self::Delete { name } => {
-                let deleted = library.delete(task, &name)?;
+            Self::Delete { name, seen } => {
+                let deleted = library.delete(task, &name, &seen)?;
                 PresetDone::Deleted {
                     name: name.as_str().to_owned(),
                     left_sound: deleted.left_sound.map(|left| LeftSound {
@@ -193,6 +197,7 @@ fn entry(entry: Entry) -> PresetEntry {
     let devices = preset.as_ref().map_or(&[][..], Preset::devices);
     PresetEntry {
         name: entry.name,
+        seen: entry.seen.map(|seen| PresetSeen(seen.as_str().to_owned())),
         state,
         chain: matches!(preset, Some(Preset::Chain(_))),
         devices: devices.iter().map(|own| own.settings.kind()).collect(),

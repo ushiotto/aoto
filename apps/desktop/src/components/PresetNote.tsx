@@ -1,22 +1,35 @@
-import type { PresetNews } from "../hooks/usePresets";
+import type { PresetActions } from "../hooks/usePresets";
+import { waitingText, type NewsPlace } from "../logic/presetNews";
 
-/** 直前の操作でしたことと、知っておくこと。通らなかったなら、その理由。 */
-export function PresetNote({ news }: { news: PresetNews | null }) {
-  if (news === null) return null;
-  const [first, ...rest] = news.texts;
-  const lines = (
-    <>
-      {first}
-      {rest.map((text) => (
-        <span key={text}>。{text}</span>
-      ))}
-    </>
-  );
-  return news.bad ? (
-    <p className="error" role="alert">
-      {lines}
-    </p>
-  ) : (
-    <output>{lines}</output>
+interface Props {
+  presets: PresetActions;
+  /** この欄。ほかの欄で押したものの結果は、出さない。 */
+  at: NewsPlace;
+}
+
+/** この欄でした操作の結果と、知っておくこと。通らなかったなら、その理由。続けて押したものは、待っている数も。 */
+export function PresetNote({ presets: { news, waiting }, at }: Props) {
+  const results = news.get(at) ?? [];
+  const loading = waitingText(waiting, at);
+  const done = results.filter(({ bad }) => !bad);
+  if (results.length === 0 && loading === null) return null;
+  return (
+    <div className="preset-note">
+      {results
+        .filter(({ bad }) => bad)
+        .map(({ id, texts }) => (
+          <p key={id} className="error" role="alert">
+            {texts.join("。")}
+          </p>
+        ))}
+      {(done.length > 0 || loading !== null) && (
+        <output>
+          {done.map(({ id, texts }) => (
+            <span key={id}>{texts.join("。")}</span>
+          ))}
+          {loading !== null && <span>{loading}</span>}
+        </output>
+      )}
+    </div>
   );
 }

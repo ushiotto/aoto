@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { external } from "./appHarness";
 import { project, track } from "./fixtures";
-import { click, ENTRIES, libraryBecomes, openChainPresets, openFilterPresets, SONG } from "./presetScene";
+import { click, ENTRIES, libraryBecomes, openChainPresets, openFilterPresets, SONG, WARM } from "./presetScene";
 import type { Unfinished } from "./unfinishedCases";
 
 const [bass] = SONG.tracks;
@@ -12,7 +12,10 @@ const without = project({ tracks: [{ ...track(), ...bass, devices: (bass?.device
 const warm = (there: boolean) => {
   libraryBecomes(there ? ENTRIES : ENTRIES.filter(({ name }) => name !== "Warm"));
   act(() => {
-    external({}, there ? { op: "preset_save", name: "Warm", track: 1 } : { op: "preset_delete", name: "Warm" });
+    external(
+      {},
+      there ? { op: "preset_save", name: "Warm", track: 1 } : { op: "preset_delete", name: "Warm", seen: WARM },
+    );
   });
 };
 const pressIfThere = (name: string) => () => {

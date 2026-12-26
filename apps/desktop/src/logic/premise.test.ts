@@ -190,8 +190,8 @@ const ON_DOCUMENT: Aim[] = [
   { op: "take_discard", take: JOURNAL },
   { op: "preset_save", name: "Bass", track: 1 },
   { op: "preset_load", name: "Bass", track: 1 },
-  { op: "preset_rename", from: "Bass", to: "Low" },
-  { op: "preset_delete", name: "Bass" },
+  { op: "preset_rename", seen: "a1", from: "Bass", to: "Low" },
+  { op: "preset_delete", seen: "a1", name: "Bass" },
   { op: "library_set", folder: null },
 ];
 

@@ -3,6 +3,7 @@ import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Browsing } from "../hooks/usePresetAim";
 import type { PresetActions } from "../hooks/usePresets";
 import { usePresetSteps } from "../hooks/usePresetSteps";
+import { newsPlace } from "../logic/presetNews";
 import type { View } from "../types";
 import { OpButton } from "./OpButton";
 import { PresetList } from "./PresetList";
@@ -37,6 +38,7 @@ export function PresetPicker({ view, browsing, presets, close }: Props) {
       <PresetTop title={title} steps={steps} ready={presets.list !== null} typed={typed} type={setTyped} />
       <PresetList
         presets={presets}
+        at={newsPlace(view.document, aim)}
         typed={typed}
         place={place}
         steps={steps}

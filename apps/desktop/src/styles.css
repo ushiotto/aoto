@@ -743,8 +743,16 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-.presets output {
+.presets output,
+.preset-note output span {
   display: block;
+}
+
+/* 続けて押して、残しておく結果が増えても、一覧を押し出さない。 */
+.preset-note {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
 }
 
 .preset-bar {
@@ -889,7 +897,7 @@ button:disabled {
 }
 
 .library-folder p,
-.library-folder output {
+.library-folder .preset-note {
   flex-basis: 100%;
   margin: 0;
   font-size: 11px;
@@ -1848,6 +1856,8 @@ body.mapping [data-map] {
 
 /* 先に縮むのは CLI の行。結果 (ok、エラー) は帯の 6 割までを使え、それを超える分だけ省略する。 */
 .status .line {
+  /* 名前の中の続いた空白も、そのまま写し取れるように。 */
+  white-space: pre;
   flex: 0 1000 auto;
 }
 

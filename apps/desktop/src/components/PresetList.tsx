@@ -1,6 +1,7 @@
 import { useLibrary } from "../hooks/useLibrary";
 import type { PresetActions } from "../hooks/usePresets";
 import type { PresetSteps } from "../hooks/usePresetSteps";
+import type { NewsPlace } from "../logic/presetNews";
 import { omittedText, presetRows, type Place } from "../logic/presetRows";
 import { LibraryUnread } from "./LibraryUnread";
 import { PresetNote } from "./PresetNote";
@@ -8,6 +9,8 @@ import { PresetRows } from "./PresetRows";
 
 interface Props {
   presets: PresetActions;
+  /** この欄 (結果を出すところ)。 */
+  at: NewsPlace;
   /** 探している名前。 */
   typed: string;
   place: Place;
@@ -16,9 +19,9 @@ interface Props {
 }
 
 /** 読んだ一覧と、直前の操作の結果。読めなければ、空とは言わずに、その理由と、することを出す。 */
-export function PresetList({ presets, typed, place, steps, load }: Props) {
-  useLibrary(presets);
-  const { list, unread, news } = presets;
+export function PresetList({ presets, at, typed, place, steps, load }: Props) {
+  useLibrary(presets, at);
+  const { list, unread } = presets;
   if (list === null)
     return unread === null ? (
       <p className="dim">読んでいます…</p>
@@ -31,7 +34,7 @@ export function PresetList({ presets, typed, place, steps, load }: Props) {
             presets.reread();
           }}
         />
-        <PresetNote news={news} />
+        <PresetNote presets={presets} at={at} />
       </>
     );
   const rows = presetRows(list.presets ?? [], typed, place);
@@ -44,7 +47,7 @@ export function PresetList({ presets, typed, place, steps, load }: Props) {
         <PresetRows rows={rows} steps={steps} load={load} />
       )}
       {omitted !== null && <p className="error">{omitted}</p>}
-      <PresetNote news={news} />
+      <PresetNote presets={presets} at={at} />
     </>
   );
 }

@@ -2273,7 +2273,7 @@ impl App {
                     let preset = presets::snapshot(project, *track, *device)?;
                     Ok(Act::Save {
                         name: PresetName::new(name)?,
-                        overwrite: *overwrite,
+                        overwrite: overwrite.as_ref().map(|seen| seen.0.as_str().into()),
                         from: preset.sound().is_some().then(|| app.assets_of()),
                         preset: Box::new(preset),
                     })
@@ -2292,19 +2292,30 @@ impl App {
                 let spot = Spot::find(project, *track, *position, *replaces)?;
                 begun = self.load_preset(request, name, spot)?;
             }
-            Request::PresetRename { from, to, expected } => {
+            Request::PresetRename {
+                from,
+                seen,
+                to,
+                expected,
+            } => {
                 self.may_begin(*expected)?;
                 let act = |_: &Self| {
                     let (from, to) = (PresetName::new(from)?, PresetName::new(to)?);
-                    Ok(Act::Rename { from, to })
+                    let seen = seen.0.as_str().into();
+                    Ok(Act::Rename { from, seen, to })
                 };
                 begun = self.shelve(request, act)?;
             }
-            Request::PresetDelete { name, expected } => {
+            Request::PresetDelete {
+                name,
+                seen,
+                expected,
+            } => {
                 self.may_begin(*expected)?;
                 let act = |_: &Self| {
                     let name = PresetName::new(name)?;
-                    Ok(Act::Delete { name })
+                    let seen = seen.0.as_str().into();
+                    Ok(Act::Delete { name, seen })
                 };
                 begun = self.shelve(request, act)?;
             }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { Line } from "../logic/line";
 import type { Delivery } from "../logic/outbox";
 import { PRESET_LIST } from "../logic/presets";
 import { whyNot } from "../logic/refusal";
@@ -16,9 +17,9 @@ export interface PresetListing {
   reread: (quiet?: boolean) => void;
 }
 
-interface Wiring {
-  /** 前のものが終わってから始める、依頼の列。 */
-  queue: (work: () => Promise<void>) => void;
+export interface ListWiring {
+  /** 前のものが終わってから始める、操作の列。 */
+  line: Line;
   /** 文書の外の依頼を送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
   send: (build: () => AsideRequest, quiet: boolean) => Promise<Delivery>;
   /** 画面の外がライブラリを変えた回数。 */
@@ -26,7 +27,7 @@ interface Wiring {
 }
 
 /** プリセットの一覧。使う欄が出ているあいだ、画面の外 (CLI) がライブラリを変えたら読み直す。 */
-export function usePresetList({ queue, send, shelved }: Wiring): PresetListing {
+export function usePresetList({ line, send, shelved }: ListWiring): PresetListing {
   const [list, setList] = useState<PresetReport | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   const watchers = useRef(0);
@@ -37,7 +38,7 @@ export function usePresetList({ queue, send, shelved }: Wiring): PresetListing {
     (quiet = false) => {
       if (asked.current) return;
       asked.current = true;
-      queue(async () => {
+      line.read(async () => {
         asked.current = false;
         const delivery = await send(() => PRESET_LIST, quiet);
         const report = delivery.sent && delivery.outcome.ok ? delivery.outcome.view.presets : undefined;
@@ -46,16 +47,17 @@ export function usePresetList({ queue, send, shelved }: Wiring): PresetListing {
         setUnread(missing ? whyNot(delivery) : null);
       });
     },
-    [queue, send],
+    [line, send],
   );
 
   const watch = useCallback(() => {
     watchers.current += 1;
-    reread();
+    // まだ終わっていない操作の結果を、下の帯から消さない。
+    reread(line.pending() > 0);
     return () => {
       watchers.current -= 1;
     };
-  }, [reread]);
+  }, [reread, line]);
 
   const outside = useEffectEvent(() => {
     if (watchers.current > 0) reread(true);

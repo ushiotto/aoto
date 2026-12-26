@@ -173,6 +173,9 @@ impl Place {
             job["done_bytes"] = json!(JOB_BYTES.0);
             job["total_bytes"] = json!(JOB_BYTES.1);
         }
+        if let Some(report) = value.get_mut("presets") {
+            presets::settle_seen(report);
+        }
         if let Some(takes) = value.get_mut("takes") {
             recording::settle_takes(takes);
         }

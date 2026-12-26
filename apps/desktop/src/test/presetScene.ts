@@ -18,8 +18,13 @@ export const OTHER_PART = "it goes to another part of the chain";
 const NOT_ON_BUSSES: PresetMisfit = { hosts: ["audio", "return", "group", "master"], parts: [], reason: ONLY_TRACK };
 const WHOLE: PresetMisfit = { hosts: [], parts: ["notes", "instrument", "audio"], reason: WHOLE_CHAIN };
 
+/** 自分のプリセットのしるし (アプリが並べるもの)。 */
+export const WARM = "warm-1";
+export const BASS = "bass-1";
+
 export const preset = (change: Partial<PresetEntry> = {}): PresetEntry => ({
   name: "Warm",
+  seen: WARM,
   state: "ready",
   chain: false,
   devices: ["filter"],
@@ -27,14 +32,27 @@ export const preset = (change: Partial<PresetEntry> = {}): PresetEntry => ({
   ...change,
 });
 export const chainPreset = (change: Partial<PresetEntry> = {}): PresetEntry =>
-  preset({ name: "Bass", chain: true, devices: ["instrument", "drive"], misfits: [NOT_ON_BUSSES, WHOLE], ...change });
+  preset({
+    name: "Bass",
+    seen: BASS,
+    chain: true,
+    devices: ["instrument", "drive"],
+    misfits: [NOT_ON_BUSSES, WHOLE],
+    ...change,
+  });
+
+/** aoto に入っているもの: 消すことも置き換えることもできないので、しるしがない。 */
+function factory(own: PresetEntry): PresetEntry {
+  const { seen: _, ...entry } = own;
+  return entry;
+}
 
 export const ENTRIES: readonly PresetEntry[] = [
-  chainPreset({ name: "factory:Acid" }),
-  preset({ name: "factory:Dark" }),
+  factory(chainPreset({ name: "factory:Acid" })),
+  factory(preset({ name: "factory:Dark" })),
   chainPreset(),
-  preset({ name: "Broken", state: "unreadable", devices: [], misfits: [], problem: "it is not a preset" }),
-  preset({ name: "Future", state: "newer", devices: [], misfits: [], problem: "written by a newer aoto" }),
+  factory(preset({ name: "Broken", state: "unreadable", devices: [], misfits: [], problem: "it is not a preset" })),
+  factory(preset({ name: "Future", state: "newer", devices: [], misfits: [], problem: "written by a newer aoto" })),
   preset(),
 ];
 
@@ -46,6 +64,12 @@ export function libraryBecomes(presets: readonly PresetEntry[] | Refusal, omitte
       ? presets
       : { folder: FOLDER, presets: [...presets], ...(omitted === undefined ? {} : { omitted }) };
 }
+/** 別のファイルになる (保存し直した、など) たびに、新しいしるしになる。 */
+let written = 0;
+const freshly = (name: string): PresetEntry => {
+  written += 1;
+  return preset({ name, seen: `written-${written}` });
+};
 const listed = (): PresetEntry[] => ("kind" in app.library ? [] : (app.library.presets ?? []));
 
 let nextId = 3000;
@@ -83,6 +107,12 @@ function shelved(presets: readonly PresetEntry[], done: NonNullable<PresetReport
   return { presets: { folder: FOLDER, done } };
 }
 
+/** `name` が、もう `seen` のものではないときの、アプリの断り。 */
+const strayed = (name: string, seen: string): Refusal | null =>
+  listed().find((entry) => entry.name === name)?.seen === seen
+    ? null
+    : { kind: "rejected", message: `the preset "${name}" is not the one that was listed` };
+
 /** プリセットの依頼に、本物と同じく答える。ほかは、チェーンのアプリ役。 */
 export const presetApp: Answering = (request, current) => {
   // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- ほかの依頼は、どれもチェーンのアプリ役が答える
@@ -92,21 +122,30 @@ export const presetApp: Answering = (request, current) => {
     case "preset_save": {
       const { name } = request;
       const others = listed().filter((entry) => entry.name !== name);
-      if (others.length < listed().length && request.overwrite !== true)
+      if (request.overwrite !== undefined) {
+        const why = strayed(name, request.overwrite);
+        if (why !== null) return why;
+      } else if (others.length < listed().length)
         return { kind: "rejected", message: `there is already a preset named "${name}"` };
-      return shelved([...others, preset({ name })], { did: "saved", name, key_left_out: false });
+      return shelved([...others, freshly(name)], { did: "saved", name, key_left_out: false });
     }
     case "preset_rename": {
       const { from, to } = request;
-      return shelved(
-        listed().map((entry) => (entry.name === from ? preset({ name: to }) : entry)),
-        { did: "renamed", from, to },
+      return (
+        strayed(from, request.seen) ??
+        shelved(
+          listed().map((entry) => (entry.name === from ? preset({ ...entry, name: to }) : entry)),
+          { did: "renamed", from, to },
+        )
       );
     }
     case "preset_delete":
-      return shelved(
-        listed().filter(({ name }) => name !== request.name),
-        { did: "deleted", name: request.name },
+      return (
+        strayed(request.name, request.seen) ??
+        shelved(
+          listed().filter(({ name }) => name !== request.name),
+          { did: "deleted", name: request.name },
+        )
       );
     case "library_set":
       return { presets: { folder: request.folder ?? FOLDER, done: { did: "folder_set" } } };
@@ -170,15 +209,11 @@ export async function enterName(label: string, text: string) {
   await settled();
 }
 
-export const listReads = () =>
-  vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "preset_list").length;
+const sent = () => vi.mocked(api.execute).mock.calls.map(([request]) => request);
+export const listReads = () => sent().filter(({ op }) => op === "preset_list").length;
 
 /** 送ったプリセットの依頼 (一覧の読みは除く)。 */
-export const shelfRequests = () =>
-  vi
-    .mocked(api.execute)
-    .mock.calls.map(([request]) => request)
-    .filter(({ op }) => op !== "preset_list" && /^(?:preset|library)_/u.test(op));
+export const shelfRequests = () => sent().filter(({ op }) => op !== "preset_list" && /^(?:preset|library)_/u.test(op));
 
 type Load = Extract<Request, { op: "preset_load" }>;
 const isLoad = (request: Request): request is Load => request.op === "preset_load";

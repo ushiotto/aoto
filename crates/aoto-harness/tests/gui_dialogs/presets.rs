@@ -60,7 +60,7 @@ impl Shelf {
             name: name.to_owned(),
             track: TRACK.into(),
             device: device.map(Into::into),
-            overwrite: false,
+            overwrite: None,
             expected: expecting(&self.app.view()),
         };
         run(&mut self.app, &request);
@@ -162,6 +162,16 @@ fn unread() -> Value {
     let script = shelf.script(&[]);
     assert!(script["steps"][0].get("refusal").is_some(), "{script}");
     script
+}
+
+/// 自分のプリセットのしるしを、毎回同じもの (並びの番号) にする: 本物は、ファイルの実体から決まる。
+pub(super) fn settle_seen(report: &mut Value) {
+    let list = report.get_mut("presets").and_then(Value::as_array_mut);
+    for (index, entry) in list.into_iter().flatten().enumerate() {
+        if let Some(seen) = entry.get_mut("seen") {
+            *seen = json!(format!("{index:032x}"));
+        }
+    }
 }
 
 /// 名前が `map_` で始まるものは、機能地図用。

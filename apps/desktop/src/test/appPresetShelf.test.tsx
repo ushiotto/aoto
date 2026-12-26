@@ -1,22 +1,22 @@
 // 自分のプリセット: 保存 (置き換える前に尋ねる)、名前を変える、消す (尋ねてから)。ライブラリのフォルダ。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { answering, external, seen } from "./appHarness";
+import { answering, seen } from "./appHarness";
 import { settled } from "./chainHarness";
 import { present } from "./present";
 import {
+  BASS,
   click,
   enterName,
-  libraryBecomes,
   listReads,
   names,
   openChainPresets,
   openFilterPresets,
   openLibrary,
   panel,
-  preset,
   search,
   shelfRequests,
+  WARM,
 } from "./presetScene";
 
 vi.mock(import("../api"));
@@ -63,7 +63,7 @@ test("a name that exists asks before it replaces, naming what is replaced; back 
   await click("保存…");
   await enterName(NEW, "Bass");
   await click("置き換える");
-  expect(shelfRequests()).toEqual([{ op: "preset_save", name: "Bass", ...TRACK, overwrite: true, ...seen(0) }]);
+  expect(shelfRequests()).toEqual([{ op: "preset_save", name: "Bass", ...TRACK, overwrite: BASS, ...seen(0) }]);
 });
 
 test.each([
@@ -111,7 +111,7 @@ test("a preset is renamed in its row", async () => {
   await openChainPresets();
   await click("Warm の名前を変える");
   await enterName("Warm の新しい名前", "Cold");
-  expect(shelfRequests()).toEqual([{ op: "preset_rename", from: "Warm", to: "Cold", ...seen(0) }]);
+  expect(shelfRequests()).toEqual([{ op: "preset_rename", from: "Warm", seen: WARM, to: "Cold", ...seen(0) }]);
   expect(names()).toContain("Cold");
   expect(document.activeElement).toBe(search());
   await click("Cold の名前を変える");
@@ -132,7 +132,7 @@ test("deleting asks first with the full name, the focus is on back, and Escape l
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Warm を消す");
   await click("Warm を消す");
   await click("消す");
-  expect(shelfRequests()).toEqual([{ op: "preset_delete", name: "Warm", ...seen(0) }]);
+  expect(shelfRequests()).toEqual([{ op: "preset_delete", name: "Warm", seen: WARM, ...seen(0) }]);
   expect(names()).not.toContain("Warm");
   expect(document.activeElement).toBe(search());
 });
@@ -166,16 +166,4 @@ test.each([
   const said = panel().getByRole("status").textContent;
   expect(said).toContain("ab.wav");
   expect(said).toContain(words);
-});
-
-test("a question about a preset that was replaced from outside is not answered for the new one", async () => {
-  await openLibrary();
-  await openChainPresets();
-  await click("Warm を消す");
-  libraryBecomes([preset({ devices: ["delay"] })]);
-  act(() => {
-    external({}, { op: "preset_save", name: "Warm", track: 1 });
-  });
-  await settled();
-  expect(question()).toBeNull();
 });

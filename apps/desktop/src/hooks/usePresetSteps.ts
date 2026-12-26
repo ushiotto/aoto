@@ -1,6 +1,8 @@
 import type { RefObject } from "react";
 import { beforeSaving, stepOn, stillThere, type PresetStep } from "../logic/presetSteps";
-import type { PresetAim } from "../logic/presets";
+import { newsPlace } from "../logic/presetNews";
+import type { SeenPreset } from "../logic/presets";
+import type { PresetAim } from "../logic/presetTrail";
 import type { View } from "../types";
 import { useBound } from "./useBound";
 import { useLanding } from "./useLanding";
@@ -41,6 +43,7 @@ export interface PresetSteps {
 /** プリセットの欄の中の、名前を打つ・尋ねる。どのプリセットのことかは、一覧から消えるか、中身が替わったら、そこで終わる。 */
 export function usePresetSteps(view: View, aim: PresetAim, presets: PresetActions): PresetSteps {
   const { list, tell } = presets;
+  const place = newsPlace(view.document, aim);
   const [step, setStep] = useBound<PresetStep>((held) => stillThere(held, list));
   const { root, land } = useLanding<HTMLDivElement, Spot>(findSpot);
   /** していたことを終えて、フォーカスを `at` に置く。 */
@@ -49,21 +52,21 @@ export function usePresetSteps(view: View, aim: PresetAim, presets: PresetAction
     land(at);
   };
   const begin = (next: PresetStep | null) => {
-    tell(null);
+    tell(place, null);
     setStep(next);
   };
   const saveAs = (name: string) => {
     const first = name === "" ? null : beforeSaving(name, list);
     // 使えない名前なら、理由を言って、打ち直してもらう。
-    if (typeof first === "string") tell({ bad: true, texts: [first] });
+    if (typeof first === "string") tell(place, { bad: true, texts: [first] });
     else if (first === null) {
       end("save");
-      if (name !== "") presets.save(view, name, false, aim);
+      if (name !== "") presets.save(view, { name }, aim);
     } else begin(first);
   };
-  const renameTo = (from: string, to: string) => {
+  const renameTo = (from: SeenPreset, to: string) => {
     end("search");
-    if (to !== "" && to !== from) presets.rename(view, from, to);
+    if (to !== "" && to !== from.name) presets.rename(view, from, to, aim);
   };
   return {
     root,
@@ -78,16 +81,16 @@ export function usePresetSteps(view: View, aim: PresetAim, presets: PresetAction
       if (list !== null) begin(stepOn("delete", preset, list));
     },
     commit: (text) => {
-      if (step?.do === "rename") renameTo(step.name, text.trim());
+      if (step?.do === "rename") renameTo(step, text.trim());
       else saveAs(text.trim());
     },
     answer: (go) => {
       if (step?.do === "replace") {
         end("save");
-        if (go) presets.save(view, step.name, true, aim);
+        if (go) presets.save(view, step, aim);
       } else if (step?.do === "delete") {
         end(go ? "search" : { preset: step.name, operation: "preset_delete" });
-        if (go) presets.remove(view, step.name);
+        if (go) presets.remove(view, step, aim);
       }
     },
     cancel: () => {

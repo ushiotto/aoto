@@ -1,10 +1,10 @@
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
-import { ASK_OPERATIONS, askOf, type PresetStep } from "../logic/presetSteps";
+import { ASK_OPERATIONS, askOf, type PresetQuestion } from "../logic/presetSteps";
 import { OpButton } from "./OpButton";
 
 interface Props {
-  step: Extract<PresetStep, { do: "replace" | "delete" }>;
+  step: PresetQuestion;
   /** 答えた。`go` なら、置き換える・消す。 */
   answer: (go: boolean) => void;
 }

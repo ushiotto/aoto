@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { ChainHost } from "../logic/host";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import { placeOf, titleOf, type Place } from "../logic/presetRows";
-import { deviceNow, type PresetAim } from "../logic/presets";
+import { deviceNow, type PresetAim } from "../logic/presetTrail";
 import type { Device, DeviceId } from "../types";
 import { useBound } from "./useBound";
 import { useLanding } from "./useLanding";
@@ -30,11 +30,11 @@ export interface PresetAiming {
 }
 
 /** チェーンの欄で、プリセットの欄を開いているか・どこに当てるか。当てる先のデバイスが (当てたのではなく) 消えたら、閉じる。 */
-export function usePresetAim(host: ChainHost, { loading, heirs }: PresetActions): PresetAiming {
+export function usePresetAim(host: ChainHost, { waiting, heirs }: PresetActions): PresetAiming {
   const now = (device: DeviceId | null) => (device === null ? null : deviceNow(host, device, heirs));
   // 当てている途中は、デバイスが入れ替わるところなので、まだ見つからなくても閉じない。
   const [held, hold] = useBound<Pick<Browsing, "aim" | "place">>((own) =>
-    own.aim.device === null || loading || now(own.aim.device) !== null ? own : null,
+    own.aim.device === null || waiting.length > 0 || now(own.aim.device) !== null ? own : null,
   );
   const { root, land } = useLanding<HTMLDivElement, DeviceId>((face, at) => {
     const own = at === null ? null : face.querySelector<HTMLElement>(`li[${OWNER_ATTRIBUTE}="${at}"] .device-presets`);

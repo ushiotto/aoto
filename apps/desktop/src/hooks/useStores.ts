@@ -15,12 +15,12 @@ export interface Stores {
   presets: PresetActions;
 }
 
-interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "notice" | "failed"> {
+interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "line" | "after" | "notice" | "failed"> {
   session: Pick<SessionState, "view" | "takeList" | "shelved">;
 }
 
 /** 音声ファイル・テイク・プリセット。どれも、アプリが別のスレッドで進める仕事になる。 */
-export function useStores({ read, sendFile, send, notice, failed, session }: Wiring): Stores {
+export function useStores({ read, sendFile, send, line, after, notice, failed, session }: Wiring): Stores {
   const showAssets = useCallback(
     (open: boolean) => {
       notice({ kind: "assets", open });
@@ -31,6 +31,15 @@ export function useStores({ read, sendFile, send, notice, failed, session }: Wir
   const last = session.view?.take;
   const latest = last === undefined ? null : `${last.take} ${last.fate.state}`;
   const takes = useTakes({ read, sendFile, send, notice, open: session.takeList, latest });
-  const presets = usePresets({ read, sendFile, send, failed, shelved: session.shelved });
+  const presets = usePresets({
+    read,
+    sendFile,
+    send,
+    line,
+    after,
+    failed,
+    shelved: session.shelved,
+    document: session.view?.document ?? null,
+  });
   return { assets, takes, presets };
 }

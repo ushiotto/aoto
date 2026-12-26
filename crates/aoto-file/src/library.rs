@@ -10,6 +10,8 @@
 //!
 //! - **断りなしに置き換えない。** 同じ名前があれば断る。大文字と小文字だけ、文字の合成のしかただけが違う名前も、macOS では同じ
 //!   ファイルになりうるので、同じ名前と数える。
+//! - **見たものにだけ、消す・置き換える・名前を変える。** 名前だけでは、別のライブラリの同じ名前のものや、見たあとで替わったものにも
+//!   届く。だから、並べたときのしるし ([`Seen`]) を添えてもらい、排他を取ってから比べる。違えば断る ([`LibraryError::NotAsSeen`])。
 //! - **読めないものには触らない。** 新しい aoto のもの・壊れたものは、そういうものとして並べ、置き換えも、消しも、名前の変更もしない。
 //! - **音のないプリセットを作らない。** 音を先に置き、届いてからプリセットを書く。途中で止まって残るのは、完全な音のファイルだけ。
 //! - プリセットを消しても、音は残す。使うプリセットがなくなったことは、答えで言う ([`Deleted::left_sound`])。
@@ -19,6 +21,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{ErrorKind, Read as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{asset_file_name, AssetSource};
@@ -56,8 +59,11 @@ pub enum LibraryError {
     Factory { name: String },
     #[error("there is no preset named {name:?} (`aoto preset-list` lists them; upper and lower case matter)")]
     NoSuchPreset { name: String },
-    #[error("there is already a preset named {found:?}. Nothing was changed. Choose another name{}", if *replaceable { ", or replace it on purpose with --overwrite" } else { "" })]
+    #[error("there is already a preset named {found:?}. Nothing was changed. Choose another name{}", if *replaceable { ", or replace it on purpose with --overwrite and the \"seen\" that `aoto preset-list` gives for it" } else { "" })]
     Taken { found: String, replaceable: bool },
+    /// 名前の指すものが、並べたときのもの ([`Seen`]) ではない。
+    #[error("the preset {name:?} is not the one that was listed: another program changed or replaced it, or the library is now another folder. Nothing was changed. List the presets again (`aoto preset-list`) and look at it before you run this again")]
+    NotAsSeen { name: String },
     /// 読めないので、使えない・置き換えない・消さない。
     #[error("the preset {name:?} cannot be used: {source}. It was left alone")]
     Unusable { name: String, source: PresetError },
@@ -128,6 +134,12 @@ impl PresetName {
             name: self.0.clone(),
         }
     }
+
+    fn not_as_seen(&self) -> LibraryError {
+        LibraryError::NotAsSeen {
+            name: self.0.clone(),
+        }
+    }
 }
 
 fn is_factory(name: &str) -> bool {
@@ -162,10 +174,43 @@ fn folded(name: &str) -> String {
     name.to_lowercase()
 }
 
+/// 並べたプリセットのしるし: どのライブラリのフォルダの、どのファイルの、どの中身か。中を読み解くものではなく、同じかを比べるだけのもの。
+///
+/// フォルダが別なら、同じ名前・同じ中身でも違う。同じ中身で作り直されたファイルも、違う (見たものではない)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen(String);
+
+impl Seen {
+    fn of(root: &Dir, stamp: &Stamp, content: &Identity) -> Result<Self, FileError> {
+        let found = root.metadata().map_err(FileError::io(root.path()))?;
+        let folder = (found.dev(), found.ino());
+        let all = format!("{folder:?} {:?} {}", stamp.file(), content.token());
+        let mut token = Identity::of(all.as_bytes()).sha256();
+        token.truncate(SEEN_DIGITS);
+        Ok(Self(token))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Seen {
+    fn from(token: &str) -> Self {
+        Self(token.to_owned())
+    }
+}
+
+/// [`Seen`] の長さ (16 進の桁)。
+const SEEN_DIGITS: usize = 32;
+
 /// 並べたプリセット 1 つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub name: String,
+    /// 消す・置き換える・名前を変えるときに添えるしるし。それができないもの (aoto に入っているもの、読めないもの) には、ない。
+    pub seen: Option<Seen>,
     /// 中身。使えなければ、その理由。
     pub preset: Result<Preset, PresetError>,
     /// 要る音がライブラリにない。
@@ -243,6 +288,12 @@ struct Stored {
     content: Identity,
 }
 
+impl Stored {
+    fn seen(&self, root: &Dir) -> Result<Seen, FileError> {
+        Seen::of(root, &self.stamp, &self.content)
+    }
+}
+
 impl Library {
     #[must_use]
     pub fn at(root: &Path) -> Self {
@@ -282,6 +333,7 @@ impl Library {
             .iter()
             .map(|(name, text)| Entry {
                 name: (*name).to_owned(),
+                seen: None,
                 preset: presets::decode(text),
                 sound_missing: false,
             })
@@ -313,17 +365,24 @@ impl Library {
             let badly_named = stem
                 .to_str()
                 .is_none_or(|stem| why_not_a_name(stem).is_some());
-            let preset = if badly_named {
+            let read = if badly_named {
                 Err(PresetError::Broken(
                     "its file name cannot be the name of a preset".to_owned(),
                 ))
             } else {
-                read.map(|stored| stored.preset)
+                read
             };
+            let seen = read
+                .as_ref()
+                .ok()
+                .map(|stored| stored.seen(&shelves.root))
+                .transpose()?;
+            let preset = read.map(|stored| stored.preset);
             let sound = preset.as_ref().ok().and_then(Preset::sound);
             let sound_missing = sound.is_some_and(|sound| !has(&sounds, sound));
             entries.push(Entry {
                 name,
+                seen,
                 preset,
                 sound_missing,
             });
@@ -352,21 +411,21 @@ impl Library {
     }
 
     /// `preset` を `name` として書く。音があれば、`from` (プロジェクトのアセットのフォルダ) から先に写す。
-    /// `overwrite` なら、同じ名前の、読めるプリセットを置き換える。
+    /// 同じ名前のものは、`overwrite` のしるしのものだけを置き換える。
     ///
     /// # Errors
     ///
-    /// 名前がぶつかるとき、音がないとき、書けないとき。[`LibraryError::is_done`] のほかは、プリセットは増えも変わりもしていない。
+    /// 名前がぶつかるとき、しるしのものではないとき、音がないとき、書けないとき。[`LibraryError::is_done`] のほかは、プリセットは増えも変わりもしていない。
     pub fn save<F: Files>(
         &self,
         task: Task<'_, F>,
         name: &PresetName,
         preset: &Preset,
-        overwrite: bool,
+        overwrite: Option<&Seen>,
         from: Option<&AssetFolder>,
     ) -> Result<(), LibraryError> {
         let writing = Writing::begin(self.open_or_make(&task.files)?, &task)?;
-        let there = may_write(&writing.presets, name, overwrite)?;
+        let there = may_write(&writing, name, overwrite)?;
         if let Some(sound) = preset.sound() {
             let from = from.ok_or(FileError::Asset(crate::AssetError::NoFolder))?;
             let sounds = &writing.sounds;
@@ -389,21 +448,22 @@ impl Library {
         Ok(())
     }
 
-    /// 名前を変える。
+    /// しるし `seen` のプリセットの、名前を変える。
     ///
     /// # Errors
     ///
-    /// ない・読めない・新しい名前がぶつかるとき。
+    /// ない・読めない・しるしのものではない・新しい名前がぶつかるとき。
     pub fn retitle<F: Files>(
         &self,
         task: Task<'_, F>,
         from: &PresetName,
+        seen: &Seen,
         to: &PresetName,
     ) -> Result<(), LibraryError> {
         let (shelves, _) = self.holding(from)?;
         let writing = Writing::begin(shelves, &task)?;
         let dir = &writing.presets;
-        let Stored { stamp, .. } = usable(dir, from)?;
+        let Stored { stamp, .. } = writing.as_seen(from, seen)?;
         if from == to {
             return Err(LibraryError::SameName {
                 path: dir.shown(&from.file()),
@@ -425,20 +485,24 @@ impl Library {
         })
     }
 
-    /// 消す。音は残す。
+    /// しるし `seen` のプリセットを消す。音は残す。
+    ///
+    /// 比べてから名前を外すまでのわずかなあいだに、aoto の排他を見ないプログラムが同じ名前を替えたことだけは、分からない
+    /// ([`crate::removal`])。
     ///
     /// # Errors
     ///
-    /// ない・読めないとき。
+    /// ない・読めない・しるしのものではないとき。
     pub fn delete<F: Files>(
         &self,
         task: Task<'_, F>,
         name: &PresetName,
+        seen: &Seen,
     ) -> Result<Deleted, LibraryError> {
         let (shelves, _) = self.holding(name)?;
         let writing = Writing::begin(shelves, &task)?;
         let dir = &writing.presets;
-        let Stored { preset, stamp, .. } = usable(dir, name)?;
+        let Stored { preset, stamp, .. } = writing.as_seen(name, seen)?;
         let file = name.file();
         let removed = removal::preset(&task.files, dir, &file, &stamp);
         // 失敗と言われても、消えていれば済んでいる。
@@ -492,6 +556,8 @@ impl Library {
 
 /// 書く権利: ライブラリのフォルダの排他と、開いてある置き場。
 struct Writing {
+    /// ライブラリのフォルダ。
+    root: Dir,
     presets: Dir,
     sounds: AssetFolder,
     lock: WriteLock,
@@ -501,16 +567,28 @@ impl Writing {
     fn begin<F: Files>(shelves: Shelves, task: &Task<'_, F>) -> Result<Self, LibraryError> {
         let presets = AssetFolder::within(shelves.again()?, PRESETS);
         let sounds = shelves.sounds()?;
+        let root = shelves.again()?;
         let place = Place::inside(shelves.root, OsStr::new(PRESETS));
         let lock = task.patiently(|wait| lock(&place, wait))?;
         if task.progress.is_cancelled() {
             return Err(LibraryError::Cancelled);
         }
         Ok(Self {
+            root,
             presets: presets.open_or_make(&task.files)?,
             sounds,
             lock,
         })
+    }
+
+    /// `name` の、使えるプリセット。並べたとき `seen` だったものに限る。排他を持っているので、aoto どうしでは、このあと替わらない。
+    fn as_seen(&self, name: &PresetName, seen: &Seen) -> Result<Stored, LibraryError> {
+        let stored = usable(&self.presets, name)?;
+        if stored.seen(&self.root)? == *seen {
+            Ok(stored)
+        } else {
+            Err(name.not_as_seen())
+        }
     }
 }
 
@@ -641,21 +719,23 @@ fn clash(
 
 /// `name` に書いてよいか。置き換えるなら、いまそこにある中身の指紋。
 fn may_write(
-    dir: &Dir,
+    writing: &Writing,
     name: &PresetName,
-    overwrite: bool,
+    overwrite: Option<&Seen>,
 ) -> Result<Option<Identity>, LibraryError> {
-    let Some(found) = clash(dir, name, None)? else {
-        return Ok(None);
-    };
-    let exact = found == name.0;
-    if !(overwrite && exact) {
-        return Err(LibraryError::Taken {
+    let found = clash(&writing.presets, name, None)?;
+    match (found, overwrite) {
+        (None, None) => Ok(None),
+        // 置き換えるはずのものが、もうない。
+        (None, Some(_)) => Err(name.not_as_seen()),
+        (Some(found), Some(seen)) if found == name.0 => writing
+            .as_seen(name, seen)
+            .map(|stored| Some(stored.content)),
+        (Some(found), _) => Err(LibraryError::Taken {
+            replaceable: found == name.0,
             found,
-            replaceable: exact,
-        });
+        }),
     }
-    Ok(Some(usable(dir, name)?.content))
 }
 
 /// 利用者のライブラリがどこにあるか。環境変数、設定ファイル、既定の順に決まる。

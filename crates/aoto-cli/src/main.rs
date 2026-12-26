@@ -18,8 +18,8 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, RateChoice,
-    RecordState, Request, Response, Shown, SlotRef, TakeFate,
+    FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, PresetSeen,
+    RateChoice, RecordState, Request, Response, Shown, SlotRef, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
@@ -178,9 +178,9 @@ enum PresetAction {
         /// チェーンの中のデバイス (番号か id:<n>)
         #[arg(long, value_name = "DEVICE")]
         device: Option<DeviceRef>,
-        /// 同じ名前の、読めるプリセットを置き換える
-        #[arg(long)]
-        overwrite: bool,
+        /// 同じ名前の、このしるし (preset-list の "seen") のプリセットを置き換える。もう別のものに替わっていれば、断る
+        #[arg(long, value_name = "SEEN")]
+        overwrite: Option<PresetSeen>,
     },
     /// ライブラリのプリセットと、aoto に入っているプリセット (factory: で始まる) を "presets" に並べる: 名前、使えるか ("state")、
     /// 入っているデバイス。壊れたもの・新しい aoto のものも、そういうものとして並ぶ
@@ -200,15 +200,23 @@ enum PresetAction {
         #[arg(long, value_name = "DEVICE")]
         replaces: Option<DeviceRef>,
     },
-    /// プリセットの名前を変える
+    /// プリセットの名前を変える。先に preset-list で見て、その "seen" を --seen に書く: 名前の指すものが、そのあとで替わっていれば
+    /// (ほかのプログラムが書き換えた、ライブラリのフォルダが替わった)、断る
     PresetRename {
+        /// 変えるもののしるし (preset-list の "seen")
+        #[arg(long, value_name = "SEEN")]
+        seen: PresetSeen,
         /// いまの名前
         from: String,
         /// 新しい名前
         to: String,
     },
-    /// プリセットを消す。**戻せない**。サンプラーの音は、ライブラリの sounds に残す
+    /// プリセットを消す。**戻せない**。サンプラーの音は、ライブラリの sounds に残す。先に preset-list で見て、その
+    /// "seen" を --seen に書く: 名前の指すものが、そのあとで替わっていれば、断る
     PresetDelete {
+        /// 消すもののしるし (preset-list の "seen")
+        #[arg(long, value_name = "SEEN")]
+        seen: PresetSeen,
         /// 名前 (大文字と小文字まで、そのまま)
         name: String,
     },
@@ -807,7 +815,7 @@ impl PresetAction {
                 name: name.clone(),
                 track: *track,
                 device: *device,
-                overwrite: *overwrite,
+                overwrite: overwrite.clone(),
                 expected,
             },
             Self::PresetList => Request::PresetList,
@@ -823,12 +831,14 @@ impl PresetAction {
                 replaces: *replaces,
                 expected,
             },
-            Self::PresetRename { from, to } => Request::PresetRename {
+            Self::PresetRename { from, seen, to } => Request::PresetRename {
+                seen: seen.clone(),
                 from: from.clone(),
                 to: to.clone(),
                 expected,
             },
-            Self::PresetDelete { name } => Request::PresetDelete {
+            Self::PresetDelete { name, seen } => Request::PresetDelete {
+                seen: seen.clone(),
                 name: name.clone(),
                 expected,
             },

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { track } from "../test/fixtures";
 import { present } from "../test/present";
 import type { PresetEntry } from "../types";
-import { contentsOf, labelOf, omittedText, placeOf, presetRows, titleOf, type Place } from "./presetRows";
+import { contentsOf, omittedText, placeOf, presetRows, titleOf, type Place } from "./presetRows";
 
 const entry = (change: Partial<PresetEntry> = {}): PresetEntry => ({
   name: "Warm",
@@ -26,6 +26,15 @@ test("whether it fits is the answer of the app: first for the chain, then for th
   expect(why({ misfits }, { host: "track", part: "audio" })).toBeNull();
 });
 
+test("each of the five kinds of chain is refused where the app says so, and only there", () => {
+  const hosts: Place["host"][] = ["track", "audio", "return", "group", "master"];
+  for (const refused of hosts) {
+    const misfits: PresetEntry["misfits"] = [{ hosts: [refused], parts: [], reason: "no place" }];
+    const shown = hosts.filter((host) => why({ misfits }, { host, part: null }) !== null);
+    expect(shown).toEqual([refused]);
+  }
+});
+
 test("what cannot be used says why, wherever it is", () => {
   expect(why({ state: "newer", problem: "v9" })).toMatch(/aoto を更新すると.*v9/u);
   expect(why({ state: "unreadable", problem: "bad json" })).toMatch(/読めない.*bad json/u);
@@ -37,9 +46,9 @@ test("what fits comes first, in the order of the app, and only the user's own re
     [
       entry({ name: "Old", state: "unreadable" }),
       entry({ name: "factory:Dark" }),
-      entry({ name: "Zed" }),
-      entry({ name: "Ann" }),
-      entry({ name: "Mute", state: "sound_missing" }),
+      entry({ name: "Zed", seen: "z" }),
+      entry({ name: "Ann", seen: "a" }),
+      entry({ name: "Mute", state: "sound_missing", seen: "m" }),
       entry({ name: "Next", state: "newer" }),
     ],
     "",
@@ -66,7 +75,7 @@ test("the search looks at the name that is shown, in any case and in any form of
 });
 
 test("the words of a row and of the place", () => {
-  expect(labelOf("factory:Deep")).toBe("Deep");
+  expect(presetRows([entry({ name: "factory:Deep  Kick" })], "", CHAIN)[0]?.label).toBe("Deep:空白×2:Kick");
   expect(contentsOf(entry({ chain: true, devices: ["instrument", "eq"], sound: "sound-1.wav" }))).toBe(
     "チェーン · Source, EQ · sound-1.wav",
   );

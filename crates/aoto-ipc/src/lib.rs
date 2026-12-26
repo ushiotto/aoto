@@ -71,8 +71,8 @@ pub use midi::{
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
-    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState,
-    SoundUse,
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
+    PresetState, SoundUse,
 };
 pub use recording::{
     RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate, TakeList,
@@ -361,16 +361,19 @@ pub enum Request {
     },
     /// チェーン `track` (マスターも) を、プリセット `name` として利用者のライブラリに保存する。`device` があれば、そのデバイス 1 つだけ。
     /// プロジェクトは変わらない。サンプラーの音も、ライブラリに写す。コンプレッサーの鍵 (ほかのトラック) は入らない
-    /// ([`PresetDone::Saved`])。同じ名前があれば断る: 置き換えるなら `overwrite` を真に。読めないものは、それでも置き換えない。
+    /// ([`PresetDone::Saved`])。同じ名前があれば断る。
+    ///
+    /// 置き換えるなら、**置き換えるもののしるし** ([`PresetEntry::seen`]) を `overwrite` に書く。いまもそれがあるときだけ、置き換える。
+    /// 「何があっても置き換える」という頼み方はない。読めないものは、置き換えない (しるしもない)。
     PresetSave {
         name: String,
         track: HostRef,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         device: Option<DeviceRef>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
-        overwrite: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        overwrite: Option<PresetSeen>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -396,16 +399,20 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
-    /// プリセット `from` の名前を `to` に変える。`to` がもうあれば断る。
+    /// プリセット `from` の名前を `to` に変える。`to` がもうあれば断る。`seen` は、並べたときのしるし ([`PresetEntry::seen`]):
+    /// `from` がもうそれでなければ、断る。
     PresetRename {
         from: String,
+        seen: PresetSeen,
         to: String,
         #[serde(flatten)]
         expected: Expected,
     },
     /// プリセットを消す。**戻せない**。名前は、大文字と小文字まで同じでなければ断る。サンプラーの音は、消さずに残す。
+    /// `seen` は、並べたときのしるし ([`PresetEntry::seen`]): `name` がもうそれでなければ、断る。
     PresetDelete {
         name: String,
+        seen: PresetSeen,
         #[serde(flatten)]
         expected: Expected,
     },

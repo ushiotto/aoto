@@ -1,15 +1,17 @@
 // プリセットの欄の中でしていること (名前を打つ、尋ねる) と、アプリがしたことの言葉。React にも Tauri にも依存しない。
 import type { PresetDone, PresetEntry, PresetReport } from "../types";
 import type { DialogOperations, DialogView } from "./closeDialog";
-import { contentsOf, isFactory, labelOf, readable } from "./presetRows";
+import { isFactory, shownName } from "./presetName";
+import { contentsOf } from "./presetRows";
+import type { SeenPreset } from "./presets";
 import { formatBytes } from "./recoveryDialog";
 
-/** 欄の中でしていること: 名前を打っている (保存・名前の変更) か、尋ねている (置き換え・削除)。 */
-export type PresetStep =
-  | { do: "name" }
-  | { do: "rename"; name: string; what: string }
-  | { do: "replace"; name: string; what: string }
-  | { do: "delete"; name: string; what: string };
+/** 一覧で見た 1 つについて、していること。`what` は、何が入っているか。 */
+type About<Do extends string> = { do: Do; what: string } & SeenPreset;
+/** 尋ねていること (置き換え・削除)。 */
+export type PresetQuestion = About<"replace"> | About<"delete">;
+/** 欄の中でしていること: 名前を打っている (保存・名前の変更) か、尋ねている。 */
+export type PresetStep = { do: "name" } | About<"rename"> | PresetQuestion;
 
 const entryOf = (list: PresetReport | null, name: string): PresetEntry | undefined =>
   list?.presets?.find((entry) => entry.name === name);
@@ -17,16 +19,13 @@ const entryOf = (list: PresetReport | null, name: string): PresetEntry | undefin
 /** `name` のプリセットの、名前の変更か削除を始める。触れないものなら null。 */
 export function stepOn(what: "rename" | "delete", name: string, list: PresetReport): PresetStep | null {
   const entry = entryOf(list, name);
-  return entry === undefined || isFactory(name) || !readable(entry)
-    ? null
-    : { do: what, name, what: contentsOf(entry) };
+  return entry?.seen === undefined ? null : { do: what, name, seen: entry.seen, what: contentsOf(entry) };
 }
 
-/** 始めたときのプリセットが、同じ中身で残っているか。替わっていたら、続きは別のものについてのことになる。 */
+/** 始めたときのプリセットが、そのまま残っているか。替わっていたら (ライブラリごと、も)、続きは別のものについてのことになる。 */
 export function stillThere(held: PresetStep, list: PresetReport | null): PresetStep | null {
   if (held.do === "name") return held;
-  const entry = entryOf(list, held.name);
-  return entry !== undefined && readable(entry) && contentsOf(entry) === held.what ? held : null;
+  return entryOf(list, held.name)?.seen === held.seen ? held : null;
 }
 
 /**
@@ -34,21 +33,22 @@ export function stillThere(held: PresetStep, list: PresetReport | null): PresetS
  * 名前に使えるか、大文字と小文字だけが違う名前がないかは、アプリが確かめて断る。
  */
 export function beforeSaving(name: string, list: PresetReport | null): PresetStep | string | null {
-  if (isFactory(name)) return `「${name}」は、aoto に入っているものの名前です。別の名前にしてください`;
+  const shown = shownName(name);
+  if (isFactory(name)) return `「${shown}」は、aoto に入っているものの名前です。別の名前にしてください`;
   const entry = entryOf(list, name);
   if (entry === undefined) return null;
-  if (readable(entry)) return { do: "replace", name, what: contentsOf(entry) };
+  if (entry.seen !== undefined) return { do: "replace", name, seen: entry.seen, what: contentsOf(entry) };
   const why = entry.state === "newer" ? "新しい aoto のもの" : "読めないもの";
-  return `もう「${name}」があり、${why}なので、置き換えられません。別の名前にしてください`;
+  return `もう「${shown}」があり、${why}なので、置き換えられません。別の名前にしてください`;
 }
 
 type Answer = "back" | "go";
 
 /** 置き換える・消す前の確認。既定 (Enter) は、何も失わない「戻る」。 */
-export const askOf = (step: Extract<PresetStep, { do: "replace" | "delete" }>): DialogView<Answer> => ({
+export const askOf = (step: PresetQuestion): DialogView<Answer> => ({
   title: step.do === "replace" ? "このプリセットを置き換えますか?" : "このプリセットを消しますか?",
   lines: [
-    step.name,
+    shownName(step.name),
     step.what,
     step.do === "replace"
       ? "ライブラリにある中身が、いまの設定に替わります。元には戻せません。"
@@ -77,18 +77,21 @@ const leftText = ({
     ? `使っていた音は、ライブラリに残っています (${file}、${formatBytes(bytes)})。ほかに使うプリセットはありません`
     : `使っていた音は、ライブラリに残っています (${file}、${formatBytes(bytes)})。読めないプリセットがあるので、ほかで使っているかは分かりません`;
 
-/** アプリがしたことの言葉。1 つめが、したこと。続くのは、知っておくこと。 */
-export function doneTexts(done: PresetDone): string[] {
+/** アプリがしたことの言葉。1 つめが、したこと。続くのは、知っておくこと。`changed` は、文書が変わったか。 */
+export function doneTexts(done: PresetDone, changed = true): string[] {
   switch (done.did) {
     case "saved":
       return [
-        `「${done.name}」を保存しました`,
+        `「${shownName(done.name)}」を保存しました`,
         ...(done.key_left_out ? ["コンプレッサーの鍵 (ほかのトラック) は、入れていません"] : []),
       ];
     case "loaded": {
       const { envelopes_removed: envelopes = 0 } = done;
+      const name = shownName(done.name);
       return [
-        `「${labelOf(done.name)}」を当てました`,
+        changed
+          ? `「${name}」を当てました`
+          : `「${name}」は、いまの設定と同じです。何も変わっていません (Undo する段も増えていません)`,
         ...(envelopes > 0
           ? [`入れ替わったデバイスを動かすエンベロープが ${envelopes} 本、クリップから消えました (Undo で戻ります)`]
           : []),
@@ -96,9 +99,12 @@ export function doneTexts(done: PresetDone): string[] {
       ];
     }
     case "renamed":
-      return [`「${done.from}」を「${done.to}」にしました`];
+      return [`「${shownName(done.from)}」を「${shownName(done.to)}」にしました`];
     case "deleted":
-      return [`「${done.name}」を消しました`, ...(done.left_sound === undefined ? [] : [leftText(done.left_sound)])];
+      return [
+        `「${shownName(done.name)}」を消しました`,
+        ...(done.left_sound === undefined ? [] : [leftText(done.left_sound)]),
+      ];
     case "folder_set":
       return ["ライブラリのフォルダを替えました。中身は動かしていません"];
     default:

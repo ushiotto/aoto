@@ -32,11 +32,10 @@ interface Picking {
 }
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
-export interface DocumentSession extends SessionState, Picking, FileActions, Omit<Edits, "shown"> {
+export interface DocumentSession
+  extends SessionState, Picking, FileActions, Omit<Edits, "shown">, Pick<SendFile, "sendFile" | "line" | "after"> {
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
-  /** 文書の依頼を、ほかの操作と同じ列で送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
-  sendFile: SendFile["sendFile"];
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。仕事になったら (テイクの一覧)、終わりまで待つ。まだ何も表示していなければ、送らない。
@@ -102,7 +101,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { run, grasp, shown } = useEdits({ view, hand, editor, show });
 
-  const { sendFile, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
+  const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
   useViewSync(state.job, {
     load: start(read),
@@ -136,7 +135,7 @@ export function useDocumentSession(): DocumentSession {
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
   const files = useFileActions({
     view,
-    outbox,
+    outbox: pressed,
     after,
     read,
     send: sendFile,
@@ -170,6 +169,8 @@ export function useDocumentSession(): DocumentSession {
     read,
     sendFile,
     send,
+    line,
+    after,
     notice: emit,
     failed,
   };

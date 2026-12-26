@@ -123,6 +123,7 @@ export type { PresetEntry } from "./PresetEntry";
 export type { PresetHost } from "./PresetHost";
 export type { PresetMisfit } from "./PresetMisfit";
 export type { PresetReport } from "./PresetReport";
+export type { PresetSeen } from "./PresetSeen";
 export type { PresetState } from "./PresetState";
 export type { Project } from "./Project";
 export type { ProjectView } from "./ProjectView";

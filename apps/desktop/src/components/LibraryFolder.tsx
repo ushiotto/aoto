@@ -1,5 +1,6 @@
 import { useLibrary } from "../hooks/useLibrary";
 import type { PresetActions } from "../hooks/usePresets";
+import { newsPlace } from "../logic/presetNews";
 import type { View } from "../types";
 import { LibraryUnread } from "./LibraryUnread";
 import { OpButton } from "./OpButton";
@@ -7,8 +8,9 @@ import { PresetNote } from "./PresetNote";
 
 /** 利用者のライブラリのフォルダ: いまの場所、別のフォルダを選ぶ、既定に戻す。読めなければ、その理由と、すること。 */
 export function LibraryFolder({ view, presets }: { view: View; presets: PresetActions }) {
-  useLibrary(presets);
-  const { list, unread, news } = presets;
+  const at = newsPlace(view.document, "folder");
+  useLibrary(presets, at);
+  const { list, unread } = presets;
   return (
     <div className="library-folder">
       {list !== null && (
@@ -44,7 +46,7 @@ export function LibraryFolder({ view, presets }: { view: View; presets: PresetAc
           }}
         />
       )}
-      <PresetNote news={news} />
+      <PresetNote presets={presets} at={at} />
     </div>
   );
 }

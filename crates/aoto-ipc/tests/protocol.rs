@@ -22,7 +22,7 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
-    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState, Protection,
+    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Protection,
     QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
     Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundUse, StoredTake, StoredTakeState,
     TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
@@ -376,6 +376,7 @@ fn presets() -> PresetReport {
         folder: String::new(),
         presets: Some(vec![PresetEntry {
             name: String::new(),
+            seen: Some(PresetSeen(String::new())),
             state: PresetState::Newer,
             chain: false,
             devices: vec![aoto_core::DeviceKind::Gain],
@@ -683,14 +684,14 @@ fn samples() -> Vec<String> {
             name: String::new(),
             track: 0.into(),
             device: None,
-            overwrite: false,
+            overwrite: None,
             expected: Expected::NOTHING,
         },
         Request::PresetSave {
             name: String::new(),
             track: 0.into(),
             device: Some(0.into()),
-            overwrite: true,
+            overwrite: Some(PresetSeen(String::new())),
             expected,
         },
         Request::PresetLoad {
@@ -709,11 +710,13 @@ fn samples() -> Vec<String> {
         },
         Request::PresetRename {
             from: String::new(),
+            seen: PresetSeen(String::new()),
             to: String::new(),
             expected,
         },
         Request::PresetDelete {
             name: String::new(),
+            seen: PresetSeen(String::new()),
             expected,
         },
         Request::LibrarySet {

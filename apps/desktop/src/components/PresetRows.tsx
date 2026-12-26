@@ -27,7 +27,7 @@ export function PresetRows({ rows, steps, load }: Props) {
           {step?.do === "rename" && step.name === row.name ? (
             <EditInput
               className="preset-name"
-              label={`${row.name} の新しい名前`}
+              label={`${row.label} の新しい名前`}
               text={row.name}
               onCommit={steps.commit}
               onCancel={steps.cancel}
