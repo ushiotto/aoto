@@ -1111,13 +1111,18 @@ proptest! {
             let out = listen(&session, frames);
             prop_assert!(out.iter().all(|x| x.is_finite() && !x.is_subnormal()), "{param:?}");
         }
+        let late = Planner::new(rate)
+            .plan(Generation::FIRST, session.project(), session.runtime())
+            .expect("room")
+            .latency_frames();
         run(&mut session, &[Command::TrackStopNow { track: 1.into() }]);
         let ringing = listen(&session, rate as usize / 100 + 2_000);
         prop_assert!(ringing.iter().all(|x| x.is_finite() && !x.is_subnormal()));
         for device in 2..=session.project().tracks[0].devices.len() {
             run(&mut session, &[bypass(device, true)]);
         }
-        listen(&session, rate as usize / 100 + 2_000);
+        // 先読みのあるデバイスは、バイパスしても遅れを残す。その分の音が出きるまで待つ。
+        listen(&session, rate as usize / 100 + 2_000 + late as usize);
         prop_assert!(listen(&session, 100).iter().all(|x| x.to_bits() == 0));
     }
 }
