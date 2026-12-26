@@ -235,6 +235,7 @@ pub(crate) enum Change {
         value: Scene,
     },
     /// スロットの中身を、丸ごと入れ替える (クリップを置く・消す・置き換える・ノートをすべて消す)。
+    /// クリップの移動は、もとのスロットを空にする変更と、移った先に置く変更の 2 つ。
     Slot {
         track: usize,
         scene: usize,
@@ -2154,6 +2155,14 @@ impl std::fmt::Display for Kind {
 /// ID 1 つが指すもの: 種類と、それが入っているもの (クリップならトラック、ノートならクリップ) の ID。
 type Named = (Kind, Option<u64>);
 
+impl Kind {
+    /// 同じ段の中で消えて現れるときに、入っているものが変わってよいか。別のトラックへ移せるのは、クリップだけ
+    /// (中のノートは、クリップごと移るので、入っているクリップは変わらない)。
+    const fn can_change_parent(self) -> bool {
+        matches!(self, Self::Clip)
+    }
+}
+
 /// 履歴を古い順にたどりながら、ID の指すものを追う ([`History::validate`])。
 struct Ids {
     next_id: u64,
@@ -2161,7 +2170,7 @@ struct Ids {
     known: BTreeMap<u64, Named>,
     /// いまの状態にある ID。
     alive: BTreeMap<u64, Named>,
-    /// いまの段の中で消えた ID。同じ段の中でなら、同じものとして戻ってよい (スロットの入れ替えなど)。
+    /// いまの段の中で消えた ID。同じ段の中でなら、同じものとして戻ってよい (スロットの入れ替え、クリップの移動)。
     removed_here: BTreeMap<u64, Named>,
 }
 
@@ -2241,7 +2250,7 @@ impl Ids {
                         "id {id} was a {was_kind} earlier in the history, but here it is a {kind}"
                     ));
                 }
-                if was_parent != parent {
+                if was_parent != parent && !kind.can_change_parent() {
                     let name = |parent: Option<u64>| {
                         parent.map_or_else(|| "nothing".to_owned(), |p| format!("id {p}"))
                     };
@@ -2501,6 +2510,39 @@ mod tests {
             + after.name.len()
             + size_of_val(before.notes());
         assert_eq!(session.history_bytes(), counted);
+    }
+
+    /// 写したクリップも、中身より大きな容量を履歴に持たない。
+    #[test]
+    fn a_copied_clip_in_the_history_holds_no_spare_capacity() {
+        let mut session = Session::demo();
+        let (track, scene) = (1.into(), 1.into());
+        let commands = [
+            Command::SceneAdd {
+                name: "S".to_owned(),
+            },
+            Command::NoteAdd {
+                track,
+                scene,
+                pitch: 60,
+                start: 0.0,
+                length: 1.0,
+                velocity: 100,
+            },
+            Command::ClipDuplicate { track, scene },
+        ];
+        for command in &commands {
+            session.dispatch(command).expect("edit");
+        }
+        let entry = session.history.undo.back().expect("entry");
+        let [Change::Slot {
+            after: Some(copy), ..
+        }] = entry.changes.as_slice()
+        else {
+            panic!("{:?}", entry.changes);
+        };
+        assert!(matches!(&copy.content, ClipContent::Notes(notes)
+            if notes.len() == 5 && notes.capacity() == notes.len()));
     }
 
     /// まとめた変更は、2 つを続けて適用したのと同じ。まとめられないものは `None`。

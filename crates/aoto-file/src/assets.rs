@@ -41,7 +41,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
-use std::io::BufReader;
+use std::io::{BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -54,6 +54,7 @@ use crate::progress::{Metered, Part, Progress};
 use crate::quarantine::{self, Entry, Quarantined, Verified};
 use crate::removal::{self, Cleared, Expired};
 use crate::save::{is_temporary_of, lock, Notes, Place, WriteLock};
+use crate::takes::Sound;
 use crate::temporary::{Draft, Own, Sealed};
 use crate::{moves, Disk, FileError, Files};
 
@@ -637,6 +638,11 @@ struct Original {
     path: PathBuf,
     found: Metadata,
     facts: Facts,
+    /// ファイルの前に付けるヘッダーと、ファイルから写す長さ ([`Input`])。ふつうの取り込みでは、空と、全部。
+    head: Vec<u8>,
+    limit: u64,
+    /// 写したものの長さ。
+    length: u64,
 }
 
 impl Original {
@@ -658,15 +664,66 @@ impl Original {
             .into());
         }
         let facts = inspect(&file, path)?;
+        let length = found.len();
         let original = Self {
             file,
             path: path.to_owned(),
             found,
             facts,
+            head: Vec::new(),
+            limit: u64::MAX,
+            length,
         };
-        // 指紋はまだないので、長さだけを入れて、範囲を確かめる。
-        original.source(Identity::from_digest(original.found.len(), [0; 32]))?;
+        original.check_range()?;
         Ok(original)
+    }
+
+    /// テイクの音 `sound` の、頭から `sound.frames` フレーム。`shown` は、参照に書く名前と、断るときに言う場所。
+    fn of_take(sound: Sound, shown: PathBuf) -> Result<Self, FileError> {
+        let Sound {
+            file,
+            channels,
+            rate,
+            frames,
+        } = sound;
+        let io = || FileError::io(&shown);
+        let found = file.metadata().map_err(io())?;
+        let limit = frames.saturating_mul(u64::from(channels) * 4);
+        let too_large = |bytes| AssetError::TooLarge {
+            path: shown.clone(),
+            bytes,
+        };
+        let head = u32::try_from(limit)
+            .ok()
+            .and_then(|bytes| {
+                aoto_audiofile::header(channels, rate, aoto_audiofile::Format::F32, bytes).ok()
+            })
+            .ok_or_else(|| too_large(limit))?;
+        let length = limit.saturating_add(head.len() as u64);
+        if length > MAX_ASSET_BYTES {
+            return Err(too_large(length).into());
+        }
+        let original = Self {
+            file,
+            found,
+            facts: Facts {
+                channels,
+                sample_rate: rate,
+                frames,
+            },
+            path: shown,
+            head,
+            limit,
+            length,
+        };
+        original.check_range()?;
+        Ok(original)
+    }
+
+    /// 指紋はまだないので、長さだけを入れて、範囲を確かめる。
+    fn check_range(&self) -> Result<(), FileError> {
+        self.source(Identity::from_digest(self.length, [0; 32]))
+            .map(drop)
     }
 
     fn source(&self, content: Identity) -> Result<AssetSource, FileError> {
@@ -765,7 +822,12 @@ struct Writing<F: Files> {
 
 /// 写すもとと、その長さ。`shown` は、読めなかったときに言う場所。
 struct Input<'a> {
+    /// `file` の前に書くもの (ヘッダーのないテイクの、WAV のヘッダー)。
+    head: &'a [u8],
     file: File,
+    /// `file` から写す長さの上限。ファイルの終わりまでなら [`u64::MAX`]。
+    limit: u64,
+    /// 写し終えたときの長さ。
     length: u64,
     part: &'a Part<'a>,
 }
@@ -841,7 +903,8 @@ impl<F: Files> Writing<F> {
             WriteLock::note(lock, files, place, &mut self.notes, draft)?;
             let mut hashing = Hashing::default();
             let mut buffer = vec![0_u8; 256 * 1024];
-            let mut reader = Metered::new(files, input.file, input.part);
+            let body = Metered::new(files, input.file, input.part).take(input.limit);
+            let mut reader = input.head.chain(body);
             while let Some(read) = read_some(&mut reader, &mut buffer)? {
                 hashing.update(read);
                 if hashing.bytes() > input.length {
@@ -871,8 +934,14 @@ impl<F: Files> Writing<F> {
         let io = || FileError::io(&original.path);
         let mut file = original.file.try_clone().map_err(io())?;
         file.rewind().map_err(io())?;
-        let length = original.found.len();
-        let copied = self.copy(Input { file, length, part })?;
+        let length = original.length;
+        let copied = self.copy(Input {
+            head: &original.head,
+            file,
+            limit: original.limit,
+            length,
+            part,
+        })?;
         let (sealed, content) = copied.ok_or_else(|| original.changed())?;
         let shown = self.dir().shown(sealed.name());
         let found = self.dir().find(sealed.name(), None);
@@ -1137,6 +1206,24 @@ pub fn prepare_import<F: Files>(
     Ok((original.source(content)?, ready))
 }
 
+/// 録音したテイクの音 `sound` を、WAV として `folder` に取り込む準備をする。`name` は、参照に書く名前。
+/// テイクのファイルには触らない (ヘッダーは、写す先にだけ書く)。
+///
+/// # Errors
+///
+/// [`prepare_import`] と同じ。
+pub fn prepare_take<F: Files>(
+    task: Task<'_, F>,
+    folder: &AssetFolder,
+    held: Held,
+    sound: Sound,
+    name: &str,
+) -> Result<(AssetSource, Ready<F>), FileError> {
+    let original = Original::of_take(sound, PathBuf::from(name))?;
+    let (content, ready) = copied(task, folder, held, &original, |_| Ok(Wrong::Refuse))?;
+    Ok((original.source(content)?, ready))
+}
+
 /// `original` を `folder` に写し、名前を付けるばかりにする。`accept` は、写した中身を受け付けるかを決める。
 fn copied<F: Files>(
     task: Task<'_, F>,
@@ -1146,9 +1233,9 @@ fn copied<F: Files>(
     accept: impl FnOnce(&Identity) -> Result<Wrong, FileError>,
 ) -> Result<(Identity, Ready<F>), FileError> {
     let progress = task.progress;
-    progress.expect(original.found.len());
+    progress.expect(original.length);
     let mut writing = Writing::begin(task, folder, &mut held)?;
-    let part = progress.part(original.found.len());
+    let part = progress.part(original.length);
     let (sealed, content) = writing.copy_original(original, &part)?;
     let wrong = accept(&content)?;
     let there = writing.examine(&content, &part)?;
@@ -1346,6 +1433,8 @@ pub fn prepare_bring<F: Files>(
                     continue;
                 };
                 let input = Input {
+                    head: &[],
+                    limit: u64::MAX,
                     file,
                     length: content.bytes(),
                     part: &part,

@@ -416,6 +416,25 @@ fn command_arguments(command: &Command) -> Vec<String> {
             ("clip-set", vec![s(track), s(scene), name.clone()])
         }
         Command::ClipClear { track, scene } => ("clip-clear", vec![s(track), s(scene)]),
+        Command::ClipMove {
+            track,
+            scene,
+            to_track,
+            to_scene,
+        } => (
+            "clip-move",
+            vec![s(track), s(scene), s(to_track), s(to_scene)],
+        ),
+        Command::ClipCopy {
+            track,
+            scene,
+            to_track,
+            to_scene,
+        } => (
+            "clip-copy",
+            vec![s(track), s(scene), s(to_track), s(to_scene)],
+        ),
+        Command::ClipDuplicate { track, scene } => ("clip-duplicate", vec![s(track), s(scene)]),
         Command::ClipSetLength {
             track,
             scene,
@@ -2069,6 +2088,50 @@ fn table() -> Vec<(Request, bool)> {
             chance_b: 0,
         }),
         ok(Command::ClipClearFollow { track, scene: clip }),
+        // 下のスロットへ写し、移し、もとへ戻す。下にシーンが無ければ、複製できない。
+        no(Command::ClipDuplicate { track, scene: clip }),
+        ok(Command::SceneAdd {
+            name: "Below".to_owned(),
+        }),
+        ok(Command::ClipDuplicate { track, scene: clip }),
+        no(Command::ClipCopy {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipClear {
+            track,
+            scene: 2.into(),
+        }),
+        ok(Command::ClipCopy {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        no(Command::ClipMove {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipClear {
+            track,
+            scene: 2.into(),
+        }),
+        ok(Command::ClipMove {
+            track,
+            scene: clip,
+            to_track: track,
+            to_scene: 2.into(),
+        }),
+        ok(Command::ClipMove {
+            track,
+            scene: 2.into(),
+            to_track: track,
+            to_scene: 1.into(),
+        }),
         ok(Command::FollowSetSeed { seed: 7 }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),

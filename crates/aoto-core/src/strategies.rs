@@ -264,6 +264,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => routing().boxed(),
         1 => mapping().boxed(),
         2 => audio_clips().boxed(),
+        2 => relocation().boxed(),
     ]
 }
 
@@ -329,7 +330,7 @@ pub fn mapping() -> impl Strategy<Value = Command> {
     ]
 }
 
-/// [`routing`] と [`audio_clips`] のほかの編集すべて。
+/// [`routing`]・[`mapping`]・[`audio_clips`]・[`relocation`] のほかの編集すべて。
 fn sound_and_notes() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![
@@ -509,6 +510,41 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 }
             }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClearFollow { track, scene }),
+    ]
+}
+
+/// クリップを移す・写す・複製する編集。空のスロット、埋まったスロット、役割の合わないトラック、ないものに当たる。
+/// 埋まったプロジェクトでも通るものが出るように、消す・シーンを足す・置くも、少し混ぜる。
+pub fn relocation() -> impl Strategy<Value = Command> {
+    let near = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => track()];
+    let row = || prop_oneof![4 => (1usize..5).prop_map(Ref::Position), 1 => scene()];
+    let at = || prop_oneof![4 => row().prop_map(ClipRef::Scene), 1 => clip()];
+    prop_oneof![
+        4 => (near(), at(), near(), row()).prop_map(|(track, scene, to_track, to_scene)| {
+            Command::ClipMove { track, scene, to_track, to_scene }
+        }),
+        4 => (near(), at(), near(), row()).prop_map(|(track, scene, to_track, to_scene)| {
+            Command::ClipCopy { track, scene, to_track, to_scene }
+        }),
+        3 => (near(), at()).prop_map(|(track, scene)| Command::ClipDuplicate { track, scene }),
+        3 => (near(), at()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
+        2 => (near(), row()).prop_map(|(track, scene)| Command::ClipSet {
+            track,
+            scene,
+            name: "put".to_owned(),
+        }),
+        3 => (near(), at(), prop::sample::select(&[1u16, 2][..]), choice(), choice()).prop_map(
+            |(track, scene, count, a, b)| Command::ClipSetFollow {
+                track,
+                scene,
+                count,
+                unit: FollowUnit::Loops,
+                a: a.0,
+                chance_a: a.1,
+                b: b.0,
+                chance_b: b.1,
+            }
+        ),
     ]
 }
 

@@ -5,6 +5,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { componentOf, CONTROLS, describeControl, REGIONS, type Control } from "./controls";
 import type { Region, Row } from "./featureMap";
 import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
+import { carryGestures } from "./mapCarry";
 import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
 
@@ -67,6 +68,7 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
   if (classes.includes("track-remove")) return removeGestures(element);
   // 空のスロット: 1 度押すと止めるだけで、ダブルクリックで作る。
   if (classes.includes("empty")) return [click, { gesture: "ダブルクリック", act: () => element.dblclick() }];
+  if (classes.includes("clip")) return [click, ...carryGestures(element)];
   if (!classes.includes("note")) return [click];
   return [
     click,

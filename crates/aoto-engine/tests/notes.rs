@@ -27,8 +27,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ArpStyle, BandSwitch, ChainPart, Clip, Command, DelaySync, Device, DeviceId, DeviceKind,
-    DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, HostRef, Instrument,
+    ArpStyle, BandSwitch, ChainPart, Clip, ClipId, Command, DelaySync, Device, DeviceId,
+    DeviceKind, DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, HostRef, Instrument,
     LaunchQuantize, MidiMessage, NoteId, ParamId, ParamValue, Range, SampleFrame, ScaleOutside,
     ScaleRoot, ScaleType, Session, SongPosition, TICKS_PER_BEAT,
 };
@@ -559,9 +559,9 @@ struct Reference {
     bpm: i64,
     clips: Vec<Clip>,
     /// 鳴っているクリップ (シーンの番号) と、その頭がある曲の位置。
-    playing: Option<(usize, i64)>,
+    playing: Option<(ClipId, i64)>,
     /// 次のフレームで起動するか (シーンの番号)、止める (`None`) か。
-    pending: Vec<Option<usize>>,
+    pending: Vec<Option<ClipId>>,
     looped: Option<(i64, i64)>,
     armed: bool,
     chain: Vec<Device>,
@@ -621,7 +621,7 @@ impl Reference {
         own.read(session);
         let arps = own.chain.iter().filter(|own| is_arp(own));
         own.stages = arps.map(|device| Stage::new(device.id)).collect();
-        own.playing = started(session).map(|scene| (scene, 0));
+        own.playing = started(session).map(|clip| (clip, 0));
         own.rolling = own.playing.is_some();
         own
     }
@@ -630,6 +630,11 @@ impl Reference {
         let project = session.project();
         self.bpm = integer(project.tempo);
         self.clips = project.tracks[0].clips.iter().flatten().cloned().collect();
+        // トラックから出たクリップは、消したのと同じに止まり、待っている起動も取り消される。戻ってきても、ひとりでには鳴らない。
+        // トラックの中で移っても、同じクリップ。
+        let here = |clip: ClipId| self.clips.iter().any(|own| own.id == clip);
+        self.playing = self.playing.filter(|(clip, _)| here(*clip));
+        self.pending.retain(|own| own.is_none_or(here));
         self.chain = chain_of(session);
         self.armed = project.tracks[0].strip.armed;
         let range = project.transport.loop_range.active();
@@ -688,13 +693,14 @@ impl Reference {
 
     /// 鳴っているクリップと、その時計の、いまと次のフレームの頭。
     fn clip(&self) -> Option<(&Clip, i64, i64, i64)> {
-        let (scene, origin) = self.playing.filter(|_| self.rolling)?;
+        let (clip, origin) = self.playing.filter(|_| self.rolling)?;
         let at = |ahead: i64| {
             (self.song + ahead * self.pace() - origin)
                 .div_euclid(SCALE)
                 .max(0)
         };
-        Some((self.clips.get(scene)?, origin, at(0), at(1)))
+        let clip = self.clips.iter().find(|own| own.id == clip)?;
+        Some((clip, origin, at(0), at(1)))
     }
 
     /// `events` を、`from` 番めのアルペジエーターの後ろから (`None` なら頭から) 音源まで、いまのフレームで通す。
@@ -923,7 +929,11 @@ impl Reference {
                 (self.song, self.anchor) = (0, 0);
                 again = true;
             }
-            Act::Launch(scene) => self.pending = vec![*scene],
+            Act::Launch(scene) => {
+                let slots = &session.project().tracks[0].clips;
+                let clip = |scene: usize| slots[scene].as_ref().expect("a clip").id;
+                self.pending = vec![scene.map(clip)];
+            }
             _ => {}
         }
         if was.1 != self.bpm && self.rolling {
@@ -1076,7 +1086,7 @@ impl Reference {
             }
         }
         if let Some(next) = self.pending.pop_if(|_| self.rolling) {
-            self.playing = next.map(|scene| (scene, self.tick(0) * SCALE));
+            self.playing = next.map(|clip| (clip, self.tick(0) * SCALE));
             self.leave();
         }
         let mut events = Vec::new();
@@ -1645,7 +1655,31 @@ fn an_edit() -> impl Strategy<Value = Command> {
         1 => any::<bool>().prop_map(arm),
         1 => any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
         3 => a_late_device(),
+        4 => a_clip_going_elsewhere(),
     ]
+}
+
+/// クリップを、同じトラックの別の行か、別のトラックへ移す・写す。トラックは、どちらもノートのデバイスがある。
+fn a_clip_going_elsewhere() -> impl Strategy<Value = Command> {
+    let slot = || (1usize..=2, 1usize..=3);
+    (slot(), slot(), 0u8..6).prop_map(|((track, scene), (to_track, to_scene), kind)| match kind {
+        0 => Command::ClipDuplicate {
+            track: track.into(),
+            scene: scene.into(),
+        },
+        1 => Command::ClipCopy {
+            track: track.into(),
+            scene: scene.into(),
+            to_track: to_track.into(),
+            to_scene: to_scene.into(),
+        },
+        _ => Command::ClipMove {
+            track: track.into(),
+            scene: scene.into(),
+            to_track: to_track.into(),
+            to_scene: to_scene.into(),
+        },
+    })
 }
 
 /// 2 つの入力の、2 つのチャンネルで弾く鍵・ペダルと、入力がなくなること。
@@ -1734,7 +1768,7 @@ fn a_crowd() -> impl Strategy<Value = Vec<Command>> {
 /// `frames` フレームのうちに起きること。
 fn some_acts(frames: usize) -> impl Strategy<Value = Vec<(usize, Act)>> {
     let edits = prop::collection::vec((0..frames, an_edit()), 0..7);
-    let launches = prop::collection::vec((0..frames, prop::option::weighted(0.8, 0usize..2)), 0..3);
+    let launches = prop::collection::vec((0..frames, prop::option::weighted(0.8, 0usize..3)), 0..5);
     let deeds = prop::collection::vec((0..frames, a_deed(), 0usize..3), 0..30);
     let swap = prop::option::weighted(0.15, 0..frames);
     let hands = prop::collection::vec(a_flat_hand(frames), 0..2);
@@ -1806,6 +1840,44 @@ fn a_song() -> impl Strategy<Value = Session> {
                     quantize: LaunchQuantize::None,
                 },
                 arm(true),
+                // 起動しない 2 本めのトラックと、そのクリップ。行き来するのは [`a_clip_going_elsewhere`]。
+                Command::SceneAdd {
+                    name: "z".to_owned(),
+                },
+                Command::TrackAdd {
+                    name: "y".to_owned(),
+                },
+                Command::DeviceInsert {
+                    track: 2.into(),
+                    position: 1,
+                    kind: DeviceKind::Chord,
+                },
+                Command::DeviceInsert {
+                    track: 2.into(),
+                    position: 2,
+                    kind: DeviceKind::Arpeggiator,
+                },
+                Command::ClipSet {
+                    track: 2.into(),
+                    scene: 1.into(),
+                    name: "z".to_owned(),
+                },
+                Command::NoteAdd {
+                    track: 2.into(),
+                    scene: 1.into(),
+                    pitch: 61,
+                    start: 0.0,
+                    length: 1.5,
+                    velocity: 90,
+                },
+                Command::NoteAdd {
+                    track: 2.into(),
+                    scene: 1.into(),
+                    pitch: 66,
+                    start: 0.3,
+                    length: 0.4,
+                    velocity: 70,
+                },
             ] {
                 run(&mut session, &command);
             }
@@ -1850,10 +1922,15 @@ fn a_song() -> impl Strategy<Value = Session> {
 }
 
 /// 期待値に、はじめから鳴っているクリップを伝える。
-fn started(session: &Session) -> Option<usize> {
+fn started(session: &Session) -> Option<ClipId> {
     let track = &session.project().tracks[0];
     let clip = session.runtime().clip_of(track.id)?;
-    track.clips.iter().flatten().position(|own| own.id == clip)
+    track
+        .clips
+        .iter()
+        .flatten()
+        .find(|own| own.id == clip)
+        .map(|own| own.id)
 }
 
 /// 2 つの音が、はじめて違うフレーム。
@@ -3405,5 +3482,81 @@ fn a_key_not_read_yet_still_sounds_once_when_hold_goes_off() {
     play(&mut engine, &plan, &[], 0, 710);
     assert_eq!(sounding(&engine), [(60, 100)]);
     play(&mut engine, &plan, &[], 0, 1_000);
+    assert_eq!(sounding(&engine), []);
+}
+
+/// 鳴っているクリップを、ノートのデバイスのある別のトラックへ移すと、持っている音も一緒に止まり、先では、起動してから先のデバイスで鳴る。
+/// 取り消しても、ひとりでには鳴らない。同じトラックの中で移すなら、何も変わらない。
+#[test]
+fn a_clip_moved_to_another_track_takes_its_held_notes_along() {
+    let mut session = chained(&[(ARP, &[full(), hold()])]);
+    for command in [
+        note(60, 0.0, 2.0, 100),
+        Command::TrackAdd {
+            name: "y".to_owned(),
+        },
+        Command::DeviceInsert {
+            track: 2.into(),
+            position: 1,
+            kind: DeviceKind::Chord,
+        },
+        Command::DeviceSetParam {
+            track: 2.into(),
+            device: 1.into(),
+            param: ParamId::Chord1,
+            value: 7.0.into(),
+        },
+        Command::SceneAdd {
+            name: "y".to_owned(),
+        },
+        Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        },
+    ] {
+        run(&mut session, &command);
+    }
+    launch(&mut session);
+    let shift = |to_track: usize, to_scene: usize| Command::ClipMove {
+        track: 1.into(),
+        scene: 1.into(),
+        to_track: to_track.into(),
+        to_scene: to_scene.into(),
+    };
+    let frames = |engine: &mut Engine, session: &Session, count| {
+        play(engine, &planned(session), &[], 0, count)
+    };
+    let begin = || {
+        let mut engine = Engine::new(RATE);
+        frames(&mut engine, &session, 300);
+        assert_eq!(sounding(&engine), [(60, 100)]);
+        engine
+    };
+
+    // 同じトラックの中で。
+    let mut stays = session.clone();
+    run(&mut stays, &shift(1, 2));
+    let heard = frames(&mut begin(), &stays, 3_000);
+    assert_eq!(
+        first_change(&heard, &frames(&mut begin(), &session, 3_000)),
+        None
+    );
+
+    // 別のトラックへ。ホールドしていた音も残らない。
+    let mut engine = begin();
+    run(&mut session, &shift(2, 1));
+    for count in [1, 3_000] {
+        frames(&mut engine, &session, count);
+        assert_eq!(sounding(&engine), []);
+    }
+    let mut undone = session.clone();
+    run(&mut undone, &Command::Undo);
+    let there = Command::ClipLaunch {
+        track: 2.into(),
+        scene: 1.into(),
+    };
+    run(&mut session, &there);
+    frames(&mut engine, &session, 10);
+    assert_eq!(sounding(&engine), [(60, 100), (67, 100)]);
+    frames(&mut engine, &undone, 3_000);
     assert_eq!(sounding(&engine), []);
 }

@@ -1,5 +1,7 @@
 import type { ComponentProps } from "react";
 import { PianoRoll } from "../components/PianoRoll";
+import { Slots } from "../components/Slots";
+import { useCarrying } from "../hooks/useCarrying";
 import type { AssetActions } from "../hooks/useAssets";
 import type { Grasp } from "../hooks/useTurn";
 
@@ -19,3 +21,10 @@ const grasp: Grasp = { drag: null, turn: nothing };
 export const StillRoll = (props: Omit<ComponentProps<typeof PianoRoll>, "assets" | "grasp">) => (
   <PianoRoll {...props} assets={assets} grasp={grasp} />
 );
+
+/** 1 本のトラックのスロットだけを描く。クリップを運ぶのは、画面全体のテストで見る。 */
+export function StillSlots(props: Omit<ComponentProps<typeof Slots>, "carrying">) {
+  const { view, selected, run } = props;
+  const carrying = useCarrying({ project: view.project, selected, lifted: null, run, lift: nothing });
+  return <Slots {...props} carrying={carrying} />;
+}

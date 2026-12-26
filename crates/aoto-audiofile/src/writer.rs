@@ -36,24 +36,40 @@ fn checked_size(bytes: u32, extra: usize) -> Result<u32, Error> {
     Ok(n)
 }
 
+/// `bytes` バイトの音が続く WAV の、ヘッダー。長さを先に知っている呼び手が、音をそのまま続けて書くためのもの。
+/// (`bytes` が奇数なら、終わりに 1 バイトの詰めものが要る。)
+/// # Errors
+/// レート・チャンネル数が表現できない場合と、4 GiB 超過。
+pub fn header(channels: u16, rate: u32, format: Format, bytes: u32) -> Result<Vec<u8>, Error> {
+    let bits = format.bits();
+    let (align, speed) = layout(channels, rate, bits)?;
+    let bytes = checked_size(bytes, 0)?;
+    let tag: u16 = if matches!(format, Format::F32) { 3 } else { 1 };
+    let mut head = Vec::with_capacity(44);
+    head.extend_from_slice(b"RIFF");
+    head.extend_from_slice(&(36 + bytes + bytes % 2).to_le_bytes());
+    head.extend_from_slice(b"WAVEfmt ");
+    head.extend_from_slice(&16u32.to_le_bytes());
+    head.extend_from_slice(&tag.to_le_bytes());
+    head.extend_from_slice(&channels.to_le_bytes());
+    head.extend_from_slice(&rate.to_le_bytes());
+    head.extend_from_slice(&speed.to_le_bytes());
+    head.extend_from_slice(&align.to_le_bytes());
+    head.extend_from_slice(&bits.to_le_bytes());
+    head.extend_from_slice(b"data");
+    head.extend_from_slice(&bytes.to_le_bytes());
+    Ok(head)
+}
+
 impl<W: Write + Seek> WavWriter<W> {
     /// 空の出力にヘッダーを書く。ディザーは既定で無効。
     /// # Errors
     /// レート・チャンネル数が表現できない場合や I/O の失敗。
     pub fn new(out: W, channels: u16, rate: u32, format: Format) -> Result<Self, Error> {
-        let bits = format.bits();
-        let (align, speed) = layout(channels, rate, bits)?;
-        let tag: u16 = if matches!(format, Format::F32) { 3 } else { 1 };
+        // 長さは、終わりに書き直す (`finish`)。
+        let head = header(channels, rate, format, 0)?;
         let mut out = BufWriter::new(out);
-        out.write_all(b"RIFF\0\0\0\0WAVEfmt ")?;
-        out.write_all(&16u32.to_le_bytes())?;
-        out.write_all(&tag.to_le_bytes())?;
-        out.write_all(&channels.to_le_bytes())?;
-        out.write_all(&rate.to_le_bytes())?;
-        out.write_all(&speed.to_le_bytes())?;
-        out.write_all(&align.to_le_bytes())?;
-        out.write_all(&bits.to_le_bytes())?;
-        out.write_all(b"data\0\0\0\0")?;
+        out.write_all(&head)?;
         Ok(Self {
             out,
             format,

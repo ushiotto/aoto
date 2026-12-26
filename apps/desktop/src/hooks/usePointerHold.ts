@@ -93,9 +93,8 @@ export function usePointerHold(
     },
     { active: dragging, role: "drag" },
   );
-  useEffect(() => {
-    if (!dragging) release();
-  }, [dragging, release]);
+  // 終わったら放す。描くのと同時に: あとから放すと、そのあいだに始まった次の押し (出てきたばかりの部品を押した) まで放してしまう。
+  useLayoutEffect(() => (dragging ? release : undefined), [dragging, release]);
   useEffect(() => release, [release]);
 
   return {

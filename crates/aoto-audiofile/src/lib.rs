@@ -5,7 +5,7 @@ mod writer;
 
 pub use reader::{Encoding, WavReader};
 pub use resample::resample;
-pub use writer::{Format, WavWriter};
+pub use writer::{header, Format, WavWriter};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

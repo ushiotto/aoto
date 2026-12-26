@@ -19,6 +19,7 @@ import {
   trackThere,
   deviceThere,
   sameClip,
+  sameTarget,
   noteThere,
   sameClipSound,
   sendThere,
@@ -35,6 +36,8 @@ import { isEmptyFor } from "./slots";
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: SentCommand, between: Between): boolean {
   const { seen, now } = between;
+  // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
+  if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":
@@ -81,7 +84,8 @@ function holds(command: SentCommand, between: Between): boolean {
     case "clip_clear_follow":
     case "note_add":
     case "notes_clear":
-      // フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
+    case "clip_duplicate":
+      // 複製の行き先は、アプリが選ぶ (下の最初の空き)。フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
     case "clip_set_audio":
       return sameClip(command, between) && sameAsset(command, between);

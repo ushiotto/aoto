@@ -204,8 +204,8 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         original,
         Command::SceneLaunch { .. } | Command::ClipSet { .. } | Command::ClipSetAudio { .. }
     );
-    // 音の行き先 (センドの宛先と、入るグループ) と、鍵の出どころ。
-    for field in ["to", "group", "source"] {
+    // 音の行き先 (センドの宛先と、入るグループ) と、鍵の出どころと、クリップの移る先。
+    for field in ["to", "group", "source", "to_track"] {
         let target = number(&json[field])
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| project.tracks.get(i));
@@ -213,6 +213,13 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
             json[field] = by_id(target.id.get());
             replaced += 1;
         }
+    }
+    let row = number(&json["to_scene"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| project.scenes.get(i));
+    if let Some(row) = row {
+        json["to_scene"] = by_id(row.id.get());
+        replaced += 1;
     }
     let note = number(&json["note"])
         .and_then(|n| n.checked_sub(1))
@@ -264,6 +271,8 @@ proptest! {
         remember(&mut ever, s.project());
         for c in &cmds {
             let before = ids(s.project());
+            let notes = s.project().tracks.iter().flat_map(|track| track.clips.iter().flatten());
+            let notes = notes.map(|clip| clip.notes().len()).max().unwrap_or(0);
             let newest = ever.keys().next_back().copied().unwrap_or(0);
             if s.dispatch(c).is_err() {
                 continue;
@@ -274,8 +283,12 @@ proptest! {
                 for id in &created {
                     prop_assert!(*id > newest, "{c:?}: id {id} は前に使われています (最新は {newest})");
                 }
-                // トラックは、チェーンのデバイス 5 つと一緒に現れる。ほかは 1 つずつ。
-                let most = if matches!(c, Command::TrackAdd { .. }) { 6 } else { 1 };
+                // トラックは、チェーンのデバイス 5 つと一緒に現れる。写したクリップは、ノートと一緒に現れる。ほかは 1 つずつ。
+                let most = match c {
+                    Command::TrackAdd { .. } => 6,
+                    Command::ClipCopy { .. } | Command::ClipDuplicate { .. } => 1 + notes,
+                    _ => 1,
+                };
                 prop_assert!(created.len() <= most, "{c:?}: {created:?}");
             }
             remember(&mut ever, s.project());
@@ -295,16 +308,20 @@ proptest! {
             }
             let after = entities(s.project());
             // 残ったものは、同じ ID・同じ種類・同じ親のまま。中身が変わるのは、コマンドが指した 1 つまで。
+            // クリップを移したときだけ、そのクリップ 1 つと中のノートの、トラックが変わる (ノートは、同じクリップの中に残る)。
+            let moving = matches!(c, Command::ClipMove { .. });
+            let mut moved = BTreeSet::new();
             let mut changed = 0;
             for (id, was) in &before {
                 let Some(now) = after.get(id) else { continue };
-                prop_assert_eq!(
-                    (was.kind, was.track, was.clip),
-                    (now.kind, now.track, now.clip),
-                    "{:?}: id {}", c, id
-                );
+                prop_assert_eq!((was.kind, was.clip), (now.kind, now.clip), "{:?}: id {}", c, id);
+                if was.track != now.track {
+                    prop_assert!(moving, "{:?}: id {}", c, id);
+                    moved.insert(was.clip.unwrap_or(*id));
+                }
                 changed += usize::from(was.own != now.own);
             }
+            prop_assert!(moved.len() <= 1, "{c:?} が {moved:?} を移しました");
             // リターンを消すと、そこへのセンドも、どのトラックからも消える。
             if !matches!(c, Command::TrackRemove { .. }) {
                 prop_assert!(changed <= 1, "{c:?} が {changed} 個の中身を変えました");
@@ -392,6 +409,8 @@ proptest! {
         let probe = |project: &Project| {
             // その ID のものだけを変える、ID で指したコマンド。
             let now = entities(project).remove(&target);
+            // クリップは別のトラックへ移りうるので、トラックは、いまの場所で指す (もうなければ、はじめの場所)。
+            let track = now.as_ref().map_or(picked.track, |now| now.track);
             command(match picked.kind {
                 "track" => json!({"type": "track_rename", "track": by_id(target), "name": "probe!"}),
                 "device" => {
@@ -424,7 +443,7 @@ proptest! {
                     let beats = now.map_or(4.0, |e| e.own["length_beats"].as_f64().expect("beats"));
                     json!({
                         "type": "clip_set_length",
-                        "track": by_id(picked.track.expect("track")),
+                        "track": by_id(track.expect("track")),
                         "scene": {"clip": target},
                         "beats": if beats == 8.0 { 4.0 } else { 8.0 },
                     })
@@ -433,7 +452,7 @@ proptest! {
                     let velocity = now.map_or(1, |e| e.own["velocity"].as_u64().expect("velocity"));
                     json!({
                         "type": "note_set_velocity",
-                        "track": by_id(picked.track.expect("track")),
+                        "track": by_id(track.expect("track")),
                         "scene": {"clip": picked.clip.expect("clip")},
                         "note": by_id(target),
                         "velocity": velocity % 127 + 1,
@@ -572,7 +591,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
             for field in [
-                "track", "scene", "note", "device", "to", "group", "source", "mapping",
+                "track", "scene", "note", "device", "to", "group", "source", "mapping", "to_track",
+                "to_scene",
             ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
@@ -582,7 +602,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 40 個のコマンドが track を、21 個が scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 18 個。
+    // 43 個のコマンドが track を、24 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 21 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -599,9 +619,11 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("to", "id"),
             count("group", "id"),
             count("source", "id"),
-            count("mapping", "id")
+            count("mapping", "id"),
+            count("to_track", "id"),
+            count("to_scene", "id")
         ),
-        (40, 21, 18, 4, 5, 3, 1, 1, 3),
+        (43, 24, 21, 4, 5, 3, 1, 1, 3, 2, 2),
         "{kinds:?}"
     );
 }

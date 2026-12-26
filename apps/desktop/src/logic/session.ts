@@ -7,9 +7,9 @@ import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import type { Delivery } from "./outbox";
 import { corrected } from "./playhead";
 import { refusalText, reloadsAfter } from "./refusal";
-import type { HostId, Slot } from "./slots";
+import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
 
-export type { HostId, Slot } from "./slots";
+export type { HostId, Lifted, PanelFace, Slot } from "./picked";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
@@ -22,22 +22,13 @@ export interface LastRun {
   dropped?: number;
 }
 
-/** トラックの欄 (画面の右) の、見せている面: デバイスチェーンか、音の行き先 (出力とセンド)。 */
-export type PanelFace = "devices" | "routing";
-
-export interface SessionState extends Dialogs {
+export interface SessionState extends Dialogs, Picked {
   view: View | null;
   /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
   moved: PlayheadChange | null;
   last: LastRun;
   /** 答えがなかなか返らない依頼の行。待っていなければ null。 */
   waiting: string | null;
-  /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
-  selected: Slot | null;
-  /** 右の欄を開いているトラックか、マスター。閉じていれば null。画面だけの状態。 */
-  chain: HostId | null;
-  /** 右の欄に見せる面。閉じているあいだは、使わない。 */
-  face: PanelFace;
   /** 音声の状態と、最後に読んだデバイスの一覧。プロジェクトの外にあるので、文書が替わっても変わらない。 */
   audio: AudioSeen;
   /** 音声の設定の欄を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
@@ -59,9 +50,7 @@ export const INITIAL_SESSION: SessionState = {
   moved: null,
   last: { line: requestToCli({ op: "show" }) },
   waiting: null,
-  selected: null,
-  chain: null,
-  face: "devices",
+  ...NOTHING_PICKED,
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
@@ -94,8 +83,7 @@ export type SessionEvent =
   | { kind: "external"; view: View; request: Request }
   | { kind: "samples"; view: View }
   | { kind: "moved"; change: PlayheadChange }
-  | { kind: "selected"; at: Slot }
-  | { kind: "chain"; host: HostId | null; face?: PanelFace }
+  | PickEvent
   | ListNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -113,9 +101,10 @@ export type SessionEvent =
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  const { selected, chain, assetList } = sameDocument ? state : { selected: null, chain: null, assetList: false };
+  const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
+  const assetList = sameDocument && state.assetList;
   const checked = stillChecked(state.checked, state.view, view);
-  return { ...state, view: corrected(view, state.moved), last, selected, chain, assetList, checked };
+  return { ...state, view: corrected(view, state.moved), last, ...picked, assetList, checked };
 }
 
 /**
@@ -170,7 +159,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
       const drawn = answer(answered, event.view, withDropped({ line: event.line }, event.dropped));
       const shown = checking(drawn, event.request, event.view);
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
-      return drawn === answered ? { ...shown, last: withDropped(state.last, event.dropped) } : shown;
+      if (drawn === answered) return { ...shown, last: withDropped(state.last, event.dropped) };
+      // 選択は、置いたクリップについていく。断られたら、動かない。
+      const landed = landedAt(event.request, event.view);
+      return landed === null ? shown : { ...shown, ...pick(shown, { kind: "selected", at: landed }) };
     }
     case "failed":
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
@@ -197,10 +189,9 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
         view: state.view === null ? null : corrected(state.view, event.change),
       };
     case "selected":
-      // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
-      return { ...state, selected: event.at, chain: typeof state.chain === "number" ? event.at.track : state.chain };
+    case "lifted":
     case "chain":
-      return { ...state, chain: event.host, face: event.face ?? state.face };
+      return { ...state, ...pick(state, event) };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
     case "assets":

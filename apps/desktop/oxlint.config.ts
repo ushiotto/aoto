@@ -181,9 +181,9 @@ export default defineConfig({
       },
     },
     {
-      // キーのリスナーがある、ただ 1 つの場所。
+      // キーのリスナーがある、ただ 1 つの場所: 押したことを操作に当てる 1 つと、Option を放したことを途中のドラッグに伝える 1 つ。
       files: ["src/hooks/useKeyboard.ts"],
-      rules: { "aoto/no-key-listener": ["error", { max: 1 }] },
+      rules: { "aoto/no-key-listener": ["error", { max: 2 }] },
     },
     // ポインターの動きを聞く、ただ 1 つの場所。
     { files: ["src/hooks/usePointerHold.ts"], rules: { "aoto/no-raw-drag": "off" } },

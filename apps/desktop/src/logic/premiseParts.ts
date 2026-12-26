@@ -44,6 +44,9 @@ export const sameClip: Premise<InSlot> = (at, { seen, now }) => {
   const clip = clipIn(now, at);
   return clip !== undefined && clip?.id === clipIn(seen, at)?.id;
 };
+/** クリップを置く先のスロットが、見ていたまま。 */
+export const sameTarget: Premise<{ to_track: Id; to_scene: Id }> = ({ to_track: track, to_scene: scene }, between) =>
+  sameClip({ track, scene }, between);
 export const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
   notesIn(now, at).some(({ id }) => id === at.note.id);
 

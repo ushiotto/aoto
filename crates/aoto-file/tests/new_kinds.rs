@@ -1,5 +1,5 @@
 //! デバイスの種類が増えた版 (8: EQ とサチュレーター、14: ディレイとリバーブ、15: コンプレッサーとリミッター、
-//! 19: スケールとコードとアルペジエーター) と、その前の版のファイルの関係。
+//! 20: スケールとコードとアルペジエーター) と、その前の版のファイルの関係。
 
 #![cfg(test)]
 
@@ -11,7 +11,7 @@ const V8: &str = include_str!("fixtures/v8-devices.aoto");
 const V13: &str = include_str!("fixtures/v13-history.aoto");
 const V14: &str = include_str!("fixtures/v14-echoes.aoto");
 const V15: &str = include_str!("fixtures/v15-dynamics.aoto");
-const V19: &str = include_str!("fixtures/v19-notes.aoto");
+const V20: &str = include_str!("fixtures/v20-notes.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -92,35 +92,35 @@ fn a_version_14_file_is_a_version_15_file_as_it_is() {
     }
 }
 
-/// 版 18 の見本も (割り当てやオーディオクリップを使うものも)、版の番号のほかは何も変わらずに版 19 になる。
+/// 版 19 の見本も (割り当てやオーディオクリップを使うものも)、版の番号のほかは何も変わらずに版 20 になる。
 #[test]
-fn a_version_18_file_is_a_version_19_file_as_it_is() {
+fn a_version_19_file_is_a_version_20_file_as_it_is() {
     for (old, new) in [
         (
-            include_str!("fixtures/v18-history.aoto"),
             include_str!("fixtures/v19-history.aoto"),
+            include_str!("fixtures/v20-history.aoto"),
         ),
         (
-            include_str!("fixtures/v18-clips.aoto"),
             include_str!("fixtures/v19-clips.aoto"),
+            include_str!("fixtures/v20-clips.aoto"),
         ),
         (
-            include_str!("fixtures/v18-mapping.aoto"),
             include_str!("fixtures/v19-mapping.aoto"),
+            include_str!("fixtures/v20-mapping.aoto"),
         ),
         (
-            include_str!("fixtures/v18-routing.aoto"),
             include_str!("fixtures/v19-routing.aoto"),
+            include_str!("fixtures/v20-routing.aoto"),
         ),
         (
-            include_str!("fixtures/v18-master.aoto"),
             include_str!("fixtures/v19-master.aoto"),
+            include_str!("fixtures/v20-master.aoto"),
         ),
     ] {
-        assert_eq!(old.replacen("\"version\":18", "\"version\":19", 1), new);
+        assert_eq!(old.replacen("\"version\":19", "\"version\":20", 1), new);
         assert_eq!(
             decode(old).expect("version 18"),
-            decode(new).expect("version 19")
+            decode(new).expect("version 20")
         );
     }
 }
@@ -134,7 +134,7 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
         aoto_file::validation::validate(&session).map_err(|error| error.to_string())
     };
     let refused = |edit: &dyn Fn(&mut Value)| {
-        let mut file = json_of(V19);
+        let mut file = json_of(V20);
         edit(&mut file["payload"]["project"]["tracks"][0]["devices"]);
         open(&file).expect_err("chain")
     };
@@ -145,7 +145,7 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
             devices.insert(to, device);
         }
     };
-    open(&json_of(V19)).expect("the sample itself");
+    open(&json_of(V20)).expect("the sample itself");
     // 音源は 4 番め (スケール・コード・アルペジエーターのあと)。
     for (from, to) in [(0, 3), (2, 7), (4, 3), (7, 0)] {
         let error = refused(&move_to(from, to));
@@ -156,8 +156,8 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
     }
 
     // 音源のないリターンには、ノートのデバイスの場所もない。
-    let mut file = json_of(include_str!("fixtures/v19-routing.aoto"));
-    let mut chord = json_of(V19)["payload"]["project"]["tracks"][0]["devices"][0].clone();
+    let mut file = json_of(include_str!("fixtures/v20-routing.aoto"));
+    let mut chord = json_of(V20)["payload"]["project"]["tracks"][0]["devices"][0].clone();
     chord["id"] = file["payload"]["next_id"].clone();
     file["payload"]["next_id"] = json!(chord["id"].as_u64().expect("next_id") + 1);
     let tracks = file["payload"]["project"]["tracks"].as_array_mut();
@@ -169,8 +169,8 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
     assert!(error.contains("no place for a note device"), "{error}");
 
     // マスターにも。
-    let mut file = json_of(include_str!("fixtures/v19-master.aoto"));
-    let mut chord = json_of(V19)["payload"]["project"]["tracks"][0]["devices"][0].clone();
+    let mut file = json_of(include_str!("fixtures/v20-master.aoto"));
+    let mut chord = json_of(V20)["payload"]["project"]["tracks"][0]["devices"][0].clone();
     chord["id"] = file["payload"]["next_id"].clone();
     file["payload"]["next_id"] = json!(chord["id"].as_u64().expect("next_id") + 1);
     let own = &mut file["payload"]["project"]["master"]["devices"];
@@ -200,8 +200,8 @@ fn a_file_labelled_with_an_older_version_that_holds_a_new_kind_is_refused_wherev
     refused_wherever_it_is(V14, V13, 13, ["delay", "reverb"]);
     let before = include_str!("fixtures/v14-history.aoto");
     refused_wherever_it_is(V15, before, 14, ["compressor", "limiter"]);
-    let before = include_str!("fixtures/v18-history.aoto");
-    refused_wherever_it_is(V19, before, 18, ["scale", "chord", "arpeggiator"]);
+    let before = include_str!("fixtures/v19-history.aoto");
+    refused_wherever_it_is(V20, before, 19, ["scale", "chord", "arpeggiator"]);
 }
 
 /// `sample` は `kinds` を持つ見本、`before` は版 `version` の見本。

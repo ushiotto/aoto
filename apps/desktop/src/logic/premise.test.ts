@@ -31,6 +31,8 @@ const CLIP = { ...KICK, scene: { clip: 50 } };
 const NOTE = { ...CLIP, note: { id: 60 } };
 const SEND = { ...KICK, to: { id: 20 } };
 
+const TO = { to_track: { id: 11 }, to_scene: { id: 2 } };
+
 const ON_TRACK: ScreenCommand[] = [
   { type: "track_remove", ...KICK },
   { type: "track_rename", ...KICK, name: "x" },
@@ -67,6 +69,9 @@ const ON_CLIP: ScreenCommand[] = [
   { type: "clip_clear_follow", ...CLIP },
   { type: "note_add", ...CLIP, pitch: 60, start: 0, length: 1, velocity: 100 },
   { type: "notes_clear", ...CLIP },
+  { type: "clip_move", ...CLIP, ...TO },
+  { type: "clip_copy", ...CLIP, ...TO },
+  { type: "clip_duplicate", ...CLIP },
 ];
 const ON_NOTE: ScreenCommand[] = [
   { type: "note_remove", ...NOTE },

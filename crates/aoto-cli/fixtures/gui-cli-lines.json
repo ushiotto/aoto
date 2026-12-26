@@ -2101,6 +2101,76 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "clip_move",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "to_track": {
+          "id": 8
+        },
+        "to_scene": {
+          "id": 3
+        }
+      }
+    },
+    "line": "aoto --live clip-move id:7 clip:9 id:8 id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_move",
+        "track": 1,
+        "scene": 2,
+        "to_track": 3,
+        "to_scene": 4
+      }
+    },
+    "line": "aoto --live clip-move 1 2 3 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_copy",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "to_track": {
+          "id": 7
+        },
+        "to_scene": {
+          "id": 3
+        }
+      }
+    },
+    "line": "aoto --live clip-copy id:7 clip:9 id:7 id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_duplicate",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        }
+      }
+    },
+    "line": "aoto --live clip-duplicate id:7 clip:9"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -4028,6 +4098,84 @@
       "expected_revision": 12
     },
     "line": "aoto --live clip-set-sound 1 2 fade_in_ms 3.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_move",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "to_track": {
+          "id": 8
+        },
+        "to_scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-move id:7 clip:9 id:8 id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_move",
+        "track": 1,
+        "scene": 2,
+        "to_track": 3,
+        "to_scene": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-move 1 2 3 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_copy",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "to_track": {
+          "id": 7
+        },
+        "to_scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-copy id:7 clip:9 id:7 id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_duplicate",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-duplicate id:7 clip:9 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

@@ -6,7 +6,7 @@ import type { Area, Chord } from "../src/logic/keyPress";
 import { open, sendsOf, takeReceived } from "./app";
 import { describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
-import type { Survey } from "./mapParts";
+import { FIRST, type Survey } from "./mapParts";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
@@ -38,11 +38,6 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
-/** 押す前に要る準備: 操作の id → 先に押すキー。`gesture` は、表に出す言葉。 */
-const FIRST: Readonly<Record<string, { key: string; gesture: string }>> = {
-  clip_create: { key: "ArrowDown", gesture: "空のスロットを選んで押す" },
-};
-
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
  * デバイスチェーンの欄の中だけのキー (`chain`) は、欄を開いて調べる (visual/mapChain.ts)。
@@ -64,7 +59,7 @@ export function keyRows(where: "chain" | "elsewhere"): (Control & Gesture)[] {
           act: async (page: Page) => {
             for (const chord of operation.chords) {
               await page.locator(selector).first().focus();
-              if (first !== undefined) await page.keyboard.press(first.key);
+              for (const key of first?.keys ?? []) await page.keyboard.press(key);
               await page.keyboard.press(pressOf(chord));
             }
           },

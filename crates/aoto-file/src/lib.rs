@@ -19,6 +19,7 @@ pub mod recovery;
 pub mod removal;
 mod samples;
 pub mod save;
+pub mod takes;
 mod temporary;
 mod unique;
 mod v4;
@@ -42,6 +43,7 @@ pub use progress::Progress;
 pub use quarantine::Quarantined;
 pub use samples::Unloaded;
 pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
+pub use takes::Takes;
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 
 /// 読み書きの失敗。表示するとファイル名つきの文になる。

@@ -1639,6 +1639,46 @@ body.mapping [data-map] {
   outline-color: var(--warn);
 }
 
+/* 運んでいるクリップ: 元は薄く、置ける行き先は太い枠と名前、置けない行き先は警告の色の線。 */
+.clip.lifted {
+  opacity: 0.45;
+}
+
+.clip.landing {
+  background: var(--clip);
+  outline: 3px dashed var(--accent);
+  outline-offset: -3px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.clip.refused {
+  outline: 3px dashed var(--warn);
+  outline-offset: -3px;
+}
+
+.clip.carrying {
+  cursor: grabbing;
+}
+
+.clip.copying {
+  cursor: copy;
+}
+
+.clip.nowhere {
+  cursor: not-allowed;
+}
+
+/* 読み上げるだけの言葉。 */
+.spoken {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
 /*
  * ピアノロール。高さは中身で決まる (クリップを開いていなければ案内の 1 行だけ)。
  * 窓が低くてセッションの最小の高さ (--session-min-h) を割りそうなときは、こちらが縮んで縦にスクロールする。上の帯は残る。

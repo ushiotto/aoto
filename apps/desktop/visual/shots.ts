@@ -1,5 +1,6 @@
 // スクリーンショットに撮る画面の状態の一覧。足すときはここに 1 つ足す。
 // 台本 (script) は crates/aoto-harness/tests/gui_scripts.rs にあり、clicks の 1 つ 1 つが台本の 1 手を送る。
+import { CARRY_SHOTS } from "./carryShots";
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
 import { FOLLOW_SHOT } from "./followShot";
@@ -32,6 +33,8 @@ export interface Shot {
   keys?: { press: string[]; dialog: string };
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
+  /** 最後に、このスロットのクリップを掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
+  carries?: { from: string; to: string };
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
   /**
@@ -85,6 +88,7 @@ export const SHOTS: Shot[] = [
     clicks: ["Lead シーン1 空", "Bass シーン4 Sub Only", "Kick シーン3 Kick Dist"],
   },
   FOLLOW_SHOT,
+  ...CARRY_SHOTS,
   {
     name: "mixer",
     shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・マスターを動かしてあり、0 dB を超えて鳴っている",

@@ -114,6 +114,12 @@ export const KEYLESS = [
   pointer("clip_length", "クリップの長さを半分・倍にする", ["clip_set_length"], TAB_THEN_ENTER),
   pointer("notes_clear", "クリップのノートをすべて消す", ["notes_clear"], TAB_THEN_ENTER),
   pointer("clip_clear", "クリップを消す", ["clip_clear"], TAB_THEN_ENTER),
+  pointer(
+    "clip_drag",
+    "クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す)",
+    ["clip_move", "clip_copy"],
+    "クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V",
+  ),
   pointer("note_add", "ノートを置く", ["note_add"], POINTER_ONLY),
   pointer(
     "note_drag",

@@ -4,10 +4,11 @@
 //! 許し ([`Permit`]) がないと呼べず、許しを作れるのはこのモジュールだけ。ここにある関数は、消してよいものを
 //! 自分で確かめてから消す。確かめられなければ、消さずに断る。
 //!
-//! 音声のファイルを消すのは、2 つの場合だけ:
+//! 音声のファイルを消すのは、3 つの場合だけ:
 //!
 //! - この書き手が作って、まだ中身の名前を付けていない書きかけ ([`own_temporary`])。名前ではなく、作った実体で見分ける。
 //! - 隔離してから [`TERM`] たち、中身が隔離したときのままで、どこからも指されていないもの ([`expired`])。
+//! - 録音したテイクのうち、捨てると頼まれたもの ([`take`])。頼まれずに消すことはない。
 //!
 //! どれも、消す直前に、その名前にあるのが確かめたファイルのままかを見る。見てから消すまでのわずかなあいだに、同じ名前を
 //! 別のファイルに替えられたことだけは、分からない (「開いてあるこのファイルの名前を外す」操作が、OS にない)。
@@ -29,7 +30,7 @@ use crate::progress::{Metered, Part};
 use crate::quarantine::{Batch, Entry, MANIFEST};
 use crate::save::temporary_parts;
 use crate::temporary::Own;
-use crate::Files;
+use crate::{takes, Files};
 
 /// 隔離したファイルを、消してよくなるまでの時間 (30 日)。
 pub const TERM: Duration = Duration::from_hours(30 * 24);
@@ -183,6 +184,29 @@ pub(crate) fn expired(
         }
         _ => Ok(false),
     }
+}
+
+/// 捨てると頼まれたテイクを消す: 音、記録、フォルダの順。`name` のフォルダ (`take`) にある、この利用者だけのふつうの
+/// ファイルで、録音が作る 2 つの名前のものだけ。ほかのものがあれば、触らず、フォルダも残す。
+///
+/// 捨てると頼まれたことは、呼び手が、消す前に記録に書いて届かせてある: 途中で止まっても、捨てる途中のテイクだと分かる。
+pub(crate) fn take(
+    files: &(impl Files + ?Sized),
+    folder: &Dir,
+    name: &OsStr,
+    take: &Dir,
+) -> std::io::Result<()> {
+    for part in [takes::AUDIO, takes::LOG].map(OsStr::new) {
+        match take.find(part, None)? {
+            Found::Missing => {}
+            Found::File(_, found) => {
+                ours_alone(&found).map_err(refused)?;
+                files.unlink(take, part, PERMIT)?;
+            }
+            Found::Other(what) => return Err(refused(what)),
+        }
+    }
+    folder.unlink_folder(name, PERMIT)
 }
 
 /// 隔離のフォルダを、書き付けのほかに何も残っていなければ片付ける。

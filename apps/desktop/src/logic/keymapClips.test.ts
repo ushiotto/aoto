@@ -1,0 +1,45 @@
+// クリップを運ぶキーは、マス目の中だけで効き、押しっぱなしでは繰り返さず、Command を送るのは置くときだけ。
+import { expect, test } from "vitest";
+import { view } from "../test/fixtures";
+import { resolve } from "./keymap";
+import { CLIP_KEYS } from "./keymapClips";
+
+const state = { view: view(), selected: { track: 10, scene: 1 }, lifted: null };
+const press = (key: string) => ({
+  key,
+  metaKey: true,
+  shiftKey: false,
+  altKey: false,
+  ctrlKey: false,
+  isComposing: false,
+  repeat: false,
+});
+const pressed = (key: string, area: "grid" | "roll" | "global", field: "text" | null = null) =>
+  resolve(press(key), { area, field, note: null, local: [] }, state)?.id ?? null;
+
+test("the keys work in the grid, and leave the text fields and the piano roll alone", () => {
+  expect(["x", "c", "v", "d"].map((key) => pressed(key, "grid"))).toEqual([
+    "clip_cut",
+    "clip_lift",
+    "clip_paste",
+    "clip_duplicate",
+  ]);
+  for (const key of ["x", "c", "v", "d"]) {
+    expect(pressed(key, "roll")).toBeNull();
+    expect(pressed(key, "global")).toBeNull();
+  }
+  // 名前を打っているあいだは、どれも、うしろのクリップに触らない。
+  for (const key of ["x", "c", "v", "d"]) expect(pressed(key, "grid", "text")).toBeNull();
+});
+
+test("holding a key does not repeat it, and cutting or copying alone sends nothing", () => {
+  expect(CLIP_KEYS.map(({ repeat }) => repeat)).toEqual([false, false, false, false, false, false]);
+  expect(CLIP_KEYS.map(({ produces }) => produces.kind)).toEqual([
+    "actions",
+    "actions",
+    "ui",
+    "ui",
+    "actions",
+    "actions",
+  ]);
+});

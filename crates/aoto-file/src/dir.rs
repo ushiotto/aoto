@@ -223,6 +223,13 @@ impl Dir {
         Ok(File::from(fd))
     }
 
+    /// `name` のファイルを、うしろに足すために開く (前の中身には書けない)。リンクはたどらず、なければ失敗する。
+    pub(crate) fn open_to_append(&self, name: &OsStr) -> std::io::Result<File> {
+        let flags = OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
+        Ok(File::from(fd))
+    }
+
     /// `name` を、読むためだけに開く。リンクはたどらず、パイプでも待たない。なければ作る (`create` のとき)。
     /// 返したファイルには、書けない。
     fn open_read_only(&self, name: &OsStr, create: Option<u32>) -> Result<OwnedFd, Errno> {
