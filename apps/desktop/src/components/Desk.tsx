@@ -55,6 +55,7 @@ export function Desk({ view, session, meters }: Props) {
           host={chained}
           audio={session.audio.status}
           assets={session.assets}
+          presets={session.presets}
           meters={meters}
           run={run}
           grasp={grasp}

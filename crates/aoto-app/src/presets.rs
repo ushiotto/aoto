@@ -13,13 +13,17 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetId, AssetSource, ChainPart, Command, CommandError, Device, DeviceId, DeviceRef,
-    DeviceSettings, Host, HostRef, Instrument, ParamId, ParamValue, Project, TrackId, TrackRef,
+    AssetId, AssetSource, ChainError, ChainPart, Command, CommandError, Device, DeviceId,
+    DeviceRef, DeviceSettings, Host, HostRef, Instrument, ParamId, ParamValue, Project, TrackId,
+    TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{Entry, Library, LibraryError, LibraryHome, PresetName, SoundUse as Use};
 use aoto_file::presets::{Preset, PresetDevice, PresetError};
-use aoto_ipc::{LeftSound, PresetDone, PresetEntry, PresetReport, PresetState, SoundUse};
+use aoto_ipc::{
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState,
+    SoundUse,
+};
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
 use crate::Error;
@@ -27,7 +31,7 @@ use crate::Error;
 /// プリセットを当てられない理由。何も変えていない。
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Misfit {
-    #[error("it is a chain with an instrument, and only an instrument track has one")]
+    #[error("it has an instrument, and only an instrument track has a place for one")]
     NoInstrumentHere,
     #[error("it is a chain without an instrument, and this track needs one: load it on an audio track, a return, a group or the master")]
     NeedsInstrument,
@@ -39,6 +43,8 @@ pub enum Misfit {
     TwoPlaces,
     #[error("an instrument preset sets the instrument that the track has: it takes no position, and replaces no other device")]
     InstrumentIsFixed,
+    #[error("it goes to another part of the chain (note devices come before the instrument, effects after it), so it cannot take the place of that device")]
+    OtherPart,
     #[error(transparent)]
     Refused(CommandError),
 }
@@ -192,7 +198,69 @@ fn entry(entry: Entry) -> PresetEntry {
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
         problem,
+        misfits: preset.as_ref().map_or_default(misfits),
     }
+}
+
+/// `preset` を、音源のある (`plays`) チェーンに当てられない理由。`replaces` は、置き換えるデバイスの部分。
+/// 中身だけで決まるもの: 読み込み ([`edits`]) も、並べる答え ([`misfits`]) も、これに尋ねる。
+fn misfit(preset: &Preset, plays: bool, replaces: Option<ChainPart>) -> Option<Misfit> {
+    let own = match preset {
+        Preset::Chain(_) => {
+            return match (plays, preset.plays()) {
+                (false, true) => Some(Misfit::NoInstrumentHere),
+                (true, false) => Some(Misfit::NeedsInstrument),
+                _ => replaces.map(|_| Misfit::WholeChain),
+            }
+        }
+        Preset::Device(device) => device.settings.kind().part(),
+    };
+    let other = replaces.is_some_and(|part| part != own);
+    match own {
+        ChainPart::Instrument if !plays => Some(Misfit::NoInstrumentHere),
+        ChainPart::Instrument => other.then_some(Misfit::InstrumentIsFixed),
+        ChainPart::Notes if !plays => Some(Misfit::Refused(ChainError::NoPlaceForNotes.into())),
+        ChainPart::Notes | ChainPart::Audio => other.then_some(Misfit::OtherPart),
+    }
+}
+
+/// `preset` が当たらないところ。同じ理由のものは、1 つにまとめる。
+fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
+    let mut found: Vec<PresetMisfit> = Vec::new();
+    let mut add = |why: Misfit, host: Option<PresetHost>, part: Option<ChainPart>| {
+        let reason = why.to_string();
+        let (hosts, parts) = (Vec::from_iter(host), Vec::from_iter(part));
+        match found.iter_mut().find(|it| it.reason == reason) {
+            Some(same) => {
+                same.hosts.extend(hosts);
+                same.parts.extend(parts);
+            }
+            None => found.push(PresetMisfit {
+                hosts,
+                parts,
+                reason,
+            }),
+        }
+    };
+    let mut fitting = None;
+    for (host, plays) in [
+        (PresetHost::Track, TrackRole::Track.has_instrument()),
+        (PresetHost::Audio, TrackRole::Audio.has_instrument()),
+        (PresetHost::Return, TrackRole::Return.has_instrument()),
+        (PresetHost::Group, TrackRole::Group.has_instrument()),
+        (PresetHost::Master, false),
+    ] {
+        match misfit(preset, plays, None) {
+            Some(why) => add(why, Some(host), None),
+            None => fitting = fitting.or(Some(plays)),
+        }
+    }
+    for part in [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio] {
+        if let Some(why) = fitting.and_then(|plays| misfit(preset, plays, Some(part))) {
+            add(why, None, Some(part));
+        }
+    }
+    found
 }
 
 /// クリップのエンベロープの数。
@@ -317,16 +385,16 @@ pub(crate) fn edits(
     let instrument = devices
         .iter()
         .position(|own| own.kind().part() == ChainPart::Instrument);
+    let replaced = devices.iter().find(|own| Some(own.id) == spot.replaces);
+    let part = replaced.map(|own| own.kind().part());
+    if let Some(why) = misfit(preset, instrument.is_some(), part) {
+        return Err(why);
+    }
     let mut edits = Vec::new();
     match preset {
         Preset::Chain(wanted) => {
-            if spot.position.is_some() || spot.replaces.is_some() {
+            if spot.position.is_some() {
                 return Err(Misfit::WholeChain);
-            }
-            match (instrument, preset.plays()) {
-                (None, true) => return Err(Misfit::NoInstrumentHere),
-                (Some(_), false) => return Err(Misfit::NeedsInstrument),
-                _ => {}
             }
             for (index, own) in devices.iter().enumerate() {
                 if Some(index) != instrument {
@@ -345,7 +413,7 @@ pub(crate) fn edits(
         Preset::Device(device) if device.settings.kind().part() == ChainPart::Instrument => {
             let own = instrument.and_then(|index| devices.get(index));
             let own = own.ok_or(Misfit::NoInstrumentHere)?;
-            if spot.position.is_some() || spot.replaces.is_some_and(|id| id != own.id) {
+            if spot.position.is_some() {
                 return Err(Misfit::InstrumentIsFixed);
             }
             edits = tune(project, host, own, device, sound);

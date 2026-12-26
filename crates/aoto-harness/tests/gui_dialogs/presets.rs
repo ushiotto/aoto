@@ -1,0 +1,178 @@
+//! プリセットの欄とライブラリのフォルダの台本: 本物の `App` に、一時フォルダの中のライブラリを渡して、画面が送る依頼に答えさせる。
+
+use aoto_app::LibraryHome;
+use aoto_core::{DeviceKind, HostRef};
+use aoto_ipc::{PresetDone, PresetState};
+
+use super::{expecting, json, run, step, App, Command, Place, Request, Value, NOW};
+
+/// 欄を開くトラックの番号 (デモの Bass)。
+const TRACK: usize = 2;
+/// 1 行に収まらない名前。
+const LONG: &str =
+    "Reese for the second drop with a very long name that does not fit in one row (v12, darker)";
+
+struct Shelf {
+    place: Place,
+    app: App,
+    /// `TRACK` の、最後に足したコンプレッサーの番号。
+    compressor: usize,
+}
+
+impl Shelf {
+    /// デモの Bass を `track` という名前にし、そのチェーンを、`names` の名前で保存したライブラリ。
+    fn new(name: &str, track: &str, names: &[&str]) -> Self {
+        let mut place = Place::new(name);
+        let music = place.root.join("music");
+        let home = LibraryHome::chosen_in(place.root.join("library.json"), music.join("aoto"));
+        let app = place.start(NOW).with_library(Ok(home));
+        let compressor = app.view().project.tracks[TRACK - 1].devices.len() + 1;
+        let mut shelf = Self {
+            place,
+            app,
+            compressor,
+        };
+        shelf.edit(Command::TrackRename {
+            track: TRACK.into(),
+            name: track.to_owned(),
+        });
+        for name in names {
+            shelf.save(name, None);
+        }
+        shelf
+    }
+
+    fn edit(&mut self, command: Command) {
+        let expected = expecting(&self.app.view());
+        let gesture = None;
+        run(
+            &mut self.app,
+            &Request::Dispatch {
+                command,
+                expected,
+                gesture,
+            },
+        );
+    }
+
+    fn save(&mut self, name: &str, device: Option<usize>) {
+        let request = Request::PresetSave {
+            name: name.to_owned(),
+            track: TRACK.into(),
+            device: device.map(Into::into),
+            overwrite: false,
+            expected: expecting(&self.app.view()),
+        };
+        run(&mut self.app, &request);
+    }
+
+    /// キックを鍵にしたコンプレッサーを足して、それだけを保存する。鍵は、プリセットに入らない。
+    fn ducking(mut self, name: &str) -> Self {
+        let (track, position) = (HostRef::from(TRACK), self.compressor);
+        self.edit(Command::DeviceInsert {
+            track,
+            position,
+            kind: DeviceKind::Compressor,
+        });
+        self.edit(Command::DeviceSetKey {
+            track,
+            device: position.into(),
+            source: Some(1.into()),
+        });
+        self.save(name, Some(position));
+        self
+    }
+
+    /// 読めないものと、新しい aoto のものを、ライブラリに置く。
+    fn strangers(self) -> Self {
+        let folder = self.place.root.join("music").join("aoto").join("presets");
+        for (name, text) in [
+            ("Broken", "this is not a preset"),
+            (
+                "From the future",
+                r#"{"format":"aoto-preset","version":9999}"#,
+            ),
+        ] {
+            std::fs::write(folder.join(format!("{name}.aotopreset")), text).expect("write");
+        }
+        self
+    }
+
+    /// 画面が送るのと同じ、当てる依頼 (ID で指す)。
+    fn load(&self, name: &str, device: Option<usize>) -> Request {
+        let view = self.app.view();
+        let track = &view.project.tracks[TRACK - 1];
+        Request::PresetLoad {
+            name: name.to_owned(),
+            track: track.id.into(),
+            position: None,
+            replaces: device.map(|at| track.devices[at - 1].id.into()),
+            expected: expecting(&view),
+        }
+    }
+
+    /// いまの画面から始まる台本。画面は、一覧を読んでから、`requests` を順に送る。
+    fn script(mut self, requests: &[Request]) -> Value {
+        let start = self.app.view();
+        let steps: Vec<Value> = std::iter::once(&Request::PresetList)
+            .chain(requests)
+            .map(|request| step(&mut self.place, &mut self.app, request))
+            .collect();
+        json!({ "start": self.place.settle(&start), "steps": steps })
+    }
+}
+
+/// チェーンに 1 つ当てるもの。使えないものも 2 つ並ぶ。
+fn chain() -> Value {
+    let mut shelf = Shelf::new("presets", "Bass", &["Reese", LONG])
+        .ducking("Duck")
+        .strangers();
+    let listed = run(&mut shelf.app, &Request::PresetList).presets;
+    let presets = listed.and_then(|it| it.presets).expect("a list");
+    for state in [PresetState::Unreadable, PresetState::Newer] {
+        assert!(presets.iter().any(|it| it.state == state), "{state:?}");
+    }
+    let load = shelf.load("factory:Acid Saw", None);
+    shelf.script(&[load])
+}
+
+/// デバイス 1 つを入れ替えるもの。鍵が入っていないと言う。
+fn device() -> Value {
+    let mut shelf = Shelf::new("presets-device", "Bass", &["Reese"]).ducking("Duck");
+    let load = shelf.load("Duck", Some(shelf.compressor));
+    let loaded = run(&mut shelf.app, &load).presets.and_then(|it| it.done);
+    assert!(matches!(
+        loaded,
+        Some(PresetDone::Loaded {
+            key_left_out: true,
+            ..
+        })
+    ));
+    shelf.edit(Command::Undo);
+    let load = shelf.load("Duck", Some(shelf.compressor));
+    shelf.script(&[load])
+}
+
+/// ライブラリのフォルダがあるはずのところに、フォルダでないものがある。
+fn unread() -> Value {
+    let shelf = Shelf::new("presets-unread", "Bass", &[]);
+    let folder = shelf.place.root.join("music").join("aoto");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::write(folder, "not a folder").expect("write");
+    let script = shelf.script(&[]);
+    assert!(script["steps"][0].get("refusal").is_some(), "{script}");
+    script
+}
+
+/// 名前が `map_` で始まるものは、機能地図用。
+pub(super) fn scripts() -> Vec<(&'static str, Value)> {
+    vec![
+        ("presets", chain()),
+        ("presets_device", device()),
+        ("presets_unread", unread()),
+        (
+            "map_presets",
+            Shelf::new("presets-map", "<track>", &["Mine"]).script(&[]),
+        ),
+    ]
+}

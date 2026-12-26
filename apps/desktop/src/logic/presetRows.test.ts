@@ -1,0 +1,86 @@
+import { expect, test } from "vitest";
+import { track } from "../test/fixtures";
+import { present } from "../test/present";
+import type { PresetEntry } from "../types";
+import { contentsOf, labelOf, omittedText, placeOf, presetRows, titleOf, type Place } from "./presetRows";
+
+const entry = (change: Partial<PresetEntry> = {}): PresetEntry => ({
+  name: "Warm",
+  state: "ready",
+  chain: false,
+  devices: ["filter"],
+  ...change,
+});
+const CHAIN: Place = { host: "track", part: null };
+const why = (change: Partial<PresetEntry>, place = CHAIN) => presetRows([entry(change)], "", place)[0]?.why;
+
+test("whether it fits is the answer of the app: first for the chain, then for the device that is replaced", () => {
+  const misfits: PresetEntry["misfits"] = [
+    { hosts: [], parts: ["notes"], reason: "other part" },
+    { hosts: ["return", "master"], parts: [], reason: "no place" },
+  ];
+  expect(why({ misfits })).toBeNull();
+  expect(why({ misfits }, { host: "master", part: null })).toBe("no place");
+  expect(why({ misfits }, { host: "return", part: "notes" })).toBe("no place");
+  expect(why({ misfits }, { host: "track", part: "notes" })).toBe("other part");
+  expect(why({ misfits }, { host: "track", part: "audio" })).toBeNull();
+});
+
+test("what cannot be used says why, wherever it is", () => {
+  expect(why({ state: "newer", problem: "v9" })).toMatch(/aoto を更新すると.*v9/u);
+  expect(why({ state: "unreadable", problem: "bad json" })).toMatch(/読めない.*bad json/u);
+  expect(why({ state: "sound_missing", problem: "gone" })).toMatch(/音がライブラリにない.*gone/u);
+});
+
+test("what fits comes first, in the order of the app, and only the user's own readable ones can be edited", () => {
+  const rows = presetRows(
+    [
+      entry({ name: "Old", state: "unreadable" }),
+      entry({ name: "factory:Dark" }),
+      entry({ name: "Zed" }),
+      entry({ name: "Ann" }),
+      entry({ name: "Mute", state: "sound_missing" }),
+      entry({ name: "Next", state: "newer" }),
+    ],
+    "",
+    CHAIN,
+  );
+  expect(rows.map(({ name, factory, editable, height }) => [name, factory, editable, height])).toEqual([
+    ["factory:Dark", true, false, 38],
+    ["Zed", false, true, 38],
+    ["Ann", false, true, 38],
+    ["Old", false, false, 82],
+    ["Mute", false, true, 82],
+    ["Next", false, false, 82],
+  ]);
+});
+
+const found = (typed: string) =>
+  presetRows([entry({ name: "factory:Deep" }), entry({ name: "Cafe\u0301" })], typed, CHAIN).map(({ name }) => name);
+
+test("the search looks at the name that is shown, in any case and in any form of the letters", () => {
+  expect(found(" DEE ")).toEqual(["factory:Deep"]);
+  expect(found("caf\u00E9")).toEqual(["Cafe\u0301"]);
+  expect(found("factory")).toEqual([]);
+  expect(found("")).toHaveLength(2);
+});
+
+test("the words of a row and of the place", () => {
+  expect(labelOf("factory:Deep")).toBe("Deep");
+  expect(contentsOf(entry({ chain: true, devices: ["instrument", "eq"], sound: "sound-1.wav" }))).toBe(
+    "チェーン · Source, EQ · sound-1.wav",
+  );
+  expect(contentsOf(entry())).toBe("デバイス · Filter");
+  expect(contentsOf(entry({ chain: true, devices: [] }))).toBe("チェーン · デバイスなし");
+  expect(contentsOf(entry({ devices: [] }))).toBe("");
+  const host = track();
+  const device = present(host.devices[3]);
+  const none = host.devices.find(({ id }) => id === 0);
+  expect(titleOf(host, { host: 10, device: null }, none)).toBe("Bass のチェーン全体");
+  expect(titleOf(host, { host: 10, device: 5 }, device)).toBe("Bass 4 Filter");
+  expect(titleOf(host, { host: 10, device: 5 }, none)).toBe("Bass のデバイス");
+  expect(placeOf(host, null)).toEqual({ host: "track", part: null });
+  expect(placeOf(host, device.id)).toEqual({ host: "track", part: "audio" });
+  expect(omittedText({ folder: "/x", omitted: 3 })).toContain("3 件");
+  expect(omittedText({ folder: "/x" })).toBeNull();
+});

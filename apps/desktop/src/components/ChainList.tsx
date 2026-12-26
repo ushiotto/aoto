@@ -20,10 +20,12 @@ interface Props {
   run: (action: Action) => void;
   grasp: Grasp;
   open: (device: DeviceId) => void;
+  /** そのデバイスのプリセットの欄を開く。 */
+  presets: (device: Device) => void;
 }
 
 /** チェーンに並ぶデバイス。並べ替えのドラッグと、消す前の確認は、この一覧に 1 つずつ。 */
-export function ChainList({ view, host, opened, audio, meters, assets, run, grasp, open }: Props) {
+export function ChainList({ view, host, opened, audio, meters, assets, run, grasp, open, presets }: Props) {
   const { devices } = host;
   const dragging = useChainDrag(devices, run);
   const removal = useRemoval(host, run);
@@ -46,6 +48,9 @@ export function ChainList({ view, host, opened, audio, meters, assets, run, gras
           removal={removal}
           onOpen={() => {
             open(device.id);
+          }}
+          onPresets={() => {
+            presets(device);
           }}
         />
       ))}

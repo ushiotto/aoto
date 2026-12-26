@@ -22,10 +22,10 @@ use aoto_ipc::{
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
     Expected, Failure, FileIdentity, Greeting, Hello, Job, JobId, JobKind, JobState, LeftAsset,
     LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
-    PresetEntry, PresetReport, PresetState, Protection, QuarantinedAssets, RateChoice, RecordState,
-    Recording, Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
-    SlotRef, SoundUse, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
-    PROTOCOL_VERSION,
+    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState, Protection,
+    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
+    Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundUse, StoredTake, StoredTakeState,
+    TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -381,6 +381,11 @@ fn presets() -> PresetReport {
             devices: vec![aoto_core::DeviceKind::Gain],
             sound: Some(String::new()),
             problem: Some(String::new()),
+            misfits: vec![PresetMisfit {
+                hosts: vec![PresetHost::Master],
+                parts: vec![aoto_core::ChainPart::Audio],
+                reason: String::new(),
+            }],
         }]),
         omitted: 1,
         done: Some(PresetDone::Deleted {

@@ -5,6 +5,7 @@ import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { keyRows, type Act, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
+import { presetSurveys } from "./mapPresets";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
@@ -201,7 +202,7 @@ export function chainSurveys(state: Script): Survey[] {
   const at = (device: number) => (page: Page) => openDevice(page, state, device);
   const devices = state.project.tracks[0]?.devices ?? [];
   return [
-    controlSurvey("chain-devices", at(0), `${PANEL} :is(.device-head button, .chain-add)`),
+    controlSurvey("chain-devices", at(0), `${PANEL} :is(.device-head button:not(.device-presets), .chain-add)`),
     keySurvey(state),
     controlSurvey("chain-head", at(1), `${PANEL} .chain-head button`),
     controlSurvey(
@@ -216,5 +217,6 @@ export function chainSurveys(state: Script): Survey[] {
     ...devices.map((_device, index) =>
       controlSurvey(`chain-device${index + 1}`, at(index), `${PANEL} .device-body :is(${CONTROLS})`),
     ),
+    ...presetSurveys(state),
   ];
 }

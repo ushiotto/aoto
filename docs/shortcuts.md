@@ -61,6 +61,14 @@
 | パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
 | パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
+| チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
+| プリセットを、チェーンかデバイスに当てる (Undo 1 回で戻る) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE>] <NAME> <TRACK>` |
+| いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-save [--device <DEVICE>] [--overwrite] <NAME> <TRACK>` |
+| プリセットの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-rename <FROM> <TO>` |
+| プリセットを消す (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-delete <NAME>` |
+| ライブラリのフォルダを見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
+| ライブラリのフォルダを選ぶ | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set <FOLDER>` |
+| ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

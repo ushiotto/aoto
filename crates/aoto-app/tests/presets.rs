@@ -11,14 +11,16 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
 use aoto_core::{
-    AssetSource, Automation, ChainError, Command, CommandError, Device, DeviceKind, DeviceRef,
-    DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, MapTargetRef, MixParam, ParamId,
-    ParamValue, PointShape, Project, Range, Session, MAX_ASSETS,
+    AssetSource, Automation, ChainError, ChainPart, Command, CommandError, Device, DeviceKind,
+    DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, MapTargetRef, MixParam,
+    ParamId, ParamValue, PointShape, Project, Range, Session, MAX_ASSETS,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
 use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
-use aoto_ipc::{Expected, FailureKind, JobKind, PresetDone, PresetState, Request, View};
+use aoto_ipc::{
+    Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetState, Request, View,
+};
 
 const ANY: Expected = Expected::NOTHING;
 
@@ -424,6 +426,13 @@ fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
     assert_eq!(misfit(app, &both), Misfit::TwoPlaces);
     let no_notes = Misfit::Refused(ChainError::NoPlaceForNotes.into());
     assert_eq!(misfit(app, &load("chord", master)), no_notes);
+    // ノートのデバイスは音源の前、エフェクトは後ろ。互いの場所には入らない。
+    let effect_for_notes = load_at("factory:Wide Room", 2, None, Some(1));
+    assert_eq!(misfit(app, &effect_for_notes), Misfit::OtherPart);
+    for replaces in [2, 3] {
+        let request = load_at("chord", 2, None, Some(replaces));
+        assert_eq!(misfit(app, &request), Misfit::OtherPart);
+    }
     let early = load_at("factory:Wide Room", 1, Some(1), None);
     assert!(matches!(
         misfit(app, &early),
@@ -444,6 +453,105 @@ fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
         Err(Error::Library(LibraryError::NoSuchPreset { .. }))
     ));
     assert_eq!(app.document(), &before);
+}
+
+/// 並べた答えが言う、`host` に当てられない理由。`replaces` は、置き換えるデバイスの部分。
+fn listed_misfit(
+    entry: &PresetEntry,
+    host: PresetHost,
+    replaces: Option<ChainPart>,
+) -> Option<&str> {
+    let on = entry.misfits.iter().find(|it| it.hosts.contains(&host));
+    let instead = |part| entry.misfits.iter().find(|it| it.parts.contains(&part));
+    let found = on.or_else(|| replaces.and_then(instead));
+    found.map(|it| it.reason.as_str())
+}
+
+#[test]
+fn the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load() {
+    let work = Workspace::new("fits");
+    let mut app = work.app();
+    // トラックの役割を 1 つずつと、マスター。どれにもエフェクトがあり、音源のあるトラックにはノートのデバイスもある。
+    let tracks = project(&app).tracks.len();
+    let name = || "x".to_owned();
+    edit(&mut app, Command::AudioTrackAdd { name: name() });
+    edit(&mut app, Command::ReturnAdd { name: name() });
+    edit(&mut app, Command::GroupAdd { name: name() });
+    insert(&mut app, 1, 1, DeviceKind::Chord);
+    let hosts = [
+        (PresetHost::Track, HostRef::from(1)),
+        (PresetHost::Audio, (tracks + 1).into()),
+        (PresetHost::Return, (tracks + 2).into()),
+        (PresetHost::Group, (tracks + 3).into()),
+        (PresetHost::Master, HostRef::Master),
+    ];
+    for (_, track) in &hosts[1..] {
+        let (track, kind) = (*track, DeviceKind::Gain);
+        let position = 1;
+        edit(
+            &mut app,
+            Command::DeviceInsert {
+                track,
+                position,
+                kind,
+            },
+        );
+    }
+    run(&mut app, &save("playing chain", 1, None));
+    run(&mut app, &save("plain chain", HostRef::Master, None));
+    run(&mut app, &save("notes", 1, Some(1)));
+    run(&mut app, &save("instrument", 1, Some(2)));
+    run(&mut app, &save("effect", 1, Some(3)));
+    let listed = run(&mut app, &Request::PresetList).presets;
+    let entries = listed.and_then(|it| it.presets).expect("a list");
+    let (mut fit, mut refused) = (0, 0);
+    for entry in &entries {
+        for (host, at) in hosts {
+            let devices = match host {
+                PresetHost::Track => project(&app).tracks[0].devices.clone(),
+                _ => vec![project(&app).tracks[0].devices[2]],
+            };
+            let parts = (1..).zip(&devices).map(|(n, own)| (n, own.kind().part()));
+            let places = std::iter::once(None).chain(parts.map(Some));
+            for place in places.collect::<Vec<_>>() {
+                let request = load_at(&entry.name, at, None, place.map(|(n, _)| n));
+                let told = listed_misfit(entry, host, place.map(|(_, part)| part));
+                let before = app.document().clone();
+                match app.execute(&request) {
+                    Ok(_) => {
+                        assert_eq!(told, None, "{request:?}");
+                        fit += 1;
+                        if app.document() != &before {
+                            edit(&mut app, Command::Undo);
+                        }
+                    }
+                    Err(Error::PresetMisfit { why, .. }) => {
+                        assert_eq!(told, Some(why.to_string().as_str()), "{request:?}");
+                        refused += 1;
+                    }
+                    Err(other) => panic!("{request:?}: {other}"),
+                }
+            }
+        }
+    }
+    assert!(fit > 20 && refused > 20, "{fit} {refused}");
+}
+
+#[test]
+fn a_preset_that_cannot_be_read_says_no_place_and_one_without_its_sound_still_does() {
+    let work = Workspace::new("fits-state");
+    let mut app = work.app();
+    sampled(&work, &mut app);
+    std::fs::remove_dir_all(work.dir.join("library/sounds")).expect("sounds");
+    std::fs::write(work.dir.join("library/presets/broken.aotopreset"), "x").expect("write");
+    let listed = run(&mut app, &Request::PresetList).presets;
+    let entries = listed.and_then(|it| it.presets).expect("a list");
+    let named = |name: &str| entries.iter().find(|it| it.name == name).expect("listed");
+    assert_eq!(named("broken").misfits, []);
+    let tone = named("sampled");
+    assert_eq!(tone.state, PresetState::SoundMissing);
+    assert_eq!(listed_misfit(tone, PresetHost::Track, None), None);
+    assert!(listed_misfit(tone, PresetHost::Master, None).is_some());
 }
 
 #[test]

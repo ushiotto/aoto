@@ -1,4 +1,5 @@
-// 保存の競合と、前の起動が残した作業のダイアログと、進んでいる仕事の、撮る状態。台本は visual/scripts/dialogs.ts。
+// 保存の競合と、前の起動が残した作業のダイアログと、進んでいる仕事と、プリセットの、撮る状態。台本は visual/scripts/dialogs.ts。
+import { PRESET_SHOTS } from "./presetShots";
 import type { Shot } from "./shots";
 
 export const DIALOG_SHOTS: Shot[] = [
@@ -94,4 +95,5 @@ export const DIALOG_SHOTS: Shot[] = [
     script: "demo",
     dialogs: { script: "job", presses: ["やめる"], shows: null },
   },
+  ...PRESET_SHOTS,
 ];

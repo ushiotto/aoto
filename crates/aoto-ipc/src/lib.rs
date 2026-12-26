@@ -70,7 +70,10 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use playhead::{Heard, Playhead, PlayheadChange};
-pub use presets::{LeftSound, PresetDone, PresetEntry, PresetReport, PresetState, SoundUse};
+pub use presets::{
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetState,
+    SoundUse,
+};
 pub use recording::{
     RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate, TakeList,
     TakeResult, UnreadableTake,
@@ -1316,7 +1319,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

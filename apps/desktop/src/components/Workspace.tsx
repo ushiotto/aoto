@@ -3,9 +3,8 @@ import { useMeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import { Desk } from "./Desk";
 import { Footer } from "./Footer";
-import { Mappings } from "./Mappings";
 import { Overlays } from "./Overlays";
-import { Preferences } from "./Preferences";
+import { PrefsPane } from "./PrefsPane";
 import { TopBar } from "./TopBar";
 import { Transport } from "./Transport";
 
@@ -19,7 +18,7 @@ interface Props {
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
-  const { run, runFile, sound: audio, takes } = session;
+  const { run, runFile } = session;
   const meters = useMeterFeed();
   return (
     <>
@@ -29,21 +28,7 @@ export function Workspace({ view, session }: Props) {
 
         <Desk view={view} session={session} meters={meters} />
 
-        {session.preferences && (
-          <Preferences
-            mappings={<Mappings view={view} send={audio.send} run={run} />}
-            audio={session.audio}
-            setAudio={audio.set}
-            restartAudio={audio.restart}
-            showTakes={() => {
-              takes.show(true);
-            }}
-            send={audio.send}
-            close={() => {
-              audio.show(false);
-            }}
-          />
-        )}
+        {session.preferences && <PrefsPane view={view} session={session} />}
 
         <Footer view={view} session={session} meters={meters} />
       </div>

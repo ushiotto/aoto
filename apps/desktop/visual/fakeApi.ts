@@ -128,7 +128,7 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   const [scripted] = current.documentSteps;
   if (!scripted || requestToCli(scripted.request) !== requestToCli(request)) return null;
   // 機能地図では、同じ一覧を何度も開く。
-  if (!(current.lenient && request.op === "take_list")) current.documentSteps.shift();
+  if (!(current.lenient && (request.op === "take_list" || request.op === "preset_list"))) current.documentSteps.shift();
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
   current.view = scripted.view;
   tellJob(current);
@@ -221,6 +221,7 @@ const fake: typeof Api = {
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
   pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
   pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
+  pickFolder: () => Promise.resolve("/Users/demo/Music/shared"),
   confirmDiscard: () => Promise.resolve(true),
 };
 
@@ -240,5 +241,6 @@ export const {
   pickFileToOpen,
   pickFileToSave,
   pickAudioFile,
+  pickFolder,
   confirmDiscard,
 } = fake;

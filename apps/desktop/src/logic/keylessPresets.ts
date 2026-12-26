@@ -1,0 +1,28 @@
+// キーの無い操作のうち、利用者のライブラリ (プリセット) のもの (src/logic/keyless.ts の続き)。
+import { request } from "./keyPress";
+
+export const PRESETS = [
+  request(
+    "presets_open",
+    "チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄)",
+    ["preset_list"],
+    "aoto --live preset-list",
+  ),
+  request(
+    "preset_load",
+    "プリセットを、チェーンかデバイスに当てる (Undo 1 回で戻る)",
+    ["preset_load"],
+    "aoto --live preset-load [--replaces <DEVICE>] <NAME> <TRACK>",
+  ),
+  request(
+    "preset_save",
+    "いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから)",
+    ["preset_save"],
+    "aoto --live preset-save [--device <DEVICE>] [--overwrite] <NAME> <TRACK>",
+  ),
+  request("preset_rename", "プリセットの名前を変える", ["preset_rename"], "aoto --live preset-rename <FROM> <TO>"),
+  request("preset_delete", "プリセットを消す (尋ねてから)", ["preset_delete"], "aoto --live preset-delete <NAME>"),
+  request("library_open", "ライブラリのフォルダを見せる", ["preset_list"], "aoto --live preset-list"),
+  request("library_choose", "ライブラリのフォルダを選ぶ", ["library_set"], "aoto --live library-set <FOLDER>"),
+  request("library_reset", "ライブラリのフォルダを、既定に戻す", ["library_set"], "aoto --live library-set"),
+] as const;

@@ -1,5 +1,5 @@
 // 画面全体のテストの、アプリ役の状態と、依頼への答え方 (使うのは src/test/appHarness.tsx)。
-import type { AudioReport, Refusal, Request, TakeList, View } from "../types";
+import type { AudioReport, PresetReport, Refusal, Request, TakeList, View } from "../types";
 import type { Outcome } from "../logic/refusal";
 import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
@@ -9,6 +9,9 @@ import { outlineOf } from "./samplerFixture";
 export type Answer = Partial<View> | Refusal;
 export type Answering = (request: Request, current: View) => Answer;
 
+/** 何も入っていないライブラリ。 */
+export const NO_PRESETS: PresetReport = { folder: "/Users/me/Music/aoto", presets: [] };
+
 /** アプリ役の状態。 */
 export const app: {
   current: View;
@@ -16,12 +19,15 @@ export const app: {
   answering: Answering;
   unlisted: Refusal | null;
   takes: TakeList | Refusal;
+  /** ライブラリの一覧の答え。 */
+  library: PresetReport | Refusal;
 } = {
   current: view(),
   audio: audioReport(),
   answering: () => ({}),
   unlisted: null,
   takes: { takes: [], unreadable: [], bytes: 0 },
+  library: NO_PRESETS,
 };
 
 /** 読むだけの依頼 (何も変えない)。 */
@@ -31,6 +37,7 @@ export const isRead = (request: Request) =>
   request.op === "audio_status" ||
   request.op === "audio_devices" ||
   request.op === "take_list" ||
+  request.op === "preset_list" ||
   request.op === "sample_outline";
 
 export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
@@ -61,6 +68,10 @@ export function answerTo(request: Request): Outcome {
     return "kind" in app.takes
       ? { ok: false, refusal: app.takes }
       : { ok: true, view: { ...app.current, takes: app.takes } };
+  if (request.op === "preset_list")
+    return "kind" in app.library
+      ? { ok: false, refusal: app.library }
+      : { ok: true, view: { ...app.current, presets: app.library } };
   const answer = app.answering(request, app.current);
   if (isRefusal(answer)) return { ok: false, refusal: answer };
   // 調べるだけの依頼は、通し番号を進めない。

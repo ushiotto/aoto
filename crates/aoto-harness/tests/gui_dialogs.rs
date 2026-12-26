@@ -1,6 +1,6 @@
 //! 画面のスクリーンショット (apps/desktop/visual) が使う、文書の台本を、実際の `aoto_app::App` から作る。
 //!
-//! 録音の画面は `gui_dialogs/recording.rs`。
+//! 録音の画面は `gui_dialogs/recording.rs`、プリセットの欄は `gui_dialogs/presets.rs`。
 //!
 //! 保存の競合と、前の起動が残した作業のダイアログは、ファイルを扱うアプリの答えで決まる。その答え (断りにある版の指紋、
 //! 並ぶ作業) を手で書かず、ここで本物のアプリを一時フォルダで動かして出す。毎回変わるもの (起動の名前、一時フォルダの場所、
@@ -20,6 +20,8 @@ use aoto_file::{Belief, Identify};
 use aoto_ipc::{Expected, FileIdentity, Request, SampleStatus, View};
 use serde_json::{json, Value};
 
+#[path = "gui_dialogs/presets.rs"]
+mod presets;
 #[path = "gui_dialogs/recording.rs"]
 mod recording;
 
@@ -619,6 +621,7 @@ fn text() -> String {
         .iter()
         .chain(&samplers())
         .chain(&recording::scripts())
+        .chain(&presets::scripts())
         .map(|(name, script)| format!("  {name}: {script},\n"))
         .collect();
     format!(

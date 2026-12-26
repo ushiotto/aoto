@@ -32,6 +32,8 @@ const FOLD = "トラックの音作りのつまみ";
 export const INPUT_PANEL = ".prefs-faces ~ :is(label, .prefs-value)";
 /** 音声の設定の欄の、録音のずらしの欄。 */
 const OFFSET = ".prefs-value";
+/** 音声の設定の欄の、ライブラリのフォルダの面。 */
+const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
@@ -166,6 +168,7 @@ async function restore(page: Page) {
       MIDI_PANEL,
       MAP_PANEL,
       OFFSET,
+      LIBRARY,
       FOLDED,
     ],
   );
@@ -181,7 +184,7 @@ async function restore(page: Page) {
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
   else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
-  if (!hidden.includes(MIDI_PANEL) || !hidden.includes(MAP_PANEL) || !hidden.includes(OFFSET))
+  if ([MIDI_PANEL, MAP_PANEL, OFFSET, LIBRARY].some((face) => !hidden.includes(face)))
     await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (!hidden.includes(FOLDED)) await page.getByRole("button", { name: FOLD, exact: true }).click();
   if (hidden.includes(".prefs")) await page.getByRole("button", { name: PREFERENCES, exact: true }).click();

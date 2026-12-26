@@ -61,7 +61,9 @@ pub const LEGACY_CHAIN: [DeviceKind; 5] = [
 ];
 
 /// チェーンの 3 つの部分。並びは、この順。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
 pub enum ChainPart {
     /// ノートを加工するデバイス (音源の前)。
     Notes,

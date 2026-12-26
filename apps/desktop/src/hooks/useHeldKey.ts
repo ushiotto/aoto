@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import { isAnother, pressesButtons, type PressedOn } from "../logic/heldKey";
+import { isAnother, pressesButtons, repeats, type PressedOn } from "../logic/heldKey";
 
 /** ボタンを押すキーなら、いまその下にあるボタンと操作。 */
 function pressedOn({ key, target }: KeyboardEvent): PressedOn<HTMLElement> | null {
@@ -15,7 +15,7 @@ export function useHeldKey() {
   const held = useRef<PressedOn<HTMLElement> | null>(null);
   const down = useCallback((event: KeyboardEvent): boolean => {
     const now = pressedOn(event);
-    if (event.repeat) return now === null || !isAnother(held.current, now);
+    if (event.repeat) return now === null || (repeats(now.operation) && !isAnother(held.current, now));
     held.current = now;
     return true;
   }, []);

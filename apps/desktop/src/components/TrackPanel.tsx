@@ -1,23 +1,13 @@
-import type { AssetActions } from "../hooks/useAssets";
+import type { ComponentProps } from "react";
 import { type MeterFeed, useMeter } from "../hooks/useMeters";
-import type { Grasp } from "../hooks/useTurn";
-import type { Action } from "../logic/action";
 import type { ChainHost } from "../logic/host";
 import { keyArea } from "../logic/keyFocus";
-import type { AudioStatus, View } from "../types";
-import { ChainFace } from "./ChainFace";
+import { DevicesFace } from "./DevicesFace";
 import { OpButton } from "./OpButton";
 import { RoutingFace } from "./RoutingFace";
 
-interface Props {
-  view: View;
-  host: ChainHost;
+interface Props extends ComponentProps<typeof DevicesFace> {
   face: PanelFace;
-  audio: AudioStatus | null;
-  assets: AssetActions;
-  meters: MeterFeed;
-  run: (action: Action) => void;
-  grasp: Grasp;
   /** 面を替える (null なら、欄を閉じる)。 */
   show: (face: PanelFace | null) => void;
 }
@@ -33,7 +23,8 @@ type PanelFace = (typeof FACES)[number]["face"];
  * 行き先の面はない。
  * 画面の右に置く: 窓が低いとき、下にはピアノロールと分け合う高さが残らない。
  */
-export function TrackPanel({ view, host, face: chosen, audio, assets, meters, run, grasp, show }: Props) {
+export function TrackPanel({ face: chosen, show, ...devices }: Props) {
+  const { view, host, meters, run, grasp } = devices;
   const track = view.project.tracks.find(({ id }) => id === host.id);
   const face = track ? chosen : "devices";
   const faces = track ? FACES : [];
@@ -72,7 +63,7 @@ export function TrackPanel({ view, host, face: chosen, audio, assets, meters, ru
         </OpButton>
       </div>
       {face === "devices" || !track ? (
-        <ChainFace view={view} host={host} audio={audio} meters={meters} assets={assets} run={run} grasp={grasp} />
+        <DevicesFace {...devices} />
       ) : (
         <RoutingFace view={view} track={track} run={run} grasp={grasp} />
       )}
@@ -86,7 +77,7 @@ const OUTPUTS = {
 } as const;
 
 /** このトラック (かマスター) の音の、0 dB を超えたサンプルの数 (直近 0.4 秒)。止めはしないので、数で知らせる。 */
-function OverCount({ host, meters }: Pick<Props, "host" | "meters">) {
+function OverCount({ host, meters }: { host: ChainHost; meters: MeterFeed }) {
   const { samplesOver } = useMeter(meters, host.id);
   return (
     <span
