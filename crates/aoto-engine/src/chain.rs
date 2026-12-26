@@ -1476,7 +1476,7 @@ impl Chain {
         }
         let moved = self.reorders(old);
         let pushed = moved && old.is_heard();
-        ceiling::follow(&mut self.slots, &old.slots, pushed, self.rate);
+        ceiling::follow(&mut self.slots, old, pushed, self.rate);
         // ここまでに、鳴っているデバイスがあるか: なければ、新しく現れたデバイスには無音しか入らないので、つなぐものがない。
         let mut sounding = old.rung.is_none();
         for slot in &mut self.slots {
@@ -1513,7 +1513,7 @@ impl Chain {
     /// いまの並びが、鳴っている音を決めているか。まだ待たれていて聞こえていないなら、並べ替えたときに飛ばしてよい。
     fn is_heard(&self) -> bool {
         let last = self.layers.iter().rfind(|layer| layer.sounds());
-        last.is_none_or(|last| last.wait == 0)
+        last.is_none_or(|last| last.wait == 0) || ceiling::is_holding(&self.slots)
     }
 
     /// 続けているデバイスの順が、`old` と違うか。
@@ -1688,6 +1688,7 @@ impl Chain {
             input.copy_from_slice(now);
             // いちばん古い並びから順に、次の並びへつないでいく。
             let mut before: Option<&mut Layer> = None;
+            let mut governed = true;
             for layer in self.layers.iter_mut().filter(|layer| layer.sounds()) {
                 other.copy_from_slice(input);
                 pass(&mut layer.slots, around.later(done), self.rate, other);
@@ -1695,7 +1696,7 @@ impl Chain {
                     Some(before) => {
                         ceiling::hold(&mut layer.slots, heard);
                         before.blend(heard, other);
-                        ceiling::finish(&layer.slots, heard);
+                        governed = ceiling::finish(&layer.slots, governed, heard);
                     }
                     None => heard.copy_from_slice(other),
                 }
@@ -1705,7 +1706,7 @@ impl Chain {
             if let Some(before) = before {
                 ceiling::hold(&mut self.slots, heard);
                 before.blend(heard, now);
-                ceiling::finish(&self.slots, heard);
+                ceiling::finish(&self.slots, governed, heard);
             }
             now.copy_from_slice(heard);
             done += run;

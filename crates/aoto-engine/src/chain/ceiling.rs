@@ -60,25 +60,35 @@ fn last_limiter(slots: &[DeviceSlot]) -> Option<usize> {
     matches!(slot.unit, Unit::Limiter(_)).then_some(last)
 }
 
-/// `at` より後ろのデバイスが、いま、どれも音に触っていないか。
+/// `at` より後ろのデバイスが、いま、どれも音に触っていないか。通したことのないまま抜いているものも、触らない。
 fn is_clear_after(slots: &[DeviceSlot], at: usize) -> bool {
     let mut after = slots.iter().skip(at + 1);
-    after.all(|slot| slot.is_gone() || (is_absent(slot) && !slot.leaving && slot.is_shut()))
+    after.all(|slot| slot.is_gone() || (slot.plan.delay == 0 && slot.is_shut()))
 }
 
 /// 計画の取り替え: `slots` (いまの並び) のリミッターごとの [`Grip`] を決める。`pushed` なら、`old` の並びは、前の並びとして鳴り続ける。
 /// `old` の中身を入れ替える前に呼ぶ。
-pub(super) fn follow(slots: &mut [DeviceSlot], old: &[DeviceSlot], pushed: bool, rate: SampleRate) {
+pub(super) fn follow(slots: &mut [DeviceSlot], old: &Chain, pushed: bool, rate: SampleRate) {
+    let sounding = old.layers.iter().filter(|layer| layer.sounds());
+    // いちばん古い並びには、その前がない ([`Chain::cross`] と同じ)。
+    let below = sounding
+        .skip(1)
+        .fold(true, |below, layer| governor(&layer.slots, below).is_some());
+    let governed = governor(&old.slots, below).is_some();
+    let old = old.slots.as_slice();
     let last = last_limiter(slots);
-    let was_last = last_limiter(old).filter(|at| is_clear_after(old, *at));
+    let was_last = last_limiter(old);
+    let was_clear = was_last.is_some_and(|at| is_clear_after(old, at));
     for (at, slot) in slots.iter_mut().enumerate() {
         let is_last = Some(at) == last;
         let going = old.iter().enumerate().find(|(_, old)| slot.is_of(old));
         slot.grip = match going.filter(|(_, old)| !old.is_gone() && !old.resting) {
             None => Grip::fresh(is_last),
             Some((before, _)) if pushed => {
-                let kept = is_last && was_last == Some(before);
-                let share = Smoothed::at(0.0);
+                let stays = is_last && was_last == Some(before);
+                // うしろのデバイスが消えきっていなくても、つないだ音を収めきっていたなら ([`finish`])、そのまま収め続けて段にならない。
+                let share = Smoothed::at(if stays && governed { 1.0 } else { 0.0 });
+                let kept = stays && was_clear;
                 Grip::go_on(Grip { kept, share }, is_last, rate)
             }
             Some((_, old)) => Grip::go_on(old.grip, is_last, rate),
@@ -116,6 +126,11 @@ fn is_moving(slots: &[DeviceSlot]) -> bool {
     limiters(slots).any(|slot| slot.moving() || slot.grip.share.ramping())
 }
 
+/// まだ聞こえていない並びでも、いま鳴っている音を収めているか。そういう並びを飛ばすと、抜いたリミッターが急に離れて、段になる。
+pub(super) fn is_holding(slots: &[DeviceSlot]) -> bool {
+    limiters(slots).any(|slot| !slot.grip.kept && slot.grip.share.current() * slot.held() > 0.0)
+}
+
 /// `slots` を通したあとの値で、前の並びの音 `heard` を収める。
 pub(super) fn hold(slots: &mut [DeviceSlot], heard: &mut [Frame]) {
     for slot in slots {
@@ -129,14 +144,22 @@ pub(super) fn hold(slots: &mut [DeviceSlot], heard: &mut [Frame]) {
     }
 }
 
-/// つなぐ計算の丸めで、天井を超えない: 末尾のリミッターが効ききっていれば、つないだ音 `mixed` を天井ちょうどまでに収める。
-pub(super) fn finish(slots: &[DeviceSlot], mixed: &mut [Frame]) {
-    if let Some(slot) = last_limiter(slots).and_then(|at| slots.get(at)) {
-        let governs = slot.grip.kept || slot.grip.share.current() >= 1.0;
-        if governs && slot.held() >= 1.0 {
-            slot.unit.restrain(1.0, mixed);
-        }
+/// `slots` までをつないだ音を収めきっている、末尾のリミッター。`below` は、その前までをつないだ音が、収まりきっているか (前がなければ
+/// `true`): 前の並びの末尾で通っていても ([`Grip::kept`])、もっと前の並びをまだ収め始めている途中なら、収まりきってはいない。
+fn governor(slots: &[DeviceSlot], below: bool) -> Option<&DeviceSlot> {
+    let slot = slots.get(last_limiter(slots)?)?;
+    let held = (slot.grip.kept && below) || slot.grip.share.current() >= 1.0;
+    (held && slot.held() >= 1.0).then_some(slot)
+}
+
+/// つなぐ計算の丸めで、天井を超えない: 末尾のリミッターが収めきっていれば ([`governor`])、つないだ音 `mixed` を天井ちょうどまでに
+/// 収める。収めきっていたかを返す。
+pub(super) fn finish(slots: &[DeviceSlot], below: bool, mixed: &mut [Frame]) -> bool {
+    let governor = governor(slots, below);
+    if let Some(slot) = governor {
+        slot.unit.restrain(1.0, mixed);
     }
+    governor.is_some()
 }
 
 impl Chain {
