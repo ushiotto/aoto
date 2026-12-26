@@ -1,3 +1,4 @@
+import { useDriven } from "../hooks/useDriven";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 
 interface Props<T extends string> {
@@ -13,8 +14,11 @@ interface Props<T extends string> {
 
 /** 種類を選ぶ項目。 */
 export function Choice<T extends string>({ label, value, options, labels, map, onChange }: Props<T>) {
+  const driven = useDriven(map);
   return (
     <select
+      className={driven.classOf()}
+      title={driven.note}
       aria-label={label}
       {...mappable(map)}
       value={value}

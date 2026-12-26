@@ -29,6 +29,14 @@
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
 | フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move` |
+| 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
+| 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
+| 選んだ点を消す | ⌫ / ⌦ | エンベロープの欄 | `aoto --live envelope-remove-point / aoto --live envelope-set / aoto --live envelope-clear` |
+| 次の点を選ぶ | ⌘→ | エンベロープの欄 | — |
+| 前の点を選ぶ | ⌘← | エンベロープの欄 | — |
+| 次の点までを選ぶ | ⇧⌘→ | エンベロープの欄 | — |
+| 前の点までを選ぶ | ⇧⌘← | エンベロープの欄 | — |
+| 点をすべて選ぶ | ⌘A | エンベロープの欄 | — |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -69,6 +77,12 @@
 | ライブラリのフォルダを見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
 | ライブラリのフォルダを選ぶ | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set <FOLDER>` |
 | ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
+| エンベロープの欄を開く・閉じる・先を選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
+| エンベロープの点を足す・動かす (⇧ で細かく) | — | エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす | `aoto --live envelope-set-point / aoto --live envelope-move-point / aoto --live envelope-set` |
+| エンベロープの点を、選んだ点のうしろに足す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point` |
+| 選んだ点の値を打ち込む | — | エンベロープの欄で点を選び、Enter か F2 | `aoto --live envelope-move-point` |
+| 選んだ点から次の点までを、線か段にする | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point / aoto --live envelope-set` |
+| エンベロープを消す (つまみの値に戻る) | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-clear` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

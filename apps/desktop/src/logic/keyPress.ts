@@ -5,18 +5,23 @@
 import type { NoteId, Request, View } from "../types";
 import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
+import type { PickedPoints } from "./lanePicked";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "clip" | "chain" | "dialog";
+export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "chain" | "dialog";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;
 
-/** 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める。 */
-export type LocalOp = "cancel" | "commit" | "edit";
+/**
+ * 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める、並んだものの隣を選ぶ (`extend` は、
+ * そこまでを選ぶ)、すべて選ぶ。
+ */
+export type LocalOp =
+  "cancel" | "commit" | "edit" | "next" | "previous" | "extend_next" | "extend_previous" | "select_all";
 
 /** キーを押したときの、フォーカスの状況。 */
 export interface Focus {
@@ -28,6 +33,8 @@ export interface Focus {
   owner?: Owner | null;
   /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
   params?: readonly KnobParam[];
+  /** エンベロープの欄で選んでいる点。なければ null。 */
+  picked?: PickedPoints | null;
   /** フォーカスのある要素とその外側の部品が、いま引き受ける操作。 */
   local: readonly LocalOp[];
 }

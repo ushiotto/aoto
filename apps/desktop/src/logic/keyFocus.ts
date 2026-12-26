@@ -9,6 +9,8 @@ import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
+import type { PickedPoints } from "./lanePicked";
+import { LOCAL_OPS } from "./localOps";
 import { parseOwner, type Owner } from "./owner";
 
 export const AREA_ATTRIBUTE = "data-key-area";
@@ -103,7 +105,7 @@ export function fieldOf(path: readonly Seen[]): Field {
 }
 
 const isArea = (name: string | null): name is Declarable =>
-  name === "grid" || name === "roll" || name === "clip" || name === "chain" || name === "dialog";
+  name === "grid" || name === "roll" || name === "clip" || name === "lane" || name === "chain" || name === "dialog";
 
 /** つまみになりうる値のすべて。 */
 const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db", ...CLIP_KNOBS];
@@ -118,6 +120,8 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", () => void>> {
   /** Option を押した・放した (途中のドラッグが、移すと写すを替える)。操作ではないので、表には載らない。 */
   option?: (held: boolean) => void;
+  /** 選んでいるエンベロープの点。点を動かすキーは、これを動かす。 */
+  picked?: () => PickedPoints | null;
 }
 
 /** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
@@ -139,13 +143,13 @@ export interface KeyTargets {
   handlerFor: (op: LocalOp, path: readonly string[], modal?: boolean) => (() => void) | null;
   /** `path` の上で、いま引き受けられる操作。 */
   offered: (path: readonly string[], modal?: boolean) => LocalOp[];
+  /** 宣言 `id` の部品が選んでいる点。 */
+  pickedIn: (id: string | null) => PickedPoints | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
   interrupt: () => void;
   /** Option を押した・放した。聞いている部品すべてに知らせる。 */
   option: (held: boolean) => void;
 }
-
-const LOCAL_OPS: readonly LocalOp[] = ["cancel", "commit", "edit"];
 
 export function createKeyTargets(): KeyTargets {
   /** 宣言した順 (新しいものが後ろ)。 */
@@ -171,6 +175,11 @@ export function createKeyTargets(): KeyTargets {
     },
     handlerFor,
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
+    pickedIn: (id) =>
+      declared
+        .find((entry) => entry.id === id)
+        ?.handlers()
+        .picked?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
     },
@@ -189,7 +198,11 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
  * `modal` は、ダイアログが出ているか: 出ているあいだは、フォーカスがどこにあっても、場所は「ダイアログ」
  * (うしろの画面のキーは、どれも効かない)。
  */
-export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<KeyTargets, "offered">): Focus {
+export function focusOf(
+  path: readonly Seen[],
+  modal: boolean,
+  targets: Pick<KeyTargets, "offered" | "pickedIn">,
+): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
   return {
@@ -198,6 +211,7 @@ export function focusOf(path: readonly Seen[], modal: boolean, targets: Pick<Key
     note: idIn(path.map((seen) => seen.note)),
     owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
+    picked: targets.pickedIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };
 }

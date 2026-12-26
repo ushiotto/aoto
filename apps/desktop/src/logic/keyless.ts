@@ -3,6 +3,7 @@
 import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
 import { PRESETS } from "./keylessPresets";
+import { LANES } from "./keylessLane";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
 import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
@@ -23,6 +24,7 @@ export const KEYLESS = [
   ...SOUNDS,
   ...RECORDING,
   ...PRESETS,
+  ...LANES,
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
   button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
