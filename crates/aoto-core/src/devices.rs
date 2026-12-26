@@ -1,10 +1,13 @@
-//! トラックのデバイスチェーン: 音源 1 つと、そのあとに並ぶエフェクト。
+//! トラックのデバイスチェーン: ノートを加工するデバイス、音源 1 つ、音を加工するデバイス (エフェクト)。
 //!
 //! # チェーンの決まり
 //!
-//! - 先頭 (位置 1) は音源 ([`DeviceKind::Instrument`]) で、ちょうど 1 つ。挿せない・消せない・動かせない・バイパスできない。
-//!   リターンとグループ ([`crate::TrackRole`]) のチェーンには音源がなく、位置 1 からエフェクト。
-//! - 残りはエフェクト。同じ種類をいくつ並べてもよい。音は並び順に通る。
+//! - チェーンは 3 つの部分 ([`ChainPart`]) が、この順に並ぶ: ノートを加工するデバイス → 音源 → エフェクト。どの種類がどの部分かは
+//!   [`DeviceKind::part`] が決め、並びを崩す挿入・移動・ファイルは断る ([`check_order`] が、ただ 1 つの判定)。
+//! - 音源 ([`DeviceKind::Instrument`]) は、ちょうど 1 つ。挿せない・消せない・動かせない・バイパスできない。位置は、前にある
+//!   ノートのデバイスの数だけ後ろになる (なければ 1)。
+//! - リターンとグループ ([`crate::TrackRole`]) のチェーンには、音源もノートのデバイスもなく、位置 1 からエフェクト。
+//! - 同じ種類をいくつ並べてもよい。ノートも音も、並び順に通る。
 //! - 1 トラックに [`MAX_DEVICES_PER_TRACK`] 個まで。超える挿入は、型のあるエラー ([`ChainError::Full`]) で断る。
 //!   エンジンの状態の置き場は、いまチェーンにあるデバイスのぶんだけを、制御側が計画と一緒に確保する。
 //!
@@ -35,7 +38,7 @@ use crate::routing::TrackRole;
 /// (`aoto-engine` の `plan`) は、どれもこの定数 (と、そこから音源を除いた [`MAX_EFFECTS_PER_TRACK`]) から決まる。
 pub const MAX_DEVICES_PER_TRACK: usize = 16;
 
-/// 1 トラックに置けるエフェクトの数の上限 (チェーンから、先頭の音源を除いた数)。
+/// 1 トラックに置ける、音源のほかのデバイスの数の上限 (ノートのデバイスとエフェクトの合計)。
 pub const MAX_EFFECTS_PER_TRACK: usize = MAX_DEVICES_PER_TRACK - 1;
 
 /// プロジェクト全体に置ける、長い履歴を持つデバイス ([`DeviceKind::keeps_history`]) の数の上限。
@@ -53,6 +56,17 @@ pub const LEGACY_CHAIN: [DeviceKind; 5] = [
     DeviceKind::Filter,
     DeviceKind::Gain,
 ];
+
+/// チェーンの 3 つの部分。並びは、この順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChainPart {
+    /// ノートを加工するデバイス (音源の前)。
+    Notes,
+    /// 音源 (ちょうど 1 つ)。
+    Instrument,
+    /// 音を加工するデバイス (音源の後ろ)。
+    Audio,
+}
 
 /// デバイスの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -138,6 +152,24 @@ impl DeviceKind {
             Self::Reverb => ReverbSettings::PARAMS,
             Self::Compressor => CompressorSettings::PARAMS,
             Self::Limiter => LimiterSettings::PARAMS,
+        }
+    }
+
+    /// チェーンのどの部分に入るか。
+    #[must_use]
+    pub const fn part(self) -> ChainPart {
+        match self {
+            Self::Instrument => ChainPart::Instrument,
+            Self::Drive
+            | Self::Crush
+            | Self::Filter
+            | Self::Gain
+            | Self::Eq
+            | Self::Saturator
+            | Self::Delay
+            | Self::Reverb
+            | Self::Compressor
+            | Self::Limiter => ChainPart::Audio,
         }
     }
 
@@ -634,14 +666,14 @@ impl Device {
 /// チェーンの決まりに反する操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ChainError {
-    /// 音源 (位置 1) を、挿す・消す・動かす・バイパスする操作。
+    /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(
-        "the instrument is always the first device of a track: it cannot be inserted, removed, moved or bypassed \
-         (choose the sound with device-set-param <track> 1 instrument <saw|kick|hat>)"
+        "a track always has exactly one instrument: it cannot be inserted, removed, moved or bypassed \
+         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler>)"
     )]
     InstrumentIsFixed,
     #[error(
-        "a chain holds at most {MAX_EFFECTS_PER_TRACK} effects ({MAX_DEVICES_PER_TRACK} devices with the instrument of a track): \
+        "a chain holds at most {MAX_EFFECTS_PER_TRACK} note devices and effects ({MAX_DEVICES_PER_TRACK} devices with the instrument of a track): \
          remove a device before inserting another"
     )]
     Full,
@@ -653,16 +685,31 @@ pub enum ChainError {
     TooManyHistories,
     /// エフェクトを置けない位置。`first` から `last` までが、いま置ける位置。
     #[error(
-        "an effect goes at position {first} to {last}, found {position} (position 1 of a track is the instrument)"
+        "an effect goes at position {first} to {last}, found {position} (the effects of a track come after its instrument)"
     )]
     NoSuchPosition {
         position: usize,
         first: usize,
         last: usize,
     },
-    /// チェーンが、音源から始まっていない (ファイルや履歴から来たトラック)。
-    #[error("a device chain starts with exactly one instrument")]
+    /// ノートのデバイスを置けない位置。`first` から `last` までが、いま置ける位置。
+    #[error(
+        "a note device goes at position {first} to {last}, found {position} (note devices come before the instrument)"
+    )]
+    NoSuchNotePosition {
+        position: usize,
+        first: usize,
+        last: usize,
+    },
+    /// リターンかグループに、ノートのデバイス。
+    #[error("only a track plays notes: a return or a group has no place for a note device")]
+    NoPlaceForNotes,
+    /// トラックのチェーンに、音源がない (ファイルや履歴から来たトラック)。
+    #[error("the device chain of a track has exactly one instrument, not bypassed")]
     NoInstrument,
+    /// 3 つの部分の順に並んでいない (ファイルや履歴から来たトラック)。
+    #[error("a device chain is note devices, then the instrument, then effects")]
+    OutOfOrder,
     /// リターンかグループのチェーンに、音源がある (ファイルや履歴から来たもの)。
     #[error("only a track has an instrument, not a return or a group")]
     NoPlaceForInstrument,
@@ -687,38 +734,120 @@ pub(crate) fn check_histories<'a>(
     Ok(())
 }
 
+/// `devices` のうち、`part` のデバイスが入れる位置 (0 始まり。`first` から `last` まで)。`devices` は、入れるデバイスを除いた並び。
+/// 音源は動かせず、リターンとグループにはノートのデバイスの場所がない。
+///
+/// # Errors
+///
+/// 上の 2 つのどちらか。
+pub(crate) fn places(
+    role: TrackRole,
+    devices: &[Device],
+    part: ChainPart,
+) -> Result<(usize, usize), ChainError> {
+    let before = |part: ChainPart| devices.partition_point(|own| own.kind().part() < part);
+    match part {
+        ChainPart::Instrument => Err(ChainError::InstrumentIsFixed),
+        ChainPart::Notes if !role.has_clips() => Err(ChainError::NoPlaceForNotes),
+        ChainPart::Notes => Ok((0, before(ChainPart::Instrument))),
+        ChainPart::Audio => Ok((before(ChainPart::Audio), devices.len())),
+    }
+}
+
+/// `kind` のデバイスを、`devices` (そのデバイスを除いた並び) の位置 `position` (1 始まり) に入れてよいか。
+///
+/// # Errors
+///
+/// 入れると並びが崩れるとき、位置がないとき。
+pub(crate) fn check_place(
+    role: TrackRole,
+    devices: &[Device],
+    kind: DeviceKind,
+    position: usize,
+) -> Result<(), ChainError> {
+    let part = kind.part();
+    let (first, last) = places(role, devices, part)?;
+    let (first, last) = (first + 1, last + 1);
+    if (first..=last).contains(&position) {
+        return Ok(());
+    }
+    Err(match part {
+        ChainPart::Notes => ChainError::NoSuchNotePosition {
+            position,
+            first,
+            last,
+        },
+        ChainPart::Instrument | ChainPart::Audio => ChainError::NoSuchPosition {
+            position,
+            first,
+            last,
+        },
+    })
+}
+
+/// もう 1 つ挿せるか。
+///
+/// # Errors
+///
+/// 上限 ([`MAX_EFFECTS_PER_TRACK`]) まであるとき。
+pub(crate) fn check_room(devices: &[Device]) -> Result<(), ChainError> {
+    let fixed = devices
+        .iter()
+        .filter(|own| own.kind() == DeviceKind::Instrument);
+    if devices.len() - fixed.count() >= MAX_EFFECTS_PER_TRACK {
+        return Err(ChainError::Full);
+    }
+    Ok(())
+}
+
+/// 並びが、チェーンの決まり (モジュール先頭) どおりか。
+///
+/// # Errors
+///
+/// 決まりに反するとき。場所は、はじめて反したデバイスの番号 (1 始まり)。
+pub(crate) fn check_order(role: TrackRole, devices: &[Device]) -> Result<(), (usize, ChainError)> {
+    let mut instruments = 0;
+    let mut reached = ChainPart::Notes;
+    for (number, device) in (1..).zip(devices) {
+        let part = device.kind().part();
+        let error = match part {
+            ChainPart::Instrument if !role.has_clips() => Some(ChainError::NoPlaceForInstrument),
+            ChainPart::Notes if !role.has_clips() => Some(ChainError::NoPlaceForNotes),
+            ChainPart::Instrument if device.bypassed => Some(ChainError::NoInstrument),
+            ChainPart::Instrument if instruments > 0 => Some(ChainError::InstrumentIsFixed),
+            _ if part < reached => Some(ChainError::OutOfOrder),
+            ChainPart::Audio if role.has_clips() && instruments == 0 => {
+                Some(ChainError::NoInstrument)
+            }
+            _ => None,
+        };
+        if let Some(error) = error {
+            return Err((number, error));
+        }
+        instruments += usize::from(part == ChainPart::Instrument);
+        reached = part;
+    }
+    if role.has_clips() && instruments == 0 {
+        return Err((devices.len().max(1), ChainError::NoInstrument));
+    }
+    let most = MAX_EFFECTS_PER_TRACK + instruments;
+    if devices.len() > most {
+        return Err((most + 1, ChainError::Full));
+    }
+    Ok(())
+}
+
 /// チェーン全体が決まりどおりか (コマンドを通らずに来たトラックのためのもの)。
 ///
 /// # Errors
 ///
-/// 音源から始まっていない、音源が 2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
+/// 並びが崩れている、音源がない・2 つある、多すぎる、値が範囲の外、のどれか。場所は、デバイスの番号 (1 始まり)。
 pub(crate) fn check_chain(role: TrackRole, devices: &[Device]) -> Result<(), (usize, String)> {
-    let effects = if role.has_clips() {
-        let first = devices.first();
-        if first.is_none_or(|first| first.kind() != DeviceKind::Instrument || first.bypassed) {
-            return Err((1, ChainError::NoInstrument.to_string()));
-        }
-        devices.get(1..).unwrap_or_default()
-    } else {
-        devices
-    };
-    let skipped = devices.len() - effects.len();
-    if effects.len() > MAX_EFFECTS_PER_TRACK {
-        let extra = skipped + MAX_EFFECTS_PER_TRACK + 1;
-        return Err((extra, ChainError::Full.to_string()));
-    }
+    check_order(role, devices).map_err(|(number, error)| (number, error.to_string()))?;
     for (index, device) in devices.iter().enumerate() {
         if let Err(error) = device.settings.check() {
             return Err((index + 1, error.to_string()));
         }
     }
-    let mut kinds = effects.iter().map(Device::kind);
-    match kinds.position(|kind| kind == DeviceKind::Instrument) {
-        Some(index) if role.has_clips() => Err((
-            skipped + index + 1,
-            ChainError::InstrumentIsFixed.to_string(),
-        )),
-        Some(index) => Err((index + 1, ChainError::NoPlaceForInstrument.to_string())),
-        None => Ok(()),
-    }
+    Ok(())
 }

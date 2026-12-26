@@ -61,7 +61,7 @@ use std::sync::Arc;
 
 use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSource};
 use crate::command::CommandError;
-use crate::devices::{ChainError, Device, DeviceKind, DeviceSettings, MAX_EFFECTS_PER_TRACK};
+use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
 use crate::ids::{AssetId, DeviceId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, Mapping};
@@ -505,15 +505,11 @@ fn insert_device(
     value: &Device,
 ) -> Result<(), CommandError> {
     let target = track_at(project, track)?;
-    let first = target.first_effect();
+    let role = target.role;
     let chain = &mut target.devices;
     let index = insertion(device, chain.len(), "device")?;
-    if index < first || value.kind() == DeviceKind::Instrument {
-        return Err(ChainError::InstrumentIsFixed.into());
-    }
-    if chain.len() >= first + MAX_EFFECTS_PER_TRACK {
-        return Err(ChainError::Full.into());
-    }
+    check_place(role, chain, value.kind(), device)?;
+    check_room(chain)?;
     value.settings.check()?;
     chain.insert(index, *value);
     let remove = |project: &mut Project| {
@@ -556,10 +552,17 @@ fn move_device(
     from: usize,
     to: usize,
 ) -> Result<(), CommandError> {
-    let chain = &mut track_at(project, track)?.devices;
-    let (from, to) = (effect_at(chain, track, from)?, effect_at(chain, track, to)?);
+    let target = track_at(project, track)?;
+    let role = target.role;
+    let chain = &mut target.devices;
+    let from = effect_at(chain, track, from)?;
+    let index = position(to, chain.len(), &format!("device of track {track},"))?;
     let moved = chain.remove(from);
-    chain.insert(to, moved);
+    if let Err(error) = check_place(role, chain, moved.kind(), to) {
+        chain.insert(from, moved);
+        return Err(error.into());
+    }
+    chain.insert(index, moved);
     Ok(())
 }
 

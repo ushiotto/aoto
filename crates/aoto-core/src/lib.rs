@@ -33,9 +33,9 @@ pub use assets::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings,
-    LimiterSettings, ReverbSettings, SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
-    MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
+    ChainError, ChainPart, CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings,
+    EqSettings, LimiterSettings, ReverbSettings, SamplerSettings, LEGACY_CHAIN,
+    MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};

@@ -19,6 +19,7 @@ pub mod launch;
 pub mod live;
 pub mod meters;
 mod metronome;
+mod notes;
 pub mod plan;
 pub mod route;
 pub mod scheduler;

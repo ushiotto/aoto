@@ -54,13 +54,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, DeviceId, FollowAction, Generation, LaunchAction, LaunchQuantize,
-    Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS,
+    Beats, Bpm, ChainPart, Clip, ClipId, DeviceId, FollowAction, Generation, LaunchAction,
+    LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
 use crate::strip::StripPlan;
 
@@ -594,16 +595,19 @@ impl ClipPlan {
     }
 }
 
-/// トラック 1 つの音源と、エフェクトの並び、起動の依頼。
+/// トラック 1 つのチェーンの 3 つの部分 (ノートの加工、音源、音の加工) と、起動の依頼。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TrackPlan {
     pub(crate) id: TrackId,
+    /// 音源の前: ノートの加工 ([`crate::notes`])。
+    pub(crate) notes: NoteChain,
+    /// 音源。
     pub(crate) source: Source,
     /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
     pub(crate) armed: bool,
     /// 最後に録音の対象から外れたときの世代 (`aoto_core::Runtime::disarmed_at`)。当てた世代がこれより小さければ、弾いた音を離す。
     pub(crate) disarmed: u64,
-    /// 音源のあとに並ぶエフェクト (チェーンの順。[`MAX_EFFECTS`] 個まで)。
+    /// 音源の後ろ: 音の加工 (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
     pub(crate) strip: StripPlan,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
@@ -1184,6 +1188,7 @@ impl Planner {
             .map(|(track, heard, edges, delays)| TrackPlan {
                 edges,
                 id: track.id,
+                notes: NoteChain::of(track.part(ChainPart::Notes)),
                 source: Source::of(project, track, samples, self.rate),
                 armed: track.strip.armed,
                 disarmed: runtime.disarmed_at(track.id),
@@ -1191,7 +1196,7 @@ impl Planner {
                     .devices
                     .iter()
                     .zip(delays)
-                    .skip(usize::from(track.role.has_clips()))
+                    .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
                     .take(MAX_EFFECTS)
                     .map(|(device, delay)| {
                         let cue = keyed.iter().position(|id| *id == device.id);
