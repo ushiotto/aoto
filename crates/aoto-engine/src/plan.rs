@@ -1264,7 +1264,7 @@ impl Planner {
                 edges,
                 id: track.id,
                 source: Source::of(project, track, samples, self.rate),
-                armed: track.strip.armed,
+                armed: track.plays_notes(),
                 disarmed: runtime.disarmed_at(track.id),
                 effects: track
                     .devices

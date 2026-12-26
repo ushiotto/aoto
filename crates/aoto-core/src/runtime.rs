@@ -205,9 +205,9 @@ impl Before {
     }
 }
 
-/// 録音の対象のトラック。
+/// 弾いた音の行き先のトラック。
 fn armed_of(project: &Project) -> impl Iterator<Item = TrackId> + '_ {
-    let armed = project.tracks.iter().filter(|track| track.strip.armed);
+    let armed = project.tracks.iter().filter(|track| track.plays_notes());
     armed.map(|track| track.id)
 }
 
