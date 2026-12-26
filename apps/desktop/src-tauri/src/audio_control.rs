@@ -480,8 +480,8 @@ pub struct Controller {
     inputs: Inputs,
     /// 入力の音を聞くよう頼まれた文書。
     listening: Option<Generation>,
-    /// 聞くのをやめた理由。頼み直されるまで残る。
-    deaf: Option<AudioRefusal>,
+    /// 聞くのをやめた理由と、そのときの文書。頼み直されるか、別の文書になるまで残る。
+    deaf: Option<(Generation, AudioRefusal)>,
     /// 最後に知らせた、聞いているかの状態。
     told_monitoring: Monitoring,
     /// 最後に送った計画の遅れ (フレーム)。
@@ -617,7 +617,7 @@ impl Controller {
     /// 入力の音を聞いているか。
     fn monitoring(&self) -> Monitoring {
         let state = match (&self.deaf, self.listening, self.inputs.listening()) {
-            (Some(refusal), _, _) => MonitorState::Failed {
+            (Some((_, refusal)), _, _) => MonitorState::Failed {
                 refusal: refusal.clone(),
             },
             (None, None, _) => MonitorState::Off,
@@ -972,6 +972,7 @@ impl Controller {
         });
         // 別の文書になったら、頼まれていないところへ戻る。
         self.listening = (self.listening).filter(|asked| *asked == document.generation());
+        drop((self.deaf).take_if(|(asked, _)| *asked != document.generation()));
         let rate = live.as_ref().map(|live| live.resolved.config.sample_rate);
         let desk = live.and_then(|live| live.wire.returned.desk());
         let mut strips = document
@@ -991,7 +992,7 @@ impl Controller {
         if let Err(trouble) = heard {
             // 録音が使っていただけなら、録音の結果が言う。
             if self.listening.take().is_some() {
-                self.deaf = Some(trouble);
+                self.deaf = Some((document.generation(), trouble));
             }
         }
         self.tell_monitoring();

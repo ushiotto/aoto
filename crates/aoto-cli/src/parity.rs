@@ -551,6 +551,52 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::TransportStop => ("transport-stop", vec![]),
         Command::TransportToggle => ("transport-toggle", vec![]),
         Command::TransportSeek { position } => ("transport-seek", vec![s(position)]),
+        Command::EnvelopeSet {
+            track,
+            scene,
+            target,
+            points,
+        } => (
+            "envelope-set",
+            [s(track), s(scene), s(target)]
+                .into_iter()
+                .chain(points.iter().map(point_word))
+                .collect(),
+        ),
+        Command::EnvelopeClear {
+            track,
+            scene,
+            target,
+        } => ("envelope-clear", vec![s(track), s(scene), s(target)]),
+        Command::EnvelopeSetPoint {
+            track,
+            scene,
+            target,
+            point,
+        } => (
+            "envelope-set-point",
+            vec![s(track), s(scene), s(target), point_word(point)],
+        ),
+        Command::EnvelopeMovePoint {
+            track,
+            scene,
+            target,
+            point,
+            beat,
+            value,
+        } => (
+            "envelope-move-point",
+            vec![s(track), s(scene), s(target), s(point), s(beat), s(value)],
+        ),
+        Command::EnvelopeRemovePoint {
+            track,
+            scene,
+            target,
+            point,
+        } => (
+            "envelope-remove-point",
+            vec![s(track), s(scene), s(target), s(point)],
+        ),
         Command::MappingAdd { source, target } => ("mapping-add", vec![s(source), s(target)]),
         Command::MappingSetSource { mapping, source } => {
             ("mapping-set-source", vec![s(mapping), s(source)])
@@ -568,6 +614,15 @@ fn command_arguments(command: &Command) -> Vec<String> {
         .chain(separator.then(|| "--".to_owned()))
         .chain(values)
         .collect()
+}
+
+/// エンベロープの点の書き方。線 (書かなければ、線) も書く。
+fn point_word(point: &aoto_core::EnvelopePoint) -> String {
+    let shape = match point.shape {
+        aoto_core::PointShape::Hold => "hold",
+        aoto_core::PointShape::Linear => "linear",
+    };
+    format!("{}:{}:{shape}", point.beat, point.value)
 }
 
 /// 音声デバイスを持つ側の代わり。設定を覚えるだけで、デバイスは開かない (アプリ本体のものは `apps/desktop/src-tauri`)。
@@ -1009,6 +1064,8 @@ fn saved_part(output: &str) -> serde_json::Value {
         "asset_help",
         "asset_folder",
         "runtime",
+        // エンベロープが動かしている値は、鳴っているあいだだけある。
+        "driven",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
         "document",
@@ -1225,7 +1282,7 @@ impl Rig {
                 Ok(serde_json::to_string_pretty(&answer.audio).expect("json"))
             }
             Response::Ok(answer) => {
-                let shown = Shown::from(*answer);
+                let shown = Answered::of(Shown::from(*answer));
                 let output = serde_json::to_string_pretty(&shown).expect("json");
                 Ok(neutral(&self.direct_side, &output, direct_document))
             }
@@ -2068,6 +2125,10 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::AudioTrackAdd {
             name: "Loops".to_owned(),
         }),
+        ok(Command::TrackSetMonitor {
+            track: loops,
+            monitor: aoto_core::Monitor::Auto,
+        }),
         ok(Command::ClipSetAudio {
             track: loops,
             scene: 1.into(),
@@ -2184,6 +2245,34 @@ fn table() -> Vec<(Request, bool)> {
             chance_b: 0,
         }),
         ok(Command::ClipClearFollow { track, scene: clip }),
+        ok(envelope_set("track_mix/volume_db", "0:-12 2:0:hold 9:-3")),
+        no(envelope_set("track_mix/volume_db", "2:0 1:0")),
+        no(envelope_set("device_param/1/instrument", "0:kick:hold")),
+        ok(Command::EnvelopeSetPoint {
+            track,
+            scene: clip,
+            target: "track_mix/pan".parse().expect("target"),
+            point: "1:-0.5".parse().expect("point"),
+        }),
+        ok(Command::EnvelopeMovePoint {
+            track,
+            scene: clip,
+            target: "track_mix/volume_db".parse().expect("target"),
+            point: 1,
+            beat: 3.0,
+            value: aoto_core::ParamValue::Number(-6.0),
+        }),
+        ok(Command::EnvelopeRemovePoint {
+            track,
+            scene: clip,
+            target: "track_mix/volume_db".parse().expect("target"),
+            point: 1,
+        }),
+        ok(Command::EnvelopeClear {
+            track,
+            scene: clip,
+            target: "track_mix/volume_db".parse().expect("target"),
+        }),
         // 下のスロットへ写し、移し、もとへ戻す。下にシーンが無ければ、複製できない。
         no(Command::ClipDuplicate { track, scene: clip }),
         ok(Command::SceneAdd {
@@ -2498,6 +2587,17 @@ fn nowhere() -> aoto_core::AssetSource {
         channels: 2,
         sample_rate: 44_100,
         frames: 14,
+    }
+}
+
+/// トラック 1 の最初のクリップの、エンベロープを置く。
+fn envelope_set(target: &str, points: &str) -> Command {
+    let points = points.split(' ').map(|own| own.parse().expect("point"));
+    Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: target.parse().expect("target"),
+        points: points.collect(),
     }
 }
 

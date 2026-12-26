@@ -1,7 +1,8 @@
 // 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のもの。
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
+import { external } from "./appHarness";
 import { recordingBecomes } from "./recordingHarness";
-import { kept, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
+import { kept, monitored, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
 import { button, dialog, press, shown } from "./screenSteps";
 
 export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
@@ -13,6 +14,12 @@ export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
   "the punch range": async () => {
     await press("パンチの範囲");
     await button("Punch");
+  },
+  "a song that wants to hear the input": async () => {
+    act(() => {
+      external({ project: monitored("in") }, { op: "show" });
+    });
+    await button("入力を聞く");
   },
   "a recording that runs": async () => {
     recordingBecomes({ recording: recording() });

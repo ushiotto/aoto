@@ -1,6 +1,7 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
 import { RECORDING } from "./cliRecording";
+import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
@@ -199,4 +200,5 @@ export const GROUPED_EXAMPLES: Command[] = [
   ...LAUNCH_EXAMPLES,
   ...CLIP_EXAMPLES,
   ...TRANSPORT_EXAMPLES,
+  ...ENVELOPE_EXAMPLES,
 ];

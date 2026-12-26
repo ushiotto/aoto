@@ -14,6 +14,7 @@
 
 pub mod chain;
 pub mod dsp;
+mod envelope;
 pub mod exchange;
 pub mod launch;
 pub mod live;
@@ -39,6 +40,7 @@ use aoto_core::{
 };
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
+use envelope::{Drive, Score};
 use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
@@ -51,7 +53,7 @@ use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
-use strip::{Master, Strip};
+use strip::{Master, Mix, Paces, Strip};
 use timeline::Timeline;
 use transport::{Applied, Jump, Resume, Transport, Turn};
 use voices::{Bus, Census, Pool, Tuning};
@@ -239,16 +241,19 @@ impl Slots {
         plan: &RenderPlan,
         applied: u64,
         now: &Now<'_>,
-        (chains, flows): (&mut [Chain], &mut [Flow]),
+        (chains, flows, scores): (&mut [Chain], &mut [Flow], &mut [Score]),
     ) {
-        let states = chains.iter_mut().zip(flows);
-        for (position, (track, (chain, flow))) in plan.tracks().iter().zip(states).enumerate() {
+        let states = chains.iter_mut().zip(flows.iter_mut().zip(scores));
+        for (position, (track, (chain, (flow, score)))) in
+            plan.tracks().iter().zip(states).enumerate()
+        {
             let index = self.route.get(position).copied().unwrap_or(NO_SLOT);
             let lane = self.lanes.get_mut(index);
             if lane.is_some_and(|lane| lane.adopt(track, applied, now)) {
                 self.silence(|owner| owner == track.id);
                 chain.clear();
                 flow.clear();
+                score.clear();
             }
         }
     }
@@ -495,10 +500,14 @@ pub struct Engine {
     cues: Vec<Cue>,
     /// 同じ計画が持ってきた、トラックごとのノートのデバイスの状態 (計画の並び順。[`stream`])。`chains` と同じに受け渡す。
     flows: Vec<Flow>,
+    /// 同じ計画が持ってきた、トラックごとの、エンベロープの時計 (計画の並び順。[`envelope`])。`chains` と同じに受け渡す。
+    scores: Vec<Score>,
     /// `chains` がどの計画のものか。
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
     tables: Tables,
+    /// ストリップとセンドの、エンベロープの値を追う速さ。
+    paces: Paces,
     /// 止めたトラックの余韻を、どこまで待つか。
     tail: TailBound,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
@@ -555,8 +564,10 @@ impl Engine {
             chains: Vec::new(),
             cues: Vec::new(),
             flows: Vec::new(),
+            scores: Vec::new(),
             housed: None,
             tables: Tables::new(),
+            paces: Paces::new(rate),
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
             keys: Keys::NEW,
@@ -603,6 +614,7 @@ impl Engine {
         self.slots.silence(|_| true);
         self.chains.iter_mut().for_each(Chain::clear);
         self.flows.iter_mut().for_each(Flow::clear);
+        self.scores.iter_mut().for_each(Score::clear);
     }
 
     /// トラックごとの状態をすべて捨てる (何が起動しているかも)。
@@ -610,6 +622,7 @@ impl Engine {
         self.slots.free(|_| true);
         self.chains.iter_mut().for_each(Chain::clear);
         self.flows.iter_mut().for_each(Flow::clear);
+        self.scores.iter_mut().for_each(Score::clear);
     }
 
     /// 鳴っているものがないか (発音も、消えていく発音も、エフェクトの余韻も)。フレームごとの状態だけで決まり、
@@ -629,7 +642,7 @@ impl Engine {
         if self.housed == Some(plan.stamp()) {
             return true;
         }
-        let Some((mut chains, cues, mut flows)) = plan.racks().take() else {
+        let Some((mut chains, cues, mut flows, mut scores)) = plan.racks().take() else {
             return false;
         };
         let index = plan.index();
@@ -642,6 +655,12 @@ impl Engine {
             if let (Some(flow), Some(before)) = (flows.get_mut(own), self.flows.get_mut(before)) {
                 flow.follow(before);
             }
+            if let (Some(score), Some(before)) = (scores.get_mut(own), self.scores.get_mut(before))
+            {
+                if old.is_active() {
+                    score.follow(before);
+                }
+            }
             let place = |id: TrackId| index.place(id).filter(|place| *place > own);
             chain.follow(old, place, |id: DeviceId| index.cue(id));
         }
@@ -650,6 +669,7 @@ impl Engine {
             std::mem::replace(&mut self.chains, chains),
             std::mem::replace(&mut self.cues, cues),
             std::mem::replace(&mut self.flows, flows),
+            std::mem::replace(&mut self.scores, scores),
         ));
         self.housed = Some(plan.stamp());
         true
@@ -962,7 +982,7 @@ impl Engine {
                 &mut self.flows,
                 &self.tuning,
             );
-            let states = (&mut *self.chains, &mut *self.flows);
+            let states = (&mut *self.chains, &mut *self.flows, &mut *self.scores);
             self.slots.launch(plan, self.launched, &now, states);
             self.launched = plan.launches();
             let whose = match turn {
@@ -1295,8 +1315,9 @@ impl Engine {
             let mut mixed = (0, false);
             // 音の来るものが先に並んでいるので、頭から 1 度なぞれば、入ってくる音はそろっている。
             let states = self.chains.iter_mut().zip(&mut self.flows);
+            let states = states.zip(&mut self.scores);
             let tracks = plan.tracks().iter().zip(states).enumerate();
-            for ((position, (track, (chain, flow))), route) in tracks.zip(route.iter()) {
+            for ((position, (track, ((chain, flow), score))), route) in tracks.zip(route.iter()) {
                 let (
                     Some(lane),
                     Some(strip),
@@ -1341,6 +1362,20 @@ impl Engine {
                     strip.clear();
                     continue;
                 }
+                let drive = (!track.lanes.is_empty()).then(|| {
+                    let playing = sounding.zip(timeline);
+                    let playing = playing.map(|((clip, origin), timeline)| {
+                        (clip.id(), clip.loop_length(), origin, timeline)
+                    });
+                    score.record(playing, block.start(), len);
+                    Drive {
+                        score,
+                        lanes: &track.lanes,
+                        stamp: plan.stamp().to_raw(),
+                    }
+                });
+                // 読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
+                let drive = drive.filter(|drive| !drive.score.is_still(drive.lanes));
                 let Some(wet) = self.wet.get_mut(..len) else {
                     continue;
                 };
@@ -1427,11 +1462,13 @@ impl Engine {
                     (fed, steady, lived > 0)
                 };
                 let resting = chain.is_still(&self.cues) && !chain.ramping();
-                let resting = resting && chain.route.is_at_rest();
+                let resting = resting && chain.route.is_at_rest() && drive.is_none();
                 if self.rests && steady && fed == len && !heard && resting && !strip.ramping() {
                     // 発音も余韻もなく、向かう途中の値もない: 通しても、足すのは 0。時計だけを進める
                     // (メーターの区切りは、書いたフレームの数で決まるので、測らなければ無音)。
                     chain.rest(len);
+                    let behind = chain.route.main().map_or(0, |main| main.plan.late);
+                    strip.skip(len, behind, self.rate);
                     for edge in chain.route.edges() {
                         let reach = edge.reach(len, len, true);
                         expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
@@ -1443,6 +1480,7 @@ impl Engine {
                     tables: &self.tables,
                     cues: &self.cues,
                     at: 0,
+                    drive,
                 };
                 chain.process(around, sounding);
                 let mut lived = fed;
@@ -1477,14 +1515,21 @@ impl Engine {
                         None => {}
                     }
                 };
+                let mix = Mix {
+                    drive,
+                    plan: &track.strip,
+                    rate: self.rate,
+                    paces: &self.paces,
+                };
                 chain
                     .route
-                    .branch(wet, *strip, &mut self.branch, |to, frames| {
+                    .branch(wet, (&*strip, &mix), &mut self.branch, |to, frames| {
                         *sent += frames.len() as u64;
                         carry(to, frames);
                     });
                 chain.route.delay(wet, &mut self.branch);
-                strip.process(wet);
+                let behind = chain.route.main().map_or(0, |main| main.plan.late);
+                strip.process_with(&mix, behind, wet);
                 window.add(&self.meter_clock, offset, wet);
                 if let Some(main) = chain.route.main() {
                     main.enter(wet);
@@ -1495,6 +1540,7 @@ impl Engine {
                     // 鳴り終わったフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
                     // どこで切っても、次に鳴らすときの状態は同じ。
                     chain.clear();
+                    score.clear();
                     strip.clear();
                 }
             }
@@ -1506,6 +1552,7 @@ impl Engine {
                     tables: &self.tables,
                     cues: &self.cues,
                     at: 0,
+                    drive: None,
                 };
                 chain.master(around, self.tail, mixed, chunk.as_chunks_mut::<2>().0, wet);
             }
@@ -2200,6 +2247,20 @@ mod tests {
             1 => (-60.0f32..0.0).prop_map(|db| set(6, ParamId::CompThresholdDb, db)),
             1 => (0.0f32..30.0).prop_map(|db| set(7, ParamId::LimInputDb, db)),
             1 => Just(Command::TrackStopNow { track: 2.into() }),
+            // 音のないあいだも、エンベロープは値を動かし続ける。
+            2 => prop::sample::select(&[
+                ("device_param/4/cutoff_hz", "0:200 1:9000"),
+                ("track_mix/pan", "0:-1 1:1 1.2:-1:hold"),
+            ][..])
+            .prop_map(|(target, points)| Command::EnvelopeSet {
+                track: 1.into(),
+                scene: 1.into(),
+                target: target.parse().expect("target"),
+                points: points
+                    .split(' ')
+                    .map(|own| own.parse().expect("point"))
+                    .collect(),
+            }),
         ]
     }
 

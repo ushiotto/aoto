@@ -3,6 +3,7 @@ import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
+import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
@@ -60,6 +61,11 @@ playhead: Playhead,
  * ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
  */
 reductions?: Array<Reduction>, 
+/**
+ * クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。文書のいちばん新しい
+ * 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+ */
+dropped_envelopes?: Array<DroppedEnvelope>, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */

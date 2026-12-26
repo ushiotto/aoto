@@ -386,6 +386,10 @@ fn a_denied_microphone_is_not_asked_for_again_by_itself() {
     );
     assert_eq!(studio.opened(), 1);
     studio.assert_put_away();
+    // 理由は、その文書のもの: 別の文書には持ち越さない。
+    studio.run(&Request::New { expected: ANY });
+    studio.heard(5);
+    assert_eq!(studio.monitoring(), Monitoring::default());
 }
 
 /// 尋ねられているあいだにやめても、待たせず、答えのあとで聞こえ出さない。
@@ -431,6 +435,11 @@ fn an_output_that_lingers_does_not_hold_what_is_heard() {
     // 前の流れが止まったと分かるまで、次の出力は開かない。
     studio.heard(20);
     assert_eq!(studio.monitoring().state, MonitorState::Idle);
+    assert_eq!(
+        studio.mock.input(),
+        None,
+        "聞けないあいだ、マイクを開けておかない"
+    );
     studio.mock.pump_all(BLOCK);
     studio.mock.linger(false);
     studio.run(&Request::AudioRestart { expected: ANY });
@@ -508,4 +517,28 @@ fn a_starved_speaker_is_counted_and_told() {
     assert!(status.serial > before);
     studio.heard(50);
     assert!(is_the_microphone(&studio.heard(5)));
+}
+
+/// 入力が 1 度も回らないうちに録り終えても、録音の側は返ってきて、聞こえている音は続き、次も録れる。
+#[test]
+fn a_take_that_ends_before_the_input_ran_again_is_given_back() {
+    let mut studio = Studio::listening("too-short", Monitor::In);
+    studio.start();
+    studio.stop();
+    for _ in 0..100 {
+        studio.write();
+        if studio.pen.is_none() {
+            break;
+        }
+        studio.now += 10 * MS;
+    }
+    assert!(studio.pen.is_none());
+    studio.heard(60);
+    assert!(is_the_microphone(&studio.heard(5)));
+    studio.start();
+    studio.roll(10);
+    assert_eq!(studio.state(), Some(RecordState::Waiting));
+    studio.stop();
+    studio.finish();
+    assert_eq!(studio.opened(), 1);
 }

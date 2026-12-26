@@ -1,15 +1,6 @@
 // キーボードの操作の登録簿 (src/logic/keymap.ts) のうち、キーの無い行: 画面のボタン・つまみ・ノート。
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
-import {
-  button,
-  pointer,
-  POINTER_ONLY,
-  request,
-  screenOnly,
-  TAB_THEN_CHOOSE,
-  TAB_THEN_ENTER,
-  type Operation,
-} from "./keyPress";
+import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
@@ -104,7 +95,6 @@ export const KEYLESS = [
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
-  pointer("track_monitor", "録る前の入力の音を、トラックで聞くかを選ぶ", ["track_set_monitor"], TAB_THEN_CHOOSE),
   pointer("track_arm", "トラックを、MIDI の入力と録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
   pointer(
     "track_output",

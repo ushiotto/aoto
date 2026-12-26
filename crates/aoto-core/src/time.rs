@@ -26,6 +26,8 @@ use crate::project::{MAX_BPM, MIN_BPM};
 
 /// 1 拍 (4 分音符) の tick 数。`2^11 * 3^3 * 5^2 * 7`。
 pub const TICKS_PER_BEAT: u64 = 9_676_800;
+/// クリップを回す長さの下限 (1/480 拍)。これより短いクリップは、この長さで回る。
+pub const MIN_CLIP_LOOP: Beats = Beats::from_ticks(TICKS_PER_BEAT / 480);
 pub const MIN_SAMPLE_RATE_HZ: u32 = 8_000;
 pub const MAX_SAMPLE_RATE_HZ: u32 = 768_000;
 pub const MAX_TIME_SIGNATURE_NUMERATOR: u8 = 64;

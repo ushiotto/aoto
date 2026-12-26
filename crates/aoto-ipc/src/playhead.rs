@@ -3,7 +3,9 @@
 //! 位置のための通信は、これだけ: フレームごと・拍ごとの知らせはない (待っていた起動が起きたときは、1 度だけ知らせる)。画面は、受け取った位置と時刻から、
 //! テンポとループの範囲で先を求めて描く (`apps/desktop/src/logic/playhead.ts`)。
 
-use aoto_core::{BarBeatTick, Beats, LaunchReport, Project, Runtime, SlotState};
+use aoto_core::{
+    BarBeatTick, Beats, ClipId, LaunchReport, Project, Runtime, SlotPhase, SlotState, TrackId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -87,6 +89,14 @@ impl Playhead {
         slots: Vec::new(),
     };
 
+    /// いま音を出しているクリップと、そのトラック。起動を待っているだけのものは入らず、止まるのを待っているものは入る。曲が
+    /// 動いていなければ (カウントインのあいだも)、何もない。
+    pub fn sounding(&self) -> impl Iterator<Item = (TrackId, ClipId)> + '_ {
+        let slots = self.slots.iter().filter(|_| self.rolling);
+        let slots = slots.filter(|slot| slot.phase != SlotPhase::Queued);
+        slots.map(|slot| (slot.track, slot.clip))
+    }
+
     /// `project` の拍子で書いた再生位置。`heard` (音声スレッドが書いた位置) がなければ、`runtime` の命じた位置。
     #[must_use]
     pub fn of(project: &Project, runtime: &Runtime, heard: Option<Heard>) -> Self {
@@ -116,6 +126,38 @@ impl Playhead {
                 .map(Beats::to_f64),
             at_ms: heard.as_ref().map(|heard| heard.at_ms),
             pending: heard.is_some_and(|heard| heard.pending),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 線のあるクリップが鳴っているあいだに、次のクリップを予約しても、鳴っているのは前のほう。カウントインのあいだは、何も鳴らない。
+    #[test]
+    fn a_queued_clip_does_not_sound_and_a_stopping_one_does() {
+        let project = aoto_core::Session::demo().project().clone();
+        let track = &project.tracks[0];
+        let clips: Vec<ClipId> = track.clips.iter().flatten().map(|clip| clip.id).collect();
+        let slot = |clip, phase| SlotState {
+            track: track.id,
+            clip,
+            phase,
+            origin: None,
+            target: None,
+            position: None,
+        };
+        for phase in [SlotPhase::Playing, SlotPhase::Stopping] {
+            let mut playhead = Playhead {
+                rolling: true,
+                slots: vec![slot(clips[0], phase), slot(clips[1], SlotPhase::Queued)],
+                ..Playhead::AT_START
+            };
+            let sounding: Vec<_> = playhead.sounding().collect();
+            assert_eq!(sounding, [(track.id, clips[0])]);
+            playhead.rolling = false;
+            assert_eq!(playhead.sounding().count(), 0);
         }
     }
 }

@@ -6,6 +6,7 @@ import { takesBecome } from "./recordingHarness";
 import { button, dialog, press, shown } from "./screenSteps";
 import type {
   KeptReason,
+  Monitor,
   Project,
   Recording,
   StoredTake,
@@ -91,6 +92,13 @@ export const studio = (armed = true, clips: Track["clips"] = [null, null]): Proj
   project({
     tracks: [track(), track({ role: "audio", devices: [], id: 12, name: "Voice", clips, strip: { ...strip, armed } })],
   });
+
+/** Voice で、入力の音を聞くことにしてある曲。 */
+export const monitored = (monitor: Monitor): Project => {
+  const song = studio();
+  const tracks = song.tracks.map((one) => (one.role === "audio" ? { ...one, strip: { ...one.strip, monitor } } : one));
+  return { ...song, tracks };
+};
 
 /** Voice のシーン 2 が、もう埋まっている曲。 */
 export const filled = () => studio(true, [null, clip()]);

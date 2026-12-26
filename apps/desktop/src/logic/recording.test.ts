@@ -35,8 +35,8 @@ test("within one number only the progress of the same take moves, and never back
 test("a take that could not become a clip ends on screen, whichever of its notices comes first", () => {
   const publishing = at("7", { recording: recording({ state: "publishing" }) });
   const left = at("8", { take: takeResult({ fate: kept() }) });
-  expect(hearRecording(publishing, kept)).toEqual(kept);
-  expect(hearRecording(kept, publishing)).toBe(kept);
+  expect(hearRecording(publishing, left)).toEqual(left);
+  expect(hearRecording(left, publishing)).toBe(left);
 });
 
 test("a number that cannot be read is not taken, another run of the app is", () => {

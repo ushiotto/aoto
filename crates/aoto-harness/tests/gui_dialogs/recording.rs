@@ -145,6 +145,16 @@ impl Studio {
         run(&mut self.app, &request);
     }
 
+    /// `track` で、入力の音をいつも聞くことにしてある曲。
+    fn monitored(name: &str, track: &str, scene: &str) -> Self {
+        let mut studio = Self::new(name, track, scene);
+        studio.edit(Command::TrackSetMonitor {
+            track: studio.track.into(),
+            monitor: aoto_core::Monitor::In,
+        });
+        studio
+    }
+
     /// 録音するスロット (画面が送るのと同じく、ID で指す)。
     fn slot(&self) -> SlotRef {
         let project = self.app.view().project;
@@ -317,6 +327,18 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("record_placed", placed.script(&[])),
         ("record_refused", refused(new("rec-refused"))),
         ("takes", takes(new("rec-takes"))),
+        (
+            "monitor",
+            Studio::monitored("rec-monitor", "Voice", "Verse").script(&[]),
+        ),
+        (
+            "takes_monitored",
+            takes(Studio::monitored("rec-both", "Voice", "Verse")),
+        ),
+        (
+            "map_monitor",
+            Studio::monitored("rec-map", "<track>", "<scene>").script(&[]),
+        ),
         ("map_record_ready", map().script(&[Request::TakeList])),
         ("map_record_live", map_live.script(&[])),
         ("map_takes", takes(map())),

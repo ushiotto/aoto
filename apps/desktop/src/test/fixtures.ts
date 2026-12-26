@@ -20,10 +20,10 @@ import type {
   View,
 } from "../types";
 import { SAMPLER } from "./samplerFixture";
-import { playhead, runtime, transport } from "./transportFixtures";
+import { CALM, playhead, runtime, transport } from "./transportFixtures";
 
 export { commandOf } from "./onlyCommand";
-export { FOLLOW, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
+export { FOLLOW, monitoring, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
 
 export function note(overrides: Partial<Note> = {}): Note {
   return { id: 100, pitch: 48, start: 1, length: 0.25, velocity: 100, ...overrides };
@@ -187,9 +187,6 @@ export const stream = (sample_rate = 48_000): AudioStream => ({
   buffer_frames: 512,
 });
 
-/** 入力の音を、聞くよう頼まれていない。 */
-export const NOT_HEARD: Monitoring = { state: "off", latency_ms: null, underruns: 0, overruns: 0 };
-
 /** 音声の状態。既定の出力 (`mock:a`) についていって、48 kHz で動いている。 */
 export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
   return {
@@ -200,8 +197,7 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
     xruns: 0,
     retry: null,
     events: [{ serial: 1, kind: "started" }],
-    warnings: [],
-    monitoring: NOT_HEARD,
+    ...CALM,
     ...overrides,
   };
 }
@@ -220,8 +216,7 @@ export function audioLost(serial = 2): AudioStatus {
       { serial: 1, kind: "started" },
       { serial, kind: "device_lost" },
     ],
-    warnings: [],
-    monitoring: NOT_HEARD,
+    ...CALM,
   };
 }
 

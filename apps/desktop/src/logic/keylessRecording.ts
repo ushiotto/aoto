@@ -1,5 +1,5 @@
 // キーの無い操作のうち、録音 (src/logic/keyless.ts の続き)。
-import { button, pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { button, pointer, request, screenOnly, TAB_THEN_CHOOSE, TAB_THEN_ENTER } from "./keyPress";
 import { togglePunch } from "./transport";
 
 const IN_PUNCH_PANEL = `「パンチの範囲」を開き、${TAB_THEN_ENTER}`;
@@ -12,6 +12,7 @@ export const RECORDING = [
     "aoto --live record-start <TRACK> <SCENE>",
   ),
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
+  pointer("track_monitor", "録る前の入力の音を、トラックで聞くかを選ぶ", ["track_set_monitor"], TAB_THEN_CHOOSE),
   request(
     "monitor_listen",
     "入力の音を、スピーカーで聞き始める・やめる",

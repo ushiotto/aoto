@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { project, track } from "../test/fixtures";
 import type { Strip } from "../types";
 import type { Intent } from "./action";
-import { formatPan, stepMaster, stepMix, stepped, toggleArm, toggleMute, toggleSolo } from "./mixer";
+import { formatPan, setMonitor, stepMaster, stepMix, stepped, toggleArm, toggleMute, toggleSolo } from "./mixer";
 
 const strip = (overrides: Partial<Strip> = {}): Strip => ({ ...track().strip, ...overrides });
 const on = (overrides: Partial<Strip>, intent: Intent) =>

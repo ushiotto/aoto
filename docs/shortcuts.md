@@ -53,6 +53,8 @@
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
+| 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |
+| 入力の音を、スピーカーで聞き始める・やめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live monitor-listen <true|false>` |
 | 録ったテイクの一覧を読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-list` |
 | テイクを、選んだ空のスロットに入れる | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-recover <TAKE> <TRACK> <SCENE>` |
 | テイクを捨てる (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-discard <TAKE>` |

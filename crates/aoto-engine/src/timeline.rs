@@ -57,7 +57,7 @@ pub const TABLE_FRAMES: usize = 1024;
 ///
 /// どのテンポ・サンプルレートでも 1 フレームぶんの拍より長いので、1 フレームの中でループが 2 回以上始まることがない。
 /// 1 フレームに来るイベントの数に上限ができ、[`EventBuffer`] がいつも 1 フレーム以上進める。
-pub const MIN_LOOP: Beats = Beats::from_ticks(TICKS_PER_BEAT / 480);
+pub const MIN_LOOP: Beats = aoto_core::MIN_CLIP_LOOP;
 
 const _: () = assert!(
     MIN_LOOP.ticks() as f64 * 60.0 * MIN_SAMPLE_RATE_HZ as f64 >= TICKS_PER_BEAT as f64 * MAX_BPM,

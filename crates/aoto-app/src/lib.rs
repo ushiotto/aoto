@@ -863,6 +863,7 @@ impl App {
             revision: session.revision(),
             playhead: Playhead::of(session.project(), &runtime, heard),
             reductions: self.sound.reductions(&self.document),
+            dropped_envelopes: session.dropped().to_vec(),
             runtime,
             path: self
                 .document
@@ -2553,6 +2554,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             sequence: view.sequence,
             playhead: view.playhead.clone(),
             reductions: view.reductions.clone(),
+            dropped_envelopes: view.dropped_envelopes.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

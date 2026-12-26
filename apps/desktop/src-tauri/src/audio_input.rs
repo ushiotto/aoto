@@ -140,6 +140,13 @@ impl Scale {
 impl Listener {
     /// デバイスが渡してきた `data` (デバイスのチャンネル数で interleaved)。`at` は、その頭がマイクに届いた時刻。
     pub fn fill(&mut self, data: &[f32], at: Microphone) {
+        // 返すより先に受け取る: 1 度も回らないうちに終わった録音の側も、返す。
+        if self.side.is_none() {
+            if let Ok(side) = self.sides.pop() {
+                self.side = Some(side);
+                self.link.begun.fetch_add(1, Ordering::Release);
+            }
+        }
         if self.link.release.load(Ordering::Acquire) {
             if let Some(side) = self.side.take() {
                 // 枠は 1 つで、前のものを受け取るまで、次の録音は始まらないので、必ず入る。入らなければ、次に返す。
@@ -149,12 +156,6 @@ impl Listener {
             }
             if self.side.is_none() {
                 self.link.release.store(false, Ordering::Release);
-            }
-        }
-        if self.side.is_none() {
-            if let Ok(side) = self.sides.pop() {
-                self.side = Some(side);
-                self.link.begun.fetch_add(1, Ordering::Release);
             }
         }
         if let Some(side) = &mut self.side {
@@ -425,8 +426,11 @@ impl Intake {
         drop(self.husk.take_if(|husk| husk.is_released()));
     }
 
-    /// 出力のコールバックへ、下げて返すよう頼む。
+    /// 出力のコールバックへ、下げて返すよう頼む。止まった出力に渡したものなら、頼む相手がいない。
     fn quieten(&mut self, desk: Option<&mut Desk>) {
+        if self.stale {
+            return;
+        }
         if let (Hearing::There, Some(desk)) = (&self.hearing, desk) {
             desk.leave();
             self.hearing = Hearing::Leaving;
@@ -745,9 +749,10 @@ impl Inputs {
         let Some(intake) = &mut self.intake else {
             return;
         };
-        let broken = intake.stream.is_none();
+        // 下げてから返してくれる相手がいなければ、待たない (止まった出力からは、[`regain`](Self::regain) で返ってくる)。
+        let alone = intake.stream.is_none() || intake.stale;
         intake.quieten(desk);
-        if broken || matches!(intake.hearing, Hearing::Here(_)) {
+        if alone || matches!(intake.hearing, Hearing::Here(_)) {
             self.close();
         }
     }

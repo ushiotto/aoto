@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
+use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ClipRef, DeviceRef, HostRef, MappingRef, NoteRef, Ref, Revision, SceneRef,
@@ -344,6 +345,49 @@ commands! {
             beats: f64,
         },
     }
+    Envelopes {
+        /// クリップが鳴っているあいだ、トラックの値 1 つを時間で動かす (エンベロープ)。もうあれば、丸ごと置き換える。
+        /// target は `device_param/<デバイス>/<パラメータ>`、`track_mix/volume_db`、`track_mix/pan`、`send_level/<リターン>` (どれも、このトラックのもの)。
+        /// 点は <拍>:<値> か <拍>:<値>:hold で、値はつまみと同じ単位。次の点まで、線で動くか、hold なら動かない (選択肢と整数は hold だけ)。
+        /// 例: `envelope-set 1 2 device_param/4/cutoff_hz 0:200 3.5:8000 3.75:400:hold`
+        EnvelopeSet {
+            track: TrackRef,
+            scene: ClipRef,
+            target: EnvelopeTargetRef,
+            /// 点 (拍の順)。1 つは要る
+            points: Vec<EnvelopePoint>,
+        },
+        /// クリップのエンベロープを 1 つ消す。値は、つまみの値に戻る
+        EnvelopeClear {
+            track: TrackRef,
+            scene: ClipRef,
+            target: EnvelopeTargetRef,
+        },
+        /// エンベロープに点を足す。同じ拍に点があれば置き換え、エンベロープがなければ作る
+        EnvelopeSetPoint {
+            track: TrackRef,
+            scene: ClipRef,
+            target: EnvelopeTargetRef,
+            point: EnvelopePoint,
+        },
+        /// エンベロープの点を動かす。point は番号 (1 始まり、拍の順)。ほかの点を越えると、番号が替わる。次の点までの動き方は変わらない
+        EnvelopeMovePoint {
+            track: TrackRef,
+            scene: ClipRef,
+            target: EnvelopeTargetRef,
+            point: usize,
+            beat: f64,
+            #[cfg_attr(feature = "cli", arg(allow_hyphen_values = true))]
+            value: ParamValue,
+        },
+        /// エンベロープの点を 1 つ消す。最後の 1 つは消せない (envelope-clear を使う)
+        EnvelopeRemovePoint {
+            track: TrackRef,
+            scene: ClipRef,
+            target: EnvelopeTargetRef,
+            point: usize,
+        },
+    }
     Notes {
         /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
         NoteAdd {
@@ -664,6 +708,11 @@ impl Command {
             | Self::MappingAdd { .. }
             | Self::MappingSetSource { .. }
             | Self::MappingSetRange { .. }
+            | Self::EnvelopeSet { .. }
+            | Self::EnvelopeClear { .. }
+            | Self::EnvelopeSetPoint { .. }
+            | Self::EnvelopeMovePoint { .. }
+            | Self::EnvelopeRemovePoint { .. }
             | Self::MappingRemove { .. } => Route::Edit(self),
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
@@ -764,6 +813,9 @@ pub enum CommandError {
     /// オーディオクリップの値が通らない (範囲の外、数でない)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidClipParam(#[from] ClipParamError),
+    /// エンベロープが通らない (動かせない値、点の順、数)。何も変えていない。
+    #[error("{0}")]
+    Envelope(#[from] EnvelopeError),
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

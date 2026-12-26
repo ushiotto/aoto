@@ -89,7 +89,7 @@ test("every reason for keeping a take has its own words, with the names of the t
     "cancelled",
     "failed",
   ];
-  const words = reasons.map((reason) => resultText(takeResult({ fate: kept(reason) })).notes[0] ?? "");
+  const words = reasons.map((reason) => resultText(takeResult({ fate: kept(reason) })).notes.join("\n"));
   expect(new Set(words).size).toBe(reasons.length);
   expect(words.filter((text) => /id:|clip-clear/u.test(text))).toHaveLength(1);
   expect(words.at(-1)).toContain("already has a clip");

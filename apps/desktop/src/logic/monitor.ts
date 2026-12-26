@@ -51,17 +51,20 @@ function qualityText({ latency_ms: latency, underruns, overruns }: Monitoring): 
   ];
 }
 
+const lines = (...text: string[]) => text.join(" · ");
+
 /** モニターの帯の文。聞くトラックも、頼んだことも、聞けなくなった知らせも無ければ null。 */
 export function monitorText(project: Project, status: AudioStatus | null): MonitorText | null {
   const names = listeners(project);
   const monitoring = status?.monitoring;
   if (monitoring === undefined) return null;
-  const lines = (...text: string[]) => text.join(" · ");
   switch (monitoring.state) {
     case "off":
       if (names.length === 0) return null;
       return { title: "入力は聞いていません", detail: lines(names.join("、"), HOWL), listen: true, look: "idle" };
     case "failed": {
+      // 聞くトラックが無くなったら、直すこともない。
+      if (names.length === 0) return null;
       const { reason, message } = monitoring.refusal;
       return { title: "入力を聞けません", detail: TROUBLES[reason] ?? message, listen: true, look: "troubled" };
     }

@@ -46,7 +46,7 @@ function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
 
 type AudioRequest = Extract<
   Request,
-  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" }
+  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" | "monitor_listen" }
 >;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 type JobRequest = Extract<
@@ -67,6 +67,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "midi_set",
   "midi_send",
   "midi_learn",
+  "monitor_listen",
 ]);
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
