@@ -914,6 +914,7 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
                 sample_rate: Some(RateChoice::Hz(96_000)),
                 buffer: Some(BufferChoice::Frames(1)),
                 pair: None,
+                input: aoto_ipc::InputChange::default(),
             },
             AudioRefusalReason::UnsupportedBuffer,
         ),
@@ -1044,6 +1045,7 @@ fn settings_changed_while_stopped_are_validated_kept_and_used_by_the_next_start(
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(128)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     };
     let report = rig.set(chosen.clone()).expect("set");
     assert_eq!(report.status.state, AudioState::Stopped);
@@ -1130,6 +1132,7 @@ fn rapid_reconfiguration_ends_on_the_last_request_with_one_stream_and_nothing_le
             sample_rate: Some(RateChoice::Hz(rates[round % rates.len()])),
             buffer: Some(BufferChoice::Frames(64 << (round % 5))),
             pair: None,
+            input: aoto_ipc::InputChange::default(),
         };
         last = change.applied_to(&last);
         let report = rig.set(change).expect("set");
@@ -1806,6 +1809,7 @@ fn a_setting_survives_a_restart_of_the_app() {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     };
     let settings = {
         let rig = Rig::stopped(two_devices(), Preferences::at(path.clone()));
@@ -1980,6 +1984,7 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     })
     .expect("set");
     rig.set(pair("3/4")).expect("the pair");
@@ -2144,6 +2149,7 @@ proptest! {
                         outcome: None,
                         status: before.clone(),
                         devices: None,
+                        inputs: None,
                         meters: None,
                     });
                     prop_assert_eq!(&report.status, &rig.status());
@@ -2287,6 +2293,7 @@ fn audio_scripts_text() -> String {
             sample_rate: Some(sample_rate),
             buffer: Some(buffer),
             pair: Some(pair.parse().expect("pair")),
+            input: aoto_ipc::InputChange::default(),
         })
     };
     // 既定の出力で動いている。サンプルレートを選び、デバイスを固定する。
@@ -2317,6 +2324,7 @@ fn audio_scripts_text() -> String {
         sample_rate: Some(RateChoice::Hz(96_000)),
         buffer: Some(BufferChoice::Frames(256)),
         pair: None,
+        input: aoto_ipc::InputChange::default(),
     })
     .expect("fix");
     for _ in 0..3 {

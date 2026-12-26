@@ -56,6 +56,9 @@
 //! - **受け付けたのに開けなかったときは、断りではなく、答えで知らせる** ([`AudioOutcome::Reverted`])。動いていた流れを
 //!   1 度止めているので、「何も変わっていない」とは言えない: 設定は変えず、前の設定で開き直す (それも開けなければ
 //!   `failed` になり、開き直しを予定する)。
+//! - **録音の入力は、録音のあいだだけ開く** ([`Inputs`])。出力の流れとは別に 1 つまでで、入力の設定だけを変えても、
+//!   出している音は止まらない (次の録音から効く)。出力の流れを止める・開き直すと、録音はそこで終わる: 曲の位置を決める時計が、
+//!   そこで途切れる。入力がいなくなっても、出力には触らない。
 //! - **設定ファイルに書くのは、`App` の錠の外** ([`Controller::take_unsaved`] / [`Controller::saved`]。`main.rs` の
 //!   `AppState::save_preferences`)。ディスクまで届くのを待つあいだ、編集を止めない。
 //!
@@ -82,12 +85,15 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, Meter, Meters,
-    MidiInputs, RateChoice, Reduction,
+    AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, InputChange, Meter,
+    Meters, MidiInputs, RateChoice, Reduction,
 };
+
+use aoto_recording::{Husk, Reel};
 
 use crate::audio::{Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
+use crate::audio_input::{self, Inputs};
 use crate::deck::Deck;
 use crate::live::Hub;
 use crate::midi;
@@ -331,6 +337,12 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         | AudioRefusalReason::UnknownMidiInput
         | AudioRefusalReason::MidiUnavailable
         | AudioRefusalReason::BadMidi
+        | AudioRefusalReason::NotPlaying
+        | AudioRefusalReason::InputBusy
+        | AudioRefusalReason::UnsupportedInput
+        | AudioRefusalReason::BadOffset
+        | AudioRefusalReason::PermissionDenied
+        | AudioRefusalReason::InputLost
         | AudioRefusalReason::Precondition
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
@@ -459,6 +471,8 @@ pub struct Controller {
     stopping: Option<Wire>,
     /// 止まった流れのうち、デバイスの層が、まだコールバックを壊していないもの。
     retired: Vec<Retired>,
+    /// 録音の入力。
+    inputs: Inputs,
     /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
     close_wait: Duration,
     planner: Planner,
@@ -509,6 +523,7 @@ impl Controller {
             live: None,
             stopping: None,
             retired: Vec::new(),
+            inputs: Inputs::default(),
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
             unsent: None,
@@ -613,6 +628,7 @@ impl Controller {
     /// `document` のいまの状態を鳴らす計画を作って、音声スレッドへ送る。待たない。流れがなければ、何もしない
     /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
     pub fn publish(&mut self, document: &Document) {
+        self.tend_input(document);
         if let Some(live) = &mut self.live {
             let session = document.session();
             let plan = self.planner.plan_with(
@@ -746,24 +762,39 @@ impl Controller {
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal> {
         let mut devices = None;
+        let mut inputs = None;
         let mut meters = None;
         let mut outcome = None;
         match ask {
             // MIDI の依頼を実行するのは [`Port`]。ここでは、答えに添える音声の状態だけ。
             AudioAsk::Status | AudioAsk::Midi(_) => {}
-            AudioAsk::Devices => devices = Some(self.list()?),
+            AudioAsk::Devices => {
+                devices = Some(self.list()?);
+                inputs = Some(audio_input::list(&mut *self.backend)?);
+            }
             AudioAsk::Meters => meters = Some(self.meters(document)?),
             AudioAsk::Set(change) => {
                 if change.is_empty() {
                     return Err(refusal(
                         AudioRefusalReason::EmptyChange,
                         "audio-set needs something to change: --device, --sample-rate, \
-                         --buffer or --channels"
+                         --buffer, --channels, --input, --input-channels or --record-offset"
                             .to_owned(),
                     ));
                 }
                 let wanted = change.applied_to(&self.settings);
+                self.check_input(&change.input, &wanted)?;
+                let only_the_input = wanted
+                    == AudioSettings {
+                        input: wanted.input.clone(),
+                        ..self.settings.clone()
+                    };
                 outcome = Some(if wanted == self.settings {
+                    AudioOutcome::Applied
+                } else if only_the_input {
+                    // 出力の流れには触らない。録音している最中でも、効くのは次の録音から。
+                    self.adopt(wanted);
+                    self.note(AudioEventKind::Reconfigured);
                     AudioOutcome::Applied
                 } else {
                     self.reconfigure(wanted, document)?
@@ -778,9 +809,78 @@ impl Controller {
             outcome,
             status: self.status(),
             devices,
+            inputs,
             meters,
             midi: None,
         })
+    }
+
+    /// 変える入力の設定を、いまのデバイスに照らす。
+    fn check_input(
+        &mut self,
+        change: &InputChange,
+        wanted: &AudioSettings,
+    ) -> Result<(), AudioRefusal> {
+        if change.device.is_some() || change.channels.is_some() {
+            let devices = audio_input::list(&mut *self.backend)?;
+            audio_input::resolve(&wanted.input, &devices)?;
+        }
+        audio_input::check_offset(&wanted.input)
+    }
+
+    /// 録音のための入力を開き始める。
+    ///
+    /// # Errors
+    ///
+    /// 出力の流れが動いていない、入力を決められない、前の入力が閉じきっていない。何も開いていない。
+    pub fn start_recording(&mut self, document: &Document) -> Result<Reel, AudioRefusal> {
+        self.tend_input(document);
+        let Some(live) = &self.live else {
+            return Err(refusal(
+                AudioRefusalReason::NotPlaying,
+                "the audio output is not running, and a recording follows its clock: see \
+                 audio-status, then audio-restart"
+                    .to_owned(),
+            ));
+        };
+        let rate = live.resolved.config.sample_rate;
+        self.inputs
+            .start(&mut *self.backend, &self.settings.input, rate, document)
+    }
+
+    /// 録音を、次の境で終えるよう頼む。
+    pub fn stop_recording(&mut self) {
+        let desk = self
+            .live
+            .as_mut()
+            .and_then(|live| live.wire.returned.desk());
+        self.inputs.stop(desk);
+    }
+
+    /// 録音は終わった ([`Sound::end_recording`])。
+    pub fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+        let desk = self
+            .live
+            .as_mut()
+            .and_then(|live| live.wire.returned.desk());
+        self.inputs.end(desk, husk)
+    }
+
+    /// 録音の入力の世話 ([`Inputs::tend`])。
+    fn tend_input(&mut self, document: &Document) {
+        let live = self.live.as_mut();
+        let rolling = live.as_ref().is_some_and(|live| {
+            let progress = live.wire.link.progress();
+            progress.is_some_and(|progress| progress.rolling)
+        });
+        let desk = live.and_then(|live| live.wire.returned.desk());
+        self.inputs.tend(desk, document, rolling);
+    }
+
+    /// 録音の入力を持っていないか (テストが、片づいたことを見る)。
+    #[cfg(test)]
+    pub const fn input_is_idle(&self) -> bool {
+        self.inputs.is_idle()
     }
 
     /// 片づけの刻み。待ちの計画を送り、戻ってきた計画を解放し、流れが届けた知らせと、デバイスのいまの形を読んで、
@@ -788,6 +888,7 @@ impl Controller {
     pub fn tick(&mut self, document: &Document) {
         let now = (self.clock)();
         self.settle();
+        self.tend_input(document);
         let Some(live) = &mut self.live else {
             if self.recovery.due.is_some_and(|due| now >= due) {
                 self.recovery.due = None;
@@ -908,6 +1009,7 @@ impl Controller {
         let only_the_pair = wanted
             == AudioSettings {
                 pair: wanted.pair,
+                input: wanted.input.clone(),
                 ..self.settings.clone()
             };
         if let Some(live) = &mut self.live {
@@ -1199,6 +1301,7 @@ impl Controller {
             return;
         };
         self.hub.detach();
+        self.inputs.output_closed();
         wire.link.ask_to_stop();
         drop(stream);
         let asked = Instant::now();
@@ -1378,6 +1481,27 @@ impl Sound for Port {
             midi: Some(status),
             ..report
         })
+    }
+
+    fn start_recording(&mut self, document: &Document) -> Result<Reel, AudioRefusal> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_recording(document)
+    }
+
+    fn stop_recording(&mut self) {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop_recording();
+    }
+
+    fn end_recording(&mut self, husk: Husk) -> Option<AudioRefusal> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end_recording(husk)
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {

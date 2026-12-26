@@ -363,7 +363,7 @@ fn a_pair_changed_while_the_callback_writes_never_splits_one_callback() {
         let mut split = false;
         for _ in 0..40 {
             data.fill(1.0);
-            assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut data, None));
+            assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut data, None, None));
             let mut sounding = [false; CHANNELS / 2];
             for (index, sample) in data.iter().enumerate() {
                 sounding[index % CHANNELS / 2] |= *sample != 0.0;

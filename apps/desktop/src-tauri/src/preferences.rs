@@ -224,6 +224,7 @@ mod tests {
             sample_rate: RateChoice::Hz(96_000),
             buffer: BufferChoice::Frames(256),
             pair: "3/4".parse().expect("pair"),
+            input: aoto_ipc::InputSettings::default(),
         };
         Settings { audio, midi }
     }

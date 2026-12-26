@@ -1,4 +1,4 @@
-//! 音声デバイスの層。出力デバイスを並べ、流れを開く。それだけ。
+//! 音声デバイスの層。出力と入力のデバイスを並べ、流れを開く。それだけ。
 //!
 //! 何を開くか・開けなかったらどうするか・いつ開き直すか・何を知らせるかは、ここでは決めない
 //! (`audio_control` の、デバイスなしで検査できる関数と状態機械が決める)。この層の実装は 2 つ:
@@ -21,11 +21,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use aoto_ipc::{AudioDevice, AudioFailure, BufferRange};
+use aoto_ipc::{AudioDevice, AudioFailure, BufferRange, InputDevice};
+use aoto_recording::{Microphone, Speaker};
 
 use crate::audio::{Fault, Link, Renderer};
+use crate::audio_input::{InputConfig, InputLink, InputStream, Listener};
 use crate::live::Moment;
 
 /// 開く流れ。どの項目も、[`Backend::devices`] が返した一覧から決めたもの。
@@ -99,6 +101,25 @@ pub trait Backend: Send {
         renderer: Renderer,
         link: Arc<Link>,
     ) -> Result<Box<dyn Stream>, OpenError>;
+
+    /// いまの入力デバイス。呼ぶたびに調べ直す。入力は開かない (OS に、マイクを使う許可を求めない)。
+    ///
+    /// # Errors
+    ///
+    /// 一覧を取れないとき (説明の文)。
+    fn input_devices(&mut self) -> Result<Vec<InputDevice>, String>;
+
+    /// `config` の入力を開き始める。**待たない**: OS が許可を尋ねているあいだ、開くことが返ってこない場合がある。
+    ///
+    /// 開けたら、コールバックが `listener` を呼ぶ。開けなかったら `link` に言う ([`InputLink::fail`])。開いたあとの知らせと、
+    /// デバイスのレートかチャンネル数が変わったことは、`link.faults` に届く。
+    /// 取っ手を捨てると閉じる。まだ開いている途中なら、開き終えたところで、すぐに閉じる。
+    fn open_input(
+        &mut self,
+        config: &InputConfig,
+        listener: Listener,
+        link: Arc<InputLink>,
+    ) -> Box<dyn InputStream>;
 }
 
 /// 範囲で言われたサンプルレートから選ぶときの候補。
@@ -274,7 +295,12 @@ impl Backend for Cpal {
                 {
                     let host = Arc::clone(&host);
                     move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                        renderer.fill(data, host.moment(info.timestamp().callback));
+                        let timestamp = info.timestamp();
+                        let moment = host.moment(timestamp.callback);
+                        let speaker = nanos(timestamp.playback)
+                            .map(Speaker::leaves_at)
+                            .or_else(|| moment.map(|moment| Speaker::guessed_at(moment.now)));
+                        renderer.fill(data, moment, speaker);
                     }
                 },
                 move |error: cpal::Error| link.faults.record(fault_of(error.kind())),
@@ -285,6 +311,148 @@ impl Backend for Cpal {
         stream.play().map_err(|error| open_error(&error))?;
         Ok(Box::new(CpalStream { stream, device }))
     }
+
+    fn input_devices(&mut self) -> Result<Vec<InputDevice>, String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let default = self.host.default_input_device();
+        let default = default.and_then(|device| device.id().ok());
+        let devices = self.host.input_devices();
+        let devices = devices.map_err(|error| error.to_string())?;
+        Ok(devices
+            .filter_map(|device| {
+                let id = device.id().ok()?;
+                let shape = input_shape(&device)?;
+                let name = device.description().map_or_else(
+                    |_| id.to_string(),
+                    |description| description.name().to_owned(),
+                );
+                Some(InputDevice {
+                    is_default: default.as_ref() == Some(&id),
+                    id: id.to_string(),
+                    name,
+                    channels: shape.channels,
+                    sample_rate: shape.sample_rate,
+                })
+            })
+            .collect())
+    }
+
+    fn open_input(
+        &mut self,
+        config: &InputConfig,
+        listener: Listener,
+        link: Arc<InputLink>,
+    ) -> Box<dyn InputStream> {
+        let (handle, closed) = std::sync::mpsc::channel::<()>();
+        let config = config.clone();
+        let shared = Arc::clone(&link);
+        // 開くのも閉じるのも、このスレッド: OS が許可を尋ねているあいだ、ここだけが待つ。
+        let thread = std::thread::Builder::new()
+            .name("aoto-input".to_owned())
+            .spawn(move || keep_input_open(&config, listener, &shared, &closed));
+        if let Err(error) = thread {
+            link.fail(OpenError::new(AudioFailure::OpenFailed, error.to_string()));
+        }
+        Box::new(CpalInput { _handle: handle })
+    }
+}
+
+/// 入力デバイスの、いまの形。チャンネル数は、出力と同じ理由で、デバイスの全部 ([`output_layout`])。
+fn input_shape(device: &cpal::Device) -> Option<Shape> {
+    use cpal::traits::DeviceTrait;
+    let config = device.default_input_config().ok()?;
+    let (channels, _) = output_layout(device.supported_input_configs().ok()?)?;
+    Some(Shape {
+        sample_rate: config.sample_rate(),
+        channels,
+    })
+}
+
+/// 入力の形が変わっていないかを確かめる間隔。
+const INPUT_CHECK: Duration = Duration::from_millis(100);
+
+/// 入力を開いて、取っ手 (`closed` の相手) が捨てられるまで持っておく。
+fn keep_input_open(
+    config: &InputConfig,
+    listener: Listener,
+    link: &Arc<InputLink>,
+    closed: &std::sync::mpsc::Receiver<()>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (_stream, device) = match open_input(config, listener, link) {
+        Ok(opened) => opened,
+        Err(error) => return link.fail(error),
+    };
+    let opened = Shape {
+        sample_rate: config.sample_rate,
+        channels: config.channels,
+    };
+    while closed.recv_timeout(INPUT_CHECK) == Err(RecvTimeoutError::Timeout) {
+        // チャンネル数が変わったことは、デバイスの層からは届かない。
+        if input_shape(&device).is_some_and(|shape| shape != opened) {
+            link.faults.record(Fault::ConfigChanged);
+        }
+    }
+}
+
+fn open_input(
+    config: &InputConfig,
+    mut listener: Listener,
+    link: &Arc<InputLink>,
+) -> Result<(cpal::Stream, cpal::Device), OpenError> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let gone = || OpenError::new(AudioFailure::DeviceLost, "the device is not there");
+    let id: cpal::DeviceId = config.device.parse().map_err(|_| gone())?;
+    let device = cpal::default_host().device_by_id(&id).ok_or_else(gone)?;
+    // 開く前に、一覧で見た形のままかを確かめる: 録るために、デバイスのレートを変えない。
+    let shape = input_shape(&device).ok_or_else(gone)?;
+    if (shape.sample_rate, shape.channels) != (config.sample_rate, config.channels) {
+        return Err(OpenError::new(
+            AudioFailure::Unsupported,
+            "the device changed while it was being opened",
+        ));
+    }
+    let stream_config = cpal::StreamConfig {
+        channels: config.channels,
+        sample_rate: config.sample_rate,
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let host = Arc::new(HostClock::start());
+    let faults = Arc::clone(link);
+    let stream = device
+        .build_input_stream(
+            stream_config,
+            {
+                let host = Arc::clone(&host);
+                move |data: &[f32], info: &cpal::InputCallbackInfo| {
+                    let at = nanos(info.timestamp().capture).map_or_else(
+                        || Microphone::guessed_at(host.now()),
+                        Microphone::reached_at,
+                    );
+                    listener.fill(data, at);
+                }
+            },
+            move |error: cpal::Error| faults.faults.record(fault_of(error.kind())),
+            None,
+        )
+        .map_err(|error| open_error(&error))?;
+    host.set(stream.now());
+    stream.play().map_err(|error| open_error(&error))?;
+    Ok((stream, device))
+}
+
+/// 開いた入力の取っ手。捨てると、[`keep_input_open`] が閉じる。
+struct CpalInput {
+    _handle: std::sync::mpsc::Sender<()>,
+}
+
+impl InputStream for CpalInput {}
+
+/// デバイスの層が言う時刻。言わなければ (0) `None`。
+fn nanos(at: cpal::StreamInstant) -> Option<u64> {
+    u64::try_from(at.as_nanos())
+        .ok()
+        .filter(|nanos| *nanos != 0)
 }
 
 /// ホストの時計 (MIDI の時刻と、コールバックの時刻の時計) の、いまを読むもの。
@@ -315,13 +483,19 @@ impl HostClock {
             .store(now.saturating_sub(self.elapsed()), Ordering::Relaxed);
     }
 
+    /// ホストの時計の、いま。
+    fn now(&self) -> u64 {
+        let base = self.base.load(Ordering::Relaxed);
+        base.saturating_add(self.elapsed())
+    }
+
     /// 頭が `output` に出るバッファを書くコールバックの、いま。
     fn moment(&self, output: cpal::StreamInstant) -> Option<Moment> {
         let base = self.base.load(Ordering::Relaxed);
-        let output = u64::try_from(output.as_nanos()).ok()?;
-        (base != 0 && output != 0).then(|| Moment {
+        let output = nanos(output)?;
+        (base != 0).then(|| Moment {
             output,
-            now: base.saturating_add(self.elapsed()),
+            now: self.now(),
         })
     }
 }
@@ -369,9 +543,11 @@ pub mod mock {
     use std::thread::ThreadId;
 
     use super::{
-        AudioDevice, AudioFailure, Backend, BufferRange, OpenConfig, OpenError, Shape, Stream,
+        AudioDevice, AudioFailure, Backend, BufferRange, InputDevice, Microphone, OpenConfig,
+        OpenError, Shape, Speaker, Stream,
     };
     use crate::audio::{Fault, Link, Renderer};
+    use crate::audio_input::{InputConfig, InputLink, InputStream, Listener};
     use crate::live::Moment;
 
     /// コールバックの中身: データのコールバックが持つものと、エラーのコールバックが持つもの。
@@ -419,17 +595,47 @@ pub mod mock {
         }
 
         /// コールバックを 1 度呼ぶ。中身は、確保も解放もしない。壊されていたら `None`。
-        fn pump(&self, frames: usize, moment: Option<Moment>) -> Option<Vec<f32>> {
+        fn pump(
+            &self,
+            frames: usize,
+            moment: Option<Moment>,
+            speaker: Option<Speaker>,
+        ) -> Option<Vec<f32>> {
             let mut callbacks = self.callbacks();
             let callbacks = callbacks.as_mut()?;
             let mut data = vec![1.0f32; frames * usize::from(self.config.channels)];
-            assert_no_alloc::assert_no_alloc(|| callbacks.renderer.fill(&mut data, moment));
+            assert_no_alloc::assert_no_alloc(|| {
+                callbacks.renderer.fill(&mut data, moment, speaker)
+            });
             Some(data)
         }
     }
 
+    /// 開いた (か、許可を待っている) 入力 1 つ。
+    struct InputSlot {
+        config: InputConfig,
+        link: Arc<InputLink>,
+        listener: Mutex<Option<Listener>>,
+    }
+
+    /// OS が、マイクを使ってよいかを尋ねているか。
+    #[derive(Default, PartialEq, Eq)]
+    enum Permission {
+        #[default]
+        Granted,
+        Asking,
+    }
+
     #[derive(Default)]
     struct State {
+        inputs: Vec<InputDevice>,
+        input: Option<Arc<InputSlot>>,
+        permission: Permission,
+        /// 許可を待っているあいだに、取っ手を捨てられた入力。
+        abandoned: Vec<Arc<InputSlot>>,
+        /// これまでに開こうとした入力の数と、前のものがあるのに開こうとした数 (0 のはず)。
+        inputs_opened: usize,
+        input_overlaps: usize,
         devices: Vec<AudioDevice>,
         running: Option<Arc<Slot>>,
         /// 取っ手を捨てられたのに、まだ壊されていない流れ ([`Mock::linger`])。
@@ -647,13 +853,104 @@ pub mod mock {
         /// interleaved)。流れが動いていなければ `None`。コールバックの中身は、確保も解放もしない。
         pub fn pump(&self, frames: usize) -> Option<Vec<f32>> {
             let running = self.state().running.as_ref().map(Arc::clone)?;
-            running.pump(frames, None)
+            running.pump(frames, None, None)
+        }
+
+        /// [`pump`](Self::pump) と同じ。書いた音の頭は、`speaker` にスピーカーから出る。
+        pub fn pump_out(&self, frames: usize, speaker: Speaker) -> Option<Vec<f32>> {
+            let running = self.state().running.as_ref().map(Arc::clone)?;
+            running.pump(frames, None, Some(speaker))
+        }
+
+        /// 入力デバイスをつなぐ。最初のものが、システムの既定の入力。
+        pub fn plug_input(&self, id: &str, channels: u16, sample_rate: u32) {
+            let mut state = self.state();
+            let is_default = state.inputs.is_empty();
+            state.inputs.push(InputDevice {
+                id: id.to_owned(),
+                name: id.to_uppercase(),
+                is_default,
+                channels,
+                sample_rate,
+            });
+        }
+
+        /// 入力デバイスを抜く。使っていれば、いなくなったことが届き、もう何も届かない。
+        pub fn unplug_input(&self, id: &str) {
+            let mut state = self.state();
+            state.inputs.retain(|device| device.id != id);
+            if let Some(input) = &state.input {
+                if input.config.device == id {
+                    input.link.faults.record(Fault::DeviceLost);
+                }
+            }
+        }
+
+        /// 使っている入力に、知らせを届ける。
+        pub fn input_fault(&self, fault: Fault) {
+            if let Some(input) = &self.state().input {
+                input.link.faults.record(fault);
+            }
+        }
+
+        /// 次から、OS が、マイクを使ってよいかを尋ねる: [`answer`](Self::answer) まで、何も届かない。
+        pub fn ask_for_permission(&self) {
+            self.state().permission = Permission::Asking;
+        }
+
+        /// 尋ねられたことに答える。待っているあいだに取っ手を捨てられた入力は、ここで片づく。
+        pub fn answer(&self, allowed: bool) {
+            let abandoned = {
+                let mut state = self.state();
+                state.permission = Permission::Granted;
+                if let Some(input) = state.input.as_ref().filter(|_| !allowed) {
+                    let denied = AudioFailure::PermissionDenied;
+                    input.link.fail(OpenError::new(denied, "the mock said no"));
+                }
+                std::mem::take(&mut state.abandoned)
+            };
+            for slot in abandoned {
+                slot.listener.lock().expect("lock").take();
+            }
+        }
+
+        /// 入力のコールバックを 1 度呼ぶ。`data` は、デバイスのチャンネル数で interleaved。確保も解放もしないことを確かめる。
+        /// 開いていなければ (許可を待っているあいだも)、何もせずに `false`。
+        pub fn hear(&self, data: &[f32], at: Microphone) -> bool {
+            let input = {
+                let state = self.state();
+                let input = state.input.as_ref().map(Arc::clone);
+                input.filter(|_| state.permission == Permission::Granted)
+            };
+            let Some(input) = input else {
+                return false;
+            };
+            let mut listener = input.listener.lock().expect("lock");
+            let Some(listener) = listener.as_mut() else {
+                return false;
+            };
+            assert_no_alloc::assert_no_alloc(|| listener.fill(data, at));
+            true
+        }
+
+        /// 使っている入力。
+        pub fn input(&self) -> Option<InputConfig> {
+            self.state()
+                .input
+                .as_ref()
+                .map(|input| input.config.clone())
+        }
+
+        /// 開こうとした入力の数と、前のものがあるのに開こうとした数。
+        pub fn inputs_opened(&self) -> (usize, usize) {
+            let state = self.state();
+            (state.inputs_opened, state.input_overlaps)
         }
 
         /// [`pump`](Self::pump) と同じ。コールバックは、`moment` に起きる。
         pub fn pump_at(&self, frames: usize, moment: Moment) -> Option<Vec<f32>> {
             let running = self.state().running.as_ref().map(Arc::clone)?;
-            running.pump(frames, Some(moment))
+            running.pump(frames, Some(moment), None)
         }
 
         /// まだ壊されていない流れすべて (取っ手を捨てられたものも) のコールバックを、開いた順に 1 度ずつ呼ぶ。
@@ -661,7 +958,7 @@ pub mod mock {
         pub fn pump_all(&self, frames: usize) -> Vec<(usize, Vec<f32>)> {
             self.slots()
                 .iter()
-                .filter_map(|slot| Some((slot.number, slot.pump(frames, None)?)))
+                .filter_map(|slot| Some((slot.number, slot.pump(frames, None, None)?)))
                 .collect()
         }
 
@@ -775,7 +1072,54 @@ pub mod mock {
         }
     }
 
+    /// 開いた入力の取っ手。捨てると、入力が閉じる。許可を待っているあいだは、答えが出るまで閉じきらない (本物と同じ)。
+    struct InputHandle(Arc<Mutex<State>>);
+
+    impl InputStream for InputHandle {}
+
+    impl Drop for InputHandle {
+        fn drop(&mut self) {
+            let closed = {
+                let mut state = self.0.lock().expect("lock");
+                let input = state.input.take();
+                if state.permission == Permission::Asking {
+                    state.abandoned.extend(input);
+                    return;
+                }
+                input
+            };
+            // 壊すときも、確保も解放もしない: 残りは、制御側が持っている。
+            if let Some(slot) = closed {
+                let listener = slot.listener.lock().expect("lock").take();
+                assert_no_alloc::assert_no_alloc(|| drop(listener));
+            }
+        }
+    }
+
     impl Backend for Mock {
+        fn input_devices(&mut self) -> Result<Vec<InputDevice>, String> {
+            Ok(self.state().inputs.clone())
+        }
+
+        fn open_input(
+            &mut self,
+            config: &InputConfig,
+            listener: Listener,
+            link: Arc<InputLink>,
+        ) -> Box<dyn InputStream> {
+            let mut state = self.state();
+            state.inputs_opened += 1;
+            if state.input.is_some() || !state.abandoned.is_empty() {
+                state.input_overlaps += 1;
+            }
+            state.input = Some(Arc::new(InputSlot {
+                config: config.clone(),
+                link,
+                listener: Mutex::new(Some(listener)),
+            }));
+            Box::new(InputHandle(Arc::clone(&self.state)))
+        }
+
         fn devices(&mut self) -> Result<Vec<AudioDevice>, String> {
             let mut state = self.state();
             state.listings += 1;

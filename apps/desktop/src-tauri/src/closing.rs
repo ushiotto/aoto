@@ -202,6 +202,7 @@ pub fn end_the_process(handle: &tauri::AppHandle) {
         }
         // 終える依頼が通ったとき、進んでいる仕事はやめることになっている。書きかけを消し終えるのを待つ。
         // 間に合わなくても、次にそのフォルダへ書くときに片づく。
+        // 録音も同じ: 届いたところまでを書き終えるのを待つ。間に合わなくても、テイクは残り、次の起動で取り戻せる。
         app.state::<AppState>().jobs_settle(JOB_LIMIT);
         exit_or_resume(&app.state::<AppState>(), || app.exit(0), EXIT_LIMIT);
     });
@@ -229,6 +230,7 @@ pub fn leave(state: &AppState) {
         app.flush();
         // 尋ねずに終わる道では、仕事はまだ進んでいるかもしれない。進んでいなければ断られるだけ。
         let _ = app.execute(&aoto_ipc::Request::JobCancel { job: None });
+        app.cut_recording();
     }
     state.jobs_settle(JOB_LIMIT);
 }
