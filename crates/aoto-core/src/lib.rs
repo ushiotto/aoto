@@ -5,6 +5,7 @@
 //! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
 mod assets;
+mod audio_clip;
 mod command;
 mod devices;
 mod dynamics;
@@ -29,6 +30,10 @@ mod transport;
 pub use assets::{
     asset_file_name, Asset, AssetSource, MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS,
     MAX_ASSET_NAME_BYTES,
+};
+pub use audio_clip::{
+    AudioClip, AudioSpans, ClipCatalog, ClipParam, ClipParamDescriptor, ClipParamError, FrameSpan,
+    MAX_ASSET_FRAMES,
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
@@ -57,9 +62,9 @@ pub use parameters::{
     Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,
 };
 pub use project::{
-    BandSwitch, Clip, Distortion, Filter, Instrument, InvalidProject, Location, Note, Project,
-    SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS,
-    MIN_BPM,
+    BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
+    Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS, MIN_BPM,
 };
 pub use routing::{
     Heard, RefusedAdd, RefusedKeys, RefusedRoutes, RefusedTargets, RoutingError, TrackRole,

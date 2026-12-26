@@ -90,7 +90,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                     clip: None,
                 },
             );
-            for note in clip.notes.iter() {
+            for note in clip.notes().iter() {
                 let mut own = serde_json::to_value(note).expect("note");
                 own.as_object_mut().expect("object").remove("id");
                 add(
@@ -162,7 +162,7 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         .and_then(|(t, i)| t.clips.get(i)?.as_ref());
     let addresses_a_slot = !matches!(
         original,
-        Command::SceneLaunch { .. } | Command::ClipSet { .. }
+        Command::SceneLaunch { .. } | Command::ClipSet { .. } | Command::ClipSetAudio { .. }
     );
     // 音の行き先 (センドの宛先と、入るグループ) と、鍵の出どころ。
     for field in ["to", "group", "source"] {
@@ -176,7 +176,7 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
     }
     let note = number(&json["note"])
         .and_then(|n| n.checked_sub(1))
-        .and_then(|i| clip?.notes.get(i));
+        .and_then(|i| clip?.notes().get(i));
     if let Some(note) = note {
         json["note"] = by_id(note.id.get());
         replaced += 1;
@@ -520,7 +520,7 @@ fn a_note_held_by_id_survives_the_removal_of_an_earlier_note() {
     let mut s = Session::demo();
     // Bass / Drop (2, 3) のノートは、0.5 拍ごとに 8 個。
     let clip = s.project().tracks[1].clips[2].clone().expect("clip");
-    let held = clip.notes[2].id;
+    let held = clip.notes()[2].id;
     let (track, scene): (TrackRef, ClipRef) = (s.project().tracks[1].id.into(), clip.id.into());
 
     // ほかの誰か (CLI) が、先頭のノートを番号で消す。
@@ -538,7 +538,10 @@ fn a_note_held_by_id_survives_the_removal_of_an_earlier_note() {
         start: 3.75,
     })
     .expect("move the held note");
-    let notes = &s.project().tracks[1].clips[2].as_ref().expect("clip").notes;
+    let notes = &s.project().tracks[1].clips[2]
+        .as_ref()
+        .expect("clip")
+        .notes();
     let moved: Vec<_> = notes.iter().filter(|n| n.pitch == 72).collect();
     assert_eq!(moved.len(), 1);
     assert_eq!((moved[0].id, moved[0].start), (held, 3.75));

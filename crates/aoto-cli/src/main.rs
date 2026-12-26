@@ -12,8 +12,8 @@ use std::time::Duration;
 use aoto_app::SAMPLE_BUDGET_BYTES;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    AssetRef, Catalog, ClipRef, Command, Launch, MixParam, Project, ProjectView, Revision, Runtime,
-    SceneRef, TrackRef,
+    AssetRef, Catalog, ClipParam, ClipRef, Command, Launch, MixParam, Project, ProjectView,
+    Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
@@ -541,6 +541,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
                 runtime: answer.runtime,
                 parameters: Catalog,
                 mix_parameters: aoto_core::MixCatalog,
+                clip_parameters: aoto_core::ClipCatalog,
             },
             document: file.document(),
             open: None,
@@ -982,11 +983,28 @@ fn mix_parameters_help() -> String {
     format!("PARAM:\n{}", rows.join("\n"))
 }
 
-/// `aoto` のコマンドの定義。`device-set-param` と `track-set-mix` のヘルプに、値の表を足したもの。
+/// オーディオクリップの値の表を、ヘルプに載せる文にする ([`aoto_core::ClipParam::descriptor`] から作る)。
+fn clip_parameters_help() -> String {
+    let rows = ClipParam::ALL.map(|param| {
+        let row = param.descriptor();
+        format!(
+            "  {:<14} {}. default {}",
+            param.name(),
+            row.allowed(),
+            row.default
+        )
+    });
+    format!("PARAM:\n{}", rows.join("\n"))
+}
+
+/// `aoto` のコマンドの定義。値を設定するコマンドのヘルプに、値の表を足したもの。
 fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
         .mut_subcommand("device-set-param", |sub| sub.after_help(parameters_help()))
         .mut_subcommand("track-set-mix", |sub| sub.after_help(mix_parameters_help()))
+        .mut_subcommand("clip-set-sound", |sub| {
+            sub.after_help(clip_parameters_help())
+        })
 }
 
 /// 終了コード。`aoto --help` の「終了コード」と同じ。
@@ -1296,6 +1314,69 @@ mod tests {
             }
         }
         assert_eq!(shown["mix_parameters"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn the_help_validation_and_show_agree_on_every_clip_parameter() {
+        let mut sub = command();
+        let help = sub.find_subcommand_mut("clip-set-sound").expect("command");
+        let help = help.render_long_help().to_string();
+        let mut session = aoto_core::Session::default();
+        for command in [
+            Command::AudioTrackAdd {
+                name: "T".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "A".to_owned(),
+            },
+            Command::AssetAdd {
+                source: Box::new(aoto_core::AssetSource {
+                    name: "a.wav".to_owned(),
+                    content: aoto_core::Identity::from_digest(1_000, [1; 32]),
+                    channels: 1,
+                    sample_rate: 48_000,
+                    frames: 100,
+                }),
+            },
+            Command::ClipSetAudio {
+                track: 1.into(),
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+        ] {
+            session.dispatch(&command).expect("build");
+        }
+        let shown = serde_json::to_value(session.view()).expect("view");
+        for (index, param) in ClipParam::ALL.into_iter().enumerate() {
+            let row = param.descriptor();
+            assert_eq!(
+                shown["clip_parameters"][index],
+                serde_json::to_value(row).expect("json")
+            );
+            let line = help
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(param.name()));
+            let line = line.unwrap_or_else(|| panic!("{param} がヘルプにありません:\n{help}"));
+            let (min, max, unit) = (row.min, row.max, row.unit.suffix());
+            let end = format!("between {min} and {max}{unit}. default {}", row.default);
+            assert!(line.ends_with(&end), "{line}");
+            let mut set = |value: f32| {
+                let set = Command::ClipSetSound {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    param,
+                    value,
+                };
+                session.dispatch(&set).is_ok()
+            };
+            assert!(set(min) && set(max) && set(row.default), "{param}");
+            for outside in [min - 0.01, max + 0.01, f32::NAN, f32::INFINITY] {
+                assert!(!set(outside), "{param}: {outside} が通ります");
+            }
+        }
+        let count = shown["clip_parameters"].as_array().map(Vec::len);
+        assert_eq!(count, Some(ClipParam::ALL.len()));
     }
 
     #[test]

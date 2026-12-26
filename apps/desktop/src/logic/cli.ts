@@ -1,5 +1,5 @@
 import type { AssetSource, Command, Expected, Request } from "../types";
-import { audioWords, quote } from "./cliWords";
+import { argument, audioWords, quote } from "./cliWords";
 import { byteWords, inputWords } from "./midi";
 import type { FileAction } from "./fileRequests";
 
@@ -38,6 +38,13 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   clip_set_launch_quantize: ["track", "scene", "quantize"],
   clip_set_follow: ["track", "scene", "count", "unit", "a", "chance_a", "b", "chance_b"],
   clip_clear_follow: ["track", "scene"],
+  audio_track_add: ["name"],
+  clip_set_audio: ["track", "scene", "asset", "name"],
+  clip_set_region: ["track", "scene", "start", "end"],
+  clip_set_start: ["track", "scene", "frame"],
+  clip_set_loop: ["track", "scene", "start", "end"],
+  clip_set_loop_enabled: ["track", "scene", "enabled"],
+  clip_set_sound: ["track", "scene", "param", "value"],
   follow_set_seed: ["seed"],
   scene_add: ["name"],
   scene_launch: ["scene"],
@@ -107,23 +114,6 @@ function liveLine(
   const plain = dashed === -1 ? words : words.slice(0, dashed);
   const rest = dashed === -1 ? [] : ["--", ...words.slice(dashed).map((word) => quote(word))];
   return ["aoto", "--live", subcommand, ...flags, ...plain.map((word) => quote(word)), ...options, ...rest].join(" ");
-}
-
-/**
- * 引数 1 つを CLI の書き方にする。対象を ID で指す `{ id }` / `{ clip }` は `id:17` / `clip:17`、
- * 小節・拍・tick で書いた位置 `{ bar, beat, tick }` は `3:2:120`、フォローアクションですること `{ type }` はその名前
- * (クリップの名指しは、そのクリップの指し方)、ほかはそのまま。
- */
-function argument(value: unknown): string {
-  if (typeof value === "object" && value !== null) {
-    if ("type" in value) return "clip" in value ? argument(value.clip) : String(value.type);
-    if ("id" in value) return `id:${String(value.id)}`;
-    if ("clip" in value) return `clip:${String(value.clip)}`;
-    if ("bar" in value && "beat" in value && "tick" in value) {
-      return `${String(value.bar)}:${String(value.beat)}:${String(value.tick)}`;
-    }
-  }
-  return String(value);
 }
 
 /** 音声ファイルの中身 (`asset_add` / `asset_replace` の `source`) は、CLI では 5 つの引数。 */

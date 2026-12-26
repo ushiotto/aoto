@@ -44,6 +44,8 @@ const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
 const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
+const CLIPS: &str = "all_tracks_audio_clips";
+const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
 const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
@@ -142,6 +144,8 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             SAMPLED_HIGH,
             SAMPLED_FAST,
             SAMPLED_TINY,
+            CLIPS,
+            CLIPS_HIGH,
             RINGING,
             WORST,
             WRAPPING,
@@ -176,6 +180,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
         SAMPLED_TINY => Some(projects::all_voices_sampled(108, 0.002)?),
+        CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
+        CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
@@ -342,7 +348,10 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
         match build.edit(round) {
             Some(command) => session
                 .dispatch(&command)
-                .map_err(|source| BuildError::Command { command, source })?,
+                .map_err(|source| BuildError::Command {
+                    command: Box::new(command),
+                    source,
+                })?,
             None => planner = Planner::new(SAMPLE_RATE),
         }
         let start = Instant::now();
@@ -357,7 +366,7 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
         .tracks
         .iter()
         .filter_map(|track| session.runtime().playing_clip(track));
-    let notes = playing.map(|clip| clip.notes.len()).sum();
+    let notes = playing.map(|clip| clip.notes().len()).sum();
     let run = summarize(&mut times);
     Ok(BuildReport {
         name: build.name().to_owned(),
@@ -689,7 +698,7 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
     Ok(CaseReport {
         name: name.to_owned(),
         tracks: project.tracks.len(),
-        notes: playing.map(|clip| clip.notes.len()).sum(),
+        notes: playing.map(|clip| clip.notes().len()).sum(),
         audio_seconds: rounded(plan.frames as f64 / f64::from(SAMPLE_RATE)),
         peak_db: (peak > 0.0).then(|| rounded(20.0 * f64::from(peak).log10())),
         peak_rss_bytes: None,
@@ -974,6 +983,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \
          ファイルを 48 kHz で 2 オクターブ上げて読むのと同じ)、`all_voices_sampled_in_tiny_loops` は、さらに 48 フレームのループを\n  \
          回すもの (補間のタップが、毎フレーム何周もする)、\n  \
+         `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
+         `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
          `all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
          (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\

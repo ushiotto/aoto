@@ -3,7 +3,7 @@
 use aoto_core::{ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::source::{Bus, Fade, Source, Tuning, Voice};
-use super::{Census, VOICES_PER_TRACK};
+use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS};
 use crate::plan::{ClipPlan, PlannedNote};
 
@@ -51,6 +51,17 @@ impl Slot {
         prev: NONE,
         next: NONE,
     };
+
+    /// `clip` の鳴らし方で、鳴り続けられるか: オーディオクリップの発音は、同じ音のあるあいだだけ。
+    fn follows(&self, clip: &ClipPlan) -> bool {
+        match &self.voice {
+            Some(Voice::Reel(reel)) => {
+                let patch = clip.patch();
+                patch.is_some_and(|patch| patch.sample() == reel.patch().sample())
+            }
+            Some(_) | None => true,
+        }
+    }
 }
 
 /// 発音を、古い順につないだ列。
@@ -538,13 +549,18 @@ impl Pool {
             });
             let holder = found.and_then(|(index, _)| self.holder.get_mut(index));
             match (found, holder) {
-                (Some((index, note)), Some(holder)) if *holder == NONE => {
+                (Some((index, note)), Some(holder))
+                    if *holder == NONE && same.is_some_and(|clip| slot.follows(clip)) =>
+                {
                     *holder = this;
                     slot.index = index;
                     // ノートが動いていれば、消音も動いた先の拍から数える。
                     slot.on = base.saturating_add(note.start);
                     if let Some(voice) = slot.voice.as_mut() {
                         voice.retune(&note, tuning);
+                    }
+                    if let Some(patch) = same.and_then(ClipPlan::patch) {
+                        self.recut(this, patch, tuning);
                     }
                 }
                 _ => self.release(this, tuning),
@@ -554,7 +570,40 @@ impl Pool {
             self.stop_released(tuning);
         }
         self.clip = clip.map(ClipPlan::id);
-        clip.is_some() && same.is_none()
+        // 音が届いたばかりか、別の音に替わったオーディオクリップには、いま入る (鳴っている周の発音は、いつも 1 つある)。
+        let silent = |clip: &ClipPlan| clip.patch().is_some() && self.held.head == NONE;
+        clip.is_some_and(|clip| same.is_none() || silent(clip))
+    }
+
+    /// 番号 `index` の、オーディオクリップの発音の鳴らし方を `patch` に変える。変わっていなければ、何もしない。
+    fn recut(&mut self, index: u8, patch: &Patch, tuning: &Tuning) {
+        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+            return;
+        };
+        let Some(Voice::Reel(reel)) = slot.voice.as_ref() else {
+            return;
+        };
+        if reel.patch() == patch {
+            return;
+        }
+        let place = u8::try_from((!self.fading & ALL).trailing_zeros()).ok();
+        let tail = place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)));
+        let next = match tail {
+            // 鳴っていないものは、消すものがない。
+            _ if slot.fresh => reel.swap(patch),
+            _ if reel.is_spent() => reel.recut(patch, false, tuning),
+            Some((place, tail)) => {
+                *tail = slot
+                    .voice
+                    .clone()
+                    .map(|voice| (voice, Fade::over(tuning.fade_frames())));
+                self.fading |= bit(place);
+                reel.recut(patch, true, tuning)
+            }
+            // 1 ms のあいだに、置き場の数を超えて変えた。つながずに、いまの設定で鳴らす。
+            None => reel.recut(patch, false, tuning),
+        };
+        slot.voice = next.map(Voice::Reel);
     }
 
     /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、

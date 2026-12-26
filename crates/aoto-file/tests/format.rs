@@ -845,7 +845,7 @@ fn ids(project: &Project) -> Vec<u64> {
         all.extend(track.devices.iter().map(|device| device.id.get()));
         for clip in track.clips.iter().flatten() {
             all.push(clip.id.get());
-            all.extend(clip.notes.iter().map(|note| note.id.get()));
+            all.extend(clip.notes().iter().map(|note| note.id.get()));
         }
     }
     all
@@ -1010,7 +1010,7 @@ fn a_clip_replaced_under_the_same_name_gets_a_fresh_id_when_migrated() {
     let notes = &migrated.project().tracks[0].clips[0]
         .as_ref()
         .expect("clip")
-        .notes;
+        .notes();
     assert_eq!(notes.len(), 1);
 }
 
@@ -1106,7 +1106,7 @@ fn survivors_among_equal_siblings_get_fresh_ids_when_migrated() {
     ]);
     let notes = |session: &Session| -> Vec<(u8, u64)> {
         let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
-        clip.notes.iter().map(|n| (n.pitch, n.id.get())).collect()
+        clip.notes().iter().map(|n| (n.pitch, n.id.get())).collect()
     };
     assert_eq!(notes(&real), [(60, 10), (72, 11)]);
     let before = ids_before(&migrated);
@@ -1447,7 +1447,7 @@ proptest::proptest! {
     ) {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
         // 音声ファイルのコマンド (版 9 から) は使わない。
-        let reshapes = |command: &Command| aoto_core::strategies::needs_the_sampler(command) || matches!(
+        let reshapes = |command: &Command| aoto_core::strategies::needs_the_sampler(command) || aoto_core::strategies::needs_audio_clips(command) || matches!(
             command,
             Command::ReturnAdd { .. }
                 | Command::GroupAdd { .. }

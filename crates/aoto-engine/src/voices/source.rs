@@ -10,6 +10,7 @@ use aoto_core::{Instrument, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
 use super::kernel::Kernels;
+use super::reel::Reel;
 use super::sampler::{Patch, Sampler};
 use crate::chain::Frame;
 use crate::plan::PlannedNote;
@@ -72,6 +73,8 @@ pub(crate) enum Source {
     Hat,
     /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
     Sampler(Option<Patch>),
+    /// オーディオクリップの音。クリップが持つ ([`crate::plan::ClipPlan`])。音がまだなければ `None`: 届いたら、途中から鳴る。
+    Reel(Option<Patch>),
 }
 
 impl Source {
@@ -142,6 +145,15 @@ impl Tuning {
         )]
         let ticks_per_minute = bpm * TICKS_PER_BEAT as f64;
         self.seconds_per_tick = 60.0 / ticks_per_minute;
+    }
+
+    /// 横取りした発音と、鳴らし方を変えた発音が、消えるまでのフレーム数。
+    pub(super) const fn fade_frames(&self) -> u32 {
+        self.fade_frames
+    }
+
+    pub(super) const fn kernels(&self) -> &'static Kernels {
+        self.kernels
     }
 
     fn increment(&self, pitch: u8) -> f64 {
@@ -363,6 +375,7 @@ pub(super) enum Voice {
     Kick(Kick),
     Hat(Hat),
     Sampler(Sampler),
+    Reel(Reel),
 }
 
 /// 発音が足す先: モノラルの音源の和と、ステレオの音源 (サンプラー) の和。同じ長さ。
@@ -512,6 +525,7 @@ impl Voice {
                 Self::Hat(hat)
             }
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
+            Source::Reel(patch) => Self::Reel(Reel::at(patch.as_ref()?, tuning, 0)?),
         })
     }
 
@@ -542,6 +556,9 @@ impl Voice {
         if let Source::Sampler(patch) = source {
             return Self::sampler(patch.as_ref(), note, tuning, age);
         }
+        if let Source::Reel(patch) = source {
+            return Reel::at(patch.as_ref()?, tuning, age).map(Self::Reel);
+        }
         let mut voice = Self::start(source, note, tuning)?;
         #[expect(
             clippy::cast_precision_loss,
@@ -571,7 +588,7 @@ impl Voice {
                 hat.previous = hat.noise.tick();
                 hat.level = (hat.decay.ln() * frames).exp();
             }
-            Self::Sampler(_) => {}
+            Self::Sampler(_) | Self::Reel(_) => {}
         }
         (!voice.done()).then_some(voice)
     }
@@ -598,6 +615,8 @@ impl Voice {
             }
             Self::Hat(hat) => hat.tune(increment, tuning),
             Self::Sampler(sampler) => sampler.retune(pitch, ratio),
+            // 高さは、ノートではなくクリップが決める ([`Reel::recut`])。
+            Self::Reel(_) => {}
         }
     }
 
@@ -609,6 +628,7 @@ impl Voice {
             Self::Kick(kick) => &mut kick.gate,
             Self::Hat(hat) => &mut hat.gate,
             Self::Sampler(sampler) => return sampler.release(),
+            Self::Reel(reel) => return reel.release(),
         };
         gate.close(tuning.release_frames);
     }
@@ -617,7 +637,7 @@ impl Voice {
     /// もう離してあるほかの発音には、何もしない。
     pub(super) fn stop(&mut self, tuning: &Tuning) {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) => self.release(tuning),
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Reel(_) => self.release(tuning),
             Self::Sampler(sampler) => sampler.stop(),
         }
     }
@@ -629,6 +649,7 @@ impl Voice {
             Self::Kick(kick) => kick.done(),
             Self::Hat(hat) => hat.done(),
             Self::Sampler(sampler) => sampler.done(),
+            Self::Reel(reel) => reel.done(),
         }
     }
 
@@ -642,6 +663,10 @@ impl Voice {
                 out.sampled = true;
                 sampler.render(None, out.stereo)
             }
+            Self::Reel(reel) => {
+                out.sampled = true;
+                reel.render(None, out.stereo)
+            }
         }
     }
 
@@ -654,6 +679,10 @@ impl Voice {
             Self::Sampler(sampler) => {
                 out.sampled = true;
                 sampler.render(Some(fade), out.stereo)
+            }
+            Self::Reel(reel) => {
+                out.sampled = true;
+                reel.render(Some(fade), out.stereo)
             }
         }
     }

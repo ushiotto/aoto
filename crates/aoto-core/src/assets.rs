@@ -123,17 +123,22 @@ pub(crate) fn check_asset_count(count: usize) -> Result<(), CommandError> {
 /// プロジェクトの中で、アセットを使っている場所すべて。
 ///
 /// **アセットを参照する項目を足したら、ここに足す。** 消してよいか ([`check_unused`]) も、
-/// ないアセットを指していないか ([`Project::validate`]) も、これだけを見る。いまは、サンプラーのサンプルだけ
-/// (ほかの音源を選んでいて、覚えているだけのものも、使っていると数える: 音源を戻したら、また鳴る)。
+/// ないアセットを指していないか ([`Project::validate`]) も、これだけを見る。いまは、サンプラーのサンプル
+/// (ほかの音源を選んでいて、覚えているだけのものも、使っていると数える: 音源を戻したら、また鳴る) と、オーディオクリップ。
 pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
     let tracks = (1..).zip(&project.tracks);
     let devices = tracks.flat_map(|(track, found)| {
         let devices = (1..).zip(&found.devices);
         devices.map(move |(device, found)| (found, Location::Device { track, device }))
     });
-    devices
-        .filter_map(|(device, here)| Some((device.settings.sample()?, here)))
-        .collect()
+    let samples = devices.filter_map(|(device, here)| Some((device.settings.sample()?, here)));
+    let tracks = (1..).zip(&project.tracks);
+    let slots = tracks.flat_map(|(track, found)| {
+        let slots = (1..).zip(&found.clips);
+        slots.map(move |(scene, slot)| (slot, Location::Slot { track, scene }))
+    });
+    let clips = slots.filter_map(|(slot, here)| Some((slot.as_ref()?.audio()?.asset, here)));
+    samples.chain(clips).collect()
 }
 
 /// `asset` がどこからも使われていないか。

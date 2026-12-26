@@ -22,7 +22,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use aoto_core::{Command, Project, Session};
 use aoto_engine::render_offline;
@@ -93,10 +92,12 @@ fn with_note_ids_of(session: &Session, like: &Session) -> Project {
                 assert_eq!(clip.is_some(), other.is_some());
                 continue;
             };
-            assert_eq!(clip.notes.len(), other.notes.len());
-            for (note, other) in Arc::make_mut(&mut clip.notes)
+            assert_eq!(clip.notes().len(), other.notes().len());
+            for (note, other) in clip
+                .notes_mut()
+                .expect("notes")
                 .iter_mut()
-                .zip(other.notes.iter())
+                .zip(other.notes().iter())
             {
                 note.id = other.id;
             }

@@ -1,7 +1,8 @@
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { keyArea } from "../logic/keyFocus";
 import { addNote, shownNotes } from "../logic/rollDrag";
-import type { Clip, Track, View } from "../types";
+import type { NoteClip } from "../logic/clips";
+import type { Track, View } from "../types";
 import { ClipPlayhead } from "./ClipPlayhead";
 import { NoteGrid } from "./NoteGrid";
 import { RollToolbar } from "./RollToolbar";
@@ -11,7 +12,7 @@ import type { Action } from "../logic/action";
 interface Props {
   view: View;
   track: Track;
-  clip: Clip;
+  clip: NoteClip;
   /** 表示範囲の下端の音 */
   lowest: number;
   onShiftOctave: (octaves: number) => void;

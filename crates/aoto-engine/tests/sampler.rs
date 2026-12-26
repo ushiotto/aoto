@@ -892,7 +892,7 @@ fn a_retuned_note_keeps_its_place() {
     let mut engine = Engine::new(SR);
     let mut out = render(&mut engine, &studio.plan(), 1_111);
     let clip = studio.session.project().tracks[0].clips[0].as_ref();
-    let note = clip.expect("clip").notes[0].id;
+    let note = clip.expect("clip").notes()[0].id;
     studio.run(&[Command::NoteMove {
         track: 1.into(),
         scene: 1.into(),

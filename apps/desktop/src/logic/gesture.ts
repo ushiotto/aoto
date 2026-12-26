@@ -91,6 +91,14 @@ export const STEPPED: Readonly<Record<ScreenCommand["type"], "steps" | "playback
   // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
   clip_set_follow: "once",
   clip_clear_follow: "once",
+  // オーディオクリップ。値を続けて動かす操作 (とそのまとめ方) は、画面と一緒に入る。
+  audio_track_add: "once",
+  clip_set_audio: "once",
+  clip_set_region: "once",
+  clip_set_start: "once",
+  clip_set_loop: "once",
+  clip_set_loop_enabled: "once",
+  clip_set_sound: "once",
   follow_set_seed: "playback",
   scene_add: "once",
   scene_launch: "playback",

@@ -127,7 +127,7 @@ test("src/parameters.ts only re-exports the generated parameter table", () => {
     "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
   ).toEqual([
     'export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";',
-    'export { CHOICES, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
+    'export { CHOICES, CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
     'export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";',
   ]);
 });

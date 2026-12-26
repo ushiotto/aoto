@@ -168,7 +168,7 @@ fn note_ons(project: &Project, frames: usize) -> Vec<(u64, SynthEvent)> {
             let EventKind::On { until } = event.kind else {
                 continue;
             };
-            let note = &clip.notes[event.note];
+            let note = &clip.notes()[event.note];
             let key = NoteKey {
                 channel: 0,
                 id: u32::try_from(event.note).expect("index"),

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
@@ -76,6 +77,9 @@ pub struct ProjectView {
     /// ストリップとマスターの値の決まりの一覧。プロジェクトによらず同じ。
     #[cfg_attr(feature = "ts", ts(as = "Vec<crate::MixDescriptor>"))]
     pub mix_parameters: MixCatalog,
+    /// オーディオクリップの値の決まりの一覧。プロジェクトによらず同じ。
+    #[cfg_attr(feature = "ts", ts(as = "Vec<crate::ClipParamDescriptor>"))]
+    pub clip_parameters: ClipCatalog,
 }
 
 impl Session {
@@ -131,6 +135,7 @@ impl Session {
             runtime: self.runtime.clone(),
             parameters: Catalog,
             mix_parameters: MixCatalog,
+            clip_parameters: ClipCatalog,
         }
     }
 

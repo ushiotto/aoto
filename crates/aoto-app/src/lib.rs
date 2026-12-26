@@ -1900,6 +1900,7 @@ fn project_view(view: &View) -> ProjectView {
         runtime: view.runtime.clone(),
         parameters: aoto_core::Catalog,
         mix_parameters: aoto_core::MixCatalog,
+        clip_parameters: aoto_core::ClipCatalog,
     }
 }
 

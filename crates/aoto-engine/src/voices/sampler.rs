@@ -4,7 +4,7 @@
 //!
 //! 位置は、鳴らす区間の頭からのフレーム数を、整数 (1 フレーム = 2^32) で持つ。1 フレームに進む量も整数なので、`n` フレームめの
 //! 位置は `n × 進み` ちょうどで、途中から鳴らしても ([`Sampler::resume`])、頭から鳴らし続けたのと同じところを読む。
-//! 逆再生は、同じ位置を、区間の終わりから数える。
+//! 逆再生は、同じ位置を、区間の終わりから数える。オーディオクリップ ([`super::reel`]) は、区間の途中 ([`Patch::skip`]) から始められる。
 //!
 //! # つなぎめ
 //!
@@ -19,7 +19,7 @@ use aoto_core::{DeviceSettings, SampleMode, SampleRate, SamplerSettings};
 use aoto_pcm::{Sample, PAD_FRAMES};
 
 use super::kernel::{Kernel, Kernels};
-use super::source::Fade;
+use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
 
 /// 音の途中から鳴らし始めるときと、鳴らす区間の終わりで、音量を動かす時間 (秒)。区間が短ければ、その 1/4 まで。
@@ -61,6 +61,8 @@ pub(crate) struct Patch {
     /// 鳴らす区間の頭 (逆再生なら、最後) のファイルのフレームと、長さ (位置の単位)。
     origin: i64,
     length: u64,
+    /// 鳴り始める位置。サンプラーでは、いつも 0 (区間の頭)。
+    skip: u64,
     reverse: bool,
     one_shot: bool,
     cycle: Option<Cycle>,
@@ -69,6 +71,9 @@ pub(crate) struct Patch {
     /// 立ち上げる始まりと、消す終わり (エンジンのフレーム)。立ち上げないなら 0。
     head: f64,
     tail: f64,
+    /// 選んだフェード (エンジンのフレーム)。サンプラーでは、いつも 0。
+    fade_in: f64,
+    fade_out: f64,
     attack: u32,
     decay: u32,
     release: u32,
@@ -126,6 +131,38 @@ pub enum Join {
     Dip,
 }
 
+impl Join {
+    /// 長さ `around` フレームのループを、`fade_ms` かけてつなぐ。`before` は、つなぎに使える、ループの頭より手前の音のフレーム数。
+    fn of(fade_ms: f32, around: u64, before: u64, rate: SampleRate) -> Self {
+        let source_rate = f64::from(rate.hz());
+        let wanted = count(f64::from(fade_ms) / 1_000.0 * source_rate);
+        let fade = wanted.min(around).min(before);
+        let long = around as f64 >= LONG_LOOP_SECONDS * source_rate;
+        if wanted == 0 {
+            Self::Exact
+        } else if long && (fade as f64) < EDGE_SECONDS * source_rate {
+            Self::Dip
+        } else if fade == 0 {
+            Self::Exact
+        } else {
+            Self::Cross(fade)
+        }
+    }
+
+    fn seam(self) -> Seam {
+        match self {
+            Self::Cross(fade) => Seam::Cross(fade * ONE),
+            Self::Exact => Seam::Exact,
+            Self::Dip => Seam::Dip,
+        }
+    }
+}
+
+/// `gain_db` の倍率。
+fn gain_of(gain_db: f32) -> f64 {
+    (f64::from(gain_db) / 20.0 * std::f64::consts::LOG2_10).exp2()
+}
+
 impl Regions {
     /// `frames` フレーム、レート `rate` の音を `settings` で鳴らすときの区間。鳴らす区間が空なら `None`。
     #[must_use]
@@ -144,25 +181,13 @@ impl Regions {
                 inside(settings.smp_loop_end),
             );
             let around = to.checked_sub(from).filter(|around| *around > 0)?;
-            let source_rate = f64::from(rate.hz());
-            let wanted = count(f64::from(settings.smp_loop_fade_ms) / 1_000.0 * source_rate);
             // つなぎに使えるのは、鳴る向きに見て、ループの頭より手前の、区間の中の音。
             let before = if settings.smp_reverse.is_on() {
                 end - to
             } else {
                 from - start
             };
-            let fade = wanted.min(around).min(before);
-            let long = around as f64 >= LONG_LOOP_SECONDS * source_rate;
-            let join = if wanted == 0 {
-                Join::Exact
-            } else if long && (fade as f64) < EDGE_SECONDS * source_rate {
-                Join::Dip
-            } else if fade == 0 {
-                Join::Exact
-            } else {
-                Join::Cross(fade)
-            };
+            let join = Join::of(settings.smp_loop_fade_ms, around, before, rate);
             Some(Repeated { from, to, join })
         });
         Some(Self {
@@ -211,11 +236,7 @@ impl Patch {
             Cycle {
                 start: from * ONE,
                 end: to * ONE,
-                seam: match join {
-                    Join::Cross(fade) => Seam::Cross(fade * ONE),
-                    Join::Exact => Seam::Exact,
-                    Join::Dip => Seam::Dip,
-                },
+                seam: join.seam(),
             }
         });
         let semitones = f64::from(settings.smp_fine) / 100.0 - f64::from(settings.smp_root);
@@ -224,18 +245,87 @@ impl Patch {
             sample: sample.clone(),
             origin,
             length: (end - start) * ONE,
+            skip: 0,
             reverse,
             one_shot: settings.smp_mode == SampleMode::OneShot,
             cycle,
             speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()) * (semitones / 12.0).exp2(),
             head: if before == 0 { 0.0 } else { edge },
             tail: edge,
+            fade_in: 0.0,
+            fade_out: 0.0,
             attack: frames(settings.smp_attack_ms, rate),
             decay: frames(settings.smp_decay_ms, rate),
             release: frames(settings.smp_release_ms, rate).max(1),
             sustain: f64::from(settings.smp_sustain),
-            gain: (f64::from(settings.smp_gain_db) / 20.0 * std::f64::consts::LOG2_10).exp2(),
+            gain: gain_of(settings.smp_gain_db),
         })
+    }
+
+    /// `sample` の区間 `start..end` を、もとの速さで 1 度鳴らす。離すと [`RELEASE_SECONDS`] で消える。
+    pub(super) fn tape(
+        sample: &Sample,
+        (start, end): (u64, u64),
+        rate: SampleRate,
+    ) -> Option<Self> {
+        let edge = EDGE_SECONDS * f64::from(rate.hz());
+        Some(Self {
+            sample: sample.clone(),
+            origin: i64::try_from(start).ok()?,
+            length: end.checked_sub(start)? * ONE,
+            skip: 0,
+            reverse: false,
+            one_shot: false,
+            cycle: None,
+            speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()),
+            head: if start == 0 { 0.0 } else { edge },
+            tail: edge,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            attack: 0,
+            decay: 0,
+            release: u32::try_from(count(RELEASE_SECONDS * f64::from(rate.hz())))
+                .unwrap_or(u32::MAX)
+                .max(1),
+            sustain: 1.0,
+            gain: 1.0,
+        })
+    }
+
+    /// ファイルの `start` フレームめ (区間の中) から鳴り始める。
+    pub(super) fn begin(&mut self, start: u64) {
+        self.skip = start.saturating_sub(self.origin.unsigned_abs()) * ONE;
+        if start != 0 {
+            self.head = self.tail;
+        }
+    }
+
+    pub(super) fn fade(&mut self, in_ms: f32, out_ms: f32, rate: SampleRate) {
+        self.fade_in = f64::from(frames(in_ms, rate));
+        self.fade_out = f64::from(frames(out_ms, rate));
+    }
+
+    /// ファイルの `from..to` フレーム (区間の中) をくり返す。
+    pub(super) fn repeat(&mut self, (from, to): (u64, u64), fade_ms: f32) {
+        let start = self.origin.unsigned_abs();
+        let join = Join::of(fade_ms, to - from, from - start, self.sample.rate());
+        self.cycle = Some(Cycle {
+            start: (from - start) * ONE,
+            end: (to - start) * ONE,
+            seam: join.seam(),
+        });
+    }
+
+    pub(super) fn pitch(&mut self, semitones: f64) {
+        self.speed *= (semitones / 12.0).exp2();
+    }
+
+    pub(super) fn level(&mut self, gain_db: f32) {
+        self.gain = gain_of(gain_db);
+    }
+
+    pub(super) const fn sample(&self) -> &Sample {
+        &self.sample
     }
 
     /// 位置 `at` の、ファイルの中の位置。
@@ -401,17 +491,50 @@ struct Head {
     /// 立ち上げる始まりと、消す終わりの長さ (位置の単位)。
     rise: u64,
     fall: u64,
+    /// [`EDGE_SECONDS`] の長さ (位置の単位)。
+    edge: u64,
     /// 補間するだけでよい範囲 (位置)。外では、つなぎめの面倒を見る。
     calm: (u64, u64),
 }
 
 impl Head {
+    /// ループを折り返さずに読み進めたら `far` に来る位置。1 フレームに `step` 進む。
+    fn at(patch: &Patch, kernel: &Kernel, step: u64, far: u128) -> Self {
+        let (at, wrapped) = match patch.cycle {
+            Some(Cycle { start, end, .. }) if far >= u128::from(end) => {
+                let into = (far - u128::from(start)) % u128::from(end - start);
+                (u128::from(start) + into, true)
+            }
+            Some(_) | None => (far, false),
+        };
+        let at = u64::try_from(at).unwrap_or(u64::MAX);
+        let span = patch.length - patch.skip;
+        let long = |frames: f64| count(frames * step as f64);
+        let edge = |frames: f64| long(frames).min(span / 4);
+        let mut head = Self {
+            at,
+            step,
+            wrapped,
+            ended: patch.cycle.is_none() && at >= patch.length,
+            rise: edge(patch.head).max(long(patch.fade_in).min(span)),
+            fall: edge(patch.tail).max(long(patch.fade_out).min(span)),
+            edge: edge(patch.tail),
+            calm: (0, 0),
+        };
+        head.settle(patch, kernel);
+        head
+    }
+
     /// 補間するだけでよい範囲を求め直す。
     fn settle(&mut self, patch: &Patch, kernel: &Kernel) {
         // 補間のタップが、鳴らす区間からはみ出さないところまで。
         let reach = kernel.half() as u64 * ONE;
         let (inner, outer) = (reach, patch.length.saturating_sub(reach));
-        let rise = if self.wrapped { 0 } else { self.rise };
+        let rise = if self.wrapped || self.rise == 0 {
+            0
+        } else {
+            patch.skip + self.rise
+        };
         let (from, until) = match patch.cycle {
             None => (rise, patch.length.saturating_sub(self.fall)),
             Some(Cycle { start, end, seam }) => match seam {
@@ -430,7 +553,7 @@ impl Head {
 
     /// [`Seam::Dip`] の、片側の長さ。
     fn dip(&self, start: u64, end: u64) -> u64 {
-        self.fall.min((end - start) / 4)
+        self.edge.min((end - start) / 4)
     }
 
     /// 1 フレーム進む。
@@ -480,28 +603,7 @@ impl Sampler {
         let step = step_of(speed);
         let kernel = kernels.at(speed)?;
         let far = u128::from(step) * u128::from(age);
-        let (at, wrapped) = match patch.cycle {
-            Some(Cycle { start, end, .. }) if far >= u128::from(end) => {
-                let around = u128::from(end - start);
-                let into = (far - u128::from(start)) % around;
-                (start + u64::try_from(into).ok()?, true)
-            }
-            Some(_) | None => (u64::try_from(far).ok()?, false),
-        };
-        if patch.cycle.is_none() && at >= patch.length {
-            return None;
-        }
-        let edge = |frames: f64| count(frames * step as f64).min(patch.length / 4);
-        let mut head = Head {
-            at,
-            step,
-            wrapped,
-            ended: false,
-            rise: edge(patch.head),
-            fall: edge(patch.tail),
-            calm: (0, 0),
-        };
-        head.settle(patch, kernel);
+        let head = Head::at(patch, kernel, step, far);
         let voice = Self {
             patch: patch.clone(),
             kernels,
@@ -511,6 +613,59 @@ impl Sampler {
             amp: velocity * patch.gain,
         };
         (!voice.done()).then_some(voice)
+    }
+
+    /// オーディオクリップの発音を、鳴り始めてから `age` フレームめのところから鳴らす。もう鳴り終わっているはずでも、作る
+    /// ([`super::reel`])。
+    pub(super) fn reel(patch: &Patch, kernels: &'static Kernels, age: u64) -> Option<Self> {
+        let step = step_of(patch.speed);
+        let far = u128::from(patch.skip) + u128::from(step) * u128::from(age);
+        Self::on(patch, kernels, |kernel| Head::at(patch, kernel, step, far))
+    }
+
+    /// 同じ音を、ファイルの同じところから、`patch` の鳴らし方で続ける発音。鳴り終わっていれば、鳴り終わったまま。
+    /// 新しい区間の頭より手前にいたら、区間の頭から。ループの終わりより先にいたら、折り返したところから。
+    pub(super) fn recut(&self, patch: &Patch) -> Option<Self> {
+        let moved = (self.patch.origin - patch.origin) << 32;
+        let far = u64::try_from(self.head.at.cast_signed() + moved).unwrap_or(0);
+        let step = step_of(patch.speed);
+        Self::on(patch, self.kernels, |kernel| {
+            let mut head = Head::at(patch, kernel, step, u128::from(far));
+            // もう折り返しているなら、ループの頭の近くでも、鳴り始めではない。
+            head.wrapped |= self.head.wrapped && patch.cycle.is_some_and(|own| far >= own.start);
+            // 始まりを先へ動かしても、いま鳴っているところは黙らない。
+            if far < patch.skip {
+                head.rise = 0;
+            }
+            head.ended |= self.head.ended;
+            head.settle(patch, kernel);
+            head
+        })
+    }
+
+    fn on(
+        patch: &Patch,
+        kernels: &'static Kernels,
+        head: impl FnOnce(&Kernel) -> Head,
+    ) -> Option<Self> {
+        let kernel = kernels.at(patch.speed)?;
+        Some(Self {
+            head: head(kernel),
+            envelope: Envelope::at(patch, 0),
+            amp: patch.gain,
+            patch: patch.clone(),
+            kernels,
+            kernel,
+        })
+    }
+
+    pub(super) const fn patch(&self) -> &Patch {
+        &self.patch
+    }
+
+    /// 消音したか。
+    pub(super) fn is_released(&self) -> bool {
+        matches!(self.envelope.stage, Stage::Release | Stage::Done)
     }
 
     /// 高さが、ノート番号 `key` の `ratio` 倍に変わった。位置は途切れない (進み方だけが変わる)。
@@ -622,7 +777,11 @@ impl Sampler {
                 1.0
             }
         };
-        let mut gain = if wrapped { 1.0 } else { ramp(at, rise) };
+        let mut gain = if wrapped {
+            1.0
+        } else {
+            ramp(at.saturating_sub(self.patch.skip), rise)
+        };
         let signed = at.cast_signed();
         let [left, right] = match self.patch.cycle {
             None => {

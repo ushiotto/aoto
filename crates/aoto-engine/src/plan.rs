@@ -54,11 +54,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, DeviceId, FollowAction, Generation, LaunchAction, LaunchQuantize,
-    Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS,
+    Beats, Bpm, Clip, ClipContent, ClipId, DeviceId, FollowAction, Generation, LaunchAction,
+    LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature, Track, TrackId,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
-use aoto_pcm::Samples;
+use aoto_pcm::{Sample, Samples};
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::route::{self, Cue, EdgePlan};
@@ -68,7 +68,7 @@ use crate::strip::StripPlan;
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
-use crate::voices::Source;
+use crate::voices::{Patch, Source};
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -103,6 +103,17 @@ impl PlannedNote {
             end,
             pitch: note.pitch,
             velocity: note.velocity,
+        }
+    }
+
+    /// オーディオクリップの 1 周 (`length` は、その長さ)。
+    const fn lap(length: u64) -> Self {
+        Self {
+            id: NoteId::PLAYED,
+            start: 0,
+            end: length,
+            pitch: 0,
+            velocity: 127,
         }
     }
 
@@ -443,18 +454,31 @@ pub struct ClipPlan {
     longest_short: u64,
     /// 長いノートのうち、いちばん短いものの長さ (なければ `u64::MAX`)。
     shortest_long: u64,
+    /// オーディオクリップの音。ノートのクリップは `None` (トラックの音源で鳴る)。
+    own: Option<Source>,
 }
 
 impl ClipPlan {
-    /// `clip` の索引を、1 フレームに必ず入る tick 数が `frame_ticks` の時計のために作る。
+    /// `clip` の索引を、1 フレームに必ず入る tick 数が `frame_ticks` の時計のために作る。オーディオクリップは鳴らない
+    /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
+        Self::with_sound(clip, frame_ticks, None)
+    }
+
+    /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らす。
+    ///
+    /// オーディオクリップは、クリップの頭から終わりまで鳴るノート 1 つとして引く: 起動・折り返し・頭出し・停止がどのフレームで
+    /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
+    fn with_sound(clip: &Clip, frame_ticks: u64, patch: Option<Patch>) -> Self {
         let playback = Playback::looping(clip);
-        let entries: Vec<Entry> = playback
-            .notes()
-            .iter()
-            .map(|note| Entry::of(&playback, note))
-            .collect();
+        let entries: Vec<Entry> = match &clip.content {
+            ClipContent::Notes(_) => {
+                let notes = playback.notes().iter();
+                notes.map(|note| Entry::of(&playback, note)).collect()
+            }
+            ClipContent::Audio(_) => vec![Entry::lap(playback.loop_length().ticks())],
+        };
         let spans = (0..NONE)
             .zip(&entries)
             .filter(|(_, entry)| entry.sounds())
@@ -487,6 +511,20 @@ impl ClipPlan {
             short: StabTree::new(short),
             by_id,
             table: Table::new(entries),
+            own: clip.audio().map(|_| Source::Reel(patch)),
+        }
+    }
+
+    /// 発音を鳴らす音源。オーディオクリップは自分の音、ノートのクリップは `track` (トラックの音源)。
+    pub(crate) fn source<'a>(&'a self, track: &'a Source) -> &'a Source {
+        self.own.as_ref().unwrap_or(track)
+    }
+
+    /// オーディオクリップの音。ノートのクリップか、音がまだなければ `None`。
+    pub(crate) const fn patch(&self) -> Option<&Patch> {
+        match &self.own {
+            Some(Source::Reel(patch)) => patch.as_ref(),
+            Some(_) | None => None,
         }
     }
 
@@ -1018,10 +1056,12 @@ const KEPT_INDEXES: usize = 2;
 /// 最後に作った計画で鳴らしていたクリップ 1 つの、索引の控え。
 #[derive(Debug)]
 struct Kept {
-    /// 索引を作ったときのノートの並びそのもの。握っているあいだ、この `Arc` の中身は変わらない
+    /// 索引を作ったときのクリップの中身。ノートの並びは、握っているあいだ、この `Arc` の中身が変わらない
     /// (書き換える側は `Arc::make_mut` で写しを作り、別の `Arc` になる)。だから、同じ `Arc` なら、同じノート。
     /// 中身を比べないので、Undo の枝をまたいでも取り違えない (同じ中身に戻っても、別の `Arc` なら作り直すだけ)。
-    notes: Arc<Vec<Note>>,
+    content: ClipContent,
+    /// 索引を作ったときの、オーディオクリップの音。
+    sample: Option<Sample>,
     /// ループの長さ (拍) のビット。
     length_bits: u64,
     /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方が違うものを、1 つずつ。
@@ -1029,16 +1069,27 @@ struct Kept {
 }
 
 impl Kept {
-    fn is_of(&self, clip: &Clip) -> bool {
-        Arc::ptr_eq(&self.notes, &clip.notes) && self.length_bits == clip.length_beats.to_bits()
+    fn is_of(&self, clip: &Clip, sample: Option<&Sample>) -> bool {
+        let same = match (&self.content, &clip.content) {
+            (ClipContent::Notes(own), ClipContent::Notes(notes)) => Arc::ptr_eq(own, notes),
+            (ClipContent::Audio(own), ClipContent::Audio(audio)) => {
+                own == audio && self.sample.as_ref() == sample
+            }
+            (ClipContent::Notes(_), ClipContent::Audio(_))
+            | (ClipContent::Audio(_), ClipContent::Notes(_)) => false,
+        };
+        same && self.length_bits == clip.length_beats.to_bits()
     }
 
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
-    fn index(&mut self, clip: &Clip, frame_ticks: u64) -> Arc<ClipPlan> {
+    fn index(&mut self, clip: &Clip, frame_ticks: u64, rate: SampleRate) -> Arc<ClipPlan> {
         let found = self.indexes.iter().position(|plan| plan.fits(frame_ticks));
-        let plan = match found {
-            Some(position) => self.indexes.remove(position),
-            None => Arc::new(ClipPlan::new(clip, frame_ticks)),
+        let plan = if let Some(position) = found {
+            self.indexes.remove(position)
+        } else {
+            let sound = clip.audio().zip(self.sample.as_ref());
+            let patch = sound.and_then(|(audio, sample)| Patch::of_clip(audio, sample, rate));
+            Arc::new(ClipPlan::with_sound(clip, frame_ticks, patch))
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1169,6 +1220,10 @@ impl Planner {
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
+        let sample_of = |clip: &Clip| {
+            let asset = project.asset(clip.audio()?.asset.into()).ok()?;
+            samples.get(&asset.source)
+        };
         let heard = project.heard();
         let compiled = route::compile(project, &heard, self.rate);
         let (keyed, latency) = (compiled.keyed, compiled.latency);
@@ -1189,7 +1244,7 @@ impl Planner {
                     .devices
                     .iter()
                     .zip(delays)
-                    .skip(usize::from(track.role.has_clips()))
+                    .skip(usize::from(track.role.has_instrument()))
                     .take(MAX_EFFECTS)
                     .map(|(device, delay)| {
                         let cue = keyed.iter().position(|id| *id == device.id);
@@ -1213,7 +1268,8 @@ impl Planner {
                             }
                             _ => None,
                         };
-                        let index = clip.map(|clip| self.index(clip, frame_ticks, &mut kept));
+                        let index = clip
+                            .map(|clip| self.index(clip, sample_of(clip), frame_ticks, &mut kept));
                         PlannedLaunch {
                             launch: request.launch,
                             deed: crate::launch::deed(request.action, index),
@@ -1226,7 +1282,7 @@ impl Planner {
                 cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                     let signature = project.transport.time_signature;
                     Cells::of(track, runtime, signature, |clip| {
-                        self.index(clip, frame_ticks, &mut kept)
+                        self.index(clip, sample_of(clip), frame_ticks, &mut kept)
                     })
                 } else {
                     Cells::default()
@@ -1272,19 +1328,21 @@ impl Planner {
     fn index(
         &mut self,
         clip: &Clip,
+        sample: Option<&Sample>,
         frame_ticks: u64,
         used: &mut BTreeMap<ClipId, Kept>,
     ) -> Arc<ClipPlan> {
         let found = used
             .remove(&clip.id)
             .or_else(|| self.kept.remove(&clip.id))
-            .filter(|kept| kept.is_of(clip));
+            .filter(|kept| kept.is_of(clip, sample));
         let mut kept = found.unwrap_or_else(|| Kept {
-            notes: Arc::clone(&clip.notes),
+            content: clip.content.clone(),
+            sample: sample.cloned(),
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, frame_ticks);
+        let index = kept.index(clip, frame_ticks, self.rate);
         used.insert(clip.id, kept);
         index
     }

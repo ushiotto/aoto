@@ -8,7 +8,8 @@ import {
   type Drag,
   type DragKind,
 } from "../logic/rollDrag";
-import type { Clip, NoteId } from "../types";
+import type { NoteClip } from "../logic/clips";
+import type { NoteId } from "../types";
 import type { Action } from "../logic/action";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
@@ -29,7 +30,12 @@ export interface NoteDrag {
  *
  * 離す以外の終わり方 (Escape、ダイアログ、ポインターを失った、窓がうしろに回った) では、確定せずに終わり、元の位置へ戻す。
  */
-export function useNoteDrag(clip: Clip, target: ClipTarget, lowest: number, run: (action: Action) => void): NoteDrag {
+export function useNoteDrag(
+  clip: NoteClip,
+  target: ClipTarget,
+  lowest: number,
+  run: (action: Action) => void,
+): NoteDrag {
   const [held, setHeld] = useState<Drag | null>(null);
   const drag = liveDrag(held, clip.notes);
   // つかんでいたノートがなくなった・動かされた。つかんでいた状態を捨てる (同じノートが Undo で戻ってきても、続きにしない)。

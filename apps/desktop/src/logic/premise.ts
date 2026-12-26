@@ -9,6 +9,7 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Project, Request, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
+import { clipSoundOf, notesOf } from "./clips";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import { insideOf, keyOf } from "./routing";
 import { isPlace, samplerOf, soundOf } from "./sampler";
@@ -38,13 +39,22 @@ function clipIn(project: Project, { track, scene }: InSlot) {
   if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
   return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
 }
+const notesIn = (project: Project, at: InSlot) => {
+  const clip = clipIn(project, at);
+  return clip ? notesOf(clip) : [];
+};
 /** スロットにあるものが、見ていたものと同じ。 */
 const sameClip: Premise<InSlot> = (at, { seen, now }) => {
   const clip = clipIn(now, at);
   return clip !== undefined && clip?.id === clipIn(seen, at)?.id;
 };
-const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
-  clipIn(now, at)?.notes.some(({ id }) => id === at.note.id) === true;
+const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) => notesIn(now, at).some(({ id }) => id === at.note.id);
+
+/** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */
+const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {
+  const sound = clipSoundOf(now, clipIn(now, at));
+  return sound !== null && sound === clipSoundOf(seen, clipIn(seen, at));
+};
 
 const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);
@@ -126,6 +136,14 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "notes_clear":
       // フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
+    case "clip_set_audio":
+      return sameClip(command, between) && sameAsset(command, between);
+    case "clip_set_region":
+    case "clip_set_start":
+    case "clip_set_loop":
+    case "clip_set_loop_enabled":
+    case "clip_set_sound":
+      return sameClip(command, between) && sameClipSound(command, between);
     case "note_remove":
     case "note_move":
     case "note_set_length":
@@ -133,6 +151,7 @@ function holds(command: ScreenCommand, between: Between): boolean {
       return noteThere(command, between);
     // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
+    case "audio_track_add":
     case "return_add":
     case "group_add":
     case "scene_add":

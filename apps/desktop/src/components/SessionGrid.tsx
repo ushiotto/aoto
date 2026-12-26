@@ -3,7 +3,7 @@ import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { activeSlots } from "../logic/launch";
 import type { Slot } from "../logic/slots";
-import { flowOf } from "../logic/routing";
+import { flowOf, isRouted } from "../logic/routing";
 import type { PanelFace } from "../logic/session";
 import type { TrackId, View } from "../types";
 import { SceneColumn } from "./SceneColumn";
@@ -26,7 +26,7 @@ interface Props {
  */
 export function SessionGrid({ view, selected, meters, panel, run, select, showChain }: Props) {
   const { project } = view;
-  const routed = project.tracks.some(({ role }) => role !== "track");
+  const routed = isRouted(project.tracks);
   return (
     <main className={`session${routed ? " routed" : ""}`} tabIndex={-1} {...keyArea("grid")}>
       <div className="tracks">

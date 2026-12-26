@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { Action } from "../logic/action";
+import { hasClips, takesNotes } from "../logic/clips";
 import { tooltipOf } from "../logic/keyHelp";
 import { clipTitle, phaseOf, slotClasses } from "../logic/launch";
 import type { Feed } from "../logic/routing";
@@ -30,8 +31,12 @@ const PHASES: Readonly<Record<SlotPhase, { mark: string; words: string }>> = {
 };
 
 /** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。 */
-const emptyTitle = (active: readonly SlotState[]) =>
-  active.length > 0 ? "クリックで停止 (次の境界で。もう一度でいますぐ)" : tooltipOf("clip_create");
+const emptyTitle = (track: Track, active: readonly SlotState[]) => {
+  if (active.length > 0) return "クリックで停止 (次の境界で。もう一度でいますぐ)";
+  return takesNotes(track)
+    ? tooltipOf("clip_create")
+    : "空のスロット (音声ファイルは、CLI の clip-set-audio で置けます)";
+};
 
 /** 1 トラックのクリップのスロット。リターンとグループなら、スロットの代わりに、ここへ来る音。 */
 export function Slots({ track, scenes, feeds, active, moving, selected, run, select }: Props) {
@@ -39,7 +44,7 @@ export function Slots({ track, scenes, feeds, active, moving, selected, run, sel
   const idle = useRef<SceneId | null>(null);
   return (
     <div className="slots">
-      {track.role !== "track" && <Feeds bus={track} feeds={feeds} />}
+      {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
       {slotsOf(track, scenes).map((slot) => {
         const { scene, clip } = slot;
         const phase = phaseOf(active, clip);
@@ -52,7 +57,7 @@ export function Slots({ track, scenes, feeds, active, moving, selected, run, sel
             key={scene.id}
             className={`clip${clip ? "" : " empty"}${state}${selectedHere ? " selected" : ""}`}
             aria-label={`${track.name} シーン${slot.number} ${clip?.name ?? "空"}`}
-            title={clip ? clipTitle(track, clip, words) : emptyTitle(active)}
+            title={clip ? clipTitle(track, clip, words) : emptyTitle(track, active)}
             onClick={({ detail }) => {
               idle.current = creatable(idle.current, slot, active, detail);
               const click = clipClick(track, slot, active);

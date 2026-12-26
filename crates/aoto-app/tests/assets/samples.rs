@@ -180,6 +180,70 @@ fn choosing_a_sample_loads_it_outside_the_app_and_then_plays_it() {
     assert!(desk.is_idle());
 }
 
+/// オーディオトラック 1 つと、シーン 2 つ。
+fn loops() -> [Command; 3] {
+    let name = || "L".to_owned();
+    [
+        Command::AudioTrackAdd { name: name() },
+        Command::SceneAdd { name: name() },
+        Command::SceneAdd { name: name() },
+    ]
+}
+
+fn place(track: usize, scene: usize, asset: usize) -> Command {
+    Command::ClipSetAudio {
+        track: track.into(),
+        scene: scene.into(),
+        asset: asset.into(),
+        name: None,
+    }
+}
+
+/// オーディオクリップの音も、置いたときに読む (起動するまで待たない)。1 つの音は、いくつのクリップが使っても 1 度だけ読み、
+/// 最後のクリップが消えたら、使っている音ではなくなる。上限は、トラックの順、その中はシーンの順に使う。
+#[test]
+fn a_clip_loads_its_sound_as_a_sampler_does() {
+    let budget = 2 * aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("clips", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    assert_eq!(status(&desk.edit(place(1, 2, 1))), [SampleStatus::Loading]);
+    assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+    desk.edit(place(1, 1, 1));
+    assert!(desk.is_idle(), "もう読んである");
+    let cleared = desk.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 2.into(),
+    });
+    assert_eq!(status(&cleared), [SampleStatus::Ready], "もう 1 つが使う");
+
+    // 上限は 2 つ。3 つめは、はっきり断る。
+    desk.edit(place(1, 2, 2));
+    desk.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    desk.choose(2, 3);
+    let states = status(&desk.settle());
+    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    assert_eq!(states, [ready, ready, over]);
+    // 書き出しも同じ答え。
+    let view = desk.app.view();
+    let folder = view.asset_folder.as_deref().map(std::path::Path::new);
+    let offline = aoto_app::gather(&view.project, folder, budget);
+    assert_eq!(offline.states(), view.samples.as_slice());
+
+    desk.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    desk.heard();
+    let settled = desk.settle();
+    assert_eq!(settled.samples.len(), 2);
+    assert_eq!(status(&settled), [ready, ready], "空いたので入る");
+}
+
 /// 波形の絵は、読み込んだ音のものだけ。中身が替われば、前の絵を返さない。何も変えず、音も渡し直さない。
 #[test]
 fn an_outline_is_of_the_sound_that_is_loaded_now() {
@@ -438,6 +502,9 @@ fn an_app_without_a_loader_says_nothing_about_loading() {
 enum Step {
     Choose(usize, usize),
     Clear(usize),
+    /// オーディオクリップを、シーンに置く・消す。
+    Place(usize, usize),
+    Lift(usize),
     Undo,
     Redo,
     Remove(usize),
@@ -453,6 +520,8 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     let step = prop_oneof![
         5 => (1..4_usize, 1..4_usize).prop_map(|(track, asset)| Step::Choose(track, asset)),
         1 => (1..4_usize).prop_map(Step::Clear),
+        3 => (1..3_usize, 1..4_usize).prop_map(|(scene, asset)| Step::Place(scene, asset)),
+        1 => (1..3_usize).prop_map(Step::Lift),
         2 => Just(Step::Undo),
         1 => Just(Step::Redo),
         1 => (1..4_usize).prop_map(Step::Remove),
@@ -475,6 +544,10 @@ proptest! {
         // 要る音の上限は、音 1 つから 4 つ (いつも足りる) まで。
         let budget = room * aoto_pcm::resident_bytes(50, 1);
         let mut desk = Desk::with_song_within("any", 3, budget);
+        for command in loops() {
+            desk.edit(command);
+        }
+        desk.run(&save(None));
         let song = desk.workspace.at("songs/one.aoto");
         for step in steps {
             let command = match step {
@@ -483,6 +556,11 @@ proptest! {
                     asset: asset.into(),
                 },
                 Step::Clear(track) => Command::TrackClearSample { track: track.into() },
+                Step::Place(scene, asset) => place(4, scene, asset),
+                Step::Lift(scene) => Command::ClipClear {
+                    track: 4.into(),
+                    scene: scene.into(),
+                },
                 Step::Undo => Command::Undo,
                 Step::Redo => Command::Redo,
                 Step::Remove(track) => Command::TrackRemove { track: track.into() },
@@ -516,7 +594,7 @@ proptest! {
             let used: Vec<Identity> = project
                 .tracks
                 .iter()
-                .filter_map(aoto_core::Track::sample)
+                .flat_map(aoto_core::Track::sounds)
                 .filter_map(|id| project.assets.iter().find(|asset| asset.id == id))
                 .map(|asset| asset.source.content)
                 .collect();

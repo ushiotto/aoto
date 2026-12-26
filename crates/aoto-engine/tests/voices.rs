@@ -116,7 +116,11 @@ fn clip_of(session: &Session) -> &Clip {
 }
 
 fn note_ids(session: &Session) -> Vec<NoteId> {
-    clip_of(session).notes.iter().map(|note| note.id).collect()
+    clip_of(session)
+        .notes()
+        .iter()
+        .map(|note| note.id)
+        .collect()
 }
 
 fn held(engine: &Engine) -> Vec<NoteId> {
@@ -487,7 +491,7 @@ fn should_sound(
     // クリップの頭から数えた位置。
     let position = i128::from(position) - i128::from(active.origin.ticks());
     let position = u64::try_from(position).expect("曲は、鳴っているクリップの頭より前にない");
-    let notes = playing.notes.iter().take(MAX_NOTES_PER_CLIP);
+    let notes = playing.notes().iter().take(MAX_NOTES_PER_CLIP);
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =
             (Beats::from_f64(note.start), Beats::from_f64(note.length))
@@ -1205,7 +1209,7 @@ proptest! {
             .ticks();
         let base = position.div_ceil(loop_ticks).saturating_sub(1) * loop_ticks;
         let mut expected: Vec<(u64, usize, NoteId)> = clip
-            .notes
+            .notes()
             .iter()
             .enumerate()
             .filter_map(|(index, note)| {

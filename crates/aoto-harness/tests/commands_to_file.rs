@@ -100,6 +100,7 @@ fn before_devices(value: &mut Value) {
 /// 版 4 までのファイルには書けない編集: チェーンの並びやバイパス、ミキサー、トランスポートと起動の設定を変える。
 fn needs_a_newer_version(command: &Command) -> bool {
     aoto_core::strategies::needs_the_sampler(command)
+        || aoto_core::strategies::needs_audio_clips(command)
         || matches!(
             command,
             Command::ReturnAdd { .. }
@@ -227,7 +228,7 @@ fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec
                 .and_then(Option::as_ref)
                 .filter(|before| before.id == clip.id);
             // clip-set が作る形 (空で 4 拍) は、ほかの場所が変わったときにだけ、触れていないと分かる。
-            let fresh_shape = clip.notes.is_empty() && clip.length_beats == 4.0;
+            let fresh_shape = clip.notes().is_empty() && clip.length_beats == 4.0;
             let touched = clip_before.is_none_or(|before| plain(before) != plain(clip));
             let lost_clip = lost_track || (fresh_shape && (touched || unchanged));
             all.push(Entity {
@@ -236,9 +237,9 @@ fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec
                 migrated: other.id.get(),
                 unprovable: lost_clip,
             });
-            for (n, (note, other)) in clip.notes.iter().zip(other.notes.iter()).enumerate() {
+            for (n, (note, other)) in clip.notes().iter().zip(other.notes().iter()).enumerate() {
                 let lost_note = clip_before
-                    .is_some_and(|before| lost_among_equals(&before.notes, &clip.notes, note));
+                    .is_some_and(|before| lost_among_equals(before.notes(), clip.notes(), note));
                 all.push(Entity {
                     what: format!("track {} / scene {} / note {}", t + 1, s + 1, n + 1),
                     real: note.id.get(),

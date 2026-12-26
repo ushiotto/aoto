@@ -26,8 +26,9 @@ fn assert_consistent(p: &Project) {
     assert!(metronome.count_in_bars <= aoto_core::MAX_COUNT_IN_BARS);
     for t in &p.tracks {
         let own = usize::from(t.role == TrackRole::Track);
-        assert_eq!(t.clips.len(), p.scenes.len() * own);
-        // チェーン: トラックだけが、先頭に音源を 1 つ持つ。エフェクトは上限まで、どの値も表の範囲。
+        let slots = usize::from(t.role.has_clips());
+        assert_eq!(t.clips.len(), p.scenes.len() * slots);
+        // チェーン: 音源のあるトラックだけが、先頭に音源を 1 つ持つ。エフェクトは上限まで、どの値も表の範囲。
         assert!((own..=aoto_core::MAX_EFFECTS_PER_TRACK + own).contains(&t.devices.len()));
         for (index, device) in t.devices.iter().enumerate() {
             assert_eq!(device.kind() == DeviceKind::Instrument, index < own);
@@ -36,7 +37,7 @@ fn assert_consistent(p: &Project) {
         }
         for clip in t.clips.iter().flatten() {
             assert!(clip.length_beats > 0.0);
-            for n in clip.notes.iter() {
+            for n in clip.notes().iter() {
                 assert!(n.start >= 0.0 && n.start < clip.length_beats && n.length > 0.0);
                 assert!(n.pitch <= 127 && (1..=127).contains(&n.velocity));
             }
@@ -223,7 +224,7 @@ fn number_one_is_the_first_and_the_count_is_the_last() {
     assert!(s.dispatch(&velocity(5)).is_err());
     assert!(s.dispatch(&velocity(0)).is_err());
     let clip = s.project().tracks[0].clips[0].as_ref().expect("clip");
-    let velocities: Vec<_> = clip.notes.iter().map(|n| n.velocity).collect();
+    let velocities: Vec<_> = clip.notes().iter().map(|n| n.velocity).collect();
     assert_eq!(velocities, [1, 100, 100, 1]);
 }
 
@@ -273,14 +274,14 @@ fn notes_can_be_moved_resized_and_given_a_velocity() {
         s.dispatch(&c).expect("edit");
     }
     let clip = s.project().tracks[1].clips[2].as_ref().expect("clip");
-    assert_eq!(clip.notes.len(), 8);
-    let n = &clip.notes[1];
+    assert_eq!(clip.notes().len(), 8);
+    let n = &clip.notes()[1];
     assert_eq!(
         (n.pitch, n.start, n.length, n.velocity),
         (48, 3.75, 2.0, 30)
     );
     // 他のノートは変わらない。
-    assert_eq!((clip.notes[0].pitch, clip.notes[2].start), (41, 1.0));
+    assert_eq!((clip.notes()[0].pitch, clip.notes()[2].start), (41, 1.0));
 
     for bad in [
         Command::NoteMove {
