@@ -3687,6 +3687,8 @@ fn an_immediate_launch_on_the_wrap_plays_its_notes_as_without_a_loop() {
             quantize: LaunchQuantize::None,
         },
     );
+    // クリップの頭のノートと、そのあとのノート。
+    run(&mut session, &note(64, 0.0, 1.0 / 96.0, 100));
     run(&mut session, &note(60, 1.0 / 48.0, 1.0 / 24.0, 100));
     let range = Command::LoopSet {
         start: SongPosition::Beats(0.5),
@@ -3707,6 +3709,9 @@ fn an_immediate_launch_on_the_wrap_plays_its_notes_as_without_a_loop() {
             play(&mut engine, &plan, &[], 0, 1);
             each.push(sounding(&engine));
         }
+        // 頭のノートは、起動したフレームで、1 度だけ鳴り始める。
+        assert_eq!(each[0], [(64, 100)]);
+        assert_eq!(engine.census().started, 2);
         each
     };
     let looped = heard(true);
