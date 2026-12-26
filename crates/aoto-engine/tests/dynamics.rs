@@ -399,6 +399,50 @@ fn a_key_that_becomes_late_while_sounding_is_waited_for() {
     assert!(heard[end..] == fast[end..], "まだ待っています");
 }
 
+/// 挿したばかりで、まだつなぎ始めていない (遅れた音が出てくるのを待っている) コンプレッサーの、鍵がもっと遅くなったら、新しい
+/// 遅れのぶんだけ待つ: 挿す前の、通っていない音を読まないので、音は飛ばない。はじめから遅い鍵で挿したのと、同じ音になる。
+#[test]
+fn a_device_still_waiting_to_join_waits_for_its_new_delay() {
+    let slower = |session: &Session| edited(session, &vec![late(2, 2); 3].concat());
+    let base = edited(
+        &trio(),
+        &[
+            remove(1, 2),
+            insert(1, 2, DeviceKind::Filter),
+            set(1, 2, ParamId::Filter, aoto_core::Filter::Lowpass),
+            set(1, 2, ParamId::CutoffHz, 200.0),
+        ],
+    );
+    let joining = [
+        insert(1, 3, DeviceKind::Compressor),
+        set(1, 3, ParamId::CompRatio, 1.0),
+        key(1, 3, 2),
+    ];
+    let once_late = edited(&slower(&base), &joining);
+    let twice_late = slower(&once_late);
+    let step = |heard: &[f32]| {
+        let pairs = heard.iter().zip(heard.iter().skip(2));
+        pairs.fold(0.0f32, |step, (a, b)| step.max((a - b).abs()))
+    };
+    let calm = step(&once(&base, 20_000));
+    for at in [6_000, 6_111, 6_257, 6_390, 6_500, 6_640] {
+        for (first, then) in [(&once_late, &twice_late), (&twice_late, &once_late)] {
+            for waited in [1, 100] {
+                let mut player = Player::new();
+                player.play(&base, at);
+                let mut heard = player.play(first, waited);
+                heard.extend(player.play(then, 1_000));
+                let largest = step(&heard);
+                assert!(largest <= calm * 1.6, "{at} {waited}: {largest} ({calm})");
+                let mut player = Player::new();
+                player.play(&base, at);
+                let direct = player.play(then, waited + 1_000);
+                assert!(bits(&heard) == bits(&direct), "{at} {waited}");
+            }
+        }
+    }
+}
+
 /// 頭出しとループは、下げる量に触らない。止めたトラックの余韻が終わると、次に鳴らすときは、下げていないところから始まる。
 #[test]
 fn a_seek_keeps_the_envelope_and_a_finished_tail_drops_it() {

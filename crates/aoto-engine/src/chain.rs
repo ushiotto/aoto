@@ -464,6 +464,13 @@ impl Unit {
         }
     }
 
+    /// 遅らせる長さを、向かう途中なしで、計画のものにする。
+    fn settle_delay(&mut self) {
+        if let Self::Compressor(compressor) = self {
+            compressor.settle_delay();
+        }
+    }
+
     /// 並べ替えの前の並びに残る。長い履歴の置き場は、新しい並びが続けて使う。
     fn fork(&mut self) {
         match self {
@@ -1082,6 +1089,13 @@ impl DeviceSlot {
         }
         self.gate.aim(self.plan.gate(), BYPASS.frames(rate));
         self.tune(rate);
+        if old.wait > 0 {
+            // まだつなぎ始めていないので、通した音は聞こえていない。遅れが変わったら、新しい遅れのぶんを待つ
+            // (前の遅れで待って開くと、挿す前の、通っていない音を読む)。
+            let waited = old.plan.delay.saturating_sub(old.wait);
+            self.wait = self.plan.delay.saturating_sub(waited);
+            self.unit.settle_delay();
+        }
     }
 
     fn is_at_rest(&self) -> bool {
