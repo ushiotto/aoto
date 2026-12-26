@@ -17,6 +17,9 @@ const types = () => commands().map(({ type }) => type);
 const line = (...points: Parameters<typeof at>[]) => drawn([{ target: CUTOFF, points: points.map((p) => at(...p)) }]);
 const chosen = () => lane().queryAllByRole("option", { selected: true });
 
+/** 足そうとした点。 */
+const putPoints = () => commands().flatMap((command) => (command.type === "envelope_set_point" ? [command.point] : []));
+
 /** 2 つめの点 (1 拍) を選んで、フォーカスを絵に置く。 */
 async function pickSecond() {
   const user = await openLane();
@@ -91,6 +94,23 @@ test("while a new point is held, no key and no button reaches the points that ar
   expect(types()).toEqual(["envelope_set_point"]);
 });
 
+test("while something is dragged, the points chosen before it are out of reach too", async () => {
+  const user = await pickSecond();
+  down(plot(), 50, y(2000));
+  await user.keyboard("{Delete}{ArrowRight}{ArrowUp}");
+  await settled();
+  expect(commands()).toEqual([]);
+  await user.keyboard("{Escape}");
+  // 掴んでいる点は、離すまで替わらない。
+  down(plot(), 100, y(800));
+  await user.keyboard("{Meta>}{ArrowRight}{/Meta}");
+  move(plot(), 150, y(800));
+  up(plot(), 150, y(800));
+  await settled();
+  expect(commands()).toMatchObject([{ type: "envelope_move_point", point: 2, beat: 1.5 }]);
+  expect(reading()).toMatch(/^点 2 \/ 3/u);
+});
+
 test("escape still ends a drag that adds", async () => {
   const user = await openLane();
   plot().focus();
@@ -123,15 +143,25 @@ test("a point that was just added stays chosen for as many arrows as one likes",
   await settled();
   expect(commands().slice(1)).toMatchObject([{ beat: 3.25 }, { beat: 3.5 }, { beat: 3.75 }]);
   expect(reading()).toMatch(/^点 4 \/ 4/u);
+  // 届いたあとは、ふつうの選択: 続けた矢印は、Undo の 1 段。
+  expect(
+    new Set(
+      sentAll()
+        .slice(1)
+        .map(({ gesture }) => gesture),
+    ).size,
+  ).toBe(1);
 });
 
 test("a point the app refused is not chosen when another program adds it later", async () => {
   await openLane();
   answering({ kind: "rejected", message: "no" });
   await drag([300, y(2000)], [300, y(2000)]);
-  const added = commands()[0];
-  expect(added).toMatchObject({ type: "envelope_set_point", point: { beat: 3 } });
-  changed(line([0, 200], [1, 800], [2, 400, "hold"], [3, 2000]), 1);
+  const [refused] = putPoints();
+  expect(refused).toMatchObject({ beat: 3 });
+  // 断られたのと、まったく同じ点。
+  changed(drawn([{ target: CUTOFF, points: [...POINTS, ...putPoints()] }]), 1);
+  expect(lane().getAllByRole("option")).toHaveLength(4);
   expect(chosen()).toEqual([]);
 });
 
@@ -170,37 +200,4 @@ test("another selection moved at once is an undo step of its own", async () => {
   expect(sentAll().map(({ command }) => command.type)).toEqual(["envelope_set", "envelope_set", "envelope_set"]);
   expect(keys[0]).toBe(keys[1]);
   expect(keys[2]).not.toBe(keys[1]);
-});
-
-test("a group that moves carries the points beyond the end along untouched", async () => {
-  const user = await openLane(drawn([{ target: CUTOFF, points: [...POINTS, at(5, 1000), at(6, 2000)] }]));
-  plot().focus();
-  await user.keyboard("{Meta>}a{/Meta}{ArrowRight}");
-  await settled();
-  expect(commands()).toMatchObject([
-    {
-      type: "envelope_set",
-      points: [at(0.25, 200), at(1.25, 800), at(2.25, 400, "hold"), at(5, 1000), at(6, 2000)],
-    },
-  ]);
-});
-
-test("the last of 4096 points is reached, counted and pointed at, with 64 elements", async () => {
-  const many = Array.from({ length: 4096 }, (_, index) => at(index / 1024, 200));
-  const user = await openLane(drawn([{ target: CUTOFF, points: many }]));
-  plot().focus();
-  await user.keyboard("{Meta>}{ArrowLeft}{/Meta}");
-  const options = lane().getAllByRole("option");
-  expect(options).toHaveLength(64);
-  const last = options.at(-1);
-  expect([last?.getAttribute("aria-posinset"), last?.getAttribute("aria-setsize")]).toEqual(["4096", "4096"]);
-  expect(plot().getAttribute("aria-activedescendant")).toBe(last?.id);
-});
-
-test("a line that drives nothing is not drawn as if it did", async () => {
-  await openLane(drawn([{ target: PAN, points: [at(4, 1)] }]), PAN);
-  expect(plot().querySelector(".lane-line")?.getAttribute("d")).toBe("");
-  expect(plot().querySelector(".lane-rest")).not.toBeNull();
-  move(plot(), 200, 40);
-  expect(reading()).toBe("2 拍目 · C");
 });

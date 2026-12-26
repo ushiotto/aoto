@@ -71,11 +71,11 @@ function removed({ lane, first, last }: PickedPoints): ScreenCommand {
     : rewritten(lane, rest);
 }
 
-/** 選んだ点の値を、打ち込まれた値にする。開いたままの文字なら、何もしない。 */
+/** 選んだ点の値を、打ち込まれた値にする。開いたままの文字は、同じ値に読み戻るので (laneScale.test.ts)、何もしない。 */
 function typedInto(picked: PickedPoints, typed: string): ScreenCommand | null {
   const { points, scale } = picked.lane;
   const own = points[picked.first];
-  if (own === undefined || picked.first !== picked.last || typed === scale.edit(own.value)) return null;
+  if (own === undefined || picked.first !== picked.last) return null;
   const value = scale.read(typed);
   if (value === null || sameValue(value, own.value)) return null;
   return movePoints(picked, points.with(picked.first, { ...own, value }));
