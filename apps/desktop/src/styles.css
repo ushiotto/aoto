@@ -1751,9 +1751,13 @@ body.mapping [data-map] {
 
 .roll-bar strong {
   flex: 0 1 auto;
-  min-width: 6ch;
   font-size: 13px;
   text-transform: uppercase;
+}
+
+/* 帯が並びきらなくても、クリップの名前の頭は残す。 */
+.roll-bar > strong {
+  min-width: 6ch;
 }
 
 .roll-bar .dim {
