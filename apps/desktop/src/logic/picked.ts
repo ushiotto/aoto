@@ -1,7 +1,7 @@
 // 画面だけの「選んでいるもの」: 開いているスロット、持っているクリップ、右の欄の持ち主。DOM に依存しない。
 import type { Project } from "../types";
 import { stillLifted, type Lifted } from "./clipMoves";
-import type { HostId, Slot } from "./slots";
+import { slotAt, slotOf, type HostId, type Slot } from "./slots";
 
 export { landedAt, type Lifted } from "./clipMoves";
 export type { HostId, Slot } from "./slots";
@@ -27,9 +27,23 @@ export type PickEvent =
   | { kind: "lifted"; lifted: Lifted | null }
   | { kind: "chain"; host: HostId | null; face?: PanelFace };
 
-/** 新しい表示が届いた。別の文書のものなら、何も選んでいないところから始める (面だけは、そのまま)。 */
-export const pickedIn = ({ selected, lifted, chain, face }: Picked, project: Project, sameDocument: boolean): Picked =>
-  sameDocument ? { selected, lifted: stillLifted(lifted, project), chain, face } : { ...NOTHING_PICKED, face };
+/** 選んでいたクリップが、`before` から `project` までのあいだに移った先。移っていなければ null。 */
+function movedTo(selected: Slot | null, before: Project, project: Project): Slot | null {
+  const clip = selected && slotAt(before, selected)?.slot.clip;
+  if (!selected || !clip || slotAt(project, selected)?.slot.clip?.id === clip.id) return null;
+  return slotOf(project, clip.id);
+}
+
+/**
+ * 新しい表示 `project` が届いた。`before` は、いままで見ていた同じ文書の中身 (別の文書か、初めてなら null: 何も選んでいない
+ * ところから始める。面だけは、そのまま)。選んでいるクリップが移ったら (移す・その Undo と Redo・画面の外から)、選択はついていく。
+ */
+export function pickedIn(picked: Picked, project: Project, before: Project | null): Picked {
+  if (before === null) return { ...NOTHING_PICKED, face: picked.face };
+  const at = movedTo(picked.selected, before, project);
+  const { selected, chain, face } = at === null ? picked : pick(picked, { kind: "selected", at });
+  return { selected, lifted: stillLifted(picked.lifted, project), chain, face };
+}
 
 export function pick({ selected, lifted, chain, face }: Picked, event: PickEvent): Picked {
   switch (event.kind) {

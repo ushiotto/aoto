@@ -1,10 +1,26 @@
-// クリップを運ぶキー (src/logic/keymap.ts の表の一部)。持つだけでは何も送らず、置いたときに Command を 1 つ送る。
-import { duplicateSelected, liftSelected, pasteLifted } from "./keyActions";
-import { cmd, type Operation } from "./keyPress";
+// クリップのキー: 作る・消す・運ぶ (src/logic/keymap.ts の表の一部)。持つだけでは何も送らず、置いたときに Command を 1 つ送る。
+import { createSelected, deleteClip, duplicateSelected, liftSelected, pasteLifted } from "./keyActions";
+import { cmd, DELETE, shiftCmd, type Operation } from "./keyPress";
 
 const LIFT = "持っているだけの、画面の状態 (CLI の clip-move / clip-copy は、元と行き先を 1 度に指す)";
 
 export const CLIP_KEYS = [
+  {
+    id: "clip_create",
+    label: "選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも)",
+    chords: [shiftCmd("m")],
+    areas: ["grid"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["clip_set"], build: createSelected },
+  },
+  {
+    id: "clip_delete",
+    label: "選んだスロットのクリップを消す",
+    chords: DELETE,
+    areas: ["grid"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["clip_clear"], build: deleteClip },
+  },
   {
     id: "clip_cut",
     label: "選んだクリップを切り取る (貼り付けるまで、もとのスロットに残る。Esc でやめる)",

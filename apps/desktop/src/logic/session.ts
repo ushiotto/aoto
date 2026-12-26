@@ -101,7 +101,7 @@ export type SessionEvent =
 function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
-  const picked = pickedIn(state, view.project, sameDocument);
+  const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
   const assetList = sameDocument && state.assetList;
   const checked = stillChecked(state.checked, state.view, view);
   return { ...state, view: corrected(view, state.moved), last, ...picked, assetList, checked };

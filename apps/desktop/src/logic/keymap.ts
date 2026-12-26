@@ -6,7 +6,7 @@
 //
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
-import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
@@ -47,6 +47,7 @@ const FOCUS = "フォーカスをダイアログの中に留めるだけ";
  * 操作の一覧。画面が受け付けるキーと、画面が送る操作のすべて (キーの無いものも)。
  *
  * - キーを足す・変える: ここだけ。同じ場所で同じキーを 2 つの操作に付けると、テストが落ちる ({@link registryProblems})。
+ * - 入力欄の中でも効かせる: 行に `typing: true` を書き、src/logic/keymapTyping.test.ts の一覧に足す (書かなければ効かない)。
  * - 画面にボタンを足す: その操作の行を足す (キーが無ければ src/logic/keyless.ts)。ボタンは src/components/OpButton.tsx で
  *   描き、行の `id` を名乗る。足さないと、lint か型かテスト (src/test/registry.test.ts、operations.test.tsx) が落ちる。
  */
@@ -79,22 +80,6 @@ const TABLE = [
     areas: ["global"],
     repeat: false,
     produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
-  },
-  {
-    id: "clip_create",
-    label: "選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも)",
-    chords: [shiftCmd("m")],
-    areas: ["grid"],
-    repeat: false,
-    produces: { kind: "actions", commands: ["clip_set"], build: createSelected },
-  },
-  {
-    id: "clip_delete",
-    label: "選んだスロットのクリップを消す",
-    chords: DELETE,
-    areas: ["grid"],
-    repeat: false,
-    produces: { kind: "actions", commands: ["clip_clear"], build: deleteClip },
   },
   ...CLIP_KEYS,
   {
@@ -159,6 +144,7 @@ const TABLE = [
     chords: [cmd(",")],
     areas: ["global"],
     repeat: false,
+    typing: true,
     produces: { kind: "ui", reason: PANEL, build: () => ({ type: "preferences" }) },
   },
   {
@@ -167,6 +153,7 @@ const TABLE = [
     chords: [cmd("/")],
     areas: ["global"],
     repeat: false,
+    typing: true,
     produces: { kind: "ui", reason: PANEL, build: () => ({ type: "shortcuts" }) },
   },
   {
@@ -175,6 +162,7 @@ const TABLE = [
     chords: [key("Escape")],
     areas: ["global", "dialog"],
     repeat: false,
+    typing: true,
     produces: { kind: "ui", reason: PART, build: local("cancel") },
   },
   {
@@ -183,6 +171,7 @@ const TABLE = [
     chords: [key("Enter")],
     areas: ["global"],
     repeat: false,
+    typing: true,
     produces: { kind: "ui", reason: PART, build: local("commit", "edit") },
   },
   {
@@ -199,6 +188,7 @@ const TABLE = [
     chords: [key("Tab")],
     areas: ["dialog"],
     repeat: true,
+    typing: true,
     produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: 1 }) },
   },
   {
@@ -207,6 +197,7 @@ const TABLE = [
     chords: [{ key: "Tab", shift: true }],
     areas: ["dialog"],
     repeat: true,
+    typing: true,
     produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: -1 }) },
   },
   ...KEYLESS,

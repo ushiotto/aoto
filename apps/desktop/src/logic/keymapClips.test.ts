@@ -28,11 +28,18 @@ test("the keys work in the grid, and leave the text fields and the piano roll al
     expect(pressed(key, "roll")).toBeNull();
     expect(pressed(key, "global")).toBeNull();
   }
-  // 名前を打っているあいだの切り取り・コピー・貼り付けは、文字のもの。
-  for (const key of ["x", "c", "v"]) expect(pressed(key, "grid", "text")).toBeNull();
+  // 名前を打っているあいだは、どれも、うしろのクリップに触らない。
+  for (const key of ["x", "c", "v", "d"]) expect(pressed(key, "grid", "text")).toBeNull();
 });
 
-test("holding a key does not repeat it, and only paste and duplicate send commands", () => {
-  expect(CLIP_KEYS.map(({ repeat }) => repeat)).toEqual([false, false, false, false]);
-  expect(CLIP_KEYS.map(({ produces }) => produces.kind)).toEqual(["ui", "ui", "actions", "actions"]);
+test("holding a key does not repeat it, and cutting or copying alone sends nothing", () => {
+  expect(CLIP_KEYS.map(({ repeat }) => repeat)).toEqual([false, false, false, false, false, false]);
+  expect(CLIP_KEYS.map(({ produces }) => produces.kind)).toEqual([
+    "actions",
+    "actions",
+    "ui",
+    "ui",
+    "actions",
+    "actions",
+  ]);
 });

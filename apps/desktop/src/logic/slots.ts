@@ -1,6 +1,18 @@
 // セッションのマス目 (トラック × シーン) と、そこで選ぶ・鳴らす操作。DOM に依存しない。
 // 「どれか」は ID で決める。並びの位置は、表示する番号にだけ使う。
-import type { Asset, Clip, Host, Project, Scene, SceneId, SlotState, Track, TrackId, TrackRole } from "../types";
+import type {
+  Asset,
+  Clip,
+  ClipId,
+  Host,
+  Project,
+  Scene,
+  SceneId,
+  SlotState,
+  Track,
+  TrackId,
+  TrackRole,
+} from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips, takesNotes } from "./clips";
 
@@ -53,6 +65,15 @@ export function slotAt(project: Project, at: Slot): { track: Track; slot: SlotVi
   const track = project.tracks.find((candidate) => candidate.id === at.track);
   const slot = track && slotsOf(track, project.scenes).find(({ scene }) => scene.id === at.scene);
   return track && slot ? { track, slot } : null;
+}
+
+/** クリップ `clip` のあるスロット。もう無ければ null。 */
+export function slotOf(project: Project, clip: ClipId): Slot | null {
+  for (const track of project.tracks) {
+    const scene = project.scenes[track.clips.findIndex((one) => one?.id === clip)];
+    if (scene) return { track: track.id, scene: scene.id };
+  }
+  return null;
 }
 
 /** スロットの名前を、要素に書く属性 (ドラッグが、ポインターの下のスロットを読む)。 */

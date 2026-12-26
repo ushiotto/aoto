@@ -79,7 +79,7 @@ export const said = () => within(screen.getByRole("main")).getByRole("status").t
 
 const at = { button: 0, pointerId: 5 };
 /** ポインターの下を、`under` にする (jsdom は配置を持たない)。 */
-const point = (under: Element | null) => {
+export const point = (under: Element | null) => {
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
 };
 /** `grabbed` を掴んだまま、`under` の上へ動かす。 */

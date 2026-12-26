@@ -115,7 +115,10 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 };
 
 /** 部品が引き受ける操作と、その中身。`interrupted` は、ダイアログが出たとき (ドラッグは、そこでやめる)。 */
-export type LocalHandlers = Partial<Record<LocalOp | "interrupted", () => void>>;
+export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", () => void>> {
+  /** Option を押した・放した (途中のドラッグが、移すと写すを替える)。操作ではないので、表には載らない。 */
+  option?: (held: boolean) => void;
+}
 
 /** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
 export type TargetRole = "part" | "drag" | "dialog";
@@ -138,6 +141,8 @@ export interface KeyTargets {
   offered: (path: readonly string[], modal?: boolean) => LocalOp[];
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
   interrupt: () => void;
+  /** Option を押した・放した。聞いている部品すべてに知らせる。 */
+  option: (held: boolean) => void;
 }
 
 const LOCAL_OPS: readonly LocalOp[] = ["cancel", "commit", "edit"];
@@ -168,6 +173,9 @@ export function createKeyTargets(): KeyTargets {
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
+    },
+    option(held) {
+      for (const { handlers } of declared.slice()) handlers().option?.(held);
     },
   };
 }

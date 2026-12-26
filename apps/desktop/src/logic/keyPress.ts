@@ -108,6 +108,11 @@ export interface Operation {
   areas: readonly Area[];
   /** 押しっぱなしの繰り返しも、押したものとして扱うか (相対的な操作は積み重なる)。 */
   repeat: boolean;
+  /**
+   * 文字を打つ欄・選択欄にフォーカスがあっても効くか。書かなければ、効かない: 名前を打っているあいだに、
+   * うしろのクリップが増えたり消えたりしない。欄が自分で使うキーは、書いても効かない ({@link fieldKeeps})。
+   */
+  typing?: true;
   produces: Produces;
 }
 
@@ -130,8 +135,12 @@ export const file = <Id extends FileAction>(id: Id, label: string, chords: reado
   chords,
   areas: ["global"],
   repeat: false,
+  typing: true,
   produces: { kind: "file", action: id },
 });
+
+/** キーの無い操作。 */
+const NO_KEY = { chords: [], areas: [], repeat: false };
 
 export const button = <Id extends string>(
   id: Id,
@@ -141,9 +150,7 @@ export const button = <Id extends string>(
 ): Row<Id> => ({
   id,
   label,
-  chords: [],
-  areas: [],
-  repeat: false,
+  ...NO_KEY,
   produces: { kind: "actions", commands, build: () => [action] },
 });
 
@@ -155,9 +162,7 @@ export const pointer = <Id extends string>(
 ): Row<Id> => ({
   id,
   label,
-  chords: [],
-  areas: [],
-  repeat: false,
+  ...NO_KEY,
   produces: { kind: "pointer", commands, how },
 });
 
@@ -165,9 +170,7 @@ export const pointer = <Id extends string>(
 export const screenOnly = <Id extends string>(id: Id, label: string, reason: string): Row<Id> => ({
   id,
   label,
-  chords: [],
-  areas: [],
-  repeat: false,
+  ...NO_KEY,
   produces: { kind: "ui", reason, build: () => null },
 });
 
@@ -179,9 +182,7 @@ export const request = <Id extends string>(
 ): Row<Id> => ({
   id,
   label,
-  chords: [],
-  areas: [],
-  repeat: false,
+  ...NO_KEY,
   produces: { kind: "request", ops, cli, how: TAB_THEN_ENTER },
 });
 
@@ -209,7 +210,8 @@ const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight"
  *
  * - 入力欄・選択欄 (`input`、`textarea`、`select`、contenteditable): 文字のキー、Space、Delete / Backspace、矢印、
  *   そして欄の中の編集の ⌘ つきのキー (⌘Z は欄の取り消し)。選択欄は、Enter も (選択肢を開く)。
- *   Escape と Enter (入力の確定・やめる) と、ほかの ⌘ つきのキー (⌘S など) は渡す。
+ *   Escape と Enter (入力の確定・やめる) と、ほかの ⌘ つきのキー (⌘S など) は渡すが、効くのは、欄の中でも効くと
+ *   表に書いてある操作だけ ({@link Operation.typing})。
  * - ボタン: Space と Enter (押す)。ただし、その上で Enter が別の操作を始める部品 (トラック名) では、Enter を渡す。
  */
 export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local">): boolean {
@@ -227,6 +229,8 @@ export const appliesIn = (operation: Pick<Operation, "areas">, area: Area): bool
   area === "dialog"
     ? operation.areas.includes("dialog")
     : operation.areas.includes("global") || operation.areas.includes(area);
+
+const isTyping = ({ field }: Focus): boolean => field === "text" || field === "select";
 
 function effectOf(operation: Operation, context: Context): Effect | null {
   const { produces } = operation;
@@ -275,7 +279,10 @@ export function resolveIn(
     return { id: "held", effect: null };
   if (chord === null || fieldKeeps(chord, focus)) return null;
   const operation = operations.find(
-    (candidate) => appliesIn(candidate, focus.area) && candidate.chords.some((own) => sameChord(own, chord)),
+    (candidate) =>
+      appliesIn(candidate, focus.area) &&
+      (candidate.typing === true || !isTyping(focus)) &&
+      candidate.chords.some((own) => sameChord(own, chord)),
   );
   if (operation === undefined) return null;
   if (press.repeat && !operation.repeat) return { id: operation.id, effect: null };

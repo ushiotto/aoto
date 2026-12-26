@@ -26,13 +26,23 @@ interface Point {
 }
 
 /** 押したところ。{@link DRAG_THRESHOLD} だけ動くまでは、クリック。 */
-export interface Grip extends Held {
+interface Grip extends Held {
   start: Point;
 }
 
 /** ドラッグ中のクリップ。`over` は、ポインターの下のスロット (なければ null)。 */
 export interface ClipDrag extends Lifted {
   over: Slot | null;
+}
+
+/** 掴んでいるもの: 押しただけか、運んでいるか。どちらも、やめられるし、クリップが動けば終わる。 */
+export type Hold = Grip | ClipDrag;
+
+/** ポインターのいるところ: 点、その下のスロット、Option を押しているか。 */
+export interface Pointing {
+  point: Point;
+  over: Slot | null;
+  copying: boolean;
 }
 
 /** これだけ動いたら (CSS ピクセル)、クリックではなくドラッグ。手が少しぶれただけのクリックは、クリックのまま。 */
@@ -45,26 +55,33 @@ export function gripClip(clip: Clip | null, from: Slot, start: Point): Grip | nu
   return clip && { clip: clip.id, from, start };
 }
 
-export const isDragged = ({ start }: Grip, { x, y }: Point): boolean =>
-  Math.hypot(x - start.x, y - start.y) >= DRAG_THRESHOLD;
+/** 運んでいるなら、それ。押しただけなら null。 */
+export const dragOf = (hold: Hold | null): ClipDrag | null => (hold !== null && "way" in hold ? hold : null);
 
-/** ポインターが動いた。何も変わらなければ、同じ `drag` を返す (描き直さない)。 */
-export function dragOver(drag: Grip | ClipDrag, over: Slot | null, copying: boolean): ClipDrag {
-  const way = copying ? "copy" : "move";
-  if ("way" in drag && drag.way === way && (over === null ? drag.over === null : sameSlot(over, drag.over)))
-    return drag;
-  return { clip: drag.clip, from: drag.from, way, over };
+const isDragged = (start: Point, { x, y }: Point): boolean => Math.hypot(x - start.x, y - start.y) >= DRAG_THRESHOLD;
+
+const isPointing = (drag: ClipDrag, { over, copying }: Pointing): boolean =>
+  (drag.way === "copy") === copying && (over === null ? drag.over === null : sameSlot(over, drag.over));
+
+/**
+ * ポインターが動いた・下のものが動いた・Option が変わった。何も変わらなければ、同じ `hold` を返す (描き直さない)。
+ * 画面の印も、読み上げも、離したときの Command も、ここで決まる 1 つの状態から作る。
+ */
+export function dragOver(hold: Hold, seen: Pointing): Hold {
+  if ("start" in hold ? !isDragged(hold.start, seen.point) : isPointing(hold, seen)) return hold;
+  return { clip: hold.clip, from: hold.from, way: seen.copying ? "copy" : "move", over: seen.over };
 }
 
 const isAt = (project: Project, { clip, from }: Held) => slotAt(project, from)?.slot.clip?.id === clip;
 
 /**
- * まだ続けられるドラッグ。掴んだクリップが、掴んだスロットからいなくなったら (消えた・動かされた・Undo された)、または、ポインターの下の
+ * まだ掴んでいられるもの。掴んだクリップが、掴んだスロットからいなくなったら (消えた・動かされた・Undo された)、または、ポインターの下の
  * スロットがトラックかシーンごと消えたら、null: そこで終わり、同じものが戻ってきても続けない。
  */
-export function liveClipDrag(drag: ClipDrag | null, project: Project): ClipDrag | null {
-  if (drag === null || !isAt(project, drag)) return null;
-  return drag.over === null || slotAt(project, drag.over) !== null ? drag : null;
+export function liveHold(hold: Hold | null, project: Project): Hold | null {
+  if (hold === null || !isAt(project, hold)) return null;
+  const over = dragOf(hold)?.over ?? null;
+  return over === null || slotAt(project, over) !== null ? hold : null;
 }
 
 /** 持っているクリップのうち、`project` でもまだ使えるもの。切り取ったものは、同じスロットにあるあいだだけ (貼ったら、終わる)。 */
@@ -164,8 +181,12 @@ const moveClip = (held: Held, to: Slot): ScreenCommand => ({ type: "clip_move", 
 const copyClip = (held: Held, to: Slot): ScreenCommand => ({ type: "clip_copy", ...refs(held, to) });
 const put = (way: Way, held: Held, to: Slot) => (way === "copy" ? copyClip(held, to) : moveClip(held, to));
 
-/** 離したときに送る Command。スロットの上でない・もとのスロットの上・置けないところなら null。 */
-export function dropClip(project: Project, drag: ClipDrag): ScreenCommand | null {
+/**
+ * 離したときに送る Command。スロットの上でない・もとのスロットの上・置けないところなら null。離したところ (`seen`) が、
+ * 見せていた行き先・置き方と違うときも null: 見せていないことは、しない。
+ */
+export function dropClip(project: Project, drag: ClipDrag, seen: Pointing): ScreenCommand | null {
+  if (!isPointing(drag, seen)) return null;
   const landing = carryOf(project, drag, null, null)?.landing;
   return landing?.refusal === null ? put(drag.way, drag, landing.at) : null;
 }

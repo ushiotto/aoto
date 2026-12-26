@@ -10,16 +10,17 @@ import {
   dragOver,
   dropClip,
   gripClip,
-  isDragged,
   landedAt,
   landingName,
-  liveClipDrag,
+  liveHold,
   markOf,
   pasteClip,
   pointerOf,
   stillLifted,
+  dragOf,
   type ClipDrag,
   type Lifted,
+  type Pointing,
 } from "./clipMoves";
 import { parseSlot, slotAttribute, type Slot } from "./slots";
 
@@ -44,6 +45,9 @@ const drag = (change: Partial<ClipDrag> = {}): ClipDrag => ({
   over: null,
   ...change,
 });
+const ELSEWHERE = { x: 0, y: 0 };
+/** 動かしたあと、その点で見えるもの。 */
+const seen = (over: Slot | null, copying = false, point = ELSEWHERE): Pointing => ({ point, over, copying });
 const lifted = (change: Partial<Lifted> = {}): Lifted => ({ clip: 50, from: RIFF, way: "move", ...change });
 /** 無いはずのないもの。 */
 function sure<T>(value: T | null | undefined): T {
@@ -56,40 +60,45 @@ const landing = (over: Slot, held: Partial<ClipDrag> = {}) =>
 test("only a slot with a clip can be gripped, and a small shake is still a click", () => {
   expect(gripClip(null, RIFF, START)).toBeNull();
   const grip = sure(gripClip(clip(), RIFF, START));
-  expect(isDragged(grip, { x: START.x + DRAG_THRESHOLD - 1, y: START.y })).toBe(false);
-  expect(isDragged(grip, { x: START.x, y: START.y - DRAG_THRESHOLD })).toBe(true);
-  expect(isDragged(grip, { x: START.x - 3, y: START.y + 4 })).toBe(true);
+  const to = (x: number, y: number) => dragOf(dragOver(grip, seen(RIFF, false, { x: START.x + x, y: START.y + y })));
+  expect(to(DRAG_THRESHOLD - 1, 0)).toBeNull();
+  expect(to(0, -DRAG_THRESHOLD)).toEqual(drag({ over: RIFF }));
+  expect(to(-3, 4)).not.toBeNull();
+  expect(dragOf(null)).toBeNull();
 });
 
 test("a drag is a new value only when the slot or the way changes", () => {
-  const first = dragOver({ clip: 50, from: RIFF, start: START }, at(10, 2), false);
+  const first = dragOver({ clip: 50, from: RIFF, start: START }, seen(at(10, 2)));
   expect(first).toEqual(drag({ over: at(10, 2) }));
-  expect(dragOver(first, at(10, 2), false)).toBe(first);
-  expect(dragOver(first, at(10, 2), true)).toEqual({ ...first, way: "copy" });
-  expect(dragOver(first, at(11, 2), false).over).toEqual(at(11, 2));
-  expect(dragOver(first, at(10, 1), false).over).toEqual(at(10, 1));
-  const outside = dragOver(first, null, false);
-  expect(outside.over).toBeNull();
-  expect(dragOver(outside, null, false)).toBe(outside);
+  expect(dragOver(first, seen(at(10, 2)))).toBe(first);
+  expect(dragOver(first, seen(at(10, 2), true))).toEqual({ ...first, way: "copy" });
+  expect(dragOf(dragOver(first, seen(at(11, 2))))?.over).toEqual(at(11, 2));
+  expect(dragOf(dragOver(first, seen(at(10, 1))))?.over).toEqual(at(10, 1));
+  const outside = dragOver(first, seen(null));
+  expect(dragOf(outside)?.over).toBeNull();
+  expect(dragOver(outside, seen(null))).toBe(outside);
 });
 
 test("a drag lives only while its clip is in the slot it was taken from, and the slot under it exists", () => {
   const held = drag({ over: at(11, 1) });
-  expect(liveClipDrag(held, song())).toBe(held);
-  expect(liveClipDrag(null, song())).toBeNull();
+  expect(liveHold(held, song())).toBe(held);
+  expect(liveHold(null, song())).toBeNull();
+  const grip = gripClip(clip(), RIFF, START);
+  expect(liveHold(grip, song())).toBe(grip);
+  expect(liveHold(grip, song([null, clip()]))).toBeNull();
   // 消えた、動いた、別のクリップに替わった。
   for (const clips of [
     [null, null],
     [null, clip()],
     [clip({ id: 99 }), null],
   ]) {
-    expect(liveClipDrag(held, song(clips))).toBeNull();
+    expect(liveHold(held, song(clips))).toBeNull();
   }
   const without = (id: number) => project({ tracks: song().tracks.filter((one) => one.id !== id) });
-  expect(liveClipDrag(held, without(11))).toBeNull();
+  expect(liveHold(held, without(11))).toBeNull();
   // 番号がずれても、同じスロット。
-  expect(liveClipDrag(held, without(90))).toBe(held);
-  expect(liveClipDrag(drag({ over: at(11, 2) }), { ...song(), scenes: song().scenes.slice(0, 1) })).toBeNull();
+  expect(liveHold(held, without(90))).toBe(held);
+  expect(liveHold(drag({ over: at(11, 2) }), { ...song(), scenes: song().scenes.slice(0, 1) })).toBeNull();
 });
 
 test("a cut clip is held while it stays in its slot, a copied one while it exists", () => {
@@ -144,9 +153,16 @@ test("the slots, the pointer and the spoken words say the same", () => {
 
 test("a drop sends one move or copy by id, and nothing where the clip cannot land", () => {
   const refs = { track: { id: 10 }, scene: { clip: 50 }, to_track: { id: 11 }, to_scene: { id: 1 } };
-  expect(dropClip(song(), drag({ over: at(11, 1) }))).toEqual({ type: "clip_move", ...refs });
-  expect(dropClip(song(), drag({ over: at(11, 1), way: "copy" }))).toEqual({ type: "clip_copy", ...refs });
-  for (const over of [null, RIFF, at(11, 2), at(90, 2)]) expect(dropClip(song(), drag({ over }))).toBeNull();
+  expect(dropClip(song(), drag({ over: at(11, 1) }), seen(at(11, 1)))).toEqual({ type: "clip_move", ...refs });
+  expect(dropClip(song(), drag({ over: at(11, 1), way: "copy" }), seen(at(11, 1), true))).toEqual({
+    type: "clip_copy",
+    ...refs,
+  });
+  for (const over of [null, RIFF, at(11, 2), at(90, 2)])
+    expect(dropClip(song(), drag({ over }), seen(over))).toBeNull();
+  // 見せていた行き先・置き方と、離したところが違う。
+  for (const other of [seen(null), seen(at(10, 2)), seen(at(11, 1), true)])
+    expect(dropClip(song(), drag({ over: at(11, 1) }), other)).toBeNull();
 });
 
 test("a paste sends also where the app will refuse, and follows a copied clip that moved", () => {
@@ -165,11 +181,16 @@ test("the selection follows a clip that landed, and stays for every other reques
   expect(landed({ op: "dispatch", command: { type: "clip_move", ...from, ...to } })).toEqual(at(11, 1));
   expect(landed({ op: "dispatch", command: { type: "clip_copy", ...from, ...to } })).toEqual(at(11, 1));
   expect(landed({ op: "dispatch", command: { type: "clip_duplicate", ...from } })).toEqual(at(10, 2));
+  // どの列でも: いちばん新しいクリップは、別のトラックにある。
+  const wide = view({ project: song() });
+  expect(landedAt({ op: "dispatch", command: { type: "clip_duplicate", ...from } }, wide)).toEqual(at(11, 2));
   expect(landed({ op: "dispatch", command: { type: "clip_clear", ...from } })).toBeNull();
   expect(landed({ op: "show" })).toBeNull();
 });
 
 test("the name of a slot on an element reads back, and nothing else does", () => {
   expect(parseSlot(slotAttribute(at(90, 2))["data-slot"])).toEqual(at(90, 2));
+  // 大きな ID も、そのまま。
+  for (const id of [1, 100, 101, 12_345]) expect(parseSlot(slotAttribute(at(id, id))["data-slot"])).toEqual(at(id, id));
   for (const name of [null, undefined, "", "90", "90/", "a/1", "1/2/3"]) expect(parseSlot(name)).toBeNull();
 });

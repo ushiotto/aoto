@@ -30,18 +30,6 @@ test("dragging a clip onto an empty slot moves it: one command, a mark on the wa
   expect(said()).toBe("");
 });
 
-test("Option copies: the way is the one held when the button is let go", async () => {
-  await openSession();
-  const grabbed = carry("Drums シーン1", { altKey: true });
-  expect(marks("Bass シーン1")).toEqual(["lifted", "copying"]);
-  expect(slot("Drums シーン1").textContent).toContain("＋ Riff");
-  over(grabbed, slot("Drums シーン1"));
-  expect(slot("Drums シーン1").textContent).toContain("→ Riff");
-  release(grabbed, { altKey: true });
-  expect(await commandsSent()).toEqual([{ type: "clip_copy", ...FROM, ...TO_DRUMS }]);
-  expect(slot("Bass シーン1").textContent).toContain("Riff");
-});
-
 test("a slot that cannot take the clip says so before the release, and nothing is sent", async () => {
   await openSession();
   for (const [name, reason] of [

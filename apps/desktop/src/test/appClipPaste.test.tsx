@@ -3,6 +3,7 @@ import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { live, NEXT_DOC } from "./appHarness";
 import { settled } from "./chainHarness";
+import { clip } from "./fixtures";
 import { changed, commandsSent, marks, openSession, said, slot, song } from "./moveHarness";
 
 vi.mock(import("../api"));
@@ -78,4 +79,36 @@ test("Command-D duplicates into the first empty slot below and selects it", asyn
   expect(await commandsSent()).toEqual([{ type: "clip_duplicate", ...FROM }]);
   expect(screen.getByText(live("clip-duplicate id:10 clip:50"))).toBeDefined();
   expect(slot("Bass シーン2").classList.contains("selected")).toBe(true);
+});
+
+test("undoing a move takes the selection back with the clip", async () => {
+  const user = await openGrid();
+  await user.keyboard("{ArrowRight}{Meta>}x{/Meta}{ArrowDown}{Meta>}v{/Meta}");
+  await settled();
+  expect(slot("Bass シーン2").classList.contains("selected")).toBe(true);
+  await user.keyboard("{Meta>}z{/Meta}");
+  await settled();
+  expect(slot("Bass シーン1").textContent).toContain("Riff");
+  expect(slot("Bass シーン1").classList.contains("selected")).toBe(true);
+});
+
+test("a name that is being typed keeps the keys to itself: nothing is cut, copied, pasted or duplicated", async () => {
+  const user = await openGrid();
+  await user.keyboard("{ArrowRight}");
+  await user.dblClick(screen.getByText("Bass"));
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  await user.keyboard("{Meta>}x{/Meta}{Meta>}c{/Meta}{Meta>}v{/Meta}{Meta>}d{/Meta}");
+  expect(await commandsSent()).toEqual([]);
+  expect(said()).toBe("");
+});
+
+test("Command-D in another track selects the copy there", async () => {
+  const drums = [clip({ id: 52, name: "Beat" }), null];
+  const user = await openSession(song(undefined, drums));
+  act(() => {
+    screen.getByRole("main").focus();
+  });
+  await user.keyboard("{ArrowRight}{ArrowRight}{Meta>}d{/Meta}");
+  expect((await commandsSent()).map(({ type }) => type)).toEqual(["clip_duplicate"]);
+  expect(slot("Drums シーン2").classList.contains("selected")).toBe(true);
 });

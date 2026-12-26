@@ -40,7 +40,7 @@ function moveFocus(step: 1 | -1): void {
 }
 
 /**
- * 窓のキー入力を受け取る、ただ 1 つのリスナー。どのキーが何をするかは src/logic/keymap.ts の表が決め、ここは、
+ * 窓のキー入力を受け取る、ただ 1 つのところ。どのキーが何をするかは src/logic/keymap.ts の表が決め、ここは、
  * その結果を、ボタンと同じ口 (`run` / `runFile`、選択、欄の開け閉め) に渡すだけ。キー専用の送り口は無い。
  *
  * 部品は `onKeyDown` を持たない (lint の aoto/no-key-listener)。場所は属性 (src/logic/keyFocus.ts) で、引き受ける操作は
@@ -73,6 +73,7 @@ export function useKeyboard(wiring: Wiring): void {
   };
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Alt") KEY_TARGETS.option(true);
     const path = seenFrom(event.target instanceof Element ? event.target : null);
     const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
     if (resolved === null) return;
@@ -85,9 +86,15 @@ export function useKeyboard(wiring: Wiring): void {
   });
 
   useEffect(() => {
+    // Option は操作のキーではない (`chordOf`)。押しているあいだだけ、途中のドラッグが、移すを写すに替える。
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Alt") KEY_TARGETS.option(false);
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
     };
   }, []);
 }
