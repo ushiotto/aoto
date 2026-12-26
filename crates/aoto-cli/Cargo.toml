@@ -24,6 +24,8 @@ thiserror.workspace = true
 [dev-dependencies]
 # 性質テストは、コマンドと依頼の生成器を使う。ファイルを直に読み書きするのは、テストの準備と確認だけ。
 aoto-file.workspace = true
+# 録れるアプリの代わり (parity.rs)。
+aoto-recording.workspace = true
 aoto-ipc = { workspace = true, features = ["proptest"] }
 proptest = "1"
 

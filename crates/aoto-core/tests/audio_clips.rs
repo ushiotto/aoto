@@ -192,18 +192,12 @@ fn an_audio_track_has_slots_but_no_instrument() {
     assert_eq!(track.role, TrackRole::Audio);
     assert_eq!(track.devices, []);
     assert_eq!(track.clips.len(), session.project().scenes.len());
-    let arm = Command::TrackSetArm {
-        track: TRACK.into(),
-        armed: true,
-    };
     let sample = Command::TrackSetSample {
         track: TRACK.into(),
         asset: 1.into(),
     };
-    for command in [arm, sample] {
-        let error = refused(&mut session, &command);
-        assert!(matches!(error, CommandError::NoInstrument { .. }));
-    }
+    let error = refused(&mut session, &sample);
+    assert!(matches!(error, CommandError::NoInstrument { .. }));
     run(
         &mut session,
         &[Command::SceneAdd {
@@ -417,16 +411,23 @@ proptest! {
     }
 }
 
-/// 録音待ちになっていても、弾いた音の行き先になるのは、音源のあるトラックだけ。
+/// 録音待ちは、オーディオトラックにも入る。弾いた音の行き先になるのは、音源のあるトラックだけ。
 #[test]
-fn only_an_armed_track_with_an_instrument_plays_notes() {
-    let session = with_clip();
-    let armed = |index: usize| {
-        let mut track = session.project().tracks[index].clone();
-        track.strip.armed = true;
-        track
+fn an_audio_track_can_be_armed_and_never_becomes_a_target_of_played_notes() {
+    let mut session = with_clip();
+    let arm = |track: usize, armed| Command::TrackSetArm {
+        track: track.into(),
+        armed,
     };
-    assert!(armed(0).plays_notes());
-    assert!(!armed(TRACK - 1).plays_notes());
-    assert!(!session.project().tracks[0].plays_notes());
+    run(&mut session, &[arm(TRACK, true), arm(1, true)]);
+    let project = session.project();
+    assert!(project.tracks[TRACK - 1].strip.armed && project.tracks[0].strip.armed);
+    assert!(!project.tracks[TRACK - 1].plays_notes());
+    assert!(project.tracks[0].plays_notes());
+    let audio = project.tracks[TRACK - 1].id;
+    run(&mut session, &[arm(TRACK, false)]);
+    // 鳴っている鍵がないので、離す世代も付かない。
+    assert_eq!(session.runtime().disarmed_at(audio), 0);
+    run(&mut session, &[Command::Undo]);
+    assert!(session.project().tracks[TRACK - 1].strip.armed);
 }

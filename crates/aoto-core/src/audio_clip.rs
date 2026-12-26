@@ -250,7 +250,12 @@ pub(crate) fn natural_beats(source: &AssetSource, bpm: f64) -> f64 {
         reason = "アセットのフレーム数は 2^53 よりずっと小さい"
     )]
     let seconds = source.frames as f64 / f64::from(source.sample_rate);
-    let beats = seconds * bpm / 60.0;
+    whole_beats(seconds * bpm / 60.0)
+}
+
+/// `beats` 拍の音を鳴らしきるクリップの長さ: 整数の拍に切り上げる。はみ出しが [`NEARLY_WHOLE_BEATS`] より短ければ、切り捨てる。
+#[must_use]
+pub fn whole_beats(beats: f64) -> f64 {
     let whole = if beats - beats.floor() < NEARLY_WHOLE_BEATS {
         beats.floor()
     } else {

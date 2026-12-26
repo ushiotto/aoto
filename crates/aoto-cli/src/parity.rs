@@ -14,6 +14,7 @@
 //! 実行する並びは 2 通り: variant をすべて 1 度は成功させる決まった表 ([`table`]) と、ランダムな並び。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use aoto_app::{App, Document};
@@ -76,6 +77,7 @@ fn arguments(request: &Request) -> Vec<String> {
                     sample_rate,
                     buffer,
                     pair,
+                    input,
                 },
             ..
         } => {
@@ -89,6 +91,12 @@ fn arguments(request: &Request) -> Vec<String> {
                 .chain(option("--sample-rate", sample_rate.as_ref().map(s)))
                 .chain(option("--buffer", buffer.as_ref().map(s)))
                 .chain(option("--channels", pair.as_ref().map(s)))
+                .chain(option("--input", input.device.as_ref().map(s)))
+                .chain(option("--input-channels", input.channels.as_ref().map(s)))
+                .chain(option(
+                    "--record-offset",
+                    input.offset_frames.as_ref().map(s),
+                ))
                 .collect()
         }
         Request::Dispatch {
@@ -173,6 +181,28 @@ fn arguments(request: &Request) -> Vec<String> {
             std::iter::once("job-cancel".to_owned())
                 .chain(job)
                 .collect()
+        }
+        Request::RecordStart { slot, expected } => {
+            let (track, scene) = (slot.track.to_string(), slot.scene.to_string());
+            with(expected, &None, words(&["record-start", &track, &scene]))
+        }
+        Request::RecordStop { expected } => with(expected, &None, words(&["record-stop"])),
+        Request::TakeStatus { take } => words(&["take-status", take]),
+        Request::TakeList => words(&["take-list"]),
+        Request::TakeRecover {
+            take,
+            slot,
+            expected,
+        } => {
+            let (track, scene) = (slot.track.to_string(), slot.scene.to_string());
+            with(
+                expected,
+                &None,
+                words(&["take-recover", take, &track, &scene]),
+            )
+        }
+        Request::TakeDiscard { take, expected } => {
+            with(expected, &None, words(&["take-discard", take]))
         }
         Request::AssetVerify => words(&["asset-verify"]),
         Request::AssetUnused => words(&["asset-unused"]),
@@ -623,6 +653,7 @@ impl aoto_app::Sound for FakeAudio {
             },
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
+            inputs: None,
             meters: matches!(ask, aoto_app::AudioAsk::Meters).then(aoto_ipc::Meters::default),
             midi: matches!(ask, aoto_app::AudioAsk::Midi(_)).then(|| aoto_ipc::MidiStatus {
                 serial: 1,
@@ -846,7 +877,13 @@ impl Side {
             | Request::MidiStatus
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
-            | Request::MidiLearn { .. } => request.clone(),
+            | Request::MidiLearn { .. }
+            | Request::RecordStart { .. }
+            | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
+            | Request::TakeList
+            | Request::TakeRecover { .. }
+            | Request::TakeDiscard { .. } => request.clone(),
         }
     }
 
@@ -1289,6 +1326,8 @@ impl Rig {
                     Request::AssetUnused
                         | Request::SampleOutline { .. }
                         | Request::JobStatus { .. }
+                        | Request::TakeStatus { .. }
+                        | Request::TakeList
                 ) =>
             {
                 let error = from_file
@@ -1385,7 +1424,13 @@ impl Rig {
             | Request::MidiStatus
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
-            | Request::MidiLearn { .. } => {}
+            | Request::MidiLearn { .. }
+            | Request::RecordStart { .. }
+            | Request::RecordStop { .. }
+            | Request::TakeStatus { .. }
+            | Request::TakeList
+            | Request::TakeRecover { .. }
+            | Request::TakeDiscard { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -1417,6 +1462,12 @@ fn variant(request: &Request) -> String {
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
         Request::JobCancel { .. } => "job-cancel".to_owned(),
+        Request::RecordStart { .. } => "record-start".to_owned(),
+        Request::RecordStop { .. } => "record-stop".to_owned(),
+        Request::TakeStatus { .. } => "take-status".to_owned(),
+        Request::TakeList => "take-list".to_owned(),
+        Request::TakeRecover { .. } => "take-recover".to_owned(),
+        Request::TakeDiscard { .. } => "take-discard".to_owned(),
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::SampleOutline { .. } => "sample-outline".to_owned(),
@@ -1522,6 +1573,11 @@ fn table() -> Vec<(Request, bool)> {
                 sample_rate: Some(RateChoice::Hz(96_000)),
                 buffer: Some(BufferChoice::Frames(256)),
                 pair: Some("3/4".parse().expect("pair")),
+                input: aoto_ipc::InputChange {
+                    device: Some(DeviceChoice::Id("mock:mic".to_owned())),
+                    channels: Some("1/2".parse().expect("input")),
+                    offset_frames: Some(-32),
+                },
             }),
             true,
         ),
@@ -1552,6 +1608,7 @@ fn table() -> Vec<(Request, bool)> {
                 sample_rate: Some(RateChoice::Default),
                 buffer: Some(BufferChoice::Default),
                 pair: Some(aoto_ipc::ChannelPair::FIRST),
+                input: aoto_ipc::InputChange::default(),
             }),
             true,
         ),
@@ -2267,6 +2324,14 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::Undo),
         // 終える: 保存していない変更があれば、捨てると書いたときだけ。見ていない文書の変更は、書いてあっても捨てない。
         (quit(false), false),
+        // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
+        (record_start(1, 1), false),
+        (record_stop(), false),
+        (Request::TakeList, true),
+        (take_status("0123456789abcdef.1"), false),
+        (take_recover("0123456789abcdef.1", 1, 1), false),
+        (take_discard("0123456789abcdef.1"), false),
+        (take_discard("../elsewhere"), false),
         (expecting(quit(true), elsewhere), false),
         (expecting(quit(true), here), true),
         (expecting(new(), here), true),
@@ -2299,6 +2364,47 @@ fn some_job() -> aoto_ipc::JobId {
 fn quit(discard: bool) -> Request {
     Request::Quit {
         discard,
+        expected: Expected::NOTHING,
+    }
+}
+
+fn slot(track: usize, scene: usize) -> SlotRef {
+    SlotRef {
+        track: track.into(),
+        scene: scene.into(),
+    }
+}
+
+fn record_start(track: usize, scene: usize) -> Request {
+    Request::RecordStart {
+        slot: slot(track, scene),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn record_stop() -> Request {
+    Request::RecordStop {
+        expected: Expected::NOTHING,
+    }
+}
+
+fn take_status(take: &str) -> Request {
+    Request::TakeStatus {
+        take: take.to_owned(),
+    }
+}
+
+fn take_recover(take: &str, track: usize, scene: usize) -> Request {
+    Request::TakeRecover {
+        take: take.to_owned(),
+        slot: slot(track, scene),
+        expected: Expected::NOTHING,
+    }
+}
+
+fn take_discard(take: &str) -> Request {
+    Request::TakeDiscard {
+        take: take.to_owned(),
         expected: Expected::NOTHING,
     }
 }
@@ -2384,6 +2490,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AudioRestart { .. }
         | Request::MidiStatus
         | Request::MidiSet { .. }
+        | Request::TakeStatus { .. }
+        | Request::TakeList
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -2395,6 +2503,10 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
+        | Request::RecordStart { expected: slot, .. }
+        | Request::RecordStop { expected: slot }
+        | Request::TakeRecover { expected: slot, .. }
+        | Request::TakeDiscard { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
@@ -2451,6 +2563,17 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .filter(|name| !name.starts_with("job-"))
         // 音を読み込んだアプリにだけある: `the_outline_of_a_loaded_sound_is_printed`。
         .filter(|name| name != "sample-outline")
+        // 録れるアプリにだけある: `a_take_is_recorded_put_back_and_discarded_from_the_command_line`。
+        .filter(|name| {
+            ![
+                "record-start",
+                "record-stop",
+                "take-status",
+                "take-recover",
+                "take-discard",
+            ]
+            .contains(&&**name)
+        })
         .chain(["save <path>", "quit --discard", "asset-locate --replace"].map(str::to_owned))
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
@@ -3240,4 +3363,169 @@ fn the_outline_of_a_loaded_sound_is_printed() {
     assert_eq!(outline["asset"], shown["assets"][0]["id"]);
     let without = run(&["show"]).expect("show");
     assert!(without["sample_outline"].is_null(), "{without}");
+}
+
+/// 出力と入力の流れの代わり。録音が始まると、スレッドが両方のコールバックを、本当の時間の 10 倍の速さで呼ぶ。
+#[derive(Default)]
+struct Studio {
+    stopping: Arc<std::sync::atomic::AtomicBool>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+    /// 呼ばれた録音の回数 (前提で断られた依頼が、入力を開いていないこと)。
+    opened: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl aoto_app::Sound for Studio {
+    fn publish(&mut self, _: &aoto_app::Document) {}
+
+    fn audio(
+        &mut self,
+        _: aoto_app::AudioAsk<'_>,
+        _: &aoto_app::Document,
+    ) -> Result<aoto_ipc::AudioReport, aoto_ipc::AudioRefusal> {
+        Err(aoto_ipc::AudioRefusal::needs_app())
+    }
+
+    fn start_recording(
+        &mut self,
+        _: &aoto_app::Document,
+    ) -> Result<aoto_recording::Reel, aoto_ipc::AudioRefusal> {
+        use aoto_core::{Beats, RecordEdge, SampleFrame, TakeEnd};
+        use aoto_recording::{Format, Microphone, Pick, Speaker};
+        let (mut input, mut output, reel) = aoto_recording::record(Format {
+            channels: 1,
+            pick: Pick { first: 0, count: 1 },
+            input_rate: 48_000,
+            output_rate: 48_000,
+            offset: 0,
+        });
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        self.stopping = Arc::default();
+        self.closed = Arc::default();
+        let (stopping, closed) = (Arc::clone(&self.stopping), Arc::clone(&self.closed));
+        std::thread::spawn(move || {
+            let mut ended = false;
+            for block in 0.. {
+                if closed.load(Ordering::SeqCst) {
+                    return;
+                }
+                let at = 1_000_000_000 + block * 10_000_000;
+                output.clock(block * 480, Speaker::leaves_at(at), Beats::ZERO);
+                let end = !ended && block > 5 && stopping.load(Ordering::SeqCst);
+                if block == 5 || end {
+                    output.edge(RecordEdge {
+                        frame: SampleFrame::new(block * 480),
+                        latency: 0,
+                        closed: end.then_some(Beats::ZERO),
+                        complete: false,
+                        opened: (!end).then_some(Beats::ZERO),
+                        end: end.then_some(TakeEnd::Asked),
+                    });
+                    ended = end;
+                }
+                input.fill(&[0.25; 480], Microphone::reached_at(at));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        Ok(reel)
+    }
+
+    fn stop_recording(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+    }
+
+    fn end_recording(&mut self, husk: aoto_recording::Husk) -> aoto_app::InputEnd {
+        self.closed.store(true, Ordering::SeqCst);
+        drop(husk);
+        aoto_app::InputEnd::default()
+    }
+}
+
+struct Pen(std::sync::mpsc::Sender<aoto_app::Scribing>);
+
+impl aoto_app::Scribe for Pen {
+    fn start(&mut self, scribing: aoto_app::Scribing) -> Result<(), Box<aoto_app::Scribing>> {
+        self.0
+            .send(scribing)
+            .map_err(|std::sync::mpsc::SendError(scribing)| Box::new(scribing))
+    }
+}
+
+/// CLI だけで: アームして、録って、クリップにし、取り消し、テイクから戻し、捨てる。どの行も、結果が出てから返る。
+#[test]
+fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
+    let workspace = Workspace::new();
+    let studio = Studio::default();
+    let opened = Arc::clone(&studio.opened);
+    let app = App::with_sound_and_recovery(
+        Session::default(),
+        studio,
+        Ok(&workspace.dir.join("recovery")),
+    );
+    let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
+    let live = LiveApp::serving(
+        workspace.dir.join("app.sock"),
+        app.with_scribe(Pen(scribings)),
+    );
+    std::thread::spawn({
+        let app = Arc::downgrade(&live.app);
+        move || {
+            for mut scribing in received {
+                let started = std::time::Instant::now();
+                while !scribing.step(started.elapsed()) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let recorded = scribing.finish();
+                let Some(app) = app.upgrade() else { return };
+                let _ = app.lock().expect("lock").execute(recorded);
+            }
+        }
+    });
+    let run = |line: &[&str]| -> Result<serde_json::Value, String> {
+        let output = run_with(&cli(&["--live"], &words(line)), &live.socket);
+        let output = output.map_err(|error| error.to_string())?;
+        Ok(serde_json::from_str(&output).expect("json"))
+    };
+    let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    ok(&["audio-track-add", "Voice"]);
+    ok(&["scene-add", "A"]);
+    let refused = run(&["record-start", "1", "1"]).expect_err("not armed");
+    assert!(refused.contains("track-set-arm 1 true"), "{refused}");
+    ok(&["track-set-arm", "1", "true"]);
+    let started = ok(&["record-start", "1", "1"]);
+    let take = started["recording"]["take"]
+        .as_str()
+        .expect("a take")
+        .to_owned();
+    assert_ne!(started["recording"]["state"], "opening");
+    assert!(run(&["record-start", "1", "1"]).is_err(), "2 度めは断る");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let stopped = ok(&["record-stop"]);
+    assert_eq!(
+        stopped["take"]["fate"]["state"], "placed",
+        "{}",
+        stopped["take"]
+    );
+    assert_eq!(stopped["recording"], serde_json::Value::Null);
+    assert!(!stopped["tracks"][0]["clips"][0].is_null());
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+
+    // 次の録音が始まっても、名前で尋ねれば、前の録音の結果。
+    ok(&["scene-add", "B"]);
+    ok(&["record-start", "1", "2"]);
+    let known = ok(&["take-status", &take]);
+    assert_eq!(known["take"], stopped["take"]);
+    ok(&["record-stop"]);
+    ok(&["undo"]);
+    let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();
+    ok(&["take-discard", second.as_str().expect("a take")]);
+
+    ok(&["undo"]);
+    ok(&["undo"]);
+    let listed = ok(&["take-list"]);
+    assert_eq!(listed["takes"]["takes"][0]["take"], take.as_str());
+    let back = ok(&["take-recover", &take, "1", "1"]);
+    assert!(!back["tracks"][0]["clips"][0].is_null());
+    ok(&["take-discard", &take]);
+    let listed = ok(&["take-list"]);
+    assert_eq!(listed["takes"]["takes"], serde_json::json!([]));
 }

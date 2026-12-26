@@ -58,6 +58,11 @@ mem_forget = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
+# proptest 1.12.0 は、f32 の範囲から値を選ぶとき、ごくまれに自分の debug_assert で落ちる (#156)。値は正しいので、proptest だけ
+# 切る。aoto のコードの assertion はそのまま効く。上流が直ったら消す。
+[profile.dev.package.proptest]
+debug-assertions = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

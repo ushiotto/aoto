@@ -24,6 +24,8 @@ export type OutsideRequest = Extract<
       | "show"
       | "sample_outline"
       | "meters"
+      | "take_status"
+      | "take_list"
       | "job_status"
       | "job_cancel"
       | "audio_status"

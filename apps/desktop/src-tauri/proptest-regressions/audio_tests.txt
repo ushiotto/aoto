@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3fef61ea7fca38e96215c6295b87a86685912080e909bd5946c83ee028287996 # shrinks to Launch, ChannelsChange("mock:a", 3), Unplug("mock:a"), Set(input.offset_frames = -480)

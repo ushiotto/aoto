@@ -4,11 +4,11 @@
 use std::fs::File;
 
 use aoto_core::{GapReason, TakeGap};
-use aoto_file::takes::{About, TakeError, TakeState};
-use aoto_file::Disk;
+use aoto_file::takes::{TakeError, TakeState};
+use aoto_file::{Disk, Progress};
 
 use crate::faults::{Fault, Faulty, Op};
-use crate::takes::{about, attempt, record, sound, write, Place, GAP, NAME, SUMMARY};
+use crate::takes::{about, attempt, publish, record, sound, write, Place, GAP, NAME, SUMMARY};
 
 const DOCUMENT: &str = "0123456789abcdef.0";
 
@@ -22,7 +22,7 @@ fn a_take_that_is_being_written_cannot_be_discarded_or_published() {
     // ほかの経路から開いた置き場でも、同じ。読むのは、いつでもよい。
     for takes in [takes.clone(), place.takes()] {
         let discard = takes.discard(&Disk, NAME).expect_err("busy");
-        let publish = takes.published(&Disk, NAME, DOCUMENT, 9).expect_err("busy");
+        let publish = publish(&takes, DOCUMENT, 9).expect_err("busy");
         for error in [discard, publish] {
             assert!(matches!(error, TakeError::Busy { .. }), "{error}");
         }
@@ -45,19 +45,13 @@ fn a_take_is_published_to_one_place_for_good() {
     let place = Place::new("take-published");
     let takes = place.takes();
     record(&Disk, &takes);
-    takes.published(&Disk, NAME, DOCUMENT, 9).expect("mark");
+    publish(&takes, DOCUMENT, 9).expect("mark");
     let log = place.path().join("take.log");
     let before = std::fs::read(&log).expect("log");
     // 同じ行き先なら、もう 1 度言ってもよく (落ちたあとのやり直し)、何も書かない。
-    place
-        .takes()
-        .published(&Disk, NAME, DOCUMENT, 9)
-        .expect("again");
+    publish(&place.takes(), DOCUMENT, 9).expect("again");
     for (document, clip) in [(DOCUMENT, 10), ("0123456789abcdef.5", 9)] {
-        place
-            .takes()
-            .published(&Disk, NAME, document, clip)
-            .expect_err("elsewhere");
+        publish(&place.takes(), document, clip).expect_err("elsewhere");
     }
     assert!(std::fs::read(&log).expect("log") == before);
     assert_eq!(takes.read(NAME).expect("read").state, TakeState::Published);
@@ -75,32 +69,73 @@ fn a_take_that_is_being_thrown_away_cannot_be_published() {
     });
     takes.discard(&faulty, NAME).expect_err("crash");
     assert_eq!(takes.read(NAME).expect("read").state, TakeState::Abandoned);
-    takes
-        .published(&Disk, NAME, DOCUMENT, 9)
-        .expect_err("abandoned");
+    publish(&takes, DOCUMENT, 9).expect_err("abandoned");
     assert_eq!(takes.read(NAME).expect("read").state, TakeState::Abandoned);
 }
 
-/// 捨てたあと、同じ名前で別のテイクができていたら、前に読んだ記録では開かない。
+/// 取り込むために押さえているあいだは、捨てることも、行き先を変えることもできない。だから、確定するときに読み直さなくてよい。
 #[test]
-fn an_old_reading_never_opens_a_new_take_of_the_same_name() {
-    let place = Place::new("take-reused");
+fn a_take_that_is_held_stays_the_one_that_was_read() {
+    let place = Place::new("take-held");
     let takes = place.takes();
     record(&Disk, &takes);
-    let old = takes.read(NAME).expect("read");
-    takes.sound(&old).expect("still the same");
-    takes.discard(&Disk, NAME).expect("discard");
-    let next = About {
-        started_ms: about().started_ms + 1,
-        ..about()
-    };
-    let mut writing = takes.begin(&Disk, NAME, &next).expect("begin");
-    writing.samples(&sound(500..900)).expect("write");
-    writing.checkpoint().expect("checkpoint");
-    takes.sound(&old).expect_err("another take");
+    let held = takes.hold(NAME).expect("hold");
+    assert_eq!(*held.take(), takes.read(NAME).expect("read"));
+    let busy = |error| matches!(error, TakeError::Busy { .. });
+    assert!(busy(takes.discard(&Disk, NAME).expect_err("held")));
+    assert!(busy(takes.hold(NAME).expect_err("held")));
+    held.sound().expect("sound");
+    held.published(&Disk, DOCUMENT, 9).expect("mark");
+    assert_eq!(takes.read(NAME).expect("read").state, TakeState::Published);
     takes
-        .sound(&takes.read(NAME).expect("read"))
-        .expect("the new one");
+        .discard(&Disk, NAME)
+        .expect("手放したあとは、捨てられる");
+}
+
+/// 捨てる前に見る: aoto のものでないものがあれば、断って、音も記録も残す。
+#[test]
+fn a_foreign_file_stops_a_discard_before_anything_is_gone() {
+    let place = Place::new("take-ds-store");
+    let takes = place.takes();
+    record(&Disk, &takes);
+    let before = takes.read(NAME).expect("read");
+    let foreign = place.path().join(".DS_Store");
+    std::fs::write(&foreign, "Finder").expect("write");
+    let error = takes.discard(&Disk, NAME).expect_err("foreign");
+    assert!(
+        matches!(&error, TakeError::Foreign { path, .. } if *path == foreign),
+        "{error}"
+    );
+    assert_eq!(takes.read(NAME).expect("read"), before);
+    std::fs::remove_file(&foreign).expect("remove");
+    takes.discard(&Disk, NAME).expect("discard");
+}
+
+/// 何も変えずに断ったのと、捨てたが片づけ終えていないのは、どこで失敗しても取り違えない。
+#[test]
+fn a_discard_that_fails_says_whether_the_take_is_gone() {
+    let (mut refused, mut unfinished) = (0, 0);
+    for at in 0..8 {
+        for after in [false, true] {
+            let place = Place::new("take-says");
+            record(&Disk, &place.takes());
+            let faulty = Faulty::new(Fault::Crash { at, after });
+            let Err(error) = place.takes().discard(&faulty, NAME) else {
+                continue;
+            };
+            let whole = matches!(
+                place.takes().read(NAME),
+                Ok(take) if take.state == TakeState::Finished && take.frames == 260
+            );
+            assert_eq!(
+                matches!(error, TakeError::Unfinished { .. }),
+                !whole,
+                "{at} {after}: {error}"
+            );
+            *(if whole { &mut refused } else { &mut unfinished }) += 1;
+        }
+    }
+    assert!(refused > 0 && unfinished > 4, "{refused} {unfinished}");
 }
 
 /// 欠けの行だけが壊れても、欠けがあったことは分かる: 録り終えた行が全部を持っている。録り終えていなければ、記録に穴があると言う。
@@ -247,5 +282,12 @@ fn a_log_longer_than_can_be_read_is_not_half_read() {
     let log = log.expect("log");
     log.set_len(64 * 1024 * 1024 + 1).expect("grow");
     takes.read(NAME).expect_err("too long");
-    assert_eq!(takes.list().expect("list").unreadable.len(), 1);
+    assert_eq!(
+        takes
+            .list(&Progress::default())
+            .expect("list")
+            .unreadable
+            .len(),
+        1
+    );
 }

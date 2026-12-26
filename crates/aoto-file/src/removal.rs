@@ -16,7 +16,7 @@
 //! ほかのコードが `std::fs::remove_file` などで直に消していないことは、`aoto-harness/tests/layering.rs` が見る。
 
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{Error, ErrorKind};
 use std::path::Path;
 use std::time::Duration;
@@ -184,6 +184,21 @@ pub(crate) fn expired(
         }
         _ => Ok(false),
     }
+}
+
+/// テイクのフォルダ `take` を、まるごと消してよいか: 録音が作る 2 つの名前の、この利用者だけのふつうのファイルしかないか。
+/// よくなければ、それになった名前と、見られなかったのならその理由。
+pub(crate) fn may_take(take: &Dir) -> Result<(), (Option<OsString>, Option<std::io::Error>)> {
+    for name in take.names().map_err(|error| (None, Some(error)))? {
+        let ours = [takes::AUDIO, takes::LOG].iter().any(|part| name == *part);
+        let found = ours.then(|| take.find(&name, None)).transpose();
+        match found {
+            Err(error) => return Err((Some(name), Some(error))),
+            Ok(Some(Found::File(_, found))) if ours_alone(&found).is_ok() => {}
+            Ok(_) => return Err((Some(name), None)),
+        }
+    }
+    Ok(())
 }
 
 /// 捨てると頼まれたテイクを消す: 音、記録、フォルダの順。`name` のフォルダ (`take`) にある、この利用者だけのふつうの

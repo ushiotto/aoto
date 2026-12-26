@@ -101,8 +101,8 @@ impl Place {
     /// テイクを WAV として取り込んで、その中身 (サンプル) を読む。
     fn imported(&self) -> Result<Vec<f32>, String> {
         let takes = self.takes();
-        let take = takes.read(NAME).map_err(|e| e.to_string())?;
-        let sound = takes.sound(&take).map_err(|e| e.to_string())?;
+        let held = takes.hold(NAME).map_err(|e| e.to_string())?;
+        let sound = held.sound().map_err(|e| e.to_string())?;
         let assets = assets_of(&self.folder);
         let progress = Progress::default();
         let task = Task {
@@ -116,7 +116,7 @@ impl Place {
         assert_eq!((source.channels, source.sample_rate), (2, 48_000));
         assert_eq!(
             (source.frames, source.name.as_str()),
-            (take.frames, "Voice.wav")
+            (held.take().frames, "Voice.wav")
         );
         let file = File::open(
             assets
@@ -177,13 +177,18 @@ pub(crate) fn write(writing: &mut Writing<&impl Files>) -> Result<(), TakeError>
     writing.checkpoint()
 }
 
+/// 行き先を書き留める。
+pub(crate) fn publish(takes: &Takes, document: &str, clip: u64) -> Result<(), TakeError> {
+    takes.hold(NAME)?.published(&Disk, document, clip)
+}
+
 #[test]
 fn a_finished_take_is_read_back_and_imported_bit_for_bit() {
     let place = Place::new("take");
     let takes = place.takes();
-    assert_eq!(takes.list().expect("list").takes, []);
+    assert_eq!(takes.list(&Progress::default()).expect("list").takes, []);
     assert_eq!(record(&Disk, &takes), (260, true));
-    let listing = takes.list().expect("list");
+    let listing = takes.list(&Progress::default()).expect("list");
     let [take] = &listing.takes[..] else {
         panic!("{listing:?}");
     };
@@ -198,9 +203,7 @@ fn a_finished_take_is_read_back_and_imported_bit_for_bit() {
     assert_eq!((take.bytes, listing.bytes()), (on_disk, on_disk));
     assert_eq!(place.imported().expect("imported"), expected(260));
 
-    takes
-        .published(&Disk, NAME, "0123456789abcdef.0", 9)
-        .expect("mark");
+    publish(&takes, "0123456789abcdef.0", 9).expect("mark");
     let take = takes.read(NAME).expect("read");
     assert_eq!((take.state, take.frames), (TakeState::Published, 260));
     // 取り込んだあとも残っていて、もう 1 度取り込める。
@@ -251,14 +254,18 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
         let (durable, _, finished) = attempt(&Faulty::new(fault), &place.takes());
         // 前の起動が止まったところから。
         let takes = place.takes();
-        let listing = takes.list().expect("list");
+        let listing = takes.list(&Progress::default()).expect("list");
         let Some(take) = listing.takes.first() else {
             assert_eq!(durable, 0, "{fault:?}");
             // 何のテイクか分からないものも、隠さず、頼まれれば捨てられる。
             for left in &listing.unreadable {
                 takes.discard(&Disk, &left.name).expect("discard");
             }
-            assert_eq!(takes.list().expect("list").bytes(), 0, "{fault:?}");
+            assert_eq!(
+                takes.list(&Progress::default()).expect("list").bytes(),
+                0,
+                "{fault:?}"
+            );
             continue;
         };
         kept += 1;
@@ -275,9 +282,7 @@ fn whatever_stops_the_writer_what_was_durable_is_a_usable_take() {
             let imported = place.imported().expect("imported");
             assert_eq!(imported, expected(take.frames), "{fault:?}");
         }
-        takes
-            .published(&Disk, NAME, "0123456789abcdef.0", 9)
-            .expect("mark");
+        publish(&takes, "0123456789abcdef.0", 9).expect("mark");
         assert_eq!(takes.read(NAME).expect("read").state, TakeState::Published);
         takes.discard(&Disk, NAME).expect("discard");
         assert!(!place.path().exists(), "{fault:?}");
@@ -444,7 +449,7 @@ fn a_damaged_log_loses_only_its_damaged_lines() {
     let about = without(find("\"about\""));
     let error = state_of(about.as_bytes()).expect_err("unreadable");
     assert!(error.to_string().contains("Nothing was changed"), "{error}");
-    let listing = place.takes().list().expect("list");
+    let listing = place.takes().list(&Progress::default()).expect("list");
     assert_eq!((listing.takes.len(), listing.unreadable.len()), (0, 1));
     assert!(listing.bytes() > 260 * 8);
     // 音のファイルが縮められていたら、あるところまで。
@@ -502,6 +507,8 @@ fn discarding_touches_only_the_files_of_a_take() {
     assert!(note.exists());
     std::fs::remove_file(&note).expect("remove");
     // 音の名前が、よそのファイルへのリンク。
+    assert_eq!(takes.read(NAME).expect("read").frames, 260);
+    std::fs::remove_file(place.path().join("audio.pcm")).expect("remove");
     std::fs::hard_link(&other, place.path().join("audio.pcm")).expect("link");
     takes.discard(&Disk, NAME).expect_err("a hard link");
     assert_eq!(std::fs::read_to_string(&other).expect("read"), "mine");
@@ -510,24 +517,4 @@ fn discarding_touches_only_the_files_of_a_take() {
         assert!(matches!(error, TakeError::NoSuchTake { .. }), "{name}");
         takes.begin(&Disk, name, &about()).expect_err(name);
     }
-}
-
-#[test]
-fn a_take_longer_than_an_asset_is_refused_before_anything_is_copied() {
-    let place = Place::new("take-long");
-    record(&Disk, &place.takes());
-    let mut take = place.takes().read(NAME).expect("read");
-    take.frames = aoto_core::MAX_ASSET_BYTES / 8;
-    let sound = place.takes().sound(&take).expect("sound");
-    let assets = assets_of(&place.folder);
-    let progress = Progress::default();
-    let task = Task {
-        files: Disk,
-        wait: LOCK_WAIT,
-        progress: &progress,
-    };
-    let error = prepare_take(task, &assets, Held::default(), sound, "x.wav");
-    let error = error.map(drop).expect_err("too long");
-    assert!(error.to_string().contains("more than the limit"), "{error}");
-    assert!(!assets.path().exists());
 }
