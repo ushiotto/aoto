@@ -2062,6 +2062,12 @@ impl Chain {
             }
             now.copy_from_slice(heard);
             done += run;
+            // つなぎ終えた並びより古い並びは、もう聞こえていない。待つ長さは並びごとに違うので、あとから始めたつなぎが先に終わる
+            // ことがある: 残しておくと、消えたはずの並びが、いまの並びに直接混ざって、音が飛ぶ。
+            let mut newer = self.layers.iter_mut().rev();
+            if newer.any(|layer| !layer.sounds()) {
+                newer.for_each(Layer::finish);
+            }
         }
     }
 
