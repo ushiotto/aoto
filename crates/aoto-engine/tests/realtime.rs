@@ -750,6 +750,8 @@ fn note_devices_cost_the_callback_no_allocation_and_no_free() {
         ),
         choose(2, ParamId::ArpHold, aoto_core::BandSwitch::Enabled.into()),
         choose(2, ParamId::ArpStyle, aoto_core::ArpStyle::Chord.into()),
+        // 後ろの 1 台は、前の 1 台が鳴らしている音から作り直す。
+        insert(3, DeviceKind::Arpeggiator),
         insert(1, DeviceKind::Scale),
         set(1, ParamId::ScaleTranspose, 3.0),
         Command::DeviceMove {
@@ -784,11 +786,15 @@ fn note_devices_cost_the_callback_no_allocation_and_no_free() {
             track: 2.into(),
             device: 1.into(),
         },
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 1.into(),
+        },
     ];
     let key = |offset, on: bool, key| LiveEvent {
         offset,
         deed: LiveDeed::Message {
-            source: LiveSource(1),
+            source: LiveSource(2),
             message: if on {
                 MidiMessage::NoteOn {
                     channel: 0,
@@ -807,7 +813,26 @@ fn note_devices_cost_the_callback_no_allocation_and_no_free() {
         sender.send(plan.expect("room"));
         // 40 個まで重ねて押さえ、あとから離していく。
         let pitch = 30 + u8::try_from(turn % 40).expect("a key");
-        let events = [key(0, true, pitch), key(150, false, pitch.wrapping_sub(5))];
+        let bend = LiveEvent {
+            offset: 100,
+            deed: LiveDeed::Message {
+                source: LiveSource(2),
+                message: MidiMessage::Bend {
+                    channel: 0,
+                    value: 4_000,
+                },
+            },
+        };
+        let gone = LiveEvent {
+            offset: 200,
+            deed: LiveDeed::Release(LiveSource(1 + u32::from(turn % 16 == 15))),
+        };
+        let events = [
+            key(0, true, pitch),
+            bend,
+            key(150, false, pitch.wrapping_sub(5)),
+            gone,
+        ];
         assert_no_alloc(|| {
             for block in 0..6 {
                 if let Some(plan) = receiver.latest() {

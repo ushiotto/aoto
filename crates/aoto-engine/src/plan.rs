@@ -63,6 +63,7 @@ use aoto_pcm::{Sample, Samples};
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
+use crate::stream::Flow;
 use crate::strip::StripPlan;
 
 #[cfg(doc)]
@@ -70,9 +71,6 @@ use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
 use crate::voices::{Patch, Source};
-use steps::StepIndex;
-
-pub(crate) mod steps;
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -444,9 +442,12 @@ pub struct ClipPlan {
     pub(crate) table: Table,
     /// 実際に回すループの長さ (tick)。
     pub(crate) length: u64,
-    /// 長いノートを、発音の tick の順 (同じならノートの並び順) に。
+    /// 音になる高さの旗 ([`NoteChain::heard`]。ノートの加工のないトラックでは、すべて)。
+    heard: u128,
+    /// 長いノートのうち音になるもの (`heard`) を、発音の tick の順 (同じならノートの並び順) に。
     pub(crate) long_by_start: Vec<Id>,
-    /// 長いノートを、消音の tick の順 (同じならノートの並び順) に。
+    /// 長いノートすべてを、消音の tick の順 (同じならノートの並び順) に。もう音にならない高さのノートも入れる: 値を変える前に
+    /// 鳴り始めた音も、自分の終わりで離れる。
     pub(crate) long_by_end: Vec<Id>,
     pub(crate) short: StabTree,
     /// 長いノートを、「発音がある tick より前で、消音がある tick 以降のもの」で引く木 (`long_by_start` の上)。
@@ -458,8 +459,6 @@ pub struct ClipPlan {
     longest_short: u64,
     /// 長いノートのうち、いちばん短いものの長さ (なければ `u64::MAX`)。
     shortest_long: u64,
-    /// アルペジエーターのあるトラックで鳴らすなら、そのための索引 ([`steps`])。
-    steps: Option<StepIndex>,
     /// オーディオクリップの音。ノートのクリップは `None` (トラックの音源で鳴る)。
     own: Option<Source>,
 }
@@ -469,14 +468,14 @@ impl ClipPlan {
     /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
-        Self::indexed(clip, frame_ticks, None, false)
+        Self::indexed(clip, frame_ticks, None, u128::MAX)
     }
 
-    /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らす。`stepped` なら、アルペジエーターのための索引もつける。
+    /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らし、発音するのは `heard` に旗のある高さだけ。
     ///
     /// オーディオクリップは、クリップの頭から終わりまで鳴るノート 1 つとして引く: 起動・折り返し・頭出し・停止がどのフレームで
     /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
-    fn indexed(clip: &Clip, frame_ticks: u64, patch: Option<Patch>, stepped: bool) -> Self {
+    fn indexed(clip: &Clip, frame_ticks: u64, patch: Option<Patch>, heard: u128) -> Self {
         let playback = Playback::looping(clip);
         let entries: Vec<Entry> = match &clip.content {
             ClipContent::Notes(_) => {
@@ -493,14 +492,8 @@ impl ClipPlan {
                 end: entry.end,
                 note: id,
             });
-        let spans: Vec<Span> = spans.collect();
-        let steps = stepped.then(|| {
-            let key_of = |id| entries.get(usize::from(id)).map_or(0, |own| own.pitch);
-            StepIndex::new(&spans, key_of)
-        });
-        let (short, long): (Vec<Span>, Vec<Span>) = spans
-            .into_iter()
-            .partition(|span| span.end - span.start <= frame_ticks);
+        let (short, long): (Vec<Span>, Vec<Span>) =
+            spans.partition(|span| span.end - span.start <= frame_ticks);
         let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
             let mut spans = long.clone();
             spans.sort_unstable_by_key(|span| (key(span), span.note));
@@ -509,7 +502,11 @@ impl ClipPlan {
         let length_of = |span: &Span| span.end - span.start;
         let mut by_id: Vec<Id> = (0..NONE).take(entries.len()).collect();
         by_id.sort_unstable_by_key(|id| entries.get(usize::from(*id)).map(|entry| (entry.id, *id)));
-        let long_by_start = sorted_by(|span| span.start);
+        let mut long_by_start = sorted_by(|span| span.start);
+        long_by_start.retain(|id| {
+            let entry = entries.get(usize::from(*id));
+            entry.is_some_and(|entry| heard >> (entry.pitch & 127) & 1 == 1)
+        });
         Self {
             id: clip.id,
             length: playback.loop_length().ticks(),
@@ -522,7 +519,7 @@ impl ClipPlan {
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
             by_id,
-            steps,
+            heard,
             table: Table::new(entries),
             own: clip.audio().map(|_| Source::Reel(patch)),
         }
@@ -848,6 +845,7 @@ fn racks(tracks: &[TrackPlan], tanks: &mut Tanks, rate: SampleRate) -> Racks {
             .map(|track| Chain::new(track.id, &track.effects, &track.edges, tanks, rate))
             .collect(),
         (0..cues).map(|_| Cue::new()).collect(),
+        tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
     )
 }
 
@@ -1082,7 +1080,7 @@ struct Kept {
     sample: Option<Sample>,
     /// ループの長さ (拍) のビット。
     length_bits: u64,
-    /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方が違うものを、1 つずつ。
+    /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方か、音になる高さが違うものを、1 つずつ。
     indexes: Vec<Arc<ClipPlan>>,
 }
 
@@ -1103,17 +1101,17 @@ impl Kept {
     fn index(
         &mut self,
         clip: &Clip,
-        (frame_ticks, stepped): (u64, bool),
+        (frame_ticks, heard): (u64, u128),
         rate: SampleRate,
     ) -> Arc<ClipPlan> {
-        let usable = |plan: &Arc<ClipPlan>| plan.fits(frame_ticks) && plan.is_stepped() == stepped;
+        let usable = |plan: &Arc<ClipPlan>| plan.fits(frame_ticks) && plan.heard == heard;
         let found = self.indexes.iter().position(usable);
         let plan = if let Some(position) = found {
             self.indexes.remove(position)
         } else {
             let sound = clip.audio().zip(self.sample.as_ref());
             let patch = sound.and_then(|(audio, sample)| Patch::of_clip(audio, sample, rate));
-            Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, stepped))
+            Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, heard))
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1259,9 +1257,9 @@ impl Planner {
             })
             .take(MAX_TRACKS)
             .map(|own| (NoteChain::of(own.0.part(ChainPart::Notes)), own))
-            .map(|(notes, own)| (notes.pace().is_some(), notes, own))
+            .map(|(notes, own)| (notes.heard(), notes, own))
             .map(
-                |(stepped, notes, (track, heard, edges, delays))| TrackPlan {
+                |(pitches, notes, (track, heard, edges, delays))| TrackPlan {
                     edges,
                     id: track.id,
                     notes,
@@ -1297,7 +1295,7 @@ impl Planner {
                                 _ => None,
                             };
                             let index = clip.map(|clip| {
-                                self.index(clip, sample_of(clip), (frame_ticks, stepped), &mut kept)
+                                self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
                             });
                             PlannedLaunch {
                                 launch: request.launch,
@@ -1312,7 +1310,7 @@ impl Planner {
                     cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                         let signature = project.transport.time_signature;
                         Cells::of(track, runtime, signature, |clip| {
-                            self.index(clip, sample_of(clip), (frame_ticks, stepped), &mut kept)
+                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
                         })
                     } else {
                         Cells::default()
@@ -1360,7 +1358,7 @@ impl Planner {
         &mut self,
         clip: &Clip,
         sample: Option<&Sample>,
-        (frame_ticks, stepped): (u64, bool),
+        (frame_ticks, heard): (u64, u128),
         used: &mut BTreeMap<ClipId, Kept>,
     ) -> Arc<ClipPlan> {
         let found = used
@@ -1373,7 +1371,7 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, (frame_ticks, stepped), self.rate);
+        let index = kept.index(clip, (frame_ticks, heard), self.rate);
         used.insert(clip.id, kept);
         index
     }

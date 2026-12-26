@@ -168,12 +168,10 @@ pub struct Pool {
     reel: Option<Box<Reel>>,
     /// 押さえている発音のクリップ。
     clip: Option<ClipId>,
-    /// アルペジエーターのステップで鳴らしているか。
-    stepped: bool,
     /// もとのノートから作った音 ([`Cause::Made`]) を、押さえているかもしれないか。
     made: bool,
-    /// ステップの音を押さえていれば、離す時刻 (tick。クリップか、弾いた音の時計)。
-    until: Option<i64>,
+    /// ステップの音 ([`Cause::Step`]) を、押さえているかもしれないか。
+    stepping: bool,
     census: Census,
     /// 発音を 1 つ見るたびに 1 つ数える (区切りごとの書き出し、計画との照らし合わせ)。
     work: u64,
@@ -208,9 +206,8 @@ impl Pool {
             fading: 0,
             reel: Some(Box::default()),
             clip: None,
-            stepped: false,
             made: false,
-            until: None,
+            stepping: false,
             census: Census::default(),
             work: 0,
         }
@@ -262,7 +259,6 @@ impl Pool {
     /// すべての発音を、その場で捨てる (余韻も)。どのクリップを鳴らしていたかも忘れる (何も鳴っていなくても)。
     pub(crate) fn clear(&mut self) {
         self.clip = None;
-        self.until = None;
         if self.is_idle() {
             return;
         }
@@ -296,7 +292,6 @@ impl Pool {
         }
         self.stop_released(tuning);
         self.clip = None;
-        self.until = None;
     }
 
     /// 離したあとも鳴り続けている発音 (サンプラーのワンショット) を止める。鳴らしていたクリップが止まったか替わった。
@@ -530,14 +525,20 @@ impl Pool {
         }
     }
 
-    /// 鍵を弾いた。高さは、ノート番号の周波数の `bend` 倍。
-    pub(crate) fn strike(&mut self, strike: Strike, bend: f64, source: &Source, tuning: &Tuning) {
+    /// 鍵を、`age` フレーム前に弾いた。高さは、ノート番号の周波数の `bend` 倍。
+    pub(crate) fn strike(
+        &mut self,
+        strike: Strike,
+        bend: f64,
+        (source, tuning): (&Source, &Tuning),
+        age: u64,
+    ) {
         let note = PlannedNote {
             pitch: strike.pitch,
             velocity: strike.velocity,
             ..PLAYED
         };
-        if let Some(mut voice) = Voice::start(source, &note, tuning) {
+        if let Some(mut voice) = sprout(source, &note, tuning, age) {
             voice.bend(note.pitch, bend, tuning);
             self.hold(
                 (strike.index, Cause::Note),
@@ -556,8 +557,7 @@ impl Pool {
         &mut self,
         (index, on): (usize, u64),
         note: &PlannedNote,
-        tones: &Tones,
-        limit: usize,
+        (tones, limit): (&Tones, usize),
         (source, tuning): (&Source, &Tuning),
         age: u64,
     ) -> usize {
@@ -565,9 +565,7 @@ impl Pool {
             |slot| slot.cause != Cause::Step && slot.index == index,
             tuning,
         );
-        let tones = tones.as_slice();
-        let heard = tones.get(..limit).unwrap_or(tones);
-        self.refuse(tones.len() - heard.len());
+        let heard = self.within(tones, limit);
         for tone in heard {
             let note = tone.of(note);
             if let Some(voice) = sprout(source, &note, tuning, age) {
@@ -577,17 +575,19 @@ impl Pool {
         heard.len()
     }
 
-    /// 弾いた鍵から作った音 `tones` を鳴らす。高さは `bend` 倍。
+    /// `age` フレーム前に弾いた鍵から作った音 `tones` を、`limit` 個まで鳴らす。高さは `bend` 倍。鳴らした数を返す。
     pub(crate) fn make_struck(
         &mut self,
         strike: Strike,
         bend: f64,
-        tones: &Tones,
+        (tones, limit): (&Tones, usize),
         (source, tuning): (&Source, &Tuning),
-    ) {
-        for tone in self.within(tones) {
+        age: u64,
+    ) -> usize {
+        let heard = self.within(tones, limit);
+        for tone in heard {
             let note = tone.of(&PLAYED);
-            if let Some(mut voice) = Voice::start(source, &note, tuning) {
+            if let Some(mut voice) = sprout(source, &note, tuning, age) {
                 voice.bend(note.pitch, bend, tuning);
                 self.hold(
                     (strike.index, Cause::Made),
@@ -598,44 +598,40 @@ impl Pool {
                 );
             }
         }
+        heard.len()
     }
 
-    /// ステップの音 `tones` を、時刻 `span.0` に鳴らし、`span.1` に離す。前のステップの音は、先に離す。
-    /// `tag` と `bend` は、弾いた音のもの (クリップの音では 0 と 1)。`age` は [`make`](Self::make) と同じ。
+    /// アルペジエーターのステップの音 `tone` (鳴る長さは `length` tick) を鳴らす。離すのは [`end_step`](Self::end_step)。
+    /// `tag` と `bend` は、もとの鍵のもの (クリップの音では 0 と 1)。`age` は [`make`](Self::make) と同じ。
     pub(crate) fn step(
         &mut self,
-        span: (i64, i64),
-        tones: &Tones,
+        (tone, length): (Tone, u64),
         (tag, bend): (u64, f64),
         (source, tuning): (&Source, &Tuning),
         age: u64,
     ) {
-        self.end_step(tuning);
-        let length = PlannedNote {
-            end: span.1.saturating_sub(span.0).unsigned_abs(),
+        let note = tone.of(&PlannedNote {
+            end: length,
             ..PLAYED
-        };
-        for tone in self.within(tones) {
-            let note = tone.of(&length);
-            if let Some(mut voice) = sprout(source, &note, tuning, age) {
-                voice.bend(note.pitch, bend, tuning);
-                self.hold((STEP, Cause::Step), &note, tag, voice, tuning);
-                self.until = Some(span.1);
-            }
+        });
+        if let Some(mut voice) = sprout(source, &note, tuning, age) {
+            voice.bend(note.pitch, bend, tuning);
+            self.hold((STEP, Cause::Step), &note, tag, voice, tuning);
+            self.stepping = true;
         }
     }
 
-    /// `tones` のうち、同じフレームに鳴らせるぶん。残りは、鳴らさなかったノートに数える。
-    fn within<'a>(&mut self, tones: &'a Tones) -> &'a [Tone] {
+    /// `tones` のうち、鳴らせる `limit` 個。残りは、鳴らさなかったノートに数える。
+    fn within<'a>(&mut self, tones: &'a Tones, limit: usize) -> &'a [Tone] {
         let tones = tones.as_slice();
-        let heard = tones.get(..VOICES_PER_TRACK).unwrap_or(tones);
+        let heard = tones.get(..limit).unwrap_or(tones);
         self.refuse(tones.len() - heard.len());
         heard
     }
 
     /// ステップの音を離す。
     pub(crate) fn end_step(&mut self, tuning: &Tuning) {
-        if self.until.take().is_some() {
+        if std::mem::take(&mut self.stepping) {
             self.unmake(|slot| slot.cause == Cause::Step, tuning);
         }
     }
@@ -648,26 +644,9 @@ impl Pool {
         );
     }
 
-    /// ステップの音を離す時刻。押さえていなければ `None`。
-    pub(crate) const fn until(&self) -> Option<i64> {
-        self.until
-    }
-
-    /// 時計が `by` だけ動いた (ループの折り返し、頭出し、止まった・動き出した)。離すまでの長さは変えない。
-    pub(crate) const fn shift(&mut self, by: i64) {
-        if let Some(until) = self.until {
-            self.until = Some(until.saturating_add(by));
-        }
-    }
-
-    /// ステップで鳴らすかどうかを変える。変わったら、押さえている発音をすべて離して `true`: 前の鳴らし方の音は、どれも残さない。
-    pub(crate) fn set_stepped(&mut self, stepped: bool, tuning: &Tuning) -> bool {
-        if self.stepped == stepped {
-            return false;
-        }
-        self.stepped = stepped;
-        self.release_all(tuning);
-        true
+    /// 最後に合わせたクリップ。
+    pub(crate) const fn clip(&self) -> Option<ClipId> {
+        self.clip
     }
 
     /// `count` 個の音を、多すぎて鳴らさなかった。
@@ -879,9 +858,6 @@ impl Pool {
                 }
                 _ => self.release(this, tuning),
             }
-        }
-        if same.is_none() {
-            self.until = None;
         }
         if same.is_none() && self.clip.is_some() {
             self.stop_released(tuning);

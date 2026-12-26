@@ -1141,6 +1141,29 @@ fn arpeggiated_everywhere(busy: Session) -> Result<Session, BuildError> {
     session(busy, &commands)
 }
 
+/// 高さの違う 32 個のノートが鳴り続けるすべてのトラックに、コードといちばん速いアルペジエーターを挿し、テンポも上限にしたもの。
+/// アルペジエーターが持てる数も、1 ステップで並べる音の数も、上限になる ([`all_notes_arpeggiated`] は、同じ高さが多いので、ならない)。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_pitches_arpeggiated() -> Result<Session, BuildError> {
+    let busy = every_track_playing(Stress::FULL, |_| {
+        (36..68)
+            .map(|pitch| Tone {
+                pitch,
+                start: 0.0,
+                length: STRESS_CLIP_BEATS,
+                velocity: 127,
+            })
+            .collect()
+    })?;
+    let fast = Command::TempoSet {
+        bpm: aoto_core::MAX_BPM,
+    };
+    session(arpeggiated_everywhere(busy)?, &[fast])
+}
+
 /// 曲として作りうる重い状態 ([`all_tracks_busy`]) に、コードといちばん速いアルペジエーター。
 ///
 /// # Errors

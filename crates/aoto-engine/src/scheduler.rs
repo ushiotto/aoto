@@ -266,7 +266,7 @@ impl ClipPlan {
             return false;
         }
         let head = range.start().max(timeline.origin());
-        if head >= range.end() || (self.long_by_start.is_empty() && self.short.is_empty()) {
+        if head >= range.end() || (self.long_by_end.is_empty() && self.short.is_empty()) {
             return true;
         }
         let start = origin.elapsed(timeline.beats_at(head)).ticks();

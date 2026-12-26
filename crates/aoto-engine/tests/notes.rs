@@ -1,25 +1,32 @@
 //! ノートを加工するデバイス (スケール、コード、アルペジエーター) が鳴らす音を、定義から書いた遅い計算と、フレームごとに比べる。
 //!
-//! 期待値 ([`Reference`]) は、エンジンの部品を使わない: tick とフレームの対応は整数の式で、どのノートを押さえているかは
-//! すべてのノートの、すべての回を数えて求める。比べるのは、押さえている発音の高さと強さ。
+//! 期待値 ([`Reference`]) は、エンジンの部品を使わない。1 フレームずつ進み、そのフレームで起きた「鳴り始めた・離れた」の並びを、
+//! チェーンのデバイスに前から 1 つずつ通す。どのデバイスも、前のデバイスが出した並びだけを見る。tick とフレームの対応は整数の式。
 //!
 //! # 契約 (ここの式が、その定義)
 //!
 //! - スケール: 移調してから、いちばん近いスケールの音 (同じ近さなら低いほう) に動かすか、外の音を捨てる。
 //! - コード: もとの音のあとに、足す音を並べる。同じ高さは 1 つ (強いほう)。ノート番号の外は捨てる。
-//! - アルペジエーター: ステップの頭 `t` は、クリップの頭から長さ `r` の整数倍。`t` に鳴っているノートと、前の頭より後に始まった
-//!   ノート (もう離れていても) を弾いた順に並べ、1 つ選ぶ。鳴るのは `t` から、ステップの長さ × ゲート。
-//! - 鳴っている音は、値を変えても変わらない。もとのノート (か、ステップの長さ) が終わるまで鳴る。
-//! - アルペジエーターが入る・なくなるときと、頭出しでは、鳴っている音をすべて離し、その時刻に鳴っているはずの音を途中から鳴らす。
+//! - アルペジエーター ([`Stage::pass`]): 前のデバイスの音を、鳴り始めてから離れるまで持つ。ステップの頭 (曲の頭から数えて、長さの整数倍) で、
+//!   持っている音から選んで鳴らす。鳴るのは頭から、ステップの長さ × ゲート。
+//!   - 1 度も読まれていない音は、離れても、次の頭で読むまで (長くても 1 ステップの長さ) 持つ。同じフレームで離れた音は、なかったことになる。
+//!   - ホールドなら、離れた音も持つ。何も押さえていないところで次の音が来るか、同じ高さが来るまで。
+//!   - 持つのは 32 個まで。離れた音、古い音から捨てる。
+//! - クリップのノートも弾いた鍵も、同じ並びに入る。音はもとの入力を持ち続け、入力がなくなったら、そこから来た音だけが消える。
+//! - 途中から: 頭出し・開始・起動では、前のクリップから来た音を捨て、そこで鳴っているノートを、過ぎた時刻つきで並びに入れる。
+//!   何も鳴らしていないアルペジエーターは、いまのステップの途中から鳴らす。アルペジエーターの並びが変わったら、変わったところから後ろを
+//!   同じように作り直す。
+//! - 鳴らし始めるのは、クリップと鍵の合計で、1 フレームに 32 個、128 フレームの区切りごとに 64 個まで。
 //!
 //! 落ちたら: 契約を意図して変えたなら、ここの式と docs/architecture.md も合わせる。
 
 #![cfg(test)]
 
 use aoto_core::{
-    ArpStyle, BandSwitch, ChainPart, Clip, Command, DelaySync, Device, DeviceKind, DeviceSettings,
-    Filter, Generation, Instrument, MidiMessage, Note, ParamId, ParamValue, Range, ScaleOutside,
-    ScaleRoot, ScaleType, Session, SongPosition, TICKS_PER_BEAT,
+    ArpStyle, BandSwitch, ChainPart, Clip, Command, DelaySync, Device, DeviceId, DeviceKind,
+    DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, Instrument, LaunchQuantize,
+    MidiMessage, NoteId, ParamId, ParamValue, Range, ScaleOutside, ScaleRoot, ScaleType, Session,
+    SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::plan::RenderPlan;
@@ -28,7 +35,7 @@ use proptest::prelude::*;
 
 /// 低いレートにして、少ないフレームで、たくさんのステップとループの回を通る (999 BPM のいちばん速いステップは 40 フレーム)。
 const RATE: u32 = 8_000;
-/// 同時に鳴らせる音の数。期待値がこれを超える例は、比べない (横取りは `tests/voices.rs`)。
+/// トラック 1 本の、クリップの音と弾いた音のそれぞれが、同時に鳴らせる数。アルペジエーターが持てる数と、1 フレームに鳴らし始める数も同じ。
 const VOICES: usize = 32;
 
 // ---- 期待値 ----
@@ -36,16 +43,38 @@ const VOICES: usize = 32;
 /// 音 1 つ: 高さと強さ。
 type Pair = (u8, u8);
 
-fn add(out: &mut Vec<Pair>, pitch: i32, velocity: u8) {
-    let Ok(pitch) = u8::try_from(pitch) else {
-        return;
-    };
-    if pitch > 127 {
+/// 音の、もとの入力。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// クリップのノートの、発音の拍 (クリップの頭からの tick)。
+    Note(NoteId, i64),
+    /// 何番めに押した鍵か。
+    Key(usize),
+}
+
+impl Origin {
+    const fn is_note(self) -> bool {
+        matches!(self, Self::Note(..))
+    }
+}
+
+/// 並びを通る音 1 つ。
+#[derive(Debug, Clone, Copy)]
+struct Tone {
+    pitch: i32,
+    velocity: u8,
+    origin: Origin,
+}
+
+/// 高さが同じ音は、強いほうを残す。ノート番号の外は捨てる。
+fn add(out: &mut Vec<Tone>, tone: Tone) {
+    if !(0..=127).contains(&tone.pitch) {
         return;
     }
-    match out.iter_mut().find(|own| own.0 == pitch) {
-        Some(own) => own.1 = own.1.max(velocity),
-        None => out.push((pitch, velocity)),
+    match out.iter_mut().find(|own| own.pitch == tone.pitch) {
+        Some(own) if own.velocity >= tone.velocity => {}
+        Some(own) => *own = tone,
+        None => out.push(tone),
     }
 }
 
@@ -75,7 +104,7 @@ fn semitones(device: &Device, param: ParamId) -> i32 {
     small(number(device, param))
 }
 
-fn scale(device: &Device, notes: &[Pair]) -> Vec<Pair> {
+fn scale(device: &Device, tones: &[Tone]) -> Vec<Tone> {
     let DeviceSettings::Scale(own) = device.settings else {
         panic!("a scale");
     };
@@ -85,8 +114,8 @@ fn scale(device: &Device, notes: &[Pair]) -> Vec<Pair> {
         degrees.iter().any(|degree| i32::from(*degree) == from_root)
     };
     let mut out = Vec::new();
-    for (pitch, velocity) in notes {
-        let moved = i32::from(*pitch) + semitones(device, ParamId::ScaleTranspose);
+    for tone in tones {
+        let moved = tone.pitch + semitones(device, ParamId::ScaleTranspose);
         if !(0..=127).contains(&moved) {
             continue;
         }
@@ -96,27 +125,29 @@ fn scale(device: &Device, notes: &[Pair]) -> Vec<Pair> {
                 .filter(|pitch| inside(*pitch))
                 .min_by_key(|pitch| ((pitch - moved).abs(), *pitch)),
         };
-        if let Some(target) = target {
-            add(&mut out, target, *velocity);
+        if let Some(pitch) = target {
+            add(&mut out, Tone { pitch, ..*tone });
         }
     }
     out
 }
 
-fn chord(device: &Device, notes: &[Pair]) -> Vec<Pair> {
+fn chord(device: &Device, tones: &[Tone]) -> Vec<Tone> {
     let params = DeviceKind::Chord.params();
     let mut out = Vec::new();
-    for (pitch, velocity) in notes {
-        add(&mut out, i32::from(*pitch), *velocity);
+    for tone in tones {
+        add(&mut out, *tone);
         for pair in params.chunks(2) {
             let (up, factor) = (semitones(device, pair[0]), number(device, pair[1]));
             if up != 0 && factor > 0.0 {
-                let velocity = (f64::from(*velocity) * factor).round().clamp(1.0, 127.0);
-                add(
-                    &mut out,
-                    i32::from(*pitch) + up,
-                    u8::try_from(whole(velocity)).expect("1 to 127"),
-                );
+                let velocity = f64::from(tone.velocity) * factor;
+                let velocity = whole(velocity.round().clamp(1.0, 127.0));
+                let added = Tone {
+                    pitch: tone.pitch + up,
+                    velocity: u8::try_from(velocity).expect("1 to 127"),
+                    ..*tone
+                };
+                add(&mut out, added);
             }
         }
     }
@@ -130,38 +161,40 @@ fn arp_of(device: &Device) -> aoto_core::ArpeggiatorSettings {
     own
 }
 
-fn step_ticks(device: &Device) -> u64 {
-    let beats = arp_of(device).arp_rate.beats().expect("a length");
-    whole((beats * TICKS_PER_BEAT as f64).round())
+fn holds(device: &Device) -> bool {
+    arp_of(device).arp_hold == BandSwitch::Enabled
 }
 
-fn gate_ticks(device: &Device) -> u64 {
+fn step_ticks(device: &Device) -> i64 {
+    let beats = arp_of(device).arp_rate.beats().expect("a length");
+    integer((beats * TICKS_PER_BEAT as f64).round())
+}
+
+fn gate_ticks(device: &Device) -> i64 {
     let step = step_ticks(device) as f64;
-    whole((step * number(device, ParamId::ArpGate)).round()).max(1)
+    integer((step * number(device, ParamId::ArpGate)).round()).max(1)
 }
 
 /// 並びの `place` 番めの音。並びを、実際に並べて作る。
-fn picked(device: &Device, notes: &[Pair], place: u64) -> Vec<Pair> {
+fn picked(device: &Device, tones: &[Tone], place: u64) -> Vec<Tone> {
     let own = arp_of(device);
     let octaves = semitones(device, ParamId::ArpOctaves);
-    let mut notes = notes.to_vec();
-    let up = |octave: i32, notes: &[Pair]| -> Vec<(i32, u8)> {
-        let raised = notes.iter().map(|(p, v)| (i32::from(*p) + 12 * octave, *v));
-        raised.filter(|(pitch, _)| *pitch <= 127).collect()
+    let mut tones = tones.to_vec();
+    let up = |octave: i32, tones: &[Tone]| -> Vec<Tone> {
+        let raised = tones.iter().map(|tone| Tone {
+            pitch: tone.pitch + 12 * octave,
+            ..*tone
+        });
+        raised.filter(|tone| tone.pitch <= 127).collect()
     };
     if own.arp_style == ArpStyle::Chord {
-        let octave =
-            i32::try_from(place % u64::try_from(octaves).expect("octaves")).expect("small");
-        let mut out = Vec::new();
-        for (pitch, velocity) in up(octave, &notes) {
-            add(&mut out, pitch, velocity);
-        }
-        return out;
+        let octave = place % u64::try_from(octaves).expect("octaves");
+        return up(i32::try_from(octave).expect("small"), &tones);
     }
     if own.arp_style != ArpStyle::Played {
-        notes.sort_unstable();
+        tones.sort_by_key(|tone| tone.pitch);
     }
-    let mut line: Vec<(i32, u8)> = (0..octaves).flat_map(|octave| up(octave, &notes)).collect();
+    let mut line: Vec<Tone> = (0..octaves).flat_map(|octave| up(octave, &tones)).collect();
     match own.arp_style {
         ArpStyle::Down => line.reverse(),
         ArpStyle::UpDown => {
@@ -178,8 +211,7 @@ fn picked(device: &Device, notes: &[Pair], place: u64) -> Vec<Pair> {
         ArpStyle::Random => aoto_test_scatter(whole(number(device, ParamId::ArpSeed)), place),
         _ => place,
     };
-    let (pitch, velocity) = line[usize::try_from(place % line.len() as u64).expect("in the line")];
-    vec![(u8::try_from(pitch).expect("a pitch"), velocity)]
+    vec![line[usize::try_from(place % line.len() as u64).expect("in the line")]]
 }
 
 /// `SplitMix64` (公開されている式) に、種と番号を 1 つの数にして入れたもの。
@@ -190,132 +222,304 @@ fn aoto_test_scatter(seed: u64, place: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// もとのノートの、ある回の発音 1 つ。
+/// 何が終わったら離れるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    Origin(Origin),
+    /// このアルペジエーターの、このステップ。
+    Step(DeviceId, u64),
+}
+
+/// 並びを通る出来事。`on` は、鳴り始めた時刻 (そのフレームの頭)。
 #[derive(Debug, Clone)]
-struct Occurrence {
-    on: u64,
-    off: u64,
-    note: Note,
+enum Event {
+    On(Cause, i64, Vec<Tone>),
+    Off(Cause),
 }
 
-fn round(beats: f64) -> u64 {
-    whole((beats * TICKS_PER_BEAT as f64).round())
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "定義に出てくる条件を、そのまま並べる"
+)]
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    cause: Cause,
+    on: i64,
+    tone: Tone,
+    down: bool,
+    read: bool,
+    latched: bool,
+    fresh: bool,
 }
 
-/// `until` より前に始まる発音すべて。弾いた順。
-fn occurrences(clip: &Clip, until: u64) -> Vec<Occurrence> {
-    let length = round(clip.length_beats).max(TICKS_PER_BEAT / 480);
-    let mut all = Vec::new();
-    for pass in 0..=until / length {
-        let base = pass * length;
-        for (index, note) in clip.notes().iter().enumerate() {
-            let start = round(note.start);
-            let end = (start + round(note.length).max(1)).min(length);
-            if start < length && base + start < until {
-                let own = Occurrence {
-                    on: base + start,
-                    off: base + end,
-                    note: note.clone(),
-                };
-                all.push((own.on, note.pitch, index, own));
+fn renew(last: &mut [Option<i64>; 2], own: &Held) {
+    let last = &mut last[usize::from(!own.tone.origin.is_note())];
+    *last = (*last).max(Some(own.on));
+}
+
+/// アルペジエーター 1 つ。
+#[derive(Debug, Clone)]
+struct Stage {
+    id: DeviceId,
+    held: Vec<Held>,
+    /// クリップと鍵のそれぞれから、いちばん新しい音が来た時刻。
+    last: [Option<i64>; 2],
+    /// 鳴らしている音: 頭、離れる時刻、音。
+    sounding: Option<(i64, i64, Vec<Tone>)>,
+    steps: u64,
+}
+
+impl Stage {
+    const fn new(id: DeviceId) -> Self {
+        Self {
+            id,
+            held: Vec::new(),
+            last: [None; 2],
+            sounding: None,
+            steps: 0,
+        }
+    }
+
+    fn take(&mut self, event: &Event, hold: bool) {
+        match event {
+            Event::On(cause, on, tones) => {
+                for tone in tones {
+                    if self.held.len() == VOICES {
+                        let up = self.held.iter().position(|own| !own.down);
+                        self.held.remove(up.unwrap_or(0));
+                    }
+                    self.held.push(Held {
+                        cause: *cause,
+                        on: *on,
+                        tone: *tone,
+                        down: true,
+                        read: false,
+                        latched: false,
+                        fresh: true,
+                    });
+                }
             }
-        }
-    }
-    all.sort_by_key(|(on, pitch, index, _)| (*on, *pitch, *index));
-    all.into_iter().map(|(_, _, _, own)| own).collect()
-}
-
-/// 頭が `head` のステップで鳴る音。
-fn step(chain: &[Device], clip: &Clip, head: u64) -> Vec<Pair> {
-    let arps: Vec<usize> = (0..chain.len())
-        .filter(|at| chain[*at].kind() == DeviceKind::Arpeggiator)
-        .collect();
-    // どのアルペジエーターも、うしろのステップの頭を含む、自分のステップの頭で読む。
-    let mut heads = vec![0; chain.len()];
-    let mut at = head;
-    for arp in arps.iter().rev() {
-        let step = step_ticks(&chain[*arp]);
-        at = at / step * step;
-        heads[*arp] = at;
-    }
-    let hold = |device: &Device| arp_of(device).arp_hold == BandSwitch::Enabled;
-    let first = arps[0];
-    let (at, step) = (heads[first], step_ticks(&chain[first]));
-    let all = occurrences(clip, at + 1);
-    let Some(last) = all.last() else {
-        return Vec::new();
-    };
-    // 新しいひと続き: 前のノートがすべて離れてから始まったノートから。
-    let phrase = (0..all.len())
-        .rev()
-        .find(|n| all[..*n].iter().all(|before| before.off <= all[*n].on))
-        .unwrap_or(0);
-    let mut own_notes: Vec<Occurrence> = Vec::new();
-    for (n, own) in all.iter().enumerate() {
-        let sounding = own.off > at;
-        let missed = own.on + step > at;
-        let kept = arps.iter().any(|arp| hold(&chain[*arp])) && n >= phrase;
-        if sounding || missed || kept {
-            // 同じノートの前の回は、弾き直した。
-            own_notes.retain(|before| before.note.id != own.note.id);
-            own_notes.push(own.clone());
-        }
-    }
-    let mut notes = Vec::new();
-    for own in &own_notes[own_notes.len().saturating_sub(VOICES)..] {
-        add(&mut notes, i32::from(own.note.pitch), own.note.velocity);
-    }
-    let mut last = last.on;
-    let mut gate: Option<(u64, u64)> = None;
-    for (index, device) in chain.iter().enumerate() {
-        notes = match device.kind() {
-            DeviceKind::Scale => scale(device, &notes),
-            DeviceKind::Chord => chord(device, &notes),
-            _ => {
-                let (at, step) = (heads[index], step_ticks(device));
-                if let Some((on, off)) = gate {
-                    last = on;
-                    if off <= at && on + step <= at && !hold(device) {
-                        notes.clear();
+            Event::Off(cause) => {
+                self.held.retain(|own| !(own.fresh && own.cause == *cause));
+                for own in &mut self.held {
+                    if own.cause == *cause && own.down {
+                        (own.down, own.latched) = (false, hold);
                     }
                 }
-                let from = match arp_of(device).arp_retrigger {
-                    BandSwitch::Enabled => last.div_ceil(step),
-                    BandSwitch::Disabled => 0,
-                };
-                gate = Some((at, at + gate_ticks(device)));
-                picked(device, &notes, at / step - from)
+                self.held.retain(|own| own.down || own.latched || !own.read);
             }
-        };
+        }
     }
-    notes
+
+    /// このフレームで来た音を、押さえている音に加える。
+    fn settle(&mut self) {
+        let (new, mut old): (Vec<Held>, Vec<Held>) = self.held.iter().partition(|own| own.fresh);
+        if new.is_empty() {
+            return;
+        }
+        if !old.iter().any(|own| own.down) {
+            // 何も押さえていないところで弾いた: ホールドしていた音は、ここまで。まだ読んでいなければ、1 度は読む。
+            old.retain(|own| !own.read);
+            for own in &mut old {
+                own.latched = false;
+            }
+        }
+        old.retain(|own| !(own.latched && new.iter().any(|new| new.tone.pitch == own.tone.pitch)));
+        for own in &new {
+            renew(&mut self.last, own);
+        }
+        old.extend(new.into_iter().map(|own| Held {
+            fresh: false,
+            ..own
+        }));
+        old.sort_by_key(|own| (own.on, own.tone.pitch));
+        self.held = old;
+    }
+
+    /// `head` のステップで鳴らす音。
+    fn chosen(&self, device: &Device, head: i64, last: [Option<i64>; 2]) -> Vec<Tone> {
+        let mut tones = Vec::new();
+        let mut started: Vec<&Held> = self.held.iter().filter(|own| own.on <= head).collect();
+        started.sort_by_key(|own| (own.on, own.tone.pitch));
+        for own in started {
+            add(&mut tones, own.tone);
+        }
+        let step = step_ticks(device);
+        let from = match arp_of(device).arp_retrigger {
+            BandSwitch::Enabled => last[0].max(last[1]).map_or(0, |last| up_to(last, step)),
+            BandSwitch::Disabled => 0,
+        };
+        let place = (head - from) / step;
+        // 0 より前のステップは、大きな番号 (2 の補数) で数える。
+        picked(device, &tones, place.cast_unsigned())
+    }
+
+    fn drop(&mut self, whose: impl Fn(Origin) -> bool) {
+        self.held.retain(|own| !whose(own.tone.origin));
+        if let Some((_, _, tones)) = &mut self.sounding {
+            tones.retain(|tone| !whose(tone.origin));
+            if tones.is_empty() {
+                self.sounding = None;
+            }
+        }
+    }
+
+    fn end(&mut self, out: &mut Vec<Event>) {
+        if self.sounding.take().is_some() {
+            out.push(Event::Off(Cause::Step(self.id, self.steps)));
+        }
+    }
+
+    /// ステップの長さのあいだ頭が来なかった、離れた音を捨てる。
+    fn expire(&mut self, step: i64, now: i64) {
+        self.held
+            .retain(|own| own.down || own.read || own.latched || own.on + step > now);
+    }
+
+    /// 頭が `now` 以上 `next` 未満の時刻のフレーム 1 つ。`events` を受け取って、次に渡す出来事を返す。
+    fn pass(&mut self, device: &Device, events: &[Event], now: i64, next: i64) -> Vec<Event> {
+        for event in events {
+            self.take(event, holds(device));
+        }
+        self.settle();
+        let mut out = Vec::new();
+        if self
+            .sounding
+            .as_ref()
+            .is_some_and(|(_, off, _)| *off < next)
+        {
+            self.end(&mut out);
+        }
+        let step = step_ticks(device);
+        let first = up_to(now, step);
+        for head in (first..next).step_by(usize::try_from(step).expect("ticks")) {
+            self.expire(step, head);
+            if self.held.is_empty() {
+                continue;
+            }
+            self.end(&mut out);
+            let off = head + gate_ticks(device);
+            if off >= next {
+                let tones = self.chosen(device, head, self.last);
+                if !tones.is_empty() {
+                    self.steps += 1;
+                    let cause = Cause::Step(self.id, self.steps);
+                    out.push(Event::On(cause, now, tones.clone()));
+                    self.sounding = Some((head, off, tones));
+                }
+            }
+            self.held.iter_mut().for_each(|own| own.read = true);
+            self.held.retain(|own| own.down || own.latched);
+        }
+        self.expire(step, next - 1);
+        out
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Cause {
-    Note(aoto_core::NoteId),
-    Step,
+/// `at` 以上の、最初の `step` の整数倍。
+const fn up_to(at: i64, step: i64) -> i64 {
+    (at + step - 1).div_euclid(step) * step
 }
 
+/// もとのノートの、ある回の発音 1 つ。時刻はクリップの頭からの tick。
 #[derive(Debug, Clone, Copy)]
-struct Sounding {
+struct Occurrence {
+    on: i64,
+    off: i64,
+    id: NoteId,
+    pitch: u8,
+    velocity: u8,
+}
+
+fn round(beats: f64) -> i64 {
+    integer((beats * TICKS_PER_BEAT as f64).round())
+}
+
+fn length_of(clip: &Clip) -> i64 {
+    round(clip.length_beats).max(i64::try_from(TICKS_PER_BEAT / 480).expect("ticks"))
+}
+
+/// `from` 以上 `until` 未満にかかる回の、すべての発音。起きる順。
+fn occurrences(clip: &Clip, from: i64, until: i64) -> Vec<Occurrence> {
+    let length = length_of(clip);
+    let mut all = Vec::new();
+    for pass in (from / length - 1).max(0)..=until / length {
+        let base = pass * length;
+        let mut here = Vec::new();
+        for note in clip.notes() {
+            let start = round(note.start);
+            let end = (start + round(note.length).max(1)).min(length);
+            if start < length {
+                here.push(Occurrence {
+                    on: base + start,
+                    off: base + end,
+                    id: note.id,
+                    pitch: note.pitch,
+                    velocity: note.velocity,
+                });
+            }
+        }
+        here.sort_by_key(|own| own.on);
+        all.extend(here);
+    }
+    all
+}
+
+/// 鳴っている発音 1 つ。
+#[derive(Debug, Clone, Copy)]
+struct Voice {
     cause: Cause,
     /// 加工のないチェーンで鳴った音は、ノートそのもの: ノートの高さを変えると、ついていく。
     plain: bool,
-    off: u64,
-    tone: Pair,
+    tone: Tone,
 }
 
-/// フレームを 1 つずつ進む、遅い計算。クリップは曲の頭で起動し、そのまま回り続ける。
+/// 押さえている鍵 1 つ。
+#[derive(Debug, Clone, Copy)]
+struct Key {
+    id: usize,
+    source: LiveSource,
+    channel: u8,
+    number: u8,
+    velocity: u8,
+    /// 指で押さえているか (偽なら、ペダルだけ)。
+    down: bool,
+    on: i64,
+    /// アームしたトラックに届いたか。
+    heard: bool,
+}
+
+/// 位置の分母: 1 tick は、これだけの大きさ。
+const SCALE: i64 = 60 * RATE as i64;
+
+/// フレームを 1 つずつ進む、遅い計算。
 struct Reference {
-    /// 位置の分子: tick × 60 × レート。
-    position: u128,
-    bpm: u32,
-    held: Vec<Sounding>,
-    clip: Clip,
+    /// 曲の位置 (tick × [`SCALE`]) と、最後に位置かテンポが変わったところの時刻 (それより前のフレームには、いまの時計を伸ばさない)。
+    song: i64,
+    anchor: i64,
+    /// 止まっているあいだの、弾いた音の時計。
+    free: i64,
+    rolling: bool,
+    bpm: i64,
+    clips: Vec<Clip>,
+    /// 鳴っているクリップ (シーンの番号) と、その頭がある曲の位置。
+    playing: Option<(usize, i64)>,
+    /// 次のフレームで起動するか (シーンの番号)、止める (`None`) か。
+    pending: Vec<Option<usize>>,
+    looped: Option<(i64, i64)>,
+    armed: bool,
     chain: Vec<Device>,
-    /// これまでに、同時に鳴った音・1 フレームに鳴り始めた音の、いちばん多い数。
-    most: usize,
+    stages: Vec<Stage>,
+    keys: Vec<Key>,
+    pedals: [Option<LiveSource>; 16],
+    struck: Vec<(LiveSource, u8)>,
+    /// クリップから来た音と、鍵から来た音の発音。
+    voices: [Vec<Voice>; 2],
+    /// 発音を始めたフレームと数。
+    started: Vec<(u64, usize)>,
+    /// 発音が多すぎて、横取りの順を数えていないところに来た (`tests/voices.rs` が見る)。
+    murky: bool,
+    frame: u64,
 }
 
 fn chain_of(session: &Session) -> Vec<Device> {
@@ -324,136 +528,601 @@ fn chain_of(session: &Session) -> Vec<Device> {
     devices.filter(|own| !own.bypassed).copied().collect()
 }
 
-fn clip_of(session: &Session) -> Clip {
-    session.project().tracks[0].clips[0].clone().expect("clip")
-}
-
 impl Reference {
     fn new(session: &Session) -> Self {
-        Self {
-            position: 0,
-            bpm: u32::try_from(whole(session.project().tempo)).expect("a tempo"),
-            held: Vec::new(),
-            clip: clip_of(session),
-            chain: chain_of(session),
-            most: 0,
-        }
-    }
-
-    fn tick(&self, ahead: u32) -> u64 {
-        let moved = self.position + u128::from(ahead * self.bpm) * u128::from(TICKS_PER_BEAT);
-        u64::try_from(moved / (60 * u128::from(RATE))).expect("tick")
-    }
-
-    fn arp(&self) -> Option<&Device> {
-        let mut arps = self.chain.iter().rev();
-        arps.find(|device| device.kind() == DeviceKind::Arpeggiator)
-    }
-
-    fn spread(&self, own: &Occurrence) -> Vec<Sounding> {
-        let mut notes = vec![(own.note.pitch, own.note.velocity)];
-        for device in &self.chain {
-            notes = match device.kind() {
-                DeviceKind::Scale => scale(device, &notes),
-                _ => chord(device, &notes),
-            };
-        }
-        let sounding = |tone| Sounding {
-            cause: Cause::Note(own.note.id),
-            plain: self.chain.is_empty(),
-            off: own.off,
-            tone,
+        let mut own = Self {
+            song: 0,
+            anchor: 0,
+            free: 0,
+            rolling: false,
+            bpm: 0,
+            clips: Vec::new(),
+            playing: None,
+            pending: Vec::new(),
+            looped: None,
+            armed: false,
+            chain: Vec::new(),
+            stages: Vec::new(),
+            keys: Vec::new(),
+            pedals: [None; 16],
+            struck: Vec::new(),
+            voices: [Vec::new(), Vec::new()],
+            started: Vec::new(),
+            murky: false,
+            frame: 0,
         };
-        notes.into_iter().map(sounding).collect()
+        own.read(session);
+        let arps = own.chain.iter().filter(|own| is_arp(own));
+        own.stages = arps.map(|device| Stage::new(device.id)).collect();
+        own.playing = started(session).map(|scene| (scene, 0));
+        own.rolling = own.playing.is_some();
+        own
     }
 
-    fn stepped(&self, head: u64) -> Vec<Sounding> {
-        let gate = gate_ticks(self.arp().expect("an arpeggiator"));
-        let tones = step(&self.chain, &self.clip, head).into_iter();
-        let sounding = |tone| Sounding {
-            cause: Cause::Step,
-            plain: false,
-            off: head + gate,
-            tone,
-        };
-        tones.map(sounding).collect()
+    fn read(&mut self, session: &Session) {
+        let project = session.project();
+        self.bpm = integer(project.tempo);
+        self.clips = project.tracks[0].clips.iter().flatten().cloned().collect();
+        self.chain = chain_of(session);
+        self.armed = project.tracks[0].strip.armed;
+        let range = project.transport.loop_range.active();
+        self.looped = range.map(|range| {
+            let tick = |at: aoto_core::Beats| i64::try_from(at.ticks()).expect("ticks");
+            (tick(range.start()), tick(range.end()))
+        });
     }
 
-    /// 編集したあとの `session` に合わせる。`sought` は、頭出しの行き先 (拍)。
-    fn edit(&mut self, session: &Session, sought: Option<u32>) {
-        let stepped = self.arp().is_some();
-        (self.clip, self.chain) = (clip_of(session), chain_of(session));
-        self.bpm = u32::try_from(whole(session.project().tempo)).expect("a tempo");
-        if let Some(beats) = sought {
-            self.position = u128::from(beats) * u128::from(TICKS_PER_BEAT) * 60 * u128::from(RATE);
+    const fn clock(&self) -> i64 {
+        if self.rolling {
+            self.song
+        } else {
+            self.free
         }
+    }
+
+    /// 流れの時計の、いまのフレームの頭から `ahead` フレームあとの時刻。
+    fn tick(&self, ahead: i64) -> i64 {
+        let at = (self.clock() + ahead * self.pace()).div_euclid(SCALE);
+        if self.rolling {
+            at.max(self.anchor)
+        } else {
+            at
+        }
+    }
+
+    fn pace(&self) -> i64 {
+        self.bpm * i64::try_from(TICKS_PER_BEAT).expect("ticks")
+    }
+
+    /// 曲の時刻 `at` を含むフレームの頭の時刻。
+    fn floor(&self, at: i64) -> i64 {
+        if at < self.anchor {
+            return at;
+        }
+        // 近くまで飛んでから、1 フレームずつ。
+        let far = (self.tick(0) - at) * SCALE / self.pace();
+        let mut back = (far - 2).max(0);
+        while self.tick(-back) > at {
+            back += 1;
+        }
+        self.tick(-back)
+    }
+
+    fn shift(&mut self, by: i64) {
+        self.keys.iter_mut().for_each(|key| key.on += by);
+        for stage in &mut self.stages {
+            stage.held.iter_mut().for_each(|own| own.on += by);
+            stage.last = stage.last.map(|last| Some(last? + by));
+            if let Some((head, off, _)) = &mut stage.sounding {
+                (*head, *off) = (*head + by, *off + by);
+            }
+        }
+    }
+
+    /// 鳴っているクリップと、その時計の、いまと次のフレームの頭。
+    fn clip(&self) -> Option<(&Clip, i64, i64, i64)> {
+        let (scene, origin) = self.playing.filter(|_| self.rolling)?;
+        let at = |ahead: i64| {
+            (self.song + ahead * self.pace() - origin)
+                .div_euclid(SCALE)
+                .max(0)
+        };
+        Some((self.clips.get(scene)?, origin, at(0), at(1)))
+    }
+
+    /// `events` を、`from` 番めのアルペジエーターの後ろから (`None` なら頭から) 音源まで、いまのフレームで通す。
+    /// `midway` なら、途中から入れる: アルペジエーターは、何も鳴らしていなければ、いまのステップの途中から鳴らす。
+    fn flow(&mut self, from: Option<usize>, mut events: Vec<Event>, midway: bool) {
         let (now, next) = (self.tick(0), self.tick(1));
-        let all = occurrences(&self.clip, now);
-        if sought.is_none() && stepped == self.arp().is_some() {
-            self.held.retain_mut(|own| {
-                let Cause::Note(id) = own.cause else {
-                    return true;
+        let chain = self.chain.clone();
+        let mut arps = 0;
+        for device in &chain {
+            if device.kind() == DeviceKind::Arpeggiator {
+                arps += 1;
+                if from.is_some_and(|from| arps <= from + 1) {
+                    continue;
+                }
+                let mut stage = self.stages[arps - 1].clone();
+                events = if midway {
+                    self.enter(&mut stage, device, &events, (now, next))
+                } else {
+                    stage.pass(device, &events, now, next)
                 };
-                let still = all.iter().find(|new| new.note.id == id && new.off >= now);
-                if let Some(new) = still {
-                    own.off = new.off;
-                    if own.plain {
-                        own.tone.0 = new.note.pitch;
+                self.stages[arps - 1] = stage;
+                continue;
+            }
+            if from.is_some_and(|from| arps <= from) {
+                continue;
+            }
+            for event in &mut events {
+                if let Event::On(_, _, tones) = event {
+                    *tones = match device.kind() {
+                        DeviceKind::Scale => scale(device, tones),
+                        _ => chord(device, tones),
+                    };
+                }
+            }
+        }
+        self.sound(&events);
+    }
+
+    /// 途中から入れた `events` を持ち、何も鳴らしていなければ、いまのステップの途中から鳴らす。
+    fn enter(
+        &self,
+        stage: &mut Stage,
+        device: &Device,
+        events: &[Event],
+        (now, next): (i64, i64),
+    ) -> Vec<Event> {
+        let mut any = false;
+        for event in events {
+            any |= matches!(event, Event::On(_, _, tones) if !tones.is_empty());
+            stage.take(event, holds(device));
+        }
+        let head = now.div_euclid(step_ticks(device)) * step_ticks(device);
+        if !any || head == now {
+            return Vec::new();
+        }
+        let mut last = stage.last;
+        for own in stage.held.iter_mut().filter(|own| own.on <= head) {
+            renew(&mut last, own);
+            own.read |= own.fresh;
+        }
+        let off = head + gate_ticks(device);
+        if stage.sounding.is_some() || off < next {
+            return Vec::new();
+        }
+        let tones = stage.chosen(device, head, last);
+        if tones.is_empty() {
+            return Vec::new();
+        }
+        stage.steps += 1;
+        stage.sounding = Some((head, off, tones.clone()));
+        let cause = Cause::Step(stage.id, stage.steps);
+        vec![Event::On(cause, self.floor(head), tones)]
+    }
+
+    /// 音源に届いた出来事を、発音にする。
+    fn sound(&mut self, events: &[Event]) {
+        let plain = self.chain.is_empty();
+        for event in events {
+            match event {
+                Event::Off(cause) => {
+                    let voices = self.voices.iter_mut();
+                    voices.for_each(|own| own.retain(|voice| voice.cause != *cause));
+                }
+                Event::On(cause, _, tones) => {
+                    for tone in tones {
+                        let recent = |own: &&(u64, usize)| own.0 / 128 == self.frame / 128;
+                        let here = self.started.iter().filter(|own| own.0 == self.frame);
+                        let here: usize = here.map(|own| own.1).sum();
+                        let window: usize =
+                            self.started.iter().filter(recent).map(|own| own.1).sum();
+                        if !plain && (here >= 32 || window >= 64) {
+                            continue;
+                        }
+                        self.started.push((self.frame, 1));
+                        let voices = &mut self.voices[usize::from(!tone.origin.is_note())];
+                        voices.push(Voice {
+                            cause: *cause,
+                            plain,
+                            tone: *tone,
+                        });
+                        // 横取りされるのは、いちばん古いもの。
+                        if voices.len() > VOICES {
+                            voices.remove(0);
+                        }
                     }
                 }
-                still.is_some()
-            });
-            return;
-        }
-        // 離して、途中から。
-        self.held.clear();
-        if let Some(arp) = self.arp() {
-            let step = step_ticks(arp);
-            let head = now / step * step;
-            if head < now && head + gate_ticks(arp) >= next {
-                self.held = self.stepped(head);
-            }
-        } else {
-            for own in all.iter().filter(|own| own.off >= next) {
-                let new = self.spread(own);
-                self.held.extend(new);
             }
         }
-        self.most = self.most.max(self.held.len());
+        self.started.retain(|own| own.0 + 128 > self.frame);
+        // 1 ms のあいだに横取りが重なると、鳴らせない音が出る。
+        let just = self.started.iter().filter(|own| own.0 + 9 > self.frame);
+        self.murky |= just.map(|own| own.1).sum::<usize>() > VOICES;
     }
 
-    /// 1 フレーム進む。
-    fn advance(&mut self) {
-        let (now, next) = (self.tick(0), self.tick(1));
-        self.held.retain(|own| own.off >= next);
-        let mut started = Vec::new();
-        if let Some(arp) = self.arp() {
-            let step = step_ticks(arp);
-            let gate = gate_ticks(arp);
-            let mut head = now.div_ceil(step) * step;
-            while head < next {
-                self.held.retain(|own| own.cause != Cause::Step);
-                started.clear();
-                if head + gate >= next {
-                    started = self.stepped(head);
-                }
-                head += step;
+    /// `whose` の入力から来た音を、すべて捨てる。
+    fn drop(&mut self, whose: impl Fn(Origin) -> bool) {
+        self.stages.iter_mut().for_each(|stage| stage.drop(&whose));
+        for voices in &mut self.voices {
+            voices.retain(|voice| !whose(voice.tone.origin));
+        }
+    }
+
+    /// クリップに入り直す: 前のクリップから来た音を捨てる。
+    fn leave(&mut self) {
+        self.drop(Origin::is_note);
+        for stage in &mut self.stages {
+            stage.last[0] = None;
+        }
+    }
+
+    /// 鳴っている途中のクリップのノート。
+    fn under_way(&self) -> Vec<Event> {
+        let Some((clip, origin, at, next)) = self.clip() else {
+            return Vec::new();
+        };
+        let mut all = occurrences(clip, at, next);
+        all.retain(|own| own.on < at && own.off >= next);
+        // 音にならない高さのノートは、数に入らない。
+        all.retain(|own| {
+            let mut tones = vec![Tone {
+                pitch: own.pitch.into(),
+                velocity: own.velocity,
+                origin: Origin::Note(own.id, own.on),
+            }];
+            for device in self.chain.iter().take_while(|own| !is_arp(own)) {
+                tones = match device.kind() {
+                    DeviceKind::Scale => scale(device, &tones),
+                    _ => chord(device, &tones),
+                };
             }
-        } else {
-            let all = occurrences(&self.clip, next).into_iter();
-            for own in all.filter(|own| own.on >= now && own.off >= next) {
-                started.extend(self.spread(&own));
+            !tones.is_empty()
+        });
+        let song = |on: i64| self.floor((on * SCALE + origin).div_euclid(SCALE));
+        all.iter()
+            .take(VOICES)
+            .map(|own| own.starts(song(own.on)))
+            .collect()
+    }
+
+    /// 編集したあとの `session` に合わせる。
+    fn edit(&mut self, session: &Session, act: &Act) {
+        let (before, was) = (self.tick(0), (self.armed, self.bpm));
+        let arps = |chain: &[Device]| -> Vec<DeviceId> {
+            chain
+                .iter()
+                .filter(|own| is_arp(own))
+                .map(|own| own.id)
+                .collect()
+        };
+        let old = arps(&self.chain);
+        self.read(session);
+        let mut again = false;
+        match act {
+            Act::Edit(Command::TransportSeek {
+                position: SongPosition::Beats(beats),
+            }) => {
+                self.song = round(*beats) * SCALE;
+                self.anchor = round(*beats);
+                again = true;
+            }
+            Act::Edit(Command::TransportStart) => {
+                again = true;
+                if !self.rolling {
+                    self.anchor = self.song.div_euclid(SCALE);
+                }
+                self.rolling = true;
+            }
+            Act::Edit(Command::TransportStop) if self.rolling => {
+                self.free = before * SCALE;
+                self.rolling = false;
+            }
+            Act::Launch(scene) => self.pending = vec![*scene],
+            _ => {}
+        }
+        if was.1 != self.bpm && self.rolling {
+            self.anchor = self.tick(0);
+        }
+        self.shift(self.tick(0) - before);
+        if was.0 && !self.armed {
+            self.drop(|own| !own.is_note());
+            self.keys.iter_mut().for_each(|key| key.heard = false);
+        }
+        let same = !again && self.clip().is_some();
+        if !same {
+            self.leave();
+        }
+        self.adopt(&old, &arps(&self.chain), same);
+    }
+
+    /// アルペジエーターの並びが `old` から `new` になった。クリップは、`same` なら続けて鳴っている。
+    fn adopt(&mut self, old: &[DeviceId], new: &[DeviceId], same: bool) {
+        let kept = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let changed = old != new;
+        if changed {
+            self.voices = [Vec::new(), Vec::new()];
+            self.stages.truncate(kept);
+            self.stages
+                .extend(new[kept..].iter().map(|id| Stage::new(*id)));
+        }
+        // ホールドを切った。
+        let held: Vec<bool> = self
+            .chain
+            .iter()
+            .filter(|own| is_arp(own))
+            .map(holds)
+            .collect();
+        for (stage, hold) in self.stages.iter_mut().zip(held) {
+            if !hold {
+                stage
+                    .held
+                    .retain(|own| own.down || !own.latched || !own.read);
+                stage.held.iter_mut().for_each(|own| own.latched = false);
             }
         }
-        self.held.extend(started);
-        self.most = self.most.max(self.held.len());
-        self.position += u128::from(self.bpm) * u128::from(TICKS_PER_BEAT);
+        if same {
+            self.follow_notes();
+        }
+        let mut entering = Vec::new();
+        if !same || (changed && kept == 0) {
+            entering = self.under_way();
+        }
+        if changed && kept == 0 {
+            for key in self.keys.iter().filter(|key| key.heard) {
+                entering.push(key.strikes());
+            }
+        }
+        self.flow(None, entering, true);
+        if changed && kept > 0 {
+            let stage = &self.stages[kept - 1];
+            if let Some((head, _, tones)) = &stage.sounding {
+                let cause = Cause::Step(stage.id, stage.steps);
+                // いまのステップを途中から鳴らしたばかりなら、もう渡してある。
+                let on = self.floor(*head);
+                let event = Event::On(cause, on, tones.clone());
+                if !self.passed(kept, cause) {
+                    self.flow(Some(kept - 1), vec![event], true);
+                }
+            }
+        }
+    }
+
+    /// 作り直した `kept` 番めから後ろに、`cause` の音がもう届いているか。
+    fn passed(&self, kept: usize, cause: Cause) -> bool {
+        match self.stages.get(kept) {
+            Some(stage) => stage.held.iter().any(|own| own.cause == cause),
+            None => self.voices.iter().flatten().any(|own| own.cause == cause),
+        }
+    }
+
+    /// 続けて鳴らしているクリップのノートが変わった: 消えたか、いまは鳴っていないはずのノートは離れる。
+    fn follow_notes(&mut self) {
+        let Some((clip, _, at, next)) = self.clip() else {
+            return;
+        };
+        let all = occurrences(clip, at, next);
+        let find = |id| {
+            let mut own = all.iter().filter(|own| own.id == id);
+            own.find(|own| own.on < at && at <= own.off).copied()
+        };
+        let mut gone = Vec::new();
+        let moved = |cause: &mut Cause| -> bool {
+            let Cause::Origin(Origin::Note(id, on)) = cause else {
+                return true;
+            };
+            if let Some(new) = find(*id) {
+                *on = new.on;
+            }
+            find(*id).is_some()
+        };
+        if let Some(stage) = self.stages.first_mut() {
+            for own in stage.held.iter_mut().filter(|own| own.down) {
+                if !moved(&mut own.cause) {
+                    gone.push(Event::Off(own.cause));
+                }
+            }
+        }
+        self.voices[0].retain_mut(|own| {
+            let still = moved(&mut own.cause);
+            if let (true, Cause::Origin(Origin::Note(id, _))) = (own.plain, own.cause) {
+                own.tone.pitch = find(id).map_or(0, |new| new.pitch.into());
+            }
+            still
+        });
+        let hold = self.chain.iter().find(|own| is_arp(own)).is_some_and(holds);
+        for event in gone {
+            self.stages[0].take(&event, hold);
+        }
+    }
+
+    /// 1 フレーム進む。`deeds` は、その頭で弾いたもの。
+    fn advance(&mut self, deeds: &[LiveDeed]) {
+        let mut events = Vec::new();
+        for deed in deeds {
+            self.play(*deed, &mut events);
+        }
+        if let Some((start, end)) = self.looped.filter(|_| self.rolling) {
+            if self.tick(0) <= end && end < self.tick(1) {
+                let by = end - start;
+                self.song -= by * SCALE;
+                self.anchor = start;
+                self.playing = self
+                    .playing
+                    .map(|(scene, origin)| (scene, origin - by * SCALE));
+                self.shift(-by);
+                for event in &mut events {
+                    if let Event::On(_, on, _) = event {
+                        *on -= by;
+                    }
+                }
+            }
+        }
+        if let Some(next) = self.pending.pop_if(|_| self.rolling) {
+            self.playing = next.map(|scene| (scene, self.tick(0) * SCALE));
+            self.leave();
+        }
+        if let Some((clip, _, at, next)) = self.clip() {
+            let all = occurrences(clip, at, next);
+            let ends = |own: &Occurrence| at <= own.off && own.off < next && own.on < at;
+            for own in all.iter().filter(|own| ends(own)) {
+                events.push(Event::Off(Cause::Origin(Origin::Note(own.id, own.on))));
+            }
+            let now = self.tick(0);
+            for own in &all {
+                if at <= own.on && own.on < next && own.off >= next {
+                    events.push(own.starts(now));
+                }
+            }
+        }
+        self.flow(None, events, false);
+        self.frame += 1;
+        if self.rolling {
+            self.song += self.pace();
+        } else {
+            self.free += self.pace();
+        }
+    }
+
+    fn play(&mut self, deed: LiveDeed, events: &mut Vec<Event>) {
+        let mut lifted = Vec::new();
+        match deed {
+            LiveDeed::Release(source) => {
+                lifted = self.lift(|key| key.source == source);
+                for channel in 0..16u8 {
+                    if self.pedals[usize::from(channel)] == Some(source) {
+                        self.pedals[usize::from(channel)] = None;
+                        lifted.extend(self.lift(|key| key.channel == channel && !key.down));
+                    }
+                }
+                let struck = self.struck.clone();
+                let gone = |id: usize| struck[id].0 == source;
+                self.drop(|own| matches!(own, Origin::Key(id) if gone(id)));
+                // まだどのデバイスにも入っていない音も。
+                events.retain(|event| {
+                    !matches!(event, Event::On(Cause::Origin(Origin::Key(id)), ..) if gone(*id))
+                });
+            }
+            LiveDeed::ReleaseAll => panic!("使わない"),
+            LiveDeed::Message { source, message } => match message {
+                MidiMessage::NoteOn {
+                    channel,
+                    key,
+                    velocity,
+                } => {
+                    let held = self.keys.iter().any(|own| own.heard)
+                        || self.stages.iter().any(|own| !own.held.is_empty());
+                    lifted = self.lift(|own| {
+                        (own.source, own.channel, own.number) == (source, channel, key)
+                    });
+                    for id in lifted.drain(..) {
+                        self.off(id, events);
+                    }
+                    if !self.rolling && !held {
+                        let by = -self.tick(0);
+                        self.free = 0;
+                        self.shift(by);
+                    }
+                    let own = Key {
+                        id: self.struck.len(),
+                        source,
+                        channel,
+                        number: key,
+                        velocity,
+                        down: true,
+                        on: self.tick(0),
+                        heard: self.armed,
+                    };
+                    self.struck.push((source, channel));
+                    self.keys.push(own);
+                    if self.armed {
+                        events.push(own.strikes());
+                    }
+                }
+                MidiMessage::NoteOff { channel, key } => {
+                    let same =
+                        |own: &Key| (own.source, own.channel, own.number) == (source, channel, key);
+                    if self.pedals[usize::from(channel)].is_some() {
+                        let keys = self.keys.iter_mut().filter(|own| same(own));
+                        keys.for_each(|own| own.down = false);
+                    } else {
+                        lifted = self.lift(same);
+                    }
+                }
+                MidiMessage::Control { channel, value, .. } => {
+                    self.pedals[usize::from(channel)] = (value >= 64).then_some(source);
+                    if value < 64 {
+                        lifted = self.lift(|key| key.channel == channel && !key.down);
+                    }
+                }
+                MidiMessage::Bend { .. } => {}
+            },
+        }
+        for id in lifted {
+            self.off(id, events);
+        }
+    }
+
+    /// 鍵が離れた。同じフレームで弾いたばかりなら、なかったことになる。
+    fn off(&mut self, id: usize, events: &mut Vec<Event>) {
+        let cause = Cause::Origin(Origin::Key(id));
+        let before = events.len();
+        events.retain(|own| !matches!(own, Event::On(own, ..) if *own == cause));
+        if events.len() == before {
+            // 離れたことは、すぐに伝える (時計の数え直しは、いま何を持っているかで決まる)。
+            let hold = self.chain.iter().find(|own| is_arp(own)).is_some_and(holds);
+            let event = Event::Off(cause);
+            match self.stages.first_mut() {
+                Some(stage) => stage.take(&event, hold),
+                None => self.sound(&[event]),
+            }
+        }
+    }
+
+    fn lift(&mut self, whose: impl Fn(&Key) -> bool) -> Vec<usize> {
+        let gone = self.keys.iter().filter(|key| whose(key));
+        let gone = gone.map(|key| key.id).collect();
+        self.keys.retain(|key| !whose(key));
+        gone
     }
 
     fn tones(&self) -> Vec<Pair> {
-        let mut tones: Vec<Pair> = self.held.iter().map(|own| own.tone).collect();
+        let voices = self.voices.iter().flatten();
+        let pitch = |tone: &Tone| u8::try_from(tone.pitch).expect("a pitch");
+        let mut tones: Vec<Pair> = voices
+            .map(|own| (pitch(&own.tone), own.tone.velocity))
+            .collect();
         tones.sort_unstable();
         tones
+    }
+}
+
+fn is_arp(device: &Device) -> bool {
+    device.kind() == DeviceKind::Arpeggiator
+}
+
+impl Occurrence {
+    fn starts(&self, on: i64) -> Event {
+        let origin = Origin::Note(self.id, self.on);
+        let tone = Tone {
+            pitch: self.pitch.into(),
+            velocity: self.velocity,
+            origin,
+        };
+        Event::On(Cause::Origin(origin), on, vec![tone])
+    }
+}
+
+impl Key {
+    fn strikes(&self) -> Event {
+        let origin = Origin::Key(self.id);
+        let tone = Tone {
+            pitch: self.number.into(),
+            velocity: self.velocity,
+            origin,
+        };
+        Event::On(Cause::Origin(origin), self.on, vec![tone])
     }
 }
 
@@ -545,48 +1214,6 @@ fn sounding(engine: &Engine) -> Vec<Pair> {
     tones
 }
 
-/// エンジンと期待値を並べて、`cuts` のブロックで進め、`edits` (ブロックの番号と、編集) を当てる。
-fn compare(
-    mut session: Session,
-    cuts: &[usize],
-    edits: &[(usize, Command)],
-) -> Result<(), TestCaseError> {
-    let mut engine = Engine::new(RATE);
-    let mut reference = Reference::new(&session);
-    let mut plan = planned(&session);
-    for (block, frames) in cuts.iter().enumerate() {
-        for (_, edit) in edits.iter().filter(|(at, _)| *at == block) {
-            let _ = session.dispatch(edit);
-            let sought = match edit {
-                Command::TransportSeek {
-                    position: SongPosition::Beats(beats),
-                } => Some(u32::try_from(whole(*beats)).expect("beats")),
-                _ => None,
-            };
-            // エンジンが受け取るのは、ブロックの頭で 1 つだけなので、編集ごとに 0 フレーム書く。
-            plan = planned(&session);
-            engine.render(&plan, &mut []);
-            reference.edit(&session, sought);
-        }
-        let mut out = vec![0.0; frames * 2];
-        engine.render(&plan, &mut out);
-        (0..*frames).for_each(|_| reference.advance());
-        if reference.most > VOICES || engine.census().rejected > 0 {
-            return Ok(());
-        }
-        prop_assert_eq!(
-            sounding(&engine),
-            reference.tones(),
-            "ブロック {} のあと (tick {})\n{:?}\n{:?}",
-            block,
-            reference.tick(0),
-            reference.chain,
-            reference.clip.notes()
-        );
-    }
-    Ok(())
-}
-
 fn value_of(param: ParamId) -> BoxedStrategy<ParamValue> {
     match param {
         ParamId::ArpRate => prop::sample::select(vec![
@@ -617,15 +1244,9 @@ fn value_of(param: ParamId) -> BoxedStrategy<ParamValue> {
     }
 }
 
-/// `kinds` のデバイスのパラメータと値。足す音は、はじめの 2 つだけ (音が増えすぎると、比べられない)。
+/// `kinds` のデバイスのパラメータと値。
 fn note_param(kinds: &[DeviceKind]) -> impl Strategy<Value = (ParamId, ParamValue)> + use<> {
-    let few = |kind: &DeviceKind| match kind {
-        DeviceKind::Chord => 4,
-        _ => usize::MAX,
-    };
-    let params = kinds
-        .iter()
-        .flat_map(|kind| kind.params().iter().take(few(kind)));
+    let params = kinds.iter().flat_map(|kind| kind.params());
     let params: Vec<ParamId> = params.copied().collect();
     prop::sample::select(params).prop_flat_map(|param| (Just(param), value_of(param)))
 }
@@ -643,19 +1264,157 @@ fn beats(range: std::ops::Range<u32>) -> impl Strategy<Value = f64> {
 }
 
 fn some_note() -> impl Strategy<Value = Command> {
-    (30u8..100, beats(0..90), beats(1..70), 1u8..=127)
-        .prop_map(|(pitch, start, length, velocity)| note(pitch, start, length, velocity))
+    (1usize..=2, 30u8..100, beats(0..90), beats(1..70), 1u8..=127).prop_map(
+        |(scene, pitch, start, length, velocity)| Command::NoteAdd {
+            track: 1.into(),
+            scene: scene.into(),
+            pitch,
+            start,
+            length,
+            velocity,
+        },
+    )
+}
+
+/// 起きること 1 つ。
+#[derive(Debug, Clone)]
+enum Act {
+    Edit(Command),
+    /// クリップ (シーンの番号、0 始まり) を起動するか、止める。
+    Launch(Option<usize>),
+    Play(LiveDeed),
+}
+
+fn command_of(act: &Act) -> Option<Command> {
+    match act {
+        Act::Edit(command) => Some(command.clone()),
+        Act::Launch(Some(scene)) => Some(Command::ClipLaunch {
+            track: 1.into(),
+            scene: (scene + 1).into(),
+        }),
+        Act::Launch(None) => Some(Command::TrackStop { track: 1.into() }),
+        Act::Play(_) => None,
+    }
+}
+
+/// 起きることの並び (フレームの順。編集は、1 フレームに 1 つまで)。できない編集は、起きない。
+fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bool, TestCaseError> {
+    let mut session = session.clone();
+    let depth = session.undo_depth();
+    let mut engine = Engine::new(RATE);
+    let mut reference = Reference::new(&session);
+    let mut plan = planned(&session);
+    let mut acts = acts.iter().peekable();
+    let mut moved = false;
+    for frame in 0..frames {
+        let mut deeds = Vec::new();
+        while let Some((_, act)) = acts.next_if(|(at, _)| *at <= frame) {
+            if let Act::Play(deed) = act {
+                deeds.push(*deed);
+                continue;
+            }
+            // 起動は、曲が動いているあいだだけ。頭出しは、クリップの頭が曲の頭にあるあいだだけ。はじめの曲より前には戻さない。
+            let skip = match act {
+                Act::Launch(_) => !reference.rolling,
+                Act::Edit(Command::TransportSeek { .. }) => moved || reference.looped.is_some(),
+                Act::Edit(Command::Undo) => session.undo_depth() <= depth,
+                _ => false,
+            };
+            let command = command_of(act).filter(|_| !skip);
+            if command.is_none_or(|command| session.dispatch(&command).is_err()) {
+                continue;
+            }
+            moved |= matches!(act, Act::Launch(_)) || reference.looped.is_some();
+            // エンジンが受け取るのは、ブロックの頭で 1 つだけなので、編集ごとに 0 フレーム書く。
+            plan = planned(&session);
+            engine.render(&plan, &mut []);
+            reference.edit(&session, act);
+        }
+        moved |= reference.looped.is_some();
+        play_all(&mut engine, &plan, &deeds);
+        reference.advance(&deeds);
+        if reference.murky {
+            return Ok(false);
+        }
+        prop_assert_eq!(
+            sounding(&engine),
+            reference.tones(),
+            "フレーム {} (tick {})\n{:?}\n{:#?}",
+            frame,
+            reference.tick(0),
+            reference.chain,
+            reference.stages
+        );
+    }
+    Ok(true)
+}
+
+/// 1 フレームを、その頭で `deeds` を弾いて鳴らす。
+fn play_all(engine: &mut Engine, plan: &RenderPlan, deeds: &[LiveDeed]) {
+    let events = deeds.iter().map(|deed| LiveEvent {
+        offset: 0,
+        deed: *deed,
+    });
+    let events: Vec<LiveEvent> = events.collect();
+    engine.render_live(plan, &events, &mut [0.0; 2]);
+}
+
+/// 同じことを、`cuts` の長さのブロックで鳴らした音。`fresh` なら、ブロックごとに、中身の同じ計画を作り直して渡す。
+fn cut(
+    session: &Session,
+    frames: usize,
+    acts: &[(usize, Act)],
+    (cuts, fresh): (&[usize], bool),
+) -> Vec<f32> {
+    let mut session = session.clone();
+    let depth = session.undo_depth();
+    let mut engine = Engine::new(RATE);
+    let mut plan = planned(&session);
+    let mut out = Vec::new();
+    let mut cuts = cuts.iter().cycle();
+    let mut at = 0;
+    while at < frames {
+        for (_, act) in acts.iter().filter(|(own, _)| *own == at) {
+            let undo = matches!(act, Act::Edit(Command::Undo)) && session.undo_depth() <= depth;
+            if let Some(command) = command_of(act).filter(|_| !undo) {
+                let _ = session.dispatch(&command);
+                plan = planned(&session);
+            }
+        }
+        let edits = acts.iter().filter(|(_, act)| !matches!(act, Act::Play(_)));
+        let next = edits.map(|(own, _)| *own).filter(|own| *own > at).min();
+        let end = (at + cuts.next().expect("a size"))
+            .min(next.unwrap_or(frames))
+            .min(frames);
+        let events = acts.iter().filter(|(own, _)| (at..end).contains(own));
+        let events = events.filter_map(|(own, act)| match act {
+            Act::Play(deed) => Some(LiveEvent {
+                offset: own - at,
+                deed: *deed,
+            }),
+            _ => None,
+        });
+        let events: Vec<LiveEvent> = events.collect();
+        if fresh {
+            plan = planned(&session);
+        }
+        let mut block = vec![0.0; (end - at) * 2];
+        engine.render_live(&plan, &events, &mut block);
+        out.extend(block);
+        at = end;
+    }
+    out
 }
 
 fn an_edit() -> impl Strategy<Value = Command> {
-    let device = || (1usize..5).prop_map(Into::into);
+    let device = || (1usize..6).prop_map(Into::into);
     let own = || (1usize..6).prop_map(Into::into);
     prop_oneof![
-        6 => (1usize..5, note_param(&NOTE_KINDS)).prop_map(|(device, (param, value))| set(device, param, value)),
-        2 => (1usize..5, prop::sample::select(NOTE_KINDS.to_vec()))
+        6 => (1usize..6, note_param(&NOTE_KINDS)).prop_map(|(device, (param, value))| set(device, param, value)),
+        2 => (1usize..6, prop::sample::select(NOTE_KINDS.to_vec()))
             .prop_map(|(position, kind)| insert(position, kind)),
         2 => device().prop_map(|device| Command::DeviceRemove { track: 1.into(), device }),
-        1 => (device(), 1usize..5)
+        3 => (device(), 1usize..6)
             .prop_map(|(device, position)| Command::DeviceMove { track: 1.into(), device, position }),
         2 => (device(), any::<bool>()).prop_map(|(device, bypassed)| Command::DeviceSetBypass {
             track: 1.into(), device, bypassed,
@@ -672,28 +1431,111 @@ fn an_edit() -> impl Strategy<Value = Command> {
             track: 1.into(), scene: 1.into(), beats,
         }),
         1 => (200u32..999).prop_map(|bpm| Command::TempoSet { bpm: f64::from(bpm) }),
-        1 => (0u32..4).prop_map(|beats| Command::TransportSeek {
+        2 => (0u32..4).prop_map(|beats| Command::TransportSeek {
             position: SongPosition::Beats(f64::from(beats)),
         }),
+        3 => Just(Command::Undo),
+        1 => Just(Command::Redo),
+        2 => Just(Command::TransportStart),
+        2 => Just(Command::TransportStop),
+        1 => any::<bool>().prop_map(arm),
+        1 => any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
     ]
+}
+
+/// 2 つの入力の、2 つのチャンネルで弾く鍵・ペダルと、入力がなくなること。
+fn a_deed() -> impl Strategy<Value = LiveDeed> {
+    let source = || (1u32..3).prop_map(LiveSource);
+    let message = (0u8..2, 58u8..64, 1u8..=127, 0u8..12).prop_map(
+        |(channel, key, velocity, kind)| match kind {
+            0..=4 => MidiMessage::NoteOn {
+                channel,
+                key,
+                velocity,
+            },
+            5..=9 => MidiMessage::NoteOff { channel, key },
+            kind => MidiMessage::Control {
+                channel,
+                controller: 64,
+                value: if kind == 10 { 127 } else { 0 },
+            },
+        },
+    );
+    prop_oneof![
+        20 => (source(), message).prop_map(|(source, message)| LiveDeed::Message { source, message }),
+        1 => source().prop_map(LiveDeed::Release),
+    ]
+}
+
+/// `frames` フレームのうちに起きること。
+fn some_acts(frames: usize) -> impl Strategy<Value = Vec<(usize, Act)>> {
+    let edits = prop::collection::vec((0..frames, an_edit()), 0..7);
+    let launches = prop::collection::vec((0..frames, prop::option::weighted(0.8, 0usize..2)), 0..3);
+    let deeds = prop::collection::vec((0..frames, a_deed(), 0usize..3), 0..30);
+    (edits, launches, deeds).prop_map(move |(edits, launches, deeds)| {
+        let edits = edits.into_iter().map(|(at, edit)| (at, Act::Edit(edit)));
+        let launches = launches
+            .into_iter()
+            .map(|(at, scene)| (at, Act::Launch(scene)));
+        let mut acts: Vec<_> = edits.chain(launches).collect();
+        acts.sort_by_key(|(at, _)| *at);
+        acts.dedup_by_key(|(at, _)| *at);
+        let mut last = 0;
+        for (at, deed, near) in deeds {
+            // ときどき、前と同じフレームか、次のフレームで。
+            last = if near == 0 {
+                at
+            } else {
+                (last + near - 1).min(frames - 1)
+            };
+            acts.push((last, Act::Play(deed)));
+        }
+        acts.sort_by_key(|(at, _)| *at);
+        acts
+    })
 }
 
 fn a_song() -> impl Strategy<Value = Session> {
     let devices = prop::collection::vec(
         (
-            prop::sample::select(NOTE_KINDS.to_vec()).prop_flat_map(|kind| {
-                (Just(kind), prop::collection::vec(note_param(&[kind]), 0..6))
-            }),
+            prop_oneof![
+                1 => Just(DeviceKind::Scale),
+                1 => Just(DeviceKind::Chord),
+                2 => Just(DeviceKind::Arpeggiator),
+            ]
+            .prop_flat_map(|kind| (Just(kind), prop::collection::vec(note_param(&[kind]), 0..6))),
             prop::bool::weighted(0.1),
         ),
-        0..5,
+        0..6,
     );
-    let notes = prop::collection::vec(some_note(), 1..8);
-    let looped = prop::option::weighted(0.3, (0u32..3, 1u32..4));
-    (200u32..999, beats(6..96), notes, devices, looped).prop_map(
-        |(bpm, length, notes, devices, looped)| {
+    let notes = prop::collection::vec(some_note(), 0..12);
+    let looped = prop::option::weighted(0.3, (0u32..3, 5u32..40));
+    let begins = prop::option::weighted(0.8, 0usize..2);
+    (200u32..999, beats(6..96), notes, devices, looped, begins).prop_map(
+        |(bpm, length, notes, devices, looped, begins)| {
             // ノートは 2 拍の中に置き、そのあとで縮める (外に出たノートは鳴らない)。
             let mut session = song(bpm, 2.0);
+            for command in [
+                Command::SceneAdd {
+                    name: "y".to_owned(),
+                },
+                Command::ClipSet {
+                    track: 1.into(),
+                    scene: 2.into(),
+                    name: "y".to_owned(),
+                },
+                Command::ClipSetLength {
+                    track: 1.into(),
+                    scene: 2.into(),
+                    beats: 2.0,
+                },
+                Command::LaunchSetQuantize {
+                    quantize: LaunchQuantize::None,
+                },
+                arm(true),
+            ] {
+                run(&mut session, &command);
+            }
             for note in &notes {
                 run(&mut session, note);
             }
@@ -716,36 +1558,90 @@ fn a_song() -> impl Strategy<Value = Session> {
                 run(&mut session, &bypass);
             }
             if let Some((start, length)) = looped {
-                // 曲のループは、クリップの時計を変えない: 期待値は、ループのないときと同じ。
-                let (start, end) = (f64::from(start), f64::from(start + length));
+                // ステップの長さの整数倍でない、短いループも。
+                let start = f64::from(start) * 0.25;
                 let range = Command::LoopSet {
                     start: SongPosition::Beats(start),
-                    end: SongPosition::Beats(end),
+                    end: SongPosition::Beats(start + f64::from(length) / 16.0),
                 };
                 run(&mut session, &range);
                 run(&mut session, &Command::LoopSetEnabled { enabled: true });
             }
-            launch(&mut session);
+            if let Some(scene) = begins {
+                let launch = command_of(&Act::Launch(Some(scene))).expect("a command");
+                run(&mut session, &launch);
+            }
             session
         },
     )
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1_000))]
+/// 期待値に、はじめから鳴っているクリップを伝える。
+fn started(session: &Session) -> Option<usize> {
+    let track = &session.project().tracks[0];
+    let clip = session.runtime().clip_of(track.id)?;
+    track.clips.iter().flatten().position(|own| own.id == clip)
+}
 
-    /// どのクリップ・チェーン・値・編集・ループ・テンポでも、押さえている音は、定義どおり。
+/// 2 つの音が、はじめて違うフレーム。
+fn first_change(a: &[f32], b: &[f32]) -> Option<usize> {
+    let same = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits();
+    a.iter()
+        .zip(b)
+        .position(|pair| !same(pair))
+        .map(|at| at / 2)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(600))]
+
+    /// どのクリップ・チェーン (アルペジエーター 3 台以上も)・値・編集・取り消し・ループ・テンポ・起動・停止でも、2 つの入力から鍵とペダルで
+    /// 弾いても、押さえている音は、どのフレームでも定義どおり。1 フレームに鳴らせる数を超えても。
     #[test]
     fn the_sounding_notes_are_the_ones_the_definition_gives(
         session in a_song(),
-        cuts in prop::collection::vec(1usize..400, 1..30),
-        edits in prop::collection::vec((0usize..30, an_edit()), 0..8),
+        acts in some_acts(2_500),
     ) {
-        // 頭出しは、ループしていないときだけ (ループの外へ出ると、クリップの頭がずれる)。
-        let looped = session.project().transport.loop_range.active().is_some();
-        let seeks = |edit: &Command| matches!(edit, Command::TransportSeek { .. });
-        let edits: Vec<_> = edits.into_iter().filter(|(_, edit)| !(looped && seeks(edit))).collect();
-        compare(session, &cuts, &edits)?;
+        compare(&session, 2_500, &acts)?;
+    }
+
+    /// 同じことは、ブロックの切り方でも、中身の同じ計画への取り替えでも、1 ビットも変わらない。
+    #[test]
+    fn the_sound_never_depends_on_blocks_or_on_equal_plans(
+        session in a_song(),
+        acts in some_acts(4_000),
+        cuts in prop::collection::vec(1usize..500, 1..12),
+    ) {
+        let whole = cut(&session, 4_000, &acts, (&[4_000], false));
+        let parts = cut(&session, 4_000, &acts, (&cuts, false));
+        prop_assert_eq!(first_change(&whole, &parts), None, "切り方 {:?} で変わったフレーム", cuts);
+        let fresh = cut(&session, 4_000, &acts, (&cuts, true));
+        prop_assert_eq!(first_change(&whole, &fresh), None, "計画の取り替えで変わったフレーム ({:?})", cuts);
+    }
+
+    /// 何をしても、すべての入力がなくなり、クリップを止めれば、押さえている音はその場でなくなる。
+    #[test]
+    fn nothing_stays_after_every_input_is_gone(session in a_song(), acts in some_acts(1_500)) {
+        let mut session = session;
+        let mut engine = Engine::new(RATE);
+        let mut plan = planned(&session);
+        let depth = session.undo_depth();
+        for (at, act) in &acts {
+            engine.render(&plan, &mut vec![0.0; (at % 50) * 2]);
+            if let Act::Play(deed) = act {
+                play_all(&mut engine, &plan, &[*deed]);
+            } else if !matches!(act, Act::Edit(Command::Undo)) || session.undo_depth() > depth {
+                let _ = session.dispatch(&command_of(act).expect("a command"));
+                plan = planned(&session);
+            }
+        }
+        run(&mut session, &Command::TransportStop);
+        plan = planned(&session);
+        play_all(&mut engine, &plan, &[LiveDeed::Release(LiveSource(1)), LiveDeed::Release(LiveSource(2))]);
+        prop_assert_eq!(sounding(&engine), vec![]);
+        engine.render(&plan, &mut vec![0.0; 2 * 3_000]);
+        prop_assert_eq!(sounding(&engine), vec![]);
+        prop_assert_eq!(engine.census().sounding, 0);
     }
 }
 
@@ -770,23 +1666,6 @@ const fn on(key: u8, velocity: u8) -> LiveDeed {
 
 const fn off(key: u8) -> LiveDeed {
     from(MidiMessage::NoteOff { channel: 0, key })
-}
-
-/// 押さえた鍵 1 つ: 高さ、弾いたフレーム、押さえたフレーム数、強さ。
-type Press = (u8, usize, usize, u8);
-
-/// 重ならない鍵にした、起きる順のイベント (同じフレームでは、離すのが先、次に低い鍵から)。
-fn events(presses: &[Press]) -> Vec<(usize, LiveDeed)> {
-    let mut events = Vec::new();
-    for (key, at, length, velocity) in presses {
-        events.push(((at + length, 0, *key), off(*key)));
-        events.push(((*at, 1, *key), on(*key, *velocity)));
-    }
-    events.sort_by_key(|(order, _)| *order);
-    events
-        .into_iter()
-        .map(|((at, ..), deed)| (at, deed))
-        .collect()
 }
 
 /// フレーム `at` から `frames` フレームを、`events` のうちそこに入るものと一緒に鳴らす。
@@ -825,146 +1704,6 @@ fn arpeggio(params: &[(ParamId, ParamValue)]) -> Session {
         run(&mut session, &set(1, *param, *value));
     }
     session
-}
-
-fn presses() -> impl Strategy<Value = Vec<Press>> {
-    let press = (30u8..100, 0usize..3_000, 1usize..1_500, 1u8..=127);
-    prop::collection::vec(press, 1..10).prop_map(|mut all| {
-        // 同じ鍵は、1 度だけ。
-        all.sort_unstable();
-        all.dedup_by_key(|press| press.0);
-        all
-    })
-}
-
-/// アルペジエーターは 1 つまでの、ノートのデバイスの並び。
-fn one_arp() -> impl Strategy<Value = Vec<(DeviceKind, Vec<(ParamId, ParamValue)>)>> {
-    let device = |kind: DeviceKind| (Just(kind), prop::collection::vec(note_param(&[kind]), 0..7));
-    let around = || {
-        prop::option::of(prop_oneof![
-            device(DeviceKind::Scale),
-            device(DeviceKind::Chord)
-        ])
-    };
-    let arp = prop::option::weighted(0.9, device(DeviceKind::Arpeggiator));
-    (around(), arp, around())
-        .prop_map(|(before, arp, after)| [before, arp, after].into_iter().flatten().collect())
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
-
-    /// 曲を動かしながら弾いた音は、同じノートのクリップと、いつも同じ音を鳴らす (ホールド・頭からのやり直し・1 ステップより
-    /// 短い鍵も)。クリップのほうは、上の性質が定義と比べている。
-    #[test]
-    fn played_keys_make_the_same_notes_as_a_clip_with_the_same_notes(
-        bpm in 200u32..999,
-        chain in one_arp(),
-        presses in presses(),
-        cuts in prop::collection::vec(1usize..400, 20..40),
-    ) {
-        let tick = |frame: usize| {
-            let moved = frame as u128 * u128::from(bpm) * u128::from(TICKS_PER_BEAT);
-            (moved / (60 * u128::from(RATE))) as f64 / TICKS_PER_BEAT as f64
-        };
-        let mut live = song(bpm, 64.0);
-        for (at, (kind, params)) in chain.iter().enumerate() {
-            run(&mut live, &insert(at + 1, *kind));
-            for (param, value) in params {
-                run(&mut live, &set(at + 1, *param, *value));
-            }
-        }
-        let mut clip = live.clone();
-        for (key, at, length, velocity) in &presses {
-            let start = tick(*at);
-            run(&mut clip, &note(*key, start, tick(at + length) - start, *velocity));
-        }
-        launch(&mut clip);
-        run(&mut live, &arm(true));
-        run(&mut live, &Command::TransportStart);
-        let (live, clip) = (planned(&live), planned(&clip));
-        let (mut played, mut looped) = (Engine::new(RATE), Engine::new(RATE));
-        let events = events(&presses);
-        let mut at = 0;
-        for frames in cuts {
-            play(&mut played, &live, &events, at, frames);
-            play(&mut looped, &clip, &[], at, frames);
-            at += frames;
-            if looped.sounding().count() >= VOICES || looped.census().rejected > 0 {
-                return Ok(());
-            }
-            prop_assert_eq!(sounding(&played), sounding(&looped), "フレーム {}: {:?}", at, chain);
-        }
-    }
-
-    /// 弾いた音は、ブロックの切り方でも、計画の取り替えでも、1 ビットも変わらない。曲の開始・停止・頭出し・ループ・テンポの
-    /// 変更をはさんでも同じ。すべての鍵を離してホールドを切れば、1 ステップのうちに、押さえている音はなくなる。
-    #[test]
-    fn played_keys_never_depend_on_blocks_and_never_stay(
-        chain in one_arp(),
-        presses in presses(),
-        cuts in prop::collection::vec(1usize..500, 1..12),
-        turns in prop::collection::vec((0usize..10, 0u8..6), 0..5),
-    ) {
-        let mut session = song(300, 2.0);
-        for (at, (kind, params)) in chain.iter().enumerate() {
-            run(&mut session, &insert(at + 1, *kind));
-            for (param, value) in params {
-                run(&mut session, &set(at + 1, *param, *value));
-            }
-        }
-        run(&mut session, &arm(true));
-        // 500 フレームごとの区切りの頭で、曲を操作する。
-        let mut plans = vec![planned(&session)];
-        for section in 1..10 {
-            for (_, turn) in turns.iter().filter(|(at, _)| *at == section) {
-                let command = match turn {
-                    0 => Command::TransportStart,
-                    1 => Command::TransportStop,
-                    2 => Command::TransportSeek { position: SongPosition::Beats(1.3) },
-                    3 => Command::LoopSet {
-                        start: SongPosition::Beats(0.0),
-                        end: SongPosition::Beats(1.7),
-                    },
-                    4 => Command::LoopSetEnabled { enabled: true },
-                    _ => Command::TempoSet { bpm: 457.0 },
-                };
-                let _ = session.dispatch(&command);
-            }
-            plans.push(planned(&session));
-        }
-        let events = events(&presses);
-        let sizes = cuts;
-        let heard = |sizes: &[usize]| {
-            let mut engine = Engine::new(RATE);
-            let mut sizes = sizes.iter().cycle();
-            let mut out = Vec::new();
-            for (section, plan) in plans.iter().enumerate() {
-                let (mut at, end) = (section * 500, section * 500 + 500);
-                let plan = plan.clone();
-                while at < end {
-                    let frames = (*sizes.next().expect("a size")).min(end - at);
-                    out.extend(play(&mut engine, &plan, &events, at, frames));
-                    at += frames;
-                }
-            }
-            (engine, out)
-        };
-        let (mut engine, uncut) = heard(&[500]);
-        let (_, cut) = heard(&sizes);
-        prop_assert!(uncut == cut, "切り方 {:?} で変わりました", sizes);
-
-        // 弾き終わり (4,500 フレームまで) のあと、ホールドを切って 1 ステップ (いちばん長くて 4 拍)。
-        let devices = chain_of(&session);
-        for at in 0..devices.len() {
-            let _ = session.dispatch(&set(at + 1, ParamId::ArpHold, BandSwitch::Disabled));
-        }
-        let plan = planned(&session);
-        let rest = 4 * 60 * u64::from(RATE) / whole(session.project().tempo) + 2;
-        let rest = usize::try_from(rest).expect("frames");
-        play(&mut engine, &plan, &[], 0, rest);
-        prop_assert_eq!(sounding(&engine), vec![]);
-    }
 }
 
 /// 止まっている曲では、何も押さえていないところで弾いた鍵が、弾いたフレームで鳴る。そこから、いまのテンポのステップで続く。
@@ -1106,9 +1845,12 @@ fn a_bypass_hands_the_held_keys_over_to_the_instrument_and_back() {
     assert_eq!(sounding(&engine), [(60, 100), (64, 90)]);
     run(&mut session, &bypass(false));
     let plan = planned(&session);
+    // いまのステップの途中から、ゲートの終わり (500 フレームめ) まで。
     play(&mut engine, &plan, &[], 0, 100);
+    assert_eq!(sounding(&engine), [(64, 90)]);
+    play(&mut engine, &plan, &[], 0, 250);
     assert_eq!(sounding(&engine), []);
-    play(&mut engine, &plan, &[], 0, 750);
+    play(&mut engine, &plan, &[], 0, 500);
     // 次のステップ (1,000 フレームめ) から。並びは時刻で決まるので、はじめからやり直しにはならない。
     assert_eq!(sounding(&engine), [(60, 100)]);
     play(&mut engine, &plan, &[(0, off(60)), (0, off(64))], 0, 2_000);
@@ -1442,6 +2184,489 @@ fn an_octave_past_the_highest_key_takes_no_step() {
             (1_000, vec![116]),
             (2_000, vec![127]),
             (3_000, vec![115])
+        ]
+    );
+}
+
+// ---- 1 本の流れ (前のデバイスが出したものだけを見る、音はもとの入力を持ち続ける) ----
+
+type Params<'a> = &'a [(ParamId, ParamValue)];
+
+/// 120 BPM (4 分音符は 4,000 フレーム、16 分は 1,000 フレーム) の空のクリップと、ノートのデバイスの並び。
+fn chained(devices: &[(DeviceKind, Params<'_>)]) -> Session {
+    let mut session = song(120, 4.0);
+    for (at, (kind, params)) in devices.iter().enumerate() {
+        run(&mut session, &insert(at + 1, *kind));
+        for (param, value) in *params {
+            run(&mut session, &set(at + 1, *param, *value));
+        }
+    }
+    run(&mut session, &arm(true));
+    session
+}
+
+const ARP: DeviceKind = DeviceKind::Arpeggiator;
+
+fn rate(rate: DelaySync) -> (ParamId, ParamValue) {
+    (ParamId::ArpRate, rate.into())
+}
+
+fn full() -> (ParamId, ParamValue) {
+    (ParamId::ArpGate, 1.0.into())
+}
+
+fn hold() -> (ParamId, ParamValue) {
+    (ParamId::ArpHold, BandSwitch::Enabled.into())
+}
+
+/// C メジャーの外の音を捨てるスケール。
+fn only_c_major() -> [(ParamId, ParamValue); 3] {
+    [
+        (ParamId::ScaleRoot, ScaleRoot::C.into()),
+        (ParamId::ScaleType, ScaleType::Major.into()),
+        (ParamId::ScaleOutside, ScaleOutside::Drop.into()),
+    ]
+}
+
+/// 入力 `source` のチャンネル `channel` (0 始まり) から。
+const fn by(source: u32, message: MidiMessage) -> LiveDeed {
+    LiveDeed::Message {
+        source: LiveSource(source),
+        message,
+    }
+}
+
+const fn press(source: u32, channel: u8, key: u8) -> LiveDeed {
+    by(
+        source,
+        MidiMessage::NoteOn {
+            channel,
+            key,
+            velocity: 100,
+        },
+    )
+}
+
+const fn bend(source: u32, channel: u8, value: i16) -> LiveDeed {
+    by(source, MidiMessage::Bend { channel, value })
+}
+
+/// 押さえている高さが変わるフレームと、その高さ。`deeds` は、フレームの順。
+fn traced(session: &Session, deeds: &[(usize, LiveDeed)], frames: usize) -> Vec<(usize, Vec<u8>)> {
+    let plan = planned(session);
+    let mut engine = Engine::new(RATE);
+    let mut traced: Vec<(usize, Vec<u8>)> = vec![(0, Vec::new())];
+    for at in 0..frames {
+        play(&mut engine, &plan, deeds, at, 1);
+        let now: Vec<u8> = sounding(&engine).iter().map(|own| own.0).collect();
+        if traced.last().map(|(_, tones)| tones) != Some(&now) {
+            traced.push((at, now));
+        }
+    }
+    traced
+}
+
+/// 入力を 1 つ抜いて消えるのは、その入力の鍵から来た音だけ。残った入力の鍵は、次のステップからも鳴る。
+#[test]
+fn unplugging_one_input_never_ends_the_notes_of_another() {
+    let session = chained(&[(ARP, &[full()])]);
+    let keys = [(0, press(1, 0, 60)), (0, press(2, 1, 70))];
+    let gone = |source: u32| (10, LiveDeed::Release(LiveSource(source)));
+    let one = |source: u32| traced(&session, &[keys[0], keys[1], gone(source)], 2_500);
+    assert_eq!(one(2), [(0, vec![]), (0, vec![60])]);
+    assert_eq!(
+        one(1),
+        [(0, vec![]), (0, vec![60]), (10, vec![]), (1_000, vec![70])]
+    );
+}
+
+/// ベンドが曲げるのは、そのチャンネルの鍵から来た音だけ。鳴っている音も、これから鳴るステップも。
+#[test]
+fn a_bend_moves_only_the_notes_of_its_own_channel() {
+    let session = chained(&[(ARP, &[full()])]);
+    let heard = |bends: &[(usize, LiveDeed)]| {
+        let mut deeds = vec![(0, press(1, 0, 60)), (0, press(2, 1, 70))];
+        deeds.extend(bends);
+        deeds.sort_by_key(|(at, _)| *at);
+        let mut engine = Engine::new(RATE);
+        // 60 が 1,000 フレームまで、70 が 2,000 フレームまで鳴る。
+        play(&mut engine, &planned(&session), &deeds, 0, 2_000)
+    };
+    let plain = heard(&[]);
+    let changes = |bends: &[(usize, LiveDeed)]| first_change(&heard(bends), &plain);
+    // 70 のチャンネル: 60 には効かず、70 が鳴り始めたところから。
+    let other = changes(&[(5, bend(2, 1, 8_191))]).expect("a change");
+    assert!((1_000..1_010).contains(&other), "{other}");
+    // 60 のチャンネル: 鳴っているところで、すぐ。
+    let own = changes(&[(500, bend(1, 0, 8_191))]).expect("a change");
+    assert!((500..510).contains(&own), "{own}");
+}
+
+/// 2 台並んだアルペジエーターの後ろは、前が実際に鳴らした音を読む: 前のステップで鳴って、もう離れた音も、次の頭で 1 度は鳴る。
+#[test]
+fn a_later_arpeggiator_hears_what_the_earlier_one_really_played() {
+    let mut session = chained(&[
+        (ARP, &[rate(DelaySync::Sixteenth)]),
+        (ARP, &[rate(DelaySync::Quarter)]),
+    ]);
+    run(&mut session, &note(60, 0.2, 0.1, 100));
+    launch(&mut session);
+    // 前が 0.25 拍 (1,000 フレーム) で鳴らし、後ろが 1 拍めで。
+    assert_eq!(
+        traced(&session, &[], 8_000),
+        [(0, vec![]), (4_000, vec![60]), (6_000, vec![])]
+    );
+}
+
+/// ホールドするのは、そのデバイスが受け取った音。後ろだけがホールドなら、前が鳴らさなかった音は、持たない。
+#[test]
+fn a_later_hold_keeps_only_what_reached_it() {
+    let mut session = chained(&[(ARP, &[full()]), (ARP, &[full(), hold()])]);
+    run(&mut session, &note(60, 0.0, 0.01, 100));
+    run(&mut session, &note(64, 0.0, 0.01, 100));
+    launch(&mut session);
+    assert_eq!(traced(&session, &[], 8_000), [(0, vec![]), (0, vec![60])]);
+}
+
+/// 弾いた鍵と、同じノートのクリップは、アルペジエーターが 2 台でも同じ音になる。
+#[test]
+fn a_short_key_goes_through_two_arpeggiators_like_the_same_note_in_a_clip() {
+    let devices: [(DeviceKind, Params<'_>); 2] = [
+        (ARP, &[rate(DelaySync::Quarter), full()]),
+        (ARP, &[rate(DelaySync::Sixteenth)]),
+    ];
+    let mut clip = chained(&devices);
+    run(&mut clip, &note(60, 0.0, 0.025, 100));
+    launch(&mut clip);
+    let mut live = chained(&devices);
+    run(&mut live, &Command::TransportStart);
+    let deeds = [(0, on(60, 100)), (100, off(60))];
+    let played = traced(&live, &deeds, 6_000);
+    assert_eq!(played, traced(&clip, &[], 6_000));
+    let steps = [
+        (0, vec![60]),
+        (500, vec![]),
+        (1_000, vec![60]),
+        (1_500, vec![]),
+    ];
+    assert_eq!(played[1..5], steps);
+    assert_eq!(played.len(), 9);
+}
+
+/// 前のスケールが捨てた音は、後ろのホールドを解かない。
+#[test]
+fn a_note_the_scale_drops_never_ends_a_hold() {
+    let mut session = chained(&[
+        (DeviceKind::Scale, &only_c_major()),
+        (ARP, &[full(), hold()]),
+    ]);
+    run(&mut session, &note(60, 0.0, 0.02, 100));
+    run(&mut session, &note(61, 0.3, 0.02, 100));
+    launch(&mut session);
+    assert_eq!(traced(&session, &[], 8_000), [(0, vec![]), (0, vec![60])]);
+}
+
+/// 鳴らないノートは、1 フレームに鳴らせる数を使わない: 同時の 96 個のうち、41 個めだけが音になるなら、それが鳴る。
+#[test]
+fn notes_the_scale_drops_never_use_up_the_limit() {
+    for arp in [false, true] {
+        let scale = only_c_major();
+        let devices: [(DeviceKind, Params<'_>); 2] =
+            [(DeviceKind::Scale, &scale), (ARP, &[full()])];
+        let mut session = chained(&devices[..=usize::from(arp)]);
+        for at in 0..96 {
+            let pitch = if at == 40 { 60 } else { 61 };
+            run(&mut session, &note(pitch, 0.0, 1.0, 100));
+        }
+        launch(&mut session);
+        assert_eq!(
+            traced(&session, &[], 4_100),
+            [(0, vec![]), (0, vec![60]), (4_000, vec![])]
+        );
+    }
+}
+
+/// スケールを変えて、鳴っている高さが音にならなくなっても、鳴っている音は自分のノートの終わりで離れる。
+#[test]
+fn a_sounding_note_still_ends_after_its_pitch_stops_making_notes() {
+    let mut session = chained(&[(DeviceKind::Scale, &[])]);
+    run(&mut session, &note(60, 0.0, 1.0, 100));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 100);
+    for (param, value) in only_c_major() {
+        run(&mut session, &set(1, param, value));
+    }
+    run(&mut session, &set(1, ParamId::ScaleTranspose, 1.0));
+    let plan = planned(&session);
+    play(&mut engine, &plan, &[], 0, 3_900);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    play(&mut engine, &plan, &[], 0, 1);
+    assert_eq!(sounding(&engine), []);
+}
+
+/// 1 フレームに鳴らし始める音は、弾いた鍵でも、加工したあとの数で 32 個まで。クリップの音とも分け合う。離すほうは、いつも通る。
+#[test]
+fn one_limit_covers_played_keys_and_clips_after_the_chord() {
+    let fifth = (ParamId::Chord1, ParamValue::Number(7.0));
+    let mut session = chained(&[(DeviceKind::Chord, &[fifth])]);
+    let keys = |at: usize| (40..=71).map(move |key| (at, on(key, 100)));
+    let all: Vec<_> = keys(0).chain((40..72).map(|key| (50, off(key)))).collect();
+    let mut engine = Engine::new(RATE);
+    let plan = planned(&session);
+    play(&mut engine, &plan, &all, 0, 10);
+    let census = engine.census();
+    assert_eq!(
+        (census.started, census.rejected, census.stolen),
+        (32, 32, 0)
+    );
+    // 早い鍵から鳴る: 40〜55 と、その 7 半音上。
+    let heard: Vec<u8> = sounding(&engine).iter().map(|own| own.0).collect();
+    assert_eq!((heard[0], heard[31]), (40, 62));
+    play(&mut engine, &plan, &all, 10, 100);
+    assert_eq!(sounding(&engine), []);
+
+    // 弾いた 10 個 (20 音) と、同じフレームのクリップの 10 個 (20 音): 合わせて 32 音。
+    for pitch in 80..90 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    let ten: Vec<_> = keys(0).take(10).collect();
+    play(&mut engine, &planned(&session), &ten, 0, 1);
+    let census = engine.census();
+    assert_eq!(census.started, 32);
+    assert!(census.rejected > 0);
+    assert_eq!(engine.sounding().filter(|own| own.1 < 80).count(), 20);
+}
+
+/// 続けて鳴らし始める音は、128 フレームの区切りごとに 64 個まで。区切りは、ブロックの切り方によらない。
+#[test]
+fn a_run_of_onsets_is_bounded_whatever_the_blocks() {
+    let mut session = chained(&[(DeviceKind::Chord, &[(ParamId::Chord1, 7.0.into())])]);
+    // 20 フレームごとに 16 個 (32 音)。
+    for at in 0..5 {
+        for pitch in 0..16 {
+            let start = f64::from(at) * 0.005;
+            run(&mut session, &note(40 + pitch, start, 0.004, 100));
+        }
+    }
+    launch(&mut session);
+    for blocks in [&[128][..], &[1], &[7, 50]] {
+        let mut engine = Engine::new(RATE);
+        let plan = planned(&session);
+        let mut at = 0;
+        for frames in blocks.iter().cycle() {
+            if at == 128 {
+                break;
+            }
+            let frames = (*frames).min(128 - at);
+            engine.render(&plan, &mut vec![0.0; frames * 2]);
+            at += frames;
+        }
+        let census = engine.census();
+        assert_eq!(census.started, 64, "{blocks:?}");
+        assert_eq!(census.released, 64, "{blocks:?}");
+        assert_eq!(sounding(&engine), []);
+    }
+}
+
+/// 止まっている曲で、何も押さえていないところで弾いた鍵は、前に弾いた鍵のステップを待たず、すぐ鳴る。
+#[test]
+fn a_new_key_sounds_at_once_after_the_last_one_was_let_go() {
+    let session = chained(&[(ARP, &[])]);
+    let deeds = [(0, on(60, 100)), (10, off(60)), (700, on(62, 100))];
+    assert_eq!(
+        traced(&session, &deeds, 1_750),
+        [
+            (0, vec![]),
+            (0, vec![60]),
+            (500, vec![]),
+            (700, vec![62]),
+            (1_200, vec![]),
+            (1_700, vec![62])
+        ]
+    );
+}
+
+/// 1 フレームも押さえていない鍵は、ステップを待っていても、鳴らない。ほかの鍵のホールドも解かない。
+#[test]
+fn a_key_let_go_in_its_own_frame_never_sounds() {
+    let mut session = chained(&[(ARP, &[])]);
+    run(&mut session, &Command::TransportStart);
+    let deeds = [(100, on(60, 100)), (100, off(60))];
+    assert_eq!(traced(&session, &deeds, 3_000), [(0, vec![])]);
+    let session = chained(&[(ARP, &[full(), hold()])]);
+    let deeds = [
+        (0, on(64, 100)),
+        (10, off(64)),
+        (100, on(60, 100)),
+        (100, off(60)),
+    ];
+    assert_eq!(
+        traced(&session, &deeds, 3_000),
+        [(0, vec![]), (0, vec![64])]
+    );
+}
+
+/// ステップの頭を含まないループで弾いて離した鍵は、1 ステップのあいだ待って、鳴らずに終わる。ループを切っても、あとから鳴らない。
+#[test]
+fn a_key_whose_step_never_comes_is_let_go_after_one_step() {
+    let mut session = chained(&[(ARP, &[rate(DelaySync::Quarter)])]);
+    let range = Command::LoopSet {
+        start: SongPosition::Beats(0.25),
+        end: SongPosition::Beats(0.75),
+    };
+    run(&mut session, &range);
+    run(&mut session, &Command::LoopSetEnabled { enabled: true });
+    run(&mut session, &Command::TransportStart);
+    let mut soon = session.clone();
+    run(&mut soon, &Command::LoopSetEnabled { enabled: false });
+    let deeds = [(1_100, on(60, 100)), (1_200, off(60))];
+    // 弾いてから 1 ステップ (4,000 フレーム) たったあとで、ループを切る。
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &deeds, 0, 5_101);
+    let plan = planned(&soon);
+    for at in 0..8_000 {
+        play(&mut engine, &plan, &[], at, 1);
+        assert_eq!(sounding(&engine), [], "{at}");
+    }
+    // 待っているうちにループを切れば、次の頭で 1 度鳴る。
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &deeds, 0, 2_000);
+    play(&mut engine, &planned(&soon), &[], 0, 2_010);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+}
+
+/// 値を変えても、もう鳴り終わった音は戻らない: ステップを長くしても、ホールドを切って入れ直しても。
+#[test]
+fn a_change_of_rate_or_hold_never_brings_old_notes_back() {
+    let mut session = chained(&[(ARP, &[])]);
+    run(&mut session, &note(60, 0.3, 0.01, 100));
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    // 0.5 拍 (2,000 フレーム) で 1 度鳴る。
+    play(&mut engine, &planned(&session), &[], 0, 2_010);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    let (param, value) = rate(DelaySync::Quarter);
+    run(&mut session, &set(1, param, value));
+    let plan = planned(&session);
+    play(&mut engine, &plan, &[], 0, 1_000);
+    for at in 0..8_000 {
+        play(&mut engine, &plan, &[], at, 1);
+        assert_eq!(sounding(&engine), [], "{at}");
+    }
+
+    let mut session = chained(&[(ARP, &[hold(), full()])]);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(0, on(60, 100)), (10, off(60))];
+    play(&mut engine, &planned(&session), &deeds, 0, 2_500);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    for (on, frames) in [(BandSwitch::Disabled, 1_500), (BandSwitch::Enabled, 2_000)] {
+        run(&mut session, &set(1, ParamId::ArpHold, on));
+        play(&mut engine, &planned(&session), &[], 0, frames);
+        assert_eq!(sounding(&engine), []);
+    }
+}
+
+/// 足す音は 6 つとも鳴る。
+#[test]
+fn a_chord_adds_all_six_notes() {
+    let ups = [3.0, 7.0, 10.0, 14.0, 17.0, 21.0];
+    let params = DeviceKind::Chord.params().iter().step_by(2);
+    let params: Vec<_> = params.copied().zip(ups.map(ParamValue::Number)).collect();
+    let session = chained(&[(DeviceKind::Chord, &params)]);
+    let heard = traced(&session, &[(0, on(50, 100))], 1);
+    assert_eq!(heard[1].1, [50, 53, 57, 60, 64, 67, 71]);
+}
+
+/// 前のアルペジエーターより後ろだけが変わったら、前が持っている音 (ホールドしている、もう離れた鍵も) は続く。
+#[test]
+fn a_new_arpeggiator_behind_leaves_the_earlier_one_holding() {
+    let mut session = chained(&[(ARP, &[hold(), full()])]);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(0, on(60, 100)), (10, off(60))];
+    play(&mut engine, &planned(&session), &deeds, 0, 1_300);
+    run(&mut session, &insert(2, ARP));
+    let plan = planned(&session);
+    // 後ろの 1 台は、いまのステップの途中 (300 フレームめ) から、500 フレームめまで鳴らす。
+    let mut heard = Vec::new();
+    for at in 0..1_000 {
+        play(&mut engine, &plan, &[], at, 1);
+        heard.push(sounding(&engine).len());
+    }
+    assert!(heard[..200].iter().all(|own| *own == 1), "いまのステップ");
+    assert!(heard[200..700].iter().all(|own| *own == 0), "ゲートのあと");
+    assert!(heard[700..].iter().all(|own| *own == 1), "次のステップ");
+    // 抜けば、前の 1 台の音が、そのまま鳴る。
+    let remove = |device: usize| Command::DeviceRemove {
+        track: 1.into(),
+        device: device.into(),
+    };
+    run(&mut session, &remove(2));
+    play(&mut engine, &planned(&session), &[], 0, 5_000);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    // 前のほうを抜けば、離れた鍵は、もう分からない。
+    run(&mut session, &remove(1));
+    play(&mut engine, &planned(&session), &[], 0, 5_000);
+    assert_eq!(sounding(&engine), []);
+}
+
+/// フォローアクションで別のクリップに移ったら、前のクリップのノートは、ホールドしていても残らない。弾いて押さえている鍵は残る。
+#[test]
+fn a_follow_action_takes_the_held_notes_of_the_old_clip_away() {
+    let style = (ParamId::ArpStyle, ArpStyle::Chord.into());
+    let mut session = chained(&[(ARP, &[full(), hold(), style])]);
+    let name = "y".to_owned();
+    let follow = Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 4,
+        unit: FollowUnit::Beats,
+        a: FollowDeed::Next,
+        chance_a: 1,
+        b: FollowDeed::Nothing,
+        chance_b: 0,
+    };
+    let other = Command::NoteAdd {
+        track: 1.into(),
+        scene: 2.into(),
+        pitch: 67,
+        start: 1.0,
+        length: 0.5,
+        velocity: 100,
+    };
+    for command in [
+        Command::SceneAdd { name: name.clone() },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 2.into(),
+            name,
+        },
+        follow,
+        note(60, 0.0, 0.5, 100),
+        other,
+    ] {
+        run(&mut session, &command);
+    }
+    launch(&mut session);
+    assert_eq!(
+        traced(&session, &[], 24_000),
+        [
+            (0, vec![]),
+            (0, vec![60]),
+            (16_000, vec![]),
+            (20_000, vec![67])
+        ]
+    );
+    assert_eq!(
+        traced(&session, &[(100, on(48, 100))], 24_000),
+        [
+            (0, vec![]),
+            (0, vec![60]),
+            (1_000, vec![48, 60]),
+            (16_000, vec![48]),
+            (20_000, vec![48, 67])
         ]
     );
 }

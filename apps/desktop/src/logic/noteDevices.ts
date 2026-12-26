@@ -48,7 +48,7 @@ const CHORDS: Readonly<Record<string, string>> = {
 const signed = (semitones: number): string => (semitones > 0 ? `+${semitones}` : String(semitones));
 
 /**
- * 足す音を低い順に (`弾いた音 +4 +7 (60%)  major`)。強さは、弾いた音と違うものだけに付ける。元の音がいちばん低い、よく使う和音なら、
+ * 足す音を低い順に (`弾いた音 +4 +7 (60%)  major`)。強さ 0 の音は鳴らないので、数えない (エンジンと同じ条件)。強さは、弾いた音と違うものだけに付ける。元の音がいちばん低い、よく使う和音なら、
  * 名前も付ける。
  */
 export function chordReading(device: Placed<"chord">): string {
@@ -60,7 +60,7 @@ export function chordReading(device: Placed<"chord">): string {
     [device.chord5, device.chord5_vel],
     [device.chord6, device.chord6_vel],
   ] as const;
-  const used = added.filter(([semitones]) => semitones !== 0).toSorted(([a], [b]) => a - b);
+  const used = added.filter(([semitones, velocity]) => semitones !== 0 && velocity > 0).toSorted(([a], [b]) => a - b);
   if (used.length === 0) return "足す音なし";
   const notes = used.map(([semitones, velocity]) =>
     velocity === 1 ? signed(semitones) : `${signed(semitones)} (${Math.round(exact(velocity) * 100)}%)`,

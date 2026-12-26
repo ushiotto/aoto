@@ -30,6 +30,9 @@ test("a chord is read from the lowest added note up, with the velocities that di
   expect(chordReading(chordDevice({ chord3: 3, chord5: 7, chord6: 22 }))).toBe("弾いた音 +3 +7 +22 = m7");
   // オクターブだけ・弾いた音より下の音・よく使う形でないものに、名前は付けない。
   expect(chordReading(chordDevice({ chord1: 12 }))).toBe("弾いた音 +12");
+  // 強さ 0 の音は、鳴らない。
+  expect(chordReading(chordDevice({ chord1: 4, chord2: 7, chord3: 10, chord3_vel: 0 }))).toBe("弾いた音 +4 +7 = major");
+  expect(chordReading(chordDevice({ chord1: 4, chord1_vel: 0 }))).toBe("足す音なし");
   expect(chordReading(chordDevice({ chord1: -5, chord2: 4 }))).toBe("弾いた音 -5 +4");
   expect(chordReading(chordDevice({ chord1: 1 }))).toBe("弾いた音 +1");
 });

@@ -88,6 +88,7 @@ use aoto_core::{
 };
 
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
+use crate::stream::Flow;
 
 use delay::{Delay, ROUNDING};
 use dynamics::{Compressor, Limiter};
@@ -1698,27 +1699,34 @@ struct Rack {
     chains: Vec<Chain>,
     /// 鍵の置き場 (計画の、鍵のあるデバイスの順)。
     cues: Vec<Cue>,
+    /// ノートを加工するデバイスの状態 (トラックの並び順)。
+    flows: Vec<Flow>,
 }
 
+/// 受け渡しする置き場: エフェクト、鍵、ノートの加工。
+pub(crate) type Housing = (Vec<Chain>, Vec<Cue>, Vec<Flow>);
+
 impl Racks {
-    pub(crate) const fn new(chains: Vec<Chain>, cues: Vec<Cue>) -> Self {
+    pub(crate) const fn new(chains: Vec<Chain>, cues: Vec<Cue>, flows: Vec<Flow>) -> Self {
         Self(Cell::new(Rack {
             fresh: true,
             chains,
             cues,
+            flows,
         }))
     }
 
     /// 置き場を受け取る。確保も解放もしない。もう受け取られていれば `None`。
-    pub(crate) fn take(&self) -> Option<(Vec<Chain>, Vec<Cue>)> {
+    pub(crate) fn take(&self) -> Option<Housing> {
         // 空の `Vec` は、何も確保していない。
         let rack = self.0.replace(Rack {
             fresh: false,
             chains: Vec::new(),
             cues: Vec::new(),
+            flows: Vec::new(),
         });
         if rack.fresh {
-            Some((rack.chains, rack.cues))
+            Some((rack.chains, rack.cues, rack.flows))
         } else {
             self.0.set(rack);
             None
@@ -1726,11 +1734,12 @@ impl Racks {
     }
 
     /// 使い終わった置き場を、計画に預ける ([`Racks::take`] のあとに 1 度だけ)。解放は、計画を解放する側がする。
-    pub(crate) fn give_back(&self, chains: Vec<Chain>, cues: Vec<Cue>) {
+    pub(crate) fn give_back(&self, (chains, cues, flows): Housing) {
         self.0.set(Rack {
             fresh: false,
             chains,
             cues,
+            flows,
         });
     }
 }

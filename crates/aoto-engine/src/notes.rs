@@ -1,29 +1,23 @@
-//! 音源の前に並ぶ、ノートを加工するデバイス (スケール、コード、アルペジエーター)。
+//! 音源の前に並ぶ、ノートを加工するデバイス (スケール、コード、アルペジエーター) の、値と式。
 //!
-//! # 鳴る音は、式で決まる
+//! - **スケールとコード** には状態がない: 音の集まりを、別の音の集まりに変える ([`Maps`])。発音も消音も、もとの音と同じフレーム。
+//! - **アルペジエーター** は、いま押さえている音から、ステップの頭ごとに鳴らす音を選ぶ ([`Arp`])。ステップの頭と、並びの何番めかは、
+//!   曲の位置だけで決まる。何を押さえているかだけが状態で、[`crate::stream`] が持つ。
 //!
-//! チェーンには状態がない: どの音がいつ鳴るかは、もとのノートと、その時刻と、デバイスの値だけで決まる。だから、ブロックの
-//! 切り方、計画の取り替え、頭出し、ループで、同じところの音は変わらない。
-//!
-//! - **アルペジエーターがないチェーン** は、もとのノート 1 つを、いくつかの音に変える ([`NoteChain::spread`])。発音も消音も、
-//!   もとのノートと同じフレーム。
-//! - **アルペジエーターのあるチェーン** は、ステップの頭ごとに、そのとき押さえているノートから鳴らす音を選ぶ
-//!   ([`NoteChain::step`])。ステップの頭は、クリップの頭 (弾いた音では曲の頭) から数えて、長さの整数倍。最後の
-//!   アルペジエーターのステップが、鳴る音のステップになる。前にあるアルペジエーターは、いまのステップの音を次に渡す。
-//!   後ろのスケールとコードは、選んだ音に効く。バイパスしたデバイスは、計画に入れない。
+//! バイパスしたデバイスは、計画に入れない。
 //!
 //! # 同じ高さ
 //!
-//! もとのノート 1 つ (か、ステップ 1 つ) は、同じ高さの音を 2 つ作らない (強いほうを残す)。2 つのノートが同じ高さの音を作ったら、
-//! それぞれが自分の発音を持ち、自分のノートの消音で離れる: 片方を離しても、もう片方は鳴り続ける。
+//! もとの音 1 つ (か、ステップ 1 つ) は、同じ高さの音を 2 つ作らない (強いほうを残す。同じ強さなら先のほう)。2 つのノートが
+//! 同じ高さの音を作ったら、それぞれが自分の発音を持ち、自分のノートの消音で離れる: 片方を離しても、もう片方は鳴り続ける。
 //!
 //! # 値を変えたとき
 //!
 //! 鳴っている音は、鳴り始めたときのまま、もとのノートが離れるか、ステップの鳴る長さが終わるまで鳴る。新しい値は、次に鳴る音から効く。
 
 use aoto_core::{
-    ArpStyle, ArpeggiatorSettings, BandSwitch, ChordSettings, Device, DeviceSettings, ScaleOutside,
-    ScaleSettings, MAX_CHORD_NOTES, TICKS_PER_BEAT,
+    ArpStyle, ArpeggiatorSettings, BandSwitch, ChordSettings, Device, DeviceId, DeviceSettings,
+    ScaleOutside, ScaleSettings, MAX_CHORD_NOTES, TICKS_PER_BEAT,
 };
 
 use crate::plan::PlannedNote;
@@ -38,6 +32,8 @@ const OCTAVE: usize = 12;
 pub(crate) struct Tone {
     pub(crate) pitch: u8,
     pub(crate) velocity: u8,
+    /// もとの音の番号 (もとの集まりの中の場所)。どう加工しても、もとの音のものを引き継ぐ。
+    pub(crate) from: u8,
 }
 
 impl Tone {
@@ -51,20 +47,13 @@ impl Tone {
     }
 }
 
-impl From<&PlannedNote> for Tone {
-    fn from(note: &PlannedNote) -> Self {
-        Self {
-            pitch: note.pitch,
-            velocity: note.velocity,
-        }
-    }
-}
-
 /// 音の集まり。同じ高さは 1 つだけで、並びは入れた順。確保しない。
 #[derive(Debug, Clone)]
 pub(crate) struct Tones {
     list: [Tone; PITCHES],
     count: usize,
+    /// 高さごとの、`list` の中の場所 (`held` に旗があるものだけ)。
+    places: [u8; PITCHES],
     /// 入っている高さの旗。
     held: u128,
 }
@@ -74,10 +63,19 @@ impl Tones {
         list: [Tone {
             pitch: 0,
             velocity: 0,
+            from: 0,
         }; PITCHES],
         count: 0,
+        places: [0; PITCHES],
         held: 0,
     };
+
+    /// もとの音 1 つ。
+    pub(crate) fn one(pitch: u8, velocity: u8) -> Self {
+        let mut tones = Self::EMPTY;
+        tones.add(i32::from(pitch), velocity, 0);
+        tones
+    }
 
     pub(crate) fn as_slice(&self) -> &[Tone] {
         self.list.get(..self.count).unwrap_or_default()
@@ -88,23 +86,32 @@ impl Tones {
         self.held = 0;
     }
 
-    /// `pitch` の音を足す。ノート番号の外なら足さない。もうあれば、強いほうにする。
-    pub(crate) fn add(&mut self, pitch: i32, velocity: u8) {
+    /// `pitch` の音を足す。ノート番号の外なら足さない。もうあれば、強いほうを残す (場所は変えない)。
+    pub(crate) fn add(&mut self, pitch: i32, velocity: u8, from: u8) {
         let Some(pitch) = u8::try_from(pitch).ok().filter(|pitch| *pitch < 128) else {
             return;
         };
-        let flag = 1 << pitch;
-        if self.held & flag != 0 {
-            let own = self.list.iter_mut().take(self.count);
-            if let Some(own) = own.into_iter().find(|own| own.pitch == pitch) {
-                own.velocity = own.velocity.max(velocity);
+        let tone = Tone {
+            pitch,
+            velocity,
+            from,
+        };
+        let Some(place) = self.places.get_mut(usize::from(pitch)) else {
+            return;
+        };
+        if self.held >> pitch & 1 == 1 {
+            if let Some(own) = self.list.get_mut(usize::from(*place)) {
+                if own.velocity < velocity {
+                    *own = tone;
+                }
             }
             return;
         }
-        if let Some(place) = self.list.get_mut(self.count) {
-            *place = Tone { pitch, velocity };
+        if let (Some(own), Ok(at)) = (self.list.get_mut(self.count), u8::try_from(self.count)) {
+            *own = tone;
+            *place = at;
             self.count += 1;
-            self.held |= flag;
+            self.held |= 1 << pitch;
         }
     }
 }
@@ -148,7 +155,7 @@ impl Scale {
     fn apply(&self, tones: &Tones, out: &mut Tones) {
         for tone in tones.as_slice() {
             if let Some(pitch) = self.to.get(usize::from(tone.pitch)).copied().flatten() {
-                out.add(i32::from(pitch), tone.velocity);
+                out.add(i32::from(pitch), tone.velocity, tone.from);
             }
         }
     }
@@ -174,11 +181,12 @@ impl Chord {
     /// もとの音の次に、足した音を並べる (音 1 つごとに)。
     fn apply(&self, tones: &Tones, out: &mut Tones) {
         for tone in tones.as_slice() {
-            out.add(i32::from(tone.pitch), tone.velocity);
+            out.add(i32::from(tone.pitch), tone.velocity, tone.from);
             for (semitones, factor) in self.added.iter().flatten() {
                 out.add(
                     i32::from(tone.pitch) + semitones,
                     scaled(tone.velocity, *factor),
+                    tone.from,
                 );
             }
         }
@@ -187,14 +195,14 @@ impl Chord {
 
 /// アルペジエーター 1 つ。
 #[derive(Debug, Clone, PartialEq)]
-struct Arp {
-    /// 1 ステップの長さ (tick)。
-    step: u64,
+pub(crate) struct Arp {
+    /// 1 ステップの長さ (tick。1 以上)。
+    pub(crate) step: i64,
     /// ステップの頭から、消音まで (tick。1 以上 `step` 以下)。
-    gate: u64,
+    pub(crate) gate: i64,
     style: ArpStyle,
     octaves: usize,
-    hold: bool,
+    pub(crate) hold: bool,
     retrigger: bool,
     seed: u64,
 }
@@ -203,8 +211,8 @@ impl Arp {
     fn of(settings: &ArpeggiatorSettings) -> Self {
         let step = ticks(settings.arp_rate.beats().unwrap_or(1.0)).max(1);
         Self {
-            step,
-            gate: portion(step, settings.arp_gate).clamp(1, step),
+            step: signed(step),
+            gate: signed(portion(step, settings.arp_gate).clamp(1, step)),
             style: settings.arp_style,
             octaves: usize::try_from(whole(settings.arp_octaves)).map_or(1, |own| own.max(1)),
             hold: settings.arp_hold == BandSwitch::Enabled,
@@ -213,24 +221,34 @@ impl Arp {
         }
     }
 
-    /// 時刻 `at` までの、いちばん新しいステップの頭。
-    fn head(&self, at: i64) -> i64 {
-        let step = signed(self.step);
-        at.div_euclid(step).saturating_mul(step)
+    /// 時刻 `at` までの、いちばん新しいステップの頭 (曲の頭から数えて、長さの整数倍)。
+    pub(crate) const fn head(&self, at: i64) -> i64 {
+        at.div_euclid(self.step).saturating_mul(self.step)
     }
 
-    /// 頭が `head` のステップが、並びの何番めか。`last` は、いちばん新しいノートの発音。
+    /// 時刻 `at` からの、最初のステップの頭。
+    pub(crate) const fn next_head(&self, at: i64) -> i64 {
+        self.head(at.saturating_add(self.step - 1))
+    }
+
+    /// 頭が `head` のステップが、並びの何番めか。`last` は、いちばん新しい音が来た時刻。
     fn place(&self, head: i64, last: i64) -> u64 {
-        let step = signed(self.step);
+        // 音が来てから最初のステップの頭から数えるか、曲の頭から数える。
         let first = if self.retrigger {
-            // 発音以降の、最初のステップの頭から数える。
-            self.head(last.saturating_add(step - 1))
+            self.next_head(last)
         } else {
             0
         };
-        // 弾いた音の時計は、ループで戻る。負の番号は、0 より前のステップ。
-        let place = head.saturating_sub(first).div_euclid(step);
+        // 時計は、ループで戻る。負の番号は、0 より前のステップ。
+        let place = head.saturating_sub(first).div_euclid(self.step);
         place.cast_unsigned()
+    }
+
+    /// 頭が `head` のステップで鳴らす音を、押さえている音 `tones` (弾いた順) から選ぶ。
+    pub(crate) fn choose(&self, mut tones: Tones, head: i64, last: i64) -> Tones {
+        let mut out = Tones::EMPTY;
+        self.pick(&mut tones, self.place(head, last), &mut out);
+        out
     }
 
     /// 並びの `place` 番めの音を、`tones` から選ぶ。
@@ -245,7 +263,7 @@ impl Arp {
         if self.style == ArpStyle::Chord {
             let octave = nth(place, self.octaves);
             for tone in tones {
-                out.add(raised(*tone, octave), tone.velocity);
+                out.add(raised(*tone, octave), tone.velocity, tone.from);
             }
             return;
         }
@@ -274,7 +292,7 @@ impl Arp {
             let here = audible(octave).count();
             if place < here {
                 if let Some(tone) = audible(octave).nth(place) {
-                    out.add(raised(*tone, octave), tone.velocity);
+                    out.add(raised(*tone, octave), tone.velocity, tone.from);
                 }
                 return;
             }
@@ -283,140 +301,100 @@ impl Arp {
     }
 }
 
+/// 状態のないデバイス 1 つ。
 #[derive(Debug, Clone, PartialEq)]
-enum NoteDevice {
+enum Map {
     Scale(Box<Scale>),
     Chord(Chord),
-    Arp(Arp),
+}
+
+/// 続けて並ぶ、状態のないデバイス (チェーンの順)。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Maps(Vec<Map>);
+
+impl Maps {
+    /// 音の集まり `tones` を、順に加工したもの。
+    pub(crate) fn apply(&self, mut tones: Tones) -> Tones {
+        let mut next = Tones::EMPTY;
+        for map in &self.0 {
+            match map {
+                Map::Scale(scale) => scale.apply(&tones, &mut next),
+                Map::Chord(chord) => chord.apply(&tones, &mut next),
+            }
+            std::mem::swap(&mut tones, &mut next);
+            next.clear();
+        }
+        tones
+    }
+
+    /// 1 つでも音を作るもとの高さの旗。
+    fn heard(&self) -> u128 {
+        let sounds = |pitch: &u8| !self.apply(Tones::one(*pitch, 127)).as_slice().is_empty();
+        let pitches = (0..=127u8).filter(sounds);
+        pitches.fold(0, |all, pitch| all | 1 << pitch)
+    }
+}
+
+/// アルペジエーター 1 つと、その後ろの、次のアルペジエーター (なければ音源) までのデバイス。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ArpPart {
+    pub(crate) id: DeviceId,
+    pub(crate) arp: Arp,
+    pub(crate) after: Maps,
 }
 
 /// トラックのチェーンの、音源の前の部分 (バイパスしていないもの。チェーンの順)。
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NoteChain {
-    devices: Vec<NoteDevice>,
-}
-
-/// ステップのあるチェーンが、もとのノートを読むところ: いちばん前のアルペジエーターの、いまのステップ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Reading {
-    /// 読む時刻 (そのステップの頭)。
-    pub(crate) at: i64,
-    /// ステップの長さ。前の頭のあとで鳴り始めたノートは、もう離れていても読む (どのノートも、1 度は鳴る)。
-    pub(crate) step: u64,
-    /// 離したノートも、次に弾き始めるまで読むか。
-    pub(crate) hold: bool,
-}
-
-/// 最後のアルペジエーターの、ステップの長さと、そのうち鳴る長さ (tick)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Pace {
-    pub(crate) step: u64,
-    pub(crate) gate: u64,
+    /// はじめのアルペジエーター (なければ音源) までのデバイス。
+    pub(crate) head: Maps,
+    pub(crate) arps: Vec<ArpPart>,
+    /// `head` を通って、1 つでも音になる高さの旗。
+    heard: u128,
 }
 
 impl NoteChain {
     /// `devices` (音源の前に並ぶもの。チェーンの順) の、鳴らすときの形。
     pub(crate) fn of(devices: &[Device]) -> Self {
-        let heard = devices.iter().filter(|device| !device.bypassed);
+        let mut head = Maps::default();
+        let mut arps: Vec<ArpPart> = Vec::new();
+        for device in devices.iter().filter(|device| !device.bypassed) {
+            let map = match &device.settings {
+                DeviceSettings::Scale(own) => Map::Scale(Box::new(Scale::of(*own))),
+                DeviceSettings::Chord(own) => Map::Chord(Chord::of(own)),
+                DeviceSettings::Arpeggiator(own) => {
+                    arps.push(ArpPart {
+                        id: device.id,
+                        arp: Arp::of(own),
+                        after: Maps::default(),
+                    });
+                    continue;
+                }
+                _ => continue,
+            };
+            let part = arps.last_mut().map_or(&mut head, |part| &mut part.after);
+            part.0.push(map);
+        }
         Self {
-            devices: heard
-                .filter_map(|device| match &device.settings {
-                    DeviceSettings::Scale(own) => {
-                        Some(NoteDevice::Scale(Box::new(Scale::of(*own))))
-                    }
-                    DeviceSettings::Chord(own) => Some(NoteDevice::Chord(Chord::of(own))),
-                    DeviceSettings::Arpeggiator(own) => Some(NoteDevice::Arp(Arp::of(own))),
-                    _ => None,
-                })
-                .collect(),
+            heard: if head.0.is_empty() {
+                u128::MAX
+            } else {
+                head.heard()
+            },
+            head,
+            arps,
         }
     }
 
     /// 何もしないチェーンか (もとのノートが、そのまま鳴る)。
     pub(crate) const fn is_empty(&self) -> bool {
-        self.devices.is_empty()
+        self.head.0.is_empty() && self.arps.is_empty()
     }
 
-    fn arps(&self) -> impl DoubleEndedIterator<Item = &Arp> {
-        self.devices.iter().filter_map(|device| match device {
-            NoteDevice::Arp(arp) => Some(arp),
-            NoteDevice::Scale(_) | NoteDevice::Chord(_) => None,
-        })
-    }
-
-    /// アルペジエーターがあれば、鳴る音のステップ。
-    pub(crate) fn pace(&self) -> Option<Pace> {
-        let last = self.arps().next_back()?;
-        Some(Pace {
-            step: last.step,
-            gate: last.gate,
-        })
-    }
-
-    /// どれかのアルペジエーターが、離したノートを持ち続けるか。
-    pub(crate) fn holds(&self) -> bool {
-        self.arps().any(|arp| arp.hold)
-    }
-
-    /// アルペジエーターのないチェーンで、もとの音 1 つから鳴る音。
-    pub(crate) fn spread(&self, tone: Tone) -> Tones {
-        let mut tones = Tones::EMPTY;
-        tones.add(i32::from(tone.pitch), tone.velocity);
-        let mut next = Tones::EMPTY;
-        for device in &self.devices {
-            match device {
-                NoteDevice::Scale(scale) => scale.apply(&tones, &mut next),
-                NoteDevice::Chord(chord) => chord.apply(&tones, &mut next),
-                NoteDevice::Arp(_) => continue,
-            }
-            std::mem::swap(&mut tones, &mut next);
-            next.clear();
-        }
-        tones
-    }
-
-    /// 頭が `head` のステップで、もとのノートをどこで読むか。
-    pub(crate) fn reading(&self, head: i64) -> Option<Reading> {
-        let first = self.arps().next()?;
-        Some(Reading {
-            at: self.arps().rev().fold(head, |at, arp| arp.head(at)),
-            step: first.step,
-            hold: self.holds(),
-        })
-    }
-
-    /// 頭が `head` のステップで鳴る音。`tones` は、[`reading`](Self::reading) のとおりに読んだもとのノート (弾いた順)、
-    /// `last` は、その中でいちばん新しい発音。
-    pub(crate) fn step(&self, head: i64, mut tones: Tones, last: i64) -> Tones {
-        let mut next = Tones::EMPTY;
-        // 直前のアルペジエーターの、いまのステップの頭と、その音が離れるところ。まだ通っていなければ `None`。
-        let mut before: Option<(i64, i64)> = None;
-        for (index, device) in self.devices.iter().enumerate() {
-            match device {
-                NoteDevice::Scale(scale) => scale.apply(&tones, &mut next),
-                NoteDevice::Chord(chord) => chord.apply(&tones, &mut next),
-                NoteDevice::Arp(arp) => {
-                    // このアルペジエーターのいまの頭: 後ろのアルペジエーターの頭から、順にさかのぼる。
-                    let behind = self.devices.get(index..).unwrap_or_default().iter().rev();
-                    let at = behind.fold(head, |at, device| match device {
-                        NoteDevice::Arp(arp) => arp.head(at),
-                        NoteDevice::Scale(_) | NoteDevice::Chord(_) => at,
-                    });
-                    let last = before.map_or(last, |(on, _)| on);
-                    // 前のアルペジエーターの音は、まだ鳴っているか、このステップのあいだに鳴り始めたときだけ読む。
-                    let audible = before.is_none_or(|(on, off)| {
-                        off > at || on > at.saturating_sub(signed(arp.step)) || arp.hold
-                    });
-                    if audible {
-                        arp.pick(&mut tones, arp.place(at, last), &mut next);
-                    }
-                    before = Some((at, at.saturating_add(signed(arp.gate))));
-                }
-            }
-            std::mem::swap(&mut tones, &mut next);
-            next.clear();
-        }
-        tones
+    /// 1 つでも音になる高さの旗。クリップの索引は、ほかの高さのノートを入れない ([`crate::plan::ClipPlan`]): 鳴らないノートは、
+    /// 1 フレームに鳴らせる数を使わず、音声スレッドの仕事にもならない。
+    pub(crate) const fn heard(&self) -> u128 {
+        self.heard
     }
 }
 
