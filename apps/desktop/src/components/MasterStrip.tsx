@@ -1,21 +1,15 @@
 import type { MeterFeed } from "../hooks/useMeters";
-import type { Action } from "../logic/action";
 import { stepMaster } from "../logic/mixer";
-import { addGroup, addReturn } from "../logic/routing";
 import { formatDb } from "../logic/trackCommands";
-import type { View } from "../types";
-import { AddButton } from "./AddButton";
-import { FoldButton, type Folding } from "./FoldButton";
+import { Busses, type BussesProps } from "./Busses";
 import { LevelMeter } from "./LevelMeter";
 import { OpButton } from "./OpButton";
 import { Stepper } from "./Stepper";
 
-interface Props extends Folding {
-  view: View;
+interface Props extends BussesProps {
   meters: MeterFeed;
   /** マスターのデバイスチェーンの欄が開いているか。 */
   chained: boolean;
-  run: (action: Action) => void;
   toggleChain: () => void;
 }
 
@@ -28,11 +22,7 @@ export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: P
   const { master } = view.project;
   return (
     <div className="strip master">
-      <FoldButton fold={fold} />
-      <div className="busses">
-        <AddButton view={view} operation="return_add" kind="return" label="+ Return" add={addReturn} run={run} />
-        <AddButton view={view} operation="group_add" kind="group" label="+ Group" add={addGroup} run={run} />
-      </div>
+      <Busses view={view} fold={fold} run={run} />
       <div className="mixer">
         {/* たたんだときは、名前とチェーンを 1 行に並べる。 */}
         {!fold.folded && <strong>Master</strong>}

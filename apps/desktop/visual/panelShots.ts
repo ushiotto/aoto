@@ -8,6 +8,7 @@ export const PANEL_SHOTS: Shot[] = [
     script: "chain_short",
     clicks: ["Drop 3"],
     chain: { track: "Kick", device: "7 Saturator" },
+    seen: { ".device.open .dial": 3 },
   },
   {
     name: "chain-full",
@@ -101,5 +102,20 @@ export const PANEL_SHOTS: Shot[] = [
     shows: "同じ 64 本を右の端までスクロールした: リターンに、送り元が 63 本まで並ぶ",
     script: "routing_full",
     scrolled: true,
+  },
+  {
+    name: "preferences-map",
+    shows:
+      "音声の設定の、MIDI の割り当ての面: 範囲と、同じつまみが動かすもののしるしが出る。長い一覧は、中でスクロールする",
+    script: "mapped",
+    preferences: { audio: "running", face: "Map", acts: [] },
+  },
+  {
+    name: "preferences-map-learn",
+    shows: "割り当てるあいだ: 選べる部品 (デバイスチェーンのつまみも) に印が付き、画面に部品のない操作は一覧から選ぶ",
+    script: "mapped",
+    chain: { track: "Bass", device: "4 Filter" },
+    preferences: { audio: "running", face: "Map", learning: true, acts: [] },
+    seen: { ".mapping:first-child": 1, ".mappings .switch, .mappings select": 2, ".device.open .dial": 2 },
   },
 ];

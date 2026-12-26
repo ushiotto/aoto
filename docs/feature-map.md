@@ -80,8 +80,9 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Return` | クリック | `return_add` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Group` | クリック | `group_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |

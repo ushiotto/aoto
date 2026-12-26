@@ -7,12 +7,14 @@ export const SAMPLER_SHOTS: Shot[] = [
     shows: "サンプラーの音: 波形の上に、鳴らす区間・ループ・クロスフェードのハンドルがある",
     script: "demo",
     dialogs: { script: "sampler", presses: ["Break のデバイスチェーン", "Break 1 Source"], shows: null },
+    seen: { ".chain .wave-plot": 1, ".chain .wave-handle": 5 },
   },
   {
     name: "sampler-choose",
     shows: "音を選ぶ欄: プロジェクトの音声ファイルの一覧と検索、取り込みと、外す",
     script: "demo",
     dialogs: { script: "sampler", presses: ["Break のデバイスチェーン", "Break 1 Source", "音を選ぶ…"], shows: null },
+    seen: { ".sample-search": 1, "[data-operation=asset_import]": 1 },
   },
   {
     name: "sampler-missing",
@@ -32,6 +34,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     shows: "オーディオクリップのファイルが見つからない。理由とできることが出て、区間は動かせる",
     script: "demo",
     dialogs: { script: "clips_missing", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
   },
   {
     name: "clip-empty",

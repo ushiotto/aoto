@@ -2,7 +2,8 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { external, renderApp, requests, serve } from "./appHarness";
-import { settled } from "./chainHarness";
+import { down, move, settled } from "./chainHarness";
+import { grip, openClip as openSound } from "./clipHarness";
 import { clip, project, track, view } from "./fixtures";
 import { lowWindow } from "./lowWindow";
 
@@ -76,13 +77,62 @@ test("what was chosen stays, whatever opens and however high the window is; noth
   expect(requests()).toHaveLength(before);
 });
 
-test("a knob that is folded away while it has the focus leaves the focus in the grid", async () => {
+/** 帯の音作りのつまみと選択欄 (たたむと消えるもの)。 */
+const knobs = () =>
+  Array.from(document.querySelectorAll<HTMLElement>(".strip [data-operation=device_param], .strip select"));
+
+test.each([
+  ["button", "Bass のGainを上げる"],
+  ["combobox", "Bass の歪みの種類"],
+])(
+  "a %s that is folded away while it has the focus leaves it on a part of the grid, not on a button",
+  async (role, name) => {
+    await renderApp();
+    await openRiff();
+    const knob = screen.getByRole(role, { name });
+    act(() => {
+      knob.focus();
+    });
+    resize(true);
+    await settled();
+    expect(knob.isConnected).toBe(false);
+    expect(knobs()).toEqual([]);
+    expect(document.activeElement?.matches("[data-key-area=grid], [data-key-area=grid] section")).toBe(true);
+  },
+);
+
+test("a knob that is folded away while it is held or chosen from sends nothing more, also when it is shown again", async () => {
   await renderApp();
   await openRiff();
-  act(() => {
-    screen.getByRole("button", { name: "Bass のGainを上げる" }).focus();
-  });
+  const held = knobs();
+  for (const knob of held) fireEvent.pointerDown(knob, { button: 0, pointerId: 1, clientX: 5, clientY: 50 });
+  const before = requests().length;
   resize(true);
+  for (const target of [...held, window]) {
+    fireEvent.pointerMove(target, { pointerId: 1, clientX: 5, clientY: 0 });
+    fireEvent.pointerUp(target, { pointerId: 1, clientX: 5, clientY: 0 });
+    fireEvent.click(target);
+  }
+  for (const choice of held.filter((knob) => knob.matches("select")))
+    fireEvent.change(choice, { target: { value: "clip" } });
+  resize(false);
+  fireEvent.pointerMove(window, { pointerId: 1, clientX: 5, clientY: 90 });
   await settled();
-  expect(document.activeElement?.closest("[data-key-area=grid]")).toBeInstanceOf(HTMLElement);
+  expect(shown()).toBe(true);
+  expect(requests()).toHaveLength(before);
+});
+
+test("folding the strips does not end the drag of a handle in the panel below", async () => {
+  await openSound();
+  const start = grip("区間の始点");
+  down(start, 0);
+  move(start, 30);
+  await settled();
+  const before = requests().length;
+  expect(before).toBeGreaterThan(0);
+  resize(true);
+  move(start, 60);
+  await settled();
+  expect(shown()).toBe(false);
+  expect(requests()).toHaveLength(before + 1);
 });

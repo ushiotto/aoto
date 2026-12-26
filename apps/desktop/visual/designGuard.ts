@@ -66,7 +66,7 @@ export function designProblems(page: Page): Promise<string[]> {
 // layoutGuard.ts が見るのは「スクロールすれば見える」まで。あることに気づけるかどうかは、ここで見る。
 export const ROOM_MESSAGE = [
   "スクロールしないと見えない部品があります (下の一覧)。下の欄に残る高さが足りません。",
-  "  apps/desktop/src/styles.css の帯の高さ (.desk / .desk.folded の --strip-h) と、帯をたたむ窓の高さ (src/hooks/useStripFold.ts) を確かめてください。",
+  "  apps/desktop/src/styles.css の帯の高さ (--strip-h と --strip-folded-h) と、帯をたたむ窓の高さ (src/hooks/useStripFold.ts) を確かめてください。",
 ].join("\n");
 
 /** `seen` のうち、数が違うものと、全体が見えていないもの。 */
