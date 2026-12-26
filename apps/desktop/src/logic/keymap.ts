@@ -7,7 +7,7 @@
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { createSelected, deleteClip, deleteNote, moveSelection, nudgeNote } from "./keyActions";
-import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
+import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { KEYLESS } from "./keyless";
 import {
   ARROWS,
@@ -123,25 +123,25 @@ const TABLE = [
     id: "param_step",
     label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",
     chords: ARROWS,
-    areas: ["chain"],
+    areas: ["chain", "clip"],
     repeat: true,
-    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: nudgeParam(false) },
+    produces: { kind: "actions", commands: KNOB_COMMANDS, build: nudgeParam(false) },
   },
   {
     id: "param_step_fine",
     label: "フォーカスのあるつまみを細かく動かす",
     chords: FINE_ARROWS,
-    areas: ["chain"],
+    areas: ["chain", "clip"],
     repeat: true,
-    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: nudgeParam(true) },
+    produces: { kind: "actions", commands: KNOB_COMMANDS, build: nudgeParam(true) },
   },
   {
     id: "param_reset",
     label: "フォーカスのあるつまみを既定値に戻す",
     chords: DELETE,
-    areas: ["chain"],
+    areas: ["chain", "clip"],
     repeat: false,
-    produces: { kind: "actions", commands: ["device_set_param", "send_set"], build: resetFocused },
+    produces: { kind: "actions", commands: KNOB_COMMANDS, build: resetFocused },
   },
   {
     id: "device_shift",

@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { limiterDevice } from "../test/deviceFixtures";
 import { project, track, view } from "../test/fixtures";
+import { steppedIn } from "../test/steps";
 import { findDevice, insertDevice, moveDevice, removeDevice, setParam, shiftDevice, toggleBypass } from "./devices";
 import { findHost, hostIdOf, hostsOf, masterOf, pointAt } from "./host";
-import { findKnobs, stepKnob, withValues } from "./knobs";
+import { findKnobs, withValues } from "./knobs";
 import { chosenTarget, mappables } from "./mapTargets";
 import { keyTargets } from "./routing";
 
@@ -48,7 +49,10 @@ test("every device command is addressed to the master, with the same functions a
 
 test("a value on the master is read, stepped and drawn while it is still on its way", () => {
   expect(findKnobs(song, 1009)?.read("lim_input_db")).toBe(0);
-  expect(stepKnob(1009, "lim_input_db", 1, false)(song)).toMatchObject({ type: "device_set_param", ...ON_MASTER });
+  expect(steppedIn(song, 1009, "lim_input_db", 1)).toMatchObject({
+    type: "device_set_param",
+    ...ON_MASTER,
+  });
   const turned = withValues(song, [{ owner: 1009, values: [{ param: "lim_input_db", value: 6 }] }]);
   expect(turned.master.devices).toEqual([{ ...LIMITER, lim_input_db: 6 }, SECOND]);
   expect(withValues(song, [{ owner: 1001, values: [] }]).master).toBe(song.master);

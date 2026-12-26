@@ -1,5 +1,5 @@
 import type { AssetActions } from "../hooks/useAssets";
-import { useTurn, type Grasp } from "../hooks/useTurn";
+import { useTurnOf, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { isEq, type ChainHost } from "../logic/devices";
 import { samplerIn } from "../logic/sampler";
@@ -23,7 +23,7 @@ interface Props {
 
 /** 開いているデバイスのつまみ。その上に、EQ は曲線、コンプレッサーは鍵を選ぶ欄、サンプラーは選んだ音と波形が出る。 */
 export function DeviceBody({ view, host, device, prefix, audio, assets, run, grasp }: Props) {
-  const turning = useTurn(device.id, grasp);
+  const turning = useTurnOf(view.project, device.id, grasp);
   const sampler = samplerIn(device);
   const track = view.project.tracks.find(({ id }) => id === host.id);
   return (

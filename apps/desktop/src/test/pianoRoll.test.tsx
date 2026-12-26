@@ -2,13 +2,13 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi, type Mock } from "vitest";
-import { PianoRoll } from "../components/PianoRoll";
 import { ROW_HEIGHT } from "../logic/rollMath";
 import type { Action } from "../logic/action";
 import type { Note, Project } from "../types";
 import { commandOf, clip, note, project, track, view } from "./fixtures";
 import { Keys } from "./keys";
 import { releasePointerCapture, setPointerCapture } from "./pointerCapture";
+import { StillRoll } from "./StillRoll";
 
 /** 開いているスロット: トラック 10 の、シーン 1 の行。 */
 const SELECTED = { track: 10, scene: 1 };
@@ -30,11 +30,11 @@ function sent(run: Mock<(action: Action) => void>, now: Project) {
 function renderRoll(notes: Note[] = [note({ pitch: 50 })]) {
   const run = vi.fn<(action: Action) => void>();
   const { container, rerender } = render(
-    <PianoRoll view={view({ project: opened(notes) })} selected={SELECTED} run={run} />,
+    <StillRoll view={view({ project: opened(notes) })} selected={SELECTED} run={run} />,
   );
   /** CLI などが外から変えたあとのプロジェクトで描き直す。 */
   const change = (next: Project) => {
-    rerender(<PianoRoll view={view({ project: next })} selected={SELECTED} run={run} />);
+    rerender(<StillRoll view={view({ project: next })} selected={SELECTED} run={run} />);
   };
   return { run, container, change, user: userEvent.setup() };
 }
@@ -51,8 +51,8 @@ beforeEach(() => {
 
 test("explains how to open a clip when none is selected", () => {
   const run = vi.fn<(action: Action) => void>();
-  render(<PianoRoll view={view()} selected={null} run={run} />);
-  expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
+  render(<StillRoll view={view()} selected={null} run={run} />);
+  expect(screen.getByText(/クリップをクリックすると開きます/u)).toBeDefined();
 });
 
 test("shows the clip, its length, its notes and the visible range", () => {
@@ -133,7 +133,7 @@ test("Escape in the middle of a drag puts the note back and sends nothing, where
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <PianoRoll view={view({ project: opened([note({ pitch: 50 })]) })} selected={SELECTED} run={run} />
+      <StillRoll view={view({ project: opened([note({ pitch: 50 })]) })} selected={SELECTED} run={run} />
     </Keys>,
   );
   const target = screen.getByRole("button", { name: NOTE_LABEL });
@@ -213,7 +213,7 @@ test("a clip deleted from outside in the middle of a drag closes the editor: not
   fireEvent.pointerMove(target, { pointerId: 7, clientX: 65, clientY: 100 });
 
   change(project({ tracks: [track({ clips: [null, null] })] }));
-  expect(screen.getByText(/クリップをクリックするとここでノートを編集できます/u)).toBeDefined();
+  expect(screen.getByText(/クリップをクリックすると開きます/u)).toBeDefined();
   expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(7);
   fireEvent.pointerUp(container, { pointerId: 7, clientX: 65, clientY: 100 });
   expect(run).not.toHaveBeenCalled();

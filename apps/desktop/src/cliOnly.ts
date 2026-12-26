@@ -10,9 +10,6 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 
-/** 波形の上で区間・ループ・フェードを動かす画面は、エンジンと CLI の次のプルリクエスト。 */
-const CLIP_UI = "オーディオクリップの画面 (取り込み・波形・区間) は、GitHub の issue 45 の続き";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   punch_set: PUNCH_UI,
   punch_set_enabled: PUNCH_UI,
@@ -25,13 +22,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
   asset_add: BY_FILE,
-  audio_track_add: CLIP_UI,
-  clip_set_audio: CLIP_UI,
-  clip_set_region: CLIP_UI,
-  clip_set_start: CLIP_UI,
-  clip_set_loop: CLIP_UI,
-  clip_set_loop_enabled: CLIP_UI,
-  clip_set_sound: CLIP_UI,
   asset_remove: HOUSEKEEPING,
   asset_replace: BY_FILE,
 };

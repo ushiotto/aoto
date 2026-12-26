@@ -34,12 +34,12 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   grid: { selector: "main.session", gesture: "セッションにフォーカスを置いて押す" },
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
   chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
+  clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
 /** 押す前に要る準備: 操作の id → 先に押すキー。`gesture` は、表に出す言葉。 */
 const FIRST: Readonly<Record<string, { key: string; gesture: string }>> = {
-  // 開いているクリップ (1 行め) の下の、空のスロットを選ぶ。
   clip_create: { key: "ArrowDown", gesture: "空のスロットを選んで押す" },
 };
 
@@ -233,8 +233,7 @@ async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise
   const rows: Row[] = [];
   const buttons = page.getByRole("alertdialog", { name: overlay.dialog }).getByRole("button");
   await expect(buttons.first()).toBeVisible();
-  const count = await buttons.count();
-  for (let index = 0; index < count; index += 1) {
+  for (let count = await buttons.count(), index = 0; index < count; index += 1) {
     if (index > 0) await show();
     const control = await describeControl(buttons.nth(index));
     // 開くまでに送ったもの (断られた保存など) は、数えない。

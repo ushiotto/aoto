@@ -14,6 +14,7 @@ import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
 import type { SceneId } from "./SceneId";
+import type { SlotRef } from "./SlotRef";
 import type { TrackId } from "./TrackId";
 
 /**
@@ -91,7 +92,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "asset_import", path: string, 
+expected_revision?: Revision, } | { "op": "asset_import", path: string, slot?: SlotRef, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

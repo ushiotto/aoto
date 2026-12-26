@@ -2012,8 +2012,13 @@ impl Workspace {
                 }),
                 expected: *expected,
             },
-            Request::AssetImport { path, expected } => Request::AssetImport {
+            Request::AssetImport {
+                path,
+                slot,
+                expected,
+            } => Request::AssetImport {
                 path: real(path),
+                slot: *slot,
                 expected: *expected,
             },
             Request::AssetLocate {

@@ -69,6 +69,32 @@ export interface Regions {
 export const isLooped = (sampler: Source): boolean => sampler.smp_loop === "enabled" && sampler.smp_mode !== "one_shot";
 const isReverse = (sampler: Source) => sampler.smp_reverse === "enabled";
 
+/** ループのつなぎ方: 重ねる長さ (フレーム) と、重ねずに、つなぎ目の前後で音量を下げるか。 */
+export interface Join {
+  overlap: number;
+  dipped: boolean;
+}
+
+/**
+ * `around` フレームのループを、`fadeMs` かけてつなぐつなぎ方。`before` は、つなぎに使える、ループの頭より手前の音の長さ。
+ * エンジン (`aoto_engine::voices` の `Join::of`) と同じ式で、サンプラーもオーディオクリップも、これを使う。
+ */
+export function joinLoop(fadeMs: number, around: number, before: number, rate: number): Join {
+  const wanted = Math.round((Math.fround(fadeMs) / 1000) * rate);
+  const usable = Math.min(wanted, around, before);
+  const dipped = wanted > 0 && around >= SAMPLE_JOIN.long_loop * rate && usable < SAMPLE_JOIN.edge * rate;
+  return { overlap: dipped ? 0 : usable, dipped };
+}
+
+/** つなぎ方が、設定 `wantedMs` のとおりではないときの説明。 */
+export function joinNote({ overlap, dipped }: Join, wantedMs: number, rate: number): string | null {
+  if (dipped)
+    return `重ねる音が ${secondsText(SAMPLE_JOIN.edge)} に満たないので、クロスフェードをせず、つなぎ目で音量を短く下げてつなぎます`;
+  // 1 フレームに満たない違いは、丸めただけ。
+  if (wantedMs - (overlap / rate) * 1000 <= 1000 / rate) return null;
+  return `クロスフェードは、実際は ${secondsText(overlap / rate)} (ループの長さと、その手前の音の長さまで)`;
+}
+
 /**
  * 鳴る区間・くり返す区間・重ねる区間。エンジン (`aoto_engine::voices::Regions`) と同じ答えを出す: ループは鳴らす区間に収め、
  * クロスフェードは、ループの長さと、ループの頭より手前の (区間の中の) 音の長さまで。
@@ -88,10 +114,12 @@ export function regionsOf(sampler: Source, { frames, sample_rate: rate }: Sound)
   const played = span(start, end);
   if (!isLooped(sampler) || to <= from) return { played, ...none };
   const reverse = isReverse(sampler);
-  const wanted = Math.round((Math.fround(sampler.smp_loop_fade_ms) / 1000) * rate);
-  const usable = Math.min(wanted, to - from, reverse ? end - to : from - start);
-  const dipped = wanted > 0 && to - from >= SAMPLE_JOIN.long_loop * rate && usable < SAMPLE_JOIN.edge * rate;
-  const fade = dipped ? 0 : usable;
+  const { overlap: fade, dipped } = joinLoop(
+    sampler.smp_loop_fade_ms,
+    to - from,
+    reverse ? end - to : from - start,
+    rate,
+  );
   const joined = reverse ? span(from, from + fade) : span(to - fade, to);
   return { played, loop: span(from, to), fade: fade > 0 ? joined : null, fadeMs: (fade / rate) * 1000, dipped };
 }
@@ -102,26 +130,29 @@ export function regionNotes(sampler: Source, sound: Sound): string[] {
   if (played === null) return ["鳴らす区間が空なので、鳴りません。始点を、終点より前に置いてください"];
   if (!isLooped(sampler)) return [];
   if (loop === null || fadeMs === null) return ["ループの区間が空なので、くり返しません"];
-  if (dipped)
-    return [
-      `重ねる音が ${secondsText(SAMPLE_JOIN.edge)} に満たないので、クロスフェードをせず、つなぎ目で音量を短く下げてつなぎます`,
-    ];
-  // 1 フレームに満たない違いは、丸めただけ。
-  if (sampler.smp_loop_fade_ms - fadeMs <= 1000 / sound.sample_rate) return [];
-  return [`クロスフェードは、実際は ${secondsText(fadeMs / 1000)} (ループの長さと、その手前の音の長さまで)`];
+  const overlap = (fadeMs / 1000) * sound.sample_rate;
+  const note = joinNote({ overlap, dipped }, sampler.smp_loop_fade_ms, sound.sample_rate);
+  return note === null ? [] : [note];
 }
 
-/** 波形の上のハンドル 1 つ。 */
-export interface Handle {
-  param: Extract<KnobParam, `smp_${string}`>;
+/** 波形の上のハンドル 1 つ。サンプラーのものも、オーディオクリップのものも。 */
+export interface WaveHandle {
+  param: KnobParam;
   name: string;
   /** ハンドルに書く文字。 */
   mark: string;
-  /** 置く段: 区間の端は上、ループの端は下、クロスフェードは中央 (同じ場所にあっても、どれも掴める)。 */
-  kind: "start" | "end" | "loop-start" | "loop-end" | "fade";
+  /** 置く段: 区間の端は上、始まりはその下、クロスフェードは中央、端のフェードはその下、ループの端は下 (同じ場所にあっても、どれも掴める)。 */
+  kind: "start" | "end" | "begin" | "loop-start" | "loop-end" | "fade" | "fade-in" | "fade-out";
   /** 場所 (長さを 1 とする)。 */
   at: number;
   value: number;
+  /** 枠の左端から右端まで動かすと、つまみ何本ぶん動くか。左へ動かすほど大きくなるものは、負。 */
+  pull: number;
+}
+
+/** サンプラーの波形のハンドル。 */
+export interface Handle extends WaveHandle {
+  param: Extract<KnobParam, `smp_${string}`>;
 }
 
 /** いま動かせるハンドル。ループのものは、ループが効くときだけ。 */
@@ -130,6 +161,7 @@ export function handlesOf(sampler: Source, sound: Sound): Handle[] {
     param,
     at: sampler[param],
     value: sampler[param],
+    pull: 1,
   });
   const region: Handle[] = [
     { ...edge("smp_start"), name: "始点", mark: "[", kind: "start" },
@@ -151,26 +183,20 @@ export function handlesOf(sampler: Source, sound: Sound): Handle[] {
     kind: "fade",
     at: seam,
     value: sampler.smp_loop_fade_ms,
+    // つまみ 1 本ぶんは 1 秒。ループの中へ引くほど長い (逆再生では、つなぎ目が左にある)。
+    pull: secondsOf(sound) * (reverse ? 1 : -1),
   };
   return [...region, ...looped, crossfade];
 }
 
 /** ハンドルの読み上げとツールチップ (`0.25 (1.5 s)`、`10 ms`)。 */
-export function handleText({ param, kind, value }: Handle, sound: Sound): string {
+export function handleText({ param, kind, value }: WaveHandle, sound: Sound): string {
   const { full } = showParam(param, value);
   return kind === "fade" ? full : `${full} (${secondsText(exact(value) * secondsOf(sound))})`;
 }
 
-/**
- * ポインターの横の位置 `x` を、ハンドルのパラメータの向きの位置 (つまみ 1 本ぶんを 1 とする) にする。`width` は枠の幅。
- * クロスフェードは、ハンドルをループの中へ引くほど長い (逆再生では、つなぎ目が左にある)。
- */
-export function handleReading({ kind }: Handle, sampler: Source, sound: Sound, x: number, width: number): number[] {
-  const share = x / width;
-  if (kind !== "fade") return [share];
-  // つまみ 1 本ぶん (1 秒) に、絵の上で何枠ぶん要るか。
-  return [share * secondsOf(sound) * (isReverse(sampler) ? 1 : -1)];
-}
+/** ポインターの横の位置 `x` を、ハンドルのパラメータの向きの位置 (つまみ 1 本ぶんを 1 とする) にする。`width` は枠の幅。 */
+export const handleReading = ({ pull }: WaveHandle, x: number, width: number): number[] => [(x / width) * pull];
 
 /** 場所を CSS の百分率に。 */
 export const percent = (share: number): string => `${Math.round(share * 1_000_000) / 10_000}%`;

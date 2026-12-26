@@ -3,7 +3,8 @@ import { project, track, view } from "../test/fixtures";
 import { asset, samplerDevice } from "../test/samplerFixture";
 import type { AssetStatus } from "../types";
 import type { Checked } from "./assetCheck";
-import { assetMark, assetRequest, assetRows, IMPORT, locating, needsFile, VERIFY } from "./assets";
+import { assetMark, assetRequest, assetRows, importing, locating, needsFile, VERIFY } from "./assets";
+import { audioClip, loops } from "../test/clipFixtures";
 
 const FILES = [asset(40, "kick.wav", "aa"), asset(41, "snare.wav", "bb")] as const;
 const file = (id: number, state: AssetStatus) => ({ asset: id, file: `${id}.wav`, state, checked: "length" as const });
@@ -26,7 +27,7 @@ const CHECKED: Checked = {
 
 test("what was pressed becomes a request on the state read just before, with the path exactly as picked", () => {
   const path = "/tmp/ a.wav ";
-  expect(assetRequest(IMPORT, SEEN, path)).toEqual({ op: "asset_import", path, ...WHERE });
+  expect(assetRequest(importing(), SEEN, path)).toEqual({ op: "asset_import", path, ...WHERE });
   expect(assetRequest(locating(KICK, false), SEEN, path)).toEqual({
     op: "asset_locate",
     asset: { id: 40 },
@@ -35,7 +36,7 @@ test("what was pressed becomes a request on the state read just before, with the
   });
   expect(assetRequest(locating(SNARE, true), SEEN, path)).toMatchObject({ asset: { id: 41 }, replace: true });
   expect(assetRequest(VERIFY, SEEN, "")).toEqual({ op: "asset_verify" });
-  expect([IMPORT, locating(KICK, false), VERIFY].map((aim) => needsFile(aim))).toEqual([true, true, false]);
+  expect([importing(), locating(KICK, false), VERIFY].map((aim) => needsFile(aim))).toEqual([true, true, false]);
 });
 
 test("the rows say who uses each file, and the broken ones come first", () => {
@@ -45,7 +46,14 @@ test("the rows say who uses each file, and the broken ones come first", () => {
     [40, "あり", false],
   ]);
   expect(rows[0]?.detail).toContain("Bass");
-  expect(rows[1]?.detail).toContain("どのサンプラーも使っていない");
+  expect(rows[1]?.detail).toContain("どのサンプラーもクリップも使っていない");
+});
+
+test("a clip uses its file, too; an import can say into which slot", () => {
+  const clipped = { ...SEEN.project, tracks: [loops([audioClip({ id: 51, asset: 40 })])] };
+  expect(assetRows({ ...SEEN, project: clipped }, null).find((row) => row.asset.id === 40)?.detail).toContain("Loops");
+  const slot = { track: { id: 90 }, scene: { id: 1 } };
+  expect(assetRequest(importing(slot), SEEN, "/a.wav")).toEqual({ op: "asset_import", slot, path: "/a.wav", ...WHERE });
 });
 
 test("a checked content is said only of what was checked, and never over what is seen now", () => {

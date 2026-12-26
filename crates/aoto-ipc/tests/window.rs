@@ -38,6 +38,7 @@ const WINDOW_ONLY: &[&str] = &[
     "EQ_RESPONSE",
     "LATENCY_FRAMES",
     "SAMPLE_REGIONS",
+    "CLIP_REGIONS",
     "SAMPLE_JOIN",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。

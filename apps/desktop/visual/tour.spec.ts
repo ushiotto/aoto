@@ -117,7 +117,17 @@ for (const shot of SHOTS) {
       expect(await takeReceived(page)).toEqual([]);
     }
     if (shot.dialogs) {
-      for (const name of shot.dialogs.presses) await page.getByRole("button", { name, exact: true }).click();
+      const { presses, slot } = shot.dialogs;
+      for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
+      if (slot !== undefined) {
+        await page.locator("main.session").focus();
+        // はじめの 1 度は、左上のスロットを選ぶ。
+        const arrows = Array.from({ length: 1 + slot.right + slot.down }, (_, at) =>
+          at <= slot.right ? "ArrowRight" : "ArrowDown",
+        );
+        for (const arrow of arrows) await page.keyboard.press(arrow);
+        await expect(page.locator(".clip.selected")).toBeVisible();
+      }
       const dialog = page.getByRole("alertdialog");
       if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
       else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();

@@ -143,7 +143,7 @@ use aoto_ipc::{
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
     QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
-    SampleOutline, View,
+    SampleOutline, SlotRef, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -227,7 +227,7 @@ pub enum Error {
     #[error("there is no such job (`aoto --live show` prints the running one as \"job\"; only the last few finished ones are remembered)")]
     NoSuchJob,
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
-    #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler uses is loaded (`aoto --live show` prints its state under \"samples\")")]
+    #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
     /// 仕事を始められなかった・仕事が途中で壊れた (aoto の誤り)。何も変えていない。
     #[error("the job could not be started ({0}). Nothing was changed. Restart the app")]
@@ -880,6 +880,17 @@ impl App {
         Ok(())
     }
 
+    /// 編集 `commands` を、1 つのまとまりとして実行して、記録に書き留める (Undo の 1 段)。
+    fn edit_together(&mut self, commands: Vec<Command>) -> Result<(), Error> {
+        let launches = self.sound.launches(&self.document);
+        self.document.transact(&commands, None, None, &launches)?;
+        self.journal(&Entry::Batch {
+            commands,
+            gesture: None,
+        });
+        Ok(())
+    }
+
     /// 仕事を始められるか: 前提がいまと合っていて、ほかの仕事が進んでいないか。
     fn may_begin(&self, expected: aoto_ipc::Expected) -> Result<(), Error> {
         self.document.expect(expected)?;
@@ -919,11 +930,23 @@ impl App {
     }
 
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
-    fn import(&mut self, request: &Request, path: &Path) -> Result<Begun, Error> {
-        self.document.session().project().check_room_for_asset()?;
+    fn import(
+        &mut self,
+        request: &Request,
+        path: &Path,
+        slot: Option<SlotRef>,
+    ) -> Result<Begun, Error> {
+        let project = self.document.session().project();
+        project.check_room_for_asset()?;
+        let slot = slot.map(|SlotRef { track, scene }| project.empty_audio_slot(track, scene));
+        let slot = slot.transpose()?;
         let folder = self.asset_folder()?;
         let path = path.to_owned();
-        self.begin(request, Commit::Import, Plan::Import { folder, path })
+        self.begin(
+            request,
+            Commit::Import { slot },
+            Plan::Import { folder, path },
+        )
     }
 
     /// なくなった・書き換えられた音声ファイルを戻す仕事を始める (`replace` なら、違う中身に替える)。
@@ -1064,12 +1087,30 @@ impl App {
         self.hold_assets();
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
-            (Commit::Import, Prepared::Import(source, ready)) => {
-                self.document.session().project().check_room_for_asset()?;
+            (Commit::Import { slot }, Prepared::Import(source, ready)) => {
+                let session = self.document.session();
+                // 断るなら、ファイルを置く前に: 参照と、スロットがあればクリップの、ID が要る。
+                session.check_room_for_edit(if slot.is_some() { 2 } else { 1 })?;
+                let project = session.project();
+                project.check_room_for_asset()?;
+                let added = project.assets.len() + 1;
                 ready.commit(&self.asset_folder()?)?;
-                self.edit(Command::AssetAdd {
+                let add = Command::AssetAdd {
                     source: Box::new(source),
-                })?;
+                };
+                match slot {
+                    None => self.edit(add)?,
+                    // スロットが空のままなのは、`stop_if_overtaken` が見ている。
+                    Some((track, scene)) => self.edit_together(vec![
+                        add,
+                        Command::ClipSetAudio {
+                            track: track.into(),
+                            scene: scene.into(),
+                            asset: added.into(),
+                            name: None,
+                        },
+                    ])?,
+                }
             }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
@@ -1165,9 +1206,18 @@ impl App {
         let Some(running) = &mut self.jobs.running else {
             return;
         };
+        let project = document.session().project();
         let edited = match &running.commit {
-            Commit::Recover { replacing, .. } => document.session().revision() != *replacing,
-            _ => false,
+            Commit::Recover { replacing, .. } => {
+                (document.session().revision() != *replacing).then_some(Stopped::Edited)
+            }
+            Commit::Import {
+                slot: Some((track, scene)),
+            } => {
+                let empty = project.empty_audio_slot((*track).into(), (*scene).into());
+                empty.is_err().then_some(Stopped::SlotLost)
+            }
+            _ => None,
         };
         let why = if quitting {
             Stopped::Quitting
@@ -1175,8 +1225,8 @@ impl App {
             Stopped::Replaced
         } else if document.path() != running.path.as_deref() {
             Stopped::Moved
-        } else if edited {
-            Stopped::Edited
+        } else if let Some(why) = edited {
+            why
         } else {
             return;
         };
@@ -1437,8 +1487,14 @@ impl App {
                 begun = self.verify(request)?;
             }
             Request::SampleOutline { asset } => {
-                let asset = self.document.session().project().asset(*asset)?;
-                let sound = self.document.samples().get(&asset.source);
+                let project = self.document.session().project();
+                let asset = project.asset(*asset)?;
+                // 読み込んだ音は中身で引く。同じ中身の別のファイルが鳴っていても、使っていないファイルの絵は返さない。
+                let used = project
+                    .tracks
+                    .iter()
+                    .any(|track| track.sounds().any(|id| id == asset.id));
+                let sound = self.document.samples().get(&asset.source).filter(|_| used);
                 let sound = sound.ok_or(Error::NoOutline(asset.id))?;
                 let outline = SampleOutline {
                     asset: asset.id,
@@ -1466,9 +1522,13 @@ impl App {
                 self.may_begin(*expected)?;
                 begun = self.collect(request, folder)?;
             }
-            Request::AssetImport { path, expected } => {
+            Request::AssetImport {
+                path,
+                slot,
+                expected,
+            } => {
                 self.may_begin(*expected)?;
-                begun = self.import(request, path)?;
+                begun = self.import(request, path, *slot)?;
             }
             Request::AssetLocate {
                 asset,

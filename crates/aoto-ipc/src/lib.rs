@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{
     AssetId, AssetRef, Command, CommandClass, Identity, MapTargetRef, Project, ProjectView,
-    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
+    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneRef, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +73,15 @@ pub use server::{serve, serve_with, Reply, Server};
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// クライアントが、版を交わす 1 行への答えとして読む長さの上限。これより長い 1 行は、版の答えではない。
 const GREETING_BYTES: usize = 4096;
+
+/// スロットの指し方: トラックと、シーン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct SlotRef {
+    pub track: TrackRef,
+    pub scene: SceneRef,
+}
 
 /// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
 ///
@@ -175,8 +184,15 @@ pub enum Request {
     },
     /// 音声ファイル (WAV) を取り込む: 確かめて、プロジェクトの隣のフォルダに写し終えてから、参照を足す (`asset_add`。Undo できる)。
     /// どこで失敗しても、プロジェクトは変わらない。まだ保存していないプロジェクトのファイルは、最初の保存が持っていく。
+    ///
+    /// `slot` があれば、足した音声ファイルを鳴らすクリップを、その空のスロットに置く (`clip_set_audio`)。参照とクリップは 1 つの
+    /// 編集で、Undo 1 回で両方が戻る。スロットがオーディオトラックの空のものでなければ、写す前に断る。写しているあいだに、
+    /// ほかのクリップが入った・スロットがなくなったら、そこでやめる (何も足さず、入っているクリップに触らない)。
     AssetImport {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        slot: Option<SlotRef>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -1120,7 +1136,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

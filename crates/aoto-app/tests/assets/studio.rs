@@ -12,7 +12,7 @@ use aoto_app::{App, Work, Worker};
 use aoto_core::{Command, Session};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
-use aoto_ipc::{AssetReport, AssetStatus, Expected, Request, View};
+use aoto_ipc::{AssetReport, AssetStatus, Expected, Request, SlotRef, View};
 
 pub const ANY: Expected = Expected::NOTHING;
 
@@ -109,6 +109,19 @@ pub fn run(app: &mut App, request: &Request) -> View {
 pub fn import(path: PathBuf) -> Request {
     Request::AssetImport {
         path,
+        slot: None,
+        expected: ANY,
+    }
+}
+
+/// `path` を取り込んで、`track` の `scene` に置く。
+pub fn import_to(path: PathBuf, track: usize, scene: usize) -> Request {
+    Request::AssetImport {
+        path,
+        slot: Some(SlotRef {
+            track: track.into(),
+            scene: scene.into(),
+        }),
         expected: ANY,
     }
 }

@@ -1,6 +1,6 @@
 // アプリに送る依頼の組み立て。画面からの依頼には、必ず「見ていた文書と revision」を添える。
 import type { DocumentId, Expected, FileIdentity, Request, Revision, View } from "../types";
-import type { ScreenCommand } from "./action";
+import type { SentCommand } from "./action";
 
 /** 画面が見ていた文書と、その revision。依頼の前提になる。 */
 export interface Believed {
@@ -57,9 +57,9 @@ export const SHOW: OutsideRequest = { op: "show" };
 /**
  * 1 回の操作の依頼。Command が 1 つならふつうの依頼、2 つ以上 (EQ のハンドルの周波数とゲイン) なら、まとめて 1 つの依頼に
  * する: どちらかだけが通ることも、Undo が 2 回になることもない。`gesture` は、つまみを続けて動かしたときの合言葉
- * (src/logic/gesture.ts)。画面が送る Command は、対象を ID で指すものだけ ({@link ScreenCommand})。
+ * (src/logic/gesture.ts)。画面が送る Command は、対象を ID で指すものだけ ({@link SentCommand})。
  */
-export function commandsRequest(commands: readonly ScreenCommand[], believed: Believed, gesture?: string): Request {
+export function commandsRequest(commands: readonly SentCommand[], believed: Believed, gesture?: string): Request {
   const [command, ...others] = commands;
   const request: Request =
     command !== undefined && others.length === 0
