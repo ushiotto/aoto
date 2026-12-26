@@ -28,6 +28,9 @@ use super::sampler::{Patch, Sampler};
 use super::source::Tuning;
 use crate::chain::Frame;
 
+/// 混ぜるときに、1 度に計算するフレーム数。
+const MIXED_AT_ONCE: usize = 64;
+
 /// いま鳴っている音から、新しい音へ移る途中。
 #[derive(Debug, Clone, Copy)]
 struct Mix {
@@ -221,19 +224,23 @@ impl Reel {
             let now = self.now.as_mut();
             return now.map_or(0, |voice| voice.render(None, out));
         };
-        let mut lived = 0;
-        for (count, [l, r]) in out.iter_mut().enumerate() {
-            let old = mix.tick();
-            for (voice, weight) in [(&mut self.now, 1.0 - old), (&mut self.old, old)] {
-                let mut one = [[0.0; 2]];
-                let sounded = voice.as_mut().map_or(0, |own| own.render(None, &mut one));
+        let (mut at, mut lived) = (0, 0);
+        for part in out.chunks_mut(MIXED_AT_ONCE) {
+            let mut heard = [[[0.0; 2]; MIXED_AT_ONCE]; 2];
+            let [now, old] = &mut heard;
+            for (voice, own) in [(&mut self.now, &mut *now), (&mut self.old, &mut *old)] {
+                let own = own.get_mut(..part.len()).unwrap_or_default();
+                let sounded = voice.as_mut().map_or(0, |voice| voice.render(None, own));
                 if sounded > 0 {
-                    let [[left, right]] = one;
-                    *l += left * weight;
-                    *r += right * weight;
-                    lived = count + 1;
+                    lived = lived.max(at + sounded);
                 }
             }
+            for (([l, r], now), old) in part.iter_mut().zip(now).zip(old) {
+                let fading = mix.tick();
+                *l += now[0] * (1.0 - fading) + old[0] * fading;
+                *r += now[1] * (1.0 - fading) + old[1] * fading;
+            }
+            at += part.len();
         }
         self.mix = (mix.left() > 0).then_some(mix);
         if self.mix.is_none() {

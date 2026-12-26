@@ -811,6 +811,34 @@ fn an_idle_clip_over_the_budget_recovers_and_survives_a_removal() {
     assert_eq!(desk.first("hat.wav"), Some(value(2)));
 }
 
+/// 読みはじめてから、読む前にファイルが消えて、また戻ったら: ないと言ったあと、次の依頼で読み直す (確かめ直しを頼まなくても)。
+/// サンプラーの音でも、クリップと上限を分け合っていても。
+#[test]
+fn a_file_that_vanishes_while_it_is_read_and_returns_is_read_again() {
+    let mut desk = Desk::with_song_within("vanishing", 3, 2 * aoto_pcm::resident_bytes(50, 1));
+    for command in loops() {
+        desk.edit(command);
+    }
+    desk.choose(3, 3);
+    desk.choose(3, 1);
+    desk.edit(Command::Undo);
+    desk.edit(place(4, 1, 1));
+    desk.finish();
+    desk.choose(1, 1);
+    // 音を使うトラックの順は、1 (kick)、3 (snare)、4 (kick)。
+    let snare = desk.stored("snare.wav");
+    std::fs::remove_file(&snare).expect("remove");
+    let failed = desk.finish();
+    let (ready, loading) = (SampleStatus::Ready, SampleStatus::Loading);
+    assert_eq!(status(&failed), [loading, SampleStatus::Missing]);
+
+    // 次の音 (kick) を読んでいるあいだに戻る。ないところは、アプリは見ていない。
+    std::fs::copy(desk.workspace.at("snare.wav"), &snare).expect("copy");
+    desk.run(&Request::Show);
+    assert_eq!(status(&desk.settle()), [ready, ready]);
+    assert_eq!(desk.first("snare.wav"), Some(value(3)));
+}
+
 /// 読みかけのまま別の文書を開いても、前の文書の音は、新しい文書に渡らない。前の文書を開き直せば、また読む。
 #[test]
 fn a_document_swapped_in_the_middle_of_a_load_never_gets_the_other_ones_sound() {

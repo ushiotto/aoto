@@ -347,7 +347,11 @@ impl Library {
         failed.is_none_or(|failed| failed.may_pass(&self.shelf, place))
     }
 
-    fn fail(&mut self, key: SoundKey, why: Unloaded, place: Place) {
+    /// `place` は、読みはじめたときの見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。
+    fn fail(&mut self, key: SoundKey, why: Unloaded, mut place: Place) {
+        if why == Unloaded::Missing {
+            place.seen = AssetCheck::Missing;
+        }
         let held = (why == Unloaded::NoMemory).then(|| self.shelf.bytes());
         self.failed.insert(key, Failed { why, place, held });
     }
