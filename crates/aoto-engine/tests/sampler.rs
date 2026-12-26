@@ -1011,6 +1011,33 @@ fn a_note_entered_after_minutes_reads_the_right_frame() {
     }
 }
 
+/// いちばん速い読み方と、いちばん遅いテンポのいちばん長いノートの奥からでも、位置の計算はあふれない。鳴りきった音は鳴らない。
+#[test]
+fn a_position_at_the_limits_never_overflows() {
+    for (rate, key, looped) in [(8_000, 127, false), (8_000, 127, true), (192_000, 0, true)] {
+        let mut studio = Studio::playing(
+            sound(192_000, &[vec![0.5; 4_000]]),
+            1_024.0,
+            &[(key, 0.0, 1_024.0, 127)],
+        );
+        studio.set(ParamId::SmpRoot, if key == 0 { 127.0 } else { 0.0 });
+        if looped {
+            studio.set(ParamId::SmpLoop, ON);
+        }
+        studio.run(&[Command::TempoSet { bpm: 20.0 }]);
+        let mut engine = Engine::new(rate);
+        let mut out = render(&mut engine, &studio.plan_at(rate), 1_000);
+        studio.run(&[Command::TransportSeek {
+            position: aoto_core::SongPosition::from(1_023.0),
+        }]);
+        out.extend(render(&mut engine, &studio.plan_at(rate), 1_000));
+        let peak = out.iter().map(|frame| frame[0].abs()).fold(0.0, f32::max);
+        // 頭出しで、前の音の消え際 (0.5) と新しい音 (0.5) が重なる。
+        assert!(peak < 1.1, "{rate} {key} {looped}: {peak}");
+        assert_eq!(engine.census().sounding > 0, looped, "{rate} {key}");
+    }
+}
+
 /// 秒単位のリリースも、決めた長さで、指数の形のまま消える。
 #[test]
 fn a_release_of_seconds_lasts_as_long_as_it_says() {

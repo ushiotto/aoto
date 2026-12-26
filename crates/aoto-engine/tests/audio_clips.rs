@@ -476,9 +476,19 @@ fn no_seam_clicks() {
     assert!(out[17_000..].iter().all(|frame| *frame == [0.0; 2]));
 }
 
-/// クリップを替えると、新しいクリップは境界のフレームちょうどから鳴り、前のクリップは 5 ms で消える。
+/// 交代の `n` フレームめ (長さ `over`) での、新しい音の重み。
+fn share(n: usize, over: usize) -> f64 {
+    let left = 1.0 - (n + 1) as f64 / (over + 1) as f64;
+    if n < over {
+        1.0 - left * left
+    } else {
+        1.0
+    }
+}
+
+/// クリップを替えると、新しいクリップは境界のフレームちょうどから鳴る。はじめの 1 ms は、足して 1 になる重みで、前のクリップと混ざる。
 #[test]
-fn a_swap_starts_the_new_clip_on_the_frame_and_fades_the_old_one() {
+fn a_swap_mixes_the_two_clips_from_the_exact_frame() {
     let next = noise(4, 30_000);
     let mut studio = steady(4.0);
     place(&mut studio, mono(next.clone()), 2);
@@ -489,20 +499,61 @@ fn a_swap_starts_the_new_clip_on_the_frame_and_fades_the_old_one() {
     let _ = render(&mut engine, &studio.plan(), 20_000);
     studio.run(&[launch(2)]);
     let out = render(&mut engine, &studio.plan(), 20_000);
-    for (n, frame) in out.iter().enumerate().take(4_000) {
-        assert!((f64::from(frame[0]) - wave(0.002, (20_000 + n) as f64)).abs() < 1e-5);
+    for (n, frame) in out.iter().enumerate().take(4_048) {
+        let old = wave(0.002, (20_000 + n) as f64);
+        let expected = match n.checked_sub(4_000) {
+            None => old,
+            Some(n) => next[n] * share(n, 48) + old * (1.0 - share(n, 48)),
+        };
+        let heard = f64::from(frame[0]);
+        assert!(
+            (heard - expected).abs() < 1e-5,
+            "frame {n}: {heard} {expected}"
+        );
     }
-    let fading: Vec<f64> = (0..400)
-        .map(|n| f64::from(out[4_000 + n][0]) - next[n])
-        .collect();
-    assert!(steepest(&fading) < 0.02, "{}", steepest(&fading));
-    assert!(
-        fading[241..].iter().all(|x| x.abs() < 1e-7),
-        "5 ms で消える"
-    );
-    for n in 250..15_000 {
+    for n in 48..15_000 {
         assert_eq!(out[4_000 + n], [stored(next[n]); 2]);
     }
+}
+
+/// 境界ちょうどの打音: 前の音がなければ、録音のまま。前の音が鳴っていれば、大きいほうを超えずに混ざり、1 ms あとからは録音のまま。
+/// 前の音がちょうど鳴り終わるループでは、周の頭の打音も録音のまま。
+#[test]
+fn a_hit_on_the_boundary_keeps_its_attack_when_nothing_else_sounds() {
+    // 1 フレームめから最大の、減っていく打音。
+    let hit = |frames: usize| -> Vec<f64> {
+        (0..frames)
+            .map(|n| 0.9 * (-(n as f64) / 2_000.0).exp())
+            .collect()
+    };
+    let mut first = with_clip(mono(hit(24_000)), 1.0);
+    first.run(&[launch(1)]);
+    let out = play(&first, 60_000);
+    for n in 0..20_000 {
+        let expected = [stored(hit(24_000)[n]); 2];
+        assert_eq!(out[n], expected, "first {n}");
+        assert_eq!(out[24_000 + n], expected, "next lap {n}");
+    }
+
+    let mut studio = with_clip(mono(vec![-0.5; 96_000]), 4.0);
+    place(&mut studio, mono(hit(24_000)), 2);
+    let quantize = LaunchQuantize::Quarter;
+    studio.run(&[Command::LaunchSetQuantize { quantize }, launch(1)]);
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 23_990);
+    studio.run(&[launch(2)]);
+    let out = left(&render(&mut engine, &studio.plan(), 1_000));
+    // 段差は、前の音から新しい音までの 1.4 を 1 ms で渡るときの、いちばん急なところ。
+    let (step, peak) = (steepest(&out), out.iter().copied().fold(0.0, f64::max));
+    assert!(step < 1.4 * 2.0 / 48.0, "{step}");
+    assert!(peak > 0.85 && peak <= 0.9, "{peak}");
+    let energy = |samples: &[f64]| samples.iter().map(|x| x * x).sum::<f64>();
+    let weighted: Vec<f64> = (0..48).map(|n| hit(48)[n] * share(n, 48)).collect();
+    let lost = 10.0 * (energy(&weighted) / energy(&hit(48))).log10();
+    assert!(
+        (-3.0..-2.0).contains(&lost),
+        "はじめの 1 ms だけが {lost} dB"
+    );
 }
 
 /// フォローアクションとシーンの起動でも、頭からちょうど鳴る。
@@ -662,9 +713,13 @@ fn a_sound_that_arrives_late_joins_in_place() {
     assert!(missing[250..].iter().all(|frame| *frame == [0.0; 2]));
     studio.put(content, mono(file.clone()));
     let out = render(&mut engine, &studio.plan(), 10_000);
-    assert_eq!(out[0], [0.0; 2], "立ち上げる");
-    for n in 48..10_000 {
-        assert_eq!(out[n], [stored(file[6_000 + n]); 2], "frame {n}");
+    for n in 0..10_000 {
+        let expected = file[6_000 + n] * share(n, 48);
+        let heard = f64::from(out[n][0]);
+        assert!(
+            (heard - expected).abs() < 1e-7,
+            "frame {n}: {heard} {expected}"
+        );
     }
 }
 
@@ -897,6 +952,388 @@ fn the_sound_waits_for_a_slower_track() {
     assert!(out[..late].iter().all(|frame| *frame == [0.0; 2]));
     for n in 0..15_000 {
         assert_eq!(out[late + n], [stored(file[n]); 2]);
+    }
+}
+
+/// どのフレームも同じ値 (0.5) の音。重みの和が 1 なら、混ぜても 0.5 のまま。
+fn flat(frames: usize) -> Pcm {
+    mono(vec![0.5; frames])
+}
+
+/// 頭出しで、ずっと前に鳴り終わったところへ行ってから区間を広げても、位置の計算があふれない。いちばん速く、いちばん長く、
+/// いちばん遅いテンポでも。
+#[test]
+fn a_position_far_past_the_end_never_overflows() {
+    let mut studio = with_clip(sound(192_000, &[noise(20, 96_000)]), 1_024.0);
+    studio.run(&[
+        Command::TempoSet { bpm: 60.0 },
+        region(4_096, 96_000),
+        sound_of(ClipParam::Transpose, 48.0),
+        launch(1),
+    ]);
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 1_000);
+    studio.run(&[seek(33_554_424.0 / 48_000.0)]);
+    let _ = render(&mut engine, &studio.plan(), 100);
+    studio.run(&[region(0, 96_000)]);
+    let out = render(&mut engine, &studio.plan(), 1_000);
+    assert!(out.iter().all(|frame| *frame == [0.0; 2]));
+}
+
+/// ループの頭までより長いフェードインは、折り返しても続く。途中から鳴らしても、同じ大きさになる。
+#[test]
+fn a_fade_in_goes_on_through_the_turn_of_a_loop() {
+    let mut studio = with_clip(flat(24_000), 4.0);
+    studio.run(&around(500, 1_000));
+    studio.run(&[sound_of(ClipParam::FadeInMs, 100.0), launch(1)]);
+    let through = play(&studio, 8_000);
+    for (n, frame) in through.iter().enumerate() {
+        let expected = 0.5 * (n as f64 / 4_800.0).min(1.0);
+        let heard = f64::from(frame[0]);
+        assert!(
+            (heard - expected).abs() < 1e-6,
+            "frame {n}: {heard} {expected}"
+        );
+    }
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 100);
+    studio.run(&[seek(3_000.0 / 24_000.0)]);
+    let sought = render(&mut engine, &studio.plan(), 4_000);
+    for n in 60..4_000 {
+        let (a, b) = (sought[n][0], through[3_000 + n][0]);
+        assert!((a - b).abs() < 1e-6, "frame {n}: {a} {b}");
+    }
+}
+
+/// 同じ値の音どうしの交代は、大きさを変えない: 別のクリップ、同じクリップの起動し直し、周の終わり、頭出し、差し替え、編集。
+#[test]
+fn a_change_of_sound_keeps_the_level() {
+    let level = |name: &str, out: &[[f32; 2]]| {
+        for (n, frame) in out.iter().enumerate() {
+            let heard = frame[0];
+            assert!((heard - 0.5).abs() < 1e-6, "{name} {n}: {heard}");
+        }
+    };
+    let quarter = Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::Quarter,
+    };
+    let start = |beats| {
+        let mut studio = with_clip(flat(96_000), beats);
+        place(&mut studio, flat(90_000), 2);
+        studio.run(&[quarter.clone(), launch(1)]);
+        let mut engine = Engine::new(SR);
+        let out = render(&mut engine, &studio.plan(), 20_000);
+        level("first", &out);
+        (studio, engine)
+    };
+    let changes = [
+        ("another clip", vec![launch(2)]),
+        ("the same clip again", vec![launch(1)]),
+        ("a seek", vec![seek(1.7)]),
+        ("another region", vec![region(100, 95_000)]),
+        ("a start in the middle", vec![begin(300), launch(1)]),
+    ];
+    for (name, commands) in changes {
+        let (mut studio, mut engine) = start(4.0);
+        studio.run(&commands);
+        level(name, &render(&mut engine, &studio.plan(), 40_000));
+    }
+    let (studio, mut engine) = start(1.0);
+    level("laps", &render(&mut engine, &studio.plan(), 100_000));
+}
+
+/// 小さくする編集を、1 ms より短い間隔で続けても、大きくなることはない。
+#[test]
+fn quieter_and_quieter_edits_never_get_louder() {
+    for gap in [1usize, 7, 12, 24, 47, 48, 49] {
+        let mut studio = with_clip(flat(96_000), 4.0);
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        let mut out = render(&mut engine, &studio.plan(), 1_000);
+        for step in 1..40u8 {
+            studio.run(&[sound_of(ClipParam::GainDb, -0.01 * f32::from(step))]);
+            out.extend(render(&mut engine, &studio.plan(), gap));
+        }
+        out.extend(render(&mut engine, &studio.plan(), 200));
+        for (n, pair) in left(&out).windows(2).enumerate() {
+            assert!(pair[1] <= pair[0] + 1e-7, "gap {gap} frame {n}: {pair:?}");
+        }
+        let last = 0.5 * 10f64.powf(-0.39 / 20.0);
+        assert!(
+            (left(&out)[out.len() - 1] - last).abs() < 1e-6,
+            "最後の設定に着く"
+        );
+    }
+}
+
+/// 周がいくら短くても、1 本のトラックで計算するのは、新しい音と、消えていく音の 2 つまで。足し合わさって大きくもならない。
+#[test]
+fn laps_shorter_than_a_crossfade_never_pile_up() {
+    for (bpm, transpose) in [(400.0, 0.0), (999.0, 48.0), (999.0, -48.0)] {
+        let mut studio = with_clip(flat(96_000), 1.0 / 480.0);
+        studio.run(&[
+            Command::TempoSet { bpm },
+            sound_of(ClipParam::Transpose, transpose),
+            launch(1),
+        ]);
+        let mut engine = Engine::new(SR);
+        let _ = render(&mut engine, &studio.plan(), 1_000);
+        for _ in 0..500 {
+            let frame = render(&mut engine, &studio.plan(), 1)[0];
+            // ±48 半音では、ファイルの頭の近くの補間が、わずかに波打つ。
+            assert!(frame[0] < 0.52, "{bpm} {transpose}: {frame:?}");
+            if transpose == 0.0 {
+                assert!((frame[0] - 0.5).abs() < 1e-6, "{frame:?}");
+            }
+            let visits = engine.work().voice_visits;
+            assert!(visits <= 3, "{bpm} {transpose}: {visits}");
+        }
+        assert_eq!(engine.census().sounding, 1);
+        assert_eq!(engine.census().fading, 0);
+    }
+}
+
+/// フレーム `n` の値が `n` の音 (32-bit float で、ちょうど)。どのフレームを読んだかが、そのまま分かる。
+fn numbered(frames: usize) -> Pcm {
+    mono((0..frames).map(|n| n as f64).collect())
+}
+
+/// `out` の `from` フレームめから先が、ファイルの `first` フレームめから 1 つずつ進む。
+fn counts_from(name: &str, out: &[[f32; 2]], from: usize, first: usize) {
+    for (n, frame) in out.iter().enumerate().skip(from) {
+        let expected = [stored((first + n) as f64); 2];
+        assert_eq!(*frame, expected, "{name}: frame {n}");
+    }
+}
+
+/// 起動し直し、止めて続きから、テンポを変えてからの頭出し、自分へのフォローアクションでも、読むフレームは定義どおり。
+#[test]
+fn every_way_back_into_a_clip_reads_the_right_frame() {
+    let fresh = || {
+        let mut studio = with_clip(numbered(96_000), 4.0);
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        let out = render(&mut engine, &studio.plan(), 10_000);
+        counts_from("first", &out, 0, 0);
+        (studio, engine)
+    };
+    let (mut studio, mut engine) = fresh();
+    studio.run(&[
+        Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::Quarter,
+        },
+        launch(1),
+    ]);
+    let out = render(&mut engine, &studio.plan(), 30_000);
+    counts_from("before the boundary", &out[..14_000], 0, 10_000);
+    counts_from("again", &out[14_000..], 48, 0);
+
+    let (mut studio, mut engine) = fresh();
+    studio.run(&[Command::TransportStop]);
+    let out = render(&mut engine, &studio.plan(), 1_000);
+    assert!(out[250..].iter().all(|frame| *frame == [0.0; 2]));
+    studio.run(&[Command::TransportStart]);
+    let out = render(&mut engine, &studio.plan(), 5_000);
+    let first = out[100][0];
+    assert_eq!(first.fract(), 0.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "整数"
+    )]
+    let first = first as usize - 100;
+    assert!(first == 0 || first == 10_000, "頭からか、続きから: {first}");
+    counts_from("resumed", &out, 48, first);
+
+    let (mut studio, mut engine) = fresh();
+    studio.run(&[Command::TempoSet { bpm: 60.0 }, seek(1.25)]);
+    let out = render(&mut engine, &studio.plan(), 5_000);
+    counts_from("another tempo", &out, 48, 60_000);
+
+    let mut studio = with_clip(numbered(96_000), 4.0);
+    studio.run(&[
+        Command::ClipSetFollow {
+            track: TRACK.into(),
+            scene: at(1),
+            count: 1,
+            unit: FollowUnit::Beats,
+            a: FollowDeed::Again,
+            chance_a: 100,
+            b: FollowDeed::Nothing,
+            chance_b: 0,
+        },
+        launch(1),
+    ]);
+    let out = play(&studio, 70_000);
+    counts_from("follow", &out[24_000..48_000], 48, 0);
+    counts_from("follow twice", &out[48_000..], 48, 0);
+}
+
+/// 境界の前に押して、境界のあとに届いたパッドは、境界から鳴っていたのと同じフレームを読む。
+#[test]
+fn a_late_press_reads_the_frame_it_would_have_reached() {
+    let time = |frame: u64| 7_000_000_000 + frame * 1_000_000_000 / u64::from(SR);
+    let mut studio = with_clip(numbered(96_000), 4.0);
+    studio.run(&[
+        Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::Quarter,
+        },
+        Command::TransportStart,
+    ]);
+    let mut engine = Engine::new(SR);
+    let mut frame = 0;
+    let mut hear = |studio: &Studio, frames: usize| {
+        let mut out = vec![0.0; frames * STEREO];
+        engine.hear_at(Some(time(frame)));
+        engine.render_live(&studio.plan(), &[], &mut out);
+        frame += frames as u64;
+        out.as_chunks::<STEREO>().0.to_vec()
+    };
+    let _ = hear(&studio, 24_480);
+    studio
+        .session
+        .press(&launch(1), time(23_760))
+        .expect("press");
+    counts_from("late", &hear(&studio, 5_000), 48, 480);
+}
+
+/// 高さの両端と、違うレートのファイル。まっすぐ増える音なら、補間しても、位置そのものが聞こえる。
+#[test]
+fn the_ends_of_the_pitch_read_the_right_places() {
+    for file_rate in [8_000u32, 44_100, 48_000, 192_000] {
+        for semitones in [-48.0f32, 48.0] {
+            let slope = (0..400_000).map(|n| f64::from(n) / 1_000.0).collect();
+            let mut studio = with_clip(sound(file_rate, &[slope]), 16.0);
+            studio.run(&[sound_of(ClipParam::Transpose, semitones), launch(1)]);
+            let speed = f64::from(file_rate) / f64::from(SR) * (f64::from(semitones) / 12.0).exp2();
+            let out = play(&studio, 6_000);
+            let mut checked = 0;
+            for (n, frame) in out.iter().enumerate().skip(1_000) {
+                let place = n as f64 * speed;
+                if (2_000.0..390_000.0).contains(&place) || (speed < 1.0 && place > 40.0) {
+                    let heard = f64::from(frame[0]) * 1_000.0;
+                    let off = (heard - place).abs();
+                    assert!(
+                        off < 0.5 + place * 1e-3,
+                        "{file_rate} {semitones} {n}: {off}"
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(checked > 300, "{file_rate} {semitones}: {checked}");
+        }
+    }
+}
+
+/// 数フレームのループを何周しても、つなぎめのクロスフェードの長さの設定にかかわらず、広げたファイルと同じ音。
+#[test]
+fn a_tiny_loop_keeps_turning_with_any_crossfade() {
+    for (from, to) in [(100u64, 101u64), (100, 102), (100, 105)] {
+        for fade in [0.0f32, 10.0, 50.0] {
+            let mut studio = with_clip(flat(24_000), 4.0);
+            studio.run(&around(from, to));
+            studio.run(&[sound_of(ClipParam::LoopFadeMs, fade), launch(1)]);
+            for (n, frame) in play(&studio, 20_000).iter().enumerate() {
+                let off = (frame[0] - 0.5).abs();
+                assert!(off < 1e-6, "{from}..{to} {fade} {n}: {}", frame[0]);
+            }
+        }
+    }
+}
+
+/// 区間より長いフェードは、区間の長さまで。頭と終わりの両方が重なっても、式のとおり。
+#[test]
+fn fades_longer_than_a_region_are_cut_to_it() {
+    let mut studio = with_clip(flat(24_000), 4.0);
+    studio.run(&[
+        region(1_000, 1_480),
+        sound_of(ClipParam::FadeInMs, 100.0),
+        sound_of(ClipParam::FadeOutMs, 100.0),
+        launch(1),
+    ]);
+    let out = play(&studio, 1_000);
+    for (n, frame) in out.iter().enumerate() {
+        let part = n as f64 / 480.0;
+        let expected = 0.5 * part * (1.0 - part).max(0.0);
+        let heard = f64::from(frame[0]);
+        assert!((heard - expected).abs() < 1.1e-3, "{n}: {heard} {expected}");
+    }
+}
+
+/// 位置の計算の限界。
+#[derive(Debug, Clone)]
+struct Extreme {
+    rate: u32,
+    file_rate: u32,
+    transpose: f32,
+    bpm: f64,
+    beats: f64,
+    looped: bool,
+    from: u64,
+    long: u64,
+    /// 頭出しの位置と、そのあとの編集。
+    moves: Vec<(f64, u64, u64, f32)>,
+}
+
+fn extreme() -> impl Strategy<Value = Extreme> {
+    let edge = |low: f64, high: f64| prop_oneof![Just(low), Just(high), low..=high];
+    let pitch = || prop_oneof![Just(-48.0f32), Just(48.0f32), -48.0f32..48.0];
+    let moves = (edge(0.0, 4_000_000.0), 0u64..4_000, 1u64..4_000, pitch());
+    (
+        prop::sample::select(vec![44_100u32, 48_000, 192_000]),
+        prop::sample::select(vec![8_000u32, 48_000, 192_000]),
+        pitch(),
+        edge(20.0, 999.0),
+        edge(1.0 / 480.0, 1_024.0),
+        any::<bool>(),
+        (0u64..4_000, 1u64..4_000),
+        prop::collection::vec(moves, 1..5),
+    )
+        .prop_map(
+            |(rate, file_rate, transpose, bpm, beats, looped, (from, long), moves)| Extreme {
+                rate,
+                file_rate,
+                transpose,
+                bpm,
+                beats,
+                looped,
+                from,
+                long,
+                moves,
+            },
+        )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(200))]
+
+    /// テンポ・長さ・高さ・レート・頭出しの限界でも、あふれず (デバッグビルドでは落ちる)、音の大きさも、計算する音の数も、決まった
+    /// ところまで。
+    #[test]
+    fn nothing_overflows_at_the_limits(case in extreme()) {
+        let mut studio = with_clip(sound(case.file_rate, &[noise(3, 8_000)]), case.beats);
+        studio.run(&[
+            Command::TempoSet { bpm: case.bpm },
+            region(case.from, case.from + case.long),
+            sound_of(ClipParam::Transpose, case.transpose),
+        ]);
+        if case.looped {
+            studio.run(&around(case.from, case.from + case.long));
+        }
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(case.rate);
+        let mut out = render(&mut engine, &studio.plan_at(case.rate), 300);
+        for (beats, from, long, transpose) in case.moves {
+            // 頭出しの上限を超えるものは、断られる (何も変わらない)。
+            let _ = studio.session.dispatch(&seek(beats));
+            out.extend(render(&mut engine, &studio.plan_at(case.rate), 100));
+            studio.run(&[region(from, from + long), sound_of(ClipParam::Transpose, transpose)]);
+            out.extend(render(&mut engine, &studio.plan_at(case.rate), 100));
+        }
+        for frame in out {
+            prop_assert!(frame[0].abs() < 1.5, "{frame:?}");
+        }
+        prop_assert!(engine.census().sounding + engine.census().fading <= 1);
     }
 }
 

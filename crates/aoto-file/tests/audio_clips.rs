@@ -246,3 +246,48 @@ fn a_change_that_puts_the_wrong_kind_into_a_slot_is_refused() {
         assert_eq!(result.is_ok(), opens, "track {track}: {result:?}");
     }
 }
+
+/// 版 16 になかった役割は、JSON でどう書いてあっても (serde が同じ値として読む形でも) 断る。履歴でも、ほかの種類の名前でも。
+#[test]
+fn no_other_spelling_of_a_new_role_gets_past_the_version() {
+    let mut file: Value = serde_json::from_str(&fixture(BEFORE, "early")).expect("json");
+    assert!(open(&file).is_ok());
+    file["payload"]["history"] = json!({"base": 1, "undo": [], "redo": [], "next_position": 2});
+    file["payload"]["project"]["scenes"] = json!([]);
+    let track = &mut file["payload"]["project"]["tracks"][0];
+    track["clips"] = json!([]);
+    let mut bare = track.clone();
+    bare["devices"] = json!([]);
+    let track = track.clone();
+    file["payload"]["project"]["tracks"] = json!([track]);
+    for role in [json!("audio"), json!({"audio": null})] {
+        for version in [BEFORE, CLIPS] {
+            let mut now = file.clone();
+            now["version"] = json!(version);
+            now["payload"]["project"]["tracks"][0] = bare.clone();
+            now["payload"]["project"]["tracks"][0]["role"] = role.clone();
+            let plain = role == "audio" && version == CLIPS;
+            assert_eq!(open(&now).is_ok(), plain, "{version} {role}");
+
+            let mut undone = file.clone();
+            undone["version"] = json!(version);
+            let mut gone = bare.clone();
+            gone["id"] = json!(900);
+            gone["role"] = role.clone();
+            undone["payload"]["next_id"] = json!(1_000);
+            undone["payload"]["history"] = json!({"base": 1, "undo": [], "next_position": 3,
+            "redo": [{"position": 2, "changes": [
+                {"type": "track_added", "track": 2, "value": gone}
+            ]}]});
+            let result = open(&undone).map(|_| ());
+            assert_eq!(
+                result.is_ok(),
+                plain,
+                "history {version} {role}: {result:?}"
+            );
+        }
+    }
+    // ほかの名前も、書き方は 1 つ。
+    file["payload"]["project"]["tracks"][0]["role"] = json!({"track": null});
+    assert!(open(&file).is_err());
+}

@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::MAX_ASSET_BYTES;
 use crate::command::CommandError;
-use crate::ids::AssetId;
+use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
-use crate::project::{SameBits, MAX_CLIP_BEATS};
+use crate::project::{ClipContent, Project, SameBits, MAX_CLIP_BEATS};
 use crate::AssetSource;
 
 /// 区間の端に書けるフレーム番号の上限 (いちばん大きいアセットに入る、いちばん多いフレーム)。
@@ -150,6 +150,22 @@ impl AudioClip {
         })
     }
 
+    /// 頭から 1 度鳴らしきるのにかかる長さ (拍)。くり返すか、何も鳴らなければ `None`。
+    fn beats(&self, source: &AssetSource, bpm: f64) -> Option<f64> {
+        let spans = self.spans(source.frames)?;
+        if spans.repeated.is_some() {
+            return None;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "アセットのフレーム数は 2^53 よりずっと小さい"
+        )]
+        let frames = (spans.region.end - spans.start) as f64;
+        let semitones = f64::from(self.transpose) + f64::from(self.fine) / 100.0;
+        let seconds = frames / f64::from(source.sample_rate) / (semitones / 12.0).exp2();
+        Some(seconds * bpm / 60.0)
+    }
+
     #[must_use]
     pub const fn get(&self, param: ClipParam) -> f32 {
         match param {
@@ -224,8 +240,9 @@ pub(crate) fn check_start_frame(start: u64, frames: u64) -> Result<(), CommandEr
     )))
 }
 
-/// `source` を `bpm` で 1 度鳴らしきる長さ (拍)。整数の拍に切り上げる: 拍に合わせて作られたループなら、ちょうどその拍数になる
-/// (わずかな端数では、1 拍ぶん長くしない)。
+/// `source` を `bpm` で 1 度鳴らしきる長さ (拍)。整数の拍に切り上げる: 拍に合わせて作られたループなら、ちょうどその拍数になる。
+/// 音の終わりが切れるのは、次の 2 つ ([`cut_clips`] が言う): 超えた分が [`NEARLY_WHOLE_BEATS`] より短い (1 拍ぶん長くしない) か、
+/// クリップの長さの上限 [`MAX_CLIP_BEATS`] より長いか。
 pub(crate) fn natural_beats(source: &AssetSource, bpm: f64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
@@ -239,6 +256,36 @@ pub(crate) fn natural_beats(source: &AssetSource, bpm: f64) -> f64 {
         beats.ceil()
     };
     whole.clamp(1.0, MAX_CLIP_BEATS)
+}
+
+/// 音が鳴りきる前に、頭へ戻るクリップ。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CutClip {
+    pub clip: ClipId,
+    /// クリップの長さ (拍)。
+    pub length_beats: f64,
+    /// 音を鳴らしきるのに要る長さ (拍)。
+    pub sound_beats: f64,
+}
+
+/// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順)。
+#[must_use]
+pub fn cut_clips(project: &Project) -> Vec<CutClip> {
+    let clips = project.tracks.iter().flat_map(|track| &track.clips);
+    let cut = clips.flatten().filter_map(|clip| {
+        let ClipContent::Audio(audio) = &clip.content else {
+            return None;
+        };
+        let asset = project.assets.iter().find(|it| it.id == audio.asset)?;
+        let sound_beats = audio.beats(&asset.source, project.tempo)?;
+        // 計算の丸めより長く残っているときだけ。
+        (sound_beats > clip.length_beats + 1e-6).then_some(CutClip {
+            clip: clip.id,
+            length_beats: clip.length_beats,
+            sound_beats,
+        })
+    });
+    cut.collect()
 }
 
 /// オーディオクリップの、数の値の名前。
@@ -420,6 +467,22 @@ mod tests {
         assert_eq!(beats(95_900), 4.0, "わずかに短い書き出し");
         assert_eq!(beats(100_000), 5.0);
         assert_eq!(natural_beats(&source(500_000_000), 999.0), MAX_CLIP_BEATS);
+    }
+
+    #[test]
+    fn the_length_a_sound_needs_follows_its_pitch_its_region_and_its_loop() {
+        let file = source(96_000);
+        let mut clip = AudioClip::whole(AssetId::from_raw(1), &file);
+        assert_eq!(clip.beats(&file, 120.0), Some(4.0));
+        assert_eq!(clip.beats(&file, 60.0), Some(2.0));
+        clip.transpose = -12.0;
+        assert_eq!(clip.beats(&file, 120.0), Some(8.0));
+        clip.start = 48_000;
+        assert_eq!(clip.beats(&file, 120.0), Some(4.0));
+        clip.looping = true;
+        assert_eq!(clip.beats(&file, 120.0), None, "くり返す音は、切れない");
+        clip.region = span(96_000, 96_001);
+        assert_eq!(clip.beats(&file, 120.0), None, "鳴らない");
     }
 
     #[test]

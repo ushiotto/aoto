@@ -36,6 +36,7 @@ mod parity;
         クリップを指す SCENE には clip:<n> (クリップの id) も書ける。\n\
         DEVICE は、トラックのチェーンの中の番号 (1 が音源、2 からがエフェクト) か id:<n>。\n\
         デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
+        show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
         プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
@@ -621,7 +622,21 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
             samples: sounds.states(),
         })?);
     }
-    Ok(serde_json::to_string_pretty(&shown)?)
+    let cut_clips = aoto_core::cut_clips(&shown.view.project);
+    Ok(serde_json::to_string_pretty(&Answered {
+        shown,
+        cut_clips,
+    })?)
+}
+
+/// コマンドと `show` の結果。
+#[derive(serde::Serialize)]
+struct Answered {
+    #[serde(flatten)]
+    shown: Shown,
+    /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cut_clips: Vec<aoto_core::CutClip>,
 }
 
 /// 書き出しの結果。
@@ -2458,5 +2473,35 @@ mod tests {
             shown.contains("\"Bass\"") && shown.contains("120.0"),
             "{shown}"
         );
+    }
+
+    /// 音の終わりが切れるクリップは、コマンドの結果と `show` に出る。鳴りきるようにすれば、出ない。
+    #[test]
+    fn the_answer_names_the_clips_whose_sound_is_cut() {
+        let directory = std::env::temp_dir().join(format!("aoto-cli-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("directory");
+        let project = directory.join("song.aoto");
+        let aoto = |args: &[&str]| {
+            let named = ["aoto", "--project", project.to_str().expect("path")];
+            let cli = Cli::try_parse_from(named.into_iter().chain(args.iter().copied()));
+            let answer = run(&cli.expect("parse")).expect("ok");
+            serde_json::from_str::<serde_json::Value>(&answer).expect("json")["cut_clips"].clone()
+        };
+        let content = aoto_core::Identity::from_digest(1 << 20, [1; 32]).token();
+        aoto(&["asset-add", "a.wav", &content, "1", "48000", "24240"]);
+        aoto(&["audio-track-add", "L"]);
+        aoto(&["scene-add", "A"]);
+        // 1.01 拍: 1 拍に切り捨てる。
+        let cut = aoto(&["clip-set-audio", "1", "1", "1"]);
+        assert_eq!(cut[0]["length_beats"], 1.0);
+        assert_eq!(cut[0]["sound_beats"], 1.01);
+        assert_eq!(aoto(&["show"]), cut);
+        assert!(aoto(&["clip-set-length", "1", "1", "2"]).is_null());
+        assert!(
+            aoto(&["tempo-set", "240"]).is_array(),
+            "速くすれば、また切れる"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

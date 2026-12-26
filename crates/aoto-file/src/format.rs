@@ -189,7 +189,9 @@ fn open(document: Value) -> Result<(u64, Value), FormatError> {
 }
 
 /// `file` (読んだペイロード) と `written` (それを型つきで読んで書き直したもの) で、
-/// オブジェクトの項目が過不足なく一致するか。値そのものは比べない。`at` は、いま見ている場所 (JSON pointer)。
+/// オブジェクトの項目が過不足なく一致するか。数は比べない。`written` が文字列なら、`file` も同じ文字列でなければならない:
+/// 種類の名前 (役割、デバイスの種類、変更の `type` など) には、型が同じ値として読む別の書き方 (`{"audio": null}`) があり、
+/// 「その版にない種類」を名前で見る古い版の検査 ([`crate::migrations`]) を、すり抜けてしまう。`at` は、いま見ている場所 (JSON pointer)。
 pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Result<(), Refusal> {
     let here = at.len();
     match (file, written) {
@@ -217,6 +219,9 @@ pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Res
             }
             Ok(())
         }
+        (file, Value::String(known)) if file != known => Err(Refusal::Shape(format!(
+            "{at} must be written as {known:?}, not {file}"
+        ))),
         _ => Ok(()),
     }
 }

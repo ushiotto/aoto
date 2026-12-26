@@ -2,6 +2,7 @@
 
 use aoto_core::{ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
+use super::reel::Reel;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS};
@@ -57,7 +58,8 @@ impl Slot {
         match &self.voice {
             Some(Voice::Reel(reel)) => {
                 let patch = clip.patch();
-                patch.is_some_and(|patch| patch.sample() == reel.patch().sample())
+                let own = reel.patch().map(Patch::sample);
+                patch.is_some_and(|patch| Some(patch.sample()) == own)
             }
             Some(_) | None => true,
         }
@@ -128,6 +130,8 @@ pub struct Pool {
     /// 発音が鳴っている置き場 (`slots`) と、消えていく途中の発音がある置き場 (`tails`) の旗。
     voiced: u64,
     fading: u64,
+    /// オーディオクリップの発音。鳴っているあいだは、置き場 (`slots`) のほうにある。
+    reel: Option<Box<Reel>>,
     /// 押さえている発音のクリップ。
     clip: Option<ClipId>,
     census: Census,
@@ -162,6 +166,7 @@ impl Pool {
             released: Queue::EMPTY,
             voiced: 0,
             fading: 0,
+            reel: Some(Box::default()),
             clip: None,
             census: Census::default(),
             work: 0,
@@ -214,6 +219,12 @@ impl Pool {
             }
         }
         self.census.cut += u64::from(self.voiced.count_ones());
+        if self.reel.is_none() {
+            let voices = self.slots.iter_mut().map(|slot| &mut slot.voice);
+            let mut reels = voices.filter(|voice| matches!(voice, Some(Voice::Reel(_))));
+            let voice = reels.next().and_then(Option::take);
+            self.put_away(voice);
+        }
         self.slots.fill(Slot::FREE);
         self.tails.fill(None);
         self.held = Queue::EMPTY;
@@ -277,7 +288,7 @@ impl Pool {
             return;
         };
         let held = slot.held;
-        slot.voice = None;
+        let voice = slot.voice.take();
         slot.held = false;
         if held {
             if let Some(holder) = self.holder.get_mut(slot.index) {
@@ -290,6 +301,7 @@ impl Pool {
             self.released.unlink(&mut self.slots, index);
         }
         self.voiced &= !bit(index);
+        self.put_away(voice);
         self.census.finished += 1;
     }
 
@@ -394,20 +406,28 @@ impl Pool {
             self.fading |= bit(place);
         }
         let held = slot.held;
+        self.vacate(victim, held);
+        Some(victim)
+    }
+
+    /// 番号 `index` の置き場の発音が、別の発音に替わる。押さえている列か、離した列から外す。
+    fn vacate(&mut self, index: u8, held: bool) {
+        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+            return;
+        };
         slot.held = false;
         if held {
             if let Some(holder) = self.holder.get_mut(slot.index) {
-                if *holder == victim {
+                if *holder == index {
                     *holder = NONE;
                 }
             }
-            self.held.unlink(&mut self.slots, victim);
+            self.held.unlink(&mut self.slots, index);
         } else {
-            self.released.unlink(&mut self.slots, victim);
+            self.released.unlink(&mut self.slots, index);
         }
-        self.voiced &= !bit(victim);
+        self.voiced &= !bit(index);
         self.census.stolen += 1;
-        Some(victim)
     }
 
     /// 添字 `index` のノート `note` が、次に書くフレームで発音する。
@@ -419,7 +439,11 @@ impl Pool {
         source: &Source,
         tuning: &Tuning,
     ) {
-        if let Some(voice) = Voice::start(source, note, tuning) {
+        if let Source::Reel(patch) = source {
+            if let Some(patch) = patch {
+                self.enter(index, note, on, (patch, 0), tuning);
+            }
+        } else if let Some(voice) = Voice::start(source, note, tuning) {
             self.hold(index, note, on, voice, tuning);
         }
     }
@@ -435,7 +459,11 @@ impl Pool {
         tuning: &Tuning,
         age: u64,
     ) {
-        if let Some(voice) = Voice::resume(source, note, tuning, age) {
+        if let Source::Reel(patch) = source {
+            if let Some(patch) = patch {
+                self.enter(index, note, on, (patch, age), tuning);
+            }
+        } else if let Some(voice) = Voice::resume(source, note, tuning, age) {
             self.hold(index, note, on, voice, tuning);
         }
     }
@@ -481,19 +509,27 @@ impl Pool {
 
     /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
     fn hold(&mut self, index: usize, note: &PlannedNote, on: u64, voice: Voice, tuning: &Tuning) {
-        // 同じノートを押さえたままなら (前の回でも)、先に離す。
+        self.release_holder(index, tuning);
+        if let Some(place) = self.allocate(tuning) {
+            self.put(place, index, note, on, voice);
+        }
+    }
+
+    /// 同じノートを押さえたままなら (前の回でも)、先に離す。
+    fn release_holder(&mut self, index: usize, tuning: &Tuning) {
         if let Some(holder) = self.holder.get(index).copied() {
             self.release(holder, tuning);
         }
-        let Some(place) = self.allocate(tuning) else {
-            return;
-        };
+    }
+
+    /// `voice` を、空いている置き場 `place` に置く。
+    fn put(&mut self, place: u8, index: usize, note: &PlannedNote, on: u64, voice: Voice) {
         let Some(slot) = self.slots.get_mut(usize::from(place)) else {
             return;
         };
+        slot.fresh = !voice.has_begun();
         slot.voice = Some(voice);
         slot.held = true;
-        slot.fresh = true;
         slot.index = index;
         slot.note = Some(note.id);
         slot.pitch = note.pitch;
@@ -504,6 +540,48 @@ impl Pool {
         self.held.push(&mut self.slots, place);
         self.voiced |= bit(place);
         self.census.started += 1;
+    }
+
+    /// 添字 `index` のノート `note` (クリップ全体) を、オーディオクリップの発音で、頭から `age` フレームめのところから鳴らす。
+    /// 発音はトラックに 1 つ: まだ鳴っていれば、それが替わる ([`super::reel`] の「交代」)。
+    fn enter(
+        &mut self,
+        index: usize,
+        note: &PlannedNote,
+        on: u64,
+        (patch, age): (&Patch, u64),
+        tuning: &Tuning,
+    ) {
+        self.release_holder(index, tuning);
+        let (place, mut reel) = if let Some(reel) = self.reel.take() {
+            let Some(place) = self.allocate(tuning) else {
+                self.reel = Some(reel);
+                return;
+            };
+            (place, reel)
+        } else {
+            let sounding = self.slots.iter_mut().zip(0u8..).find_map(|(slot, place)| {
+                let voice = slot
+                    .voice
+                    .take_if(|voice| matches!(voice, Voice::Reel(_)))?;
+                Some((place, slot.held, voice))
+            });
+            let Some((place, held, Voice::Reel(reel))) = sounding else {
+                return;
+            };
+            self.vacate(place, held);
+            (place, reel)
+        };
+        reel.turn_to(patch, age, tuning);
+        self.put(place, index, note, on, Voice::Reel(reel));
+    }
+
+    /// 鳴り終わったオーディオクリップの発音を、次のためにしまう。音は手放す。
+    fn put_away(&mut self, voice: Option<Voice>) {
+        if let Some(Voice::Reel(mut reel)) = voice {
+            *reel = Reel::default();
+            self.reel = Some(reel);
+        }
     }
 
     /// 計画が替わった。押さえている発音を、新しい計画 (`clip` は、このトラックで鳴らしているクリップ) に合わせる。
@@ -559,8 +637,10 @@ impl Pool {
                     if let Some(voice) = slot.voice.as_mut() {
                         voice.retune(&note, tuning);
                     }
-                    if let Some(patch) = same.and_then(ClipPlan::patch) {
-                        self.recut(this, patch, tuning);
+                    if let (Some(Voice::Reel(reel)), Some(patch)) =
+                        (slot.voice.as_mut(), same.and_then(ClipPlan::patch))
+                    {
+                        reel.recut(patch);
                     }
                 }
                 _ => self.release(this, tuning),
@@ -573,34 +653,6 @@ impl Pool {
         // 音が届いたばかりか、別の音に替わったオーディオクリップには、いま入る (鳴っている周の発音は、いつも 1 つある)。
         let silent = |clip: &ClipPlan| clip.patch().is_some() && self.held.head == NONE;
         clip.is_some_and(|clip| same.is_none() || silent(clip))
-    }
-
-    /// 番号 `index` の、オーディオクリップの発音の鳴らし方を `patch` に変える。変わっていなければ、何もしない。
-    fn recut(&mut self, index: u8, patch: &Patch, tuning: &Tuning) {
-        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
-            return;
-        };
-        let Some(Voice::Reel(reel)) = slot.voice.as_ref() else {
-            return;
-        };
-        if reel.patch() == patch {
-            return;
-        }
-        let place = u8::try_from((!self.fading & ALL).trailing_zeros()).ok();
-        let tail = place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)));
-        let next = match tail {
-            Some((place, tail)) => {
-                *tail = slot
-                    .voice
-                    .clone()
-                    .map(|voice| (voice, Fade::over(tuning.fade_frames())));
-                self.fading |= bit(place);
-                reel.recut(patch, true, tuning)
-            }
-            // 1 ms のあいだに、置き場の数を超えて変えた。つながずに、いまの設定で鳴らす。
-            None => reel.recut(patch, false, tuning),
-        };
-        slot.voice = next.map(Voice::Reel);
     }
 
     /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
@@ -621,6 +673,7 @@ impl Pool {
             let mut ended = false;
             if let Some(voice) = slot.voice.as_mut() {
                 lived = lived.max(voice.render(out));
+                self.work += voice.fading();
                 ended = voice.done();
                 slot.fresh &= out.is_empty();
             }

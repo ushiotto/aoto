@@ -4,6 +4,8 @@
 //!
 //! 位置は、鳴らす区間の頭からのフレーム数を、整数 (1 フレーム = 2^32) で持つ。1 フレームに進む量も整数なので、`n` フレームめの
 //! 位置は `n × 進み` ちょうどで、途中から鳴らしても ([`Sampler::resume`])、頭から鳴らし続けたのと同じところを読む。
+//! 位置は、鳴らす区間の終わりを越えない (読み終わったら、そこに止まる)。いちばん長いファイルでも、位置と、位置どうしの差は、
+//! 符号つきの 64 bit に収まる ([`ONE`] の下の検査)。いくら速く、いくら長く鳴らしても、あふれない。
 //! 逆再生は、同じ位置を、区間の終わりから数える。オーディオクリップ ([`super::reel`]) は、区間の途中 ([`Patch::skip`]) から始められる。
 //!
 //! # つなぎめ
@@ -15,7 +17,7 @@
 //!
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Sampler::line_up`])。
 
-use aoto_core::{DeviceSettings, SampleMode, SampleRate, SamplerSettings};
+use aoto_core::{DeviceSettings, SampleMode, SampleRate, SamplerSettings, MAX_ASSET_FRAMES};
 use aoto_pcm::{Sample, PAD_FRAMES};
 
 use super::kernel::{Kernel, Kernels};
@@ -32,6 +34,11 @@ pub const LONG_LOOP_SECONDS: f64 = 0.05;
 const CURVE_END: f64 = 0.001;
 /// 位置の 1 フレーム。
 const ONE: u64 = 1 << 32;
+
+const _: () = assert!(
+    MAX_ASSET_FRAMES <= (i64::MAX as u64) / ONE / 2,
+    "いちばん長いファイルの位置の差が、64 bit に収まりません。位置の持ち方を変えてください"
+);
 
 /// ループの折り返しのつなぎ方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,8 @@ pub(crate) struct Patch {
     skip: u64,
     reverse: bool,
     one_shot: bool,
+    /// 始まりの立ち上がりが、ループを折り返しても続くか。オーディオクリップだけ (サンプラーは、折り返したところで開ききる)。
+    long_rise: bool,
     cycle: Option<Cycle>,
     /// ノート番号 0 の、1 フレームに進むフレーム数。
     speed: f64,
@@ -248,6 +257,7 @@ impl Patch {
             skip: 0,
             reverse,
             one_shot: settings.smp_mode == SampleMode::OneShot,
+            long_rise: false,
             cycle,
             speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()) * (semitones / 12.0).exp2(),
             head: if before == 0 { 0.0 } else { edge },
@@ -276,6 +286,7 @@ impl Patch {
             skip: 0,
             reverse: false,
             one_shot: false,
+            long_rise: true,
             cycle: None,
             speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()),
             head: if start == 0 { 0.0 } else { edge },
@@ -481,7 +492,10 @@ impl Envelope {
 /// サンプルを読む位置。
 #[derive(Debug, Clone, Copy)]
 struct Head {
+    /// 鳴らす区間の頭からの位置。区間の長さ (ループがあれば、その終わり) を越えない。
     at: u64,
+    /// 鳴り始めてから進んだ量 (折り返しても戻らない)。立ち上がりは、これで決まる。
+    gone: u64,
     /// 1 フレームに進む量。
     step: u64,
     /// ループを 1 度でも折り返したか。
@@ -507,16 +521,23 @@ impl Head {
             }
             Some(_) | None => (far, false),
         };
-        let at = u64::try_from(at).unwrap_or(u64::MAX);
+        let at = u64::try_from(at).unwrap_or(u64::MAX).min(patch.length);
+        let gone = far.saturating_sub(u128::from(patch.skip));
         let span = patch.length - patch.skip;
         let long = |frames: f64| count(frames * step as f64);
         let edge = |frames: f64| long(frames).min(span / 4);
+        // 折り返しても続くフェードは、区間より長くてよい。
+        let widest = match patch.cycle {
+            Some(_) if patch.long_rise => u64::MAX,
+            Some(_) | None => span,
+        };
         let mut head = Self {
             at,
+            gone: u64::try_from(gone).unwrap_or(u64::MAX),
             step,
             wrapped,
             ended: patch.cycle.is_none() && at >= patch.length,
-            rise: edge(patch.head).max(long(patch.fade_in).min(span)),
+            rise: edge(patch.head).max(long(patch.fade_in).min(widest)),
             fall: edge(patch.tail).max(long(patch.fade_out).min(span)),
             edge: edge(patch.tail),
             calm: (0, 0),
@@ -530,25 +551,37 @@ impl Head {
         // 補間のタップが、鳴らす区間からはみ出さないところまで。
         let reach = kernel.half() as u64 * ONE;
         let (inner, outer) = (reach, patch.length.saturating_sub(reach));
-        let rise = if self.wrapped || self.rise == 0 {
+        let rise = if self.rise == 0 || (self.wrapped && !self.is_rising(patch)) {
             0
+        } else if self.wrapped {
+            // 折り返したあとも立ち上がっている途中: どこも、補間するだけではすまない。
+            u64::MAX
         } else {
-            patch.skip + self.rise
+            patch.skip.saturating_add(self.rise)
         };
         let (from, until) = match patch.cycle {
             None => (rise, patch.length.saturating_sub(self.fall)),
             Some(Cycle { start, end, seam }) => match seam {
                 Seam::Cross(fade) => (rise, end - fade),
-                Seam::Exact if self.wrapped => (start + reach, end.saturating_sub(reach)),
+                Seam::Exact if self.wrapped => (rise.max(start + reach), end.saturating_sub(reach)),
                 Seam::Exact => (rise, end.saturating_sub(reach)),
                 Seam::Dip => {
                     let dip = self.dip(start, end);
-                    let from = if self.wrapped { start + dip } else { rise };
+                    let from = if self.wrapped {
+                        rise.max(start + dip)
+                    } else {
+                        rise
+                    };
                     (from, end - dip)
                 }
             },
         };
         self.calm = (from.max(inner), until.min(outer));
+    }
+
+    /// 始まりから立ち上がっている途中か。
+    const fn is_rising(&self, patch: &Patch) -> bool {
+        self.gone < self.rise && (patch.long_rise || !self.wrapped)
     }
 
     /// [`Seam::Dip`] の、片側の長さ。
@@ -559,7 +592,9 @@ impl Head {
     /// 1 フレーム進む。
     #[inline]
     fn advance(&mut self, patch: &Patch, kernel: &Kernel) {
+        let rising = self.wrapped && self.is_rising(patch);
         self.at = self.at.saturating_add(self.step);
+        self.gone = self.gone.saturating_add(self.step);
         match patch.cycle {
             Some(Cycle { start, end, .. }) if self.at >= end => {
                 self.at = start + (self.at - start) % (end - start);
@@ -568,8 +603,14 @@ impl Head {
                     self.settle(patch, kernel);
                 }
             }
-            None if self.at >= patch.length => self.ended = true,
+            None if self.at >= patch.length => {
+                self.at = patch.length;
+                self.ended = true;
+            }
             Some(_) | None => {}
+        }
+        if rising && !self.is_rising(patch) {
+            self.settle(patch, kernel);
         }
     }
 }
@@ -616,11 +657,37 @@ impl Sampler {
     }
 
     /// オーディオクリップの発音を、鳴り始めてから `age` フレームめのところから鳴らす。もう鳴り終わっているはずでも、作る
-    /// ([`super::reel`])。
-    pub(super) fn reel(patch: &Patch, kernels: &'static Kernels, age: u64) -> Option<Self> {
+    /// ([`super::reel`])。`edge` でなければ、選んだフェードのほかに、ひとりでには立ち上げない。
+    pub(super) fn reel(
+        patch: &Patch,
+        kernels: &'static Kernels,
+        age: u64,
+        edge: bool,
+    ) -> Option<Self> {
         let step = step_of(patch.speed);
         let far = u128::from(patch.skip) + u128::from(step) * u128::from(age);
-        Self::on(patch, kernels, |kernel| Head::at(patch, kernel, step, far))
+        let mut patch = patch.clone();
+        if !edge {
+            patch.head = 0.0;
+        }
+        Self::on(&patch, kernels, |kernel| {
+            Head::at(&patch, kernel, step, far)
+        })
+    }
+
+    /// あと何フレーム鳴るか (ループしていれば、いちばん大きい数)。
+    pub(super) fn frames_left(&self) -> u32 {
+        let read = if self.patch.cycle.is_some() {
+            u32::MAX
+        } else {
+            let left = self.patch.length.saturating_sub(self.head.at);
+            u32::try_from(left.div_ceil(self.head.step)).unwrap_or(u32::MAX)
+        };
+        match self.envelope.stage {
+            Stage::Release => read.min(self.envelope.left),
+            Stage::Done => 0,
+            Stage::Attack | Stage::Decay | Stage::Sustain => read,
+        }
     }
 
     /// 同じ音を、ファイルの同じところから、`patch` の鳴らし方で続ける発音。鳴り終わっていれば、鳴り終わったまま。
@@ -633,10 +700,9 @@ impl Sampler {
             let mut head = Head::at(patch, kernel, step, u128::from(far));
             // もう折り返しているなら、ループの頭の近くでも、鳴り始めではない。
             head.wrapped |= self.head.wrapped && patch.cycle.is_some_and(|own| far >= own.start);
-            // 始まりを先へ動かしても、いま鳴っているところは黙らない。
-            if far < patch.skip {
-                head.rise = 0;
-            }
+            // 立ち上がりは、鳴り始めてからのフレーム数で決まる: 始まりを動かしても、折り返していても、続きから。
+            let gone = u128::from(self.head.gone) * u128::from(step) / u128::from(self.head.step);
+            head.gone = u64::try_from(gone).unwrap_or(u64::MAX);
             head.ended |= self.head.ended;
             head.settle(patch, kernel);
             head
@@ -657,15 +723,6 @@ impl Sampler {
             kernels,
             kernel,
         })
-    }
-
-    pub(super) const fn patch(&self) -> &Patch {
-        &self.patch
-    }
-
-    /// 消音したか。
-    pub(super) fn is_released(&self) -> bool {
-        matches!(self.envelope.stage, Stage::Release | Stage::Done)
     }
 
     /// 高さが、ノート番号 `key` の `ratio` 倍に変わった。位置は途切れない (進み方だけが変わる)。
@@ -765,6 +822,7 @@ impl Sampler {
     fn near_an_edge(&self, at: u64) -> Frame {
         let Head {
             wrapped,
+            gone,
             rise,
             fall,
             ..
@@ -777,10 +835,10 @@ impl Sampler {
                 1.0
             }
         };
-        let mut gain = if wrapped {
-            1.0
+        let mut gain = if self.head.is_rising(&self.patch) {
+            ramp(gone, rise)
         } else {
-            ramp(at.saturating_sub(self.patch.skip), rise)
+            1.0
         };
         let signed = at.cast_signed();
         let [left, right] = match self.patch.cycle {

@@ -768,6 +768,49 @@ fn an_undo_after_a_clear_and_a_purge_loads_the_sound_again() {
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
 }
 
+/// 上限を超えて鳴らないままの、起動していないクリップの音も: ファイルをなくし、直し、消して、隔離の期限が過ぎても、取り消せば読める。
+#[test]
+fn an_idle_clip_over_the_budget_recovers_and_survives_a_removal() {
+    let budget = aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("idle", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    desk.edit(place(1, 1, 1));
+    desk.edit(place(1, 2, 2));
+    assert_eq!(status(&desk.settle()), [ready, over]);
+
+    // 入らない音のファイルがなくなっても、上限のことだけを言う。場所が空いたら、ないと言う。
+    let hat = desk.stored("hat.wav");
+    let bytes = std::fs::read(&hat).expect("read");
+    std::fs::remove_file(&hat).expect("remove");
+    assert_eq!(status(&desk.settle()), [ready, over]);
+    let clear = |scene: usize| Command::ClipClear {
+        track: 1.into(),
+        scene: scene.into(),
+    };
+    desk.edit(clear(1));
+    desk.heard();
+    assert_eq!(status(&desk.settle()), [SampleStatus::Missing]);
+    std::fs::write(&hat, bytes).expect("write");
+    desk.run(&Request::AssetVerify);
+    assert_eq!(status(&desk.settle()), [ready]);
+    assert_eq!(desk.first("hat.wav"), Some(value(2)));
+
+    desk.edit(clear(2));
+    desk.edit(Command::AssetRemove { asset: 2.into() });
+    for days in [0, 31, 62] {
+        desk.files.days.store(days, Ordering::SeqCst);
+        assert_eq!(report(&desk.run(&PURGE)).unused, [], "取り消せば使う");
+    }
+    desk.edit(Command::Undo);
+    desk.edit(Command::Undo);
+    desk.heard();
+    assert_eq!(status(&desk.settle()), [ready]);
+    assert_eq!(desk.first("hat.wav"), Some(value(2)));
+}
+
 /// 読みかけのまま別の文書を開いても、前の文書の音は、新しい文書に渡らない。前の文書を開き直せば、また読む。
 #[test]
 fn a_document_swapped_in_the_middle_of_a_load_never_gets_the_other_ones_sound() {

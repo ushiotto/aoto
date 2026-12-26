@@ -46,6 +46,7 @@ const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
 const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
 const CLIPS: &str = "all_tracks_audio_clips";
 const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
+const CLIPS_RESTARTING: &str = "all_tracks_audio_clips_restarting";
 const RINGING: &str = "all_tracks_ringing";
 const WORST: &str = "all_notes_sounding";
 const WAITING: &str = "all_notes_waiting";
@@ -146,6 +147,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             SAMPLED_TINY,
             CLIPS,
             CLIPS_HIGH,
+            CLIPS_RESTARTING,
             RINGING,
             WORST,
             WRAPPING,
@@ -182,6 +184,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         SAMPLED_TINY => Some(projects::all_voices_sampled(108, 0.002)?),
         CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
         CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
+        CLIPS_RESTARTING => Some(projects::all_tracks_restarting_audio()?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
         WORST | RESUMED | WRAPPING => Some(projects::all_notes_sounding()?),
         LOOPING => Some(projects::all_notes_looping()?),
@@ -985,6 +988,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          回すもの (補間のタップが、毎フレーム何周もする)、\n  \
          `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
          `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
+         `all_tracks_audio_clips_restarting` は、4 オクターブ上げて、6 フレームごとに頭へ戻し続けるもの (いつも、前の音と混ぜている途中)、\n  \
          `all_tracks_ringing` は、上限の数のトラックに上限の数のエフェクト\n  \
          (EQ とサチュレーターを交互に 15 個) を挿して鳴らし、止めたあとの余韻だけを測るもの、`all_notes_sounding` はコマンドが許す上限いっぱい\n  \
          (全トラックで上限の数のノートが同時に鳴る) のもの (`aoto-harness/src/projects.rs`)。\n\

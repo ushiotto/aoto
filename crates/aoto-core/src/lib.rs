@@ -33,8 +33,8 @@ pub use assets::{
     MAX_ASSET_NAME_BYTES,
 };
 pub use audio_clip::{
-    AudioClip, AudioSpans, ClipCatalog, ClipParam, ClipParamDescriptor, ClipParamError, FrameSpan,
-    MAX_ASSET_FRAMES,
+    cut_clips, AudioClip, AudioSpans, ClipCatalog, ClipParam, ClipParamDescriptor, ClipParamError,
+    CutClip, FrameSpan, MAX_ASSET_FRAMES,
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{

@@ -375,7 +375,9 @@ pub(super) enum Voice {
     Kick(Kick),
     Hat(Hat),
     Sampler(Sampler),
-    Reel(Reel),
+    /// トラックに 1 つの、オーディオクリップの発音。ほかの発音よりずっと大きいので、置き場には指すものだけを置く。中身を確保するのも
+    /// 解放するのも、プールと一緒 (`Pool::reel`)。
+    Reel(Box<Reel>),
 }
 
 /// 発音が足す先: モノラルの音源の和と、ステレオの音源 (サンプラー) の和。同じ長さ。
@@ -525,7 +527,8 @@ impl Voice {
                 Self::Hat(hat)
             }
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
-            Source::Reel(patch) => Self::Reel(Reel::at(patch.as_ref()?, tuning, 0)?),
+            // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
+            Source::Reel(_) => return None,
         })
     }
 
@@ -555,9 +558,6 @@ impl Voice {
     ) -> Option<Self> {
         if let Source::Sampler(patch) = source {
             return Self::sampler(patch.as_ref(), note, tuning, age);
-        }
-        if let Source::Reel(patch) = source {
-            return Reel::at(patch.as_ref()?, tuning, age).map(Self::Reel);
         }
         let mut voice = Self::start(source, note, tuning)?;
         #[expect(
@@ -653,6 +653,22 @@ impl Voice {
         }
     }
 
+    /// もう 1 フレームでも鳴らしたか。新しい発音なら、まだ。オーディオクリップの発音は、替わっても、前の音から続く。
+    pub(super) const fn has_begun(&self) -> bool {
+        match self {
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Sampler(_) => false,
+            Self::Reel(reel) => reel.has_begun(),
+        }
+    }
+
+    /// 自分のほかに計算している、消えていく音の数 (オーディオクリップの交代の途中だけ)。
+    pub(super) fn fading(&self) -> u64 {
+        match self {
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Sampler(_) => 0,
+            Self::Reel(reel) => reel.fading(),
+        }
+    }
+
     /// `out` の長さだけのフレームを足す。足したフレーム数 (鳴り終わるまで) を返す。
     pub(super) fn render(&mut self, out: &mut Bus<'_>) -> usize {
         match self {
@@ -665,7 +681,7 @@ impl Voice {
             }
             Self::Reel(reel) => {
                 out.sampled = true;
-                reel.render(None, out.stereo)
+                reel.render(out.stereo)
             }
         }
     }
@@ -680,9 +696,10 @@ impl Voice {
                 out.sampled = true;
                 sampler.render(Some(fade), out.stereo)
             }
-            Self::Reel(reel) => {
-                out.sampled = true;
-                reel.render(Some(fade), out.stereo)
+            // オーディオクリップの発音はトラックに 1 つで、横取りされない。交代は、自分の中で混ぜる。
+            Self::Reel(_) => {
+                fade.finish();
+                0
             }
         }
     }

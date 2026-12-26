@@ -1360,6 +1360,26 @@ fn audio_clips_cost_the_callback_no_allocation_and_no_free() {
     }
     assert!(heard >= 40, "{heard}");
     assert!(evicted >= 5, "{evicted}");
+
+    // 鳴っている途中でトラックごと消しても、戻しても。しまってあった発音は、また使える。
+    let asset = studio.add(sound(SR, &[vec![0.1; 40_000]]));
+    studio.run(&[Command::ClipSetAudio {
+        track,
+        scene: 1.into(),
+        asset: asset.into(),
+        name: None,
+    }]);
+    for _ in 0..3 {
+        studio.run(&[Command::ClipLaunch { track, scene }]);
+        sender.send(studio.plan());
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        assert!(out.iter().any(|x| *x != 0.0));
+        studio.run(&[Command::TrackRemove { track }]);
+        sender.send(studio.plan());
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        studio.run(&[Command::Undo]);
+        sender.reclaim();
+    }
 }
 
 /// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。

@@ -487,6 +487,30 @@ fn looped() -> Result<Session, BuildError> {
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_tracks_looping_audio(semitones: f32) -> Result<Session, BuildError> {
+    session(
+        all_tracks_with_audio(semitones, true)?,
+        &[Command::SceneLaunch { scene: 1.into() }],
+    )
+}
+
+/// オーディオクリップの交代がいちばん多い状態: 上限の数のトラックすべてで、ステレオのクリップが 4 オクターブ上で、いちばん短い長さ
+/// (999 BPM・1/480 拍 = 48 kHz で 6 フレーム) ごとに頭へ戻り続ける。いつも 2 つの音を混ぜている。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_restarting_audio() -> Result<Session, BuildError> {
+    let mut commands = vec![Command::TempoSet { bpm: 999.0 }];
+    commands.extend((1..=MAX_TRACKS).map(|track| Command::ClipSetLength {
+        track: track.into(),
+        scene: ClipRef::from(1),
+        beats: 1.0 / 480.0,
+    }));
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(all_tracks_with_audio(48.0, false)?, &commands)
+}
+
+fn all_tracks_with_audio(semitones: f32, looping: bool) -> Result<Session, BuildError> {
     let mut commands = vec![
         Command::AssetAdd {
             source: Box::new(Sound::Hit.source()),
@@ -510,7 +534,7 @@ pub fn all_tracks_looping_audio(semitones: f32) -> Result<Session, BuildError> {
             Command::ClipSetLoopEnabled {
                 track,
                 scene,
-                enabled: true,
+                enabled: looping,
             },
             Command::ClipSetSound {
                 track,
@@ -520,7 +544,6 @@ pub fn all_tracks_looping_audio(semitones: f32) -> Result<Session, BuildError> {
             },
         ]);
     }
-    commands.push(Command::SceneLaunch { scene: 1.into() });
     session(Session::default(), &commands)
 }
 
