@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { bus, clip, project, slotState, track } from "../test/fixtures";
-import { clipClick, creatable, createClip, isSelected, openClip, openEmpty, shownBelow, slotsOf } from "./slots";
+import { clipClick, creatable, createClip, isSelected, openClip, openEmpty, slotsOf } from "./slots";
 
 const INTRO = { id: 1, name: "Intro" };
 const DROP = { id: 2, name: "Drop" };
@@ -101,11 +101,4 @@ test("a sound can be put into an empty slot of an audio track, not of a note tra
   const slot = { track: 10, scene: DROP.id };
   expect(openEmpty(oneTrack("audio"), slot)?.slot).toEqual(EMPTY);
   expect(openEmpty(oneTrack("track"), slot)).toBeNull();
-});
-
-test("what the panel below shows is named by the clip, or by the empty slot that can take a sound", () => {
-  expect(shownBelow(oneTrack("track", true), { track: 10, scene: 1 })).toBe("clip:50");
-  expect(shownBelow(oneTrack("audio", true), { track: 10, scene: 2 })).toBe("slot:10:2");
-  expect(shownBelow(oneTrack("track", true), { track: 10, scene: 2 })).toBe("");
-  expect(shownBelow(oneTrack("track", true), null)).toBe("");
 });

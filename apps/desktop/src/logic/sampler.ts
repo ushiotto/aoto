@@ -1,5 +1,5 @@
 // サンプラーが鳴らす音声ファイル: どれを選んでいるか、選ぶ・外す Command、一覧の探し方と書き方。DOM に依存しない。
-import type { Asset, AssetId, AssetSource, Device, Project, Track } from "../types";
+import type { Asset, AssetId, AssetSource, Device, ParamId, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { HostId } from "./slots";
@@ -35,14 +35,11 @@ export function soundOf(project: Project, id: HostId): string | null {
 }
 
 /** 値が、選んでいる音の中の場所を指すパラメータ。音が替わると、同じ値でも別の場所になる。 */
-const PLACES: ReadonlySet<KnobParam> = new Set<KnobParam>([
-  "smp_start",
-  "smp_end",
-  "smp_loop_start",
-  "smp_loop_end",
-  "smp_loop_fade_ms",
-]);
-export const isPlace = (param: KnobParam): boolean => PLACES.has(param);
+const PLACES = ["smp_start", "smp_end", "smp_loop_start", "smp_loop_end", "smp_loop_fade_ms"] as const;
+type Place = (typeof PLACES)[number];
+export const isPlace = (param: KnobParam): param is Place => PLACES.some((place) => place === param);
+/** どの音でも同じ意味の、デバイスのパラメータ。 */
+export type FreeParam = Exclude<ParamId, Place>;
 
 export const chooseSample = (track: Track, asset: Asset): ScreenCommand => ({
   type: "track_set_sample",

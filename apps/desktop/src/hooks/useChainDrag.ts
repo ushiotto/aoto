@@ -1,8 +1,8 @@
-import { useState } from "react";
 import type { Action } from "../logic/action";
 import { drop, hover, lift, liveChainDrag, type Box, type ChainDrag } from "../logic/chainDrag";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device } from "../types";
+import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export interface ChainDragging {
@@ -24,9 +24,7 @@ const boxesAround = (from: Element): Box[] =>
  * ダイアログ・ポインターを失った・窓がうしろに回ったときは、何も送らずに終わる。
  */
 export function useChainDrag(devices: readonly Device[], run: (action: Action) => void): ChainDragging {
-  const [held, setHeld] = useState<ChainDrag | null>(null);
-  const drag = liveChainDrag(held, devices);
-  if (held !== null && drag === null) setHeld(null);
+  const [drag, setHeld] = useBound<ChainDrag>((held) => liveChainDrag(held, devices));
 
   const cancel = () => {
     setHeld(null);

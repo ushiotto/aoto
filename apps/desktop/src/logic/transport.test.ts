@@ -126,17 +126,17 @@ test("what is shown reads back as the same position", () => {
 });
 
 test("the loop range is sent as it was typed, and not at all if either end cannot be read", () => {
-  const range = (start: string, end: string, from = 100, to = 200) =>
-    setLoopRange({ typed: start, beats: from }, { typed: end, beats: to }, FOUR_FOUR);
-  expect(range("2:1", "4:1:120")).toEqual({
-    type: "loop_set",
-    start: { bar: 2, beat: 1, tick: 0 },
-    end: { bar: 4, beat: 1, tick: 120 },
-  });
-  expect(range("0", "9.5")).toEqual({ type: "loop_set", start: 0, end: 9.5 });
-  expect(range("2:1", "")).toBeNull();
-  expect(range("x", "4:1")).toBeNull();
-  // 表示のままの側は、表示が切り捨てた端数まで、もとの拍を送る。
-  expect(range("1:1:048", "4:1", 0.101)).toMatchObject({ start: 0.101 });
-  expect(range("1:1", formatPosition(2.0003, FOUR_FOUR), 0, 2.0003)).toMatchObject({ end: 2.0003 });
+  const now = project({ transport: transport({ loop: { enabled: true, start: 0.101, end: 200.0003 } }) });
+  const [second, fourth] = [
+    { bar: 2, beat: 1, tick: 0 },
+    { bar: 4, beat: 1, tick: 120 },
+  ];
+  const range = (texts: { from?: string; to?: string }) => setLoopRange(texts)?.(now);
+  expect(range({ from: "2:1", to: "4:1:120" })).toEqual({ type: "loop_set", start: second, end: fourth });
+  expect(range({ from: "0", to: "9.5" })).toEqual({ type: "loop_set", start: 0, end: 9.5 });
+  expect(range({ from: "2:1", to: "" })).toBeUndefined();
+  expect(range({ from: "x" })).toBeUndefined();
+  // 打っていない側は、送る直前の範囲の、表示が切り捨てた端数まで。
+  expect(range({ to: "4:1:120" })).toEqual({ type: "loop_set", start: 0.101, end: fourth });
+  expect(range({ from: "2:1" })).toEqual({ type: "loop_set", start: second, end: 200.0003 });
 });

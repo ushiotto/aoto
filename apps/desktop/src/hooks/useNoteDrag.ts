@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   dragCommand,
   liveDrag,
@@ -11,6 +10,7 @@ import {
 import type { NoteClip } from "../logic/clips";
 import type { NoteId } from "../types";
 import type { Action } from "../logic/action";
+import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export interface NoteDrag {
@@ -36,10 +36,7 @@ export function useNoteDrag(
   lowest: number,
   run: (action: Action) => void,
 ): NoteDrag {
-  const [held, setHeld] = useState<Drag | null>(null);
-  const drag = liveDrag(held, clip.notes);
-  // つかんでいたノートがなくなった・動かされた。つかんでいた状態を捨てる (同じノートが Undo で戻ってきても、続きにしない)。
-  if (held !== null && drag === null) setHeld(null);
+  const [drag, setHeld] = useBound<Drag>((held) => liveDrag(held, clip.notes));
 
   const follow = (d: Drag, e: Pointer): Drag => {
     // ノートの右端 (ノートの中にある) からでも、外側の欄を基準にする。

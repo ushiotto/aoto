@@ -120,3 +120,20 @@ export function chordDevice(overrides: Partial<Placed<"chord">> = {}): Placed<"c
     ...overrides,
   };
 }
+
+/** 新しく挿したアルペジエーター (値は、表の既定値)。 */
+export function arpeggiatorDevice(overrides: Partial<Placed<"arpeggiator">> = {}): Placed<"arpeggiator"> {
+  return {
+    id: 1011,
+    bypassed: false,
+    kind: "arpeggiator",
+    arp_rate: "1/16",
+    arp_style: "up",
+    arp_gate: 0.5,
+    arp_octaves: 1,
+    arp_hold: "disabled",
+    arp_retrigger: "enabled",
+    arp_seed: 0,
+    ...overrides,
+  };
+}

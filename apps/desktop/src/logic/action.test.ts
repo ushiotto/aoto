@@ -1,10 +1,17 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { project } from "../test/fixtures";
 import type { Command } from "../types";
-import { commandsOf, type Intent, type ScreenCommand, type SentCommand } from "./action";
+import { commandsOf, type Intent, type IntentCommand, type ScreenCommand, type SentCommand } from "./action";
 
 const faster: Intent = (now) => ({ type: "tempo_set", bpm: now.tempo + 1 });
 const gone: Intent = () => null;
+interface Setting<P> {
+  type: "device_set_param";
+  track: { id: number };
+  device: { id: number };
+  param: P;
+  value: number;
+}
 
 test("a fixed command is itself, an intent is resolved against the project it is given", () => {
   const undo: ScreenCommand = { type: "undo" };
@@ -20,10 +27,18 @@ test("the screen can only address things by id: a number does not type-check", (
   expectTypeOf<SentCommand>().toExtend<Command>();
   expectTypeOf<SentCommand["type"]>().toEqualTypeOf<Command["type"]>();
   expectTypeOf<ScreenCommand>().toExtend<SentCommand>();
-  // オーディオクリップの値は、どの音の値かを言わないと作れない (src/logic/held.ts)。
-  expectTypeOf<Exclude<SentCommand["type"], ScreenCommand["type"]>>().toEqualTypeOf<
+  // オーディオクリップの値と、サンプラーの音の中の場所は、どの音の値かを言わないと作れない (src/logic/held.ts)。
+  expectTypeOf<Exclude<SentCommand["type"], IntentCommand["type"]>>().toEqualTypeOf<
     "clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound"
   >();
+  expectTypeOf<Setting<"gain_db">>().toExtend<ScreenCommand>();
+  expectTypeOf<Setting<"smp_start">>().toExtend<SentCommand>();
+  expectTypeOf<Setting<"smp_start">>().not.toExtend<IntentCommand>();
+  // いまの値から決まるもの (刻み、裏返し、触っていない側も運ぶ範囲) は、送る直前の中身を受け取る Intent からだけ。
+  expectTypeOf<{ type: "loop_set"; start: number; end: number }>().toExtend<IntentCommand>();
+  expectTypeOf<{ type: "loop_set"; start: number; end: number }>().not.toExtend<ScreenCommand>();
+  expectTypeOf<{ type: "tempo_set"; bpm: number }>().not.toExtend<ScreenCommand>();
+  expectTypeOf<{ type: "track_set_mute"; track: { id: number }; muted: boolean }>().not.toExtend<ScreenCommand>();
   // ID で指す形は通る。
   expectTypeOf<{ type: "track_remove"; track: { id: number } }>().toExtend<ScreenCommand>();
   expectTypeOf<{ type: "clip_launch"; track: { id: number }; scene: { clip: number } }>().toExtend<ScreenCommand>();
