@@ -1314,7 +1314,7 @@ impl Project {
     ///
     /// 同じトラックの中なら、クリップを名指しするフォローアクションはそのまま残す。途中の状態でも「いないクリップを
     /// 名指ししない」ように、消すときと同じく先に外し、移したあとに戻す。
-    fn relocate(
+    fn move_clip(
         &self,
         (track, scene): (TrackRef, ClipRef),
         (to_track, to_scene): (TrackRef, SceneRef),
@@ -1712,7 +1712,7 @@ impl Project {
                 scene,
                 to_track,
                 to_scene,
-            } => self.relocate((*track, *scene), (*to_track, *to_scene)),
+            } => self.move_clip((*track, *scene), (*to_track, *to_scene)),
             Command::ClipCopy {
                 track,
                 scene,

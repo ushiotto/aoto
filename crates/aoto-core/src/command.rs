@@ -56,6 +56,10 @@ macro_rules! commands {
         }
 
         #[cfg(feature = "cli")]
+        #[expect(
+            clippy::enum_variant_names,
+            reason = "variant の名前は Command のもの。似た名前を集めたのが組"
+        )]
         mod cli {
             use super::*;
 
