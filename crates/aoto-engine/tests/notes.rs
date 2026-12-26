@@ -29,7 +29,7 @@ use aoto_core::{
     SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use proptest::prelude::*;
 
@@ -2446,7 +2446,7 @@ fn one_limit_covers_played_keys_and_clips_after_the_chord() {
     assert_eq!(engine.sounding().filter(|own| own.1 < 80).count(), 20);
 }
 
-/// 続けて鳴らし始める音は、128 フレームの区切りごとに 64 個まで。区切りは、ブロックの切り方によらない。
+/// 続けて鳴らし始める音は、128 フレームの区切りごとに 64 個まで。ブロックの切り方にも、計画の取り替えにもよらない。
 #[test]
 fn a_run_of_onsets_is_bounded_whatever_the_blocks() {
     let mut session = chained(&[(DeviceKind::Chord, &[(ParamId::Chord1, 7.0.into())])]);
@@ -2460,14 +2460,13 @@ fn a_run_of_onsets_is_bounded_whatever_the_blocks() {
     launch(&mut session);
     for blocks in [&[128][..], &[1], &[7, 50]] {
         let mut engine = Engine::new(RATE);
-        let plan = planned(&session);
         let mut at = 0;
         for frames in blocks.iter().cycle() {
             if at == 128 {
                 break;
             }
             let frames = (*frames).min(128 - at);
-            engine.render(&plan, &mut vec![0.0; frames * 2]);
+            engine.render(&planned(&session), &mut vec![0.0; frames * 2]);
             at += frames;
         }
         let census = engine.census();
@@ -2696,4 +2695,102 @@ fn keys_struck_together_are_read_from_the_lowest_even_midway() {
         play(&mut engine, &planned(&session), &[], 0, 50);
     }
     assert_eq!(sounding(&engine), [(60, 100)]);
+}
+
+/// 強さ 0 の足す音は、鳴らない (いちばん弱い音としても)。
+#[test]
+fn an_added_note_of_no_velocity_is_silent() {
+    let params = [
+        (ParamId::Chord1, 4.0.into()),
+        (ParamId::Chord1Vel, 0.0.into()),
+        (ParamId::Chord2, 7.0.into()),
+    ];
+    let session = chained(&[(DeviceKind::Chord, &params)]);
+    let heard = traced(&session, &[(0, on(50, 100))], 1);
+    assert_eq!(heard[1].1, [50, 57]);
+}
+
+/// 持てる数 (32) を超えたら、ホールドしているだけの、もう離れた鍵から捨てる。押さえている鍵は、いちばん古くても残る。
+#[test]
+fn a_full_hand_lets_go_of_released_keys_first() {
+    let style = (ParamId::ArpStyle, ArpStyle::Chord.into());
+    let session = chained(&[(ARP, &[full(), hold(), style])]);
+    let mut deeds: Vec<_> = (40..72)
+        .map(|key| (usize::from(key - 40), on(key, 100)))
+        .collect();
+    deeds.extend([(100, off(50)), (200, on(80, 100))]);
+    let last = traced(&session, &deeds, 1_100).pop().expect("a chord");
+    let expected: Vec<u8> = (40..72).filter(|key| *key != 50).chain([80]).collect();
+    assert_eq!(last, (1_000, expected));
+}
+
+/// 途中から鳴らすステップは、その頭のあとに来た音を読まない。
+#[test]
+fn a_step_entered_midway_reads_only_what_was_there_at_its_head() {
+    let mut session = chained(&[(ARP, &[full()])]);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(0, on(64, 100)), (300, on(60, 100))];
+    play(&mut engine, &planned(&session), &deeds, 0, 350);
+    for bypassed in [true, false] {
+        let bypass = Command::DeviceSetBypass {
+            track: 1.into(),
+            device: 1.into(),
+            bypassed,
+        };
+        run(&mut session, &bypass);
+        play(&mut engine, &planned(&session), &[], 0, 50);
+    }
+    assert_eq!(sounding(&engine), [(64, 100)]);
+}
+
+/// 鳴らしながらノートを消したり、もう終わったところまで縮めたりしたら、次のステップからは読まない。
+#[test]
+fn a_note_taken_away_while_it_sounds_leaves_the_arpeggiator() {
+    let (track, note_ref) = (1, 1);
+    let remove = Command::NoteRemove {
+        track: track.into(),
+        scene: 1.into(),
+        note: note_ref.into(),
+    };
+    let shorten = Command::NoteSetLength {
+        track: track.into(),
+        scene: 1.into(),
+        note: note_ref.into(),
+        length: 0.05,
+    };
+    for command in [remove, shorten] {
+        let mut session = chained(&[(ARP, &[full()])]);
+        run(&mut session, &note(60, 0.0, 3.0, 100));
+        launch(&mut session);
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &planned(&session), &[], 0, 500);
+        run(&mut session, &command);
+        let plan = planned(&session);
+        play(&mut engine, &plan, &[], 0, 500);
+        assert_eq!(sounding(&engine), [(60, 100)], "いまのステップは終わりまで");
+        play(&mut engine, &plan, &[], 0, 1);
+        assert_eq!(sounding(&engine), [], "{command:?}");
+    }
+}
+
+/// 同じ制御側が、前の計画から使い回すクリップの索引も、音になる高さが変われば、作り直す。
+#[test]
+fn a_changed_scale_lets_the_notes_it_dropped_sound_again() {
+    let mut session = chained(&[(DeviceKind::Scale, &only_c_major())]);
+    run(&mut session, &note(61, 1.0, 1.0, 100));
+    launch(&mut session);
+    let mut planner = Planner::new(RATE);
+    let mut engine = Engine::new(RATE);
+    let mut heard = |session: &Session, frames: usize| {
+        let (project, runtime) = (session.project(), session.runtime());
+        let plan = planner.plan(Generation::FIRST, project, runtime);
+        engine.render(&plan.expect("room"), &mut vec![0.0; frames * 2]);
+        sounding(&engine)
+    };
+    assert_eq!(heard(&session, 100), []);
+    run(
+        &mut session,
+        &set(1, ParamId::ScaleOutside, ScaleOutside::Nearest),
+    );
+    assert_eq!(heard(&session, 4_000), [(60, 100)]);
 }
