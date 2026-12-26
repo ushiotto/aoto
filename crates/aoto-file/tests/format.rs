@@ -866,18 +866,20 @@ fn assert_refused_when_respelled(file: &Value, at: &str) {
 /// (履歴の中でも) 断る。
 #[test]
 fn a_name_has_one_spelling_wherever_it_is() {
-    let current = u64::from(CURRENT_VERSION);
     let mut found = BTreeMap::new();
-    for fixture in fixtures().iter().filter(|one| one.version == current) {
+    for fixture in fixtures()
+        .iter()
+        .filter(|one| one.version == CURRENT_VERSION)
+    {
         let file: Value = serde_json::from_str(&fixture.text).expect("json");
         assert!(decode(&fixture.text).is_ok());
         let mut here = BTreeMap::new();
         spelled(&file["payload"], "/payload", "", &mut here);
         for (key, at) in here {
-            if !found.contains_key(&key) {
+            found.entry(key).or_insert_with(|| {
                 assert_refused_when_respelled(&file, &at);
-                found.insert(key, at);
-            }
+                at
+            });
         }
     }
     // 見本が、種類を持つどの項目も通っていること (いまのプロジェクトと、履歴の両方で)。
