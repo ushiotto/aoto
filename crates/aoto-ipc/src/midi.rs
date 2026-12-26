@@ -5,7 +5,7 @@
 //!
 //! 答えは [`crate::AudioReport`] の `midi`、断りは [`AudioRefusal`]。
 
-use aoto_core::{MidiMessage, MidiParser};
+use aoto_core::{MappedTo, MappingId, MidiMessage, MidiParser};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{AudioRefusal, AudioRefusalReason};
@@ -78,6 +78,15 @@ pub struct MidiStatus {
     pub ports: Vec<MidiPort>,
     /// 音声スレッドへの列があふれて落としたイベントの数。落としたときは、鳴っている弾いた音をすべて離してある。
     pub lost: u32,
+    /// 次に動いたつまみ・パッドを割り当てる先 (`midi_learn`)。待っていなければ `null`。
+    pub learning: Option<MappedTo>,
+    /// `learning` の待ちの番号。待ち始めるたびに進む: やめるときに `midi_learn` の `only` に添えると、別の誰かが待ち始めたものを
+    /// 止めない。待っていなければ、最後の待ちの番号。
+    pub learns: u32,
+    /// つまみは動いたが、いまの値を通り過ぎるのを待っている割り当て: 通り過ぎるまで、値は動かない。
+    pub waiting: Vec<MappingId>,
+    /// アプリが追いつけずに捨てた、割り当てたパッドを押した回数。
+    pub missed: u32,
     /// 入力の一覧を取れなかったときの、その理由。取れていれば `null`。
     pub unavailable: Option<String>,
 }

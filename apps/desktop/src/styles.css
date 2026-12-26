@@ -1344,6 +1344,17 @@ button:disabled {
   background: var(--warn);
 }
 
+/* 面を切り替えるボタン。詰めて並べる: 出力の面の項目が、1 行に入るように。 */
+.prefs-faces {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.prefs-faces button {
+  padding: 0 7px;
+}
+
 /* 音声の設定の欄。下の帯のすぐ上に開く。幅が足りなければ、項目は折り返す。 */
 .prefs {
   flex: none;
@@ -1360,7 +1371,7 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 10px;
 }
 
 .prefs label {
@@ -1400,6 +1411,66 @@ button:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+
+/* MIDI の割り当て: 一覧が長くても、トラックの列が入る高さに収める (中でスクロールする)。 */
+.mappings {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.mapping-hint {
+  color: var(--accent);
+}
+
+.mapping-list {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-height: 58px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* 低い窓では、見せるのは 1 行ずつ。 */
+@media (height < 760px) {
+  .mapping-list {
+    max-height: 26px;
+  }
+}
+
+.mapping,
+.mapping-range {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mapping-range {
+  flex: none;
+}
+
+.mapping-mark {
+  flex: none;
+  color: var(--on-warn);
+  background: var(--warn);
+  padding: 0 4px;
+}
+
+/* 割り当てるあいだ、選べる部品に印を付ける。 */
+body.mapping [data-map] {
+  outline: var(--bw) dashed var(--accent);
+  outline-offset: -1px;
+  cursor: pointer;
 }
 
 .midi-port {
@@ -1784,6 +1855,10 @@ button:disabled {
   background: var(--bg);
   border: var(--bw) solid var(--ink);
   border-radius: 0;
+}
+
+.mapping-range .range {
+  width: 8ch;
 }
 
 .range:focus {

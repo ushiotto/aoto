@@ -103,6 +103,10 @@ pub struct LaunchRequest {
     pub follows: bool,
     /// フォローアクションが移した先のクリップ (最後に受け取った報告のもの)。まだ移っていなければ `null`。
     pub moved: Option<ClipId>,
+    /// パッドで押したなら、押した時刻 (ホストの時計、ナノ秒)。境界を少し過ぎて押したものも、その境界に数えるためのもの
+    /// (`aoto_engine::launch`)。画面と CLI の依頼では `None`。起きるときにだけ要るので、見せない。
+    #[serde(skip)]
+    pub pressed: Option<u64>,
 }
 
 /// フォローアクションの種の、はじめの値。
@@ -373,12 +377,12 @@ impl Runtime {
         for launch in launches {
             match *launch {
                 Launch::Scene(scene) => {
-                    runtime.apply(project, RuntimeCommand::SceneLaunch { scene })?;
+                    runtime.apply(project, RuntimeCommand::SceneLaunch { scene }, None)?;
                 }
                 Launch::Clip { track, scene } => {
                     let (track, clip) = project.clip(track, scene)?;
                     let revision = runtime.revision.next()?;
-                    runtime.start(project, track, clip)?;
+                    runtime.start(project, track, clip, None)?;
                     runtime.mark_followers(project);
                     runtime.revision = revision;
                 }
@@ -387,22 +391,23 @@ impl Runtime {
         Ok(runtime)
     }
 
-    /// 再生のコマンドを適用する。失敗したら何も変えない。
+    /// 再生のコマンドを適用する。失敗したら何も変えない。`pressed` は、パッドで押した時刻 ([`LaunchRequest::pressed`])。
     pub(crate) fn apply(
         &mut self,
         project: &Project,
         command: RuntimeCommand,
+        pressed: Option<u64>,
     ) -> Result<(), CommandError> {
         let revision = self.revision.next()?;
         let global = project.launch.quantize;
         match command {
             RuntimeCommand::TrackStop { track } => {
                 let id = project.clip_track(track)?.id;
-                self.request(&[(id, LaunchAction::Stop, global)])?;
+                self.request(&[(id, LaunchAction::Stop, global)], pressed)?;
             }
             RuntimeCommand::TrackStopNow { track } => {
                 let id = project.clip_track(track)?.id;
-                self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)])?;
+                self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)], pressed)?;
             }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
@@ -420,7 +425,7 @@ impl Runtime {
                     }
                 });
                 let row: Vec<_> = row.collect();
-                self.request(&row)?;
+                self.request(&row, pressed)?;
                 // クリップごとの境界が違えば、いちばん粗いものへ戻る。
                 let coarsest = row.iter().map(|(_, _, quantize)| *quantize).max();
                 self.transport.roll(coarsest.unwrap_or(global));
@@ -434,13 +439,11 @@ impl Runtime {
                     Some(launch)
                         if clip.launch.mode == LaunchMode::Toggle && self.transport.playing() =>
                     {
-                        self.request(&[(
-                            track.id,
-                            LaunchAction::Withdraw { launch },
-                            clip.launch.quantize.unwrap_or(global),
-                        )])?;
+                        let quantize = clip.launch.quantize.unwrap_or(global);
+                        let action = LaunchAction::Withdraw { launch };
+                        self.request(&[(track.id, action, quantize)], pressed)?;
                     }
-                    _ => self.start(project, track, clip)?,
+                    _ => self.start(project, track, clip, pressed)?,
                 }
             }
             RuntimeCommand::TransportToggle if self.transport.playing() => self.transport.stop(),
@@ -474,9 +477,18 @@ impl Runtime {
     }
 
     /// `clip` を頭から鳴らす。曲が止まっていれば、動かす。
-    fn start(&mut self, project: &Project, track: &Track, clip: &Clip) -> Result<(), CommandError> {
+    fn start(
+        &mut self,
+        project: &Project,
+        track: &Track,
+        clip: &Clip,
+        pressed: Option<u64>,
+    ) -> Result<(), CommandError> {
         let quantize = clip.launch.quantize.unwrap_or(project.launch.quantize);
-        self.request(&[(track.id, LaunchAction::Start { clip: clip.id }, quantize)])?;
+        self.request(
+            &[(track.id, LaunchAction::Start { clip: clip.id }, quantize)],
+            pressed,
+        )?;
         self.transport.roll(quantize);
         Ok(())
     }
@@ -486,6 +498,7 @@ impl Runtime {
     fn request(
         &mut self,
         row: &[(TrackId, LaunchAction, LaunchQuantize)],
+        pressed: Option<u64>,
     ) -> Result<(), CommandError> {
         let rolling = self.transport.playing();
         let when = |quantize| {
@@ -536,6 +549,7 @@ impl Runtime {
                 seeks: self.transport.seeks(),
                 follows: false,
                 moved: None,
+                pressed,
             });
         }
         Ok(())
@@ -573,6 +587,7 @@ impl Runtime {
                 seeks: self.transport.seeks(),
                 follows: false,
                 moved: None,
+                pressed: None,
             });
         }
         let has = |track: &Track, clip| track.clips.iter().flatten().any(|c| c.id == clip);

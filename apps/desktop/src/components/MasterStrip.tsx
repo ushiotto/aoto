@@ -32,6 +32,7 @@ export function MasterStrip({ view, meters, run }: Props) {
         <strong>Master</strong>
         <Stepper
           operation="master_volume"
+          map={{ type: "master_volume" }}
           name="Vol"
           label="マスターの音量"
           value={formatDb(master.volume_db)}

@@ -1,7 +1,7 @@
 // 押して回るテスト (src/test/operations.test.tsx) が確かめる画面と、その作り方。始まりは、クリップと保存先のある、未保存の文書。
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
-import type { Refusal } from "../types";
+import type { Mapping, Refusal } from "../types";
 import { eqDevice } from "./deviceFixtures";
 import { loaded, song } from "./samplerHarness";
 import { bus, clip, FOLLOW, note, project, recoverable, track, view } from "./fixtures";
@@ -27,6 +27,14 @@ export const STATE = view({
   dirty: true,
   revision: 4,
 });
+
+/** トラックのパンへの割り当て。 */
+const MAPPED: Mapping = {
+  id: 90,
+  source: { input: null, channel: 1, control: { cc: 10 } },
+  target: { type: "track_mix", track: 10, param: "pan" },
+  range: { from: -1, to: 1 },
+};
 
 const CONFLICT: Refusal = { kind: "conflict", message: "changed", found: { bytes: 12, sha256: "ab".repeat(32) } };
 
@@ -75,6 +83,14 @@ export const SCREENS: Record<string, () => Promise<unknown>> = {
     await press("音声の設定");
     await press("MIDI");
     await button("すべて使う");
+  },
+  "the MIDI mappings": async () => {
+    act(() => {
+      external({ project: { ...STATE.project, mappings: [MAPPED] } }, { op: "show" });
+    });
+    await press("音声の設定");
+    await press("Map");
+    await shown("li", "割り当て", (element) => element.textContent.includes("CC10"));
   },
   "the metronome settings": async () => {
     await press("メトロノームの設定");

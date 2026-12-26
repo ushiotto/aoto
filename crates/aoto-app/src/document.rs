@@ -208,6 +208,22 @@ impl Document {
             .with_settled_launches(&launches.report, launches.idle, run)
     }
 
+    /// パッドで押したコマンドを実行する ([`Session::press`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::press`] が失敗したとき。その場合は何も変わらない。
+    pub(crate) fn press(
+        &mut self,
+        command: &Command,
+        at: u64,
+        launches: &Acknowledged,
+    ) -> Result<(), CommandError> {
+        let run = |session: &mut Session| session.press(command, at);
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
+    }
+
     /// 編集コマンドの並びを、1 つのまとまりとして実行する ([`Session::transact`])。
     ///
     /// # Errors

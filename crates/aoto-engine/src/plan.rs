@@ -704,6 +704,8 @@ pub(crate) struct PlannedLaunch {
     pub(crate) quantize: LaunchQuantize,
     /// 依頼したときの、頭出しの世代。
     pub(crate) seeks: u64,
+    /// パッドで押した時刻 (ホストの時計、ナノ秒)。
+    pub(crate) pressed: Option<u64>,
     /// フォローアクションが移した先 (制御側が知っているもの)。書き出しだけが使う。
     moved: Option<ClipId>,
 }
@@ -1219,6 +1221,7 @@ impl Planner {
                             deed: crate::launch::deed(request.action, index),
                             quantize: request.quantize,
                             seeks: request.seeks,
+                            pressed: request.pressed,
                             moved: request.moved,
                         }
                     })

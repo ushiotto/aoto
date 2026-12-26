@@ -52,6 +52,19 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
             },
         );
     }
+    for mapping in &project.mappings {
+        let mut own = serde_json::to_value(mapping).expect("mapping");
+        own.as_object_mut().expect("object").remove("id");
+        add(
+            mapping.id.get(),
+            Entity {
+                kind: "mapping",
+                own,
+                track: None,
+                clip: None,
+            },
+        );
+    }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
         for child in ["id", "clips", "devices"] {
@@ -136,6 +149,10 @@ fn busy_session() -> Session {
         json!({"type": "track_add", "name": "New"}),
         json!({"type": "scene_add", "name": "Late"}),
         json!({"type": "clip_set", "track": 7, "scene": 7, "name": "Fresh"}),
+        json!({"type": "mapping_add", "source": {"input": null, "channel": 1, "control": {"cc": 7}},
+               "target": {"type": "track_mix", "track": 1, "param": "pan"}}),
+        json!({"type": "mapping_add", "source": {"input": "101", "channel": 1, "control": {"note": 36}},
+               "target": {"type": "clip_launch", "track": 7, "scene": 7}}),
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 60, "start": 0.0, "length": 1.0}),
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 62, "start": 1.0, "length": 1.0}),
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 64, "start": 2.0, "length": 1.0}),
@@ -151,6 +168,21 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
     let mut json = serde_json::to_value(original).expect("serialize");
     let mut replaced = 0;
     let number = |value: &Value| value.as_u64().and_then(|n| usize::try_from(n).ok());
+    // MIDI の割り当てと、割り当ての先 (先は、対象の項目を入れ子で持つ)。
+    let mapping = number(&json["mapping"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| project.mappings.get(i));
+    if let Some(mapping) = mapping {
+        json["mapping"] = by_id(mapping.id.get());
+        replaced += 1;
+    }
+    if let Command::MappingAdd { target, .. } = original {
+        // 通らない先は、ID でも通らない: そのまま返す。
+        if let Ok(target) = project.map_target(*target) {
+            json["target"] = serde_json::to_value(target.by_id()).expect("target");
+            replaced += usize::from(json["target"].as_object().is_some_and(|own| own.len() > 1));
+        }
+    }
     let track = number(&json["track"])
         .and_then(|n| n.checked_sub(1))
         .and_then(|i| project.tracks.get(i));
@@ -267,6 +299,20 @@ proptest! {
 
             // 消すコマンドは、指したものとその中身だけを消す。
             let gone: BTreeSet<u64> = before.keys().filter(|id| !after.contains_key(id)).copied().collect();
+            // 割り当てが消えるのは、指す先が一緒に消えたときと、割り当てを消すコマンドだけ。
+            let (unmapped, gone): (BTreeSet<u64>, BTreeSet<u64>) =
+                gone.into_iter().partition(|id| before[id].kind == "mapping");
+            if matches!(c, Command::MappingRemove { .. }) {
+                prop_assert_eq!(unmapped.len(), 1, "{:?}", c);
+            } else {
+                let lost: BTreeSet<u64> = project
+                    .mappings
+                    .iter()
+                    .filter(|mapping| s.project().map_target(mapping.target.by_id()).is_err())
+                    .map(|mapping| mapping.id.get())
+                    .collect();
+                prop_assert_eq!(unmapped, lost, "{:?}", c);
+            }
             match c {
                 Command::TrackRemove { track } => {
                     let target = match *track {
@@ -286,6 +332,7 @@ proptest! {
                     };
                     let expected: BTreeSet<u64> = before
                         .iter()
+                        .filter(|(_, entity)| entity.kind != "mapping")
                         .filter(|(id, entity)| inside(entity.track.unwrap_or(**id)))
                         .map(|(id, _)| *id)
                         .collect();
@@ -323,7 +370,7 @@ proptest! {
         for c in &setup {
             let _ = s.dispatch(c);
         }
-        // シーンは消せないので、消えうるもの (トラック・デバイス・クリップ・ノート) から選ぶ。
+        // シーンは消せないので、消えうるもの (トラック・デバイス・クリップ・ノート・割り当て) から選ぶ。
         let candidates: Vec<(u64, Entity)> = entities(s.project())
             .into_iter()
             .filter(|(_, entity)| entity.kind != "scene")
@@ -351,6 +398,14 @@ proptest! {
                             "bypassed": !bypassed,
                         })
                     }
+                }
+                "mapping" => {
+                    // ほかの割り当てと重ならない入力に替える。
+                    let own = now.map_or(Value::Null, |e| e.own);
+                    let mut source = picked.own["source"].clone();
+                    let input = if own["source"]["input"] == "probe" { "again" } else { "probe" };
+                    source["input"] = json!(input);
+                    json!({"type": "mapping_set_source", "mapping": by_id(target), "source": source})
                 }
                 "clip" => {
                     let beats = now.map_or(4.0, |e| e.own["length_beats"].as_f64().expect("beats"));
@@ -399,7 +454,8 @@ proptest! {
                         Err(CommandError::NoSuchTrack(_)
                             | CommandError::NoSuchDevice { .. }
                             | CommandError::NoSuchClip { .. }
-                            | CommandError::NoSuchNote(_))
+                            | CommandError::NoSuchNote(_)
+                            | CommandError::NoSuchMapping(_))
                     ),
                     "消えた id {} を指したコマンドの結果: {:?}", target, result
                 );
@@ -482,7 +538,9 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
-            for field in ["track", "scene", "note", "device", "to", "group", "source"] {
+            for field in [
+                "track", "scene", "note", "device", "to", "group", "source", "mapping",
+            ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
                         kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
@@ -491,7 +549,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 34 個のコマンドが track を、15 個が scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を取る。クリップの ID で指せるのは 13 個。
+    // 34 個のコマンドが track を、15 個が scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 13 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -507,9 +565,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("device", "id"),
             count("to", "id"),
             count("group", "id"),
-            count("source", "id")
+            count("source", "id"),
+            count("mapping", "id")
         ),
-        (34, 15, 13, 4, 5, 3, 1, 1),
+        (34, 15, 13, 4, 5, 3, 1, 1, 3),
         "{kinds:?}"
     );
 }

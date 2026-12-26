@@ -4,6 +4,7 @@ import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Turning } from "../hooks/useTurn";
 import type { KnobParam } from "../logic/chain";
 import { keyParams } from "../logic/keyFocus";
+import { mappable, type ScreenTarget } from "../logic/mapTargets";
 import { exact, fillOf, parseParam, showParam, spokenRange } from "../logic/paramValue";
 
 interface Props {
@@ -14,6 +15,8 @@ interface Props {
   turning: Turning;
   /** 読み上げの名前 (どのトラックの、どのデバイスの、何か。どこへのセンドか)。 */
   label: string;
+  /** 割り当ての先としての名前。 */
+  map: ScreenTarget;
   /** 打ち込まれた値にする。 */
   set: (value: number) => void;
   /** 既定値に戻す。 */
@@ -28,7 +31,7 @@ const TRAVEL = 200;
  *
  * 左右にドラッグ (⇧ で細かく)、矢印 (⇧ で細かく)、ダブルクリックか Enter で値を打つ、⌥ クリックか Delete で既定値に戻す。
  */
-export function ParamDial({ param, caption, value, turning, label, set, reset }: Props) {
+export function ParamDial({ param, caption, value, turning, label, map, set, reset }: Props) {
   const [mode, setMode] = useState<"idle" | "typing" | "typed">("idle");
   if (mode === "typing") {
     return (
@@ -58,6 +61,7 @@ export function ParamDial({ param, caption, value, turning, label, set, reset }:
       caption={caption}
       value={value}
       label={label}
+      map={map}
       turning={turning}
       edit={() => {
         setMode("typing");
@@ -73,7 +77,7 @@ interface KnobProps extends Omit<Props, "set"> {
   edit: () => void;
 }
 
-function Knob({ param, caption, value, label, turning, refocus, edit, reset }: KnobProps) {
+function Knob({ param, caption, value, label, map, turning, refocus, edit, reset }: KnobProps) {
   const ref = useFocusOnMount<HTMLDivElement>(refocus);
   const target = useKeyTarget({ edit });
   const shown = showParam(param, value);
@@ -99,6 +103,7 @@ function Knob({ param, caption, value, label, turning, refocus, edit, reset }: K
         if (!e.altKey) edit();
       }}
       {...turning.handlers}
+      {...mappable(map)}
       {...keyParams(param)}
       {...target}
     >

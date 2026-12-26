@@ -342,7 +342,10 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
         match build.edit(round) {
             Some(command) => session
                 .dispatch(&command)
-                .map_err(|source| BuildError::Command { command, source })?,
+                .map_err(|source| BuildError::Command {
+                    command: Box::new(command),
+                    source,
+                })?,
             None => planner = Planner::new(SAMPLE_RATE),
         }
         let start = Instant::now();

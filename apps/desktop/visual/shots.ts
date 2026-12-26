@@ -41,9 +41,9 @@ export interface Shot {
   dialogs?: { script: keyof typeof DIALOG_SCRIPTS; presses: string[]; shows: string | null };
   /**
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
-   * `acts` の 1 つ 1 つが、その台本の 1 手を送る。
+   * `learning` なら、割り当ての面で「割り当てる」を押しておく (何も送らない)。`acts` の 1 つ 1 つが、その台本の 1 手を送る。
    */
-  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; face?: "MIDI"; acts: PreferenceAct[] };
+  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; face?: "MIDI" | "Map"; learning?: true; acts: PreferenceAct[] };
 }
 
 /** その状態の台本と、音声の台本の手。 */
@@ -154,6 +154,20 @@ export const SHOTS: Shot[] = [
     shows: "音声の設定の、MIDI の入力の面: 1 台を使っていて、最後に届いたものが出る。もう 1 台は使わない",
     script: "demo",
     preferences: { audio: "running", face: "MIDI", acts: [] },
+  },
+  {
+    name: "preferences-map",
+    shows:
+      "音声の設定の、MIDI の割り当ての面: 範囲と、同じつまみが動かすもののしるしが出る。長い一覧は、中でスクロールする",
+    script: "mapped",
+    preferences: { audio: "running", face: "Map", acts: [] },
+  },
+  {
+    name: "preferences-map-learn",
+    shows: "割り当てるあいだ: 選べる部品 (デバイスチェーンのつまみも) に印が付き、画面に部品のない操作は一覧から選ぶ",
+    script: "mapped",
+    chain: { track: "Bass", device: "4 Filter" },
+    preferences: { audio: "running", face: "Map", learning: true, acts: [] },
   },
   {
     name: "preferences-changed",

@@ -8,7 +8,7 @@
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
     ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, LaunchAction,
-    NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
+    MixParam, NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
     MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
@@ -522,9 +522,9 @@ proptest! {
     }
 }
 
-/// バッチがまとまるのは、同じデバイスの同じパラメータの組だけ。
+/// バッチがまとまるのは、直前の段のつまみをすべて含むときだけ。
 #[test]
-fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
+fn a_batch_merges_only_onto_an_entry_whose_dials_it_all_turns() {
     let mut s = Session::demo();
     let set = |track: usize, param, value: f32| Command::tune(track, param, value);
     let pair = |track: usize, bits: f32, rate: f32| {
@@ -547,18 +547,20 @@ fn a_batch_merges_only_onto_the_same_parameters_of_the_same_device() {
     assert_eq!(s.undo_depth(), 4, "組と 1 つ");
     s.transact(&pair(2, 4.0, 400.0), None, Some("l"))
         .expect("pair");
-    assert_eq!(s.undo_depth(), 5, "1 つと組");
+    assert_eq!(s.undo_depth(), 4, "1 つに、つまみが 1 つ増えた");
     // 同じパラメータが 2 度出るバッチは、値がつながっていてもまとめない。
     let twice = [set(1, ParamId::GainDb, 1.0), set(1, ParamId::GainDb, 0.0)];
     s.transact(&twice, None, Some("m")).expect("twice");
     s.transact(&twice, None, Some("m")).expect("twice");
-    assert_eq!(s.undo_depth(), 7);
+    assert_eq!(s.undo_depth(), 6);
 }
 
-/// レビュー (#107): 違うトラックの、違うパラメータの組は、同じ合言葉で続けてもまとめない (1 つのデバイスではない)。
+/// 違うトラックのつまみの組も、同じ合言葉で続ければ 1 段 (MIDI のつまみを 2 つ同時に回す: #43)。Undo で、どちらも回す前に戻る。
+/// 途中までまとめて壊れた段を作らないこと (レビュー #82 / #107) は、`after_every_request_…` が、どの並びでも確かめる。
 #[test]
-fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
+fn a_batch_across_two_tracks_is_one_undo_step_that_restores_both() {
     let mut s = Session::demo();
+    let start = s.project().clone();
     let across = |db: f32, bits: f32| {
         [
             Command::tune(1, ParamId::GainDb, db),
@@ -569,7 +571,63 @@ fn a_batch_across_two_tracks_never_merges_even_when_its_parameters_differ() {
         .expect("first");
     s.transact(&across(5.0, 7.0), None, Some("k"))
         .expect("again");
-    assert_eq!(s.undo_depth(), 2);
+    assert_eq!(s.undo_depth(), 1);
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(*s.project(), start);
+}
+
+proptest! {
+    /// 合言葉の違うバッチは、つまみが同じでも、決してまとまらない。まとまった段の Undo は、その回しの前の状態に戻る。
+    #[test]
+    fn batches_merge_only_within_one_gesture_and_undo_restores_the_state_before_it(
+        turns in prop::collection::vec(
+            (0u8..3, prop::collection::vec((0usize..4, 0u8..=20), 1..4)),
+            1..20,
+        )
+    ) {
+        let mut s = Session::demo();
+        // 段ごとの、その前の状態と、回しの名前と、つまみ。
+        let mut steps: Vec<(Project, u8, Vec<usize>)> = Vec::new();
+        for (gesture, turned) in turns {
+            let mut dials: Vec<usize> = Vec::new();
+            let mut commands = Vec::new();
+            for (dial, value) in turned {
+                if dials.contains(&dial) {
+                    continue;
+                }
+                dials.push(dial);
+                let value = f32::from(value) / 20.0;
+                commands.push(match dial {
+                    0 => Command::tune(1, ParamId::Resonance, value),
+                    1 => Command::tune(2, ParamId::GainDb, value),
+                    2 => Command::TrackSetMix { track: 1.into(), param: MixParam::Pan, value },
+                    _ => Command::MasterSetVolume { volume_db: -value },
+                });
+            }
+            let (before, depth) = (s.project().clone(), s.undo_depth());
+            let key = format!("midi:{gesture}");
+            s.transact(&commands, None, Some(&key)).expect("turn");
+            // まとまるのは、同じ回しの、前の段のつまみをすべて含むときだけ。
+            let merges = steps.last().is_some_and(|(_, own, known)| {
+                *own == gesture && known.iter().all(|dial| dials.contains(dial))
+            });
+            prop_assert_eq!(s.undo_depth(), depth + usize::from(!merges));
+            match steps.last_mut().filter(|_| merges) {
+                Some((_, _, known)) => *known = dials,
+                None => steps.push((before, gesture, dials)),
+            }
+        }
+        let end = s.project().clone();
+        let count = steps.len();
+        while let Some((before, ..)) = steps.pop() {
+            s.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(s.project(), &before);
+        }
+        for _ in 0..count {
+            s.dispatch(&Command::Redo).expect("redo");
+        }
+        prop_assert_eq!(s.project(), &end);
+    }
 }
 
 /// 画面の ＋ を続けて押したときと同じ: メトロノームの音量は 1 段にまとまり、カウントインの小節数とはまとまらない。
@@ -666,19 +724,19 @@ fn a_gesture_merges_only_the_same_key_and_the_same_target() {
     s.dispatch_with(&add, None, Some("c")).expect("c");
     s.dispatch_with(&add, None, Some("c")).expect("c");
     assert_eq!(depth(&s), 8);
-    // 2 つのデバイスにまたがるバッチは、同じ合言葉でもまとまらない。まとめないほうが、いつでも安全。
+    // 2 つのデバイスにまたがるバッチも、つまみが同じなら、同じ合言葉でまとまる。
     let both = |db: f32| [gain(1, db), gain(2, db)];
     s.transact(&both(1.0), None, Some("d")).expect("d");
     s.transact(&both(2.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 10);
+    assert_eq!(depth(&s), 9);
     // バッチのあとの 1 つの編集も、バッチの段にはまとまらない (新しい段になり、そこから先はまとまる)。
     s.dispatch_with(&gain(2, 3.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     s.dispatch_with(&gain(2, 4.0), None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     // 変更が 1 つだけのバッチは、そのコマンドを 1 つ実行したのと同じ。
     s.transact(&[gain(2, 5.0)], None, Some("d")).expect("d");
-    assert_eq!(depth(&s), 11);
+    assert_eq!(depth(&s), 10);
     s.dispatch(&Command::Undo).expect("undo");
     assert_eq!(s.project().tracks[1].number(ParamId::GainDb), Some(2.0));
 }
