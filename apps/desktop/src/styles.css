@@ -1638,12 +1638,11 @@ body.mapping [data-map] {
 /* 読み上げるだけの言葉。 */
 .spoken {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  overflow: hidden;
+  top: 0;
+  left: 0;
+  max-width: 100%;
   clip-path: inset(50%);
-  white-space: nowrap;
+  pointer-events: none;
 }
 
 /*

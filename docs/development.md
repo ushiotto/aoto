@@ -240,6 +240,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | オーディオクリップのどのフレームも、定義から書いた式の位置を読む: 44.1 から 192 kHz、別のレートのファイル、±24 半音、区間の終わり、ループ、周の終わり。元の高さなら 1 ビットも変わらない | `aoto-engine/tests/audio_clips.rs` の `every_frame_reads_the_place_the_definition_says` / `an_unchanged_clip_plays_the_file_bit_for_bit_from_the_exact_frame` | 3 |
 | オーディオクリップの起動・頭出し・取り替え・停止・鳴らしながらの変更に段差がなく、テンポを変えても音は変わらず、ブロックの切り方と中身の同じ計画で変わらない | `aoto-engine/tests/audio_clips.rs` | 3 |
+| クリップは空のスロットにだけ移り・写り・複製でき、どれも Undo 1 回で戻る。移しても同じ ID、写しは新しい ID。名指しのフォローアクションは、いないクリップを指さない | `aoto-core/tests/clip_moves.rs`、性質テスト (`strategies::relocation`)、`aoto-file/tests/clip_moves.rs` | 3 |
+| 同じトラックの中で移したクリップは 1 ビットも変わらず鳴り続け、別のトラックへ移したクリップは消したのと同じに止まる。写しはもとと同じ音 | `aoto-engine/tests/clip_moves.rs` | 3 |
+| 運んでいるあいだに、クリップか行き先が消えた・埋まった・番号がずれた・文書が替わったら、違うスロットには落ちない | `apps/desktop/src/test/appClipMoves.test.tsx`、`appClipPaste.test.tsx`、`src/logic/clipMoves.test.ts`、`clipPremise.test.ts` | 3 |
 | クリップの中身とトラックの役割が合わないコマンド・ファイル・履歴は、何も変えずに断る | `aoto-core/tests/audio_clips.rs`、`aoto-file/tests/audio_clips.rs` | 3 (両方を持つクリップは 1) |
 | サンプラーが、元の高さではファイルどおりに鳴り、移調の雑音・つなぎめ・途中から鳴らす・計画の取り替えが、決めたとおり | `aoto-engine/tests/sampler.rs` | 3 |
 | 鳴っている音のメモリを、音声スレッドで解放しない・借りているあいだ手放さない | `aoto-pcm` (`Shelf` の性質テスト)、`aoto-engine/tests/realtime.rs` | 1・3 |
