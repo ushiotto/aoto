@@ -8,21 +8,24 @@
 //! - スケールとコードは、鳴り始めた音を別の音に変えて、そのまま次へ渡す。離れた出来事は、素通しする。
 //! - アルペジエーターは、前のデバイスがいま鳴らしている音を持ち ([`Held`])、ステップの頭で選んだ音を「鳴り始めた」として、鳴る長さの終わりで
 //!   「離れた」として、次へ渡す。
-//! - 1 フレームの中の順: 入ってくる出来事 (弾いた鍵、クリップの消音、クリップの発音) → 1 つめのアルペジエーター (鳴る長さの終わり → ステップの頭)
-//!   → 2 つめ → … 。だから、同じフレームで頭がそろえば、後ろは、前がいま出した音を選ぶ。
+//! - 1 フレームの中の順: 離れた出来事 → 鳴り始めた出来事 → 1 つめのアルペジエーター (鳴る長さの終わり → ステップの頭) → 2 つめ → … 。
+//!   だから、同じフレームで頭がそろえば、後ろは、前がいま出した音を選ぶ。
+//! - 鳴り始めた音は、そのフレームを書く直前まで待ち ([`Flow::admit`])、まとめて入る。同じフレームのうちに離した鍵は、なかったことになる:
+//!   持っている音を押し出さず、下の上限も使わない。
 //!
 //! 音はどれも、もとの入力 ([`Origin`]: どのクリップのノートか、どの入力のどのチャンネルのどの鍵か) を持ち続ける。入力がなくなった・チャンネルの音を
 //! 止めた・曲げたときに変わるのは、そこから来た音だけ。
 //!
 //! # アルペジエーターが持つ音
 //!
-//! - 鳴り始めた音は、同じフレームのうちに離れたら、なかったことになる。
 //! - ステップの頭で、持っている音をすべて読む。まだ 1 度も読んでいない音は、離れても、次の頭で 1 度読むまで持っておく。
 //!   ただし、鳴り始めてから 1 ステップの長さが過ぎたら捨てる: 時計が途切れなければ、それまでに必ず頭が 1 度来る。来ないのは、頭を含まないループを
 //!   回っているときだけで、そのときは鳴らない。
 //! - ホールドなら、離れた音も持ち続ける。何も押さえていないところで次の音が鳴り始めたら、捨てる (まだ読んでいなければ、1 度読んでから)。
-//!   同じ高さが弾き直されたときも、前のほうは捨てる。ホールドを切ったら、離れた音はその場で捨てる。
-//! - 持てるのは [`FINGERS`] 個。超えたら、離れた音、その次に古い音から捨てる。
+//!   同じ高さが弾き直されたときも、前のほうは捨てる。ホールドを切ったら、離れた音は捨てる。まだ読んでいなければ、ホールドのないときと同じに、
+//!   次の頭で 1 度読んでから。
+//! - 持てるのは [`FINGERS`] 個。超えたら、離れた音、その次に古い音から捨てる。古さは、鳴り始めたフレーム、同じなら [`Place`] の順で、
+//!   続けて鳴らしてきても、途中から入っても、同じ音が残る。
 //!
 //! # 時計と、途中から
 //!
@@ -40,16 +43,22 @@
 //! # 上限
 //!
 //! 流れ 1 本 (クリップと弾いた鍵の合計) が鳴らし始める発音は、加工したあとの数で、1 フレームに [`PER_FRAME`] 個、[`WINDOW_FRAMES`] フレームの
-//! 区切りごとに [`PER_WINDOW`] 個まで。区切りは、エンジンが書いたフレームの番号で決まる (ブロックの頭から数えると、ブロックの切り方で音が
-//! 変わる)。入らなかった音は、[`crate::voices::Census::rejected`] に数える。消音は、いつも通す。
+//! 区切りごとに [`PER_WINDOW`] 個まで。1 つめのアルペジエーターに入る音も、別に数えて、同じ数まで。区切りは、エンジンが書いたフレームの番号で決まる
+//! (ブロックの頭から数えると、ブロックの切り方で音が変わる)。同じフレームに来た音が残りの枠を超えたら、新しいほうが入る。
+//!
+//! 加工するのは、枠に入るノートだけ: 枠を超えるノートは、加工する前に断る。だから、鍵やノートがどれだけ重なっても、トラック 1 本が加工するノートは
+//! 区切り 1 つに [`PER_WINDOW`] 個と、フレームごとに 1 つまで。それより前の仕事 (出来事を受け取る、消音を引く) は、1 つにつき一定。
+//!
+//! 入らなかった音は、[`crate::voices::Census::rejected`] に、加工したあとの数で数える (加工せずに断ったノートは [`NoteChain::width`] 個)。
+//! 持てる数を超えて、あとのフレームで押し出された音は、数えない。消音は、いつも通す。
 
-use aoto_core::{Beats, DeviceId, NoteId, SampleFrame};
+use aoto_core::{Beats, DeviceId, NoteId, SampleFrame, MAX_NOTES_PER_CLIP};
 
-use crate::live::{Group, Strike};
-use crate::notes::{Arp, Maps, NoteChain, Tones};
+use crate::live::{Group, Strike, KEYS};
+use crate::notes::{Arp, Maps, Marks, NoteChain, Tone, Tones};
 use crate::plan::{ClipPlan, PlannedNote};
 use crate::timeline::Timeline;
-use crate::voices::{Pool, Source, Tuning, VOICES_PER_TRACK};
+use crate::voices::{Pool, Source, Tuning, PLAYED, VOICES_PER_TRACK};
 
 /// アルペジエーター 1 つが持てる音の数。
 const FINGERS: usize = VOICES_PER_TRACK;
@@ -68,7 +77,18 @@ pub(crate) enum Origin {
     Key { index: usize, tag: u64 },
 }
 
+/// 同じフレームに来た音の、古い順: 弾いた鍵 (弾いた順)、クリップのノート (発音の拍、並び順)。1 つの音から作った音の中では、並んだ順。
+type Place = (bool, u64, usize, usize);
+
 impl Origin {
+    /// 同じフレームに来た音の中での順 ([`Place`])。
+    const fn place(&self) -> Place {
+        match self {
+            Self::Clip { index, on, .. } => (true, *on, *index, 0),
+            Self::Key { tag, .. } => (false, *tag, 0, 0),
+        }
+    }
+
     const fn is_clip(&self) -> bool {
         matches!(self, Self::Clip { .. })
     }
@@ -106,6 +126,13 @@ enum Cause {
     Step(u64),
 }
 
+impl Cause {
+    /// クリップの、添字 `index` のノートか。
+    const fn is_note(&self, index: usize) -> bool {
+        matches!(self, Self::Origin(Origin::Clip { index: own, .. }) if *own == index)
+    }
+}
+
 /// 音を、どう持っているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Grip {
@@ -122,9 +149,9 @@ enum Grip {
 struct Held {
     note: Note,
     cause: Cause,
-    /// 鳴り始めた時刻 (そのフレームの頭の tick) と、古い順の番号 ([`Player::sort`])。
+    /// 鳴り始めた時刻 (そのフレームの頭の tick) と、同じ時刻の中での順。
     on: i64,
-    order: u64,
+    place: Place,
     grip: Grip,
     /// ステップで、1 度は読んだか。
     read: bool,
@@ -138,7 +165,6 @@ struct Player {
     device: DeviceId,
     /// 持っている音 (鳴り始めた順。同じなら低いほうから)。
     held: Vec<Held>,
-    order: u64,
     /// `fresh` の音が来たフレーム。
     arrived: Option<SampleFrame>,
     /// 途中から入れた音が来て、まだ行き渡らせていないか ([`Flow::begin`])。
@@ -192,7 +218,6 @@ impl Player {
         Self {
             device,
             held: Vec::with_capacity(FINGERS),
-            order: 0,
             arrived: None,
             entering: false,
             last: [i64::MIN; 2],
@@ -248,38 +273,34 @@ impl Player {
         self.sort();
     }
 
-    /// 鳴り始めた順に並べ、その順に番号を振り直す。同じ時刻なら、低いほうから。
+    /// 鳴り始めた順に並べる。同じ時刻なら、低いほうから。
     fn sort(&mut self) {
         self.held
-            .sort_unstable_by_key(|own| (own.on, own.note.pitch, own.order));
-        for own in &mut self.held {
-            own.order = self.order;
-            self.order += 1;
-        }
+            .sort_unstable_by_key(|own| (own.on, own.note.pitch, own.place));
     }
 
     /// 音 `note` が鳴り始めた。
-    fn add(&mut self, note: Note, cause: Cause, on: i64, frame: SampleFrame) {
+    fn add(&mut self, note: Note, cause: Cause, (on, place): (i64, Place), frame: SampleFrame) {
         self.turn(frame);
         let own = Held {
             note,
             cause,
             on,
-            order: self.order,
+            place,
             grip: Grip::Down,
             read: false,
             fresh: true,
         };
-        self.order += 1;
         self.arrived = Some(frame);
         if self.held.len() < FINGERS {
             self.held.push(own);
             return;
         }
-        // 持てる数を超えたら、離れた音から、古い順に捨てる。詰め直さずに入れ替える: 並べるのは `settle`。
-        let oldest = self.held.iter_mut().min_by_key(|own| Held::rank(own));
-        if let Some(oldest) = oldest {
-            *oldest = own;
+        // 持てる数を超えたら、いちばん先に捨てるものを捨てる (途中から入った音なら、それ自身のこともある)。詰め直さずに入れ替える:
+        // 並べるのは `settle`。
+        let first = self.held.iter_mut().min_by_key(|own| Held::rank(own));
+        if let Some(first) = first.filter(|first| first.rank() < own.rank()) {
+            *first = own;
         }
     }
 
@@ -291,7 +312,7 @@ impl Player {
                 return true;
             }
             own.grip = if hold { Grip::Latched } else { Grip::Up };
-            !own.fresh && (hold || !own.read)
+            hold || !own.read
         });
     }
 
@@ -406,8 +427,8 @@ impl Held {
     }
 
     /// 捨てる順。離れたものが先、同じなら古いほうが先。
-    const fn rank(&self) -> u64 {
-        self.order | (self.is_down() as u64) << 63
+    const fn rank(&self) -> (bool, i64, Place) {
+        (self.is_down(), self.on, self.place)
     }
 
     const fn is_down(&self) -> bool {
@@ -467,12 +488,105 @@ pub(crate) struct Outlet<'a> {
 /// 鳴り始めた時刻 (流れの時計の、そのフレームの頭)、いま書くフレーム、途中から入れたなら、鳴り始めてからのフレーム数。
 pub(crate) type Begun = (i64, SampleFrame, Option<u64>);
 
+/// 次に書くフレームで鳴り始める音の時刻。流れに入るときに決まる。
+pub(crate) const NEXT: i64 = i64::MAX;
+
+/// 流れに入るのを待っている音 1 つ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Entrant {
+    pub(crate) origin: Origin,
+    /// もとのノート。弾いた鍵なら、長さは仮のもの。
+    pub(crate) planned: PlannedNote,
+    pub(crate) bend: f64,
+    /// 鳴り始めた時刻 (流れの時計の、そのフレームの頭。次に書くフレームなら [`NEXT`]) と、途中から入れたなら、鳴り始めてからのフレーム数。
+    pub(crate) on: i64,
+    pub(crate) age: Option<u64>,
+}
+
+impl Entrant {
+    /// 流れを通るときの形。
+    const fn note(&self) -> Note {
+        Note {
+            origin: self.origin,
+            pitch: self.planned.pitch,
+            velocity: self.planned.velocity,
+            bend: self.bend,
+        }
+    }
+
+    fn tone(&self) -> Tones {
+        Tones::one(self.planned.pitch, self.planned.velocity)
+    }
+
+    /// 加工した音 `tones` を、もとのノートか鍵が押さえている発音として鳴らす。
+    fn make(&self, tones: &[Tone], out: &mut Outlet<'_>) {
+        let (sound, age) = ((out.source, out.tuning), self.age.unwrap_or(0));
+        match self.origin {
+            Origin::Clip { index, on, .. } => {
+                out.pool.make((index, on), &self.planned, tones, sound, age);
+            }
+            Origin::Key { index, tag } => {
+                out.played
+                    .make_struck((index, tag), self.bend, tones, sound, age);
+            }
+        }
+    }
+
+    /// 加工せずに、そのまま鳴らす。
+    fn sound(&self, out: &mut Outlet<'_>) {
+        let age = self.age.unwrap_or(0);
+        match self.origin {
+            Origin::Clip { index, on, .. } => {
+                let (source, tuning) = (out.source, out.tuning);
+                out.pool
+                    .resume(index, &self.planned, on, source, tuning, age);
+            }
+            Origin::Key { index, tag } => {
+                let strike = Strike {
+                    index,
+                    tag,
+                    pitch: self.planned.pitch,
+                    velocity: self.planned.velocity,
+                };
+                let sound = (out.source, out.tuning);
+                out.played.strike(strike, self.bend, sound, age);
+            }
+        }
+    }
+
+    /// 計画が替わった。`clip` にまだあるノートなら、新しい計画のものにして、真。
+    fn follow(&mut self, clip: &ClipPlan) -> bool {
+        let Origin::Clip { id, on, .. } = self.origin else {
+            return false;
+        };
+        let found = clip.find(id);
+        let Some((index, note)) = found.and_then(|index| Some((index, clip.note(index)?))) else {
+            return false;
+        };
+        self.origin = Origin::Clip { id, index, on };
+        self.planned = *note;
+        true
+    }
+
+    const fn rank(&self) -> (i64, Place) {
+        (self.on, self.origin.place())
+    }
+}
+
 /// トラック 1 本の流れの状態。
 #[derive(Debug)]
 pub(crate) struct Flow {
     players: Vec<Player>,
+    /// 次に書くフレームで鳴り始める、クリップのノート (少なくとも、新しいほうから [`PER_FRAME`] 個)。弾いた鍵は [`Hand`] で待つ。
+    waiting: Vec<Entrant>,
+    /// [`admit`](Self::admit) の作業場 (ふだんは空)。
+    batch: Vec<Entrant>,
+    /// 1 つめのアルペジエーターが持っているかもしれない、クリップのノート。
+    marks: Marks,
     /// アルペジエーターの並びが変わっていれば、変わったところの番号。そこから後ろは、作り直す。
     changed: Option<usize>,
+    /// 1 つめのアルペジエーターに入る音と、鳴らし始める音の、残りの枠。
+    intake: Budget,
     budget: Budget,
 }
 
@@ -482,6 +596,7 @@ struct Arrival<'a> {
     tones: &'a Tones,
     cause: Cause,
     on: i64,
+    place: Place,
     frame: SampleFrame,
     /// 途中から入れたなら、鳴り始めてからのフレーム数。
     age: Option<u64>,
@@ -490,44 +605,55 @@ struct Arrival<'a> {
 }
 
 impl Arrival<'_> {
-    fn land(&self, player: Option<&mut Player>, budget: &mut Budget, out: &mut Outlet<'_>) {
-        let tones = self.tones.as_slice();
+    /// 新しいほうから `limit` 個を、次へ渡す。アルペジエーターなら `player` が持つ。
+    fn land(
+        &self,
+        player: Option<&mut Player>,
+        limit: usize,
+        budget: &mut Budget,
+        out: &mut Outlet<'_>,
+    ) {
+        let tones = newest(self.tones.as_slice(), limit);
         let note_of = |from: u8| self.notes.get(usize::from(from));
         if let Some(player) = player {
             player.entering |= self.age.is_some() && !tones.is_empty();
             // 持てる数を超えるぶんは、どうせ捨てられる。
-            let spare = tones.len().saturating_sub(FINGERS);
-            for tone in tones.iter().skip(spare) {
+            for (tone, nth) in newest(tones, FINGERS).iter().zip(0..) {
                 if let Some(note) = note_of(tone.from) {
                     let note = Note {
                         pitch: tone.pitch,
                         velocity: tone.velocity,
                         ..*note
                     };
-                    player.add(note, self.cause, self.on, self.frame);
+                    let (late, at, index, _) = self.place;
+                    let place = (late, at, index, nth);
+                    player.add(note, self.cause, (self.on, place), self.frame);
                 }
             }
             return;
         }
         let left = budget.left(self.frame).min(tones.len());
         budget.spend(left);
-        for (nth, tone) in tones.iter().enumerate() {
+        out.pool.refuse(tones.len() - left);
+        for tone in newest(tones, left) {
             let Some(note) = note_of(tone.from) else {
                 continue;
             };
-            let (pool, tag) = match note.origin {
-                Origin::Clip { .. } => (&mut *out.pool, 0),
-                Origin::Key { tag, .. } => (&mut *out.played, tag),
+            let (pool, id, tag) = match note.origin {
+                Origin::Clip { id, .. } => (&mut *out.pool, id, 0),
+                Origin::Key { tag, .. } => (&mut *out.played, NoteId::PLAYED, tag),
             };
-            if nth < left {
-                let sound = (out.source, out.tuning);
-                let age = self.age.unwrap_or(0);
-                pool.step((*tone, self.length), (tag, note.bend), sound, age);
-            } else {
-                pool.refuse(1);
-            }
+            let sound = (out.source, out.tuning);
+            let age = self.age.unwrap_or(0);
+            pool.step((*tone, self.length), (id, tag, note.bend), sound, age);
         }
     }
+}
+
+/// `tones` の、新しいほうから `limit` 個 (並びはそのまま)。
+fn newest(tones: &[Tone], limit: usize) -> &[Tone] {
+    let spare = tones.len().saturating_sub(limit);
+    tones.get(spare..).unwrap_or_default()
 }
 
 impl Flow {
@@ -535,7 +661,11 @@ impl Flow {
     pub(crate) fn new(chain: &NoteChain) -> Self {
         Self {
             players: chain.arps.iter().map(|part| Player::new(part.id)).collect(),
+            waiting: Vec::with_capacity(PER_FRAME * 2),
+            batch: Vec::with_capacity(PER_FRAME * 2 + KEYS),
+            marks: Marks::new(MAX_NOTES_PER_CLIP),
             changed: None,
+            intake: Budget::default(),
             budget: Budget::default(),
         }
     }
@@ -543,7 +673,9 @@ impl Flow {
     /// 同じトラックの前の流れ `old` から続ける: 前からの並びが同じアルペジエーターの状態は、そのまま引き継ぐ。
     /// 並びが変わったところから後ろは、前のデバイスが違うので、持っている音も違う ([`rebuild`](Self::rebuild) が作り直す)。
     pub(crate) fn follow(&mut self, old: &mut Self) {
-        self.budget = old.budget;
+        (self.intake, self.budget) = (old.intake, old.budget);
+        std::mem::swap(&mut self.waiting, &mut old.waiting);
+        std::mem::swap(&mut self.marks, &mut old.marks);
         let mut same = 0;
         for (own, old) in self.players.iter_mut().zip(&mut old.players) {
             if own.device != old.device {
@@ -558,7 +690,14 @@ impl Flow {
 
     pub(crate) fn clear(&mut self) {
         self.players.iter_mut().for_each(Player::clear);
+        self.waiting.clear();
         self.changed = None;
+        self.renumber();
+    }
+
+    /// 書くフレームの番号が飛んだ: 上限の区切りは、新しい番号で数え始める。
+    pub(crate) fn renumber(&mut self) {
+        (self.intake, self.budget) = (Budget::default(), Budget::default());
     }
 
     /// アルペジエーターがあるか。
@@ -568,7 +707,12 @@ impl Flow {
 
     /// 何も持っていず、何も鳴らしていないか。
     pub(crate) fn is_idle(&self) -> bool {
-        self.players.iter().all(Player::is_idle)
+        self.waiting.is_empty() && self.players.iter().all(Player::is_idle)
+    }
+
+    /// 次に書くフレームで鳴り始める、クリップのノートがあるか。
+    pub(crate) const fn is_waiting(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
     /// どれかのアルペジエーターが、音を持っているか。
@@ -586,95 +730,113 @@ impl Flow {
                 own.on = own.on.saturating_add(by);
             }
         }
+        for own in &mut self.waiting {
+            if own.on != NEXT {
+                own.on = own.on.saturating_add(by);
+            }
+        }
     }
 
-    /// 音 1 つ `note` が、流れの頭に入る。
-    fn enter(
-        &mut self,
-        chain: &NoteChain,
-        note: Note,
-        (on, frame, age): Begun,
-        out: &mut Outlet<'_>,
-    ) {
-        let tones = chain.head.apply(Tones::one(note.pitch, note.velocity));
-        let arrival = Arrival {
-            notes: &[note],
-            tones: &tones,
-            cause: Cause::Origin(note.origin),
-            on,
-            frame,
-            age,
-            length: 0,
-        };
-        arrival.land(self.players.first_mut(), &mut self.budget, out);
+    /// クリップのノート `own` が、次に書くフレームで鳴り始める。入るのは [`admit`](Self::admit) で。
+    ///
+    /// どのノートも 1 つは音になるので、新しいほうから [`PER_FRAME`] 個より古いものは、枠に入らない。2 倍たまるたびに、まとめて断る:
+    /// 1 つあたりの仕事は、ならすと一定。
+    pub(crate) fn wait(&mut self, chain: &NoteChain, own: Entrant, out: &mut Outlet<'_>) {
+        self.waiting.push(own);
+        if self.waiting.len() == PER_FRAME * 2 {
+            self.waiting
+                .select_nth_unstable_by_key(PER_FRAME, Entrant::rank);
+            self.waiting.drain(..PER_FRAME);
+            out.pool.refuse(PER_FRAME * chain.width());
+        }
     }
 
-    /// 鍵 `strike` を押した。
-    pub(crate) fn strike(
+    /// 次に書くフレーム `frame` で鳴り始める音を、古い順に流れに入れる。枠を超えたら、新しいほうが入る。`midway` なら、途中から入れる音だけを、
+    /// 枠を数えずに入れる (アルペジエーターを作り直すとき)。
+    pub(crate) fn admit(
         &mut self,
         chain: &NoteChain,
-        (strike, bend): (Strike, f64),
-        (on, frame, age): Begun,
+        (fingers, hand): (&Fingers, &mut Hand),
+        (clock, frame, midway): (Option<&Timeline>, SampleFrame, bool),
         out: &mut Outlet<'_>,
     ) {
+        let begins = clock.map_or(0, |clock| signed(clock.beats_at(frame).ticks()));
+        let mut batch = std::mem::take(&mut self.batch);
+        self.waiting.retain(|own| {
+            let now = !midway || own.age.is_some();
+            if now {
+                let on = own.on.min(begins);
+                batch.push(Entrant { on, ..*own });
+            }
+            !now
+        });
+        hand.enter(fingers, (clock, frame, midway), |own| batch.push(own));
+        batch.sort_unstable_by_key(Entrant::rank);
         if chain.is_empty() {
-            out.played
-                .strike(strike, bend, (out.source, out.tuning), age.unwrap_or(0));
-            return;
+            // ノートのデバイスが、このフレームでなくなった。
+            for own in &batch {
+                own.sound(out);
+            }
+        } else {
+            self.enter_all(chain, &batch, (frame, midway), out);
         }
-        if !self.is_stepped() {
-            let left = self.budget.left(frame);
-            let tones = chain.head.apply(Tones::one(strike.pitch, strike.velocity));
-            let (sound, age) = ((out.source, out.tuning), age.unwrap_or(0));
-            let made = out
-                .played
-                .make_struck(strike, bend, (&tones, left), sound, age);
-            self.budget.spend(made);
-            return;
-        }
-        let note = Note {
-            origin: Origin::Key {
-                index: strike.index,
-                tag: strike.tag,
-            },
-            pitch: strike.pitch,
-            velocity: strike.velocity,
-            bend,
-        };
-        self.enter(chain, note, (on, frame, age), out);
+        batch.clear();
+        self.batch = batch;
     }
 
-    /// クリップの、添字 `index` のノート `note` が、拍 `on` で鳴り始めた。
-    pub(crate) fn note_on(
+    /// `batch` (古い順) のうち、枠に入るものを流れに入れる。
+    fn enter_all(
         &mut self,
         chain: &NoteChain,
-        (index, on, note): (usize, u64, &PlannedNote),
-        (at, frame, age): Begun,
+        batch: &[Entrant],
+        (frame, midway): (SampleFrame, bool),
         out: &mut Outlet<'_>,
     ) {
-        if self.is_stepped() {
-            let note = Note {
-                origin: Origin::Clip {
-                    id: note.id,
-                    index,
-                    on,
-                },
-                pitch: note.pitch,
-                velocity: note.velocity,
-                bend: 1.0,
+        let stepped = self.is_stepped();
+        let purse = if stepped {
+            &mut self.intake
+        } else {
+            &mut self.budget
+        };
+        let allowed = if midway { FINGERS } else { purse.left(frame) };
+        // 新しいほうから、枠が埋まるまで。
+        let (mut left, mut first, mut spare) = (allowed, batch.len(), 0);
+        for own in batch.iter().rev() {
+            if left == 0 {
+                break;
+            }
+            let count = chain.head.apply(own.tone()).as_slice().len();
+            spare = count.saturating_sub(left);
+            left -= count - spare;
+            first -= 1;
+        }
+        if !midway {
+            purse.spend(allowed - left);
+        }
+        out.pool.refuse(first * chain.width() + spare);
+        for (own, nth) in batch.iter().skip(first).zip(0..) {
+            let tones = chain.head.apply(own.tone());
+            let skipped = if nth == 0 { spare } else { 0 };
+            let limit = tones.as_slice().len() - skipped;
+            if !stepped {
+                own.make(newest(tones.as_slice(), limit), out);
+                continue;
+            }
+            if let Origin::Clip { index, .. } = own.origin {
+                self.marks.set(index, true);
+            }
+            let arrival = Arrival {
+                notes: &[own.note()],
+                tones: &tones,
+                cause: Cause::Origin(own.origin),
+                on: own.on,
+                place: own.origin.place(),
+                frame,
+                age: own.age,
+                length: 0,
             };
-            self.enter(chain, note, (at, frame, age), out);
-            return;
+            arrival.land(self.players.first_mut(), limit, &mut self.budget, out);
         }
-        let left = self.budget.left(frame);
-        if left == 0 {
-            out.pool.refuse(1);
-            return;
-        }
-        let tones = chain.head.apply(Tones::one(note.pitch, note.velocity));
-        let (sound, age) = ((out.source, out.tuning), age.unwrap_or(0));
-        let made = out.pool.make((index, on), note, (&tones, left), sound, age);
-        self.budget.spend(made);
     }
 
     /// 弾いた鍵が離れた。
@@ -717,6 +879,22 @@ impl Flow {
         count
     }
 
+    /// クリップの、添字 `index` のノートのうち、拍 `on` で鳴り始めたものが離れた。持っていなければ、何もしない: 仕事は一定。
+    pub(crate) fn note_off(
+        &mut self,
+        chain: &NoteChain,
+        frame: SampleFrame,
+        (index, on): (usize, u64),
+    ) {
+        if self.marks.has(index) {
+            self.notes_off(chain, frame, |own, at| (own, at) == (index, on));
+            let held = self.players.first().into_iter().flat_map(|own| &own.held);
+            let mut held = held.filter(|own| own.is_down());
+            let more = held.any(|own| own.cause.is_note(index));
+            self.marks.set(index, more);
+        }
+    }
+
     /// 弾いた鍵のうち、`whose` のものから来た音を、すべて捨てる。
     pub(crate) fn drop_keys(&mut self, whose: Group) {
         let players = self.players.iter_mut();
@@ -725,6 +903,7 @@ impl Flow {
 
     /// クリップから来た音を、すべて捨てる。
     pub(crate) fn drop_clip(&mut self) {
+        self.waiting.clear();
         for player in &mut self.players {
             player.drop(Origin::is_clip);
             // 前のクリップの音の時刻は、入り直す先では意味を持たない。
@@ -762,6 +941,7 @@ impl Flow {
             return;
         };
         let base = clip.first_base(position);
+        self.waiting.retain_mut(|own| own.follow(clip));
         let mut gone = [None; FINGERS];
         let held = self.players.first_mut().map(|first| &mut first.held);
         let held = held.into_iter().flatten().filter(|own| own.is_down());
@@ -776,7 +956,9 @@ impl Flow {
                 // 添字は計画ごとに変わる。動いていれば、消音も動いた先の拍から。
                 Some((index, note)) => {
                     let on = base.saturating_add(note.start);
-                    own.cause = Cause::Origin(Origin::Clip { id, index, on });
+                    let origin = Origin::Clip { id, index, on };
+                    self.marks.set(index, true);
+                    (own.cause, own.note.origin) = (Cause::Origin(origin), origin);
                 }
                 None => *gone = Some(own.cause),
             }
@@ -823,7 +1005,7 @@ impl Flow {
         }
     }
 
-    /// 途中から入れた音 ([`note_on`](Self::note_on) などに、過ぎたフレーム数をつけて渡したもの) を、前のアルペジエーターから順に行き渡らせる。
+    /// 途中から入れた音 ([`admit`](Self::admit) の `midway`) を、前のアルペジエーターから順に行き渡らせる。
     pub(crate) fn begin(
         &mut self,
         chain: &NoteChain,
@@ -916,6 +1098,7 @@ fn pass_on(
         tones: &after.apply(tones),
         cause: Cause::Step(own.serial),
         on,
+        place: (false, 0, 0, 0),
         frame,
         age,
         length: own
@@ -924,52 +1107,32 @@ fn pass_on(
             .saturating_sub(own.head)
             .unsigned_abs(),
     };
-    arrival.land(next, budget, out);
+    arrival.land(next, usize::MAX, budget, out);
 }
 
-/// トラック 1 本で押さえている鍵 (弾いた順)。流れを作り直すときの、もとになる。
+/// 押さえている鍵の、弾いた音・ベンド・時刻。鍵の表 ([`crate::live::Keys`]) と同じ場所に置く。どのトラックでも同じなので、1 つだけ持つ。
 #[derive(Debug)]
-pub(crate) struct Hand(Vec<Finger>);
+pub(crate) struct Fingers([Option<Finger>; KEYS]);
 
 /// 押さえている鍵 1 つ: 弾いた音、ベンド、弾いた時刻 (弾いた音の時計の tick)。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Finger {
-    pub(crate) strike: Strike,
-    pub(crate) bend: f64,
-    pub(crate) on: i64,
+struct Finger {
+    strike: Strike,
+    bend: f64,
+    on: i64,
 }
 
-impl Hand {
-    /// 確保するのは、ここだけ。
-    pub(crate) fn new() -> Self {
-        Self(Vec::with_capacity(crate::live::KEYS))
-    }
+impl Fingers {
+    pub(crate) const NONE: Self = Self([None; KEYS]);
 
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    pub(crate) fn fingers(&self) -> &[Finger] {
-        &self.0
-    }
-
-    /// 鍵の表 ([`crate::live::Keys`]) が、押さえている鍵の数を [`crate::live::KEYS`] までに抑えている。
     pub(crate) fn press(&mut self, strike: Strike, bend: f64, on: i64) {
-        if self.0.len() < self.0.capacity() {
-            self.0.push(Finger { strike, bend, on });
+        if let Some(place) = self.0.get_mut(strike.index) {
+            *place = Some(Finger { strike, bend, on });
         }
     }
 
-    pub(crate) fn release(&mut self, tag: u64) {
-        self.0.retain(|own| own.strike.tag != tag);
-    }
-
     pub(crate) fn bend(&mut self, whose: Group, bend: f64) {
-        for own in &mut self.0 {
+        for own in self.0.iter_mut().flatten() {
             if whose.has(own.strike.tag) {
                 own.bend = bend;
             }
@@ -977,8 +1140,90 @@ impl Hand {
     }
 
     pub(crate) fn shift(&mut self, by: i64) {
-        for own in &mut self.0 {
+        for own in self.0.iter_mut().flatten() {
             own.on = own.on.saturating_add(by);
         }
+    }
+}
+
+/// トラック 1 本で押さえている鍵 ([`Fingers`] の場所の旗)。押す・離すの仕事は一定。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Hand {
+    held: u64,
+    /// まだ流れに入っていない鍵と、そのうち、途中から入れ直すもの。
+    entering: u64,
+    again: u64,
+}
+
+const _: () = assert!(
+    KEYS <= 64,
+    "鍵の数が、押さえている鍵の旗 (64 bit) に入りません。stream.rs の旗を広げてください"
+);
+
+impl Hand {
+    pub(crate) const fn is_empty(self) -> bool {
+        self.held == 0
+    }
+
+    /// まだ流れに入っていない鍵があるか。
+    pub(crate) const fn is_entering(self) -> bool {
+        self.entering != 0
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 場所 `index` の鍵を押した。`enters` なら、次に書くフレームで流れに入る (ノートのデバイスのないトラックでは、弾いたときに鳴る)。
+    pub(crate) fn press(&mut self, index: usize, enters: bool) {
+        self.held |= 1 << index;
+        self.entering |= u64::from(enters) << index;
+    }
+
+    /// 場所 `index` の鍵が離れた。流れに入っていた鍵なら、真。
+    pub(crate) const fn release(&mut self, index: usize) -> bool {
+        let entered = (self.held & (!self.entering | self.again)) >> index & 1 == 1;
+        self.held &= !(1 << index);
+        self.entering &= self.held;
+        self.again &= self.held;
+        entered
+    }
+
+    /// 流れに入っていた鍵を、次に書くフレームで、途中から入れ直す。
+    pub(crate) const fn reenter(&mut self) {
+        self.again |= self.held & !self.entering;
+        self.entering = self.held;
+    }
+
+    /// まだ流れに入っていない鍵を取り出す。`midway` なら、途中から入れ直すものだけ。
+    fn enter(
+        &mut self,
+        fingers: &Fingers,
+        (clock, frame, midway): (Option<&Timeline>, SampleFrame, bool),
+        mut found: impl FnMut(Entrant),
+    ) {
+        let now = if midway { self.again } else { self.entering };
+        for (index, own) in fingers.0.iter().enumerate() {
+            let Some(own) = own.filter(|_| now >> index & 1 == 1) else {
+                continue;
+            };
+            let again = clock.filter(|_| self.again >> index & 1 == 1);
+            found(Entrant {
+                origin: Origin::Key {
+                    index,
+                    tag: own.strike.tag,
+                },
+                planned: PlannedNote {
+                    pitch: own.strike.pitch,
+                    velocity: own.strike.velocity,
+                    ..PLAYED
+                },
+                bend: own.bend,
+                on: own.on,
+                age: again.map(|clock| clock.frames_since_tick(own.on, frame)),
+            });
+        }
+        self.entering &= !now;
+        self.again &= !now;
     }
 }

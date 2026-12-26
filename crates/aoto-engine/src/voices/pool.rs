@@ -6,7 +6,7 @@ use super::reel::Reel;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS};
-use crate::notes::{Tone, Tones};
+use crate::notes::{Marks, Tone};
 use crate::plan::{ClipPlan, PlannedNote};
 
 /// 「ない」の印 (列のつなぎ、ノートを押さえている発音)。
@@ -19,7 +19,7 @@ const _: () = assert!(
 );
 
 /// 弾いた音の長さ (ハットの減り方だけに効く): 1/4 拍。鍵をいつ離すかは、弾いたときには分からない。
-const PLAYED: PlannedNote = PlannedNote {
+pub(crate) const PLAYED: PlannedNote = PlannedNote {
     id: NoteId::PLAYED,
     start: 0,
     end: TICKS_PER_BEAT / 4,
@@ -168,8 +168,8 @@ pub struct Pool {
     reel: Option<Box<Reel>>,
     /// 押さえている発音のクリップ。
     clip: Option<ClipId>,
-    /// もとのノートから作った音 ([`Cause::Made`]) を、押さえているかもしれないか。
-    made: bool,
+    /// もとのノートから作った音 ([`Cause::Made`]) を、押さえているかもしれないノートの添字。
+    made: Marks,
     /// ステップの音 ([`Cause::Step`]) を、押さえているかもしれないか。
     stepping: bool,
     census: Census,
@@ -206,7 +206,7 @@ impl Pool {
             fading: 0,
             reel: Some(Box::default()),
             clip: None,
-            made: false,
+            made: Marks::new(notes),
             stepping: false,
             census: Census::default(),
             work: 0,
@@ -239,13 +239,13 @@ impl Pool {
         slots.filter_map(|slot| Some((self.clip?, slot.note?)))
     }
 
-    /// 押さえている発音の、高さと強さ (発音した順)。
-    pub(crate) fn sounding(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
+    /// 押さえている発音の、高さと強さ、もとのノート、発音の印 (弾いた音なら [`Strike::tag`])。発音した順。
+    pub(crate) fn sounding(&self) -> impl Iterator<Item = (u8, u8, Option<NoteId>, u64)> + '_ {
         let mut at = self.held.head;
         std::iter::from_fn(move || {
             let slot = self.slots.get(usize::from(at))?;
             at = slot.next;
-            Some((slot.pitch, slot.velocity))
+            Some((slot.pitch, slot.velocity, slot.note, slot.on))
         })
     }
 
@@ -366,11 +366,16 @@ impl Pool {
         if slot.is_some_and(|slot| slot.on == on) {
             self.release(holder, tuning);
         }
-        if self.made {
+        if self.made.has(index) {
             // そのノートから作った音も、すべて (値やチェーンが変わる前に鳴り始めたものも)。
-            let of =
-                |slot: &Slot| slot.cause == Cause::Made && slot.index == index && slot.on == on;
+            let mut others = false;
+            let of = |slot: &Slot| {
+                let own = slot.cause == Cause::Made && slot.index == index;
+                others |= own && slot.on != on;
+                own && slot.on == on
+            };
             self.unmake(of, tuning);
+            self.made.set(index, others);
         }
     }
 
@@ -551,66 +556,57 @@ impl Pool {
     }
 
     /// 添字 `index` のノート `note` (発音の拍は `on`) から作った音 `tones` を、次に書くフレームで鳴らす。`age` があれば、
-    /// そのフレーム数だけ前に発音していたものとして、途中から。`limit` 個まで。鳴らした (か、鳴らそうとした) 数を返す。
-    /// 同じノートが前に作った音を押さえていれば、先に離す。
+    /// そのフレーム数だけ前に発音していたものとして、途中から。同じノートが前に作った音を押さえていれば、先に離す。
     pub(crate) fn make(
         &mut self,
         (index, on): (usize, u64),
         note: &PlannedNote,
-        (tones, limit): (&Tones, usize),
+        tones: &[Tone],
         (source, tuning): (&Source, &Tuning),
         age: u64,
-    ) -> usize {
+    ) {
         self.unmake(
             |slot| slot.cause != Cause::Step && slot.index == index,
             tuning,
         );
-        let heard = self.within(tones, limit);
-        for tone in heard {
+        for tone in tones {
             let note = tone.of(note);
             if let Some(voice) = sprout(source, &note, tuning, age) {
                 self.hold((index, Cause::Made), &note, on, voice, tuning);
             }
         }
-        heard.len()
     }
 
-    /// `age` フレーム前に弾いた鍵から作った音 `tones` を、`limit` 個まで鳴らす。高さは `bend` 倍。鳴らした数を返す。
+    /// `age` フレーム前に弾いた鍵から作った音 `tones` を鳴らす。高さは `bend` 倍。
     pub(crate) fn make_struck(
         &mut self,
-        strike: Strike,
+        (index, tag): (usize, u64),
         bend: f64,
-        (tones, limit): (&Tones, usize),
+        tones: &[Tone],
         (source, tuning): (&Source, &Tuning),
         age: u64,
-    ) -> usize {
-        let heard = self.within(tones, limit);
-        for tone in heard {
+    ) {
+        for tone in tones {
             let note = tone.of(&PLAYED);
             if let Some(mut voice) = sprout(source, &note, tuning, age) {
                 voice.bend(note.pitch, bend, tuning);
-                self.hold(
-                    (strike.index, Cause::Made),
-                    &note,
-                    strike.tag,
-                    voice,
-                    tuning,
-                );
+                self.hold((index, Cause::Made), &note, tag, voice, tuning);
             }
         }
-        heard.len()
     }
 
     /// アルペジエーターのステップの音 `tone` (鳴る長さは `length` tick) を鳴らす。離すのは [`end_step`](Self::end_step)。
-    /// `tag` と `bend` は、もとの鍵のもの (クリップの音では 0 と 1)。`age` は [`make`](Self::make) と同じ。
+    /// `id`・`tag`・`bend` は、もとのノートか鍵のもの (鍵のノートは [`NoteId::PLAYED`]、クリップの音の印とベンドは 0 と 1)。
+    /// `age` は [`make`](Self::make) と同じ。
     pub(crate) fn step(
         &mut self,
         (tone, length): (Tone, u64),
-        (tag, bend): (u64, f64),
+        (id, tag, bend): (NoteId, u64, f64),
         (source, tuning): (&Source, &Tuning),
         age: u64,
     ) {
         let note = tone.of(&PlannedNote {
+            id,
             end: length,
             ..PLAYED
         });
@@ -619,14 +615,6 @@ impl Pool {
             self.hold((STEP, Cause::Step), &note, tag, voice, tuning);
             self.stepping = true;
         }
-    }
-
-    /// `tones` のうち、鳴らせる `limit` 個。残りは、鳴らさなかったノートに数える。
-    fn within<'a>(&mut self, tones: &'a Tones, limit: usize) -> &'a [Tone] {
-        let tones = tones.as_slice();
-        let heard = tones.get(..limit).unwrap_or(tones);
-        self.refuse(tones.len() - heard.len());
-        heard
     }
 
     /// ステップの音を離す。
@@ -655,7 +643,7 @@ impl Pool {
     }
 
     /// 押さえている発音のうち、`whose` に当てはまるものを離す。
-    fn unmake(&mut self, whose: impl Fn(&Slot) -> bool, tuning: &Tuning) {
+    fn unmake(&mut self, mut whose: impl FnMut(&Slot) -> bool, tuning: &Tuning) {
         let mut at = self.held.head;
         while let Some(slot) = self.slots.get(usize::from(at)) {
             let this = at;
@@ -735,12 +723,15 @@ impl Pool {
         slot.pitch = note.pitch;
         slot.velocity = note.velocity;
         slot.cause = cause;
-        self.made |= cause == Cause::Made;
         slot.on = on;
-        if cause == Cause::Note {
-            if let Some(holder) = self.holder.get_mut(index) {
-                *holder = place;
+        match cause {
+            Cause::Note => {
+                if let Some(holder) = self.holder.get_mut(index) {
+                    *holder = place;
+                }
             }
+            Cause::Made => self.made.set(index, true),
+            Cause::Step => {}
         }
         self.held.push(&mut self.slots, place);
         self.voiced |= bit(place);
@@ -836,6 +827,7 @@ impl Pool {
                 _ if slot.cause == Cause::Step && same.is_some() => {}
                 // 作った音は、鳴り始めたときのまま。もとのノートについていく。
                 (Some((index, note)), _) if slot.cause == Cause::Made => {
+                    self.made.set(index, true);
                     slot.index = index;
                     slot.on = base.saturating_add(note.start);
                 }

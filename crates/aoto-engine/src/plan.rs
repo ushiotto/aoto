@@ -310,6 +310,15 @@ impl StabTree {
     }
 }
 
+/// 鳴っている途中のノートを、どちらから数えるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// 発音の早いほうから。
+    Oldest,
+    /// 発音の遅いほうから。
+    Newest,
+}
+
 /// 長いノートを「発音が早い順に並べた列の、先頭からいくつかのうち、消音がある tick 以降のもの」で引く木。
 /// 途中から鳴らすノートを探すのに使う ([`ClipPlan::under_way`])。
 ///
@@ -353,18 +362,19 @@ impl Latest {
         Self { leaves, nodes }
     }
 
-    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、列の順 (発音の早い順) に `found` に渡す。
+    /// 列の先頭から `prefix` 個のうち、消音が `bound` 以降のノートを、`order` の順に `found` に渡す。
     /// `found` が `Break` を返したら、そこでやめる。読むノートの数 (`visited` に足す) は、
     /// 渡したノート 1 つにつき `2 × (log2(n) + 1)` 以下と、はじめの `2 × (log2(n) + 1)`。
     fn each(
         &self,
         table: &Table,
-        prefix: usize,
-        bound: u64,
+        (prefix, bound): (usize, u64),
+        order: Order,
         visited: &mut u64,
         found: &mut impl FnMut(Span) -> ControlFlow<()>,
     ) {
-        let _ = self.walk(table, (1, 0, self.leaves), (prefix, bound), visited, found);
+        let all = (1, 0, self.leaves);
+        let _ = self.walk(table, all, (prefix, bound, order), visited, found);
     }
 
     /// 節 `node` (葉 `first` から `last` の手前までを持つ) の下を見る。
@@ -372,7 +382,7 @@ impl Latest {
         &self,
         table: &Table,
         (node, first, last): (usize, usize, usize),
-        (prefix, bound): (usize, u64),
+        (prefix, bound, order): (usize, u64, Order),
         visited: &mut u64,
         found: &mut impl FnMut(Span) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
@@ -390,20 +400,13 @@ impl Latest {
             return found(span);
         }
         let middle = first + (last - first) / 2;
-        self.walk(
-            table,
-            (node * 2, first, middle),
-            (prefix, bound),
-            visited,
-            found,
-        )?;
-        self.walk(
-            table,
-            (node * 2 + 1, middle, last),
-            (prefix, bound),
-            visited,
-            found,
-        )
+        let (left, right) = ((node * 2, first, middle), (node * 2 + 1, middle, last));
+        let (one, other) = match order {
+            Order::Oldest => (left, right),
+            Order::Newest => (right, left),
+        };
+        self.walk(table, one, (prefix, bound, order), visited, found)?;
+        self.walk(table, other, (prefix, bound, order), visited, found)
     }
 }
 
@@ -592,8 +595,8 @@ impl ClipPlan {
         note.sounds() && note.end - note.start >= self.shortest_long
     }
 
-    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の早い順
-    /// (同じなら並び順) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
+    /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の順
+    /// (同じなら並び順。[`Order::Newest`] なら、その逆) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
     /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、鳴っていても次のフレームまでに
     /// 消音するので、渡さない。
     ///
@@ -602,7 +605,7 @@ impl ClipPlan {
         &self,
         position: u64,
         next: u64,
-        limit: usize,
+        (order, limit): (Order, usize),
         visited: &mut u64,
         mut found: impl FnMut(usize, &PlannedNote, u64),
     ) {
@@ -631,7 +634,7 @@ impl ClipPlan {
             }
         };
         self.long_latest
-            .each(table, started, bound, visited, &mut each);
+            .each(table, (started, bound), order, visited, &mut each);
     }
 
     /// 拍 `position` (tick) の手前までのイベントをすべて済ませた時点で、添字 `note` のノートが鳴っているか

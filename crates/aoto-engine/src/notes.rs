@@ -27,6 +27,28 @@ const PITCHES: usize = 128;
 /// 1 オクターブの半音の数。
 const OCTAVE: usize = 12;
 
+/// ノートの添字の集まり。消音 1 つにつき、押さえている音をすべて見なくて済むように、そのノートの音があるかもしれないかを覚える。
+#[derive(Debug)]
+pub(crate) struct Marks(Vec<u64>);
+
+impl Marks {
+    /// `count` 個までの添字のための、空の集まり。確保する。
+    pub(crate) fn new(count: usize) -> Self {
+        Self(vec![0; count.div_ceil(64)])
+    }
+
+    pub(crate) fn has(&self, index: usize) -> bool {
+        let word = self.0.get(index / 64);
+        word.is_some_and(|word| word >> (index % 64) & 1 == 1)
+    }
+
+    pub(crate) fn set(&mut self, index: usize, on: bool) {
+        if let Some(word) = self.0.get_mut(index / 64) {
+            *word = *word & !(1 << (index % 64)) | u64::from(on) << (index % 64);
+        }
+    }
+}
+
 /// 鳴らす音 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Tone {
@@ -351,6 +373,8 @@ pub(crate) struct NoteChain {
     pub(crate) arps: Vec<ArpPart>,
     /// `head` を通って、1 つでも音になる高さの旗。
     heard: u128,
+    /// ノート 1 つが、`head` でいくつの音になるか (まんなかのド、いちばん強い音で数えた目安)。
+    width: usize,
 }
 
 impl NoteChain {
@@ -381,6 +405,7 @@ impl NoteChain {
             } else {
                 head.heard()
             },
+            width: head.apply(Tones::one(60, 127)).as_slice().len().max(1),
             head,
             arps,
         }
@@ -389,6 +414,11 @@ impl NoteChain {
     /// 何もしないチェーンか (もとのノートが、そのまま鳴る)。
     pub(crate) const fn is_empty(&self) -> bool {
         self.head.0.is_empty() && self.arps.is_empty()
+    }
+
+    /// 加工する前に断ったノート 1 つを、いくつの音として数えるか ([`crate::voices::Census::rejected`] は、加工したあとの数)。
+    pub(crate) const fn width(&self) -> usize {
+        self.width
     }
 
     /// 1 つでも音になる高さの旗。クリップの索引は、ほかの高さのノートを入れない ([`crate::plan::ClipPlan`]): 鳴らないノートは、

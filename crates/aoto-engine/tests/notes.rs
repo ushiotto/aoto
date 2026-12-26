@@ -16,7 +16,11 @@
 //! - 途中から: 頭出し・開始・起動では、前のクリップから来た音を捨て、そこで鳴っているノートを、過ぎた時刻つきで並びに入れる。
 //!   何も鳴らしていないアルペジエーターは、いまのステップの途中から鳴らす。アルペジエーターの並びが変わったら、変わったところから後ろを
 //!   同じように作り直す。
-//! - 鳴らし始めるのは、クリップと鍵の合計で、1 フレームに 32 個、128 フレームの区切りごとに 64 個まで。
+//! - 1 フレームの順は、離れる音が先、鳴り始める音が後。同じフレームで押して離した鍵は、なかったことになる。
+//! - 古さは、鳴り始めたフレーム、弾いた鍵 (弾いた順)、クリップのノート (拍、並び順) の順。途中から入っても、同じ順で数える。
+//! - 鳴らし始めるのは、クリップと鍵の合計で、加工したあとの数で 1 フレームに 32 個、128 フレームの区切りごとに 64 個まで。はじめの
+//!   アルペジエーターに入るのも、別に数えて、同じ数まで (途中から入れ直すときは数えない)。超えたら、同じフレームの新しいほうが入る。
+//! - 別の文書になったら、数えたものも、持っているものも、はじめから。踏んでいるペダルだけが残る。
 //!
 //! 落ちたら: 契約を意図して変えたなら、ここの式と docs/architecture.md も合わせる。
 
@@ -25,13 +29,15 @@
 use aoto_core::{
     ArpStyle, BandSwitch, ChainPart, Clip, Command, DelaySync, Device, DeviceId, DeviceKind,
     DeviceSettings, Filter, FollowDeed, FollowUnit, Generation, HostRef, Instrument,
-    LaunchQuantize, MidiMessage, NoteId, ParamId, ParamValue, Range, ScaleOutside, ScaleRoot,
-    ScaleType, Session, SongPosition, TICKS_PER_BEAT,
+    LaunchQuantize, MidiMessage, NoteId, ParamId, ParamValue, Range, SampleFrame, ScaleOutside,
+    ScaleRoot, ScaleType, Session, SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Input};
 use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
+use std::cell::Cell;
 
 /// 低いレートにして、少ないフレームで、たくさんのステップとループの回を通る (999 BPM のいちばん速いステップは 40 フレーム)。
 const RATE: u32 = 8_000;
@@ -65,6 +71,9 @@ struct Tone {
     velocity: u8,
     origin: Origin,
 }
+
+/// ステップの音は、作った順だけで数える。
+const STEP: Place = (false, 0, 0, 0);
 
 /// 高さが同じ音は、強いほうを残す。ノート番号の外は捨てる。
 fn add(out: &mut Vec<Tone>, tone: Tone) {
@@ -233,9 +242,12 @@ enum Cause {
 /// 並びを通る出来事。`on` は、鳴り始めた時刻 (そのフレームの頭)。
 #[derive(Debug, Clone)]
 enum Event {
-    On(Cause, i64, Vec<Tone>),
+    On(Cause, i64, Vec<Tone>, Place),
     Off(Cause),
 }
+
+/// 同じフレームに鳴り始めた音の、古い順: クリップのノートか、弾いた番号か拍、並び順、作った音の順。
+type Place = (bool, i64, usize, usize);
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -245,11 +257,19 @@ enum Event {
 struct Held {
     cause: Cause,
     on: i64,
+    place: Place,
     tone: Tone,
     down: bool,
     read: bool,
     latched: bool,
     fresh: bool,
+}
+
+impl Held {
+    /// 捨てる順。離れたものが先、同じなら古いものが先。
+    const fn rank(&self) -> (bool, i64, Place) {
+        (self.down, self.on, self.place)
+    }
 }
 
 fn renew(last: &mut [Option<i64>; 2], own: &Held) {
@@ -260,7 +280,7 @@ fn renew(last: &mut [Option<i64>; 2], own: &Held) {
 impl Event {
     /// 状態のないデバイスを通す。
     fn map(&mut self, device: &Device) {
-        if let Self::On(_, _, tones) = self {
+        if let Self::On(_, _, tones, _) = self {
             *tones = match device.kind() {
                 DeviceKind::Scale => scale(device, tones),
                 _ => chord(device, tones),
@@ -294,25 +314,27 @@ impl Stage {
 
     fn take(&mut self, event: &Event, hold: bool) {
         match event {
-            Event::On(cause, on, tones) => {
-                for tone in tones {
-                    if self.held.len() == VOICES {
-                        let up = self.held.iter().position(|own| !own.down);
-                        self.held.remove(up.unwrap_or(0));
-                    }
+            Event::On(cause, on, tones, place) => {
+                for (nth, tone) in tones.iter().enumerate() {
                     self.held.push(Held {
                         cause: *cause,
                         on: *on,
+                        place: (place.0, place.1, place.2, nth),
                         tone: *tone,
                         down: true,
                         read: false,
                         latched: false,
                         fresh: true,
                     });
+                    // 1 つ多くなったら、いちばん先に捨てるものを。
+                    if self.held.len() > VOICES {
+                        let ranks = self.held.iter().map(Held::rank).enumerate();
+                        let (first, _) = ranks.min_by_key(|(_, rank)| *rank).expect("some");
+                        self.held.remove(first);
+                    }
                 }
             }
             Event::Off(cause) => {
-                self.held.retain(|own| !(own.fresh && own.cause == *cause));
                 for own in &mut self.held {
                     if own.cause == *cause && own.down {
                         (own.down, own.latched) = (false, hold);
@@ -344,7 +366,7 @@ impl Stage {
             fresh: false,
             ..own
         }));
-        old.sort_by_key(|own| (own.on, own.tone.pitch));
+        old.sort_by_key(|own| (own.on, own.tone.pitch, own.place));
         self.held = old;
     }
 
@@ -352,7 +374,7 @@ impl Stage {
     fn chosen(&self, device: &Device, head: i64, last: [Option<i64>; 2]) -> Vec<Tone> {
         let mut tones = Vec::new();
         let mut started: Vec<&Held> = self.held.iter().filter(|own| own.on <= head).collect();
-        started.sort_by_key(|own| (own.on, own.tone.pitch));
+        started.sort_by_key(|own| (own.on, own.tone.pitch, own.place));
         for own in started {
             add(&mut tones, own.tone);
         }
@@ -416,7 +438,7 @@ impl Stage {
                 if !tones.is_empty() {
                     self.steps += 1;
                     let cause = Cause::Step(self.id, self.steps);
-                    out.push(Event::On(cause, now, tones.clone()));
+                    out.push(Event::On(cause, now, tones.clone(), STEP));
                     self.sounding = Some((head, off, tones));
                 }
             }
@@ -439,6 +461,7 @@ struct Occurrence {
     on: i64,
     off: i64,
     id: NoteId,
+    index: usize,
     pitch: u8,
     velocity: u8,
 }
@@ -458,7 +481,7 @@ fn occurrences(clip: &Clip, from: i64, until: i64) -> Vec<Occurrence> {
     for pass in (from / length - 1).max(0)..=until / length {
         let base = pass * length;
         let mut here = Vec::new();
-        for note in clip.notes() {
+        for (index, note) in clip.notes().iter().enumerate() {
             let start = round(note.start);
             let end = (start + round(note.length).max(1)).min(length);
             if start < length {
@@ -466,6 +489,7 @@ fn occurrences(clip: &Clip, from: i64, until: i64) -> Vec<Occurrence> {
                     on: base + start,
                     off: base + end,
                     id: note.id,
+                    index,
                     pitch: note.pitch,
                     velocity: note.velocity,
                 });
@@ -484,6 +508,26 @@ struct Voice {
     /// 加工のないチェーンで鳴った音は、ノートそのもの: ノートの高さを変えると、ついていく。
     plain: bool,
     tone: Tone,
+}
+
+impl Voice {
+    /// 高さと強さ、もとの入力。
+    fn heard(&self) -> (Pair, Input) {
+        let pitch = u8::try_from(self.tone.pitch).expect("a pitch");
+        let from = match self.tone.origin {
+            Origin::Note(id, _) => Input::Note(id),
+            Origin::Key(id) => Input::Key(id as u64 + 1),
+        };
+        ((pitch, self.tone.velocity), from)
+    }
+}
+
+/// `counted` のフレームに鳴り始めた音があるとき、フレーム `frame` にあといくつ入るか。
+fn room(counted: &mut Vec<u64>, frame: u64) -> usize {
+    counted.retain(|own| own / 128 == frame / 128 || own + 128 > frame);
+    let here = counted.iter().filter(|own| **own == frame).count();
+    let window = counted.iter().filter(|own| **own / 128 == frame / 128);
+    (32 - here).min(64 - window.count())
 }
 
 /// 押さえている鍵 1 つ。
@@ -527,10 +571,17 @@ struct Reference {
     struck: Vec<(LiveSource, u8)>,
     /// クリップから来た音と、鍵から来た音の発音。
     voices: [Vec<Voice>; 2],
-    /// 発音を始めたフレームと数。
-    started: Vec<(u64, usize)>,
-    /// 発音が多すぎて、横取りの順を数えていないところに来た (`tests/voices.rs` が見る)。
-    murky: bool,
+    /// 音源に届いた音と、はじめのアルペジエーターに入った音の、フレーム。
+    started: Vec<u64>,
+    taken: Vec<u64>,
+    /// 横取りされた音と、そのフレーム。
+    stolen: Vec<(u64, (Pair, Input))>,
+    /// 次に書くフレームで鳴り始める鍵。
+    pressed: Vec<usize>,
+    /// 途中から入れ直して、次に書くフレームで鳴る音 (アルペジエーターのないチェーン)。
+    returning: Vec<Event>,
+    /// 上限を超えて、鳴らさなかったことがあるか。
+    crowded: bool,
     frame: u64,
 }
 
@@ -560,7 +611,11 @@ impl Reference {
             struck: Vec::new(),
             voices: [Vec::new(), Vec::new()],
             started: Vec::new(),
-            murky: false,
+            taken: Vec::new(),
+            stolen: Vec::new(),
+            pressed: Vec::new(),
+            returning: Vec::new(),
+            crowded: false,
             frame: 0,
         };
         own.read(session);
@@ -663,7 +718,8 @@ impl Reference {
                 self.stages[arps - 1] = stage;
                 continue;
             }
-            if from.is_some_and(|from| arps <= from) {
+            // 頭のデバイスは、上限を数えるときに通してある ([`Reference::intake`])。
+            if arps <= from.unwrap_or(0) {
                 continue;
             }
             for event in &mut events {
@@ -683,7 +739,7 @@ impl Reference {
     ) -> Vec<Event> {
         let mut any = false;
         for event in events {
-            any |= matches!(event, Event::On(_, _, tones) if !tones.is_empty());
+            any |= matches!(event, Event::On(_, _, tones, _) if !tones.is_empty());
             stage.take(event, holds(device));
         }
         let head = now.div_euclid(step_ticks(device)) * step_ticks(device);
@@ -706,7 +762,7 @@ impl Reference {
         stage.steps += 1;
         stage.sounding = Some((head, off, tones.clone()));
         let cause = Cause::Step(stage.id, stage.steps);
-        vec![Event::On(cause, self.floor(head), tones)]
+        vec![Event::On(cause, self.floor(head), tones, STEP)]
     }
 
     /// 音源に届いた出来事を、発音にする。
@@ -718,17 +774,15 @@ impl Reference {
                     let voices = self.voices.iter_mut();
                     voices.for_each(|own| own.retain(|voice| voice.cause != *cause));
                 }
-                Event::On(cause, _, tones) => {
-                    for tone in tones {
-                        let recent = |own: &&(u64, usize)| own.0 / 128 == self.frame / 128;
-                        let here = self.started.iter().filter(|own| own.0 == self.frame);
-                        let here: usize = here.map(|own| own.1).sum();
-                        let window: usize =
-                            self.started.iter().filter(recent).map(|own| own.1).sum();
-                        if !plain && (here >= 32 || window >= 64) {
-                            continue;
-                        }
-                        self.started.push((self.frame, 1));
+                Event::On(cause, _, tones, _) => {
+                    let kept = if plain {
+                        tones.len()
+                    } else {
+                        room(&mut self.started, self.frame).min(tones.len())
+                    };
+                    self.crowded |= kept < tones.len();
+                    for tone in &tones[tones.len() - kept..] {
+                        self.started.push(self.frame);
                         let voices = &mut self.voices[usize::from(!tone.origin.is_note())];
                         voices.push(Voice {
                             cause: *cause,
@@ -737,16 +791,59 @@ impl Reference {
                         });
                         // 横取りされるのは、いちばん古いもの。
                         if voices.len() > VOICES {
-                            voices.remove(0);
+                            self.stolen.push((self.frame, voices.remove(0).heard()));
                         }
                     }
                 }
             }
         }
-        self.started.retain(|own| own.0 + 128 > self.frame);
-        // 1 ms のあいだに横取りが重なると、鳴らせない音が出る。
-        let just = self.started.iter().filter(|own| own.0 + 9 > self.frame);
-        self.murky |= just.map(|own| own.1).sum::<usize>() > VOICES;
+    }
+
+    /// 1 ms のあいだに 32 個を超えて鳴らし始めたか。横取りで消えていく音の置き場がなくなると、鳴らせない音が出る
+    /// (`tests/voices.rs` が見る)。それがどれかは、余韻の長さで決まり、ここでは数えない。
+    fn hurried(&self) -> bool {
+        let just = self.started.iter().filter(|own| **own + 9 >= self.frame);
+        just.count() > VOICES
+    }
+
+    /// 音 1 つを、はじめのアルペジエーター (なければ音源) まで通す。
+    fn headed(&self, mut event: Event) -> Event {
+        for device in self.chain.iter().take_while(|own| !is_arp(own)) {
+            event.map(device);
+        }
+        event
+    }
+
+    /// このフレームで鳴り始める `events` のうち、上限に入るもの。新しいほうから入れ、入りきらない音は、古いほうの音から捨てる。
+    fn intake(&mut self, events: Vec<Event>) -> Vec<Event> {
+        let mut events: Vec<Event> = events.into_iter().map(|own| self.headed(own)).collect();
+        events.sort_by_key(|own| match own {
+            Event::On(_, on, _, place) => (*on, *place),
+            Event::Off(_) => panic!("離れる音は、先に通す"),
+        });
+        if self.chain.is_empty() {
+            return events;
+        }
+        let stepped = !self.stages.is_empty();
+        let counted = if stepped {
+            &mut self.taken
+        } else {
+            &mut self.started
+        };
+        let mut left = room(counted, self.frame);
+        for event in events.iter_mut().rev() {
+            let Event::On(_, _, tones, _) = event else {
+                continue;
+            };
+            let kept = left.min(tones.len());
+            self.crowded |= kept < tones.len();
+            tones.drain(..tones.len() - kept);
+            left -= kept;
+            if stepped {
+                self.taken.extend(std::iter::repeat_n(self.frame, kept));
+            }
+        }
+        events
     }
 
     /// `whose` の入力から来た音を、すべて捨てる。
@@ -760,6 +857,8 @@ impl Reference {
     /// クリップに入り直す: 前のクリップから来た音を捨てる。
     fn leave(&mut self) {
         self.drop(Origin::is_note);
+        self.returning
+            .retain(|own| matches!(own, Event::On(Cause::Origin(Origin::Key(_)), ..)));
         for stage in &mut self.stages {
             stage.last[0] = None;
         }
@@ -772,26 +871,19 @@ impl Reference {
         };
         let mut all = occurrences(clip, at, next);
         all.retain(|own| own.on < at && own.off >= next);
-        // 音にならない高さのノートは、数に入らない。
-        all.retain(|own| {
-            let mut tones = vec![Tone {
-                pitch: own.pitch.into(),
-                velocity: own.velocity,
-                origin: Origin::Note(own.id, own.on),
-            }];
-            for device in self.chain.iter().take_while(|own| !is_arp(own)) {
-                tones = match device.kind() {
-                    DeviceKind::Scale => scale(device, &tones),
-                    _ => chord(device, &tones),
-                };
-            }
-            !tones.is_empty()
-        });
         let song = |on: i64| self.floor((on * SCALE + origin).div_euclid(SCALE));
-        all.iter()
-            .take(VOICES)
-            .map(|own| own.starts(song(own.on)))
-            .collect()
+        all.iter().map(|own| own.starts(song(own.on))).collect()
+    }
+
+    /// 別の文書 `session` になった。フレームの番号、弾いた数、踏んでいるペダルは続く。
+    fn swap(&mut self, session: &Session) {
+        *self = Self {
+            pedals: self.pedals,
+            struck: std::mem::take(&mut self.struck),
+            frame: self.frame,
+            crowded: self.crowded,
+            ..Self::new(session)
+        };
     }
 
     /// 編集したあとの `session` に合わせる。
@@ -841,6 +933,7 @@ impl Reference {
         if was.0 && !self.armed {
             self.drop(|own| !own.is_note());
             self.keys.iter_mut().for_each(|key| key.heard = false);
+            self.pressed.clear();
         }
         let same = !again && self.clip().is_some();
         if !same {
@@ -886,14 +979,25 @@ impl Reference {
                 entering.push(key.strikes());
             }
         }
-        self.flow(None, entering, true);
+        if self.stages.is_empty() {
+            self.returning.extend(entering);
+        } else {
+            // 古い順に入れる: 持てる数を超えたら、新しいほうが残る。
+            let mut entering: Vec<Event> =
+                entering.into_iter().map(|own| self.headed(own)).collect();
+            entering.sort_by_key(|own| match own {
+                Event::On(_, on, _, place) => (*on, *place),
+                Event::Off(_) => panic!("鳴り始める音だけ"),
+            });
+            self.flow(None, entering, true);
+        }
         if changed && kept > 0 {
             let stage = &self.stages[kept - 1];
             if let Some((head, _, tones)) = &stage.sounding {
                 let cause = Cause::Step(stage.id, stage.steps);
                 // いまのステップを途中から鳴らしたばかりなら、もう渡してある。
                 let on = self.floor(*head);
-                let event = Event::On(cause, on, tones.clone());
+                let event = Event::On(cause, on, tones.clone(), STEP);
                 if !self.passed(kept, cause) {
                     self.flow(Some(kept - 1), vec![event], true);
                 }
@@ -931,7 +1035,13 @@ impl Reference {
         };
         if let Some(stage) = self.stages.first_mut() {
             for own in stage.held.iter_mut().filter(|own| own.down) {
-                if !moved(&mut own.cause) {
+                let still = moved(&mut own.cause);
+                if let Cause::Origin(Origin::Note(id, _)) = own.cause {
+                    if let Some(new) = find(id) {
+                        own.place = (true, new.on, new.index, own.place.3);
+                    }
+                }
+                if !still {
                     gone.push(Event::Off(own.cause));
                 }
             }
@@ -970,6 +1080,7 @@ impl Reference {
             self.leave();
         }
         let mut events = Vec::new();
+        let mut begun = std::mem::take(&mut self.returning);
         if let Some((clip, _, at, next)) = self.clip() {
             let all = occurrences(clip, at, next);
             let ends = |own: &Occurrence| at <= own.off && own.off < next && own.on < at;
@@ -979,10 +1090,14 @@ impl Reference {
             let now = self.tick(0);
             for own in &all {
                 if at <= own.on && own.on < next && own.off >= next {
-                    events.push(own.starts(now));
+                    begun.push(own.starts(now));
                 }
             }
         }
+        let pressed = std::mem::take(&mut self.pressed);
+        let pressed = self.keys.iter().filter(|key| pressed.contains(&key.id));
+        begun.extend(pressed.map(Key::strikes));
+        events.extend(self.intake(begun));
         self.flow(None, events, false);
         self.frame += 1;
         if self.rolling {
@@ -1019,8 +1134,14 @@ impl Reference {
                     lifted = self.lift(|own| {
                         (own.source, own.channel, own.number) == (source, channel, key)
                     });
+                    if self.keys.len() == VOICES {
+                        // 鍵の表がいっぱい: ペダルだけで伸びている鍵、古い鍵の順に離す。
+                        let first = self.keys.iter().min_by_key(|own| (own.down, own.id));
+                        let first = first.expect("a key").id;
+                        lifted.extend(self.lift(|own| own.id == first));
+                    }
                     for id in lifted.drain(..) {
-                        self.feed(Event::Off(Cause::Origin(Origin::Key(id))));
+                        self.let_go(id);
                     }
                     if !self.rolling && !held {
                         let by = -self.tick(0);
@@ -1040,7 +1161,7 @@ impl Reference {
                     self.struck.push((source, channel));
                     self.keys.push(own);
                     if self.armed {
-                        self.feed(own.strikes());
+                        self.pressed.push(own.id);
                     }
                 }
                 MidiMessage::NoteOff { channel, key } => {
@@ -1063,23 +1184,20 @@ impl Reference {
             },
         }
         for id in lifted {
-            self.feed(Event::Off(Cause::Origin(Origin::Key(id))));
+            self.let_go(id);
         }
     }
 
-    /// 弾いた鍵の出来事 `event` を、はじめのアルペジエーター (なければ音源) に渡す。弾いた順に、1 つずつ。
-    fn feed(&mut self, mut event: Event) {
-        let mut chain = self.chain.iter();
-        let first = loop {
-            match chain.next() {
-                Some(device) if is_arp(device) => break Some(*device),
-                Some(device) => event.map(device),
-                None => break None,
-            }
-        };
-        match (self.stages.first_mut(), first) {
-            (Some(stage), Some(device)) => stage.take(&event, holds(&device)),
-            _ => self.sound(&[event]),
+    /// 鍵 `id` が離れた。鳴り始める前なら、なかったことになる。
+    fn let_go(&mut self, id: usize) {
+        let cause = Cause::Origin(Origin::Key(id));
+        self.pressed.retain(|own| *own != id);
+        self.returning
+            .retain(|own| !matches!(own, Event::On(own, ..) if *own == cause));
+        let hold = self.chain.iter().find(|own| is_arp(own)).is_some_and(holds);
+        match self.stages.first_mut() {
+            Some(stage) => stage.take(&Event::Off(cause), hold),
+            None => self.sound(&[Event::Off(cause)]),
         }
     }
 
@@ -1090,12 +1208,10 @@ impl Reference {
         gone
     }
 
-    fn tones(&self) -> Vec<Pair> {
+    /// 鳴っている音と、もとの入力。
+    fn tones(&self) -> Vec<(Pair, Input)> {
         let voices = self.voices.iter().flatten();
-        let pitch = |tone: &Tone| u8::try_from(tone.pitch).expect("a pitch");
-        let mut tones: Vec<Pair> = voices
-            .map(|own| (pitch(&own.tone), own.tone.velocity))
-            .collect();
+        let mut tones: Vec<_> = voices.map(Voice::heard).collect();
         tones.sort_unstable();
         tones
     }
@@ -1113,7 +1229,8 @@ impl Occurrence {
             velocity: self.velocity,
             origin,
         };
-        Event::On(Cause::Origin(origin), on, vec![tone])
+        let place = (true, self.on, self.index, 0);
+        Event::On(Cause::Origin(origin), on, vec![tone], place)
     }
 }
 
@@ -1125,7 +1242,13 @@ impl Key {
             velocity: self.velocity,
             origin,
         };
-        Event::On(Cause::Origin(origin), self.on, vec![tone])
+        let order = i64::try_from(self.id).expect("a small number");
+        Event::On(
+            Cause::Origin(origin),
+            self.on,
+            vec![tone],
+            (false, order, 0, 0),
+        )
     }
 }
 
@@ -1203,12 +1326,11 @@ fn launch(session: &mut Session) {
 }
 
 fn planned(session: &Session) -> RenderPlan {
-    RenderPlan::new(
-        Generation::FIRST,
-        session.project(),
-        session.runtime(),
-        RATE,
-    )
+    planned_as(Generation::FIRST, session)
+}
+
+fn planned_as(generation: Generation, session: &Session) -> RenderPlan {
+    RenderPlan::new(generation, session.project(), session.runtime(), RATE)
 }
 
 fn sounding(engine: &Engine) -> Vec<Pair> {
@@ -1285,6 +1407,8 @@ enum Act {
     Edit(Command),
     /// クリップ (シーンの番号、0 始まり) を起動するか、止める。
     Launch(Option<usize>),
+    /// 別の文書にする (はじめの曲を、頭から)。トラックの ID は同じ。
+    Swap,
     Play(LiveDeed),
 }
 
@@ -1296,14 +1420,28 @@ fn command_of(act: &Act) -> Option<Command> {
             scene: (scene + 1).into(),
         }),
         Act::Launch(None) => Some(Command::TrackStop { track: 1.into() }),
-        Act::Play(_) => None,
+        Act::Play(_) | Act::Swap => None,
     }
 }
 
+/// 比べた結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// 終わりまで比べた。`crowded` なら、上限を超えたところも。
+    Whole { crowded: bool },
+    /// 横取りで消えていく音の置き場がなくなって、鳴らない音が出た ([`Reference::hurried`])。そこまでは、比べた。
+    Hurried,
+}
+
 /// 起きることの並び (フレームの順。編集は、1 フレームに 1 つまで)。できない編集は、起きない。
-fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bool, TestCaseError> {
-    let mut session = session.clone();
+fn compare(
+    first: &Session,
+    frames: usize,
+    acts: &[(usize, Act)],
+) -> Result<Outcome, TestCaseError> {
+    let mut session = first.clone();
     let depth = session.undo_depth();
+    let mut generation = Generation::FIRST;
     let mut engine = Engine::new(RATE);
     let mut reference = Reference::new(&session);
     let mut plan = planned(&session);
@@ -1314,6 +1452,15 @@ fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bo
         while let Some((_, act)) = acts.next_if(|(at, _)| *at <= frame) {
             if let Act::Play(deed) = act {
                 deeds.push(*deed);
+                continue;
+            }
+            if let Act::Swap = act {
+                session = first.clone();
+                generation = generation.next();
+                plan = planned_as(generation, &session);
+                engine.render(&plan, &mut []);
+                reference.swap(&session);
+                moved = false;
                 continue;
             }
             // 起動は、曲が動いているあいだだけ。頭出しは、クリップの頭が曲の頭にあるあいだだけ。はじめの曲より前には戻さない。
@@ -1332,19 +1479,36 @@ fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bo
             }
             moved |= matches!(act, Act::Launch(_)) || reference.looped.is_some();
             // エンジンが受け取るのは、ブロックの頭で 1 つだけなので、編集ごとに 0 フレーム書く。
-            plan = planned(&session);
+            plan = planned_as(generation, &session);
             engine.render(&plan, &mut []);
             reference.edit(&session, act);
         }
         moved |= reference.looped.is_some();
         play_all(&mut engine, &plan, &deeds);
+        let hurried = reference.hurried();
         reference.advance(&deeds);
-        if reference.murky {
-            return Ok(false);
+        let expected = reference.tones();
+        let mut heard: Vec<(Pair, Input)> = engine
+            .sounding_from()
+            .map(|((_, pitch, velocity), from)| ((pitch, velocity), from))
+            .collect();
+        heard.sort_unstable();
+        if heard != expected && (hurried || reference.hurried()) {
+            // 足りない音と、横取りできずに残った音だけ。ほかの余分な音はない。
+            let mut rest = expected.clone();
+            let recent = reference.stolen.iter();
+            let recent = recent.filter(|(at, _)| *at + 9 >= reference.frame);
+            rest.extend(recent.map(|(_, own)| *own));
+            let extra = heard.iter().find(|own| {
+                let place = rest.iter().position(|rest| rest == *own);
+                place.map(|place| rest.remove(place)).is_none()
+            });
+            prop_assert_eq!(extra, None, "フレーム {}", frame);
+            return Ok(Outcome::Hurried);
         }
         prop_assert_eq!(
-            sounding(&engine),
-            reference.tones(),
+            heard,
+            expected,
             "フレーム {} (tick {})\n{:?}\n{:#?}",
             frame,
             reference.tick(0),
@@ -1352,7 +1516,9 @@ fn compare(session: &Session, frames: usize, acts: &[(usize, Act)]) -> Result<bo
             reference.stages
         );
     }
-    Ok(true)
+    Ok(Outcome::Whole {
+        crowded: reference.crowded,
+    })
 }
 
 /// 1 フレームを、その頭で `deeds` を弾いて鳴らす。
@@ -1367,13 +1533,14 @@ fn play_all(engine: &mut Engine, plan: &RenderPlan, deeds: &[LiveDeed]) {
 
 /// 同じことを、`cuts` の長さのブロックで鳴らした音。`fresh` なら、ブロックごとに、中身の同じ計画を作り直して渡す。
 fn cut(
-    session: &Session,
+    first: &Session,
     frames: usize,
     acts: &[(usize, Act)],
     (cuts, fresh): (&[usize], bool),
 ) -> Vec<f32> {
-    let mut session = session.clone();
+    let mut session = first.clone();
     let depth = session.undo_depth();
+    let mut generation = Generation::FIRST;
     let mut engine = Engine::new(RATE);
     let mut plan = planned(&session);
     let mut out = Vec::new();
@@ -1384,7 +1551,12 @@ fn cut(
             let undo = matches!(act, Act::Edit(Command::Undo)) && session.undo_depth() <= depth;
             if let Some(command) = command_of(act).filter(|_| !undo) {
                 let _ = session.dispatch(&command);
-                plan = planned(&session);
+                plan = planned_as(generation, &session);
+            }
+            if let Act::Swap = act {
+                session = first.clone();
+                generation = generation.next();
+                plan = planned_as(generation, &session);
             }
         }
         let edits = acts.iter().filter(|(_, act)| !matches!(act, Act::Play(_)));
@@ -1402,7 +1574,7 @@ fn cut(
         });
         let events: Vec<LiveEvent> = events.collect();
         if fresh {
-            plan = planned(&session);
+            plan = planned_as(generation, &session);
         }
         let mut block = vec![0.0; (end - at) * 2];
         engine.render_live(&plan, &events, &mut block);
@@ -1500,17 +1672,79 @@ fn a_deed() -> impl Strategy<Value = LiveDeed> {
     ]
 }
 
+/// 鍵の表を超える数の鍵を、同じフレームか、続くフレームで。ところどころは、押したフレームで離す。
+fn a_flat_hand(frames: usize) -> impl Strategy<Value = Vec<(usize, Act)>> {
+    (0..frames, 20u8..60, 0usize..4, 2usize..9).prop_map(move |(at, count, apart, brief)| {
+        let deed = |key: u8, down: bool| {
+            let (channel, key) = (0, key + 30);
+            let message = if down {
+                MidiMessage::NoteOn {
+                    channel,
+                    key,
+                    velocity: 90,
+                }
+            } else {
+                MidiMessage::NoteOff { channel, key }
+            };
+            LiveDeed::Message {
+                source: LiveSource(1),
+                message,
+            }
+        };
+        let mut acts = Vec::new();
+        for key in 0..count {
+            let on = (at + usize::from(key) * apart).min(frames - 1);
+            acts.push((on, Act::Play(deed(key, true))));
+            let off = if usize::from(key) % brief == 0 {
+                on
+            } else {
+                on + 300
+            };
+            acts.push((off, Act::Play(deed(key, false))));
+        }
+        acts
+    })
+}
+
+/// 持てる数を超える数のノートを、同じ拍か、少しずつ遅らせて (最後の 1 つは、どちらかのクリップの中の位置)。
+fn a_crowd() -> impl Strategy<Value = Vec<Command>> {
+    let apart = prop_oneof![1 => Just(0.0), 1 => 0.0001f64..0.01];
+    let shape = (
+        1usize..=2,
+        0u8..60,
+        20u8..50,
+        beats(0..60),
+        apart,
+        beats(4..60),
+    );
+    shape.prop_map(|(scene, lowest, count, start, apart, length)| {
+        let notes = 0..count;
+        let notes = notes.map(|nth| Command::NoteAdd {
+            track: 1.into(),
+            scene: scene.into(),
+            pitch: lowest + nth,
+            start: start + f64::from(nth) * apart,
+            length,
+            velocity: 100,
+        });
+        notes.collect()
+    })
+}
+
 /// `frames` フレームのうちに起きること。
 fn some_acts(frames: usize) -> impl Strategy<Value = Vec<(usize, Act)>> {
     let edits = prop::collection::vec((0..frames, an_edit()), 0..7);
     let launches = prop::collection::vec((0..frames, prop::option::weighted(0.8, 0usize..2)), 0..3);
     let deeds = prop::collection::vec((0..frames, a_deed(), 0usize..3), 0..30);
-    (edits, launches, deeds).prop_map(move |(edits, launches, deeds)| {
+    let swap = prop::option::weighted(0.15, 0..frames);
+    let hands = prop::collection::vec(a_flat_hand(frames), 0..2);
+    (edits, launches, deeds, swap, hands).prop_map(move |(edits, launches, deeds, swap, hands)| {
         let edits = edits.into_iter().map(|(at, edit)| (at, Act::Edit(edit)));
         let launches = launches
             .into_iter()
             .map(|(at, scene)| (at, Act::Launch(scene)));
-        let mut acts: Vec<_> = edits.chain(launches).collect();
+        let swap = swap.map(|at| (at, Act::Swap));
+        let mut acts: Vec<_> = edits.chain(launches).chain(swap).collect();
         acts.sort_by_key(|(at, _)| *at);
         acts.dedup_by_key(|(at, _)| *at);
         let mut last = 0;
@@ -1523,6 +1757,7 @@ fn some_acts(frames: usize) -> impl Strategy<Value = Vec<(usize, Act)>> {
             };
             acts.push((last, Act::Play(deed)));
         }
+        acts.extend(hands.into_iter().flatten());
         acts.sort_by_key(|(at, _)| *at);
         acts
     })
@@ -1542,6 +1777,11 @@ fn a_song() -> impl Strategy<Value = Session> {
         0..6,
     );
     let notes = prop::collection::vec(some_note(), 0..12);
+    let crowd = prop::option::weighted(0.25, a_crowd());
+    let notes = (notes, crowd).prop_map(|(mut notes, crowd)| {
+        notes.extend(crowd.into_iter().flatten());
+        notes
+    });
     let looped = prop::option::weighted(0.3, (0u32..3, 5u32..40));
     let begins = prop::option::weighted(0.8, 0usize..2);
     (200u32..999, beats(6..96), notes, devices, looped, begins).prop_map(
@@ -1625,18 +1865,45 @@ fn first_change(a: &[f32], b: &[f32]) -> Option<usize> {
         .map(|at| at / 2)
 }
 
+/// どのクリップ・チェーン (アルペジエーター 3 台以上も)・値・編集・取り消し・ループ・テンポ・起動・停止・別の文書でも、2 つの入力から鍵と
+/// ペダルで弾いても、押さえている音と、そのもとの入力は、どのフレームでも定義どおり。1 フレームに鳴らせる数や、持てる数を超えても。
+///
+/// 終わりまで比べられなかった例は数え、多ければ落ちる。上限を超えた例が少なすぎても落ちる。
+#[test]
+fn the_sounding_notes_are_the_ones_the_definition_gives() {
+    let config = ProptestConfig {
+        source_file: Some(file!()),
+        test_name: Some("the_sounding_notes_are_the_ones_the_definition_gives"),
+        ..ProptestConfig::with_cases(600)
+    };
+    let (hurried, crowded, all) = (Cell::new(0), Cell::new(0), Cell::new(0));
+    let result = TestRunner::new(config).run(&(a_song(), some_acts(2_500)), |(session, acts)| {
+        let outcome = compare(&session, 2_500, &acts)?;
+        all.set(all.get() + 1);
+        match outcome {
+            Outcome::Hurried => hurried.set(hurried.get() + 1),
+            Outcome::Whole { crowded: true } => crowded.set(crowded.get() + 1),
+            Outcome::Whole { crowded: false } => {}
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let (hurried, crowded, all) = (hurried.get(), crowded.get(), all.get());
+    println!("{all} 例: 上限を超えた {crowded}、途中まで {hurried}");
+    assert!(
+        hurried * 50 <= all,
+        "途中までしか比べなかった例が {hurried} / {all}"
+    );
+    assert!(
+        crowded * 20 >= all,
+        "上限を超えた例が {crowded} / {all} しかない"
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(600))]
-
-    /// どのクリップ・チェーン (アルペジエーター 3 台以上も)・値・編集・取り消し・ループ・テンポ・起動・停止でも、2 つの入力から鍵とペダルで
-    /// 弾いても、押さえている音は、どのフレームでも定義どおり。1 フレームに鳴らせる数を超えても。
-    #[test]
-    fn the_sounding_notes_are_the_ones_the_definition_gives(
-        session in a_song(),
-        acts in some_acts(2_500),
-    ) {
-        compare(&session, 2_500, &acts)?;
-    }
 
     /// 同じことは、ブロックの切り方でも、中身の同じ計画への取り替えでも、1 ビットも変わらない。
     #[test]
@@ -1663,6 +1930,8 @@ proptest! {
             engine.render(&plan, &mut vec![0.0; (at % 50) * 2]);
             if let Act::Play(deed) = act {
                 play_all(&mut engine, &plan, &[*deed]);
+            } else if let Act::Swap = act {
+                engine.reset();
             } else if !matches!(act, Act::Edit(Command::Undo)) || session.undo_depth() > depth {
                 let _ = session.dispatch(&command_of(act).expect("a command"));
                 plan = planned(&session);
@@ -2056,7 +2325,7 @@ fn an_arpeggio_sounds_like_the_same_notes_written_by_hand() {
     }
 }
 
-/// 1 フレームに鳴らし始める音は、トラックごとに 32 個まで。早いノートから鳴らし、残りは数えて捨てる。離すほうは、落とさない。
+/// 1 フレームに鳴らし始める音は、トラックごとに 32 個まで。新しいノートから鳴らし、残りは数えて捨てる。離すほうは、落とさない。
 #[test]
 fn the_notes_of_one_frame_are_bounded_and_every_one_of_them_ends() {
     let mut session = song(120, 4.0);
@@ -2453,9 +2722,9 @@ fn one_limit_covers_played_keys_and_clips_after_the_chord() {
         (census.started, census.rejected, census.stolen),
         (32, 32, 0)
     );
-    // 早い鍵から鳴る: 40〜55 と、その 7 半音上。
+    // 新しい鍵から鳴る: 56〜71 と、その 7 半音上。
     let heard: Vec<u8> = sounding(&engine).iter().map(|own| own.0).collect();
-    assert_eq!((heard[0], heard[31]), (40, 62));
+    assert_eq!((heard[0], heard[31]), (56, 78));
     play(&mut engine, &plan, &all, 10, 100);
     assert_eq!(sounding(&engine), []);
 
@@ -2468,9 +2737,9 @@ fn one_limit_covers_played_keys_and_clips_after_the_chord() {
     let ten: Vec<_> = keys(0).take(10).collect();
     play(&mut engine, &planned(&session), &ten, 0, 1);
     let census = engine.census();
-    assert_eq!(census.started, 32);
-    assert!(census.rejected > 0);
-    assert_eq!(engine.sounding().filter(|own| own.1 < 80).count(), 20);
+    assert_eq!((census.started, census.rejected), (32, 8));
+    // 同じフレームでは、クリップのノートが新しい。
+    assert_eq!(engine.sounding().filter(|own| own.1 >= 80).count(), 20);
 }
 
 /// 続けて鳴らし始める音は、128 フレームの区切りごとに 64 個まで。ブロックの切り方にも、計画の取り替えにもよらない。
@@ -2820,4 +3089,167 @@ fn a_changed_scale_lets_the_notes_it_dropped_sound_again() {
         &set(1, ParamId::ScaleOutside, ScaleOutside::Nearest),
     );
     assert_eq!(heard(&session, 4_000), [(60, 100)]);
+}
+
+// ---- 上限と、同じフレーム ----
+
+/// 1 拍に 33 個。持てるのは 32 個で、いちばん古いものを捨てる: 続けて鳴らしても、頭出しで途中から入っても、同じ音が残る。
+/// ノートが同じ拍に並んでいても、少しずつ遅れていても。
+#[test]
+fn entering_midway_keeps_the_same_notes_as_playing_through() {
+    for apart in [0.0, 0.001] {
+        for (devices, steps) in [
+            (vec![(ARP, vec![full()])], true),
+            (vec![(DeviceKind::Chord, vec![])], false),
+        ] {
+            let devices: Vec<_> = devices
+                .iter()
+                .map(|(kind, own)| (*kind, &own[..]))
+                .collect();
+            let mut session = chained(&devices);
+            for (nth, pitch) in (40..=72).enumerate() {
+                run(&mut session, &note(pitch, nth as f64 * apart, 1.0, 100));
+            }
+            launch(&mut session);
+            let seek = |beats: f64| Command::TransportSeek {
+                position: SongPosition::Beats(beats),
+            };
+            // 2 つめのステップ (0.25 拍 = 1,000 フレーム) の中まで。
+            let through = {
+                let mut engine = Engine::new(RATE);
+                play(&mut engine, &planned(&session), &[], 0, 1_201);
+                sounding(&engine)
+            };
+            let midway = {
+                let mut engine = Engine::new(RATE);
+                play(&mut engine, &planned(&session), &[], 0, 1_000);
+                let mut session = session.clone();
+                run(&mut session, &seek(0.3));
+                play(&mut engine, &planned(&session), &[], 0, 1);
+                sounding(&engine)
+            };
+            assert_eq!(through, midway, "{devices:?} {apart}");
+            // 並びは、最後の音が来たあとの、はじめの頭から数える。
+            let lowest = if steps && apart == 0.0 { 42 } else { 41 };
+            assert_eq!(through[0].0, lowest, "いちばん古い 40 は、もう持っていない");
+        }
+    }
+}
+
+/// 同じフレームで押して離した鍵は、持っている音を押し出さず、鳴らせる数も使わない。
+#[test]
+fn a_key_of_no_length_takes_nothing_from_the_others() {
+    let mut session = chained(&[(ARP, &[full()])]);
+    for pitch in 40..=71 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let brief = [(100, on(90, 100)), (100, off(90))];
+    let with = traced(&session, &brief, 1_100);
+    assert_eq!(with, [(0, vec![]), (0, vec![40]), (1_000, vec![41])]);
+
+    let session = chained(&[(DeviceKind::Chord, &[(ParamId::Chord1, 7.0.into())])]);
+    let mut deeds: Vec<_> = (40..56)
+        .flat_map(|key| [(5, on(key, 100)), (5, off(key))])
+        .collect();
+    deeds.push((5, on(80, 100)));
+    assert_eq!(
+        traced(&session, &deeds, 10),
+        [(0, vec![]), (5, vec![80, 87])]
+    );
+}
+
+/// 数えた発音は、頭に戻したときも、別の文書にしたときも、はじめから数え直す。中身の同じ計画への取り替えでは、続きから。
+#[test]
+fn the_limits_start_again_with_a_new_song() {
+    let mut session = chained(&[(DeviceKind::Chord, &[])]);
+    run(&mut session, &note(80, 0.0, 1.0, 100));
+    launch(&mut session);
+    let keys = |at: usize| (40..72).map(move |key| (at, on(key, 100)));
+    let gone = (40..72).map(|key| (1, off(key)));
+    let deeds: Vec<_> = keys(0).chain(gone).chain(keys(1)).collect();
+    let full = |engine: &mut Engine, session: &Session| {
+        // 横取りした音が消えるのを待っても、まだ同じ区切りの中。
+        play(engine, &planned(session), &deeds, 0, 50);
+        assert_eq!(engine.census().started, 64);
+    };
+    let mut quiet = session.clone();
+    run(&mut quiet, &Command::TrackStop { track: 1.into() });
+
+    let mut engine = Engine::new(RATE);
+    full(&mut engine, &quiet);
+    let before = engine.census().rejected;
+    play(
+        &mut engine,
+        &planned_as(Generation::FIRST.next(), &session),
+        &[],
+        0,
+        1,
+    );
+    assert_eq!(sounding(&engine), [(80, 100)], "別の文書");
+    assert_eq!(engine.census().rejected, before);
+
+    let mut engine = Engine::new(RATE);
+    full(&mut engine, &quiet);
+    engine.reset();
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!(sounding(&engine), [(80, 100)], "頭に戻す");
+
+    let mut engine = Engine::new(RATE);
+    full(&mut engine, &quiet);
+    engine.locate(SampleFrame::ZERO);
+    play(&mut engine, &planned(&quiet), &[(0, on(90, 100))], 0, 1);
+    assert!(sounding(&engine).contains(&(90, 100)), "番号を戻す");
+
+    let mut engine = Engine::new(RATE);
+    full(&mut engine, &quiet);
+    play(&mut engine, &planned(&quiet), &[(0, on(90, 100))], 0, 1);
+    assert!(
+        !sounding(&engine).contains(&(90, 100)),
+        "同じ文書の、中身の同じ計画"
+    );
+}
+
+/// 鳴らさなかった音は、加工したあとの数で数える。
+#[test]
+fn the_notes_left_out_are_counted_after_the_chord() {
+    let mut session = chained(&[(DeviceKind::Chord, &[(ParamId::Chord1, 7.0.into())])]);
+    for pitch in 40..=59 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!((engine.census().started, engine.census().rejected), (32, 8));
+    // 加工する前に断ったノートも、同じ数え方で: 100 個 × 2 音 − 32。
+    let mut session = chained(&[(DeviceKind::Chord, &[(ParamId::Chord1, 7.0.into())])]);
+    for pitch in 0..100 {
+        run(&mut session, &note(pitch, 0.0, 1.0, 100));
+    }
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), &[], 0, 1);
+    assert_eq!(
+        (engine.census().started, engine.census().rejected),
+        (32, 168)
+    );
+}
+
+/// ホールドを切ったときに、まだ 1 度も読んでいない鍵は、ホールドのないときと同じに、次の頭で 1 度だけ鳴る。
+#[test]
+fn a_key_not_read_yet_still_sounds_once_when_hold_goes_off() {
+    let mut session = chained(&[(ARP, &[full(), hold()])]);
+    run(&mut session, &Command::TransportStart);
+    let mut engine = Engine::new(RATE);
+    let deeds = [(100, on(60, 100)), (200, off(60))];
+    play(&mut engine, &planned(&session), &deeds, 0, 300);
+    run(
+        &mut session,
+        &set(1, ParamId::ArpHold, BandSwitch::Disabled),
+    );
+    let plan = planned(&session);
+    play(&mut engine, &plan, &[], 0, 710);
+    assert_eq!(sounding(&engine), [(60, 100)]);
+    play(&mut engine, &plan, &[], 0, 1_000);
+    assert_eq!(sounding(&engine), []);
 }

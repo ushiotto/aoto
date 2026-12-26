@@ -502,7 +502,7 @@ fn should_sound(
         .devices
         .iter()
         .any(|device| device.kind() == DeviceKind::Arpeggiator && !device.bypassed);
-    if arpeggiated || note == NoteId::PLAYED {
+    if arpeggiated {
         // ループで戻った曲では、鳴っていたステップの頭が、曲の位置の格子に乗らない。
         let looped = project.transport.loop_range.active().is_some();
         let open = |(step, gate): &(u64, u64)| {
@@ -510,7 +510,8 @@ fn should_sound(
             head < song && song <= head + gate
         };
         let sounds = looped || steps.iter().any(open);
-        return arpeggiated && note == NoteId::PLAYED && notes.len() > 0 && sounds;
+        // もとのノートと、ループの中でのゲートは、`tests/notes.rs` が 1 フレームずつ比べる。
+        return note != NoteId::PLAYED && sounds;
     }
     notes.filter(|candidate| candidate.id == note).any(|note| {
         let (Ok(start), Ok(note_length)) =

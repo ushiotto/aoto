@@ -135,6 +135,11 @@ impl Group {
         }
     }
 
+    /// 印 `tag` の鍵が、何番めに弾いたものか (1 始まり)。
+    pub(crate) const fn order(tag: u64) -> u64 {
+        tag >> ORDER_SHIFT
+    }
+
     pub(crate) const fn has(self, tag: u64) -> bool {
         tag & self.mask == self.value
     }
