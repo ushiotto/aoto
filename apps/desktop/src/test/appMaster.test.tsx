@@ -55,3 +55,10 @@ test("the limiter on the master shows its reduction, and a compressor there take
   await user.selectOptions(panel().getByRole("combobox", { name: "Master 1 Compressor の鍵" }), "11");
   expect(sent()).toEqual({ type: "device_set_key", track: "master", device: { id: 1008 }, source: { id: 11 } });
 });
+
+test("choosing a clip leaves the panel of the master open", async () => {
+  const user = await openMaster([limiterDevice()]);
+  await user.click(screen.getByRole("button", { name: "Kick シーン1 空" }));
+  expect(panel().getByText("Master")).toBeTruthy();
+  expect(order()).toEqual(["1 Limiter"]);
+});

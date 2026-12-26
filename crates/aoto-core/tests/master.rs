@@ -2,9 +2,11 @@
 
 #![cfg(test)]
 
+use std::collections::BTreeSet;
+
 use aoto_core::{
     ChainError, Command, CommandError, Device, DeviceKind, Host, HostRef, MapControl, MapSource,
-    MapTarget, ParamId, ParamValue, Session, MAX_EFFECTS_PER_TRACK,
+    MapTarget, ParamId, ParamValue, Session, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 
 const MASTER: HostRef = Host::Master;
@@ -133,6 +135,33 @@ fn the_master_holds_no_instrument_and_a_bounded_number_of_devices() {
     );
 }
 
+/// 長い履歴を持つデバイスの上限と、新しい ID は、マスターのものも数える。
+#[test]
+fn the_limits_and_the_ids_of_a_project_count_the_devices_on_the_master() {
+    let more = (0..4).map(|_| Command::GroupAdd {
+        name: "x".to_owned(),
+    });
+    let mut s = song(&more.collect::<Vec<_>>());
+    let strips = (2..=7usize).map(HostRef::from);
+    let mut held = 0;
+    for host in [MASTER].into_iter().chain(strips) {
+        while held < MAX_HISTORY_DEVICES && s.dispatch(&insert(host, 1, DeviceKind::Reverb)).is_ok()
+        {
+            held += 1;
+        }
+    }
+    assert_eq!(held, MAX_HISTORY_DEVICES);
+    let error = refused(&mut s, &insert(7usize, 1, DeviceKind::Reverb));
+    assert!(
+        matches!(error, CommandError::Chain(ChainError::TooManyHistories)),
+        "{error:?}"
+    );
+    let tracks = s.project().tracks.iter().flat_map(|track| &track.devices);
+    let ids: BTreeSet<_> = chain(&s).iter().chain(tracks).map(|own| own.id).collect();
+    let on_tracks: usize = s.project().tracks.iter().map(|own| own.devices.len()).sum();
+    assert_eq!(ids.len(), on_tracks + MAX_EFFECTS_PER_TRACK);
+}
+
 #[test]
 fn a_missing_device_on_the_master_is_refused_by_name() {
     let mut s = song(&[insert(MASTER, 1, DeviceKind::Limiter)]);
@@ -232,12 +261,14 @@ fn a_control_mapped_to_a_device_on_the_master_goes_with_the_device() {
         panic!("{lowest:?}")
     };
     assert!(lowest < -1.0, "{lowest}");
+    let turned_to = mapped[0].current(s.project());
     s.dispatch(&Command::DeviceRemove {
         track: MASTER,
         device: 1.into(),
     })
     .expect("remove");
     assert_eq!(s.project().mappings, []);
+    assert_eq!(turned_to, Some(ParamValue::Number(lowest)));
     s.dispatch(&Command::Undo).expect("undo");
     assert_eq!(s.project().mappings, mapped);
 }

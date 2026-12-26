@@ -9,7 +9,7 @@ use aoto_core::{
 };
 use aoto_engine::meters::{Board, Reading};
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::route::key_waits;
+use aoto_engine::route::{key_waits, max_compensation_frames};
 use aoto_engine::{render_offline, Engine};
 use proptest::prelude::*;
 
@@ -453,7 +453,7 @@ fn a_reset_or_a_deletion_leaves_nothing_of_the_devices_on_the_master() {
     }
 }
 
-/// どのトラックも消えても、マスターのチェーンは残り、足したトラックを通す。メーターの置き場は、トラックもマスターも満杯で足りる。
+/// メーターの置き場は、トラックもマスターも満杯で足りる。
 #[test]
 fn a_full_house_with_a_full_master_reports_every_reduction() {
     let mut commands = Vec::new();
@@ -465,9 +465,15 @@ fn a_full_house_with_a_full_master_reports_every_reduction() {
     let hosts = (1..=aoto_core::MAX_TRACKS)
         .map(HostRef::from)
         .chain([MASTER]);
+    // 新しいトラックには、もうエフェクトが 4 つある。音を下げないので、抜いて、リミッターで満たす。
+    commands.extend((TRACKS + 1..=aoto_core::MAX_TRACKS).flat_map(|track| {
+        (0..4).map(move |_| Command::DeviceRemove {
+            track: track.into(),
+            device: 2.into(),
+        })
+    }));
     let mut session = edited(&band(), &commands);
     for host in hosts {
-        // 新しいトラックには、もうエフェクトが 4 つある。
         while session
             .dispatch(&insert(
                 host,
@@ -483,4 +489,94 @@ fn a_full_house_with_a_full_master_reports_every_reduction() {
     player.play(&session, 12_000);
     let reduced = player.reading().reduction_db(device(&session, last - 1));
     assert!(reduced > 6.0, "{reduced}");
+}
+
+/// マスターの、違う鍵を聞くコンプレッサー 2 つを入れ替えても、つなぎのあいだも、それぞれが自分の鍵を聞く: 下げる量は鍵だけで
+/// 決まるので、順番が替わっても音は同じ。
+#[test]
+fn moving_devices_on_the_master_keeps_the_key_of_each() {
+    let fast = |at: usize| {
+        [
+            set(at, ParamId::CompThresholdDb, -50.0),
+            set(at, ParamId::CompRatio, 20.0),
+            set(at, ParamId::CompAttackMs, 0.05),
+        ]
+    };
+    let mut commands = vec![
+        insert(MASTER, 1, DeviceKind::Compressor),
+        insert(MASTER, 2, DeviceKind::Compressor),
+        key(1, 2),
+        key(2, 3),
+        mute(2, true),
+        mute(3, true),
+    ];
+    commands.extend([1, 2].into_iter().flat_map(fast));
+    let before = edited(&band(), &commands);
+    let after = edited(
+        &before,
+        &[Command::DeviceMove {
+            track: MASTER,
+            device: 1.into(),
+            position: 2,
+        }],
+    );
+    let mut player = Player::new();
+    let mut moved = player.play(&before, 10_000);
+    moved.extend(player.play(&after, 10_000));
+    let still = once(&before, 20_000);
+    assert!(peak(&still) > 1e-4);
+    let apart = moved.iter().zip(&still);
+    let apart = apart.fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
+    // 鍵を読む位置も、デバイス 1 つぶんの遅れだけ、つなぎながら動く: ビットまでは同じにならない (鍵を取り違えれば 0.04 違う)。
+    assert!(apart < 1e-4, "{apart}");
+}
+
+/// 鳴っているクリップの、音のないところが長くても、マスターのチェーンは、ブロックの切り方で決まるところでは休まない。
+#[test]
+fn a_silence_inside_a_song_sounds_the_same_however_the_blocks_are_cut() {
+    let ringing = edited(
+        &band(),
+        &[
+            insert(MASTER, 1, DeviceKind::Eq),
+            set(1, ParamId::EqBell1Hz, 400.0),
+            set(1, ParamId::EqBell1Db, 24.0),
+            set(1, ParamId::EqBell1Q, 20.0),
+        ],
+    );
+    let frames = RATE as usize * 4;
+    let whole = once(&ringing, frames);
+    for cut in [64, 333] {
+        let mut player = Player::new();
+        let plan = player.plan(&ringing);
+        let mut heard = vec![0.0; frames * 2];
+        for block in heard.chunks_mut(cut * 2) {
+            player.engine.render(&plan, block);
+        }
+        assert!(bits(&heard) == bits(&whole), "{cut} フレームずつ");
+    }
+}
+
+/// いちばん長い遅れ: 遅れを詰めたトラックを上限の数だけ鍵で数珠つなぎにし、その端を、同じように詰めたマスターの鍵にする。
+/// クリックをそろえる線は、この長さまで確保してある。
+#[test]
+fn the_longest_latency_through_the_master_fits_the_reserved_lines() {
+    let hosts = (1..=aoto_core::MAX_TRACKS).map(HostRef::from);
+    let mut commands: Vec<Command> = (0..aoto_core::MAX_TRACKS)
+        .map(|_| Command::GroupAdd {
+            name: "x".to_owned(),
+        })
+        .collect();
+    for (at, host) in hosts.chain([MASTER]).enumerate() {
+        for _ in 0..aoto_core::MAX_EFFECTS_PER_TRACK {
+            commands.push(insert(host, 1, DeviceKind::Compressor));
+        }
+        commands.extend((at > 0).then(|| Command::DeviceSetKey {
+            track: host,
+            device: 1.into(),
+            source: Some(at.into()),
+        }));
+    }
+    let session = edited(&Session::default(), &commands);
+    let bound = max_compensation_frames(SampleRate::clamped(RATE));
+    assert_eq!(latency(&session), bound as usize);
 }
