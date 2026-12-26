@@ -18,8 +18,8 @@ test("the longest warning, the takes and the question stay in reach with every d
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("パンチの範囲").click();
   await page.locator("main.session").focus();
-  for (const arrow of ["ArrowRight", ...Array<string>(6).fill("ArrowRight"), ...Array<string>(6).fill("ArrowDown")])
-    await page.keyboard.press(arrow);
+  // はじめの 1 度で左上のスロット、そこから右へ 6、下へ 6 (録音先)。
+  for (let step = 0; step < 13; step += 1) await page.keyboard.press(step < 7 ? "ArrowRight" : "ArrowDown");
   await expect(page.locator(".roll")).toBeVisible();
   await expect(button("Punch")).toBeVisible();
 
