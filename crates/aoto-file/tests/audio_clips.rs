@@ -217,3 +217,32 @@ fn a_file_that_breaks_the_rules_of_an_audio_clip_is_refused() {
     swapped["payload"]["project"]["tracks"][0]["clips"][0] = Value::Null;
     assert!(open(&swapped).is_err(), "オーディオのトラックに、ノート");
 }
+
+/// 履歴の変更が、トラックに合わない中身を置くなら、開かない (いまの状態は合っていても)。
+#[test]
+fn a_change_that_puts_the_wrong_kind_into_a_slot_is_refused() {
+    let mut file = sample();
+    let mut entry = file["payload"]["history"]["redo"][0].clone();
+    let mut audio = file["payload"]["project"]["tracks"][1]["clips"][1].take();
+    let mut notes = audio.clone();
+    let fields = notes.as_object_mut().expect("clip");
+    fields.remove("audio");
+    fields.insert("notes".to_owned(), json!([]));
+    audio["name"] = json!("Loop");
+    entry["position"] = json!(2);
+    for (track, clip, opens) in [
+        (2, &audio, true),
+        (2, &notes, false),
+        (1, &notes, true),
+        (1, &audio, false),
+    ] {
+        let mut entry = entry.clone();
+        entry["changes"] = json!([
+            {"type": "slot", "track": track, "scene": 2, "before": null, "after": clip}
+        ]);
+        file["payload"]["history"] =
+            json!({"base": 1, "undo": [], "redo": [entry], "next_position": 3});
+        let result = open(&file).map(|_| ());
+        assert_eq!(result.is_ok(), opens, "track {track}: {result:?}");
+    }
+}

@@ -9,11 +9,12 @@
 mod sampler_support;
 
 use aoto_core::{
-    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, LaunchQuantize, ParamId, SongPosition,
+    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, ParamId,
+    SongPosition,
 };
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
-use aoto_pcm::Pcm;
+use aoto_pcm::{Pcm, SoundKey};
 use proptest::prelude::*;
 use sampler_support::*;
 
@@ -664,6 +665,108 @@ fn a_sound_that_arrives_late_joins_in_place() {
     assert_eq!(out[0], [0.0; 2], "立ち上げる");
     for n in 48..10_000 {
         assert_eq!(out[n], [stored(file[6_000 + n]); 2], "frame {n}");
+    }
+}
+
+/// 前の計画の控えを使って作る計画も、音が届いたことに気づく。
+#[test]
+fn a_planner_that_keeps_its_work_notices_the_sound() {
+    let mut studio = with_clip(mono(noise(11, 1_000)), 2.0);
+    let sound = mono(noise(12, 48_000));
+    let (asset, content) = studio.declare(&sound);
+    studio.run(&[
+        Command::ClipSetAudio {
+            track: TRACK.into(),
+            scene: 2.into(),
+            asset: asset.into(),
+            name: None,
+        },
+        launch(2),
+    ]);
+    let mut planner = Planner::new(SR);
+    let mut generation = Generation::FIRST;
+    let mut next = |studio: &Studio| {
+        generation = generation.next();
+        let assets = &studio.session.project().assets;
+        let sounds = assets.iter().map(|asset| SoundKey::from(&asset.source));
+        let (project, runtime) = (studio.session.project(), studio.session.runtime());
+        let samples = studio.shelf.lend(sounds);
+        let plan = planner.plan_with(generation, project, runtime, &samples);
+        plan.expect("plan")
+    };
+    let missing = render(&mut Engine::new(SR), &next(&studio), 1_000);
+    assert!(missing.iter().all(|frame| *frame == [0.0; 2]));
+    studio.put(content, sound);
+    let heard = render(&mut Engine::new(SR), &next(&studio), 1_000);
+    assert_eq!(heard, play(&studio, 1_000));
+    assert!(heard.iter().any(|frame| *frame != [0.0; 2]));
+}
+
+/// 鳴っている途中で別の音に差し替えると、頭から鳴らし続けていたのと同じところから、新しい音が鳴る。前の音が鳴り終わって
+/// いても、折り返していても、レートが違っても。
+#[test]
+fn a_replaced_sound_plays_from_where_it_would_have_been() {
+    let slow = sound(24_000, &[noise(14, 48_000)]);
+    let long = noise(13, 90_000);
+    for (name, setup, new) in [
+        ("ended", vec![], mono(long.clone())),
+        ("looping", around(0, 5_000).to_vec(), mono(long)),
+        ("another rate", vec![], slow),
+    ] {
+        let mut studio = with_clip(mono(noise(15, 8_000)), 4.0);
+        studio.run(&setup);
+        studio.run(&[launch(1)]);
+        let asset = studio.add(new);
+        let source = studio.session.project().assets[asset - 1].source.clone();
+        let mut engine = Engine::new(SR);
+        let _ = render(&mut engine, &studio.plan(), 12_000);
+        studio.run(&[Command::AssetReplace {
+            asset: 1.into(),
+            source: Box::new(source),
+        }]);
+        // 新しい音は、前の音より長い。区間も、そこまで延ばす。
+        studio.run(&[region(0, 48_000)]);
+        let out = render(&mut engine, &studio.plan(), 8_000);
+        let whole = play(&studio, 20_000);
+        // 前の音は 5 ms で消える。
+        assert_eq!(out[250..], whole[12_250..], "{name}");
+        assert!(out[250..].iter().any(|frame| *frame != [0.0; 2]), "{name}");
+    }
+}
+
+/// まだ 1 フレームも鳴っていないあいだの変更は、はじめからその設定だったのと同じ (つながない)。
+#[test]
+fn an_edit_before_the_first_frame_is_as_if_it_had_always_been_so() {
+    let mut studio = with_clip(mono(noise(16, 48_000)), 2.0);
+    studio.run(&[launch(1)]);
+    let mut engine = Engine::new(SR);
+    for edit in [
+        sound_of(ClipParam::GainDb, -6.0),
+        sound_of(ClipParam::Transpose, 5.0),
+        begin(700),
+    ] {
+        engine.render(&studio.plan(), &mut []);
+        studio.run(&[edit]);
+    }
+    let out = render(&mut engine, &studio.plan(), 4_000);
+    assert_eq!(out, play(&studio, 4_000));
+}
+
+/// 1 度折り返したあとは、鳴らし方を変えても、始まりのフェードがもう 1 度かかることはない。
+#[test]
+fn an_edit_after_the_loop_turned_does_not_fade_in_again() {
+    let mut studio = steady(8.0);
+    studio.run(&[sound_of(ClipParam::FadeInMs, 200.0)]);
+    studio.run(&around(0, 20_000));
+    let mut engine = Engine::new(SR);
+    // 折り返して 1,000 フレームめ (フェードインの長さの中)。
+    let _ = render(&mut engine, &studio.plan(), 21_000);
+    studio.run(&[sound_of(ClipParam::GainDb, -6.0)]);
+    let out = render(&mut engine, &studio.plan(), 2_000);
+    let gain = 10f64.powf(-6.0 / 20.0);
+    for (n, frame) in out.iter().enumerate().skip(60) {
+        let expected = gain * wave(0.002, 1_000.0 + n as f64);
+        assert!((f64::from(frame[0]) - expected).abs() < 1e-5, "frame {n}");
     }
 }
 
