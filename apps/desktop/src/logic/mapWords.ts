@@ -1,5 +1,15 @@
-// MIDI の割り当ての先と出どころの、CLI の書き方 (crates/aoto-core/src/mapping.rs)。画面では、部品が名乗る名前にも使う。
-import type { DeviceId, Host, MapSource, MapTarget, Ref, SceneId, TrackId } from "../types";
+// MIDI の割り当ての先と出どころ、エンベロープの先と点の、CLI の書き方 (crates/aoto-core/src/mapping.rs)。画面では、部品が名乗る名前にも使う。
+import type {
+  DeviceId,
+  EnvelopePoint,
+  EnvelopeTarget,
+  Host,
+  MapSource,
+  MapTarget,
+  Ref,
+  SceneId,
+  TrackId,
+} from "../types";
 
 /** 割り当ての先。番号でも ID でも指せる (CLI から来たもの)。 */
 export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>;
@@ -33,6 +43,23 @@ export function targetText(target: AnyTarget): string {
       return target satisfies never;
   }
 }
+
+/** `device_param/id:12/cutoff_hz` のような、エンベロープの先の書き方 (トラックは、いつもクリップのあるトラックなので、書かない)。 */
+export function envelopeText(target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>): string {
+  switch (target.type) {
+    case "device_param":
+      return [target.type, refText(target.device), target.param].join("/");
+    case "track_mix":
+      return [target.type, target.param].join("/");
+    case "send_level":
+      return [target.type, refText(target.to)].join("/");
+    default:
+      return target satisfies never;
+  }
+}
+
+/** エンベロープの点 1 つ。`2.5:8000:hold`。 */
+export const pointText = ({ beat, value, shape }: EnvelopePoint): string => [beat, value, shape].join(":");
 
 /** `1/cc/74` か、決まった入力だけなら `1/cc/74/<入力の ID>`。 */
 export function sourceText({ input, channel, control }: MapSource): string {

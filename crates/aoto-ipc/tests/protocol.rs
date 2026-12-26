@@ -362,6 +362,7 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -398,6 +399,7 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: Session::default().view(),
             path: None,
             dirty: false,

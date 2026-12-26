@@ -2,6 +2,7 @@
 import type { AudioClip } from "./AudioClip";
 import type { ClipId } from "./ClipId";
 import type { ClipLaunchSettings } from "./ClipLaunchSettings";
+import type { Envelope } from "./Envelope";
 import type { Note } from "./Note";
 
 export type Clip = { id: ClipId, name: string, 
@@ -12,4 +13,8 @@ length_beats: number,
 /**
  * 起動の設定 (モードと、クオンタイズの上書き)。
  */
-launch: ClipLaunchSettings, } & ({ "notes": Array<Note> } | { "audio": AudioClip });
+launch: ClipLaunchSettings, 
+/**
+ * オートメーション ([`crate::Envelope`])。先ごとに 1 つで、先の順に並ぶ。なければ、JSON には現れない。
+ */
+envelopes?: Array<Envelope>, } & ({ "notes": Array<Note> } | { "audio": AudioClip });

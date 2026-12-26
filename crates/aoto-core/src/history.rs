@@ -61,7 +61,8 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSou
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
-use crate::ids::{AssetId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
+use crate::envelope::{check_envelopes, check_targets, Automated, Envelope};
+use crate::ids::{AssetId, ClipId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Switch};
@@ -263,6 +264,13 @@ pub(crate) enum Change {
         before: ClipLaunchSettings,
         after: ClipLaunchSettings,
     },
+    /// クリップのエンベロープ 1 つの書き換え。`None` は、エンベロープがないこと。宛先は、位置ではなくクリップの ID。
+    Envelope {
+        clip_id: ClipId,
+        target: Automated,
+        before: Option<Envelope>,
+        after: Option<Envelope>,
+    },
     NoteAdded {
         track: usize,
         scene: usize,
@@ -384,6 +392,7 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
         check_clip(clip)?;
     }
     check_track_follows(value)?;
+    check_track_targets(value)?;
     let samples = value.devices.iter().filter_map(|own| own.settings.sample());
     for sample in samples {
         check_asset_exists(project, sample)?;
@@ -411,6 +420,47 @@ fn check_asset_exists(project: &Project, asset: AssetId) -> Result<(), CommandEr
     known
         .then_some(())
         .ok_or_else(|| broken(format!("there is no asset {asset}")))
+}
+
+/// 変更を当てたあとの (か、これから入れる) `track` のエンベロープの先が、どれもそのトラックにあるか。
+fn check_track_targets(track: &Track) -> Result<(), CommandError> {
+    check_targets(track).map_err(|(scene, problem)| broken(format!("scene {scene}: {problem}")))
+}
+
+/// ID が `clip_id` のクリップと、そのトラックの位置 (0 始まり)。
+fn clip_by_id(project: &mut Project, clip_id: ClipId) -> Result<(usize, &mut Clip), CommandError> {
+    for (index, track) in project.tracks.iter_mut().enumerate() {
+        let mut clips = track.clips.iter_mut().flatten();
+        if let Some(clip) = clips.find(|clip| clip.id == clip_id) {
+            return Ok((index, clip));
+        }
+    }
+    Err(broken(format!("there is no clip {clip_id}")))
+}
+
+fn put_envelope(
+    project: &mut Project,
+    (clip_id, target): (ClipId, Automated),
+    from: Option<&Envelope>,
+    to: Option<&Envelope>,
+) -> Result<(), CommandError> {
+    let (track, clip) = clip_by_id(project, clip_id)?;
+    let of = |own: Option<&Envelope>| own.is_none_or(|own| own.target == target);
+    if clip.envelope(target) != from || !of(from) || !of(to) {
+        return Err(broken(format!(
+            "the envelope of clip {clip_id} for {target} is not the one that was recorded"
+        )));
+    }
+    let before = clip.envelopes.clone();
+    clip.put_envelope(target, to.cloned());
+    let checked = check_envelopes(clip).and_then(|()| {
+        let track = project.tracks.get(track);
+        track.map_or(Ok(()), check_track_targets)
+    });
+    if checked.is_err() {
+        clip_by_id(project, clip_id)?.1.envelopes = before;
+    }
+    checked
 }
 
 /// 変更を当てたあとの (か、これから入れる) `track` のフォローアクションが、そのトラックにあるクリップだけを名指ししているか。
@@ -566,11 +616,18 @@ fn remove_device(
         )));
     }
     chain.remove(index);
-    keep_mapped(project, |project| {
+    let revert = |project: &mut Project| {
         if let Ok((_, chain)) = chain_at(project, host) {
             chain.insert(index, *value);
         }
-    })
+    };
+    if let Host::Track(track) = host {
+        if let Err(error) = check_track_targets(track_at(project, track)?) {
+            revert(project);
+            return Err(error);
+        }
+    }
+    keep_mapped(project, revert)
 }
 
 /// チェーンの中のデバイスを、位置 `from` から位置 `to` へ動かす。
@@ -1012,6 +1069,10 @@ impl Change {
                     }
                 };
                 if to.is_none() {
+                    if let Err(error) = check_track_targets(track_by_id(project, *track_id)?) {
+                        revert(project);
+                        return Err(error);
+                    }
                     keep_mapped(project, revert)?;
                 }
                 keep_routed(project, revert)
@@ -1112,7 +1173,8 @@ impl Change {
                     )));
                 }
                 *slot = to.as_deref().cloned();
-                let checked = check_track_follows(track_at(project, *track)?);
+                let own = track_at(project, *track)?;
+                let checked = check_track_follows(own).and_then(|()| check_track_targets(own));
                 if checked.is_err() {
                     *slot_at(project, *track, *scene)? = from.as_deref().cloned();
                 }
@@ -1163,6 +1225,18 @@ impl Change {
                 to.check()?;
                 clip.content = ClipContent::Audio(**to);
                 Ok(())
+            }
+            (
+                Self::Envelope {
+                    clip_id,
+                    target,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                put_envelope(project, (*clip_id, *target), from.as_ref(), to.as_ref())
             }
             (
                 Self::NoteAdded {
@@ -1264,6 +1338,11 @@ impl Change {
                 let (before, after) = (before.as_ref()?, after.as_ref()?);
                 let louder = !before.level_db.same_bits(&after.level_db);
                 Some(bit(louder, 0) | bit(before.pre != after.pre, 1))
+            }
+            // 作る・消すのは、値の書き換えではない。
+            Self::Envelope { before, after, .. } => {
+                let (before, after) = (before.as_ref()?, after.as_ref()?);
+                Some(bit(before != after, 0))
             }
             Self::Note { before, after, .. } => {
                 let Note {
@@ -1523,6 +1602,27 @@ impl Change {
                 after: *newer,
             }),
             (
+                Self::Envelope {
+                    clip_id,
+                    target,
+                    before,
+                    after,
+                },
+                Self::Envelope {
+                    clip_id: same_clip,
+                    target: same_target,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (clip_id, target) == (same_clip, same_target) && after == joint => {
+                Some(Self::Envelope {
+                    clip_id: *clip_id,
+                    target: *target,
+                    before: before.clone(),
+                    after: newer.clone(),
+                })
+            }
+            (
                 Self::MasterVolume { before, after },
                 Self::MasterVolume {
                     before: joint,
@@ -1612,6 +1712,11 @@ impl Change {
             Self::TrackName { before, after, .. } => before.len() + after.len(),
             Self::SceneAdded { value, .. } | Self::SceneRemoved { value, .. } => value.name.len(),
             Self::ClipAudio { .. } => 2 * size_of::<AudioClip>(),
+            Self::Envelope { before, after, .. } => [before, after]
+                .into_iter()
+                .flatten()
+                .map(Envelope::heap_bytes)
+                .sum(),
             Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
                 size_of::<Asset>() + value.source.name.len()
             }
@@ -1665,6 +1770,7 @@ impl Change {
             | Self::ClipLength { .. }
             | Self::ClipLaunch { .. }
             | Self::ClipAudio { .. }
+            | Self::Envelope { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
@@ -1675,7 +1781,11 @@ impl Change {
 }
 
 fn clip_heap_bytes(clip: &Clip) -> usize {
-    clip.name.len() + size_of_val(clip.notes())
+    let envelopes = clip.envelopes.iter().map(Envelope::heap_bytes);
+    clip.name.len()
+        + size_of_val(clip.notes())
+        + size_of_val(clip.envelopes.as_slice())
+        + envelopes.sum::<usize>()
 }
 
 fn track_bytes(track: &Track) -> usize {
@@ -1758,6 +1868,7 @@ enum Dial {
     Param(DeviceId, ParamId),
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
+    Envelope(ClipId, Automated),
     Master,
 }
 
@@ -1779,6 +1890,12 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
                 before: Some(before),
                 after: Some(after),
             } if before.pre == after.pre => Dial::Send(*track_id, *to),
+            Change::Envelope {
+                clip_id,
+                target,
+                before: Some(_),
+                after: Some(_),
+            } => Dial::Envelope(*clip_id, *target),
             Change::MasterVolume { .. } => Dial::Master,
             _ => return None,
         };
@@ -2306,6 +2423,7 @@ impl Ids {
             | Change::MasterVolume { .. }
             | Change::ClipLength { .. }
             | Change::ClipAudio { .. }
+            | Change::Envelope { .. }
             | Change::Note { .. }
             | Change::MappingChanged { .. }
             | Change::AssetReplaced { .. } => {}

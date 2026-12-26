@@ -39,12 +39,13 @@
 //! 鳴っていなかったトラックでは、どれも途中なしで効く。先が、処理の順で前になった (行き先を逆向きにつなぎ替えた) ときも、前の道はすぐに消える。どの値も 1 フレームずつ進むので、ブロックの切り方によらない。
 
 use aoto_core::{
-    Device, DeviceId, DeviceKind, Heard, Host, MixParam, Project, SampleRate, Smoothing, TrackId,
-    MAX_RETURNS, MAX_TRACKS,
+    Automated, Device, DeviceId, DeviceKind, Heard, Host, MixParam, Project, SampleRate, Smoothing,
+    TrackId, MAX_RETURNS, MAX_TRACKS,
 };
 
 use crate::chain::{db_to_gain, latency, Frame, Smoothed, MAX_EFFECTS};
-use crate::strip::{scale, Strip};
+use crate::envelope::Cursor;
+use crate::strip::{scale, step, Mix, Strip, StripPlan};
 
 /// 道をつなぎ替える時間。
 pub const SWITCH: Smoothing = Smoothing::Ramp { ms: 5 };
@@ -91,6 +92,8 @@ pub(crate) struct EdgePlan {
     pub(crate) cue: Option<usize>,
     /// 先でほかの道とそろえるために遅らせる長さ。
     pub(crate) delay: u32,
+    /// 音源からこの道を出るまでの遅れ (チェーンと `delay`)。エンベロープの時計は、これだけ遅れて読む。
+    pub(crate) late: u32,
     /// 開いているか (ミュートとソロ)。出力では、ストリップの門が見るので、いつも真。
     pub(crate) open: bool,
     /// センドの量 (dB)。
@@ -301,6 +304,7 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
         let mut edges: Vec<EdgePlan> = sends
             .zip(targets)
             .map(|((send, open), to)| EdgePlan {
+                late: left + delay(*to),
                 port: Port::Send,
                 target: Some(send.to),
                 place: to.and_then(place),
@@ -315,6 +319,7 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
         for (cue, key) in own.filter(|(_, key)| key.from == *index) {
             let to = key.to.track();
             edges.push(EdgePlan {
+                late: left + key.lag,
                 port: Port::Key(key.device),
                 target: to.and_then(|to| tracks.get(to)).map(|track| track.id),
                 place: to.and_then(place),
@@ -327,6 +332,7 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
         }
         let to = targets.last().copied().flatten();
         edges.push(EdgePlan {
+            late: left + delay(to),
             port: Port::Out,
             target: track.output,
             place: to.and_then(place),
@@ -739,6 +745,13 @@ pub(crate) struct Edge {
     pre: Smoothed,
     /// 計画にはもうない道。閉じきるまで鳴る。
     leaving: bool,
+    /// センドの量のエンベロープを読むところ。
+    fader: Cursor,
+    /// 音量とパンをエンベロープが動かすトラックでは、この道の遅れで読む、自分のフェーダー。
+    own: Option<Strip>,
+    /// 鳴り始めてから通したフレーム数と、まだ何も通していないか。
+    heard: u32,
+    fresh: bool,
 }
 
 const fn switch(on: bool) -> f32 {
@@ -759,6 +772,16 @@ impl Edge {
             level_db: Smoothed::at(plan.level_db),
             pre: Smoothed::at(switch(plan.pre)),
             leaving: false,
+            fader: Cursor::new(match plan.target {
+                Some(to) => Automated::SendLevel { to },
+                // マスターへの出力。どのセンドでもないので、読まない ([`Self::weigh_with`])。
+                None => Automated::TrackMix {
+                    param: MixParam::VolumeDb,
+                },
+            }),
+            own: None,
+            heard: 0,
+            fresh: true,
         }
     }
 
@@ -778,7 +801,13 @@ impl Edge {
         }
         self.gate.aim(switch(self.plan.open), SWITCH.frames(rate));
         let level = MixParam::VolumeDb.descriptor().smoothing;
-        self.level_db.aim(self.plan.level_db, level.frames(rate));
+        if !self.fader.is_driven() {
+            self.level_db.aim(self.plan.level_db, level.frames(rate));
+        }
+        if old.plan.late != self.plan.late && self.fader.is_driven() {
+            // 時計を読むところがずれるので、値も飛ぶ。
+            self.level_db.hurry(level.frames(rate));
+        }
         self.pre.aim(switch(self.plan.pre), SWITCH.frames(rate));
     }
 
@@ -786,6 +815,8 @@ impl Edge {
     fn wait_for(&mut self, line: &Line) {
         self.tap = Tap::at(self.plan.delay);
         self.hold = line.missing(self.plan.delay);
+        // チェーンを出る音は、もう鳴っている。
+        self.heard = u32::MAX;
     }
 
     /// 開いてから読むところが、どれも、本当に出た音か: 線にまだないぶんを、開くまでとつなぎ始めるまでに、必ず待つか。
@@ -801,7 +832,11 @@ impl Edge {
     }
 
     fn ramping(&self) -> bool {
-        self.hold > 0 || self.gate.ramping() || self.level_db.ramping() || self.pre.ramping()
+        self.hold > 0
+            || self.gate.ramping()
+            || self.level_db.ramping()
+            || self.pre.ramping()
+            || self.fader.is_driven()
     }
 
     /// 閉じきっているか (値が変わるまで、何も足さない)。
@@ -886,6 +921,66 @@ impl Edge {
         for frame in rest {
             scale(frame, gains);
         }
+    }
+
+    /// [`weigh`](Self::weigh) と同じだが、エンベロープがあれば、この道の遅れで読む。`strip` の門は、見ない。
+    fn weigh_with(&mut self, strip: Strip, mix: &Mix<'_>, buf: &mut [Frame]) {
+        let send = matches!(self.plan.port, Port::Send);
+        let to = self.plan.target.filter(|_| send);
+        let moves = to.zip(mix.drive);
+        let moves = moves.is_some_and(|(to, drive)| drive.lanes.moves_send(to));
+        // 自分のフェーダーは、ストリップと同じ値に落ち着くまで使う。
+        let own = self.own;
+        let faded = strip.follows(mix) || own.is_some_and(|own| own.ramping() || strip.ramping());
+        let keyed = matches!(self.plan.port, Port::Key(_));
+        if keyed || !(moves || self.fader.is_driven() || faded) {
+            self.own = None;
+            self.pass(buf.len());
+            self.weigh(strip, buf);
+            return;
+        }
+        // 出力の先を替えて閉じている道は、門も自分で通る。
+        let mut own = own.unwrap_or_else(|| if send { strip.own_fader() } else { strip });
+        own.settle(
+            &StripPlan {
+                audible: send || mix.plan.audible,
+                ..*mix.plan
+            },
+            mix.rate,
+        );
+        let ramp = MixParam::VolumeDb.descriptor().smoothing.frames(mix.rate);
+        let mut gains = self.gains(own.gains());
+        for (at, frame) in buf.iter_mut().enumerate() {
+            let turning = self.ramping() || own.ramping();
+            if self.hold > 0 {
+                self.hold -= 1;
+            } else {
+                self.gate.advance();
+                self.pre.advance();
+            }
+            if send {
+                step(
+                    &mut self.level_db,
+                    &mut self.fader,
+                    (mix.drive, at, self.plan.late.min(self.heard)),
+                    (self.plan.level_db, ramp, self.fresh),
+                );
+            }
+            own.drive(mix, at, self.plan.late);
+            self.pass(1);
+            if turning || self.ramping() || own.ramping() {
+                gains = self.gains(own.gains());
+            }
+            scale(frame, gains);
+        }
+        self.own = Some(own);
+    }
+
+    /// `frames` フレーム通した。
+    fn pass(&mut self, frames: usize) {
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        self.heard = self.heard.saturating_add(frames);
+        self.fresh &= frames == 0;
     }
 
     /// 主な出力の道の割合を `buf` (ストリップを通ったあと) にかける。開ききっていれば、触らない。
@@ -1078,7 +1173,7 @@ impl Route {
     pub(crate) fn branch(
         &mut self,
         now: &[Frame],
-        strip: Strip,
+        (strip, mix): (Strip, &Mix<'_>),
         scratch: &mut [Frame],
         mut carry: impl FnMut(&EdgePlan, &[Frame]),
     ) {
@@ -1093,10 +1188,12 @@ impl Route {
             };
             // 閉じている道でも、向かう途中の値は進める。
             if edge.is_shut() && !edge.ramping() && !edge.tap.moving() {
+                edge.pass(now.len());
+                edge.own = None;
                 continue;
             }
             edge.tap.read(line, now, buf, self.rate);
-            edge.weigh(strip, buf);
+            edge.weigh_with(strip, mix, buf);
             carry(&edge.plan, buf);
         }
     }

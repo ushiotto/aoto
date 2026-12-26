@@ -85,6 +85,11 @@ function holds(command: SentCommand, between: Between): boolean {
     case "note_add":
     case "notes_clear":
     case "clip_duplicate":
+    case "envelope_set":
+    case "envelope_clear":
+    case "envelope_set_point":
+    case "envelope_move_point":
+    case "envelope_remove_point":
       // 複製の行き先は、アプリが選ぶ (下の最初の空き)。フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
     case "clip_set_audio":

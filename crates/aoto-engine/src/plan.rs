@@ -54,13 +54,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, FollowAction, Generation,
-    Host, LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate, TimeSignature,
-    Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope, FollowAction,
+    Generation, Host, LaunchAction, LaunchQuantize, Note, NoteId, Project, Runtime, SampleRate,
+    TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS, TICKS_PER_BEAT,
 };
 use aoto_pcm::{Sample, Samples};
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
 use crate::stream::Flow;
@@ -668,6 +669,8 @@ pub(crate) struct TrackPlan {
     pub(crate) launches: Vec<PlannedLaunch>,
     /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
     pub(crate) cells: Cells,
+    /// クリップのエンベロープ。
+    pub(crate) lanes: TrackLanes,
 }
 
 /// トラックのクリップ 1 つと、そのフォローアクション。
@@ -852,17 +855,24 @@ fn racks(
     let keyed = devices.filter_map(|device| device.cue).max();
     let cues = keyed.map_or(0, |last| last + 1);
     let chains = tracks.iter().map(|track| {
-        let host = Host::Track(track.id);
-        (host, track.effects.as_slice(), track.edges.as_slice())
+        let sound = (track.effects.as_slice(), track.edges.as_slice());
+        (Host::Track(track.id), sound, track.lanes.targets())
     });
-    let chains = chains.chain([(Host::Master, master, &[][..])]);
-    Racks::new(
-        chains
-            .map(|(host, effects, edges)| Chain::new(host, effects, edges, tanks, rate))
-            .collect(),
+    let chains = chains.chain([(Host::Master, (master, &[][..]), &[][..])]);
+    let chains = chains.map(|(host, (effects, edges), driven)| {
+        Chain::new(host, effects, edges, driven, tanks, rate)
+    });
+    let scores = tracks.iter().map(|track| {
+        let chain = track.effects.iter().map(|device| device.delay).sum();
+        let ends = track.edges.iter().map(|edge| edge.late);
+        Score::new(&track.lanes, ends.fold(chain, u32::max))
+    });
+    Racks::new((
+        chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
-    )
+        scores.collect(),
+    ))
 }
 
 /// 中身も印も同じ計画に、まだ誰も受け取っていない置き場をつける: 1 つの計画を 2 つのエンジンで鳴らすときは、写しを渡す。
@@ -1139,6 +1149,51 @@ impl Kept {
     }
 }
 
+/// 前の計画と、いま作っている計画の、クリップの線の控え。
+#[derive(Debug, Default)]
+struct KeptLanes {
+    before: BTreeMap<ClipId, KeptLane>,
+    now: BTreeMap<ClipId, KeptLane>,
+}
+
+/// クリップ 1 つの線と、それを作ったもの。点の並びは `Arc` で握っているので、同じ `Arc` なら同じ点 ([`Kept::content`] と同じ)。
+#[derive(Debug)]
+struct KeptLane {
+    envelopes: Vec<Envelope>,
+    length_bits: u64,
+    bpm: Bpm,
+    lanes: Arc<ClipLanes>,
+}
+
+impl KeptLanes {
+    fn of(&mut self, clip: &Clip, bpm: Bpm, rate: SampleRate) -> Arc<ClipLanes> {
+        let same = |kept: &KeptLane| {
+            let mut pairs = kept.envelopes.iter().zip(&clip.envelopes);
+            kept.envelopes.len() == clip.envelopes.len()
+                && pairs.all(|(a, b)| a.target == b.target && Arc::ptr_eq(&a.points, &b.points))
+                && (kept.length_bits, kept.bpm) == (clip.length_beats.to_bits(), bpm)
+        };
+        let kept = self.before.remove(&clip.id).filter(same);
+        let kept = kept.unwrap_or_else(|| {
+            let ticks = bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz());
+            KeptLane {
+                envelopes: clip.envelopes.clone(),
+                length_bits: clip.length_beats.to_bits(),
+                bpm,
+                lanes: Arc::new(ClipLanes::new(clip, ticks, rate)),
+            }
+        });
+        let lanes = Arc::clone(&kept.lanes);
+        self.now.insert(clip.id, kept);
+        lanes
+    }
+
+    /// 計画を作り終えた。
+    fn turn(&mut self) {
+        self.before = std::mem::take(&mut self.now);
+    }
+}
+
 /// 計画を続けて作る。ノートを書き換えていないクリップは、索引を作り直さずに使い回す:
 /// 音量やフィルターを動かしても、ほかのクリップを編集しても、そのクリップのノートは 1 つも読まない。
 /// 書き換えたかどうかは、同じクリップ (ID) の、ノートの並びの `Arc` とループの長さが同じかどうかで決める (中身は比べない)。
@@ -1152,6 +1207,8 @@ pub struct Planner {
     /// 最後に作った計画にあったクリップの、索引の控え。クリップの ID で引く: ノートの並びを分け合う別のクリップ (複製) には、
     /// 長さが同じでも使い回さない (索引は、クリップの ID を持つ)。
     kept: BTreeMap<ClipId, Kept>,
+    /// 前の計画のために作った、クリップのエンベロープの線。
+    lanes: KeptLanes,
     /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
     tanks: Tanks,
 }
@@ -1180,6 +1237,7 @@ impl Planner {
         Self {
             rate: SampleRate::clamped(sample_rate),
             kept: BTreeMap::new(),
+            lanes: KeptLanes::default(),
             tanks: Tanks::default(),
         }
     }
@@ -1338,6 +1396,7 @@ impl Planner {
                     } else {
                         Cells::default()
                     },
+                    lanes: TrackLanes::of(track, |clip| self.lanes.of(clip, bpm, self.rate)),
                 },
             )
             .collect();
@@ -1359,6 +1418,7 @@ impl Planner {
             count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
         };
         self.kept = kept;
+        self.lanes.turn();
         RenderPlan {
             stamp: Stamp::next(),
             generation,

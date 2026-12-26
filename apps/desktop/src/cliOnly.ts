@@ -10,6 +10,9 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 録音がまだないので、パンチの範囲を使う場面が画面にない。 */
 const PUNCH_UI = "punch UI arrives with recording (#51: 範囲を使うのは録音。それまでは、値を置けるだけ)";
 
+/** エンベロープを描く・録る画面は、GitHub の issue 50 の 3 つめ (R35-C)。 */
+const LANE_EDITOR = "クリップのオートメーションを描く画面 (レーン) は、GitHub の issue 50 の R35-C";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   punch_set: PUNCH_UI,
   punch_set_enabled: PUNCH_UI,
@@ -17,6 +20,11 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
   follow_set_seed:
     "決まった演奏をもう一度聞くための、確かめと書き出しの道具。画面からの演奏では、値を選ぶ場面がない (書き出しの種は aoto render --seed)",
+  envelope_set: LANE_EDITOR,
+  envelope_clear: LANE_EDITOR,
+  envelope_set_point: LANE_EDITOR,
+  envelope_move_point: LANE_EDITOR,
+  envelope_remove_point: LANE_EDITOR,
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:

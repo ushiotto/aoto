@@ -37,6 +37,9 @@ mod parity;
         DEVICE は、トラックのチェーンの中の番号 (ノートのデバイス、音源、エフェクトの順) か id:<n>。\n\
         デバイスのパラメータの一覧と範囲は `aoto device-set-param --help` と、show の \"parameters\"。\n\n\
         show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
+        クリップを別のトラックへ移した・写した結果の \"dropped_envelopes\" は、先がそこになくて置いてきたエンベロープ。\n\
+        --live の結果の \"driven\" は、鳴っているクリップのエンベロープが動かしている値。そのあいだは、つまみの値 (\"stored\")\n\
+        を変えても聞こえず、クリップが止まるか替わると、つまみの値に戻る。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
         プロジェクトファイル (--project) の名前が表すのは、ファイルの場所だけ: その場所のファイルが別のプロジェクトに\n\
         置き換えられたことは、名前からは分からない (--live の名前は、新規・開くのたびに替わる)。\n\n\
@@ -570,6 +573,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         let shown = Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             reductions: Vec::new(),
+            dropped_envelopes: answer.dropped_envelopes,
             view: ProjectView {
                 revision: answer.revision,
                 project: answer.project,
@@ -631,9 +635,17 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         })?);
     }
     let cut_clips = aoto_core::cut_clips(&shown.view.project);
+    let driven = if shown.view.runtime.transport().playing() {
+        let playing = shown.view.runtime.playing().into_iter();
+        let playing = playing.map(|own| (own.track, own.clip));
+        aoto_core::driven_values(&shown.view.project, playing)
+    } else {
+        Vec::new()
+    };
     Ok(serde_json::to_string_pretty(&Answered {
         shown,
         cut_clips,
+        driven,
     })?)
 }
 
@@ -645,6 +657,9 @@ struct Answered {
     /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cut_clips: Vec<aoto_core::CutClip>,
+    /// 鳴らすことになっているクリップのエンベロープが動かす値と、そのあいだ聞こえない、つまみの値。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    driven: Vec<aoto_core::DrivenValue>,
 }
 
 /// 書き出しの結果。

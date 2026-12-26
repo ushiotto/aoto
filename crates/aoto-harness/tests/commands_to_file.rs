@@ -102,6 +102,7 @@ fn before_devices(value: &mut Value) {
 fn needs_a_newer_version(command: &Command) -> bool {
     aoto_core::strategies::needs_the_sampler(command)
         || aoto_core::strategies::needs_audio_clips(command)
+        || aoto_core::strategies::needs_envelopes(command)
         || matches!(
             command,
             Command::ReturnAdd { .. }

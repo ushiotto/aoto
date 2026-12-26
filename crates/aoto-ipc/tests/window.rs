@@ -257,6 +257,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),
         reductions: Vec::new(),
+        dropped_envelopes: Vec::new(),
         refused_adds: Vec::new(),
         job: None,
         started: None,
