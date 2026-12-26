@@ -761,6 +761,10 @@ pub(crate) fn check_mapping_count(count: usize) -> Result<(), CommandError> {
 
 // ---- CLI の書き方 ----
 
+const PARAM_FORMS: &str =
+    "a parameter listed under \"parameters\" in `aoto show`; what a device takes from elsewhere, \
+     like the key of a compressor or the sample of a sampler, is not a value a control can turn";
+
 const TARGET_FORMS: &str = "a target like device_param/<track>/<device>/<param>, track_mix/<track>/<volume_db|pan>, \
      send_level/<track>/<to>, master_volume, clip_launch/<track>/<scene>, scene_launch/<scene>, track_stop/<track>, \
      play_stop, transport_start, transport_stop, track_arm/<track>, track_mute/<track> or track_solo/<track>";
@@ -795,13 +799,17 @@ impl FromStr for MapTargetRef {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let wrong = || InvalidSelector::expected(TARGET_FORMS, text);
         let words: Vec<&str> = text.split('/').collect();
-        let param = |name: &str| ParamId::all().find(|param| param.name() == name);
+        // 表にないもの (コンプレッサーの鍵、サンプラーの音) は、値ではないので、つまみでは動かせない。
+        let param = |name: &str| {
+            let found = ParamId::all().find(|param| param.name() == name);
+            found.ok_or_else(|| InvalidSelector::expected(PARAM_FORMS, name))
+        };
         let mix = |name: &str| MixParam::ALL.into_iter().find(|param| param.name() == name);
         Ok(match words.as_slice() {
             ["device_param", track, device, name] => Self::DeviceParam {
                 track: track.parse()?,
                 device: device.parse()?,
-                param: param(name).ok_or_else(wrong)?,
+                param: param(name)?,
             },
             ["track_mix", track, name] => Self::TrackMix {
                 track: track.parse()?,

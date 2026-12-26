@@ -5,7 +5,7 @@
 use aoto_core::strategies::{any_command, any_value, mapping, param_value, routing};
 use aoto_core::{
     control_of, share_of, Command, CommandError, MapControl, MapSource, MapTargetRef, Mapping,
-    MidiMessage, MixParam, ParamId, ParamValue, Project, Session, MAX_MAPPINGS,
+    MidiMessage, MixParam, ParamId, ParamValue, Project, Range, Session, MAX_MAPPINGS,
 };
 use proptest::prelude::*;
 
@@ -137,6 +137,49 @@ proptest! {
         while session.dispatch(&Command::Undo).is_ok() {
             prop_assert!(session.project().validate().is_ok());
         }
+    }
+}
+
+/// パラメータの表にあるものは、どのデバイスのものも割り当てられ、範囲は表のとおり。表にないものは、理由を添えて断る。
+#[test]
+fn every_parameter_in_the_table_can_be_mapped_and_nothing_else_of_a_device() {
+    for param in ParamId::all() {
+        let mut session = Session::demo();
+        let kind = param.device();
+        let position = 2;
+        let insert = Command::DeviceInsert {
+            track: 1.into(),
+            position,
+            kind,
+        };
+        let home = match session.dispatch(&insert) {
+            Ok(()) => position,
+            // 音源は、はじめから先頭にある。
+            Err(_) => 1,
+        };
+        map(
+            &mut session,
+            "1/cc/7",
+            &format!("device_param/1/{home}/{param}"),
+        )
+        .unwrap_or_else(|error| panic!("{param}: {error}"));
+        let mapping = last(&session);
+        let ends = [mapping.value_at(0), mapping.value_at(127)];
+        let expected = match param.descriptor().range {
+            Range::Number { min, max, .. } => [min, max].map(ParamValue::Number),
+            Range::Choice { choices } => {
+                [choices.first(), choices.last()].map(|choice| *choice.expect("a choice"))
+            }
+        };
+        assert_eq!(ends, expected.map(Some), "{param}");
+    }
+    for name in ["key", "sample"] {
+        let refused = format!("device_param/1/2/{name}").parse::<MapTargetRef>();
+        let reason = refused.expect_err("refused").to_string();
+        assert!(
+            reason.contains("not a value a control can turn"),
+            "{reason}"
+        );
     }
 }
 

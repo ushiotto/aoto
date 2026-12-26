@@ -112,6 +112,8 @@ function holds(command: ScreenCommand, between: Between): boolean {
     case "device_move":
     case "device_set_bypass":
       return deviceThere(command, between);
+    case "device_set_key":
+      return deviceThere(command, between) && (command.source === null || trackIn(now, command.source) !== undefined);
     case "device_set_param":
       // 音の中の場所は、見ていた音の中でだけ意味がある。
       return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));

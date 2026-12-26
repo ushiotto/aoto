@@ -536,6 +536,8 @@ mod tests {
         DevicePlan {
             arrived: 0,
             beat: 24_000.0,
+            delay: 0,
+            cue: None,
             id: id(1),
             bypassed,
             settings: DeviceSettings::Saturator {

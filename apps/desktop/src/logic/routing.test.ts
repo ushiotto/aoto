@@ -11,12 +11,14 @@ import {
   flowOf,
   groupsAround,
   keyOf,
+  keyTargets,
   labelsOf,
   neighbourSend,
   outputTargets,
   removeSend,
   routeOf,
   sendTargets,
+  setKey,
   setOutput,
   setSend,
   targetText,
@@ -107,6 +109,21 @@ test("the targets are the groups and the returns; what cannot be chosen says why
   expect(sendTargets(shown, kick)).toEqual([]);
   // 断られるものが無いプロジェクトでは、項目ごと無い。
   expect(outputTargets(view({ project: song }), mix).every(({ refused }) => refused === null)).toBe(true);
+});
+
+test("a key is any other strip, by its ID; what cannot be a key says why", () => {
+  const shown = view({ project: song, refused_keys: [{ device: 7, sources: [{ reason: "a loop", to: [30, 10] }] }] });
+  expect(keyTargets(shown, kick, 7).map((target) => targetText(target))).toEqual([
+    "02 Bass",
+    "03 Room",
+    "04 Hall",
+    "05 Drums — a loop",
+    "06 Mix",
+  ]);
+  expect(keyTargets(shown, bass, 8).every(({ refused }) => refused === null)).toBe(true);
+  const command = { type: "device_set_key", track: { id: 11 }, device: { id: 7 } };
+  expect(setKey(11, 7, 10)).toEqual({ ...command, source: { id: 10 } });
+  expect(setKey(11, 7, null)).toEqual({ ...command, source: null });
 });
 
 test("the groups around a track are listed from the inside, and a loop does not hang the screen", () => {

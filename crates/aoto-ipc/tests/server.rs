@@ -77,6 +77,7 @@ impl State {
     fn answer(&self, session: &Session) -> Answer {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
+            reductions: Vec::new(),
             view: session.view(),
             path: None,
             dirty: false,
@@ -198,6 +199,7 @@ mod oracle {
         pub fn answer(&self, sequence: usize) -> Answer {
             let sent = Response::ok(Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
+                reductions: Vec::new(),
                 view: self.0.view(),
                 path: None,
                 dirty: false,

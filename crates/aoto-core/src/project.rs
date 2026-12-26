@@ -894,7 +894,7 @@ impl Project {
         }])
     }
 
-    /// トラックを消す変更: 中身 (グループなら) を中のものから順に、そこへのセンド (リターンなら) を先に消す。
+    /// トラックを消す変更: 中身 (グループなら) を中のものから順に。そこへのセンド (リターンなら) と、そこを指す鍵を、先に消す。
     fn removal(&self, track: TrackRef) -> Result<Vec<Change>, CommandError> {
         let target = self.track(track)?;
         let gone = self.with_members(target.id);
@@ -921,13 +921,28 @@ impl Project {
                 after: None,
             }));
         }
-        let mut left: Vec<&Track> = self.tracks.iter().collect();
+        let mut left = self.tracks.clone();
+        for track in &mut left {
+            for device in &mut track.devices {
+                let DeviceSettings::Compressor { key, .. } = &mut device.settings else {
+                    continue;
+                };
+                if let Some(before) = key.take_if(|key| gone.contains(key)) {
+                    changes.push(Change::Key {
+                        track_id: track.id,
+                        device_id: device.id,
+                        before: Some(before),
+                        after: None,
+                    });
+                }
+            }
+        }
         for id in gone {
             let index = left.iter().position(|track| track.id == id);
             let index = index.ok_or(CommandError::NoSuchTrack(track))?;
             changes.push(Change::TrackRemoved {
                 track: index + 1,
-                value: Box::new(left.remove(index).clone()),
+                value: Box::new(left.remove(index)),
             });
         }
         Ok(changes)
@@ -1280,6 +1295,23 @@ impl Project {
                     param: *param,
                     before,
                     after: descriptor.canonical(*value),
+                }])
+            }
+            Command::DeviceSetKey {
+                track,
+                device,
+                source,
+            } => {
+                let (_, _, found) = self.device_position(*track, *device)?;
+                let target = self.track(*track)?;
+                let source = source.map(|source| self.track(source)).transpose()?;
+                let after = source.map(|source| source.id);
+                self.check_key(target, found, after)?;
+                Ok(vec![Change::Key {
+                    track_id: target.id,
+                    device_id: found.id,
+                    before: found.settings.key(),
+                    after,
                 }])
             }
             Command::TrackSetSample { track, asset } => {

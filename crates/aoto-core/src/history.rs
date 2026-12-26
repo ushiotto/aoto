@@ -185,6 +185,13 @@ pub(crate) enum Change {
         before: Option<AssetId>,
         after: Option<AssetId>,
     },
+    /// コンプレッサーの鍵 (`None` なら、自分に入ってくる音) の書き換え。宛先は、[`Change::Param`] と同じ。
+    Key {
+        track_id: TrackId,
+        device_id: DeviceId,
+        before: Option<TrackId>,
+        after: Option<TrackId>,
+    },
     /// 出力の先 (グループ。`None` ならマスター) の書き換え。
     Output {
         track_id: TrackId,
@@ -509,11 +516,16 @@ fn insert_device(
     }
     value.settings.check()?;
     chain.insert(index, *value);
-    keep_histories(project, |project| {
+    let remove = |project: &mut Project| {
         if let Ok(track) = track_at(project, track) {
             track.devices.remove(index);
         }
-    })
+    };
+    keep_histories(project, remove)?;
+    if value.settings.key().is_none() {
+        return Ok(());
+    }
+    keep_routed(project, remove)
 }
 
 fn remove_device(
@@ -842,6 +854,34 @@ impl Change {
                 Ok(())
             }
             (
+                Self::Key {
+                    track_id,
+                    device_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let target = device_by_id(project, *track_id, *device_id)?;
+                match &mut target.settings {
+                    DeviceSettings::Compressor { key, .. } if key == from => *key = *to,
+                    _ => {
+                        return Err(broken(format!(
+                            "the key of device {device_id} of track {track_id} is not the one that was recorded"
+                        )));
+                    }
+                }
+                keep_routed(project, |project| {
+                    let target = device_by_id(project, *track_id, *device_id);
+                    if let Ok(DeviceSettings::Compressor { key, .. }) =
+                        target.map(|device| &mut device.settings)
+                    {
+                        *key = *from;
+                    }
+                })
+            }
+            (
                 Self::StripValue {
                     track_id,
                     param,
@@ -1141,7 +1181,9 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
-            Self::Output { before, after, .. } => Some(bit(before != after, 0)),
+            Self::Output { before, after, .. } | Self::Key { before, after, .. } => {
+                Some(bit(before != after, 0))
+            }
             Self::Sample { before, after, .. } => Some(bit(before != after, 0)),
             // 量と、前からかあとからかは、別のパラメータ。作る・消すのは、値の書き換えではない。
             Self::Send { before, after, .. } => {
@@ -1462,6 +1504,7 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Key { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::Output { .. }
@@ -1514,6 +1557,7 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Key { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::Output { .. }
@@ -2146,6 +2190,7 @@ impl Ids {
             | Change::DeviceBypass { .. }
             | Change::Param { .. }
             | Change::Sample { .. }
+            | Change::Key { .. }
             | Change::StripValue { .. }
             | Change::StripSwitch { .. }
             | Change::Output { .. }

@@ -1,13 +1,13 @@
-//! 版 14 → 版 15: プロジェクトが、MIDI の割り当ての表 (`mappings`) を持てるようになった。
+//! 版 14 → 版 15: デバイスの種類に、コンプレッサー (`compressor`) とリミッター (`limiter`) が増えた。
 //!
-//! 表が空なら、ファイルには何も書かれない。だから、版 14 の中身は、そのまま版 15 の中身になる (書き換えるものはない)。
-//! それでも版を上げるのは、割り当てのあるファイルを、版 14 までの aoto が「知らない項目」ではなく「新しい版」として断れるように。
-//!
-//! 版 14 にない形 (`mappings`、割り当ての変更) が入っていれば断る: 版 15 の中身に版 14 と書いたファイルを開かない。
+//! 版 14 のファイルは、そのまま版 15 のファイルでもあるので、何も書き換えない。版を上げる理由も、版 14 と書いてあるのに新しい種類の
+//! デバイスがあるファイルを断る理由も、[`super::v7_to_v8`] と同じ。鍵の書き換え (`key`) も版 15 で増えた変更だが、それが指す
+//! コンプレッサーは、いまのチェーンか履歴に必ずあるので、種類だけを見ればよい。
 
 use serde_json::Value;
 
 use super::{Refusal, Step};
+use crate::kinds;
 
 pub const STEP: Step = Step {
     from: 14,
@@ -15,28 +15,6 @@ pub const STEP: Step = Step {
     run: |_| {},
 };
 
-/// 版 15 で増えた、履歴の変更の種類。
-const NEW_CHANGES: [&str; 3] = ["mapping_added", "mapping_removed", "mapping_changed"];
-
 fn check(session: &Value) -> Result<(), Refusal> {
-    if session.pointer("/project/mappings").is_some() {
-        return Err(Refusal::UnknownField("/project/mappings".to_owned()));
-    }
-    for side in ["undo", "redo"] {
-        let entries = session.pointer(&format!("/history/{side}"));
-        let entries = entries.and_then(Value::as_array).into_iter().flatten();
-        for (entry_index, entry) in entries.enumerate() {
-            let changes = entry.get("changes").and_then(Value::as_array);
-            for (index, change) in changes.into_iter().flatten().enumerate() {
-                let kind = change.get("type").and_then(Value::as_str);
-                if let Some(kind) = kind.filter(|kind| NEW_CHANGES.contains(kind)) {
-                    return Err(Refusal::Shape(format!(
-                        "/history/{side}/{entry_index}/changes/{index} is a {kind} change, \
-                         which that version does not have"
-                    )));
-                }
-            }
-        }
-    }
-    Ok(())
+    kinds::refuse(session, &["compressor", "limiter"])
 }

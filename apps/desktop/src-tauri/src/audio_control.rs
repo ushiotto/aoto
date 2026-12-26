@@ -69,19 +69,21 @@ use std::time::{Duration, Instant};
 use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, Sound};
 use aoto_core::{
-    Bpm, Generation, LaunchReport, SampleFrame, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ,
+    Bpm, DeviceId, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ,
+    MIN_SAMPLE_RATE_HZ,
 };
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::launch::Launches;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
+use aoto_engine::route::key_waits;
 use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
     AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, Meter, Meters,
-    MidiInputs, RateChoice,
+    MidiInputs, RateChoice, Reduction,
 };
 
 use crate::audio::{Fault, Link, Renderer, Returned};
@@ -707,6 +709,7 @@ impl Controller {
         let meter = |level: Level| {
             Meter::from_amplitude(level.peak, level.rms, level.over, level.non_finite)
         };
+        let rate = self.rate();
         let reading = match &mut self.live {
             Some(live) => live
                 .meters
@@ -728,6 +731,7 @@ impl Controller {
                 meter(level.unwrap_or_default())
             },
             meter(reading.map_or_else(Level::default, Reading::master)),
+            Self::reduction_of(document, rate, reading),
         ))
     }
 
@@ -1282,6 +1286,45 @@ impl Controller {
         })
     }
 
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。流れが動いていないか、まだ `document` を鳴らしていないか、
+    /// 書き込みと重なって読めなければ 0。数を読むだけ (待たない)。
+    pub fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        let reading = self
+            .live
+            .as_ref()
+            .and_then(|live| live.wire.link.meters.read().ok());
+        let reading = reading.filter(|reading| reading.is_of(document.generation()));
+        let project = document.session().project();
+        Reduction::all(
+            project,
+            Self::reduction_of(document, self.rate(), reading.as_ref()),
+        )
+    }
+
+    /// 流れのサンプルレート。流れがなければ、画面が遅れを計算するのと同じ 48 kHz。
+    fn rate(&self) -> SampleRate {
+        let live = self.live.as_ref();
+        SampleRate::clamped(
+            live.map_or(DEFAULT_SAMPLE_RATE, |live| live.resolved.config.sample_rate),
+        )
+    }
+
+    /// デバイスの、いま下げている量と、鍵を待っているフレーム数。
+    fn reduction_of<'a>(
+        document: &Document,
+        rate: SampleRate,
+        reading: Option<&'a Reading>,
+    ) -> impl Fn(DeviceId) -> (f32, u32) + 'a {
+        let waits = key_waits(document.session().project(), rate);
+        move |device| {
+            let wait = waits.iter().find(|(id, _)| *id == device);
+            (
+                reading.map_or(0.0, |reading| reading.reduction_db(device)),
+                wait.map_or(0, |(_, wait)| *wait),
+            )
+        }
+    }
+
     /// 出来事にはしない変化 (間に合わなかった回数、開き直しの予定、注意) を知らせる。
     fn touch(&mut self) {
         self.serial = self.serial.saturating_add(1);
@@ -1342,6 +1385,13 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .playhead(document)
+    }
+
+    fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reductions(document)
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {

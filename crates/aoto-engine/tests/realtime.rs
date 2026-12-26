@@ -699,6 +699,76 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     }
 }
 
+/// 鍵を付ける・替える・外す、鍵のトラックに遅れを足す、コンプレッサーとリミッターを挿す・抜く・動かす・バイパスするあいだも、
+/// 確保も解放もしない。
+#[test]
+fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::demo();
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut planner = Planner::new(48_000);
+    let mut out = vec![0.0f32; 2 * 100];
+    let insert = |track: usize, kind| Command::DeviceInsert {
+        track: track.into(),
+        position: 2,
+        kind,
+    };
+    let key = |track: usize, device: usize, source: Option<usize>| Command::DeviceSetKey {
+        track: track.into(),
+        device: device.into(),
+        source: source.map(Into::into),
+    };
+    let shift = |device: usize, position| Command::DeviceMove {
+        track: 2.into(),
+        device: device.into(),
+        position,
+    };
+    let bypass = |bypassed| Command::DeviceSetBypass {
+        track: 2.into(),
+        device: 3.into(),
+        bypassed,
+    };
+    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
+        .expect("launch");
+    let cycle = [
+        insert(2, DeviceKind::Compressor),
+        key(2, 2, Some(1)),
+        insert(1, DeviceKind::Saturator),
+        insert(2, DeviceKind::Limiter),
+        key(2, 3, Some(3)),
+        insert(3, DeviceKind::Compressor),
+        key(3, 2, Some(1)),
+        shift(3, 5),
+        shift(5, 3),
+        bypass(true),
+        bypass(false),
+        key(2, 3, None),
+        key(2, 3, Some(4)),
+        Command::TrackRemove { track: 4.into() },
+        Command::Undo,
+        Command::DeviceRemove {
+            track: 2.into(),
+            device: 3.into(),
+        },
+        Command::Undo,
+        Command::DeviceRemove {
+            track: 1.into(),
+            device: 2.into(),
+        },
+    ];
+    for command in &cycle {
+        s.dispatch(command).expect("edit");
+        let plan = planner.plan(Generation::FIRST, s.project(), s.runtime());
+        sender.send(plan.expect("room"));
+        assert_no_alloc(|| {
+            for _ in 0..9 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        assert!(out.iter().any(|x| *x != 0.0), "{command:?}");
+    }
+}
+
 /// 止めたトラックの余韻を鳴らし、終わりを決め、上限で消すあいだも、鳴らし直しても、確保も解放もしない。
 /// どの種類のデバイスでも (種類を足せば、[`DeviceKind::ALL`] から、ここでも試される)。
 #[test]

@@ -560,6 +560,7 @@ fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
         let files = aoto_ipc::AssetAnswer::from(&answer);
         let shown = Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
+            reductions: Vec::new(),
             view: ProjectView {
                 revision: answer.revision,
                 project: answer.project,
@@ -1273,7 +1274,11 @@ mod tests {
         let mut cli = command();
         let sub = cli.find_subcommand_mut("device-insert").expect("command");
         let help = sub.render_long_help().to_string();
-        let latency = aoto_engine::chain::latency(aoto_core::DeviceKind::Saturator).get();
+        let latency = aoto_engine::chain::latency(
+            aoto_core::DeviceKind::Saturator,
+            aoto_core::SampleRate::clamped(48_000),
+        )
+        .get();
         let expected = format!("音が {latency} フレーム遅れる");
         assert!(
             help.contains(&expected),
@@ -1641,6 +1646,7 @@ mod tests {
     fn opened(project: &Path) -> Answer {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
+            reductions: Vec::new(),
             view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
             path: Some(project.to_owned()),
             dirty: false,
@@ -1922,6 +1928,7 @@ mod tests {
             "render-order",
             Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
+                reductions: Vec::new(),
                 view: session.view(),
                 path: None,
                 dirty: false,

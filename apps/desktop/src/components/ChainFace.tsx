@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AssetActions } from "../hooks/useAssets";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { arrived, EFFECT_KINDS, insertDevice, KIND_NAMES, openDevice } from "../logic/devices";
@@ -10,13 +11,14 @@ interface Props {
   view: View;
   track: Track;
   audio: AudioStatus | null;
+  meters: MeterFeed;
   assets: AssetActions;
   run: (action: Action) => void;
   grasp: Grasp;
 }
 
 /** トラックのデバイスチェーン。上から順に音が通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは一覧できる)。 */
-export function ChainFace({ view, track, audio, assets, run, grasp }: Props) {
+export function ChainFace({ view, track, audio, meters, assets, run, grasp }: Props) {
   const { devices } = track;
   const [chosen, setChosen] = useState<DeviceId | null>(null);
   /** デバイスを足すと頼んだとき、もうあったもの。現れたら、それを開く。 */
@@ -33,6 +35,7 @@ export function ChainFace({ view, track, audio, assets, run, grasp }: Props) {
         track={track}
         opened={openDevice(devices, chosen)}
         audio={audio}
+        meters={meters}
         assets={assets}
         run={run}
         grasp={grasp}

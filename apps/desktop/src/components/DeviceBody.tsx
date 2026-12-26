@@ -5,6 +5,7 @@ import { isEq } from "../logic/eqCurve";
 import { samplerIn } from "../logic/sampler";
 import type { AudioStatus, Device, Track, View } from "../types";
 import { EqGraph } from "./EqGraph";
+import { KeyRow } from "./KeyRow";
 import { ParamRows } from "./ParamRows";
 import { SamplerFace } from "./SamplerFace";
 
@@ -20,13 +21,16 @@ interface Props {
   grasp: Grasp;
 }
 
-/** 開いているデバイスのつまみ。EQ は、その上に曲線が、サンプラーは、選んだ音と波形が出る。 */
+/** 開いているデバイスのつまみ。その上に、EQ は曲線、コンプレッサーは鍵を選ぶ欄、サンプラーは選んだ音と波形が出る。 */
 export function DeviceBody({ view, track, device, prefix, audio, assets, run, grasp }: Props) {
   const turning = useTurn(device.id, grasp);
   const sampler = samplerIn(device);
   return (
     <div className="device-body">
       {isEq(device) && <EqGraph device={device} turning={turning} audio={audio} prefix={prefix} run={run} />}
+      {device.kind === "compressor" && (
+        <KeyRow view={view} track={track} device={device.id} source={device.key} prefix={prefix} run={run} />
+      )}
       {sampler !== null && (
         <SamplerFace
           view={view}

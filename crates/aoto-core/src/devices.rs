@@ -22,8 +22,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dynamics::Detector;
 use crate::echo::{DelayMode, DelaySync};
-use crate::ids::{AssetId, DeviceId};
+use crate::ids::{AssetId, DeviceId, TrackId};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::routing::TrackRole;
@@ -77,11 +78,15 @@ pub enum DeviceKind {
     Delay,
     /// リバーブ (部屋の響き)
     Reverb,
+    /// コンプレッサー (大きい音を下げる。鍵は自分の入力か、device-set-key で選んだトラック)。音が 1.5 ms 遅れる (バイパス中も)
+    Compressor,
+    /// リミッター (どのサンプルも天井を超えない)。音が 1.5 ms 遅れる (バイパス中も)。はじめから挿してあることはない
+    Limiter,
 }
 
 impl DeviceKind {
     /// すべての種類。
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Instrument,
         Self::Drive,
         Self::Crush,
@@ -91,6 +96,8 @@ impl DeviceKind {
         Self::Saturator,
         Self::Delay,
         Self::Reverb,
+        Self::Compressor,
+        Self::Limiter,
     ];
 
     /// JSON と CLI での名前。
@@ -106,6 +113,8 @@ impl DeviceKind {
             Self::Saturator => "saturator",
             Self::Delay => "delay",
             Self::Reverb => "reverb",
+            Self::Compressor => "compressor",
+            Self::Limiter => "limiter",
         }
     }
 
@@ -127,6 +136,8 @@ impl DeviceKind {
             ],
             Self::Delay => DelaySettings::PARAMS,
             Self::Reverb => ReverbSettings::PARAMS,
+            Self::Compressor => CompressorSettings::PARAMS,
+            Self::Limiter => LimiterSettings::PARAMS,
         }
     }
 
@@ -141,7 +152,9 @@ impl DeviceKind {
             | Self::Filter
             | Self::Gain
             | Self::Eq
-            | Self::Saturator => false,
+            | Self::Saturator
+            | Self::Compressor
+            | Self::Limiter => false,
         }
     }
 }
@@ -196,6 +209,14 @@ pub enum DeviceSettings {
     },
     Delay(DelaySettings),
     Reverb(ReverbSettings),
+    Compressor {
+        /// 大きさを測る音 (鍵) のトラック。なければ、自分に入ってくる音。測るのは、そのトラックのチェーンを出たところ
+        /// (音量・パン・ミュート・ソロの前)。
+        key: Option<TrackId>,
+        #[serde(flatten)]
+        compressor: CompressorSettings,
+    },
+    Limiter(LimiterSettings),
 }
 
 /// 項目の多いデバイスの設定値を、項目とパラメータの対応 1 つから作る (型、`PARAMS`、読み、書き)。
@@ -238,6 +259,7 @@ macro_rules! settings {
     (@blank BandSwitch) => { BandSwitch::Disabled };
     (@blank DelaySync) => { DelaySync::Free };
     (@blank DelayMode) => { DelayMode::Stereo };
+    (@blank Detector) => { Detector::Peak };
     (@blank SampleMode) => { SampleMode::Gated };
 }
 
@@ -312,6 +334,33 @@ settings! {
     ReverbMix reverb_mix: f32 Number,
 }
 
+settings! {
+    /// コンプレッサーの設定値 (鍵のほか)。
+    CompressorSettings;
+    CompThresholdDb comp_threshold_db: f32 Number,
+    CompRatio comp_ratio: f32 Number,
+    CompKneeDb comp_knee_db: f32 Number,
+    CompAttackMs comp_attack_ms: f32 Number,
+    CompReleaseMs comp_release_ms: f32 Number,
+    CompLookaheadMs comp_lookahead_ms: f32 Number,
+    CompDetector comp_detector: Detector Detector,
+    CompLink comp_link: f32 Number,
+    CompKeyLowCut comp_key_low_cut: BandSwitch BandSwitch,
+    CompKeyLowCutHz comp_key_low_cut_hz: f32 Number,
+    CompKeyHighCut comp_key_high_cut: BandSwitch BandSwitch,
+    CompKeyHighCutHz comp_key_high_cut_hz: f32 Number,
+    CompMakeupDb comp_makeup_db: f32 Number,
+    CompMix comp_mix: f32 Number,
+}
+
+settings! {
+    /// リミッターの設定値。
+    LimiterSettings;
+    LimInputDb lim_input_db: f32 Number,
+    LimCeilingDb lim_ceiling_db: f32 Number,
+    LimReleaseMs lim_release_ms: f32 Number,
+}
+
 /// 数を、ビット数 (0..=255 の整数) として読む。整数でなければ `None`。
 fn whole_u8(number: f32) -> Option<u8> {
     (0..=u8::MAX).find(|whole| f32::from(*whole) == number)
@@ -330,6 +379,8 @@ impl DeviceSettings {
             Self::Saturator { .. } => DeviceKind::Saturator,
             Self::Delay(_) => DeviceKind::Delay,
             Self::Reverb(_) => DeviceKind::Reverb,
+            Self::Compressor { .. } => DeviceKind::Compressor,
+            Self::Limiter(_) => DeviceKind::Limiter,
         }
     }
 
@@ -365,6 +416,11 @@ impl DeviceSettings {
             },
             DeviceKind::Delay => Self::Delay(DelaySettings::BLANK),
             DeviceKind::Reverb => Self::Reverb(ReverbSettings::BLANK),
+            DeviceKind::Compressor => Self::Compressor {
+                key: None,
+                compressor: CompressorSettings::BLANK,
+            },
+            DeviceKind::Limiter => Self::Limiter(LimiterSettings::BLANK),
         };
         for param in kind.params() {
             settings.write(*param, param.descriptor().default);
@@ -384,6 +440,26 @@ impl DeviceSettings {
             | Self::Eq(_)
             | Self::Delay(_)
             | Self::Reverb(_)
+            | Self::Compressor { .. }
+            | Self::Limiter(_)
+            | Self::Saturator { .. } => None,
+        }
+    }
+
+    /// 鍵にしているトラック (自分の入力なら `None`)。
+    #[must_use]
+    pub const fn key(&self) -> Option<TrackId> {
+        match self {
+            Self::Compressor { key, .. } => *key,
+            Self::Instrument { .. }
+            | Self::Drive { .. }
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain { .. }
+            | Self::Eq(_)
+            | Self::Delay(_)
+            | Self::Reverb(_)
+            | Self::Limiter(_)
             | Self::Saturator { .. } => None,
         }
     }
@@ -409,6 +485,8 @@ impl DeviceSettings {
             (Self::Eq(eq), param) => eq.get(param),
             (Self::Delay(delay), param) => delay.get(param),
             (Self::Reverb(reverb), param) => reverb.get(param),
+            (Self::Compressor { compressor, .. }, param) => compressor.get(param),
+            (Self::Limiter(limiter), param) => limiter.get(param),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape) => Some((*sat_shape).into()),
             (Self::Saturator { sat_drive_db, .. }, ParamId::SatDriveDb) => {
                 Some((*sat_drive_db).into())
@@ -459,6 +537,10 @@ impl DeviceSettings {
             (Self::Eq(eq), param, value) => return eq.write(param, value),
             (Self::Delay(delay), param, value) => return delay.write(param, value),
             (Self::Reverb(reverb), param, value) => return reverb.write(param, value),
+            (Self::Compressor { compressor, .. }, param, value) => {
+                return compressor.write(param, value);
+            }
+            (Self::Limiter(limiter), param, value) => return limiter.write(param, value),
             (Self::Saturator { sat_shape, .. }, ParamId::SatShape, ParamValue::SatShape(v)) => {
                 *sat_shape = v;
             }
@@ -510,6 +592,7 @@ impl PartialEq for DeviceSettings {
         let kind = self.kind();
         kind == other.kind()
             && self.sample() == other.sample()
+            && self.key() == other.key()
             && kind
                 .params()
                 .iter()

@@ -7,6 +7,7 @@
 mod assets;
 mod command;
 mod devices;
+mod dynamics;
 mod echo;
 pub mod follow;
 mod history;
@@ -32,10 +33,11 @@ pub use assets::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ChainError, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, ReverbSettings,
-    SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
-    MAX_HISTORY_DEVICES,
+    ChainError, CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings,
+    LimiterSettings, ReverbSettings, SamplerSettings, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
+pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
 pub use follow::{
     FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
@@ -66,8 +68,8 @@ pub use project::{
     MIN_BPM,
 };
 pub use routing::{
-    Heard, RefusedAdd, RefusedRoutes, RefusedTargets, RoutingError, TrackRole, TrackSend,
-    MAX_GROUP_DEPTH, MAX_RETURNS,
+    Heard, RefusedAdd, RefusedKeys, RefusedRoutes, RefusedTargets, RoutingError, TrackRole,
+    TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS,
 };
 pub use runtime::{
     ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,

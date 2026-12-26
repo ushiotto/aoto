@@ -18,6 +18,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   track_remove: ["track"],
   track_rename: ["track", "name"],
   device_insert: ["track", "position", "kind"],
+  device_set_key: ["track", "device", "source"],
   device_remove: ["track", "device"],
   device_move: ["track", "device", "position"],
   device_set_bypass: ["track", "device", "bypassed"],

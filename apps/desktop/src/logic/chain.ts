@@ -34,11 +34,13 @@ export function chainOf(track: Track): Chain {
       case "gain":
         chain.gain ??= device;
         break;
-      // EQ・サチュレーター・ディレイ・リバーブは、帯には出さない (デバイスチェーンの欄で動かす)。
+      // EQ とそのほかのエフェクトは、帯には出さない (デバイスチェーンの欄で動かす)。
       case "eq":
       case "saturator":
       case "delay":
       case "reverb":
+      case "compressor":
+      case "limiter":
         break;
       default:
         device satisfies never;

@@ -2,11 +2,11 @@
 //!
 //! 遅れのあるデバイスが 1 つでもあれば、どのトラックの音も、起きるフレームから同じだけ遅れて出る ([`crate::route`])。
 //! メトロノームはチェーンを通らないので、そのままでは音符より早く鳴る。同じ長さの線を通して、そろえる。
-//! 遅れがなければ、線は通らない。線は、エンジンを作るときに、上限 ([`MAX_COMPENSATION_FRAMES`]) まで確保しておく。
+//! 遅れがなければ、線は通らない。線は、エンジンを作るときに、上限 ([`max_compensation_frames`]) まで確保しておく。
 
 use aoto_core::{SampleFrame, SampleRate, TimeSignature};
 
-use crate::route::{Line, Tap, MAX_COMPENSATION_FRAMES};
+use crate::route::{max_compensation_frames, Line, Tap};
 use crate::timeline::Timeline;
 use crate::transport::Click;
 
@@ -31,10 +31,10 @@ pub(crate) struct Beat<'a> {
 }
 
 impl Metronome {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(rate: SampleRate) -> Self {
         Self {
             click: Click::new(),
-            line: Line::new(MAX_COMPENSATION_FRAMES),
+            line: Line::new(max_compensation_frames(rate)),
             tap: Tap::at(0),
             running: false,
         }

@@ -30,7 +30,7 @@ fn refusal(text: &str) -> String {
 
 /// 割り当てを使わないプロジェクトは、版の番号のほかは 1 バイトも変わらずに保存し直される。
 #[test]
-fn a_version_14_file_is_saved_back_with_nothing_changed_but_the_version() {
+fn a_version_15_file_is_saved_back_with_nothing_changed_but_the_version() {
     for name in [
         "early",
         "history",
@@ -43,10 +43,11 @@ fn a_version_14_file_is_saved_back_with_nothing_changed_but_the_version() {
         "follow",
         "sampler",
         "echoes",
+        "dynamics",
     ] {
-        let old = fixture(&format!("v14-{name}.aoto"));
-        let new = fixture(&format!("v15-{name}.aoto"));
-        let expected = old.replacen("\"version\":14", "\"version\":15", 1);
+        let old = fixture(&format!("v15-{name}.aoto"));
+        let new = fixture(&format!("v16-{name}.aoto"));
+        let expected = old.replacen("\"version\":15", "\"version\":16", 1);
         assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
         // あとの版が足す項目は、どちらにも同じように入る。
         let resaved = |text: &str| encode(&decode(text).expect("decode")).expect("encode");
@@ -57,9 +58,9 @@ fn a_version_14_file_is_saved_back_with_nothing_changed_but_the_version() {
 }
 
 #[test]
-fn a_version_14_file_that_already_holds_mappings_is_refused() {
-    let current = fixture("v15-mapping.aoto");
-    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(14));
+fn a_version_15_file_that_already_holds_mappings_is_refused() {
+    let current = fixture("v16-mapping.aoto");
+    let relabelled = |text: &str| edited(text, "/version", |version| *version = json!(15));
     assert!(refusal(&relabelled(&current)).contains("/project/mappings"));
     // 表がなくても、履歴に割り当ての変更があれば同じ。
     let history_only = edited(&current, "/payload/project", |project| {
@@ -75,7 +76,7 @@ fn a_version_14_file_that_already_holds_mappings_is_refused() {
 /// 見本は、開いて保存すると同じになり、履歴の端まで行って戻っても同じ割り当てになる。
 #[test]
 fn the_mappings_and_their_history_survive_the_file() {
-    let text = fixture("v15-mapping.aoto");
+    let text = fixture("v16-mapping.aoto");
     let mut session: Session = decode(&text).expect("decode");
     let (mappings, tracks) = (
         session.project().mappings.clone(),
@@ -105,7 +106,7 @@ fn the_mappings_and_their_history_survive_the_file() {
 /// 手で書き換えたファイルの、ありえない割り当ては断る。
 #[test]
 fn a_file_with_an_impossible_mapping_is_refused() {
-    let text = fixture("v15-mapping.aoto");
+    let text = fixture("v16-mapping.aoto");
     let first = "/payload/project/mappings/0";
     for (at, value) in [
         ("source/channel", json!(17)),

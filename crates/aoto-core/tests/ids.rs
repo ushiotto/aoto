@@ -196,8 +196,8 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         original,
         Command::SceneLaunch { .. } | Command::ClipSet { .. }
     );
-    // 音の行き先 (センドの宛先と、入るグループ)。
-    for field in ["to", "group"] {
+    // 音の行き先 (センドの宛先と、入るグループ) と、鍵の出どころ。
+    for field in ["to", "group", "source"] {
         let target = number(&json[field])
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| project.tracks.get(i));
@@ -530,7 +530,7 @@ proptest! {
 fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
     let s = busy_session();
     let mut kinds = BTreeSet::new();
-    for c in samples(direct(), 3000) {
+    for c in samples(direct(), 6000) {
         for clip_ids in [false, true] {
             let (same, replaced) = with_ids(&c, s.project(), clip_ids);
             if replaced == 0 {
@@ -538,7 +538,9 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
-            for field in ["track", "scene", "note", "device", "to", "group", "mapping"] {
+            for field in [
+                "track", "scene", "note", "device", "to", "group", "source", "mapping",
+            ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
                         kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
@@ -547,7 +549,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 33 個のコマンドが track を、15 個が scene を、4 個が note を、4 個が device を、3 個が to を、1 個が group を、3 個が mapping を取る。クリップの ID で指せるのは 13 個。
+    // 34 個のコマンドが track を、15 個が scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 13 個。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -563,9 +565,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("device", "id"),
             count("to", "id"),
             count("group", "id"),
+            count("source", "id"),
             count("mapping", "id")
         ),
-        (33, 15, 13, 4, 4, 3, 1, 3),
+        (34, 15, 13, 4, 5, 3, 1, 1, 3),
         "{kinds:?}"
     );
 }

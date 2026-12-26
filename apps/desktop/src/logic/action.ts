@@ -8,7 +8,7 @@ import type { Command, Project } from "../types";
 type ById<R> = [Exclude<R, number>] extends [never] ? R : Exclude<R, number>;
 
 /** 対象を指す項目の名前。Command に対象の項目を足したら、ここにも足す (足さないと、番号でも指せてしまう)。 */
-type TargetField = "track" | "scene" | "note" | "device" | "to" | "group" | "asset" | "mapping";
+type TargetField = "track" | "scene" | "note" | "device" | "to" | "group" | "asset" | "mapping" | "source";
 
 /** MIDI の割り当ての先は、中に対象の項目を持つ。 */
 type Addressed<C> = {

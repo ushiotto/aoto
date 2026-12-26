@@ -1482,7 +1482,7 @@ proptest::proptest! {
                 | Command::AssetAdd { .. }
                 | Command::AssetRemove { .. }
                 | Command::AssetReplace { .. }
-                // MIDI の割り当ては、版 15 から。
+                // MIDI の割り当ては、版 16 から。
                 | Command::MappingAdd { .. }
                 | Command::MappingSetSource { .. }
                 | Command::MappingSetRange { .. }
