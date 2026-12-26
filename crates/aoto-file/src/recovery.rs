@@ -192,7 +192,7 @@ const MAGIC: &[u8] = br#"{"format":"aoto-journal""#;
 const PRIVATE_FILE: u32 = 0o600;
 
 /// `index` 番め (0 始まり) の編集の行。番号も SHA-256 に入れるので、行が入れ替わったり、2 度現れたりした記録は読まれない。
-fn line(index: u64, json: &str) -> String {
+pub(crate) fn line(index: u64, json: &str) -> String {
     use std::fmt::Write as _;
     let mut hasher = Sha256::new();
     hasher.update(index.to_string());
@@ -574,6 +574,15 @@ impl Folder {
             return false;
         };
         (open.dev(), open.ino()) == (named.dev(), named.ino())
+    }
+
+    /// 録音したテイクの置き場 (なければ作る)。このフォルダの排他が、テイクにも効く: 書くのは 1 つのアプリだけ。
+    ///
+    /// # Errors
+    ///
+    /// 作れない・開けないとき。
+    pub fn takes(&self, files: &(impl Files + ?Sized)) -> std::io::Result<crate::Takes> {
+        crate::Takes::open(files, &self.dir)
     }
 
     /// フォルダにある名前。

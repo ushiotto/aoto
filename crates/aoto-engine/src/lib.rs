@@ -20,6 +20,7 @@ pub mod live;
 pub mod meters;
 mod metronome;
 pub mod plan;
+pub mod record;
 pub mod route;
 pub mod scheduler;
 pub mod strip;
@@ -29,8 +30,8 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, Host, NoteId,
-    Project, Runtime, SampleFrame, SampleRate, TrackId, MAX_TRACKS,
+    BeatPosition, BeatRange, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, Host,
+    NoteId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
@@ -39,12 +40,13 @@ use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
 use plan::{ClipPlan, RenderPlan, Stamp};
+use record::{At, RecordOrder, Recorder};
 use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
 use strip::{Master, Strip};
 use timeline::Timeline;
-use transport::{Jump, Resume, Transport, Turn};
+use transport::{Applied, Jump, Resume, Transport, Turn};
 use voices::{Bus, Census, Pool, Source, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
@@ -366,6 +368,8 @@ pub struct Engine {
     passage: Passage,
     /// 前のテンポの時計。
     past: Past,
+    /// 頼まれた録音の、境 ([`record`])。
+    recorder: Recorder,
     /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
     output: Option<u64>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
@@ -429,6 +433,7 @@ impl Engine {
             launched: 0,
             passage: Passage::START,
             past: Past::new(),
+            recorder: Recorder::new(),
             output: None,
             adopted: None,
             slots: Slots::new(),
@@ -708,6 +713,7 @@ impl Engine {
     pub fn render_live(&mut self, plan: &RenderPlan, events: &[LiveEvent], out: &mut [f32]) {
         out.fill(0.0);
         self.work = Work::default();
+        self.recorder.forget_edges();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         let output = self.output;
         self.output = output.map(|output| output.saturating_add(self.nanos(frames)));
@@ -715,6 +721,9 @@ impl Engine {
         let opened = self
             .generation
             .is_some_and(|before| before != plan.generation());
+        if changed && self.recorder.is_active() {
+            self.record_adopting(plan);
+        }
         if changed && opened && plan.sample_rate() == self.rate {
             // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
             // (再生中でも)。新しい文書は、曲の頭で止まっているところから、この計画を当てる。別の文書の同じ ID は別のものなので、
@@ -831,21 +840,24 @@ impl Engine {
                         // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
                         self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
                         self.pass_from(start, true);
-                        (wrapped, lead) = (Some(start), before);
+                        (wrapped, lead) = (Some((start, by)), before);
                         continue;
                     }
                 }
                 let silent = self.is_silent();
                 self.enter(plan, Whose::Retriggered, lead, silent);
             }
-            if self.launch_due(plan, wrapped) {
+            if self.launch_due(plan, wrapped.map(|(start, _)| start)) {
                 self.work.jumps += 1;
                 let silent = self.is_silent();
                 self.enter(plan, Whose::Changed, lead, silent);
             }
+            if self.recorder.is_active() {
+                self.record_due(plan, wrapped);
+            }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
-            let run = run.min(self.frames_to_launch().unwrap_or(u64::MAX));
+            let run = run.min(self.frames_to_launch(plan).unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
             // 次に弾いた音の手前まで。
             let run = events
@@ -915,11 +927,78 @@ impl Engine {
         self.slots.due(plan, now, wrapped, &mut self.work.follows)
     }
 
-    /// 次に起動・停止・フォローアクションが起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
-    fn frames_to_launch(&self) -> Option<u64> {
+    /// 録音を頼む ([`record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
+    /// (呼ぶ側が、1 度に 1 本にする)。
+    pub const fn record(&mut self, order: RecordOrder) {
+        self.recorder.begin(order);
+    }
+
+    /// 頼んだ録音を終える: 次の境界で。まだ始まっていなければ、すぐ。
+    pub const fn stop_recording(&mut self) {
+        self.recorder.stop();
+    }
+
+    /// 頼まれた録音が、まだ終わっていないか。
+    #[must_use]
+    pub const fn is_recording(&self) -> bool {
+        self.recorder.is_active()
+    }
+
+    /// 最後の `render` のあいだに起きた、録音の境 (起きた順)。
+    pub fn record_edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
+        self.recorder.edges()
+    }
+
+    /// 計画を当てる前に: それが、録っている曲を止める・動かす・別の文書にするものなら、録音はここで終わる。
+    fn record_adopting(&mut self, plan: &RenderPlan) {
+        let position = self.transport.position_at(self.frame);
+        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+        let latency = plan.latency_frames();
+        if plan.sample_rate() == self.rate {
+            let next = (plan.generation(), Applied::of(plan.transport()));
+            self.recorder.adopt(next, self.frame, position, latency);
+        } else {
+            self.recorder
+                .end(TakeEnd::OutputLost, self.frame, position, latency);
+        }
+    }
+
+    /// 次に書くフレームにある、録音の境を起こす。
+    fn record_due(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
+        let latency = plan.latency_frames();
+        if self.recorder.is_given_up() {
+            let position = self.transport.position_at(self.frame);
+            let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+            self.recorder
+                .end(TakeEnd::Asked, self.frame, position, latency);
+        }
+        let Some(timeline) = self.transport.timeline() else {
+            return;
+        };
+        let at = At {
+            frame: self.frame,
+            position: timeline.beats_at(self.frame),
+            next: timeline.beats_at(self.frame.saturating_add(1)),
+            wrapped: wrapped.and_then(|(start, by)| {
+                BeatRange::new(start, Beats::from_ticks(start.ticks() + by.ticks())).ok()
+            }),
+            looped: plan.transport().loop_range,
+            signature: plan.transport().signature,
+            latency,
+        };
+        self.recorder
+            .due(&at, plan.generation(), self.transport.applied());
+    }
+
+    /// 次に起動・停止・フォローアクション・録音の境が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
+    fn frames_to_launch(&self, plan: &RenderPlan) -> Option<u64> {
         let timeline = self.transport.timeline()?;
         let waiting = self.slots.lanes.iter();
-        let next = waiting.filter_map(|lane| lane.next_frame(timeline)).min()?;
+        let waiting = waiting.filter_map(|lane| lane.next_frame(timeline));
+        let edge = self
+            .recorder
+            .next_frame(timeline, self.frame, plan.transport().signature);
+        let next = waiting.chain(edge).min()?;
         Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }
 
