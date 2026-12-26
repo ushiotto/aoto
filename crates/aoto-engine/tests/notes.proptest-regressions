@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 4186104393d905aaf0d9ac70ee6a9c7b1b107bd7d4579a49711c8d5779f84fbd # shrinks to bpm = 255, chain = [(Arpeggiator, [(ArpRate, DelaySync(Sixteenth)), (ArpHold, BandSwitch(Enabled))])], presses = [(30, 112, 1, 1), (31, 1, 1, 1)], cuts = [1, 1, 1, 33, 1, 1, 1, 1, 1, 1, 33, 1, 1, 1, 318, 34, 169, 57, 170, 116]
 cc 17dd01f100711ca82e636e527e9fd42166d71e3eb7ffce4fc7642e8cb79ac469 # shrinks to one arpeggiator (hold, retrigger) in a short loop, found by the CI of #161 (#165)
+cc 624efbb5a75507219b10665a988ff4072936826c48baa9f38cac3837bee4165d # shrinks to 32 voices, a chord removed, then a key pressed and released on one frame (#165)

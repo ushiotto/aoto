@@ -1170,7 +1170,10 @@ impl Reference {
                     };
                     self.struck.push((source, channel));
                     self.keys.push(own);
-                    if self.armed {
+                    // ノートのデバイスのないトラックでは、弾いたときに鳴る: 同じフレームのうちに離しても、置き場は取ったあと。
+                    if self.armed && self.chain.is_empty() {
+                        self.sound(&[own.strikes()]);
+                    } else if self.armed {
                         self.pressed.push(own.id);
                     }
                 }
@@ -3641,4 +3644,32 @@ fn a_key_struck_again_just_before_hold_goes_off_is_held_once() {
     // 1 度めの頭で 72 と 60 (弾き直したほう) だけを読む: 頭は、低いほうの 60。
     play(&mut engine, &plan, &[], 0, 751);
     assert_eq!(sounding(&engine), [(60, 50)]);
+}
+
+/// 置き場がいっぱいのところで、同じフレームのうちに押して離した鍵。ノートのデバイスがあれば、なかったことになり、何も押し出さない。
+/// なければ、弾いたときに置き場を取る (ノートのデバイスができる前から同じ)。
+#[test]
+fn a_key_let_go_in_its_own_frame_takes_a_voice_only_without_note_devices() {
+    let octave = [(ParamId::Chord1, 12.0.into())];
+    let with = chained(&[(DeviceKind::Chord, &octave)]);
+    let mut without = with.clone();
+    let remove = Command::DeviceRemove {
+        track: 1.into(),
+        device: 1.into(),
+    };
+    run(&mut without, &remove);
+    // 16 個の鍵が、2 音ずつ。
+    let full: Vec<_> = (0..16u8)
+        .map(|nth| (usize::from(nth) * 20, on(30 + nth, 100)))
+        .collect();
+    let brief = [(0, on(100, 100)), (0, off(100))];
+    let after = |plan: &Session| {
+        let mut engine = Engine::new(RATE);
+        play(&mut engine, &planned(&with), &full, 0, 400);
+        assert_eq!(engine.sounding().count(), VOICES);
+        play(&mut engine, &planned(plan), &brief, 0, 10);
+        engine.sounding().count()
+    };
+    assert_eq!(after(&with), VOICES);
+    assert_eq!(after(&without), VOICES - 1);
 }
