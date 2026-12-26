@@ -1,4 +1,4 @@
-// テスト用の、EQ とサチュレーター。必要なところだけ上書きして使う。
+// テスト用の、EQ とサチュレーターとコンプレッサー。必要なところだけ上書きして使う。
 import type { Placed } from "../logic/chain";
 
 /** 新しく挿した EQ (値は、表の既定値)。 */
@@ -43,6 +43,31 @@ export function saturatorDevice(overrides: Partial<Placed<"saturator">> = {}): P
     sat_drive_db: 0,
     sat_output_db: 0,
     sat_mix: 1,
+    ...overrides,
+  };
+}
+
+/** 新しく挿したコンプレッサー (値は、表の既定値。鍵は自分の入力)。 */
+export function compressorDevice(overrides: Partial<Placed<"compressor">> = {}): Placed<"compressor"> {
+  return {
+    id: 1008,
+    bypassed: false,
+    kind: "compressor",
+    key: null,
+    comp_threshold_db: -18,
+    comp_ratio: 4,
+    comp_knee_db: 6,
+    comp_attack_ms: 10,
+    comp_release_ms: 120,
+    comp_lookahead_ms: 0,
+    comp_detector: "peak",
+    comp_link: 1,
+    comp_key_low_cut: "disabled",
+    comp_key_low_cut_hz: 100,
+    comp_key_high_cut: "disabled",
+    comp_key_high_cut_hz: 8000,
+    comp_makeup_db: 0,
+    comp_mix: 1,
     ...overrides,
   };
 }

@@ -8,6 +8,7 @@ import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
+import { outlineOf } from "./samplerFixture";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -39,7 +40,8 @@ const isRead = (request: Request) =>
   request.op === "show" ||
   request.op === "midi_status" ||
   request.op === "audio_status" ||
-  request.op === "audio_devices";
+  request.op === "audio_devices" ||
+  request.op === "sample_outline";
 
 const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
@@ -74,8 +76,12 @@ export function serve(initial = view(), audio = audioReport()) {
           : { ok: false, refusal: app.unlisted },
       );
     }
+    if (request.op === "sample_outline") return Promise.resolve(outlineOf(app.current, request.asset));
     const answer = app.answering(request, app.current);
-    return Promise.resolve(isRefusal(answer) ? { ok: false, refusal: answer } : { ok: true, view: advance(answer) });
+    if (isRefusal(answer)) return Promise.resolve({ ok: false, refusal: answer });
+    // 調べるだけの依頼は、通し番号を進めない。
+    if (request.op === "asset_verify") return Promise.resolve({ ok: true, view: { ...app.current, ...answer } });
+    return Promise.resolve({ ok: true, view: advance(answer) });
   });
   vi.mocked(api.onExternalChange).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onAudioChanged).mockResolvedValue(vi.fn<() => void>());
@@ -87,6 +93,14 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onJobChanged).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onJobEnded).mockResolvedValue(vi.fn<() => void>());
   vi.mocked(api.onSamplesChanged).mockResolvedValue(vi.fn<() => void>());
+}
+
+/** 音の読み込みが進んだ、とアプリが知らせてきた。 */
+export function tellSamples(change: Partial<View>) {
+  const changed = advance(change);
+  act(() => {
+    vi.mocked(api.onSamplesChanged).mock.lastCall?.[0](changed);
+  });
 }
 
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */

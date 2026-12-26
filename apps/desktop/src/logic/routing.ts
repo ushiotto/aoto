@@ -1,6 +1,6 @@
 // 音の行き先 (リターン・グループ・センド) を、画面に見せて、つなぐ。DOM に依存しない。
 // つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes` と `View.refused_adds`) から読むだけ。
-import type { Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
+import type { DeviceId, Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
 import { exact } from "./paramValue";
@@ -73,10 +73,11 @@ export interface Target {
 /** 選択肢に出す文字。選べないなら、理由も。 */
 export const targetText = ({ label, refused }: Target): string => (refused === null ? label : `${label} — ${refused}`);
 
-const targetsOf = (view: View, role: TrackRole, refused: readonly RefusedTargets[]): Target[] => {
+/** 役割が `role` のもの (null なら、すべて)。 */
+const targetsOf = (view: View, role: TrackRole | null, refused: readonly RefusedTargets[]): Target[] => {
   const labels = labelsOf(view.project.tracks);
   return view.project.tracks
-    .filter((track) => track.role === role)
+    .filter((track) => role === null || track.role === role)
     .map(({ id, name }) => ({
       id,
       label: labels.get(id) ?? name,
@@ -97,6 +98,20 @@ export const outputTargets = (view: View, track: Track): Target[] =>
 export const sendTargets = (view: View, track: Track): Target[] =>
   targetsOf(view, "return", refusedFor(view, track)?.sends ?? []).filter(
     ({ id }) => !track.sends.some(({ to }) => to === id),
+  );
+
+/** コンプレッサーの鍵を `source` にする (null なら、自分の入力)。 */
+export const setKey = (track: TrackId, device: DeviceId, source: TrackId | null): ScreenCommand => ({
+  type: "device_set_key",
+  track: { id: track },
+  device: { id: device },
+  source: source === null ? null : { id: source },
+});
+
+/** コンプレッサー `device` の鍵に選べるトラック・リターン・グループ (選べないものも、理由と一緒に)。いる場所は、先頭の「自分の入力」。 */
+export const keyTargets = (view: View, track: Track, device: DeviceId): Target[] =>
+  targetsOf(view, null, view.refused_keys?.find((keys) => keys.device === device)?.sources ?? []).filter(
+    ({ id }) => id !== track.id,
   );
 
 /** `track` が入っているグループ。いちばん内側が先。 */

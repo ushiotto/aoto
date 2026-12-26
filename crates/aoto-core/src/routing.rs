@@ -14,9 +14,11 @@
 //!
 //! # 輪はできない
 //!
-//! 出力の先はグループだけで、グループは [`MAX_GROUP_DEPTH`] 段まで。センドの先はリターンだけで、リターンからリターンへは、
-//! 輪にならないかぎり送れる。リターンの出力はグループに入らないので、輪は「グループどうし」か「リターンどうし」にしかできない。
-//! その 2 つを、変更を適用するたびに確かめる ([`Project::check_routing`]): コマンドも、バッチも、Undo も、ファイルも、同じところを通る。
+//! 音がほかのトラックへ進む道は 3 つ: 出力 (グループへ)、センド (リターンへ)、鍵 (コンプレッサーが大きさを測るトラックから、
+//! そのコンプレッサーのあるトラックへ)。どれも 1 つのグラフ ([`Graph`]) の辺で、自分に戻る道ができるなら断る
+//! ([`RoutingError::Loop`])。鍵は、どのトラックからどのトラックへも引けるので、輪は 3 つの道をまたぎうる。
+//! 変更を適用するたびに確かめる ([`Project::check_routing`]): コマンドも、バッチも、Undo も、ファイルも、同じところを通る。
+//! 画面に出す「選べない理由」も、同じグラフから作る。出力の先のグループは、[`MAX_GROUP_DEPTH`] 段まで。
 //!
 //! # ソロ
 //!
@@ -27,7 +29,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
-use crate::ids::TrackId;
+use crate::devices::{Device, DeviceKind};
+use crate::dynamics::MAX_KEYED_DEVICES;
+use crate::ids::{DeviceId, TrackId};
 use crate::mixer::{MixError, MixParam};
 use crate::project::{check_track_count, Project, SameBits, Track};
 
@@ -98,7 +102,7 @@ pub enum RoutingError {
     NotAReturn(TrackId),
     #[error("a return always plays into the master: it cannot go into a group")]
     ReturnIntoGroup,
-    #[error("{0} would feed itself: groups and returns cannot form a loop")]
+    #[error("{0} would feed itself: outputs, sends and compressor keys cannot form a loop")]
     Loop(TrackId),
     #[error("groups nest at most {MAX_GROUP_DEPTH} deep")]
     TooDeep,
@@ -108,6 +112,15 @@ pub enum RoutingError {
     Unordered(TrackId),
     #[error("{from} has no send to {to}: make one with send-set")]
     NoSuchSend { from: TrackId, to: TrackId },
+    #[error("a {0} has no key: only a compressor listens to another track")]
+    NoKey(DeviceKind),
+    #[error("the key of a compressor is {0}, which does not exist")]
+    NoSuchKey(TrackId),
+    #[error(
+        "a project holds at most {MAX_KEYED_DEVICES} compressors with a key from another track: \
+         give one its own input again (device-set-key <track> <device>)"
+    )]
+    TooManyKeys,
     #[error("send level: {0}")]
     Level(#[from] MixError),
 }
@@ -130,6 +143,14 @@ pub struct RefusedRoutes {
     pub outputs: Vec<RefusedTargets>,
     /// 送れないリターン。
     pub sends: Vec<RefusedTargets>,
+}
+
+/// コンプレッサー 1 つの、鍵にできないトラック ([`Project::refused_keys`])。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RefusedKeys {
+    pub device: DeviceId,
+    pub sources: Vec<RefusedTargets>,
 }
 
 /// いまは足せない役割 ([`Project::refused_adds`])。
@@ -193,6 +214,93 @@ impl Track {
     }
 }
 
+/// 音がトラックからトラックへ進む道 (出力・センド・鍵) のすべて。位置は、プロジェクトの中のトラックの並び。
+/// 作る仕事も、たどる仕事も、道の数に比例する。
+struct Graph {
+    ids: Vec<TrackId>,
+    /// トラックごとの、音が次に入るもの。
+    next: Vec<Vec<usize>>,
+    /// トラックごとの、音が来るもと。
+    before: Vec<Vec<usize>>,
+}
+
+impl Graph {
+    /// 宛先のない道は、入れない。
+    fn of(project: &Project) -> Self {
+        let ids: Vec<TrackId> = project.tracks.iter().map(|track| track.id).collect();
+        let places: BTreeMap<TrackId, usize> = ids.iter().copied().zip(0..).collect();
+        let mut graph = Self {
+            next: vec![Vec::new(); ids.len()],
+            before: vec![Vec::new(); ids.len()],
+            ids,
+        };
+        for (at, track) in project.tracks.iter().enumerate() {
+            let keys = track.devices.iter().filter_map(|own| own.settings.key());
+            let onward = targets(track).map(|to| (Some(at), places.get(&to).copied()));
+            let keyed = keys.map(|from| (places.get(&from).copied(), Some(at)));
+            for (from, to) in onward.chain(keyed) {
+                let (Some(from), Some(to)) = (from, to) else {
+                    continue;
+                };
+                if let Some(next) = graph.next.get_mut(from) {
+                    next.push(to);
+                }
+                if let Some(before) = graph.before.get_mut(to) {
+                    before.push(from);
+                }
+            }
+        }
+        graph
+    }
+
+    /// `from` と、そこから `ways` を 1 つ以上たどって着くもの。
+    fn reached(ways: &[Vec<usize>], from: usize) -> Vec<bool> {
+        let mut seen = vec![false; ways.len()];
+        let mut left = vec![from];
+        while let Some(at) = left.pop() {
+            if let Some(seen) = seen.get_mut(at).filter(|seen| !**seen) {
+                *seen = true;
+                left.extend(ways.get(at).into_iter().flatten());
+            }
+        }
+        seen
+    }
+
+    /// 自分と、`track` の音が着くもの (`onward`) か、`track` に音が着くもの。
+    fn around(&self, track: TrackId, onward: bool) -> Vec<TrackId> {
+        let ways = if onward { &self.next } else { &self.before };
+        let from = self.ids.iter().position(|id| *id == track);
+        let seen = Self::reached(ways, from.unwrap_or(usize::MAX));
+        let ids = self.ids.iter().zip(seen);
+        ids.filter_map(|(id, seen)| seen.then_some(*id)).collect()
+    }
+
+    /// 輪の上のトラックの 1 つ。
+    fn looping(&self) -> Option<usize> {
+        let mut waiting: Vec<usize> = self.before.iter().map(Vec::len).collect();
+        let mut ready: Vec<usize> = (0..waiting.len())
+            .filter(|at| waiting.get(*at) == Some(&0))
+            .collect();
+        while let Some(at) = ready.pop() {
+            for next in self.next.get(at).into_iter().flatten() {
+                if let Some(count) = waiting.get_mut(*next) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(*next);
+                    }
+                }
+            }
+        }
+        // 残ったものは、輪の上か、輪の先にある。
+        let left = (0..waiting.len()).filter(|at| waiting.get(*at) != Some(&0));
+        left.into_iter().find(|at| {
+            let next = self.next.get(*at).into_iter().flatten();
+            next.into_iter()
+                .any(|next| Self::reached(&self.next, *next).get(*at) == Some(&true))
+        })
+    }
+}
+
 impl Project {
     pub(crate) fn track_of(&self, id: TrackId) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == id)
@@ -204,14 +312,17 @@ impl Project {
         track: &Track,
         group: Option<TrackId>,
     ) -> Result<(), RoutingError> {
-        self.check_nesting(track, self.height(track, MAX_GROUP_DEPTH), group)
+        let before = Graph::of(self).around(track.id, false);
+        self.check_nesting(track, self.height(track, MAX_GROUP_DEPTH), &before, group)
     }
 
-    /// [`Project::check_output`] の中身。`height` は、`track` から中の段の数: 行き先を変えても同じなので、1 度だけ数える。
+    /// [`Project::check_output`] の中身。`height` は、`track` から中の段の数、`before` は、`track` と、そこに音が着くもの:
+    /// どちらも、行き先を変えても同じなので、1 度だけ求める。
     fn check_nesting(
         &self,
         track: &Track,
         height: usize,
+        before: &[TrackId],
         group: Option<TrackId>,
     ) -> Result<(), RoutingError> {
         let Some(group) = group else {
@@ -220,22 +331,20 @@ impl Project {
         if track.role == TrackRole::Return {
             return Err(RoutingError::ReturnIntoGroup);
         }
-        // 外へたどる。通ったところに戻れば輪 (ファイルから来たものでは、自分を通らない輪もある)。
-        let mut path = vec![track.id];
-        let mut next = Some(group);
+        let (mut depth, mut next) = (0, Some(group));
         while let Some(id) = next {
             let outer = self.track_of(id);
             let outer = outer.filter(|outer| outer.role == TrackRole::Group);
             let outer = outer.ok_or(RoutingError::NotAGroup(id))?;
-            if path.contains(&id) {
-                return Err(RoutingError::Loop(id));
+            if before.contains(&group) {
+                return Err(RoutingError::Loop(track.id));
             }
-            path.push(id);
+            depth += 1;
+            // 自分の外の段と、自分から中の段。
+            if depth + height > MAX_GROUP_DEPTH {
+                return Err(RoutingError::TooDeep);
+            }
             next = outer.output;
-        }
-        // 自分の外の段と、自分から中の段。
-        if path.len() - 1 + height > MAX_GROUP_DEPTH {
-            return Err(RoutingError::TooDeep);
         }
         Ok(())
     }
@@ -252,30 +361,93 @@ impl Project {
 
     /// `track` から `to` へ送ってよいか。
     pub(crate) fn check_send(&self, track: &Track, to: TrackId) -> Result<(), RoutingError> {
+        self.check_send_past(track, &Graph::of(self).around(track.id, false), to)
+    }
+
+    /// [`Project::check_send`] の中身。`before` は、`track` と、そこに音が着くもの。
+    fn check_send_past(
+        &self,
+        track: &Track,
+        before: &[TrackId],
+        to: TrackId,
+    ) -> Result<(), RoutingError> {
         let target = self.track_of(to);
         if target.is_none_or(|target| target.role != TrackRole::Return) {
             return Err(RoutingError::NotAReturn(to));
         }
-        if track.role != TrackRole::Return {
-            // センドが戻ってくることはない。
-            return Ok(());
-        }
-        // センドの先はリターンだけなので、`to` から先へたどって自分に戻れば輪。
-        let mut seen = vec![to];
-        let mut at = 0;
-        while let Some(id) = seen.get(at).copied() {
-            if id == track.id {
-                return Err(RoutingError::Loop(id));
-            }
-            let sends = self.track_of(id).into_iter().flat_map(|t| &t.sends);
-            for send in sends {
-                if !seen.contains(&send.to) {
-                    seen.push(send.to);
-                }
-            }
-            at += 1;
+        if before.contains(&to) {
+            return Err(RoutingError::Loop(track.id));
         }
         Ok(())
+    }
+
+    /// `track` の `device` の鍵を、`source` にしてよいか。
+    pub(crate) fn check_key(
+        &self,
+        track: &Track,
+        device: &Device,
+        source: Option<TrackId>,
+    ) -> Result<(), RoutingError> {
+        if device.kind() != DeviceKind::Compressor {
+            return Err(RoutingError::NoKey(device.kind()));
+        }
+        let after = Graph::of(self).around(track.id, true);
+        self.check_key_past(track, device, &after, source)
+    }
+
+    /// [`Project::check_key`] の中身。`after` は、`track` と、その音が着くもの。
+    fn check_key_past(
+        &self,
+        track: &Track,
+        device: &Device,
+        after: &[TrackId],
+        source: Option<TrackId>,
+    ) -> Result<(), RoutingError> {
+        let Some(source) = source else {
+            return Ok(());
+        };
+        if after.contains(&source) {
+            return Err(RoutingError::Loop(track.id));
+        }
+        if device.settings.key().is_none() && self.keyed().count() >= MAX_KEYED_DEVICES {
+            return Err(RoutingError::TooManyKeys);
+        }
+        Ok(())
+    }
+
+    /// ほかのトラックを鍵にしているデバイスごとの、いるトラックの番号 (1 始まり) と、鍵のトラック。
+    fn keyed(&self) -> impl Iterator<Item = (usize, TrackId)> + '_ {
+        (1..).zip(&self.tracks).flat_map(|(number, track)| {
+            let keys = track.devices.iter().filter_map(|own| own.settings.key());
+            keys.map(move |key| (number, key))
+        })
+    }
+
+    /// コンプレッサーごとの、鍵にできないトラックと、その理由 (`device-set-key` が通る検査そのもの)。
+    #[must_use]
+    pub fn refused_keys(&self) -> Vec<RefusedKeys> {
+        let graph = Graph::of(self);
+        let own = |track: &Track| {
+            let devices = track.devices.iter();
+            let devices: Vec<Device> = devices
+                .filter(|device| device.kind() == DeviceKind::Compressor)
+                .copied()
+                .collect();
+            devices
+        };
+        let all = self.tracks.iter().map(|track| (track, own(track)));
+        all.filter(|(_, devices)| !devices.is_empty())
+            .flat_map(|(track, devices)| {
+                let after = graph.around(track.id, true);
+                let keys = devices.into_iter().map(|device| RefusedKeys {
+                    device: device.id,
+                    sources: refused(&graph.ids, |from| {
+                        self.check_key_past(track, &device, &after, Some(from))
+                    }),
+                });
+                keys.collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// トラックごとの、つなげないグループとリターン、その理由。つなげないものがないトラックは、載らない。
@@ -289,12 +461,16 @@ impl Project {
             tracks.map(|track| track.id).collect::<Vec<_>>()
         };
         let (groups, returns) = (of(TrackRole::Group), of(TrackRole::Return));
+        let graph = Graph::of(self);
         let routes = self.tracks.iter().map(|track| {
+            let before = graph.around(track.id, false);
             let height = self.height(track, MAX_GROUP_DEPTH);
             RefusedRoutes {
                 track: track.id,
-                outputs: refused(&groups, |to| self.check_nesting(track, height, Some(to))),
-                sends: refused(&returns, |to| self.check_send(track, to)),
+                outputs: refused(&groups, |to| {
+                    self.check_nesting(track, height, &before, Some(to))
+                }),
+                sends: refused(&returns, |to| self.check_send_past(track, &before, to)),
             }
         });
         routes
@@ -322,10 +498,10 @@ impl Project {
         refused.collect()
     }
 
-    /// すべての出力とセンドが決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。
+    /// すべての出力・センド・鍵が決まりどおりか (宛先がある、輪がない、深すぎない、値が範囲の中)。
     ///
     /// ファイルから来たものは、いくらでも大きいことがある。だから、1 度ずつ見るだけで分かること (数、重なり、宛先の種類、値) を
-    /// 先に見る。輪と深さをたどるのは、そのあと: センドがどれもリターンへの 1 つずつなら、たどる道は [`MAX_RETURNS`] で抑えられる。
+    /// 先に見る。輪は、そのあとでグラフ全体を 1 度なぞって見つける。グループの段は、輪がないと分かってから数える。
     ///
     /// # Errors
     ///
@@ -336,6 +512,9 @@ impl Project {
         if let Some((index, _)) = returns.nth(MAX_RETURNS) {
             return Err((index + 1, RoutingError::TooManyReturns));
         }
+        if let Some((number, _)) = self.keyed().nth(MAX_KEYED_DEVICES) {
+            return Err((number, RoutingError::TooManyKeys));
+        }
         let roles: BTreeMap<TrackId, TrackRole> = self
             .tracks
             .iter()
@@ -345,12 +524,18 @@ impl Project {
         for (number, track) in numbered() {
             Self::check_targets(track, &roles).map_err(|error| (number, error))?;
         }
+        if let Some((number, key)) = self.keyed().find(|(_, key)| !roles.contains_key(key)) {
+            return Err((number, RoutingError::NoSuchKey(key)));
+        }
+        let looping = Graph::of(self).looping();
+        if let Some(track) = looping.and_then(|at| self.tracks.get(at)) {
+            let number = looping.unwrap_or(0) + 1;
+            return Err((number, RoutingError::Loop(track.id)));
+        }
         for (number, track) in numbered() {
-            let here = |error| (number, error);
-            self.check_output(track, track.output).map_err(here)?;
-            for send in &track.sends {
-                self.check_send(track, send.to).map_err(here)?;
-            }
+            let height = self.height(track, MAX_GROUP_DEPTH);
+            self.check_nesting(track, height, &[], track.output)
+                .map_err(|error| (number, error))?;
         }
         Ok(())
     }

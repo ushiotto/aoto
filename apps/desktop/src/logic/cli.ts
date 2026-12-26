@@ -1,6 +1,7 @@
-import type { AssetSource, AudioChange, Command, Expected, Request } from "../types";
+import type { AssetSource, Command, Expected, Request } from "../types";
+import { audioWords, quote } from "./cliWords";
 import { byteWords, inputWords } from "./midi";
-import type { FileAction } from "./session";
+import type { FileAction } from "./fileRequests";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -19,6 +20,7 @@ const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[] } = {
   track_remove: ["track"],
   track_rename: ["track", "name"],
   device_insert: ["track", "position", "kind"],
+  device_set_key: ["track", "device", "source"],
   device_remove: ["track", "device"],
   device_move: ["track", "device", "position"],
   device_set_bypass: ["track", "device", "bypassed"],
@@ -86,9 +88,6 @@ export const FILE_CLI: Readonly<Record<FileAction, string>> = {
   close: "aoto --live quit [--discard]",
 };
 
-/** シェルが 1 語として読む形にする。 */
-const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-
 /**
  * 起動中のアプリに対して実行する CLI の行。サブコマンドとその引数を先に書き、`options` (`--expected-revision 12` など) は
  * そのあとに置く: 行は長いので、狭い画面で切れても「何をしたか」が残る (前提は、どの操作にも付く同じ形のもの)。
@@ -154,25 +153,17 @@ function optionWords(expected: Expected, gesture?: string): string[] {
 export function toCli(command: Command, expected: Expected = {}, gesture?: string): string {
   const fields: Record<string, unknown> = command;
   const order: readonly string[] = POSITIONALS[command.type];
+  // `source` は、音声ファイルの中身か、コンプレッサーの鍵のトラック。
+  const source = "source" in command ? command.source : null;
+  const asset = typeof source === "object" && source !== null && "content" in source ? source : null;
   return liveLine(
     command.type.replaceAll("_", "-"),
-    [
-      // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-      ...order.filter((field) => field !== "source" && fields[field] !== null).map((field) => argument(fields[field])),
-      ...("source" in command ? sourceWords(command.source) : []),
-    ],
+    // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
+    order
+      .filter((field) => fields[field] !== null)
+      .flatMap((field) => (field === "source" && asset !== null ? sourceWords(asset) : [argument(fields[field])])),
     optionWords(expected, gesture),
   );
-}
-
-/** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256 --channels 3/4`)。 */
-function audioWords({ device, sample_rate: rate, buffer, pair }: AudioChange): string[] {
-  return [
-    ...(device === undefined ? [] : ["--device", quote(device === "default" ? device : device.id)]),
-    ...(rate === undefined ? [] : ["--sample-rate", rate === "default" ? rate : String(rate.hz)]),
-    ...(buffer === undefined ? [] : ["--buffer", buffer === "default" ? buffer : String(buffer.frames)]),
-    ...(pair === undefined ? [] : ["--channels", pair]),
-  ];
 }
 
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
@@ -218,7 +209,7 @@ export function requestToCli(request: Request): string {
     case "asset_locate":
       return liveLine(
         "asset-locate",
-        [typeof request.asset === "number" ? String(request.asset) : `id:${request.asset.id}`, request.path],
+        [argument(request.asset), request.path],
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
@@ -226,6 +217,8 @@ export function requestToCli(request: Request): string {
       return liveLine("job-status", [request.job]);
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "sample_outline":
+      return liveLine("sample-outline", [argument(request.asset)]);
     case "asset_verify":
     case "asset_unused":
       return liveLine(request.op.replaceAll("_", "-"), []);

@@ -443,6 +443,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
@@ -506,6 +507,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -539,6 +541,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -1595,6 +1598,7 @@ proptest! {
                 | Request::JobCancel { .. }
                 | Request::AssetVerify
                 | Request::AssetUnused
+                | Request::SampleOutline { .. }
                 | Request::AssetPurge { .. }
                 | Request::AssetRestore { .. }
                 | Request::AssetCollect { .. }
@@ -1643,6 +1647,10 @@ proptest! {
                 )
             );
             match &request {
+                // このアプリは、音を読み込まない。
+                Request::SampleOutline { .. } => {
+                    prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
+                }
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
                     prop_assert!(false, "始めていない仕事があります: {:?}", request);
@@ -1860,6 +1868,7 @@ proptest! {
                     | Request::JobCancel { .. }
                     | Request::AssetVerify
                     | Request::AssetUnused
+                    | Request::SampleOutline { .. }
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
@@ -2024,6 +2033,7 @@ impl Workspace {
             | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::AssetUnused
+            | Request::SampleOutline { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }

@@ -42,6 +42,12 @@ function apply(current: Project, command: Command): Project {
         const others = devices.filter((device) => device.id !== at);
         return others.toSpliced(command.position - 1, 0, ...devices.filter((device) => device.id === at));
       }
+      case "device_set_key":
+        return devices.map((device) =>
+          device.id === at && device.kind === "compressor"
+            ? { ...device, key: command.source === null ? null : idOf(command.source) }
+            : device,
+        );
       case "device_insert":
         return devices.toSpliced(command.position - 1, 0, saturatorDevice({ id: 2000 }));
       default:

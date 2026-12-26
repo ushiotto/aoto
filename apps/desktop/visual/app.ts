@@ -46,6 +46,7 @@ export async function open(
       playhead: script.playhead,
       refused_routes: script.refused_routes ?? [],
       refused_adds: script.refused_adds ?? [],
+      refused_keys: script.refused_keys ?? [],
       path,
       dirty,
       protection: { state: "protected" },
@@ -55,6 +56,7 @@ export async function open(
     audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,
     documentSteps: scripted?.steps ?? [],
+    outlines: scripted?.outlines ?? [],
     lenient,
     received: [],
   };

@@ -14,7 +14,7 @@ interface Props {
 
 /**
  * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーン)、下の帯。その上に重ねて、ダイアログ
- * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
+ * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
   const { run, runFile, sound: audio } = session;
@@ -45,6 +45,7 @@ export function Workspace({ view, session }: Props) {
           showPreferences={audio.show}
           showShortcuts={session.showShortcuts}
           showRecovery={session.recoveries.open}
+          showAssets={session.assets.show}
           cancelJob={session.cancelJob}
         />
       </div>

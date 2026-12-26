@@ -787,6 +787,7 @@ fn meters_are_sent_to_the_window_only_while_visible_and_only_when_they_change() 
         Some(Meters {
             tracks: Vec::new(),
             master: Meter::from_amplitude([peak; 2], [peak; 2], 0, 0),
+            reductions: Vec::new(),
         })
     };
     let mut feed = MeterFeed::default();

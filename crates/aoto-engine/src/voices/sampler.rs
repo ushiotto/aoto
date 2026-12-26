@@ -95,6 +95,84 @@ fn frames(ms: f32, rate: SampleRate) -> u32 {
     u32::try_from(count(f64::from(ms) / 1_000.0 * f64::from(rate.hz()))).unwrap_or(u32::MAX)
 }
 
+/// 鳴らす区間と、くり返し方。どれも、ファイルのフレーム。
+///
+/// 画面の波形は、ここと同じ答えを描く: 答えの表を `aoto-harness` の `engine_tables` が書き出し、画面のテストが突き合わせる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Regions {
+    /// 鳴らす区間 (`start..end`)。空ではない。
+    pub start: u64,
+    pub end: u64,
+    /// くり返す区間。ループが切・ワンショット・空なら `None`。
+    pub repeated: Option<Repeated>,
+}
+
+/// くり返す区間 (`from..to`) と、そのつなぎ方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeated {
+    pub from: u64,
+    pub to: u64,
+    pub join: Join,
+}
+
+/// ループの折り返しのつなぎ方 (中身は [`Seam`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    /// この長さ (フレーム) を重ねる。
+    Cross(u64),
+    /// そのままつなぐ。
+    Exact,
+    /// 重ねずに、前後で音量を 0 まで動かす。
+    Dip,
+}
+
+impl Regions {
+    /// `frames` フレーム、レート `rate` の音を `settings` で鳴らすときの区間。鳴らす区間が空なら `None`。
+    #[must_use]
+    pub fn of(settings: &SamplerSettings, frames: u64, rate: SampleRate) -> Option<Self> {
+        let total = frames as f64;
+        let place = |fraction: f32| count(f64::from(fraction) * total);
+        let (start, end) = (place(settings.smp_start), place(settings.smp_end));
+        if end <= start {
+            return None;
+        }
+        let looped = settings.smp_loop.is_on() && settings.smp_mode != SampleMode::OneShot;
+        let repeated = looped.then(|| {
+            let inside = |fraction: f32| place(fraction).clamp(start, end);
+            let (from, to) = (
+                inside(settings.smp_loop_start),
+                inside(settings.smp_loop_end),
+            );
+            let around = to.checked_sub(from).filter(|around| *around > 0)?;
+            let source_rate = f64::from(rate.hz());
+            let wanted = count(f64::from(settings.smp_loop_fade_ms) / 1_000.0 * source_rate);
+            // つなぎに使えるのは、鳴る向きに見て、ループの頭より手前の、区間の中の音。
+            let before = if settings.smp_reverse.is_on() {
+                end - to
+            } else {
+                from - start
+            };
+            let fade = wanted.min(around).min(before);
+            let long = around as f64 >= LONG_LOOP_SECONDS * source_rate;
+            let join = if wanted == 0 {
+                Join::Exact
+            } else if long && (fade as f64) < EDGE_SECONDS * source_rate {
+                Join::Dip
+            } else if fade == 0 {
+                Join::Exact
+            } else {
+                Join::Cross(fade)
+            };
+            Some(Repeated { from, to, join })
+        });
+        Some(Self {
+            start,
+            end,
+            repeated: repeated.flatten(),
+        })
+    }
+}
+
 impl Patch {
     /// 音源のデバイスの設定から作る。音がまだなければ `None`。
     pub(crate) fn of(
@@ -110,12 +188,12 @@ impl Patch {
 
     /// `settings` と `sample` から、`rate` のエンジンのための 1 組を作る。鳴らす区間が空なら `None`。
     fn new(settings: &SamplerSettings, sample: &Sample, rate: SampleRate) -> Option<Self> {
-        let total = sample.frames() as f64;
-        let place = |fraction: f32| count(f64::from(fraction) * total);
-        let (start, end) = (place(settings.smp_start), place(settings.smp_end));
-        let length = end.checked_sub(start).filter(|length| *length > 0)?;
+        let Regions {
+            start,
+            end,
+            repeated,
+        } = Regions::of(settings, sample.frames() as u64, sample.rate())?;
         let reverse = settings.smp_reverse.is_on();
-        let one_shot = settings.smp_mode == SampleMode::OneShot;
         let whole = |frames: u64| i64::try_from(frames).ok();
         // 位置 0 より手前に、続きの音がどれだけあるか。
         let (origin, before) = if reverse {
@@ -123,49 +201,33 @@ impl Patch {
         } else {
             (whole(start)?, start)
         };
-        let source_rate = f64::from(sample.rate().hz());
-        let looped = settings.smp_loop.is_on() && !one_shot;
-        let cycle = looped.then(|| {
-            let inside = |fraction: f32| place(fraction).clamp(start, end);
-            let (from, to) = (
-                inside(settings.smp_loop_start),
-                inside(settings.smp_loop_end),
-            );
+        // 鳴る向きに、区間の頭から数える。
+        let cycle = repeated.map(|Repeated { from, to, join }| {
             let (from, to) = if reverse {
                 (end - to, end - from)
             } else {
                 (from - start, to - start)
             };
-            let around = to.checked_sub(from).filter(|around| *around > 0)?;
-            let wanted = count(f64::from(settings.smp_loop_fade_ms) / 1_000.0 * source_rate);
-            // つなぎに使えるのは、ループの頭より手前の、区間の中の音。
-            let fade = wanted.min(around).min(from);
-            let long = around as f64 >= LONG_LOOP_SECONDS * source_rate;
-            let seam = if wanted == 0 {
-                Seam::Exact
-            } else if long && (fade as f64) < EDGE_SECONDS * source_rate {
-                Seam::Dip
-            } else if fade == 0 {
-                Seam::Exact
-            } else {
-                Seam::Cross(fade * ONE)
-            };
-            Some(Cycle {
+            Cycle {
                 start: from * ONE,
                 end: to * ONE,
-                seam,
-            })
+                seam: match join {
+                    Join::Cross(fade) => Seam::Cross(fade * ONE),
+                    Join::Exact => Seam::Exact,
+                    Join::Dip => Seam::Dip,
+                },
+            }
         });
         let semitones = f64::from(settings.smp_fine) / 100.0 - f64::from(settings.smp_root);
         let edge = EDGE_SECONDS * f64::from(rate.hz());
         Some(Self {
             sample: sample.clone(),
             origin,
-            length: length * ONE,
+            length: (end - start) * ONE,
             reverse,
-            one_shot,
-            cycle: cycle.flatten(),
-            speed: source_rate / f64::from(rate.hz()) * (semitones / 12.0).exp2(),
+            one_shot: settings.smp_mode == SampleMode::OneShot,
+            cycle,
+            speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()) * (semitones / 12.0).exp2(),
             head: if before == 0 { 0.0 } else { edge },
             tail: edge,
             attack: frames(settings.smp_attack_ms, rate),

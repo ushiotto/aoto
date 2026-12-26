@@ -7,9 +7,11 @@ import type {
   Project,
   Refusal,
   RefusedAdd,
+  RefusedKeys,
   RefusedRoutes,
   Request,
   Runtime,
+  SampleOutline,
   View,
 } from "../src/types";
 
@@ -23,6 +25,7 @@ export type Step =
       playhead: Playhead;
       refused_routes?: RefusedRoutes[];
       refused_adds?: RefusedAdd[];
+      refused_keys?: RefusedKeys[];
     }
   | { command: Command; error: string };
 
@@ -37,6 +40,7 @@ export interface Script {
   refused_routes?: RefusedRoutes[];
   /** いまは足せない役割と、アプリが断る理由。なければ、項目ごと無い。 */
   refused_adds?: RefusedAdd[];
+  refused_keys?: RefusedKeys[];
   /** 再生位置 (音声の流れのないアプリが答えるもの: 命じた位置で、時刻がないので、画面は時間で進めない)。 */
   playhead: Playhead;
   /** 台本の最後の状態を 0.5 秒鳴らしたときのメーター (エンジンが測ったもの。dB は整数に丸めてある)。 */
@@ -67,6 +71,8 @@ export type DocumentStep = { request: Request; view: View } | { request: Request
 export interface DocumentScript {
   start: View;
   steps: DocumentStep[];
+  /** 読み込んである音の、波形の絵。書かなければ、1 つも無い。 */
+  outlines?: SampleOutline[];
 }
 
 export interface Stage {
@@ -82,9 +88,11 @@ export interface Stage {
   steps: Step[];
   /** 文書の台本の、まだ起きていない手 (先頭が次)。 */
   documentSteps: DocumentStep[];
+  /** 読み込んである音の、波形の絵。 */
+  outlines: SampleOutline[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */
   lenient: boolean;
-  /** 画面から届いた依頼 (古い順)。 */
+  /** 画面から届いた依頼 (古い順)。画面が自分で読む表示と波形の絵は、数えない。 */
   received: Request[];
 }
 

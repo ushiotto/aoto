@@ -128,7 +128,7 @@ fn note() -> impl Strategy<Value = NoteRef> {
     selector::<NoteId>(20)
 }
 
-/// リターンとグループを足し、行き先をつなぎ替え、消す編集。宛先は、足したもの (デモのうしろ) に当たりやすくしてある。
+/// リターンとグループを足し、行き先と、コンプレッサーの鍵をつなぎ替え、消す編集。宛先は、足したもの (デモのうしろ) に当たりやすくしてある。
 pub fn routing() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     let target =
@@ -145,6 +145,18 @@ pub fn routing() -> impl Strategy<Value = Command> {
             .prop_map(|(track, to, pre)| Command::SendSetPre { track, to, pre }),
         1 => (source(), target()).prop_map(|(track, to)| Command::SendRemove { track, to }),
         1 => target().prop_map(|track| Command::TrackRemove { track }),
+        2 => (source(), 1usize..3).prop_map(|(track, position)| Command::DeviceInsert {
+            track,
+            position,
+            kind: DeviceKind::Compressor,
+        }),
+        4 => (source(), 1usize..3, prop::option::weighted(0.9, source())).prop_map(
+            |(track, device, from)| Command::DeviceSetKey {
+                track,
+                device: Ref::Position(device),
+                source: from,
+            }
+        ),
     ]
 }
 
@@ -220,6 +232,13 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 value,
             }
         }),
+        (track(), device(), prop::option::weighted(0.8, track())).prop_map(
+            |(track, device, source)| Command::DeviceSetKey {
+                track,
+                device,
+                source,
+            }
+        ),
         any_value::<MixParam>()
             .prop_flat_map(|param| (track(), Just(param), mix_value(param)))
             .prop_map(|(track, param, value)| Command::TrackSetMix {

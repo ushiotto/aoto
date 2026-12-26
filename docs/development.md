@@ -126,6 +126,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面が「選べない」と見せる行き先と理由は、コマンドが断るものと、どのプロジェクトでも同じ | `aoto-core/tests/routing.rs` の `the_refused_routes_agree_with_the_commands_in_any_project` | 3 |
 | 画面が「足せない」と見せる役割と理由は、コマンドが断るものと同じ | 同じファイルの `the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words` | 3 |
 | 画面から送る `Command` の種類はすべて、対象について当てにしていることを ID で書き、送る直前に確かめる (崩れていたら送らない) | コンパイル (`src/logic/premise.ts` の `switch`)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (依頼を作る口が 1 つ) | 1 |
+| 画面から送る、ファイルを扱う依頼 (音声ファイル、新規・開く・保存・終える・取り戻す) はすべて、押したときに見ていた文書と相手を確かめてから送る | コンパイル (`src/logic/premise.ts` の `objection` の `switch`。送る口は、確かめた依頼 `Stated` しか受け取らない)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (直接送るところが増えない) | 1 |
 | 遅れて届いた答えで、つまみが戻らない。対象が消えたら、何も送らずに終わる | `src/logic/hand.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
 | 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
@@ -222,6 +223,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | リバーブは、つまみをどこに置いても、鳴らしながら動かしても、必ず消え、上界は有限 | `aoto-engine/src/chain/reverb.rs` の `every_corner_of_the_settings_dies_away_under_a_finite_bound` | 3 |
 | リバーブの響きは金属的に鳴らない (山の高さと散らばりが、同じように消える雑音と見分けられない)。残響時間は設定どおり | `aoto-engine/src/chain/reverb.rs` の `the_tail_has_no_metallic_ringing` ほか | 3 |
 | ディレイの間隔・拍の長さ・テンポ・リバーブの大きさを鳴らしながら変えても、音は飛ばない | `aoto-engine/tests/echoes.rs` の `moving_the_time_while_sounding_does_not_step` | 3 |
+| コンプレッサーの落ち着いた音量は式のとおり、アタックとリリースは 44.1 から 192 kHz のどれでも設定の時間、どのつまみを端から端へ動かしても音量は段にならない | `aoto-engine/src/chain/dynamics.rs` の `the_settled_gain_follows_the_transfer_curve` / `the_attack_and_the_release_take_the_time_they_say_at_every_rate` / `no_parameter_moves_the_gain_in_a_step` | 3 |
+| リミッターを出たどのサンプルも天井を超えず、天井を超えない音は 1 ビットも変わらない | 同 `nothing_leaves_the_limiter_above_the_ceiling` / `the_limiter_is_transparent_until_something_exceeds_the_ceiling` | 3 |
+| 鍵と、下げる音は、どちらにどれだけ遅れがあっても同じフレームで会う | `aoto-engine/tests/dynamics.rs` の `the_key_meets_the_sound_it_ducks_on_the_same_frame_whatever_is_late`、`aoto-engine/src/route.rs` の性質テスト | 3 |
+| 鍵の輪は、出力とセンドの輪と同じ検査で断り、画面に出る理由も同じ検査から出る | `aoto-core/tests/routing.rs` の `a_key_closes_a_loop_with_every_other_kind_of_path_and_is_refused_by_the_same_rule` ほか | 3 |
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
 | エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |

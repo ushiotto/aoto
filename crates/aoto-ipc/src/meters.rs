@@ -1,6 +1,6 @@
 //! メーター: 起動中のアプリがいま出している音の大きさ ([`crate::Request::Meters`] への答え)。
 
-use aoto_core::{Project, TrackId};
+use aoto_core::{DeviceId, DeviceKind, Project, TrackId};
 use serde::{Deserialize, Serialize};
 
 /// 測っている場所 1 つの、直近 0.4 秒 (長くて 0.45 秒) の音の大きさ (`[左, 右]`)。
@@ -29,12 +29,56 @@ pub struct TrackMeter {
     pub meter: Meter,
 }
 
+/// コンプレッサーかリミッター 1 つが、いま下げている量。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Reduction {
+    pub device: DeviceId,
+    /// 直近 0.05 秒から 0.1 秒に、出口の音がいちばん大きく下がった量 (dB。0 以上)。メイクアップは数えず、元の音を混ぜていれば、
+    /// そのぶん小さい。下げていないか、鳴っていなければ 0。
+    pub reduction_db: f32,
+    /// 鍵のトラックの音が着くのを待って、デバイスの遅れ (1.5 ms) に足しているフレーム数。
+    pub key_wait_frames: u32,
+}
+
+impl Reduction {
+    /// `project` のすべてのコンプレッサーとリミッター (トラックの順、チェーンの順) を、`reading` (下げた量と、鍵を待つフレーム数) で引いたもの。
+    #[must_use]
+    pub fn all(project: &Project, reading: impl Fn(DeviceId) -> (f32, u32)) -> Vec<Self> {
+        let devices = project.tracks.iter().flat_map(|track| &track.devices);
+        let reducing = devices.filter(|device| match device.kind() {
+            DeviceKind::Compressor | DeviceKind::Limiter => true,
+            DeviceKind::Instrument
+            | DeviceKind::Drive
+            | DeviceKind::Crush
+            | DeviceKind::Filter
+            | DeviceKind::Gain
+            | DeviceKind::Eq
+            | DeviceKind::Saturator
+            | DeviceKind::Delay
+            | DeviceKind::Reverb => false,
+        });
+        reducing
+            .map(|device| {
+                let (reduction_db, key_wait_frames) = reading(device.id);
+                Self {
+                    device: device.id,
+                    reduction_db,
+                    key_wait_frames,
+                }
+            })
+            .collect()
+    }
+}
+
 /// すべてのトラック (並び順) と、マスター (最後の出力) のメーター。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Meters {
     pub tracks: Vec<TrackMeter>,
     pub master: Meter,
+    /// すべてのコンプレッサーとリミッターが、いま下げている量。
+    pub reductions: Vec<Reduction>,
 }
 
 impl Meter {
@@ -59,7 +103,12 @@ impl Meter {
 impl Meters {
     /// `project` のすべてのトラックを、`meter` で引いたもの。
     #[must_use]
-    pub fn of(project: &Project, meter: impl Fn(TrackId) -> Meter, master: Meter) -> Self {
+    pub fn of(
+        project: &Project,
+        meter: impl Fn(TrackId) -> Meter,
+        master: Meter,
+        reduction: impl Fn(DeviceId) -> (f32, u32),
+    ) -> Self {
         let tracks = project.tracks.iter().map(|track| TrackMeter {
             id: track.id,
             meter: meter(track.id),
@@ -67,6 +116,7 @@ impl Meters {
         Self {
             tracks: tracks.collect(),
             master,
+            reductions: Reduction::all(project, reduction),
         }
     }
 }

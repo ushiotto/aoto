@@ -7,7 +7,8 @@ import type { DialogOperations } from "./closeDialog";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
-import { discardRequest, recoverRequest, type RecoveryRequest } from "./request";
+import { stated, type Stated } from "./premise";
+import { discardRequest, recoverRequest } from "./request";
 import { createSteps, readNow, UNREADABLE } from "./steps";
 import { isNewer } from "./viewOrder";
 
@@ -66,7 +67,7 @@ export interface RecoveryDeps {
   /** アプリのいまの状態を読む。読めなければ null。 */
   read: () => Promise<View | null>;
   /** 依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、`seen` だけ。 */
-  send: (seen: View, request: RecoveryRequest) => Promise<Delivery>;
+  send: (seen: View, request: Stated | null) => Promise<Delivery>;
   /** いまの段を画面に出す。 */
   show: (state: RecoveryState) => void;
 }
@@ -196,7 +197,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
   };
 
   const recover = async (entry: Recoverable, seen: View, force: boolean, alive: () => boolean) => {
-    const delivery = await deps.send(seen, recoverRequest(seen, entry.journal, force));
+    const delivery = await deps.send(seen, stated(recoverRequest(seen, entry.journal, force), seen, seen));
     if (!alive()) return;
     if (delivery.sent && delivery.outcome.ok) {
       // 答えを待つあいだに、別の文書に替わっていることがある。いまの文書が、選んだ作業を取り戻したものかを見る。
@@ -212,7 +213,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
   const discard = async (journal: DocumentId, alive: () => boolean) => {
     const found = await reread(journal, alive);
     if (found === null) return;
-    const delivery = await deps.send(found.seen, discardRequest(found.seen, journal));
+    const delivery = await deps.send(found.seen, stated(discardRequest(found.seen, journal), found.seen, found.seen));
     if (!alive()) return;
     if (delivery.sent && delivery.outcome.ok) list(null, delivery.outcome.view);
     else list(whyNot(delivery));

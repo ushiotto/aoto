@@ -2,16 +2,19 @@
 import type { DeviceKind } from "./DeviceKind";
 
 /**
- * デバイスの種類ごとの、出力の遅れ (フレーム)。エンジンの `chain::latency` の写し。
+ * デバイスの種類ごとの、出力の遅れ: `frames` フレームと、`ms` ミリ秒 (フレームに切り上げる) の和。
+ * エンジンの `chain::latency` の写し。
  */
-export const LATENCY_FRAMES: { readonly [kind in DeviceKind]: number } = {
-  instrument: 0,
-  drive: 0,
-  crush: 0,
-  filter: 0,
-  gain: 0,
-  eq: 0,
-  saturator: 38,
-  delay: 0,
-  reverb: 0,
+export const LATENCY_FRAMES: { readonly [kind in DeviceKind]: { readonly frames: number; readonly ms: number } } = {
+  instrument: { frames: 0, ms: 0 },
+  drive: { frames: 0, ms: 0 },
+  crush: { frames: 0, ms: 0 },
+  filter: { frames: 0, ms: 0 },
+  gain: { frames: 0, ms: 0 },
+  eq: { frames: 0, ms: 0 },
+  saturator: { frames: 38, ms: 0 },
+  delay: { frames: 0, ms: 0 },
+  reverb: { frames: 0, ms: 0 },
+  compressor: { frames: 0, ms: 1.5 },
+  limiter: { frames: 0, ms: 1.5 },
 };

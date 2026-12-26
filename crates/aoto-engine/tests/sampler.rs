@@ -393,6 +393,23 @@ fn a_crossfaded_loop_of_a_steady_tone_is_the_steady_tone() {
     assert!((out[10_100] - 0.41).abs() < 1e-3, "2 周め");
 }
 
+/// 逆再生でも、くり返すのは、ファイルの中の同じ区間 (0.3 から 0.6)。後ろの端から入り、前の端で後ろの端へ戻る。
+#[test]
+fn a_reversed_loop_repeats_the_same_part_of_the_file() {
+    let ramp: Vec<f64> = (0..10_000).map(|n| f64::from(n) / 10_000.0).collect();
+    let mut studio = Studio::playing(sound(SR, &[ramp]), 4.0, &[(60, 0.0, 4.0, 127)]);
+    studio.set(ParamId::SmpReverse, ON);
+    studio.set(ParamId::SmpLoop, ON);
+    studio.set(ParamId::SmpLoopStart, 0.3);
+    studio.set(ParamId::SmpLoopEnd, 0.6);
+    studio.set(ParamId::SmpLoopFadeMs, 5.0);
+    let out = left(&play(&studio, 20_000));
+    for (frame, value) in [(3_000, 0.7), (6_000, 0.4), (7_000, 0.6), (10_100, 0.59)] {
+        let heard = out[frame];
+        assert!((heard - value).abs() < 1e-3, "{frame}: {heard} != {value}");
+    }
+}
+
 #[test]
 fn the_envelope_follows_its_times() {
     let flat = sound(SR, &[vec![1.0; 96_000]]);

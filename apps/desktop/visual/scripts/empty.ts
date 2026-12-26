@@ -6,7 +6,7 @@ export const script: Script = {
   revision: 0,
   runtime: {"follow_seed":0,"launches":0,"requests":[],"revision":0,"transport":{"align":"none","counted_in":false,"playing":false,"position":0,"seeks":0,"starts":0,"stops":0}},
   playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
-  meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"tracks":[]},
+  meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"reductions":[],"tracks":[]},
   steps: [
   ],
 };

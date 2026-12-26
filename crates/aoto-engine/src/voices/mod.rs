@@ -99,7 +99,7 @@ mod sampler;
 mod source;
 
 pub use pool::Pool;
-pub use sampler::{EDGE_SECONDS, LONG_LOOP_SECONDS};
+pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
 pub(crate) use source::{Bus, Source};
 pub use source::{
     Tuning, ATTACK_SECONDS, HAT_AMP, HAT_PARTIALS, KICK_AMP, KICK_DECAY_SECONDS, KICK_SWEEP_RATIO,

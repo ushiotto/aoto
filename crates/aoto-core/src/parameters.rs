@@ -8,7 +8,7 @@
 //!
 //! # 値
 //!
-//! 値は数か、選択肢 (音源・サンプラーの鳴らし方・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形・ディレイの間隔と行き来) のどれか。JSON では数か文字列、CLI でも同じ書き方
+//! 値は数か、選択肢 (音源・サンプラーの鳴らし方・歪みの種類・フィルターの種類・スイッチ・サチュレーターの形・ディレイの間隔と行き来・大きさの測り方) のどれか。JSON では数か文字列、CLI でも同じ書き方
 //! (`-3`、`lowpass`)。選択肢の名前は、種類をまたいで重ならない (重なると、どの種類の値か決まらない。
 //! `every_choice_has_its_own_name` が確かめる)。
 //!
@@ -21,6 +21,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::DeviceKind;
+use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::time::SampleRate;
@@ -166,6 +167,40 @@ pub enum ParamId {
     ReverbWidth,
     /// リバーブの、響きの割合 (0 で元の音だけ、1 で響きだけ。リターンでは 1)
     ReverbMix,
+    /// コンプレッサーのしきい値 (dB)。鍵の大きさがこれを超えたぶんを下げる
+    CompThresholdDb,
+    /// コンプレッサーのレシオ (4 なら、しきい値を 4 dB 超えた音を 1 dB 超えるところまで下げる。1 で下げない、100 でほぼ頭打ち)
+    CompRatio,
+    /// コンプレッサーのニー (dB)。しきい値の前後のこの幅で、なめらかに効き始める。0 で角
+    CompKneeDb,
+    /// コンプレッサーのアタック (ms)。下げる量が、目標の 63 % に着くまでの時間
+    CompAttackMs,
+    /// コンプレッサーのリリース (ms)。下げた量が、37 % まで戻る時間
+    CompReleaseMs,
+    /// コンプレッサーの先読み (ms)。鍵を、音よりこれだけ先に見る。変えても、音の遅れは変わらない (いつも 1.5 ms)
+    CompLookaheadMs,
+    /// コンプレッサーの大きさの測り方 (peak、rms)
+    CompDetector,
+    /// コンプレッサーの左右のつながり (1 で大きいほうに合わせて左右を同じだけ下げる、0 で別々)
+    CompLink,
+    /// コンプレッサーの、鍵にだけ掛けるローカット (disabled、enabled)
+    CompKeyLowCut,
+    /// コンプレッサーの、鍵のローカットの周波数 (Hz)
+    CompKeyLowCutHz,
+    /// コンプレッサーの、鍵にだけ掛けるハイカット (disabled、enabled)
+    CompKeyHighCut,
+    /// コンプレッサーの、鍵のハイカットの周波数 (Hz)
+    CompKeyHighCutHz,
+    /// コンプレッサーの、下げたあとの音量 (dB)
+    CompMakeupDb,
+    /// コンプレッサーの、下げた音の割合 (0 で元の音だけ、1 で下げた音だけ。あいだは並列コンプレッション)
+    CompMix,
+    /// リミッターの入力ゲイン (dB)。押し込むほど、頭打ちが深くなる
+    LimInputDb,
+    /// リミッターの天井 (dB)。どのサンプルも、これを超えない (サンプルのあいだの山は見ない)
+    LimCeilingDb,
+    /// リミッターのリリース (ms)。下げた量が、37 % まで戻る時間
+    LimReleaseMs,
 }
 
 /// パラメータの値。
@@ -173,7 +208,7 @@ pub enum ParamId {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(
     untagged,
-    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time or a delay mode)"
+    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time, a delay mode or a detector)"
 )]
 pub enum ParamValue {
     Number(f32),
@@ -185,6 +220,13 @@ pub enum ParamValue {
     DelaySync(DelaySync),
     DelayMode(DelayMode),
     SampleMode(SampleMode),
+    Detector(Detector),
+}
+
+impl From<Detector> for ParamValue {
+    fn from(value: Detector) -> Self {
+        Self::Detector(value)
+    }
 }
 
 impl From<DelaySync> for ParamValue {
@@ -270,6 +312,7 @@ impl ParamValue {
             Self::DelaySync(value) => Some(value.name()),
             Self::DelayMode(value) => Some(value.name()),
             Self::SampleMode(value) => Some(value.name()),
+            Self::Detector(value) => Some(value.name()),
         }
     }
 
@@ -286,6 +329,7 @@ impl ParamValue {
             Self::DelaySync(_) => Some("DelaySync"),
             Self::DelayMode(_) => Some("DelayMode"),
             Self::SampleMode(_) => Some("SampleMode"),
+            Self::Detector(_) => Some("Detector"),
         }
     }
 
@@ -306,6 +350,7 @@ impl ParamValue {
             | Self::Filter(_)
             | Self::SatShape(_)
             | Self::DelaySync(_)
+            | Self::Detector(_)
             | Self::SampleMode(_) => None,
         }
     }
@@ -322,6 +367,7 @@ impl ParamValue {
             | Self::SatShape(_)
             | Self::DelaySync(_)
             | Self::DelayMode(_)
+            | Self::Detector(_)
             | Self::SampleMode(_) => None,
         }
     }
@@ -341,6 +387,7 @@ impl ParamValue {
             .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
             .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
             .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
+            .chain(Detector::ALL.iter().copied().map(Self::Detector))
     }
 }
 
@@ -567,6 +614,10 @@ const DELAY_MODES: &[ParamValue] = &[
     ParamValue::DelayMode(DelayMode::Stereo),
     ParamValue::DelayMode(DelayMode::PingPong),
 ];
+const DETECTORS: &[ParamValue] = &[
+    ParamValue::Detector(Detector::Peak),
+    ParamValue::Detector(Detector::Rms),
+];
 
 /// ディレイの間隔と、リバーブの大きさ・始まりを変えたときに、前の音と新しい音をつなぐ時間。50 Hz の 1 周期。
 const FADE: Smoothing = Smoothing::Fade { ms: 20 };
@@ -720,7 +771,7 @@ const fn eq_q(label: &'static str, default: f32) -> Row {
     )
 }
 
-/// ディレイとリバーブの、数のパラメータ。
+/// ディレイ・リバーブ・コンプレッサー・リミッターの、数のパラメータ。
 const fn dial(
     kind: DeviceKind,
     label: &'static str,
@@ -744,6 +795,11 @@ const fn logarithmic(row: Row) -> Row {
     )
 }
 
+/// すぐに切り替わる値: 音量が動く速さだけを変えるので、途中がなくても段にならない。
+const fn stepped(row: Row) -> Row {
+    (row.0, row.1, row.2, row.3, row.4, row.5, Smoothing::Step)
+}
+
 const fn faded(row: Row) -> Row {
     (row.0, row.1, row.2, row.3, row.4, row.5, FADE)
 }
@@ -764,6 +820,24 @@ const fn delay_choice(
         default,
         Scaling::Discrete,
         smoothing,
+    )
+}
+
+/// コンプレッサーの選択肢。効くのは鍵の測り方だけで、音量はアタックとリリースで動くので、つながない。
+const fn comp_choice(
+    label: &'static str,
+    choices: &'static [ParamValue],
+    default: ParamValue,
+) -> Row {
+    let (kind, range) = (DeviceKind::Compressor, Range::Choice { choices });
+    (
+        kind,
+        label,
+        Unit::None,
+        range,
+        default,
+        Scaling::Discrete,
+        Smoothing::Step,
     )
 }
 
@@ -846,6 +920,23 @@ impl ParamId {
             Self::ReverbPreDelayMs => "reverb_pre_delay_ms",
             Self::ReverbWidth => "reverb_width",
             Self::ReverbMix => "reverb_mix",
+            Self::CompThresholdDb => "comp_threshold_db",
+            Self::CompRatio => "comp_ratio",
+            Self::CompKneeDb => "comp_knee_db",
+            Self::CompAttackMs => "comp_attack_ms",
+            Self::CompReleaseMs => "comp_release_ms",
+            Self::CompLookaheadMs => "comp_lookahead_ms",
+            Self::CompDetector => "comp_detector",
+            Self::CompLink => "comp_link",
+            Self::CompKeyLowCut => "comp_key_low_cut",
+            Self::CompKeyLowCutHz => "comp_key_low_cut_hz",
+            Self::CompKeyHighCut => "comp_key_high_cut",
+            Self::CompKeyHighCutHz => "comp_key_high_cut_hz",
+            Self::CompMakeupDb => "comp_makeup_db",
+            Self::CompMix => "comp_mix",
+            Self::LimInputDb => "lim_input_db",
+            Self::LimCeilingDb => "lim_ceiling_db",
+            Self::LimReleaseMs => "lim_release_ms",
         }
     }
 
@@ -860,6 +951,8 @@ impl ParamId {
     pub const fn descriptor(self) -> ParamDescriptor {
         const DELAY: DeviceKind = DeviceKind::Delay;
         const REVERB: DeviceKind = DeviceKind::Reverb;
+        const COMP: DeviceKind = DeviceKind::Compressor;
+        const LIMIT: DeviceKind = DeviceKind::Limiter;
         let (device, label, unit, range, default, scaling, smoothing): Row = match self {
             Self::DelaySync => delay_choice(
                 "Sync",
@@ -917,6 +1010,71 @@ impl ParamId {
             )),
             Self::ReverbWidth => dial(REVERB, "Width", Unit::None, number(0.0, 1.0), 1.0),
             Self::ReverbMix => dial(REVERB, "Mix", Unit::None, number(0.0, 1.0), 0.3),
+            Self::CompThresholdDb => dial(COMP, "Threshold", Unit::Db, number(-60.0, 0.0), -18.0),
+            Self::CompRatio => {
+                logarithmic(dial(COMP, "Ratio", Unit::None, number(1.0, 100.0), 4.0))
+            }
+            Self::CompKneeDb => dial(COMP, "Knee", Unit::Db, number(0.0, 24.0), 6.0),
+            Self::CompAttackMs => stepped(logarithmic(dial(
+                COMP,
+                "Attack",
+                Unit::Ms,
+                number(0.05, 250.0),
+                10.0,
+            ))),
+            Self::CompReleaseMs => stepped(logarithmic(dial(
+                COMP,
+                "Release",
+                Unit::Ms,
+                number(1.0, 2_500.0),
+                120.0,
+            ))),
+            Self::CompLookaheadMs => stepped(dial(
+                COMP,
+                "Lookahead",
+                Unit::Ms,
+                number(0.0, MAX_LOOKAHEAD_MS),
+                0.0,
+            )),
+            Self::CompDetector => {
+                comp_choice("Detector", DETECTORS, ParamValue::Detector(Detector::Peak))
+            }
+            Self::CompLink => dial(COMP, "Link", Unit::None, number(0.0, 1.0), 1.0),
+            Self::CompKeyLowCut => comp_choice(
+                "Key lo cut",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::CompKeyLowCutHz => logarithmic(dial(
+                COMP,
+                "Key lo cut freq",
+                Unit::Hz,
+                number(20.0, 20_000.0),
+                100.0,
+            )),
+            Self::CompKeyHighCut => comp_choice(
+                "Key hi cut",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::CompKeyHighCutHz => logarithmic(dial(
+                COMP,
+                "Key hi cut freq",
+                Unit::Hz,
+                number(20.0, 20_000.0),
+                8_000.0,
+            )),
+            Self::CompMakeupDb => dial(COMP, "Makeup", Unit::Db, number(0.0, 36.0), 0.0),
+            Self::CompMix => dial(COMP, "Mix", Unit::None, number(0.0, 1.0), 1.0),
+            Self::LimInputDb => dial(LIMIT, "Input", Unit::Db, number(0.0, 36.0), 0.0),
+            Self::LimCeilingDb => dial(LIMIT, "Ceiling", Unit::Db, number(-36.0, 0.0), 0.0),
+            Self::LimReleaseMs => stepped(logarithmic(dial(
+                LIMIT,
+                "Release",
+                Unit::Ms,
+                number(1.0, 1_000.0),
+                80.0,
+            ))),
             Self::Instrument => (
                 DeviceKind::Instrument,
                 "Instrument",

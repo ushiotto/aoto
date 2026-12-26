@@ -13,6 +13,7 @@ linux-x86_64 solo_hat 1987773da6a5c8fd
 linux-x86_64 solo_saw_fold_bandpass dea745c80b7b8109
 linux-x86_64 demo_eq_saturator c40bc013fcffc31d
 linux-x86_64 demo_delay_reverb 7ef01e8d3eebc7f9
+linux-x86_64 demo_compressor_limiter b66b91eb3d8724d1
 linux-x86_64 sampler_riff 86ca4f4d7f432057
 linux-x86_64 v4-early/scene-1 c8a562c086ef2d2d
 linux-x86_64 v4-early/scene-2 64212afe8f7f0671
@@ -32,6 +33,7 @@ macos-aarch64 solo_hat 1987773da6a5c8fd
 macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
 macos-aarch64 demo_eq_saturator c40bc013fcffc31d
 macos-aarch64 demo_delay_reverb 7ef01e8d3eebc7f9
+macos-aarch64 demo_compressor_limiter b66b91eb3d8724d1
 macos-aarch64 sampler_riff 86ca4f4d7f432057
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d
 macos-aarch64 v4-early/scene-2 64212afe8f7f0671

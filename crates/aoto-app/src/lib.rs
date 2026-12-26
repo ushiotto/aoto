@@ -140,7 +140,8 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, LeftAsset,
     LeftBehind, MidiInputs, Playhead, PlayheadChange, Protection, ProtectionChange,
-    QuarantinedAssets, Refusal, Request, RequestClass, Response, ResultOf, View,
+    QuarantinedAssets, Reduction, Refusal, Request, RequestClass, Response, ResultOf,
+    SampleOutline, View,
 };
 
 pub use document::{file_document, Document, ProjectFile};
@@ -162,7 +163,7 @@ pub enum Error {
     #[error("a project file does not store what is playing: playback needs the running app")]
     PlaybackNeedsApp,
     /// 新規・開く・保存、取り戻す・捨てる、終了を、プロジェクトファイルに対して実行しようとした ([`execute_on_file`])。
-    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / job-status / job-cancel / quit act on the running app, not on a project file")]
+    #[error("new / open / save / recover / recovery-discard / asset-unused / asset-purge / asset-restore / sample-outline / job-status / job-cancel / quit act on the running app, not on a project file")]
     DocumentNeedsApp,
     /// その名前の、前の起動が残した作業はない。
     #[error(
@@ -223,6 +224,9 @@ pub enum Error {
     /// 進んでいる仕事も、覚えている仕事もない。
     #[error("there is no such job (`aoto --live show` prints the running one as \"job\"; only the last few finished ones are remembered)")]
     NoSuchJob,
+    /// 波形の絵を頼まれたが、その音を読み込んでいない。
+    #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler uses is loaded (`aoto --live show` prints its state under \"samples\")")]
+    NoOutline(aoto_core::AssetId),
     /// 仕事を始められなかった・仕事が途中で壊れた (aoto の誤り)。何も変えていない。
     #[error("the job could not be started ({0}). Nothing was changed. Restart the app")]
     NoWorker(String),
@@ -356,6 +360,12 @@ pub trait Sound: Send {
     fn playhead(&self, document: &Document) -> Option<Heard> {
         let _ = document;
         None
+    }
+
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。音声の流れを持たなければ空。数を読むだけ (待たない)。
+    fn reductions(&self, document: &Document) -> Vec<Reduction> {
+        let _ = document;
+        Vec::new()
     }
 
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
@@ -716,6 +726,7 @@ impl App {
             project: session.project().clone(),
             revision: session.revision(),
             playhead: Playhead::of(session.project(), &runtime, heard),
+            reductions: self.sound.reductions(&self.document),
             runtime,
             path: self
                 .document
@@ -730,6 +741,7 @@ impl App {
             protection: self.protection(),
             recovered: self.document.recovered().cloned(),
             audio: None,
+            sample_outline: None,
             asset_help: self.asset_help(&assets),
             asset_folder: self.shown_asset_folder(&assets),
             assets,
@@ -737,6 +749,7 @@ impl App {
             left_behind: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
+            refused_keys: session.project().refused_keys(),
             refused_adds: session.project().refused_adds(),
             job: self.job(),
             started: None,
@@ -1404,6 +1417,20 @@ impl App {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 begun = self.verify(request)?;
             }
+            Request::SampleOutline { asset } => {
+                let asset = self.document.session().project().asset(*asset)?;
+                let sound = self.document.samples().get(&asset.source);
+                let sound = sound.ok_or(Error::NoOutline(asset.id))?;
+                let outline = SampleOutline {
+                    asset: asset.id,
+                    content: asset.source.content,
+                    points: sound.outline().to_vec(),
+                };
+                return Ok(View {
+                    sample_outline: Some(Box::new(outline)),
+                    ..self.passed(request, None, &AssetWork::default())
+                });
+            }
             Request::AssetUnused => {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 begun = self.unused(request, false)?;
@@ -1734,6 +1761,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::AssetUnused
+        | Request::SampleOutline { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -1831,7 +1859,11 @@ impl ProjectFile {
             return Err(Error::Audio(AudioRefusal::needs_app()));
         }
         // どれが使われていないかは、起動中のアプリの、保存していない作業を見ないと決まらない。
-        if matches!(request, Request::AssetUnused | Request::JobStatus { .. }) {
+        // 読み込んだ音を持つのも、起動中のアプリだけ。
+        if matches!(
+            request,
+            Request::AssetUnused | Request::SampleOutline { .. } | Request::JobStatus { .. }
+        ) {
             return Err(Error::DocumentNeedsApp);
         }
         match request.class() {
@@ -1882,6 +1914,7 @@ pub fn response(result: &Result<View, Error>) -> Response {
             document: view.document,
             sequence: view.sequence,
             playhead: view.playhead.clone(),
+            reductions: view.reductions.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

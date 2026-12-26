@@ -2,6 +2,7 @@
 import type { BandSwitch } from "./BandSwitch";
 import type { DelayMode } from "./DelayMode";
 import type { DelaySync } from "./DelaySync";
+import type { Detector } from "./Detector";
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
 import type { Instrument } from "./Instrument";
@@ -78,6 +79,23 @@ export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
   {"id":"reverb_pre_delay_ms","device":"reverb","label":"Pre-delay","unit":"ms","range":{"min":0.0,"max":250.0,"off":null,"integer":false},"default":10.0,"scaling":"linear","smoothing":{"kind":"fade","ms":20}},
   {"id":"reverb_width","device":"reverb","label":"Width","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
   {"id":"reverb_mix","device":"reverb","label":"Mix","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.3,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_threshold_db","device":"compressor","label":"Threshold","unit":"db","range":{"min":-60.0,"max":0.0,"off":null,"integer":false},"default":-18.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_ratio","device":"compressor","label":"Ratio","unit":"none","range":{"min":1.0,"max":100.0,"off":null,"integer":false},"default":4.0,"scaling":"logarithmic","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_knee_db","device":"compressor","label":"Knee","unit":"db","range":{"min":0.0,"max":24.0,"off":null,"integer":false},"default":6.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_attack_ms","device":"compressor","label":"Attack","unit":"ms","range":{"min":0.05,"max":250.0,"off":null,"integer":false},"default":10.0,"scaling":"logarithmic","smoothing":{"kind":"step"}},
+  {"id":"comp_release_ms","device":"compressor","label":"Release","unit":"ms","range":{"min":1.0,"max":2500.0,"off":null,"integer":false},"default":120.0,"scaling":"logarithmic","smoothing":{"kind":"step"}},
+  {"id":"comp_lookahead_ms","device":"compressor","label":"Lookahead","unit":"ms","range":{"min":0.0,"max":1.5,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"step"}},
+  {"id":"comp_detector","device":"compressor","label":"Detector","unit":"none","range":{"choices":["peak","rms"]},"default":"peak","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"comp_link","device":"compressor","label":"Link","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_key_low_cut","device":"compressor","label":"Key lo cut","unit":"none","range":{"choices":["disabled","enabled"]},"default":"disabled","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"comp_key_low_cut_hz","device":"compressor","label":"Key lo cut freq","unit":"hz","range":{"min":20.0,"max":20000.0,"off":null,"integer":false},"default":100.0,"scaling":"logarithmic","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_key_high_cut","device":"compressor","label":"Key hi cut","unit":"none","range":{"choices":["disabled","enabled"]},"default":"disabled","scaling":"discrete","smoothing":{"kind":"step"}},
+  {"id":"comp_key_high_cut_hz","device":"compressor","label":"Key hi cut freq","unit":"hz","range":{"min":20.0,"max":20000.0,"off":null,"integer":false},"default":8000.0,"scaling":"logarithmic","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_makeup_db","device":"compressor","label":"Makeup","unit":"db","range":{"min":0.0,"max":36.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"comp_mix","device":"compressor","label":"Mix","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"lim_input_db","device":"limiter","label":"Input","unit":"db","range":{"min":0.0,"max":36.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"lim_ceiling_db","device":"limiter","label":"Ceiling","unit":"db","range":{"min":-36.0,"max":0.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5}},
+  {"id":"lim_release_ms","device":"limiter","label":"Release","unit":"ms","range":{"min":1.0,"max":1000.0,"off":null,"integer":false},"default":80.0,"scaling":"logarithmic","smoothing":{"kind":"step"}},
 ];
 
 /**
@@ -99,6 +117,9 @@ export const CHOICES: {
   readonly sat_shape: ReadonlyArray<SatShape>;
   readonly delay_sync: ReadonlyArray<DelaySync>;
   readonly delay_mode: ReadonlyArray<DelayMode>;
+  readonly comp_detector: ReadonlyArray<Detector>;
+  readonly comp_key_low_cut: ReadonlyArray<BandSwitch>;
+  readonly comp_key_high_cut: ReadonlyArray<BandSwitch>;
 } = {
   instrument: ["saw","kick","hat","sampler"],
   smp_mode: ["gated","one_shot"],
@@ -115,6 +136,9 @@ export const CHOICES: {
   sat_shape: ["tanh","hard","sine","diode"],
   delay_sync: ["free","1/32t","1/32","1/16t","1/32d","1/16","1/8t","1/16d","1/8","1/4t","1/8d","1/4","1/2t","1/4d","1/2","1/2d","1/1"],
   delay_mode: ["stereo","ping_pong"],
+  comp_detector: ["peak","rms"],
+  comp_key_low_cut: ["disabled","enabled"],
+  comp_key_high_cut: ["disabled","enabled"],
 };
 
 /**

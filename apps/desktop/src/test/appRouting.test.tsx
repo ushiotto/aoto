@@ -179,7 +179,7 @@ const meter = (samples_over_0db: number): Meter => ({
 
 test("a return has its own count over 0 dB and its own chain, from the first place", async () => {
   const user = await openRouting("Room");
-  await tellMeters({ tracks: [{ id: 20, meter: meter(7) }], master: meter(0) });
+  await tellMeters({ tracks: [{ id: 20, meter: meter(7) }], master: meter(0), reductions: [] });
   expect(face().getByText("0 dB 超え 7").className).toContain("hot");
   await user.click(button("デバイスチェーンの面"));
   await user.selectOptions(screen.getByRole("combobox", { name: "デバイスを足す" }), "eq");

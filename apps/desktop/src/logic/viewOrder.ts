@@ -31,6 +31,28 @@ export function isNewer(incoming: View, shown: View | null): boolean {
   return drawn === null || arrived > drawn;
 }
 
+/** 同じアプリの、同じ番号の表示か。プロジェクトは同じ中身で、ディスクの上のファイルの状態だけが違いうる。 */
+export function isSame(incoming: View, shown: View): boolean {
+  const arrived = sequenceOf(incoming);
+  return arrived !== null && incoming.document === shown.document && arrived === sequenceOf(shown);
+}
+
+/**
+ * 同じ状態の表示 ({@link isSame}) から、答えるたびにディスクを見直して入れるもの (音声ファイルの状態と、読み込みの状態) だけを
+ * 採ったもの。
+ */
+export function refreshed(shown: View, incoming: View): View {
+  const { asset_files: _files, asset_folder: _folder, asset_help: _help, samples: _samples, ...rest } = shown;
+  const { asset_files: files, asset_folder: folder, asset_help: help, samples } = incoming;
+  return {
+    ...rest,
+    ...(files && { asset_files: files }),
+    ...(folder !== undefined && { asset_folder: folder }),
+    ...(help !== undefined && { asset_help: help }),
+    ...(samples && { samples }),
+  };
+}
+
 /** アプリが書く通し番号の形: 10 進の数字だけで、余分な 0 を前に付けない (`aoto_ipc::View` の `sequence`)。 */
 const SEQUENCE = /^(?:0|[1-9]\d*)$/u;
 

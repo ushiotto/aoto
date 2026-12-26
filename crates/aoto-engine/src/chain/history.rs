@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 
 use aoto_core::{DeviceId, Generation, SampleRate, MAX_HISTORY_DEVICES};
 
-use super::{saturator, DevicePlan, MAX_EFFECTS, MAX_LAYERS};
+use super::{longest_cross, DevicePlan, MAX_LAYERS};
 use crate::route::SWITCH;
 
 /// これより小さな音は 0 として覚える: 帰還を何度も回った音が、非正規化数のまま回り続けない。
@@ -83,7 +83,7 @@ fn silent(cells: usize) -> Box<[AtomicU32]> {
 impl Tank {
     fn new(rows: usize, width: usize, rate: SampleRate) -> Self {
         // 前の並びは、チェーンの遅れの合計だけ待ってから、つなぐ。そのあいだにもう 1 度動かせば、待ち直す。
-        let late = MAX_EFFECTS * saturator::LATENCY_FRAMES as usize;
+        let late = longest_cross(rate) as usize;
         let branch = 2 * (late + SWITCH.frames(rate) as usize);
         Self {
             cells: silent(rows * width),

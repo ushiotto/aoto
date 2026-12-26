@@ -1,3 +1,8 @@
+// サンプラーと音声ファイルの、テスト用の中身。
+import type { Source } from "../logic/sampler";
+import type { Outcome } from "../logic/refusal";
+import type { Asset, AssetId, AssetSource, Request, View } from "../types";
+
 /** サンプラーの設定の既定値 (パラメータの表から)。 */
 export const SAMPLER = {
   sample: null,
@@ -17,3 +22,30 @@ export const SAMPLER = {
   smp_release_ms: 10,
   smp_gain_db: 0,
 } as const;
+
+/** 音声ファイル。中身の指紋は `sha`。 */
+export const asset = (id: number, name: string, sha = String(id), source: Partial<AssetSource> = {}): Asset => ({
+  id,
+  source: { name, content: { bytes: 1000, sha256: sha }, channels: 2, sample_rate: 48_000, frames: 96_000, ...source },
+});
+
+/** 音 `sample` を選んだサンプラー。 */
+export const samplerDevice = (sample: AssetId | null, overrides: Partial<Source> = {}): Source => ({
+  id: 1001,
+  bypassed: false,
+  kind: "instrument",
+  instrument: "sampler",
+  ...SAMPLER,
+  sample,
+  ...overrides,
+});
+
+/** 波形の絵を頼まれた答え。本物と同じく、読み込んだ音のものだけがあり、いまの中身を名乗る。形は、どの音も同じ。 */
+export function outlineOf(current: View, asked: Extract<Request, { op: "sample_outline" }>["asset"]): Outcome {
+  const found = current.project.assets?.find((one) => typeof asked !== "number" && one.id === asked.id);
+  const state = current.samples?.find((one) => one.asset === found?.id)?.state;
+  if (found === undefined || state !== "ready")
+    return { ok: false, refusal: { kind: "rejected", message: "not loaded" } };
+  const { content } = found.source;
+  return { ok: true, view: { ...current, sample_outline: { asset: found.id, content, points: [[-500, 1000]] } } };
+}

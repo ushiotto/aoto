@@ -37,6 +37,9 @@ const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
 const ROUTED: &str = "all_strips_routed";
 const ECHOING: &str = "all_strips_echoing";
+const KEYED: &str = "all_strips_keyed";
+const KEYED_TWICE: &str = "all_strips_keyed_twice";
+const KEYED_MOVING: &str = "all_strips_keyed_moving";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
@@ -132,6 +135,9 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             MOVING,
             ROUTED,
             ECHOING,
+            KEYED,
+            KEYED_TWICE,
+            KEYED_MOVING,
             SAMPLED,
             SAMPLED_HIGH,
             SAMPLED_FAST,
@@ -164,6 +170,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         ROUTED => Some(projects::all_strips_routed()?),
         ECHOING => Some(projects::all_strips_echoing()?),
+        KEYED => Some(projects::all_strips_keyed(1)?),
+        KEYED_TWICE | KEYED_MOVING => Some(projects::all_strips_keyed(2)?),
         SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
@@ -198,7 +206,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
-        (BUSY | DEVICES | MOVING | ROUTED, Mode::Full) => (98_304, 5),
+        (BUSY | DEVICES | MOVING | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING, Mode::Full) => {
+            (98_304, 5)
+        }
+        // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
+        (KEYED | KEYED_TWICE | KEYED_MOVING, Mode::Smoke) => (12_288, 1),
         // ノートが始まる前 (174 BPM の 3 拍 = 49,655 フレーム) だけを測る。
         (WAITING | UNHEARD, Mode::Full) => (32_768, 5),
         // 軽いプロジェクトは 1 回が 1 ミリ秒ほどで終わる。回数を増やして、中央値を外乱から守る。
@@ -227,7 +239,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
             _ => Expect::Sound,
         },
-        moving: name == MOVING,
+        moving: matches!(name, MOVING | KEYED_MOVING),
         ringing: (name == RINGING).then_some(4_096),
     }
 }
@@ -632,7 +644,10 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
     }
     let moved = plan
         .moving
-        .then(|| projects::equalizers_moved(session))
+        .then(|| match name {
+            KEYED_MOVING => projects::compressors_moved(session),
+            _ => projects::equalizers_moved(session),
+        })
         .transpose()?;
     let stopped = plan.ringing.map(|_| projects::stopped(session));
     let stopped = stopped.transpose()?;
@@ -951,6 +966,9 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          動かし続けるもの (いつも値が向かう途中)、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
          `all_strips_echoing` は、同じ数のストリップすべてにディレイを、上限の数のリターンすべてにリバーブも挿したもの、\n  \
+         `all_strips_keyed` は、上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサー (二乗平均、鍵のフィルター 2 つ) を挿したもの、\n  \
+         `all_strips_keyed_twice` は、それを 2 つずつ (鍵の上限いっぱい)、`all_strips_keyed_moving` は、さらに、\n  \
+         ブロックごとに計画を取り替え、しきい値を動かし続けるもの、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \
          `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの、\n  \
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \

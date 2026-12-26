@@ -1,0 +1,70 @@
+import { expect, test } from "vitest";
+import { project, track, view } from "../test/fixtures";
+import { asset, samplerDevice } from "../test/samplerFixture";
+import type { AssetStatus } from "../types";
+import type { Checked } from "./assetCheck";
+import { assetMark, assetRequest, assetRows, IMPORT, locating, needsFile, VERIFY } from "./assets";
+
+const FILES = [asset(40, "kick.wav", "aa"), asset(41, "snare.wav", "bb")] as const;
+const file = (id: number, state: AssetStatus) => ({ asset: id, file: `${id}.wav`, state, checked: "length" as const });
+const SEEN = view({
+  revision: 4,
+  project: project({ tracks: [track({ devices: [samplerDevice(41)] })], assets: [...FILES] }),
+  asset_files: [file(40, "ok"), file(41, "ok")],
+});
+const WHERE = { expected_document: SEEN.document, expected_revision: 4 };
+
+const [KICK, SNARE] = FILES;
+const NOW = { document: SEEN.document, path: SEEN.path, revision: 4 };
+const CHECKED: Checked = {
+  of: NOW,
+  states: new Map([
+    [40, "ok"],
+    [41, "changed"],
+  ]),
+};
+
+test("what was pressed becomes a request on the state read just before, with the path exactly as picked", () => {
+  const path = "/tmp/ a.wav ";
+  expect(assetRequest(IMPORT, SEEN, path)).toEqual({ op: "asset_import", path, ...WHERE });
+  expect(assetRequest(locating(KICK, false), SEEN, path)).toEqual({
+    op: "asset_locate",
+    asset: { id: 40 },
+    path,
+    ...WHERE,
+  });
+  expect(assetRequest(locating(SNARE, true), SEEN, path)).toMatchObject({ asset: { id: 41 }, replace: true });
+  expect(assetRequest(VERIFY, SEEN, "")).toEqual({ op: "asset_verify" });
+  expect([IMPORT, locating(KICK, false), VERIFY].map((aim) => needsFile(aim))).toEqual([true, true, false]);
+});
+
+test("the rows say who uses each file, and the broken ones come first", () => {
+  const rows = assetRows({ ...SEEN, asset_files: [file(40, "ok"), file(41, "missing")] }, null);
+  expect(rows.map((row) => [row.asset.id, row.state, row.broken])).toEqual([
+    [41, "見つからない", true],
+    [40, "あり", false],
+  ]);
+  expect(rows[0]?.detail).toContain("Bass");
+  expect(rows[1]?.detail).toContain("どのサンプラーも使っていない");
+});
+
+test("a checked content is said only of what was checked, and never over what is seen now", () => {
+  const states = (now = SEEN) => assetRows(now, CHECKED).map(({ state }) => state);
+  expect(states()).toEqual(["中身が違う", "あり (中身も確認済み)"]);
+  expect(states({ ...SEEN, asset_files: [file(40, "missing"), file(41, "ok")] })).toEqual([
+    "見つからない",
+    "中身が違う",
+  ]);
+  for (const change of [{ document: "00000000000000a1.7" }, { path: "/tmp/other.aoto" }, { revision: 5 }])
+    expect(states({ ...SEEN, ...change })).toEqual(["あり", "あり"]);
+});
+
+test("the mark counts the same files as the list calls broken, the checked ones too", () => {
+  expect(assetMark(null, null)).toBeNull();
+  expect(assetMark(view(), null)).toBeNull();
+  expect(assetMark(SEEN, null)).toBeNull();
+  expect(assetMark(SEEN, CHECKED)).toContain("1 件");
+  expect(assetMark({ ...SEEN, revision: 5 }, CHECKED)).toBeNull();
+  const broken = { ...SEEN, asset_files: [file(40, "missing"), file(41, "unreadable")] };
+  expect(assetMark(broken, CHECKED)).toContain("2 件");
+});
