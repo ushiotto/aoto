@@ -143,11 +143,18 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = words.chain([journal.as_str()]);
             with(expected, &None, words.map(str::to_owned).collect())
         }
-        Request::AssetImport { path, expected } => with(
+        Request::AssetImport {
+            path,
+            slot,
             expected,
-            &None,
-            words(&["asset-import", &path.to_string_lossy()]),
-        ),
+        } => {
+            let mut line = words(&["asset-import", &path.to_string_lossy()]);
+            if let Some(SlotRef { track, scene }) = slot {
+                line.push(format!("--track={track}"));
+                line.push(format!("--scene={scene}"));
+            }
+            with(expected, &None, line)
+        }
         Request::AssetLocate {
             asset,
             path,
@@ -774,8 +781,13 @@ impl Side {
                 overwrite: overwrite.as_ref().map(|identity| self.what_is_in(identity)),
                 expected: *expected,
             },
-            Request::AssetImport { path, expected } => Request::AssetImport {
+            Request::AssetImport {
+                path,
+                slot,
+                expected,
+            } => Request::AssetImport {
                 path: self.dir.join(path),
+                slot: *slot,
                 expected: *expected,
             },
             Request::AssetCollect { folder, expected } => Request::AssetCollect {
@@ -2130,6 +2142,7 @@ fn quit(discard: bool) -> Request {
 fn import(name: &str) -> Request {
     Request::AssetImport {
         path: name.into(),
+        slot: None,
         expected: Expected::NOTHING,
     }
 }

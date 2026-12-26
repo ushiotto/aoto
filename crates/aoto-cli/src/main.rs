@@ -18,7 +18,7 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, Job, JobId, JobState, MidiInputs, RateChoice, Request, Response, Shown,
+    FileIdentity, Job, JobId, JobState, MidiInputs, RateChoice, Request, Response, Shown, SlotRef,
 };
 use aoto_pcm::Samples;
 use clap::{Parser, Subcommand};
@@ -191,6 +191,13 @@ enum Action {
     AssetImport {
         /// 取り込む .wav
         path: PathBuf,
+        /// 取り込んだ音を鳴らすクリップを置く、オーディオトラック (番号か id:<n>)。そのシーンのスロットが空でなければ断る。
+        /// Undo 1 回で、参照もクリップも戻る
+        #[arg(long, requires = "scene")]
+        track: Option<TrackRef>,
+        /// クリップを置くシーン (番号か id:<n>)
+        #[arg(long, requires = "track")]
+        scene: Option<SceneRef>,
     },
     /// なくなった・書き換えられた音声ファイルを、PATH のファイルから戻す。中身が同じファイルだけを受け付ける
     AssetLocate {
@@ -694,8 +701,11 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             gesture,
         },
         Action::Show | Action::Render { .. } => Request::Show,
-        Action::AssetImport { path } => Request::AssetImport {
+        Action::AssetImport { path, track, scene } => Request::AssetImport {
             path: path.clone(),
+            slot: track
+                .zip(*scene)
+                .map(|(track, scene)| SlotRef { track, scene }),
             expected,
         },
         Action::AssetLocate {
@@ -851,8 +861,13 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             overwrite,
             expected,
         },
-        Request::AssetImport { path, expected } => Request::AssetImport {
+        Request::AssetImport {
+            path,
+            slot,
+            expected,
+        } => Request::AssetImport {
             path: absolute(&path)?,
+            slot,
             expected,
         },
         Request::AssetCollect { folder, expected } => Request::AssetCollect {
@@ -1756,6 +1771,48 @@ mod tests {
             job: None,
             started: None,
             files: Box::default(),
+        }
+    }
+
+    /// `asset-import --track --scene` は、参照とクリップを 1 つの編集で足す。空でないスロットなら、参照も足さない。
+    #[test]
+    fn an_import_can_fill_an_empty_slot_in_one_step() {
+        let dir = temp("import-slot");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("song.aoto");
+        let file = std::fs::File::create(dir.join("tone.wav")).expect("create");
+        let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
+        writer.write(&[0.5; 100]).expect("write");
+        writer.finish().expect("finish");
+        let run = |args: &[&str]| {
+            let line = Cli {
+                project: project.clone(),
+                live: false,
+                expected_revision: None,
+                expected_document: None,
+                gesture: None,
+                action: parse(args),
+            };
+            let output = run(&line).map_err(|error| error.to_string())?;
+            serde_json::from_str::<serde_json::Value>(&output).map_err(|error| error.to_string())
+        };
+        run(&["audio-track-add", "Loops"]).expect("track");
+        run(&["scene-add", "A"]).expect("scene");
+        let tone = dir.join("tone.wav").to_string_lossy().into_owned();
+        let import = ["asset-import", &*tone, "--track", "1", "--scene", "1"];
+        let placed = run(&import).expect("import");
+        let clip = &placed["tracks"][0]["clips"][0];
+        assert_eq!(clip["audio"]["asset"], placed["assets"][0]["id"]);
+        let refused = run(&import).expect_err("the slot is taken");
+        assert!(refused.contains("already"), "{refused}");
+        assert_eq!(run(&["show"]).expect("show")["assets"], placed["assets"]);
+        let undone = run(&["undo"]).expect("undo");
+        assert!(undone["assets"].is_null(), "{undone}");
+        assert!(undone["tracks"][0]["clips"][0].is_null(), "{undone}");
+        for half in ["--track", "--scene"] {
+            let line = ["aoto", "asset-import", &*tone, half, "1"];
+            assert!(Cli::try_parse_from(line).is_err(), "{half}");
         }
     }
 

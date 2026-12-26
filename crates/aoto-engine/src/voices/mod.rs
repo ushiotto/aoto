@@ -102,6 +102,7 @@ mod sampler;
 mod source;
 
 pub use pool::Pool;
+pub use reel::clip_slopes;
 pub(crate) use sampler::Patch;
 pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
 pub(crate) use source::{Bus, Source};

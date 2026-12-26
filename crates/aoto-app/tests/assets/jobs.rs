@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use aoto_app::{App, Error, Finished, Stopped, Work};
-use aoto_core::{asset_file_name, AssetSource, Command, Project};
+use aoto_core::{asset_file_name, AssetSource, ClipContent, Command, Project};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Identify, Identity, Replace};
 use aoto_ipc::{FailureKind, FileIdentity, JobId, JobState, Request, View};
@@ -1089,4 +1089,132 @@ fn a_purge_by_another_aoto_in_the_middle_of_a_commit_is_refused() {
     app.execute(finished).expect("landed");
     assert_eq!(heard.try_recv().expect("the purge was tried"), Err(true));
     assert_eq!(workspace.wavs("one.aoto.assets"), 1);
+}
+
+/// 1 番めにオーディオトラックと、シーンが 2 つある曲で、空のスロットへの取り込みを始めるところ。
+fn importing_to_a_slot() -> Scene {
+    let mut scene = Scene::new(Kind::Import, 5_000);
+    let name = || "L".to_owned();
+    for command in [
+        Command::AudioTrackAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::SceneAdd { name: name() },
+        Command::SceneAdd { name: name() },
+    ] {
+        run(&mut scene.app, &dispatch(command));
+    }
+    let path = scene.workspace.at("snare.wav");
+    scene.ask(import_to(path, 1, 2));
+    scene
+}
+
+fn place(scene: usize) -> Command {
+    Command::ClipSetAudio {
+        track: 1.into(),
+        scene: scene.into(),
+        asset: 1.into(),
+        name: Some("first".to_owned()),
+    }
+}
+
+/// 空のスロットへの取り込みは、参照とクリップを、1 つの編集として足す。Undo 1 回で両方が戻り、Redo で両方が、同じ ID で入る。
+#[test]
+fn an_import_to_a_slot_adds_the_reference_and_the_clip_as_one_edit() {
+    let mut scene = importing_to_a_slot();
+    let (_, work) = scene.begin();
+    // 準備のあいだに並びが変わっても、置くのは、頼んだスロット。
+    run(&mut scene.app, &dispatch(EDIT));
+    let edited = run(
+        &mut scene.app,
+        &dispatch(Command::AssetRemove { asset: 2.into() }),
+    );
+    let view = scene.app.execute(work.run()).expect("landed");
+    assert_eq!(view.revision.get(), edited.revision.get() + 1);
+    let asset = view.project.assets.last().expect("an asset");
+    assert_eq!(asset.source.name, "snare.wav");
+    let [first, second] = view.project.tracks[0].clips.as_slice() else {
+        panic!("two scenes");
+    };
+    assert!(first.is_none());
+    let clip = second.as_ref().expect("a clip");
+    assert_eq!(clip.name, "snare.wav");
+    assert!(
+        matches!(&clip.content, ClipContent::Audio(audio) if audio.asset == asset.id),
+        "{clip:?}"
+    );
+    let undone = run(&mut scene.app, &dispatch(Command::Undo));
+    assert_eq!(undone.project, edited.project);
+    let redone = run(&mut scene.app, &dispatch(Command::Redo));
+    assert_eq!(redone.project, view.project);
+}
+
+/// スロットが空でなくなったら、取り込みはそこでやめる。入っているクリップにも、参照にも、触らない。
+#[test]
+fn an_import_never_replaces_what_came_into_its_slot_meanwhile() {
+    let track = || Command::TrackRemove { track: 1.into() };
+    for (command, prepared) in [
+        (place(2), false),
+        (place(2), true),
+        (track(), false),
+        (track(), true),
+    ] {
+        let mut scene = importing_to_a_slot();
+        let (_, work) = scene.begin();
+        let mut work = Some(work);
+        let mut prepare = || work.take().expect("once").run();
+        let ready = prepared.then(&mut prepare);
+        let edited = run(&mut scene.app, &dispatch(command));
+        let job = scene.app.view().job.expect("still there");
+        assert_eq!(job.state, JobState::Cancelling, "すぐに、やめはじめる");
+        let finished = ready.unwrap_or_else(prepare);
+        assert_eq!(why(scene.app.execute(finished)), Stopped::SlotLost);
+        assert_eq!(scene.project(), edited.project);
+        assert_no_leftovers(&tree(&scene.workspace.dir), "slot");
+    }
+}
+
+/// いちど埋まったスロットが、また空になっても、やめた取り込みは入らない。
+#[test]
+fn an_import_does_not_come_back_when_its_slot_is_emptied_again() {
+    let mut scene = importing_to_a_slot();
+    let (_, work) = scene.begin();
+    let finished = work.run();
+    run(&mut scene.app, &dispatch(place(2)));
+    let undone = run(&mut scene.app, &dispatch(Command::Undo));
+    assert_eq!(why(scene.app.execute(finished)), Stopped::SlotLost);
+    assert_eq!(scene.project(), undone.project);
+}
+
+/// 隣のスロットに入ったクリップや、並びの変わったトラックは、取り込みを止めない。
+#[test]
+fn an_import_finds_its_slot_after_other_tracks_and_clips_change() {
+    let mut scene = importing_to_a_slot();
+    let (_, work) = scene.begin();
+    let track = scene.project().tracks[0].id;
+    run(&mut scene.app, &dispatch(place(1)));
+    run(
+        &mut scene.app,
+        &dispatch(Command::TrackRemove { track: 2.into() }),
+    );
+    let view = scene.app.execute(work.run()).expect("landed");
+    let own = view.project.tracks.iter().find(|own| own.id == track);
+    let clips = &own.expect("the track").clips;
+    let names: Vec<_> = clips.iter().flatten().map(|clip| &clip.name).collect();
+    assert_eq!(names, ["first", "snare.wav"]);
+}
+
+/// 置けないスロットへの取り込みは、ファイルを読む前に断る。
+#[test]
+fn an_import_to_a_slot_that_cannot_take_it_reads_nothing() {
+    let mut scene = importing_to_a_slot();
+    run(&mut scene.app, &dispatch(place(2)));
+    let before = scene.app.view();
+    for (track, row) in [(1, 2), (2, 1), (9, 1), (1, 9)] {
+        let path = scene.workspace.at("nowhere.wav");
+        let error = scene.app.execute(&import_to(path, track, row));
+        let error = error.map(|view| view.sequence).expect_err("refused");
+        assert!(matches!(error, Error::Command(_)), "{error}");
+        assert_eq!(scene.app.view().project, before.project);
+        assert!(scene.app.view().job.is_none());
+    }
 }

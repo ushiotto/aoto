@@ -339,7 +339,14 @@ fn job() -> Value {
     open(&mut app, &song);
     let expected = expecting(&app.view());
     let path = place.root.join("music").join("field recording.wav");
-    run(&mut app, &Request::AssetImport { path, expected });
+    run(
+        &mut app,
+        &Request::AssetImport {
+            path,
+            slot: None,
+            expected,
+        },
+    );
     let start = app.view();
     let id = start.job.as_ref().expect("a running job").id;
     let name = id.to_string();
@@ -426,7 +433,14 @@ fn sampler(track: &str, files: &[&str], tuned: &[Command], fate: Fate, budget: u
         place.sounds.push(Identity::of(&bytes));
         std::fs::write(&path, bytes).expect("write");
         let expected = expecting(&app.view());
-        run(&mut app, &Request::AssetImport { path, expected });
+        run(
+            &mut app,
+            &Request::AssetImport {
+                path,
+                slot: None,
+                expected,
+            },
+        );
     }
     let rename = Command::TrackRename {
         track: 1.into(),
