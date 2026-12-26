@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc f57f5cdac6a4d7e008c7e735afa472696736960cf1169c1f443eef9c84fff202 # shrinks to steps = [([[DeviceRemove { track: Position(2), device: Position(2) }]], 1), ([[DeviceRemove { track: Position(2), device: Position(2) }]], 158), ([[DeviceRemove { track: Position(2), device: Position(2) }], [Undo]], 1), ([[DeviceRemove { track: Position(2), device: Position(2) }], [Undo]], 73)], cuts = [1, 1, 1], limit = 0
 cc d725c287265f14f24c64103502c728d227a06ec87bb718ed0d3f9ae6afcd8cc7 # shrinks to edits = [[TrackSetMix { track: Position(2), param: VolumeDb, value: 5.5601597 }], [SendSet { track: Position(2), to: Position(7), level_db: 0.0 }], [SendSetPre { track: Position(2), to: Position(7), pre: true }]]
+cc d8d9a700947e45c80fa26c07186f37dba6a2e30d86fe17477dc5e20017930922
