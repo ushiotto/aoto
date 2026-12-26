@@ -1,0 +1,70 @@
+// 録音の画面を撮る状態: 段階と結果の 1 つずつ、テイクの一覧、入力の設定、パンチの範囲。台本は visual/scripts/dialogs.ts と audio.ts。
+import type { Shot } from "./shots";
+
+/** 録音先: 右の端に足したオーディオトラックの、いちばん下の空のスロット。 */
+const SLOT = { right: 6, down: 6 };
+const LIST = "録ったテイク";
+const at = (
+  script: NonNullable<Shot["dialogs"]>["script"],
+  ...presses: string[]
+): Pick<Shot, "script" | "dialogs"> => ({
+  script: "demo",
+  dialogs: { script, presses, slot: SLOT, shows: null },
+});
+
+export const RECORDING_SHOTS: Shot[] = [
+  { name: "record-ready", shows: "録音の対象にしたトラックの空のスロット: 録音を始めるボタン", ...at("record_ready") },
+  { name: "record-opening", shows: "入力を開いている。macOS の許可を求めることがあると言う", ...at("record_opening") },
+  { name: "record-waiting", shows: "入力が開き、再生を待っている。入力のメーターが出る", ...at("record_waiting") },
+  { name: "record-live", shows: "録っている: 長さ、入力のメーター、スロットのしるし", ...at("record_live") },
+  {
+    name: "record-finishing",
+    shows: "録り終えて、残りを書いている。もう終えるボタンは押せない",
+    ...at("record_finishing"),
+  },
+  {
+    name: "record-placed",
+    shows: "録った音がクリップになった",
+    script: "demo",
+    scrolled: true,
+    dialogs: { script: "record_placed", presses: [], shows: null },
+  },
+  { name: "record-refused", shows: "マイクを使えなかった。どこで許可するかを言う", ...at("record_refused") },
+  { name: "record-kept", shows: "テイクのまま残った: 理由、欠け、無音、取りこぼし", ...at("takes") },
+  {
+    name: "takes",
+    shows: "テイクの一覧: 選んである空のスロットに入れるか、捨てる。読めないテイクもある",
+    script: "demo",
+    dialogs: { script: "takes", presses: [`${LIST}の一覧`], slot: SLOT, shows: LIST },
+  },
+  {
+    name: "takes-discard",
+    shows: "テイクを捨てる前に、名前・時刻・長さを見せて尋ねる",
+    script: "demo",
+    dialogs: {
+      script: "takes",
+      presses: [
+        `${LIST}の一覧`,
+        "Voice › Verse (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) を捨てる",
+      ],
+      slot: SLOT,
+      shows: "このテイクを捨てますか?",
+    },
+  },
+  {
+    name: "preferences-input",
+    shows: "録音に使う入力の設定。4 チャンネルの入力から既定のマイクに替えた: 無いチャンネルは 1 に戻る",
+    script: "demo",
+    preferences: {
+      audio: "input",
+      face: "Input",
+      acts: [{ select: "入力デバイス", option: "既定 (BUILT-IN MICROPHONE)" }],
+    },
+  },
+  {
+    name: "punch",
+    shows: "パンチの範囲の欄 (メトロノームと起動の設定の場所に開く)",
+    script: "transport",
+    opens: "パンチの範囲",
+  },
+];

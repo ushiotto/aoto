@@ -6,7 +6,9 @@ use std::time::Duration;
 use aoto_app::{AudioAsk, Document, InputEnd, Scribe, Scribing, Sound};
 use aoto_core::{Beats, Generation, RecordEdge, SampleFrame, TakeEnd};
 use aoto_engine::meters::{Board, Gauge};
-use aoto_ipc::{AudioRefusal, AudioRefusalReason, AudioReport, SlotRef, StoredTakeState, TakeFate};
+use aoto_ipc::{
+    AudioRefusal, AudioRefusalReason, AudioReport, RecordState, SlotRef, StoredTakeState, TakeFate,
+};
 use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
 };
@@ -226,7 +228,12 @@ impl Studio {
     /// いまの画面から始まる台本。`requests` は、画面が順に送るもの。
     fn script(mut self, requests: &[Request]) -> Value {
         let start = self.app.view();
-        let level = start.recording.is_some().then(|| input_level(TONE));
+        // 入力が開いていて、音が届いているあいだだけ。
+        let level = start
+            .recording
+            .as_ref()
+            .filter(|now| matches!(now.state, RecordState::Waiting | RecordState::Recording))
+            .map(|_| input_level(TONE));
         let steps: Vec<Value> = requests
             .iter()
             .map(|request| step(&mut self.place, &mut self.app, request))
@@ -268,8 +275,7 @@ pub(super) fn settle_takes(list: &mut Value) {
 /// 段階 1 つずつと、結果 1 つずつと、テイクの一覧。名前が `map_` で始まるものは、機能地図用。
 pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let new = |name| Studio::new(name, "Voice", "Verse");
-    let mut ready = new("rec-ready");
-    ready.block = 0;
+    let ready = new("rec-ready");
     let mut opening = new("rec-opening");
     opening.start();
     let mut waiting = new("rec-waiting");

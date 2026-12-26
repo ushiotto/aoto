@@ -54,7 +54,6 @@ export function AudioInput({ audio, setAudio, showTakes }: Props) {
             return true;
           }}
         />
-        <span className="dim">フレーム</span>
       </div>
       <span className="spacer" />
       <OpButton operation="takes_open" title={tooltipOf("takes_open")} onClick={showTakes}>

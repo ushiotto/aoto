@@ -20,6 +20,12 @@ export type { HostId, Lifted, PanelFace, Slot } from "./picked";
 import { recordingAfter, type Heard } from "./recording";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
 
+/** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
+export interface StripFold {
+  folded: boolean;
+  toggle: () => void;
+}
+
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
   line: string;
@@ -207,12 +213,10 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       };
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
-    case "external":
-      return checking(
-        show(working(state, event.view), event.view, { line: requestToCli(event.request), external: true }),
-        event.request,
-        event.view,
-      );
+    case "external": {
+      const last = { line: requestToCli(event.request), external: true };
+      return checking(show(working(state, event.view), event.view, last), event.request, event.view);
+    }
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。
       return show(state, event.view, state.last);

@@ -1,6 +1,8 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
+import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
+import { opensBelow } from "../logic/slots";
 import type { View } from "../types";
 import { TrackPanel } from "./TrackPanel";
 import { PianoRoll } from "./PianoRoll";
@@ -16,16 +18,18 @@ interface Props {
 export function Desk({ view, session, meters }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
+  const fold = useStripFold(opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
-    <div className="desk">
+    <div className={`desk${fold.folded ? " folded" : ""}`}>
       <div className="stage">
         <SessionGrid
           view={view}
           selected={selected}
           lifted={lifted}
           meters={meters}
+          fold={fold}
           panel={chained ? { host: chained.id, face: session.face } : null}
           run={run}
           select={select}

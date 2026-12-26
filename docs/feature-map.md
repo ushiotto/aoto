@@ -8,7 +8,7 @@
 | --- | --- |
 | `header.bar` | Workspace › TopBar |
 | `section.transport` | Workspace › Transport |
-| `section.click-panel` | Workspace › Transport › ClickControls › ClickPanel |
+| `section.click-panel` | Workspace › Transport › PunchControls › ClickControls › ClickPanel |
 | `main.session` | Workspace › Desk › SessionGrid |
 | `section.column` | Workspace › Desk › SessionGrid › TrackColumn |
 | `section.column.scenes` | Workspace › Desk › SessionGrid › SceneColumn |
@@ -16,7 +16,7 @@
 | `section.follow-panel.launch` | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel |
 | `section.chain` | Workspace › Desk › TrackPanel |
 | `section.prefs` | Workspace › Preferences |
-| `footer.status` | Workspace › StatusBar |
+| `footer.status` | Workspace › Footer › StatusBar |
 
 ## 操作
 
@@ -35,16 +35,17 @@
 | Workspace › TopBar › BarButton | button | `+ Scene` | クリック | `scene_add` |
 | Workspace › Transport › PlayButtons | button | `再生` | クリック | `transport_start` |
 | Workspace › Transport › PlayButtons | button | `停止` | クリック | `transport_stop` |
-| Workspace › Transport | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
-| Workspace › Transport | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
-| Workspace › Transport › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
-| Workspace › Transport | button | `ループ` | クリック | `loop_set_enabled` |
-| Workspace › Transport › LoopRange › RangeInputs | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
-| Workspace › Transport › LoopRange › RangeInputs | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
-| Workspace › Transport › ClickControls | button | `メトロノーム` | クリック | `metronome_set_enabled` |
-| Workspace › Transport › ClickControls | button | `メトロノームの設定` | クリック | — (画面の中だけ) |
-| Workspace › Transport › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
-| Workspace › Transport › ClickControls › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
+| Workspace › Transport › Signature | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
+| Workspace › Transport › Signature | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
+| Workspace › Transport › Signature › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
+| Workspace › Transport › LoopControls | button | `ループ` | クリック | `loop_set_enabled` |
+| Workspace › Transport › LoopControls › RangeInputs | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
+| Workspace › Transport › LoopControls › RangeInputs | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
+| Workspace › Transport › PunchControls | button | `パンチの範囲` | クリック | — (画面の中だけ) |
+| Workspace › Transport › PunchControls › ClickControls | button | `メトロノーム` | クリック | `metronome_set_enabled` |
+| Workspace › Transport › PunchControls › ClickControls | button | `メトロノームの設定` | クリック | — (画面の中だけ) |
+| Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
+| Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
 | Workspace › Desk › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
@@ -80,8 +81,9 @@
 | Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
 | Workspace › Desk › SessionGrid › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Return` | クリック | `return_add` |
-| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › AddButton | button | `+ Group` | クリック | `group_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
+| Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › SessionGrid › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
@@ -99,6 +101,7 @@
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
 | Workspace › Desk › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
 | Workspace › Preferences | button | `Audio` | クリック | — (画面の中だけ) |
+| Workspace › Preferences | button | `Input` | クリック | — (画面の中だけ) |
 | Workspace › Preferences | button | `MIDI` | クリック | `midi_status` |
 | Workspace › Preferences | button | `Map` | クリック | `midi_status` |
 | Workspace › Preferences › AudioOutput › Pick | combobox | `出力デバイス` | 選択 | `audio_set` |
@@ -108,8 +111,8 @@
 | Workspace › Preferences › AudioOutput › Pick | combobox | `出力チャンネル` | 選択 | `audio_set` |
 | Workspace › Preferences › AudioOutput | button | `Restart` | クリック | `audio_restart` |
 | Workspace › Preferences | button | `音声の設定を閉じる` | クリック | — (画面の中だけ) |
-| Workspace › StatusBar | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
-| Workspace › StatusBar | button | `音声の設定` | クリック | — (画面の中だけ) |
+| Workspace › Footer › StatusBar | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
+| Workspace › Footer › StatusBar | button | `音声の設定` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | `note_add` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
 | (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |
@@ -132,10 +135,10 @@
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Enter` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
-| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を下げる` | クリック | — (画面の中だけ) |
-| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
-| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |
-| Workspace › Transport › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を上げる` | クリック | `metronome_set_level` |
+| Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を下げる` | クリック | — (画面の中だけ) |
+| Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
+| Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |
+| Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を上げる` | クリック | `metronome_set_level` |
 | Workspace › Preferences › MidiInputs | button | `すべて使う` | クリック | `midi_set` |
 | Workspace › Preferences › MidiInputs | button | `KEYS` | クリック | `midi_set` |
 | Workspace › Preferences › MidiInputs | button | `PADS` | クリック | `midi_set` |
@@ -145,6 +148,12 @@
 | Workspace › Preferences › Mappings › Row › MappingRange › RangeInputs | button | `<mapping> の向きを逆にする` | クリック | `mapping_set_range` |
 | Workspace › Preferences › Mappings › Row | button | `<mapping> の割り当てを消す` | クリック | `mapping_remove` |
 | Workspace › Preferences › Mappings | combobox | `画面に部品のない操作を選ぶ` | 選択 | `midi_learn` |
+| Workspace › Transport › PunchControls › PunchPanel | button | `Punch` | クリック | `punch_set_enabled` |
+| Workspace › Transport › PunchControls › PunchPanel › RangeInputs | textbox | `パンチの始まり` | 入力して Enter | `punch_set` |
+| Workspace › Transport › PunchControls › PunchPanel › RangeInputs | textbox | `パンチの終わり` | 入力して Enter | `punch_set` |
+| Workspace › Preferences › AudioInput › Pick | combobox | `入力デバイス` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioInput › Pick | combobox | `入力チャンネル` | 選択 | `audio_set` |
+| Workspace › Preferences › AudioInput › ValueInput | textbox | `録音のずらし (フレーム)` | 入力して Enter | `audio_set` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
@@ -555,9 +564,17 @@
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
+| Workspace › Desk › PianoRoll › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
+| Workspace › Desk › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
+| Workspace › Desk › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
+| Workspace › Desk › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
+| Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
+| Workspace › Footer › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
+| Workspace › Footer › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › SessionGrid › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
@@ -609,7 +626,15 @@
 | Workspace › Overlays › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
 | Workspace › Overlays › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
 | Workspace › Overlays › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `<track> › <scene> (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `<track> › <scene> (2026-12-24 22:30 · 6.3 秒 · モノラル · クリップにしていない) を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `<track> › <scene> (2026-12-24 21:30 · 4.2 秒 · モノラル · クリップにした) をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `<track> › <scene> (2026-12-24 21:30 · 4.2 秒 · モノラル · クリップにした) を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog › Rows › Discard | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Dialog | button | `閉じる (Esc)` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Ask › Dialog | button | `戻る` | テイクを捨てるときクリック | — (画面の中だけ) |
+| Workspace › Overlays › TakesDialog › Ask › Dialog | button | `捨てる` | テイクを捨てるときクリック | `take_discard` `take_list` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |
-| Workspace › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
-| Workspace › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |
-| Workspace › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |
+| Workspace › Footer › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
+| Workspace › Footer › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |
+| Workspace › Footer › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |

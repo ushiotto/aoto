@@ -145,15 +145,20 @@ impl Studio {
 
     /// 流れのブロックを 1 つ (10 ミリ秒) 進める。
     fn block(&mut self) {
+        self.pump(BLOCK);
+        self.blocks += 1;
+    }
+
+    /// 両方のコールバックを、`frames` フレームで 1 度ずつ。
+    fn pump(&mut self, frames: usize) {
         self.mock
-            .pump_out(BLOCK, Speaker::leaves_at(self.now + OUT));
+            .pump_out(frames, Speaker::leaves_at(self.now + OUT));
         let heard = self.now - IN;
-        let data: Vec<f32> = (0..BLOCK as u64)
+        let data: Vec<f32> = (0..frames as u64)
             .flat_map(|frame| [sound_at(heard + frame * 1_000_000_000 / RATE), -0.5])
             .collect();
         self.mock.hear(&data, Microphone::reached_at(heard));
-        self.now += 10 * MS;
-        self.blocks += 1;
+        self.now += frames as u64 * 1_000_000_000 / RATE;
     }
 
     /// `blocks` ブロック進める。50 ミリ秒ごとに、アプリの刻み。
@@ -939,7 +944,7 @@ fn the_input_meter_measures_the_chosen_channel_and_only_while_the_input_is_open(
     studio.roll(1);
     let meter = input(&studio).expect("a level");
     assert!(near(meter.peak_db[1]), "ステレオ: {meter:?}");
-    assert!(meter.peak_db[0].expect("a level") != half);
+    assert!(!near(meter.peak_db[0]), "{meter:?}");
     studio.mock.input_fault(Fault::DeviceLost);
     studio.state.tick_audio();
     assert_eq!(input(&studio), None, "いなくなった");
@@ -1009,4 +1014,114 @@ fn the_window_is_told_of_every_step_of_a_recording_and_of_nothing_else() {
     );
     // 通し番号は、答えと同じもの: 画面は、どちらが新しいかを決められる。
     assert!(told.is_sorted_by_key(|change| change.sequence));
+    // 長さは、書き終えたあとも戻らない。
+    let lengths = told.iter().filter_map(|change| change.recording.as_ref());
+    assert!(lengths.map(|now| now.frames).is_sorted(), "{told:?}");
+}
+
+/// 録っている途中で OS が許可を取り消したら、届いたところまでの録音になり、理由は許可のこと。
+#[test]
+fn losing_the_permission_while_recording_ends_the_take_and_says_what_to_do() {
+    let mut studio = Studio::recording("revoked");
+    studio.mock.input_fault(Fault::PermissionDenied);
+    let result = studio.finish();
+    assert_eq!(end_of(&result), TakeEnd::InputLost);
+    assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
+    let refusal = result.refusal.expect("refusal");
+    assert_eq!(refusal.reason, AudioRefusalReason::PermissionDenied);
+    assert!(refusal.message.contains("System Settings"));
+    studio.assert_put_away();
+}
+
+/// 録っている入力がいなくなったことも、コールバックが壊れるのを待たずに伝わる (黙った時間から推し量るより、ずっと早い)。
+#[test]
+fn an_input_that_was_lost_ends_the_take_even_if_its_callback_lingers() {
+    let mut studio = Studio::recording("input-lingers");
+    studio.mock.linger(true);
+    studio.mock.input_fault(Fault::DeviceLost);
+    let before = studio.now;
+    let result = studio.finish();
+    assert_eq!(end_of(&result), TakeEnd::InputLost);
+    assert!(studio.now - before < 200 * MS, "{}", studio.now - before);
+    // まだ壊れていないうちは、次を開かない。
+    assert_eq!(
+        studio.refused(&Studio::record(2)),
+        AudioRefusalReason::InputBusy
+    );
+    studio.mock.release();
+    studio.mock.linger(false);
+    studio.assert_put_away();
+}
+
+/// デバイスのバッファが、エンジンの 1 ブロックより長くても、録った音の位置は同じ。分けて鳴らす 2 つめからの頭にも、
+/// それぞれの時刻が付く。
+#[test]
+fn a_buffer_longer_than_a_block_does_not_move_the_take() {
+    let mut studio = Studio::new("long-buffers");
+    studio.start();
+    studio.roll(5);
+    studio.edit(Command::TransportStart);
+    let head = studio.now + OUT;
+    // 200 ミリ秒 (エンジンの 1 ブロックは 4096 フレームまで)。
+    let long = |studio: &mut Studio, count: usize| {
+        for _ in 0..count {
+            studio.pump(9_600);
+            studio.state.tick_audio();
+            studio.write();
+        }
+    };
+    long(&mut studio, 6);
+    studio.stop();
+    long(&mut studio, 20);
+    let result = studio.finish();
+    assert_eq!((result.frames, result.gaps.len()), (2 * RATE, 0));
+    let sound = studio.sound();
+    for (frame, sample) in sound.iter().enumerate().step_by(4_801) {
+        let wanted = sound_at(head + frame as u64 * 1_000_000_000 / RATE);
+        assert!(
+            (sample - wanted).abs() < 3.0 / 131_072.0,
+            "frame {frame}: {sample} {wanted}"
+        );
+    }
+}
+
+/// 録音の側のものを、コールバックは捨てずに返す: 置き場をほかに誰も持っていなくても、解放するのは制御側。
+#[test]
+fn the_callback_hands_its_side_of_a_recording_back_instead_of_dropping_it() {
+    use aoto_engine::exchange::{exchange, Capacity};
+    let (_sender, receiver) = exchange::<aoto_engine::plan::RenderPlan>(Capacity::MIN);
+    let link = std::sync::Arc::new(super::audio::Link::from(None, aoto_ipc::ChannelPair::FIRST));
+    let (mut renderer, mut returned) = super::audio::Renderer::new(
+        receiver,
+        super::live::Hub::default().attach(),
+        48_000,
+        2,
+        link,
+    );
+    let mut buffer = vec![0.0f32; BLOCK * 2];
+    let mut call = || assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut buffer, None, None));
+    let order = aoto_engine::record::RecordOrder {
+        document: aoto_core::Generation::FIRST,
+        starts: 0,
+        seeks: 0,
+        stops: 0,
+        start: aoto_core::Grid::None,
+        stop: aoto_core::Grid::None,
+        punch: None,
+    };
+    let (input, side, reel) = aoto_recording::record(aoto_recording::Format {
+        channels: 1,
+        pick: aoto_recording::Pick { first: 0, count: 1 },
+        input_rate: 48_000,
+        output_rate: 48_000,
+        offset: 0,
+    });
+    // 列の置き場の、最後の持ち主が、コールバックになる。
+    drop((input, reel));
+    let desk = returned.desk().expect("desk");
+    assert!(desk.begin(order, side).is_ok());
+    call();
+    desk.release();
+    call();
+    desk.reclaim();
 }

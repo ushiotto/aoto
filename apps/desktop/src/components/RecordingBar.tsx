@@ -57,6 +57,7 @@ function Result({ result, takes }: { result: TakeResult; takes: TakeActions }) {
       <span className="recording-notes">{notes.join(" · ")}</span>
       <OpButton
         operation="takes_open"
+        aria-label="録ったテイクの一覧"
         title={tooltipOf("takes_open")}
         onClick={() => {
           takes.show(true);

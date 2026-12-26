@@ -71,6 +71,9 @@ const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   quit: "アプリを終えたので、そこで終わりました",
 };
 
+/** 残した理由だけ。アプリの文のうしろに付いている、CLI での入れ方・捨て方は、画面ではボタンがあるので出さない。 */
+const reasonOf = (why: string): string => why.split(/\.? The recording is kept:/u)[0] ?? why;
+
 /** 入力を使えなかった理由と、することの言葉。ここに無い理由は、アプリの文をそのまま出す。 */
 const REFUSALS: Readonly<Partial<Record<AudioRefusalReason, string>>> = {
   permission_denied:
@@ -144,7 +147,7 @@ export function resultText(result: TakeResult): ResultText {
   const notes = [
     refused,
     end,
-    fate.state === "kept" ? `理由: ${fate.why}` : null,
+    fate.state === "kept" ? `理由: ${reasonOf(fate.why)}` : null,
     ...soundNotes(gaps, summary, rate),
     xruns > 0 ? `入力の取りこぼしの知らせ ${xruns} 回` : null,
     // 無音のことは、もう書いた (アプリの文と同じこと)。

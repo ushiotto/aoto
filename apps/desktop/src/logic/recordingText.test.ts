@@ -65,7 +65,7 @@ test("every end that was not asked for has its own words", () => {
 test("a kept take says why and where to go on", () => {
   const { title, notes, troubled } = resultText(
     takeResult({
-      fate: { state: "kept", why: "the slot has a clip" },
+      fate: { state: "kept", why: "the slot has a clip. The recording is kept: `aoto --live take-recover 1.1 …`" },
       gaps: [{ at: 0, frames: 4_800, why: "device" }],
     }),
   );

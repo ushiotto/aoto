@@ -92,7 +92,12 @@ async function openDevice(page: Page, state: Script, index: number) {
  * `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。押すと画面が変わって、ほかの部品を操作できなくなる
  * ものは、`size` を 1 にする (1 つごとに開き直す)。
  */
-const controlSurvey = (id: string, opened: (page: Page) => Promise<void>, selector: string, size = SLICE): Survey => ({
+export const controlSurvey = (
+  id: string,
+  opened: (page: Page) => Promise<void>,
+  selector: string,
+  size = SLICE,
+): Survey => ({
   id,
   size,
   items: async (page) => {
@@ -153,14 +158,14 @@ export function samplerSurveys(state: Script): Survey[] {
 }
 
 /** `dialogs` の台本のオーディオトラックの、いちばん上のクリップか、いちばん下の空のスロットを開く。 */
-const openClip = (state: Script, dialogs: ClipScript, empty: boolean) => async (page: Page) => {
+export const openClip = (state: Script, dialogs: ClipScript, empty: boolean) => async (page: Page) => {
   await open(page, state, { lenient: true, dialogs });
   const slots = page.locator(".column:has(.clip)").last().locator(".clip");
   if (empty) await slots.last().dblclick();
   else await slots.first().click();
   await page.locator(".wave-shape[d^=M], .sample-state button, .sample-picker").first().waitFor({ state: "attached" });
 };
-type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}`>;
+type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}` | "map_record_ready">;
 
 /** オーディオクリップの調査: 起動の設定、波形のハンドルとつまみ、空のスロットに置く音、鳴らせないときにできること。 */
 export function clipSurveys(state: Script): Survey[] {
@@ -169,6 +174,7 @@ export function clipSurveys(state: Script): Survey[] {
     controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS})`),
     controlSurvey("clip-loop", openClip(state, "map_clips", false), "[data-operation=clip_loop]", 1),
     controlSurvey("clip-empty", openClip(state, "map_clips", true), `.sample-picker :is(${CONTROLS})`, 1),
+    controlSurvey("clip-record", openClip(state, "map_clips", true), ".roll-bar button", 1),
     ...STUCK.map((script) => controlSurvey(script, openClip(state, script, false), ".sample-state button", 1)),
   ];
 }

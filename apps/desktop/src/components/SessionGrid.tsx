@@ -4,7 +4,7 @@ import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { activeSlots } from "../logic/launch";
 import { flowOf, isRouted } from "../logic/routing";
-import type { HostId, Lifted, PanelFace, Slot } from "../logic/session";
+import type { HostId, Lifted, PanelFace, Slot, StripFold } from "../logic/session";
 import type { View } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
@@ -15,6 +15,7 @@ interface Props {
   /** ⌘X か ⌘C で持っているクリップ。 */
   lifted: Lifted | null;
   meters: MeterFeed;
+  fold: StripFold;
   /** 右の欄を開いているトラック (かマスター) と、その面。 */
   panel: { host: HostId; face: PanelFace } | null;
   run: (action: Action) => void;
@@ -28,7 +29,7 @@ interface Props {
  * クリップのドラッグは、トラックをまたぐので、ここが持つ。
  * マス目の中を押したら、フォーカスはここに来る (WebKit は、押したボタンにフォーカスを移さない)。
  */
-export function SessionGrid({ view, selected, lifted, meters, panel, run, select, lift, showChain }: Props) {
+export function SessionGrid({ view, selected, lifted, meters, fold, panel, run, select, lift, showChain }: Props) {
   const { project } = view;
   const routed = isRouted(project.tracks);
   const carrying = useCarrying({ project, selected, lifted, run, lift });
@@ -48,6 +49,7 @@ export function SessionGrid({ view, selected, lifted, meters, panel, run, select
             selected={selected}
             carrying={carrying}
             meters={meters}
+            folded={fold.folded}
             face={track.id === panel?.host ? panel.face : null}
             flow={flowOf(project.tracks, track)}
             run={run}
@@ -60,6 +62,7 @@ export function SessionGrid({ view, selected, lifted, meters, panel, run, select
         routed={routed}
         view={view}
         meters={meters}
+        fold={fold}
         chained={panel?.host === "master"}
         run={run}
         showChain={showChain}

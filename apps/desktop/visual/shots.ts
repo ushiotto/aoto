@@ -3,6 +3,7 @@
 import { CARRY_SHOTS } from "./carryShots";
 import { DIALOG_SHOTS } from "./dialogShots";
 import { PANEL_SHOTS } from "./panelShots";
+import { RECORDING_SHOTS } from "./recordingShots";
 import { FOLLOW_SHOT } from "./followShot";
 import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
@@ -35,11 +36,13 @@ export interface Shot {
   saveAs?: true;
   /** 最後に、このスロットのクリップを掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
   carries?: { from: string; to: string };
+  /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
+  seen?: Readonly<Record<string, number>>;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
   /**
    * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
-   * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、左上から矢印で選ぶスロット (起動しないで開く)。
+   * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、先に、左上から矢印で選ぶスロット (起動しないで開く)。
    */
   dialogs?: {
     script: keyof typeof DIALOG_SCRIPTS;
@@ -51,7 +54,12 @@ export interface Shot {
    * 音声の設定の欄を開き、順に操作する。`audio` は音声の台本の名前 (visual/scripts/audio.ts) で、
    * `learning` なら、割り当ての面で「割り当てる」を押しておく (何も送らない)。`acts` の 1 つ 1 つが、その台本の 1 手を送る。
    */
-  preferences?: { audio: keyof typeof AUDIO_SCRIPTS; face?: "MIDI" | "Map"; learning?: true; acts: PreferenceAct[] };
+  preferences?: {
+    audio: keyof typeof AUDIO_SCRIPTS;
+    face?: "MIDI" | "Map" | "Input";
+    learning?: true;
+    acts: PreferenceAct[];
+  };
 }
 
 /** その状態の台本と、音声の台本の手。 */
@@ -73,6 +81,7 @@ export const SHOTS: Shot[] = [
     shows: "クリップを選び、ピアノロールにノートが出ている",
     script: "demo_clip_launch",
     clicks: ["Bass シーン2 Reese A"],
+    seen: { ".roll-bar button": 7, ".roll-bar select": 2, ".roll-grid .note": 8 },
   },
   {
     name: "tracks-playing",
@@ -165,20 +174,6 @@ export const SHOTS: Shot[] = [
     preferences: { audio: "running", face: "MIDI", acts: [] },
   },
   {
-    name: "preferences-map",
-    shows:
-      "音声の設定の、MIDI の割り当ての面: 範囲と、同じつまみが動かすもののしるしが出る。長い一覧は、中でスクロールする",
-    script: "mapped",
-    preferences: { audio: "running", face: "Map", acts: [] },
-  },
-  {
-    name: "preferences-map-learn",
-    shows: "割り当てるあいだ: 選べる部品 (デバイスチェーンのつまみも) に印が付き、画面に部品のない操作は一覧から選ぶ",
-    script: "mapped",
-    chain: { track: "Bass", device: "4 Filter" },
-    preferences: { audio: "running", face: "Map", learning: true, acts: [] },
-  },
-  {
     name: "preferences-changed",
     shows: "サンプルレートを選んだ。下の帯に、同じ意味の CLI の行が出る",
     script: "demo",
@@ -226,4 +221,5 @@ export const SHOTS: Shot[] = [
   ...PANEL_SHOTS,
   ...DIALOG_SHOTS,
   ...SAMPLER_SHOTS,
+  ...RECORDING_SHOTS,
 ];

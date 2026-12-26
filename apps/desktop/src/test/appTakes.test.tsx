@@ -153,7 +153,7 @@ test("a list that cannot be read says why instead of saying there are no takes",
   serve(view({ project: studio(), take: takeResult() }));
   takesBecome({ kind: "job_running", message: "an import is running" });
   await renderApp();
-  fireEvent.click(screen.getByRole("button", { name: "テイク…" }));
+  fireEvent.click(screen.getByRole("button", { name: "録ったテイクの一覧" }));
   await settled();
   expect(dialog().getByRole("alert").textContent).toContain("an import is running");
   expect(dialog().queryByText("テイクはありません")).toBeNull();

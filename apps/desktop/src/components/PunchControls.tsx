@@ -51,7 +51,7 @@ function PunchPanel({ id, punch, signature, run, close }: PanelProps) {
     on: `${beats} ${formatSignature(signature)}`,
   });
   return (
-    <section id={id} className="click-panel" aria-label="パンチの設定" {...target}>
+    <section id={id} className="click-panel punch-panel" aria-label="パンチの設定" {...target}>
       <OpButton
         operation="punch_toggle"
         className={punch.enabled ? "on" : undefined}
