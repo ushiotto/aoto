@@ -51,7 +51,10 @@ fn a_version_16_file_is_a_version_17_file_as_it_is() {
         assert_eq!(old.replacen("\"version\":16", "\"version\":17", 1), new);
         let session = decode(&old).expect("version 16");
         assert_eq!(validate(&session), Ok(()));
-        assert_eq!(encode(&session).expect("encode"), new, "{name}");
+        // あとの版が足す項目は、どちらにも同じように入る。
+        let resaved = |session: &Session| encode(session).expect("encode");
+        let newer = decode(&new).expect("version 17");
+        assert_eq!(resaved(&session), resaved(&newer), "{name}");
     }
 }
 

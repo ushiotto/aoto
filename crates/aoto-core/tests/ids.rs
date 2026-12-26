@@ -185,8 +185,10 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
     if let Command::MappingAdd { target, .. } = original {
         // 通らない先は、ID でも通らない: そのまま返す。
         if let Ok(target) = project.map_target(*target) {
-            json["target"] = serde_json::to_value(target.by_id()).expect("target");
-            replaced += usize::from(json["target"].as_object().is_some_and(|own| own.len() > 1));
+            // もともと ID で指していた先は、書き換えたことにならない。
+            let by_id = serde_json::to_value(target.by_id()).expect("target");
+            replaced += usize::from(json["target"] != by_id);
+            json["target"] = by_id;
         }
     }
     let track = number(&json["track"])
@@ -535,6 +537,26 @@ proptest! {
             );
         }
     }
+}
+
+/// もともと ID で指している割り当ての先は、書き換えない。書き換えた数にも入れない。
+#[test]
+fn the_id_translation_counts_only_what_it_rewrites() {
+    let s = busy_session();
+    let first = s.project().tracks[0].id.get();
+    let mapping_at = |track: Value| {
+        command(json!({
+            "type": "mapping_add",
+            "source": {"input": null, "channel": 16, "control": {"note": 127}},
+            "target": {"type": "track_mix", "track": track, "param": "volume_db"},
+        }))
+    };
+    let (by_position, by_id) = (mapping_at(json!(1)), mapping_at(by_id(first)));
+    assert_eq!(
+        with_ids(&by_position, s.project(), false),
+        (by_id.clone(), 1)
+    );
+    assert_eq!(with_ids(&by_id, s.project(), false), (by_id, 0));
 }
 
 #[test]
