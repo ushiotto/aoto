@@ -39,8 +39,8 @@
 | Workspace › Transport | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
 | Workspace › Transport › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
 | Workspace › Transport | button | `ループ` | クリック | `loop_set_enabled` |
-| Workspace › Transport › LoopRange | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
-| Workspace › Transport › LoopRange | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
+| Workspace › Transport › LoopRange › RangeInputs | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
+| Workspace › Transport › LoopRange › RangeInputs | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
 | Workspace › Transport › ClickControls | button | `メトロノーム` | クリック | `metronome_set_enabled` |
 | Workspace › Transport › ClickControls | button | `メトロノームの設定` | クリック | — (画面の中だけ) |
 | Workspace › Transport › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
@@ -140,9 +140,9 @@
 | Workspace › Preferences › MidiInputs | button | `KEYS` | クリック | `midi_set` |
 | Workspace › Preferences › MidiInputs | button | `PADS` | クリック | `midi_set` |
 | Workspace › Preferences › Mappings | button | `割り当てる` | クリック | — (画面の中だけ) |
-| Workspace › Preferences › Mappings › Row › MappingRange | textbox | `<mapping> の左端の値` | 入力して Enter | `mapping_set_range` |
-| Workspace › Preferences › Mappings › Row › MappingRange | textbox | `<mapping> の右端の値` | 入力して Enter | `mapping_set_range` |
-| Workspace › Preferences › Mappings › Row › MappingRange | button | `<mapping> の向きを逆にする` | クリック | `mapping_set_range` |
+| Workspace › Preferences › Mappings › Row › MappingRange › RangeInputs | textbox | `<mapping> の左端の値` | 入力して Enter | `mapping_set_range` |
+| Workspace › Preferences › Mappings › Row › MappingRange › RangeInputs | textbox | `<mapping> の右端の値` | 入力して Enter | `mapping_set_range` |
+| Workspace › Preferences › Mappings › Row › MappingRange › RangeInputs | button | `<mapping> の向きを逆にする` | クリック | `mapping_set_range` |
 | Workspace › Preferences › Mappings › Row | button | `<mapping> の割り当てを消す` | クリック | `mapping_remove` |
 | Workspace › Preferences › Mappings | combobox | `画面に部品のない操作を選ぶ` | 選択 | `midi_learn` |
 | Workspace › Desk › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
@@ -445,7 +445,7 @@
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 1 Source Gain` | ⌥ クリック | `device_set_param` |
-| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `track_set_sample` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
 | Workspace › Desk › TrackPanel › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SamplePicker › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
@@ -480,7 +480,7 @@
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
 | Workspace › Desk › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
-| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › PianoRoll › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
 | Workspace › Desk › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |

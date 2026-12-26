@@ -205,3 +205,19 @@ test.each(PANELS)("$what does not leave the next Delete to the clip selected in 
   await settled();
   expect(requests().slice(before)).toMatchObject([{ command: { type: "clip_clear", scene: { clip: 60 } } }]);
 });
+
+test("a region that takes over the focus is outlined only once a key is pressed, and is given back afterwards", async () => {
+  const user = await openTwo();
+  act(() => {
+    screen.getByRole("button", { name: "Bass を消す" }).focus();
+  });
+  await bassIsRemoved();
+  const region = document.activeElement;
+  expect(document.querySelector("[data-focus-kept=quiet]")).toBe(region);
+  await user.keyboard("{Shift}");
+  expect(document.querySelector("[data-focus-kept=shown]")).toBe(region);
+  act(() => {
+    screen.getByRole("button", { name: "Drums を消す" }).focus();
+  });
+  expect(document.querySelector("[data-focus-kept]")).toBeNull();
+});

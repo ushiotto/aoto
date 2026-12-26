@@ -6,6 +6,7 @@ import type { KeyState, UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
 import type { Lifted } from "../logic/clipMoves";
 import type { Slot } from "../logic/slots";
+import { showKeptFocus } from "./useFocusKeeper";
 import { KEY_TARGETS } from "./useKeyTarget";
 
 /** キーの操作が動かすもの。どれも、画面のボタンが使うのと同じ口。 */
@@ -74,6 +75,7 @@ export function useKeyboard(wiring: Wiring): void {
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.key === "Alt") KEY_TARGETS.option(true);
+    showKeptFocus();
     const path = seenFrom(event.target instanceof Element ? event.target : null);
     const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
     if (resolved === null) return;

@@ -876,6 +876,16 @@ button:disabled {
   outline-offset: -2px;
 }
 
+/* 消えたもののフォーカスを継いだ区画 (hooks/useFocusKeeper.ts)。キーを押すまでは、枠を描かない。 */
+[data-focus-kept]:focus {
+  outline: none;
+}
+
+[data-focus-kept="shown"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .session.routed {
   flex-basis: calc(var(--session-min-h) + var(--route-h));
 }

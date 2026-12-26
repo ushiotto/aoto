@@ -44,10 +44,34 @@ export function heirOf({ area, path }: Place): HTMLElement | null {
   return null;
 }
 
+/** 継いだ区画の印。使う人が選んだ行き先ではないので、はじめは枠を描かない (`quiet`)。キーを押したら描く (`shown`。src/styles.css)。 */
+const KEPT = "data-focus-kept";
+/** 継ぐあいだだけ、フォーカスを受け取れるようにした区画。 */
+const borrowed = new WeakSet<Element>();
+
 /** 区画にフォーカスを置く。Tab で通る場所は増やさない。 */
 export function focusRegion(region: HTMLElement | null): void {
-  if (region?.hasAttribute("tabindex") === false) region.tabIndex = -1;
-  region?.focus({ preventScroll: true });
+  if (region === null) return;
+  if (!region.hasAttribute("tabindex")) {
+    region.tabIndex = -1;
+    borrowed.add(region);
+  }
+  region.setAttribute(KEPT, "quiet");
+  region.focus({ preventScroll: true });
+}
+
+/** キーを押した: 継いだ区画にフォーカスがあれば、どこにいるかを見せる。 */
+export function showKeptFocus(): void {
+  document.querySelector(`[${KEPT}]`)?.setAttribute(KEPT, "shown");
+}
+
+/** フォーカスが区画から出たら、元に戻す。 */
+function returnRegions(): void {
+  for (const region of document.querySelectorAll(`[${KEPT}]`)) {
+    if (region === document.activeElement) continue;
+    region.removeAttribute(KEPT);
+    if (borrowed.delete(region)) region.removeAttribute("tabindex");
+  }
 }
 
 /**
@@ -59,6 +83,7 @@ export function useFocusKeeper(): void {
   useEffect(() => {
     let last: { element: Element; place: Place } | null = null;
     const remember = () => {
+      returnRegions();
       const element = document.activeElement;
       last = element === null || element === document.body ? null : { element, place: placeOf(element) };
     };
@@ -66,6 +91,7 @@ export function useFocusKeeper(): void {
     const leave = ({ target, relatedTarget }: FocusEvent) => {
       if (relatedTarget !== null) return;
       queueMicrotask(() => {
+        returnRegions();
         if (target !== last?.element || document.activeElement !== document.body) return;
         if (last.element.isConnected && !last.element.matches(":disabled")) last = null;
       });
