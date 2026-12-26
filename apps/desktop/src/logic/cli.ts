@@ -126,7 +126,6 @@ export function requestToCli(request: Request): string {
       // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
       return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
     case "show":
-      return liveLine(request.op, []);
     case "audio_status":
     case "audio_devices":
     case "audio_restart":
