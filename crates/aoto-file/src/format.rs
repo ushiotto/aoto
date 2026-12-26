@@ -188,10 +188,12 @@ fn open(document: Value) -> Result<(u64, Value), FormatError> {
     }
 }
 
-/// `file` (読んだペイロード) と `written` (それを型つきで読んで書き直したもの) で、
-/// オブジェクトの項目が過不足なく一致するか。数は比べない。`written` が文字列なら、`file` も同じ文字列でなければならない:
-/// 種類の名前 (役割、デバイスの種類、変更の `type` など) には、型が同じ値として読む別の書き方 (`{"audio": null}`) があり、
-/// 「その版にない種類」を名前で見る古い版の検査 ([`crate::migrations`]) を、すり抜けてしまう。`at` は、いま見ている場所 (JSON pointer)。
+/// `file` (読んだペイロード) が、`written` (それを型つきで読んで書き直したもの) と同じ書き方か: 項目が過不足なく、値の種類
+/// (オブジェクト・配列・文字列など) が同じで、文字列はそのまま同じ。数と真偽は比べない。`at` は、いま見ている場所 (JSON pointer)。
+///
+/// 1 つの値の書き方を 1 つに決める。serde の型は、別の書き方も同じ値として読む: 種類の名前 (役割、デバイスの種類、変更の `type` など) を
+/// `{"audio": null}`、オブジェクトを、名前のない値の並び。通してしまうと、「その版にない種類」を名前で見る古い版の検査
+/// ([`crate::migrations`]) を、すり抜ける。
 pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Result<(), Refusal> {
     let here = at.len();
     match (file, written) {
@@ -219,9 +221,12 @@ pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Res
             }
             Ok(())
         }
-        (file, Value::String(known)) if file != known => Err(Refusal::Shape(format!(
-            "{at} must be written as {known:?}, not {file}"
+        (Value::Null, Value::Null)
+        | (Value::Bool(_), Value::Bool(_))
+        | (Value::Number(_), Value::Number(_)) => Ok(()),
+        (Value::String(file), Value::String(written)) if file == written => Ok(()),
+        (file, written) => Err(Refusal::Shape(format!(
+            "{at} is {file}, but it must be written as {written}"
         ))),
-        _ => Ok(()),
     }
 }

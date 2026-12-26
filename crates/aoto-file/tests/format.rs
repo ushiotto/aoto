@@ -817,6 +817,89 @@ fn unknown_and_missing_fields_are_refused_in_the_current_version() {
     );
 }
 
+/// `value` の中の、文字列とオブジェクトの場所 (JSON pointer) を、番号を除いて同じ場所の、同じ文字列 (同じ種類のオブジェクト) ごとに 1 つ。
+fn spelled(value: &Value, at: &str, shape: &str, found: &mut BTreeMap<(String, String), String>) {
+    let mut found_here = |what: &str| {
+        let key = (shape.to_owned(), what.to_owned());
+        found.entry(key).or_insert_with(|| at.to_owned());
+    };
+    match value {
+        Value::String(text) => found_here(text),
+        Value::Object(fields) => {
+            let kind = fields.get("type").and_then(Value::as_str);
+            found_here(&format!("object {}", kind.unwrap_or_default()));
+            for (key, value) in fields {
+                let shape = format!("{shape}/{key}");
+                spelled(value, &format!("{at}/{key}"), &shape, found);
+            }
+        }
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                spelled(value, &format!("{at}/{index}"), shape, found);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// `value` の、別の書き方: 名前は、その名前だけを持つオブジェクト。オブジェクトは、値の並び。
+fn respelled(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => fields.values().cloned().collect(),
+        name => json!({ name.as_str().expect("a string"): null }),
+    }
+}
+
+fn assert_refused_when_respelled(file: &Value, at: &str) {
+    let mut other = file.clone();
+    let place = other.pointer_mut(at).expect("place");
+    *place = respelled(place);
+    let opened = decode(&other.to_string());
+    assert!(
+        opened.is_err(),
+        "{at}: {}",
+        file.pointer(at).expect("place")
+    );
+}
+
+/// ファイルの中の名前 (列挙のどの値も) とオブジェクトの書き方は、1 つだけ。型が同じ値として読む別の書き方は、どこにあっても
+/// (履歴の中でも) 断る。
+#[test]
+fn a_name_has_one_spelling_wherever_it_is() {
+    let current = u64::from(CURRENT_VERSION);
+    let mut found = BTreeMap::new();
+    for fixture in fixtures().iter().filter(|one| one.version == current) {
+        let file: Value = serde_json::from_str(&fixture.text).expect("json");
+        assert!(decode(&fixture.text).is_ok());
+        let mut here = BTreeMap::new();
+        spelled(&file["payload"], "/payload", "", &mut here);
+        for (key, at) in here {
+            if !found.contains_key(&key) {
+                assert_refused_when_respelled(&file, &at);
+                found.insert(key, at);
+            }
+        }
+    }
+    // 見本が、種類を持つどの項目も通っていること (いまのプロジェクトと、履歴の両方で)。
+    let covers = |part: &str, field: &str| {
+        let end = format!("/{field}");
+        found
+            .keys()
+            .any(|(shape, _)| shape.starts_with(part) && shape.ends_with(&end))
+    };
+    for (part, fields) in [
+        (
+            "/project",
+            &["role", "kind", "instrument", "quantize", "mode"][..],
+        ),
+        ("/history", &["role", "kind", "type", "param"][..]),
+    ] {
+        for field in fields {
+            assert!(covers(part, field), "{part} {field}: {:?}", found.keys());
+        }
+    }
+}
+
 #[test]
 fn a_field_given_twice_is_refused_at_any_depth() {
     let file = encode(&Session::default()).expect("encode");
@@ -1438,6 +1521,27 @@ fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
 }
 
 proptest::proptest! {
+    /// どのコマンドで作ったプロジェクトでも (どの列挙のどの値も、strategies が作る)、別の書き方は断る。
+    #[test]
+    fn any_project_refuses_another_spelling(
+        commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
+        picks in proptest::collection::vec(proptest::prelude::any::<proptest::sample::Index>(), 6),
+    ) {
+        let mut session = Session::demo();
+        for command in &commands {
+            let _ = session.dispatch(command);
+        }
+        let text = encode(&session).expect("encode");
+        proptest::prop_assert!(decode(&text).is_ok());
+        let file: Value = serde_json::from_str(&text).expect("json");
+        let mut found = BTreeMap::new();
+        spelled(&file["payload"], "/payload", "", &mut found);
+        let places: Vec<_> = found.values().collect();
+        for pick in picks {
+            assert_refused_when_respelled(&file, pick.get(&places));
+        }
+    }
+
     /// ランダムなコマンド列の履歴を版 3 の形 (写しの並び) にして読むと、同じ状態を同じ順にたどれる。
     /// 途中の写しを抜いて、隣どうしがコマンドいくつかぶん違っていても同じ。
     #[test]
