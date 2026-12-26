@@ -16,7 +16,7 @@
 //!  Faults::take (刻みで読む) ◀──────────────────  Faults::record (種類ごとに数えるだけ)
 //!  Desk::begin / stop / release (録音) ─────────▶ 次のコールバックの頭で受け取る
 //!  Desk::reclaim ◀──────────────────────────────  使い終わった録音の側を返す
-//!  Desk::listen / leave (入力を聞く) ───────────▶ 次のコールバックの頭で受け取る。やめるときは、下げきってから返す (Desk::returned)
+//!  Desk::listen (入力を聞く) ───────────────────▶ 次のコールバックの頭で受け取る。通らなくなったら (Watch)、下げきってから返す (Desk::returned)
 //!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
@@ -60,6 +60,7 @@ use aoto_ipc::ChannelPair;
 use aoto_recording::{OutputSide, Speaker};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::consent::{Consent, Watch};
 use crate::live::{Inbox, Moment, CAPACITY};
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
@@ -268,15 +269,13 @@ enum Errand {
     Stop,
     /// 録音は終わった: 持っていれば返す。
     Release,
-    /// この文書のあいだ、入力の音を聞く。
-    Listen(Generation, Ear),
-    /// 下げきってから、聞くのをやめて返す。
-    Leave,
+    /// この番号が通るあいだ、入力の音を聞く。やめる頼みは、ない: 通らなくなったことは、自分で見る ([`Watch`])。
+    Listen(Consent, Ear),
 }
 
-/// 1 度の録音で送る頼みの数 (始める・終える・返す) と、1 度聞くあいだに送る数 (聞く・やめる)。返ってくるまで、次の録音も、次に
-/// 聞くのも始まらないので、列はあふれない。
-const ERRANDS: usize = 5;
+/// 1 度の録音で送る頼みの数 (始める・終える・返す) と、1 度聞くあいだに送る数 (聞く)。終える・返すを送るのは、始めるを送った
+/// 録音だけで、返ってくるまで、次の録音も、次に聞くのも始まらないので、列はあふれない。
+const ERRANDS: usize = 4;
 
 /// 録音とモニターの、制御側の口。流れ 1 つに 1 つ。
 pub struct Desk {
@@ -306,21 +305,16 @@ impl Desk {
         let _ = self.errands.push(Errand::Release);
     }
 
-    /// 文書 `document` のあいだ、入力の音を聞くよう頼む。
+    /// `consent` が通るあいだ、入力の音を聞くよう頼む。通らなくなったら、下げきって返ってくる ([`returned`](Self::returned))。
     ///
     /// # Errors
     ///
     /// 送れなければ、そのまま返す。
-    pub fn listen(&mut self, document: Generation, ear: Ear) -> Result<(), Box<Ear>> {
-        match self.errands.push(Errand::Listen(document, ear)) {
+    pub fn listen(&mut self, consent: Consent, ear: Ear) -> Result<(), Box<Ear>> {
+        match self.errands.push(Errand::Listen(consent, ear)) {
             Err(rtrb::PushError::Full(Errand::Listen(_, ear))) => Err(Box::new(ear)),
             Err(rtrb::PushError::Full(_)) | Ok(()) => Ok(()),
         }
-    }
-
-    /// 聞くのをやめるよう頼む。返ってくるのは、下げきったあと ([`returned`](Self::returned))。
-    pub fn leave(&mut self) {
-        let _ = self.errands.push(Errand::Leave);
     }
 
     /// 聞くのに使っていたものが返ってきていれば、受け取る。
@@ -342,7 +336,9 @@ struct Tap {
     side: Option<OutputSide>,
     back: Producer<OutputSide>,
     /// 聞いているもの。
-    ear: Option<(Generation, Ear)>,
+    ear: Option<(Consent, Ear)>,
+    /// いま通る番号。
+    watch: Watch,
     ears: Producer<Ear>,
 }
 
@@ -354,7 +350,7 @@ impl Tap {
             let held = match errand {
                 Errand::Begin(..) => self.side.is_some(),
                 Errand::Listen(..) => self.ear.is_some(),
-                Errand::Stop | Errand::Release | Errand::Leave => false,
+                Errand::Stop | Errand::Release => false,
             };
             if held {
                 return;
@@ -370,22 +366,24 @@ impl Tap {
                     engine.cancel_recording();
                     self.give_back();
                 }
-                Ok(Errand::Listen(document, ear)) => self.ear = Some((document, ear)),
-                Ok(Errand::Leave) => {
-                    if let Some((_, ear)) = &mut self.ear {
-                        ear.leave();
-                    }
-                }
+                Ok(Errand::Listen(consent, ear)) => self.ear = Some((consent, ear)),
                 Err(_) => return,
             }
         }
     }
 
+    /// 聞いてよいかを、いま見る。よくなければ、下げ始める。
+    fn mind(&mut self) {
+        if let Some((_, ear)) = self.ear.as_mut().filter(|(it, _)| !self.watch.allows(*it)) {
+            ear.leave();
+        }
+    }
+
     /// 聞き終えて、下がりきっていたら返す。
     fn let_go(&mut self) {
-        if let Some((document, ear)) = self.ear.take_if(|(_, ear)| ear.has_left()) {
+        if let Some((consent, ear)) = self.ear.take_if(|(_, ear)| ear.has_left()) {
             if let Err(rtrb::PushError::Full(ear)) = self.ears.push(ear) {
-                self.ear = Some((document, ear));
+                self.ear = Some((consent, ear));
             }
         }
     }
@@ -411,7 +409,7 @@ impl Tap {
     }
 
     /// 頼みと、返す枠を作る。
-    fn new() -> (Self, Desk) {
+    fn new(watch: Watch) -> (Self, Desk) {
         let (errands, received) = RingBuffer::new(ERRANDS);
         let (back, sides) = RingBuffer::new(1);
         let (ears, left) = RingBuffer::new(1);
@@ -420,6 +418,7 @@ impl Tap {
             side: None,
             back,
             ear: None,
+            watch,
             ears,
         };
         let desk = Desk {
@@ -506,13 +505,14 @@ impl Renderer {
         sample_rate: u32,
         channels: usize,
         link: Arc<Link>,
+        watch: Watch,
     ) -> (Self, Returned) {
         let mut engine = Engine::new(sample_rate);
         if let Some(start) = &link.start {
             engine.resume(start);
         }
         let (back, taker) = handback();
-        let (tap, desk) = Tap::new();
+        let (tap, desk) = Tap::new(watch);
         let renderer = Self {
             core: Some(Core {
                 receiver,
@@ -589,6 +589,7 @@ impl Renderer {
         let left = usize::from(self.link.left.load(Ordering::Relaxed));
         let plan = core.receiver.latest();
         core.tap.obey(&mut core.engine);
+        core.tap.mind();
         // 弾いた音は、ここで 1 度だけ受け取る。計画がなければ鳴らせないので、列に残しておく。
         core.events.clear();
         if plan.is_some() {
@@ -626,9 +627,9 @@ impl Renderer {
             start += frames;
             // 聞くのは、頼まれた文書を鳴らしているあいだだけ: 別の文書に替わったコールバックから、1 フレームも出さない。
             let heard = match (&mut core.tap.ear, core.heard.get_mut(..frames)) {
-                (Some((document, ear)), Some(heard)) => {
+                (Some((consent, ear)), Some(heard)) => {
                     ear.read(heard);
-                    (*document == plan.generation()).then_some(&*heard)
+                    (consent.document() == plan.generation()).then_some(&*heard)
                 }
                 _ => None,
             };

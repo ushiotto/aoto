@@ -107,3 +107,18 @@ fn a_file_that_monitors_an_instrument_track_is_refused() {
         "{error}"
     );
 }
+
+/// 知らない設定は、`off` に読み替えずに断る。ないのも同じ。
+#[test]
+fn an_unknown_or_a_missing_setting_is_refused() {
+    let text = fixture("v23-monitor.aoto");
+    for (from, to) in [
+        ("\"monitor\":\"auto\"", "\"monitor\":\"always\""),
+        ("\"monitor\":\"auto\"", "\"monitor\":true"),
+        (",\"monitor\":\"auto\"", ""),
+    ] {
+        let broken = text.replacen(from, to, 1);
+        assert_ne!(broken, text);
+        assert!(decode(&broken).is_err(), "{from} -> {to}");
+    }
+}

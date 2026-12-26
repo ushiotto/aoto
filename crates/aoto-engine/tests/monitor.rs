@@ -236,3 +236,68 @@ fn the_strip_and_the_chain_of_the_track_apply() {
         "a low cut takes away a constant: {cut:?}"
     );
 }
+
+/// 聞いている音も、グループ・センド・ソロを通る。入力を渡さない書き出しには、どの設定でも、1 ビットも入らない。
+#[test]
+fn what_is_heard_goes_through_groups_sends_and_solo_but_never_into_an_export() {
+    let heard = vec![[0.25; 2]; 2_000];
+    let end = |session: &Session| {
+        let out = listen(&mut Engine::new(RATE), &plan(session), &heard, &[256]);
+        out[3_998]
+    };
+    let mut session = audio();
+    let track = 1.into();
+    run(
+        &mut session,
+        &[
+            set(1, Monitor::In),
+            Command::GroupAdd {
+                name: "Bus".to_owned(),
+            },
+            Command::ReturnAdd {
+                name: "Back".to_owned(),
+            },
+            Command::AudioTrackAdd {
+                name: "Other".to_owned(),
+            },
+        ],
+    );
+    assert_eq!(end(&session), 0.25);
+    run(
+        &mut session,
+        &[Command::SendSet {
+            track,
+            to: 3.into(),
+            level_db: 0.0,
+        }],
+    );
+    assert!((end(&session) - 0.5).abs() < 1e-6);
+    run(
+        &mut session,
+        &[
+            Command::TrackSetOutput {
+                track,
+                group: Some(2.into()),
+            },
+            Command::TrackSetMute {
+                track: 2.into(),
+                muted: true,
+            },
+        ],
+    );
+    assert!(
+        (end(&session) - 0.25).abs() < 1e-6,
+        "グループを消すと、センドだけ"
+    );
+    run(
+        &mut session,
+        &[Command::TrackSetSolo {
+            track: 4.into(),
+            soloed: true,
+        }],
+    );
+    assert_eq!(end(&session), 0.0, "ほかのトラックのソロで消える");
+    let mut out = vec![1.0; 4_000];
+    Engine::new(RATE).render(&plan(&session), &mut out);
+    assert!(is_silent(&out));
+}

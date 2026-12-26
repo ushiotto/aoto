@@ -17,7 +17,7 @@ export const RECORDING = [
     "monitor_listen",
     "入力の音を、スピーカーで聞き始める・やめる",
     ["monitor_listen"],
-    "aoto --live monitor-listen <true|false>",
+    "aoto --live monitor-listen <true|false> [--turn N]",
   ),
   request("takes_open", "録ったテイクの一覧を読む", ["take_list"], "aoto --live take-list"),
   request(

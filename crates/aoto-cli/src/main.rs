@@ -433,6 +433,10 @@ enum Action {
     MonitorListen {
         #[arg(action = clap::ArgAction::Set)]
         listening: bool,
+        /// 聞き始めるときに要る: audio-status の "monitoring" の "turn"。--expected-document (show の "document") も要る。
+        /// どちらかがいまと違えば、断る (遅れて届いた依頼で、マイクの音を出さない)。やめるときは要らない
+        #[arg(long, value_name = "N")]
+        turn: Option<u32>,
     },
     /// (--live のみ) 次に動かしたつまみ・パッドを、TARGET に割り当てる (mapping-add として足される。Undo できる)。
     /// 待っているあいだは midi-status の "learning" に TARGET が出る。機器がなくても、midi-send で覚えさせられる:
@@ -1010,8 +1014,9 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
         Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
-        Action::MonitorListen { listening } => Request::MonitorListen {
+        Action::MonitorListen { listening, turn } => Request::MonitorListen {
             listening: *listening,
+            turn: *turn,
             expected,
         },
         Action::MidiLearn { target, only } => Request::MidiLearn {
@@ -1541,7 +1546,7 @@ mod tests {
                 "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
                 "stream": null, "xruns": 0, "retry": null,
                 "events": [{ "serial": 2, "kind": "reverted" }], "warnings": [],
-                "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0 }
+                "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0, "turn": 0 }
             }
         }))
         .expect("a report");

@@ -11,12 +11,32 @@ const said = (state: MonitorState, monitor: Monitor = "in", numbers: Partial<Omi
   monitorText(song(monitor), audioStatus({ monitoring: monitoring(state, numbers) }));
 const failed = (reason: AudioRefusalReason) => said({ state: "failed", refusal: { reason, message: "the raw words" } });
 
-test("the ask names the document that was seen, and nothing else", () => {
-  expect(listenRequest({ document: "00000000000000a1.0" }, true)).toEqual({
-    op: "monitor_listen",
-    listening: true,
-    expected_document: "00000000000000a1.0",
-  });
+test("the ask to begin names the document and the turn that were seen; the ask to stop needs only the document", () => {
+  const seen = { document: "00000000000000a1.0" };
+  const start = { op: "monitor_listen", listening: true, turn: 4, expected_document: seen.document };
+  expect(listenRequest(seen, { turn: 4 }, true)).toEqual(start);
+  const stop = { op: "monitor_listen", listening: false, expected_document: seen.document };
+  expect(listenRequest(seen, { turn: 4 }, false)).toEqual(stop);
+});
+
+test("every state that can open the input warns about howling", () => {
+  const refusal = { reason: "permission_denied", message: "the raw words" } as const;
+  const states: MonitorState[] = [
+    { state: "off" },
+    { state: "failed", refusal },
+    { state: "opening" },
+    { state: "idle" },
+  ];
+  for (const state of states) expect(said(state)?.detail).toContain("ヘッドホン");
+});
+
+test("many long names do not push the warning away", () => {
+  const strips = { ...strip, monitor: "in" } as const;
+  const named = (id: number) =>
+    track({ id, name: "とても長い名前のトラック".repeat(5), role: "audio", devices: [], strip: strips });
+  const text = monitorText(project({ tracks: [1, 2, 3, 4].map((id) => named(id)) }), audioStatus());
+  expect(text?.detail).toContain("ほか 2 本");
+  expect(text?.detail.length).toBeLessThan(110);
 });
 
 test("nothing is said while no track wants to hear the input", () => {
@@ -62,7 +82,7 @@ test("every reason that an input can be lost for says what to do; an unknown one
   const details = reasons.map((reason) => String(failed(reason)?.detail));
   expect(new Set(details).size).toBe(reasons.length);
   expect(details.filter((detail) => detail.includes("the raw words"))).toEqual([]);
-  expect(failed("devices_unavailable")?.detail).toBe("the raw words");
+  expect(failed("devices_unavailable")?.detail).toContain("the raw words");
   expect(failed("input_lost")).toMatchObject({ listen: true, look: "troubled" });
 });
 

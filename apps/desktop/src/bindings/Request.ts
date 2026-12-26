@@ -142,7 +142,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "monitor_listen", listening: boolean, 
+expected_revision?: Revision, } | { "op": "monitor_listen", listening: boolean, turn?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

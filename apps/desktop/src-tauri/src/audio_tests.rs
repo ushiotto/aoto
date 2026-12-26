@@ -2332,9 +2332,14 @@ fn heard_input(devices: Vec<AudioDevice>) -> Rig {
         track: track.tracks.len().into(),
         monitor: aoto_core::Monitor::In,
     });
+    let document = handle(&rig.state, &Request::Show).expect("show").document;
     rig.ask(&Request::MonitorListen {
         listening: true,
-        expected: Expected::NOTHING,
+        turn: Some(0),
+        expected: Expected {
+            document: Some(document),
+            ..Expected::NOTHING
+        },
     })
     .expect("listen");
     for block in 100..150u64 {
@@ -2355,6 +2360,7 @@ fn heard_input(devices: Vec<AudioDevice>) -> Rig {
 fn leave_input(rig: &Rig) {
     let request = Request::MonitorListen {
         listening: false,
+        turn: None,
         expected: Expected::NOTHING,
     };
     rig.ask(&request).expect("leave");

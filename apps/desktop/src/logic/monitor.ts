@@ -9,10 +9,18 @@ import type { ListenRequest } from "./request";
 export const MONITORS: readonly Monitor[] = ["off", "auto", "in"];
 export const MONITOR_NAMES: Readonly<Record<Monitor, string>> = { off: "Off", auto: "Auto", in: "In" };
 
-/** 入力の音を聞き始める・やめる。前提は、見ていた文書だけ: 続けて編集していても、だれかが編集していても、すぐ止められる。 */
-export const listenRequest = ({ document }: Pick<View, "document">, listening: boolean): ListenRequest => ({
+/**
+ * 入力の音を聞き始める・やめる。前提は、見ていた文書だけ: 続けて編集していても、だれかが編集していても、すぐ止められる。
+ * 聞き始めるときは、見ていた番号も添える: 遅れて届いた依頼が、やめたあと・入力を失ったあとに、また聞き始めることはない。
+ */
+export const listenRequest = (
+  { document }: Pick<View, "document">,
+  { turn }: Pick<Monitoring, "turn">,
+  listening: boolean,
+): ListenRequest => ({
   op: "monitor_listen",
   listening,
+  ...(listening ? { turn } : {}),
   expected_document: document,
 });
 
@@ -42,6 +50,12 @@ const TROUBLES: Readonly<Partial<Record<AudioRefusalReason, string>>> = {
 const listeners = ({ tracks }: Project): string[] =>
   tracks.filter((track) => hearsInput(track) && track.strip.monitor !== "off").map(({ name }) => name);
 
+/** 名前の列。長い名前や、たくさんのトラックで、注意が画面の外へ押し出されないよう、短くする。 */
+function namesText(names: readonly string[]): string {
+  const short = names.slice(0, 2).map((name) => (name.length > 16 ? `${name.slice(0, 15)}…` : name));
+  return `${short.join("、")}${names.length > 2 ? ` ほか ${names.length - 2} 本` : ""}`;
+}
+
 /** 遅れと、途切れ・捨てた回数。動き続けるので、帯の文とは別に出す (文の中だと、変わるたびに読み上げられる)。 */
 export function qualityText({ state, latency_ms: latency, underruns, overruns }: Monitoring): string {
   if (state !== "on") return "";
@@ -62,27 +76,34 @@ export function monitorText(project: Project, status: AudioStatus | null): Monit
   switch (monitoring.state) {
     case "off":
       if (names.length === 0) return null;
-      return { title: "入力は聞いていません", detail: lines(names.join("、"), HOWL), listen: true, look: "idle" };
+      return { title: "入力は聞いていません", detail: lines(namesText(names), HOWL), listen: true, look: "idle" };
     case "failed": {
       // 聞くトラックが無くなったら、直すこともない。
       if (names.length === 0) return null;
       const { reason, message } = monitoring.refusal;
-      return { title: "入力を聞けません", detail: TROUBLES[reason] ?? message, listen: true, look: "troubled" };
+      return {
+        title: "入力を聞けません",
+        detail: lines(TROUBLES[reason] ?? message, HOWL),
+        listen: true,
+        look: "troubled",
+      };
     }
     case "opening":
       return {
         title: "入力を開いています",
-        detail: "macOS がマイクの使用を尋ねていたら、許可してください",
+        detail: lines("macOS がマイクの使用を尋ねていたら、許可してください", HOWL),
         listen: false,
         look: "idle",
       };
     case "idle":
       return {
         title: "聞くトラックを待っています",
-        detail:
+        detail: lines(
           names.length === 0
             ? "トラックの Mon を Auto か In にすると聞こえます"
             : "Auto のトラックは、録音の対象 (R) にすると聞こえます",
+          HOWL,
+        ),
         listen: false,
         look: "idle",
       };

@@ -62,12 +62,13 @@ fn arguments(request: &Request) -> Vec<String> {
             .collect(),
         Request::MonitorListen {
             listening,
+            turn,
             expected,
-        } => with(
-            expected,
-            &None,
-            vec!["monitor-listen".to_owned(), listening.to_string()],
-        ),
+        } => {
+            let turn = turn.map(|turn| format!("--turn={turn}"));
+            let words = ["monitor-listen".to_owned(), listening.to_string()];
+            with(expected, &None, words.into_iter().chain(turn).collect())
+        }
         Request::MidiLearn {
             target,
             only,
@@ -717,7 +718,8 @@ impl aoto_app::Sound for FakeAudio {
                 self.midi = inputs.clone();
             }
             aoto_app::AudioAsk::Restart => self.serial += 1,
-            aoto_app::AudioAsk::Listen(listening) => self.listening = listening,
+            aoto_app::AudioAsk::Listen { .. } => self.listening = true,
+            aoto_app::AudioAsk::Quiet => self.listening = false,
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
                 if change.is_empty() {
@@ -1802,10 +1804,20 @@ fn table() -> Vec<(Request, bool)> {
         (Request::midi_learn(None), true),
         (
             Request::MonitorListen {
-                listening: true,
+                listening: false,
+                turn: None,
                 expected: Expected::NOTHING,
             },
             true,
+        ),
+        // 何を見て頼んだかのない「聞き始める」は、通さない。
+        (
+            Request::MonitorListen {
+                listening: true,
+                turn: Some(0),
+                expected: Expected::NOTHING,
+            },
+            false,
         ),
         (
             Request::MidiLearn {

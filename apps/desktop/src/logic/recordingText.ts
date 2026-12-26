@@ -73,8 +73,8 @@ const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   quit: "アプリを終えたので、そこで終わりました",
 };
 
-/** クリップにできなかった理由。文は種類から作る: アプリの文 (英語。CLI での入れ方・捨て方も) は、ほかの失敗のときだけ出す。 */
-function keptText({ reason, track, scene, why }: Kept): string {
+/** クリップにできなかった理由。文は種類から作る: アプリの文 (英語。CLI での入れ方・捨て方も) は出さない。 */
+function keptText({ reason, track, scene }: Kept): string {
   switch (reason) {
     case "slot_taken":
       return `${track} › ${scene} には、もうほかのクリップがあります`;
@@ -89,7 +89,7 @@ function keptText({ reason, track, scene, why }: Kept): string {
     case "cancelled":
       return "クリップにするのを、途中でやめました";
     case "failed":
-      return why;
+      return "音声ファイルをプロジェクトに取り込めませんでした。ディスクの空きと、保存先に書き込めるかを確かめてください";
     default:
       return reason satisfies never;
   }

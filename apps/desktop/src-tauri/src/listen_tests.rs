@@ -7,19 +7,24 @@ use super::*;
 
 const SILENCE: [f32; 2] = [0.0; 2];
 
-/// 聞き始める・やめる依頼。
-fn ask(listening: bool) -> Request {
-    Request::MonitorListen {
-        listening,
-        expected: ANY,
-    }
-}
-
 impl Studio {
+    /// 聞き始める・やめる依頼。いまの文書と、いまの番号を見て送る。
+    pub(super) fn ask(&self, listening: bool) -> Request {
+        let view = self.run(&Request::AudioStatus);
+        Request::MonitorListen {
+            listening,
+            turn: Some(view.audio.expect("audio").status.monitoring.turn),
+            expected: Expected {
+                document: Some(view.document),
+                ..ANY
+            },
+        }
+    }
+
     /// 聞いている途中で終わるテストの片づけ。アプリは、終わるまで持ち主を壊さないが、テストでは、コールバックより先に壊れる。
     pub(super) fn leave_the_input(&mut self) {
         if self.mock.input().is_some() && self.monitoring() != Monitoring::default() {
-            self.run(&ask(false));
+            self.run(&self.ask(false));
             self.heard(20);
         }
     }
@@ -33,7 +38,12 @@ impl Studio {
 
     fn monitoring(&self) -> Monitoring {
         let view = self.run(&Request::AudioStatus);
-        view.audio.expect("audio").status.monitoring
+        let monitoring = view.audio.expect("audio").status.monitoring;
+        Monitoring {
+            // 番号は、頼むたびに進む ([`Studio::ask`] が見る)。
+            turn: 0,
+            ..monitoring
+        }
     }
 
     /// `blocks` ブロック進めて、スピーカーに出たものを返す。
@@ -55,7 +65,7 @@ impl Studio {
     fn listening(name: &str, monitor: Monitor) -> Self {
         let mut studio = Self::new(name);
         studio.monitor(monitor);
-        studio.run(&ask(true));
+        studio.run(&studio.ask(true));
         studio.heard(50);
         assert_eq!(studio.monitoring().state, MonitorState::On);
         studio
@@ -134,7 +144,7 @@ fn asked_for_it_is_heard_bit_for_bit_and_closes_when_no_longer_wanted() {
     let mut studio = Studio::new("asked");
     studio.monitor(Monitor::In);
     assert_eq!(studio.monitoring().state, MonitorState::Off);
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     assert_eq!(studio.monitoring().state, MonitorState::Opening);
     studio.heard(50);
     let monitoring = studio.monitoring();
@@ -155,10 +165,10 @@ fn asked_for_it_is_heard_bit_for_bit_and_closes_when_no_longer_wanted() {
     let told = u64::from(monitoring.latency_ms.expect("latency"));
     assert!(told * 48 >= late && told * 48 <= late + 96, "{told} {late}");
     // もう 1 度頼んでも、何も起きない。
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     assert!(is_the_microphone(&studio.heard(10)));
     assert_eq!(studio.opened(), 1);
-    studio.run(&ask(false));
+    studio.run(&studio.ask(false));
     let fading = studio.heard(10);
     let steps = fading
         .windows(2)
@@ -195,7 +205,7 @@ fn another_document_never_hears_the_microphone() {
             expected: ANY,
         });
         assert!(is_silent(&studio.heard(30)));
-        studio.run(&ask(true));
+        studio.run(&studio.ask(true));
         studio.heard(50);
         assert!(is_the_microphone(&studio.heard(5)));
     }
@@ -211,6 +221,7 @@ fn an_ask_for_another_document_is_refused() {
     studio.run(&Request::New { expected: ANY });
     let request = Request::MonitorListen {
         listening: true,
+        turn: Some(0),
         expected: Expected {
             document: Some(old),
             ..ANY
@@ -252,30 +263,103 @@ fn auto_follows_the_arm_button_within_what_was_asked() {
     studio.assert_put_away();
 }
 
-/// 録った音は、聞いていてもいなくても、1 ビットも違わない。
+/// 録った音は、聞いていてもいなくても、途中で切り替えても、位置の補正や欠けがあっても、1 ビットも違わない。
 #[test]
 fn what_is_recorded_is_the_same_whether_it_is_heard_or_not() {
-    let take = |name: &str, monitor, listening| {
+    // 録っているあいだに切り替えるもの: 10 ブロックごとに 1 つ。
+    fn switch(studio: &Studio, round: usize) {
+        match round % 5 {
+            0 => drop(studio.run(&studio.ask(true))),
+            1 => studio.monitor(Monitor::Auto),
+            2 => drop(studio.run(&studio.ask(false))),
+            3 => studio.monitor(Monitor::In),
+            _ => studio.monitor(Monitor::Off),
+        }
+    }
+    let take = |name: &str, monitor, listening, switching: bool, offset: i32, missed: bool| {
+        let mut studio = Studio::new(name);
+        studio.set_input(InputChange {
+            offset_frames: Some(offset),
+            ..InputChange::default()
+        });
+        studio.monitor(monitor);
+        studio.run(&studio.ask(listening));
+        studio.heard(50);
+        studio.start();
+        studio.roll(10);
+        studio.edit(Command::TransportStart);
+        for round in 0..10 {
+            studio.roll(10);
+            if switching {
+                switch(&studio, round);
+            }
+            if missed && round == 5 {
+                // 入力の 1 ブロックが、届かなかった。
+                studio.now += BLOCK as u64 * 1_000_000_000 / RATE;
+                studio
+                    .mock
+                    .pump_out(BLOCK, Speaker::leaves_at(studio.now - 10 * MS + OUT));
+            }
+        }
+        studio.stop();
+        let result = studio.finish();
+        assert!(matches!(result.fate, TakeFate::Placed { .. }));
+        assert_eq!(result.gaps.is_empty(), !missed, "{:?}", result.gaps);
+        (result.frames, result.gaps, studio.sound())
+    };
+    for (offset, missed) in [(0, false), (480, false), (-300, true)] {
+        let plain = take("bits-plain", Monitor::Off, false, false, offset, missed);
+        assert!(plain.0 > RATE);
+        for (monitor, listening, switching) in [
+            (Monitor::Off, true, false),
+            (Monitor::Auto, true, false),
+            (Monitor::In, true, false),
+            (Monitor::In, false, false),
+            (Monitor::In, true, true),
+        ] {
+            let heard = take("bits", monitor, listening, switching, offset, missed);
+            assert!(heard == plain, "{monitor} {listening} {switching} {offset}");
+        }
+    }
+}
+
+/// 聞きながら録ったまま終えたテイクも、聞かずに録ったものと、記録に同じ長さと欠けが残る。
+#[test]
+fn a_take_left_behind_is_the_same_whether_it_was_heard_or_not() {
+    let left = |name: &str, monitor| {
         let mut studio = Studio::new(name);
         studio.monitor(monitor);
-        studio.run(&ask(listening));
+        studio.run(&studio.ask(true));
         studio.heard(50);
         studio.start();
         studio.roll(10);
         studio.edit(Command::TransportStart);
         studio.roll(100);
-        studio.stop();
+        // 別の文書を開くと、テイクだけが残る。
+        studio.run(&Request::New { expected: ANY });
         let result = studio.finish();
-        assert!(matches!(result.fate, TakeFate::Placed { .. }));
-        assert_eq!(result.gaps, []);
-        (result.frames, studio.sound())
+        assert!(matches!(result.fate, TakeFate::Kept { .. }), "{result:?}");
+        let takes = studio.takes();
+        assert_eq!(takes.len(), 1);
+        // 残った音の、ファイルそのまま (いちばん大きいもの)。
+        let mut folders = vec![studio.dir.join("recovery")];
+        let mut sounds = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).expect("dir") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    sounds.push(std::fs::read(path).expect("read"));
+                }
+            }
+        }
+        let sound = sounds.into_iter().max_by_key(Vec::len).expect("a sound");
+        assert!(sound.len() as u64 >= RATE * 4);
+        (takes[0].frames, takes[0].gaps.clone(), sound)
     };
-    let plain = take("bits-plain", Monitor::Off, false);
-    assert!(plain.0 > RATE);
-    assert_eq!(take("bits-off", Monitor::Off, true), plain);
-    assert_eq!(take("bits-auto", Monitor::Auto, true), plain);
-    assert_eq!(take("bits-in", Monitor::In, true), plain);
-    assert_eq!(take("bits-unasked", Monitor::In, false), plain);
+    let same = left("left-in", Monitor::In) == left("left-off", Monitor::Off);
+    assert!(same, "音か、記録が違う");
 }
 
 /// 聞きながら録り始めても、録り終えても、入力は開き直さず、聞こえている音は途切れない。
@@ -305,15 +389,15 @@ fn a_take_begins_and_ends_inside_what_is_heard() {
     studio.roll(10);
     studio.edit(Command::TransportStart);
     studio.roll(50);
-    studio.run(&ask(false));
+    studio.run(&studio.ask(false));
     studio.roll(50);
     assert_eq!(studio.state(), Some(RecordState::Recording));
     assert!(is_silent(&studio.heard(5)));
     // また聞き始めても、同じ入力。
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     studio.roll(20);
     assert_eq!(studio.monitoring().state, MonitorState::On);
-    studio.run(&ask(false));
+    studio.run(&studio.ask(false));
     studio.stop();
     let result = studio.finish();
     assert_eq!(result.gaps, []);
@@ -327,7 +411,7 @@ fn listening_that_began_during_a_take_goes_on_after_it() {
     let mut studio = Studio::recording("during");
     studio.monitor(Monitor::In);
     assert!(is_silent(&studio.heard(20)));
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     studio.heard(50);
     assert!(is_the_microphone(&studio.heard(10)));
     studio.stop();
@@ -354,7 +438,7 @@ fn a_lost_input_stays_quiet_until_it_is_asked_for_again() {
         );
         assert!(is_silent(&studio.heard(100)));
         assert_eq!((studio.opened(), studio.mock.input()), (1, None));
-        studio.run(&ask(true));
+        studio.run(&studio.ask(true));
         studio.heard(50);
         assert!(is_the_microphone(&studio.heard(5)));
         assert_eq!(studio.opened(), 2);
@@ -381,7 +465,7 @@ fn a_denied_microphone_is_not_asked_for_again_by_itself() {
     let mut studio = Studio::new("denied-listening");
     studio.monitor(Monitor::In);
     studio.mock.ask_for_permission();
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     assert!(is_silent(&studio.heard(100)));
     assert_eq!(studio.monitoring().state, MonitorState::Opening);
     studio.mock.answer(false);
@@ -404,9 +488,9 @@ fn giving_up_while_macos_asks_leaves_nothing_open() {
     let mut studio = Studio::new("gave-up-listening");
     studio.monitor(Monitor::In);
     studio.mock.ask_for_permission();
-    studio.run(&ask(true));
+    studio.run(&studio.ask(true));
     studio.heard(10);
-    studio.run(&ask(false));
+    studio.run(&studio.ask(false));
     studio.heard(10);
     studio.mock.answer(true);
     assert!(is_silent(&studio.heard(50)));
@@ -453,7 +537,7 @@ fn an_output_that_lingers_does_not_hold_what_is_heard() {
     studio.heard(60);
     assert_eq!(studio.monitoring().state, MonitorState::On);
     assert!(is_the_microphone(&studio.heard(5)));
-    studio.run(&ask(false));
+    studio.run(&studio.ask(false));
     studio.assert_put_away();
 }
 
@@ -478,6 +562,46 @@ fn changing_the_input_reopens_what_is_heard() {
     assert_eq!(used.sample_rate, 44_100);
     assert_eq!(studio.monitoring().state, MonitorState::On);
     assert!(!is_silent(&studio.heard(5)));
+    // 録るチャンネルを替えても開き直して、そのチャンネルを聞く (2 番めは、いつも −0.5)。
+    studio.set_input(InputChange {
+        channels: Some("2".parse().expect("channels")),
+        ..InputChange::default()
+    });
+    studio.heard(60);
+    assert_eq!(studio.opened(), 3);
+    assert!(studio.heard(5).iter().all(|it| (it[0] + 0.5).abs() < 1e-3));
+}
+
+/// 録音が終わるのと同時に入力の設定を替えても、録音は片づき、聞くのは新しい入力で続く。
+#[test]
+fn an_input_changed_as_a_take_ends_loses_neither_the_take_nor_the_listening() {
+    for late in 0..6 {
+        let mut studio = Studio::listening("raced", Monitor::In);
+        studio.start();
+        studio.roll(10);
+        studio.edit(Command::TransportStart);
+        studio.roll(50);
+        studio.edit(Command::TransportStop);
+        studio.roll(late);
+        let change = Request::audio_set(AudioChange {
+            input: InputChange {
+                channels: Some("2".parse().expect("channels")),
+                ..InputChange::default()
+            },
+            ..AudioChange::default()
+        });
+        // 録っているあいだは断られてよい。終わったら通る。
+        let changed = handle(&studio.state, &change).is_ok();
+        let result = studio.finish();
+        assert!(!matches!(result.fate, TakeFate::Nothing), "{result:?}");
+        if !changed {
+            studio.run(&change);
+        }
+        studio.heard(60);
+        assert_eq!(studio.monitoring().state, MonitorState::On, "{late}");
+        studio.run(&studio.ask(false));
+        studio.assert_put_away();
+    }
 }
 
 /// 音の出口がなければ、頼まれた時点で断る。使える入力がないときも同じ。どちらも、何も開かず、頼まれなかったことになる。
@@ -486,12 +610,18 @@ fn listening_needs_an_output_and_an_input() {
     let mut studio = Studio::new("nothing-to-hear");
     studio.monitor(Monitor::In);
     studio.mock.unplug_input("mock:mic");
-    assert_eq!(studio.refused(&ask(true)), AudioRefusalReason::NoDevice);
+    assert_eq!(
+        studio.refused(&studio.ask(true)),
+        AudioRefusalReason::NoDevice
+    );
     studio.mock.plug_input("mock:mic", 2, 48_000);
     studio.mock.fail_opens(100);
     studio.mock.fault(Fault::DeviceLost);
     studio.heard(5);
-    assert_eq!(studio.refused(&ask(true)), AudioRefusalReason::NotPlaying);
+    assert_eq!(
+        studio.refused(&studio.ask(true)),
+        AudioRefusalReason::NotPlaying
+    );
     assert_eq!(studio.monitoring(), Monitoring::default());
     assert_eq!(studio.opened(), 0);
 }

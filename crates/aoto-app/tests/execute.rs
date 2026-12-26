@@ -331,7 +331,8 @@ impl FakeAudio {
             AudioAsk::Status
             | AudioAsk::Devices
             | AudioAsk::Meters
-            | AudioAsk::Listen(_)
+            | AudioAsk::Listen { .. }
+            | AudioAsk::Quiet
             | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn { .. }) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {

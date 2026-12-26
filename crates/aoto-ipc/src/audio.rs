@@ -611,6 +611,8 @@ pub struct Monitoring {
     pub underruns: u32,
     /// 聞き始めてから、音がたまりすぎて、捨てた回数。
     pub overruns: u32,
+    /// 頼まれるか、取り消されるたびに進む番号。聞き始めるよう頼むときに添える (`monitor_listen` の `turn`)。
+    pub turn: u32,
 }
 
 /// [`Monitoring`] の、いま。
@@ -722,6 +724,9 @@ pub enum AudioRefusalReason {
     /// 音声の依頼に、文書の前提 (`expected_document` / `expected_revision`) が付いていた。音声の設定は文書の外に
     /// あるので、前提にできない (黙って読み飛ばさない)。
     Precondition,
+    /// `monitor_listen` で聞き始める依頼に、文書 (`expected_document`) と番号 (`turn`) がないか、番号が古い: 頼んだあとで、聞くのを
+    /// やめたか、入力を失った。遅れて届いた依頼で、マイクの音を出さないため。
+    StaleListen,
 }
 
 /// 音声の依頼を断った。何も変わっていない (設定も、設定ファイルも。動いていた流れは、動いたまま)。
@@ -742,6 +747,20 @@ impl AudioRefusal {
             message: "audio and MIDI are not part of a document: send audio_* / midi_* \
                       without expected_document and expected_revision"
                 .to_owned(),
+        }
+    }
+
+    /// 聞き始める依頼が、いまの状態を見て送られたものではない。`turn` は、いまの番号 (分かれば)。
+    #[must_use]
+    pub fn stale_listen(turn: Option<u32>) -> Self {
+        let now = turn.map_or_else(String::new, |turn| format!(" (it is {turn} now)"));
+        Self {
+            reason: AudioRefusalReason::StaleListen,
+            message: format!(
+                "starting to hear the input needs --expected-document (\"document\" of show) and \
+                 --turn (\"monitoring\".\"turn\" of audio-status){now}, so that a request that arrives \
+                 late cannot open the microphone: read them again, then ask again"
+            ),
         }
     }
 

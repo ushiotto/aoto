@@ -86,7 +86,7 @@ export const FOLLOW: FollowAction = {
 };
 
 /** 聞いていないときの、遅れと回数。 */
-const NOTHING_LOST = { latency_ms: null, underruns: 0, overruns: 0 } satisfies Omit<Monitoring, "state">;
+const NOTHING_LOST = { latency_ms: null, underruns: 0, overruns: 0, turn: 0 } satisfies Omit<Monitoring, "state">;
 
 /** 入力の音を聞いているかの状態。`numbers` は、違うところだけ。 */
 export const monitoring = (state: MonitorState, numbers: Partial<Omit<Monitoring, "state">> = {}): Monitoring => ({

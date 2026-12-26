@@ -16,4 +16,8 @@ underruns: number,
 /**
  * 聞き始めてから、音がたまりすぎて、捨てた回数。
  */
-overruns: number, } & ({ "state": "off" } | { "state": "idle" } | { "state": "opening" } | { "state": "on" } | { "state": "failed", refusal: AudioRefusal, });
+overruns: number, 
+/**
+ * 頼まれるか、取り消されるたびに進む番号。聞き始めるよう頼むときに添える (`monitor_listen` の `turn`)。
+ */
+turn: number, } & ({ "state": "off" } | { "state": "idle" } | { "state": "opening" } | { "state": "on" } | { "state": "failed", refusal: AudioRefusal, });

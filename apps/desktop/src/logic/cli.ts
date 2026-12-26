@@ -71,6 +71,9 @@ function optionWords(expected: Expected, gesture?: string): string[] {
   ];
 }
 
+/** 聞き始めるときに見ていた番号。無ければ空。 */
+const turnWords = (turn: number | undefined): string[] => (turn === undefined ? [] : [`--turn ${turn}`]);
+
 /** 取り込んだ音を置くスロットの書き方。無ければ空。 */
 const slotWords = (slot: SlotRef | undefined): string[] =>
   slot === undefined ? [] : ["--track", argument(slot.track), "--scene", argument(slot.scene)];
@@ -192,7 +195,7 @@ export function requestToCli(request: Request): string {
         optionWords(request),
       );
     case "monitor_listen":
-      return liveLine("monitor-listen", [String(request.listening)], optionWords(request));
+      return liveLine("monitor-listen", [String(request.listening)], optionWords(request), turnWords(request.turn));
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":

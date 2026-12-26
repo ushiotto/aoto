@@ -60,7 +60,7 @@
 //!   出している音は止まらない (次の録音から効く)。出力の流れを止める・開き直すと、録音はそこで終わる: 曲の位置を決める時計が、
 //!   そこで途切れる。入力がいなくなっても、出力には触らない。
 //! - **入力の音をスピーカーに出すのは、頼まれた文書のあいだだけ** ([`Controller::listen`])。頼まれたことを覚えているのは、ここ
-//!   ([`Controller`] の `listening`) だけで、ファイルにも設定にも書かない: 起動したあと・文書を開いたあとは、いつも「頼まれていない」。
+//!   ([`Controller`] の `consents`) だけで、ファイルにも設定にも書かない: 起動したあと・文書を開いたあとは、いつも「頼まれていない」。
 //!   トラックに保存してある `auto`・`in` は、頼まれたあとに、どこで聞くかを決めるだけ。入力を使えなくなったときも、頼まれていない
 //!   ところへ戻る (つなぎ直したマイクが、誰も見ていないところで鳴り出さない)。
 //! - **設定ファイルに書くのは、`App` の錠の外** ([`Controller::take_unsaved`] / [`Controller::saved`]。`main.rs` の
@@ -98,7 +98,8 @@ use aoto_recording::{Husk, Reel};
 
 use crate::audio::{Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
-use crate::audio_input::{self, Inputs, Listening, Wish};
+use crate::audio_input::{self, Inputs, Wish};
+use crate::consent::Consents;
 use crate::deck::Deck;
 use crate::live::Hub;
 use crate::midi;
@@ -349,6 +350,7 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         | AudioRefusalReason::PermissionDenied
         | AudioRefusalReason::InputLost
         | AudioRefusalReason::Precondition
+        | AudioRefusalReason::StaleListen
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
 }
@@ -478,10 +480,8 @@ pub struct Controller {
     retired: Vec<Retired>,
     /// 入力 (録音とモニター)。
     inputs: Inputs,
-    /// 入力の音を聞くよう頼まれた文書。
-    listening: Option<Generation>,
-    /// 聞くのをやめた理由と、そのときの文書。頼み直されるか、別の文書になるまで残る。
-    deaf: Option<(Generation, AudioRefusal)>,
+    /// 入力の音をスピーカーに出してよいか ([`crate::consent`])。
+    consents: Consents,
     /// 最後に知らせた、聞いているかの状態。
     told_monitoring: Monitoring,
     /// 最後に送った計画の遅れ (フレーム)。
@@ -537,8 +537,7 @@ impl Controller {
             stopping: None,
             retired: Vec::new(),
             inputs: Inputs::default(),
-            listening: None,
-            deaf: None,
+            consents: Consents::default(),
             told_monitoring: Monitoring::default(),
             ahead: 0,
             close_wait: CLOSE_WAIT,
@@ -616,16 +615,17 @@ impl Controller {
 
     /// 入力の音を聞いているか。
     fn monitoring(&self) -> Monitoring {
-        let state = match (&self.deaf, self.listening, self.inputs.listening()) {
-            (Some((_, refusal)), _, _) => MonitorState::Failed {
+        let consent = self.consents.now();
+        let state = match (self.consents.lost(), consent) {
+            (Some(refusal), _) => MonitorState::Failed {
                 refusal: refusal.clone(),
             },
-            (None, None, _) => MonitorState::Off,
-            (None, Some(_), Listening::Closed) => MonitorState::Idle,
-            (None, Some(_), Listening::Opening) => MonitorState::Opening,
-            (None, Some(_), Listening::Open) => MonitorState::On,
+            (None, None) => MonitorState::Off,
+            (None, Some(_)) if !self.inputs.is_wanted() => MonitorState::Idle,
+            (None, Some(consent)) if self.inputs.is_heard(consent) => MonitorState::On,
+            (None, Some(_)) => MonitorState::Opening,
         };
-        let dial = (self.inputs.dial()).filter(|_| self.listening.is_some());
+        let dial = self.inputs.dial().filter(|_| consent.is_some());
         let latency = dial.filter(|_| state == MonitorState::On);
         let latency = latency.and_then(|dial| {
             let ahead = u64::from(self.ahead) * 1_000_000 / u64::from(self.rate().hz());
@@ -638,6 +638,7 @@ impl Controller {
             latency_ms: latency,
             underruns: dial.map_or(0, Dial::underruns),
             overruns: dial.map_or(0, Dial::overruns),
+            turn: self.consents.turn(),
         }
     }
 
@@ -660,26 +661,28 @@ impl Controller {
         }
     }
 
-    /// 入力の音を、`document` のあいだ聞く・やめる。もう聞いていれば、何も変えない。
+    /// 入力の音を、`document` のあいだ聞く。`turn` は、頼んだ人が見ていた番号。もう聞いていれば、何も変えない。
     ///
     /// # Errors
     ///
     /// 出力の流れが動いていないか、入力を決められない。何も変えていない (マイクも開いていない)。
-    fn listen(&mut self, listening: bool, document: &Document) -> Result<(), AudioRefusal> {
-        if listening {
-            if self.live.is_none() {
-                return Err(refusal(
-                    AudioRefusalReason::NotPlaying,
-                    "the audio output is not running, so there is nothing to hear the input \
-                     through: see audio-status, then audio-restart"
-                        .to_owned(),
-                ));
-            }
-            let devices = audio_input::list(&mut *self.backend)?;
-            audio_input::resolve(&self.settings.input, &devices)?;
+    fn listen(&mut self, turn: u32, document: &Document) -> Result<(), AudioRefusal> {
+        // 届いていて、まだ読んでいない「入力を失った」を、先に読む: 失う前の番号の依頼を通さない。
+        self.tend_input(document);
+        if turn != self.consents.turn() {
+            return Err(AudioRefusal::stale_listen(Some(self.consents.turn())));
         }
-        self.listening = listening.then(|| document.generation());
-        self.deaf = None;
+        if self.live.is_none() {
+            return Err(refusal(
+                AudioRefusalReason::NotPlaying,
+                "the audio output is not running, so there is nothing to hear the input \
+                 through: see audio-status, then audio-restart"
+                    .to_owned(),
+            ));
+        }
+        let devices = audio_input::list(&mut *self.backend)?;
+        audio_input::resolve(&self.settings.input, &devices)?;
+        self.consents.give(document.generation());
         self.tend_input(document);
         Ok(())
     }
@@ -892,7 +895,11 @@ impl Controller {
                     self.reconfigure(wanted, document)?
                 });
             }
-            AudioAsk::Listen(listening) => self.listen(listening, document)?,
+            AudioAsk::Listen { turn } => self.listen(turn, document)?,
+            AudioAsk::Quiet => {
+                self.consents.withdraw();
+                self.tend_input(document);
+            }
             AudioAsk::Restart => {
                 self.launched = true;
                 self.restart(document, AudioEventKind::Restarted);
@@ -942,7 +949,7 @@ impl Controller {
             output_rate: rate,
             document: document.generation(),
         };
-        self.inputs.start(&mut *self.backend, wish)
+        (self.inputs).start(&mut *self.backend, &mut self.consents, wish)
     }
 
     /// 録音を、次の境で終えるよう頼む。
@@ -960,7 +967,7 @@ impl Controller {
             .live
             .as_mut()
             .and_then(|live| live.wire.returned.desk());
-        self.inputs.end(desk, husk)
+        self.inputs.end(&mut self.consents, desk, husk)
     }
 
     /// 録音の入力の世話 ([`Inputs::tend`])。
@@ -971,8 +978,7 @@ impl Controller {
             progress.is_some_and(|progress| progress.rolling)
         });
         // 別の文書になったら、頼まれていないところへ戻る。
-        self.listening = (self.listening).filter(|asked| *asked == document.generation());
-        drop((self.deaf).take_if(|(asked, _)| *asked != document.generation()));
+        self.consents.keep_to(document.generation());
         let rate = live.as_ref().map(|live| live.resolved.config.sample_rate);
         let desk = live.and_then(|live| live.wire.returned.desk());
         let mut strips = document
@@ -981,20 +987,21 @@ impl Controller {
             .tracks
             .iter()
             .map(|it| it.strip);
-        let wanted =
-            self.listening.is_some() && strips.any(|strip| strip.monitor.listens(strip.armed));
-        let wish = rate.filter(|_| wanted).map(|output_rate| Wish {
+        let wanted = strips.any(|strip| strip.monitor.listens(strip.armed));
+        let source = rate.filter(|_| wanted).map(|output_rate| Wish {
             settings: &self.settings.input,
             output_rate,
             document: document.generation(),
         });
-        let heard = (self.inputs).tend(&mut *self.backend, desk, (document, rolling), wish);
-        if let Err(trouble) = heard {
-            // 録音が使っていただけなら、録音の結果が言う。
-            if self.listening.take().is_some() {
-                self.deaf = Some((document.generation(), trouble));
-            }
-        }
+        let heard = self.consents.now().zip(source);
+        let consents = &mut self.consents;
+        (self.inputs).tend(
+            &mut *self.backend,
+            consents,
+            desk,
+            (document, rolling),
+            heard,
+        );
         self.tell_monitoring();
     }
 
@@ -1378,6 +1385,7 @@ impl Controller {
             config.sample_rate,
             usize::from(config.channels),
             Arc::clone(&link),
+            self.consents.watch(),
         );
         let (course, stamp) = (Course::of(&plan), plan.stamp());
         // 最初のコールバックから鳴るよう、開く前に渡しておく。

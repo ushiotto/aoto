@@ -294,9 +294,11 @@
   {
     "request": {
       "op": "monitor_listen",
-      "listening": true
+      "listening": true,
+      "turn": 3,
+      "expected_document": "9f3c2a1b00e4d571.0"
     },
-    "line": "aoto --live monitor-listen true"
+    "line": "aoto --live monitor-listen --turn 3 true --expected-document 9f3c2a1b00e4d571.0"
   },
   {
     "request": {

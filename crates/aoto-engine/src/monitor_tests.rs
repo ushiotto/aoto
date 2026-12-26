@@ -137,10 +137,60 @@ fn on_one_clock_every_value_arrives_untouched_and_in_order() {
             (0, 0),
             "{blocks:?}"
         );
-        // 列の中の遅れは、2 つのブロックと 2 ms、補間の窓の半分まで。
+        // 列の中の遅れは、2 つのブロックと 3 ms、補間の窓の半分まで。
         let latency = start as u64 - first;
-        let most = (blocks[0] + blocks[1] + 98 + 24 + blocks[0].max(blocks[1])) as u64;
+        let most = (blocks[0] + blocks[1] + 148 + 24 + blocks[0].max(blocks[1])) as u64;
         assert!(latency <= most, "{blocks:?}: {latency} > {most}");
+    }
+}
+
+/// 数だけで回した 1 時間: 列に残った、いちばん多い数と、速さを変えていた割合。
+struct Hour {
+    most: usize,
+    bent: f64,
+}
+
+/// 音は計算せず、列の数え方と速さだけを 1 時間ぶん回す。`jitter` は、入力が 1 回ごとに遅れうる、いちばん長いフレーム数。
+fn an_hour(drift: f64, blocks: [usize; 2], jitter: u64) -> Hour {
+    let mut pace = Pace::new(RATE, RATE);
+    let (rate, mut stored, mut fraction) = (48_000.0 * (1.0 + drift), 0usize, 0u64);
+    let (mut heard, mut played) = (0u64, 0u64);
+    let (mut random, mut late) = (1u64, 0);
+    let mut playing = false;
+    let (mut least, mut most) = (usize::MAX, 0);
+    let mut bent = 0u64;
+    while played < 3_600 * 48_000 {
+        if heard as f64 / rate * 48_000.0 + late as f64 <= played as f64 {
+            stored += blocks[0];
+            heard += blocks[0] as u64;
+            random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            late = (random >> 32) % (jitter + 1);
+            continue;
+        }
+        pace.taken = pace.taken.max(blocks[1]);
+        if !playing && stored >= pace.wanted(blocks[0]) {
+            stored = pace.wanted(blocks[0]);
+            pace.start();
+            playing = true;
+        }
+        if playing {
+            let end = fraction + pace.step() * blocks[1] as u64;
+            let need = (end >> 32) as usize;
+            assert!(stored > need, "{drift} {blocks:?}: ran dry at {played}");
+            stored -= need;
+            fraction = end % ONE;
+            (least, most) = (least.min(stored), most.max(stored));
+            pace.watch(stored, blocks[1], blocks[0]);
+            bent += u64::from(pace.step() != ONE) * blocks[1] as u64;
+            assert!(!pace.is_glutted(stored, blocks[0]));
+        }
+        played += blocks[1] as u64;
+    }
+    // 下げきるぶん (1 ms と、補間が先に読むぶん) が、いつも残っている。
+    assert!(least >= 50, "{drift} {blocks:?}: only {least} left");
+    Hour {
+        most,
+        bent: bent as f64 / played as f64,
     }
 }
 
@@ -155,47 +205,27 @@ fn an_hour_of_drift_neither_drains_nor_fills_the_ring() {
         (1_000e-6, [480, 512]),
         (-1_000e-6, [480, 512]),
     ] {
-        let mut pace = Pace::new(RATE, RATE);
-        let (rate, mut stored, mut fraction) = (48_000.0 * (1.0 + drift), 0usize, 0u64);
-        let (mut heard, mut played) = (0u64, 0u64);
-        let mut playing = false;
-        let (mut least, mut most) = (usize::MAX, 0);
-        let mut bent = 0u64;
-        while played < 3_600 * 48_000 {
-            if heard as f64 / rate <= played as f64 / 48_000.0 {
-                stored += blocks[0];
-                heard += blocks[0] as u64;
-                continue;
-            }
-            pace.taken = pace.taken.max(blocks[1]);
-            if !playing && stored >= pace.wanted(blocks[0]) {
-                stored = pace.wanted(blocks[0]);
-                pace.start();
-                playing = true;
-            }
-            if playing {
-                let end = fraction + pace.step() * blocks[1] as u64;
-                let need = (end >> 32) as usize;
-                assert!(stored > need, "ran dry at {played}");
-                stored -= need;
-                fraction = end % ONE;
-                (least, most) = (least.min(stored), most.max(stored));
-                pace.watch(stored, blocks[1], blocks[0]);
-                bent += u64::from(pace.step() != ONE) * blocks[1] as u64;
-                assert!(!pace.is_glutted(stored, blocks[0]));
-            }
-            played += blocks[1] as u64;
-        }
-        assert!(least >= 49, "{drift} {blocks:?}: only {least} left");
-        let bound = pace.margin + blocks[0] + 2 * blocks[0].max(blocks[1]);
-        assert!(most <= bound, "{drift} {blocks:?}: {most} > {bound}");
+        let hour = an_hour(drift, blocks, 0);
+        let margin = Pace::new(RATE, RATE).margin;
+        let bound = margin + blocks[0] + 2 * blocks[0].max(blocks[1]);
+        assert!(hour.most <= bound, "{drift} {blocks:?}: {}", hour.most);
         // 直した量は、ずれた量とつり合う: ずっと速さを変えているのではない。
-        let share = bent as f64 / played as f64;
         let wanted = drift.abs() * 500.0;
         assert!(
-            (share - wanted).abs() < 0.05,
-            "{drift} {blocks:?}: {share} of the time"
+            (hour.bent - wanted).abs() < 0.05,
+            "{drift} {blocks:?}: {} of the time",
+            hour.bent
         );
+    }
+}
+
+/// 1 時間、時計がずれ、入力が 1 回ごとに 0〜20 フレーム遅れて届いても、1 度も途切れない。
+#[test]
+fn an_hour_of_jitter_and_drift_never_drops_out() {
+    for blocks in [[512, 128], [128, 128], [128, 512], [480, 512], [441, 512]] {
+        for ppm in [-1_000, -300, -50, 0, 50, 300, 1_000] {
+            an_hour(f64::from(ppm) * 1e-6, blocks, 20);
+        }
     }
 }
 
@@ -324,10 +354,13 @@ fn the_chosen_channels_arrive_without_values_that_are_not_numbers() {
             count,
             ..shape(RATE, RATE)
         });
-        let data: Vec<f32> = [9.0, 0.25, 0.5, f32::NAN].repeat(256);
         let mut out = vec![[0.0; 2]; 256];
-        for _ in 0..8 {
-            feed.fill(&data, 0);
+        for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]
+            .iter()
+            .cycle()
+            .take(9)
+        {
+            feed.fill(&[9.0, 0.25, 0.5, *broken].repeat(256), 0);
             ear.begin(256, None);
             ear.read(&mut out);
         }
@@ -340,6 +373,13 @@ fn the_chosen_channels_arrive_without_values_that_are_not_numbers() {
 /// 遅れは、両方のデバイスの時刻から測ったもの: 音が、本当に遅れているだけの長さ。
 #[test]
 fn the_latency_is_the_time_the_sound_took() {
+    // 列の外 (デバイスの中) の遅れが、25 ms と、200 ms。
+    for outside in [1_180, 9_600] {
+        a_latency_is_told(outside);
+    }
+}
+
+fn a_latency_is_told(outside: u64) {
     let (mut feed, mut ear, dial) = monitor(shape(RATE, RATE));
     let mut out = Vec::new();
     let nanos = |frame: u64| frame * 1_000_000_000 / u64::from(RATE);
@@ -350,15 +390,96 @@ fn the_latency_is_the_time_the_sound_took() {
             .flat_map(|n| if n == 4_800 { [1.0; 2] } else { [0.0; 2] })
             .collect();
         feed.fill(&data, nanos(round * 480));
-        // 出力の頭は、届いてから 480 + 700 フレームあとに、スピーカーから出る。
-        ear.begin(480, Some(nanos(round * 480 + 1_180)));
+        // 出力の頭は、届いてから `outside` フレームあとに、スピーカーから出る。
+        ear.begin(480, Some(nanos(round * 480 + outside)));
         let mut block = vec![[0.0; 2]; 480];
         ear.read(&mut block);
         out.extend(block);
     }
     let came = out.iter().position(|it| it[0] > 0.5).expect("heard") as u64;
-    let took = nanos(came + 1_180 - 4_800);
+    let took = nanos(came + outside - 4_800);
     let said = dial.latency().expect("known").as_nanos() as u64;
     assert!(said.abs_diff(took) < 2_000, "said {said}, took {took}");
     assert_eq!(monitor(shape(RATE, RATE)).2.latency(), None);
+}
+
+/// 誰も読んでいないあいだにたまった音は、鳴らさない。初めて読むときも、やめてから、また聞くときも。
+#[test]
+fn what_came_while_nobody_listened_is_never_played() {
+    let mut bench = Bench::new(shape(RATE, RATE), |n| {
+        // 途中の 10,000 フレームだけが鳴る。
+        let loud = (n < 10_000) || (30_000..40_000).contains(&n);
+        [if loud { 1.0 } else { 0.0 }; 2]
+    });
+    let silent = |out: &[Frame]| out.iter().all(|it| *it == [0.0; 2]);
+    for _ in 0..40 {
+        bench.hear(250);
+    }
+    bench.run(0.2, [48_000.0; 2], [250, 250]);
+    assert!(silent(&bench.out));
+    assert_eq!(bench.ear.voice, Voice::Playing);
+    bench.ear.leave();
+    bench.run(0.1, [48_000.0; 2], [250, 250]);
+    assert!(bench.ear.has_left());
+    while bench.sent < 40_000 {
+        bench.hear(250);
+    }
+    bench.ear.stay();
+    bench.run(0.2, [48_000.0; 2], [250, 250]);
+    assert!(silent(&bench.out));
+    assert_eq!(bench.ear.voice, Voice::Playing);
+}
+
+/// 入力の側がなくなったら、頼まれなくても、残っているぶんで下げて、やめる。途切れたとは数えない。
+#[test]
+fn an_input_that_is_gone_is_faded_out_and_left() {
+    let mut bench = Bench::new(shape(RATE, RATE), |_| [1.0; 2]);
+    bench.run(0.2, [48_000.0; 2], [256, 256]);
+    let Bench {
+        feed,
+        mut ear,
+        mut out,
+        dial,
+        ..
+    } = bench;
+    drop(feed);
+    assert!(!ear.has_left());
+    let heard = out.len();
+    let mut block = vec![[9.0; 2]; 256];
+    ear.begin(256, None);
+    ear.read(&mut block);
+    out.extend(block);
+    assert!(ear.has_left());
+    assert!(out[heard][0] > 0.9, "いきなり黙らない");
+    let steps = out.windows(2).map(|it| (it[1][0] - it[0][0]).abs());
+    assert!(steps.fold(0.0, f64::max) <= 2.0 / 48.0);
+    assert_eq!((dial.underruns(), dial.overruns()), (0, 0));
+}
+
+/// 途中でブロックの長さが替わっても、つながったまま、途切れるのは多くても 1 度で、そのあとは続く。
+#[test]
+fn blocks_that_change_their_length_never_click() {
+    let mut bench = Bench::new(shape(RATE, RATE), |_| [1.0; 2]);
+    let changes = [
+        [128, 512],
+        [1_024, 64],
+        [64, 1_024],
+        [480, 512],
+        [4_096, 1],
+        [256, 256],
+    ];
+    for (change, blocks) in (1..).zip(changes) {
+        bench.calls = [0; 2];
+        bench.run(1.0, [48_000.0; 2], blocks);
+        assert!(
+            bench.dial.underruns() + bench.dial.overruns() <= change,
+            "{blocks:?}"
+        );
+        let last = &bench.out[bench.out.len() - 4_800..];
+        assert!(
+            last.iter().all(|it| (it[0] - 1.0).abs() < 1e-6),
+            "{blocks:?}"
+        );
+    }
+    assert!(bench.steepest() <= 2.0 / 48.0, "{}", bench.steepest());
 }

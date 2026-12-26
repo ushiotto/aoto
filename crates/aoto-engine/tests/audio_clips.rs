@@ -1543,3 +1543,74 @@ fn auto_gives_way_to_a_clip_of_the_track_and_in_adds_to_it() {
         assert!((stopped - 0.5).abs() < 1e-6, "{monitor}: {stopped}");
     }
 }
+
+/// `auto` が替わるのは、クリップが鳴り出す・止まる境界のフレームちょうどで、ブロックの切り方によらない: 起動を待つあいだ、
+/// カウントインのあいだは聞こえ、ほかの録音待ちのトラックには響かない。録音のパンチはクリップを鳴らさないので、変わらない。
+#[test]
+fn auto_changes_exactly_on_the_boundaries_of_the_clip() {
+    const BAR: usize = 2 * SR as usize;
+    // 門が動ききるまで (5 ミリ秒)。
+    const RAMP: usize = 240;
+    let armed = |track: usize| {
+        [
+            Command::TrackSetArm {
+                track: track.into(),
+                armed: true,
+            },
+            Command::TrackSetMonitor {
+                track: track.into(),
+                monitor: Monitor::Auto,
+            },
+        ]
+    };
+    for count_in in [0, 1] {
+        for block in [64, 480, 1_000] {
+            let mut studio = with_clip(sound(SR, &[vec![0.125; SR as usize * 9]]), 16.0);
+            studio.run(&armed(TRACK));
+            studio.run(&[
+                Command::AudioTrackAdd {
+                    name: "Other".to_owned(),
+                },
+                Command::CountInSet { bars: count_in },
+                Command::TempoSet { bpm: 120.0 },
+            ]);
+            studio.run(&armed(TRACK + 1));
+            let mut engine = Engine::new(SR);
+            let mut heard = Vec::new();
+            let mut roll = |studio: &Studio, frames: usize| {
+                let plan = studio.plan();
+                for start in (0..frames).step_by(block) {
+                    let frames = block.min(frames - start);
+                    let mut out = vec![0.0; frames * STEREO];
+                    engine.render_heard(&plan, &[], &vec![[0.25; 2]; frames], &mut out);
+                    heard.extend(out.iter().step_by(STEREO).copied());
+                }
+            };
+            studio.run(&[Command::TransportStart]);
+            roll(&studio, 10_000);
+            studio.run(&[launch(1)]);
+            let lead = usize::from(count_in) * BAR;
+            roll(&studio, lead + BAR + 20_000 - 10_000);
+            studio.run(&[Command::TrackStop {
+                track: TRACK.into(),
+            }]);
+            roll(&studio, 2 * BAR);
+            // 起動の境界は、待っていた小節の頭 (カウントインのあいだに頼めば、その終わり)。聞こえる 0.25 が 2 本 → 1 本と
+            // クリップの 0.125 → また 2 本。
+            let edges = [BAR, lead + 2 * BAR];
+            let levels = [
+                // カウントインのクリックが鳴り終わったところから。
+                (&heard[edges[0] - 2_000..edges[0]], 0.5),
+                (&heard[edges[0] + RAMP..edges[1]], 0.375),
+                (&heard[edges[1] + RAMP..], 0.5),
+            ];
+            for (heard, wanted) in levels {
+                let steady = heard.iter().all(|it| (it - wanted).abs() < 1e-6);
+                assert!(steady, "{count_in} {block}: {wanted}");
+            }
+            for edge in edges {
+                assert!(heard[edge] != heard[edge - 1], "{count_in} {block}: {edge}");
+            }
+        }
+    }
+}

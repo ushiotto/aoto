@@ -16,8 +16,9 @@ interface Props {
  */
 export function MonitorBar({ view, status, send }: Props) {
   const text = monitorText(view.project, status);
-  if (text === null) return null;
-  const quality = status === null ? "" : qualityText(status.monitoring);
+  if (text === null || status === null) return null;
+  const { monitoring } = status;
+  const quality = qualityText(monitoring);
   const { title, detail, listen, look } = text;
   return (
     <section className={`recording-bar ${look}`} aria-label="入力を聞く">
@@ -30,7 +31,7 @@ export function MonitorBar({ view, status, send }: Props) {
         operation="monitor_listen"
         title={tooltipOf("monitor_listen")}
         onClick={() => {
-          void send(() => listenRequest(view, listen));
+          void send(() => listenRequest(view, monitoring, listen));
         }}
       >
         {listen ? "入力を聞く" : "聞くのをやめる"}

@@ -91,8 +91,8 @@ test("every reason for keeping a take has its own words, with the names of the t
   ];
   const words = reasons.map((reason) => resultText(takeResult({ fate: kept(reason) })).notes.join("\n"));
   expect(new Set(words).size).toBe(reasons.length);
-  expect(words.filter((text) => /id:|clip-clear/u.test(text))).toHaveLength(1);
-  expect(words.at(-1)).toContain("already has a clip");
+  expect(words.filter((text) => /id:|clip-clear|already/u.test(text))).toEqual([]);
+  expect(words.at(-1)).toContain("ディスクの空き");
   expect(words[1]).toContain("「Voice」");
   expect(words[2]).toContain("「Verse」");
 });

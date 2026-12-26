@@ -25,6 +25,10 @@ use super::{closing, tell_recording, AppState};
 #[path = "listen_tests.rs"]
 mod listen;
 
+/// 聞いてよいのは、頼まれているあいだだけ。
+#[path = "consent_tests.rs"]
+mod consent;
+
 const ANY: Expected = Expected::NOTHING;
 const RATE: u64 = 48_000;
 /// 10 ミリ秒のフレーム数。
@@ -1108,6 +1112,7 @@ fn the_callback_hands_its_side_of_a_recording_back_instead_of_dropping_it() {
         48_000,
         2,
         link,
+        crate::consent::Watch::default(),
     );
     let mut buffer = vec![0.0f32; BLOCK * 2];
     let mut call = || assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut buffer, None, None));

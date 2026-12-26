@@ -8,7 +8,7 @@ const SLOT = { track: { id: 90 }, scene: { id: 2 } } as const;
 export const RECORDING: Request[] = [
   { op: "record_start", slot: { track: 3, scene: 1 } },
   { op: "record_start", slot: SLOT, ...SEEN },
-  { op: "monitor_listen", listening: true },
+  { op: "monitor_listen", listening: true, turn: 3, expected_document: SEEN.expected_document },
   { op: "monitor_listen", listening: false, ...SEEN },
   { op: "record_stop" },
   { op: "record_stop", take: TAKE, ...SEEN },

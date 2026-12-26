@@ -45,7 +45,7 @@ test("opening a song that wants to hear the input asks for nothing until the but
   expect(requests()).toEqual([]);
   expect(present(bar()).textContent).toContain("ヘッドホン");
   await press("入力を聞く");
-  expect(requests()).toEqual([{ op: "monitor_listen", listening: true, expected_document: DOC }]);
+  expect(requests()).toEqual([{ op: "monitor_listen", listening: true, turn: 0, expected_document: DOC }]);
 });
 
 test("the bar shows what the app says, and the button stops it", async () => {
@@ -78,5 +78,5 @@ test("the ask is for the document on the screen", async () => {
   audioBecomes(audioReport(audioStatus({ serial: 99 })));
   await settled();
   await press("入力を聞く");
-  expect(requests()).toEqual([{ op: "monitor_listen", listening: true, expected_document: NEXT_DOC }]);
+  expect(requests()).toEqual([{ op: "monitor_listen", listening: true, turn: 0, expected_document: NEXT_DOC }]);
 });

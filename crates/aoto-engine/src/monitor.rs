@@ -13,11 +13,13 @@
 //! 入力と出力は、別のデバイスなら別の水晶で動く。どちらも 48 kHz と言っていても、100 ppm ずれていれば、列は 1 時間に
 //! 17,000 フレームたまる (か、足りなくなる)。レートそのものが違うこともある。どちらも、読む速さで吸収する:
 //!
-//! - 速さは `入力のレート / 出力のレート`。サンプラーと同じ補間 (窓つきの sinc) で読む。レートが同じなら、読む位置はいつも
-//!   フレームちょうどで、**届いた値が 1 ビットも変わらずに出る**。
+//! - 速さは `入力のレート / 出力のレート`。サンプラーと同じ補間 (窓つきの sinc) で読む。レートが同じで、速さを 1 度も
+//!   変えていないあいだは、読む位置がフレームちょうどで、**届いた値が 1 ビットも変わらずに出る**。1 度でも変えたら、そのあとは、
+//!   速さが戻っても、フレームのあいだを読む (音は変わらないが、同じビットではない)。
 //! - 出力 1 回ぶんを読んだあとに列に残る数の、[`WATCH`] 秒間の最小 (`low`) を見張る。ねらいは「余裕 + 1 ブロック」。1 ブロックは、
 //!   2 つの時計がずれていって、コールバックの順が入れ替わったときに、1 度に減るぶん。ねらいから離れたら、戻るまで、速さを
-//!   [`BEND`] (0.2 %。3.5 セント) だけ変える。離れるまでは変えない: 同じデバイスなら (ブロックの長さも同じなので)、ずっと元の値のまま。
+//!   [`BEND`] (0.2 %。3.5 セント) だけ変える。離れるまでは変えない: 同じ時計で、片方のブロックの長さがもう片方で割り切れるなら、ずっと元の値のまま
+//!   (480 と 512 のような組では、はじめに 1 度、ねらいに合わせる)。
 //! - 0.2 % は 2,000 ppm。水晶のずれは大きくても数百 ppm なので、必ず追いつく。
 //!
 //! # 足りない・多すぎる
@@ -29,7 +31,7 @@
 //!
 //! # 遅れ
 //!
-//! 列の中の長さは、鳴り始めで「入力 1 ブロック + 出力 1 ブロック + 余裕 2 ms」。[`Dial::latency`] は、両方のデバイスの時刻から
+//! 列の中の長さは、鳴り始めで「入力 1 ブロック + 出力 1 ブロック + 余裕 3 ms」。[`Dial::latency`] は、両方のデバイスの時刻から
 //! 測った、マイクからスピーカーまでの全部 (エンジンの中の遅れは入らない)。
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -175,6 +177,8 @@ struct Pace {
     watch: usize,
     /// いつも残しておく数。
     margin: usize,
+    /// これだけ残っていれば、次に見るまで途切れない数。
+    safe: usize,
     glut: usize,
     /// 速さを変えたまま、見張り 1 回のあいだに動く数。
     coast: usize,
@@ -190,8 +194,9 @@ impl Pace {
             low: usize::MAX,
             left: watch,
             watch,
-            // 下げきるのに要るぶんと、ゆらぎの 1 ms。
-            margin: (input_rate / FADE * 2) as usize + 2,
+            // 下げきるのに要る 1 ms、届く時刻のゆらぎの 1 ms、次に見るまでに時計がずれるぶんの 1 ms。
+            margin: (input_rate / FADE * 3) as usize + 4,
+            safe: (input_rate / FADE * 5 / 2) as usize + 4,
             glut: (input_rate / GLUT) as usize,
             coast: (input_rate / WATCH / BEND) as usize,
         }
@@ -232,9 +237,9 @@ impl Pace {
         let low = std::mem::replace(&mut self.low, usize::MAX);
         self.left = self.watch;
         self.lean = match self.lean {
-            // 次の入れ替わりで 1 ブロック減っても、下げきるぶんが残るように。
-            Lean::Even if low < aim - self.margin / 2 => Lean::Slow,
-            Lean::Even if low > aim + swing / 2 + self.margin / 2 => Lean::Fast,
+            // 次に見るまでに、入れ替わりで 1 ブロック減り、時計がずれ、遅れて届いても、下げきるぶんが残るように。
+            Lean::Even if low < swing + self.safe => Lean::Slow,
+            Lean::Even if low > aim + swing / 2 + self.coast => Lean::Fast,
             Lean::Slow if low < aim => Lean::Slow,
             // 次に見るまでに、ねらいを通り過ぎない。
             Lean::Fast if low > aim + self.coast => Lean::Fast,
@@ -364,7 +369,7 @@ impl Ear {
         if self.voice == Voice::Waiting {
             let taps = self.half * 2;
             let wanted = self.pace.wanted(block) + taps;
-            if self.leaving || block == 0 || available < wanted {
+            if self.is_leaving() || block == 0 || available < wanted {
                 self.counts.latency.store(0, Ordering::Relaxed);
                 return;
             }
@@ -376,6 +381,10 @@ impl Ear {
             (self.fraction, self.gain) = (0, 0);
             self.pace.start();
             self.voice = Voice::Playing;
+        }
+        // 途切れて下げるところでも、やめるなら、いますぐ下げる。
+        if self.is_leaving() && self.voice != Voice::Waiting {
+            self.voice = Voice::Ending(0);
         }
         let available = self.frames.slots();
         if self.voice == Voice::Playing {
@@ -391,9 +400,6 @@ impl Ear {
                 self.voice = Voice::Ending(0);
             } else {
                 self.pace.watch(rest, frames, block);
-            }
-            if self.leaving {
-                self.voice = Voice::Ending(0);
             }
         }
         self.measure(leaves);
@@ -479,6 +485,11 @@ impl Ear {
         }
     }
 
+    /// やめるところか。入力の側がなくなっていれば、頼まれなくても、残りで下げてやめる。
+    fn is_leaving(&self) -> bool {
+        self.leaving || self.frames.is_abandoned()
+    }
+
     /// 聞くのをやめる。下げきったら [`has_left`](Self::has_left) が真になる。
     pub const fn leave(&mut self) {
         self.leaving = true;
@@ -487,7 +498,7 @@ impl Ear {
     /// 黙っていて、もう鳴らないか。
     #[must_use]
     pub fn has_left(&self) -> bool {
-        self.leaving && self.voice == Voice::Waiting
+        self.is_leaving() && self.voice == Voice::Waiting
     }
 
     /// また聞く。止めているあいだにたまった音は、鳴らさない。

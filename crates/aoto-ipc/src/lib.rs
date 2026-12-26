@@ -319,8 +319,14 @@ pub enum Request {
     ///
     /// 聞くのは、`track_set_monitor` で選んであるトラックだけ。**選んであるだけでは、マイクは開かない**: 聞き始めるのは、この依頼だけで、
     /// アプリを終えるか、別の文書を開くと終わる。ファイルにも設定にも残らない (人からもらった曲を開いて、マイクの音が出ることはない)。
+    ///
+    /// 聞き始めるときは、文書 (`expected_document`) と、見ていた番号 `turn` ([`Monitoring::turn`]) が要る。違っていれば断る
+    /// (`stale_listen`): 遅れて届いた・送り直された依頼が、やめたあとや入力を失ったあとに、また聞き始めることはない。やめるときは要らない。
     MonitorListen {
         listening: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        turn: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },

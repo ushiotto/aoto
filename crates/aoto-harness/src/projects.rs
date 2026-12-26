@@ -8,8 +8,8 @@ use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
     Detector, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget, Filter,
     FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue,
-    PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Session, MAX_DEVICES_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
+    PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Session, Strip,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -789,6 +789,9 @@ fn every_track_playing(
     // 次に振る ID。JSON を先頭から読ませながら進め、最後に `next_id` として書く。
     let next_id = Cell::new(SCENE_ID + 1);
     let take_id = || next_id.replace(next_id.get() + 1);
+    // ストリップは、コアが書くまま: 項目が増えても、ここは変わらない。
+    let strip = serde_json::to_string(&Strip::default())
+        .map_err(|error| BuildError::Json(error.to_string()))?;
     let mut heads = Vec::with_capacity(count);
     let shapes = (0..count)
         .zip(INSTRUMENTS.iter().cycle())
@@ -838,7 +841,7 @@ fn every_track_playing(
         .join(",");
         let clip_id = take_id();
         let open = format!(
-            r#"{separator}{{"id":{track_id},"name":"T{number}","role":"track","output":null,"sends":[],"devices":[{devices}],"strip":{{"volume_db":0.0,"pan":0.0,"muted":false,"soloed":false,"armed":false}},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
+            r#"{separator}{{"id":{track_id},"name":"T{number}","role":"track","output":null,"sends":[],"devices":[{devices}],"strip":{strip},"clips":[{{"id":{clip_id},"name":"Stress","length_beats":{clip_beats:?},"launch":{clip_launch},"notes":["#
         );
         let notes = tones(index).into_iter().enumerate().map(|(nth, tone)| {
             let Tone {

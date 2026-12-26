@@ -232,6 +232,7 @@ fn audio_report(full: bool) -> AudioReport {
             } else {
                 aoto_ipc::MonitorState::On
             },
+            turn: 0,
             latency_ms: full.then_some(0),
             underruns: 0,
             overruns: 0,
@@ -772,6 +773,7 @@ fn samples() -> Vec<String> {
         Request::midi_send(vec![0]),
         Request::MonitorListen {
             listening: true,
+            turn: Some(0),
             expected: Expected::NOTHING,
         },
         Request::midi_learn(None),

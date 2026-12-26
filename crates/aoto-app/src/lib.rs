@@ -359,8 +359,10 @@ pub enum AudioAsk<'a> {
     Set(&'a AudioChange),
     /// いまの設定で開き直す。
     Restart,
-    /// 入力の音を、いまの文書で聞き始める・やめる。
-    Listen(bool),
+    /// 入力の音を、いまの文書で聞き始める。`turn` は、頼んだ人が見ていた番号で、いまと違えば断る。
+    Listen { turn: u32 },
+    /// 聞くのをやめる。いつでも通る。
+    Quiet,
     /// MIDI の入力のこと。答えの `midi` に、状態を入れる。
     Midi(MidiAsk<'a>),
 }
@@ -2180,10 +2182,15 @@ impl App {
             }
             Request::MonitorListen {
                 listening,
+                turn,
                 expected,
             } => {
                 self.document.expect(*expected)?;
-                let listen = AudioAsk::Listen(*listening);
+                let listen = match (listening, expected.document, turn) {
+                    (false, _, _) => AudioAsk::Quiet,
+                    (true, Some(_), Some(turn)) => AudioAsk::Listen { turn: *turn },
+                    (true, _, _) => return Err(AudioRefusal::stale_listen(None).into()),
+                };
                 ask(&mut *self.sound, listen, &self.document)?;
             }
             Request::Dispatch {
