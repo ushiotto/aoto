@@ -138,27 +138,23 @@ impl Pace {
     /// 着いたら `None`。
     pub(crate) fn toward(&self, from: f64, to: f64, left: u32) -> Option<f64> {
         let left = f64::from(left.max(1));
-        match self.ratio.filter(|_| from > 0.0 && to > 0.0) {
-            Some(most) => {
-                let whole = to / from;
-                if left <= 1.0 && whole <= most && whole * most >= 1.0 {
-                    return None;
-                }
-                let part = if left <= 1.0 {
-                    whole
-                } else {
-                    whole.powf(left.recip())
-                };
-                Some(from * part.clamp(most.recip(), most))
+        if let Some(most) = self.ratio.filter(|_| from > 0.0 && to > 0.0) {
+            let whole = to / from;
+            if left <= 1.0 && whole <= most && whole * most >= 1.0 {
+                return None;
             }
-            None => {
-                let part = (to - from) / left;
-                if left <= 1.0 && part.abs() <= self.span {
-                    return None;
-                }
-                Some(from + part.clamp(-self.span, self.span))
-            }
+            let part = if left <= 1.0 {
+                whole
+            } else {
+                whole.powf(left.recip())
+            };
+            return Some(from * part.clamp(most.recip(), most));
         }
+        let part = (to - from) / left;
+        if left <= 1.0 && part.abs() <= self.span {
+            return None;
+        }
+        Some(from + part.clamp(-self.span, self.span))
     }
 }
 

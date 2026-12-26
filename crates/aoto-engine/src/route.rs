@@ -958,13 +958,13 @@ impl Edge {
                 self.pre.advance();
             }
             self.aim();
-            let moved = self.reading.step(SWITCH.frames(mix.rate));
+            let shifts = self.reading.step(SWITCH.frames(mix.rate));
             if send {
                 step(
                     &mut self.level_db,
                     &mut self.fader,
                     (mix.drive, at, self.reading.now().min(self.heard)),
-                    (self.plan.level_db, moved, self.fresh),
+                    (self.plan.level_db, shifts, self.fresh),
                     mix.paces.level_db(),
                 );
             }

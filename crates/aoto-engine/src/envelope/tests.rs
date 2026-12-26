@@ -782,9 +782,9 @@ fn a_value_moves_with_its_sound_when_the_key_changes() {
     let most = steps.fold(0.0, f64::max);
     assert!(most <= 36.0 / 240.0 * 1.001, "{most}");
     // 新しい位置の音が溜まるまでの 72 フレームは、前の位置の音がそのまま鳴っている。
-    for frame in 300..300 + LOOKAHEAD {
+    for (frame, heard) in heard.iter().enumerate().skip(300).take(LOOKAHEAD) {
         let expected = line(frame as f64 - LOOKAHEAD as f64);
-        assert!((heard[frame] - expected).abs() < 1e-3, "{frame}");
+        assert!((heard - expected).abs() < 1e-3, "{frame}");
     }
     assert_eq!(heard[899], 36.0);
 }
