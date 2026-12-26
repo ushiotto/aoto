@@ -160,6 +160,8 @@ export function requestToCli(request: Request): string {
         [argument(request.slot.track), argument(request.slot.scene)],
         optionWords(request),
       );
+    case "monitor_listen":
+      return liveLine("monitor-listen", [String(request.listening)], optionWords(request));
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":

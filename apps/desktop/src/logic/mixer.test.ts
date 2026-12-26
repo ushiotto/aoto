@@ -33,6 +33,8 @@ test("the switches flip the value the track has now", () => {
   expect(on({ muted: true }, toggleMute(track()))).toEqual({ type: "track_set_mute", track: { id: 10 }, muted: false });
   expect(on({ soloed: true }, toggleSolo(track()))).toMatchObject({ type: "track_set_solo", soloed: false });
   expect(on({}, toggleArm(track()))).toMatchObject({ type: "track_set_arm", armed: true });
+  expect(on({}, setMonitor(track(), "in"))).toMatchObject({ type: "track_set_monitor", monitor: "in" });
+  expect(on({ monitor: "in" }, setMonitor(track(), "in"))).toBeNull();
 });
 
 test("nothing is sent for a track that is gone", () => {

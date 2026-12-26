@@ -7,7 +7,7 @@ import { answering, endJob, external, NEXT_DOC, renderApp, requests, seen, serve
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { recordingBecomes, takesBecome } from "./recordingHarness";
-import { filled, openTakes, storedTake, studio, TAKE, takeList, takeResult } from "./recordingScene";
+import { kept, filled, openTakes, storedTake, studio, TAKE, takeList, takeResult } from "./recordingScene";
 import { present } from "./present";
 
 vi.mock(import("../api"));
@@ -154,7 +154,7 @@ test("a recording that ends while the list is open brings the list up to date, o
   await renderApp();
   await openTakes(takeList());
   takesBecome(takeList(storedTake()));
-  recordingBecomes({ take: takeResult({ fate: { state: "kept", why: "x" } }) });
+  recordingBecomes({ take: takeResult({ fate: kept() }) });
   await waitFor(() => {
     expect(rows()).toHaveLength(1);
   });

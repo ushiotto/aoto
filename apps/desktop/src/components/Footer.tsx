@@ -1,6 +1,7 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
+import { MonitorBar } from "./MonitorBar";
 import { RecordingBar } from "./RecordingBar";
 import { StatusBar } from "./StatusBar";
 
@@ -10,11 +11,12 @@ interface Props {
   meters: MeterFeed;
 }
 
-/** 画面の下の端: 録音の帯 (録っているか、結果があるとき) と、下の帯。 */
+/** 画面の下の端: モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
 export function Footer({ view, session, meters }: Props) {
   const { sound: audio, takes } = session;
   return (
     <>
+      <MonitorBar view={view} status={session.audio.status} send={audio.send} />
       <RecordingBar view={view} putAway={session.putAway} takes={takes} meters={meters} />
 
       <StatusBar

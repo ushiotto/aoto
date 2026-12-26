@@ -7,7 +7,7 @@ import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { present } from "./present";
 import { recordingBecomes, tellRecording } from "./recordingHarness";
-import { recording, studio, summary, takeResult } from "./recordingScene";
+import { kept, recording, studio, summary, takeResult } from "./recordingScene";
 
 vi.mock(import("../api"));
 
@@ -24,11 +24,7 @@ beforeEach(() => {
 
 const RESULTS: [string, Partial<TakeResult>, string[]][] = [
   ["placed", {}, ["録音しました (2.0 秒)"]],
-  [
-    "kept",
-    { fate: { state: "kept", why: "another project was opened" } },
-    ["テイクとして残しました", "another project"],
-  ],
+  ["kept", { fate: kept("other_document") }, ["テイクとして残しました", "別の文書を開きました"]],
   [
     "refused by macOS",
     {
@@ -46,11 +42,11 @@ test("what went wrong is one message that is read out once, in the place that to
   await renderApp();
   recordingBecomes({ recording: recording() });
   const said = within(present(bar())).getByRole("status");
-  recordingBecomes({ take: takeResult({ fate: { state: "kept", why: "another project was opened" } }) });
+  recordingBecomes({ take: takeResult({ fate: kept("other_document") }) });
   const now = within(present(result())).getByRole("status");
   expect(now).toBe(said);
   expect(now.textContent).toContain("テイクとして残しました");
-  expect(now.textContent).toContain("another project was opened");
+  expect(now.textContent).toContain("別の文書を開きました");
 });
 
 test.each(RESULTS)(

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { runtime, transport, view } from "../test/fixtures";
-import { recording, studio, summary, takeResult } from "../test/recordingScene";
-import type { AudioRefusalReason, RecordState, TakeEnd } from "../types";
+import { kept, recording, studio, summary, takeResult } from "../test/recordingScene";
+import type { AudioRefusalReason, KeptReason, RecordState, TakeEnd } from "../types";
 import { lengthText, liveText, resultText } from "./recordingText";
 
 const still = view({ project: studio() });
@@ -65,17 +65,36 @@ test("every end that was not asked for has its own words", () => {
 test("a kept take says why and where to go on", () => {
   const { title, notes, troubled } = resultText(
     takeResult({
-      fate: { state: "kept", why: "the slot has a clip. The recording is kept: `aoto --live take-recover 1.1 …`" },
+      fate: kept(),
       gaps: [{ at: 0, frames: 4_800, why: "device" }],
     }),
   );
   expect(title).toBe("クリップにできず、テイクとして残しました (2.0 秒)");
   expect(notes).toEqual([
-    "理由: the slot has a clip",
+    "理由: Voice › Verse には、もうほかのクリップがあります",
     "欠け 1 か所 (計 100 ms。無音で埋めました)",
     expect.stringContaining("「テイク…」"),
   ]);
   expect(troubled).toBe(true);
+});
+
+// 理由の言葉は、種類から作る。アプリの文は、ほかに言いようのない失敗のときだけ。
+test("every reason for keeping a take has its own words, with the names of the track and the scene", () => {
+  const reasons: KeptReason[] = [
+    "slot_taken",
+    "track_gone",
+    "scene_gone",
+    "other_document",
+    "quitting",
+    "cancelled",
+    "failed",
+  ];
+  const words = reasons.map((reason) => resultText(takeResult({ fate: kept(reason) })).notes[0] ?? "");
+  expect(new Set(words).size).toBe(reasons.length);
+  expect(words.filter((text) => /id:|clip-clear/u.test(text))).toHaveLength(1);
+  expect(words.at(-1)).toContain("already has a clip");
+  expect(words[1]).toContain("「Voice」");
+  expect(words[2]).toContain("「Verse」");
 });
 
 test("a silent take that also could not be written says both", () => {

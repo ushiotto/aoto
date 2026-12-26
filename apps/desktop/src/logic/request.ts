@@ -50,8 +50,14 @@ export type LearnRequest = Extract<Request, { op: "midi_learn" }> & { expected_d
  */
 export type StopRequest = Extract<Request, { op: "record_stop" }> & { take: string; expected_document: DocumentId };
 
+/**
+ * 入力の音を聞き始める・やめる依頼。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (見ていない曲では、マイクを
+ * スピーカーに出さない)。
+ */
+export type ListenRequest = Extract<Request, { op: "monitor_listen" }> & { expected_document: DocumentId };
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest | StopRequest;
+export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
@@ -59,7 +65,7 @@ export type AsideRequest = OutsideRequest | LearnRequest | StopRequest;
  */
 export type DocumentRequest = Exclude<
   Request,
-  AsideRequest | { op: "midi_learn" | "record_stop" | "dispatch" | "batch" }
+  AsideRequest | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" }
 >;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */

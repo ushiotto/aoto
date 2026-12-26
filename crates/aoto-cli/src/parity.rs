@@ -614,7 +614,7 @@ impl aoto_app::Sound for FakeAudio {
                 self.midi = inputs.clone();
             }
             aoto_app::AudioAsk::Restart => self.serial += 1,
-            aoto_app::AudioAsk::Listen(listening) => self.listening = *listening,
+            aoto_app::AudioAsk::Listen(listening) => self.listening = listening,
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
                 if change.is_empty() {

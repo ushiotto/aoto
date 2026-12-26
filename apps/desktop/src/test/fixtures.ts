@@ -54,7 +54,7 @@ export interface Sound {
 }
 
 /** 新しいトラックのストリップ。 */
-const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false };
+const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false, monitor: "off" };
 
 /**
  * トラック。チェーンは、新しいトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量) で、
@@ -187,6 +187,9 @@ export const stream = (sample_rate = 48_000): AudioStream => ({
   buffer_frames: 512,
 });
 
+/** 入力の音を、聞くよう頼まれていない。 */
+export const NOT_HEARD: Monitoring = { state: "off", latency_ms: null, underruns: 0, overruns: 0 };
+
 /** 音声の状態。既定の出力 (`mock:a`) についていって、48 kHz で動いている。 */
 export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
   return {
@@ -198,6 +201,7 @@ export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
     retry: null,
     events: [{ serial: 1, kind: "started" }],
     warnings: [],
+    monitoring: NOT_HEARD,
     ...overrides,
   };
 }
@@ -217,6 +221,7 @@ export function audioLost(serial = 2): AudioStatus {
       { serial, kind: "device_lost" },
     ],
     warnings: [],
+    monitoring: NOT_HEARD,
   };
 }
 

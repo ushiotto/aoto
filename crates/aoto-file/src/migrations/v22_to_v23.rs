@@ -1,16 +1,16 @@
-//! 版 21 → 版 22: トラックのストリップに、入力の音を聞くか (`monitor`) を足す。
+//! 版 22 → 版 23: トラックのストリップに、入力の音を聞くか (`monitor`) を足す。
 //!
-//! 版 21 までの aoto は、入力の音をスピーカーに出さない。どのトラックも `off` にする: 古いファイルを開いて、マイクの音が
+//! 版 22 までの aoto は、入力の音をスピーカーに出さない。どのトラックも `off` にする: 古いファイルを開いて、マイクの音が
 //! 出ることはない。トラックは、いまのプロジェクトのものも、履歴が持つものも、同じように補う。ほかは 1 つも書き換えない。
 //!
-//! 書き換える前に ([`check`])、版 21 にない形 (`monitor` と、その変更) があれば断る: 値を上書きして開かない。
+//! 書き換える前に ([`check`])、版 22 にない形 (`monitor` と、その変更) があれば断る: 値を上書きして開かない。
 
 use serde_json::{json, Value};
 
 use super::{Refusal, Step};
 
 pub const STEP: Step = Step {
-    from: 21,
+    from: 22,
     check: Some(check),
     run: |session| {
         strips(session, &mut |strip| {
@@ -35,7 +35,7 @@ fn strips(value: &mut Value, each: &mut impl FnMut(&mut Fields)) {
     }
 }
 
-/// `value` の中に、版 22 で増えたものがあるか。
+/// `value` の中に、版 23 で増えたものがあるか。
 fn monitors(value: &Value) -> bool {
     match value {
         Value::Object(fields) => {

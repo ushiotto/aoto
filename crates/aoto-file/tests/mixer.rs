@@ -35,6 +35,7 @@ fn a_version_5_file_gets_a_neutral_strip_on_every_track_including_those_in_the_h
                 muted: false,
                 soloed: false,
                 armed: false,
+                monitor: aoto_core::Monitor::Off,
             };
             assert_eq!(track.strip, strip, "{}", track.name);
         }

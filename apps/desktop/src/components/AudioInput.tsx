@@ -21,7 +21,7 @@ interface Props {
   showTakes: () => void;
 }
 
-/** 録音に使う入力の設定: デバイス、チャンネル、ずらし。選んでも入力は開かない (開くのは、録音のあいだだけ)。 */
+/** 録音に使う入力の設定: デバイス、チャンネル、ずらし。選んでも入力は開かない (開くのは、録音しているか、聞いているあいだだけ)。 */
 export function AudioInput({ audio, setAudio, showTakes }: Props) {
   const chosen = chosenInputValues(audio);
   return (

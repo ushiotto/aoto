@@ -759,11 +759,12 @@ impl Inputs {
         }
     }
 
-    /// いま聞いているか。
+    /// いま聞いているか。渡した先の出力が止まっていれば、聞こえていない。
     pub fn listening(&self) -> Listening {
         match &self.intake {
             Some(Intake {
                 hearing: Hearing::There,
+                stale: false,
                 ..
             }) => Listening::Open,
             Some(Intake {

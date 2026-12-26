@@ -5,6 +5,7 @@ import type { AudioRetry } from "./AudioRetry";
 import type { AudioSettings } from "./AudioSettings";
 import type { AudioStream } from "./AudioStream";
 import type { AudioWarning } from "./AudioWarning";
+import type { Monitoring } from "./Monitoring";
 
 /**
  * 音声の状態 (`audio_status` の答え。画面には、変わるたびに届く)。
@@ -37,4 +38,8 @@ events: Array<AudioEvent>,
 /**
  * 解決していない注意 (決まった順。無ければ空)。
  */
-warnings: Array<AudioWarning>, } & ({ "state": "stopped" } | { "state": "running" } | { "state": "failed", reason: AudioFailure, });
+warnings: Array<AudioWarning>, 
+/**
+ * 入力の音を聞いているか。
+ */
+monitoring: Monitoring, } & ({ "state": "stopped" } | { "state": "running" } | { "state": "failed", reason: AudioFailure, });

@@ -44,6 +44,7 @@ function holds(command: SentCommand, between: Between): boolean {
     case "track_set_mute":
     case "track_set_solo":
     case "track_set_arm":
+    case "track_set_monitor":
     case "track_stop":
     case "track_stop_now":
       return trackThere(command, between);

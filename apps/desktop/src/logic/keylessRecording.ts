@@ -12,6 +12,12 @@ export const RECORDING = [
     "aoto --live record-start <TRACK> <SCENE>",
   ),
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
+  request(
+    "monitor_listen",
+    "入力の音を、スピーカーで聞き始める・やめる",
+    ["monitor_listen"],
+    "aoto --live monitor-listen <true|false>",
+  ),
   request("takes_open", "録ったテイクの一覧を読む", ["take_list"], "aoto --live take-list"),
   request(
     "take_recover",

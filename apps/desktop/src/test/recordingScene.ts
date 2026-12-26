@@ -4,7 +4,17 @@ import { external } from "./appHarness";
 import { clip, project, track } from "./fixtures";
 import { takesBecome } from "./recordingHarness";
 import { button, dialog, press, shown } from "./screenSteps";
-import type { Project, Recording, StoredTake, TakeList, TakeResult, TakeSummary, Track } from "../types";
+import type {
+  KeptReason,
+  Project,
+  Recording,
+  StoredTake,
+  TakeFate,
+  TakeList,
+  TakeResult,
+  TakeSummary,
+  Track,
+} from "../types";
 
 export const TAKE = "00000000000000d1.0";
 /** オーディオトラック 2 の、空のシーン 2。 */
@@ -40,6 +50,16 @@ export const takeResult = (change: Partial<TakeResult> = {}): TakeResult => ({
   summary: summary(),
   gaps: [],
   ...change,
+});
+
+/** テイクのまま残った行き先。アプリの文は、画面に出ないはずのもの。 */
+export const kept = (reason: KeptReason = "slot_taken"): TakeFate => ({
+  state: "kept",
+  reason,
+  track: "Voice",
+  scene: "Verse",
+  why: "slot track id:12 / scene id:2 already has a clip: clear it first (clip-clear)",
+  next: "aoto --live take-recover 1.1 <TRACK> <SCENE>",
 });
 
 export const storedTake = (change: Partial<StoredTake> = {}): StoredTake => ({

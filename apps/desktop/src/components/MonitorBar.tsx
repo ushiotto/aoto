@@ -1,0 +1,38 @@
+import type { SendAside } from "../hooks/useMidi";
+import { tooltipOf } from "../logic/keyHelp";
+import { listenRequest, monitorText } from "../logic/monitor";
+import type { AudioStatus, View } from "../types";
+import { OpButton } from "./OpButton";
+
+interface Props {
+  view: View;
+  status: AudioStatus | null;
+  send: SendAside;
+}
+
+/**
+ * モニターの帯: 入力の音を聞くことにしてあるトラックがあるとき、聞き始める・やめるボタンと、いまの状態を出す。開いただけの曲が
+ * マイクをスピーカーに出すことはないので、聞くには、いつもここを押す。
+ */
+export function MonitorBar({ view, status, send }: Props) {
+  const text = monitorText(view.project, status);
+  if (text === null) return null;
+  const { title, detail, listen, look } = text;
+  return (
+    <section className={`recording-bar ${look}`} aria-label="入力を聞く">
+      <output className="recording-said">
+        <span className="recording-title">{title}</span>
+        <span className="recording-notes">{detail}</span>
+      </output>
+      <OpButton
+        operation="monitor_listen"
+        title={tooltipOf("monitor_listen")}
+        onClick={() => {
+          void send(() => listenRequest(view, listen));
+        }}
+      >
+        {listen ? "入力を聞く" : "聞くのをやめる"}
+      </OpButton>
+    </section>
+  );
+}

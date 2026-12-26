@@ -70,6 +70,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   track_set_mute: "once",
   track_set_solo: "once",
   track_set_arm: "once",
+  track_set_monitor: "once",
   device_insert: "once",
   device_remove: "once",
   device_move: "once",

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{
     ChainPart, Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings,
-    Distortion, Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Note, ParamId,
-    ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS,
+    Distortion, Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Monitor, Note,
+    ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS,
     MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
@@ -1152,6 +1152,8 @@ fn valid_strip() -> impl Strategy<Value = Strip> {
             muted,
             soloed,
             armed,
+            // オーディオトラックにだけある。
+            monitor: Monitor::Off,
         },
     )
 }

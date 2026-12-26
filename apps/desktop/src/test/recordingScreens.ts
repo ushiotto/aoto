@@ -1,7 +1,7 @@
 // 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のもの。
 import { fireEvent } from "@testing-library/react";
 import { recordingBecomes } from "./recordingHarness";
-import { openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
+import { kept, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
 import { button, dialog, press, shown } from "./screenSteps";
 
 export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
@@ -19,7 +19,7 @@ export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
     await button("録音を終える");
   },
   "a recording that left a take": async () => {
-    recordingBecomes({ take: takeResult({ fate: { state: "kept", why: "the slot is taken" } }) });
+    recordingBecomes({ take: takeResult({ fate: kept() }) });
     await button("録音の結果を片づける");
   },
   "an empty slot of an audio track that is armed": async () => {

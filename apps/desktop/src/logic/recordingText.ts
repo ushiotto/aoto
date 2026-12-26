@@ -2,6 +2,8 @@
 import type { AudioRefusalReason, Recording, TakeEnd, TakeGap, TakeResult, TakeSummary, View } from "../types";
 import { slotAt } from "./slots";
 
+type Kept = Extract<TakeResult["fate"], { state: "kept" }>;
+
 /** `45.2 秒`、`2 分 05 秒`。 */
 export function lengthText(frames: number, sampleRate: number): string {
   const seconds = frames / Math.max(1, sampleRate);
@@ -71,8 +73,27 @@ const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   quit: "アプリを終えたので、そこで終わりました",
 };
 
-/** 残した理由だけ。アプリの文のうしろに付いている、CLI での入れ方・捨て方は、画面ではボタンがあるので出さない。 */
-const reasonOf = (why: string): string => why.split(/\.? The recording is kept:/u)[0] ?? why;
+/** クリップにできなかった理由。文は種類から作る: アプリの文 (英語。CLI での入れ方・捨て方も) は、ほかの失敗のときだけ出す。 */
+function keptText({ reason, track, scene, why }: Kept): string {
+  switch (reason) {
+    case "slot_taken":
+      return `${track} › ${scene} には、もうほかのクリップがあります`;
+    case "track_gone":
+      return `トラック「${track}」が、もうありません`;
+    case "scene_gone":
+      return `シーン「${scene}」が、もうありません`;
+    case "other_document":
+      return "録っているあいだに、別の文書を開きました";
+    case "quitting":
+      return "アプリを終えるところでした";
+    case "cancelled":
+      return "クリップにするのを、途中でやめました";
+    case "failed":
+      return why;
+    default:
+      return reason satisfies never;
+  }
+}
 
 /** 入力を使えなかった理由と、することの言葉。ここに無い理由は、アプリの文をそのまま出す。 */
 const REFUSALS: Readonly<Partial<Record<AudioRefusalReason, string>>> = {
@@ -147,7 +168,7 @@ export function resultText(result: TakeResult): ResultText {
   const notes = [
     refused,
     end,
-    fate.state === "kept" ? `理由: ${reasonOf(fate.why)}` : null,
+    fate.state === "kept" ? `理由: ${keptText(fate)}` : null,
     ...soundNotes(gaps, summary, rate),
     xruns > 0 ? `入力の取りこぼしの知らせ ${xruns} 回` : null,
     trouble ?? null,
