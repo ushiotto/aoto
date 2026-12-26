@@ -2,6 +2,7 @@
 import { expect, test, vi } from "vitest";
 import { answering } from "./appHarness";
 import { down, hold, move, settled } from "./chainHarness";
+import { BREAK } from "./clipFixtures";
 import { changed, clipApp, commandsSent, face, grip, openClip, song } from "./clipHarness";
 import { screen } from "@testing-library/react";
 
@@ -22,6 +23,24 @@ test.each(HANDLES)(
     await user.click(undo());
     grip(name).focus();
     await user.keyboard("{ArrowRight}{Delete}");
+    await deliver();
+    expect(commandsSent()).toEqual([{ type: "undo" }]);
+  },
+);
+
+/** いまのファイルより長い範囲。端を動かすと、反対の端も中に収まる (両端が変わる)。 */
+const LONG = { looping: true, region: { start: 12_000, end: 96_000 }, loop_span: { start: 12_000, end: 96_000 } };
+
+test.each(["区間の始点", "ループの始点"])(
+  "an arrow on '%s' that would mend a shorter file is not sent to the longer one the undo brings back",
+  async (name) => {
+    const longer = { ...BREAK.source, frames: 96_000, content: { bytes: 192_000, sha256: "longer" } };
+    const user = await openClip({ project: song(LONG) });
+    answering(clipApp({ ...song(LONG), assets: [{ ...BREAK, source: longer }] }));
+    const deliver = hold();
+    await user.click(undo());
+    grip(name).focus();
+    await user.keyboard("{ArrowRight}");
     await deliver();
     expect(commandsSent()).toEqual([{ type: "undo" }]);
   },

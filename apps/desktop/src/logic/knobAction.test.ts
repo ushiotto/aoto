@@ -42,9 +42,10 @@ test("resetting gives the value a new device or send has", () => {
   expect(reset(sendKey(11, 20), "level_db")).toBeNull();
 });
 
+const playing = (asset: number) =>
+  project({ tracks: [loops([audioClip({ id: 51, asset })])], assets: [BREAK, { ...BREAK, id: 71 }] });
+
 test("a value decided on a sound is not set on the one that replaced it; at the end there is just nothing to do", () => {
-  const playing = (asset: number) =>
-    project({ tracks: [loops([audioClip({ id: 51, asset })])], assets: [BREAK, { ...BREAK, id: 71 }] });
   const louder = setKnob(holding(playing(70), clipKey(51)), "clip_gain_db", 3);
   expect(settled(louder, playing(70)).setting?.values).toEqual([{ param: "clip_gain_db", value: 3 }]);
   expect(settled(louder, playing(71))).toEqual({ setting: null, otherwise: null });
