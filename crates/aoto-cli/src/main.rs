@@ -1798,6 +1798,7 @@ mod tests {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            dropped_envelopes: Vec::new(),
             view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
             path: Some(project.to_owned()),
             dirty: false,
@@ -2122,6 +2123,7 @@ mod tests {
             Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
                 reductions: Vec::new(),
+                dropped_envelopes: Vec::new(),
                 view: session.view(),
                 path: None,
                 dirty: false,

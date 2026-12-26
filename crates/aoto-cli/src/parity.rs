@@ -2158,7 +2158,7 @@ fn table() -> Vec<(Request, bool)> {
             target: "track_mix/volume_db".parse().expect("target"),
             point: 1,
             beat: 3.0,
-            value: ParamValue::Number(-6.0),
+            value: aoto_core::ParamValue::Number(-6.0),
         }),
         ok(Command::EnvelopeRemovePoint {
             track,

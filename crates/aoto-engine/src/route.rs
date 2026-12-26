@@ -1008,6 +1008,18 @@ pub(crate) struct Route {
     drained: u32,
 }
 
+#[cfg(test)]
+impl Route {
+    /// `to` へのセンドの、いまの量。
+    pub(crate) fn send_level(&self, to: TrackId) -> Option<f64> {
+        let mut edges = self.edges.iter();
+        let edge = edges.find(|edge| {
+            matches!(edge.plan.port, Port::Send) && edge.plan.target == Some(to) && !edge.leaving
+        });
+        edge.map(|edge| edge.level_db.current())
+    }
+}
+
 impl Route {
     /// `plans` の道の、まっさらな状態。確保する (制御側で呼ぶ)。閉じている途中の道のぶんも、先に確保しておく。
     pub(crate) fn new(plans: &[EdgePlan], rate: SampleRate) -> Self {

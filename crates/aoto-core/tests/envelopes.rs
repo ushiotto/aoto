@@ -1,5 +1,6 @@
 //! クリップのエンベロープ: 通る値と通らない値、点の編集、先と一緒に消えて戻ること、クリップを移したときに置いてくること。
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::float_cmp)]
+
+#![cfg(test)]
 
 use aoto_core::strategies;
 use aoto_core::{

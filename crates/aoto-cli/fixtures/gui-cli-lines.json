@@ -2348,6 +2348,120 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "envelope_set",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "device_param",
+          "device": {
+            "id": 12
+          },
+          "param": "cutoff_hz"
+        },
+        "points": [
+          {
+            "beat": 0,
+            "value": 200,
+            "shape": "linear"
+          },
+          {
+            "beat": 2.5,
+            "value": 8000.5,
+            "shape": "hold"
+          }
+        ]
+      }
+    },
+    "line": "aoto --live envelope-set id:7 clip:9 device_param/id:12/cutoff_hz 0:200:linear 2.5:8000.5:hold"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_set_point",
+        "track": 1,
+        "scene": 2,
+        "target": {
+          "type": "device_param",
+          "device": 4,
+          "param": "filter"
+        },
+        "point": {
+          "beat": 1,
+          "value": "lowpass",
+          "shape": "hold"
+        }
+      }
+    },
+    "line": "aoto --live envelope-set-point 1 2 device_param/4/filter 1:lowpass:hold"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_move_point",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "track_mix",
+          "param": "volume_db"
+        },
+        "point": 2,
+        "beat": 1.25,
+        "value": -6.5
+      }
+    },
+    "line": "aoto --live envelope-move-point id:7 clip:9 track_mix/volume_db 2 1.25 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_remove_point",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "send_level",
+          "to": {
+            "id": 20
+          }
+        },
+        "point": 1
+      }
+    },
+    "line": "aoto --live envelope-remove-point id:7 clip:9 send_level/id:20 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_clear",
+        "track": 1,
+        "scene": 2,
+        "target": {
+          "type": "send_level",
+          "to": 3
+        }
+      }
+    },
+    "line": "aoto --live envelope-clear 1 2 send_level/3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_add",
         "name": "Bass"
       },
@@ -4385,6 +4499,130 @@
       "expected_revision": 12
     },
     "line": "aoto --live transport-seek 12.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_set",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "device_param",
+          "device": {
+            "id": 12
+          },
+          "param": "cutoff_hz"
+        },
+        "points": [
+          {
+            "beat": 0,
+            "value": 200,
+            "shape": "linear"
+          },
+          {
+            "beat": 2.5,
+            "value": 8000.5,
+            "shape": "hold"
+          }
+        ]
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-set id:7 clip:9 device_param/id:12/cutoff_hz 0:200:linear 2.5:8000.5:hold --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_set_point",
+        "track": 1,
+        "scene": 2,
+        "target": {
+          "type": "device_param",
+          "device": 4,
+          "param": "filter"
+        },
+        "point": {
+          "beat": 1,
+          "value": "lowpass",
+          "shape": "hold"
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-set-point 1 2 device_param/4/filter 1:lowpass:hold --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_move_point",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "track_mix",
+          "param": "volume_db"
+        },
+        "point": 2,
+        "beat": 1.25,
+        "value": -6.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-move-point id:7 clip:9 track_mix/volume_db 2 1.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_remove_point",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "target": {
+          "type": "send_level",
+          "to": {
+            "id": 20
+          }
+        },
+        "point": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-remove-point id:7 clip:9 send_level/id:20 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_clear",
+        "track": 1,
+        "scene": 2,
+        "target": {
+          "type": "send_level",
+          "to": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-clear 1 2 send_level/3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

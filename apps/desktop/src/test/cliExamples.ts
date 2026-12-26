@@ -1,5 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
+import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
@@ -132,44 +133,6 @@ export const LAUNCH_EXAMPLES: Command[] = [
   },
   { type: "clip_clear_follow", track: { id: 7 }, scene: { clip: 9 } },
   { type: "follow_set_seed", seed: 7 },
-];
-
-/** エンベロープの Command の例。`-` で始まる値だけが、`--` のうしろに行く (点は拍から始まる)。 */
-const ENVELOPE_EXAMPLES: Command[] = [
-  {
-    type: "envelope_set",
-    track: { id: 7 },
-    scene: { clip: 9 },
-    target: { type: "device_param", device: { id: 12 }, param: "cutoff_hz" },
-    points: [
-      { beat: 0, value: 200, shape: "linear" },
-      { beat: 2.5, value: 8000.5, shape: "hold" },
-    ],
-  },
-  {
-    type: "envelope_set_point",
-    track: 1,
-    scene: 2,
-    target: { type: "device_param", device: 4, param: "filter" },
-    point: { beat: 1, value: "lowpass", shape: "hold" },
-  },
-  {
-    type: "envelope_move_point",
-    track: { id: 7 },
-    scene: { clip: 9 },
-    target: { type: "track_mix", param: "volume_db" },
-    point: 2,
-    beat: 1.25,
-    value: -6.5,
-  },
-  {
-    type: "envelope_remove_point",
-    track: { id: 7 },
-    scene: { clip: 9 },
-    target: { type: "send_level", to: { id: 20 } },
-    point: 1,
-  },
-  { type: "envelope_clear", track: 1, scene: 2, target: { type: "send_level", to: 3 } },
 ];
 
 /** トランスポートの Command の例 (src/logic/cli.test.ts の COMMANDS に入る)。 */

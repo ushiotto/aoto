@@ -567,3 +567,6 @@ impl Cursor {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

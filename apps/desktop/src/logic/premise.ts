@@ -33,8 +33,12 @@ import {
 import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
 
+/** エンベロープの Command。どれも、見ていたのと同じクリップのもの (まだ画面からは送らない: src/cliOnly.ts)。 */
+type Lane = Extract<SentCommand, { type: `envelope_${string}` }>;
+const isLane = (command: SentCommand): command is Lane => "target" in command && "scene" in command;
+
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: SentCommand, between: Between): boolean {
+function holds(command: Exclude<SentCommand, Lane>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -85,11 +89,6 @@ function holds(command: SentCommand, between: Between): boolean {
     case "note_add":
     case "notes_clear":
     case "clip_duplicate":
-    case "envelope_set":
-    case "envelope_clear":
-    case "envelope_set_point":
-    case "envelope_move_point":
-    case "envelope_remove_point":
       // 複製の行き先は、アプリが選ぶ (下の最初の空き)。フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
     case "clip_set_audio":
@@ -156,7 +155,10 @@ export const checkedRequest = (
   base: View,
   gesture?: string,
 ): Request | null =>
-  commands.every((command) => holds(command, { seen: seen.project, now: base.project }))
+  commands.every((command) => {
+    const between = { seen: seen.project, now: base.project };
+    return isLane(command) ? sameClip(command, between) : holds(command, between);
+  })
     ? commandsRequest(commands, believedOf(base), gesture)
     : null;
 

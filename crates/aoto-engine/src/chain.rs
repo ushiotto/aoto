@@ -969,7 +969,7 @@ impl Unit {
 
 /// デバイスのどこで、値が効くか: そこまでの、デバイスの中での遅れ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Acts {
+pub(crate) enum Acts {
     /// 入口か、下げる量を決めるところ。鍵を待つデバイスでは、待ったあと。
     Inside,
     /// サチュレーターの歪ませるところ: 前後の補間フィルターの真ん中。
@@ -979,7 +979,7 @@ enum Acts {
 }
 
 impl Acts {
-    const fn of(param: ParamId) -> Self {
+    pub(crate) const fn of(param: ParamId) -> Self {
         match param {
             ParamId::SatDriveDb | ParamId::SatShape => Self::Between,
             ParamId::SatOutputDb
@@ -994,7 +994,7 @@ impl Acts {
     }
 
     /// 遅れが `delay` の、`kind` のデバイスでの遅れ。
-    fn late(self, kind: DeviceKind, delay: u32, rate: SampleRate) -> u32 {
+    pub(crate) fn late(self, kind: DeviceKind, delay: u32, rate: SampleRate) -> u32 {
         let own = latency(kind, rate).get();
         let waits = delay.saturating_sub(own);
         match self {
@@ -1621,6 +1621,27 @@ pub(crate) struct Chain {
     fade: Smoothed,
     /// チェーンを出た音の行き先 ([`crate::route`])。
     pub(crate) route: Route,
+}
+
+#[cfg(test)]
+impl Chain {
+    /// 余韻が終わったか、休んでいるデバイスがあるか。
+    pub(crate) fn is_quiet(&self) -> bool {
+        !self.live || self.slots.iter().any(|slot| slot.resting)
+    }
+
+    /// デバイス `id` の `param` の、いまの値。
+    pub(crate) fn value(&self, id: DeviceId, param: ParamId) -> Option<f64> {
+        let slot = self.slots.iter().find(|slot| slot.plan.id == id)?;
+        let kind = slot.plan.settings.kind();
+        let index = kind.params().iter().position(|own| *own == param)?;
+        let settled = slot.plan.settings.get(param)?.number();
+        let mut wires = slot.wires.iter();
+        if wires.any(|wire| wire.param == param && wire.settled) {
+            return settled.map(f64::from);
+        }
+        slot.values.get(index).map(Smoothed::current)
+    }
 }
 
 impl Chain {

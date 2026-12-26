@@ -1605,3 +1605,75 @@ fn played_sampler_notes_never_allocate_or_free() {
     let census = engine.census();
     assert!(census.stolen > 10 && census.sounding == 0, "{census:?}");
 }
+
+/// クリップのエンベロープが値を動かしているあいだも、頭出しも、起動も、点の書き換えも、先のデバイスを消しても、確保も解放もしない。
+#[test]
+fn moving_values_with_envelopes_never_allocates_or_frees() {
+    let mut s = Session::demo();
+    let set = |to: &str, points: &str| Command::EnvelopeSet {
+        track: 2.into(),
+        scene: 3.into(),
+        target: to.parse().unwrap(),
+        points: (points.split_whitespace())
+            .map(|own| own.parse().unwrap())
+            .collect(),
+    };
+    let insert = |position, kind| Command::DeviceInsert {
+        track: 2.into(),
+        position,
+        kind,
+    };
+    let mut steps = vec![
+        Command::ReturnAdd { name: "r".into() },
+        insert(2, DeviceKind::Saturator),
+        insert(3, DeviceKind::Limiter),
+        insert(4, DeviceKind::Eq),
+        Command::SendSet {
+            track: 2.into(),
+            to: 5.into(),
+            level_db: -6.0,
+        },
+        set("device_param/2/sat_drive_db", "0:0 1:20"),
+        set("device_param/3/lim_ceiling_db", "0:0 0.1:-9:hold 0.2:-3"),
+        set("device_param/4/eq_bell1_db", "0:-18 1:18"),
+        set("track_mix/volume_db", "0:0:hold 0.05:-9"),
+        set("send_level/5", "0:-60 0.5:0"),
+        Command::SceneLaunch { scene: 3.into() },
+    ];
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    for round in 0..60 {
+        for step in &steps {
+            s.dispatch(step).unwrap();
+        }
+        steps = vec![match round {
+            10 => insert(2, DeviceKind::Saturator),
+            20 => Command::DeviceMove {
+                track: 2.into(),
+                device: 3.into(),
+                position: 5,
+            },
+            30 => Command::DeviceRemove {
+                track: 2.into(),
+                device: 2.into(),
+            },
+            40 => Command::TrackStop { track: 2.into() },
+            45 | 50 => Command::SceneLaunch { scene: 3.into() },
+            _ if round % 3 == 0 => Command::TransportSeek {
+                position: "1.5".parse().unwrap(),
+            },
+            _ => set(
+                "track_mix/pan",
+                &format!("0:0 {}:1", 0.1 + f64::from(round)),
+            ),
+        }];
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        sender.reclaim();
+    }
+    assert!(out.iter().any(|x| *x != 0.0));
+}

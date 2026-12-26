@@ -88,6 +88,16 @@ pub(crate) struct Mix<'a> {
     pub(crate) rate: SampleRate,
 }
 
+#[cfg(test)]
+impl Strip {
+    pub(crate) const fn value(&self, param: MixParam) -> f64 {
+        match param {
+            MixParam::VolumeDb => self.volume_db.current(),
+            MixParam::Pan => self.pan.current(),
+        }
+    }
+}
+
 impl Mix<'_> {
     /// ストリップの音量かパンを動かすエンベロープがあるか。
     fn moves_strip(&self) -> bool {
