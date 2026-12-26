@@ -2,12 +2,12 @@ import type { LaneHand } from "../hooks/useLane";
 import type { LaneTyping } from "../hooks/useLaneTyping";
 import type { Action, Intent } from "../logic/action";
 import type { Lane } from "../logic/lane";
-import { addPoint, clearLane, deletePoints, shapePoints, typeValue } from "../logic/laneCommands";
+import { addPoint, clearLane, deletePoints, shapePoints } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
 import { hoverText, laneNotes, readingOf, SHAPE_NAMES, SHAPES } from "../logic/laneDrawing";
-import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
-import { EditInput } from "./TextFields";
+import { LaneValue } from "./LaneValue";
+import { LaneResume } from "./ResumeButton";
 
 interface Props {
   lane: Lane;
@@ -36,39 +36,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
         </span>
       )}
       <div className="spacer" />
-      {own && alone && scale.choices.length > 0 && (
-        <Choice
-          label="選んだ点の値"
-          value={String(own.value)}
-          options={scale.choices}
-          onChange={(value) => {
-            once((now) => typeValue(now, value));
-          }}
-        />
-      )}
-      {own && alone && scale.choices.length === 0 && typing.open && (
-        <EditInput
-          className="lane-value"
-          label="選んだ点の新しい値"
-          text={scale.edit(own.value)}
-          onCancel={typing.cancel}
-          onLeave={typing.leave}
-          onCommit={typing.commit}
-        />
-      )}
-      {own && alone && scale.choices.length === 0 && !typing.open && (
-        <OpButton
-          operation="envelope_value"
-          className="lane-value"
-          aria-label="選んだ点の値を打ち込む"
-          title={`${scale.show(own.value).full} — 押すと打ち込める`}
-          onClick={() => {
-            typing.begin(picked);
-          }}
-        >
-          {scale.show(own.value).text}
-        </OpButton>
-      )}
+      {own && alone && <LaneValue value={own.value} scale={scale} picked={picked} typing={typing} once={once} />}
       {own && scale.lines && (
         <OpButton
           operation="envelope_shape"
@@ -82,6 +50,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
           {SHAPE_NAMES[own.shape]}
         </OpButton>
       )}
+      <LaneResume lane={lane} run={run} />
       <OpButton
         operation="envelope_add"
         title="選んだ点 (なければ、最後の点) のうしろに、点を足す"

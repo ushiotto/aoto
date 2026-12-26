@@ -2057,6 +2057,12 @@ body.mapping [data-map] {
   outline-offset: 1px;
 }
 
+/* 手で上書きした値。しまってある値が鳴っていて、エンベロープは待っている。 */
+.by-hand {
+  outline: 2px solid var(--warn);
+  outline-offset: 1px;
+}
+
 /* トランスポートの帯: 再生・停止、再生位置、拍子、ループ、メトロノーム。上の帯のすぐ下に、同じ線で並ぶ。 */
 .transport {
   height: var(--transport-h);

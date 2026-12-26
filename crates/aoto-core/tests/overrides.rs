@@ -1,0 +1,506 @@
+//! 手で上書きしたエンベロープ: いつ始まり、いつ終わり、何を変えないか。
+
+#![cfg(test)]
+
+use std::collections::BTreeMap;
+
+use aoto_core::{
+    driven_values, ActiveReport, Automated, ClipOrigin, Command, DeviceKind, EnvelopeTargetRef,
+    Host, LaneReport, LaunchReport, MixParam, ParamId, ParamValue, Session,
+};
+use proptest::prelude::*;
+
+const VOLUME: &str = "track_mix/volume_db";
+const PAN: &str = "track_mix/pan";
+const CUTOFF: &str = "device_param/4/cutoff_hz";
+const SEND: &str = "send_level/3";
+const TARGETS: [&str; 4] = [VOLUME, PAN, CUTOFF, SEND];
+
+fn target(text: &str) -> EnvelopeTargetRef {
+    text.parse().expect("target")
+}
+
+fn run(session: &mut Session, command: &Command) {
+    let done = session.dispatch(command);
+    done.unwrap_or_else(|error| panic!("{command:?}: {error}"));
+}
+
+/// トラック 2 つ (1 からリターン 3 へのセンドつき) に、クリップを 2 つずつ。
+fn session() -> Session {
+    let mut s = Session::default();
+    let mut steps = vec![
+        Command::TrackAdd { name: "a".into() },
+        Command::TrackAdd { name: "b".into() },
+        Command::ReturnAdd { name: "r".into() },
+        Command::SendSet {
+            track: 1.into(),
+            to: 3.into(),
+            level_db: -6.0,
+        },
+        Command::SceneAdd { name: "1".into() },
+        Command::SceneAdd { name: "2".into() },
+    ];
+    for (track, scene) in [(1usize, 1usize), (1, 2), (2, 1), (2, 2)] {
+        steps.push(Command::ClipSet {
+            track: track.into(),
+            scene: scene.into(),
+            name: "c".into(),
+        });
+    }
+    for step in &steps {
+        run(&mut s, step);
+    }
+    s
+}
+
+fn draw(track: usize, scene: usize, to: &str) -> Command {
+    Command::EnvelopeSet {
+        track: track.into(),
+        scene: scene.into(),
+        target: target(to),
+        points: match to {
+            CUTOFF => vec!["0:100".parse().expect("point")],
+            _ => vec!["0:0.5".parse().expect("point")],
+        },
+    }
+}
+
+fn turn(track: usize, to: &str, value: f32) -> Command {
+    let track = track.into();
+    match target(to) {
+        EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
+            track: Host::Track(track),
+            device,
+            param,
+            value: ParamValue::Number(value.abs() * 100.0 + 50.0),
+        },
+        EnvelopeTargetRef::TrackMix { param } => Command::TrackSetMix {
+            track,
+            param,
+            value,
+        },
+        EnvelopeTargetRef::SendLevel { to } => Command::SendSet {
+            track,
+            to,
+            level_db: value,
+        },
+    }
+}
+
+fn launch(track: usize, scene: usize) -> Command {
+    Command::ClipLaunch {
+        track: track.into(),
+        scene: scene.into(),
+    }
+}
+
+fn resume(track: Option<usize>, to: Option<&str>) -> Command {
+    Command::EnvelopeResume {
+        track: track.map(Into::into),
+        target: to.map(target),
+    }
+}
+
+/// エンジンが、いまある依頼をすべて当てた報告。
+fn caught_up(s: &Session) -> LaunchReport {
+    let lanes = s.runtime().playing().into_iter().map(|own| LaneReport {
+        track: own.track,
+        active: Some(ActiveReport {
+            launch: own.launch,
+            origin: ClipOrigin::SONG_START,
+            moved: None,
+        }),
+        queued: None,
+    });
+    LaunchReport {
+        applied: s.runtime().launches(),
+        lanes: lanes.collect(),
+    }
+}
+
+/// エンジンが追いついた。
+fn settle(s: &mut Session) {
+    let report = caught_up(s);
+    s.settle_launches(&report, false);
+}
+
+/// 上書きしている、トラックの番号と先。
+fn shown(s: &Session) -> Vec<(usize, Automated)> {
+    let tracks = &s.project().tracks;
+    let number = |id| tracks.iter().position(|own| own.id == id).expect("track") + 1;
+    let overrides = s.runtime().overrides().iter();
+    overrides
+        .map(|own| (number(own.track), own.target))
+        .collect()
+}
+
+fn id(s: &Session, track: usize, to: &str) -> Automated {
+    let own = s.project().envelope_target(track.into(), target(to));
+    own.expect("target")
+}
+
+/// トラック 1 のクリップ 1 に、すべての先のエンベロープがあり、鳴っている。
+fn playing() -> Session {
+    let mut s = session();
+    for to in TARGETS {
+        run(&mut s, &draw(1, 1, to));
+    }
+    run(&mut s, &launch(1, 1));
+    settle(&mut s);
+    s
+}
+
+#[test]
+fn turning_any_driven_knob_overrides_it_and_only_it() {
+    for to in TARGETS {
+        let mut s = playing();
+        let revision = s.revision();
+        run(&mut s, &turn(1, to, -0.25));
+        assert_eq!(shown(&s), [(1, id(&s, 1, to))], "{to}");
+        // つまみの値は、いつものとおり変わり、1 段で戻る。戻しても、手のものであることは変わらない。
+        assert!(s.revision() > revision);
+        run(&mut s, &Command::Undo);
+        assert_eq!(shown(&s), [(1, id(&s, 1, to))], "{to}");
+        run(&mut s, &Command::Redo);
+        assert_eq!(shown(&s), [(1, id(&s, 1, to))], "{to}");
+    }
+}
+
+#[test]
+fn a_value_that_no_envelope_drives_is_not_overridden() {
+    // 止まっているトラック、線のないクリップ、待っているだけのクリップ、止まっている曲。
+    let mut s = playing();
+    run(&mut s, &draw(2, 1, PAN));
+    run(&mut s, &turn(2, PAN, 0.5));
+    assert_eq!(shown(&s), []);
+    run(&mut s, &launch(2, 2));
+    settle(&mut s);
+    run(&mut s, &turn(2, PAN, 0.4));
+    assert_eq!(shown(&s), []);
+    run(&mut s, &launch(2, 1));
+    run(&mut s, &turn(2, PAN, 0.3));
+    assert_eq!(shown(&s), []);
+    run(&mut s, &Command::TransportStop);
+    run(&mut s, &turn(1, PAN, 0.3));
+    assert_eq!(shown(&s), []);
+    // 鳴る範囲に点のない線は、何も動かしていない。
+    let mut s = playing();
+    let points = vec!["100:1".parse().expect("point")];
+    run(
+        &mut s,
+        &Command::EnvelopeSet {
+            track: 1.into(),
+            scene: 1.into(),
+            target: target(PAN),
+            points,
+        },
+    );
+    run(&mut s, &turn(1, PAN, 0.3));
+    assert_eq!(shown(&s), []);
+}
+
+#[test]
+fn the_same_value_again_is_still_a_hand() {
+    let mut s = playing();
+    run(&mut s, &turn(1, PAN, 0.0));
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+}
+
+#[test]
+fn a_batch_overrides_what_it_turns_and_a_failed_one_nothing() {
+    let mut s = playing();
+    let good = [turn(1, PAN, 0.1), turn(1, VOLUME, -3.0)];
+    let bad = [turn(1, PAN, 0.1), turn(1, VOLUME, 900.0)];
+    assert!(s.transact(&bad, None, None).is_err());
+    assert_eq!(shown(&s), []);
+    s.transact(&good, None, None).expect("batch");
+    let both = [(1, id(&s, 1, PAN)), (1, id(&s, 1, VOLUME))];
+    assert_eq!(shown(&s), both);
+}
+
+#[test]
+fn an_override_ends_with_its_launch_and_not_before_the_next_one_sounds() {
+    let mut s = playing();
+    run(&mut s, &turn(1, PAN, 0.1));
+    let before = caught_up(&s);
+    // 予約しただけでは、いまの起動がまだ鳴っている。
+    run(&mut s, &launch(1, 1));
+    s.settle_launches(&before, false);
+    assert_eq!(shown(&s).len(), 1);
+    assert_eq!(s.runtime().overrides_as_of(&before).len(), 1);
+    let after = caught_up(&s);
+    assert_eq!(s.runtime().overrides_as_of(&after), []);
+    s.settle_launches(&after, false);
+    assert_eq!(shown(&s), []);
+    // 次の起動のあいだに触れば、また手のもの。
+    run(&mut s, &turn(1, PAN, 0.2));
+    assert_eq!(s.runtime().overrides()[0].launch, 2);
+}
+
+#[test]
+fn stopping_the_song_keeps_the_hand_and_stopping_the_track_ends_it() {
+    let mut s = playing();
+    run(&mut s, &turn(1, PAN, 0.1));
+    run(&mut s, &Command::TransportStop);
+    settle(&mut s);
+    run(&mut s, &Command::TransportStart);
+    settle(&mut s);
+    assert_eq!(shown(&s).len(), 1);
+    run(&mut s, &Command::TrackStopNow { track: 1.into() });
+    settle(&mut s);
+    assert_eq!(shown(&s), []);
+}
+
+#[test]
+fn a_clip_that_the_same_launch_moved_to_stays_by_hand() {
+    let mut s = playing();
+    run(&mut s, &draw(1, 2, PAN));
+    run(&mut s, &turn(1, PAN, 0.1));
+    let mut report = caught_up(&s);
+    let next = s.project().tracks[0].clips[1].as_ref().expect("clip").id;
+    report.lanes[0].active.as_mut().expect("active").moved = Some(next);
+    s.settle_launches(&report, false);
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+    // 移った先にしかない線は、移った先のクリップを見て決める: ここには音量の線がない。
+    run(&mut s, &turn(1, VOLUME, -3.0));
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+}
+
+#[test]
+fn values_go_back_to_their_envelopes_one_track_or_all_of_them() {
+    let all = |s: &mut Session| {
+        run(s, &draw(2, 1, PAN));
+        run(s, &launch(2, 1));
+        settle(s);
+        for command in [turn(1, PAN, 0.1), turn(1, VOLUME, -3.0), turn(2, PAN, 0.1)] {
+            run(s, &command);
+        }
+    };
+    let mut s = playing();
+    all(&mut s);
+    let (project, revision) = (s.project().clone(), s.revision());
+    run(&mut s, &resume(Some(1), Some(PAN)));
+    assert_eq!(shown(&s), [(1, id(&s, 1, VOLUME)), (2, id(&s, 2, PAN))]);
+    run(&mut s, &resume(Some(1), None));
+    assert_eq!(shown(&s), [(2, id(&s, 2, PAN))]);
+    run(&mut s, &resume(None, None));
+    assert_eq!(shown(&s), []);
+    // もう上書きがなくても、通る。プロジェクトは変わらない。
+    run(&mut s, &resume(None, None));
+    assert_eq!((s.project(), s.revision()), (&project, revision));
+    let refused = s.dispatch(&resume(None, Some(PAN))).unwrap_err();
+    assert!(refused.to_string().contains("needs its track"), "{refused}");
+    assert!(s.dispatch(&resume(Some(9), None)).is_err());
+    assert!(s.dispatch(&resume(Some(1), Some("send_level/2"))).is_err());
+}
+
+#[test]
+fn an_override_goes_with_the_thing_it_overrides() {
+    let clear = |to: &str| Command::EnvelopeClear {
+        track: 1.into(),
+        scene: 1.into(),
+        target: target(to),
+    };
+    let gone: [(&str, Command); 4] = [
+        (PAN, clear(PAN)),
+        (
+            CUTOFF,
+            Command::DeviceRemove {
+                track: Host::Track(1.into()),
+                device: 4.into(),
+            },
+        ),
+        (PAN, Command::TrackRemove { track: 1.into() }),
+        (
+            SEND,
+            Command::SendRemove {
+                track: 1.into(),
+                to: 3.into(),
+            },
+        ),
+    ];
+    for (to, command) in gone {
+        let mut s = playing();
+        run(&mut s, &turn(1, to, 0.1));
+        assert_eq!(shown(&s).len(), 1);
+        run(&mut s, &command);
+        assert_eq!(s.runtime().overrides(), [], "{command:?}");
+        run(&mut s, &Command::Undo);
+        assert_eq!(s.runtime().overrides(), [], "{command:?}");
+    }
+}
+
+#[test]
+fn an_overridden_value_is_not_driven_and_the_file_does_not_know() {
+    let mut s = playing();
+    run(&mut s, &turn(1, PAN, 0.1));
+    let track = &s.project().tracks[0];
+    let sounding = (track.id, track.clips[0].as_ref().expect("clip").id);
+    let driven = driven_values(s.project(), [sounding], s.runtime().overrides());
+    let targets: Vec<Automated> = driven.iter().map(|own| own.target).collect();
+    assert_eq!(targets.len(), TARGETS.len() - 1);
+    assert!(!targets.contains(&Automated::TrackMix {
+        param: MixParam::Pan
+    }));
+    let text = serde_json::to_string(s.project()).expect("json");
+    assert!(!text.contains("override"));
+}
+
+#[test]
+fn a_track_that_is_added_or_a_device_that_moves_changes_nothing() {
+    let mut s = playing();
+    run(&mut s, &turn(1, CUTOFF, 0.1));
+    let own = id(&s, 1, CUTOFF);
+    run(
+        &mut s,
+        &Command::DeviceInsert {
+            track: Host::Track(1.into()),
+            position: 2,
+            kind: DeviceKind::Saturator,
+        },
+    );
+    assert_eq!(shown(&s), [(1, own)]);
+    // 同じ値を、ID で指しても、番号がずれても、同じ先。
+    let Automated::DeviceParam { device, .. } = own else {
+        panic!("a device");
+    };
+    run(
+        &mut s,
+        &Command::DeviceSetParam {
+            track: Host::Track(1.into()),
+            device: aoto_core::Ref::Id { id: device },
+            param: ParamId::CutoffHz,
+            value: ParamValue::Number(900.0),
+        },
+    );
+    assert_eq!(shown(&s), [(1, own)]);
+}
+
+#[derive(Debug, Clone)]
+enum Deed {
+    Draw(usize, usize, usize),
+    Clear(usize, usize, usize),
+    Turn(usize, usize, f32),
+    Launch(usize, usize),
+    Stop(usize),
+    Resume(Option<usize>, Option<usize>),
+    Settle,
+    Transport(bool),
+    Undo,
+    Redo,
+}
+
+fn deed() -> impl Strategy<Value = Deed> {
+    let (track, scene, to) = (|| 1usize..3, || 1usize..3, || 0..3usize);
+    prop_oneof![
+        3 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Draw(a, b, c)),
+        1 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Clear(a, b, c)),
+        6 => (track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
+        3 => (track(), scene()).prop_map(|(a, b)| Deed::Launch(a, b)),
+        1 => track().prop_map(Deed::Stop),
+        1 => (prop::option::of(track()), prop::option::of(to())).prop_map(|(a, b)| Deed::Resume(a, b)),
+        4 => Just(Deed::Settle),
+        1 => any::<bool>().prop_map(Deed::Transport),
+        1 => Just(Deed::Undo),
+        1 => Just(Deed::Redo),
+    ]
+}
+
+fn command(deed: &Deed) -> Option<Command> {
+    Some(match *deed {
+        Deed::Draw(track, scene, to) => draw(track, scene, TARGETS[to]),
+        Deed::Clear(track, scene, to) => Command::EnvelopeClear {
+            track: track.into(),
+            scene: scene.into(),
+            target: target(TARGETS[to]),
+        },
+        Deed::Turn(track, to, value) => turn(track, TARGETS[to], value),
+        Deed::Launch(track, scene) => launch(track, scene),
+        Deed::Stop(track) => Command::TrackStop {
+            track: track.into(),
+        },
+        Deed::Resume(track, to) => resume(track, to.map(|to| TARGETS[to])),
+        Deed::Settle => return None,
+        Deed::Transport(true) => Command::TransportStart,
+        Deed::Transport(false) => Command::TransportStop,
+        Deed::Undo => Command::Undo,
+        Deed::Redo => Command::Redo,
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(600))]
+
+    /// 触る・戻す・起動・停止・編集・Undo のどれをどの順にしても、上書きは、遅くて単純な数え方と同じ。
+    #[test]
+    fn overrides_are_what_a_simple_reference_says(deeds in prop::collection::vec(deed(), 1..50)) {
+        let mut s = session();
+        // トラックごとに、鳴っている (世代、シーン)。
+        let mut sounding: BTreeMap<usize, (u64, usize)> = BTreeMap::new();
+        // (トラック、先) ごとに、どの起動のあいだか。
+        let mut by_hand: BTreeMap<(usize, usize), u64> = BTreeMap::new();
+        // トラックごとに、最後に頼んだもの。
+        let mut asked: BTreeMap<usize, Option<(u64, usize)>> = BTreeMap::new();
+        // 用意したところより前へは、戻さない (鳴っているクリップが消える)。
+        let mut depth = 0;
+        for deed in &deeds {
+            if matches!(deed, Deed::Undo) && depth == 0 {
+                continue;
+            }
+            let has = |s: &Session, track: usize, scene: usize, to: usize| {
+                let clip = s.project().tracks[track - 1].clips[scene - 1].as_ref();
+                clip.is_some_and(|clip| clip.envelope(id(s, track, TARGETS[to])).is_some())
+            };
+            let done = if let Some(command) = command(deed) {
+                s.dispatch(&command).is_ok()
+            } else {
+                settle(&mut s);
+                true
+            };
+            match deed {
+                Deed::Undo if done => depth -= 1,
+                Deed::Redo | Deed::Draw(..) | Deed::Clear(..) | Deed::Turn(..) if done => depth += 1,
+                _ => {}
+            }
+            match *deed {
+                _ if !done => {}
+                Deed::Turn(track, to, _) => {
+                    let own = sounding.get(&track).filter(|(_, scene)| has(&s, track, *scene, to));
+                    if let Some((launch, _)) = own.filter(|_| s.runtime().transport().playing()) {
+                        by_hand.insert((track, to), *launch);
+                    }
+                }
+                Deed::Launch(track, scene) => {
+                    asked.insert(track, Some((s.runtime().launches(), scene)));
+                }
+                Deed::Stop(track) => {
+                    asked.insert(track, None);
+                }
+                Deed::Settle => {
+                    for (track, asked) in std::mem::take(&mut asked) {
+                        match asked {
+                            Some(own) => drop(sounding.insert(track, own)),
+                            None => drop(sounding.remove(&track)),
+                        }
+                    }
+                    by_hand.retain(|(track, _), launch| {
+                        sounding.get(track).is_some_and(|(own, _)| own == launch)
+                    });
+                }
+                Deed::Resume(track, to) => by_hand.retain(|(own, at), _| {
+                    track.is_some_and(|track| track != *own) || to.is_some_and(|to| to != *at)
+                }),
+                _ => {}
+            }
+            by_hand.retain(|(track, to), _| has(&s, *track, 1, *to) || has(&s, *track, 2, *to));
+            let mut found: Vec<_> = s.runtime().overrides().iter().map(|own| {
+                let tracks = &s.project().tracks;
+                let track = tracks.iter().position(|track| track.id == own.track).expect("track") + 1;
+                let to = (0..3).find(|to| id(&s, track, TARGETS[*to]) == own.target).expect("target");
+                ((track, to), own.launch)
+            }).collect();
+            found.sort_unstable();
+            prop_assert_eq!(found, by_hand.clone().into_iter().collect::<Vec<_>>(), "{:?}", deed);
+        }
+    }
+}

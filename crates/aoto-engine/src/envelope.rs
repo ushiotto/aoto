@@ -22,8 +22,8 @@
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, ParamValue, PointShape, Range,
-    SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
+    Automated, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamValue,
+    PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
 };
 
 use crate::timeline::Timeline;
@@ -407,11 +407,18 @@ pub(crate) struct TrackLanes {
     clips: Vec<Arc<ClipLanes>>,
     /// どれかのクリップが動かす先。
     targets: Vec<Automated>,
+    /// 手で上書きした先と、どの起動のあいだか ([`aoto_core::Override`]): そのあいだ、その先の線はないのと同じ。
+    by_hand: Vec<(Automated, u64)>,
 }
 
 impl TrackLanes {
     /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。確保する (制御側で呼ぶ)。
-    pub(crate) fn of(track: &Track, lanes: impl FnMut(&Clip) -> Arc<ClipLanes>) -> Self {
+    pub(crate) fn of(
+        track: &Track,
+        overrides: &[Override],
+        lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
+    ) -> Self {
+        let by_hand = overrides.iter().filter(|own| own.track == track.id);
         let clips = track.clips.iter().flatten();
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
@@ -424,6 +431,7 @@ impl TrackLanes {
         Self {
             clips: clips.into_iter().map(lanes).collect(),
             targets,
+            by_hand: by_hand.map(|own| (own.target, own.launch)).collect(),
         }
     }
 
@@ -453,6 +461,11 @@ impl TrackLanes {
         own.is_some_and(|own| !own.lanes.is_empty())
     }
 
+    /// 起動 `launch` のあいだ、`target` は手のものか。
+    fn is_by_hand(&self, target: Automated, launch: u64) -> bool {
+        self.by_hand.contains(&(target, launch))
+    }
+
     /// `clip` の、`target` を動かす線の場所。
     fn find(&self, clip: ClipId, target: Automated) -> Option<(usize, usize)> {
         let at = self
@@ -473,6 +486,8 @@ impl TrackLanes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Tick {
     clip: ClipId,
+    /// 起動の世代。
+    launch: u64,
     /// 続けて鳴っているあいだ、同じ番号。起動・頭出し・停止で変わる (ループの折り返しでは変わらない)。
     run: u32,
     /// 何周めか。
@@ -553,10 +568,10 @@ impl Score {
         self.kept >= self.ring.len() && !self.sole.is_some_and(|clip| lanes.moves_in(clip))
     }
 
-    /// `start` から `len` フレームの時計を書く。`sounding` は、そのあいだ鳴っているクリップと、その長さと頭。
+    /// `start` から `len` フレームの時計を書く。`sounding` は、そのあいだ鳴っている起動の世代とクリップと、その長さと頭。
     pub(crate) fn record(
         &mut self,
-        sounding: Option<(ClipId, Beats, ClipOrigin, &Timeline)>,
+        sounding: Option<(u64, ClipId, Beats, ClipOrigin, &Timeline)>,
         start: SampleFrame,
         len: usize,
     ) {
@@ -564,12 +579,12 @@ impl Score {
         if self.ring.is_empty() {
             return;
         }
-        let clip = sounding.map(|(clip, ..)| clip);
+        let clip = sounding.map(|(_, clip, ..)| clip);
         if self.sole != clip {
             (self.sole, self.kept) = (clip, 0);
         }
         self.kept = self.kept.saturating_add(len);
-        let Some((clip, length, origin, timeline)) = sounding else {
+        let Some((launch, clip, length, origin, timeline)) = sounding else {
             self.last = None;
             (0..len).for_each(|_| self.push(None));
             return;
@@ -594,6 +609,7 @@ impl Score {
             self.last = Some((clip, elapsed, step, length));
             self.push(Some(Tick {
                 clip,
+                launch,
                 run: self.run,
                 lap: elapsed / length,
                 at: elapsed % length,
@@ -708,6 +724,9 @@ impl Cursor {
             }
         }
         let read = tick.and_then(|(tick, drive)| {
+            if drive.lanes.is_by_hand(self.target, tick.launch) {
+                return None;
+            }
             let kept = self.stamp == drive.stamp || !jumps;
             let same = self.seen.is_some_and(|(seen, _)| seen.clip == tick.clip);
             if !(same && kept) {

@@ -9,6 +9,7 @@ use crate::history::{
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
+use crate::overrides::hand_of;
 use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
@@ -458,6 +459,7 @@ impl Session {
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         let mut dropped = Vec::new();
+        let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             if let Command::ClipMove {
                 track,
@@ -481,7 +483,10 @@ impl Session {
                 Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
             };
             match applied {
-                Ok(planned) => changes.extend(planned),
+                Ok(planned) => {
+                    hands.extend(hand_of(&self.project, command));
+                    changes.extend(planned);
+                }
                 Err(error) => {
                     apply_all(&changes, &mut self.project, Direction::Back)?;
                     return Err(match commands {
@@ -498,6 +503,7 @@ impl Session {
         self.history
             .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);
+        self.runtime.take_over(&self.project, &hands);
         self.dropped = dropped;
         Ok(())
     }

@@ -1314,8 +1314,9 @@ impl Engine {
                 }
                 let drive = (!track.lanes.is_empty()).then(|| {
                     let playing = sounding.zip(timeline);
+                    let launch = lane.active.map_or(0, |active| active.launch);
                     let playing = playing.map(|((clip, origin), timeline)| {
-                        (clip.id(), clip.loop_length(), origin, timeline)
+                        (launch, clip.id(), clip.loop_length(), origin, timeline)
                     });
                     score.record(playing, block.start(), len);
                     Drive {

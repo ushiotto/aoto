@@ -43,8 +43,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
+use crate::envelope::Automated;
 use crate::ids::{ClipId, ClipRef, DeviceId, Revision, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
+use crate::overrides::{self, Override, Sounding};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
 use crate::transport::TransportState;
@@ -246,6 +248,13 @@ pub struct Runtime {
     launches: u64,
     /// フォローアクションの選び方の種 ([`crate::follow::draw`])。
     follow_seed: u32,
+    /// 手で上書きしたエンベロープ ([`crate::Override`])。画面と CLI には、鳴っているスロットと一緒に、再生位置の知らせで見せる
+    /// ([`overrides_as_of`](Self::overrides_as_of))。
+    #[serde(skip)]
+    overrides: Vec<Override>,
+    /// トラックごとに、いま鳴っているもの (最後の報告から)。手が触った値を、どの起動が動かしていたかを決める。
+    #[serde(skip)]
+    sounding: Vec<Sounding>,
     /// 1 度消えて、いまは戻っているクリップと、戻ったときの世代 (起動の依頼と同じ並びの数)。移りうる起動
     /// ([`LaunchRequest::follows`]) があるトラックの、いまあるクリップだけを、エンジンがその世代に届くまで持つ:
     /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
@@ -296,6 +305,27 @@ impl Runtime {
     #[must_use]
     pub fn follow_seed(&self) -> u32 {
         self.follow_seed
+    }
+
+    /// 手で上書きしたエンベロープ。終わった起動のものが、次に何かを頼まれるまで残っていることがある (世代で見分ける)。
+    #[must_use]
+    pub fn overrides(&self) -> &[Override] {
+        &self.overrides
+    }
+
+    /// エンジンが報告 `report` のところまで進んだとき、まだ続いている上書き。
+    #[must_use]
+    pub fn overrides_as_of(&self, report: &LaunchReport) -> Vec<Override> {
+        let mut overrides = self.overrides.clone();
+        overrides::settle(&mut overrides, report);
+        overrides
+    }
+
+    /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、エンベロープは何も動かしていない。
+    pub(crate) fn take_over(&mut self, project: &Project, hands: &[(TrackId, Automated)]) {
+        if self.transport.playing() {
+            overrides::take_over(&mut self.overrides, &self.sounding, project, hands);
+        }
     }
 
     /// `clip` が 1 度消えて戻ったときの世代 (戻っていないか、エンジンがもう知っていれば 0)。当てた世代がこれより小さい
@@ -457,6 +487,22 @@ impl Runtime {
                 self.transport.seek(position);
             }
             RuntimeCommand::FollowSetSeed { seed } => self.follow_seed = seed,
+            RuntimeCommand::EnvelopeResume { track, target } => {
+                let of = track.map(|track| project.track(track)).transpose()?;
+                let one = match (track, target) {
+                    (Some(track), Some(target)) => Some(project.envelope_target(track, target)?),
+                    (None, Some(_)) => {
+                        return Err(CommandError::InvalidValue(
+                            "a target needs its track: write both, or neither".to_owned(),
+                        ))
+                    }
+                    (_, None) => None,
+                };
+                self.overrides.retain(|own| {
+                    of.is_some_and(|track| track.id != own.track)
+                        || one.is_some_and(|target| target != own.target)
+                });
+            }
         }
         self.mark_followers(project);
         self.revision = revision;
@@ -641,6 +687,7 @@ impl Runtime {
                 .extend(new.into_iter().map(|clip| (clip, launch)));
         }
         self.mark_followers(project);
+        overrides::reconcile(&mut self.overrides, project);
     }
 
     /// 報告 `report` のところまで進んだ、再生の状態。再生の状態を報告に合わせるのは、ここだけ: コマンドの前にセッションを
@@ -722,6 +769,18 @@ impl Runtime {
                 }
             }
         }
+        let sounding = report.lanes.iter().filter_map(|lane| {
+            let active = lane.active?;
+            let mut requests = self.requests.iter();
+            let entry = requests.find(|own| own.track == lane.track && own.launch == active.launch);
+            Some(Sounding {
+                track: lane.track,
+                launch: active.launch,
+                clip: active.moved.or_else(|| clip_of(entry?))?,
+            })
+        });
+        self.sounding = sounding.collect();
+        overrides::settle(&mut self.overrides, report);
         self.returned.retain(|_, launch| *launch > report.applied);
         self.disarmed.retain(|_, launch| *launch > report.applied);
         self.requests.retain(|entry| {

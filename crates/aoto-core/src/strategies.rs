@@ -695,6 +695,11 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         (track()).prop_map(|track| Command::TrackStopNow { track }),
         scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+        (
+            prop::option::of(track()),
+            prop::option::of(envelope_target().prop_map(|(target, _)| target))
+        )
+            .prop_map(|(track, target)| Command::EnvelopeResume { track, target }),
         Just(Command::TransportStart),
         Just(Command::TransportStop),
         Just(Command::TransportToggle),

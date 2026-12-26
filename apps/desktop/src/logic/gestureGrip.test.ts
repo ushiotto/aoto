@@ -52,6 +52,7 @@ test("no playback command splits a drag, stopping a track at once included", () 
     { type: "transport_seek", position: { bar: 1, beat: 1, tick: 0 } },
     { type: "track_stop", track },
     { type: "track_stop_now", track },
+    { type: "envelope_resume", track: null, target: null },
     { type: "scene_launch", scene: { id: 1 } },
     { type: "clip_launch", track, scene: { clip: 1 } },
     { type: "follow_set_seed", seed: 1 },

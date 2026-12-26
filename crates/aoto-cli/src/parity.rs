@@ -490,6 +490,10 @@ fn command_arguments(command: &Command) -> Vec<String> {
             param,
             value: to,
         } => ("clip-set-sound", vec![s(track), s(scene), s(param), s(to)]),
+        Command::EnvelopeResume { track, target } => (
+            "envelope-resume",
+            track.iter().map(s).chain(target.iter().map(s)).collect(),
+        ),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -2359,6 +2363,22 @@ fn table() -> Vec<(Request, bool)> {
             to_scene: 1.into(),
         }),
         ok(Command::FollowSetSeed { seed: 7 }),
+        ok(Command::EnvelopeResume {
+            track: None,
+            target: None,
+        }),
+        ok(Command::EnvelopeResume {
+            track: Some(track),
+            target: None,
+        }),
+        ok(Command::EnvelopeResume {
+            track: Some(track),
+            target: Some("track_mix/pan".parse().expect("target")),
+        }),
+        no(Command::EnvelopeResume {
+            track: Some(99.into()),
+            target: None,
+        }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
         ok(Command::TransportToggle),

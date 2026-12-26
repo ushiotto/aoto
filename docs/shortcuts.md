@@ -75,6 +75,8 @@
 | 選んだ点の値を打ち込む | — | エンベロープの欄で点を選び、Enter か F2 | `aoto --live envelope-move-point` |
 | 選んだ点から次の点までを、線か段にする | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point / aoto --live envelope-set` |
 | エンベロープを消す (つまみの値に戻る) | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-clear` |
+| 手で上書きした値を、すべてエンベロープに戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
+| 手で上書きした値を、エンベロープに戻す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

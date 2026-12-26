@@ -111,6 +111,7 @@ export type { MixDescriptor } from "./MixDescriptor";
 export type { MixParam } from "./MixParam";
 export type { Note } from "./Note";
 export type { NoteId } from "./NoteId";
+export type { Override } from "./Override";
 export type { ParamDescriptor } from "./ParamDescriptor";
 export type { ParamId } from "./ParamId";
 export type { ParamValue } from "./ParamValue";

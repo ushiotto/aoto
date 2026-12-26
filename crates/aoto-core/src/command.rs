@@ -383,6 +383,12 @@ commands! {
             target: EnvelopeTargetRef,
             point: usize,
         },
+        /// 手で上書きした値を、エンベロープに戻す。TRACK だけならそのトラックのすべて、何も書かなければ、どれも戻す。上書きは show の playhead.overrides
+        EnvelopeResume {
+            track: Option<TrackRef>,
+            /// 値 1 つだけを戻すなら、その先 (envelope-set と同じ書き方)
+            target: Option<EnvelopeTargetRef>,
+        },
     }
     Notes {
         /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
@@ -595,15 +601,32 @@ pub enum CommandClass {
 /// 再生のコマンド ([`CommandClass::Runtime`]) の中身。[`crate::Runtime`] が適用する。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RuntimeCommand {
-    TrackStop { track: TrackRef },
-    TrackStopNow { track: TrackRef },
-    SceneLaunch { scene: SceneRef },
-    ClipLaunch { track: TrackRef, scene: ClipRef },
+    TrackStop {
+        track: TrackRef,
+    },
+    TrackStopNow {
+        track: TrackRef,
+    },
+    SceneLaunch {
+        scene: SceneRef,
+    },
+    ClipLaunch {
+        track: TrackRef,
+        scene: ClipRef,
+    },
     TransportStart,
     TransportStop,
     TransportToggle,
-    TransportSeek { position: SongPosition },
-    FollowSetSeed { seed: u32 },
+    TransportSeek {
+        position: SongPosition,
+    },
+    FollowSetSeed {
+        seed: u32,
+    },
+    EnvelopeResume {
+        track: Option<TrackRef>,
+        target: Option<EnvelopeTargetRef>,
+    },
 }
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
@@ -711,6 +734,12 @@ impl Command {
             | Self::MappingRemove { .. } => Route::Edit(self),
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
+            }
+            Self::EnvelopeResume { track, target } => {
+                Route::Runtime(RuntimeCommand::EnvelopeResume {
+                    track: *track,
+                    target: *target,
+                })
             }
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),

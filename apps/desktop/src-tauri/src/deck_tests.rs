@@ -440,3 +440,55 @@ fn requests_are_answered_during_a_flood_of_control_changes() {
     assert!(middle < Duration::from_millis(50), "{middle:?}");
     assert_eq!(rig.status().missed, 0);
 }
+
+/// 線が無音にしている音量を、割り当てたつまみで動かすと、すぐにつまみの値で鳴る。線に戻せば、また線のとおり。上書きは、答えの
+/// `playhead` に出て、文書には残らず、別の文書には持ち越さない。
+#[test]
+fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
+    let rig = Rig::new();
+    let peak = |blocks: usize| {
+        let heard = (0..blocks).flat_map(|_| rig.devices.pump(512).expect("a stream"));
+        heard.fold(0.0f32, |peak, x| peak.max(x.abs()))
+    };
+    let show = || rig.ask(&Request::Show);
+    rig.edit(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: "track_mix/volume_db".parse().expect("target"),
+        points: vec!["0:-70".parse().expect("point")],
+    });
+    rig.edit(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    peak(4);
+    assert!(peak(4) < 1e-3);
+    assert_eq!(show().playhead.overrides, []);
+
+    // つまみは、いまの値を越えたところから効く。
+    for (at, value) in [(1, 127), (2, 100)] {
+        rig.midi.play("pads", at, &cc(7, value));
+        rig.state.play_deck();
+    }
+    let overridden = show();
+    assert_eq!(overridden.playhead.overrides.len(), 1);
+    peak(4);
+    assert!(peak(4) > 0.01);
+
+    let revision = overridden.revision;
+    let resumed = rig.ask(&Request::dispatch(Command::EnvelopeResume {
+        track: None,
+        target: None,
+    }));
+    assert_eq!(resumed.playhead.overrides, []);
+    assert_eq!(resumed.revision, revision);
+    peak(4);
+    assert!(peak(4) < 1e-3);
+
+    rig.midi.play("pads", 3, &cc(7, 90));
+    rig.state.play_deck();
+    assert_eq!(show().playhead.overrides.len(), 1);
+    let expected = aoto_ipc::Expected::NOTHING;
+    let fresh = rig.ask(&Request::New { expected });
+    assert_eq!(fresh.playhead.overrides, []);
+}

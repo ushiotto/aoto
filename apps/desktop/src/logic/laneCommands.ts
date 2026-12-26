@@ -56,6 +56,16 @@ export function movePoints(picked: PickedPoints, to: Points): ScreenCommand | nu
   return { type: "envelope_move_point", ...refs(lane), point: first + 1, beat: own.beat, value: plain(own.value) };
 }
 
+/** 手で上書きした値を、すべてエンベロープに戻す。 */
+export const RESUME_ALL: ScreenCommand = { type: "envelope_resume", track: null, target: null };
+
+/** 手で上書きした、このレーンの値を、エンベロープに戻す。 */
+export const resumeLane = ({ at, target }: Pick<Lane, "at" | "target">): ScreenCommand => ({
+  type: "envelope_resume",
+  track: { id: at.track },
+  target: pointingAt(target),
+});
+
 export const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => ({
   type: "envelope_clear",
   ...refs(lane),
