@@ -1,5 +1,5 @@
 // ワープのマーカーの帯のキー (src/logic/keymap.ts の表の一部)。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、その帯が言う。
-import type { Action, Intent } from "./action";
+import type { Action } from "./action";
 import { cmd, DELETE, key, option, shift, pointer, TAB_THEN_ENTER, type Context, type Operation } from "./keyPress";
 import { local } from "./localOps";
 import type { Direction } from "./trackCommands";
@@ -11,9 +11,9 @@ const IN_WARP = `オーディオクリップを選び、下の欄の「ワープ
 
 /** 選んだマーカーを、左右の矢印で動かす。続けて押せば、Undo の 1 段にまとまる。 */
 const nudge =
-  (step: (seen: SeenMarker, direction: Direction) => Intent) =>
+  (step: (seen: SeenMarker, direction: Direction) => Action) =>
   ({ key: pressed, focus: { marker } }: Context): readonly Action[] =>
-    marker ? [{ steps: step(marker, pressed === "ArrowRight" ? 1 : -1), within: marker.places }] : [];
+    marker ? [step(marker, pressed === "ArrowRight" ? 1 : -1)] : [];
 
 export const WARP_KEYS = [
   {
@@ -57,7 +57,7 @@ export const WARP_KEYS = [
     produces: {
       kind: "actions",
       commands: ["warp_marker_remove"],
-      build: ({ focus: { marker } }) => (marker ? [{ alone: removeMarker(marker) }] : []),
+      build: ({ focus: { marker } }) => (marker ? [removeMarker(marker)] : []),
     },
   },
   {

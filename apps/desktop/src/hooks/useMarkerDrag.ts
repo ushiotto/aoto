@@ -1,6 +1,6 @@
 import type { WarpMarker } from "../types";
-import { dragMarker, grabMarker, liveMarkerDrag, type MarkerDrag } from "../logic/markerDrag";
-import { sameMarker } from "../logic/warpCommands";
+import type { Intent } from "../logic/action";
+import { dragMarker, dropMarker, grabMarker, liveMarkerDrag, type MarkerDrag } from "../logic/markerDrag";
 import type { MarkerRow } from "../logic/warpMarkers";
 import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
@@ -20,10 +20,10 @@ export interface MarkerGrip {
 }
 
 /**
- * マーカーのドラッグ。途中の姿は画面だけのもので、離した場所が違うときにだけ `moved` を 1 度呼ぶ。マーカーが 1 つでも変わる・クリップか音が
- * 替わる・Escape・窓がうしろに回ると、何も送らずに終わる。
+ * マーカーのドラッグ。途中の姿は画面だけのもので、離した場所が違うときにだけ `dropped` を 1 度呼ぶ。マーカーが 1 つでも変わる・クリップか音が
+ * 替わる・帯の幅が変わる・Escape・窓がうしろに回ると、何も送らずに終わる。
  */
-export function useMarkerDrag(row: MarkerRow | null, moved: (from: WarpMarker, to: WarpMarker) => void): MarkerGrip {
+export function useMarkerDrag(row: MarkerRow | null, dropped: (move: Intent) => void): MarkerGrip {
   const [drag, setDrag] = useBound<MarkerDrag>((held) => liveMarkerDrag(held, row));
   const cancel = () => {
     setDrag(null);
@@ -37,7 +37,8 @@ export function useMarkerDrag(row: MarkerRow | null, moved: (from: WarpMarker, t
       cancel();
       // 離した位置と ⌘ で決める: 最後に動いた知らせのあとで、変わっているかもしれない。
       const last = to(e);
-      if (last !== null && !sameMarker(last.from, last.to)) moved(last.from, last.to);
+      const command = last && dropMarker(last);
+      if (command !== null) dropped(command);
     },
     lost: cancel,
     cancel,
@@ -45,7 +46,7 @@ export function useMarkerDrag(row: MarkerRow | null, moved: (from: WarpMarker, t
   return {
     drag,
     grab: (e, marker) => {
-      const next = row && grabMarker(row, marker, e.clientX);
+      const next = row && grabMarker(row, marker, e.clientX, stripOf(e));
       if (next !== null && take(e)) setDrag(next);
     },
     handlers,

@@ -16,10 +16,22 @@ function gap(beats: number, { sample_rate: rate }: AssetSource): Room {
   return [Math.ceil(frames / fastest), Math.floor(frames / slowest)];
 }
 
-/** `markers` の `index` (0 始まり) を、隣を越えずに動かせる範囲。隣が動くまで動かせなければ null。 */
+/**
+ * もとのテンポが範囲の外の区間の、頭のマーカーの番号 (0 始まり)。無ければ -1。レートの違う音に差し替えると、起きる。`moving` を動かす
+ * なら、その両どなりは、動かして直せるので数えない。
+ */
+export const brokenGap = (markers: readonly WarpMarker[], source: AssetSource, moving = -1): number =>
+  markers.findIndex((from, index) => {
+    const next = markers[index + 1];
+    if (next === undefined || index === moving || index + 1 === moving) return false;
+    const [least, most] = gap(next.beat - from.beat, source);
+    return next.frame - from.frame < least || next.frame - from.frame > most;
+  });
+
+/** `markers` の `index` (0 始まり) を、隣を越えずに動かせる範囲。隣が動くまで動かせない・ほかの区間が範囲の外なら null (並びごと断られる)。 */
 export function markerRoom(markers: readonly WarpMarker[], index: number, source: AssetSource): Room | null {
   const [own, before, after] = [markers[index], markers[index - 1], markers[index + 1]];
-  if (!own) return null;
+  if (!own || brokenGap(markers, source, index) !== -1) return null;
   let [low, high] = [0, source.frames];
   if (before) {
     const [least, most] = gap(own.beat - before.beat, source);

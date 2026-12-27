@@ -1,7 +1,7 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
 import type { Request, View } from "../types";
-import { commandsOf, isFromNow, told, withinOf, type Action } from "./action";
+import { commandsOf, isFromNow, told, withinOf, type Action, type Ends, type SentCommand } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { commandsNow, EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
@@ -35,6 +35,14 @@ export interface Editor {
   endGesture: () => void;
 }
 
+const endsOf = (action: Action): Ends => ("alone" in action || "steps" in action ? action : {});
+
+/** 作った依頼を、これから送る。送るなら、行く末を待つところに知らせる。 */
+function sending<T extends Request | null>(action: Action, command: SentCommand, base: View, request: T): T {
+  if (request !== null) endsOf(action).sent?.(base.project, command);
+  return request;
+}
+
 /**
  * 押したときの画面では、することが無かった操作 (0 小節での −、上の端での ＋)。画面は、前の操作の答えを待っているだけかも
  * しれない: 送るかどうかは、前の依頼が通ったあとの値で決める。することがまだ無ければ、送らない。
@@ -51,7 +59,7 @@ const reconsidered =
     if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
     const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
     const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
-    return checkedRequest(latest, view, base, key);
+    return sending(action, first, base, checkedRequest(latest, view, base, key));
   };
 
 /** 自分の依頼への答えではない表示が、手にとって何か。自分の手 (合言葉 `key`) の線をアプリが書いたのなら、自分の操作。 */
@@ -65,7 +73,7 @@ const answeredTo =
   (action: Action, show: Show): Show =>
   (delivery) => {
     show(delivery);
-    if ("alone" in action) told(action, delivery.sent && delivery.outcome.ok);
+    told(endsOf(action), delivery);
   };
 
 export function createEditor({ outbox, now, changed }: Wiring): Editor {
@@ -158,10 +166,11 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const pressed = now();
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
-        if (latest.length === 0) return null;
+        const [now] = latest;
+        if (now === undefined) return null;
         const request = checkedRequest(latest, isFromNow(action) ? base : view, base, key);
         broken = request === null;
-        return touchedOnce(request, base, pressed, latest);
+        return sending(action, now, base, touchedOnce(request, base, pressed, latest));
       };
       void operate(view, build, (delivery) => {
         answered(delivery);

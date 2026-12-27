@@ -1,10 +1,11 @@
 // オーディオクリップのワープの操作。1 回の操作は、いつも Command 1 つ (Undo の 1 段)。
 //
-// マーカーに ID はないので、番号でしか指せない。画面が覚えるのは、番号ではなく、見ていたマーカーそのもの (フレームと拍) と、
-// 見ていた音で、番号は、送る直前の並びから求める: 並びが替わっても、別のマーカーには届かない。
+// マーカーに ID はないので、番号でしか指せない。番号は、送る直前の並びから求める: どれが選んだマーカーかを決めるのは
+// src/logic/markerTrail.ts だけで、確かでなければ、何も送らない。
 import type { AssetSource, ClipId, Project, TrackId, WarpMarker, WarpScale } from "../types";
-import type { Intent, IntentCommand, ScreenCommand } from "./action";
+import type { Alone, Ends, Intent, IntentCommand, ScreenCommand, Steps } from "./action";
 import { clipSoundOf, soundClipIn } from "./clips";
+import { sameMarkers, type Attempt, type MarkerTrail } from "./markerTrail";
 import type { Direction } from "./trackCommands";
 import { kept, markerRoom, nextHit, type Room } from "./warpRoom";
 
@@ -51,90 +52,113 @@ export const toggleWarp =
     return warp ? { type: "clip_set_warp", ...refs(at), enabled: !warp.enabled } : null;
   };
 
-/** マーカーを足す。拍は書かない: いまそこに来ている拍に打つので、足しただけでは、音は変わらない。 */
-export const addMarker = (at: WarpAt, frame: number): ScreenCommand => ({
-  type: "warp_marker_add",
-  ...refs(at),
-  frame,
-  beat: null,
-});
-
-export const sameMarker = (a: WarpMarker, b: WarpMarker): boolean => a.frame === b.frame && a.beat === b.beat;
-
-/**
- * 選んだマーカーが、選んでから自分の操作で通ってきた場所と、これから行く場所。ここにないものは、ほかのマーカーか、ほかのだれかが動かした
- * もの。続けて動かした Undo の 1 段も、この跡 1 本のあいだ (src/logic/action.ts の `Steps`)。
- */
-export interface Places {
-  knows: (marker: WarpMarker) => boolean;
-  add: (marker: WarpMarker) => void;
+/** 見ていたクリップが、いまも同じ音で、ワープが入っているなら、そのマーカー。 */
+export function markersNow(project: Project, at: WarpAt): readonly WarpMarker[] | null {
+  const warp = warpNow(project, at);
+  return warp?.enabled === true ? warp.markers : null;
 }
-const placeName = ({ frame, beat }: WarpMarker) => `${frame} ${beat}`;
-export function placesOf(...markers: readonly WarpMarker[]): Places {
-  const known = new Set(markers.map((marker) => placeName(marker)));
-  return {
-    knows: (marker) => known.has(placeName(marker)),
-    add: (marker) => {
-      known.add(placeName(marker));
-    },
+
+/** マーカーを足す。拍は書かない: いまそこに来ている拍に打つので、足しただけでは、音は変わらない。もうそこにあれば、足さない。 */
+export const addMarker =
+  (at: WarpAt, frame: number): Intent =>
+  (project) => {
+    const markers = markersNow(project, at);
+    if (markers === null || markers.some((marker) => marker.frame === frame)) return null;
+    return { type: "warp_marker_add", ...refs(at), frame, beat: null };
   };
-}
 
 /** 選んでいるマーカー 1 つ。 */
 export interface SeenMarker {
   at: WarpAt;
   source: AssetSource;
   marker: WarpMarker;
-  places: Places;
+  /** そのマーカーがどれかを決めるもの。続けて動かした Undo の 1 段も、この 1 つのあいだ (src/logic/action.ts の `Steps`)。 */
+  trail: MarkerTrail;
   /** 音の打音の頭 (フレーム、増える順)。 */
   hits: readonly number[];
 }
 
-/** 選んだマーカーを、送る直前の並びの中で探して作る操作。もう無ければ、何も送らない。 */
+/** 選んだマーカーを、送る直前の並びの中で探して作る操作。確かでなければ、何も送らない。 */
 const onMarker =
   (
-    { at, places }: SeenMarker,
-    build: (marker: number, now: WarpMarker, markers: readonly WarpMarker[]) => IntentCommand | null,
+    { at, marker: held, trail }: SeenMarker,
+    build: (index: number, now: WarpMarker, markers: readonly WarpMarker[]) => IntentCommand | null,
   ): Intent =>
   (project) => {
-    const markers = warpNow(project, at)?.markers ?? [];
-    const index = markers.findIndex((marker) => places.knows(marker));
-    const now = markers[index];
-    return now === undefined ? null : build(index + 1, now, markers);
+    const markers = markersNow(project, at);
+    const index = markers && trail.findSending(markers, held);
+    const now = index === null ? undefined : markers?.[index];
+    return index === null || markers === null || now === undefined ? null : build(index, now, markers);
   };
 
-export const removeMarker = (seen: SeenMarker): Intent =>
-  onMarker(seen, (marker) => ({ type: "warp_marker_remove", ...refs(seen.at), marker }));
+const moveTo = (at: WarpAt, index: number, { frame, beat }: WarpMarker): IntentCommand => ({
+  type: "warp_marker_move",
+  ...refs(at),
+  marker: index + 1,
+  frame,
+  beat,
+});
 
-/** マーカーを `next` にする。 */
-export const moveMarker = (seen: SeenMarker, next: WarpMarker): Intent =>
-  onMarker(seen, (marker) => ({ type: "warp_marker_move", ...refs(seen.at), marker, ...next }));
-
-/** 打った拍 (0 も、負の数もある) のマーカー。読めない・同じなら null。 */
-export function typedBeat({ frame, beat: before }: WarpMarker, typed: string): WarpMarker | null {
-  const beat = typed.trim() === "" ? Number.NaN : Number(typed);
-  return Number.isFinite(beat) && typed.trim() !== beatEdit(before) ? { frame, beat } : null;
+/** 動かす操作に添える: 送ったことと行く末を、そのマーカーの跡に残す。 */
+export function followed({ at, trail }: Pick<SeenMarker, "at" | "trail">): Ends {
+  let attempt: Attempt | null = null;
+  return {
+    sent(project, command) {
+      const markers = markersNow(project, at);
+      if (command.type === "warp_marker_move" && markers !== null)
+        attempt = trail.send(markers, command.marker - 1, command);
+    },
+    passed(view) {
+      attempt?.passed(markersNow(view.project, at) ?? []);
+    },
+    refused() {
+      attempt?.refused();
+    },
+  };
 }
 
+export const removeMarker = (seen: SeenMarker): Alone => ({
+  alone: onMarker(seen, (index) => ({ type: "warp_marker_remove", ...refs(seen.at), marker: index + 1 })),
+});
+
+/** 打った拍 (0 も、負の数もある)。読めない・同じなら null。 */
+export function typedBeat({ beat: before }: WarpMarker, typed: string): number | null {
+  const beat = typed.trim() === "" ? Number.NaN : Number(typed);
+  return Number.isFinite(beat) && typed.trim() !== beatEdit(before) ? beat : null;
+}
+/** 拍を `beat` にする。場所は、送るときのまま (前の矢印の答えを待っているかもしれない)。 */
+export const setBeat = (seen: SeenMarker, beat: number): Alone => ({
+  alone: onMarker(seen, (index, { frame }) => moveTo(seen.at, index, { frame, beat })),
+  ...followed(seen),
+});
+
+/** 並び `markers` を見て決めた、`index` のマーカーの行き先。送るときに、マーカーが 1 つでも変わっていたら、送らない。 */
+export const placeMarker =
+  (at: WarpAt, markers: readonly WarpMarker[], index: number, to: WarpMarker): Intent =>
+  (project) => {
+    const now = markersNow(project, at);
+    return now !== null && sameMarkers(now, markers) ? moveTo(at, index, to) : null;
+  };
+
 /** 拍はそのままで、いまの場所から決めたところへ動かす。動けなければ、何も送らない。続けて押せば、前のぶんが通ったあとの場所から進む。 */
-const stepping = (seen: SeenMarker, to: (frame: number, room: Room) => number | null): Intent =>
-  onMarker(seen, (marker, now, markers) => {
-    const room = markerRoom(markers, marker - 1, seen.source);
-    const frame = room && to(now.frame, room);
-    if (frame === null || frame === now.frame) return null;
-    const next = { frame, beat: now.beat };
-    seen.places.add(next);
-    return { type: "warp_marker_move", ...refs(seen.at), marker, ...next };
-  });
+const stepping = (seen: SeenMarker, to: (frame: number, room: Room) => number | null): Steps => ({
+  steps: onMarker(seen, (index, { frame: from, beat }, markers) => {
+    const room = markerRoom(markers, index, seen.source);
+    const frame = room && to(from, room);
+    return frame === null || frame === from ? null : moveTo(seen.at, index, { frame, beat });
+  }),
+  within: seen.trail,
+  ...followed(seen),
+});
 
 /** 左右に 10 ms (`fine` なら 1 ms) 動かす。隣や端に着いたら、そこまで。 */
-export const stepMarker = (seen: SeenMarker, direction: Direction, fine: boolean): Intent =>
+export const stepMarker = (seen: SeenMarker, direction: Direction, fine: boolean): Steps =>
   stepping(seen, (frame, room) =>
     kept(frame + direction * Math.round(seen.source.sample_rate / (fine ? 1000 : 100)), room),
   );
 
 /** 次の (前の) 打音の頭へ動かす。隣を越えるなら、動かさない。 */
-export const hopMarker = (seen: SeenMarker, direction: Direction): Intent =>
+export const hopMarker = (seen: SeenMarker, direction: Direction): Steps =>
   stepping(seen, (frame, room) => nextHit(seen.hits, frame, direction, room));
 
 /** 打ち込む欄に、はじめに入れる文字。 */

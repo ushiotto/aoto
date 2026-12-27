@@ -610,7 +610,14 @@ fn warp_tempos() -> String {
 }
 
 /// マーカー `marker` (1 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム。コマンドを送って、通るかどうかで確かめる。
-fn room(session: &Session, track: usize, marker: usize, now: WarpMarker, frames: u64) -> [u64; 2] {
+/// どこへも動かせなければ `None`。
+fn room(
+    session: &Session,
+    track: usize,
+    marker: usize,
+    now: WarpMarker,
+    frames: u64,
+) -> Option<[u64; 2]> {
     let passes = |frame: u64| {
         let command = Command::WarpMarkerMove {
             track: track.into(),
@@ -621,8 +628,10 @@ fn room(session: &Session, track: usize, marker: usize, now: WarpMarker, frames:
         };
         session.clone().dispatch(&command).is_ok()
     };
-    // 通るところは、いまの場所を含むひと続き。
-    let (mut low, mut below) = (now.frame, None);
+    // 通るところは、ひと続き。いまの場所は、差し替えたあとの音では、通らないことがある。
+    let start = std::iter::once(now.frame).chain((0..=1_000).map(|part| frames * part / 1_000));
+    let start = start.into_iter().find(|frame| passes(*frame))?;
+    let (mut low, mut below) = (start, None);
     while low > below.map_or(0, |below| below + 1) {
         let middle = u64::midpoint(below.map_or(0, |below| below + 1), low);
         if passes(middle) {
@@ -631,7 +640,7 @@ fn room(session: &Session, track: usize, marker: usize, now: WarpMarker, frames:
             below = Some(middle);
         }
     }
-    let (mut high, mut above) = (now.frame, frames + 1);
+    let (mut high, mut above) = (start, frames + 1);
     while high + 1 < above {
         let middle = u64::midpoint(high, above);
         if passes(middle) {
@@ -640,38 +649,104 @@ fn room(session: &Session, track: usize, marker: usize, now: WarpMarker, frames:
             above = middle;
         }
     }
-    [low, high]
+    Some([low, high])
 }
 
 /// マーカーを動かせる範囲の、答え合わせの表。
 fn warp_rooms() -> String {
-    // ファイルの長さとレート、マーカーの場所 (長さに対する割合) と、もとのテンポ。
-    let maps: [(u64, u32, &[f64], f64); 7] = [
-        (48_000, 48_000, &[0.0, 0.5, 1.0], 120.0),
-        (200_000, 44_100, &[0.1, 0.4, 0.8], 97.3),
+    // ファイルの長さとレート、マーカーの場所 (長さに対する割合。拍を書くなら、それも) と、もとのテンポ、あとで差し替える音のレート。
+    let maps: [(u64, u32, &[(f64, Option<f64>)], f64, Option<u32>); 10] = [
+        (
+            48_000,
+            48_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            120.0,
+            None,
+        ),
+        (
+            200_000,
+            44_100,
+            &[(0.1, None), (0.4, None), (0.8, None)],
+            97.3,
+            None,
+        ),
         // 隣との範囲より先に、テンポの上限と下限に当たる。
-        (9_600_000, 96_000, &[0.0, 0.5, 1.0], 990.0),
-        (9_600_000, 96_000, &[0.0, 0.5, 1.0], 21.0),
-        (96_000, 8_000, &[0.2, 0.3, 0.9], 21.0),
-        (400_000, 192_000, &[0.0, 0.01, 1.0], 990.0),
-        (1_000, 48_000, &[0.0, 1.0], 400.0),
+        (
+            9_600_000,
+            96_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            990.0,
+            None,
+        ),
+        (
+            9_600_000,
+            96_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            21.0,
+            None,
+        ),
+        (
+            96_000,
+            8_000,
+            &[(0.2, None), (0.3, None), (0.9, None)],
+            21.0,
+            None,
+        ),
+        (
+            400_000,
+            192_000,
+            &[(0.0, None), (0.01, None), (1.0, None)],
+            990.0,
+            None,
+        ),
+        (1_000, 48_000, &[(0.0, None), (1.0, None)], 400.0, None),
+        // 差し替えたら、終わり (はじめ、両方) の区間が、テンポの範囲の外になった。
+        (
+            192_000,
+            48_000,
+            &[(0.0, None), (0.5, Some(7.0)), (1.0, None)],
+            120.0,
+            Some(24_000),
+        ),
+        (
+            192_000,
+            48_000,
+            &[
+                (0.0, None),
+                (0.25, Some(0.5)),
+                (0.5, Some(5.0)),
+                (1.0, None),
+            ],
+            120.0,
+            Some(24_000),
+        ),
+        (
+            192_000,
+            48_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            30.0,
+            Some(24_000),
+        ),
     ];
     let mut rows = Vec::new();
-    for (frames, rate, places, bpm) in maps {
+    for (frames, rate, places, bpm, replaced) in maps {
         let mut session = Session::demo();
         let track = session.project().tracks.len() + 1;
         let (track_ref, scene) = (track.into(), 1.into());
-        let source = AssetSource {
-            content: Identity::from_digest(1 << 30, [1; 32]),
-            ..source(frames, rate)
+        let sound = |rate| {
+            Box::new(AssetSource {
+                content: Identity::from_digest(1 << 30, [1; 32]),
+                ..source(frames, rate)
+            })
         };
-        let ends = [places.first(), places.last()].map(|place| at(frames, *place.expect("places")));
+        let ends =
+            [places.first(), places.last()].map(|place| at(frames, place.expect("places").0));
         let commands = [
             Command::AudioTrackAdd {
                 name: "Loops".to_owned(),
             },
             Command::AssetAdd {
-                source: Box::new(source),
+                source: sound(rate),
             },
             Command::ClipSetAudio {
                 track: track_ref,
@@ -692,13 +767,17 @@ fn warp_rooms() -> String {
             },
         ];
         let inner = places.iter().skip(1).take(places.len() - 2);
-        let adds = inner.map(|place| Command::WarpMarkerAdd {
+        let adds = inner.map(|(place, beat)| Command::WarpMarkerAdd {
             track: track_ref,
             scene,
             frame: at(frames, *place),
-            beat: None,
+            beat: *beat,
         });
-        for command in commands.into_iter().chain(adds) {
+        let replace = replaced.map(|rate| Command::AssetReplace {
+            asset: 1.into(),
+            source: sound(rate),
+        });
+        for command in commands.into_iter().chain(adds).chain(replace) {
             session
                 .dispatch(&command)
                 .unwrap_or_else(|error| panic!("{command:?}: {error}"));
@@ -709,19 +788,21 @@ fn warp_rooms() -> String {
             .expect("warp")
             .markers;
         for (index, marker) in markers.iter().enumerate() {
-            let [low, high] = room(&session, track, index + 1, *marker, frames);
+            let found = room(&session, track, index + 1, *marker, frames);
+            let rate = replaced.unwrap_or(rate);
             rows.push(format!(
-                "  {{ frames: {frames}, rate: {rate}, markers: {}, index: {index}, room: [{low}, {high}] }},\n",
-                json!(*markers)
+                "  {{ frames: {frames}, rate: {rate}, markers: {}, index: {index}, room: {} }},\n",
+                json!(*markers),
+                json!(found)
             ));
         }
     }
     format!(
         "{}import type {{ WarpMarker }} from \"./WarpMarker\";\n\n\
          /**\n * ワープのマーカー `index` (0 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム `room`。コマンド `warp-marker-move` が通るかどうかで\n \
-         * 確かめた。画面の式 (src/logic/warpRoom.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
+         * 確かめた。どこへも動かせなければ null。画面の式 (src/logic/warpRoom.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
          export const WARP_ROOMS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  \
-         readonly markers: readonly WarpMarker[];\n  readonly index: number;\n  readonly room: readonly [number, number];\n}}> = [\n{}];\n",
+         readonly markers: readonly WarpMarker[];\n  readonly index: number;\n  readonly room: readonly [number, number] | null;\n}}> = [\n{}];\n",
         header(),
         rows.concat()
     )

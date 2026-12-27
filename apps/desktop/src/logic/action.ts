@@ -1,5 +1,6 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
-import type { Command, Project } from "../types";
+import type { Command, Project, View } from "../types";
+import type { Delivery } from "./outbox";
 import { settingAction, type KnobAction } from "./knobAction";
 import type { FreeParam } from "./sampler";
 
@@ -62,6 +63,7 @@ type FromNow =
   | "clip_set_length"
   | "clip_set_loop_enabled"
   | "clip_set_warp"
+  | "warp_marker_add"
   | "warp_marker_move"
   | "warp_marker_remove"
   | "clip_set_follow"
@@ -99,22 +101,25 @@ export interface Confirmed {
 export interface Alone extends Ends {
   alone: ScreenCommand | Intent;
 }
-/** 送ったものの行く末を、待っているところに知らせる。 */
+/** 送ったことと、その行く末を、待っているところに知らせる。 */
 export interface Ends {
-  /** 通って、画面に出た。 */
-  passed?: () => void;
-  /** 通らなかった (断られた・送らなかった・行く末が分からない)。 */
-  refused?: () => void;
+  /** `command` を、中身が `project` のときに送る。押したときの試し (することがあるか) では、呼ばれない。 */
+  sent?: (project: Project, command: SentCommand) => void;
+  /** 通って、`view` が画面に出た。 */
+  passed?: (view: View) => void;
+  /** 通らなかった。`sent` なら、断られたか、行く末が分からない。違えば、送らなかった。 */
+  refused?: (sent: boolean) => void;
 }
-/** 送ったものが通ったか。 */
-export const told = ({ passed, refused }: Ends, ok: boolean): void => {
-  (ok ? passed : refused)?.();
+/** 行く末が決まった。 */
+export const told = ({ passed, refused }: Ends, delivery: Delivery): void => {
+  if (delivery.sent && delivery.outcome.ok) passed?.(delivery.outcome.view);
+  else refused?.(delivery.sent);
 };
 
 /**
  * 続けて動かすと Undo の 1 段にまとまる操作のうち、選んだものを動かすもの。選択 `within` が替わったら、同じものを動かしていても、段を分ける。
  */
-export interface Steps {
+export interface Steps extends Ends {
   steps: Intent;
   within: object;
 }

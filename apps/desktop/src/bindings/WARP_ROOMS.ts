@@ -3,33 +3,43 @@ import type { WarpMarker } from "./WarpMarker";
 
 /**
  * ワープのマーカー `index` (0 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム `room`。コマンド `warp-marker-move` が通るかどうかで
- * 確かめた。画面の式 (src/logic/warpRoom.ts) を突き合わせるためのもので、アプリには入らない。
+ * 確かめた。どこへも動かせなければ null。画面の式 (src/logic/warpRoom.ts) を突き合わせるためのもので、アプリには入らない。
  */
 export const WARP_ROOMS: ReadonlyArray<{
   readonly frames: number;
   readonly rate: number;
   readonly markers: readonly WarpMarker[];
   readonly index: number;
-  readonly room: readonly [number, number];
+  readonly room: readonly [number, number] | null;
 }> = [
-  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 0, room: [0, 21117] },
-  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 1, room: [2883, 45117] },
-  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 2, room: [26883, 48000] },
-  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 0, room: [0, 74156] },
-  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 1, room: [25844, 152208] },
-  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 2, room: [87792, 200000] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 0, room: [0, 43243] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 1, room: [4756757, 4843243] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 2, room: [9556757, 9600000] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 0, room: [0, 4699099] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 1, room: [4560000, 5040000] },
-  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 2, room: [4900901, 9600000] },
-  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 0, room: [18720, 28598] },
-  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 1, room: [25920, 29280] },
-  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 2, room: [30011, 89280] },
-  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 0, room: [0, 36] },
-  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 1, room: [3964, 7567] },
-  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 2, room: [396433, 400000] },
-  { frames: 1000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":0.1388888888888889,"frame":1000}], index: 0, room: [0, 599] },
-  { frames: 1000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":0.1388888888888889,"frame":1000}], index: 1, room: [401, 1000] },
+  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 0, room: [0,21117] },
+  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 1, room: [2883,45117] },
+  { frames: 48000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":24000},{"beat":2.0,"frame":48000}], index: 2, room: [26883,48000] },
+  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 0, room: [0,74156] },
+  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 1, room: [25844,152208] },
+  { frames: 200000, rate: 44100, markers: [{"beat":0.0,"frame":20000},{"beat":2.2063492063492065,"frame":80000},{"beat":5.148148148148149,"frame":160000}], index: 2, room: [87792,200000] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 0, room: [0,43243] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 1, room: [4756757,4843243] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":825.0,"frame":4800000},{"beat":1650.0,"frame":9600000}], index: 2, room: [9556757,9600000] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 0, room: [0,4699099] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 1, room: [4560000,5040000] },
+  { frames: 9600000, rate: 96000, markers: [{"beat":0.0,"frame":0},{"beat":17.5,"frame":4800000},{"beat":35.0,"frame":9600000}], index: 2, room: [4900901,9600000] },
+  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 0, room: [18720,28598] },
+  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 1, room: [25920,29280] },
+  { frames: 96000, rate: 8000, markers: [{"beat":0.0,"frame":19200},{"beat":0.42,"frame":28800},{"beat":2.94,"frame":86400}], index: 2, room: [30011,89280] },
+  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 0, room: [0,36] },
+  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 1, room: [3964,7567] },
+  { frames: 400000, rate: 192000, markers: [{"beat":0.0,"frame":0},{"beat":0.34375,"frame":4000},{"beat":34.375,"frame":400000}], index: 2, room: [396433,400000] },
+  { frames: 1000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":0.1388888888888889,"frame":1000}], index: 0, room: [0,599] },
+  { frames: 1000, rate: 48000, markers: [{"beat":0.0,"frame":0},{"beat":0.1388888888888889,"frame":1000}], index: 1, room: [401,1000] },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":7.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 0, room: null },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":7.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 1, room: [120000,190558] },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":7.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 2, room: [97442,168000] },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":0.5,"frame":48000},{"beat":5.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 0, room: [12000,47279] },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":0.5,"frame":48000},{"beat":5.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 1, room: [721,36000] },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":0.5,"frame":48000},{"beat":5.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 2, room: null },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":0.5,"frame":48000},{"beat":5.0,"frame":96000},{"beat":8.0,"frame":192000}], index: 3, room: null },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":96000},{"beat":2.0,"frame":192000}], index: 0, room: null },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":96000},{"beat":2.0,"frame":192000}], index: 1, room: null },
+  { frames: 192000, rate: 24000, markers: [{"beat":0.0,"frame":0},{"beat":1.0,"frame":96000},{"beat":2.0,"frame":192000}], index: 2, room: null },
 ];

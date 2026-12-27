@@ -1,16 +1,17 @@
 // ワープの操作: 打った数の読み方と、見ていた音の、見ていたマーカーにだけ届くこと。
 import { expect, test } from "vitest";
 import { BREAK } from "../test/clipFixtures";
+import { present } from "../test/present";
 import { AT, MARKERS as M, REFS, warpSong } from "../test/warpFixtures";
 import type { WarpMarker } from "../types";
 import { commandsOf, type Action } from "./action";
+import { createTrail } from "./markerTrail";
 import {
   addMarker,
   hopMarker,
-  moveMarker,
-  placesOf,
   removeMarker,
   scaleWarp,
+  setBeat,
   setWarpBars,
   setWarpTempo,
   stepMarker,
@@ -43,7 +44,7 @@ const seen = (marker: WarpMarker, hits: readonly number[] = []): SeenMarker => (
   at: AT,
   source: BREAK.source,
   marker,
-  places: placesOf(marker),
+  trail: createTrail(),
   hits,
 });
 const move = (marker: number, frame: number, beat: number) => [
@@ -56,20 +57,30 @@ test("a marker is named by the number it has when the request is sent, and not a
   expect(sent(remove, warpSong([M[0], M[2]]))).toEqual([{ type: "warp_marker_remove", ...REFS, marker: 2 }]);
   expect(sent(remove, warpSong([M[0], M[1]]))).toEqual([]);
   expect(sent(remove, warpSong([M[0], M[1], { frame: 48_000, beat: 3 }]))).toEqual([]);
-  expect(addMarker(AT, 12)).toEqual({ type: "warp_marker_add", ...REFS, frame: 12, beat: null });
+});
+
+test("a marker is added only where there is none yet, to the sound that was seen, while warp is on", () => {
+  expect(sent(addMarker(AT, 12))).toEqual([{ type: "warp_marker_add", ...REFS, frame: 12, beat: null }]);
+  expect(sent(addMarker(AT, 24_000))).toEqual([]);
+  expect(sent(addMarker(AT, 12), warpSong(M, false))).toEqual([]);
+  expect(sent(addMarker({ ...AT, sound: "x" }, 12))).toEqual([]);
 });
 
 test("a typed beat moves the beat and keeps the place, also to 0 and below", () => {
-  expect(typedBeat(M[0], "-0.5")).toEqual({ frame: 0, beat: -0.5 });
-  expect(typedBeat(M[1], " 0 ")).toEqual({ frame: 24_000, beat: 0 });
+  expect(typedBeat(M[0], "-0.5")).toBe(-0.5);
+  expect(typedBeat(M[1], " 0 ")).toBe(0);
   for (const text of ["", "two", "0", " 0 ", "Infinity"]) expect(typedBeat(M[0], text)).toBeNull();
-  expect(sent(moveMarker(seen(M[1]), { frame: 24_000, beat: 0 }))).toEqual(move(2, 24_000, 0));
-  expect(sent(moveMarker(seen({ frame: 24_000, beat: 1.5 }), M[0]))).toEqual([]);
+  expect(sent(setBeat(seen(M[1]), 0))).toEqual(move(2, 24_000, 0));
+  expect(sent(setBeat(seen({ frame: 24_000, beat: 1.5 }), 0))).toEqual([]);
 });
 
 test("a step goes on from where the one before it ends, by the rate of the sound, and stops at the end of the room", () => {
   const second = seen(M[1]);
-  expect(sent(stepMarker(second, 1, false))).toEqual(move(2, 24_480, 1));
+  const step = stepMarker(second, 1, false);
+  expect(sent(step)).toEqual(move(2, 24_480, 1));
+  // 作ってみただけでは、行き先は、まだ自分のものではない。
+  expect(sent(stepMarker(second, 1, true), warpSong([M[0], { frame: 24_480, beat: 1 }, M[2]]))).toEqual([]);
+  step.sent?.(warpSong(), present(sent(step)?.[0]));
   // 前の 1 歩が通ったあとの並びでも、同じマーカー。
   const stepped = warpSong([M[0], { frame: 24_480, beat: 1 }, M[2]]);
   expect(sent(stepMarker(second, 1, true), stepped)).toEqual(move(2, 24_528, 1));

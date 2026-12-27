@@ -7,7 +7,7 @@ import { commandsOf } from "./action";
 import { focusOf, type Seen } from "./keyFocus";
 import { resolve } from "./keymap";
 import { shortcutOf } from "./keyHelp";
-import { placesOf } from "./warpCommands";
+import { createTrail } from "./markerTrail";
 
 const project = warpSong();
 const state = { view: view({ project }), selected: { track: 90, scene: 1 }, lifted: null };
@@ -15,7 +15,7 @@ const marker = {
   at: AT,
   source: BREAK.source,
   marker: MARKERS[1],
-  places: placesOf(MARKERS[1]),
+  trail: createTrail(),
   hits: [30_000],
 };
 const pressed = (
@@ -72,7 +72,7 @@ function stepped(key: string, more: object = {}, chosen: typeof marker | null = 
   return effect.actions.flatMap((action) => ("steps" in action ? [[action.within, commandsOf(action, project)]] : []));
 }
 
-const to = (frame: number) => [[marker.places, [{ type: "warp_marker_move", ...REFS, marker: 2, frame, beat: 1 }]]];
+const to = (frame: number) => [[marker.trail, [{ type: "warp_marker_move", ...REFS, marker: 2, frame, beat: 1 }]]];
 
 test("the arrows move the chosen marker, and the steps of one choice belong together", () => {
   expect(stepped("ArrowRight", { repeat: true })).toEqual(to(24_480));

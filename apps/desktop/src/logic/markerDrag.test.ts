@@ -4,17 +4,25 @@ import { BREAK } from "../test/clipFixtures";
 import { present } from "../test/present";
 import { AT, MARKERS as M, warpSong } from "../test/warpFixtures";
 import { soundClipIn } from "./clips";
-import { clipWith, draggedMarkers, dragMarker, dragReading, grabMarker, liveMarkerDrag } from "./markerDrag";
+import {
+  clipWith,
+  draggedMarkers,
+  dragMarker,
+  dragReading,
+  dropMarker,
+  grabMarker,
+  liveMarkerDrag,
+} from "./markerDrag";
 import type { MarkerRow } from "./warpMarkers";
 
 const ROW: MarkerRow = { at: AT, source: BREAK.source, markers: M, hits: [30_000] };
 /** 480 px が 48,000 フレーム: 1 px が 100 フレーム。 */
 const STRIP = { x: 100, width: 480 };
-const GRAB = present(grabMarker(ROW, M[1], 343));
-const to = (x: number, free = false, row = ROW, drag = GRAB) => dragMarker(drag, row, x, STRIP, free);
+const GRAB = present(grabMarker(ROW, M[1], 343, STRIP));
+const to = (x: number, free = false, row = ROW, drag = GRAB) => present(dragMarker(drag, row, x, STRIP, free));
 
 test("a marker that is not in the row cannot be taken", () => {
-  expect(grabMarker(ROW, { frame: 24_000, beat: 1.5 }, 0)).toBeNull();
+  expect(grabMarker(ROW, { frame: 24_000, beat: 1.5 }, 0, STRIP)).toBeNull();
   expect(GRAB).toMatchObject({ index: 1, moved: false, to: M[1], onHit: false });
 });
 
@@ -33,7 +41,27 @@ test("a marker follows the pointer from where it was taken, and stops before its
   expect(high).toBeLessThan(48_000);
   // 1 拍は、999 BPM で 2,883 フレーム。
   expect([low, high]).toEqual([2883, 45_117]);
-  expect(dragMarker(GRAB, ROW, 400, { x: 0, width: 0 }, false)).toBe(GRAB);
+});
+
+test("a strip that is not where it was when the marker was taken ends the drag", () => {
+  for (const strip of [
+    { x: 101, width: 480 },
+    { x: 100, width: 960 },
+  ])
+    expect(dragMarker(GRAB, ROW, 363, strip, false)).toBeNull();
+  const flat = { x: 100, width: 0 };
+  const held = present(grabMarker(ROW, M[1], 100, flat));
+  expect(dragMarker(held, ROW, 400, flat, false)).toBe(held);
+});
+
+test("a release moves the marker only while every marker is as it was taken, and warp is on", () => {
+  const command = present(dropMarker(to(363)));
+  const move = { type: "warp_marker_move", track: { id: 90 }, scene: { clip: 51 }, marker: 2, frame: 26_000, beat: 1 };
+  expect(command(warpSong())).toEqual(move);
+  expect(command(warpSong(M, false))).toBeNull();
+  expect(command(warpSong([M[0], M[1], { frame: 48_000, beat: 3 }]))).toBeNull();
+  expect(command(warpSong([M[0], { frame: 25_000, beat: 1 }, M[2]]))).toBeNull();
+  expect(dropMarker(to(341))).toBeNull();
 });
 
 test("a hit within 6 px takes the marker, unless ⌘ is held", () => {

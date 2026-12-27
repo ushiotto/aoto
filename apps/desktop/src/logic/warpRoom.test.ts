@@ -10,8 +10,10 @@ test.each(WARP_ROOMS)("marker $index of $markers moves exactly as far as the com
 });
 
 test("the table has rooms that end at the file, at a neighbour, and at the tempo", () => {
-  const ends = WARP_ROOMS.flatMap(({ frames, room: [low, high] }) => [low === 0, high === frames]);
+  const ends = WARP_ROOMS.flatMap(({ frames, room }) => (room ? [room[0] === 0, room[1] === frames] : []));
   expect(new Set(ends)).toEqual(new Set([true, false]));
+  // 音を差し替えて、ほかの区間が範囲の外になった並び。
+  expect(WARP_ROOMS.filter(({ room }) => room === null).length).toBeGreaterThan(1);
 });
 
 test("there is no room for a marker that is not there, or between neighbours that leave none", () => {
@@ -28,6 +30,8 @@ test("the nearest hit within reach is taken, and none outside the room", () => {
   expect([near(210), near(216), near(250), near(280)]).toEqual([200, 230, 230, 230]);
   expect([near(281), near(110), near(890), near(210, 9)]).toEqual([null, null, null, null]);
   expect(near(150)).toBe(200);
+  // 同じ近さなら、手前の頭。
+  expect(near(215)).toBe(200);
   expect(nearHit(HITS, 100, 0, [100, 100])).toBe(100);
 });
 

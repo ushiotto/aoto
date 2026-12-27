@@ -13,11 +13,11 @@ import {
   markerMarks,
   markerReading,
   markerRow,
-  moving,
   neighbourMarker,
   pickedMarker,
   hitsNote,
   hitsPath,
+  stuckNote,
   pressStrip,
   seenMarker,
   type MarkerChoice,
@@ -45,7 +45,7 @@ test("only a clip with warp on has a strip", () => {
 
 test("the choice stays only while its marker is certainly there: its frame and its beat", () => {
   const row = rowOf();
-  const held = chosenMarker(row, M[1]);
+  const held = chosenMarker(row.at, M[1]);
   expect(liveMarker(held, row)).toBe(held);
   expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.5 }, M[2]]))).toBeNull();
   // 選んでいた点が消えて、拍が 2 倍になった: 同じ拍の点は、別の点。
@@ -55,41 +55,57 @@ test("the choice stays only while its marker is certainly there: its frame and i
   expect(liveMarker(held, { ...row, at: { ...AT, sound: "70 b" } })).toBeNull();
 });
 
-test("after a move of its own the choice is where it was moved to, and nowhere else", () => {
-  const moved = { frame: 24_000, beat: 1.5 };
-  const held = moving(rowOf(), M[1], moved);
-  expect(liveMarker(held, rowOf())).toBe(held);
-  const arrived = rowOf([M[0], moved, M[2]]);
-  const there = present(liveMarker(held, arrived));
-  expect(pickedMarker(there, arrived)).toEqual({ index: 1, marker: moved });
-  // Undo で戻っても、同じマーカー。
-  expect(pickedMarker(liveMarker(there, rowOf()), rowOf())).toEqual({ index: 1, marker: M[1] });
-  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.25 }, M[2]]))).toBeNull();
-});
-
 test("a marker past the end of the file cannot be chosen", () => {
   const past = rowOf([
     { frame: 60_000, beat: 0 },
     { frame: 84_000, beat: 1 },
   ]);
   expect([neighbourMarker(null, past, 1), neighbourMarker(null, past, -1)]).toEqual([null, null]);
-  const held = chosenMarker(past, present(past.markers[0]));
+  const held = chosenMarker(past.at, present(past.markers[0]));
   expect([liveMarker(held, past), pickedMarker(held, past)]).toEqual([null, null]);
   expect(markerMarks(past, null)).toEqual([]);
   expect(freeFrame(past, null)).toBeNull();
   const short = rowOf(M, 30_000);
-  expect(liveMarker(chosenMarker(short, M[2]), short)).toBeNull();
+  expect(liveMarker(chosenMarker(short.at, M[2]), short)).toBeNull();
 });
 
-test("a marker that is on its way is chosen when it arrives", () => {
-  const waiting = awaited(rowOf(), 12_000);
+test("a marker on its way is not chosen, whatever stands there, until its add is known to have passed", () => {
+  const waiting = awaited(AT, 24_000);
   expect(liveMarker(waiting, rowOf())).toBe(waiting);
   expect(pickedMarker(waiting, rowOf())).toBeNull();
-  const arrived = rowOf([M[0], { frame: 12_000, beat: 0.5 }, M[1], M[2]]);
-  expect(pickedMarker(liveMarker(waiting, arrived), arrived)).toEqual({
-    index: 1,
-    marker: { frame: 12_000, beat: 0.5 },
-  });
+  expect(liveMarker(waiting, null)).toBeNull();
+});
+
+test("while the answer to a move is on its way the choice is kept, but reaches nothing", () => {
+  const held = chosenMarker(AT, M[1]);
+  const next = { frame: 24_480, beat: 1 };
+  const attempt = held.trail.send(M, 1, next);
+  const there = rowOf([M[0], next, M[2]]);
+  const astray = present(liveMarker(held, there));
+  expect(liveMarker(astray, there)).toBe(astray);
+  expect(seenMarker(astray, there)).toBeNull();
+  // 見失ったあとに、同じ姿のものが現れても、だれのものか分からない。
+  const twin = rowOf([M[0], M[1], { frame: 48_000, beat: 3 }]);
+  expect(seenMarker(liveMarker(astray, twin), twin)).toBeNull();
+  // 知っている並びに戻ったなら、同じマーカー。
+  expect(pickedMarker(liveMarker(astray, rowOf()), rowOf())).toEqual({ index: 1, marker: M[1] });
+  attempt.refused();
+  expect(liveMarker(astray, there)).toBeNull();
+  held.trail.send(M, 1, next).passed(there.markers);
+  expect(pickedMarker(liveMarker(held, there), there)).toEqual({ index: 1, marker: next });
+});
+
+test("a section outside the tempo range is named, with what to do", () => {
+  const far = [
+    { frame: 0, beat: 0 },
+    { frame: 96_000, beat: 7 },
+    { frame: 192_000, beat: 8 },
+  ];
+  expect(stuckNote(rowOf(far, 192_000))).toEqual([]);
+  const slow = { ...rowOf(far, 192_000), source: { ...BREAK.source, frames: 192_000, sample_rate: 24_000 } };
+  expect(stuckNote(slow)).toEqual([
+    "マーカー 2 と 3 のあいだは、もとのテンポが 15 BPM で、範囲 (20〜999 BPM) の外です。そこを直すまで、ほかのマーカーは動かせません。そのどちらかを動かすか消す、または、もとのテンポを書き直してください",
+  ]);
 });
 
 /** 隣を選んだときの、番号 (0 始まり)。 */
@@ -98,7 +114,7 @@ const go = (held: MarkerChoice | null, step: 1 | -1, row: MarkerRow) =>
 
 test("the neighbours are taken in order, stop at the ends, and leave out what is past the file", () => {
   const from = (index: number, step: 1 | -1, row = rowOf()) =>
-    go(chosenMarker(row, present(row.markers[index])), step, row);
+    go(chosenMarker(row.at, present(row.markers[index])), step, row);
   expect([go(null, 1, rowOf()), from(0, 1), from(2, 1)]).toEqual([0, 1, 2]);
   expect([go(null, -1, rowOf()), from(2, -1), from(0, -1)]).toEqual([2, 1, 0]);
   const short = rowOf(M, 30_000);
@@ -120,8 +136,10 @@ test("pressing the strip takes the nearest marker within 6 px, or a frame of the
   expect(pressStrip(rowOf(), 347, box, false)).toEqual({ frame: 24_700 });
   const close = [M[0], { frame: 24_000, beat: 1 }, { frame: 24_500, beat: 1.1 }];
   expect(pressStrip(rowOf(close), 344, box, false)).toEqual({ marker: close[2] });
-  expect(pressStrip(rowOf(), 60, box, false)).toEqual({ frame: 0 });
-  expect(pressStrip(rowOf(), 640, box, false)).toEqual({ frame: 48_000 });
+  // 外は、端とみなす。
+  const bare = rowOf([M[1], { frame: 30_000, beat: 1.5 }]);
+  expect(pressStrip(bare, 60, box, false)).toEqual({ frame: 0 });
+  expect(pressStrip(bare, 640, box, false)).toEqual({ frame: 48_000 });
   expect(pressStrip(rowOf(), 300, { x: 0, width: 0 }, false)).toBeNull();
 });
 
@@ -131,6 +149,10 @@ test("a press near a hit of the file adds on the hit, unless it is told not to",
   expect(pressStrip(row, 226, box, false)).toEqual({ frame: 12_000 });
   expect(pressStrip(row, 227, box, false)).toEqual({ frame: 12_700 });
   expect(pressStrip(row, 226, box, true)).toEqual({ frame: 12_600 });
+  // 丸めると頭になる場所に、もうマーカーがあれば、それを掴む。
+  expect(pressStrip({ ...row, markers: [M[0], { frame: 12_000, beat: 0.5 }, M[2]] }, 226.004, box, false)).toEqual({
+    marker: { frame: 12_000, beat: 0.5 },
+  });
   // マーカーのほうが先。
   expect(pressStrip({ ...row, hits: [24_300] }, 343, box, false)).toEqual({ marker: M[1] });
 });
@@ -148,10 +170,14 @@ test("the hits are marked once for each place that can be told apart, and those 
 
 test("the keys reach the chosen marker with its sound and its hits", () => {
   const row = { ...rowOf(), hits: OUTLINE.onsets };
-  const held = chosenMarker(row, M[1]);
-  const seen = { at: AT, source: row.source, marker: M[1], hits: row.hits, places: held.places };
+  const held = chosenMarker(row.at, M[1]);
+  const seen = { at: AT, source: row.source, marker: M[1], hits: row.hits, trail: held.trail };
   expect(seenMarker(held, row)).toEqual(seen);
-  expect([seenMarker(null, row), seenMarker(held, null), seenMarker(awaited(row, 3), row)]).toEqual([null, null, null]);
+  expect([seenMarker(null, row), seenMarker(held, null), seenMarker(awaited(row.at, 3), row)]).toEqual([
+    null,
+    null,
+    null,
+  ]);
 });
 
 test("the strip draws every marker in the file, and names those around the chosen one", () => {

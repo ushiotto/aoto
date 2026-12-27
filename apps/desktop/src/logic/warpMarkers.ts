@@ -2,8 +2,10 @@
 import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
 import { beatText } from "./laneDrawing";
 import { secondsOf, secondsText } from "./sampler";
-import { placesOf, sameMarker, type Places, type SeenMarker, type WarpAt } from "./warpCommands";
-import { nearHit } from "./warpRoom";
+import { createTrail, sameMarker, type MarkerTrail } from "./markerTrail";
+import type { SeenMarker, WarpAt } from "./warpCommands";
+import { WARP_TEMPOS } from "../parameters";
+import { brokenGap, nearHit } from "./warpRoom";
 
 /** 帯に出すもの。ワープを入れてあるクリップにだけ、ある。 */
 export interface MarkerRow {
@@ -33,64 +35,68 @@ export function hitsNote({ source, hits }: MarkerRow, outline: SampleOutline | n
   ];
 }
 
+/** もとのテンポが範囲の外の区間があるなら、その知らせ: 直すまで、ほかのマーカーは動かせない (レートの違う音に差し替えると、起きる)。 */
+export function stuckNote({ markers, source }: MarkerRow): string[] {
+  const at = brokenGap(markers, source);
+  const [from, to] = [markers[at], markers[at + 1]];
+  if (!from || !to) return [];
+  const bpm = ((to.beat - from.beat) * 60 * source.sample_rate) / (to.frame - from.frame);
+  const [slowest, fastest] = WARP_TEMPOS.map(Math.round);
+  return [
+    `マーカー ${at + 1} と ${at + 2} のあいだは、もとのテンポが ${Number(bpm.toFixed(1))} BPM で、範囲 (${slowest}〜${fastest} BPM) の外です。そこを直すまで、ほかのマーカーは動かせません。そのどちらかを動かすか消す、または、もとのテンポを書き直してください`,
+  ];
+}
+
 /** 選んでいるマーカー。並びの番号ではなく、マーカーそのものを覚える。 */
 export interface MarkerChoice {
   clip: number;
   sound: string | null;
   frame: number;
-  /** 足しているところで、まだ届いていなければ null。 */
+  /** 足しているところで、まだ届いていなければ null。通ったと分かるまで、そこに何があっても、選ばない。 */
   beat: number | null;
-  /** 自分の操作で通ってきた場所と、これから行く場所。 */
-  places: Places;
+  /** どれがそのマーカーかを決めるもの。 */
+  trail: MarkerTrail;
+  /** 見失って、送った操作の答えを待っている。 */
+  astray?: true;
 }
 
-export const chosenMarker = ({ at }: MarkerRow, { frame, beat }: WarpMarker): MarkerChoice => ({
-  clip: at.clip,
-  sound: at.sound,
+const choiceAt = ({ clip, sound }: WarpAt, frame: number, beat: number | null): MarkerChoice => ({
+  clip,
+  sound,
   frame,
   beat,
-  places: placesOf({ frame, beat }),
+  trail: createTrail(),
 });
+export const chosenMarker = (at: WarpAt, { frame, beat }: WarpMarker): MarkerChoice => choiceAt(at, frame, beat);
 /** `frame` に足して、届くのを待つ。 */
-export const awaited = ({ at }: MarkerRow, frame: number): MarkerChoice => ({
-  clip: at.clip,
-  sound: at.sound,
-  frame,
-  beat: null,
-  places: placesOf(),
-});
-
-/** 選んだマーカー `from` を `next` に動かして、届くのを待つ。 */
-export const moving = (row: MarkerRow, from: WarpMarker, next: WarpMarker): MarkerChoice => ({
-  ...chosenMarker(row, from),
-  places: placesOf(from, next),
-});
+export const awaited = (at: WarpAt, frame: number): MarkerChoice => choiceAt(at, frame, null);
 
 /** ファイルの中にあるマーカー。短いファイルに差し替えると、うしろが、はみ出す。見えないものは、選べない。 */
 const shownMarkers = ({ markers, source }: MarkerRow): readonly WarpMarker[] =>
   markers.filter(({ frame }) => frame <= source.frames);
 
 /**
- * 続けて選んでいられるか。確かに同じマーカーのときだけ: フレームも拍も同じか、自分の操作 (足した・動かした) の結果が届いたか、それを Undo した。
- * 片方だけが同じものは、選ばない: 消えて、残りの拍が 2 倍になったのかもしれず、そのまま消すと、別のマーカーが消える。
+ * 続けて選んでいられるか。確かに同じマーカーなら、いまの姿で。送った答えを待っていて、まだ決まらないなら、そのまま持っておく。どちらでも
+ * なければ null: 片方 (フレームか拍) だけが同じものは、選ばない。消えて、残りの拍が 2 倍になったのかもしれず、そのまま消すと、別の
+ * マーカーが消える。
  */
 export function liveMarker(held: MarkerChoice, row: MarkerRow | null): MarkerChoice | null {
   if (row === null || held.clip !== row.at.clip || held.sound !== row.at.sound) return null;
-  const { frame, beat, places } = held;
-  const shown = shownMarkers(row);
-  if (beat === null) {
-    const added = shown.find((marker) => marker.frame === frame);
-    return added === undefined ? held : chosenMarker(row, added);
-  }
-  const now = shown.find((marker) => places.knows(marker));
+  const { frame, beat, trail } = held;
+  if (beat === null) return held;
+  const index = trail.find(row.markers, held.astray ? null : { frame, beat });
+  if (index === null && !trail.isWaiting()) return null;
+  if (index === null) return held.astray ? held : { ...held, astray: true };
+  const now = shownMarkers(row)[index];
   if (now === undefined) return null;
-  return sameMarker(now, { frame, beat }) ? held : { ...held, ...now };
+  if (held.astray !== true && sameMarker(now, { frame, beat })) return held;
+  return { clip: held.clip, sound: held.sound, trail, ...now };
 }
 
 /** 選んでいるマーカーと、その番号 (0 始まり)。 */
 export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null) {
   const { frame, beat } = choice ?? { frame: 0, beat: null };
-  if (row === null || beat === null) return null;
+  if (row === null || beat === null || choice?.astray) return null;
   const shown = shownMarkers(row);
   const index = shown.findIndex((marker) => sameMarker(marker, { frame, beat }));
   const marker = shown[index];
@@ -101,7 +107,7 @@ export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null)
 export function seenMarker(choice: MarkerChoice | null, row: MarkerRow | null): SeenMarker | null {
   const picked = pickedMarker(choice, row);
   if (choice === null || row === null || picked === null) return null;
-  return { at: row.at, source: row.source, hits: row.hits, marker: picked.marker, places: choice.places };
+  return { at: row.at, source: row.source, hits: row.hits, marker: picked.marker, trail: choice.trail };
 }
 
 /** 隣のマーカー。何も選んでいなければ、進む向きの、端のもの。 */
@@ -112,7 +118,7 @@ export function neighbourMarker(choice: MarkerChoice | null, row: MarkerRow | nu
   const index = pickedMarker(choice, row)?.index;
   const start = step === 1 ? -1 : last + 1;
   const next = shown[Math.max(0, Math.min(last, (index ?? start) + step))];
-  return next === undefined ? choice : chosenMarker(row, next);
+  return next === undefined ? choice : chosenMarker(row.at, next);
 }
 
 /** ボタンで足すところ: 選んだマーカー (なければ、最初の) と次のあいだの真ん中。隙間がなければ null。 */
@@ -152,7 +158,10 @@ export function pressStrip(
   if (near) return { marker: near.marker };
   const frame = Math.max(0, Math.min(frames, Math.round(((x - strip.x) / strip.width) * frames)));
   const hit = free ? null : nearHit(row.hits, frame, reachIn(row, strip), [0, frames]);
-  return { frame: hit ?? frame };
+  const at = hit ?? frame;
+  // 頭には、もうマーカーがあるかもしれない (そこまでが、6 px より少しだけ遠い)。
+  const there = shownMarkers(row).find((marker) => marker.frame === at);
+  return there ? { marker: there } : { frame: at };
 }
 
 /** 帯の絵: ファイルの中のマーカーの旗。座標は、幅 1000・高さ 10。 */
