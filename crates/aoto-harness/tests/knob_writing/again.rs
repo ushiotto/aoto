@@ -721,3 +721,25 @@ fn a_move_before_the_sound_broke_off_belongs_to_the_launch_that_had_begun() {
     rig.release("a");
     assert_eq!(rig.lines(), [(1, PAN)]);
 }
+
+/// 音が途切れたあと、報告を読み直してからの動きは、次のブロックの鳴らすところのもの: 途切れる前に起動が替わっていても。
+#[test]
+fn a_move_after_the_break_was_noticed_belongs_to_what_sounds_next() {
+    let mut rig = Rig::armed(4.0);
+    rig.run(Command::TransportStop);
+    rig.play(10);
+    rig.app.tend_writing();
+    rig.run(Command::TransportStart);
+    rig.play(10);
+    rig.app.tend_writing();
+    rig.deck.0.lock().expect("stage").stalled += 60;
+    rig.app.tend_writing();
+    rig.deck.0.lock().expect("stage").stalled += 4;
+    let start = rig.sounded().expect("sounds").elapsed;
+    let moved = rig.now() - 1;
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, 0.5)]);
+    assert_eq!(rig.refusals(), []);
+    rig.play(100);
+    rig.release("a");
+    assert!(close(rig.at(PAN, start + 0.1), 0.5));
+}

@@ -191,9 +191,19 @@ impl Model {
 
     // ---- どこ
 
-    /// 時刻 `at` に鳴っていたところ。
+    /// 次のブロック。音が途切れても、その頭は、前のブロックの終わり: 起動の境目は、途切れる前にある。
+    fn next(rig: &Rig) -> Block {
+        let (at, sounded) = rig.head();
+        let ended = rig.log.last().map_or(at, |own| own.0 + BLOCK_MS);
+        (at.min(ended), sounded)
+    }
+
+    /// 時刻 `at` に鳴っていたところ。前のブロックが終わって、次をまだ書いていないあいだは、次のブロックの頭。
     fn sounded(rig: &Rig, at: u64) -> Option<Sounded> {
         let head = rig.head();
+        if Self::next(rig).0 <= at && at < head.0 {
+            return head.1;
+        }
         let after = rig.log.partition_point(|own| own.0 <= at);
         let own = if head.0 <= at {
             Some(head)
@@ -217,11 +227,7 @@ impl Model {
         let first = rig
             .log
             .partition_point(|own| own.0 + BLOCK_MS <= from.saturating_sub(EDGE));
-        // 音が途切れても、次のブロックの頭は、前のブロックの終わり: 起動の境目は、途切れる前にある。
-        let (at, sounded) = rig.head();
-        let ended = rig.log.last().map_or(at, |own| own.0 + BLOCK_MS);
-        let head = (at.min(ended), sounded);
-        let blocks = rig.log[first..].iter().copied().chain([head]);
+        let blocks = rig.log[first..].iter().copied().chain([Self::next(rig)]);
         let blocks: Vec<Block> = blocks.take_while(|own| own.0 <= to + EDGE).collect();
         blocks.windows(2).any(|own| match (own[0].1, own[1].1) {
             (None, None) => false,
