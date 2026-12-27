@@ -91,6 +91,16 @@ export function takeReceived(page: Page) {
 export const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
 
+/** 開いているクリップの、`marker` 番め (1 始まり) のワープのマーカーを選ぶ。何も送らない。 */
+export async function showMarker(page: Page, marker: number) {
+  const strip = page.getByRole("listbox", { name: "ワープのマーカー" });
+  await strip.focus();
+  // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
+  for (let at = 0; at < marker; at += 1) await page.keyboard.press("Meta+ArrowRight");
+  await expect(page.locator(".marker.chosen")).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
+}
+
 /** 開いているクリップで、先 `target` の欄を開き、`point` 番めの点を選ぶ。何も送らない。 */
 export async function showLane(page: Page, { target, point = 0 }: { target: string; point?: number }) {
   await takeReceived(page);

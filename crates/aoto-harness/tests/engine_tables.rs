@@ -487,7 +487,7 @@ fn clip_regions() -> String {
             let source = source(*frames, *rate);
             let sample = shelf.insert(room, source.content, pcm).expect("room");
             format!(
-                "  {{ frames: {frames}, rate: {rate}, tempo: {tempo}, audio: {}, start: {}, played: {}, loop: {}, join: {}, slopes: {}, beats: {}, half: {} }},\n",
+                "  {{ frames: {frames}, rate: {rate}, tempo: {tempo}, audio: {}, start: {}, played: {}, loop: {}, join: {}, slopes: {}, beats: {}, half: {}, own_tempo: {} }},\n",
                 // 32-bit float のいちばん短い 10 進のまま。
                 serde_json::to_string(audio).expect("json"),
                 json!(found.map(|(start, _)| start)),
@@ -497,6 +497,7 @@ fn clip_regions() -> String {
                 json!(clip_slopes(audio, &sample, hz, *tempo)),
                 json!(audio.beats(&source, *tempo)),
                 json!(halfway(audio, &source, *tempo)),
+                json!(audio.warp.as_ref().map(|warp| warp.tempo(&source))),
             )
         })
         .collect();
@@ -504,13 +505,13 @@ fn clip_regions() -> String {
         "{}import type {{ AudioClip }} from \"./AudioClip\";\n\n\
          /**\n * オーディオクリップの鳴り始め `start`、鳴らす区間 `played`、くり返す区間 `loop`、つなぎ方 `join` (SAMPLE_REGIONS と同じ書き方)、\n \
          * 立ち上がりと終わりの消える部分の長さ `slopes` (ファイルのフレーム)、テンポ `tempo` の曲で鳴らしきるのに要る拍 `beats` と、\n \
-         * その半分の拍で読んでいるファイルのフレーム `half`。\n \
+         * その半分の拍で読んでいるファイルのフレーム `half`、ワープのもとのテンポ `own_tempo`。\n \
          * 画面の式 (src/logic/clipWave.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
          export const CLIP_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  readonly tempo: number;\n  \
          readonly audio: AudioClip;\n  readonly start: number | null;\n  \
          readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
          readonly join: number | \"exact\" | \"dip\" | null;\n  \
-         readonly slopes: readonly [number, number] | null;\n  readonly beats: number | null;\n  readonly half: number | null;\n}}> = [\n{}];\n",
+         readonly slopes: readonly [number, number] | null;\n  readonly beats: number | null;\n  readonly half: number | null;\n  readonly own_tempo: number | null;\n}}> = [\n{}];\n",
         header(),
         rows.concat()
     )

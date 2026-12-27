@@ -61,6 +61,9 @@ type FromNow =
   | "device_insert"
   | "clip_set_length"
   | "clip_set_loop_enabled"
+  | "clip_set_warp"
+  | "warp_marker_move"
+  | "warp_marker_remove"
   | "clip_set_follow"
   | "mapping_set_range";
 /** 部品やキーが、そのまま渡してよい Command。 */

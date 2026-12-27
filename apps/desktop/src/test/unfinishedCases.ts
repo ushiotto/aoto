@@ -8,6 +8,7 @@ import { clip, note, project, track, transport } from "./fixtures";
 import { PRESET_CASES } from "./presetUnfinished";
 import { LANE_CASES } from "./laneScreens";
 import { RECORDING_CASES } from "./recordingUnfinished";
+import { WARP_CASES } from "./warpScreens";
 
 const PAN: Mapping = {
   id: 90,
@@ -190,4 +191,5 @@ export const CASES: Unfinished[] = [
   ...RECORDING_CASES,
   ...PRESET_CASES,
   ...LANE_CASES,
+  ...WARP_CASES,
 ];

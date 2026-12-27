@@ -11,6 +11,7 @@ import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKey
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { LANE_KEYS } from "./keymapLane";
+import { WARP_KEYS } from "./keymapWarp";
 import { local } from "./localOps";
 import {
   ARROWS,
@@ -99,6 +100,7 @@ const TABLE = [
     produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
   },
   ...LANE_KEYS,
+  ...WARP_KEYS,
   {
     id: "param_step",
     label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",

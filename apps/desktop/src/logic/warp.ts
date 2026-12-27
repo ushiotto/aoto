@@ -2,7 +2,7 @@
 //
 // 決めるのは Rust (`aoto_core::Warp` と、エンジンの `Patch::of_clip`) で、答えの表 (src/bindings/CLIP_REGIONS.ts) と
 // clipWave.test.ts が突き合わせる。ずれたら、こちらを直す。
-import type { AssetSource, AudioClip, WarpMarker } from "../types";
+import type { AssetSource, AudioClip, TimeSignature, WarpMarker } from "../types";
 
 /** ファイルのフレームと、音の中の拍を、行き来する。 */
 export interface BeatMap {
@@ -46,4 +46,45 @@ export const ownMap = (audio: AudioClip, source: AssetSource, tempo: number): Be
 export function beatMap(audio: AudioClip, source: AssetSource, tempo: number): BeatMap {
   const warped = audio.warp?.enabled === true ? markerMap(audio.warp.markers) : null;
   return warped ?? ownMap(audio, source, tempo);
+}
+
+/** もとのテンポ: 最初のマーカーから最後のマーカーまでの平均 (Rust の `Warp::tempo`)。2 つに満たなければ null。 */
+export function ownTempo(markers: readonly WarpMarker[], { sample_rate: rate }: AssetSource): number | null {
+  const [first, last] = [markers[0], markers.at(-1)];
+  if (!first || !last || first === last) return null;
+  return ((last.beat - first.beat) * 60 * rate) / (last.frame - first.frame);
+}
+
+/** 1 小節の拍。 */
+export const barBeats = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;
+
+/** 鳴らす区間が、拍子 `signature` で何小節か (Rust の `Warp::of_bars` の逆)。もとのテンポが無ければ null。 */
+export function ownBars({ warp, region }: AudioClip, signature: TimeSignature): number | null {
+  const map = markerMap(warp?.markers ?? []);
+  return map && (map.beatAt(region.end) - map.beatAt(region.start)) / barBeats(signature);
+}
+
+/** 拍の線 1 本。 */
+export interface BeatLine {
+  /** 場所 (ファイルの長さを 1 とする)。 */
+  at: number;
+  /** 小節の頭か。 */
+  bar: boolean;
+}
+/** 線の数の上限。これより詰まるなら、1 小節・2 小節・4 小節ごと…と間引く。 */
+const MOST_LINES = 64;
+
+/** 音の中の拍の線。ワープを入れていなければ、ない: 曲の拍と、音の拍がずれていく。 */
+export function beatLines({ warp }: AudioClip, { frames }: AssetSource, signature: TimeSignature): BeatLine[] {
+  const map = warp?.enabled === true ? markerMap(warp.markers) : null;
+  if (map === null) return [];
+  const [from, to] = [map.beatAt(0), map.beatAt(frames)];
+  const bar = barBeats(signature);
+  let step = 1;
+  while ((to - from) / step > MOST_LINES) step = step < bar ? bar : step * 2;
+  const first = Math.ceil(from / step);
+  return Array.from({ length: Math.max(0, Math.floor(to / step) - first + 1) }, (_, index) => {
+    const beat = (first + index) * step;
+    return { at: map.frameAt(beat) / frames, bar: beat % bar === 0 };
+  });
 }

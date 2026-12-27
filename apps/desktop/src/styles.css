@@ -1040,6 +1040,89 @@ button:disabled {
   margin: 4px 14px 0;
 }
 
+/* 音の拍の線。小節の頭は濃く。 */
+.wave-beat {
+  stroke: var(--grid-step);
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-bar {
+  stroke: var(--dim);
+  vector-effect: non-scaling-stroke;
+}
+
+/* ワープのマーカーの帯。波形と同じ左右の位置に並ぶ。 */
+.marker-strip {
+  position: relative;
+  height: 16px;
+  margin: 0 14px;
+  cursor: copy;
+  touch-action: none;
+  background: var(--panel);
+  border-bottom: 1px solid var(--ink);
+}
+
+.marker-strip svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.marker-flags {
+  stroke: var(--accent);
+  stroke-width: 5px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 選んだマーカーの印。掴むのは帯のほうなので、ポインターは通す。 */
+.marker {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 15px;
+  margin-left: -4.5px;
+  pointer-events: none;
+}
+
+.marker.chosen {
+  background: var(--warn);
+  border: 1px solid var(--ink);
+}
+
+.marker-strip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ワープの段: 入り切り、区間の小節の数、もとのテンポ、マーカー。 */
+.warp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 0 14px;
+  font-size: 11px;
+}
+
+.warp-bar > :not(.spacer) {
+  flex: none;
+}
+
+.warp-bar button {
+  height: 22px;
+  padding: 0 8px;
+}
+
+.warp-bar .fit {
+  flex: 0 1 auto;
+}
+
+.warp-bar .marker-beat {
+  text-transform: none;
+  width: 88px;
+  text-align: right;
+}
+
 .asset-help {
   font-size: 11px;
 }
@@ -2440,7 +2523,8 @@ body.mapping [data-map] {
 }
 
 /* クリップのフォローアクションの欄。起動の設定と、そのうしろのボタンと入れ替わって、同じ場所に出る。 */
-.roll-bar button.on {
+.roll-bar button.on,
+.warp-bar button.on {
   color: var(--on-accent);
   background: var(--accent);
 }
@@ -2507,6 +2591,11 @@ body.mapping [data-map] {
 
 .mapping-range .range {
   width: 8ch;
+}
+
+.warp-bar .range {
+  width: 9ch;
+  height: 22px;
 }
 
 .range:focus {

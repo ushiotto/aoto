@@ -64,10 +64,13 @@ export function clipRegions(audio: AudioClip, source: AssetSource, tempo: number
   };
 }
 
+/** 波形 1 周として鳴る、短いループか。 */
+const isTone = (loop: Frames | null, { sample_rate: rate }: AssetSource): boolean =>
+  loop !== null && loop[1] - loop[0] < SAMPLE_JOIN.long_loop * rate;
+
 /** 波形 1 周として鳴る短いループは、ワープを入れても伸び縮みしない (エンジンの `Patch::of_clip`): 周の長さが、音の高さなので。 */
 function clipMap(audio: AudioClip, source: AssetSource, tempo: number, loop: Frames | null): BeatMap {
-  const tone = loop !== null && loop[1] - loop[0] < SAMPLE_JOIN.long_loop * source.sample_rate;
-  return (tone ? ownMap : beatMap)(audio, source, tempo);
+  return (isTone(loop, source) ? ownMap : beatMap)(audio, source, tempo);
 }
 
 /** 頭から 1 度鳴らしきるのに要る拍。くり返すか、何も鳴らなければ null (Rust の `AudioClip::beats`)。 */
@@ -135,6 +138,9 @@ export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo
       ? ["ループが、鳴り始めより前か、区間の外にあるので、くり返しません"]
       : []),
     ...(joined === null ? [] : [joined]),
+    ...(audio.warp?.enabled === true && isTone(regions.loop, source)
+      ? ["ループが 50 ms より短く、くり返しが音の高さになるので、ワープは効きません"]
+      : []),
     ...(needed !== null && needed > length + BEAT_SLACK
       ? [`クリップの長さ ${length} 拍で切れます。終わりまで鳴らすには、${Math.ceil(needed * 100) / 100} 拍要ります`]
       : []),

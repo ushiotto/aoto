@@ -1,5 +1,5 @@
 // エンジンが作った、オーディオクリップの鳴る区間の答えの表と、画面の式の答えを同じ形にするもの。答え合わせだけに使い、アプリには入れない。
-import type { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
+import { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
 import type { clipDrawing, clipRegions, ClipTime } from "../logic/clipWave";
 import { joinOf } from "./sampleRegions";
 
@@ -83,3 +83,10 @@ export function pictured(
     half: placed(cut === null ? null : cut * frames, half),
   };
 }
+
+/** 件ごとの、マーカーと、Rust が読んだもとのテンポ。 */
+export const OWN_TEMPOS = CLIP_REGIONS.map(({ audio, own_tempo: own, rate }) => ({
+  own,
+  markers: audio.warp?.markers ?? [],
+  rate,
+}));

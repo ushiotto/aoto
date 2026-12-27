@@ -6,7 +6,7 @@ import { keyOwner } from "../logic/keyFocus";
 import { clipKey } from "../logic/owner";
 import type { Asset, Track, View } from "../types";
 import { ClipDials } from "./ClipDials";
-import { ClipWave } from "./ClipWave";
+import { ClipWarp } from "./ClipWarp";
 import { SoundProblem, SoundState } from "./SoundState";
 
 export interface ClipSoundProps {
@@ -20,7 +20,7 @@ export interface ClipSoundProps {
   run: (action: Action) => void;
 }
 
-/** オーディオクリップの音: 読み込みの状態とできること、波形とハンドル、つまみ。 */
+/** オーディオクリップの音: 読み込みの状態とできること、ワープの帯、波形とハンドル、つまみ。 */
 export function ClipSound({ view, track, clip, asset, assets, grasp, run }: ClipSoundProps) {
   const owner = clipKey(clip.id);
   const turning = useTurnOf(view.project, owner, grasp);
@@ -29,7 +29,7 @@ export function ClipSound({ view, track, clip, asset, assets, grasp, run }: Clip
     <div className="clip-sound" {...keyOwner(owner)}>
       <SoundState view={view} asset={asset} assets={assets} />
       <SoundProblem view={view} assets={assets} />
-      <ClipWave view={view} clip={clip} asset={asset} turning={turning} prefix={prefix} />
+      <ClipWarp view={view} track={track} clip={clip} asset={asset} turning={turning} prefix={prefix} run={run} />
       <ClipDials clip={clip} asset={asset} turning={turning} prefix={prefix} run={run} />
     </div>
   );
