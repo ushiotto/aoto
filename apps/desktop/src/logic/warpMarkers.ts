@@ -44,7 +44,7 @@ export function stuckNote({ markers, source }: MarkerRow): string[] {
   const bpm = ((to.beat - from.beat) * 60 * source.sample_rate) / (to.frame - from.frame);
   const [slowest, fastest] = WARP_TEMPOS.map((bound) => Math.round(bound));
   return [
-    `マーカー ${at + 1} と ${at + 2} のあいだは、もとのテンポが ${Number(bpm.toFixed(1))} BPM で、範囲 (${slowest}〜${fastest} BPM) の外です。そこを直すまで、ほかのマーカーは動かせません。そのどちらかを動かすか消す、または、もとのテンポを書き直してください`,
+    `マーカー ${at + 1} と ${at + 2} の間は、もとのテンポが ${Number(bpm.toFixed(1))} BPM で、範囲 (${slowest}〜${fastest}) の外です。先に、どちらかを動かすか消してください`,
   ];
 }
 

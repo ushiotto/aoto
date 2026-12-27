@@ -56,6 +56,15 @@ export const SAMPLER_SHOTS: Shot[] = [
     seen: { ".marker-strip": 1, ".wave-plot": 1 },
   },
   {
+    name: "clip-warp-blocked",
+    shows:
+      "差し替えた音のレートが低く、まんなかの区間のもとのテンポが範囲の外: どの区間か・何ができるかを、波形の下で言う",
+    script: "demo",
+    dialogs: { script: "clips_blocked", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    marker: 4,
+    seen: { ".marker-strip": 1, ".wave-note": 2, ".warp-bar :is(button, input)": 8 },
+  },
+  {
     name: "clip-missing",
     shows: "オーディオクリップのファイルが見つからない。理由とできることが出て、区間は動かせる",
     script: "demo",

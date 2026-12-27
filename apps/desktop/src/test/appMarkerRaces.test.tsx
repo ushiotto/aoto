@@ -66,6 +66,15 @@ test("nothing is moved after warp was turned off", async () => {
   expect(commandsSent().map(({ type }) => type)).toEqual(["clip_set_warp"]);
 });
 
+test("a drag that the app refused does not claim that it was not sent", async () => {
+  await choose();
+  answering(() => ({ kind: "rejected", message: "no" }));
+  drag(240, 280);
+  await settled();
+  expect(commandsSent()).toEqual([moved(28_000)]);
+  expect(screen.queryByText(DROPPED)).toBeNull();
+});
+
 test("the same drag done twice while the first is on its way is sent once", async () => {
   await choose();
   const release = hold();

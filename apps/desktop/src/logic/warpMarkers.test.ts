@@ -104,7 +104,7 @@ test("a section outside the tempo range is named, with what to do", () => {
   expect(stuckNote(rowOf(far, 192_000))).toEqual([]);
   const slow = { ...rowOf(far, 192_000), source: { ...BREAK.source, frames: 192_000, sample_rate: 24_000 } };
   expect(stuckNote(slow)).toEqual([
-    "マーカー 2 と 3 のあいだは、もとのテンポが 15 BPM で、範囲 (20〜999 BPM) の外です。そこを直すまで、ほかのマーカーは動かせません。そのどちらかを動かすか消す、または、もとのテンポを書き直してください",
+    "マーカー 2 と 3 の間は、もとのテンポが 15 BPM で、範囲 (20〜999) の外です。先に、どちらかを動かすか消してください",
   ]);
 });
 
