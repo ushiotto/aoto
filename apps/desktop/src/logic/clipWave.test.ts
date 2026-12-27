@@ -92,6 +92,21 @@ test("under warp a fade covers, and is dragged by, the part of the file heard in
   expect(clipDrawing(fast, SECOND, { length: 0.5, tempo: 174 }).cut).toBeCloseTo(0.5);
 });
 
+test("where the speed changes on the way, each fade is dragged at the speed its handle is at", () => {
+  // 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。
+  const markers = [
+    { frame: 0, beat: 0 },
+    { frame: 24_000, beat: 1 },
+    { frame: 48_000, beat: 3 },
+  ];
+  const uneven = audio({ fade_in_ms: 100, fade_out_ms: 100, warp: { enabled: true, mode: "beats", markers } });
+  expect(pull(uneven, "fade-in", 30)).toBeCloseTo(0.1);
+  expect(pull(uneven, "fade-out", 30)).toBeCloseTo(-0.2);
+  // ちょうどマーカーの上にあるハンドルは、これから伸びる向きの速さで。
+  expect(pull({ ...uneven, fade_in_ms: 500 }, "fade-in", 30)).toBeCloseTo(0.2);
+  expect(pull({ ...uneven, fade_out_ms: 1000 }, "fade-out", 30)).toBeCloseTo(-0.1);
+});
+
 test("what will not sound as it is set is said, with what to do", () => {
   expect(notes(audio(), SECOND, { length: 2, tempo: 120 })).toEqual([]);
   expect(notes(audio({ region: { start: 48_000, end: 60_000 } }))[0]).toContain("鳴りません");

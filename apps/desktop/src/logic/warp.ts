@@ -8,6 +8,8 @@ import type { AssetSource, AudioClip, TimeSignature, WarpMarker } from "../types
 export interface BeatMap {
   beatAt: (frame: number) => number;
   frameAt: (beat: number) => number;
+  /** `frame` のすぐうしろ (`toward` が 1) か、すぐ手前 (-1) で、1 拍に読むフレーム数。 */
+  slopeAt: (frame: number, toward: 1 | -1) => number;
 }
 
 /** もとの速さで読むとき、1 秒に読むフレーム数 (高さを変えると、変わる)。 */
@@ -15,7 +17,11 @@ const paceOf = ({ transpose, fine }: AudioClip, { sample_rate: rate }: AssetSour
   rate * 2 ** ((transpose + fine / 100) / 12);
 
 /** いつも同じ速さ: 1 拍に `slope` フレーム。 */
-const even = (slope: number): BeatMap => ({ beatAt: (frame) => frame / slope, frameAt: (beat) => beat * slope });
+const even = (slope: number): BeatMap => ({
+  beatAt: (frame) => frame / slope,
+  frameAt: (beat) => beat * slope,
+  slopeAt: () => slope,
+});
 
 /** マーカーのあいだはまっすぐで、外は、いちばん近い区間の傾きのまま続く。2 つに満たなければ null (Rust は作らない)。 */
 export function markerMap(markers: readonly WarpMarker[]): BeatMap | null {
@@ -35,6 +41,7 @@ export function markerMap(markers: readonly WarpMarker[]): BeatMap | null {
       const { from, slope } = spanAt((marker) => marker.beat <= beat);
       return from.frame + (beat - from.beat) * slope;
     },
+    slopeAt: (frame, toward) => spanAt((marker) => (toward === 1 ? marker.frame <= frame : marker.frame < frame)).slope,
   };
 }
 

@@ -176,26 +176,27 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
   ];
   const last = (loop ?? played)[1];
   // つまみ 1 本ぶんは 1 秒。端のフェードは鳴る時間、クロスフェードはファイルの中の時間。
-  // ワープで速さが場所ごとに違えば、そのフェードの端の速さで。
+  // ワープで速さが場所ごとに違えば、いまハンドルのあるところの速さで。
   const map = clipMap(audio, source, tempo, loop);
-  const heard = (frame: number) => frames / Math.abs(map.frameAt(map.beatAt(frame) + tempo / 60) - frame);
+  const heard = (frame: number, toward: 1 | -1) => frames / ((map.slopeAt(frame, toward) * tempo) / 60);
+  const [risen, falling] = [Math.min(last, start + rise), audio.fade_out_ms > 0 ? last - fall : last];
   const fadeIn: ClipHandle = {
     param: "clip_fade_in_ms",
     name: "フェードイン",
     mark: "/",
     kind: "fade-in",
-    at: Math.min(last, start + rise) / frames,
+    at: risen / frames,
     value: audio.fade_in_ms,
-    pull: heard(start),
+    pull: heard(risen, 1),
   };
   const fadeOut: ClipHandle = {
     param: "clip_fade_out_ms",
     name: "フェードアウト",
     mark: "\\",
     kind: "fade-out",
-    at: (audio.fade_out_ms > 0 ? last - fall : last) / frames,
+    at: falling / frames,
     value: audio.fade_out_ms,
-    pull: -heard(last),
+    pull: -heard(falling, -1),
   };
   const crossfade: ClipHandle = {
     param: "clip_loop_fade_ms",
