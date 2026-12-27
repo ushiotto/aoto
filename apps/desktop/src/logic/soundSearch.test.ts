@@ -136,6 +136,18 @@ test("a job of the same lane takes its turn between two pages, and the reading g
   expect(app.asked).toHaveLength(1);
 });
 
+test("no page is read during a job of the same lane, even if nothing was being read when it began", async () => {
+  const app = bench(many(1800, "kick"));
+  app.search.ask("");
+  await app.answerAll();
+  await app.search.between(() => {
+    app.search.need(1800);
+    expect(app.asked).toEqual([]);
+    return Promise.resolve();
+  });
+  expect(app.asked).toHaveLength(1);
+});
+
 test("what a folder request answered is shown, and leaves the sounds as they are", async () => {
   const app = bench(many(3, "kick"));
   app.search.ask("");
