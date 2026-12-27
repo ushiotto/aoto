@@ -168,6 +168,8 @@ pub(crate) struct Compiled {
     pub(crate) edges: Vec<Vec<EdgePlan>>,
     /// トラックごと (処理の順)、デバイスごと (チェーンの順。音源も) の、鍵を待つぶんを含めた遅れ。
     pub(crate) delays: Vec<Vec<u32>>,
+    /// トラックごと (処理の順) の、チェーンに入るまでの遅れ。
+    pub(crate) arrivals: Vec<u32>,
     /// マスターのデバイスごとの遅れ (鍵を待つことはない: どの音も、マスターに着くまでに、鍵の出どころを出ている)。
     pub(crate) master: Vec<u32>,
     /// 鍵のあるデバイス。並びが、鍵の置き場 ([`Cue`]) の番号。
@@ -349,6 +351,10 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
         delays: order
             .iter()
             .filter_map(|index| delays.get(*index).cloned())
+            .collect(),
+        arrivals: order
+            .iter()
+            .filter_map(|index| arrival.get(*index).copied())
             .collect(),
         keyed: keys.iter().map(|key| key.device).collect(),
         latency: total + master.iter().sum::<u32>(),
@@ -928,7 +934,7 @@ impl Edge {
         let send = matches!(self.plan.port, Port::Send);
         let to = self.plan.target.filter(|_| send);
         let moves = to.zip(mix.drive);
-        let moves = moves.is_some_and(|(to, drive)| drive.lanes.moves_send(to));
+        let moves = moves.is_some_and(|(to, drive)| drive.moves_send(to));
         // 自分のフェーダーは、ストリップと同じ値に落ち着くまで使う。
         let own = self.own;
         let faded = strip.follows(mix) || own.is_some_and(|own| own.ramping() || strip.ramping());

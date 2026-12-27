@@ -17,6 +17,7 @@ pub mod dsp;
 mod envelope;
 pub mod exchange;
 pub mod launch;
+mod lfo;
 pub mod live;
 pub mod meters;
 mod metronome;
@@ -42,6 +43,7 @@ use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
 use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
+use lfo::SongClock;
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -504,6 +506,8 @@ pub struct Engine {
     flows: Vec<Flow>,
     /// 同じ計画が持ってきた、トラックごとの、エンベロープの時計 (計画の並び順。[`envelope`])。`chains` と同じに受け渡す。
     scores: Vec<Score>,
+    /// 同じ計画が持ってきた、曲の時計の履歴。LFO が読む ([`lfo`])。
+    clock: SongClock,
     /// `chains` がどの計画のものか。
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
@@ -567,6 +571,7 @@ impl Engine {
             cues: Vec::new(),
             flows: Vec::new(),
             scores: Vec::new(),
+            clock: SongClock::none(),
             housed: None,
             tables: Tables::new(),
             paces: Paces::new(rate),
@@ -605,6 +610,7 @@ impl Engine {
         self.launched = 0;
         self.metronome.cut();
         self.clear_tracks();
+        self.clock.forget();
         self.keys = Keys::NEW;
         self.master.clear();
         self.adopted = None;
@@ -644,7 +650,7 @@ impl Engine {
         if self.housed == Some(plan.stamp()) {
             return true;
         }
-        let Some((mut chains, cues, mut flows, mut scores)) = plan.racks().take() else {
+        let Some((mut chains, cues, mut flows, mut scores, mut clock)) = plan.racks().take() else {
             return false;
         };
         let index = plan.index();
@@ -666,12 +672,14 @@ impl Engine {
             let place = |id: TrackId| index.place(id).filter(|place| *place > own);
             chain.follow(old, place, |id: DeviceId| index.cue(id));
         }
+        clock.follow(&mut self.clock);
         self.metronome.aim(plan.latency_frames());
         plan.racks().give_back((
             std::mem::replace(&mut self.chains, chains),
             std::mem::replace(&mut self.cues, cues),
             std::mem::replace(&mut self.flows, flows),
             std::mem::replace(&mut self.scores, scores),
+            std::mem::replace(&mut self.clock, clock),
         ));
         self.housed = Some(plan.stamp());
         true
@@ -915,6 +923,7 @@ impl Engine {
             // エフェクトの置き場を受け取る前に、まっさらにしておく。
             self.generation = Some(plan.generation());
             self.clear_tracks();
+            self.clock.forget();
             self.keys.forget();
             self.metronome.cut();
             self.transport.open();
@@ -1312,6 +1321,10 @@ impl Engine {
         for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
             let len = chunk.len() / 2;
             let block = FrameRange::block(start, len);
+            let held = self.transport.position_at(start);
+            let held = held.map_or(Beats::ZERO, BeatPosition::beats);
+            let stops = self.transport.applied().stops;
+            self.clock.record(timeline, (held, stops), start, len);
             self.cues.iter_mut().for_each(Cue::clear);
             // マスターに、どこまで音が入ってくるか ([`Inlet::expect`])。
             let mut mixed = (0, false);
@@ -1364,7 +1377,8 @@ impl Engine {
                     strip.clear();
                     continue;
                 }
-                let drive = (!track.lanes.is_empty()).then(|| {
+                let drive = !(track.lanes.is_empty() && track.mods.is_empty());
+                let drive = drive.then(|| {
                     let playing = sounding.zip(timeline);
                     let launch = lane.active.map_or(0, |active| active.launch);
                     let playing = playing.map(|((clip, origin), timeline)| {
@@ -1374,11 +1388,14 @@ impl Engine {
                     Drive {
                         score,
                         lanes: &track.lanes,
+                        clock: &self.clock,
+                        mods: &track.mods,
                         stamp: plan.stamp().to_raw(),
                     }
                 });
-                // 読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
-                let drive = drive.filter(|drive| !drive.score.is_still(drive.lanes));
+                // LFO がなく、読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
+                let drive = drive
+                    .filter(|drive| !drive.mods.is_empty() || !drive.score.is_still(drive.lanes));
                 let Some(wet) = self.wet.get_mut(..len) else {
                     continue;
                 };

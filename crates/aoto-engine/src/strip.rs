@@ -123,9 +123,9 @@ impl Strip {
 }
 
 impl Mix<'_> {
-    /// ストリップの音量かパンを動かすエンベロープがあるか。
+    /// ストリップの音量かパンを動かすエンベロープか LFO があるか。
     fn moves_strip(&self) -> bool {
-        self.drive.is_some_and(|drive| drive.lanes.moves_strip())
+        self.drive.is_some_and(|drive| drive.moves_strip())
     }
 }
 
@@ -137,7 +137,7 @@ pub(crate) fn step(
     (stored, moved, fresh): (f32, bool, bool),
     pace: &Pace,
 ) {
-    match cursor.read(drive, at, late) {
+    match cursor.read(drive, at, late, || stored) {
         Motion::Still => value.advance(),
         Motion::Free => {
             value.release(stored, pace.ramp);

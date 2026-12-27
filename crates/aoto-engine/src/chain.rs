@@ -89,6 +89,7 @@ use aoto_core::{
 };
 
 use crate::envelope::{Cursor, Drive, Motion, Pace, Reading, Score};
+use crate::lfo::SongClock;
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
 
@@ -1054,8 +1055,10 @@ struct DeviceSlot {
     plan: DevicePlan,
     /// つまみの値。
     stored: DeviceSettings,
-    /// ここまでのデバイスの遅れの和。
+    /// 曲の時計から、このデバイスに入る音までの遅れ: チェーンに入るまで (`arrived`) と、ここまでのデバイスの和。
     late: u32,
+    /// チェーンに入るまでの遅れ。リターンとグループでは、前のトラックを通ったぶん。
+    arrived: u32,
     /// エンベロープが動かすパラメータ。
     wires: Box<[Wire]>,
     /// 値の効くところ ([`Acts::ALL`] の順) ごとの、時計を読むところ。音の遅れと一緒に動くので、エンベロープがなくても進める。
@@ -1116,6 +1119,7 @@ impl DeviceSlot {
             plan,
             stored: plan.settings,
             late,
+            arrived: 0,
             wires: wires.collect(),
             readings: [Reading::at(0); 3],
             heard: 0,
@@ -1159,6 +1163,11 @@ impl DeviceSlot {
     /// エンベロープが、いま動かしている値があるか。
     fn is_driven(&self) -> bool {
         self.wires.iter().any(|wire| wire.cursor.is_driven())
+    }
+
+    /// 動かしている値が、これからも動くか ([`Cursor::is_moving`])。
+    fn is_swept(&self) -> bool {
+        self.wires.iter().any(|wire| wire.cursor.is_moving())
     }
 
     /// 途中の値を持つパラメータの、目標値と動く時間 (と、その値の置き場)。エンベロープが動かしている値は、除く。
@@ -1338,6 +1347,8 @@ impl DeviceSlot {
             let moved = reading.step(frames);
             (reading.now(), moved)
         });
+        // まだ通していない音の時計は読まない。チェーンに入るまでの遅れは、はじめの音にも、もう付いている。
+        let heard = self.arrived.saturating_add(self.heard);
         let settings = &mut self.plan.settings;
         for wire in &mut self.wires {
             let [inside, between, outside] = places;
@@ -1346,7 +1357,12 @@ impl DeviceSlot {
                 Acts::Between => between,
                 Acts::Outside => outside,
             };
-            let motion = wire.cursor.read(around.drive, at, late.min(self.heard));
+            // 数でないものは、LFO が動かさない。
+            let stored = || {
+                let stored = self.stored.get(wire.param).and_then(ParamValue::number);
+                stored.unwrap_or(0.0)
+            };
+            let motion = (wire.cursor).read(around.drive, at, late.min(heard), stored);
             let value = self.values.get_mut(wire.index);
             let (now, jumps) = match motion {
                 Motion::Still => continue,
@@ -1412,7 +1428,7 @@ impl DeviceSlot {
     /// 音の変わる途中か。抜いているデバイスでは、つなぎ終わるまで。
     fn moving(&self) -> bool {
         self.joining()
-            || (!self.leaving && (self.ramping() || self.unit.gliding() || self.is_driven()))
+            || (!self.leaving && (self.ramping() || self.unit.gliding() || self.is_swept()))
     }
 
     /// [`Unit::reach`]。抜ききったデバイスは、素通し。
@@ -1713,6 +1729,15 @@ impl Chain {
             rung: None,
             fade: Smoothed::at(1.0),
         }
+    }
+
+    /// `arrived` フレーム遅れて入る音を通すチェーン。
+    pub(crate) fn fed_after(mut self, arrived: u32) -> Self {
+        for slot in &mut self.slots {
+            slot.late += arrived;
+            slot.arrived = arrived;
+        }
+        self
     }
 
     pub(crate) const fn host(&self) -> Host<TrackId> {
@@ -2180,19 +2205,22 @@ struct Rack {
     flows: Vec<Flow>,
     /// エンベロープの時計 (トラックの並び順)。
     scores: Vec<Score>,
+    /// 曲の時計 (エンジンに 1 つ)。
+    clock: SongClock,
 }
 
-/// 受け渡しする置き場: エフェクト、鍵、ノートの加工、エンベロープの時計。
-pub(crate) type Housing = (Vec<Chain>, Vec<Cue>, Vec<Flow>, Vec<Score>);
+/// 受け渡しする置き場: エフェクト、鍵、ノートの加工、エンベロープの時計、曲の時計。
+pub(crate) type Housing = (Vec<Chain>, Vec<Cue>, Vec<Flow>, Vec<Score>, SongClock);
 
 impl Racks {
-    pub(crate) fn new((chains, cues, flows, scores): Housing) -> Self {
+    pub(crate) fn new((chains, cues, flows, scores, clock): Housing) -> Self {
         Self(Cell::new(Rack {
             fresh: true,
             chains,
             cues,
             flows,
             scores,
+            clock,
         }))
     }
 
@@ -2205,9 +2233,10 @@ impl Racks {
             cues: Vec::new(),
             flows: Vec::new(),
             scores: Vec::new(),
+            clock: SongClock::none(),
         });
         if rack.fresh {
-            Some((rack.chains, rack.cues, rack.flows, rack.scores))
+            Some((rack.chains, rack.cues, rack.flows, rack.scores, rack.clock))
         } else {
             self.0.set(rack);
             None
@@ -2215,13 +2244,14 @@ impl Racks {
     }
 
     /// 使い終わった置き場を、計画に預ける ([`Racks::take`] のあとに 1 度だけ)。解放は、計画を解放する側がする。
-    pub(crate) fn give_back(&self, (chains, cues, flows, scores): Housing) {
+    pub(crate) fn give_back(&self, (chains, cues, flows, scores, clock): Housing) {
         self.0.set(Rack {
             fresh: false,
             chains,
             cues,
             flows,
             scores,
+            clock,
         });
     }
 }

@@ -678,3 +678,37 @@ fn a_mapped_controller_writes_every_value_it_passed() {
     assert!(rig.at(PAN, 1.2).is_some_and(|own| own > 0.5));
     assert!(rig.at(PAN, 1.5).is_some_and(|own| own < -0.6));
 }
+
+/// LFO が同じつまみを揺らしているあいだに書いても、線に残るのは、手の値だけ。LFO がないときと、点まで同じ。
+#[test]
+fn an_lfo_on_the_same_knob_never_gets_into_the_written_line() {
+    let written = |sways: bool| {
+        let mut rig = Rig::armed(4.0);
+        if sways {
+            rig.run(Command::LfoAdd {
+                track: 1.into(),
+                shape: aoto_core::LfoShape::Square,
+                rate: aoto_core::LfoRate::Hz(20.0),
+            });
+            rig.run(Command::LfoSetDepth {
+                track: 1.into(),
+                lfo: 1.into(),
+                target: "track_mix/pan".parse().expect("target"),
+                depth: 0.4,
+            });
+        }
+        rig.play(100);
+        for value in [0.5, 0.25, -0.5] {
+            rig.turn_now("a", value);
+            rig.play(150);
+        }
+        rig.release("a");
+        rig.play(100);
+        let track = &rig.project().tracks[0];
+        let clip = track.clips[0].as_ref().expect("clip");
+        (clip.envelopes.clone(), track.strip.pan)
+    };
+    let (lines, pan) = written(true);
+    assert_eq!(lines.len(), 1);
+    assert_eq!((lines, pan), written(false));
+}
