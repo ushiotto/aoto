@@ -8,7 +8,7 @@ import {
   foundText,
   guideText,
   lengthText,
-  missingText,
+  missingTexts,
   needsScan,
   removeFolder,
   searchRequest,
@@ -67,7 +67,17 @@ test.each([
   ["Input/output error (os error 5)", "Drums を読めません: Input/output error (os error 5)"],
   ["it is a link", "Drums を読めません: it is a link"],
 ])("a folder that failed with %s says what to do", (problem, says) => {
-  expect(missingText(folder({ state: "missing", problem }))).toContain(says);
+  expect(missingTexts([folder(), folder({ state: "missing", problem })])).toEqual([expect.stringContaining(says)]);
+});
+
+const away = (name: string, problem: string) => folder({ path: `/Volumes/${name}`, state: "missing", problem });
+
+test("folders that failed for the same reason are told together", () => {
+  const gone = "No such file or directory (os error 2)";
+  const texts = missingTexts([away("A", gone), away("B", "it is a link"), away("C", gone), away("D", "it is odd")]);
+  expect(texts).toHaveLength(2);
+  expect(texts[0]).toContain("A ほか 1 個のフォルダが見つかりません");
+  expect(texts[1]).toBe("B ほか 1 個のフォルダを読めません: it is a link");
 });
 
 test.each([

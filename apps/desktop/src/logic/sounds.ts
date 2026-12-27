@@ -43,10 +43,20 @@ const REFUSED: Readonly<Record<string, string>> = {
   13: "を読む許可がありません。フォルダのアクセス権を変えてから、調べ直してください",
 };
 
-/** 最後に調べたとき読めなかったフォルダ `path` と、すること。知らない理由は、アプリの言うまま出す。 */
-export function missingText({ path, problem = "" }: SoundFolder): string {
-  const known = REFUSED[/\(os error (\d+)\)$/u.exec(problem)?.[1] ?? ""];
-  return plain(`${fileName(path)} ${known ?? `を読めません: ${problem}`}`);
+const reasonOf = ({ problem = "" }: SoundFolder) => REFUSED[/\(os error (\d+)\)$/u.exec(problem)?.[1] ?? ""];
+
+/**
+ * 最後に調べたとき読めなかったフォルダと、すること。同じ理由のものは 1 つにまとめる: 何個あっても、音の一覧を押し出さない
+ * (どのフォルダかは、フォルダの一覧に出ている)。知らない理由は、はじめの 1 つを、アプリの言うまま出す。
+ */
+export function missingTexts(folders: readonly SoundFolder[]): string[] {
+  const missing = folders.filter(({ state }) => state === "missing");
+  return [...new Set(missing.map((folder) => reasonOf(folder)))].flatMap((known) => {
+    const [first, ...others] = missing.filter((folder) => reasonOf(folder) === known);
+    if (first === undefined) return [];
+    const more = others.length === 0 ? "" : `ほか ${String(others.length)} 個のフォルダ`;
+    return plain(`${fileName(first.path)} ${more}${known ?? `を読めません: ${first.problem ?? ""}`}`);
+  });
 }
 
 /** 一覧の上に出す、いまの状態と、すること。言うことがなければ null。 */

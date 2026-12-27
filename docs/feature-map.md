@@ -201,7 +201,7 @@
 | (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
-| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `調べ直す` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SearchInput | textbox | `音を名前とフォルダで探す` | 入力 | `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `いま調べる` | クリック | `sound_scan` `sound_search` |

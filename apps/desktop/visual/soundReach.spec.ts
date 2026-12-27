@@ -55,15 +55,35 @@ test("the end of a hundred thousand rows is in reach of the keyboard, and is rea
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
 });
 
+test("folders that cannot be read, however many, leave room for the list", async ({ page }) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "sounds" });
+  await page.evaluate(() => {
+    const step = window.aotoStage?.documentSteps[0];
+    const sounds = step !== undefined && "view" in step ? step.view.sounds : undefined;
+    if (sounds === undefined) throw new Error("台本が違います");
+    const problems = ["Operation not permitted (os error 1)", "No such file or directory (os error 2)", "it is a link"];
+    sounds.folders = Array.from({ length: 12 }, (_, at) => ({
+      path: `/Volumes/Sound ${String(at)}/A folder with quite a long name ${String(at)}`,
+      state: "missing",
+      problem: problems[at % 3] ?? "",
+    }));
+  });
+  await page.getByRole("button", { name: "音を探す", exact: true }).click();
+  const list = page.getByRole("region", { name: "見つけた音", exact: true });
+  await expect(list.locator(".sound-row").first()).toBeVisible();
+  expect((await list.boundingBox())?.height).toBeGreaterThan(3 * ROW_HEIGHT);
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});
+
 test("the bar keeps every mark and button in reach when it has all of them at once", async ({ page }, testInfo) => {
   await open(page, SCRIPTS.demo, { path: null, dialogs: "map_sampler_missing", lenient: true });
   const { recovery } = DIALOG_SCRIPTS.recovery.start;
-  const { scan } = DIALOG_SCRIPTS.sounds_scanning.start;
+  const { scan, job } = DIALOG_SCRIPTS.sounds_two_jobs.start;
   await page.evaluate(
     (more) => {
       if (window.aotoStage !== undefined) Object.assign(window.aotoStage.view, more);
     },
-    { recovery, scan, path: `/Users/demo/Music/${"a very long folder name/".repeat(8)}song.aoto` },
+    { recovery, scan, job, path: `/Users/demo/Music/${"a very long folder name/".repeat(8)}song.aoto` },
   );
   // 保存の答えで、画面がいまの状態を読む。下の帯に、長い場所の入った CLI の行が出る。
   await page.getByRole("button", { name: "Save As", exact: true }).click();
@@ -71,7 +91,7 @@ test("the bar keeps every mark and button in reach when it has all of them at on
   if (await later.isVisible()) await later.click();
   const bar = page.getByRole("contentinfo");
   await expect(bar.locator(".recovery-mark")).toHaveCount(2);
-  await expect(bar.getByRole("button")).toHaveCount(6);
+  await expect(bar.getByRole("button")).toHaveCount(7);
   for (const control of await bar.getByRole("button").all()) await expect(control).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: testInfo.outputPath("bar.png") });
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);

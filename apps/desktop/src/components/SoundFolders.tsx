@@ -1,6 +1,6 @@
 import { fileName } from "../logic/cli";
 import { plain } from "../logic/plainText";
-import { folderText, guideText, missingText, needsScan } from "../logic/sounds";
+import { folderText, guideText, missingTexts, needsScan } from "../logic/sounds";
 import { useMore } from "../hooks/useMore";
 import type { SoundActions } from "../hooks/useSounds";
 import type { Job, JobId } from "../types";
@@ -33,7 +33,13 @@ export function SoundFolders({ sounds, scan, cancel, add }: Props) {
             const text = folderText(folder);
             const name = plain(fileName(folder.path));
             return (
-              <li key={folder.path} title={`${plain(folder.path)}\n${text}`}>
+              <li
+                key={folder.path}
+                title={[folder.path, text, folder.problem ?? ""]
+                  .map((part) => plain(part))
+                  .join("\n")
+                  .trimEnd()}
+              >
                 <CutText text={name} tail={8} />
                 <span className={`fit ${folder.state === "missing" ? "error" : "dim"}`}>{text}</span>
                 <OpButton
@@ -52,13 +58,11 @@ export function SoundFolders({ sounds, scan, cancel, add }: Props) {
           })}
         </ul>
       )}
-      {folders
-        .filter(({ state }) => state === "missing")
-        .map((folder) => (
-          <p key={folder.path} className="error" title={plain(folder.problem ?? "")}>
-            {missingText(folder)}
-          </p>
-        ))}
+      {missingTexts(folders).map((text) => (
+        <p key={text} className="error">
+          {text}
+        </p>
+      ))}
       {guide !== null && <p>{guide}</p>}
       <div className="preset-bar">
         <OpButton
