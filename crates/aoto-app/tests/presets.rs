@@ -659,6 +659,7 @@ fn sampled(work: &Workspace, app: &mut App) {
     let import = Request::AssetImport {
         path: work.wav(),
         slot: None,
+        seen: None,
         expected: ANY,
     };
     run(app, &import);

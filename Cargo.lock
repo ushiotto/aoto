@@ -218,6 +218,8 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-pcm",
+ "cap",
+ "icu_normalizer",
  "proptest",
  "rustix",
  "serde",

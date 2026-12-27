@@ -40,10 +40,12 @@ const ALLOWED: &[(&str, &[&str])] = &[
         // rustix: 開いたフォルダを基準にしたファイル操作 (openat・renameat・unlinkat、「なければ作る」置き換え、
         // F_FULLFSYNC)。std には、フォルダのハンドルを基準にする口がない。`unsafe` なしで呼べる。
         // aoto-audiofile: 取り込む音声ファイルのヘッダーの検査 (同じ検査を 2 つ持たない)。
+        // icu_normalizer: 文字の正規化 (NFC)。表と計算だけで、I/O を持たない。
         &[
             "aoto-audiofile",
             "aoto-core",
             "aoto-pcm",
+            "icu_normalizer",
             "rustix",
             "serde",
             "serde_json",
@@ -419,5 +421,37 @@ fn only_the_moves_module_renames_files() {
     assert_eq!(
         seen, expected,
         "RENAMES に、もう付け替えていないファイルがあります"
+    );
+}
+
+/// 利用者の音のフォルダには、読むための口 (`sounds/source.rs` の `Source`) からしか触らない。その口に、書くものはない。
+#[test]
+fn the_folders_of_the_user_are_reached_only_through_a_reader() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../aoto-file/src/sounds");
+    let writing = [
+        "create", "write", "append", "rename", "unlink", "relocate", "sync", "mkdir", "truncate",
+        "chmod", "utimens", "setxattr", "remove",
+    ];
+    let around = ["std::fs", "rustix", "dir::Dir", ".files."];
+    let mut found = Vec::new();
+    for (file, words) in [
+        ("source.rs", &writing[..]),
+        ("walk.rs", &around[..]),
+        ("search.rs", &around[..]),
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).expect("read");
+        assert!(shipped_lines(&text).count() > 10, "{file} が読めていません");
+        for (line, source) in shipped_lines(&text) {
+            if words.iter().any(|word| source.contains(word)) {
+                found.push(format!("sounds/{file}:{line}: {}", source.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "利用者の音のフォルダに、読む口のほかから触っています:\n{}\n\
+         そこは利用者のもので、aoto は読むだけです。読むものは sounds/source.rs の Source に足し、書くもの (索引・設定) は \
+         sounds/index.rs と setting.rs に置いて、aoto の場所にだけ書いてください。",
+        found.join("\n")
     );
 }

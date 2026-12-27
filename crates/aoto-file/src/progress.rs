@@ -16,6 +16,8 @@ pub struct Progress {
     done: AtomicU64,
     /// 合計。0 は、まだ分からない。
     total: AtomicU64,
+    /// 見つけたものの数。数えない仕事では 0 のまま。
+    found: AtomicU64,
     cancelled: AtomicBool,
 }
 
@@ -36,6 +38,18 @@ impl Progress {
         let total = self.total.load(Ordering::SeqCst);
         let done = self.done.load(Ordering::SeqCst);
         (done, (total > 0).then_some(total))
+    }
+
+    /// 見つけたものの数。
+    #[must_use]
+    pub fn found(&self) -> u64 {
+        self.found.load(Ordering::SeqCst)
+    }
+
+    /// 1 つ見つけて、そのために `bytes` バイト読んだ。
+    pub(crate) fn find(&self, bytes: u64) {
+        self.found.fetch_add(1, Ordering::SeqCst);
+        self.done.fetch_add(bytes, Ordering::SeqCst);
     }
 
     /// 合計を決める。分け前を配る前に、1 度だけ。

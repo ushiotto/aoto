@@ -160,7 +160,7 @@ impl Shelf {
         let (progress, folder) = (Progress::default(), self.assets());
         let task = task(Disk, &progress);
         let (source, ready) =
-            assets::prepare_import(task, &folder, Held::default(), &path).expect("import");
+            assets::prepare_import(task, &folder, Held::default(), &path, None).expect("import");
         ready.commit(&folder).expect("commit");
         let settings = DeviceSettings::default_of(DeviceKind::Instrument);
         // ファイルを通したもの: 音の名前は、もとの名前ではなくなる。

@@ -1,0 +1,232 @@
+//! 索引から探す。言葉はどれも、フォルダと名前のどこかに含まれること。並びはいつも、名前の順。
+//!
+//! 比べる形は、合成した文字の、大文字と小文字を区別しないもの ([`folded`]): macOS のふつうのボリュームが、同じ名前とみなすもの。
+
+use std::path::{Path, PathBuf};
+
+use icu_normalizer::ComposingNormalizerBorrowed;
+use sha2::{Digest as _, Sha256};
+
+use super::index::{Entry, Opened, Problem};
+use super::{short, SoundError, Token, MAX_SOUNDS};
+use crate::Progress;
+
+/// 1 ページの音の数の上限と、言わなかったときの数。
+pub const MAX_PAGE: usize = 500;
+pub const DEFAULT_PAGE: usize = 100;
+/// 探す言葉の長さ (バイト) と、数の上限。
+const MAX_WORDS_BYTES: usize = 1024;
+const MAX_WORDS: usize = 32;
+/// いくつ見るごとに、やめるかを確かめるか。
+const CHECK_EVERY: usize = 4096;
+
+/// 探し方。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Query {
+    /// 空白で分けた言葉。どれも含むものだけ。空なら、すべて。
+    pub words: String,
+    /// 長さ (秒)。端を含む。
+    pub min_seconds: Option<f64>,
+    pub max_seconds: Option<f64>,
+    /// サンプリングレート (Hz)。
+    pub rate: Option<u32>,
+    pub channels: Option<u16>,
+    /// 1 ページの数。言わなければ [`DEFAULT_PAGE`]。
+    pub limit: Option<usize>,
+    /// 前のページの [`Page::next`]。
+    pub after: Option<String>,
+}
+
+/// 見つけた音 1 つ。索引を作ったときのもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sound {
+    pub path: PathBuf,
+    /// 見るフォルダのうち、どれの中か。
+    pub folder: PathBuf,
+    pub bytes: u64,
+    /// チャンネル数・レート・長さ (フレーム)。使えないなら、その理由。
+    pub shape: Result<(u16, u32, u64), Problem>,
+    pub seen: Token,
+    /// フォルダが、最後に調べたとき読めなかった。
+    pub missing: bool,
+}
+
+/// 見つけたもの 1 ページ。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Page {
+    pub sounds: Vec<Sound>,
+    /// 全部のページを合わせた数。
+    pub matched: usize,
+    /// 続きがあれば、その印 ([`Query::after`])。
+    pub next: Option<String>,
+}
+
+/// 名前を比べる形にする。
+pub(super) fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let nfc = ComposingNormalizerBorrowed::new_nfc();
+    // 大文字にしてから小文字にすると、小文字が 2 つある文字 (`ς` と `σ`) や `ß` と `SS` も、同じになる。
+    let upper = nfc.normalize(text).to_uppercase();
+    let lower: String = upper.chars().flat_map(char::to_lowercase).collect();
+    nfc.normalize(&lower).into_owned()
+}
+
+/// 確かめた探し方。
+pub(super) struct Ready<'a> {
+    query: &'a Query,
+    words: Vec<String>,
+    limit: usize,
+}
+
+impl<'a> Ready<'a> {
+    pub(super) fn check(query: &'a Query) -> Result<Self, SoundError> {
+        let bad = |problem: String| Err(SoundError::BadSearch(problem));
+        if query.words.len() > MAX_WORDS_BYTES {
+            return bad(format!("the words are longer than {MAX_WORDS_BYTES} bytes"));
+        }
+        let words: Vec<String> = query.words.split_whitespace().map(folded).collect();
+        if words.len() > MAX_WORDS {
+            return bad(format!("there are more than {MAX_WORDS} words"));
+        }
+        for seconds in [query.min_seconds, query.max_seconds].into_iter().flatten() {
+            if !seconds.is_finite() || seconds < 0.0 {
+                return bad("a length must be 0 seconds or more".to_owned());
+            }
+        }
+        if let (Some(min), Some(max)) = (query.min_seconds, query.max_seconds) {
+            if min > max {
+                return bad("the shortest length is longer than the longest one".to_owned());
+            }
+        }
+        let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return bad(format!("a page holds 1 to {MAX_PAGE} sounds"));
+        }
+        Ok(Self {
+            query,
+            words,
+            limit,
+        })
+    }
+
+    /// 1 ページ。`folders` は、いま見るフォルダ: 外したフォルダの音は、索引に残っていても出さない。
+    pub(super) fn page(
+        &self,
+        index: Option<&Opened>,
+        folders: &[PathBuf],
+        progress: &Progress,
+    ) -> Result<Page, SoundError> {
+        let after = self.query.after.as_deref();
+        let Some(index) = index else {
+            return match after {
+                Some(_) => Err(SoundError::Moved),
+                None => Ok(Page::default()),
+            };
+        };
+        let same = self.same(index, folders);
+        let start = match after {
+            Some(after) => position(after, &same).ok_or(SoundError::Moved)?,
+            None => 0,
+        };
+        let listed: Vec<bool> = index
+            .roots()
+            .iter()
+            .map(|root| folders.contains(&root.path))
+            .collect();
+        let mut page = Page::default();
+        for (at, (entry, hay)) in index.rows().enumerate() {
+            if at.is_multiple_of(CHECK_EVERY) && progress.is_cancelled() {
+                return Err(SoundError::Cancelled);
+            }
+            let shown = listed.get(entry.folder).copied().unwrap_or(false);
+            if !shown || !self.accepts(entry, hay) {
+                continue;
+            }
+            page.matched += 1;
+            if at < start {
+                continue;
+            }
+            if page.sounds.len() < self.limit {
+                page.sounds.extend(sound(index, entry));
+            } else if page.next.is_none() {
+                page.next = Some(format!("{at}-{same}"));
+            }
+        }
+        Ok(page)
+    }
+
+    fn accepts(&self, entry: &Entry, hay: &str) -> bool {
+        let Query {
+            min_seconds,
+            max_seconds,
+            rate,
+            channels,
+            ..
+        } = self.query;
+        let shaped =
+            min_seconds.is_some() || max_seconds.is_some() || rate.is_some() || channels.is_some();
+        let fits = match entry.sound {
+            Ok(shape) => {
+                let seconds = shape.frames as f64 / f64::from(shape.rate.max(1));
+                min_seconds.is_none_or(|min| seconds >= min)
+                    && max_seconds.is_none_or(|max| seconds <= max)
+                    && rate.is_none_or(|rate| shape.rate == rate)
+                    && channels.is_none_or(|channels| shape.channels == channels)
+            }
+            // 形が分からないものは、形で絞ったときには出さない。
+            Err(_) => !shaped,
+        };
+        fits && self.words.iter().all(|word| hay.contains(word.as_str()))
+    }
+
+    /// 続きを頼めるのが、どの索引・フォルダ・探し方か。1 ページの数は、途中で変えてよい。
+    fn same(&self, index: &Opened, folders: &[PathBuf]) -> String {
+        let mut hasher = Sha256::new();
+        let mut add = |part: &[u8]| {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        };
+        add(index.digest().as_bytes());
+        add(&(folders.len() as u64).to_le_bytes());
+        for folder in folders {
+            add(folder.as_os_str().as_encoded_bytes());
+        }
+        let Query {
+            min_seconds,
+            max_seconds,
+            rate,
+            channels,
+            ..
+        } = self.query;
+        let seconds = |it: &Option<f64>| it.map(f64::to_bits);
+        let shape = (seconds(min_seconds), seconds(max_seconds), rate, channels);
+        add(format!("{shape:?}").as_bytes());
+        for word in &self.words {
+            add(word.as_bytes());
+        }
+        short(hasher)
+    }
+}
+
+/// 続きの印 `after` の指す、索引の中の位置。`same` のものでなければ `None`。
+fn position(after: &str, same: &str) -> Option<usize> {
+    let (at, of) = after.split_once('-')?;
+    let at = at.parse().ok()?;
+    (of == same && at < MAX_SOUNDS).then_some(at)
+}
+
+fn sound(index: &Opened, entry: &Entry) -> Option<Sound> {
+    let root = index.root(entry)?;
+    let path = root.path.join(Path::new(entry.path.as_ref()));
+    let shape = entry.sound;
+    Some(Sound {
+        seen: Token::from_mark(&path, &entry.mark),
+        path,
+        folder: root.path.clone(),
+        bytes: entry.mark.bytes,
+        shape: shape.map(|shape| (shape.channels, shape.rate, shape.frames)),
+        missing: root.missing.is_some(),
+    })
+}

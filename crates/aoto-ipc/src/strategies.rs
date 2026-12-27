@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, InputChange, JobId,
-    MidiInputs, RateChoice, Request, SlotRef,
+    MidiInputs, RateChoice, Request, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -49,7 +49,9 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::MidiSend { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
-        | Request::PresetList => {}
+        | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::New { expected }
@@ -73,6 +75,9 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::PresetRename { expected, .. }
         | Request::PresetDelete { expected, .. }
         | Request::LibrarySet { expected, .. }
+        | Request::SoundFolderAdd { expected, .. }
+        | Request::SoundFolderRemove { expected, .. }
+        | Request::SoundScan { expected, .. }
         | Request::Quit { expected, .. } => {
             if expected.document == Some(CURRENT_DOCUMENT) {
                 expected.document = Some(current);
@@ -304,8 +309,14 @@ fn slot() -> impl Strategy<Value = Option<SlotRef>> {
 pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
     prop_oneof![
-        2 => (path.clone(), slot(), expected())
-            .prop_map(|(path, slot, expected)| Request::AssetImport { path, slot, expected }),
+        2 => (path.clone(), slot(), prop::option::of(Just("0")), expected()).prop_map(
+            |(path, slot, seen, expected)| Request::AssetImport {
+                path,
+                slot,
+                seen: seen.map(|seen| seen.to_owned().into()),
+                expected,
+            },
+        ),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -411,6 +422,47 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 音のフォルダの依頼。音のフォルダのない実行先では、どれも断られる。
+fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
+    let path = || prop::sample::select(paths.clone());
+    let add = (path(), expected())
+        .prop_map(|(path, expected)| Request::SoundFolderAdd { path, expected });
+    let remove = (path(), expected())
+        .prop_map(|(path, expected)| Request::SoundFolderRemove { path, expected });
+    let seconds = || prop::option::of(prop::sample::select(vec![-1.0, 0.0, 0.25, 1.5, 600.0]));
+    let query = (
+        prop::sample::select(vec!["", "kick", "Deep  KICK", "-x", "ガラス"]),
+        seconds(),
+        seconds(),
+        prop::option::of(prop::sample::select(vec![0_u32, 44_100, 48_000])),
+        prop::option::of(0..3_u16),
+    );
+    let query =
+        query.prop_map(
+            |(words, min_seconds, max_seconds, sample_rate, channels)| SoundQuery {
+                words: words.to_owned(),
+                min_seconds,
+                max_seconds,
+                sample_rate,
+                channels,
+            },
+        );
+    let after = prop::option::of(prop::sample::select(vec!["0", "7-00", "-"]));
+    let limit = prop::option::of(prop::sample::select(vec![0_u32, 1, 500, 501]));
+    let search = (query, limit, after).prop_map(|(query, limit, after)| Request::SoundSearch {
+        query,
+        limit,
+        after: after.map(|after| after.to_owned().into()),
+    });
+    prop_oneof![
+        1 => Just(Request::SoundFolders),
+        1 => add.boxed(),
+        1 => remove.boxed(),
+        1 => expected().prop_map(|expected| Request::SoundScan { expected }).boxed(),
+        2 => search.boxed(),
+    ]
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -431,6 +483,7 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         2 => audio().boxed(),
         1 => jobs().boxed(),
         1 => recording().boxed(),
-        1 => presets(paths).boxed(),
+        1 => presets(paths.clone()).boxed(),
+        1 => sounds(paths).boxed(),
     ]
 }

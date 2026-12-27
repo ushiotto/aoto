@@ -12,6 +12,7 @@
 //!   あいだに文書が変わると、頼んだ人が見ていないものに対して始まるため。
 //! - 仕事のあいだも、編集・再生・保存・開くは、ふつうに通る。仕事が頼まれたときの文書と場所がもうなければ、
 //!   仕事のほうをやめる ([`Stopped`])。決めるのは `App::stop_if_overtaken` だけで、どの依頼のあとにも通る。
+//! - 利用者の音のフォルダを見る仕事だけは、ここに入らず、並んで進む ([`crate::sounds`]): 文書も音声ファイルも持たないので。
 //! - やめた仕事は、もう確定しない。書きかけは、準備したものを手放すときに消える ([`aoto_file::assets::Ready`])。
 //!
 //! # 別の文書への確定も、2 度めの確定も、書けない
@@ -47,15 +48,16 @@ use std::time::Duration;
 use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
+use aoto_file::sounds::Token;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
-    Progress, Target, LOCK_WAIT,
+    Progress, SoundHome, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request};
+use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request, SoundReport};
 
 use crate::presets::{fetch, Act, PresetReady, Spot};
-use crate::{recording, AssetWork, Error};
+use crate::{recording, sounds, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
 pub(crate) type Disk = Arc<dyn Files + Send + Sync>;
@@ -97,6 +99,8 @@ pub(crate) enum Plan {
     Import {
         folder: AssetFolder,
         path: PathBuf,
+        /// 索引で見つけた音なら、そのしるし。
+        seen: Option<Token>,
     },
     Locate {
         folder: AssetFolder,
@@ -139,10 +143,9 @@ pub(crate) enum Plan {
         take: String,
     },
     /// 利用者のライブラリを読み書きする。プロジェクトには触らないので、書くのも、ここで済ませる。
-    Library {
-        home: LibraryHome,
-        act: Act,
-    },
+    Library { home: LibraryHome, act: Act },
+    /// 音の索引を読む・見るフォルダから外す。利用者のフォルダには触らない。
+    Sounds { home: SoundHome, act: sounds::Act },
     /// プリセットを読んで、要る音を写す。
     Preset {
         home: LibraryHome,
@@ -150,9 +153,7 @@ pub(crate) enum Plan {
         folder: AssetsOf,
     },
     /// 置いてあるテイクの記録を、すべて読む。
-    ListTakes {
-        takes: Takes,
-    },
+    ListTakes { takes: Takes },
 }
 
 /// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
@@ -190,6 +191,7 @@ pub(crate) enum Prepared {
     Take(Box<TakeReady>),
     Takes(Listing),
     Library(Box<PresetReport>),
+    Sounds(Box<SoundReport>),
     Preset(Box<PresetReady>),
 }
 
@@ -251,9 +253,9 @@ impl Work {
 impl Plan {
     fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, Error> {
         Ok(match self {
-            Self::Import { folder, path } => {
+            Self::Import { folder, path, seen } => {
                 let (source, ready) =
-                    assets::prepare_import(task, &folder, Held::default(), &path)?;
+                    assets::prepare_import(task, &folder, Held::default(), &path, seen.as_ref())?;
                 Prepared::Import(source, ready)
             }
             Self::Locate {
@@ -324,6 +326,7 @@ impl Plan {
                     hold,
                 }))
             }
+            Self::Sounds { home, act } => Prepared::Sounds(Box::new(act.run(&home, &task)?)),
             Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
             Self::Preset { home, name, folder } => {
                 Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
@@ -355,6 +358,8 @@ pub(crate) enum Commit {
     ListTakes,
     /// 済んだことを答えるだけ。
     Library,
+    /// 済んだことを答えるだけ。
+    Sounds,
     Preset {
         name: String,
         spot: Spot,
@@ -388,6 +393,7 @@ impl Commit {
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
             Self::Library => JobKind::Library,
+            Self::Sounds => JobKind::Sounds,
             Self::Preset { .. } => JobKind::Preset,
             Self::Locate { .. } => JobKind::Locate,
             Self::Collect { .. } => JobKind::Collect,
@@ -460,7 +466,7 @@ impl Running {
     }
 }
 
-fn shown(id: JobId, kind: JobKind, state: JobState, progress: &Progress) -> Job {
+pub(crate) fn shown(id: JobId, kind: JobKind, state: JobState, progress: &Progress) -> Job {
     let (done_bytes, total_bytes) = progress.bytes();
     Job {
         id,
@@ -468,6 +474,7 @@ fn shown(id: JobId, kind: JobKind, state: JobState, progress: &Progress) -> Job 
         state,
         done_bytes,
         total_bytes,
+        found: (kind == JobKind::Scan).then(|| progress.found()),
     }
 }
 

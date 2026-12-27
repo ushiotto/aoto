@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
-use aoto_file::{Belief, FileError, Files, Identity, LeftFile, LibraryHome, Target, LOCK_WAIT};
+use aoto_file::{
+    Belief, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target, LOCK_WAIT,
+};
 use aoto_ipc::{DocumentId, Expected, RecoveredWork};
 use aoto_pcm::Samples;
 
@@ -345,6 +347,7 @@ pub struct ProjectFile {
     path: PathBuf,
     /// プリセットの依頼が使うライブラリ。
     library: Result<LibraryHome, String>,
+    sounds: Result<SoundHome, String>,
 }
 
 impl ProjectFile {
@@ -359,13 +362,28 @@ impl ProjectFile {
             _ => absolute,
         };
         let library = Err(crate::NO_LIBRARY.to_owned());
-        Self { path, library }
+        let sounds = Err(crate::NO_SOUNDS.to_owned());
+        Self {
+            path,
+            library,
+            sounds,
+        }
+    }
+
+    /// 音のフォルダの設定と索引の場所を教える。[`crate::App::with_sounds`] と同じ。
+    #[must_use]
+    pub fn with_sounds(self, sounds: Result<SoundHome, String>) -> Self {
+        Self { sounds, ..self }
     }
 
     /// 利用者のライブラリの場所を教える。[`crate::App::with_library`] と同じ。
     #[must_use]
     pub fn with_library(self, library: Result<LibraryHome, String>) -> Self {
         Self { library, ..self }
+    }
+
+    pub(crate) fn sounds(&self) -> Result<SoundHome, String> {
+        self.sounds.clone()
     }
 
     pub(crate) fn library(&self) -> Result<LibraryHome, String> {

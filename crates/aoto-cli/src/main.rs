@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, SAMPLE_BUDGET_BYTES};
+use aoto_app::{LibraryHome, SoundHome, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
     AssetRef, Catalog, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch, MapTargetRef,
@@ -19,7 +19,8 @@ use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
     FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, PresetSeen,
-    RateChoice, RecordState, Request, Response, Shown, SlotRef, TakeFate,
+    RateChoice, RecordState, Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen,
+    TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -229,6 +230,59 @@ enum PresetAction {
     },
 }
 
+/// 音のフォルダ。別の型なのは、[`TakeAction`] と同じ理由。
+#[derive(Debug, PartialEq, Subcommand)]
+enum SoundAction {
+    /// 音を探すフォルダと、索引の状態を "sounds" に並べる。フォルダごとの "found" に、見つけた数と、索引に入れなかったものの理由と数
+    /// ("`left_out`")。フォルダは見ない: どれも、最後に sound-scan したときのこと
+    #[command(name = "sound-folders")]
+    Folders,
+    /// 音を探すフォルダを足す (アプリと CLI で同じ設定)。フォルダの中は、読むだけで、何も変えない。足しただけでは調べないので、
+    /// 続けて sound-scan する。ほかのフォルダと入れ子になるものは断る
+    #[command(name = "sound-folder-add")]
+    FolderAdd {
+        /// フォルダ
+        path: PathBuf,
+    },
+    /// 音を探すフォルダから外す。フォルダの中のものには触らない
+    #[command(name = "sound-folder-remove")]
+    FolderRemove {
+        /// フォルダ (sound-folders の "path")
+        path: PathBuf,
+    },
+    /// 音のフォルダをすべて調べて、索引を作り直す。前と同じに見えるファイルは開かない ("opened" が、開いた数)。リンク・隠しファイル・
+    /// パッケージ・手元にない iCloud のファイル・中にある別のボリュームは調べず、数だけを言う。途中でやめても、前の索引が残る。
+    /// --live では、ほかの仕事と並んで進む (show の "scan"。やめるのは job-cancel <id>)
+    #[command(name = "sound-scan")]
+    Scan,
+    /// 索引から音を探して、"sounds" の "page" に名前の順で並べる。"matched" が全部の数。続きがあれば "next" が出るので、同じ探し方に
+    /// --after を付けて頼む。あいだに索引・フォルダ・探し方が変わっていたら断る。取り込むなら、"path" と "seen" を
+    /// asset-import に渡す
+    #[command(name = "sound-search")]
+    Search {
+        /// 言葉。フォルダと名前のどこかに、どれも含むもの (大文字と小文字は区別しない)。省くと、すべて
+        words: Vec<String>,
+        /// 長さの下限 (秒)
+        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true)]
+        min_seconds: Option<f64>,
+        /// 長さの上限 (秒)
+        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true)]
+        max_seconds: Option<f64>,
+        /// サンプリングレート (Hz)
+        #[arg(long, value_name = "HZ")]
+        sample_rate: Option<u32>,
+        /// チャンネル数
+        #[arg(long, value_name = "N")]
+        channels: Option<u16>,
+        /// 1 ページの数 (1〜500。省くと 100)
+        #[arg(long, value_name = "N")]
+        limit: Option<u32>,
+        /// 前のページの "next"
+        #[arg(long, value_name = "NEXT", allow_hyphen_values = true)]
+        after: Option<SoundCursor>,
+    },
+}
+
 #[derive(Debug, PartialEq, Subcommand)]
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
@@ -315,6 +369,9 @@ enum Action {
         /// クリップを置くシーン (番号か id:<n>)
         #[arg(long, requires = "track")]
         scene: Option<SceneRef>,
+        /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
+        #[arg(long, value_name = "SEEN")]
+        seen: Option<SoundSeen>,
     },
     /// なくなった・書き換えられた音声ファイルを、PATH のファイルから戻す。中身が同じファイルだけを受け付ける
     AssetLocate {
@@ -414,6 +471,8 @@ enum Action {
     Take(TakeAction),
     #[command(flatten)]
     Preset(PresetAction),
+    #[command(flatten)]
+    Sound(SoundAction),
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
     /// (--live のみ) MIDI の入力の状態を JSON で表示する。"midi" に、つながっている入力 ("ports": "id"、名前、使っているか、
@@ -686,20 +745,28 @@ fn render(
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
-    let library = LibraryHome::from_env(std::env::var_os("AOTO_LIBRARY"), std::env::var_os("HOME"));
-    run_in(cli, &aoto_ipc::socket_path(), library)
+    let home = || std::env::var_os("HOME");
+    let homes = Homes {
+        library: LibraryHome::from_env(std::env::var_os("AOTO_LIBRARY"), home()),
+        sounds: SoundHome::from_env(std::env::var_os("AOTO_SOUNDS"), home()),
+    };
+    run_in(cli, &aoto_ipc::socket_path(), homes)
 }
 
-/// `socket` は、--live のときに起動中のアプリを探す場所。`library` は、ファイルモードで使う、利用者のライブラリの場所。
-fn run_in(
-    cli: &Cli,
-    socket: &Path,
+/// ファイルモードで使う、プロジェクトの外にあるものの場所。
+struct Homes {
     library: Result<LibraryHome, String>,
-) -> Result<String, CliError> {
+    sounds: Result<SoundHome, String>,
+}
+
+/// `socket` は、--live のときに起動中のアプリを探す場所。
+fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
     let request = request(cli, std::io::stdin().lock())?;
     // `source` は、プロジェクトが入っているファイル。
     // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
-    let file = aoto_app::ProjectFile::at(&cli.project).with_library(library);
+    let file = aoto_app::ProjectFile::at(&cli.project)
+        .with_library(homes.library)
+        .with_sounds(homes.sounds);
     let (shown, source) = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?, &mut show_progress)?;
         if let Some(audio) = answer.audio {
@@ -864,6 +931,43 @@ impl PresetAction {
     }
 }
 
+impl SoundAction {
+    fn request(&self, expected: Expected) -> Result<Request, CliError> {
+        Ok(match self {
+            Self::Folders => Request::SoundFolders,
+            // 設定ファイルに残るので、アプリに送らないときも、どこから見ても同じ場所にする。
+            Self::FolderAdd { path } => Request::SoundFolderAdd {
+                path: absolute(path)?,
+                expected,
+            },
+            Self::FolderRemove { path } => Request::SoundFolderRemove {
+                path: absolute(path)?,
+                expected,
+            },
+            Self::Scan => Request::SoundScan { expected },
+            Self::Search {
+                words,
+                min_seconds,
+                max_seconds,
+                sample_rate,
+                channels,
+                limit,
+                after,
+            } => Request::SoundSearch {
+                query: SoundQuery {
+                    words: words.join(" "),
+                    min_seconds: *min_seconds,
+                    max_seconds: *max_seconds,
+                    sample_rate: *sample_rate,
+                    channels: *channels,
+                },
+                limit: *limit,
+                after: after.clone(),
+            },
+        })
+    }
+}
+
 impl TakeAction {
     fn request(&self, expected: Expected) -> Request {
         match self {
@@ -922,6 +1026,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::MidiSend { .. }
             | Action::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
             | Action::Preset(PresetAction::PresetList)
+            | Action::Sound(SoundAction::Folders | SoundAction::Search { .. })
     );
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
@@ -943,11 +1048,17 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             gesture,
         },
         Action::Show | Action::Render { .. } => Request::Show,
-        Action::AssetImport { path, track, scene } => Request::AssetImport {
+        Action::AssetImport {
+            path,
+            track,
+            scene,
+            seen,
+        } => Request::AssetImport {
             path: path.clone(),
             slot: track
                 .zip(*scene)
                 .map(|(track, scene)| SlotRef { track, scene }),
+            seen: seen.clone(),
             expected,
         },
         Action::AssetLocate {
@@ -1021,6 +1132,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         }),
         Action::Take(action) => action.request(expected),
         Action::Preset(action) => action.request(expected)?,
+        Action::Sound(action) => action.request(expected)?,
         Action::AudioRestart => Request::audio_restart(),
         Action::MidiStatus => Request::MidiStatus,
         Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
@@ -1121,10 +1233,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         Request::AssetImport {
             path,
             slot,
+            seen,
             expected,
         } => Request::AssetImport {
             path: absolute(&path)?,
             slot,
+            seen,
             expected,
         },
         Request::AssetCollect { folder, expected } => Request::AssetCollect {
@@ -1177,7 +1291,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
-        | Request::LibrarySet { .. } => request,
+        | Request::LibrarySet { .. }
+        | Request::SoundFolders
+        | Request::SoundFolderAdd { .. }
+        | Request::SoundFolderRemove { .. }
+        | Request::SoundScan { .. }
+        | Request::SoundSearch { .. } => request,
     })
 }
 
@@ -1229,22 +1348,29 @@ fn run_live(
             answer => answer,
         };
         match answer {
-            Ok(answer) => match answer.job {
-                Some(ref now) if now.id == job && now.state != JobState::Done => {
-                    progress(Some(&progress_line(now)));
-                }
-                _ => {
+            Ok(answer) => {
+                let Some(line) = still_going(&answer, job) else {
                     progress(None);
                     // 書き出すものは、仕事にならない依頼と同じ形。
                     return Ok(answer.of_finished_job());
-                }
-            },
+                };
+                progress(Some(&line));
+            }
             Err(error) => {
                 progress(None);
                 return Err(error);
             }
         }
     }
+}
+
+/// 仕事 `job` がまだ進んでいれば、その進み具合の行。音のフォルダを調べる仕事は、ほかの仕事と並んで進む。
+fn still_going(answer: &Answer, job: JobId) -> Option<String> {
+    [answer.job.as_deref(), answer.files.scan.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|now| now.id == job && now.state != JobState::Done)
+        .map(progress_line)
 }
 
 /// 録音の、どこまで待つか。
@@ -1353,7 +1479,10 @@ fn progress_line(job: &Job) -> String {
     let done = job.done_bytes / MIB;
     match (job.state, job.total_bytes) {
         (JobState::Cancelling, _) => format!("{name}: cancelling"),
-        (_, None) => name.to_owned(),
+        (_, None) => match job.found {
+            Some(found) => format!("{name}: {found} sounds"),
+            None => name.to_owned(),
+        },
         (_, Some(total)) => {
             let percent = job.done_bytes.saturating_mul(100) / total.max(1);
             format!("{name} {percent}% ({done} / {} MiB)", total / MIB)
@@ -1554,7 +1683,12 @@ mod tests {
 
     /// ライブラリは持たせない: テストが、利用者の本物のフォルダに触ることはない。
     pub(super) fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
-        run_in(cli, socket, Err("this is a test".to_owned()))
+        let nowhere = || "this is a test".to_owned();
+        let homes = Homes {
+            library: Err(nowhere()),
+            sounds: Err(nowhere()),
+        };
+        run_in(cli, socket, homes)
     }
 
     use aoto_core::ParamId;

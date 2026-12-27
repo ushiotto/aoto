@@ -10,5 +10,7 @@ mod faults;
 mod journal;
 mod library;
 mod save;
+mod sounds;
+mod sounds_paging;
 mod takes;
 mod takes_owned;
