@@ -1,6 +1,5 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
-import { OutputRate } from "../hooks/useOutputRate";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
@@ -26,7 +25,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
-    <DrivenBy view={view}>
+    <DrivenBy view={view} audio={session.audio.status}>
       <div className={`desk${fold.folded ? " folded" : ""}`}>
         <div className="stage">
           <SessionGrid
@@ -42,16 +41,14 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             showChain={showChain}
           />
           <div className="roll-place">
-            <OutputRate value={session.audio.status?.stream?.sample_rate ?? null}>
-              <PianoRoll
-                view={view}
-                selected={selected}
-                assets={session.assets}
-                takes={session.takes}
-                grasp={grasp}
-                run={run}
-              />
-            </OutputRate>
+            <PianoRoll
+              view={view}
+              selected={selected}
+              assets={session.assets}
+              takes={session.takes}
+              grasp={grasp}
+              run={run}
+            />
           </div>
         </div>
         <SidePanel

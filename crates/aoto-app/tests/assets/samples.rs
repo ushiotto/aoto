@@ -338,7 +338,6 @@ fn a_refused_part_changes_nothing() {
     });
     desk.edit(Command::Undo);
     let before = (desk.app.view(), desk.app.document().clone());
-    assert!(before.0.can_undo && before.0.can_redo);
     for (start, end, points) in [
         (10, 10, 10),
         (20, 10, 10),
@@ -353,8 +352,11 @@ fn a_refused_part_changes_nothing() {
         let after = (desk.app.view(), desk.app.document().clone());
         assert_eq!(after, before, "{start}..{end} {points}");
     }
-    let redone = desk.edit(Command::Redo);
-    assert!(redone.can_undo && !redone.can_redo);
+    // やり直せるものは残っていて、取り消せるものは増えていない: 足したトラックと、その前の音の選び直しだけ。
+    assert_eq!(desk.edit(Command::Redo).project.tracks.len(), 2);
+    assert_eq!(desk.edit(Command::Undo).project, before.0.project);
+    assert_eq!(status(&before.0), [SampleStatus::Ready]);
+    assert_eq!(status(&desk.edit(Command::Undo)), []);
 }
 
 /// 同じ中身のファイルが鳴っていても、どこも使っていないファイルの絵は、本文とヘルプのとおり、返さない。
