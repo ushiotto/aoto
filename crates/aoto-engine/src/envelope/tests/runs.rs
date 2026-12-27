@@ -221,6 +221,39 @@ proptest! {
     }
 }
 
+/// どの値も線が動かしているあいだに、サイドチェーンの遅れが付いて、外れる。デバイス・ストリップ・センドのどれも、時計を読むところが
+/// 移るフレームを、まとめて読み飛ばさない。
+#[test]
+fn a_change_of_the_delay_is_never_read_over() {
+    let zigzag = |target: usize| {
+        let points = (0..9).map(|at| (at * 1_500, if at % 2 == 0 { 0.2 } else { 0.7 }, false));
+        (1, target, points.collect())
+    };
+    let lanes: Vec<Drawn> = (0..TARGETS.len()).map(zigzag).collect();
+    for start in [1_500, 1_511] {
+        let keys = [(start, true), (start + 2_000, false)];
+        let acts = keys.map(|(at, on)| (at, Act::Edit(Deed::Key(on))));
+        agree(&lanes, &[], acts.to_vec(), &[RUN, 200]).expect("the same sound");
+    }
+}
+
+/// 線がなく LFO だけが動かしているあいだに、頭出しで曲の時計が飛ぶ。値は、飛んだフレームからつなぎ直す。
+#[test]
+fn a_seek_under_an_lfo_is_never_read_over() {
+    let sway = |target: usize| (0, Act::Sway(1, target, 0.4));
+    for (shape, rate) in [
+        (LfoShape::SawUp, LfoRate::Beats(1.0)),
+        (LfoShape::SampleHold, LfoRate::Beats(0.25)),
+    ] {
+        for start in [1_500, 1_511] {
+            let mut acts: Vec<_> = (0..TARGETS.len()).map(sway).collect();
+            acts.push((start, Act::Edit(Deed::Seek(0.6))));
+            acts.push((start + 1_000, Act::Edit(Deed::Seek(0.05))));
+            agree(&[], &[(shape, rate)], acts, &[RUN, 200]).expect("the same sound");
+        }
+    }
+}
+
 /// 遅れのないチェーンでは、挿したばかりのデバイス、鳴り始めたストリップとセンドも、時計を読める。それでも、最初のフレームは、
 /// つまみからつながずに、線の値から始まる。
 #[test]
