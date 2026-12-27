@@ -807,7 +807,8 @@ pub struct RenderPlan {
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
     /// 1 度だけの計画 ([`RenderPlan::with_samples`]) が貸した写し。続けて作る計画では [`Planner`] が持つ。最後に手放すよう、最後に置く。
-    _lender: Option<Lender>,
+    /// 写し ([`Clone`]) とは分け合う: どちらを先に捨てても、残ったほうが最後に手放す。
+    _lender: Option<Arc<Lender>>,
 }
 
 /// ID の順に並べた、トラックの位置と、鍵のあるデバイスの置き場の番号。計画を受け取るときに、音声スレッドが全部を見て回らない。
@@ -897,7 +898,7 @@ impl Clone for RenderPlan {
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
             racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
-            _lender: None,
+            _lender: self._lender.clone(),
         }
     }
 }
@@ -1003,7 +1004,7 @@ impl RenderPlan {
     ) -> Self {
         let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
         Self {
-            _lender: Some(planner.lender),
+            _lender: Some(Arc::new(planner.lender)),
             ..plan
         }
     }

@@ -42,7 +42,7 @@
 
 use aoto_core::SampleRate;
 
-use super::guide::{Aim, Guide, Match};
+use super::guide::{Aim, Guide, Match, Then};
 use super::kernel::{Kernel, Kernels};
 use super::map::Map;
 use super::sampler::{step_of, Cycle, Envelope, Patch, Seam, EDGE_SECONDS, ONE};
@@ -62,6 +62,8 @@ const SEARCH_SECONDS: f64 = 0.025;
 const DRIFT_SECONDS: f64 = 0.005;
 /// つなぐ先は、前の頭からこれだけ離す (秒。ファイルの中で): 頭をもう 1 度鳴らさない。
 const AWAY_SECONDS: f64 = 0.003;
+/// 折り返しに重ねる 2 つの音が、これより逆さまでも、これまでとみなす: 大きさを直すのは 6 dB まで。
+const UNLIKE: f64 = -0.5;
 /// 途中から鳴らすときに、たどり直すつなぎの数の上限。1 つのブロックで全部するので、全トラックが同時に頭出しをしても締め切りに
 /// 間に合う数にする。たどれるのは 150 ms まで: 120 BPM の 16 分音符の間隔が入る。
 const REPLAYED: i64 = 4;
@@ -191,6 +193,10 @@ struct Arrival {
     done: i64,
     over: i64,
     back: bool,
+    /// 重ねずに折り返すので、着くまで無音。
+    mute: bool,
+    /// ループの折り返しに重ねる音が、いまの音とどれだけ似ているか。打音へのつなぎ (1 ms) では、大きさを直さない。
+    like: Option<f64>,
 }
 
 impl Arrival {
@@ -219,6 +225,29 @@ impl Arrival {
 }
 
 impl Arrival {
+    /// 読む速さは変えずに、あと `left` フレームで移り終わる。
+    fn hasten(&mut self, left: i64) {
+        if self.done > 0 {
+            self.from = self.weight(-1);
+        }
+        (self.done, self.over) = (0, left);
+    }
+
+    /// 着くのをやめて、`frames` フレームでもとの音へ戻る。頭 (`to` フレームめ) から先は、もう読まない。
+    fn give_up(&mut self, to: i64, frames: i64) {
+        self.grain.reach.high = self.grain.reach.high.min(to);
+        if self.back {
+            return;
+        }
+        let remains = self.left();
+        if self.done > 0 {
+            self.from = self.weight(-1);
+        }
+        (self.done, self.over, self.back) = (0, frames, true);
+        // 頭まで近すぎれば、手前で待つ。
+        self.wait = (frames - remains).max(0);
+    }
+
     /// 着く時刻が変わった。重みは、いまの大きさから続く。
     fn retime(&mut self, next: Anchor, step: i64) {
         let remains = self.left();
@@ -291,6 +320,8 @@ pub(super) struct Stretcher {
     envelope: Envelope,
     /// 消えていくところ。もう、つながない。
     coasting: bool,
+    /// 折り返しに重ねる音との、あいだの場所へ、もう移ったか ([`Self::aim`])。
+    aimed: bool,
     /// 似た場所を探した回数。
     searched: i64,
 }
@@ -302,7 +333,7 @@ impl Stretcher {
         map: &Map,
         kernels: &'static Kernels,
         (rate, pace): (SampleRate, f64),
-        (age, edge): (u64, bool),
+        (age, spare, edge): (u64, f64, bool),
     ) -> Option<Self> {
         let age = i64::try_from(age).unwrap_or(i64::MAX);
         let beat = |at: u64| map.beat_at(patch.frame_of(at.cast_signed()));
@@ -313,7 +344,7 @@ impl Stretcher {
             around: beat(cycle.end) - beat(cycle.start),
         });
         let clock = Clock {
-            base: began,
+            base: began + spare,
             pace,
             now: 0,
         };
@@ -352,6 +383,7 @@ impl Stretcher {
             end,
             shut: 0,
             coasting: false,
+            aimed: false,
             searched: 0,
         };
         voice.grain.reach = voice.reach(voice.behind, 0);
@@ -389,7 +421,7 @@ impl Stretcher {
                 .map(|onset| self.patch.place(*onset) >> 32);
             let to = to.filter(|to| (self.behind + 1..self.limit()).contains(to));
             let anchor = to.map(|to| self.onset_anchor(to));
-            if let Some(anchor) = anchor.filter(|it| it.at <= age && it.at > origin) {
+            if let Some(anchor) = anchor.filter(|it| it.at <= age && it.at >= origin) {
                 (origin, last) = (anchor.at, Some(anchor));
                 break;
             }
@@ -460,22 +492,53 @@ impl Stretcher {
             from,
             around,
         } = self.round?;
-        let over = match cycle.seam {
-            Seam::Cross(fade) => (fade.cast_signed() / self.step).clamp(1, self.lengths.join),
-            Seam::Exact => 0,
-            Seam::Dip => self.lengths.edge,
+        let to = (cycle.start >> 32).cast_signed();
+        let crossed = match cycle.seam {
+            Seam::Cross(_) => {
+                let clear = ((to - self.overlap_from(&cycle)) << 32) / self.step;
+                clear.min(self.lengths.join).min(self.last_room() / 3)
+            }
+            Seam::Exact | Seam::Dip => 0,
         };
+        // 重ねる音が 1 ms もなければ (短いフェード、頭のすぐ前の打音、高い移調)、重ねずに折り返す。
+        let dip = cycle.seam != Seam::Exact && crossed < self.lengths.onset;
+        let over = if dip { self.lengths.edge } else { crossed };
         let beat = from + around * lap;
         Some(Anchor {
             beat,
             at: self.clock.frame(beat),
-            to: (cycle.start >> 32).cast_signed(),
+            to,
             over,
-            turn: Turn::Lap {
-                lap,
-                dip: cycle.seam == Seam::Dip,
-            },
+            turn: Turn::Lap { lap, dip },
         })
+    }
+
+    /// `before` フレームめより手前の、いちばん近い打音。
+    fn onset_before(&self, before: i64) -> Option<i64> {
+        let onsets = self.patch.sample().onsets();
+        let next = onsets.partition_point(|onset| self.patch.place(*onset) >> 32 < before);
+        let last = onsets.get(next.checked_sub(1)?)?;
+        Some(self.patch.place(*last) >> 32).filter(|last| *last >= 0)
+    }
+
+    /// 折り返しに重ねる、ループの頭より手前の音の、いちばん手前。そこに打音があれば、その後ろから: 毎周、もう 1 度鳴らさない。
+    fn overlap_from(&self, cycle: &Cycle) -> i64 {
+        let start = (cycle.start >> 32).cast_signed();
+        let Seam::Cross(fade) = cycle.seam else {
+            return start;
+        };
+        let from = start - (fade >> 32).cast_signed();
+        let hit = self.onset_before(start);
+        let clear = hit.map_or(from, |hit| hit + self.lengths.away + self.kernel_half());
+        clear.clamp(from, start)
+    }
+
+    /// ループの終わりの、最後の打音のあとに、つなぎ直しに使える音が、何フレームぶんあるか。前の周によらない。
+    fn last_room(&self) -> i64 {
+        let start = self.round.map_or(0, |it| it.cycle.start >> 32);
+        let hit = self.onset_before(self.limit()).unwrap_or(0);
+        let from = hit.max(start.cast_signed()) + self.lengths.away + self.kernel_half();
+        ((self.limit() - from) << 32) / self.step
     }
 
     /// いまの周で、フレーム `frame` に来るはずの位置。
@@ -489,7 +552,7 @@ impl Stretcher {
     fn look_ahead(&mut self) {
         let now = self.clock.now;
         let onsets = self.patch.sample().onsets();
-        // 1 フレームに頭がいくつも来るほど縮んでいたら、もう過ぎたものは飛ばす。
+        // いまのフレームに丸まる頭にも、移る: 飛ばすと、そこから先を読めなくなる。
         let from = self.ideal(now).max(self.behind << 32);
         let first = onsets.partition_point(|onset| self.patch.place(*onset) <= from);
         let near = first.saturating_sub(1)..first + 3;
@@ -497,7 +560,7 @@ impl Stretcher {
         let mut ahead = ahead.map(|onset| self.patch.place(*onset) >> 32);
         let onset = ahead.find_map(|to| {
             let anchor = (to > self.behind).then(|| self.onset_anchor(to))?;
-            (anchor.at > now).then_some(anchor)
+            (anchor.at >= now).then_some(anchor)
         });
         let onset = onset.filter(|it| it.to < self.limit());
         self.next = onset.or_else(|| {
@@ -520,11 +583,14 @@ impl Stretcher {
             self.shut = if dip { self.lengths.edge } else { 0 };
         }
         self.behind = anchor.to;
+        // 重ねて折り返す途中でテンポが変わっていれば、重ねてきたところから続ける。
+        let eased = self.arrival.filter(|_| self.is_eased(&anchor));
         self.grain = Grain {
-            at: anchor.to << 32,
+            at: eased.map_or(anchor.to << 32, |it| it.grain.at),
             reach: self.reach(anchor.to, self.floor(anchor.turn)),
         };
         (self.leaving, self.arrival, self.fading) = (None, None, None);
+        self.aimed = false;
         self.look_ahead();
         self.check = self.next_check();
     }
@@ -534,10 +600,7 @@ impl Stretcher {
         let cycle = self.round.map(|round| round.cycle);
         let start = cycle.map_or(0, |cycle| (cycle.start >> 32).cast_signed());
         match turn {
-            Turn::Lap { .. } => match cycle.map(|cycle| cycle.seam) {
-                Some(Seam::Cross(fade)) => start - (fade >> 32).cast_signed(),
-                _ => start,
-            },
+            Turn::Lap { .. } => cycle.map_or(start, |cycle| self.overlap_from(&cycle)),
             Turn::Onset if self.lap > 0.0 => start,
             Turn::Onset => 0,
         }
@@ -562,9 +625,21 @@ impl Stretcher {
         self.lengths.join.min(self.room() / 3)
     }
 
-    /// 次の頭 (なければ終わり) へ移り始めるフレームと、着くフレーム。
+    /// 重ねて折り返す前に、重ねる音とのあいだの場所へ移り始めるフレームと、移り終わるフレーム。
+    fn aiming(&self) -> Option<(i64, i64)> {
+        let next = self
+            .next
+            .filter(|_| !self.aimed && self.arrival.is_none())?;
+        let crossed = matches!(next.turn, Turn::Lap { dip: false, .. }) && next.over > 0;
+        let begin = next.at - next.over;
+        let join = self.lengths.join.min(self.last_room() / 3);
+        crossed.then_some((begin - join, begin))
+    }
+
+    /// 次に決まった場所 (頭か、その前の [`Self::aiming`]。なければ終わり) へ移り始めるフレームと、着くフレーム。
     fn due(&self) -> (i64, i64) {
         let next = self.next.map(|next| (next.at - next.over, next.at));
+        let next = self.aiming().or(next);
         next.unwrap_or((self.end, self.end))
     }
 
@@ -601,7 +676,8 @@ impl Stretcher {
         let highest = (self.grain.reach.high << 32) - self.step * run.max(over);
         let highest = highest.max(lowest);
         let far = search * self.step;
-        let high = (ideal + far).clamp(lowest, highest);
+        // 狙いが、読めるところより手前でも、似た場所を選べるだけの幅は残す。
+        let high = (ideal.max(lowest) + far).min(highest);
         let low = (ideal - far).min(high - far).max(lowest);
         (low, high)
     }
@@ -620,15 +696,27 @@ impl Stretcher {
                 (None, _) => break,
             }
         }
-        if !self.coasting && self.check <= 0 && self.leaving.is_none() {
-            self.mend();
-        }
         let now = self.clock.now;
+        if !self.coasting && self.leaving.is_none() {
+            if self.aiming().is_some_and(|(begin, _)| begin <= now) {
+                self.aim();
+            }
+            if self.check <= 0 && self.leaving.is_none() {
+                self.mend();
+            }
+        }
+        let left = self.grain.left(self.step);
+        if self.coasting && left <= self.lengths.onset {
+            self.fade_away();
+        }
         let mut run = (self.end - now).max(1);
         match (&self.arrival, self.next) {
             (Some(Arrival { wait: 0, .. }), _) | (None, None) => {}
             (Some(arrival), _) => run = run.min(arrival.wait),
             (None, Some(next)) => run = run.min(next.at - next.over - now),
+        }
+        if let Some((begin, _)) = self.aiming().filter(|(begin, _)| *begin > now) {
+            run = run.min(begin - now);
         }
         if let Some(arrival) = &self.arrival {
             run = run.min(arrival.left());
@@ -640,7 +728,7 @@ impl Stretcher {
             run = run.min(leaving.over - leaving.done);
         }
         if self.coasting {
-            run
+            run.min((left - self.lengths.onset).max(1))
         } else {
             run.min(self.check.max(1))
         }
@@ -654,9 +742,18 @@ impl Stretcher {
             Turn::Onset => floor.max(self.behind + 1),
             Turn::Lap { .. } => floor,
         };
+        let at = (anchor.to << 32) - self.step * left;
+        let mute = matches!(anchor.turn, Turn::Lap { dip: true, .. });
+        let crossed = matches!(anchor.turn, Turn::Lap { dip: false, .. }) && left > 0;
+        let like = crossed.then(|| {
+            let over = left.min(self.lengths.compared) * self.step;
+            let guide = Guide::new(self.patch.sample(), self.patch.origin());
+            let like = guide.likeness(self.grain.at, at, over, self.patch.speed);
+            like.max(UNLIKE)
+        });
         self.arrival = Some(Arrival {
             grain: Grain {
-                at: (anchor.to << 32) - self.step * left,
+                at,
                 reach: self.reach(anchor.to, low),
             },
             step: self.step,
@@ -665,7 +762,58 @@ impl Stretcher {
             done: 0,
             over: left,
             back: false,
+            mute,
+            like,
         });
+    }
+
+    /// 折り返しに重ねる音との、あいだの場所へ移る。
+    ///
+    /// 折り返した先は、いつも同じ位置 (どこから鳴らしても、同じ音になるように) なので、いまの音と位相が逆のことがある。そのまま重ねると
+    /// 打ち消し合うので、前もって、どちらにも似たところへ移っておく。
+    fn aim(&mut self) {
+        let now = self.clock.now;
+        let Some(next) = self.next else {
+            return;
+        };
+        let over = (next.at - next.over - now).min(self.lengths.join);
+        self.aimed = true;
+        self.check = self.check.max(1);
+        if over < self.lengths.onset || self.fading.is_some() || self.room() < next.at - now {
+            return;
+        }
+        let then = Then {
+            from: (next.to << 32) - self.step * next.over,
+            ahead: self.step * over,
+        };
+        self.splice(over, next.at - now, Some(then));
+    }
+
+    /// いまの切れ端から、狙った位置のまわりの似た場所へ、`over` フレームで移る。そこから `run` フレームは、必ず読める。
+    fn splice(&mut self, over: i64, run: i64, then: Option<Then>) {
+        let ideal = self.ideal(self.clock.now);
+        let range = self.landing(ideal, run);
+        let aim = Aim {
+            from: self.grain.at,
+            to: ideal.clamp(range.0, range.1),
+            range,
+            over: over.min(self.lengths.compared) * self.step,
+            then,
+        };
+        let guide = Guide::new(self.patch.sample(), self.patch.origin());
+        let Match { at, like } = guide.nearest(&aim, self.patch.speed, self.rate);
+        self.searched += 1;
+        self.leaving = Some(Leaving {
+            grain: self.grain,
+            done: 0,
+            over,
+            like,
+        });
+        self.grain = Grain {
+            at: at.clamp(range.0, range.1),
+            reach: self.reach(self.behind, self.behind + self.lengths.away),
+        };
+        self.check = self.next_check();
     }
 
     /// 読める音が尽きるなら、尽きるまでに消す。
@@ -711,32 +859,15 @@ impl Stretcher {
         }
         let late = !lasts && left <= join;
         let over = join.min(left).min(begin - now);
-        if !late && (over < onset || (self.grain.at - ideal).abs() <= drift * self.step) {
+        // 重ねる音に合わせてあれば、ずれは、折り返すまで直さない。
+        if !late
+            && (self.aimed || over < onset || (self.grain.at - ideal).abs() <= drift * self.step)
+        {
             self.check = self.next_check();
             return;
         }
         let over = over.max(1);
-        let range = self.landing(ideal, over);
-        let aim = Aim {
-            from: self.grain.at,
-            to: ideal.clamp(range.0, range.1),
-            range,
-            over: over.min(self.lengths.compared) * self.step,
-        };
-        let guide = Guide::new(self.patch.sample(), self.patch.origin());
-        let Match { at, like } = guide.nearest(&aim, self.patch.speed, self.rate);
-        self.searched += 1;
-        self.leaving = Some(Leaving {
-            grain: self.grain,
-            done: 0,
-            over,
-            like,
-        });
-        self.grain = Grain {
-            at: at.clamp(range.0, range.1),
-            reach: self.reach(self.behind, self.behind + self.lengths.away),
-        };
-        self.check = self.next_check();
+        self.splice(over, over, None);
     }
 
     /// 音を書かずに `frames` フレーム進む ([`Self::settle`] が返した数まで)。
@@ -765,6 +896,10 @@ impl Stretcher {
     /// 1 フレームに進む拍が `pace` に変わった。鳴っている切れ端は、そのまま続く。
     pub(super) fn retempo(&mut self, pace: f64) {
         let now = self.clock.now;
+        if now >= self.end {
+            // もう終わっている。遅いテンポでは終わりが 1 フレーム先に丸まることがあるが、生き返らせない。
+            return;
+        }
         let beat = self.clock.beat(now);
         self.clock = Clock {
             base: beat,
@@ -783,9 +918,19 @@ impl Stretcher {
                 self.fall.min(still)
             };
         }
-        if let Some(next) = &mut self.next {
+        if let Some(mut next) = self.next {
             next.at = self.clock.frame(next.beat).max(0);
+            let eased = self.is_eased(&next);
+            if let Some(arrival) = self.arrival.as_mut().filter(|_| eased) {
+                // 重ねている 2 つの音の位相をずらさない: 早めに着いて、ずれは、あとのつなぎで直す。
+                next.at = next.at.min(arrival.left());
+                arrival.hasten(next.at);
+                (self.next, self.check) = (Some(next), 0);
+                return;
+            }
+            self.next = Some(next);
         }
+        self.aimed = false;
         if let (Some(arrival), Some(next)) = (&mut self.arrival, self.next) {
             arrival.retime(next, self.step);
         }
@@ -818,19 +963,42 @@ impl Stretcher {
         u64::from(self.leaving.is_some()) + u64::from(self.arrival.is_some())
     }
 
-    /// これから消えていく。いまの切れ端のまま、もう、つながない。もう移り始めている頭には、着く。
+    /// フレーム `to` に打音があるか。
+    fn is_hit(&self, to: i64) -> bool {
+        let onsets = self.patch.sample().onsets();
+        let found = onsets.binary_search_by_key(&to, |onset| self.patch.place(*onset) >> 32);
+        found.is_ok()
+    }
+
+    /// 重ねて折り返すところで、そこに打音がないか。あれば、時刻を守る。
+    fn is_eased(&self, anchor: &Anchor) -> bool {
+        matches!(anchor.turn, Turn::Lap { dip: false, .. })
+            && anchor.over > 0
+            && !self.is_hit(anchor.to)
+    }
+
+    /// 次の打音が鳴るまでのフレーム数 (いま鳴るなら 0)。
+    pub(super) fn until_hit(&self) -> i64 {
+        if self.grain.at == self.behind << 32 && self.is_hit(self.behind) {
+            return 0;
+        }
+        let next = self.next.filter(|next| self.is_hit(next.to));
+        next.map_or(i64::MAX, |next| next.at - self.clock.now)
+    }
+
+    /// これから消えていく。いまの切れ端のまま、もう、つながない。まだ鳴っていない打音は、移り始めていても、鳴らさない:
+    /// そこから先の打音は、替わる音のもの (止めたのなら、誰のものでもない)。
     pub(super) fn coast(&mut self) {
         self.coasting = true;
-        if self.arrival.is_none() {
-            self.next = None;
+        if let (Some(arrival), Some(next)) = (&mut self.arrival, self.next) {
+            arrival.give_up(next.to, self.lengths.onset);
         }
-        if self.grain.left(self.step) <= 2 * self.lengths.onset {
-            self.fade_away();
-        }
+        self.next = None;
     }
 
     /// 止める: リリースの長さで消える。
     pub(super) fn stop(&mut self) {
+        self.coast();
         self.envelope.release(self.patch.release);
     }
 
@@ -894,10 +1062,6 @@ impl Stretcher {
         let ahead = self
             .arrival
             .is_some_and(|it| it.grain.is_calm(half, it.pace() * frames));
-        // 重ねずに折り返すところでは、次の周は、着いてから開く。
-        let dips = self
-            .next
-            .is_some_and(|next| matches!(next.turn, Turn::Lap { dip: true, .. }));
         let mut envelope = self.envelope;
         let edge = self.lengths.edge;
         let mut count = 0;
@@ -936,13 +1100,17 @@ impl Stretcher {
             if let Some(arrival) = &self.arrival {
                 let come = arrival.weight(count);
                 let at = arrival.grain.at + arrival.pace() * count;
-                let [a, b] = if dips {
+                let [a, b] = if arrival.mute {
                     [0.0; 2]
                 } else {
                     self.read(&arrival.grain, at, ahead)
                 };
-                l = l * (1.0 - come) + a * come;
-                r = r * (1.0 - come) + b * come;
+                let go = 1.0 - come;
+                let scale = arrival.like.map_or(1.0, |like| {
+                    1.0 / (come * come + go * go + 2.0 * come * go * like).sqrt()
+                });
+                l = (l * go + a * come) * scale;
+                r = (r * go + b * come) * scale;
             }
             *left += l * gain;
             *right += r * gain;
@@ -1006,7 +1174,7 @@ mod tests {
             let (patch, map) = (patch.expect("patch"), map.expect("map"));
             // 120 BPM: 1.5 倍に伸びる。
             let start = (rate, 1.0 / 24_000.0);
-            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, (0, true));
+            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, (0, 0.0, true));
             let mut voice = voice.expect("voice");
             let mut out = vec![[0.0; 2]; 48_000];
             // 打音 (6,000 フレームめ → 9,000) の直前では、頭へ移っていく切れ端も読む。仕事の量に数える。

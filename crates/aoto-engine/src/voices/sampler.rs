@@ -862,6 +862,37 @@ impl Sampler {
         self.patch.map.is_some()
     }
 
+    /// 次の打音が鳴るまでのフレーム数 (いま鳴るなら 0)。逆再生は見ない。
+    pub(super) fn until_hit(&self) -> i64 {
+        let onsets = self.patch.sample.onsets();
+        let at = self.head.at.cast_signed();
+        let after = |at: i64| {
+            let next = onsets.partition_point(|onset| self.patch.place(*onset) < at);
+            onsets.get(next).map(|onset| self.patch.place(*onset))
+        };
+        let ends = self.patch.cycle.map(|cycle| {
+            let [start, end] = [cycle.start, cycle.end].map(u64::cast_signed);
+            (start, end)
+        });
+        let end = ends.map_or(self.patch.length.cast_signed(), |(_, end)| end);
+        let next = after(at).filter(|to| *to < end).map(|to| to - at);
+        // この周になければ、折り返した先。
+        let again = ends.and_then(|(start, end)| {
+            let to = after(start).filter(|to| *to < end)?;
+            Some(end - at + to - start)
+        });
+        let next = next.or(again);
+        let step = self.head.step.cast_signed();
+        next.map_or(i64::MAX, |far| (far + step - 1) / step)
+    }
+
+    /// 次の打音を鳴らさずに、その手前までで消える。
+    pub(super) fn give_up(&mut self) {
+        let left = u32::try_from(self.until_hit()).unwrap_or(u32::MAX);
+        self.envelope
+            .release(left.clamp(1, self.patch.release.max(1)));
+    }
+
     /// 鳴り始めてからのフレーム数 (速さは、変わっていないとして)。
     pub(super) const fn age(&self) -> u64 {
         self.head.gone / self.head.step
