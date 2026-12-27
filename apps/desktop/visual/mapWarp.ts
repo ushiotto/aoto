@@ -1,6 +1,6 @@
 // 機能地図 (docs/feature-map.md) の、ワープを入れたオーディオクリップの行: ワープの段と、マーカーの帯。
 import type { Locator, Page } from "@playwright/test";
-import { sendsOf, takeReceived } from "./app";
+import { dragMarker, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl, type Control } from "./controls";
 import { controlSurvey, openClip } from "./mapChain";
 import { keyRows, type Gesture } from "./mapKeys";
@@ -20,8 +20,18 @@ async function openWarp(page: Page, state: Script) {
 
 /** その部品にできる操作。 */
 function gestures(page: Page, element: Locator, { name, role }: Control): Gesture[] | Promise<Gesture[]> {
-  if (role === "listbox")
-    return [{ gesture: "マーカーのないところを押す", act: () => element.click({ position: { x: 40, y: 8 } }) }];
+  if (role === "listbox") {
+    return [
+      {
+        gesture: "マーカーを左右にドラッグ",
+        act: async () => {
+          await dragMarker(page, 60);
+          await page.mouse.up();
+        },
+      },
+      { gesture: "マーカーのないところを押す", act: () => element.click({ position: { x: 40, y: 8 } }) },
+    ];
+  }
   if (role === "textbox") {
     const fill = async () => {
       await element.fill("90");

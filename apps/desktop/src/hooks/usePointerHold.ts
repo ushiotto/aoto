@@ -40,6 +40,9 @@ export interface PointerHold {
   handlers: HoldHandlers;
 }
 
+/** 主ボタンを離したが、ほかのボタンはまだ押している。ブラウザは、このとき `pointerup` ではなく、動いた知らせを送る。 */
+const isLetGo = ({ buttons }: Pointer): boolean => buttons !== 0 && buttons % 2 === 0;
+
 /**
  * 画面のドラッグは、すべてここを通る: ポインターを 1 つつかみ、終わり方のすべてを受け持つ (`aoto/no-raw-drag` が、
  * ほかの場所でポインターの動きを聞くのを止める)。使う側は、何が起きたらどうするかだけを {@link HoldEvents} に書く。
@@ -64,6 +67,11 @@ export function usePointerHold(
     if (held.current === null) return;
     release();
     ending();
+  };
+  const dropAt = (e: Pointer) => {
+    finish(() => {
+      drop(e);
+    });
   };
   const taken = (e: Pointer) => {
     if (ours(e)) finish(lost);
@@ -112,14 +120,11 @@ export function usePointerHold(
     },
     handlers: {
       onPointerMove: (e) => {
-        if (ours(e)) move(e);
+        if (ours(e)) (isLetGo(e) ? dropAt : move)(e);
         else if (held.current === null) hover?.(e);
       },
       onPointerUp: (e) => {
-        if (!ours(e)) return;
-        finish(() => {
-          drop(e);
-        });
+        if (ours(e)) dropAt(e);
       },
       onPointerCancel: taken,
       onLostPointerCapture: taken,

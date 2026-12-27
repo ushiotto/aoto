@@ -86,6 +86,9 @@ const SLOPES: (f64, f64) = (
     60.0 * MAX_SAMPLE_RATE_HZ as f64 / MIN_BPM * (1.0 + ROUNDING),
 );
 
+/// どの区間のもとのテンポも、アセットのレートで数えて、この中 (コマンドが書くとき)。
+pub const WARP_TEMPOS: (f64, f64) = (MIN_BPM * (1.0 - ROUNDING), MAX_BPM * (1.0 + ROUNDING));
+
 impl WarpMarkers {
     /// 決まりに合っているか確かめて作る。アセットの長さとは比べない ([`crate::AudioClip`] の区間と同じ: 短いファイルに差し替えたあとは、
     /// はみ出していてよい)。
@@ -111,8 +114,7 @@ impl WarpMarkers {
         for (a, b) in markers.iter().zip(markers.iter().skip(1)) {
             let frames = real(b.frame - a.frame);
             let found = tempo_of(b.beat - a.beat, frames, f64::from(source.sample_rate));
-            let (low, high) = (MIN_BPM * (1.0 - ROUNDING), MAX_BPM * (1.0 + ROUNDING));
-            if !(low..=high).contains(&found) {
+            if !(WARP_TEMPOS.0..=WARP_TEMPOS.1).contains(&found) {
                 let (from, to) = (a.frame, b.frame);
                 return Err(WarpError::TempoOutOfRange { from, to, found });
             }

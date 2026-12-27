@@ -39,6 +39,32 @@ export const SAMPLER_SHOTS: Shot[] = [
     seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 8 },
   },
   {
+    name: "clip-warp-drag",
+    shows:
+      "ワープのマーカーを動かしているところ。帯の下の端に打音の頭の印。離すまでは画面だけで、拍の線とフェードも途中の姿",
+    script: "demo",
+    dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    marker: 2,
+    drags: 90,
+    seen: { ".marker-strip.dragging": 1, ".warp-bar :is(button, input)": 8 },
+  },
+  {
+    name: "clip-warp-dense",
+    shows: "打音が多すぎる音: 印は頭から 4,096 個だけで、付けなかった数を、波形の下で言う",
+    script: "demo",
+    dialogs: { script: "clips_dense", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    seen: { ".marker-strip": 1, ".wave-plot": 1 },
+  },
+  {
+    name: "clip-warp-blocked",
+    shows:
+      "差し替えた音のレートが低く、まんなかの区間のもとのテンポが範囲の外: どの区間か・何ができるかを、波形の下で言う",
+    script: "demo",
+    dialogs: { script: "clips_blocked", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    marker: 4,
+    seen: { ".marker-strip": 1, ".wave-note": 2, ".warp-bar :is(button, input)": 8 },
+  },
+  {
     name: "clip-missing",
     shows: "オーディオクリップのファイルが見つからない。理由とできることが出て、区間は動かせる",
     script: "demo",

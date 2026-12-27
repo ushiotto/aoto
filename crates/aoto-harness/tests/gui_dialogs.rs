@@ -15,7 +15,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
-use aoto_core::{AssetId, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
+use aoto_core::{AssetId, AssetSource, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
 use aoto_ipc::{Expected, FileIdentity, Request, SampleStatus, View};
 use serde_json::{json, Value};
@@ -402,7 +402,7 @@ impl SampleLoader for Loads {
 }
 
 /// 2 秒の、だんだん弱くなる 8 つの打音。左右で少し違う。指紋が計算機によって変わらないよう、整数だけで作る。
-fn beat(loudness: i32) -> Vec<u8> {
+fn beat(loudness: i32, rate: u32) -> Vec<u8> {
     const HIT: i32 = 12_000;
     let mut noise = 1_u32;
     let samples: Vec<f32> = (0..8 * HIT)
@@ -418,7 +418,7 @@ fn beat(loudness: i32) -> Vec<u8> {
         })
         .collect();
     let file = std::io::Cursor::new(Vec::new());
-    let mut writer = WavWriter::new(file, 2, 48_000, Format::F32).expect("a header");
+    let mut writer = WavWriter::new(file, 2, rate, Format::F32).expect("a header");
     writer.write(&samples).expect("samples");
     writer.finish().expect("a file").into_inner()
 }
@@ -476,7 +476,11 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
     save(&mut app, Some(song.clone()));
     for (gain, name) in (1..).zip(files.iter().rev()) {
         let path = place.root.join(name);
-        let bytes = beat(gain);
+        let bytes = match *name {
+            DENSE => dense(),
+            SLOW => beat(gain, 8_000),
+            _ => beat(gain, 48_000),
+        };
         place.sounds.push(Identity::of(&bytes));
         std::fs::write(&path, bytes).expect("write");
         let expected = expecting(&app.view());
@@ -610,6 +614,48 @@ fn clips_and(
     sounding(files, &commands, fate, budget)
 }
 
+/// レートの低い (だから、同じマーカーでも、もとのテンポが 6 分の 1 になる) 音のファイル。
+const SLOW: &str = "Break (8 kHz, off an old sampler).wav";
+
+/// 4 つのマーカーで伸ばしていた音を、[`SLOW`] に差し替えたあと。まんなかの区間が、もとのテンポの範囲の外 (15 BPM) になっている。
+fn blocked() -> Value {
+    let at = Session::demo().project().tracks.len() + 1;
+    let (track, scene) = (at.into(), 1.into());
+    let add = |frame: u64, beat: f64| Command::WarpMarkerAdd {
+        track,
+        scene,
+        frame,
+        beat: Some(beat),
+    };
+    let more = [
+        Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled: false,
+        },
+        Command::ClipSetWarpBars {
+            track,
+            scene,
+            bars: 1.0,
+        },
+        add(42_000, 2.0),
+        add(66_000, 2.75),
+        Command::AssetReplace {
+            asset: 2.into(),
+            source: Box::new(AssetSource {
+                name: SLOW.to_owned(),
+                content: Identity::of(&beat(1, 8_000)),
+                channels: 2,
+                sample_rate: 8_000,
+                frames: 96_000,
+            }),
+        },
+    ];
+    let files = ["Break 174 bpm (resampled, long take).wav", SLOW];
+    let (fate, budget) = (Fate::Kept, SAMPLE_BUDGET_BYTES);
+    clips_and("Loops", "Break", &files, (fate, budget), &more)
+}
+
 /// [`clips`] の先頭のクリップの区間を 1 小節とし、くり返しをやめて、途中にマーカーを 1 つ、終わりにフェードを足したもの。前半は速く、後半は遅い。
 fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
     let at = Session::demo().project().tracks.len() + 1;
@@ -641,8 +687,66 @@ fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
     clips_and(track, clip, files, (Fate::Kept, budget), &more)
 }
 
+/// 打音が、画面に送る上限 (`MAX_OUTLINE_ONSETS`) より多い音のファイル。
+const DENSE: &str = "Hail on a tin roof (one long take).wav";
+/// その音の、打音の数と、間隔 (フレーム)。
+const HAIL: (usize, usize) = (5_000, 420);
+const DENSE_RATE: u32 = 8_000;
+
+/// 8 kHz のモノラルで、52.5 ms ごとに、短い音が鳴る。
+fn dense() -> Vec<u8> {
+    let (hits, gap) = HAIL;
+    let samples: Vec<f32> = (0..hits * gap)
+        .map(|at| match at % gap {
+            step @ 0..32 if step % 2 == 0 => 0.75 - step as f32 / 64.0,
+            step @ 0..32 => step as f32 / 64.0 - 0.75,
+            _ => 0.0,
+        })
+        .collect();
+    let file = std::io::Cursor::new(Vec::new());
+    let mut writer = WavWriter::new(file, 1, DENSE_RATE, Format::F32).expect("a header");
+    writer.write(&samples).expect("samples");
+    writer.finish().expect("a file").into_inner()
+}
+
+/// [`dense`] の音のほとんどに、ワープを入れたオーディオクリップ。
+fn dense_clip() -> Value {
+    let at = Session::demo().project().tracks.len() + 1;
+    let (track, scene) = (at.into(), 1.into());
+    let more = [
+        Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled: false,
+        },
+        Command::ClipSetRegion {
+            track,
+            scene,
+            start: 100_000,
+            end: 2_020_000,
+        },
+        Command::ClipSetStart {
+            track,
+            scene,
+            frame: 180_000,
+        },
+        Command::ClipSetWarpBars {
+            track,
+            scene,
+            bars: 120.0,
+        },
+    ];
+    clips_and(
+        "Loops",
+        "Hail",
+        &[DENSE],
+        (Fate::Kept, SAMPLE_BUDGET_BYTES),
+        &more,
+    )
+}
+
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 14] {
+fn samplers() -> [(&'static str, Value); 16] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -669,6 +773,8 @@ fn samplers() -> [(&'static str, Value); 14] {
             clips("Loops", "Break", &FILES, Fate::Missing, all),
         ),
         ("clips_warped", warped("Loops", "Break", &FILES, all)),
+        ("clips_dense", dense_clip()),
+        ("clips_blocked", blocked()),
         ("map_clips_warped", warped("<track>", "<clip>", &MAP, all)),
         ("map_clips", clip(kept, all)),
         ("map_clips_missing", clip(Fate::Missing, all)),

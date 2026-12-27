@@ -181,3 +181,30 @@ test("what is waited for alone hears that nothing was sent, also when there was 
   await tick();
   expect([passed.mock.calls.length, refused.mock.calls.length]).toEqual([0, 1]);
 });
+
+test("what is waited for hears of a send only when a request really goes out", async () => {
+  // 前の依頼が通って、変わっていた表示 `base` で、送る直前に作り直す。
+  const base = view({ revision: 1 });
+  const editor = createEditor({
+    outbox: {
+      send: (_, build) => (build(base), Promise.resolve({ sent: false })),
+      replace: vi.fn<Outbox["replace"]>(),
+    },
+    now: () => 0,
+    changed: vi.fn<() => void>(),
+  });
+  const tempo = { type: "tempo_set", bpm: 90 } as const;
+  const steps = vi.fn<() => typeof tempo | null>(() => tempo).mockReturnValueOnce(null);
+  const later = vi.fn<() => void>();
+  const gone = vi.fn<() => void>();
+  // 押したときには、することが無かった。送る直前には、ある。
+  editor.run(view(), { steps, within: base, sent: later }, vi.fn<() => void>());
+  // 押したときに見ていた相手が、送る直前には、もういない。
+  editor.run(
+    view(),
+    { alone: () => ({ type: "track_rename", track: { id: 999 }, name: "gone" }), sent: gone },
+    vi.fn<() => void>(),
+  );
+  await tick();
+  expect([later.mock.calls, gone.mock.calls]).toEqual([[[base.project, tempo]], []]);
+});

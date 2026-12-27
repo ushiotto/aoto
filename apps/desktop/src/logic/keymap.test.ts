@@ -1,7 +1,7 @@
 // 登録簿の表そのもの: どのキーが、どの場所で、何になるか。場所ごとに確かめる。
 import { expect, test } from "vitest";
 import { commandOf, clip, note, project, track, view } from "../test/fixtures";
-import type { Area, Field, Focus, KeyState, LocalOp, Press } from "./keyPress";
+import type { Press, Area, Field, Focus, KeyState, LocalOp } from "./keyPress";
 import { OPERATIONS, resolve } from "./keymap";
 
 const press = (name: string, overrides: Partial<Press> = {}): Press => ({
@@ -207,6 +207,9 @@ test("every operation that repeats is relative or local, never a file action", (
     "envelope_previous",
     "envelope_extend",
     "envelope_extend_back",
+    "warp_marker_step",
+    "warp_marker_step_fine",
+    "warp_marker_hop",
     "warp_marker_next",
     "warp_marker_previous",
     "param_step",

@@ -9,6 +9,7 @@ test("a chord is written the macOS way", () => {
   expect(formatChord({ key: "Escape" })).toBe("Esc");
   expect(formatChord({ key: "ArrowLeft" })).toBe("←");
   expect(formatChord({ key: "Tab", shift: true })).toBe("⇧Tab");
+  expect(formatChord({ key: "ArrowLeft", alt: true })).toBe("⌥←");
   expect(formatChord({ key: "F2" })).toBe("F2");
   expect(formatChord({ key: ",", meta: true })).toBe("⌘,");
 });
