@@ -4229,6 +4229,9 @@ fn the_outline_of_a_loaded_sound_is_printed() {
         serde_json::json!([[0, 0], [0, 0], [0, 0]])
     );
     assert_eq!(outline["asset"], shown["assets"][0]["id"]);
+    // 無音には、打音がない。
+    assert_eq!(outline["onsets"], serde_json::json!([]));
+    assert_eq!(outline["onsets_left_out"], 0);
     let without = run(&["show"]).expect("show");
     assert!(without["sample_outline"].is_null(), "{without}");
 }

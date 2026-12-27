@@ -1,15 +1,5 @@
 import { expect, test } from "vitest";
-import {
-  chordOf,
-  cmd,
-  fieldKeeps,
-  isComposing,
-  key,
-  resolveIn,
-  type Focus,
-  type Operation,
-  type Press,
-} from "./keyPress";
+import { cmd, fieldKeeps, key, resolveIn, type Focus, type Operation, type Press } from "./keyPress";
 
 const press = (name: string, overrides: Partial<Press> = {}): Press => ({
   key: name,
@@ -50,24 +40,12 @@ const TABLE = [
 ];
 const idOf = (pressed: Press, at: Focus) => resolveIn(TABLE, pressed, at, STATE)?.id ?? null;
 
-test("a press becomes a chord: one lower-case letter or the key's name, with ⌘ and ⇧", () => {
-  expect(chordOf(press("S", { metaKey: true, shiftKey: true }))).toEqual({ key: "s", meta: true, shift: true });
-  expect(chordOf(press("z", { metaKey: true }))).toEqual({ key: "z", meta: true });
-  expect(chordOf(press("ArrowLeft"))).toEqual({ key: "ArrowLeft" });
-  expect(chordOf(press(" "))).toEqual({ key: " " });
-});
-
-test("no operation uses Ctrl or Option, so a press with either is nobody's", () => {
-  expect(chordOf(press("s", { metaKey: true, ctrlKey: true }))).toBeNull();
-  expect(chordOf(press("s", { metaKey: true, altKey: true }))).toBeNull();
+test("no operation uses Ctrl, or Option with a letter, so a press with either is nobody's", () => {
+  expect(idOf(press("k", { metaKey: true, ctrlKey: true }), focus())).toBeNull();
   expect(idOf(press("k", { metaKey: true, altKey: true }), focus())).toBeNull();
 });
 
 test("a key pressed while composing text never resolves, however the browser reports it", () => {
-  expect(isComposing(press("Enter", { isComposing: true }))).toBe(true);
-  // WebKit: 変換を確定する Enter は、isComposing が false で、keyCode が 229。
-  expect(isComposing(press("Enter", { keyCode: 229 }))).toBe(true);
-  expect(isComposing(press("Enter", { keyCode: 13 }))).toBe(false);
   expect(idOf(press("k", { metaKey: true, isComposing: true }), focus())).toBeNull();
   expect(idOf(press("k", { metaKey: true, keyCode: 229 }), focus())).toBeNull();
   expect(idOf(press("k", { metaKey: true }), focus())).toBe("everywhere");
@@ -75,6 +53,7 @@ test("a key pressed while composing text never resolves, however the browser rep
 
 test("a text field keeps the keys it types and edits with, and passes the rest on", () => {
   const text = focus({ field: "text" });
+  expect(fieldKeeps({ key: "ArrowLeft", alt: true }, text)).toBe(true);
   for (const typed of ["a", "/", " ", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
     expect(fieldKeeps({ key: typed }, text), typed).toBe(true);
   }

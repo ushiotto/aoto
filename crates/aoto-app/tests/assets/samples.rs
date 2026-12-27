@@ -274,6 +274,8 @@ fn an_outline_is_of_the_sound_that_is_loaded_now() {
     assert_eq!(answered.asset, asset);
     assert_eq!(answered.content, desk.content("kick.wav"));
     assert_eq!(answered.points, of(1));
+    // 無音から急に鳴り出す頭が 1 つ。エンジンが見つけたものと同じ。
+    assert_eq!((answered.onsets, answered.onsets_left_out), (vec![0], 0));
     assert_eq!(view.sequence, loaded.sequence);
     assert_eq!(*desk.app.document(), before);
     assert_eq!(desk.heard(), [] as [aoto_app::Document; 0]);
