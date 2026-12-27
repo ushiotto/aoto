@@ -750,7 +750,7 @@ button:disabled {
 .sample-state output {
   flex-basis: 100%;
   margin: 0;
-  line-height: 1.5;
+  line-height: 16px;
 }
 
 .sample-head button,
@@ -1126,7 +1126,7 @@ button:disabled {
 .wave-note {
   margin: 0;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 16px;
   color: var(--dim);
 }
 
@@ -2147,14 +2147,17 @@ body.mapping [data-map],
   display: contents;
 }
 
-/* 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。 */
+/*
+ * 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。行の高さは、割り切れる px: 下の欄の高さに端数があると、上の帯の
+ * 文字が半端な位置に来て、丸めが、その前の配置で変わる (同じ画面が、開くたびに違って見える。visual/layoutGuard.ts が見る)。
+ */
 .roll-empty {
   padding-top: 10px;
   overflow: hidden;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.6;
+  line-height: 19px;
 }
 
 .roll-bar {
