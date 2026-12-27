@@ -319,8 +319,12 @@ pub(crate) struct TrackMods {
 impl TrackMods {
     /// 確保する (制御側で呼ぶ)。
     pub(crate) fn of(track: &Track, rate: SampleRate) -> Self {
+        Self::from(&track.lfos, rate)
+    }
+
+    fn from(lfos: &[Lfo], rate: SampleRate) -> Self {
         let mut knobs: Vec<Knob> = Vec::new();
-        for lfo in &track.lfos {
+        for lfo in lfos {
             let wave = Wave::new(lfo, rate);
             for own in &lfo.targets {
                 let pull = (wave, f64::from(own.depth));
@@ -354,6 +358,26 @@ impl TrackMods {
     pub(crate) fn knob(&self, at: usize) -> Option<&Knob> {
         self.knobs.get(at)
     }
+}
+
+/// もとの値が `base` のつまみ `target` を、`lfos` が揺らした、曲の `at` での値。飛びをつなぐ前のもの。動かさなければ `None`。秒の速さの
+/// LFO は、再生を始めたところとして数える。画面の式を突き合わせる表 (`aoto-harness/tests/engine_tables.rs`) が使う。確保する。
+#[must_use]
+pub fn swung(
+    lfos: &[Lfo],
+    target: Automated,
+    base: f32,
+    at: Beats,
+    rate: SampleRate,
+) -> Option<f32> {
+    let mods = TrackMods::from(lfos, rate);
+    let knob = mods.knob(mods.find(target)?)?;
+    let now = Instant {
+        beat: at.ticks(),
+        played: 0,
+        step: 0,
+    };
+    Some(knob.swing(base, now))
 }
 
 #[cfg(test)]

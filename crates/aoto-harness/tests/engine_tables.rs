@@ -9,6 +9,8 @@
 //!   ごとの答え。画面の波形の区間 (`apps/desktop/src/logic/waveform.ts`) を、`waveform.test.ts` が突き合わせる。
 //! - `CLIP_REGIONS.ts` — オーディオクリップの、鳴り始め・区間・ループ・つなぎ方 (`Regions::of_clip`)、フェードの長さ (発音そのものから。
 //!   `clip_slopes`)、鳴らしきるのに要る拍 (`AudioClip::beats`)。画面の式は `apps/desktop/src/logic/clipWave.ts`。
+//! - `LFO_SWINGS.ts` — LFO が揺らした値 (`aoto_engine::swung`): 形・ずらし・種・量の足し算・目盛り・範囲の端。画面の帯と印の式
+//!   (`apps/desktop/src/logic/lfoWave.ts`) を、`lfoWave.test.ts` が突き合わせる。
 //! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
 //! - `WARP_TEMPOS.ts` — ワープのマーカーのあいだの、もとのテンポの範囲 (画面の式が読む)。
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
@@ -21,11 +23,12 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetSource, AudioClip, BandSwitch, ChainPart, Command, DeviceKind, DeviceSettings, EqSettings,
-    FrameSpan, Identity, ParamId, ParamValue, SampleMode, SampleRate, SamplerSettings, ScaleType,
-    Session, WarpMarker, WARP_TEMPOS,
+    AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
+    DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, SampleMode,
+    SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
+use aoto_engine::swung;
 use aoto_engine::voices::{clip_slopes, Join, Regions, EDGE_SECONDS, LONG_LOOP_SECONDS};
 use aoto_pcm::{Loader, Shelf};
 use serde_json::json;
@@ -822,6 +825,129 @@ fn at(frames: u64, place: f64) -> u64 {
     (frames as f64 * place).round() as u64
 }
 
+/// 曲の拍。値の飛ぶところ (周の頭と半分) は選ばない: 画面は、tick に丸めずに数える。
+const LFO_BEATS: [f64; 9] = [0.0, 0.21, 0.9, 1.37, 2.2, 3.1, 5.3, 97.77, 4_001.23];
+
+/// 先: `pan`、`volume_db`、`send`、デバイス 3 のパラメータの名前。
+fn automated(name: &str) -> Automated {
+    let target = match name {
+        "pan" | "volume_db" => json!({ "type": "track_mix", "param": name }),
+        "send" => json!({ "type": "send_level", "to": 7 }),
+        param => json!({ "type": "device_param", "device": 3, "param": param }),
+    };
+    serde_json::from_value(target).expect("a target")
+}
+
+/// LFO 1 つ。`targets` は、先と量。
+fn lfo(id: u32, shape: &str, beats: f64, (phase, seed): (f32, u32), pull: &[(&str, f32)]) -> Lfo {
+    let targets: Vec<serde_json::Value> = pull
+        .iter()
+        .map(|(target, depth)| {
+            let target = automated(target);
+            json!({ "target": target, "depth": depth })
+        })
+        .collect();
+    serde_json::from_value(json!({
+        "id": id, "shape": shape, "rate": { "beats": beats },
+        "phase": phase, "seed": seed, "targets": targets,
+    }))
+    .expect("an LFO")
+}
+
+/// 揺れを調べる 1 件: 先と、もとの値と、LFO。
+fn swings() -> Vec<(String, &'static str, f32, Vec<Lfo>)> {
+    const PAN: &str = "pan";
+    const VOLUME: &str = "volume_db";
+    const CUTOFF: &str = "cutoff_hz";
+    let mut rows = Vec::new();
+    for shape in [
+        "sine",
+        "triangle",
+        "saw_up",
+        "saw_down",
+        "square",
+        "sample_hold",
+    ] {
+        for (beats, phase, seed) in [(4.0, 0.0, 0), (2.0 / 3.0, 0.3, 7), (6.0, 1.0, u32::MAX)] {
+            rows.push((
+                format!("{shape} of {beats:.2} beats from {phase}"),
+                PAN,
+                0.1,
+                vec![lfo(1, shape, beats, (phase, seed), &[(PAN, 0.4)])],
+            ));
+        }
+    }
+    let two = |target, one, other| {
+        vec![
+            lfo(1, "sine", 4.0, (0.0, 0), &[(target, one)]),
+            lfo(
+                2,
+                "square",
+                3.0,
+                (0.1, 0),
+                &[(VOLUME, 0.9), (target, other)],
+            ),
+        ]
+    };
+    for (name, target, base, one, other) in [
+        ("two on a logarithmic knob", CUTOFF, 900.0, 0.2, -0.15),
+        ("past the top", CUTOFF, 15_000.0, 0.5, 0.5),
+        ("past the bottom", CUTOFF, 25.0, -0.5, 0.5),
+        ("two that cancel out in part", PAN, 0.0, 0.6, -0.6),
+        ("a send", "send", -12.0, 0.1, 0.3),
+        ("a depth of nothing", PAN, 0.5, 0.0, 0.0),
+    ] {
+        rows.push((name.to_owned(), target, base, two(target, one, other)));
+    }
+    // オフ: 範囲の外なので、動かない。
+    let cut = "crush_rate_hz";
+    rows.push(("off stays off".to_owned(), cut, 0.0, two(cut, 0.5, 0.5)));
+    // 四角は、量そのもの: 帯の端。
+    for (target, base) in [(PAN, -0.8), (VOLUME, -6.0), (CUTOFF, 440.0)] {
+        for depth in [-1.0, -0.3, 0.05, 1.0] {
+            rows.push((
+                format!("the edge {depth} of {target}"),
+                target,
+                base,
+                vec![lfo(1, "square", 256.0, (0.0, 0), &[(target, depth)])],
+            ));
+        }
+    }
+    rows
+}
+
+fn lfo_swings() -> String {
+    let rows: Vec<String> = swings()
+        .into_iter()
+        .map(|(name, target, base, lfos)| {
+            let target = automated(target);
+            let rate = SampleRate::new(48_000).expect("a rate");
+            let points: Vec<(f64, f32)> = LFO_BEATS
+                .iter()
+                .map(|beat| {
+                    let at = Beats::from_f64(*beat).expect("a beat");
+                    (
+                        *beat,
+                        swung(&lfos, target, base, at, rate).expect("a moved value"),
+                    )
+                })
+                .collect();
+            let row = json!({
+                "name": name, "target": target, "base": base, "lfos": lfos, "points": points,
+            });
+            format!("  {row},\n")
+        })
+        .collect();
+    format!(
+        "{}import type {{ Lfo }} from \"./Lfo\";\n\n\
+         /**\n * もとの値が `base` のつまみ `target` を、`lfos` が揺らした値: `points` は `[曲の拍, 値]`。エンジンの `lfo::swung` の答え。\n */\n\
+         export const LFO_SWINGS: readonly {{ readonly name: string; readonly target: Lfo[\"targets\"][number][\"target\"]; \
+         readonly base: number; readonly lfos: readonly Lfo[]; readonly points: readonly (readonly [number, number])[] }}[] = [\n{}];\n",
+        header(),
+        rows.concat()
+    )
+}
+
 fn header() -> &'static str {
     "// This file was generated by scripts/gen-types.sh (crates/aoto-harness/tests/engine_tables.rs). \
      Do not edit this file manually.\n"
@@ -835,6 +961,7 @@ fn export_bindings_engine_tables() {
         ("LATENCY_FRAMES.ts", latency_frames()),
         ("SAMPLE_REGIONS.ts", sample_regions()),
         ("CLIP_REGIONS.ts", clip_regions()),
+        ("LFO_SWINGS.ts", lfo_swings()),
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("SCALES.ts", scales()),

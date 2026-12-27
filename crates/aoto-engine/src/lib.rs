@@ -43,6 +43,7 @@ use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
 use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
+pub use lfo::swung;
 use lfo::SongClock;
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
