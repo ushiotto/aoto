@@ -23,7 +23,7 @@ export function ClipWave({ view, clip, asset, turning, prefix }: Props) {
     <WavePlot
       outline={useOutline(outlineOf(view, asset))}
       {...clipDrawing(audio, source, time)}
-      handles={clipHandles(audio, source)}
+      handles={clipHandles(audio, source, time.tempo)}
       textOf={(handle) => clipHandleText(handle, source)}
       notes={clipNotes(audio, source, time)}
       turning={turning}

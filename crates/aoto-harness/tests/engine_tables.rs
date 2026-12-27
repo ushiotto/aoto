@@ -365,13 +365,13 @@ fn source(frames: u64, sample_rate: u32) -> AssetSource {
     }
 }
 
-/// オーディオクリップの調べる件: ファイルの長さと、クリップ。
-fn clips() -> Vec<(u64, u32, AudioClip)> {
+/// オーディオクリップの調べる件: ファイルの長さとレート、クリップと、曲のテンポ。
+fn clips() -> Vec<(u64, u32, AudioClip, f64)> {
     let clip = |frames: u64, rate: u32, edit: &dyn Fn(&mut AudioClip)| {
         let asset = serde_json::from_value(json!(1)).expect("an id");
         let mut audio = AudioClip::whole(asset, &source(frames, rate));
         edit(&mut audio);
-        (frames, rate, audio)
+        (frames, rate, audio, 120.0)
     };
     let span = |start, end| FrameSpan { start, end };
     let mut clips = vec![
@@ -430,7 +430,36 @@ fn clips() -> Vec<(u64, u32, AudioClip)> {
             (it.transpose, it.fine) = (transpose, fine);
         }));
     }
+    // ワープ: 同じクリップを、入れて・切って、いくつものテンポで。テンポが音と同じもの (もとの速さで読む) もある。
+    let plain: Vec<_> = clips.iter().filter(|row| row.0 >= 1_000).cloned().collect();
+    for (index, (frames, rate, mut audio, _)) in plain.into_iter().enumerate() {
+        let own = [60.0, 97.3, 150.0][next(3) as usize];
+        // マーカー 2〜4 個。区間ごとのテンポは、`own` の 0.7〜1.4 倍。
+        let mut markers = vec![json!({ "frame": 0, "beat": 0.0 })];
+        let (parts, mut beat) = (1 + next(3), 0.0);
+        for part in 1..=u64::from(parts) {
+            let [from, to] = [part - 1, part].map(|part| frames * part / u64::from(parts));
+            let tempo = own * f64::from(700 + next(700)) / 1_000.0;
+            let tempo = if parts == 1 { own } else { tempo };
+            beat += (to - from) as f64 / f64::from(rate) * tempo / 60.0;
+            markers.push(json!({ "frame": to, "beat": beat }));
+        }
+        let warp = json!({ "enabled": index % 5 != 0, "mode": "beats", "markers": markers });
+        audio.warp = serde_json::from_value(warp).expect("a map in range");
+        let tempo = [own, 120.0, 60.0, 174.5, 31.0][next(5) as usize];
+        clips.push((frames, rate, audio, tempo));
+    }
     clips
+}
+
+/// 1 度だけ鳴るクリップが、鳴らしきる拍の半分で読んでいる、ファイルのフレーム。
+fn halfway(audio: &AudioClip, source: &AssetSource, tempo: f64) -> Option<f64> {
+    let half = audio.beats(source, tempo)? / 2.0;
+    let spans = audio.spans(source.frames)?;
+    let [start, end] = [spans.start, spans.region.end].map(|frame| frame as f64);
+    Some(audio.warped().map_or(f64::midpoint(start, end), |warp| {
+        warp.frame_at(warp.beat_at(start) + half)
+    }))
 }
 
 fn join_of(join: Join) -> serde_json::Value {
@@ -444,7 +473,7 @@ fn join_of(join: Join) -> serde_json::Value {
 fn clip_regions() -> String {
     let rows: Vec<String> = clips()
         .iter()
-        .map(|(frames, rate, audio)| {
+        .map(|(frames, rate, audio, tempo)| {
             let hz = SampleRate::new(*rate).expect("a rate in range");
             let found = Regions::of_clip(audio, *frames, hz);
             let played = found.map(|(_, regions)| [regions.start, regions.end]);
@@ -458,28 +487,30 @@ fn clip_regions() -> String {
             let source = source(*frames, *rate);
             let sample = shelf.insert(room, source.content, pcm).expect("room");
             format!(
-                "  {{ frames: {frames}, rate: {rate}, audio: {}, start: {}, played: {}, loop: {}, join: {}, slopes: {}, beats: {} }},\n",
+                "  {{ frames: {frames}, rate: {rate}, tempo: {tempo}, audio: {}, start: {}, played: {}, loop: {}, join: {}, slopes: {}, beats: {}, half: {} }},\n",
                 // 32-bit float のいちばん短い 10 進のまま。
                 serde_json::to_string(audio).expect("json"),
                 json!(found.map(|(start, _)| start)),
                 json!(played),
                 json!(looped),
                 json!(repeated.map(|repeated| join_of(repeated.join))),
-                json!(clip_slopes(audio, &sample, hz)),
-                json!(audio.beats(&source, 120.0)),
+                json!(clip_slopes(audio, &sample, hz, *tempo)),
+                json!(audio.beats(&source, *tempo)),
+                json!(halfway(audio, &source, *tempo)),
             )
         })
         .collect();
     format!(
         "{}import type {{ AudioClip }} from \"./AudioClip\";\n\n\
          /**\n * オーディオクリップの鳴り始め `start`、鳴らす区間 `played`、くり返す区間 `loop`、つなぎ方 `join` (SAMPLE_REGIONS と同じ書き方)、\n \
-         * 立ち上がりと終わりの消える部分の長さ `slopes` (ファイルのフレーム)、120 BPM で鳴らしきるのに要る拍 `beats`。\n \
+         * 立ち上がりと終わりの消える部分の長さ `slopes` (ファイルのフレーム)、テンポ `tempo` の曲で鳴らしきるのに要る拍 `beats` と、\n \
+         * その半分の拍で読んでいるファイルのフレーム `half`。\n \
          * 画面の式 (src/logic/clipWave.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
-         export const CLIP_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  \
+         export const CLIP_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  readonly tempo: number;\n  \
          readonly audio: AudioClip;\n  readonly start: number | null;\n  \
          readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
          readonly join: number | \"exact\" | \"dip\" | null;\n  \
-         readonly slopes: readonly [number, number] | null;\n  readonly beats: number | null;\n}}> = [\n{}];\n",
+         readonly slopes: readonly [number, number] | null;\n  readonly beats: number | null;\n  readonly half: number | null;\n}}> = [\n{}];\n",
         header(),
         rows.concat()
     )
