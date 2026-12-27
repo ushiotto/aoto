@@ -1,0 +1,131 @@
+import { expect, test } from "vitest";
+import { BREAK } from "../test/clipFixtures";
+import { present } from "../test/present";
+import { AT, MARKERS as M, warpSong } from "../test/warpFixtures";
+import type { Project, WarpMarker } from "../types";
+import { soundClipIn } from "./clips";
+import {
+  awaited,
+  chosenMarker,
+  flagsPath,
+  freeFrame,
+  liveMarker,
+  markerMarks,
+  markerReading,
+  markerRow,
+  moving,
+  neighbourMarker,
+  pickedMarker,
+  pressStrip,
+  type MarkerChoice,
+  type MarkerRow,
+} from "./warpMarkers";
+
+const rowOf = (markers: readonly WarpMarker[] = M, frames = 48_000) => ({
+  at: AT,
+  source: { ...BREAK.source, frames },
+  markers,
+});
+
+const audio = (now: Project) => present(soundClipIn(now, 51)).clip.audio;
+
+test("only a clip with warp on has a strip", () => {
+  const { source } = BREAK;
+  expect(markerRow(AT, source, audio(warpSong()))).toEqual({ at: AT, source, markers: M });
+  expect(markerRow(AT, source, audio(warpSong(M, false)))).toBeNull();
+  expect(markerRow(AT, source, audio(warpSong(null)))).toBeNull();
+});
+
+test("the choice stays only while its marker is certainly there: its frame and its beat", () => {
+  const row = rowOf();
+  const held = chosenMarker(row, M[1]);
+  expect(liveMarker(held, row)).toBe(held);
+  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.5 }, M[2]]))).toBeNull();
+  // 選んでいた点が消えて、拍が 2 倍になった: 同じ拍の点は、別の点。
+  expect(liveMarker(held, rowOf([M[0], { frame: 12_000, beat: 1 }, M[2]]))).toBeNull();
+  expect(liveMarker(held, null)).toBeNull();
+  expect(liveMarker(held, { ...row, at: { ...AT, clip: 52 } })).toBeNull();
+  expect(liveMarker(held, { ...row, at: { ...AT, sound: "70 b" } })).toBeNull();
+});
+
+test("after a move of its own the choice is where it was moved to, and nowhere else", () => {
+  const moved = { frame: 24_000, beat: 1.5 };
+  const held = moving(chosenMarker(rowOf(), M[1]), moved);
+  expect(liveMarker(held, rowOf())).toBe(held);
+  const arrived = rowOf([M[0], moved, M[2]]);
+  expect(liveMarker(held, arrived)).toEqual(chosenMarker(arrived, moved));
+  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.25 }, M[2]]))).toBeNull();
+});
+
+test("a marker past the end of the file cannot be chosen", () => {
+  const past = rowOf([
+    { frame: 60_000, beat: 0 },
+    { frame: 84_000, beat: 1 },
+  ]);
+  expect([neighbourMarker(null, past, 1), neighbourMarker(null, past, -1)]).toEqual([null, null]);
+  const held = chosenMarker(past, present(past.markers[0]));
+  expect([liveMarker(held, past), pickedMarker(held, past)]).toEqual([null, null]);
+  expect(markerMarks(past, null)).toEqual([]);
+  expect(freeFrame(past, null)).toBeNull();
+  const short = rowOf(M, 30_000);
+  expect(liveMarker(chosenMarker(short, M[2]), short)).toBeNull();
+});
+
+test("a marker that is on its way is chosen when it arrives", () => {
+  const waiting = awaited(rowOf(), 12_000);
+  expect(liveMarker(waiting, rowOf())).toBe(waiting);
+  expect(pickedMarker(waiting, rowOf())).toBeNull();
+  const arrived = rowOf([M[0], { frame: 12_000, beat: 0.5 }, M[1], M[2]]);
+  expect(pickedMarker(liveMarker(waiting, arrived), arrived)).toEqual({
+    index: 1,
+    marker: { frame: 12_000, beat: 0.5 },
+  });
+});
+
+/** 隣を選んだときの、番号 (0 始まり)。 */
+const go = (held: MarkerChoice | null, step: 1 | -1, row: MarkerRow) =>
+  pickedMarker(neighbourMarker(held, row, step), row)?.index;
+
+test("the neighbours are taken in order, stop at the ends, and leave out what is past the file", () => {
+  const from = (index: number, step: 1 | -1, row = rowOf()) =>
+    go(chosenMarker(row, present(row.markers[index])), step, row);
+  expect([go(null, 1, rowOf()), from(0, 1), from(2, 1)]).toEqual([0, 1, 2]);
+  expect([go(null, -1, rowOf()), from(2, -1), from(0, -1)]).toEqual([2, 1, 0]);
+  const short = rowOf(M, 30_000);
+  expect([go(null, -1, short), from(1, 1, short)]).toEqual([1, 1]);
+  expect(neighbourMarker(null, null, 1)).toBeNull();
+});
+
+test("the button adds in the middle of the next gap, while there is one", () => {
+  expect(freeFrame(rowOf(), null)).toBe(12_000);
+  expect(freeFrame(rowOf(), 1)).toBe(36_000);
+  expect(freeFrame(rowOf(), 2)).toBe(36_000);
+  expect(freeFrame(rowOf(M, 30_000), 1)).toBe(27_000);
+  expect(freeFrame(rowOf([M[0], { frame: 1, beat: 1 }]), 0)).toBeNull();
+});
+
+test("pressing the strip takes the nearest marker within 6 px, or a frame of the file", () => {
+  const box = { x: 100, width: 480 };
+  expect(pressStrip(rowOf(), 346, box)).toEqual({ marker: M[1] });
+  expect(pressStrip(rowOf(), 347, box)).toEqual({ frame: 24_700 });
+  const close = [M[0], { frame: 24_000, beat: 1 }, { frame: 24_500, beat: 1.1 }];
+  expect(pressStrip(rowOf(close), 344, box)).toEqual({ marker: close[2] });
+  expect(pressStrip(rowOf(), 60, box)).toEqual({ frame: 0 });
+  expect(pressStrip(rowOf(), 640, box)).toEqual({ frame: 48_000 });
+  expect(pressStrip(rowOf(), 300, { x: 0, width: 0 })).toBeNull();
+});
+
+test("the strip draws every marker in the file, and names those around the chosen one", () => {
+  expect(flagsPath(rowOf(M, 24_000))).toBe("M0.00 0v10M1000.00 0v10");
+  expect(markerMarks(rowOf(), 1)).toEqual([
+    { number: 1, chosen: false, left: "0%", label: "0 拍目、0 ms" },
+    { number: 2, chosen: true, left: "50%", label: "1 拍目、500 ms" },
+    { number: 3, chosen: false, left: "100%", label: "2 拍目、1 s" },
+  ]);
+  const many = rowOf(Array.from({ length: 1024 }, (_, at) => ({ frame: at * 40, beat: at / 8 })));
+  const marks = markerMarks(many, 1000);
+  expect(marks).toHaveLength(64);
+  expect(marks.find(({ chosen }) => chosen)?.number).toBe(1001);
+  expect(markerReading(rowOf(), null)).toBe("マーカー 3 個 (帯を押すと足す)");
+  expect(markerReading(rowOf(), { index: 1, marker: M[1] })).toBe("マーカー 2 / 3 · 音の 500 ms");
+});

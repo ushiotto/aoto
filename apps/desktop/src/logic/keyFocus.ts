@@ -12,6 +12,7 @@ import type { Area, Field, Focus, LocalOp } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
 import { LOCAL_OPS } from "./localOps";
 import { parseOwner, type Owner } from "./owner";
+import type { SeenMarker } from "./warpCommands";
 
 export const AREA_ATTRIBUTE = "data-key-area";
 const NOTE_ATTRIBUTE = "data-key-note";
@@ -105,7 +106,13 @@ export function fieldOf(path: readonly Seen[]): Field {
 }
 
 const isArea = (name: string | null): name is Declarable =>
-  name === "grid" || name === "roll" || name === "clip" || name === "lane" || name === "chain" || name === "dialog";
+  name === "grid" ||
+  name === "roll" ||
+  name === "clip" ||
+  name === "lane" ||
+  name === "warp" ||
+  name === "chain" ||
+  name === "dialog";
 
 /** つまみになりうる値のすべて。 */
 const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db", ...CLIP_KNOBS];
@@ -120,8 +127,12 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", () => void>> {
   /** Option を押した・放した (途中のドラッグが、移すと写すを替える)。操作ではないので、表には載らない。 */
   option?: (held: boolean) => void;
+  /** この部品の中で、キーが押された (変換中のものも)。操作ではないので、表には載らない。 */
+  pressed?: (key: string) => void;
   /** 選んでいるエンベロープの点。点を動かすキーは、これを動かす。 */
   picked?: () => PickedPoints | null;
+  /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
+  marker?: () => SeenMarker | null;
 }
 
 /** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
@@ -145,15 +156,20 @@ export interface KeyTargets {
   offered: (path: readonly string[], modal?: boolean) => LocalOp[];
   /** 宣言 `id` の部品が選んでいる点。 */
   pickedIn: (id: string | null) => PickedPoints | null;
+  /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
+  markerIn: (id: string | null) => SeenMarker | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
   interrupt: () => void;
   /** Option を押した・放した。聞いている部品すべてに知らせる。 */
   option: (held: boolean) => void;
+  /** `path` の上の部品に、押されたキーを知らせる。 */
+  pressed: (key: string, path: readonly string[]) => void;
 }
 
 export function createKeyTargets(): KeyTargets {
   /** 宣言した順 (新しいものが後ろ)。 */
   const declared: { id: string; handlers: () => LocalHandlers; role: TargetRole }[] = [];
+  const declaredAs = (id: string | null) => declared.find((entry) => entry.id === id)?.handlers();
   const handlerFor = (op: LocalOp, path: readonly string[], modal = false) => {
     const within = declared.filter((entry) => entry.role === "dialog" || !modal);
     const cancels = op === "cancel" ? within.filter((entry) => entry.handlers().cancel !== undefined) : [];
@@ -175,16 +191,16 @@ export function createKeyTargets(): KeyTargets {
     },
     handlerFor,
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
-    pickedIn: (id) =>
-      declared
-        .find((entry) => entry.id === id)
-        ?.handlers()
-        .picked?.() ?? null,
+    pickedIn: (id) => declaredAs(id)?.picked?.() ?? null,
+    markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
     },
     option(held) {
       for (const { handlers } of declared.slice()) handlers().option?.(held);
+    },
+    pressed(key, path) {
+      for (const id of path) declaredAs(id)?.pressed?.(key);
     },
   };
 }
@@ -201,7 +217,7 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
 export function focusOf(
   path: readonly Seen[],
   modal: boolean,
-  targets: Pick<KeyTargets, "offered" | "pickedIn">,
+  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn">,
 ): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
@@ -212,6 +228,7 @@ export function focusOf(
     owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),
+    marker: targets.markerIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };
 }

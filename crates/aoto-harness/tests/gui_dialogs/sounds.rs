@@ -91,14 +91,20 @@ impl Shelf {
         }
     }
 
-    /// `names` のフォルダを足して、調べ終わった。
-    fn scanned(mut self, names: &[&str]) -> Self {
+    /// `names` のフォルダを足した。まだ調べていない。
+    fn added(mut self, names: &[&str]) -> Self {
         for name in names {
             let add = self.add(name);
             run(&mut self.app, &add);
         }
-        run(&mut self.app, &SCAN);
         self
+    }
+
+    /// `names` のフォルダを足して、調べ終わった。
+    fn scanned(self, names: &[&str]) -> Self {
+        let mut shelf = self.added(names);
+        run(&mut shelf.app, &SCAN);
+        shelf
     }
 
     /// フォルダを調べている途中。
@@ -199,6 +205,12 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         (
             "map_sounds",
             Shelf::new("sounds-map").scanned(&["shared"]).script(&[]),
+        ),
+        (
+            "map_sounds_added",
+            Shelf::new("sounds-map-added")
+                .added(&["shared"])
+                .script(&[]),
         ),
     ]
 }

@@ -49,6 +49,8 @@ export interface SoundSearch {
   need: (rows: number) => void;
   /** フォルダの操作の答えにある、フォルダと索引の状態。 */
   heard: (report: SoundReport) => void;
+  /** 読んでいるページがあれば、その答えを待ってから `run` をする。終わるまで、次は読まない: 探すのと同じ列の仕事が、断られない。 */
+  between: <Done>(run: () => Promise<Done>) => Promise<Done>;
 }
 
 export function createSoundSearch({ send, after, blocked, changed }: SearchDeps): SoundSearch {
@@ -59,6 +61,8 @@ export function createSoundSearch({ send, after, blocked, changed }: SearchDeps)
   let fresh = false;
   let needed = 0;
   let asking = false;
+  /** ページの切れ目を待っているもの。 */
+  const turns: (() => void)[] = [];
 
   const show = (change: Partial<SoundList>) => {
     list = { ...list, ...change };
@@ -109,9 +113,16 @@ export function createSoundSearch({ send, after, blocked, changed }: SearchDeps)
     asking = true;
     fresh = false;
     const delivery = await send(searchRequest(words, first ? undefined : next), quiet);
-    asking = false;
     take(delivery, first, words);
-    await pump();
+    yieldTurn();
+  };
+
+  /** 切れ目を待っているものがあれば、それに譲る。なければ、続きを読む。 */
+  const yieldTurn = () => {
+    const turn = turns.shift();
+    asking = turn !== undefined;
+    if (turn === undefined) void pump();
+    else turn();
   };
 
   const ask = (words: string, quiet: boolean) => {
@@ -132,6 +143,18 @@ export function createSoundSearch({ send, after, blocked, changed }: SearchDeps)
     },
     heard: (report) => {
       show({ report });
+    },
+    between: async (run) => {
+      if (asking)
+        await new Promise<void>((resolve) => {
+          turns.push(resolve);
+        });
+      asking = true;
+      try {
+        return await run();
+      } finally {
+        yieldTurn();
+      }
     },
   };
 }

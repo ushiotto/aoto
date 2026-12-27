@@ -31,7 +31,7 @@ const seen = (tag: string, overrides: Partial<Seen> = {}): Seen => ({
   target: null,
   ...overrides,
 });
-const NONE = { offered: () => [], pickedIn: () => null };
+const NONE = { offered: () => [], pickedIn: () => null, markerIn: () => null };
 const fieldIn = (focused: Readable) => focusOf(seenFrom(focused), false, NONE).field;
 
 test("the attributes a part declares are read back from the focused element outwards", () => {
@@ -83,7 +83,7 @@ test("contenteditable is decided by the nearest element that says so, and covers
 test("the area is the nearest declared one; outside any, it is global", () => {
   const roll = element("section", keyArea("roll"), element("div", keyArea("grid")));
   const noteButton = element("button", keyNote(100), roll);
-  const none = { owner: null, params: [], picked: null, local: [] };
+  const none = { owner: null, params: [], picked: null, marker: null, local: [] };
   expect(focusOf(seenFrom(noteButton), false, NONE)).toEqual({ area: "roll", field: "button", note: 100, ...none });
   expect(focusOf(seenFrom(element("body")), false, NONE)).toEqual({
     area: "global",
@@ -213,4 +213,12 @@ test("interrupting tells every declared part that a dialog came up, and only tho
   targets.interrupt();
   expect(cancel).not.toHaveBeenCalled();
   expect(interrupted).toHaveBeenCalledTimes(1);
+});
+
+test("a key is told only to the parts the focus is in", () => {
+  const targets = createKeyTargets();
+  const heard = { field: vi.fn<(key: string) => void>(), elsewhere: vi.fn<(key: string) => void>() };
+  for (const [id, pressed] of Object.entries(heard)) targets.declare(id, () => ({ pressed }));
+  targets.pressed("Escape", ["field", "gone"]);
+  expect([heard.field.mock.calls, heard.elsewhere.mock.calls]).toEqual([[["Escape"]], []]);
 });

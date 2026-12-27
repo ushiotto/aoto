@@ -3,6 +3,7 @@
 import type { Project } from "../types";
 import { laneNow, type Lane } from "./lane";
 import { samePoints, shownCount, type Points, type PointSpan } from "./lanePoints";
+import type { SeenMarker } from "./warpCommands";
 
 /**
  * 選んでいるあいだに、自分の操作が並びを変えてきた跡。どの姿でも、同じ番号は同じ点を指す (点は隣を越えず、増えも減りもしない)。
@@ -77,4 +78,12 @@ export class PickedPoints implements PointSpan {
   becomes(points: Points): void {
     this.#trail.add(points);
   }
+}
+
+/** フォーカスのある部品の中で、選んでいるもの。どれも、なければ null。 */
+export interface Chosen {
+  /** エンベロープの欄の点。 */
+  picked?: PickedPoints | null;
+  /** ワープの帯のマーカー。 */
+  marker?: SeenMarker | null;
 }

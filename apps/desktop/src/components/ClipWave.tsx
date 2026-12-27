@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import { outlineOf, useOutline } from "../hooks/useOutline";
 import type { Turning } from "../hooks/useTurn";
 import type { SoundClip } from "../logic/clips";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes } from "../logic/clipWave";
+import { beatLines } from "../logic/warp";
 import type { Asset, View } from "../types";
 import { WavePlot } from "./WavePlot";
 
@@ -12,10 +14,12 @@ interface Props {
   turning: Turning;
   /** 読み上げの名前の頭 (どのトラックの、どのクリップか)。 */
   prefix: string;
+  /** 波形のすぐ上に、同じ幅で並べるもの。 */
+  above?: ReactNode;
 }
 
 /** オーディオクリップの音の波形と、区間・始まり・ループ・フェードのハンドル。 */
-export function ClipWave({ view, clip, asset, turning, prefix }: Props) {
+export function ClipWave({ view, clip, asset, turning, prefix, above }: Props) {
   const { audio } = clip;
   const { source } = asset;
   const time = { length: clip.length_beats, tempo: view.project.tempo };
@@ -23,8 +27,10 @@ export function ClipWave({ view, clip, asset, turning, prefix }: Props) {
     <WavePlot
       outline={useOutline(outlineOf(view, asset))}
       {...clipDrawing(audio, source, time)}
-      handles={clipHandles(audio, source)}
+      handles={clipHandles(audio, source, time.tempo)}
       textOf={(handle) => clipHandleText(handle, source)}
+      beats={beatLines(audio, source, view.project.transport.time_signature)}
+      above={above}
       notes={clipNotes(audio, source, time)}
       turning={turning}
       prefix={prefix}

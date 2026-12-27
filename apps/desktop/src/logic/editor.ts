@@ -1,7 +1,7 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
 import type { Request, View } from "../types";
-import { commandsOf, isFromNow, withinOf, type Action } from "./action";
+import { commandsOf, isFromNow, told, withinOf, type Action } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { commandsNow, EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
@@ -59,6 +59,14 @@ function heardAs(view: View, request: Request | undefined, key: string | undefin
   if (!isOwnLine(request, key)) return { kind: "foreign", view };
   return { kind: "delivered", edit: null, delivery: { sent: true, request, outcome: { ok: true, view }, dropped: 0 } };
 }
+
+/** 答えを画面に出してから、待っているところ (打った欄、足した点) に、行く末を知らせる。 */
+const answeredTo =
+  (action: Action, show: Show): Show =>
+  (delivery) => {
+    show(delivery);
+    if ("alone" in action) told(action, delivery.sent && delivery.outcome.ok);
+  };
 
 export function createEditor({ outbox, now, changed }: Wiring): Editor {
   let hand = EMPTY_HAND;
@@ -136,12 +144,13 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
         void post(view, apply({ kind: "set", ...setting }), show);
         return;
       }
+      const alone = "alone" in action;
+      const answered = answeredTo(action, show);
       const [first] = commands;
       if (first === undefined) {
-        void operate(view, reconsidered(view, action, gesture, now()), show);
+        void operate(view, reconsidered(view, action, gesture, now()), answered);
         return;
       }
-      const alone = "alone" in action;
       gesture = alone ? endGesture(gesture) : nextGesture(gesture, first, believedOf(view), now(), withinOf(action));
       const key = alone ? undefined : gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
@@ -155,9 +164,8 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
         return touchedOnce(request, base, pressed, latest);
       };
       void operate(view, build, (delivery) => {
-        show(delivery);
+        answered(delivery);
         if (broken && "changed" in action) action.changed();
-        if (alone && !(delivery.sent && delivery.outcome.ok)) action.refused?.();
       });
     },
     turn(view, event, show) {

@@ -1,7 +1,7 @@
 // オーディオクリップの操作が当てにしているもの: 見ていたクリップが、見ていた音声ファイルの同じ中身を鳴らしている。
 import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
-import { clip, note, project, track, view } from "../test/fixtures";
+import { clip, note, project, track, transport, view } from "../test/fixtures";
 import type { Asset, Project } from "../types";
 import type { SentCommand } from "./action";
 import { checkedRequest } from "./premise";
@@ -17,6 +17,9 @@ const EDITS: SentCommand[] = [
   { type: "clip_set_loop", ...at, start: 1, end: 2 },
   { type: "clip_set_loop_enabled", ...at, enabled: true },
   { type: "clip_set_sound", ...at, param: "gain_db", value: 0 },
+  { type: "clip_set_warp", ...at, enabled: true },
+  { type: "clip_set_warp_bars", ...at, bars: 2 },
+  { type: "warp_marker_add", ...at, frame: 1, beat: null },
 ];
 const PLACE: SentCommand = {
   type: "clip_set_audio",
@@ -42,6 +45,28 @@ test("an edit of an audio clip goes only to the clip and the sound that were see
   for (const command of EDITS) {
     expect(sent(SEEN, command), command.type).toBe(true);
     for (const [name, now] of gone) expect(sent(now, command), `${command.type}: ${name}`).toBe(false);
+  }
+});
+
+test("the bars are of the region and in the signature that were seen; other warp edits do not care", () => {
+  const seen = audioClip({ id: 51 });
+  const bars: SentCommand = { type: "clip_set_warp_bars", ...at, bars: 2 };
+  const tempo: SentCommand = { type: "clip_set_warp_tempo", ...at, bpm: 174 };
+  const regions = [
+    { start: 1, end: 48_000 },
+    { start: 0, end: 47_999 },
+  ];
+  const moved = regions.map((region) => song({ ...seen, audio: { ...seen.audio, region } }));
+  const signatures = [
+    { numerator: 3, denominator: 4 },
+    { numerator: 4, denominator: 8 },
+  ];
+  const metered = signatures.map((signature) =>
+    project({ tracks: SEEN.tracks, assets: [BREAK], transport: transport({ time_signature: signature }) }),
+  );
+  for (const now of [...moved, ...metered]) {
+    expect(sent(now, bars)).toBe(false);
+    expect(sent(now, tempo)).toBe(true);
   }
 });
 

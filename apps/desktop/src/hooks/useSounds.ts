@@ -39,6 +39,8 @@ interface Wiring extends Pick<DocumentSession, "send" | "after"> {
   sounded: number;
 }
 
+const now = <Done>(run: () => Promise<Done>) => run();
+
 export function useSounds({ send, after, job, sounded }: Wiring): SoundActions {
   const [list, setList] = useState(NO_SOUNDS);
   const [typed, setTyped] = useState("");
@@ -77,8 +79,8 @@ export function useSounds({ send, after, job, sounded }: Wiring): SoundActions {
       return report !== undefined;
     };
     /** 並んでいる音が変わる操作。通らなくても、変わっているかもしれない。 */
-    const change = async (request: OutsideRequest) => {
-      await act(request);
+    const change = async (request: OutsideRequest, during = now) => {
+      await during(() => act(request));
       pages.again();
     };
     return {
@@ -95,7 +97,7 @@ export function useSounds({ send, after, job, sounded }: Wiring): SoundActions {
         }
       },
       remove: (path: string) => {
-        void change(removeFolder(path));
+        void change(removeFolder(path), pages.between);
       },
       scan: () => {
         setActing(true);

@@ -7,7 +7,8 @@ import type { AssetSource, AudioClip, FrameSpan } from "../types";
 import type { ClipKnob } from "./chain";
 import { showParam } from "./paramValue";
 import { secondsOf, secondsText } from "./sampler";
-import { joinLoop, joinNote, outlinePath, type Join, type Stretch, type WaveHandle } from "./waveform";
+import { beatMap, ownMap, type BeatMap } from "./warp";
+import { asPlace, joinLoop, joinNote, outlinePath, type Join, type Stretch, type WaveHandle } from "./waveform";
 
 type Frames = readonly [start: number, end: number];
 type Points = Parameters<typeof outlinePath>[0];
@@ -36,12 +37,8 @@ function within({ start, end }: FrameSpan, [low, high]: Frames): Frames | null {
   return from < to ? [from, to] : null;
 }
 
-/** 1 秒に読むフレーム数 (高さを変えると、変わる)。 */
-const paceOf = ({ transpose, fine }: AudioClip, { sample_rate: rate }: AssetSource): number =>
-  rate * 2 ** ((transpose + fine / 100) / 12);
-
-/** `source` のファイルで、実際に鳴るところ。区間がファイルの外なら null (何も鳴らない)。 */
-export function clipRegions(audio: AudioClip, source: AssetSource): ClipRegions | null {
+/** `source` のファイルで、`tempo` の曲で実際に鳴るところ。区間がファイルの外なら null (何も鳴らない)。 */
+export function clipRegions(audio: AudioClip, source: AssetSource, tempo: number): ClipRegions | null {
   const played = within(audio.region, [0, source.frames]);
   if (played === null) return null;
   const [from, to] = played;
@@ -49,20 +46,39 @@ export function clipRegions(audio: AudioClip, source: AssetSource): ClipRegions 
   const span = audio.looping ? within(audio.loop_span, played) : null;
   const loop = start < (span?.[1] ?? 0) ? span : null;
   const join = loop && joinLoop(audio.loop_fade_ms, loop[1] - loop[0], loop[0] - from, source.sample_rate);
-  const pace = paceOf(audio, source);
+  // フェードは、鳴る時間。そのあいだに読むファイルの長さは、ワープで変わる。
+  const map = clipMap(audio, source, tempo, loop);
+  const beats = (seconds: number) => (seconds * tempo) / 60;
   /** 鳴り始めから、区間の終わりまで。 */
-  const length = to - start;
-  const rise = (audio.fade_in_ms / 1000) * pace;
-  const edge = Math.min(SAMPLE_JOIN.edge * pace, length * EDGE_SHARE);
-  const fall = Math.max(edge, Math.min((audio.fade_out_ms / 1000) * pace, length));
-  return { played, start, loop, join, rise: loop === null ? Math.min(rise, length) : rise, fall };
+  const length = map.beatAt(to) - map.beatAt(start);
+  const rise = beats(audio.fade_in_ms / 1000);
+  const edge = Math.min(beats(SAMPLE_JOIN.edge), length * EDGE_SHARE);
+  const fall = Math.max(edge, Math.min(beats(audio.fade_out_ms / 1000), length));
+  return {
+    played,
+    start,
+    loop,
+    join,
+    rise: map.frameAt(map.beatAt(start) + (loop === null ? Math.min(rise, length) : rise)) - start,
+    fall: to - map.frameAt(map.beatAt(to) - fall),
+  };
+}
+
+/** 波形 1 周として鳴る、短いループか。 */
+const isTone = (loop: Frames | null, { sample_rate: rate }: AssetSource): boolean =>
+  loop !== null && loop[1] - loop[0] < SAMPLE_JOIN.long_loop * rate;
+
+/** 波形 1 周として鳴る短いループは、ワープを入れても伸び縮みしない (エンジンの `Patch::of_clip`): 周の長さが、音の高さなので。 */
+function clipMap(audio: AudioClip, source: AssetSource, tempo: number, loop: Frames | null): BeatMap {
+  return (isTone(loop, source) ? ownMap : beatMap)(audio, source, tempo);
 }
 
 /** 頭から 1 度鳴らしきるのに要る拍。くり返すか、何も鳴らなければ null (Rust の `AudioClip::beats`)。 */
 export function clipTime(audio: AudioClip, source: AssetSource, tempo: number): number | null {
-  const regions = clipRegions(audio, source);
+  const regions = clipRegions(audio, source, tempo);
   if (regions?.loop !== null) return null;
-  return ((regions.played[1] - regions.start) / paceOf(audio, source)) * (tempo / 60);
+  const { beatAt } = beatMap(audio, source, tempo);
+  return beatAt(regions.played[1]) - beatAt(regions.start);
 }
 
 /** クリップの長さ (拍) と、いまのテンポ。 */
@@ -87,16 +103,14 @@ export interface ClipDrawing {
 
 /** 波形に重ねて描くもの (ファイルの長さを 1 とする)。 */
 export function clipDrawing(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime): ClipDrawing {
-  const regions = clipRegions(audio, source);
+  const regions = clipRegions(audio, source, tempo);
   if (regions === null) return { played: null, loop: null, fades: [], cut: null };
   const { played, start, loop, join, rise, fall } = regions;
   const span = (from: number, to: number): Stretch => ({ from: from / source.frames, to: to / source.frames });
   const last = (loop ?? played)[1];
   const needed = clipTime(audio, source, tempo);
-  const cut =
-    needed !== null && needed > length + BEAT_SLACK
-      ? (start + (length * 60 * paceOf(audio, source)) / tempo) / source.frames
-      : null;
+  const { beatAt, frameAt } = beatMap(audio, source, tempo);
+  const cut = needed !== null && needed > length + BEAT_SLACK ? frameAt(beatAt(start) + length) / source.frames : null;
   return {
     played: span(...played),
     loop: loop && span(...loop),
@@ -111,7 +125,7 @@ export function clipDrawing(audio: AudioClip, source: AssetSource, { length, tem
 
 /** 設定のとおりには鳴らないところと、直し方。 */
 export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime): string[] {
-  const regions = clipRegions(audio, source);
+  const regions = clipRegions(audio, source, tempo);
   if (regions === null)
     return [
       "鳴らす区間が、いまのファイルの終わりより後ろにあるので、鳴りません。区間の終点と始点を、置き直してください",
@@ -124,6 +138,9 @@ export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo
       ? ["ループが、鳴り始めより前か、区間の外にあるので、くり返しません"]
       : []),
     ...(joined === null ? [] : [joined]),
+    ...(audio.warp?.enabled === true && isTone(regions.loop, source)
+      ? ["ループが 50 ms より短く、くり返しが音の高さになるので、ワープは効きません"]
+      : []),
     ...(needed !== null && needed > length + BEAT_SLACK
       ? [`クリップの長さ ${length} 拍で切れます。終わりまで鳴らすには、${Math.ceil(needed * 100) / 100} 拍要ります`]
       : []),
@@ -136,17 +153,17 @@ export interface ClipHandle extends WaveHandle {
 }
 
 /** いま動かせるハンドル: 効くものだけ。 */
-export function clipHandles(audio: AudioClip, source: AssetSource): ClipHandle[] {
+export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number): ClipHandle[] {
   const { frames } = source;
   /** 置いた場所。短いファイルに差し替わって外へ出たものは、右端に見せる。 */
   const place = (param: ClipKnob, frame: number) => ({
     param,
     at: Math.min(1, frame / frames),
     value: frame / frames,
-    pull: 1,
+    pull: asPlace,
   });
   const { region, loop_span: span } = audio;
-  const regions = clipRegions(audio, source);
+  const regions = clipRegions(audio, source, tempo);
   const edges: ClipHandle[] = [
     { ...place("clip_region_start", region.start), name: "区間の始点", mark: "[", kind: "start" },
     { ...place("clip_region_end", region.end), name: "区間の終点", mark: "]", kind: "end" },
@@ -159,24 +176,28 @@ export function clipHandles(audio: AudioClip, source: AssetSource): ClipHandle[]
   ];
   const last = (loop ?? played)[1];
   // つまみ 1 本ぶんは 1 秒。端のフェードは鳴る時間、クロスフェードはファイルの中の時間。
-  const heard = frames / paceOf(audio, source);
+  // ワープで速さが場所ごとに違うので、動いた先までを、マーカーをまたいで、対応から求める。
+  const { beatAt } = clipMap(audio, source, tempo, loop);
+  /** `frame` から、枠の幅の `share` だけ右までの、鳴る時間 (秒)。 */
+  const heard = (frame: number, share: number) => ((beatAt(frame + share * frames) - beatAt(frame)) * 60) / tempo;
+  const [risen, falling] = [Math.min(last, start + rise), audio.fade_out_ms > 0 ? last - fall : last];
   const fadeIn: ClipHandle = {
     param: "clip_fade_in_ms",
     name: "フェードイン",
     mark: "/",
     kind: "fade-in",
-    at: Math.min(last, start + rise) / frames,
+    at: risen / frames,
     value: audio.fade_in_ms,
-    pull: heard,
+    pull: (share) => heard(risen, share),
   };
   const fadeOut: ClipHandle = {
     param: "clip_fade_out_ms",
     name: "フェードアウト",
     mark: "\\",
     kind: "fade-out",
-    at: (audio.fade_out_ms > 0 ? last - fall : last) / frames,
+    at: falling / frames,
     value: audio.fade_out_ms,
-    pull: -heard,
+    pull: (share) => -heard(falling, share),
   };
   const crossfade: ClipHandle = {
     param: "clip_loop_fade_ms",
@@ -185,7 +206,7 @@ export function clipHandles(audio: AudioClip, source: AssetSource): ClipHandle[]
     kind: "fade",
     at: (last - (join?.overlap ?? 0)) / frames,
     value: audio.loop_fade_ms,
-    pull: -secondsOf(source),
+    pull: (share) => -share * secondsOf(source),
   };
   return [
     ...edges,

@@ -37,7 +37,7 @@ const survey = (id: string, state: Script, dialogs: keyof typeof DIALOG_SCRIPTS,
 });
 
 export const soundSurveys = (state: Script): Survey[] => [
-  survey("sounds", state, "map_sounds", `[aria-label=音を探す] .presets :is(${CONTROLS})`),
-  survey("sounds-first", state, "sounds_first", "[data-operation=sound_folder_add]"),
+  survey("sounds", state, "map_sounds", `section[aria-label=音を探す] :is(${CONTROLS})`),
+  survey("sounds-added", state, "map_sounds_added", "[data-operation=sound_scan]"),
   survey("sounds-unread", state, "sounds_unread", "[data-operation=sound_retry]"),
 ];

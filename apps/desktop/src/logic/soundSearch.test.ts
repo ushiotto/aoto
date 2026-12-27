@@ -1,100 +1,6 @@
-// 見つけた音を 1 ページずつ読む手順を、索引が変わるアプリ役と比べる。
+// 見つけた音を 1 ページずつ読む手順。相手は src/test/soundBench.ts。
 import { expect, test } from "vitest";
-import { view } from "../test/fixtures";
-import type { FailureKind, SoundEntry, SoundReport } from "../types";
-import type { Delivery } from "./outbox";
-import type { OutsideRequest } from "./request";
-import { createSoundSearch, NO_SOUNDS, type SoundList } from "./soundSearch";
-
-const LIMIT = 500;
-type Search = Extract<OutsideRequest, { op: "sound_search" }>;
-
-const entry = (name: string): SoundEntry => ({ path: `/s/${name}`, folder: "/s", seen: name, bytes: 1 });
-const names = (list: SoundList) => list.sounds.map(({ seen }) => seen);
-const many = (count: number, of: string) => Array.from({ length: count }, (_, at) => `${of} ${String(at)}`);
-const report = (page?: SoundReport["page"]): SoundReport => ({
-  folders: [{ path: "/s", state: "scanned" }],
-  index: { state: "ready", sounds: 1 },
-  ...(page && { page }),
-});
-
-/** 届いた答えの続き (約束の連なり) を、終わりまで進める。 */
-const settle = async (left = 10): Promise<void> => {
-  await Promise.resolve();
-  if (left > 0) await settle(left - 1);
-};
-
-/** 索引 1 つを持つアプリ役。答えは、`answer` を呼ぶまで届かない。 */
-function bench(start: readonly string[]) {
-  let index = start;
-  let version = 0;
-  let list = NO_SOUNDS;
-  const state: { blocked: boolean; fails: FailureKind | null } = { blocked: false, fails: null };
-  const asked: { request: Search; quiet: boolean; resolve: (delivery: Delivery) => void }[] = [];
-  const log: Search[] = [];
-  const timers = new Set<() => void>();
-  const search = createSoundSearch({
-    send: (request, quiet) =>
-      new Promise((resolve) => {
-        if (request.op !== "sound_search") throw new Error(request.op);
-        log.push(request);
-        asked.push({ request, quiet, resolve });
-      }),
-    after: (_, run) => {
-      timers.add(run);
-      return () => {
-        timers.delete(run);
-      };
-    },
-    blocked: () => state.blocked,
-    changed: (changed) => {
-      list = changed;
-    },
-  });
-  const outcomeOf = ({ words = "", after }: Search): Extract<Delivery, { sent: true }>["outcome"] => {
-    if (state.fails !== null) return { ok: false, refusal: { kind: state.fails, message: "no" } };
-    const [from = 0, of = version] = (after ?? "").split("-").filter(Boolean).map(Number);
-    if (of !== version) return { ok: false, refusal: { kind: "stale", message: "changed" } };
-    const found = index.filter((name) => name.includes(words));
-    const end = from + LIMIT;
-    const more = end < found.length ? { next: `${String(end)}-${String(version)}` } : {};
-    const page = { sounds: found.slice(from, end).map((name) => entry(name)), matched: found.length, ...more };
-    return { ok: true, view: view({ sounds: report(page) }) };
-  };
-  /** 待っている依頼 1 つに答える。 */
-  const answer = async () => {
-    expect(asked.length, "1 度に頼むのは 1 つ").toBe(1);
-    const one = asked.shift();
-    one?.resolve({ sent: true, request: one.request, outcome: outcomeOf(one.request), dropped: 0 });
-    await settle();
-  };
-  const answerAll = async (): Promise<void> => {
-    if (asked.length === 0) return;
-    await answer();
-    await answerAll();
-  };
-  const tick = async () => {
-    const due = [...timers];
-    timers.clear();
-    for (const run of due) run();
-    await settle();
-  };
-  return {
-    search,
-    state,
-    asked,
-    log,
-    timers,
-    answer,
-    answerAll,
-    tick,
-    list: () => list,
-    becomes(next: readonly string[]) {
-      index = next;
-      version += 1;
-    },
-  };
-}
+import { bench, many, names, settle } from "../test/soundBench";
 
 test("only the pages that are looked at are read, one after another", async () => {
   const app = bench(many(1800, "kick"));
@@ -205,6 +111,29 @@ test("a search that failed says why, keeps the list, and reads no more until ask
   await app.answerAll();
   expect(app.list()).toMatchObject({ unread: null, matched: 1200 });
   expect(app.list().sounds.length).toBe(1200);
+});
+
+test("a job of the same lane takes its turn between two pages, and the reading goes on after it", async () => {
+  const app = bench(many(1800, "kick"));
+  const steps: string[] = [];
+  app.search.need(1800);
+  app.search.ask("");
+  const [begun, second] = ["first", "second"].map((name) =>
+    app.search.between(() => {
+      steps.push(`${name} after ${String(app.log.length)}`);
+      return Promise.resolve(name);
+    }),
+  );
+  expect(steps, "読んでいるページを待つ").toEqual([]);
+  await app.answer();
+  expect([await begun, await second]).toEqual(["first", "second"]);
+  expect(steps).toEqual(["first after 1", "second after 1"]);
+  await settle();
+  await app.answerAll();
+  expect(app.list().sounds.length).toBe(1800);
+  await expect(app.search.between(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
+  app.search.again();
+  expect(app.asked).toHaveLength(1);
 });
 
 test("what a folder request answered is shown, and leaves the sounds as they are", async () => {

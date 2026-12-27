@@ -30,6 +30,8 @@ export interface Shot {
   chain?: { track: string; device: string };
   /** そのあと、開いているクリップのエンベロープの欄を開く。`target` は先の名前、`point` は選ぶ点 (1 始まり)。何も送らない。 */
   lane?: { target: string; point?: number };
+  /** そのあと、開いているクリップの、この番号 (1 始まり) のワープのマーカーを選ぶ。何も送らない。 */
+  marker?: number;
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */

@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { DOCUMENT, open, showLane, takeReceived } from "./app";
+import { DOCUMENT, open, showLane, showMarker, takeReceived } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -140,6 +140,7 @@ for (const shot of SHOTS) {
       expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
     if (shot.lane) await showLane(page, shot.lane);
+    if (shot.marker !== undefined) await showMarker(page, shot.marker);
     if (shot.saveAs) {
       await page.getByRole("button", { name: "Save As", exact: true }).click();
       // 保存先は場所を書いて送り、見ていた文書と revision を添える (この状態では、まだ何も編集していない)。

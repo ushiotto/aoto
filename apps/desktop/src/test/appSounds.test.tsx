@@ -8,6 +8,7 @@ import { settled } from "./chainHarness";
 import { button, press } from "./screenSteps";
 import {
   DRUMS,
+  holdSearch,
   indexedShelf,
   listed,
   LOOPS,
@@ -92,6 +93,24 @@ test("the sounds of a removed folder leave the list", async () => {
   expect(soundRequests().slice(1)).toEqual([{ op: "sound_folder_remove", path: DRUMS }, SEARCH]);
   expect(listed()).toEqual(["Amen.wav"]);
   expect(panel()?.contains(document.activeElement)).toBe(true);
+});
+
+test("a folder removed while a page is being read waits for that page", async () => {
+  await renderApp();
+  await openSounds();
+  const deliver = holdSearch();
+  await typeWords("kick");
+  await press("Drums を、探すフォルダから外す");
+  await settled();
+  expect(soundRequests().at(-1)).toMatchObject({ op: "sound_search", words: "kick" });
+  deliver();
+  await settled();
+  expect(
+    soundRequests()
+      .slice(2)
+      .map(({ op }) => op),
+  ).toEqual(["sound_folder_remove", "sound_search"]);
+  expect(listed()).toEqual([]);
 });
 
 test("typing searches, and the line below is the same search in the CLI", async () => {
