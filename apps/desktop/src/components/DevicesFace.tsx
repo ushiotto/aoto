@@ -3,9 +3,10 @@ import { usePresetAim } from "../hooks/usePresetAim";
 import type { PresetActions } from "../hooks/usePresets";
 import type { DeviceId } from "../types";
 import { ChainFace } from "./ChainFace";
+import { LfoStrip } from "./LfoStrip";
 import { PresetPicker } from "./PresetPicker";
 
-interface Props extends Omit<ComponentProps<typeof ChainFace>, "root" | "start" | "browse"> {
+interface Props extends Omit<ComponentProps<typeof ChainFace>, "root" | "start" | "browse" | "children"> {
   presets: PresetActions;
 }
 
@@ -15,6 +16,8 @@ export function DevicesFace({ presets, ...chain }: Props) {
   const { browsing, browse, close, root } = usePresetAim(host, presets);
   /** 欄を閉じたあとに、開いておくデバイス (当てたもの)。 */
   const [start, setStart] = useState<DeviceId | null>(null);
+  // マスターには、LFO はない。
+  const track = view.project.tracks.find(({ id }) => id === host.id);
   if (browsing === null)
     return (
       <ChainFace
@@ -25,7 +28,9 @@ export function DevicesFace({ presets, ...chain }: Props) {
           setStart(device);
           browse(device);
         }}
-      />
+      >
+        {track && <LfoStrip view={view} track={track} run={chain.run} />}
+      </ChainFace>
     );
   return (
     <PresetPicker

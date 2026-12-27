@@ -37,25 +37,25 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
+  lfo: { selector: ".lfo-target [role=slider]", gesture: "LFO の量か始まりのつまみにフォーカスを置いて押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
-/** 欄を開かないと押せないキーの場所。 */
-type OwnPanel = "chain" | "lane" | "clip" | "warp";
-const isOwnPanel = (area: Area): area is OwnPanel =>
-  area === "chain" || area === "lane" || area === "clip" || area === "warp";
+/** 欄を開いて、別に調べる場所。 */
+const OWN = ["chain", "lane", "clip", "warp", "lfo"] as const;
+type Own = (typeof OWN)[number];
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
  * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
- * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts。
+ * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、LFO のつまみのキー (`lfo`) は visual/mapLfo.ts。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
-export function keyRows(where: OwnPanel | "elsewhere"): (Control & Gesture)[] {
+export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
     (operation) => {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
-      if (area === undefined || (isOwnPanel(area) ? area : "elsewhere") !== where) return [];
+      if (area === undefined || (OWN.find((own) => own === area) ?? "elsewhere") !== where) return [];
       const { selector, gesture } = FOCUS[area];
       const first = FIRST[operation.id];
       return [

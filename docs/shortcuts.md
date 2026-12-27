@@ -47,6 +47,9 @@
 | 選んだワープのマーカーを消す | ⌫ / ⌦ | ワープのマーカーの帯 | `aoto --live warp-marker-remove` |
 | 次のワープのマーカーを選ぶ | ⌘→ | ワープのマーカーの帯 | — |
 | 前のワープのマーカーを選ぶ | ⌘← | ワープのマーカーの帯 | — |
+| LFO の量か始まりを 5 % 動かす | ← / → / ↑ / ↓ | LFO のつまみ | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
+| LFO の量か始まりを 1 % 動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | LFO のつまみ | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
+| フォーカスのある LFO の先を外す | ⌫ / ⌦ | LFO のつまみ | `aoto --live lfo-clear-target` |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -111,6 +114,16 @@
 | ワープのマーカーを、音の中で動かす (打音の頭に合う。⌘ で合わせない) | — | マーカーの帯で選び、← → | `aoto --live warp-marker-move` |
 | 選んだワープのマーカーの拍を打ち込む | — | マーカーの帯で選び、Enter か F2 | `aoto --live warp-marker-move` |
 | 選んだワープのマーカーを、ボタンで消す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-remove` |
+| LFO を足す (1 小節のサイン) | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-add` |
+| LFO を消す | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
+| LFO の形を選ぶ | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-shape` |
+| LFO の速さを選ぶか、打ち込む | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-rate` |
+| サンプル & ホールドの種を打ち込む | — | LFO の段の「種」の欄へ Tab で移り、書いて Enter | `aoto --live lfo-set-seed` |
+| LFO の量か始まりを、つまみで動かすか打ち込む | — | つまみへ Tab で移り、矢印か、Enter で打ち込む | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
+| LFO の先を、つまみを押して選ぶ | — | LFO の段の「＋ 先を選ぶ」の一覧へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-depth` |
+| LFO の先を外す | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-clear-target` |
+| LFO の先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
+| LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

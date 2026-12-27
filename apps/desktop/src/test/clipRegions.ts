@@ -10,8 +10,8 @@ type Row = (typeof CLIP_REGIONS)[number];
 
 const EXACT = "where the engine reads";
 
-/** その音の打音の頭。 */
-export const hitsIn = ({ onsets }: Row): Hits => ({ onsets, more: false });
+/** その音の打音の頭と、出力のレート。 */
+export const hitsIn = ({ onsets, output }: Row): Hits => ({ onsets, more: false, output });
 
 /** 折り返しに重ねるフレーム数と、そのあいだに読む長さ。 */
 const lapped = (over: number, heard: number, dipped: boolean) => ({ over, heard: heard.toFixed(3), dipped });
@@ -57,13 +57,13 @@ export function pictured(
   /** 半分の拍で切ったときの絵。 */
   { cut }: Pick<ReturnType<typeof clipDrawing>, "cut">,
 ) {
-  const { audio, frames, rate, tempo, slopes, loop, half } = row;
-  // エンジン (この表では、ファイルと同じレート) は、フェードを出力のフレームで数える。1 フレームに読む長さまでは、丸めの違い。
-  const own = 2 ** ((audio.transpose + audio.fine / 100) / 12);
+  const { audio, frames, rate, output, tempo, slopes, loop, half } = row;
+  // エンジンは、フェードを出力のフレームで数える。1 フレームに読む長さまでは、丸めの違い。
+  const own = (2 ** ((audio.transpose + audio.fine / 100) / 12) * rate) / output;
   const { enabled = false, markers = [] } = audio.warp ?? {};
   const spans = markers.slice(1).map((next, index) => {
     const { frame, beat } = markers[index] ?? next;
-    return ((next.frame - frame) / (next.beat - beat)) * (tempo / 60 / rate);
+    return ((next.frame - frame) / (next.beat - beat)) * (tempo / 60 / output);
   });
   const step = Math.max(1, own, ...(enabled ? spans : []));
   const [rise, fall] = slopes ?? [0, 0];
@@ -79,7 +79,7 @@ export function pictured(
     played: found?.played ?? null,
     loop: found?.loop ?? null,
     join: found?.join ?? null,
-    lap: lapFound(found?.lap, rate),
+    lap: lapFound(found?.lap, output),
     sounds: found !== null,
     fades: agree ? "as long as the engine's" : `off by ${off.join(", ")}`,
     beats: beats === null ? null : beats.toFixed(6),

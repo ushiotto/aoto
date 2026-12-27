@@ -67,6 +67,10 @@ for (const shot of SHOTS) {
       // 欄を開くのも、つまみを出すのも、画面だけのこと。
       expect(await takeReceived(page)).toEqual([]);
     }
+    if (shot.maps !== undefined) {
+      await page.getByRole("button", { name: shot.maps, exact: true }).click();
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.routing !== undefined) {
       await takeReceived(page);
       await page.getByRole("button", { name: new RegExp(`^${shot.routing} の行き先:`, "u") }).click();
@@ -134,9 +138,11 @@ for (const shot of SHOTS) {
       if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
       else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();
       // 送った依頼は、どれも台本の手 (偽の API は、台本の手に当たる依頼が来るたびに、それを 1 つ減らす)。
-      // 起動したときに音声の状態を、音声の設定を開いたときにデバイスの一覧を、1 度だけ読む依頼は、数えない。
+      // 起動したときに音声と MIDI の状態を、音声の設定を開いたときにデバイスの一覧を、1 度だけ読む依頼は、数えない。
       const left = await page.evaluate(() => window.aotoStage?.documentSteps.length);
-      const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status" && op !== "audio_devices");
+      const asked = (await takeReceived(page)).filter(
+        ({ op }) => !["audio_status", "midi_status", "audio_devices"].includes(op),
+      );
       expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
     if (shot.lane) await showLane(page, shot.lane);

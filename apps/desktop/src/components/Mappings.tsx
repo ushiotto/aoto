@@ -1,6 +1,5 @@
-import { useKeyTarget } from "../hooks/useKeyTarget";
 import { useMapping } from "../hooks/useMapping";
-import { useMidi, type SendAside } from "../hooks/useMidi";
+import { useMidiStatus, type Midi } from "../hooks/useMidi";
 import type { Action } from "../logic/action";
 import { learningLabel, mappingRows, removeMapping, type MappingRow } from "../logic/mapping";
 import { unseenTargets } from "../logic/mapTargets";
@@ -11,7 +10,7 @@ import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
-  send: SendAside;
+  midi: Midi;
   run: (action: Action) => void;
 }
 
@@ -19,16 +18,14 @@ interface Props {
  * MIDI の割り当て: 「割り当てる」を押し、画面の部品を選び、つまみかパッドを動かす。Escape で終える。その横に、いまの割り当ての
  * 一覧 (範囲と、消すボタン)。割り当てはプロジェクトに入り、Undo で戻せる。
  */
-export function Mappings({ view, send, run }: Props) {
-  const midi = useMidi(send);
-  const { status, error } = midi;
-  const { active, start, stop, pick } = useMapping(view, midi);
-  const target = useKeyTarget({ cancel: stop }, { active });
+export function Mappings({ view, midi, run }: Props) {
+  const { status, error } = useMidiStatus(midi);
+  const { active, start, stop, pick, ended } = useMapping(view, midi);
   const learning = learningLabel(view.project, status);
   const rows = mappingRows(view.project, status);
   const notice = midiNotice(status, error);
   return (
-    <section className="mappings" aria-label="MIDI の割り当て" {...target}>
+    <section className="mappings" aria-label="MIDI の割り当て">
       <OpButton
         operation="mapping_learn"
         className={active ? "on" : undefined}
@@ -56,6 +53,7 @@ export function Mappings({ view, send, run }: Props) {
       )}
       {active && (
         <output className="mapping-hint">
+          {ended}
           {learning === null
             ? "割り当てる部品を押してください"
             : `${learning}: つまみかパッドを動かしてください (Esc でやめる)`}
@@ -79,7 +77,7 @@ function Row({ row, run }: { row: MappingRow; run: Props["run"] }) {
   const { id, source, target, range, shared, waiting } = row;
   const label = `${source} → ${target}`;
   return (
-    <li className="mapping">
+    <li className="mapping-row">
       <span className="fit" title={label}>
         {label}
       </span>

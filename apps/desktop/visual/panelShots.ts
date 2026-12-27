@@ -1,7 +1,51 @@
 // トラックの欄 (デバイスチェーンと、音の行き先) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
 import type { Shot } from "./shots";
 
+const BASS = { track: "Bass", device: "4 Filter" };
+const LFO_SHOTS: Shot[] = [
+  {
+    name: "lfo",
+    shows: "2 つの LFO が揺らしている Bass: 段には形・速さ・種と、先ごとの量。バイパス中のデバイスの先は薄い",
+    script: "lfo",
+    clicks: ["Bass シーン2 Reese A"],
+    chain: BASS,
+    seen: { ".lfo-head button": 2 },
+  },
+  {
+    name: "lfo-mapping",
+    shows: "LFO の先を、つまみを押して選んでいるところ: 選べるつまみに印。段は、終えるボタンのある 1 行だけになる",
+    script: "lfo",
+    clicks: ["Bass シーン2 Reese A"],
+    chain: BASS,
+    maps: "LFO 2 の先を、つまみを押して選ぶ",
+    seen: { ".mixer .pickable": 2 },
+  },
+  {
+    name: "lfo-full",
+    shows: "LFO が上限の 8 つ、1 つめの先も上限の 8 つ。段の中だけがスクロールする",
+    script: "lfo_full",
+    chain: BASS,
+    seen: { ".lfo-head button": 2 },
+  },
+  {
+    name: "lfo-return",
+    shows: "リターンの LFO。速さは Hz",
+    script: "lfo_return",
+    chain: { track: "Room", device: "1 Reverb" },
+    seen: { ".lfo-head button": 2 },
+  },
+];
+
 export const PANEL_SHOTS: Shot[] = [
+  ...LFO_SHOTS,
+  {
+    name: "midi-learning",
+    shows:
+      "CLI が MIDI の割り当てを待っているのに、割り当ての面は開いていない: 下の帯が、部品を押すと先が替わることと、やめ方を言う",
+    script: "demo",
+    hears: "learning",
+    seen: { ".recording-bar button": 1 },
+  },
   {
     name: "chain",
     shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
@@ -116,6 +160,6 @@ export const PANEL_SHOTS: Shot[] = [
     script: "mapped",
     chain: { track: "Bass", device: "4 Filter" },
     preferences: { audio: "running", face: "Map", learning: true, acts: [] },
-    seen: { ".mapping:first-child": 1, ".mappings > button, .mappings > select": 2, ".device.open .dial": 2 },
+    seen: { ".mapping-row:first-child": 1, ".mappings > button, .mappings > select": 2, ".device.open .dial": 2 },
   },
 ];

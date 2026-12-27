@@ -88,6 +88,7 @@ const targets = {
   offered: () => [],
   pickedIn: () => null,
   markerIn: (id: string | null) => STRIPS.get(id) ?? null,
+  lfoIn: () => null,
 };
 
 test("the strip says which marker is chosen, and only for its own element", () => {

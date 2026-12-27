@@ -1,4 +1,4 @@
-import { useMidi, type SendAside } from "../hooks/useMidi";
+import { useMidiStatus, type Midi } from "../hooks/useMidi";
 import { activityText, allChange, isChosen, midiNotice, portChange } from "../logic/midi";
 import { OpButton } from "./OpButton";
 
@@ -6,8 +6,9 @@ import { OpButton } from "./OpButton";
  * MIDI の入力: すべて使うか、どれを使うかと、届いているもの。どの操作も、依頼 1 つ (`aoto --live midi-set …`)。
  * 弾いた音が鳴るのは、対象にしたトラック (トラックの R)。
  */
-export function MidiInputs({ send }: { send: SendAside }) {
-  const { status, error, set } = useMidi(send);
+export function MidiInputs({ midi }: { midi: Midi }) {
+  const { status, error } = useMidiStatus(midi);
+  const { set } = midi;
   const notice = midiNotice(status, error);
   return (
     <section className="midi-inputs" aria-label="MIDI の入力">

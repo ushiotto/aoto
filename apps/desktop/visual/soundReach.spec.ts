@@ -96,3 +96,15 @@ test("the bar keeps every mark and button in reach when it has all of them at on
   await page.screenshot({ path: testInfo.outputPath("bar.png") });
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
 });
+
+test("the bar of a MIDI learn and two jobs fit in the window together", async ({ page }, testInfo) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "sounds_two_jobs", audio: "learning" });
+  const learning = page.getByRole("region", { name: "MIDI の割り当て待ち", exact: true });
+  const bar = page.getByRole("contentinfo");
+  await expect(bar.getByRole("group")).toHaveCount(2);
+  const buttons = [...(await learning.getByRole("button").all()), ...(await bar.getByRole("button").all())];
+  expect(buttons).toHaveLength(6);
+  for (const control of buttons) await expect(control).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("learning.png") });
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});

@@ -10,8 +10,10 @@ import type { Field, Texts } from "../logic/draft";
 interface EditProps {
   className: string;
   label: string;
-  /** はじめに入っている文字 (すべて選んである)。 */
+  /** はじめに入っている文字 (すべて選んである)。いまの値を丸めて見せたもの。 */
   text: string;
+  /** はじめの文字が、いまの値ではなく、案か (単位を替えて打つとき)。案は、そのまま確定しても送る。 */
+  proposed?: boolean;
   onCommit: (typed: string) => void;
   onCancel: () => void;
   /** 欄の外へ出た。やめるのと違い、フォーカスは、もう行き先にある (呼び戻さない)。 */
@@ -22,11 +24,14 @@ interface EditProps {
  * 値や名前の場所に、書き換えるあいだだけ出る欄。「確定する」(Enter) と「やめる」(Escape) を引き受ける。何を書き換えているかは、出す側が
  * 持ち (src/hooks/useBound.ts)、それが替わったら、欄を消す。
  */
-export function EditInput({ className, label, text, onCommit, onCancel, onLeave }: EditProps) {
+export function EditInput({ className, label, text, proposed = false, onCommit, onCancel, onLeave }: EditProps) {
   const ref = useFocusOnMount<HTMLInputElement>();
   const target = useKeyTarget({
     commit: () => {
-      if (ref.current !== null) onCommit(ref.current.value);
+      const typed = ref.current?.value ?? text;
+      // 書き換えていないなら、いまの値のまま: 見せている丸めた文字を送ると、値が落ちる。
+      if (typed === text && !proposed) onCancel();
+      else onCommit(typed);
     },
     cancel: onCancel,
   });

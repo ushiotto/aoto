@@ -66,7 +66,7 @@ const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean 
   return samePoints(own(now), own(seen));
 };
 
-/** エンベロープと LFO の Command (LFO は、まだ画面から送らない)。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
+/** エンベロープと LFO の Command。LFO は ID で指すので、まだあれば足りる。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
 export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` | `lfo_${string}` }>;
 export const isLine = (command: SentCommand): command is LineCommand => /^(?:envelope|lfo)_/u.test(command.type);
 export function holdsLine(command: LineCommand, between: Between): boolean {

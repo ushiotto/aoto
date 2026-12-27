@@ -1,6 +1,6 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
 import { PARAMETERS } from "../parameters";
-import type { Clip, ParamValue, Project, Track } from "../types";
+import type { Automation, Clip, ParamValue, Project, Track, TrackId } from "../types";
 import { isNoteClip } from "./clips";
 import { KIND_NAMES, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
@@ -35,11 +35,9 @@ export function pointingAt(target: LaneTarget) {
       return target satisfies never;
   }
 }
-/** レーンの先の、部品の名前 (`data-map`) としての書き方。 */
-export const partOf = ({ at, target }: Pick<Lane, "at" | "target">) => ({
-  ...pointingAt(target),
-  track: { id: at.track },
-});
+/** 先の、部品の名前 (`data-map`) としての書き方。 */
+export const partIn = (track: TrackId, target: LaneTarget) => ({ ...pointingAt(target), track: { id: track } });
+export const partOf = ({ at, target }: Pick<Lane, "at" | "target">) => partIn(at.track, target);
 export const laneKey = (target: LaneTarget): string => envelopeText(pointingAt(target));
 
 const envelopeOf = (clip: Clip, key: string) => clip.envelopes?.find(({ target }) => laneKey(target) === key);
@@ -47,14 +45,16 @@ const envelopeOf = (clip: Clip, key: string) => clip.envelopes?.find(({ target }
 export const pointsAt = (clip: Clip | null | undefined, key: string): Points =>
   (clip && envelopeOf(clip, key)?.points) ?? [];
 
-/** `track` のクリップのエンベロープで動かせる先のすべて。動かせるかは、パラメータの表が決める (`automation`)。 */
-export function laneGroups(project: Project, track: Track, clip: Clip): readonly LaneGroup[] {
-  const names = labelsOf(project.tracks);
-  const option = (target: LaneTarget, label: string): LaneOption => {
-    const key = laneKey(target);
-    return { key, target, label, drawn: envelopeOf(clip, key) !== undefined };
-  };
-  const groups: LaneGroup[] = [
+const option = (target: LaneTarget, label: string) => ({ key: laneKey(target), target, label });
+
+/** `track` の値のうち、動かし方 (パラメータの表の `automation`) が `takes` に合うもののすべて。デバイスごと。 */
+export function valuesOf(
+  { tracks }: Project,
+  track: Track,
+  takes: (automation: Automation) => boolean,
+): readonly { label: string; options: readonly Omit<LaneOption, "drawn">[] }[] {
+  const names = labelsOf(tracks);
+  const groups = [
     {
       label: track.name,
       options: [
@@ -65,13 +65,20 @@ export function laneGroups(project: Project, track: Track, clip: Clip): readonly
     },
     ...track.devices.map((device, at) => ({
       label: `${at + 1} ${KIND_NAMES[device.kind]}`,
-      options: PARAMETERS.filter(({ device: kind, automation }) => kind === device.kind && automation !== "never").map(
+      options: PARAMETERS.filter(({ device: kind, automation }) => kind === device.kind && takes(automation)).map(
         ({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label),
       ),
     })),
   ];
   return groups.filter(({ options }) => options.length > 0);
 }
+
+/** `track` のクリップのエンベロープで動かせる先のすべて。 */
+export const laneGroups = (project: Project, track: Track, clip: Clip): readonly LaneGroup[] =>
+  valuesOf(project, track, (automation) => automation !== "never").map(({ label, options }) => ({
+    label,
+    options: options.map((own) => Object.assign(own, { drawn: envelopeOf(clip, own.key) !== undefined })),
+  }));
 
 /** 開いているレーンと、それを替える口。どの先を見せるかは、画面だけの状態。 */
 export interface LanePick {
@@ -98,7 +105,8 @@ export interface Lane {
   onWave: boolean;
 }
 
-function storedIn(track: Track, target: LaneTarget): ParamValue | undefined {
+/** `track` にしまってある、先 `target` の値。もう無ければ undefined。 */
+export function storedIn(track: Track, target: LaneTarget): ParamValue | undefined {
   if (target.type === "track_mix") return track.strip[target.param];
   if (target.type === "send_level") return track.sends.find(({ to }) => to === target.to)?.level_db;
   const device = track.devices.find(({ id }) => id === target.device);
@@ -108,7 +116,7 @@ function storedIn(track: Track, target: LaneTarget): ParamValue | undefined {
 /** `track` の `clip` の、`key` のレーン。先が、そのトラックにない (デバイスを消した、別のトラックを開いた) なら null。 */
 export function laneOf(project: Project, track: Track, clip: Clip, key: string | null): Lane | null {
   for (const { label: group, options } of laneGroups(project, track, clip)) {
-    const found = options.find((option) => option.key === key);
+    const found = options.find((own) => own.key === key);
     const stored = found && storedIn(track, found.target);
     if (found !== undefined && stored !== undefined)
       return {

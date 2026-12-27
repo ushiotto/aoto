@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
+import { useHits } from "../hooks/useOutputRate";
 import type { Turning } from "../hooks/useTurn";
 import type { WaveHand } from "../hooks/useWaveWindow";
 import type { SoundClip } from "../logic/clips";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes } from "../logic/clipWave";
 import { beatLines } from "../logic/warp";
-import { hitsOf } from "../logic/warpJoin";
 import type { Asset, SampleOutline, View, WarpMarker } from "../types";
 import { WavePlot } from "./WavePlot";
 import { WaveSight } from "./WaveSight";
@@ -48,7 +48,7 @@ export function ClipWave({
   const { audio } = clip;
   const { source } = asset;
   const time = { length: clip.length_beats, tempo: view.project.tempo };
-  const hits = hitsOf(outline);
+  const hits = useHits(outline);
   const handles = clipHandles(audio, source, time.tempo, hits);
   return (
     <WavePlot

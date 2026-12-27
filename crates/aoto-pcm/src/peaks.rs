@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use crate::outline::rounded;
 
-/// 表の 1 つぶんのフレーム数。表の大きさは、音の 1/60 に届かない。
+/// 表の 1 つぶんのフレーム数。
 const BLOCK: usize = 64;
 /// 1 度に比べるサンプルの数。
 const LANES: usize = 8;
@@ -82,14 +82,33 @@ fn both((left, right): Sides<'_>, range: &Range<usize>) -> [i16; 2] {
 }
 
 impl Peaks {
-    pub(crate) fn of(sides: Sides<'_>) -> Self {
+    /// `frames` フレームの音の表の大きさ (バイト)。
+    pub(crate) const fn bytes(frames: u64) -> u64 {
+        let fine = frames.div_ceil(BLOCK as u64);
+        (fine + fine.div_ceil(BLOCK as u64)) * size_of::<[i16; 2]>() as u64
+    }
+
+    /// `frames` フレームの音の表の場所を確保する。確保できなければ `None`。
+    pub(crate) fn reserve(frames: usize) -> Option<Self> {
+        let empty = |length| {
+            let mut table = Vec::new();
+            table.try_reserve_exact(length).ok()?;
+            Some(table)
+        };
+        let fine = frames.div_ceil(BLOCK);
+        Some(Self {
+            fine: empty(fine)?,
+            coarse: empty(fine.div_ceil(BLOCK))?,
+        })
+    }
+
+    /// `sides` の表を、確保しておいた場所に作る。
+    pub(crate) fn fill(&mut self, sides: Sides<'_>) {
         let frames = sides.0.len();
         let starts = (0..frames).step_by(BLOCK);
-        let fine: Vec<_> = starts
-            .map(|start| both(sides, &(start..frames.min(start + BLOCK))))
-            .collect();
-        let coarse = fine.chunks(BLOCK).map(widest).collect();
-        Self { fine, coarse }
+        let blocks = starts.map(|start| both(sides, &(start..frames.min(start + BLOCK))));
+        self.fine.extend(blocks);
+        self.coarse.extend(self.fine.chunks(BLOCK).map(widest));
     }
 
     /// `sides` (表を作ったもの) の `range` の、最小と最大。
