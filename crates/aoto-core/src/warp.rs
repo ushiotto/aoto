@@ -66,13 +66,13 @@ pub enum WarpMode {
 pub struct Warp {
     pub enabled: bool,
     pub mode: WarpMode,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<WarpMarker>"))]
     pub markers: WarpMarkers,
 }
 
 /// 確かめたマーカーの並び: 2 つ以上あり、フレームも拍も並び順に増え、どの区間の傾きも [`SLOPES`] の中。だから、写しはどちら向きにも
 /// 必ず求まり、数でない値にならない。作る道は [`Self::new`] だけ: コマンドも、ファイルの読み込みも、ここを通る。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "Array<WarpMarker>"))]
 #[serde(try_from = "Vec<WarpMarker>")]
 pub struct WarpMarkers(
     // `Arc` で持つ理由は、[`crate::ClipContent::Notes`] と同じ。

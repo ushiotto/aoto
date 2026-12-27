@@ -200,6 +200,5 @@ export type { UnreadableTake } from "./UnreadableTake";
 export type { View } from "./View";
 export type { Warp } from "./Warp";
 export type { WarpMarker } from "./WarpMarker";
-export type { WarpMarkers } from "./WarpMarkers";
 export type { WarpMode } from "./WarpMode";
 export type { WarpScale } from "./WarpScale";
