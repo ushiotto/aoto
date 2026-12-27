@@ -156,22 +156,25 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
 const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
   "clip" in scene ? scene.clip : `scene-${scene.id}`;
 
-/** エンベロープの、合言葉での名前。1 点なら番号も。デバイスの値ならクリップは書かない (64 文字まで。まとまるのは同じクリップの同じ先だけ)。 */
+/** 線か LFO の先の、合言葉での名前。 */
+function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_set_depth" }>["target"]): string {
+  if (target.type === "device_param") return `${target.device.id}:${target.param}`;
+  return target.type === "send_level" ? `s${target.to.id}` : target.param;
+}
+
+/**
+ * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
+ * まとめるのは、同じクリップの同じ先が続いたときだけ。
+ */
 function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
-  const { target } = command;
   const point = command.type === "envelope_move_point" ? command.point : "";
-  if (target.type === "device_param") return `line:${target.device.id}:${target.param}:${point}`;
-  const name = target.type === "send_level" ? `s${target.to.id}` : target.param;
-  return `line:${clipName(command.scene)}:${name}:${point}`;
+  const clip = command.target.type === "device_param" ? "" : `${clipName(command.scene)}:`;
+  return `line:${clip}${targetName(command.target)}:${point}`;
 }
 
 /** LFO の値の、合言葉での名前。LFO の ID は文書の中で 1 つなので、トラックは書かない。 */
-function lfoName(command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>): string {
-  if (command.type === "lfo_set_phase") return `lfo:${command.lfo.id}`;
-  const { target } = command;
-  const device = target.type === "device_param" ? `${target.device.id}:` : "";
-  return `lfo:${command.lfo.id}:${device}${target.type === "send_level" ? `s${target.to.id}` : target.param}`;
-}
+const lfoName = (command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>) =>
+  `lfo:${command.lfo.id}${command.type === "lfo_set_phase" ? "" : `:${targetName(command.target)}`}`;
 
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。アプリが
