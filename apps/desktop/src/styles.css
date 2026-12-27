@@ -1084,12 +1084,28 @@ button:disabled {
   pointer-events: none;
 }
 
-.marker.chosen {
-  background: var(--warn);
-  border: 1px solid var(--ink);
+/* 下を指す形: 同じ色のフェードと、そのつまみの上にあっても、見分けられる。 */
+.marker.chosen,
+.marker.chosen::before {
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
+.marker.chosen {
+  width: 13px;
+  margin-left: -6.5px;
+  background: var(--ink);
+}
+
+.marker.chosen::before {
+  content: "";
+  position: absolute;
+  inset: 1px 2px 3px;
+  background: var(--warn);
+}
+
+/* 枠は、すぐ下の波形より手前に: 下の辺も見えるように。 */
 .marker-strip:focus-visible {
+  z-index: 1;
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1115,6 +1131,10 @@ button:disabled {
 
 .warp-bar .fit {
   flex: 0 1 auto;
+}
+
+.warp-bar .warp-tempo {
+  margin-left: 14px;
 }
 
 .warp-bar .marker-beat {

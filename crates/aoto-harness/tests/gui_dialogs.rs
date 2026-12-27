@@ -618,7 +618,7 @@ fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
             track: track_ref,
             scene,
             param: ClipParam::FadeOutMs,
-            value: 300.0,
+            value: 900.0,
         },
     ];
     clips_and(track, clip, files, (Fate::Kept, budget), &more)

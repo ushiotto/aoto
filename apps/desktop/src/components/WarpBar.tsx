@@ -59,8 +59,8 @@ export function WarpBar({ project, at, clip, asset, run, children }: Props) {
         <span className="dim fit">書くと、曲のテンポについてくる</span>
       ) : (
         <>
-          <label title="音のもとのテンポ (最初から最後のマーカーまでの平均)">
-            もと{" "}
+          <label className="warp-tempo" title="音のもとのテンポ (最初から最後のマーカーまでの平均)">
+            もとのテンポ{" "}
             <ValueInput
               key={key}
               label="音のもとのテンポ (BPM)"
