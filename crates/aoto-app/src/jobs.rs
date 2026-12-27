@@ -12,7 +12,8 @@
 //!   あいだに文書が変わると、頼んだ人が見ていないものに対して始まるため。
 //! - 仕事のあいだも、編集・再生・保存・開くは、ふつうに通る。仕事が頼まれたときの文書と場所がもうなければ、
 //!   仕事のほうをやめる ([`Stopped`])。決めるのは `App::stop_if_overtaken` だけで、どの依頼のあとにも通る。
-//! - 利用者の音のフォルダを見る仕事だけは、ここに入らず、並んで進む ([`crate::sounds`]): 文書も音声ファイルも持たないので。
+//! - 利用者の音のフォルダを見る仕事と、見つけた音を読む仕事は、ここに入らず、並んで進む ([`crate::sounds`]、[`crate::reads`]):
+//!   文書も音声ファイルも持たないので。
 //! - やめた仕事は、もう確定しない。書きかけは、準備したものを手放すときに消える ([`aoto_file::assets::Ready`])。
 //!
 //! # 別の文書への確定も、2 度めの確定も、書けない
@@ -56,6 +57,7 @@ use aoto_file::{
 };
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request, SoundReport};
 
+use crate::imports::Landing;
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, sounds, AssetWork, Error};
 
@@ -347,8 +349,7 @@ impl Plan {
 /// 確定ですること。頼まれたときに決まり、`App` が持つ (準備するスレッドには渡らない)。
 pub(crate) enum Commit {
     Import {
-        /// クリップを置くスロット。
-        slot: Option<(TrackId, SceneId)>,
+        landing: Landing,
     },
     Take {
         take: String,
@@ -422,6 +423,12 @@ pub enum Stopped {
     Retargeted,
     #[error("the slot it was for is no longer an empty slot, so nothing was put into it")]
     SlotLost,
+    #[error("the track it was for was removed, so nothing was added")]
+    TrackLost,
+    #[error("the scene it was for was removed, so nothing was added")]
+    SceneLost,
+    #[error("there is no room for another track any more, so nothing was added")]
+    TracksFull,
     #[error("the device chain it was for was changed or removed, so the preset was not loaded")]
     ChainChanged,
     #[error("the app is quitting")]
@@ -513,14 +520,17 @@ impl Jobs {
         id
     }
 
-    /// 仕事の結果を覚える。
+    /// 仕事の結果を覚える。音を読む仕事は、一覧の中を動くだけで次々に終わるので、別に数える: ほかの仕事の結果を押し出さない。
     pub(crate) fn remember(
         &mut self,
         (id, kind, progress): (JobId, JobKind, Arc<Progress>),
         result: Result<AssetWork, Arc<Error>>,
     ) {
-        if self.ended.len() >= REMEMBERED {
-            self.ended.pop_front();
+        let same =
+            |ended: &Ended| (ended.job.kind == JobKind::Outline) == (kind == JobKind::Outline);
+        if self.ended.iter().filter(|ended| same(ended)).count() >= REMEMBERED {
+            let oldest = self.ended.iter().position(same);
+            oldest.map(|oldest| self.ended.remove(oldest));
         }
         let job = shown(id, kind, JobState::Done, &progress);
         self.ended.push_back(Ended { job, result });

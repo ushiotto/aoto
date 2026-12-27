@@ -191,8 +191,8 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
       return same ? null : ANOTHER_CONTENT;
     }
     case "asset_import": {
-      const { slot } = aim;
-      return slot === undefined || emptyThere(slot, now) ? null : SLOT_TAKEN;
+      const { into } = aim;
+      return into?.type !== "slot" || emptyThere(into, now) ? null : SLOT_TAKEN;
     }
     case "record_start":
     case "take_recover":

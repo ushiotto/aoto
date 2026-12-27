@@ -181,15 +181,21 @@ fn arguments(request: &Request) -> Vec<String> {
         }
         Request::AssetImport {
             path,
-            slot,
+            into,
             seen,
             expected,
         } => {
             let mut line = words(&["asset-import", &path.to_string_lossy()]);
-            if let Some(SlotRef { track, scene }) = slot {
-                line.push(format!("--track={track}"));
-                line.push(format!("--scene={scene}"));
-            }
+            line.extend(match into {
+                None => Vec::new(),
+                Some(ImportTarget::Slot { track, scene }) => {
+                    vec![format!("--track={track}"), format!("--scene={scene}")]
+                }
+                Some(ImportTarget::Sampler { track }) => vec![format!("--sampler={track}")],
+                Some(ImportTarget::NewAudioTrack { scene }) => {
+                    vec!["--new-track".to_owned(), format!("--scene={scene}")]
+                }
+            });
             if let Some(seen) = seen {
                 line.push(format!("--seen={seen}"));
             }
@@ -1092,12 +1098,12 @@ impl Side {
             },
             Request::AssetImport {
                 path,
-                slot,
+                into,
                 seen,
                 expected,
             } => Request::AssetImport {
                 path: self.dir.join(path),
-                slot: *slot,
+                into: *into,
                 seen: seen.as_ref().map(|seen| self.sound_seen(path, seen)),
                 expected: *expected,
             },
@@ -2430,6 +2436,13 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::AudioTrackAdd {
             name: "Loops".to_owned(),
         }),
+        // 行き先つき。Undo 1 回で、どれも元に戻る。
+        (import_into(HAT, new_track(1)), true),
+        ok(Command::Undo),
+        (import_into(HAT, new_track(99)), false),
+        (import_into(HAT, sampler(1)), true),
+        ok(Command::Undo),
+        (import_into(HAT, sampler(99)), false),
         ok(Command::TrackSetMonitor {
             track: loops,
             monitor: aoto_core::Monitor::Auto,
@@ -2926,7 +2939,7 @@ fn sound_outline(seen: &str) -> Request {
 fn sound_import(seen: &str) -> Request {
     Request::AssetImport {
         path: Path::new(SOUNDS).join(SOUND),
-        slot: None,
+        into: None,
         seen: Some(SoundSeen(seen.to_owned())),
         expected: Expected::NOTHING,
     }
@@ -3023,9 +3036,30 @@ fn take_discard(take: &str) -> Request {
 fn import(name: &str) -> Request {
     Request::AssetImport {
         path: name.into(),
-        slot: None,
+        into: None,
         seen: None,
         expected: Expected::NOTHING,
+    }
+}
+
+fn import_into(name: &str, into: ImportTarget) -> Request {
+    Request::AssetImport {
+        path: name.into(),
+        into: Some(into),
+        seen: None,
+        expected: Expected::NOTHING,
+    }
+}
+
+fn new_track(scene: usize) -> ImportTarget {
+    ImportTarget::NewAudioTrack {
+        scene: scene.into(),
+    }
+}
+
+fn sampler(track: usize) -> ImportTarget {
+    ImportTarget::Sampler {
+        track: track.into(),
     }
 }
 

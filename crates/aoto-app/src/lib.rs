@@ -119,8 +119,10 @@
 //! ```
 
 mod document;
+mod imports;
 mod jobs;
 mod presets;
+mod reads;
 mod recording;
 mod recovery;
 mod samples;
@@ -148,19 +150,22 @@ use aoto_file::{
 pub use aoto_file::{LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, Job, JobId, JobKind,
-    KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange, PresetDone,
-    PresetReport, Protection, ProtectionChange, QuarantinedAssets, RecordingChange, Reduction,
-    Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef, SoundReport,
-    SoundSeen, TakeList, View,
+    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Job, JobId,
+    JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange,
+    PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
+    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
+    SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
 pub use document::{file_document, Document, ProjectFile};
+use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 pub use presets::Misfit;
 use presets::{Act, Spot};
+use reads::Reads;
+pub use reads::{Read, ReadDone, Reader, STUCK_AFTER};
 use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
@@ -242,7 +247,7 @@ pub enum Error {
     #[error("the job was stopped before it changed anything: {why}")]
     Cancelled { why: Stopped },
     /// 進んでいる仕事も、覚えている仕事もない。
-    #[error("there is no such job (`aoto --live show` prints the running ones as \"job\" and \"scan\", and a scan is only cancelled by its id; only the last few finished ones are remembered)")]
+    #[error("there is no such job (`aoto --live show` prints the running ones as \"job\", \"scan\" and \"read\", and the last two are only cancelled by their id; only the last few finished ones are remembered)")]
     NoSuchJob,
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
@@ -291,6 +296,18 @@ pub enum Error {
          Wait for it, or cancel it (`aoto --live job-cancel {job}`). Everything else goes on beside it"
     )]
     ScanRunning { job: JobId },
+    /// 見つけた音を読む仕事に、新しい頼みが代わった。音にも、頼み方にも、悪いところはない。
+    #[error(
+        "a newer request for a sound took the place of this one. Nothing is wrong with the sound"
+    )]
+    ReadReplaced,
+    /// 見つけた音の読み込みが、止まったまま進まない。何も変えていない。
+    #[error(
+        "the disk does not answer: aoto has been waiting for it to read a sound, and nothing arrives. \
+         Until it answers, no sound can be looked at before it is imported (restarting the app helps too). \
+         Everything else goes on"
+    )]
+    NotAnswering,
     /// やめると言われたが、仕事はもう確定した。やめたことにはしない。
     #[error(
         "job {job} has already made its change and is about to end, so it was not cancelled. \
@@ -544,6 +561,8 @@ pub struct App {
     sounds: Result<SoundHome, String>,
     /// 音のフォルダを見る仕事。
     scans: Scans,
+    /// 見つけた音を読む仕事。
+    reads: Reads,
     /// つまみの動きを、エンベロープに書いているところ。
     writer: writing::Writer,
 }
@@ -572,6 +591,7 @@ enum Asked<'r> {
     Pressed(&'r Request, u64),
     Finished(Box<Finished>),
     Scanned(Scanned),
+    Read(ReadDone),
     Loaded(Loaded),
     Recorded(Box<Recorded>),
 }
@@ -594,6 +614,12 @@ impl<'r> From<&'r Request> for Order<'r> {
 impl From<Scanned> for Order<'_> {
     fn from(scanned: Scanned) -> Self {
         Self(Asked::Scanned(scanned))
+    }
+}
+
+impl From<ReadDone> for Order<'_> {
+    fn from(done: ReadDone) -> Self {
+        Self(Asked::Read(done))
     }
 }
 
@@ -755,6 +781,7 @@ impl App {
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
+            reads: Reads::default(),
             writer: writing::Writer::default(),
         };
         app.hold_assets();
@@ -1004,6 +1031,7 @@ impl App {
             refused_adds: session.project().refused_adds(),
             job: self.job(),
             scan: self.scan(),
+            read: self.read(),
             started: None,
             result_of: None,
             recording: self.recordings.shown(),
@@ -1217,19 +1245,18 @@ impl App {
         &mut self,
         request: &Request,
         path: &Path,
-        slot: Option<SlotRef>,
+        into: Option<ImportTarget>,
         seen: Option<&SoundSeen>,
     ) -> Result<Begun, Error> {
         let project = self.document.session().project();
         project.check_room_for_asset()?;
-        let slot = slot.map(|SlotRef { track, scene }| project.empty_audio_slot(track, scene));
-        let slot = slot.transpose()?;
+        let landing = Landing::of(project, into)?;
         let folder = self.asset_folder()?;
         let path = path.to_owned();
         let seen = seen.map(|seen| Token::from(seen.0.as_str()));
         self.begin(
             request,
-            Commit::Import { slot },
+            Commit::Import { landing },
             Plan::Import { folder, path, seen },
         )
     }
@@ -1573,30 +1600,15 @@ impl App {
             (Commit::ListTakes, Prepared::Takes(listing)) => {
                 work.takes = Some(Box::new(self.recordings.listed(listing)));
             }
-            (Commit::Import { slot }, Prepared::Import(source, ready)) => {
+            (Commit::Import { landing }, Prepared::Import(source, ready)) => {
+                // 断るなら、ファイルを置く前に。行き先がいまもあることは、`stop_if_overtaken` が見ている。
                 let session = self.document.session();
-                // 断るなら、ファイルを置く前に: 参照と、スロットがあればクリップの、ID が要る。
-                session.check_room_for_edit(if slot.is_some() { 2 } else { 1 })?;
+                session.check_room_for_edit(landing.new_ids())?;
                 let project = session.project();
                 project.check_room_for_asset()?;
-                let added = project.assets.len() + 1;
+                let commands = landing.commands(project, source);
                 ready.commit(&self.asset_folder()?)?;
-                let add = Command::AssetAdd {
-                    source: Box::new(source),
-                };
-                match slot {
-                    None => self.edit(add)?,
-                    // スロットが空のままなのは、`stop_if_overtaken` が見ている。
-                    Some((track, scene)) => self.edit_together(vec![
-                        add,
-                        Command::ClipSetAudio {
-                            track: track.into(),
-                            scene: scene.into(),
-                            asset: added.into(),
-                            name: None,
-                        },
-                    ])?,
-                }
+                self.edit_together(commands)?;
             }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
@@ -1958,6 +1970,9 @@ impl App {
 
     /// 進んでいる仕事が、頼まれたときの文書と場所のものでなくなっていたら、やめる。どの依頼のあとにも呼ぶ。
     fn stop_if_overtaken(&mut self) {
+        if self.quitting {
+            self.quit_reads();
+        }
         let (document, quitting) = (&self.document, self.quitting);
         // 音のフォルダを見る仕事は、文書とは関わりなく進む。やめるのは、アプリを終えるときだけ。
         if let Some(going) = self.scans.running.as_mut().filter(|_| quitting) {
@@ -1971,10 +1986,8 @@ impl App {
             Commit::Recover { replacing, .. } => {
                 (document.session().revision() != *replacing).then_some(Stopped::Edited)
             }
-            Commit::Import {
-                slot: Some((track, scene)),
-            }
-            | Commit::Take {
+            Commit::Import { landing } => landing.overtaken(project),
+            Commit::Take {
                 slot: (track, scene),
                 ..
             } => {
@@ -2224,6 +2237,7 @@ impl App {
             Asked::Pressed(request, at) => self.request(request, Some(at)),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Scanned(scanned) => self.scanned(scanned),
+            Asked::Read(done) => self.read_done(done),
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
@@ -2250,6 +2264,9 @@ impl App {
             scan: view
                 .scan
                 .map(|scan| self.scan().filter(|now| now.id == scan.id).unwrap_or(scan)),
+            read: view
+                .read
+                .filter(|read| read.state == JobState::Done || self.read().is_some()),
             ..view
         })
     }
@@ -2268,6 +2285,7 @@ impl App {
             presets: view.presets,
             sounds: view.sounds,
             scan: view.scan,
+            read: view.read,
             ..self.view()
         }
     }
@@ -2287,25 +2305,22 @@ impl App {
         match request {
             Request::Show => {}
             Request::JobStatus { job } => {
-                let running = [self.job(), self.scan()];
+                let running = [self.job(), self.scan(), self.read()];
                 if running.iter().flatten().all(|running| running.id != *job) {
                     let (job, work) = self.jobs.result(*job).ok_or(Error::NoSuchJob)??;
                     let view = self.passed(request, None, &work);
-                    let scan = job.kind == JobKind::Scan;
-                    return Ok(if scan {
-                        View {
-                            scan: Some(job),
-                            ..view
-                        }
-                    } else {
-                        View {
-                            job: Some(job),
-                            ..view
-                        }
+                    let job = Some(job);
+                    return Ok(match job.as_ref().map(|job| job.kind) {
+                        Some(JobKind::Scan) => View { scan: job, ..view },
+                        Some(JobKind::Outline) => View { read: job, ..view },
+                        _ => View { job, ..view },
                     });
                 }
             }
             Request::JobCancel { job } => {
+                if job.is_some_and(|job| self.cancel_read(job, Stopped::Asked)) {
+                    return Ok(self.passed(request, None, &AssetWork::default()));
+                }
                 let running = self.jobs.running.as_mut();
                 let running = running.filter(|running| job.is_none_or(|job| job == running.id));
                 // 名前がなければ、並んで進んでいるほうは、やめない: 何をやめるのか、頼んだ人が知らないかもしれない。
@@ -2362,12 +2377,12 @@ impl App {
             }
             Request::AssetImport {
                 path,
-                slot,
+                into,
                 seen,
                 expected,
             } => {
                 self.may_begin(*expected)?;
-                begun = self.import(request, path, *slot, seen.as_ref())?;
+                begun = self.import(request, path, *into, seen.as_ref())?;
             }
             Request::AssetLocate {
                 asset,
@@ -2644,8 +2659,7 @@ impl App {
                 begun = self.browse(request, sounds::Act::Search(query))?;
             }
             Request::SoundOutline { path, seen } => {
-                let look = Look::Outline(path.clone(), seen.clone());
-                begun = self.look(request, aoto_ipc::Expected::NOTHING, look)?;
+                begun = self.outline(request, path, seen)?;
             }
             Request::SoundFolderRemove { path, expected } => {
                 self.may_begin(*expected)?;
@@ -3095,6 +3109,10 @@ fn failure(error: &Error) -> Failure {
         Failure::JobRunning { message }
     } else if matches!(error, Error::Cancelled { .. }) {
         Failure::Cancelled { message }
+    } else if matches!(error, Error::ReadReplaced) {
+        Failure::Replaced { message }
+    } else if matches!(error, Error::NotAnswering) {
+        Failure::NotAnswering { message }
     } else if matches!(error, Error::NoSuchJob) {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {
