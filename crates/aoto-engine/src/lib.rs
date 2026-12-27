@@ -392,8 +392,8 @@ impl Slots {
                         let age = timeline.frames_since_tick(since, at.frame);
                         if track.notes.is_empty() {
                             let source = outlet.source;
-                            let run = beats_between(since, song);
-                            let age = (age, run - age as f64 * tuning.pace());
+                            let counted = age as f64 * tuning.pace();
+                            let age = (age, remainder(since, song, counted));
                             outlet.pool.resume(index, note, on, source, tuning, age);
                             return;
                         }
@@ -1717,14 +1717,18 @@ impl Player for Mute {
     fn bend(&mut self, _: u8, _: f64) {}
 }
 
-/// 曲の上の tick `since` から `now` までの拍 (`now` のほうが前なら負)。
-fn beats_between(since: i64, now: Beats) -> f64 {
+/// 曲の上の tick `since` から `now` までの拍から、`counted` 拍 (数え終えたフレームのぶん) を引いた残り。1 フレームに満たない。
+///
+/// 位置は tick の単位でしか分からないので、1 tick に満たない残りは、位置ではなく丸めの誤差: 0 にする。残すと、拍がフレームの頭
+/// ちょうどのときに、頭から鳴らし続けた音と、丸めの向きが変わる。
+fn remainder(since: i64, now: Beats, counted: f64) -> f64 {
     let ticks = now.ticks().cast_signed().saturating_sub(since);
     let beats = Beats::from_ticks(ticks.unsigned_abs()).to_f64();
-    if ticks < 0 {
-        -beats
+    let rest = if ticks < 0 { -beats } else { beats } - counted;
+    if rest.abs() <= Beats::from_ticks(1).to_f64() {
+        0.0
     } else {
-        beats
+        rest
     }
 }
 
@@ -1882,7 +1886,7 @@ impl Sink for Stage<'_> {
             // 拍は、フレームの頭ちょうどとは限らない。
             let spare = self.clock.map_or(0.0, |(timeline, origin)| {
                 let since = origin.after(Beats::from_ticks(tick));
-                beats_between(since, timeline.beats_at(frame))
+                remainder(since, timeline.beats_at(frame), 0.0)
             });
             pool.note_on(note, planned, (tick, spare), source, tuning);
             return;

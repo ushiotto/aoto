@@ -266,6 +266,10 @@ impl Arrival {
         }
         self.over = next.at;
         // 遅くなったぶんは、頭の手前で待つ。早くなったら、速く読む。どちらも、頭のフレームは、ちょうど拍の上に来る。
+        // もう頭を読むところだったなら、1 歩戻る: 頭そのものの上で待つと、先に、長く鳴ってしまう。
+        if next.at > 0 {
+            self.grain.at = self.grain.at.min((next.to << 32) - step);
+        }
         let rest = ((next.to << 32) - self.grain.at).max(0);
         let run = ((rest + step - 1) / step).min(next.at).max(1);
         self.step = rest / run;
@@ -938,7 +942,7 @@ impl Stretcher {
     }
 
     /// いま読んでいるところはそのままで、時計だけを `beats` 拍進める。
-    pub(super) fn skip_ahead(&mut self, beats: f64) {
+    pub(super) fn move_clock(&mut self, beats: f64) {
         self.clock.base += beats;
         self.retempo(self.clock.pace);
     }

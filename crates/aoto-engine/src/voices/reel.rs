@@ -146,6 +146,14 @@ impl Deck {
         }
     }
 
+    /// いま読んでいるところはそのままで、時計だけを `beats` 拍進める。
+    fn move_clock(&mut self, beats: f64) {
+        match self {
+            Self::Plain(_, spare) => *spare += beats,
+            Self::Warped(voice) => voice.move_clock(beats),
+        }
+    }
+
     /// 曲に合わせる音なら、クリップの頭からの拍。1 フレームに `pace` 拍進んできた。
     fn elapsed(&self, pace: f64) -> Option<f64> {
         match self {
@@ -410,8 +418,8 @@ impl Reel {
     /// `before` の続きを、`patch` の鳴らし方で。打音は、どちらか一方だけが鳴らす。
     ///
     /// 頭のフレームへの丸めはテンポごとに違うので、ちょうど替わるところの打音は、前の音がもう鳴らしたのに、次の音でも「いま」に
-    /// なったり、どちらの音でも「いま」でなくなったりする。前の音がもう鳴らしていれば、丸めが変わるだけ (1 フレームの半分) ずらす。
-    /// どちらも鳴らさないなら、いま鳴らす ([`Self::catch`])。
+    /// なったり、どちらの音でも「いま」でなくなったりする。前の音がもう鳴らしていれば、そのすぐ後ろから読む。どちらも鳴らさないなら、
+    /// いま鳴らす ([`Self::catch`])。どちらも、時計はずらさない: ずらした半フレームは、あとでテンポが遅くなると、その比だけ大きくなる。
     fn hand_over(
         &self,
         before: &Deck,
@@ -426,7 +434,12 @@ impl Reel {
         }
         let near = age(self.pace, setting.pace).cast_signed() + 1;
         match (before.until_hit(), now.until_hit()) {
-            (2.., 0) => before.recut(patch, setting, since + 0.51 * setting.pace),
+            (2.., 0) => {
+                let past = 0.51 * setting.pace;
+                let mut voice = before.recut(patch, setting, since + past)?;
+                voice.move_clock(-past);
+                Some(voice)
+            }
             (0, due) if due > near => self.catch(patch, setting, since).or(Some(now)),
             _ => Some(now),
         }
@@ -447,7 +460,7 @@ impl Reel {
         let hit = back + frames(due) * setting.pace;
         let mut voice =
             from(hit).filter(|voice| hit <= since + setting.pace && voice.until_hit() == 0)?;
-        voice.skip_ahead(since - hit);
+        voice.move_clock(since - hit);
         Some(Deck::Warped(voice))
     }
 
