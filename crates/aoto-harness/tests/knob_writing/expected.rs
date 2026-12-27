@@ -191,28 +191,24 @@ impl Model {
 
     // ---- どこ
 
-    /// 次のブロック。音が途切れても、その頭は、前のブロックの終わり: 起動の境目は、途切れる前にある。
-    fn next(rig: &Rig) -> Block {
-        let (at, sounded) = rig.head();
-        let ended = rig.log.last().map_or(at, |own| own.0 + BLOCK_MS);
-        (at.min(ended), sounded)
+    /// 書いたブロックと次のブロックの、始まり・書き始めた時刻・鳴らすところ。音が途切れても、始まりは、前のブロックの終わり:
+    /// 起動の境目も位置の飛びも、途切れる前にある。
+    fn blocks(rig: &Rig) -> impl DoubleEndedIterator<Item = (u64, Block)> {
+        let blocks: Vec<Block> = rig.log.iter().copied().chain([rig.head()]).collect();
+        let ends = blocks.iter().map(|own| own.0 + BLOCK_MS);
+        let ends: Vec<u64> = [u64::MAX].into_iter().chain(ends).collect();
+        let begun = blocks.into_iter().zip(ends);
+        begun
+            .map(|(own, ended)| (own.0.min(ended), own))
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 
     /// 時刻 `at` に鳴っていたところ。前のブロックが終わって、次をまだ書いていないあいだは、次のブロックの頭。
     fn sounded(rig: &Rig, at: u64) -> Option<Sounded> {
-        let head = rig.head();
-        if Self::next(rig).0 <= at && at < head.0 {
-            return head.1;
-        }
-        let after = rig.log.partition_point(|own| own.0 <= at);
-        let own = if head.0 <= at {
-            Some(head)
-        } else {
-            rig.log[..after].last().copied()
-        };
-        let (from, own) = own?;
+        let (_, (from, own)) = Self::blocks(rig).rfind(|own| own.0 <= at)?;
         let mut own = own?;
-        let gone = u32::try_from((at - from).min(BLOCK_MS)).expect("small");
+        let gone = u32::try_from(at.saturating_sub(from).min(BLOCK_MS)).expect("small");
         own.elapsed += f64::from(gone) * own.pace;
         Some(own)
     }
@@ -224,11 +220,10 @@ impl Model {
 
     /// `from` から `to` までのブロックに、起動の境目か、位置の飛びがあるか。
     fn turns(rig: &Rig, from: u64, to: u64) -> bool {
-        let first = rig
-            .log
-            .partition_point(|own| own.0 + BLOCK_MS <= from.saturating_sub(EDGE));
-        let blocks = rig.log[first..].iter().copied().chain([Self::next(rig)]);
-        let blocks: Vec<Block> = blocks.take_while(|own| own.0 <= to + EDGE).collect();
+        let near = |own: &(u64, Block)| {
+            own.1 .0 + BLOCK_MS > from.saturating_sub(EDGE) && own.0 <= to + EDGE
+        };
+        let blocks: Vec<Block> = Self::blocks(rig).filter(near).map(|own| own.1).collect();
         blocks.windows(2).any(|own| match (own[0].1, own[1].1) {
             (None, None) => false,
             (Some(from), Some(to)) => {

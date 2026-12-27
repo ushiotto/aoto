@@ -490,10 +490,17 @@ impl Midi {
         };
         self.surface.receive(&Input::INJECTED, None, ns, message);
         if apply {
-            let portion = self.surface.take(&mut rig.app, usize::MAX, ns);
-            let ran = self.operator.run(portion);
-            assert!(ran.failed.is_empty(), "{:?}", ran.failed);
-            self.surface.settle(&self.operator);
+            self.apply(rig);
         }
+    }
+
+    /// 待っているものを、いま当てる。
+    pub fn apply(&mut self, rig: &mut Rig) {
+        let ns = (rig.now() - EPOCH) * 1_000_000;
+        self.surface.follow(&Sight::of(rig.app.document()));
+        let portion = self.surface.take(&mut rig.app, usize::MAX, ns);
+        let ran = self.operator.run(portion);
+        assert!(ran.failed.is_empty(), "{:?}", ran.failed);
+        self.surface.settle(&self.operator);
     }
 }
