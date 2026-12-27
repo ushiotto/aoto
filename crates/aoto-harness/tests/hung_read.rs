@@ -241,6 +241,8 @@ fn everything_else_goes_on_while_a_read_hangs() {
         assert_eq!(aoto_app::refusal(&error).kind, FailureKind::NotAnswering);
 
         let done = hung.answers();
+        // もう答えた読み込みは、ディスクが答えても、続きを読まない。
+        assert_eq!(hung.arrived.try_iter().count(), 0);
         hung.app.execute(done).expect_err("already answered");
         run(&mut hung.app, &ask);
         let read = hung.reads.try_recv().expect("the lane is free");
