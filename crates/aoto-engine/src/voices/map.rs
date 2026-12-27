@@ -9,7 +9,7 @@ use std::sync::Arc;
 use aoto_core::Warp;
 
 /// 傾きが、読む速さと同じだとみなす違い (割合)。いちばん長いクリップ (1,024 拍) を鳴らしきっても、1 フレームずれない。
-const SAME: f64 = 2e-8;
+pub(super) const SAME: f64 = 2e-8;
 
 /// 発音が読む写し。
 #[derive(Debug, Clone)]

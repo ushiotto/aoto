@@ -339,7 +339,17 @@ fn arguments(request: &Request) -> Vec<String> {
         }
         Request::AssetVerify => words(&["asset-verify"]),
         Request::AssetUnused => words(&["asset-unused"]),
-        Request::SampleOutline { asset } => words(&["sample-outline", &asset.to_string()]),
+        Request::SampleOutline { asset, part } => {
+            let mut line = words(&["sample-outline", &asset.to_string()]);
+            if let Some(OutlinePart { start, end, points }) = part {
+                line.extend([
+                    format!("--start={start}"),
+                    format!("--end={end}"),
+                    format!("--points={points}"),
+                ]);
+            }
+            line
+        }
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
         Request::AssetRestore { folder, expected } => {
             let words = ["asset-restore"].into_iter().chain(folder.as_deref());
@@ -2141,7 +2151,13 @@ fn table() -> Vec<(Request, bool)> {
         (Request::AssetVerify, true),
         (Request::AssetUnused, true),
         // この側は、音を読み込まない (読み込んだ音の絵は `the_outline_of_a_loaded_sound_is_printed`)。
-        (Request::SampleOutline { asset: 1.into() }, false),
+        (
+            Request::SampleOutline {
+                asset: 1.into(),
+                part: None,
+            },
+            false,
+        ),
         // 仕事は、始めたコマンドが終わりまで待つ。だから、次のコマンドのときには、進んでいるものはない。
         (Request::JobCancel { job: None }, false),
         (Request::JobStatus { job: some_job() }, false),

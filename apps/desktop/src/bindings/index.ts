@@ -124,6 +124,7 @@ export type { MonitorState } from "./MonitorState";
 export type { Monitoring } from "./Monitoring";
 export type { Note } from "./Note";
 export type { NoteId } from "./NoteId";
+export type { OutlinePart } from "./OutlinePart";
 export type { Override } from "./Override";
 export type { ParamDescriptor } from "./ParamDescriptor";
 export type { ParamId } from "./ParamId";

@@ -25,7 +25,7 @@ use aoto_pcm::Sample;
 
 use super::kernel::Kernels;
 use super::map::{Lender, Map};
-use super::sampler::{Patch, Regions, Sampler, LONG_LOOP_SECONDS};
+use super::sampler::{Join, Patch, Regions, Sampler, LONG_LOOP_SECONDS};
 use super::source::Tuning;
 use super::stretch::Stretcher;
 use crate::chain::Frame;
@@ -111,6 +111,23 @@ impl Deck {
     fn map(patch: &Patch, pace: f64) -> Option<&Map> {
         let map = patch.map.as_ref();
         map.filter(|map| !map.runs_at(patch.pace(), pace))
+    }
+
+    /// オーディオクリップを、テンポ `bpm` の曲の頭から鳴らすもの。写しは `lender` が貸す。
+    fn of_clip(
+        audio: &AudioClip,
+        sample: &Sample,
+        rate: SampleRate,
+        (bpm, lender): (f64, &mut Lender),
+    ) -> Option<(Self, Setting)> {
+        let patch = Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
+        let setting = Setting {
+            kernels: Kernels::shared(),
+            rate,
+            pace: bpm / 60.0 / f64::from(rate.hz()),
+        };
+        let deck = Self::at(&patch, &setting, (0, 0.0), false)?;
+        Some((deck, setting))
     }
 
     /// 頭から `age` フレームめのところから。
@@ -550,13 +567,8 @@ pub fn clip_slopes(
     bpm: f64,
 ) -> Option<[f64; 2]> {
     let mut lender = Lender::default();
-    let patch = Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
-    let setting = Setting {
-        kernels: Kernels::shared(),
-        rate,
-        pace: bpm / 60.0 / f64::from(rate.hz()),
-    };
-    match Deck::at(&patch, &setting, (0, 0.0), false)? {
+    let (deck, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
+    match deck {
         Deck::Plain(voice, _) => Some(voice.slopes()),
         Deck::Warped(voice) => {
             // 出力のフレームで数えた長さを、そのあいだに読むファイルの長さに直す。
@@ -570,6 +582,39 @@ pub fn clip_slopes(
             ])
         }
     }
+}
+
+/// 伸び縮みさせてくり返すクリップの、折り返しのつなぎ方。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lapped {
+    /// つなぎ方。重ねる長さは、出力のフレーム (鳴る時間)。
+    pub join: Join,
+    /// 重ねるあいだに読む、ループの終わりの長さ (ファイルのフレーム)。
+    pub heard: f64,
+}
+
+/// オーディオクリップ `audio` を [`clip_slopes`] と同じように鳴らすときの、ループのつなぎ方。伸び縮みさせないか、くり返さないなら
+/// `None` (つなぎ方は [`Regions`] のとおり)。これも、画面の絵と突き合わせるためのもの。
+#[must_use]
+pub fn clip_lap(audio: &AudioClip, sample: &Sample, rate: SampleRate, bpm: f64) -> Option<Lapped> {
+    let mut lender = Lender::default();
+    let (deck, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
+    let Deck::Warped(voice) = deck else {
+        return None;
+    };
+    let join = voice.lap_join()?;
+    let over = if let Join::Cross(over) = join {
+        over
+    } else {
+        0
+    };
+    let (_, regions) = Regions::of_clip(audio, sample.frames() as u64, sample.rate())?;
+    let (warp, end) = (audio.warped()?, frames(regions.repeated?.to));
+    let from = warp.frame_at(warp.beat_at(end) - frames(over) * setting.pace);
+    Some(Lapped {
+        join,
+        heard: end - from,
+    })
 }
 
 impl Patch {

@@ -137,8 +137,9 @@ use std::sync::Arc;
 
 pub use answering::STUCK_AFTER;
 use aoto_core::{
-    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, LaunchReport, MappedTo,
-    MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
+    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, FrameSpan, LaunchReport,
+    MappedTo, MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId,
+    TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
@@ -153,10 +154,10 @@ pub use aoto_file::{LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Job, JobId,
-    JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange,
-    PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
-    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
-    SoundReport, SoundSeen, TakeList, View,
+    JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, OutlinePart, Playhead,
+    PlayheadChange, PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets,
+    RecordingChange, Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline,
+    SlotRef, SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
@@ -254,6 +255,11 @@ pub enum Error {
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
+    /// 波形の絵を頼まれた範囲が、空か、音の外にある。
+    #[error("there is nothing to draw from frame {start} to {end}: the sound has {frames} frames, and the end must be after the start")]
+    NoSuchPart { start: u64, end: u64, frames: usize },
+    #[error("an outline has 1 to {most} points, not {points}", most = aoto_ipc::MAX_OUTLINE_POINTS)]
+    OutlinePoints { points: u16 },
     /// 仕事を始められなかった・仕事が途中で壊れた (aoto の誤り)。何も変えていない。
     #[error("the job could not be started ({0}). Nothing was changed. Restart the app")]
     NoWorker(String),
@@ -666,6 +672,32 @@ fn looked(report: Box<SoundReport>) -> AssetWork {
         sounds: Some(report),
         ..AssetWork::default()
     }
+}
+
+/// 読み込んだ音 `sound` の、頼まれたところの絵。
+fn pictured(
+    named: (aoto_core::AssetId, aoto_core::Identity),
+    sound: &aoto_pcm::Sample,
+    part: Option<OutlinePart>,
+) -> Result<SampleOutline, Error> {
+    let frames = sound.frames();
+    let whole = FrameSpan {
+        start: 0,
+        end: frames as u64,
+    };
+    let Some(OutlinePart { start, end, points }) = part else {
+        let points = sound.outline().to_vec();
+        return Ok(SampleOutline::new(named, whole, points, sound.onsets()));
+    };
+    if !(1..=aoto_ipc::MAX_OUTLINE_POINTS).contains(&points) {
+        return Err(Error::OutlinePoints { points });
+    }
+    let span = FrameSpan { start, end }.within(whole);
+    let nothing = || Error::NoSuchPart { start, end, frames };
+    let span = span.ok_or_else(nothing)?;
+    let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
+    let points = sound.outline_of(&(at(span.start)..at(span.end)), points.into());
+    Ok(SampleOutline::new(named, span, points, sound.onsets()))
 }
 
 impl App {
@@ -2352,7 +2384,7 @@ impl App {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 begun = self.verify(request)?;
             }
-            Request::SampleOutline { asset } => {
+            Request::SampleOutline { asset, part } => {
                 let project = self.document.session().project();
                 let asset = project.asset(*asset)?;
                 // 読み込んだ音は中身で引く。同じ中身の別のファイルが鳴っていても、使っていないファイルの絵は返さない。
@@ -2362,9 +2394,8 @@ impl App {
                     .any(|track| track.sounds().any(|id| id == asset.id));
                 let sound = self.document.samples().get(&asset.source).filter(|_| used);
                 let sound = sound.ok_or(Error::NoOutline(asset.id))?;
-                let content = asset.source.content;
-                let outline =
-                    SampleOutline::new(asset.id, content, sound.outline(), sound.onsets());
+                let named = (asset.id, asset.source.content);
+                let outline = pictured(named, sound, *part)?;
                 return Ok(View {
                     sample_outline: Some(Box::new(outline)),
                     ..self.passed(request, None, &AssetWork::default())

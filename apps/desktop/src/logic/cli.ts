@@ -160,7 +160,13 @@ export function requestToCli(request: Request): string {
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
     case "sample_outline":
-      return liveLine("sample-outline", [argument(request.asset)]);
+      return liveLine(
+        "sample-outline",
+        [argument(request.asset)],
+        request.part === undefined
+          ? []
+          : [`--start=${request.part.start}`, `--end=${request.part.end}`, `--points=${request.part.points}`],
+      );
     case "asset_restore":
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":

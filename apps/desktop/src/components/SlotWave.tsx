@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { outlineOf, useOutline, type OutlineOf } from "../hooks/useOutline";
-import { sketchPath } from "../logic/clipWave";
+import { sketchPath } from "../logic/clipSketch";
 import { soundPart } from "../logic/clips";
 import { PLOT } from "../logic/waveform";
 import type { Clip, View } from "../types";

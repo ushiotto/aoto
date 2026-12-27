@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { audioClip, BREAK } from "../test/clipFixtures";
-import { CLIP_REGIONS, halved, pictured, played } from "../test/clipRegions";
+import { CLIP_REGIONS, halved, hitsIn, pictured, played } from "../test/clipRegions";
 import { present } from "../test/present";
 import type { AssetSource, AudioClip } from "../types";
-import { clipDrawing, clipHandles, clipHandleText, clipNotes, clipRegions, clipTime, sketchPath } from "./clipWave";
+import { clipDrawing, clipHandles, clipHandleText, clipNotes, clipRegions, clipTime } from "./clipWave";
 import { handleReading } from "./waveform";
 
 const sound = (frames: number, rate = 48_000): AssetSource => ({ ...BREAK.source, frames, sample_rate: rate });
@@ -29,7 +29,8 @@ test("the picture shows the frames the engine plays, joins the loop as it does, 
     const source = sound(row.frames, row.rate);
     const { tempo } = row;
     const drawing = clipDrawing(row.audio, source, halved(row));
-    const found = [clipRegions(row.audio, source, tempo), clipTime(row.audio, source, tempo), drawing] as const;
+    const regions = clipRegions(row.audio, source, tempo, hitsIn(row));
+    const found = [regions, clipTime(row.audio, source, tempo), drawing] as const;
     expect(pictured(row, ...found)).toEqual(played(row));
   }
 });
@@ -91,6 +92,42 @@ test("under warp a fade covers, and is dragged by, the part of the file heard in
   expect(notes(fast, SECOND, { length: 1, tempo: 120 })).toEqual([]);
   expect(notes(fast, SECOND, { length: 0.5, tempo: 120 })[0]).toContain("1 拍要ります");
   expect(clipDrawing(fast, SECOND, { length: 0.5, tempo: 174 }).cut).toBeCloseTo(0.5);
+});
+
+test("a stretched loop shows the overlap that sounds, and its handle stands there", () => {
+  // 2 秒のファイルが、1 秒で鳴る。ループは後ろの 1 秒。
+  const source = sound(96_000);
+  const markers = [
+    { frame: 0, beat: 0 },
+    { frame: 96_000, beat: 2 },
+  ];
+  const loop = { looping: true, loop_span: { start: 48_000, end: 96_000 }, loop_fade_ms: 100 };
+  const fast = audio({ ...loop, region: { start: 0, end: 96_000 }, warp: { enabled: true, mode: "beats", markers } });
+  const none = { onsets: [], more: false, output: null };
+  const joined = clipDrawing(fast, source, time, none).fades.find(({ what }) => what === "join");
+  // 40 ms のあいだに、ファイルの 80 ms を読む。
+  expect(present(joined).from).toBeCloseTo(0.96);
+  const fade = present(clipHandles(fast, source, 120, none).find(({ kind }) => kind === "fade"));
+  expect([fade.at.toFixed(3), fade.value, fade.pull(0.01).toFixed(4)]).toEqual(["0.960", 100, "-0.0100"]);
+  const lower = present(
+    clipHandles({ ...fast, transpose: -12 }, source, 120, none).find(({ kind }) => kind === "fade"),
+  );
+  expect(lower.pull(0.01)).toBeCloseTo(-0.005, 4);
+  expect(clipNotes(fast, source, time, none)).toEqual([expect.stringContaining("実際は 40 ms")]);
+  // 頭の 10 ms 手前の打音のあとから。
+  expect(clipNotes(fast, source, time, { onsets: [47_520], more: false, output: null })).toEqual([
+    expect.stringContaining("実際は 6"),
+  ]);
+  // 区間の頭がすぐ手前にあって足りないのは、伸び縮みさせなくても同じ。
+  const near = (start: number) => ({ ...fast, region: { start, end: 96_000 }, start });
+  expect(clipNotes(near(47_520), source, time, none)).toEqual([
+    expect.stringContaining("実際は 10 ms (ループの長さと"),
+  ]);
+  expect(clipNotes(near(47_990), source, time, none)).toEqual([expect.stringContaining("音量を短く下げて")]);
+  // ワープを切れば、設定のとおり。
+  const off = { ...fast, warp: { enabled: false, mode: "beats" as const, markers } };
+  expect(clipNotes(off, source, time, none)).toEqual([]);
+  expect(present(clipDrawing(off, source, time, none).fades[0]).from).toBeCloseTo(0.95);
 });
 
 /** 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。 */
@@ -166,15 +203,4 @@ test("a place is spoken in time and as the frame the command line takes", () => 
   expect(clipHandleText(present(end), SECOND)).toBe("500 ms (フレーム 24000)");
   const fade = handles(looped()).find(({ kind }) => kind === "fade");
   expect(clipHandleText(present(fade), SECOND)).toBe("100 ms");
-});
-
-test("the small picture of a slot is the played part, in few columns that keep every peak", () => {
-  const points = Array.from({ length: 1000 }, (): [number, number] => [0, 0]).with(700, [-1000, 1000]);
-  const path = sketchPath(points, 0, 1);
-  expect(path.match(/H/gu)?.length).toBeLessThanOrEqual(130);
-  expect(path).toContain("V0H");
-  expect(sketchPath(points, 0, 0.5)).not.toContain("V0H");
-  expect(sketchPath(points, 0.7, 0.701)).toContain("V0H");
-  expect(sketchPath([], 0, 1)).toBe("");
-  expect(sketchPath(points, 0.5, 0.5)).toBe("");
 });

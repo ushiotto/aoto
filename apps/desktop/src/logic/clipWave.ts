@@ -7,11 +7,11 @@ import type { AssetSource, AudioClip, FrameSpan } from "../types";
 import type { ClipKnob } from "./chain";
 import { showParam } from "./paramValue";
 import { secondsOf, secondsText } from "./sampler";
-import { beatMap, ownMap, type BeatMap } from "./warp";
-import { asPlace, joinLoop, joinNote, outlinePath, type Join, type Stretch, type WaveHandle } from "./waveform";
+import { beatMap, ownMap, speedOf, type BeatMap } from "./warp";
+import { lapNote, lapOf, NO_HITS, type Hits, type Lap } from "./warpJoin";
+import { asPlace, joinLoop, joinNote, type Join, type Stretch, type WaveHandle } from "./waveform";
 
 type Frames = readonly [start: number, end: number];
-type Points = Parameters<typeof outlinePath>[0];
 
 /** 端にひとりでに付く短いフェード ({@link SAMPLE_JOIN} の `edge`) の、鳴る長さに対する上限 (エンジンの `Sampler::reel`)。 */
 const EDGE_SHARE = 0.25;
@@ -24,7 +24,10 @@ interface ClipRegions {
   start: number;
   /** くり返すところ。くり返さないなら null。 */
   loop: Frames | null;
+  /** 伸び縮みさせないときのつなぎ方。 */
   join: Join | null;
+  /** 伸び縮みさせるときのつなぎ方。させないなら null。 */
+  lap: Lap | null;
   /** 鳴り始めの立ち上がりの長さ。くり返すなら、折り返したあとも続く。 */
   rise: number;
   /** 終わりの消える部分の長さ。くり返すあいだは、終わりに着かない。 */
@@ -38,7 +41,12 @@ function within({ start, end }: FrameSpan, [low, high]: Frames): Frames | null {
 }
 
 /** `source` のファイルで、`tempo` の曲で実際に鳴るところ。区間がファイルの外なら null (何も鳴らない)。 */
-export function clipRegions(audio: AudioClip, source: AssetSource, tempo: number): ClipRegions | null {
+export function clipRegions(
+  audio: AudioClip,
+  source: AssetSource,
+  tempo: number,
+  hits: Hits = NO_HITS,
+): ClipRegions | null {
   const played = within(audio.region, [0, source.frames]);
   if (played === null) return null;
   const [from, to] = played;
@@ -59,10 +67,14 @@ export function clipRegions(audio: AudioClip, source: AssetSource, tempo: number
     start,
     loop,
     join,
+    lap: loop && join && !isTone(loop, source) ? lapOf(audio, source, tempo, { from, loop, plain: join }, hits) : null,
     rise: map.frameAt(map.beatAt(start) + (loop === null ? Math.min(rise, length) : rise)) - start,
     fall: to - map.frameAt(map.beatAt(to) - fall),
   };
 }
+
+/** 重ねるあいだに読む、ループの終わりの長さ。 */
+const crossed = ({ join, lap }: ClipRegions): number => lap?.heard ?? join?.overlap ?? 0;
 
 /** 波形 1 周として鳴る、短いループか。 */
 const isTone = (loop: Frames | null, { sample_rate: rate }: AssetSource): boolean =>
@@ -102,12 +114,18 @@ export interface ClipDrawing {
 }
 
 /** 波形に重ねて描くもの (ファイルの長さを 1 とする)。 */
-export function clipDrawing(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime): ClipDrawing {
-  const regions = clipRegions(audio, source, tempo);
+export function clipDrawing(
+  audio: AudioClip,
+  source: AssetSource,
+  { length, tempo }: ClipTime,
+  hits?: Hits,
+): ClipDrawing {
+  const regions = clipRegions(audio, source, tempo, hits);
   if (regions === null) return { played: null, loop: null, fades: [], cut: null };
-  const { played, start, loop, join, rise, fall } = regions;
+  const { played, start, loop, rise, fall } = regions;
   const span = (from: number, to: number): Stretch => ({ from: from / source.frames, to: to / source.frames });
   const last = (loop ?? played)[1];
+  const overlap = crossed(regions);
   const needed = clipTime(audio, source, tempo);
   const { beatAt, frameAt } = beatMap(audio, source, tempo);
   const cut = needed !== null && needed > length + BEAT_SLACK ? frameAt(beatAt(start) + length) / source.frames : null;
@@ -117,21 +135,24 @@ export function clipDrawing(audio: AudioClip, source: AssetSource, { length, tem
     fades: [
       ...(rise > 0 ? [{ what: "rise" as const, ...span(start, Math.min(last, start + rise)) }] : []),
       ...(loop === null && audio.fade_out_ms > 0 ? [{ what: "fall" as const, ...span(last - fall, last) }] : []),
-      ...(join !== null && join.overlap > 0 ? [{ what: "join" as const, ...span(last - join.overlap, last) }] : []),
+      ...(overlap > 0 ? [{ what: "join" as const, ...span(last - overlap, last) }] : []),
     ],
     cut,
   };
 }
 
 /** 設定のとおりには鳴らないところと、直し方。 */
-export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime): string[] {
-  const regions = clipRegions(audio, source, tempo);
+export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime, hits?: Hits): string[] {
+  const regions = clipRegions(audio, source, tempo, hits);
   if (regions === null)
     return [
       "鳴らす区間が、いまのファイルの終わりより後ろにあるので、鳴りません。区間の終点と始点を、置き直してください",
     ];
   const needed = clipTime(audio, source, tempo);
-  const joined = regions.join && joinNote(regions.join, audio.loop_fade_ms, source.sample_rate);
+  const { join, lap } = regions;
+  // ループの手前の音が足りないのは、伸び縮みさせなくても同じ。
+  const plain = join && joinNote(join, audio.loop_fade_ms, source.sample_rate);
+  const joined = (lap && lapNote(lap)) ?? plain;
   return [
     ...(regions.start === audio.start ? [] : ["鳴り始めが区間の外にあるので、区間の頭から鳴ります"]),
     ...(audio.looping && regions.loop === null
@@ -153,7 +174,7 @@ export interface ClipHandle extends WaveHandle {
 }
 
 /** いま動かせるハンドル: 効くものだけ。 */
-export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number): ClipHandle[] {
+export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number, hits?: Hits): ClipHandle[] {
   const { frames } = source;
   /** 置いた場所。短いファイルに差し替わって外へ出たものは、右端に見せる。 */
   const place = (param: ClipKnob, frame: number) => ({
@@ -163,19 +184,19 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     pull: asPlace,
   });
   const { region, loop_span: span } = audio;
-  const regions = clipRegions(audio, source, tempo);
+  const regions = clipRegions(audio, source, tempo, hits);
   const edges: ClipHandle[] = [
     { ...place("clip_region_start", region.start), name: "区間の始点", mark: "[", kind: "start" },
     { ...place("clip_region_end", region.end), name: "区間の終点", mark: "]", kind: "end" },
   ];
   if (regions === null) return edges;
-  const { played, start, loop, join, rise, fall } = regions;
+  const { played, start, loop, lap, rise, fall } = regions;
   const looped: ClipHandle[] = [
     { ...place("clip_loop_start", span.start), name: "ループの始点", mark: "(", kind: "loop-start" },
     { ...place("clip_loop_end", span.end), name: "ループの終点", mark: ")", kind: "loop-end" },
   ];
   const last = (loop ?? played)[1];
-  // つまみ 1 本ぶんは 1 秒。端のフェードは鳴る時間、クロスフェードはファイルの中の時間。
+  // つまみ 1 本ぶんは 1 秒。端のフェードは鳴る時間、クロスフェードは、ループの頭の手前の音の、ファイルの中の時間。
   // ワープで速さが場所ごとに違うので、動いた先までを、マーカーをまたいで、対応から求める。
   const { beatAt } = clipMap(audio, source, tempo, loop);
   /** `frame` から、枠の幅の `share` だけ右までの、鳴る時間 (秒)。 */
@@ -199,14 +220,15 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     value: audio.fade_out_ms,
     pull: (share) => -heard(falling, share),
   };
+  const joined = last - crossed(regions);
   const crossfade: ClipHandle = {
     param: "clip_loop_fade_ms",
     name: "ループのクロスフェード",
     mark: "x",
     kind: "fade",
-    at: (last - (join?.overlap ?? 0)) / frames,
+    at: joined / frames,
     value: audio.loop_fade_ms,
-    pull: (share) => -share * secondsOf(source),
+    pull: (share) => -(lap ? heard(joined, share) * speedOf(audio) : share * secondsOf(source)),
   };
   return [
     ...edges,
@@ -221,25 +243,4 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
 export function clipHandleText({ param, kind, value }: WaveHandle, source: AssetSource): string {
   if (kind === "fade" || kind === "fade-in" || kind === "fade-out") return showParam(param, value).full;
   return `${secondsText(value * secondsOf(source))} (フレーム ${Math.round(value * source.frames)})`;
-}
-
-/** スロットの中の小さい絵の、横の区切りの数。 */
-const COLUMNS = 64;
-
-/**
- * スロットに描く、音の `from` から `to` (長さを 1 とする) の輪郭。区切りごとに、いちばん高いところと低いところを残す (短い打音も消えない)。
- * スロットは 512 個あってもよいので、どの長さの音でも、絵の細かさは同じ。
- */
-export function sketchPath(points: Points, from: number, to: number): string {
-  const [first, last] = [Math.floor(from * points.length), Math.ceil(to * points.length)];
-  const part = to > from ? points.slice(first, last) : [];
-  const columns = Math.min(COLUMNS, part.length);
-  const reduced = Array.from({ length: columns }, (_, column): [number, number] => {
-    const inside = part.slice(
-      Math.floor((column * part.length) / columns),
-      Math.max(1, Math.ceil(((column + 1) * part.length) / columns)),
-    );
-    return [Math.min(...inside.map(([low]) => low)), Math.max(...inside.map(([, high]) => high))];
-  });
-  return outlinePath(reduced);
 }

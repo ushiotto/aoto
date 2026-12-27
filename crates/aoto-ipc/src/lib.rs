@@ -51,9 +51,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, HostRef, Identity,
-    MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
-    SceneRef, TrackRef,
+    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, FrameSpan, HostRef,
+    Identity, MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision,
+    Runtime, SceneRef, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -294,7 +294,15 @@ pub enum Request {
     /// サンプラーが鳴らしている音の、波形の絵を返す ([`View::sample_outline`])。何も変えない。読み込みのときに 1 度だけ
     /// 作ったものを返すので、長い音でも軽い。まだ読み込めていない・どのサンプラーも使っていない音なら、断る
     /// ([`View::samples`] が `ready` のものだけにある)。
-    SampleOutline { asset: AssetRef },
+    ///
+    /// `part` があれば、その範囲だけを、決めた数の点で描いたもの (拡大した絵)。読み込んだときに作った表から求めるので、これも、
+    /// 音の長さによらず軽い。
+    SampleOutline {
+        asset: AssetRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        part: Option<OutlinePart>,
+    },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
     /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
@@ -1474,7 +1482,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 45;
+pub const PROTOCOL_VERSION: u32 = 46;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1901,6 +1909,24 @@ pub struct SampleState {
     pub broken_samples: u64,
 }
 
+/// 波形の絵の、欲しいところ: `start` 以上 `end` 未満のフレーム。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct OutlinePart {
+    /// 絵のはじまり (ファイルのフレーム)
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub start: u64,
+    /// 絵の終わり (ファイルのフレーム。そのフレームは入らない)。音の終わりを超えたぶんは、捨てる
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub end: u64,
+    /// 点の数 ([`MAX_OUTLINE_POINTS`] まで)。範囲がこれより短ければ、1 フレームに 1 点
+    pub points: u16,
+}
+
+/// 1 つの絵に頼める点の数の上限。
+pub const MAX_OUTLINE_POINTS: u16 = 4_096;
+
 /// 読み込んだ音 1 つの、波形の絵。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -1908,11 +1934,13 @@ pub struct SampleOutline {
     pub asset: AssetId,
     /// どの中身の絵か (同じ `asset` でも、`asset-locate --replace` で中身が替わる)。
     pub content: Identity,
-    /// 長さを等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。多くても 1024 個。
+    /// 絵にした範囲。頼まれなければ、音の全体。
+    pub span: FrameSpan,
+    /// `span` を等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。頼まれなければ、多くても 1024 個。
     pub points: Vec<[i16; 2]>,
-    /// 打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
+    /// `span` の中の、打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
     pub onsets: Vec<u32>,
-    /// 入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
+    /// `span` の中の、入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
     pub onsets_left_out: usize,
 }
 
@@ -1920,13 +1948,22 @@ pub struct SampleOutline {
 pub const MAX_OUTLINE_ONSETS: usize = 4_096;
 
 impl SampleOutline {
-    /// 読み込んだ音の絵。打音は、入るところまで。
+    /// 読み込んだ音の、`span` の絵 `points`。打音 `onsets` (音の全体のもの) は、`span` の中の、入るところまで。
     #[must_use]
-    pub fn new(asset: AssetId, content: Identity, points: &[[i16; 2]], onsets: &[u32]) -> Self {
+    pub fn new(
+        (asset, content): (AssetId, Identity),
+        span: FrameSpan,
+        points: Vec<[i16; 2]>,
+        onsets: &[u32],
+    ) -> Self {
+        let before = |end: u64| onsets.partition_point(|onset| u64::from(*onset) < end);
+        let inside = before(span.start)..before(span.end);
+        let onsets = onsets.get(inside).unwrap_or_default();
         Self {
             asset,
             content,
-            points: points.to_vec(),
+            span,
+            points,
             onsets: onsets.iter().take(MAX_OUTLINE_ONSETS).copied().collect(),
             onsets_left_out: onsets.len().saturating_sub(MAX_OUTLINE_ONSETS),
         }

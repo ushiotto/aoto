@@ -11,7 +11,8 @@ use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, HandGrip, HandMove,
-    ImportTarget, InputChange, JobId, MidiInputs, RateChoice, Request, SlotRef, SoundQuery,
+    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, RateChoice, Request, SlotRef,
+    SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -224,6 +225,15 @@ pub const AUDIO_DEVICES: [&str; 3] = ["mock:a", "mock:b", "mock:gone"];
 /// 入力デバイスの `id`。知っているものと、知らないもの。
 pub const INPUT_DEVICES: [&str; 2] = ["mock:mic", "mock:gone"];
 
+/// 絵の範囲。空のもの・音の外のものも混ざる。
+fn outline_part() -> impl Strategy<Value = OutlinePart> {
+    (0_u64..100, 0_u64..100, 0_u16..5_000).prop_map(|(start, end, points)| OutlinePart {
+        start,
+        end,
+        points,
+    })
+}
+
 /// 音声の設定の変更。通るものも、知らないデバイス・受け付けないレートやバッファのものも、空のものも含む。
 pub fn audio_change() -> impl Strategy<Value = AudioChange> {
     let device = prop_oneof![
@@ -358,7 +368,8 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             .prop_map(|(folder, expected)| Request::AssetRestore { folder, expected }),
         1 => Just(Request::AssetVerify),
         1 => Just(Request::AssetUnused),
-        1 => (0_usize..3).prop_map(|asset| Request::SampleOutline { asset: asset.into() }),
+        1 => (0_usize..3, proptest::option::of(outline_part()))
+            .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
 }
