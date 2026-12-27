@@ -9,8 +9,11 @@ import { whyNot } from "../logic/refusal";
 import type { Slot, SlotIds } from "../logic/slots";
 import type { Asset, ImportTarget, SoundEntry, View } from "../types";
 
+/** 送れるか: 直前の状態か、送れない理由。 */
+type Ready = { current: View } | { why: string };
+
 /** 送ったあと: 通ったあとの表示か、通らなかった理由 (アプリの答えがあれば、それも)。 */
-type Performed = "given_up" | { view: View } | { why: string; delivery?: Delivery };
+type Performed = { view: View } | { why: string; delivery?: Delivery };
 
 /** 見つけた音の取り込みの結果: 入ったスロット (スロットでなければ null) か、通らなかった理由。 */
 type Placed = { at: Slot | null } | { why: FoundWhy };
@@ -61,54 +64,61 @@ interface Wiring {
 export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
   const [problem, setProblem] = useState<AssetProblem | null>(null);
 
-  /**
-   * 選ぶ直前の状態を読み、`aim` がまだ押したときのもの (文書と相手) を指しているかを確かめてから、選んでもらい、送る。
-   * 選んでいるあいだに文書が替わったら、アプリが断る。`known` があれば、選んでもらわずに、それを使う。返すのは、通ったあとの表示か、通らなかった理由か、`"given_up"` (選ぶのをやめた)。
-   */
-  const perform = useCallback(
-    async (seen: View, aim: AssetAim, known?: string): Promise<Performed> => {
+  /** 直前の状態を読み、`aim` がまだ押したときのもの (文書と相手) を指しているかを確かめる。 */
+  const prepare = useCallback(
+    async (seen: View, aim: AssetAim): Promise<Ready> => {
       const current = await read();
       if (current === null) return { why: "アプリの状態を読めませんでした。もう 1 度実行してください" };
       const why = objection(aim, seen, current);
-      if (why !== null) {
-        // 文書が替わると、一覧も欄も閉じている。下の帯にも出す。
-        if (seen.document !== current.document) failed(why);
-        return { why };
-      }
-      const path = known ?? (needsFile(aim) ? await pickAudioFile() : "");
-      if (path === null) return "given_up";
+      // 文書が替わると、一覧も欄も閉じている。下の帯にも出す。
+      if (why !== null && seen.document !== current.document) failed(why);
+      return why === null ? { current } : { why };
+    },
+    [read, failed],
+  );
+  /** 確かめた状態のまま送る。ファイルを選んでいるあいだに文書が替わったら、アプリが断る。 */
+  const deliver = useCallback(
+    async (seen: View, current: View, aim: AssetAim, path: string): Promise<Performed> => {
       const delivery = await send(current, stated(assetRequest(aim, current, path), seen, current));
       return delivery.sent && delivery.outcome.ok
         ? { view: delivery.outcome.view }
         : { why: whyNot(delivery), delivery };
     },
-    [read, send, failed],
+    [send],
   );
   const start = useCallback(
     async (seen: View, aim: AssetAim): Promise<boolean> => {
       setProblem(null);
+      const run = async (): Promise<Performed | null> => {
+        const ready = await prepare(seen, aim);
+        if ("why" in ready) return ready;
+        const path = needsFile(aim) ? await pickAudioFile() : "";
+        // 選ぶのをやめたら、何も言わない。
+        return path === null ? null : deliver(seen, ready.current, aim, path);
+      };
       // ファイルを選ぶダイアログが開けない、なども、理由として出す。
-      const result = await perform(seen, aim).catch((error: unknown) => ({ why: String(error) }));
-      if (result === "given_up") return false;
+      const result = await run().catch((error: unknown) => ({ why: String(error) }));
+      if (result === null) return false;
       if ("why" in result) setProblem({ document: seen.document, text: result.why });
       return "view" in result;
     },
-    [perform],
+    [prepare, deliver],
   );
 
   const importFile = useCallback((seen: View, slot?: SlotIds) => start(seen, importing(slot)), [start]);
   const importFound = useCallback(
     async (seen: View, sound: Pick<SoundEntry, "path" | "seen">, into?: ImportTarget): Promise<Placed> => {
       const aim = importingFound(sound, into);
-      const result = await perform(seen, aim, sound.path).catch((error: unknown): Performed => ({
-        why: String(error),
-      }));
-      if (result === "given_up") return { at: null };
+      const run = async (): Promise<Performed> => {
+        const ready = await prepare(seen, aim);
+        return "why" in ready ? ready : deliver(seen, ready.current, aim, sound.path);
+      };
+      const result = await run().catch((error: unknown): Performed => ({ why: String(error) }));
       if ("view" in result) return { at: slotOf(result.view.imported) };
       const { why, delivery } = result;
       return { why: delivery ? foundWhy(delivery, sound.path) : { text: why, full: why, lost: false } };
     },
-    [perform],
+    [prepare, deliver],
   );
   const locate = useCallback(
     (seen: View, asset: Asset, replace: boolean) => {

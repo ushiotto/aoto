@@ -70,7 +70,7 @@ test("a target that goes while the file is copied is the app's to refuse, and th
   expect(imports(), "1 つめが終わるまで、次は始めない").toHaveLength(1);
   endJob(JOB, { op: "asset_import", path: "" }, { kind: "cancelled", message: "the slot was filled" });
   await settled();
-  expect(told()).toContain("何も変わっていません");
+  expect(told()).toBe("やめました。何も変わっていません");
   answering(foundApp);
   await press(TRACK);
   await settled();
