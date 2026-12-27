@@ -69,8 +69,8 @@ const FOLLOWING: &str = "all_tracks_following";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
-/// [`WARPED_RESUMED`] が書き出しを始める位置: 頭の打音から、たどり直すつなぎの数の上限より遠いところ。
-const WARPED_START: u64 = 20_000;
+/// [`WARPED_RESUMED`] が書き出しを始める位置: 頭の打音からのつなぎを、上限の数だけたどり直すところ (前後を測って、いちばん重かった位置)。
+const WARPED_START: u64 = 12_500;
 /// [`WRAPPING`] が書き出しを始める位置。ループの折り返し (174 BPM の 4 拍 = 66,206.9 フレーム) の少し手前で、
 /// 書き出す 1,024 フレームのうちに、すべてのノートの消音と次の回の発音が、同じフレームに来る。
 const WRAPPING_START: u64 = 65_536;
