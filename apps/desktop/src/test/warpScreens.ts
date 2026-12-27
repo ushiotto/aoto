@@ -1,8 +1,9 @@
-// ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
+// ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。LFO の段の分も、ここから渡す。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { external } from "./appHarness";
 import { settled } from "./chainHarness";
 import { song, warped } from "./clipHarness";
+import { LFO_CASES, LFO_SCREENS } from "./lfoScreens";
 import { press } from "./screenSteps";
 import type { Unfinished } from "./unfinishedCases";
 
@@ -18,6 +19,7 @@ async function choose() {
 const without = { ...warped(), markers: warped().markers.toSpliced(1, 1) };
 
 export const WARP_CASES: Unfinished[] = [
+  ...LFO_CASES,
   {
     what: "a beat being typed for a warp marker",
     owner: "hooks/useMarkers.ts",
@@ -55,6 +57,7 @@ export const WARP_CASES: Unfinished[] = [
 ];
 
 export const WARP_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...LFO_SCREENS,
   "an audio clip with warp on and a marker chosen": async () => {
     act(() => {
       external({ project: WARPED }, { op: "show" });

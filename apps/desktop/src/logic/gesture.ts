@@ -119,14 +119,14 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   envelope_set_point: "once",
   envelope_move_point: "steps",
   envelope_remove_point: "once",
-  // LFO: 画面には、まだない (src/cliOnly.ts)。
+  // LFO: 量と始まりは、矢印で続けて動かせる ({@link gestureTarget})。ほかは、選ぶか打つかなので、1 回が 1 段。
   lfo_add: "once",
   lfo_remove: "once",
   lfo_set_shape: "once",
   lfo_set_rate: "once",
-  lfo_set_phase: "once",
+  lfo_set_phase: "steps",
   lfo_set_seed: "once",
-  lfo_set_depth: "once",
+  lfo_set_depth: "steps",
   lfo_clear_target: "once",
   scene_add: "once",
   scene_launch: "playback",
@@ -168,6 +168,14 @@ function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelo
   return `line:${clipName(command.scene)}:${name}:${point}`;
 }
 
+/** LFO の値の、合言葉での名前。LFO の ID は文書の中で 1 つなので、トラックは書かない。 */
+function lfoName(command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>): string {
+  if (command.type === "lfo_set_phase") return `lfo:${command.lfo.id}`;
+  const { target } = command;
+  const device = target.type === "device_param" ? `${target.device.id}:` : "";
+  return `lfo:${command.lfo.id}:${device}${target.type === "send_level" ? `s${target.to.id}` : target.param}`;
+}
+
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
  * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
@@ -183,6 +191,7 @@ export function gestureTarget(command: SentCommand): string | null {
     return `${command.type}:${clipName(command.scene)}`;
   if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
   if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
+  if (command.type === "lfo_set_depth" || command.type === "lfo_set_phase") return lfoName(command);
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

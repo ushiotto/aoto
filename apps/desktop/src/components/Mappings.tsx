@@ -22,7 +22,7 @@ interface Props {
 export function Mappings({ view, send, run }: Props) {
   const midi = useMidi(send);
   const { status, error } = midi;
-  const { active, start, stop, pick } = useMapping(view, midi);
+  const { active, start, stop, pick, ended } = useMapping(view, midi);
   const target = useKeyTarget({ cancel: stop }, { active });
   const learning = learningLabel(view.project, status);
   const rows = mappingRows(view.project, status);
@@ -56,6 +56,7 @@ export function Mappings({ view, send, run }: Props) {
       )}
       {active && (
         <output className="mapping-hint">
+          {ended}
           {learning === null
             ? "割り当てる部品を押してください"
             : `${learning}: つまみかパッドを動かしてください (Esc でやめる)`}

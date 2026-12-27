@@ -12,9 +12,9 @@ use std::path::PathBuf;
 
 use aoto_core::{
     driven_values, ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion,
-    Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl,
-    MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project,
-    SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
+    Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, LfoShape,
+    MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue,
+    Project, SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
     MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
@@ -718,6 +718,78 @@ fn enveloped() -> Vec<Command> {
     ]
 }
 
+/// `track` 番めのトラックに LFO を足し (そのトラックの `lfo` 番めになる)、`targets` を動かす。書き方は CLI と同じ。
+fn lfo(
+    track: usize,
+    lfo: usize,
+    shape: LfoShape,
+    rate: &str,
+    targets: &[(&str, f32)],
+) -> Vec<Command> {
+    let add = Command::LfoAdd {
+        track: track.into(),
+        shape,
+        rate: rate.parse().expect("a rate"),
+    };
+    let pull = |(target, depth): &(&str, f32)| Command::LfoSetDepth {
+        track: track.into(),
+        lfo: lfo.into(),
+        target: target.parse().expect("a target"),
+        depth: *depth,
+    };
+    std::iter::once(add)
+        .chain(targets.iter().map(pull))
+        .collect()
+}
+
+/// Bass のつまみを、2 つの LFO で揺らす。Cutoff は両方が動かす。1 つの先は、バイパス中のデバイス。
+fn swinging() -> Vec<Command> {
+    let one = [
+        ("device_param/2/drive_db", 0.2),
+        ("device_param/4/cutoff_hz", 0.25),
+        ("device_param/4/resonance", -0.15),
+    ];
+    let two = [("device_param/4/cutoff_hz", 0.1), ("track_mix/pan", 0.3)];
+    let mut commands = lfo(2, 1, LfoShape::Sine, "4", &one);
+    commands.extend(lfo(2, 2, LfoShape::SampleHold, "0.5", &two));
+    commands.push(Command::DeviceSetBypass {
+        track: Host::Track(2.into()),
+        device: 2.into(),
+        bypassed: true,
+    });
+    commands
+}
+
+/// 上限いっぱい: 8 つの LFO。1 つめは、先も 8 つ。名前のない長さ、三連、付点、Hz も混ぜる。
+fn swinging_full() -> Vec<Command> {
+    let eight = [
+        ("device_param/2/drive_db", 0.1),
+        ("device_param/4/cutoff_hz", -0.2),
+        ("device_param/4/resonance", 0.3),
+        ("device_param/5/gain_db", -1.0),
+        ("track_mix/volume_db", 0.05),
+        ("track_mix/pan", 1.0),
+        ("send_level/7", 0.125),
+        ("send_level/8", -0.5),
+    ];
+    let mut commands = vec![return_add("Room"), return_add("Long Delay")];
+    commands.extend([send(2, 7, -12.0), send(2, 8, -6.5)]);
+    commands.extend(lfo(2, 1, LfoShape::Triangle, "5.3", &eight));
+    let rates = [
+        "0.3333333333333333",
+        "0.375",
+        "0.5hz",
+        "8",
+        "16",
+        "32",
+        "0.25",
+    ];
+    for (number, rate) in (2..).zip(rates) {
+        commands.extend(lfo(2, number, LfoShape::SawUp, rate, &[]));
+    }
+    commands
+}
+
 /// 台本の一覧。画面の状態を足すときは、ここに足して `scripts/update-visual.sh` を実行する。
 fn scripts() -> Vec<Script> {
     vec![
@@ -820,6 +892,35 @@ fn scripts() -> Vec<Script> {
                 denominator: 4,
             }])
             .steps(vec![numerator_up()]),
+        // 2 つの LFO が揺らしている Bass の、クリップの途中。
+        script("lfo", Session::demo())
+            .setup(swinging())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
+        script("lfo_full", Session::demo()).setup(swinging_full()),
+        script("lfo_return", Session::demo()).setup(
+            [return_add("Room"), insert(7, 1, DeviceKind::Reverb)]
+                .into_iter()
+                .chain(lfo(
+                    7,
+                    1,
+                    LfoShape::Sine,
+                    "0.3hz",
+                    &[("device_param/1/reverb_mix", 0.2)],
+                ))
+                .collect(),
+        ),
+        script("map_lfo", Session::default()).setup({
+            let mut commands = map_names();
+            commands.extend(lfo(
+                1,
+                1,
+                LfoShape::SampleHold,
+                "4",
+                &[("track_mix/pan", 0.2)],
+            ));
+            commands
+        }),
         script("chain_short", Session::demo())
             .setup(chain_short())
             // 鳴らす: トラックの出力が 0 dB を超えたサンプルの数が出る。

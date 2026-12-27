@@ -67,6 +67,10 @@ for (const shot of SHOTS) {
       // 欄を開くのも、つまみを出すのも、画面だけのこと。
       expect(await takeReceived(page)).toEqual([]);
     }
+    if (shot.maps !== undefined) {
+      await page.getByRole("button", { name: shot.maps, exact: true }).click();
+      expect(await takeReceived(page)).toEqual([]);
+    }
     if (shot.routing !== undefined) {
       await takeReceived(page);
       await page.getByRole("button", { name: new RegExp(`^${shot.routing} の行き先:`, "u") }).click();

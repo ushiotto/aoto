@@ -3,6 +3,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { byHandSurvey, laneSurveys } from "./mapLane";
+import { lfoSurveys } from "./mapLfo";
 import { warpSurveys } from "./mapWarp";
 import { SLICE, type Survey } from "./mapParts";
 import {
@@ -70,4 +71,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   ...laneSurveys(SCRIPTS.map_envelope),
   byHandSurvey(SCRIPTS.map_by_hand),
   ...warpSurveys(SCRIPTS.map_stopped),
+  ...lfoSurveys(SCRIPTS.map_lfo),
 ];

@@ -209,6 +209,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "envelope_extend_back",
     "warp_marker_next",
     "warp_marker_previous",
+    "lfo_step",
+    "lfo_step_fine",
     "param_step",
     "param_step_fine",
     "device_shift",

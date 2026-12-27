@@ -37,6 +37,14 @@ test("stepped values have a target, everything else has none", () => {
   expect(gestureTarget({ type: "master_set_volume", volume_db: -3 })).toBe("master");
   // センドの量は、送り元と宛先の組ごと。
   expect(gestureTarget({ type: "send_set", track: { id: 2 }, to: { id: 9 }, level_db: -3 })).toBe("send:2:9");
+  // LFO の始まりは LFO ごと、量は先ごと。形と速さは、1 回が 1 段。
+  const lfo = { track: { id: 2 }, lfo: { id: 30 } };
+  const depth = (to: number) =>
+    gestureTarget({ type: "lfo_set_depth", ...lfo, target: { type: "send_level", to: { id: to } }, depth: 0.1 });
+  expect(depth(9)).not.toBeNull();
+  expect(new Set([depth(9), depth(8), gestureTarget({ type: "lfo_set_phase", ...lfo, phase: 0.1 })]).size).toBe(3);
+  expect(gestureTarget({ type: "lfo_set_shape", ...lfo, shape: "saw_up" })).toBeNull();
+  expect(gestureTarget({ type: "lfo_set_rate", ...lfo, rate: { hz: 1 } })).toBeNull();
   // メトロノームの音量は、文書に 1 つ。
   expect(gestureTarget({ type: "metronome_set_level", db: -6 })).toBe("click");
   // 切り替えと、カウントインの小節数は、1 回が 1 段。

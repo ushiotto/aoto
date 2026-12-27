@@ -10,7 +10,7 @@ import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
 /** 部品を (dx, dy) だけドラッグする。`key` を押したままにもできる。 */
-const drag =
+export const drag =
   (element: Locator, dx: number, dy: number, key?: string): Act =>
   async (page) => {
     await element.scrollIntoViewIfNeeded();
