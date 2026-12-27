@@ -148,7 +148,9 @@ mod tests {
     /// 起動してから、はじめて見るまでの時間は、この読み込みのものではない。
     #[test]
     fn the_time_before_the_first_look_does_not_count() {
-        assert_eq!(after([(0, 0)]).quiet, Duration::ZERO);
+        let mut answering = Answering::default();
+        answering.look(LONGEST_STEP, 0);
+        assert_eq!(answering.quiet, Duration::ZERO);
     }
 
     #[test]
