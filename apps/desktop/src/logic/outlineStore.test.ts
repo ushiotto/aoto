@@ -3,7 +3,13 @@ import type { SampleOutline } from "../types";
 import { tick } from "../test/closeHarness";
 import { createOutlineStore, type OutlineWish } from "./outlineStore";
 
-const outline = (sha256: string): SampleOutline => ({ asset: 1, content: { bytes: 1, sha256 }, points: [[-1, 1]] });
+const outline = (sha256: string): SampleOutline => ({
+  asset: 1,
+  content: { bytes: 1, sha256 },
+  points: [[-1, 1]],
+  onsets: [],
+  onsets_left_out: 0,
+});
 const wish = (sha256: string, asset = 40): OutlineWish => ({ sha256, asset });
 
 /** 答えを、テストが決めるまで返さないアプリ役。 */

@@ -1,24 +1,27 @@
 import type { RefObject } from "react";
-import type { Action, Alone } from "../logic/action";
-import { addMarker, removeMarker, sameMarker, typeBeat } from "../logic/warpCommands";
+import type { Action, Intent } from "../logic/action";
+import { sameMarker } from "../logic/markerTrail";
+import { followed, removeMarker, setBeat, typedBeat } from "../logic/warpCommands";
 import {
+  adding,
   awaited,
   chosenMarker,
   freeFrame,
   liveMarker,
-  moving,
   neighbourMarker,
   pickedMarker,
   pressStrip,
+  seenMarker,
   type MarkerChoice,
   type MarkerRow,
 } from "../logic/warpMarkers";
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
 import { useLanding } from "./useLanding";
+import { stripOf, useMarkerDrag, type MarkerGrip } from "./useMarkerDrag";
 import type { Pointer } from "./usePointerHold";
 
-export interface MarkerHand {
+export interface MarkerHand extends Pick<MarkerGrip, "drag" | "handlers"> {
   /** 帯に付ける: 打ち終えたら、フォーカスを帯に戻す。 */
   root: RefObject<HTMLDivElement | null>;
   /** 選んでいるマーカーと、その番号 (0 始まり)。 */
@@ -27,6 +30,8 @@ export interface MarkerHand {
   /** 選んだマーカーと次のあいだに足す。隙間がなければ null。 */
   add: (() => void) | null;
   remove: () => void;
+  /** 離したドラッグを、送らなかった: 前の操作を待つあいだに、マーカーか音が変わっていた。次に帯を触るまで。 */
+  dropped: boolean;
   /** 選んだマーカーの拍を打ち込んでいるところ。 */
   typing: { open: boolean; begin: () => void; leave: () => void; cancel: () => void; commit: (typed: string) => void };
   /** マーカーを選ぶキーを引き受ける属性。 */
@@ -38,20 +43,35 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
   const { root, land } = useLanding<HTMLDivElement, null>((strip) => strip);
   const [choice, setChoice] = useBound<MarkerChoice>((held) => liveMarker(held, row));
   const [typed, setTyped] = useBound<MarkerChoice>((held) => liveMarker(held, row));
+  const [dropped, setDropped] = useBound<number>((clip) => (clip === row?.at.clip ? clip : null));
   const picked = pickedMarker(choice, row);
 
-  /** 自分の操作を送り、結果 `waiting` が届くのを待つ。通らなければ、もとの選択に戻す。 */
-  const sendAwaiting = (alone: Alone["alone"], waiting: MarkerChoice, before: MarkerChoice | null) => {
-    setChoice(waiting);
+  /** 離したドラッグを送る。これだけで Undo の 1 段。 */
+  const move = (alone: Intent) => {
+    if (row === null || choice === null) return;
+    const ends = followed({ at: row.at, trail: choice.trail });
     run({
       alone,
-      refused: () => {
-        setChoice((held) => (held === waiting ? before : held));
+      ...ends,
+      refused: (sent) => {
+        ends.refused?.(sent);
+        if (!sent) setDropped(row.at.clip);
       },
     });
   };
+  const { drag, grab, handlers } = useMarkerDrag(row, move);
+  const seen = drag === null ? seenMarker(choice, row) : null;
+  /** 足して、通ったら、それを選ぶ。 */
   const addAt = (frame: number) => {
-    if (row !== null) sendAwaiting(addMarker(row.at, frame), awaited(row, frame), null);
+    // ダブルクリックの 2 度めは、同じところに足す: 1 度めが、もう向かっている。
+    if (row === null || (choice?.beat === null && choice.frame === frame)) return;
+    const waiting = awaited(row.at, frame);
+    setChoice(waiting);
+    run(
+      adding(row.at, frame, (next) => {
+        setChoice((held) => (held === waiting ? next : held));
+      }),
+    );
   };
   const leave = () => {
     setTyped(null);
@@ -61,21 +81,31 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
     land(null);
   };
   const begin = () => {
-    if (row !== null && picked !== null) setTyped(chosenMarker(row, picked.marker));
+    if (row !== null && picked !== null && drag === null) setTyped(choice);
   };
   const pick = (step: 1 | -1) => () => {
+    if (drag !== null) return;
+    setDropped(null);
     setChoice(neighbourMarker(choice, row, step));
   };
   const free = row && freeFrame(row, picked?.index ?? null);
   return {
     root,
     picked,
+    drag,
+    handlers,
     press: (e) => {
-      const { left, width } = e.currentTarget.getBoundingClientRect();
-      const hit = row && e.button === 0 ? pressStrip(row, e.clientX, { x: left, width }) : null;
-      if (row === null || hit === null) return;
-      if ("marker" in hit) setChoice(chosenMarker(row, hit.marker));
-      else addAt(hit.frame);
+      if (row === null || drag !== null || e.button !== 0) return;
+      setDropped(null);
+      const hit = pressStrip(row, e.clientX, stripOf(e), e.metaKey);
+      if (hit === null) return;
+      if ("frame" in hit) {
+        addAt(hit.frame);
+        return;
+      }
+      // 選び直しても、前に送った移動の答えを待っているかもしれない: 同じマーカーなら、そのまま。
+      if (picked === null || !sameMarker(picked.marker, hit.marker)) setChoice(chosenMarker(row.at, hit.marker));
+      grab(e, hit.marker);
     },
     add:
       free === null
@@ -84,8 +114,9 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
             addAt(free);
           },
     remove: () => {
-      if (row !== null && picked !== null) run({ alone: removeMarker(row.at, picked.marker) });
+      if (seen !== null) run(removeMarker(seen));
     },
+    dropped: dropped !== null,
     typing: {
       open:
         typed !== null && picked !== null && sameMarker(picked.marker, { frame: typed.frame, beat: typed.beat ?? 0 }),
@@ -94,12 +125,12 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
       cancel,
       commit: (text) => {
         cancel();
-        const edit = row && picked && typed && typeBeat(row.at, picked.marker, text);
-        if (edit && choice) sendAwaiting(edit.move, moving(choice, edit.next), choice);
+        const beat = picked && typed && typedBeat(picked.marker, text);
+        if (seen !== null && beat !== null) run(setBeat(seen, beat));
       },
     },
     target: useKeyTarget({
-      marker: () => row && picked && { at: row.at, marker: picked.marker },
+      marker: () => seen,
       edit: begin,
       next: pick(1),
       previous: pick(-1),

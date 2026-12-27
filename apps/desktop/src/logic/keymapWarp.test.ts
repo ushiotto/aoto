@@ -1,15 +1,23 @@
 // ワープのマーカーの帯のキーは、その帯で選んだマーカーだけに届き、欄の外では、もとの意味のまま。
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
+import { BREAK } from "../test/clipFixtures";
 import { AT, MARKERS, REFS, warpSong } from "../test/warpFixtures";
 import { commandsOf } from "./action";
 import { focusOf, type Seen } from "./keyFocus";
 import { resolve } from "./keymap";
 import { shortcutOf } from "./keyHelp";
+import { createTrail } from "./markerTrail";
 
 const project = warpSong();
 const state = { view: view({ project }), selected: { track: 90, scene: 1 }, lifted: null };
-const marker = { at: AT, marker: MARKERS[1] };
+const marker = {
+  at: AT,
+  source: BREAK.source,
+  marker: MARKERS[1],
+  trail: createTrail(),
+  hits: [30_000],
+};
 const pressed = (
   key: string,
   more: object = {},
@@ -55,6 +63,23 @@ test("⌘ and the arrows choose the neighbours, only in the strip", () => {
   expect(previous).toEqual({ kind: "ui", op: { type: "local", op: "previous" } });
   expect(pressed("ArrowRight", { metaKey: true }, marker, "clip")?.id).not.toBe("warp_marker_next");
   expect(shortcutOf("warp_marker_next")).toBe("⌘→");
+});
+
+/** そのキーで、続けて動かすもの。 */
+function stepped(key: string, more: object = {}, chosen: typeof marker | null = marker) {
+  const effect = pressed(key, more, chosen)?.effect;
+  if (effect?.kind !== "actions") return [];
+  return effect.actions.flatMap((action) => ("steps" in action ? [[action.within, commandsOf(action, project)]] : []));
+}
+
+const to = (frame: number) => [[marker.trail, [{ type: "warp_marker_move", ...REFS, marker: 2, frame, beat: 1 }]]];
+
+test("the arrows move the chosen marker, and the steps of one choice belong together", () => {
+  expect(stepped("ArrowRight", { repeat: true })).toEqual(to(24_480));
+  expect(stepped("ArrowLeft", { shiftKey: true })).toEqual(to(23_952));
+  expect(stepped("ArrowRight", { altKey: true })).toEqual(to(30_000));
+  expect(stepped("ArrowRight", {}, null)).toEqual([]);
+  expect(shortcutOf("warp_marker_hop")).toBe("⌥← / ⌥→");
 });
 
 /** 帯 1 つだけが、選んだマーカーを言う画面。 */

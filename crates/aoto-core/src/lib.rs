@@ -114,5 +114,6 @@ pub use transport::{
     MIN_LOOP_BEATS, MIN_METRONOME_DB, POSITION_TICKS_PER_BEAT,
 };
 pub use warp::{
-    Warp, WarpError, WarpMarker, WarpMarkers, WarpMode, WarpScale, MAX_WARP_BEATS, MAX_WARP_MARKERS,
+    Warp, WarpError, WarpMarker, WarpMarkers, WarpMode, WarpScale, MAX_WARP_BEATS,
+    MAX_WARP_MARKERS, WARP_TEMPOS,
 };

@@ -105,7 +105,7 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
     (build: (answered: View | null) => OutsideRequest | null, ends: Ends = {}) => {
       const perform = async () => {
         const delivery = await send(build);
-        told(ends, delivery.sent && delivery.outcome.ok);
+        told(ends, delivery);
         if (!delivery.sent) return;
         // 断られたのは、見ていた一覧が古かったから (デバイスが抜かれた、など)。読み直す。
         // 通ったら、答えが運んできた出来事 (設定を変えた、開き直した) で読み直す。

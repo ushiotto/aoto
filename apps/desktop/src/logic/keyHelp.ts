@@ -2,7 +2,7 @@
 // どれも表から作る (キーを、ここにも部品にも書かない)。
 import { FILE_CLI } from "./cli";
 import { OPERATIONS } from "./keymap";
-import { TAB_THEN_ENTER, type Area, type Chord, type Operation, type Produces } from "./keyPress";
+import { type Chord, TAB_THEN_ENTER, type Area, type Operation, type Produces } from "./keyPress";
 
 const KEY_NAMES: Readonly<Record<string, string>> = {
   " ": "Space",
@@ -17,10 +17,10 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Tab: "Tab",
 };
 
-/** キーの表示 (macOS の書き方: `⇧⌘S`)。 */
+/** キーの表示 (macOS の書き方: `⌥⇧⌘S` の順)。 */
 export function formatChord(chord: Chord): string {
   const name = KEY_NAMES[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
-  return `${chord.shift === true ? "⇧" : ""}${chord.meta === true ? "⌘" : ""}${name}`;
+  return `${chord.alt === true ? "⌥" : ""}${chord.shift === true ? "⇧" : ""}${chord.meta === true ? "⌘" : ""}${name}`;
 }
 
 export const AREA_NAMES: Readonly<Record<Area, string>> = {

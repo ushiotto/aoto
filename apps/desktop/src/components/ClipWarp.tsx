@@ -1,8 +1,7 @@
-import { useMarkers } from "../hooks/useMarkers";
+import { useClipWarp } from "../hooks/useClipWarp";
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { clipSoundOf, type SoundClip } from "../logic/clips";
-import { markerRow } from "../logic/warpMarkers";
+import type { SoundClip } from "../logic/clips";
 import type { Asset, Track, View } from "../types";
 import { ClipWave } from "./ClipWave";
 import { MarkerStrip } from "./MarkerStrip";
@@ -22,9 +21,7 @@ interface Props {
 
 /** ワープの帯と、その下の、マーカーと拍の線の付いた波形。 */
 export function ClipWarp({ view, track, clip, asset, turning, prefix, run }: Props) {
-  const at = { track: track.id, clip: clip.id, sound: clipSoundOf(view.project, clip) };
-  const row = markerRow(at, asset.source, clip.audio);
-  const hand = useMarkers(row, run);
+  const { at, hand, row, drawn, notes } = useClipWarp(view, track.id, clip, asset, run);
   return (
     <>
       <WarpBar project={view.project} at={at} clip={clip} asset={asset} run={run}>
@@ -32,11 +29,12 @@ export function ClipWarp({ view, track, clip, asset, turning, prefix, run }: Pro
       </WarpBar>
       <ClipWave
         view={view}
-        clip={clip}
+        clip={drawn}
         asset={asset}
         turning={turning}
         prefix={prefix}
         above={row && <MarkerStrip row={row} hand={hand} />}
+        notes={notes}
       />
     </>
   );

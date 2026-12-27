@@ -101,13 +101,13 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
-  // ワープ: どれも 1 回が 1 段。
+  // ワープ: 1 回が 1 段。マーカーを矢印で続けて動かすのだけは、まとまる。
   clip_set_warp: "once",
   clip_set_warp_tempo: "once",
   clip_set_warp_bars: "once",
   clip_scale_warp: "once",
   warp_marker_add: "once",
-  warp_marker_move: "once",
+  warp_marker_move: "steps",
   warp_marker_remove: "once",
   follow_set_seed: "playback",
   // エンベロープの点: 矢印で続けて動かすと、同じ点のあいだはまとまる ({@link gestureTarget})。ドラッグ 1 回は、離したときの 1 つだけ
@@ -183,6 +183,7 @@ export function gestureTarget(command: SentCommand): string | null {
     return `${command.type}:${clipName(command.scene)}`;
   if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
   if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
+  if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

@@ -433,3 +433,20 @@ proptest! {
         }
     }
 }
+
+/// 同じ合言葉で続けて動かしたマーカーは、Undo の 1 段。合言葉のない移動は、それだけで 1 段。
+#[test]
+fn steps_of_one_marker_in_one_gesture_are_one_undo_step() {
+    let mut s = session();
+    run(&mut s, &[bars(2.0), add(96_000, Some(4.0))]);
+    let before = markers(&s);
+    for frame in [96_480, 96_960, 97_440] {
+        s.dispatch_with(&shift(2, frame, 4.0), None, Some("marker:1"))
+            .expect("step");
+    }
+    run(&mut s, &[shift(2, 90_000, 4.0)]);
+    run(&mut s, &[Command::Undo]);
+    assert_eq!(markers(&s)[1], (97_440, 4.0));
+    run(&mut s, &[Command::Undo]);
+    assert_eq!(markers(&s), before);
+}
