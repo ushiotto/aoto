@@ -33,6 +33,8 @@ const failed = (kind: "rejected" | "stale" | "outcome_unknown"): Outcome => ({
   refusal: { kind, message: "" },
 });
 
+const twinOf = ({ frame, beat }: WarpMarker, name: number): Named => ({ frame, beat, name });
+
 /** 並びに Command を当てたあとと、指されたマーカーの名札。 */
 function applied(line: Line, request: Request, name: number): { line: Line; hit: number | null } | null {
   if (request.op !== "dispatch") return null;
@@ -54,7 +56,7 @@ export type MarkerWorld = ReturnType<typeof markerWorld>;
 export function markerWorld() {
   let names = 10;
   let added = 0;
-  let line: Line = MARKERS.map(({ frame, beat }, name) => ({ frame, beat, name }));
+  let line: Line = MARKERS.map((marker, index) => twinOf(marker, index + 1));
   let shown = view({ project: warpSong(bare(line)) });
   let drawn = shown;
   const past: Line[] = [line];
@@ -67,6 +69,10 @@ export function markerWorld() {
   };
   const named = () => (names += 1);
 
+  /** 最後に送った操作が通ったときの並び。ただし、動いた (足した) ものは、だれかの置いた別のマーカー。 */
+  let ghost: Line | null = null;
+  /** だれかが最後に消したもの。 */
+  let gone: WarpMarker | null = null;
   /** いま作っている依頼が、押したときに選んでいたもの。 */
   let meant: Aim = null;
   let answer: ((way: Way) => void) | null = null;
@@ -90,6 +96,10 @@ export function markerWorld() {
   const outbox = createOutbox({
     execute: (request) => {
       const aim = meant;
+      const next = applied(line, request, 0);
+      const other = named();
+      if (next !== null && next.line.length >= line.length)
+        ghost = next.line.map((one) => (one.name === (next.hit ?? 0) ? twinOf(one, other) : one));
       return new Promise((resolve) => {
         answer = (way) => {
           answer = null;
@@ -148,19 +158,27 @@ export function markerWorld() {
       answer?.(way);
     },
     /**
-     * だれかが変えた: 1 つ消す・足す・入れ替える。前に使った場所や、選んだもの `held` の 1 歩先を、選ばれやすくする。中身では見分けの
-     * つかない置き換え (前の姿とまるごと同じ並び、選んだものと同じ姿) は、しない。
+     * だれかが変えた: 1 つ消す・足す・入れ替える・画面が送った移動のとおりの姿にする・消したものと同じ姿で置き直す。中身では見分けの
+     * つかない置き換え (前の姿とまるごと同じ並び、選んでいるもの `held` と同じ姿) は、しない。
      */
     change(roll: Dice, held: WarpMarker | null) {
       const before = past[roll(past.length)] ?? line;
-      const used = before[roll(before.length)] ?? { frame: 480 * roll(100), beat: roll(16) / 8 };
-      const { frame, beat } = held && roll(2) === 0 ? { ...held, frame: held.frame + 480 } : used;
-      const way = roll(3);
-      const rest = way === 0 ? line : line.toSpliced(roll(line.length), 1);
-      const next = way === 1 ? rest : [...rest, { frame, beat, name: named() }];
+      const used = before[roll(before.length)] ?? line[0] ?? { frame: 0, beat: 0 };
+      const own = line.findIndex((one) => held !== null && sameMarker(one, held));
+      const at = own >= 0 && roll(2) === 0 ? own : roll(line.length);
+      const without = line.toSpliced(at, 1);
+      const ways = [
+        without,
+        [...line, twinOf(used, named())],
+        [...without, twinOf(used, named())],
+        ghost ?? without,
+        gone === null ? without : [...without, twinOf(gone, named())],
+      ];
+      const next = ways[roll(ways.length)] ?? without;
       const to = sorted(next);
       const same = past.some((one) => sameMarkers(bare(one), bare(to)));
       if (!isLine(to) || isTwin(to, held) || same) return;
+      if (to.length < line.length) gone = line[at] ?? null;
       become(to);
       hear();
     },

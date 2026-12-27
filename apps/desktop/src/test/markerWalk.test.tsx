@@ -83,9 +83,9 @@ async function walk(seed: number, turns: number): Promise<number> {
     // 自分の矢印は、多めに押す。
     if (kind < 10) own[kind < 6 ? kind : 3]?.();
     act(() => {
-      if (kind === 10) world.change(roll, seen()?.marker ?? null);
-      else if (kind === 11) world.undo(roll, seen()?.marker ?? null);
-      else if (kind > 11) world.answer((["refused", "lost"] as const)[roll(8)] ?? "passes");
+      if (kind >= 10 && kind < 13) world.change(roll, seen()?.marker ?? null);
+      else if (kind === 13) world.undo(roll, seen()?.marker ?? null);
+      else if (kind > 13) world.answer((["refused", "lost"] as const)[roll(8)] ?? "passes");
     });
     // oxlint-disable-next-line no-await-in-loop -- 1 手ずつ、画面に出そろうのを待つ
     await settled();
@@ -101,7 +101,7 @@ async function walk(seed: number, turns: number): Promise<number> {
 
 test("a command never names a marker that was not chosen, whatever is mixed in between", async () => {
   let reached = 0;
-  for (let seed = 1; seed <= 100; seed += 1) {
+  for (let seed = 1; seed <= 120; seed += 1) {
     // oxlint-disable-next-line no-await-in-loop -- 散歩は 1 つずつ
     reached += await walk(seed, 40);
   }
