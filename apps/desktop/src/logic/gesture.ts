@@ -114,6 +114,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   // (src/logic/action.ts の `Alone`)。
   envelope_set: "steps",
   envelope_clear: "once",
+  envelope_arm: "playback",
   envelope_resume: "playback",
   envelope_set_point: "once",
   envelope_move_point: "steps",

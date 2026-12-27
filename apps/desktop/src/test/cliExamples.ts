@@ -31,7 +31,31 @@ const LEARNED: readonly ScreenTarget[] = [
   { type: "track_solo", track: { id: 7 } },
 ];
 
+/** つまみの動きを書く依頼: 掴んで動かした・放した。 */
+const TOUCHES: readonly Request[] = [
+  {
+    op: "touch",
+    gesture: "pan:12",
+    grip: { type: "held" },
+    commands: [{ type: "track_set_mix", track: { id: 7 }, param: "pan", value: 0.5 }],
+    moves: [
+      { command: 1, at: 1_800_000_000_000, value: 0.25 },
+      { command: 1, at: 1_800_000_000_020, value: 0.5 },
+    ],
+    ...SEEN,
+  },
+  {
+    op: "touch",
+    gesture: "pan:12",
+    grip: { type: "released", at: 1_800_000_000_040 },
+    commands: [],
+    moves: [],
+    expected_document: SEEN.expected_document,
+  },
+];
+
 export const FILE_EXAMPLES: Request[] = [
+  ...TOUCHES,
   { op: "show" },
   { op: "new" },
   { op: "open", path: "/Users/me/song.aoto" },

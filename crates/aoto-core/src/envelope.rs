@@ -275,8 +275,12 @@ impl Automated {
         }
     }
 
-    /// 点に書いた値を確かめ、`device-set-param`・`track-set-mix` と同じ形にして返す。
-    fn accept(&self, value: ParamValue) -> Result<ParamValue, CommandError> {
+    /// 点に書く値を確かめ、`device-set-param`・`track-set-mix` と同じ形にして返す。
+    ///
+    /// # Errors
+    ///
+    /// その先が取れない値のとき。
+    pub fn accept(&self, value: ParamValue) -> Result<ParamValue, CommandError> {
         let param = match self {
             Self::DeviceParam { param, .. } => {
                 let descriptor = param.descriptor();

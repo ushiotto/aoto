@@ -1,0 +1,481 @@
+//! 2 度めの見直しで見つかった場合 (#193) と、そのとき変異が生き残った場合。番号は、2 度めの指摘の順。
+
+use super::rig::*;
+
+fn launch(scene: usize) -> Command {
+    Command::ClipLaunch {
+        track: 1.into(),
+        scene: scene.into(),
+    }
+}
+
+/// ブロックを鳴らすだけで、見回らない。
+fn unattended(rig: &mut Rig, ms: u64) {
+    (0..ms / BLOCK_MS).for_each(|_| rig.block());
+}
+
+fn sounding(rig: &Rig) -> f64 {
+    rig.sounded().expect("playing").elapsed
+}
+
+fn pan_points(rig: &Rig, scene: usize) -> Vec<(f64, ParamValue)> {
+    let clip = rig.clip(scene);
+    let line = clip.envelope(PAN).expect("line");
+    let own = line.points.iter();
+    own.map(|own| (own.beat, own.value)).collect()
+}
+
+/// 指摘 1: 音が少しだけ途切れても、そのあとの動きは、エンジンが鳴らしているところ。前の動きは、前のまま。
+#[test]
+fn after_a_short_dropout_the_engine_is_right_and_the_clock_is_not() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(300);
+    let first = sounding(&rig);
+    rig.turn_now("a", 0.5);
+    rig.play(100);
+    rig.deck.0.lock().expect("stage").stalled += 100;
+    rig.play(50);
+    let second = sounding(&rig);
+    rig.turn_now("a", -0.5);
+    rig.play(100);
+    let end = sounding(&rig);
+    rig.release("a");
+    let near = |beat: f64, value: f64| {
+        assert!(close(rig.at(PAN, beat), value), "{beat}: {value}");
+    };
+    near(first - 0.03, 0.0);
+    near(first + 0.03, 0.5);
+    near(second - 0.03, 0.5);
+    near(second + 0.03, -0.5);
+    near(end - 0.03, -0.5);
+    near(end + 0.03, 0.0);
+}
+
+/// 指摘 1: 時計が、音より少しずつ速く進む。ずれは、溜まらない。
+#[test]
+fn a_clock_that_runs_fast_does_not_carry_the_moves_away() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(100);
+    for step in 0..60_u8 {
+        rig.deck.0.lock().expect("stage").stalled += 2;
+        let own = sounding(&rig);
+        let value = if step % 2 == 0 { 0.5 } else { -0.5 };
+        rig.turn_now("a", value);
+        assert_eq!(rig.refused(), None, "{step}");
+        rig.play(20);
+        if step == 59 {
+            rig.release("a");
+            // ずれてよいのは、ブロック 1 つと 5 ms (0.03 拍) まで。
+            assert!(close(rig.at(PAN, own + 0.035), f64::from(value)), "{own}");
+            let ends = pan_points(&rig, 0).last().expect("points").0;
+            assert!((ends - sounding(&rig)).abs() < 0.035, "{ends}");
+        }
+    }
+}
+
+/// 指摘 2: 放したことが、次の起動のあとに届く。終わりは、放した時刻。
+#[test]
+fn a_release_told_after_the_next_launch_ends_where_the_hand_let_go() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(1_480); // 3 拍
+    rig.turn_now("a", 0.5);
+    rig.run(launch(2));
+    rig.play(100); // 3.2 拍
+    let at = rig.now();
+    rig.play(500); // B の 100 ms
+    assert_eq!(rig.lines(), [], "もっと早い終わりが、まだ届くかもしれない");
+    rig.hand("a", HandGrip::Released { at }, MixParam::Pan, &[]);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    assert!(close(rig.at(PAN, 3.1), 0.5));
+    assert!(close(rig.at(PAN, 3.3), 0.0), "{:?}", pan_points(&rig, 0));
+    assert!(close(rig.at(PAN, 0.4), 0.0));
+}
+
+/// 指摘 2: 見回りが遅れても、黙った手の終わりは、黙ったとき。
+#[test]
+fn a_silence_noticed_after_the_next_launch_ends_when_it_fell_silent() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(980); // 2 拍
+    let now = rig.now();
+    rig.hand("a", HandGrip::Loose, MixParam::Pan, &[(now, 0.5)]);
+    rig.run(launch(2));
+    unattended(&mut rig, 1_200);
+    rig.play(LATE_MS + 100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    // 800 ms は、1.6 拍。
+    assert!(close(rig.at(PAN, 3.55), 0.5));
+    assert!(close(rig.at(PAN, 3.65), 0.0), "{:?}", pan_points(&rig, 0));
+}
+
+/// 指摘 2: 終わった起動の動きは、続きとしてなら、遅れて届いても書く。待つのは、決まった長さまで。
+#[test]
+fn a_late_move_still_joins_the_pass_of_its_launch() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(1_480); // 3 拍
+    rig.turn_now("a", 0.5);
+    rig.run(launch(2));
+    rig.play(100); // 3.2 拍
+    let moved = rig.now();
+    rig.play(500);
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, -0.5)]);
+    assert_eq!(rig.refused(), None);
+    rig.play(LATE_MS - 100);
+    assert_eq!(rig.lines(), []);
+    rig.play(150);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    assert!(close(rig.at(PAN, 3.1), 0.5));
+    assert!(close(rig.at(PAN, 3.9), -0.5));
+    // もう書いた。
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved + 100, 0.9)]);
+    assert_eq!(rig.refused(), Some(WriteRefusalReason::Late));
+}
+
+/// 指摘 2: ほかの依頼は、待っているものも、すぐに書かせる。次のところで動いた手も。どちらも、それぞれの段。
+#[test]
+fn a_pass_that_waits_is_written_by_the_next_request_and_by_the_next_move() {
+    let started = |rig: &mut Rig| {
+        rig.play(1_480);
+        rig.turn_now("a", 0.5);
+        rig.run(launch(2));
+        rig.play(600);
+        assert_eq!(rig.lines(), []);
+    };
+    let mut rig = Rig::armed(4.0);
+    started(&mut rig);
+    rig.run(Command::TempoSet { bpm: 90.0 });
+    assert_eq!(rig.lines(), [(0, PAN)]);
+
+    let mut rig = Rig::armed(4.0);
+    let start = rig.project();
+    started(&mut rig);
+    rig.turn_now("a", -0.5);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    let mut first = start.clone();
+    first.tracks[0].clips[0] = Some(rig.clip(0));
+    first.tracks[0].strip = rig.project().tracks[0].strip;
+    rig.play(100);
+    rig.release("a");
+    assert_eq!(rig.lines(), [(0, PAN), (1, PAN)]);
+    let end = rig.project();
+    rig.run(Command::Undo);
+    let project = rig.project();
+    assert!(close(
+        Some(project.tracks[0].strip.get(MixParam::Pan).into()),
+        0.5
+    ));
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    rig.run(Command::Undo);
+    assert_eq!(rig.project(), start);
+    rig.run(Command::Redo);
+    rig.run(Command::Redo);
+    assert_eq!(rig.project(), end);
+}
+
+/// 指摘 3 と 4: 手の動きを添えられるのは、つまみを動かすコマンドだけで、同じつまみは 1 度だけ。どれも、何かが変わる前に断る。
+#[test]
+fn a_touch_that_names_a_knob_twice_or_something_else_is_refused() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(400);
+    let now = rig.now();
+    let own = |command, ago, value: f32| HandMove {
+        command,
+        at: now - ago,
+        value: value.into(),
+    };
+    let touch = |commands: Vec<Command>, moves| Request::Touch {
+        gesture: "a".into(),
+        grip: HandGrip::Held,
+        commands,
+        moves,
+        expected: Expected::NOTHING,
+    };
+    let id = rig.project().tracks[0].id;
+    let by_id = Command::TrackSetMix {
+        track: Ref::Id { id },
+        param: MixParam::Pan,
+        value: 0.0,
+    };
+    let requests = [
+        touch(
+            vec![turn(MixParam::Pan, 0.8), turn(MixParam::Pan, 0.0)],
+            vec![own(1, 300, 0.8), own(2, 150, 0.0)],
+        ),
+        // 指し方が違っても、同じつまみ。
+        touch(
+            vec![
+                turn(MixParam::Pan, 0.8),
+                turn(MixParam::VolumeDb, -3.0),
+                by_id,
+            ],
+            Vec::new(),
+        ),
+        touch(
+            vec![Command::TempoSet { bpm: 90.0 }, turn(MixParam::Pan, 0.8)],
+            vec![own(2, 100, 0.8)],
+        ),
+        touch(vec![launch(2)], Vec::new()),
+    ];
+    let before = rig.app.document().session().clone();
+    for request in &requests {
+        let refused = rig.app.execute(request);
+        assert!(refused.is_err(), "{request:?}");
+        assert_eq!(rig.app.document().session(), &before);
+    }
+    assert_eq!((rig.hands(), rig.refused()), (0, None));
+}
+
+/// 指摘 5: 掴んでいるあいだに、だれかが同じ線を直した。値と、手が書いたものは、1 段のまま。どの段でも、そのときの状態に戻る。
+#[test]
+fn a_line_edited_under_the_hand_leaves_the_touch_one_step() {
+    let mut rig = Rig::armed(4.0);
+    let start = rig.project();
+    rig.play(400);
+    rig.turn_now("a", 0.8);
+    rig.run(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: EnvelopeTarget::TrackMix {
+            param: MixParam::Pan,
+        },
+        points: vec!["0:0.1:hold".parse().expect("point")],
+    });
+    let mut edited = start.clone();
+    edited.tracks[0].clips[0] = Some(rig.clip(0));
+    rig.play(200);
+    rig.release("a");
+    let end = rig.project();
+    for wanted in [&edited, &start] {
+        rig.run(Command::Undo);
+        assert_eq!(&rig.project(), wanted);
+    }
+    for wanted in [&edited, &end] {
+        rig.run(Command::Redo);
+        assert_eq!(&rig.project(), wanted);
+    }
+}
+
+/// 指摘 7: 放したという知らせが、2 度届いても、何も変わらない。
+#[test]
+fn a_second_release_is_harmless() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(400);
+    rig.turn_now("a", 0.5);
+    rig.play(100);
+    let at = rig.now();
+    let grip = HandGrip::Released { at };
+    rig.hand("a", grip, MixParam::Pan, &[]);
+    let own = rig.app.document().session().clone();
+    rig.app.tend_writing();
+    // ほかの手が触っていても。
+    rig.hand("b", HandGrip::Held, MixParam::Pan, &[]);
+    rig.play(100);
+    rig.hand("a", grip, MixParam::Pan, &[]);
+    assert_eq!(rig.app.document().session().project(), own.project());
+    assert_eq!(rig.app.document().session().revision(), own.revision());
+    assert_eq!(rig.app.tend_writing().len(), 0);
+    rig.turn_now("b", 0.2);
+    rig.hand("a", grip, MixParam::Pan, &[]);
+    assert_eq!(rig.hands(), 1, "放したのは、その手だけ");
+}
+
+/// 指摘 8: 収まる動きは、すべて書く。
+#[test]
+fn as_many_moves_as_fit_are_written_without_a_word() {
+    let mut rig = Rig::armed(16.0);
+    rig.play(5_000);
+    let now = rig.now();
+    let every: Vec<(u64, f32)> = (0..4_093_u64)
+        .map(|own| (now - 4_092 + own, if own % 2 == 0 { 0.5 } else { -0.5 }))
+        .collect();
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &every);
+    rig.play(20);
+    rig.release("a");
+    assert_eq!(rig.refused(), None);
+    assert_eq!(pan_points(&rig, 0).len(), 4_095);
+}
+
+/// 指摘 9: 遅れて 1 つずつ届いた動きも、1 度の動き。溜まらない。
+#[test]
+fn moves_told_one_by_one_long_after_are_one_pass() {
+    let mut rig = Rig::armed(8.0);
+    rig.play(1_480);
+    rig.turn_now("a", 0.5);
+    let now = rig.now();
+    for ago in (873..=1_000_u64).rev() {
+        let value = if ago % 2 == 0 { -3.0 } else { -6.0 };
+        let moves = [(now - ago, value)];
+        rig.hand("midi", HandGrip::Loose, MixParam::VolumeDb, &moves);
+        rig.app.tend_writing();
+    }
+    assert_eq!(rig.refused(), None);
+    rig.play(LATE_MS - 50);
+    assert_eq!(rig.lines(), []);
+    assert_eq!(rig.play(100).len(), 1, "ほかの手が掴んでいても書く");
+    assert_eq!(rig.lines(), [(0, VOLUME)]);
+    rig.release("a");
+    assert_eq!(rig.app.tend_writing().len(), 1);
+}
+
+/// 指摘 9: 掴んだままの手があっても、黙っては動く手のものは、そのたびに書く。
+#[test]
+fn what_has_ended_is_written_while_another_hand_holds() {
+    let mut rig = Rig::armed(16.0);
+    rig.turn_now("a", 0.5);
+    for burst in 1..=5_u8 {
+        let now = rig.now();
+        let moves = [(now, -f32::from(burst))];
+        rig.hand("midi", HandGrip::Loose, MixParam::VolumeDb, &moves);
+        assert_eq!(rig.play(LET_GO_MS + 100).len(), 1, "{burst}");
+    }
+    assert_eq!(rig.hands(), 1);
+}
+
+/// 割り当てたつまみの先がいくつあっても、書くのは 1 つの編集で、知らせも 1 つ。
+#[test]
+fn many_knobs_of_one_hand_are_one_edit_and_one_message() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(400);
+    let now = rig.now();
+    let commands = vec![turn(MixParam::Pan, 0.5), turn(MixParam::VolumeDb, -6.0)];
+    let at = |command, at, value: f32| HandMove {
+        command,
+        at,
+        value: value.into(),
+    };
+    // 片方は、先に端に届いて、動かなくなる。
+    let touch = |moves| Request::Touch {
+        gesture: "knob".into(),
+        grip: HandGrip::Loose,
+        commands: commands.clone(),
+        moves,
+        expected: Expected::NOTHING,
+    };
+    let before = rig.project();
+    let request = touch(vec![at(1, now, 0.5), at(2, now, -3.0)]);
+    rig.app.execute(&request).expect("touch");
+    rig.play(300);
+    let request = touch(vec![at(2, now + 300, -6.0)]);
+    rig.app.execute(&request).expect("touch");
+    assert_eq!(rig.play(LET_GO_MS - 100).len(), 0);
+    let revision = rig.app.document().session().revision().get();
+    let told = rig.play(200);
+    assert_eq!(told.len(), 1);
+    assert!(matches!(&told[0].1, Request::Batch { commands, .. } if commands.len() == 2));
+    assert_eq!(rig.app.document().session().revision().get(), revision + 1);
+    // 終わりは、それぞれのもの。
+    assert!(close(rig.at(PAN, 2.35), 0.5) && close(rig.at(PAN, 2.5), 0.0));
+    assert!(close(rig.at(VOLUME, 2.95), -6.0) && close(rig.at(VOLUME, 3.1), 0.0));
+    rig.run(Command::Undo);
+    assert_eq!(rig.project(), before);
+}
+
+/// フォローアクションで移ったことに、あとで気づいても、終わりは、移ったところ。
+#[test]
+fn a_follow_action_noticed_late_still_ends_at_its_turn() {
+    let mut rig = Rig::new(2.0);
+    rig.run(Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::FollowUnit::Loops,
+        a: aoto_core::FollowDeed::Next,
+        chance_a: 100,
+        b: aoto_core::FollowDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    rig.play(700);
+    rig.turn_now("a", 0.5);
+    unattended(&mut rig, 520); // 移って 220 ms
+    rig.play(LATE_MS + 100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    let points = pan_points(&rig, 0);
+    assert!(points[0].0 < 1e-9 && points.len() == 2, "{points:?}");
+    assert!(close(rig.at(PAN, 1.3), 0.0) && close(rig.at(PAN, 1.99), 0.5));
+}
+
+/// テンポを変えたら、そのあとの動きの場所は、新しいテンポで決まる。
+#[test]
+fn after_a_change_of_tempo_the_moves_follow_the_new_one() {
+    let mut rig = Rig::armed(8.0);
+    rig.play(300);
+    rig.turn_now("a", 0.2);
+    rig.run(Command::TempoSet { bpm: 240.0 });
+    unattended(&mut rig, 50);
+    rig.app.tend_writing();
+    let mut wanted = Vec::new();
+    for value in [0.5, -0.5] {
+        // 報告と報告のあいだの動きは、数えて決まる。
+        unattended(&mut rig, 100);
+        let (at, beat) = (rig.now(), sounding(&rig));
+        unattended(&mut rig, 100);
+        rig.hand("a", HandGrip::Held, MixParam::Pan, &[(at, value)]);
+        wanted.push((beat, value));
+    }
+    rig.release("a");
+    let points = pan_points(&rig, 0);
+    for (beat, value) in wanted {
+        let own = points.iter().find(|own| own.1 == ParamValue::Number(value));
+        let own = own.expect("written").0;
+        assert!((own - beat).abs() < 0.05, "{own} is not {beat}: {points:?}");
+    }
+}
+
+/// はっきり先の時刻の動きは、いつのことか分からない。少しだけ先なら、いま。
+#[test]
+fn a_move_from_the_future_is_not_believed() {
+    for (ahead, refused) in [
+        (5_000, Some(WriteRefusalReason::Late)),
+        (200, Some(WriteRefusalReason::Late)),
+        (100, None),
+    ] {
+        let mut rig = Rig::armed(4.0);
+        rig.play(400);
+        let at = rig.now() + ahead;
+        rig.hand("a", HandGrip::Held, MixParam::Pan, &[(at, 0.5)]);
+        assert_eq!(rig.refused(), refused, "{ahead}");
+    }
+}
+
+/// 1 つの依頼の中でも、黙っていたあとの動きは、別の 1 度。
+#[test]
+fn a_silence_within_one_trail_parts_it() {
+    let mut rig = Rig::armed(8.0);
+    rig.play(1_980);
+    let now = rig.now();
+    let moves = [(now - 1_500, 0.5), (now - 100, -0.5)];
+    rig.hand("a", HandGrip::Loose, MixParam::Pan, &moves);
+    rig.play(LET_GO_MS + LATE_MS);
+    // 1.0 拍から 1.6 拍ぶんが 0.5 で、3.8 拍までは、触っていない。
+    assert!(close(rig.at(PAN, 2.5), 0.5));
+    assert!(close(rig.at(PAN, 2.7), 0.0), "{:?}", pan_points(&rig, 0));
+    assert!(close(rig.at(PAN, 3.9), -0.5));
+}
+
+/// テンポを変えたのと同じあいだに音が途切れても、途切れたあいだの動きは、どこでもない。
+#[test]
+fn a_dropout_right_after_a_change_of_tempo_is_still_a_dropout() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(100);
+    rig.run(Command::TempoSet { bpm: 100.0 });
+    rig.deck.0.lock().expect("stage").stalled += 60;
+    let lost = rig.now() - 20;
+    rig.block();
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(lost, 0.5)]);
+    assert_eq!(rig.refused(), Some(WriteRefusalReason::Late));
+}
+
+/// 数え直しても、場所は戻らない: 続けて動かしたものが、前の動きより前になって、落ちることはない。
+#[test]
+fn counting_anew_never_goes_back() {
+    let mut rig = Rig::armed(4.0);
+    rig.deck.0.lock().expect("stage").stalled += 4;
+    rig.block();
+    let turned = rig.now();
+    rig.run(Command::TempoSet { bpm: 140.0 });
+    rig.block();
+    let moves = [(turned, 0.5), (turned + 1, -0.5)];
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &moves);
+    assert_eq!(rig.refused(), None);
+}

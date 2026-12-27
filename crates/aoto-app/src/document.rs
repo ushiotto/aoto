@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
+use aoto_core::{
+    Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Position, Revision, Session,
+};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{
@@ -40,6 +42,17 @@ pub struct Document {
     /// サンプラーが鳴らす音のうち、読み込んであるもの。プロジェクトの一部ではない (ファイルにも Undo にも入らない):
     /// 鳴らす側が、文書と一緒に受け取るためのもの。
     samples: Samples,
+    /// アプリが自分で書いた線 (`writing.rs`) だけが変えた revision の範囲。前のものを前提にした依頼も、通す。
+    overtaken: Option<Overtaken>,
+}
+
+/// 手が書いた線だけが変えた、revision の範囲。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Overtaken {
+    first: Revision,
+    last: Revision,
+    /// 書いた線。
+    lines: Vec<(ClipId, Automated)>,
 }
 
 impl Document {
@@ -64,6 +77,7 @@ impl Document {
             base: None,
             recovered: None,
             samples: Samples::NONE,
+            overtaken: None,
         }
     }
 
@@ -121,14 +135,71 @@ impl Document {
             });
         }
         let actual = self.session.revision();
+        let only_written = |seen: Revision| {
+            let own = self.overtaken.as_ref().filter(|own| own.last == actual);
+            own.is_some_and(|own| own.first <= seen && seen <= actual)
+        };
         match expected.revision {
-            Some(revision) if revision != actual => Err(CommandError::StaleRevision {
-                expected: revision,
-                actual,
+            Some(revision) if revision != actual && !only_written(revision) => {
+                Err(CommandError::StaleRevision {
+                    expected: revision,
+                    actual,
+                }
+                .into())
             }
-            .into()),
             _ => Ok(()),
         }
+    }
+
+    /// アプリが、つまみの動きを `lines` に書いた。その前の revision は `before`。頼む側がまだ `before` を見ていても、そのあと
+    /// 変わったのは、手が書いた線だけなので、断らない。
+    pub(crate) fn overtake(&mut self, before: Revision, lines: Vec<(ClipId, Automated)>) {
+        let last = self.session.revision();
+        let known = self.overtaken.take().filter(|own| own.last == before);
+        let mut own = known.unwrap_or(Overtaken {
+            first: before,
+            last,
+            lines: Vec::new(),
+        });
+        own.last = last;
+        own.lines.extend(lines);
+        self.overtaken = Some(own);
+    }
+
+    pub(crate) fn overtaken(&self) -> Option<&Overtaken> {
+        self.overtaken.as_ref()
+    }
+
+    /// 書いた線を、なかったことにする。`session` と `overtaken` は、書く前のもの。
+    pub(crate) fn give_back(&mut self, session: Session, overtaken: Option<Overtaken>) {
+        self.session = session;
+        self.overtaken = overtaken;
+    }
+
+    /// つまみの動きを書いた線を入れる ([`Session::draw`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::draw`] が失敗したとき。その場合は何も変わらない。
+    pub(crate) fn draw(
+        &mut self,
+        lines: &[Drawn],
+        launches: &Acknowledged,
+    ) -> Result<(), CommandError> {
+        let run = |session: &mut Session| session.draw(lines);
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
+    }
+
+    /// 手が `hands` に触った ([`Session::take_over`])。
+    pub(crate) fn take_over(&mut self, hands: &[Hand]) {
+        self.session.take_over(hands);
+    }
+
+    /// そのとき書いた線。そのあとほかの編集があれば、`None`。
+    pub(crate) fn written_since(&self) -> Option<&[(ClipId, Automated)]> {
+        let own = self.overtaken.as_ref()?;
+        (own.last == self.session.revision()).then_some(&own.lines)
     }
 
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
@@ -190,7 +261,7 @@ impl Document {
         };
     }
 
-    /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
+    /// コマンドを実行する。前提は、先に [`Document::expect`] で確かめておく。
     /// `gesture` は、ジェスチャーの合言葉 ([`Session::dispatch_with`])。`launches` は、音声スレッドが当てた起動の依頼
     /// (当て終わったものを、先に消す)。
     ///
@@ -200,12 +271,10 @@ impl Document {
     pub(crate) fn dispatch(
         &mut self,
         command: &Command,
-        expected_revision: Option<Revision>,
         gesture: Option<&str>,
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run =
-            |session: &mut Session| session.dispatch_with(command, expected_revision, gesture);
+        let run = |session: &mut Session| session.dispatch_with(command, None, gesture);
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }
@@ -234,11 +303,10 @@ impl Document {
     pub(crate) fn transact(
         &mut self,
         commands: &[Command],
-        expected_revision: Option<Revision>,
         gesture: Option<&str>,
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run = |session: &mut Session| session.transact(commands, expected_revision, gesture);
+        let run = |session: &mut Session| session.transact(commands, None, gesture);
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }

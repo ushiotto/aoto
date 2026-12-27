@@ -28,6 +28,7 @@ mod runtime;
 mod session;
 #[cfg(feature = "proptest")]
 pub mod strategies;
+mod stroke;
 mod take;
 mod time;
 mod transport;
@@ -74,7 +75,7 @@ pub use mapping::{
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
-pub use overrides::{Override, ResumeScope};
+pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue,
     Range, Scaling, Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,
@@ -93,7 +94,8 @@ pub use runtime::{
     ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
     SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
-pub use session::{ProjectView, Session};
+pub use session::{Drawn, ProjectView, Session};
+pub use stroke::{merged, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,

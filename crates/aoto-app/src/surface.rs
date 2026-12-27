@@ -65,6 +65,8 @@ pub const TURN_ENDS_NS: u64 = 800_000_000;
 pub const TOGETHER_NS: u64 = 100_000_000;
 /// いまの値にここまで近づいたら、拾い上げる (範囲の割合。つまみの 1 目盛り半)。
 pub const NEAR: f64 = 1.5 / 127.0;
+/// 当てるまでに覚えておく、途中の値の数。
+const TRAIL: usize = 256;
 
 /// サステインペダルの番号。値の割り当てでも、上げたことは弾いた音に渡す。
 const SUSTAIN: u8 = 64;
@@ -83,6 +85,8 @@ struct Move {
     /// 最初と最後に動いたとき。
     first: u64,
     moved: u64,
+    /// 途中で通った値と、その時刻。いちばんうしろは `last`。[`TRAIL`] を超えたら、1 つおきに間引く。
+    trail: Vec<(u64, u8)>,
 }
 
 /// 当てるのを待っているもの 1 つ。多くても、依頼 1 つになる。
@@ -170,6 +174,8 @@ pub struct Portion<'a> {
     app: &'a mut App,
     steps: Vec<Step>,
     gone: Vec<u32>,
+    /// 取り出した時刻。
+    now: u64,
 }
 
 impl Surface {
@@ -330,6 +336,14 @@ impl Surface {
         if let Some(own) = moves.iter_mut().find(same) {
             (own.low, own.high) = (own.low.min(value), own.high.max(value));
             (own.last, own.arrived, own.moved) = (value, self.arrived, now);
+            if own.trail.len() >= TRAIL {
+                let mut odd = false;
+                own.trail.retain(|_| {
+                    odd = !odd;
+                    odd
+                });
+            }
+            own.trail.push((now, value));
         } else {
             moves.push(Move {
                 key: key.clone(),
@@ -340,6 +354,7 @@ impl Surface {
                 arrived: self.arrived,
                 first: now,
                 moved: now,
+                trail: vec![(now, value)],
             });
         }
     }
@@ -375,7 +390,7 @@ impl Surface {
     }
 
     /// 届いた順に、`steps` 個までを取り出す。`App` を持ったまま [`Operator::run`] に渡し、終わったら [`Surface::settle`] を呼ぶ。
-    pub fn take<'a>(&mut self, app: &'a mut App, steps: usize) -> Portion<'a> {
+    pub fn take<'a>(&mut self, app: &'a mut App, steps: usize, now: u64) -> Portion<'a> {
         if self.bindings.document() != Some(app.document().id()) {
             self.steps.clear();
         }
@@ -393,7 +408,12 @@ impl Surface {
             // 列に残っているものは、もういない入力から届いたのかもしれない。
             Vec::new()
         };
-        Portion { app, steps, gone }
+        Portion {
+            app,
+            steps,
+            gone,
+            now,
+        }
     }
 
     /// [`Surface::take`] で取り出したものを、当て終えた。

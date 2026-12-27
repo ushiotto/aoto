@@ -29,7 +29,7 @@ use aoto_file::Progress;
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
 };
-use aoto_ipc::{AudioSettings, RequestClass};
+use aoto_ipc::{AudioSettings, HandMove, RequestClass};
 use clap::{CommandFactory, ValueEnum};
 use proptest::prelude::*;
 
@@ -126,6 +126,22 @@ fn arguments(request: &Request) -> Vec<String> {
             vec![
                 "batch".to_owned(),
                 serde_json::to_string(commands).expect("json"),
+            ],
+        ),
+        Request::Touch {
+            gesture,
+            grip,
+            commands,
+            moves,
+            expected,
+        } => with(
+            expected,
+            &Some(gesture.clone()),
+            vec![
+                "touch".to_owned(),
+                s(grip),
+                serde_json::to_string(commands).expect("json"),
+                serde_json::to_string(moves).expect("json"),
             ],
         ),
         Request::New { expected } => with(expected, &None, words(&["new"])),
@@ -590,6 +606,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
             scene,
             marker,
         } => ("warp-marker-remove", vec![s(track), s(scene), s(marker)]),
+        Command::EnvelopeArm { armed } => ("envelope-arm", vec![s(armed)]),
         Command::EnvelopeResume { scope } => (
             "envelope-resume",
             match scope {
@@ -1171,6 +1188,7 @@ impl Side {
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
+            | Request::Touch { .. }
             | Request::New { .. }
             | Request::Recover { .. }
             | Request::RecoveryDiscard { .. }
@@ -1772,6 +1790,7 @@ impl Rig {
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
+            | Request::Touch { .. }
             | Request::New { .. }
             | Request::Open { .. }
             | Request::Save { .. }
@@ -1826,6 +1845,7 @@ fn variant(request: &Request) -> String {
         Request::Show => "show".to_owned(),
         Request::Dispatch { command, .. } => command_arguments(command).remove(0),
         Request::Batch { .. } => "batch".to_owned(),
+        Request::Touch { .. } => "touch".to_owned(),
         Request::New { .. } => "new".to_owned(),
         Request::Open { .. } => "open".to_owned(),
         Request::Save { path: None, .. } => "save".to_owned(),
@@ -2690,6 +2710,8 @@ fn table() -> Vec<(Request, bool)> {
             to_scene: 1.into(),
         }),
         ok(Command::FollowSetSeed { seed: 7 }),
+        ok(Command::EnvelopeArm { armed: true }),
+        ok(Command::EnvelopeArm { armed: false }),
         ok(Command::EnvelopeResume {
             scope: ResumeScope::All,
         }),
@@ -2814,6 +2836,19 @@ fn table() -> Vec<(Request, bool)> {
             false,
         ),
         (batch(vec![Command::Undo]), false),
+        // 手で動かせるのは、つまみだけ。同じつまみは 1 度だけ。
+        (
+            touch(HandGrip::Held, vec![Command::TempoSet { bpm: 135.0 }], 0),
+            false,
+        ),
+        (touch(HandGrip::Held, vec![pan(0.5), pan(-0.5)], 0), false),
+        (touch(HandGrip::Held, vec![pan(-0.25)], 0), true),
+        (
+            touch(HandGrip::Released { at: 5 }, vec![pan(0.25)], 1),
+            true,
+        ),
+        (touch(HandGrip::Loose, vec![pan(0.0)], 2), false),
+        (touch(HandGrip::Released { at: 5 }, Vec::new(), 0), true),
         (batch(Vec::new()), false),
         ok(Command::Undo),
         ok(Command::ClipClear { track, scene: clip }),
@@ -3162,6 +3197,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
+        | Request::Touch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
         | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
@@ -3204,6 +3240,32 @@ fn gesture(command: Command, key: &str) -> Request {
         command,
         expected: Expected::NOTHING,
         gesture: Some(key.to_owned()),
+    }
+}
+
+/// トラック 1 のパンを動かす。
+fn pan(value: f32) -> Command {
+    Command::TrackSetMix {
+        track: 1.into(),
+        param: MixParam::Pan,
+        value,
+    }
+}
+
+/// `moves` 個の動きのある、手の依頼。どれも、指すのは並びの番号そのまま。
+fn touch(grip: HandGrip, commands: Vec<Command>, moves: usize) -> Request {
+    Request::Touch {
+        gesture: "sweep".to_owned(),
+        grip,
+        commands,
+        moves: (1..=moves)
+            .map(|command| HandMove {
+                command,
+                at: 1_800_000_000_000,
+                value: 0.5.into(),
+            })
+            .collect(),
+        expected: Expected::NOTHING,
     }
 }
 

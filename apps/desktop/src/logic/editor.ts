@@ -1,6 +1,6 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
-import type { View } from "../types";
+import type { Request, View } from "../types";
 import { commandsOf, isFromNow, withinOf, type Action } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
@@ -9,6 +9,7 @@ import { settingIn, settled, type KnobAction } from "./knobAction";
 import type { Built, Delivery, Outbox } from "./outbox";
 import { checkedRequest } from "./premise";
 import { believedOf } from "./request";
+import { createTouches, isOwnLine, tellAll, touchedOnce } from "./touch";
 
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
 type Show = (delivery: Delivery) => void;
@@ -28,15 +29,43 @@ export interface Editor {
   turn: (view: View, event: TurnEvent, show: Show) => void;
   /** 自分のほかの依頼 (保存など) の行く末が分かった。 */
   answered: (delivery: Delivery) => void;
-  /** 自分の依頼への答えではない表示が届いた (CLI の変更、読み直し)。 */
-  heard: (view: View) => void;
+  /** 自分の依頼への答えではない表示が届いた (CLI の変更、読み直し)。外からの変更なら、その依頼も。 */
+  heard: (view: View, request?: Request) => void;
   /** 続いていたジェスチャーを、ここで終わりにする (保存を頼んだ、読み直した)。 */
   endGesture: () => void;
+}
+
+/**
+ * 押したときの画面では、することが無かった操作 (0 小節での −、上の端での ＋)。画面は、前の操作の答えを待っているだけかも
+ * しれない: 送るかどうかは、前の依頼が通ったあとの値で決める。することがまだ無ければ、送らない。
+ *
+ * 合言葉は、続いていたジェスチャーの続きになるときだけ付ける。続きでなければ、これだけで Undo の 1 段。 `before` は、押したときに続いていた
+ * ジェスチャー。
+ */
+const reconsidered =
+  (view: View, action: Action, before: Gesture | null, pressed: number) =>
+  (base: View): Built => {
+    const latest = commandsOf(action, base.project);
+    const [first] = latest;
+    // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
+    if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
+    const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
+    const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
+    return checkedRequest(latest, view, base, key);
+  };
+
+/** 自分の依頼への答えではない表示が、手にとって何か。自分の手 (合言葉 `key`) の線をアプリが書いたのなら、自分の操作。 */
+function heardAs(view: View, request: Request | undefined, key: string | undefined): HandEvent {
+  if (!isOwnLine(request, key)) return { kind: "foreign", view };
+  return { kind: "delivered", edit: null, delivery: { sent: true, request, outcome: { ok: true, view }, dropped: 0 } };
 }
 
 export function createEditor({ outbox, now, changed }: Wiring): Editor {
   let hand = EMPTY_HAND;
   let gesture: Gesture | null = null;
+  const touches = createTouches();
+  /** 最後につまみを動かしたときの、画面と、結果の見せ先。 */
+  let last: { view: View; show: Show } | null = null;
 
   const apply = (event: HandEvent): Send | null => {
     const next = step(hand, event);
@@ -48,20 +77,33 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
   };
 
   /**
-   * 値の書き換えを送る。まだ送っていない同じジェスチャーの値とは入れ替わる。列で待つあいだに未確定でなくなったら
+   * 値の書き換えを (あれば) 送る。まだ送っていない同じジェスチャーの値とは入れ替わる。列で待つあいだに未確定でなくなったら
    * (ほかの誰かが変えた、デバイスが抜かれた)・前の自分の依頼が持ち主を消していたら、送らない。Command は、送る直前の中身から作り直す:
    * 動かしていないほうの端を、前の自分の Undo が戻す前の値で送ると、Undo を打ち消してしまう。
    */
-  const post = async (view: View, { edit, commands, grip }: Send, show: Show) => {
+  const post = async (view: View, send: Send | null, show: Show) => {
+    if (send === null) return;
+    const { edit, commands, grip } = send;
     gesture = grippedGesture(gesture, commands, believedOf(view), now(), grip, placeEdge(edit.values[0]?.param));
     const key = gesture?.key ?? "";
-    const { id, touches } = edit;
-    const delivery = await outbox.replace(view, { same: key, touches }, (base) => {
+    touches.moved(key, grip, now(), commands);
+    last = { view, show };
+    const delivery = await outbox.replace(view, { same: key, touches: edit.touches }, (base) => {
       const latest = commandsNow(hand, edit, base.project);
-      return latest && checkedRequest(latest, view, base, key);
+      return touches.told(latest && checkedRequest(latest, view, base, key), base, key);
     });
-    apply({ kind: "delivered", edit: id, delivery });
+    touches.settled(key);
+    apply({ kind: "delivered", edit: edit.id, delivery });
     show(delivery);
+    tellLetGo();
+  };
+
+  /** 手が、掴んでいたものを放していたら (放した・取り上げられた・消えた)、エンベロープを書く側に伝える。 */
+  const tellLetGo = () => {
+    const from = last;
+    if (from === null) return;
+    const ended = touches.released(hand.drag?.grip, now());
+    tellAll(ended, (build) => operate(hand.seen ?? from.view, build, from.show), touches.reached);
   };
 
   /** つまみの値ではない操作を送る。 */
@@ -69,27 +111,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     const delivery = await outbox.send(view, build);
     apply({ kind: "delivered", edit: null, delivery });
     show(delivery);
-  };
-
-  /**
-   * 押したときの画面では、することが無かった操作 (0 小節での −、上の端での ＋)。画面は、前の操作の答えを待っているだけかも
-   * しれない: 送るかどうかは、前の依頼が通ったあとの値で決める。することがまだ無ければ、送らない。
-   *
-   * 合言葉は、続いていたジェスチャーの続きになるときだけ付ける。続きでなければ、これだけで Undo の 1 段。
-   */
-  const reconsider = (view: View, action: Action, show: Show) => {
-    const before = gesture;
-    const pressed = now();
-    const build = (base: View): Built => {
-      const latest = commandsOf(action, base.project);
-      const [first] = latest;
-      // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
-      if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
-      const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
-      const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
-      return checkedRequest(latest, view, base, key);
-    };
-    void operate(view, build, show);
+    return delivery;
   };
 
   /** つまみの値を決める操作。見ていた音がもう無ければ送らず、することが無ければ (端)、何も言わない。 */
@@ -111,13 +133,12 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const commands = commandsOf(action, shown);
       const setting = settingIn(commands, shown);
       if (setting !== null) {
-        const send = apply({ kind: "set", ...setting });
-        if (send !== null) void post(view, send, show);
+        void post(view, apply({ kind: "set", ...setting }), show);
         return;
       }
       const [first] = commands;
       if (first === undefined) {
-        reconsider(view, action, show);
+        void operate(view, reconsidered(view, action, gesture, now()), show);
         return;
       }
       const alone = "alone" in action;
@@ -125,12 +146,13 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const key = alone ? undefined : gestureKey(gesture, first);
       // 送る Command は、送る直前の表示から作り直す (続けて押した ＋ は、前の ＋ が通ったあとの値から 1 つ進める)。
       let broken = false;
+      const pressed = now();
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
         if (latest.length === 0) return null;
         const request = checkedRequest(latest, isFromNow(action) ? base : view, base, key);
         broken = request === null;
-        return request;
+        return touchedOnce(request, base, pressed, latest);
       };
       void operate(view, build, (delivery) => {
         show(delivery);
@@ -139,14 +161,16 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       });
     },
     turn(view, event, show) {
-      const send = apply(event);
-      if (send !== null) void post(view, send, show);
+      void post(view, apply(event), show);
+      tellLetGo();
     },
     answered(delivery) {
       apply({ kind: "delivered", edit: null, delivery });
+      tellLetGo();
     },
-    heard(view) {
-      apply({ kind: "foreign", view });
+    heard(view, request) {
+      apply(heardAs(view, request, gesture?.key));
+      tellLetGo();
     },
     endGesture() {
       gesture = endGesture(gesture);

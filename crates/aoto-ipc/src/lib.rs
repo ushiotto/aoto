@@ -43,6 +43,7 @@ mod server;
 mod sounds;
 #[cfg(feature = "proptest")]
 pub mod strategies;
+mod touch;
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -84,6 +85,9 @@ pub use server::{serve, serve_with, Reply, Server};
 pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
     SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip,
+};
+pub use touch::{
+    HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -135,6 +139,21 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         gesture: Option<String>,
+    },
+    /// 手でつまみを動かす編集 `commands` (`batch` と同じ) と、その動きのくわしいところ: いつ、どの値だったか (`moves`) と、触っているか
+    /// (`grip`)。書くことになっていれば (`envelope_arm`)、その動きを、鳴っているクリップのエンベロープに書く。書くのは放したときで、
+    /// 触ってから放すまでの編集 (同じ `gesture`) と合わせて、Undo の 1 段。
+    /// 書かないことになっていれば、`batch` と同じ。`commands` が空なら、何も変えずに、放したことだけを伝える。
+    /// `moves` が触れていないつまみは、依頼が届いたときに動いたことになる (`dispatch` と `batch` で動かしたつまみも)。
+    /// `commands` に入れられるのは、つまみを動かすコマンドだけで、同じつまみは 1 度だけ (違えば、何も変えずに断る)。
+    /// 同じ `released` が 2 度届いても、2 度めは何もしない。
+    Touch {
+        gesture: String,
+        grip: HandGrip,
+        commands: Vec<Command>,
+        moves: Vec<HandMove>,
+        #[serde(flatten)]
+        expected: Expected,
     },
     /// 空のプロジェクトにする (保存していない変更は捨てる)。
     /// `expected` があれば、捨てることになる文書が、見ていたものと同じときだけ実行する。
@@ -655,9 +674,13 @@ impl Request {
             | Self::MidiLearn { .. }
             | Self::MonitorListen { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
+            Self::Touch { commands, .. } if commands.is_empty() => {
+                RequestClass::Command(CommandClass::Runtime)
+            }
             // バッチに入るのは編集だけ (ほかのコマンドが入っていれば、実行のときに断られる)。
             // 取り込みと、戻す・替えると、プリセットを当てるのは、ファイルを写してから変える編集。
             Self::Batch { .. }
+            | Self::Touch { .. }
             | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
             | Self::AssetLocate { .. }
@@ -1408,7 +1431,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

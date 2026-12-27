@@ -47,6 +47,7 @@
 | Workspace › Transport › PunchControls › ClickControls | button | `メトロノームの設定` | クリック | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
 | Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
+| Workspace › Transport › PunchControls › ClickControls › HandControls › WriteButton | button | `つまみの動きを書く` | クリック | `envelope_arm` |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
@@ -182,7 +183,7 @@
 | (ウィンドウ全体) | (キー) | `⇧⌘→` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⇧⌘←` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘A` | エンベロープの点を選んで押す | — (画面の中だけ) |
-| Workspace › Transport › PunchControls › ClickControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
+| Workspace › Transport › PunchControls › ClickControls › HandControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale` | クリック | — (画面の中だけ) |

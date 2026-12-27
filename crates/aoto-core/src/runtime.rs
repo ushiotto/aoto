@@ -251,6 +251,9 @@ pub struct Runtime {
     /// ([`overrides_as_of`](Self::overrides_as_of))。
     #[serde(skip)]
     overrides: Vec<Override>,
+    /// つまみの動きを、鳴っているクリップのエンベロープに書くか。別の文書では、また書かない。
+    #[serde(skip)]
+    writing: bool,
     /// 終わった起動の上書き。先ごとに、最後の 1 つ。その起動の音が、まだトラックの中を通っているかもしれない ([`hands`](Self::hands))。
     #[serde(skip)]
     faded: Vec<Override>,
@@ -327,6 +330,19 @@ impl Runtime {
         let mut overrides = self.overrides.clone();
         overrides::settle(&mut overrides, report);
         overrides
+    }
+
+    /// つまみの動きを、鳴っているクリップのエンベロープに書くか ([`crate::Command::EnvelopeArm`])。
+    #[must_use]
+    pub fn is_writing(&self) -> bool {
+        self.writing
+    }
+
+    /// `track` でいま鳴っているもの (最後に受け取った報告から。曲が止まっていても残る)。
+    #[must_use]
+    pub fn sounding_on(&self, track: TrackId) -> Option<Sounding> {
+        let mut sounding = self.sounding.iter();
+        sounding.find(|own| own.track == track).copied()
     }
 
     /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、エンベロープは何も動かしていない。
@@ -495,6 +511,7 @@ impl Runtime {
                 self.transport.seek(position);
             }
             RuntimeCommand::FollowSetSeed { seed } => self.follow_seed = seed,
+            RuntimeCommand::EnvelopeArm { armed } => self.writing = armed,
             RuntimeCommand::EnvelopeResume { scope } => match scope {
                 ResumeScope::All => self.give_back(|_| true),
                 ResumeScope::Track { track } => {
@@ -798,6 +815,7 @@ impl Runtime {
             Some(Sounding {
                 track: lane.track,
                 launch: active.launch,
+                origin: active.origin,
                 clip: clip?,
             })
         });

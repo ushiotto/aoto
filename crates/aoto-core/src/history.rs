@@ -52,6 +52,12 @@
 //! アプリの「保存」は、保存した状態の上にあとの編集をまとめないよう、自分で終える ([`crate::Session::end_gesture_with`])。
 //! 続いているジェスチャーの合言葉は、ファイルにも入る: ファイルを 1 コマンドずつ編集する CLI は、
 //! 起動のたびに別のプロセスになるが、同じ合言葉を付ければ、起動中のアプリと同じようにまとまる (そういう決まり)。
+//!
+//! # つまみの動きを書いた線 ([`Grouping::Since`])
+//!
+//! つまみの動きを書いた線は、触り始めた位置からあとの、**そのつまみの**書き換えと合わせて、1 段にする: 1 度触ったことは、合言葉が
+//! あってもなくても、あいだにほかの手やだれかの線の書き換えがはさまっていても、Undo 1 回で、値も線も触る前に戻る。はさまっていた
+//! ものは、自分の段のまま、その前に残る (値の書き換えと、ほかのつまみや線の書き換えは、どちらを先にしても同じ結果になる)。
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -86,7 +92,7 @@ pub const MAX_GESTURE_BYTES: usize = 64;
 /// 履歴の中の、状態 1 つの番号。同じ番号なら、同じ状態 (同じプロジェクトの中身)。
 ///
 /// 編集のたびに新しい番号ができる。Undo / Redo は、前後の番号へ動く。保存される。
-/// 大小に意味はない (比べられるのは、同じかどうかだけ)。
+/// 外からは、大小に意味はない (比べられるのは、同じかどうかだけ)。履歴の中では、あとの段ほど大きい。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Position(u64);
 
@@ -1910,6 +1916,12 @@ impl Entry {
         let merged: Option<Vec<Change>> = merged.collect();
         merged.filter(|_| mine.is_empty())
     }
+
+    /// つまみの値と、線の書き換えだけか。
+    fn is_of_dials(&self) -> bool {
+        let mut changes = self.changes.iter();
+        changes.all(|own| matches!(own, Change::Envelope { .. }) || dial_of(own).is_some())
+    }
 }
 
 /// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
@@ -1920,6 +1932,24 @@ enum Dial {
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
     Master,
+}
+
+impl Dial {
+    /// `target` の、つまみの値。
+    const fn value_of(track: TrackId, target: Automated) -> Self {
+        match target {
+            Automated::DeviceParam { device, param } => Self::Param(device, param),
+            Automated::TrackMix { param } => Self::Strip(track, param),
+            Automated::SendLevel { to } => Self::Send(track, to),
+        }
+    }
+}
+
+/// `change` が、つまみ 1 つの書き換えなら、そのつまみ。
+fn dial_of(change: &Change) -> Option<Dial> {
+    dials(std::slice::from_ref(change))?
+        .first()
+        .map(|own| own.0)
 }
 
 /// `changes` が、互いに違うつまみの書き換えだけなら、つまみと、その変更。
@@ -1955,6 +1985,31 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
         found.push((dial, change));
     }
     Some(found)
+}
+
+/// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。
+fn condensed(changes: impl IntoIterator<Item = Change>) -> Vec<Change> {
+    let mut kept: Vec<Change> = Vec::new();
+    for change in changes {
+        let joined = kept.iter_mut().rev().find_map(|own| {
+            let joined = own.followed_by(&change)?;
+            Some((own, joined))
+        });
+        match joined {
+            Some((own, joined)) => *own = joined,
+            None => kept.push(change),
+        }
+    }
+    kept
+}
+
+/// 新しい編集を、前の段にまとめる決まり。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Grouping<'a> {
+    /// 合言葉 ([`crate::history`] の「ジェスチャー」)。
+    Gesture(Option<&'a str>),
+    /// どのつまみも、その位置よりあとの書き換えと、合わせて 1 段にする。
+    Since(&'a [(TrackId, Automated, Position)]),
 }
 
 /// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
@@ -2090,14 +2145,13 @@ impl History {
 
     /// 適用し終えた編集を、履歴に 1 段として残す。Redo は消える。`position` は [`History::fresh_position`] で取ったもの。
     ///
-    /// `gesture` が直前の段と同じで、直前の段と `changes` が 1 つの変更にできる ([`Entry::followed_by`]) なら、
-    /// 新しい段を作らずにまとめる。できなければ、新しい段にする。
+    /// 前の段にまとめられるなら ([`Grouping`])、新しい段を作らずにまとめる。できなければ、新しい段にする。
     /// そのあと、大きさが `budget` に収まるまで古い段を捨てる (いま残した段は捨てない)。
     pub(crate) fn record(
         &mut self,
         position: Position,
-        changes: Vec<Change>,
-        gesture: Option<&str>,
+        mut changes: Vec<Change>,
+        grouping: Grouping<'_>,
         budget: usize,
     ) {
         self.next_position = position.0 + 1;
@@ -2106,13 +2160,19 @@ impl History {
             .drain(..)
             .map(|entry| entry.bytes())
             .sum::<usize>();
+        let gesture = match grouping {
+            Grouping::Gesture(gesture) => gesture,
+            Grouping::Since(turned) => {
+                let mut own = self.gathered(turned);
+                own.append(&mut changes);
+                changes = own;
+                None
+            }
+        };
         let continues = gesture.is_some() && self.gesture.as_deref() == gesture;
         self.gesture = gesture.map(str::to_owned);
-        let merged = self
-            .undo
-            .back_mut()
-            .filter(|_| continues)
-            .and_then(|last| Some((last.followed_by(&changes)?, last)));
+        let merged = self.undo.back_mut().filter(|_| continues);
+        let merged = merged.and_then(|last| Some((last.followed_by(&changes)?, last)));
         if let Some((merged, last)) = merged {
             // まとめると、段の大きさが変わることがある (名前の長さなど)。数え直す。
             let before = last.bytes();
@@ -2131,6 +2191,37 @@ impl History {
                 self.base = oldest.position;
             }
         }
+    }
+
+    /// つまみ `turned` の、それぞれの位置よりあとの書き換えだけを、段から取り出して、まとめたもの。ほかの書き換えは、その段に残る。
+    /// つまみと線の書き換えではない段があれば、そこまで: その前のものは、順を替えられない。
+    fn gathered(&mut self, turned: &[(TrackId, Automated, Position)]) -> Vec<Change> {
+        let turned: Vec<(Dial, u64)> = turned
+            .iter()
+            .map(|(track, target, since)| (Dial::value_of(*track, *target), since.0))
+            .collect();
+        let since = turned.iter().map(|own| own.1).min().unwrap_or(u64::MAX);
+        let own = self.undo.iter().rev();
+        let own = own.take_while(|own| own.position.0 > since && own.is_of_dials());
+        let from = self.undo.len() - own.count();
+        let mut found = Vec::new();
+        for mut entry in self.undo.split_off(from) {
+            self.bytes -= entry.bytes();
+            let at = entry.position.0;
+            let is_own = |change: &Change| {
+                let dial = dial_of(change);
+                let mut turned = turned.iter();
+                turned.any(|(own, since)| Some(*own) == dial && at > *since)
+            };
+            let (taken, rest) = entry.changes.into_iter().partition(is_own);
+            found.extend::<Vec<Change>>(taken);
+            entry.changes = rest;
+            if !entry.changes.is_empty() {
+                self.bytes += entry.bytes();
+                self.undo.push_back(entry);
+            }
+        }
+        condensed(found)
     }
 
     /// 続いているジェスチャーを終える。終えたジェスチャーの合言葉を返す ([`History::resume_gesture`] で元に戻せる)。
@@ -2567,7 +2658,7 @@ mod tests {
             let changes = tempo(project.tempo, 100.0 + f64::from(step));
             apply_all(&changes, &mut project, Direction::Forward).expect("apply");
             let position = history.fresh_position().expect("position");
-            history.record(position, changes, None, budget);
+            history.record(position, changes, Grouping::Gesture(None), budget);
             states.push(project.clone());
             assert!(
                 history.bytes() <= budget,
@@ -2602,7 +2693,12 @@ mod tests {
         let mut history = History::default();
         for step in 0..3 {
             let position = history.fresh_position().expect("position");
-            history.record(position, tempo(1.0, f64::from(step)), None, 1);
+            history.record(
+                position,
+                tempo(1.0, f64::from(step)),
+                Grouping::Gesture(None),
+                1,
+            );
             assert_eq!(history.undo_depth(), 1);
         }
         assert_eq!(history.position(), Position(3));

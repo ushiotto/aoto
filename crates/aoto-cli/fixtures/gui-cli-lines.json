@@ -1,6 +1,54 @@
 [
   {
     "request": {
+      "op": "touch",
+      "gesture": "pan:12",
+      "grip": {
+        "type": "held"
+      },
+      "commands": [
+        {
+          "type": "track_set_mix",
+          "track": {
+            "id": 7
+          },
+          "param": "pan",
+          "value": 0.5
+        }
+      ],
+      "moves": [
+        {
+          "command": 1,
+          "at": 1800000000000,
+          "value": 0.25
+        },
+        {
+          "command": 1,
+          "at": 1800000000020,
+          "value": 0.5
+        }
+      ],
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live touch held '[{\"type\":\"track_set_mix\",\"track\":{\"id\":7},\"param\":\"pan\",\"value\":0.5}]' '[{\"command\":1,\"at\":1800000000000,\"value\":0.25},{\"command\":1,\"at\":1800000000020,\"value\":0.5}]' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 --gesture pan:12"
+  },
+  {
+    "request": {
+      "op": "touch",
+      "gesture": "pan:12",
+      "grip": {
+        "type": "released",
+        "at": 1800000000040
+      },
+      "commands": [],
+      "moves": [],
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live touch released:1800000000040 '[]' '[]' --expected-document 9f3c2a1b00e4d571.2 --gesture pan:12"
+  },
+  {
+    "request": {
       "op": "show"
     },
     "line": "aoto --live show"
@@ -2761,6 +2809,16 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "envelope_arm",
+        "armed": true
+      }
+    },
+    "line": "aoto --live envelope-arm true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "envelope_resume",
         "scope": {
           "type": "all"
@@ -5111,6 +5169,18 @@
       "expected_revision": 12
     },
     "line": "aoto --live envelope-clear 1 2 send_level/3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_arm",
+        "armed": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-arm true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
