@@ -1,9 +1,12 @@
 // 値の状態機械・送る列・合言葉をつないだ入口の性質: 出来事がどんな順に起きても、画面・最後に送った値・アプリの値がそろう。
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { tick } from "../test/closeHarness";
 import { editorWorld, type Refuse } from "../test/editorWorld";
+import { view } from "../test/fixtures";
 import { SATURATOR, TARGETS } from "../test/steps";
 import { toggleBypass } from "./devices";
+import { createEditor } from "./editor";
+import type { Outbox } from "./outbox";
 import { UNDO } from "./trackCommands";
 
 /** 決まった種から、同じ並びの数 (0 以上 1 未満) を出す (mulberry32)。 */
@@ -164,4 +167,17 @@ test("without refusals or changes from elsewhere, the last value asked for is th
   expect(broken).toEqual([]);
   expect(total("merged")).toBeGreaterThan(RUNS);
   expect(total("stale") + total("refused")).toBe(0);
+});
+
+test("what is waited for alone hears that nothing was sent, also when there was nothing to do", async () => {
+  const send = vi.fn<Outbox["send"]>(() => Promise.resolve({ sent: false }));
+  const editor = createEditor({
+    outbox: { send, replace: vi.fn<Outbox["replace"]>() },
+    now: () => 0,
+    changed: vi.fn<() => void>(),
+  });
+  const [passed, refused] = [vi.fn<() => void>(), vi.fn<() => void>()];
+  editor.run(view(), { alone: () => null, passed, refused }, vi.fn<() => void>());
+  await tick();
+  expect([passed.mock.calls.length, refused.mock.calls.length]).toEqual([0, 1]);
 });

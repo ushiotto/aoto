@@ -87,6 +87,19 @@ test.each(FIELDS)("$name of $file says what is there after a refusal, and takes 
   expect(requests()).toHaveLength(before + 2);
 });
 
+const PAIRED: ReadonlySet<string> = new Set(["LoopControls", "PunchControls", "MappingRange"]);
+test.each(FIELDS.filter(({ file }) => !PAIRED.has(file)))(
+  "$name of $file has nothing to be sent with it, so it says at once what is there",
+  async (one) => {
+    const user = await renderApp();
+    await one.open();
+    refuseAll();
+    await attempt(user, one);
+    expect(document.activeElement).toBe(field(one.name));
+    expect(field(one.name).value).toBe(one.shown);
+  },
+);
+
 test.each(FIELDS)("$name of $file shows what is there when the refusal comes after the field was left", async (one) => {
   const user = await renderApp();
   await one.open();

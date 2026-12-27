@@ -1,9 +1,9 @@
 // オーディオクリップのワープの段: 入り切りと、もとのテンポ。1 回の操作は依頼 1 つ。
 import { screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { settled } from "./chainHarness";
+import { down, move, settled, up } from "./chainHarness";
 import { audioClip } from "./clipFixtures";
-import { changed, commandsSent, COPY, face, openClip, sentAll, song, states, warped } from "./clipHarness";
+import { changed, commandsSent, COPY, face, grip, openClip, sentAll, song, states, warped } from "./clipHarness";
 import { BARS, box, button, REFS, strip, TEMPO, WARPED } from "./warpHarness";
 
 vi.mock(import("../api"));
@@ -70,4 +70,16 @@ test("numbers typed for one sound are not carried to another in its place", asyn
   await user.tab();
   await settled();
   expect(commandsSent()).toEqual([]);
+});
+
+test("a fade dragged over a marker ends under the pointer, wherever it was gripped", async () => {
+  // 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。枠は 300 px。
+  const markers = [0, 1, 3].map((beat, at) => ({ frame: at * 24_000, beat }));
+  await openClip({ project: song({ warp: { ...warped(), markers }, fade_in_ms: 400 }) });
+  // 40% にあるハンドルを、少しずれたところで掴み、60% へ。
+  down(grip("フェードイン"), 123);
+  move(grip("フェードイン"), 183);
+  up(grip("フェードイン"), 183);
+  await settled();
+  expect(commandsSent().at(-1)).toEqual({ type: "clip_set_sound", ...REFS, param: "fade_in_ms", value: 700 });
 });

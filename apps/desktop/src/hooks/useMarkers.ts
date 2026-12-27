@@ -37,7 +37,7 @@ export interface MarkerHand {
 export function useMarkers(row: MarkerRow | null, run: (action: Action) => void): MarkerHand {
   const { root, land } = useLanding<HTMLDivElement, null>((strip) => strip);
   const [choice, setChoice] = useBound<MarkerChoice>((held) => liveMarker(held, row));
-  const [typed, setTyped] = useBound<MarkerChoice>((held) => (liveMarker(held, row) === held ? held : null));
+  const [typed, setTyped] = useBound<MarkerChoice>((held) => liveMarker(held, row));
   const picked = pickedMarker(choice, row);
 
   /** 自分の操作を送り、結果 `waiting` が届くのを待つ。通らなければ、もとの選択に戻す。 */
