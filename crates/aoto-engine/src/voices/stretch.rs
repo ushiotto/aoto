@@ -690,8 +690,8 @@ impl Stretcher {
         let join = self.join_frames();
         let ideal = self.ideal(now);
         if self.fading.is_some() {
-            // 消えたあとで、テンポが遅くなって、また間ができた。
-            self.check = grain;
+            // 消えたあとで、テンポが遅くなって、また間ができた。頭から戻っている途中なら、戻ってから。
+            self.check = self.arrival.map_or(grain, |it| it.left().max(1));
             if join >= onset && self.arrival.is_none() && begin - now > 2 * onset {
                 let (low, high) = self.landing(ideal, onset);
                 self.grain.at = ideal.clamp(low, high);
@@ -701,7 +701,8 @@ impl Stretcher {
             return;
         }
         let lasts = left >= due - now;
-        if join < onset || self.arrival.is_some() {
+        // 頭へ移っている途中は、つながない。もとの音へ戻っている途中なら、間があるので、つなぐ。
+        if join < onset || self.arrival.is_some_and(|it| !it.back) {
             if !lasts && left <= onset {
                 self.fade_away();
             }
@@ -1008,7 +1009,11 @@ mod tests {
             let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, (0, true));
             let mut voice = voice.expect("voice");
             let mut out = vec![[0.0; 2]; 48_000];
-            voice.render(&mut out);
+            // 打音 (6,000 フレームめ → 9,000) の直前では、頭へ移っていく切れ端も読む。仕事の量に数える。
+            let (before, after) = out.split_at_mut(8_980);
+            voice.render(before);
+            assert!((1..=2).contains(&voice.joining()));
+            voice.render(after);
             assert!(voice.searched <= most, "{transpose}: {}", voice.searched);
         }
     }

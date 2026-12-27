@@ -290,7 +290,8 @@ impl Reel {
         self.now.is_some()
     }
 
-    /// 1 つめのほかに読んでいる音の数: 混ぜている途中の前の音と、それぞれの、つないでいる途中の前の切れ端。3 まで。
+    /// 1 つめのほかに読んでいる音の数: 混ぜている途中の前の音と、それぞれの、つないでいる途中のほかの切れ端 (2 まで)。
+    /// 合わせて 5 まで。ふだんは 1 まで。
     pub(super) fn fading(&self) -> u64 {
         let voices = [&self.now, &self.old].into_iter().flatten();
         u64::from(self.old.is_some()) + voices.map(Deck::joining).sum::<u64>()
