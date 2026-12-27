@@ -88,5 +88,10 @@ AOTO=target/debug/aoto OUT=/tmp/v3-history.aoto sh crates/aoto-file/tests/fixtur
 
 ## 版を上げたとき
 
-新しい版の `aoto` で上のようにスクリプトを実行し、`vN-history.aoto` として足す (ほかの見本はそのまま残す)。
+新しい版の `aoto` で `make.sh` を実行し、その版の見本を全部足す (ほかの版の見本はそのまま残す)。作業は一時フォルダでするので、できあがったファイルのほかは残らない。
+
+```sh
+AOTO=target/debug/aoto sh crates/aoto-file/tests/fixtures/make.sh <N>
+```
+
 足し忘れると `every_version_has_a_fixture` が落ちる。手順の書き方は `src/migrations/mod.rs`。
