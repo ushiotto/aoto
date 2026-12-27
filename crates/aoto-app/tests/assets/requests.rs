@@ -310,7 +310,10 @@ fn a_purge_spares_what_only_the_saved_file_uses() {
     assert_eq!(workspace.wavs("song.aoto.assets"), 1);
     // 何が使われていないかは、アプリの作業を見ないと決まらない。ファイルに対しては断る。
     // 読み込んだ音を持つのも、アプリだけ。
-    let outline = Request::SampleOutline { asset: 1.into() };
+    let outline = Request::SampleOutline {
+        asset: 1.into(),
+        part: None,
+    };
     for request in [Request::AssetUnused, PURGE, outline] {
         let error = execute_on_file(&song, &request).expect_err("needs the app");
         assert!(matches!(error, Error::DocumentNeedsApp), "{error}");

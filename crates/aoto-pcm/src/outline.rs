@@ -79,7 +79,7 @@ impl Outliner {
 }
 
 /// 外側へ丸める: 0 でない音は、0 に見えない。
-fn rounded([low, high]: [f32; 2]) -> [i16; 2] {
+pub(crate) fn rounded([low, high]: [f32; 2]) -> [i16; 2] {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "`as` は、i16 からはみ出した値を端に寄せる"

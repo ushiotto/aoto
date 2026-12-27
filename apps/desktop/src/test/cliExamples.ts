@@ -86,7 +86,7 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_verify" },
   { op: "asset_unused" },
   { op: "sample_outline", asset: 2 },
-  { op: "sample_outline", asset: { id: 40 } },
+  { op: "sample_outline", asset: { id: 40 }, part: { start: 48_000, end: 96_000, points: 2048 } },
   // 仕事 (音声ファイルの取り込みなど) の様子と、やめること。
   { op: "job_status", job: "9f3c2a1b00e4d571.2" },
   { op: "job_cancel" },

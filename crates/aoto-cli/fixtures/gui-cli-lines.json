@@ -284,9 +284,14 @@
       "op": "sample_outline",
       "asset": {
         "id": 40
+      },
+      "part": {
+        "start": 48000,
+        "end": 96000,
+        "points": 2048
       }
     },
-    "line": "aoto --live sample-outline id:40"
+    "line": "aoto --live sample-outline id:40 --start=48000 --end=96000 --points=2048"
   },
   {
     "request": {
