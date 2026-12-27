@@ -828,7 +828,7 @@ fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
             rig.play(1_000);
             // 止める前に届いていたところまで。
             assert!(rig
-                .at(PAN, 0.93)
+                .at(PAN, 0.89)
                 .is_some_and(|own| (0.49..0.52).contains(&own)));
             assert!(close(rig.at(PAN, 0.96), 0.0));
         }
