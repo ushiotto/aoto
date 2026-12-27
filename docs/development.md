@@ -284,6 +284,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 境界のすぐあとに押した起動は、その境界から始まったのと同じ位置を鳴らす。押した時刻のない依頼は変わらない | `aoto-engine/tests/press.rs` | 3 |
 | 割り当てるあいだ、部品を押しても、その操作は送られない。割り当てられる部品は、どれも、あるものを指し、その部品の操作と同じ種類で、パッドは、その部品を押したときと同じコマンドを送る | `apps/desktop/src/test/appMapping.test.tsx`・`mappedCommands.test.tsx` (`visual/scripts/mapped_commands.ts` は Rust が作る)、`src/logic/mapTargets.ts` の型 | 1・3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
+| マージの衝突の印が、文書にもコードにも残らない | `scripts/check.sh ci` と `.githooks/pre-commit` (`scripts/check-conflict-marks.sh`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
 | 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
