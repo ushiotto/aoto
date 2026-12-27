@@ -21,7 +21,9 @@
 //! 値の飛ぶところ (四角、のこぎり、サンプルホールド、頭出し、折り返し、計画の中身が替わった) では、つまみを動かしたときと同じ時間を
 //! かけてつなぐ。どこでも、つまみの端から端までを、その値の傾斜の時間 (多くは 5 ms) より速くは動かない。
 
-use aoto_core::{Automated, Beats, Lfo, LfoRate, LfoShape, SampleFrame, SampleRate, Track};
+use aoto_core::{
+    Automated, Beats, Lfo, LfoRate, LfoShape, SampleFrame, SampleRate, Track, TICKS_PER_BEAT,
+};
 
 use crate::envelope::{Ring, Scale};
 use crate::timeline::Timeline;
@@ -129,10 +131,10 @@ impl SongClock {
 /// 1 周の進み方。
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Turn {
-    /// 1 周の tick と、ずらす tick。
-    Beats { period: u64, offset: u64 },
-    /// 1 フレームに回る数と、ずらす割合。
-    Hz { pace: f64, offset: f64 },
+    /// 1 周の tick。整数に丸めない: 1 周の誤差は、曲が進むほど、周の数だけ溜まる。
+    Beats { period: f64 },
+    /// 1 フレームに回る数。
+    Hz { pace: f64 },
 }
 
 /// LFO 1 つの形。
@@ -141,6 +143,8 @@ pub(crate) struct Wave {
     shape: LfoShape,
     seed: u32,
     turn: Turn,
+    /// ずらす割合 (0 以上 1 未満)。
+    offset: f64,
 }
 
 /// 時計の 1 点での、LFO 1 つの居どころ。
@@ -153,30 +157,20 @@ struct Place {
 }
 
 impl Wave {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "0 から 1 の割合に、256 拍までの tick を掛けたもの"
-    )]
     fn new(lfo: &Lfo, rate: SampleRate) -> Self {
-        let phase = f64::from(lfo.phase);
         Self {
             shape: lfo.shape,
             seed: lfo.seed,
             turn: match lfo.rate {
-                LfoRate::Beats(beats) => {
-                    // 範囲の中の拍なので、いつも読める。
-                    let period = Beats::from_f64(beats).map_or(1, Beats::ticks).max(1);
-                    Turn::Beats {
-                        period,
-                        offset: (phase * period as f64).round() as u64,
-                    }
-                }
+                LfoRate::Beats(beats) => Turn::Beats {
+                    period: beats * TICKS_PER_BEAT as f64,
+                },
                 LfoRate::Hz(hz) => Turn::Hz {
                     pace: hz / f64::from(rate.hz()),
-                    offset: phase,
                 },
             },
+            // 1 周ずらすのは、ずらさないのと同じ。
+            offset: f64::from(lfo.phase).fract(),
         }
     }
 
@@ -186,21 +180,26 @@ impl Wave {
         reason = "負にならない周の数"
     )]
     fn place(&self, now: Instant) -> Place {
-        match self.turn {
-            Turn::Beats { period, offset } => {
-                let gone = now.beat.saturating_add(offset);
-                Place {
-                    cycle: gone / period,
-                    phase: (gone % period) as f64 / period as f64,
-                }
+        let (cycle, phase) = match self.turn {
+            Turn::Beats { period } => {
+                // 周の数を先に決めて、残りを丸めずに引く (`mul_add`)。どれだけ進んでも、位相の桁が減らない。
+                let beat = now.beat as f64;
+                let cycle = (beat / period).floor();
+                let rest = cycle.mul_add(-period, beat) / period;
+                // 割り算の丸めで、ちょうど周の境目を越えていることがある。
+                let over = rest.floor();
+                (cycle + over, rest - over)
             }
-            Turn::Hz { pace, offset } => {
-                let gone = now.played as f64 * pace + offset;
-                Place {
-                    cycle: gone as u64,
-                    phase: gone.fract(),
-                }
+            Turn::Hz { pace } => {
+                let gone = now.played as f64 * pace;
+                (gone.floor(), gone.fract())
             }
+        };
+        let phase = phase + self.offset;
+        let over = phase.floor();
+        Place {
+            cycle: (cycle + over) as u64,
+            phase: phase - over,
         }
     }
 
@@ -229,11 +228,11 @@ impl Wave {
             }
         };
         edge || match self.turn {
-            Turn::Beats { period, .. } => {
-                // 曲が跳んでも、ちょうど周の続きなら、飛ばない。
-                let at = before.beat % period;
-                let gone = (now.beat % period + period - at) % period;
-                gone > 2 * before.step.max(now.step)
+            Turn::Beats { period } => {
+                // 曲が跳んでも、ちょうど周の続きなら、飛ばない (1 tick より近ければ、丸めの違い)。
+                let gone = place.phase - was.phase;
+                let gone = (gone - gone.floor()) * period;
+                gone > 2.0 * before.step.max(now.step) as f64 && gone < period - 1.0
             }
             Turn::Hz { .. } => now
                 .played

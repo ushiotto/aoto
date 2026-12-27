@@ -757,8 +757,7 @@ pub(crate) struct Edge {
     reading: Reading,
     /// 音量とパンをエンベロープが動かすトラックでは、この道の遅れで読む、自分のフェーダー。
     own: Option<Strip>,
-    /// 鳴り始めてから通したフレーム数と、まだ何も通していないか。
-    heard: u32,
+    /// まだ何も通していないか。
     fresh: bool,
 }
 
@@ -789,7 +788,6 @@ impl Edge {
             }),
             reading: Reading::at(plan.late),
             own: None,
-            heard: 0,
             fresh: true,
         }
     }
@@ -820,8 +818,6 @@ impl Edge {
     fn wait_for(&mut self, line: &Line) {
         self.tap = Tap::at(self.plan.delay);
         self.hold = line.missing(self.plan.delay);
-        // チェーンを出る音は、もう鳴っている。
-        self.heard = u32::MAX;
         self.reading = Reading::at(self.plan.late);
     }
 
@@ -946,7 +942,7 @@ impl Edge {
             return;
         }
         // 出力の先を替えて閉じている道は、門も自分で通る。
-        let mut own = own.unwrap_or_else(|| strip.own_fader(send, self.reading, self.heard));
+        let mut own = own.unwrap_or_else(|| strip.own_fader(send, self.reading));
         own.settle(
             &StripPlan {
                 audible: send || mix.plan.audible,
@@ -955,6 +951,7 @@ impl Edge {
             mix.rate,
         );
         let mut gains = self.gains(own.gains());
+        let mut heard = strip.heard();
         for (at, frame) in buf.iter_mut().enumerate() {
             let turning = self.ramping() || own.ramping();
             if self.hold > 0 {
@@ -969,13 +966,13 @@ impl Edge {
                 step(
                     &mut self.level_db,
                     &mut self.fader,
-                    (mix.drive, at, self.reading.now().min(self.heard)),
+                    (mix.drive, at, self.reading.now().min(heard)),
                     (self.plan.level_db, shifts, self.fresh),
                     mix.paces.level_db(),
                 );
             }
             own.drive(mix, at, self.plan.late);
-            self.heard = self.heard.saturating_add(1);
+            heard = heard.saturating_add(1);
             self.fresh = false;
             if turning || self.ramping() || own.ramping() {
                 gains = self.gains(own.gains());
@@ -1001,8 +998,6 @@ impl Edge {
         }
         self.aim();
         self.reading.skip(frames, SWITCH.frames(rate));
-        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
-        self.heard = self.heard.saturating_add(frames);
         self.fresh = false;
     }
 

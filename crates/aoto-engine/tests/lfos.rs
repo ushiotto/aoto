@@ -411,3 +411,250 @@ fn the_longest_chain_of_delays_still_reads_its_own_time() {
     }
     run(&mut chain, &[Command::TransportStop]);
 }
+
+/// トラック 1 の音源のうしろに、バイパスしたリミッターを `count` 個挿す: 音は同じで、遅れだけが増える。
+fn held_back(plain: &Session, count: usize) -> Session {
+    let mut late = plain.clone();
+    let (track, position) = (1.into(), 2);
+    let kind = DeviceKind::Limiter;
+    let device = position.into();
+    let bypassed = true;
+    for _ in 0..count {
+        let insert = Command::DeviceInsert {
+            track,
+            position,
+            kind,
+        };
+        let bypass = Command::DeviceSetBypass {
+            track,
+            device,
+            bypassed,
+        };
+        run(&mut late, &[insert, bypass]);
+    }
+    late
+}
+
+/// `events` (フレームと、そこでする操作) をはさみながら `frames` フレーム鳴らす。
+fn act(session: &Session, events: &[(usize, Vec<Command>)], frames: usize) -> Vec<f32> {
+    let (mut session, mut engine) = (session.clone(), Engine::new(SR));
+    let mut out = Vec::new();
+    for (at, commands) in events {
+        let until = at - out.len() / 2;
+        out.extend(play(&mut engine, &session, until));
+        run(&mut session, commands);
+    }
+    let left = frames - out.len() / 2;
+    out.extend(play(&mut engine, &session, left));
+    out
+}
+
+/// 鳴らしながらすること。
+enum Deed {
+    /// 出どころでする: 遅れがあっても、同じフレーム。
+    Source(usize, Vec<Command>),
+    /// 遅れて届く音にする: 遅れのぶんあとのフレーム。
+    Path(usize, Vec<Command>),
+}
+
+impl Deed {
+    fn after(&self, shift: usize) -> (usize, Vec<Command>) {
+        match self {
+            Self::Source(at, own) => (*at, own.clone()),
+            Self::Path(at, own) => (at + shift, own.clone()),
+        }
+    }
+}
+
+/// 名前と、はじめにしておくことと、鳴らしながらすること。
+type Scene = (&'static str, Vec<Command>, Vec<Deed>);
+
+/// 鳴り始めか、つなぎの起きるフレーム。
+const AT: usize = 4_020;
+const GAIN: &str = "device_param/1/gain_db";
+
+fn insert(track: usize, kind: DeviceKind) -> Command {
+    let (track, position) = (track.into(), 1);
+    Command::DeviceInsert {
+        track,
+        position,
+        kind,
+    }
+}
+
+fn depth(track: usize, target: &str, depth: f32) -> Command {
+    let (track, lfo, target) = (track.into(), 1.into(), target.parse().unwrap());
+    Command::LfoSetDepth {
+        track,
+        lfo,
+        target,
+        depth,
+    }
+}
+
+/// 音の道が鳴り始める場面と、鳴っている音に手を入れる場面。
+fn scenes() -> Vec<Scene> {
+    use Deed::{Path, Source};
+    let (one, scene) = (1.into(), aoto_core::ClipRef::from(1));
+    let to_group = |group: Option<usize>| Command::TrackSetOutput {
+        track: one,
+        group: group.map(Into::into),
+    };
+    let send = |track: usize| Command::SendSet {
+        track: track.into(),
+        to: 2.into(),
+        level_db: -6.0,
+    };
+    let unsend = || Command::SendRemove {
+        track: one,
+        to: 2.into(),
+    };
+    let mute = |muted| Command::TrackSetMute { track: one, muted };
+    let solo = |soloed| Command::TrackSetSolo {
+        track: 4.into(),
+        soloed,
+    };
+    let note = |start: f64, length: f64| Command::NoteAdd {
+        track: one,
+        scene,
+        pitch: 57,
+        start,
+        length,
+        velocity: 100,
+    };
+    let silence = vec![
+        Command::NoteRemove {
+            track: one,
+            scene,
+            note: 1.into(),
+        },
+        note(0.0, 0.01),
+        note(AT as f64 / BEAT as f64, 1.0),
+    ];
+    let stop = || vec![Command::TrackStopNow { track: one }];
+    let launch = || vec![Command::ClipLaunch { track: one, scene }];
+    let swaying_gain = || vec![insert(3, DeviceKind::Gain), depth(3, GAIN, 0.4)];
+    vec![
+        ("start", stop(), vec![Source(AT, launch())]),
+        (
+            "start again",
+            vec![],
+            vec![Source(1_000, stop()), Source(AT, launch())],
+        ),
+        (
+            "start through a group",
+            [vec![unsend(), send(3)], stop()].concat(),
+            vec![Source(AT, launch())],
+        ),
+        (
+            "join a group that sends on",
+            vec![unsend(), send(3), to_group(None)],
+            vec![Path(AT, vec![to_group(Some(3))])],
+        ),
+        // クリップは鳴りつづけているが、音は 1 度消えて、また来る。
+        ("silence", silence, vec![]),
+        ("insert", vec![], vec![Path(AT, swaying_gain())]),
+        // 遅れが 288 なら、鳴り始めた 30 フレームあと、まだ音の届かないうちに挿す。
+        (
+            "insert before the sound",
+            stop(),
+            vec![Path(AT - 258, swaying_gain()), Source(AT, launch())],
+        ),
+        // 余韻だけになったグループに挿しておいて、鳴っている音をまたつなぐ。
+        (
+            "join a group that still rings",
+            vec![insert(3, DeviceKind::Reverb)],
+            vec![
+                Path(1_000, vec![to_group(None)]),
+                Path(2_500, swaying_gain()),
+                Path(AT, vec![to_group(Some(3))]),
+            ],
+        ),
+        ("send", vec![unsend()], vec![Path(AT, vec![send(1)])]),
+        (
+            "group",
+            vec![to_group(None)],
+            vec![Path(AT, vec![to_group(Some(3))])],
+        ),
+        (
+            "unmute",
+            vec![mute(true)],
+            vec![Path(AT, vec![mute(false)])],
+        ),
+        (
+            "unsolo",
+            vec![solo(true)],
+            vec![Path(AT, vec![solo(false)])],
+        ),
+    ]
+}
+
+/// センドの量、リターンとグループの Gain と音量を、`AT` から `edge` フレームめで飛ぶ四角で動かす。
+fn edged(edge: i32) -> Session {
+    let mut s = drone();
+    let gain = |track| insert(track, DeviceKind::Gain);
+    let fourth = Command::TrackAdd { name: "4".into() };
+    run(&mut s, &[fourth, gain(2), gain(3)]);
+    let phase = (BEAT as f32 / 2.0 - AT as f32 - edge as f32) / BEAT as f32;
+    let phase = phase.rem_euclid(1.0);
+    for on in 1..=3 {
+        let (track, lfo) = (on.into(), 1.into());
+        let (shape, rate) = (LfoShape::Square, "1".parse().unwrap());
+        let add = Command::LfoAdd { track, shape, rate };
+        run(&mut s, &[add, Command::LfoSetPhase { track, lfo, phase }]);
+        let targets: &[&str] = if on == 1 {
+            &["send_level/2"]
+        } else {
+            &[GAIN, "track_mix/volume_db"]
+        };
+        for target in targets {
+            run(&mut s, &[depth(on, target, -0.2)]);
+        }
+    }
+    s
+}
+
+/// 値がどの時刻を読み始めるかは、入ってくる音が、いつ鳴り始めた音かで決まる。
+///
+/// - 出どころと一緒に鳴り始めた道は、出どころの鳴り始めより前を読まない。遅れのぶんの無音のあいだは、鳴り始めの時刻にとどまる。
+/// - もう鳴っている音がつながった道 (挿したデバイス、開いた道) は、はじめから、遅れて届く音の時刻を読む。
+///
+/// どちらも、遅れのないときと同じ音が、遅れて出る。四角の飛ぶところを、鳴り始めとつなぎのまわりに置いて確かめる。
+#[test]
+fn a_path_that_begins_reads_the_moment_of_its_sound_whatever_the_latency() {
+    const FRAMES: usize = AT + 1_500;
+    let mut wrong = Vec::new();
+    for (name, before, deeds) in scenes() {
+        for edge in [-230_i32, -71, -1, 0, 1, 40, 150] {
+            let mut plain = edged(edge);
+            run(&mut plain, &before);
+            let heard = |s: &Session, shift: usize| {
+                let mut events: Vec<_> = deeds.iter().map(|own| own.after(shift)).collect();
+                events.sort_by_key(|(at, _)| *at);
+                act(s, &events, FRAMES + shift)
+            };
+            let first = heard(&plain, 0);
+            assert!(first[AT * 2..].iter().any(|x| x.abs() > 0.01), "{name}");
+            if name == "silence" {
+                let before = &first[(AT - 200) * 2..AT * 2];
+                assert!(before.iter().all(|x| x.abs() < 1e-6), "まだ消えていない");
+            }
+            for count in [1, 4] {
+                let late = held_back(&plain, count);
+                let latency = |s: &Session| plan(s).latency_frames() as usize;
+                let shift = latency(&late) - latency(&plain);
+                assert_eq!(shift, 72 * count);
+                let second = heard(&late, shift);
+                let apart = first.iter().zip(&second[shift * 2..]);
+                let apart: Vec<f32> = apart.map(|(a, b)| (a - b).abs()).collect();
+                if let Some(at) = apart.iter().position(|own| *own > 1e-7) {
+                    let (worst, at) = (apart.iter().copied().fold(0.0, f32::max), at / 2);
+                    wrong.push(format!(
+                        "{name}, edge {edge}, {shift} late: {worst} from {at}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

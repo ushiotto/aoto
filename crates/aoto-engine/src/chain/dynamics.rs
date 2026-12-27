@@ -38,8 +38,7 @@
 //! 頭出しでは、下げる量はそのまま続く。止めたトラックの余韻が終わったところと、バイパスしきったところで、0 に戻る。
 
 use aoto_core::{
-    BandSwitch, CompressorSettings, Detector, DeviceSettings, Filter, LimiterSettings, ParamId,
-    SampleRate, TrackId, MAX_LOOKAHEAD_MS,
+    BandSwitch, Detector, DeviceSettings, Filter, ParamId, SampleRate, TrackId, MAX_LOOKAHEAD_MS,
 };
 
 use super::delay::ROUNDING;
@@ -285,12 +284,7 @@ impl Compressor {
         self.now = old.now;
     }
 
-    pub(super) fn tune(
-        &mut self,
-        settings: &CompressorSettings,
-        value: impl Fn(ParamId) -> f64,
-        plan: &DevicePlan,
-    ) {
+    pub(super) fn tune(&mut self, value: impl Fn(ParamId) -> f64, plan: &DevicePlan) {
         let rate = f64::from(self.rate.hz());
         let curve = Curve::new(
             value(ParamId::CompThresholdDb),
@@ -309,7 +303,9 @@ impl Compressor {
                 }
             }
         }
-        self.ear.aim(late(plan, self.rate));
+        let early = early(value(ParamId::CompLookaheadMs), self.rate);
+        self.ear
+            .aim(lookahead_frames(self.rate).saturating_sub(early));
         self.tap.aim(plan.delay);
         let [low, high] = path.cuts;
         let cut = |on: bool, kind, hz| {
@@ -323,8 +319,8 @@ impl Compressor {
             } else {
                 curve.start()
             },
-            attack: decay(f64::from(settings.comp_attack_ms), rate),
-            release: decay(f64::from(settings.comp_release_ms), rate),
+            attack: decay(value(ParamId::CompAttackMs), rate),
+            release: decay(value(ParamId::CompReleaseMs), rate),
             rms: path.averages.then(|| decay(RMS_MS, rate)),
             link: value(ParamId::CompLink),
             makeup: db_to_gain(value(ParamId::CompMakeupDb)),
@@ -553,7 +549,7 @@ fn late(plan: &DevicePlan, rate: SampleRate) -> u32 {
     let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
         return 0;
     };
-    lookahead_frames(rate).saturating_sub(early(compressor, rate))
+    lookahead_frames(rate).saturating_sub(early(compressor.comp_lookahead_ms.into(), rate))
 }
 
 #[expect(
@@ -561,8 +557,8 @@ fn late(plan: &DevicePlan, rate: SampleRate) -> u32 {
     clippy::cast_sign_loss,
     reason = "0 以上 1.5 ms 以下 (表の範囲) のフレーム数"
 )]
-fn early(settings: &CompressorSettings, rate: SampleRate) -> u32 {
-    let frames = f64::from(settings.comp_lookahead_ms) * f64::from(rate.hz()) / 1_000.0;
+fn early(lookahead_ms: f64, rate: SampleRate) -> u32 {
+    let frames = lookahead_ms * f64::from(rate.hz()) / 1_000.0;
     frames.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
@@ -726,13 +722,10 @@ impl Limiter {
         (self.input, self.ceiling, self.release) = (old.input, old.ceiling, old.release);
     }
 
-    pub(super) fn tune(&mut self, settings: &LimiterSettings, value: impl Fn(ParamId) -> f64) {
+    pub(super) fn tune(&mut self, value: impl Fn(ParamId) -> f64) {
         self.input = db_to_gain(value(ParamId::LimInputDb));
         self.ceiling = db_to_gain(value(ParamId::LimCeilingDb));
-        self.release = decay(
-            f64::from(settings.lim_release_ms),
-            f64::from(self.rate.hz()),
-        );
+        self.release = decay(value(ParamId::LimReleaseMs), f64::from(self.rate.hz()));
     }
 
     pub(super) fn is_at_rest(&self) -> bool {
@@ -1099,14 +1092,11 @@ mod tests {
         cue: &[Frame],
         mut sound: Vec<Frame>,
     ) -> Vec<Frame> {
-        let DeviceSettings::Compressor { compressor, .. } = &plan.settings else {
-            panic!("a compressor");
-        };
         let value = |param| match plan.settings.get(param) {
             Some(ParamValue::Number(value)) => f64::from(value),
             other => panic!("{param:?}: {other:?}"),
         };
-        unit.tune(compressor, value, plan);
+        unit.tune(value, plan);
         unit.run(cue, 1.0, &mut sound);
         sound
     }

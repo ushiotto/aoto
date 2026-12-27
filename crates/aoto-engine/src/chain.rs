@@ -88,7 +88,7 @@ use aoto_core::{
     ParamId, ParamValue, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
-use crate::envelope::{Cursor, Drive, Motion, Pace, Reading, Score};
+use crate::envelope::{driven_ramp, Cursor, Drive, Motion, Pace, Reading, Score};
 use crate::lfo::SongClock;
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
@@ -659,16 +659,10 @@ impl Unit {
                 reverb.tune(settings, value, sample_rate);
             }
             Self::Compressor(unit) => {
-                let DeviceSettings::Compressor { compressor, .. } = settings else {
-                    return;
-                };
-                unit.tune(compressor, value, plan);
+                unit.tune(value, plan);
             }
             Self::Limiter(limiter) => {
-                let DeviceSettings::Limiter(settings) = settings else {
-                    return;
-                };
-                limiter.tune(settings, value);
+                limiter.tune(value);
             }
         }
     }
@@ -1028,7 +1022,7 @@ struct Wire {
     acts: Acts,
     /// 追う速さ。
     pace: Pace,
-    /// デバイスが、いまの値を設定 ([`DevicePlan::settings`]) から読むか: 途中の値がないもの。
+    /// デバイスが、いまの値を設定 ([`DevicePlan::settings`]) から読むか: あいだの値がないもの。
     settled: bool,
     cursor: Cursor,
 }
@@ -1042,7 +1036,7 @@ impl Wire {
             index,
             acts: Acts::of(param),
             pace,
-            settled: pace.ramp == 0 || param.descriptor().automation != Automation::Linear,
+            settled: param.descriptor().automation != Automation::Linear,
             cursor: Cursor::new(target),
         }
     }
@@ -1055,15 +1049,14 @@ struct DeviceSlot {
     plan: DevicePlan,
     /// つまみの値。
     stored: DeviceSettings,
-    /// 曲の時計から、このデバイスに入る音までの遅れ: チェーンに入るまで (`arrived`) と、ここまでのデバイスの和。
+    /// 曲の時計から、このデバイスに入る音までの遅れ: チェーンに入るまで (リターンとグループでは、前のトラックを通ったぶん) と、
+    /// ここまでのデバイスの和。
     late: u32,
-    /// チェーンに入るまでの遅れ。リターンとグループでは、前のトラックを通ったぶん。
-    arrived: u32,
     /// エンベロープが動かすパラメータ。
     wires: Box<[Wire]>,
     /// 値の効くところ ([`Acts::ALL`] の順) ごとの、時計を読むところ。音の遅れと一緒に動くので、エンベロープがなくても進める。
     readings: [Reading; 3],
-    /// まっさらに戻してから通したフレーム数: まだ音の届いていないあいだは、時計をそれより前まで読まない。
+    /// 入ってくる音が、何フレーム前から鳴っているか ([`Chain::heard`])。
     heard: u32,
     /// まだ何も通していないか。最初の値は、つながずに効く。
     fresh: bool,
@@ -1119,7 +1112,6 @@ impl DeviceSlot {
             plan,
             stored: plan.settings,
             late,
-            arrived: 0,
             wires: wires.collect(),
             readings: [Reading::at(0); 3],
             heard: 0,
@@ -1233,7 +1225,7 @@ impl DeviceSlot {
     /// 鳴っているチェーンに挿した。通さない音から通した音へ、[`SWITCH`] かけてつなぐ。遅れのあるデバイスは、入れたとたんに音が
     /// 途切れて、遅れて出てくるので、履歴が溜まるまで待ってからつなぐ。ほかのトラックの遅れ ([`crate::route`]) も、同じだけ待って、
     /// 同じ時間でつなぐ。
-    fn enter(&mut self, rate: SampleRate) {
+    fn enter(&mut self, heard: u32, rate: SampleRate) {
         self.wait = self.plan.delay;
         #[cfg(debug_assertions)]
         {
@@ -1243,7 +1235,7 @@ impl DeviceSlot {
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
         // 前のデバイスを通ってきた音が、もう鳴っている。
-        self.heard = u32::MAX;
+        self.heard = heard;
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -1275,6 +1267,7 @@ impl DeviceSlot {
     fn go_on_from(&mut self, old: &Self, rate: SampleRate) {
         (self.presence, self.within, self.wait) = (old.presence, old.within, old.wait);
         self.keep_driving(old);
+        self.let_go(old, rate);
         #[cfg(debug_assertions)]
         {
             self.passed = old.passed;
@@ -1288,6 +1281,22 @@ impl DeviceSlot {
             let waited = old.plan.delay.saturating_sub(old.wait);
             self.wait = self.plan.delay.saturating_sub(waited);
             self.unit.settle_delay();
+        }
+    }
+
+    /// `old` ではエンベロープか LFO が動かしていて、この計画では何も動かさない値を、つまみの値へ放す。すぐに切り替わるつまみも、
+    /// ここではつなぐ。
+    fn let_go(&mut self, old: &Self, rate: SampleRate) {
+        for before in old.wires.iter().filter(|wire| wire.cursor.is_driven()) {
+            if self.wires.iter().any(|wire| wire.param == before.param) {
+                continue;
+            }
+            let stored = self.stored.get(before.param).and_then(ParamValue::level);
+            let ramp = driven_ramp(before.param, rate);
+            let value = self.values.get_mut(before.index);
+            if let (Some(value), Some(stored), Some(ramp)) = (value, stored, ramp) {
+                value.release(stored, ramp);
+            }
         }
     }
 
@@ -1347,8 +1356,6 @@ impl DeviceSlot {
             let moved = reading.step(frames);
             (reading.now(), moved)
         });
-        // まだ通していない音の時計は読まない。チェーンに入るまでの遅れは、はじめの音にも、もう付いている。
-        let heard = self.arrived.saturating_add(self.heard);
         let settings = &mut self.plan.settings;
         for wire in &mut self.wires {
             let [inside, between, outside] = places;
@@ -1362,7 +1369,7 @@ impl DeviceSlot {
                 let stored = self.stored.get(wire.param).and_then(ParamValue::number);
                 stored.unwrap_or(0.0)
             };
-            let motion = (wire.cursor).read(around.drive, at, late.min(heard), stored);
+            let motion = (wire.cursor).read(around.drive, at, late.min(self.heard), stored);
             let value = self.values.get_mut(wire.index);
             let (now, jumps) = match motion {
                 Motion::Still => continue,
@@ -1671,6 +1678,10 @@ pub(crate) struct Chain {
     layers: Vec<Layer>,
     /// 鳴っているトラックのものか (余韻だけが鳴っているものを含む)。偽なら、まっさら。
     live: bool,
+    /// いま入ってくる音は、何フレーム前から鳴っているか。値は、それより前の時計を読まない: 出どころと一緒に鳴り始めたチェーンに
+    /// はじめに入るのは、遅れのぶんの無音で、出どころの鳴り始めより前の音ではない。もう鳴っている音がつながったチェーンや、
+    /// 挿したデバイスには、はじめから、遅れて届く音が入る。
+    heard: u32,
     /// 余韻だけになってから、通したフレーム数。発音かクリップがあれば `None`。
     rung: Option<u64>,
     /// 余韻にかける音量。ふだんは 1。上限に着いた余韻を消すときだけ動く。
@@ -1726,6 +1737,7 @@ impl Chain {
             layers: Vec::with_capacity(MAX_LAYERS),
             route: Route::new(edges, rate),
             live: false,
+            heard: 0,
             rung: None,
             fade: Smoothed::at(1.0),
         }
@@ -1735,7 +1747,6 @@ impl Chain {
     pub(crate) fn fed_after(mut self, arrived: u32) -> Self {
         for slot in &mut self.slots {
             slot.late += arrived;
-            slot.arrived = arrived;
         }
         self
     }
@@ -1765,7 +1776,8 @@ impl Chain {
         wet: &mut [Frame],
     ) {
         if fed > 0 {
-            self.wake();
+            // マスターの値は、時計を読んで動かない。
+            self.wake(0);
         }
         if !self.live {
             return;
@@ -1816,13 +1828,23 @@ impl Chain {
         }
     }
 
-    /// 発音かクリップがある。余韻だけになっていたら、そこから戻る。
-    pub(crate) fn wake(&mut self) {
+    /// 発音かクリップがある。余韻だけになっていたら、そこから戻る。`heard` は、入ってくる音が何フレーム前から鳴っているか
+    /// ([`Self::heard`])。
+    pub(crate) fn wake(&mut self, heard: u32) {
+        if !self.live {
+            self.heard = heard;
+            for slot in &mut self.slots {
+                slot.heard = heard;
+            }
+        }
         self.live = true;
         if self.rung.take().is_some() {
             let before = self.layers.iter_mut().flat_map(|layer| &mut layer.slots);
             for slot in before.chain(&mut self.slots) {
                 slot.resting = false;
+                if slot.fresh {
+                    slot.heard = self.heard;
+                }
                 slot.unit.restart_clock();
             }
             // 上限で消えかけていた余韻に、飛びを作らずに戻す。
@@ -1862,7 +1884,7 @@ impl Chain {
                 }
                 sounding = true;
             } else if sounding {
-                slot.enter(self.rate);
+                slot.enter(old.heard, self.rate);
             } else {
                 slot.resting = true;
             }
@@ -1879,6 +1901,7 @@ impl Chain {
             slot.plan.cue = cue(slot.plan.id);
         }
         self.live = true;
+        self.heard = old.heard;
         self.rung = old.rung;
         self.fade = old.fade;
     }
@@ -2013,6 +2036,7 @@ impl Chain {
 
     /// 余韻も、向かう途中の値もないチェーンに、無音を `frames` フレーム通したのと同じ状態にする ([`Chain::process`] の代わり)。
     pub(crate) fn rest(&mut self, frames: usize) {
+        self.pass_time(frames);
         for slot in &mut self.slots {
             if !slot.is_gone() {
                 let shut = slot.is_shut();
@@ -2025,8 +2049,15 @@ impl Chain {
         self.route.rest(frames);
     }
 
+    /// 入ってくる音が、`frames` フレーム進んだ。
+    fn pass_time(&mut self, frames: usize) {
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        self.heard = self.heard.saturating_add(frames);
+    }
+
     /// `buf` を、エフェクトに順に通す。
     pub(crate) fn process(&mut self, around: Around<'_>, buf: &mut [Frame]) {
+        self.pass_time(buf.len());
         let done = self.cross(around, buf);
         let rest = buf.get_mut(done..).unwrap_or_default();
         if !rest.is_empty() {
@@ -2475,7 +2506,7 @@ mod tests {
             let host = self.chain.host();
             let mut next = Chain::new(host, &effects, &[], &[], &mut self.tanks, self.rate);
             next.follow(&mut self.chain, |_| None, |_| None);
-            next.wake();
+            next.wake(0);
             self.chain = next;
         }
 

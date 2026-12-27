@@ -22,8 +22,8 @@
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamValue,
-    PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
+    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamId,
+    ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
@@ -41,28 +41,31 @@ pub(crate) struct Scale {
 impl Scale {
     /// `target` の目盛り。数でないもの (選択肢) は `None`。
     pub(crate) fn of(target: Automated, rate: SampleRate) -> Option<Self> {
-        let (min, max, scaling, smoothing) = match target {
+        let (min, max, scaling, ramp) = match target {
             Automated::DeviceParam { param, .. } => {
                 let own = param.descriptor();
                 let Range::Number { min, max, .. } = own.range else {
                     return None;
                 };
-                (min, max, own.scaling, own.smoothing)
+                let ramp = driven_ramp(param, rate).unwrap_or(0);
+                (min, max, own.scaling, ramp)
             }
             Automated::TrackMix { param } => {
                 let own = param.descriptor();
-                (own.min, own.max, own.scaling, own.smoothing)
+                let ramp = ramp_of(own.smoothing, rate);
+                (own.min, own.max, own.scaling, ramp)
             }
             Automated::SendLevel { .. } => {
                 let own = MixParam::VolumeDb.descriptor();
-                (own.min, own.max, own.scaling, own.smoothing)
+                let ramp = ramp_of(own.smoothing, rate);
+                (own.min, own.max, own.scaling, ramp)
             }
         };
         Some(Self {
             min: min.into(),
             max: max.into(),
             log: scaling == Scaling::Logarithmic && min > 0.0,
-            ramp: ramp_of(smoothing, rate),
+            ramp,
         })
     }
 
@@ -121,6 +124,19 @@ impl Scale {
             ((to - from) / (self.max - self.min)).abs()
         }
     }
+}
+
+/// つまみではすぐに切り替わる値 ([`Smoothing::Step`]) を、エンベロープか LFO が動かすときに、値の飛ぶところをつなぐ時間。
+/// つまみなら 1 度の段で済むが、四角の LFO は、1 拍に何度も飛ぶ。
+const STEPPED: Smoothing = Smoothing::Ramp { ms: 5 };
+
+/// エンベロープか LFO が線で動かす `param` の、値の飛ぶところをつなぐフレーム数。あいだの値がないものは `None`。
+pub(crate) fn driven_ramp(param: ParamId, rate: SampleRate) -> Option<u32> {
+    let own = param.descriptor();
+    (own.automation == Automation::Linear).then(|| match own.smoothing {
+        Smoothing::Step => STEPPED.frames(rate),
+        smoothing => ramp_of(smoothing, rate),
+    })
 }
 
 /// 値そのものが動く時間のフレーム数。
