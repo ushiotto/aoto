@@ -58,7 +58,7 @@ test.each(CASES.flatMap((one) => Object.entries(OUTSIDE).map(([outside, change])
 
 test("everything that holds something unfinished is in the list above", () => {
   const holders = guiSources()
-    .filter(({ text }) => /\b(?:useBound|usePointerHold|liveDrafts|askingNow)\b[<(]/u.test(text))
+    .filter(({ text }) => /\b(?:useBound|usePointerHold|liveDrafts|askingNow)\b[<(]|\bPRESSES\.startLfo\b/u.test(text))
     .map(({ path }) => path)
     .filter((path) => !/^(?:hooks\/(?:useBound|usePointerHold)|logic\/\w+)\.ts$/u.test(path));
   expect(

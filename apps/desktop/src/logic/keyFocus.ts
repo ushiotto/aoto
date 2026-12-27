@@ -10,6 +10,7 @@ import type { NoteId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus, LocalOp } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
+import type { LfoPart } from "./lfo";
 import { LOCAL_OPS } from "./localOps";
 import { parseOwner, type Owner } from "./owner";
 import type { SeenMarker } from "./warpCommands";
@@ -111,6 +112,7 @@ const isArea = (name: string | null): name is Declarable =>
   name === "clip" ||
   name === "lane" ||
   name === "warp" ||
+  name === "lfo" ||
   name === "chain" ||
   name === "dialog";
 
@@ -133,6 +135,8 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   picked?: () => PickedPoints | null;
   /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
   marker?: () => SeenMarker | null;
+  /** 矢印で動かす、LFO の値。 */
+  lfo?: () => LfoPart;
 }
 
 /** 宣言したのが何か: 途中のドラッグ、ダイアログ、そのほかの部品 (開いている欄、書きかけの名前)。 */
@@ -158,6 +162,8 @@ export interface KeyTargets {
   pickedIn: (id: string | null) => PickedPoints | null;
   /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
   markerIn: (id: string | null) => SeenMarker | null;
+  /** 宣言 `id` の部品が動かす、LFO の値。 */
+  lfoIn: (id: string | null) => LfoPart | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
   interrupt: () => void;
   /** Option を押した・放した。聞いている部品すべてに知らせる。 */
@@ -193,6 +199,7 @@ export function createKeyTargets(): KeyTargets {
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
     pickedIn: (id) => declaredAs(id)?.picked?.() ?? null,
     markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
+    lfoIn: (id) => declaredAs(id)?.lfo?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
     },
@@ -217,7 +224,7 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
 export function focusOf(
   path: readonly Seen[],
   modal: boolean,
-  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn">,
+  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn" | "lfoIn">,
 ): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
@@ -229,6 +236,7 @@ export function focusOf(
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),
     marker: targets.markerIn(path[0]?.target ?? null),
+    lfo: targets.lfoIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };
 }

@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent } from "react";
 import type { Action } from "../logic/action";
 import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
-import type { KeyState, UiOp } from "../logic/keyPress";
+import type { Effect, KeyState, UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
@@ -21,6 +21,10 @@ interface Wiring extends KeyState {
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
 }
+
+/** フォーカスのある部品を変えるものか。部品を押して選ぶあいだは、効かせない (src/logic/pressInput.ts の `guarded`)。 */
+const changesPart = (effect: Effect): boolean =>
+  effect.kind !== "ui" || (effect.op.type === "local" && effect.op.op === "edit");
 
 /** ダイアログの中で、フォーカスを次 (前) のボタン (と、スクロールする表) へ動かす。 */
 function moveFocus(step: 1 | -1): void {
@@ -76,19 +80,20 @@ export function useKeyboard(wiring: Wiring): void {
   const { down, up } = useHeldKey();
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (!down(event)) {
+    const path = seenFrom(event.target instanceof Element ? event.target : null);
+    const verdict = down(event, path);
+    if (verdict === "swallow") {
       event.preventDefault();
       return;
     }
     if (event.key === "Alt") KEY_TARGETS.option(true);
     showKeptFocus();
-    const path = seenFrom(event.target instanceof Element ? event.target : null);
     KEY_TARGETS.pressed(event.key, targetsOn(path));
     const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
-    if (resolved === null) return;
+    if (resolved === null && verdict === "pass") return;
     event.preventDefault();
-    const { effect } = resolved;
-    if (effect === null) return;
+    const effect = resolved?.effect ?? null;
+    if (effect === null || (verdict === "guarded" && changesPart(effect))) return;
     if (effect.kind === "file") wiring.runFile(effect.action);
     else if (effect.kind === "ui") perform(effect.op, targetsOn(path));
     else for (const action of effect.actions) wiring.run(action);

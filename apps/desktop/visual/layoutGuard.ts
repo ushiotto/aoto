@@ -6,6 +6,7 @@
 //      ダイアログが出ているあいだは、ダイアログの部品だけが操作できる (うしろは inert)。
 //   4. 操作できる部品どうしが重ならない。
 //   5. 何も開いていない下の欄の案内は、1 行に収まる (長い文が欄を高くして、マス目を押し上げない)。
+//   6. トラックの帯 (.strip) の上の端は、px の境目にある。半端だと、中の文字の丸めが、その前の配置で変わり、同じ画面が開くたびに違って見える。
 import type { Page } from "@playwright/test";
 import { CONTROLS } from "./controls";
 
@@ -18,13 +19,14 @@ export const LAYOUT_MESSAGE = [
   "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--strip-folded-h、--scene-w)。",
   "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
   "  案内が 1 行に収まらない: 下の欄の案内 (.roll-empty) の文を短くする。",
+  "  半端な位置: 帯の上の欄か、下の欄 (.roll) の中の高さに端数がある。文字の行の高さ (line-height) を、倍率ではなく、割り切れる px で書く。",
   "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",
 ].join("\n");
 
 /** 位置の比較で許す誤差 (px)。小数の位置の丸めのぶん。 */
 const SLACK = 1;
 
-// ここから下の 2 つの関数はブラウザの中で動く (page.evaluate)。外の変数は使えないので、道具は関数の中の `dom` に持つ。
+// ここから下の 3 つの関数はブラウザの中で動く (page.evaluate)。外の変数は使えないので、道具は関数の中の `dom` に持つ。
 
 /** 決まり 1. と 2.: ページと、中身があふれている箱。 */
 function boxProblems(slack: number): string[] {
@@ -201,10 +203,18 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
   return Array.from(problems);
 }
 
+/** 決まり 6.: 帯の上の端。 */
+function halfPixels(): string[] {
+  return Array.from(document.querySelectorAll(".strip"), (strip) => ({ strip, top: strip.getBoundingClientRect().top }))
+    .filter(({ top }) => Math.abs(top - Math.round(top)) > 0.01)
+    .map(({ strip, top }) => `半端な位置: 帯 .${Array.from(strip.classList).join(".")} の上の端が ${top}px`);
+}
+
 /** 決まりに合わない要素を「どの要素がどうなっているか」の文にして返す。無ければ空。 */
 export async function layoutProblems(page: Page): Promise<string[]> {
   return [
     ...(await page.evaluate(boxProblems, SLACK)),
     ...(await page.evaluate(controlProblems, { selector: CONTROLS, slack: SLACK })),
+    ...(await page.evaluate(halfPixels)),
   ];
 }

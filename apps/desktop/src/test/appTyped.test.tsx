@@ -1,28 +1,29 @@
 // いつも出ている、文字を打つ欄すべて: 断られたら、欄は本当のことを言い、同じものをもう 1 度送れる。Escape は、打ちかけを捨てる。
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { Mapping, Project } from "../types";
 import { answering, renderApp, requests, serve } from "./appHarness";
 import { chainApp, settled } from "./chainHarness";
 import { slot, song, states, warped } from "./clipHarness";
-import { transport, view } from "./fixtures";
+import { project, transport, view } from "./fixtures";
+import { openLfos } from "./lfoScreens";
 import { press } from "./screenSteps";
 import { guiSources } from "./sources";
 import { BARS, TEMPO } from "./warpHarness";
 
 vi.mock(import("../api"));
 
-const PAN: Mapping = {
-  id: 95,
-  source: { input: null, channel: 1, control: { cc: 10 } },
-  target: { type: "track_mix", track: 90, param: "pan" },
-  range: { from: -1, to: 1 },
-};
-const SONG: Project = {
+const SONG = project({
   ...song({ warp: warped() }),
-  mappings: [PAN],
+  mappings: [
+    {
+      id: 95,
+      source: { input: null, channel: 1, control: { cc: 10 } },
+      target: { type: "track_mix", track: 90, param: "pan" },
+      range: { from: -1, to: 1 },
+    },
+  ],
   transport: transport({ loop: { enabled: true, start: 0, end: 8 }, punch: { enabled: true, start: 4, end: 8 } }),
-};
+});
 const prefs = async (face: string) => {
   await press("音声の設定");
   await press(face);
@@ -45,6 +46,7 @@ const FIELDS = [
   { file: "AudioInput", open: () => prefs("Input"), name: "録音のずらし (フレーム)", typed: "999999", shown: "0" },
   { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
+  { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
 ] as const;
 const field = (name: string | RegExp) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const refuseAll = () => {

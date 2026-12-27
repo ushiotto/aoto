@@ -29,19 +29,15 @@ async function openInputs() {
   return { user, inputs };
 }
 
-test("MIDI is not listened to until its face is shown, and stops when it is not", async () => {
-  const stop = vi.fn<() => void>();
-  vi.mocked(api.onMidiChanged).mockResolvedValue(stop);
+test("MIDI is listened to once, from the start: a wait of the CLI matters whatever face is shown", async () => {
   const user = await renderApp();
   await screen.findByText("audio 48k");
-  expect(api.onMidiChanged).not.toHaveBeenCalled();
+  expect(api.onMidiChanged).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "音声の設定" }));
-  expect(api.onMidiChanged).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "MIDI" }));
   await screen.findByRole("button", { name: "Keys" });
-  expect(stop).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Audio" }));
-  expect(stop).toHaveBeenCalledOnce();
+  expect(api.onMidiChanged).toHaveBeenCalledOnce();
 });
 
 test("what arrives is shown, and an older notice does not undo it", async () => {

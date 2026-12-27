@@ -2,8 +2,7 @@
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { byHandSurvey, laneSurveys } from "./mapLane";
-import { warpSurveys } from "./mapWarp";
+import { moveSurveys } from "./mapMoves";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -20,7 +19,6 @@ import {
   PUNCH_PANEL,
 } from "./mapSession";
 import { soundSurveys } from "./mapSounds";
-import { SCRIPTS } from "./scripts/index";
 import type { Script } from "./stage";
 
 const LEARN = "割り当てる";
@@ -68,8 +66,6 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("punch-panel", state, PUNCH_PANEL, [PUNCH]),
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
-  ...laneSurveys(SCRIPTS.map_envelope),
-  byHandSurvey(SCRIPTS.map_by_hand),
-  ...warpSurveys(SCRIPTS.map_stopped),
+  ...moveSurveys(),
   ...soundSurveys(state),
 ];
