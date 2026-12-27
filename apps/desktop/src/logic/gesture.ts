@@ -156,10 +156,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
 const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
   "clip" in scene ? scene.clip : `scene-${scene.id}`;
 
-/**
- * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
- * まとめるのは、同じクリップの同じ先が続いたときだけ。
- */
+/** エンベロープの、合言葉での名前。1 点なら番号も。デバイスの値ならクリップは書かない (64 文字まで。まとまるのは同じクリップの同じ先だけ)。 */
 function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
   const { target } = command;
   const point = command.type === "envelope_move_point" ? command.point : "";
