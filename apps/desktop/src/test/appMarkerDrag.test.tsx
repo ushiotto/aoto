@@ -91,6 +91,7 @@ test("Escape and a window that goes behind end the drag without sending", async 
   down(strip(), 240);
   move(strip(), 280);
   fireEvent.blur(window);
+  expect(flags()).toBe("M0.00 0v10M500.00 0v10M1000.00 0v10");
   up(strip(), 280);
   await settled();
   expect(commandsSent()).toEqual([]);
@@ -117,6 +118,7 @@ test("keys and a second finger do nothing to a marker that is being dragged", as
     strip().focus();
   });
   await user.keyboard("{Delete}{ArrowRight}{Enter}{Meta>}{ArrowRight}{/Meta}");
+  expect(screen.queryByRole("textbox", { name: "選んだマーカーの新しい拍" })).toBeNull();
   fireEvent.pointerDown(strip(), { clientX: 120, button: 0, pointerId: 2 });
   await settled();
   expect(commandsSent()).toEqual([]);
@@ -143,6 +145,20 @@ test("arrows move by 10 ms, with ⇧ by 1 ms, and quick steps are one gesture of
   expect(keys.size).toBe(1);
   expect(Array.from(keys)[0]).toMatch(/^marker:51:2:/u);
   expect(reading()).toBe("マーカー 2 / 3 · 音の 519 ms");
+});
+
+test("a press on the marker while its step is on its way keeps it chosen", async () => {
+  const user = await choose();
+  const release = hold();
+  await user.keyboard("{ArrowRight}");
+  await press(240);
+  await release();
+  expect(reading()).toBe("マーカー 2 / 3 · 音の 510 ms");
+});
+
+test("a sound with more hits than are marked says how many are left out", async () => {
+  await openClip({ project: song({ warp: warped() }, audioClip({ id: 51, asset: PAD.id })) });
+  expect(screen.getByText(/うしろの 904 個には、印がなく/u)).not.toBeNull();
 });
 
 test("after an undo of the steps the marker is still the chosen one", async () => {

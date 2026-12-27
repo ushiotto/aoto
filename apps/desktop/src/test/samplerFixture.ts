@@ -40,7 +40,7 @@ export const samplerDevice = (sample: AssetId | null, overrides: Partial<Source>
   ...overrides,
 });
 
-/** どの音にもある、打音の頭 (フレーム)。 */
+/** どの音にもある、打音の頭 (フレーム)。`pad` の音だけは、入りきらない頭がある。 */
 const ONSETS = [6000, 30_000, 42_000];
 
 /** 波形の絵を頼まれた答え。本物と同じく、読み込んだ音のものだけがあり、いまの中身を名乗る。形は、どの音も同じ。 */
@@ -50,6 +50,10 @@ export function outlineOf(current: View, asked: Extract<Request, { op: "sample_o
   if (found === undefined || state !== "ready")
     return { ok: false, refusal: { kind: "rejected", message: "not loaded" } };
   const { content } = found.source;
-  const sound = { points: [[-500, 1000] satisfies [number, number]], onsets: ONSETS, onsets_left_out: 0 };
+  const sound = {
+    points: [[-500, 1000] satisfies [number, number]],
+    onsets: ONSETS,
+    onsets_left_out: content.sha256 === "pad" ? 904 : 0,
+  };
   return { ok: true, view: { ...current, sample_outline: { asset: found.id, content, ...sound } } };
 }

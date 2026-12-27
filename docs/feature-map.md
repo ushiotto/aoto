@@ -196,9 +196,9 @@
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーを左右にドラッグ | `warp_marker_move` |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> フェードアウト` | 左右にドラッグ | `clip_set_sound` |
-| (ウィンドウ全体) | (キー) | `← / →` | ワープのマーカーの帯で押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⌥← / ⌥→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `← / →` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⌥← / ⌥→` | ワープのマーカーを選んで押す | `warp_marker_move` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ワープのマーカーを選んで押す | `warp_marker_remove` |
 | (ウィンドウ全体) | (キー) | `⌘→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |

@@ -77,6 +77,9 @@ test("a step goes on from where the one before it ends, by the rate of the sound
   expect(sent(stepMarker(second, 1, true), warpSong([M[0], { frame: 25_000, beat: 1 }, M[2]]))).toEqual([]);
   const slow = { ...second, source: { ...BREAK.source, sample_rate: 44_100 } };
   expect(sent(stepMarker(slow, -1, true))).toEqual(move(2, 23_956, 1));
+  // 37.8 フレームは、近いほうへ。
+  const odd = { ...second, source: { ...BREAK.source, sample_rate: 37_800 } };
+  expect(sent(stepMarker(odd, 1, true))).toEqual(move(2, 24_038, 1));
   expect(sent(stepMarker(seen(M[0]), -1, false))).toEqual([]);
   const near = { frame: 45_000, beat: 1 };
   expect(sent(stepMarker(seen(near), 1, false), warpSong([M[0], near, M[2]]))).toEqual(move(2, 45_117, 1));
