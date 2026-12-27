@@ -2,8 +2,20 @@
 import { act, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
-import { isNoteClip, type SoundClip } from "../logic/clips";
-import type { Asset, AudioClip, Clip, Command, Project, Request, SampleState, SampleStatus, View } from "../types";
+import { isNoteClip, soundClipIn, type SoundClip } from "../logic/clips";
+import { markerMap } from "../logic/warp";
+import type {
+  Asset,
+  AudioClip,
+  Clip,
+  Command,
+  Project,
+  Request,
+  SampleState,
+  SampleStatus,
+  View,
+  Warp,
+} from "../types";
 import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { chainApp, settled } from "./chainHarness";
 import { audioClip, BREAK, loops } from "./clipFixtures";
@@ -22,6 +34,17 @@ const loaded = ({ id }: Asset, state: SampleStatus = "ready"): SampleState => ({
   broken_samples: 0,
 });
 export const states = (state: SampleStatus = "ready") => [BREAK, COPY, PAD].map((asset) => loaded(asset, state));
+
+/** 1 秒の音が 2 拍 (120 BPM)。頭・真ん中・終わりに、マーカー。 */
+export const warped = (enabled = true): Warp => ({
+  enabled,
+  mode: "beats",
+  markers: [
+    { frame: 0, beat: 0 },
+    { frame: 24_000, beat: 1 },
+    { frame: 48_000, beat: 2 },
+  ],
+});
 
 /** Loops の 1 行めがクリップ (ID 51)、2 行めが空のプロジェクト。 */
 export const song = (change: Partial<AudioClip> = {}, first: Clip | null = audioClip({ id: 51 })): Project =>
@@ -45,7 +68,27 @@ function soundChange(command: Command): Partial<AudioClip> | null {
   if (command.type === "clip_set_loop") return { loop_span: { start: command.start, end: command.end } };
   if (command.type === "clip_set_start") return { start: command.frame };
   if (command.type === "clip_set_loop_enabled") return { looping: command.enabled };
+  if (command.type === "clip_set_warp_bars" || command.type === "clip_set_warp_tempo") return { warp: warped() };
   return command.type === "clip_set_sound" ? { [command.param]: Math.fround(command.value) } : null;
+}
+
+/** ワープの設定を変える Command の、変わったあと。ほかの Command なら null。 */
+function warpChange(warp: Warp, command: Command): Warp | null {
+  const { markers } = warp;
+  if (command.type === "clip_set_warp") return { ...warp, enabled: command.enabled };
+  if (command.type === "clip_scale_warp") {
+    const by = command.by === "double" ? 2 : 1 / 2;
+    return { ...warp, markers: markers.map(({ frame, beat }) => ({ frame, beat: beat * by })) };
+  }
+  if (command.type === "warp_marker_remove") return { ...warp, markers: markers.toSpliced(command.marker - 1, 1) };
+  if (command.type === "warp_marker_move") {
+    const { frame, beat } = command;
+    return { ...warp, markers: markers.with(command.marker - 1, { frame, beat }) };
+  }
+  if (command.type !== "warp_marker_add") return null;
+  const { frame, beat } = command;
+  const added = { frame, beat: beat ?? markerMap(markers)?.beatAt(frame) ?? 0 };
+  return { ...warp, markers: [...markers, added].toSorted((a, b) => a.frame - b.frame) };
 }
 
 function apply(current: Project, command: Command): Project {
@@ -53,6 +96,9 @@ function apply(current: Project, command: Command): Project {
   const id = scene !== null && "clip" in scene ? scene.clip : -1;
   const change = soundChange(command);
   if (change !== null) return inSound(current, id, change);
+  const own = soundClipIn(current, id)?.clip.audio.warp;
+  const warp = own ? warpChange(own, command) : null;
+  if (warp !== null) return inSound(current, id, { warp });
   if (command.type === "clip_clear") return inClips(current, (clip) => (clip?.id === id ? null : clip));
   if (command.type !== "clip_set_audio") return current;
   const row = current.scenes.findIndex((one) => scene !== null && "id" in scene && one.id === scene.id);

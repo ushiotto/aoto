@@ -941,6 +941,14 @@ impl Stretcher {
         self.check = 0;
     }
 
+    /// 立ち上がりと、終わりの消える部分の長さ (出力のフレーム)。くり返すあいだは、終わりに着かない。
+    pub(super) fn slopes(&self) -> [f64; 2] {
+        [
+            self.rise,
+            if self.round.is_some() { 0.0 } else { self.fall },
+        ]
+    }
+
     /// いま読んでいるところはそのままで、時計だけを `beats` 拍進める。
     pub(super) fn move_clock(&mut self, beats: f64) {
         self.clock.base += beats;

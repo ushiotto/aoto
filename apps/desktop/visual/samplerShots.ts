@@ -30,6 +30,15 @@ export const SAMPLER_SHOTS: Shot[] = [
     seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
   },
   {
+    name: "clip-warp",
+    shows:
+      "ワープを入れたオーディオクリップ: 区間の小節の数ともとのテンポ、波形の上のマーカーの帯と拍の線。2 つめのマーカーを選んである",
+    script: "demo",
+    dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    marker: 2,
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 8 },
+  },
+  {
     name: "clip-missing",
     shows: "オーディオクリップのファイルが見つからない。理由とできることが出て、区間は動かせる",
     script: "demo",

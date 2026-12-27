@@ -1,7 +1,7 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
 import type { Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
-import { clipSoundOf, notesOf } from "./clips";
+import { clipSoundOf, isNoteClip, notesOf } from "./clips";
 import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { samePoints } from "./lanePoints";
@@ -101,7 +101,18 @@ type WarpCommand = Extract<
 >;
 const isWarp = (command: SentCommand): command is WarpCommand => command.type.includes("warp");
 const holdsWarp = (command: WarpCommand, between: Between) =>
-  sameClip(command, between) && sameClipSound(command, between);
+  sameClip(command, between) &&
+  sameClipSound(command, between) &&
+  (command.type !== "clip_set_warp_bars" || sameLength(command, between));
+/** 「この区間は 2 小節」と打つあいだに、区間も拍子も変わっていない。 */
+const sameLength: Premise<InSlot> = (at, { seen, now }) => {
+  const [mine, own] = [seen, now].map((project) => {
+    const clip = clipIn(project, at);
+    const { numerator, denominator } = project.transport.time_signature;
+    return clip && !isNoteClip(clip) ? [clip.audio.region.start, clip.audio.region.end, numerator, denominator] : [];
+  });
+  return own?.every((part, index) => part === mine?.[index]) === true;
+};
 
 /** エンベロープとワープの操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
 export type ApartCommand = LineCommand | WarpCommand;

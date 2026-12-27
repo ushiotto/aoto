@@ -101,7 +101,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
-  // ワープは、まだ画面からは送らない (src/cliOnly.ts)。マーカーを続けて動かすときのまとめ方は、画面を作るとき (#46 の B) に選ぶ。
+  // ワープ: どれも 1 回が 1 段。
   clip_set_warp: "once",
   clip_set_warp_tempo: "once",
   clip_set_warp_bars: "once",

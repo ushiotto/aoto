@@ -40,7 +40,7 @@ export const RECORDING_CASES: Unfinished[] = [
   },
   {
     what: "a recording offset",
-    owner: "components/TextFields.tsx",
+    owner: "hooks/useDrafts.ts",
     begin: async () => {
       await press("音声の設定");
       await press("Input");

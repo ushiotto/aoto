@@ -24,7 +24,7 @@ use aoto_core::{AudioClip, SampleRate, Warp};
 use aoto_pcm::Sample;
 
 use super::kernel::Kernels;
-use super::map::Map;
+use super::map::{Lender, Map};
 use super::sampler::{Patch, Regions, Sampler, LONG_LOOP_SECONDS};
 use super::source::Tuning;
 use super::stretch::Stretcher;
@@ -540,12 +540,36 @@ impl Reel {
     }
 }
 
-/// オーディオクリップ `audio` を、`rate` のエンジンで頭から鳴らすときの、立ち上がりと、終わりの消える部分の長さ (ファイルのフレーム)。
-/// 鳴らないなら `None`。画面の波形のフェードを、発音そのものと突き合わせるためのもの。
+/// オーディオクリップ `audio` を、`rate` のエンジンで、テンポ `bpm` の曲の頭から鳴らすときの、立ち上がりと、終わりの消える部分の
+/// 長さ (ファイルのフレーム)。鳴らないなら `None`。画面の波形のフェードを、発音そのものと突き合わせるためのもの。
 #[must_use]
-pub fn clip_slopes(audio: &AudioClip, sample: &Sample, rate: SampleRate) -> Option<[f64; 2]> {
-    let patch = Patch::of_clip(audio, sample, rate, |_| None)?;
-    Sampler::reel(&patch, Kernels::shared(), 0, false).map(|voice| voice.slopes())
+pub fn clip_slopes(
+    audio: &AudioClip,
+    sample: &Sample,
+    rate: SampleRate,
+    bpm: f64,
+) -> Option<[f64; 2]> {
+    let mut lender = Lender::default();
+    let patch = Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
+    let setting = Setting {
+        kernels: Kernels::shared(),
+        rate,
+        pace: bpm / 60.0 / f64::from(rate.hz()),
+    };
+    match Deck::at(&patch, &setting, (0, 0.0), false)? {
+        Deck::Plain(voice, _) => Some(voice.slopes()),
+        Deck::Warped(voice) => {
+            // 出力のフレームで数えた長さを、そのあいだに読むファイルの長さに直す。
+            let warp = audio.warped()?;
+            let spans = audio.spans(sample.frames() as u64)?;
+            let [start, end] = [spans.start, spans.region.end].map(frames);
+            let [rise, fall] = voice.slopes().map(|slope| slope * setting.pace);
+            Some([
+                warp.frame_at(warp.beat_at(start) + rise) - start,
+                end - warp.frame_at(warp.beat_at(end) - fall),
+            ])
+        }
+    }
 }
 
 impl Patch {

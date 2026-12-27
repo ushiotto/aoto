@@ -124,7 +124,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面のドラッグは、どれも、離したときだけ確定する。窓がうしろに回った・ポインターを失った・Escape・ダイアログの終わり方は、掴むフック 1 つが受け持つ | lint `aoto/no-raw-drag` (`src/hooks/usePointerHold.ts` のほかで、ポインターの動きを聞くと落ちる)、フックの引数 (`HoldEvents` の `lost` と `cancel` を書かないと型が通らない)、`src/test/noteHold.test.tsx`、`appHeld.test.tsx`、`appChain.test.tsx` | 2 |
 | クリップのドラッグが送るのは、離す直前に印と読み上げで見せていたことだけ。5 px 動く前の押しもやめられ、やめた押しは起動しない | `src/test/appClipStill.test.tsx`、`src/logic/clipMoves.test.ts` | 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
-| 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない | `src/hooks/useBound.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる) | 3 |
+| 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |
+| いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
 | フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |

@@ -6,6 +6,7 @@ import { PRESETS } from "./keylessPresets";
 import { LANES } from "./keylessLane";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
+import { WARP } from "./keymapWarp";
 import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
 import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
@@ -25,6 +26,7 @@ export const KEYLESS = [
   ...RECORDING,
   ...PRESETS,
   ...LANES,
+  ...WARP,
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
   button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),

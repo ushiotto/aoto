@@ -133,7 +133,14 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
     assert!(next.sounds[0].path.ends_with(place(100)));
     assert_eq!(page("vendor kick 124 CMIN", None).matched, ENTRIES / 4);
     assert_eq!(page("no such sound", None).matched, 0);
-    assert!(HEAP.allocated() - before < held + MIB, "探しても、増えない");
+    // 覚えるのは、最後の探し方に合ったものの位置だけ。いくつ探しても、増えていかない。
+    for words in 0..10 {
+        assert_eq!(page(&" ".repeat(words), None).matched, ENTRIES);
+        assert!(page(&words.to_string(), None).matched > 0);
+    }
+    page("", None);
+    let kept = HEAP.allocated() - before - held;
+    assert!(kept < MIB / 2, "{kept}");
     drop(home);
 
     // 調べる。

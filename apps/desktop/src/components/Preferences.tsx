@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { SendAside } from "../hooks/useMidi";
+import type { Ends } from "../logic/action";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
 import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
 import { AudioInput } from "./AudioInput";
@@ -14,7 +15,7 @@ interface Props {
   /** 利用者のライブラリの面 (文書への依頼として送るので、画面が渡す)。 */
   library: ReactNode;
   audio: AudioSeen;
-  setAudio: (choice: AudioChoice) => void;
+  setAudio: (choice: AudioChoice, ends?: Ends) => void;
   restartAudio: () => void;
   /** 録ったテイクの一覧を開く。 */
   showTakes: () => void;

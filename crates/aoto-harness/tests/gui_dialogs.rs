@@ -535,6 +535,17 @@ fn looping() -> Vec<Command> {
 
 /// オーディオトラックを足して、`files` の音を、先頭のものから順に、上のスロットへ置く。先頭のものは、途中をくり返す。最後のシーンは空のまま。
 fn clips(track: &str, clip: &str, files: &[&str], fate: Fate, budget: u64) -> Value {
+    clips_and(track, clip, files, (fate, budget), &[])
+}
+
+/// [`clips`] のあとに、`more` を続けたもの。
+fn clips_and(
+    track: &str,
+    clip: &str,
+    files: &[&str],
+    (fate, budget): (Fate, u64),
+    more: &[Command],
+) -> Value {
     let at = Session::demo().project().tracks.len() + 1;
     let sound = |param: ClipParam, value: f32| Command::ClipSetSound {
         track: at.into(),
@@ -578,11 +589,43 @@ fn clips(track: &str, clip: &str, files: &[&str], fate: Fate, budget: u64) -> Va
         sound(ClipParam::FadeInMs, 200.0),
         sound(ClipParam::GainDb, -3.0),
     ]);
+    commands.extend_from_slice(more);
     sounding(files, &commands, fate, budget)
 }
 
+/// [`clips`] の先頭のクリップの区間を 1 小節とし、くり返しをやめて、途中にマーカーを 1 つ、終わりにフェードを足したもの。前半は速く、後半は遅い。
+fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
+    let at = Session::demo().project().tracks.len() + 1;
+    let (track_ref, scene) = (at.into(), 1.into());
+    let more = [
+        Command::ClipSetLoopEnabled {
+            track: track_ref,
+            scene,
+            enabled: false,
+        },
+        Command::ClipSetWarpBars {
+            track: track_ref,
+            scene,
+            bars: 1.0,
+        },
+        Command::WarpMarkerAdd {
+            track: track_ref,
+            scene,
+            frame: 42_000,
+            beat: Some(2.0),
+        },
+        Command::ClipSetSound {
+            track: track_ref,
+            scene,
+            param: ClipParam::FadeOutMs,
+            value: 900.0,
+        },
+    ];
+    clips_and(track, clip, files, (Fate::Kept, budget), &more)
+}
+
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 12] {
+fn samplers() -> [(&'static str, Value); 14] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -608,6 +651,8 @@ fn samplers() -> [(&'static str, Value); 12] {
             "clips_missing",
             clips("Loops", "Break", &FILES, Fate::Missing, all),
         ),
+        ("clips_warped", warped("Loops", "Break", &FILES, all)),
+        ("map_clips_warped", warped("<track>", "<clip>", &MAP, all)),
         ("map_clips", clip(kept, all)),
         ("map_clips_missing", clip(Fate::Missing, all)),
         ("map_clips_damaged", clip(Fate::Damaged, all)),

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { audioClip, BREAK } from "../test/clipFixtures";
-import { CLIP_REGIONS, pictured, played } from "../test/clipRegions";
+import { CLIP_REGIONS, halved, pictured, played } from "../test/clipRegions";
 import { present } from "../test/present";
 import type { AssetSource, AudioClip } from "../types";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes, clipRegions, clipTime, sketchPath } from "./clipWave";
@@ -14,18 +14,23 @@ const looped = (change: Partial<AudioClip> = {}) =>
   audio({ looping: true, loop_span: { start: 24_000, end: 48_000 }, loop_fade_ms: 100, ...change });
 const time = { length: 4, tempo: 120 };
 const notes = (from: AudioClip, source = SECOND, at = time) => clipNotes(from, source, at);
-const handles = (from: AudioClip, source = SECOND) => clipHandles(from, source);
+const handles = (from: AudioClip, source = SECOND) => clipHandles(from, source, 120);
 const kinds = (from: AudioClip, source = SECOND) => handles(from, source).map(({ kind }) => kind);
+/** ハンドルを、幅 300 px の枠で `x` px 動かしたときに、つまみが動くぶん。 */
 const pull = (from: AudioClip, kind: string, x: number) =>
   handleReading(present(handles(from).find((one) => one.kind === kind)), x, 300)[0];
 const at = (from: AudioClip, kind: string, source = SECOND) =>
   handles(from, source).find((handle) => handle.kind === kind)?.at;
 
 test("the picture shows the frames the engine plays, joins the loop as it does, and fades as long as it does", () => {
-  expect(CLIP_REGIONS.length).toBeGreaterThan(150);
+  expect(CLIP_REGIONS.length).toBeGreaterThan(250);
+  expect(CLIP_REGIONS.filter(({ audio: { warp } }) => warp?.enabled === true).length).toBeGreaterThan(70);
   for (const row of CLIP_REGIONS) {
     const source = sound(row.frames, row.rate);
-    expect(pictured(row, clipRegions(row.audio, source), clipTime(row.audio, source, 120))).toEqual(played(row));
+    const { tempo } = row;
+    const drawing = clipDrawing(row.audio, source, halved(row));
+    const found = [clipRegions(row.audio, source, tempo), clipTime(row.audio, source, tempo), drawing] as const;
+    expect(pictured(row, ...found)).toEqual(played(row));
   }
 });
 
@@ -70,6 +75,51 @@ test("dragging a fade by its width in the picture sets the time that width sound
   expect(pull(audio({ transpose: 12 }), "fade-in", 30)).toBeCloseTo(0.05);
   // 重ねる長さは、ファイルの中の長さ。
   expect(pull(looped({ transpose: 12 }), "fade", 30)).toBeCloseTo(-0.1);
+});
+
+test("under warp a fade covers, and is dragged by, the part of the file heard in its time", () => {
+  // 1 秒のファイルが、2 拍 (120 BPM で 1 秒) ではなく 1 拍 (0.5 秒) で鳴る。
+  const markers = [
+    { frame: 0, beat: 0 },
+    { frame: 48_000, beat: 1 },
+  ];
+  const fast = audio({ fade_in_ms: 100, fade_out_ms: 200, warp: { enabled: true, mode: "beats", markers } });
+  expect(at(fast, "fade-in")).toBeCloseTo(0.2);
+  expect(at(fast, "fade-out")).toBeCloseTo(0.6);
+  expect(pull(fast, "fade-in", 30)).toBeCloseTo(0.05);
+  expect(pull(fast, "fade-out", 30)).toBeCloseTo(-0.05);
+  expect(notes(fast, SECOND, { length: 1, tempo: 120 })).toEqual([]);
+  expect(notes(fast, SECOND, { length: 0.5, tempo: 120 })[0]).toContain("1 拍要ります");
+  expect(clipDrawing(fast, SECOND, { length: 0.5, tempo: 174 }).cut).toBeCloseTo(0.5);
+});
+
+/** 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。 */
+const uneven = audio({
+  fade_in_ms: 400,
+  fade_out_ms: 900,
+  warp: {
+    enabled: true,
+    mode: "beats",
+    markers: [
+      { frame: 0, beat: 0 },
+      { frame: 24_000, beat: 1 },
+      { frame: 48_000, beat: 3 },
+    ],
+  },
+});
+const seconds = (kind: string, x: number) => present(pull(uneven, kind, x));
+const longer = {
+  "fade-in": (x: number) => ({ ...uneven, fade_in_ms: 400 + seconds("fade-in", x) * 1000 }),
+  "fade-out": (x: number) => ({ ...uneven, fade_out_ms: 900 + seconds("fade-out", x) * 1000 }),
+};
+const DRAGS = (["fade-in", "fade-out"] as const).flatMap((kind) => [-90, -30, 15, 60, 90].map((x) => ({ kind, x })));
+
+test("where the speed changes on the way, a dragged fade ends where the pointer is", () => {
+  for (const { kind, x } of DRAGS)
+    expect(present(at(longer[kind](x), kind)) - present(at(uneven, kind)), `${kind} ${x}`).toBeCloseTo(x / 300);
+  // 40% から 60% へ: マーカーまでの 0.1 秒と、その先の 0.2 秒。
+  expect(seconds("fade-in", 60)).toBeCloseTo(0.3);
+  expect(seconds("fade-in", 0)).toBe(0);
 });
 
 test("what will not sound as it is set is said, with what to do", () => {
