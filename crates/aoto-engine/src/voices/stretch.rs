@@ -937,6 +937,12 @@ impl Stretcher {
         self.check = 0;
     }
 
+    /// いま読んでいるところはそのままで、時計だけを `beats` 拍進める。
+    pub(super) fn skip_ahead(&mut self, beats: f64) {
+        self.clock.base += beats;
+        self.retempo(self.clock.pace);
+    }
+
     /// 鳴り始めてからの拍数。
     pub(super) fn elapsed(&self) -> f64 {
         self.clock.beat(self.clock.now) - self.began

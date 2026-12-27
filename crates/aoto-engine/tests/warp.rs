@@ -1889,6 +1889,32 @@ fn a_hit_stays_on_its_beat_when_the_tempo_changes_twice_while_mixing() {
     assert_eq!(scene.check().expect("on the beat"), Tally::default());
 }
 
+/// 音とテンポが、打音の鳴るフレームで一緒に変わっても、打音はそのフレームで鳴り、そのあとの打音も拍から 1 フレーム以内。
+#[test]
+fn a_hit_on_the_frame_of_a_change_sounds_and_the_next_ones_stay_on_their_beats() {
+    // もとのテンポへ変わるときも同じ (そのままの速さで読める)。
+    for to in [60.0, 98.0] {
+        for step in 0..20 {
+            let from = 984.0 + 0.07 * f64::from(step);
+            let scene = Scene {
+                gaps: vec![9_027, 9_577, 9_248, 9_161, 5_622, 9_362],
+                source_bpm: 98.0,
+                semitones: 0.0,
+                cents: 0.0,
+                region: (0.0, 1.0),
+                looped: None,
+                fade: 0.0,
+                steps: vec![
+                    (whole(9_027.0 * 98.0 / from), from, None),
+                    (30_000, to, Some(Turn::Gain(-0.3))),
+                ],
+                blocks: vec![1],
+            };
+            assert_eq!(scene.check().expect("on the beat"), Tally::default());
+        }
+    }
+}
+
 /// 登りかけた低い打音の途中でテンポが遅くなると、1 ms までは手前で待ち、新しい拍の上で鳴る。それより長く待てば、落ちる。
 #[test]
 fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
@@ -1921,7 +1947,7 @@ fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
     // 待っている値のまま、2 フレーム、2 ms (合わせて 3 ms) 長く。
     for more in [2, 96] {
         let mut late = out.clone();
-        late.splice(change + 1..change + 1, vec![out[change]; more]);
+        late.splice(change..change, vec![out[change]; more]);
         late.truncate(out.len());
         assert!(scene.judge(&late, &lists, slack).is_err(), "+{more}");
     }

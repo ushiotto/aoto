@@ -410,7 +410,8 @@ impl Reel {
     /// `before` の続きを、`patch` の鳴らし方で。打音は、どちらか一方だけが鳴らす。
     ///
     /// 頭のフレームへの丸めはテンポごとに違うので、ちょうど替わるところの打音は、前の音がもう鳴らしたのに、次の音でも「いま」に
-    /// なったり、どちらの音でも「いま」でなくなったりする。そのときは、丸めが変わるだけ (1 フレームの半分) ずらす。
+    /// なったり、どちらの音でも「いま」でなくなったりする。前の音がもう鳴らしていれば、丸めが変わるだけ (1 フレームの半分) ずらす。
+    /// どちらも鳴らさないなら、いま鳴らす ([`Self::catch`])。
     fn hand_over(
         &self,
         before: &Deck,
@@ -424,12 +425,30 @@ impl Reel {
             return Some(now);
         }
         let near = age(self.pace, setting.pace).cast_signed() + 1;
-        let shift = match (before.until_hit(), now.until_hit()) {
-            (2.., 0) => 0.51 * setting.pace,
-            (0, due) if due > near => -0.5 * self.pace,
-            _ => return Some(now),
+        match (before.until_hit(), now.until_hit()) {
+            (2.., 0) => before.recut(patch, setting, since + 0.51 * setting.pace),
+            (0, due) if due > near => self.catch(patch, setting, since).or(Some(now)),
+            _ => Some(now),
+        }
+    }
+
+    /// 替わる前のテンポでは「いま」に丸まり、新しいテンポでは過ぎてしまう打音から、鳴らし始める。前の 1 フレームの半分は、新しい
+    /// テンポでは何フレームにもなるので、時計はずらさない: そのあとの打音は、曲の拍で鳴る。
+    fn catch(&self, patch: &Patch, setting: &Setting, since: f64) -> Option<Deck> {
+        let map = patch.map.as_ref()?;
+        let from = |since: f64| {
+            let age = age(since, setting.pace);
+            let spare = since - frames(age) * setting.pace;
+            let clock = (setting.rate, setting.pace);
+            Stretcher::at(patch, map, setting.kernels, clock, (age, spare, false))
         };
-        before.recut(patch, setting, since + shift)
+        let back = since - 0.5 * self.pace;
+        let due = u64::try_from(from(back)?.until_hit()).ok()?;
+        let hit = back + frames(due) * setting.pace;
+        let mut voice =
+            from(hit).filter(|voice| hit <= since + setting.pace && voice.until_hit() == 0)?;
+        voice.skip_ahead(since - hit);
+        Some(Deck::Warped(voice))
     }
 
     fn begin_mix(&mut self, mut before: Option<Deck>, over: u32, same: bool) {
