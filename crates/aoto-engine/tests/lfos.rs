@@ -238,6 +238,17 @@ fn an_lfo_that_comes_changes_or_goes_while_it_sounds_makes_no_click() {
     }
 }
 
+/// 量が 0 の LFO は、同じ値を揺らすほかの LFO にも、何もしない。
+#[test]
+fn an_lfo_without_depth_changes_nothing() {
+    let volume = "track_mix/volume_db";
+    let mut plain = drone();
+    sway(&mut plain, 1, 1, (LfoShape::Sine, "0.0625"), volume, -0.8);
+    let mut idle = plain.clone();
+    sway(&mut idle, 1, 2, (LfoShape::Square, "17hz"), volume, 0.0);
+    assert_eq!(fresh(&idle, BEAT), fresh(&plain, BEAT));
+}
+
 /// 止めると、値はそこにとどまり、残りの音はそのまま消えていく。もう一度始めると、曲の位置の値になる。
 #[test]
 fn a_stop_holds_the_value_for_the_tail() {

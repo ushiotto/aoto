@@ -511,7 +511,9 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
                 || relined
                 || flew(project, aimed, was, is)
             {
-                flown[to] = flown[to].max(frame + if edited { SETTLED } else { own.ramp + 2 });
+                // 形が傾斜の半分までの速さで動いていても、追いつくまで。
+                let settle = if edited { SETTLED } else { own.ramp * 2 + 2 };
+                flown[to] = flown[to].max(frame + settle);
             }
             if !rolling {
                 flown[to] = frame + SETTLED;
@@ -529,10 +531,10 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
                 let step = before.map_or(0.0, |before| (heard - before).abs());
                 prop_assert!(step <= most * 1.001 + 1e-6, "{frame} {}: {step}", own.to);
             }
-            // 傾斜より急な形は、追いつけない。
-            let steep = (there - expected(project, aimed, base, was)).abs() > most;
+            // 傾斜より急な形は、追いつけない。急でなくても、傾斜に近い速さで逃げる形には、飛んだあと、なかなか追いつかない。
+            let steep = (there - expected(project, aimed, base, was)).abs() > most / 2.0;
             if steep {
-                flown[to] = flown[to].max(frame + own.ramp + 2);
+                flown[to] = flown[to].max(frame + own.ramp * 2 + 2);
             }
             if frame < flown[to] || frame < SETTLED {
                 continue;

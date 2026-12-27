@@ -302,9 +302,11 @@ impl Knob {
         self.scale.shift(base, sum)
     }
 
-    /// 続けて読んだ 2 点のあいだで、どれかの LFO が飛んだか。
+    /// 続けて読んだ 2 点のあいだで、どれかの LFO が飛んだか。量が 0 の LFO は、何も動かさないので、飛びにも数えない: 数えると、一緒に
+    /// 揺らすほかの LFO が、つなぎのあいだ遅れる。
     pub(crate) fn jumps(&self, before: Instant, now: Instant) -> bool {
-        self.pulls.iter().any(|(wave, _)| wave.jumps(before, now))
+        let mut pulls = self.pulls.iter().filter(|(_, depth)| *depth != 0.0);
+        pulls.any(|(wave, _)| wave.jumps(before, now))
     }
 }
 
