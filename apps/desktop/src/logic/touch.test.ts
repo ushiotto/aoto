@@ -101,6 +101,70 @@ test("a release that a refusal swept out of the queue is told again", async () =
   expect(touches(at.sent).at(-1)?.grip).toEqual({ type: "released", at: 1020 });
 });
 
+const STALE = { ok: false, refusal: { kind: "stale", message: "no" } } as const;
+
+test("moves that a refusal swept out of the queue are dropped with their drag, and the release still goes out", async () => {
+  const at = desk(armed(1));
+  at.press("g", DRIVE);
+  at.move("g", 0.1);
+  await at.answer(armed(2, ARMED, drive(4.8)));
+  at.move("g", 0.2);
+  at.move("g", 0.3);
+  at.end("g");
+  // 2 つめが断られ、待っていた 3 つめは、作られないまま除かれる。
+  await at.answer(STALE);
+  await at.answer(armed(3));
+  await at.answer(armed(4));
+  const sent = touches(at.sent);
+  expect(sent.map((request) => request.grip.type)).toEqual(["held", "held", "released"]);
+  expect(sent.at(-1)).toMatchObject({ grip: { at: 1040 }, moves: [], gesture: sent[0]?.gesture });
+  // 次に掴んだものは、前の動きを引き継がない。
+  at.press("g", DRIVE);
+  at.move("g", 0.1);
+  expect(
+    touches(at.sent)
+      .at(-1)
+      ?.moves.map((move) => move.at),
+  ).toEqual([1050]);
+});
+
+test("a long wait keeps the whole way, thinned evenly", async () => {
+  const at = desk(armed(1));
+  at.press("g", DRIVE);
+  at.move("g", 0.1);
+  Array.from({ length: 1500 }, (_, index) => index).forEach((index) => {
+    at.move("g", 0.2 + (index % 2) / 10);
+  });
+  await at.answer(armed(2, ARMED, drive(4.8)));
+  const [, second] = touches(at.sent);
+  const times = [second].flatMap((request) => request?.moves.map((move) => move.at));
+  expect(times.length).toBeGreaterThan(900);
+  expect(times.at(0)).toBe(1020);
+  expect(times.at(-1)).toBe(16_010);
+  const gaps = times.slice(1).map((time, index) => Number(time) - Number(times[index]));
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(20);
+});
+
+test("every one of many hands is told that it let go", async () => {
+  const at = desk(armed(1));
+  const names = Array.from({ length: 20 }, (_, index) => `g${index}`);
+  names.forEach((name) => {
+    at.press(name, DRIVE);
+    at.move(name, 0.02);
+    at.end(name);
+  });
+  await names.reduce(async (before) => {
+    await before;
+    await at.answer(armed(2));
+    await at.answer(armed(2));
+    await at.answer(armed(2));
+  }, Promise.resolve());
+  const sent = touches(at.sent);
+  const by = (type: string) => sent.filter((request) => request.grip.type === type).map((request) => request.gesture);
+  expect(new Set(by("held")).size).toBe(20);
+  expect(by("released").toSorted()).toEqual([...new Set(by("held"))].toSorted());
+});
+
 test("a press alone tells nothing", () => {
   const at = desk(armed(1));
   at.press("g", DRIVE);

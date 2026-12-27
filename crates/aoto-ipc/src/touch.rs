@@ -79,8 +79,8 @@ pub struct Writing {
     pub armed: bool,
     /// いま触っていて、放したら書かれるもの。
     pub hands: Vec<WritingHand>,
-    /// 最後に触ったものを、書かなかった・途中までしか書かなかった理由。
-    pub refused: Option<WriteRefusal>,
+    /// 触ったものを、書かなかった・途中までしか書かなかった理由。先 1 つに 1 つ。触り直すと消える。
+    pub refused: Vec<WriteRefusal>,
 }
 
 /// いま触っているもの 1 つ。
@@ -121,4 +121,6 @@ pub enum WriteRefusalReason {
     TooManyPoints,
     /// 書く前に、クリップか、つまみがなくなった。
     Gone,
+    /// 届いたときには、動かしたときの起動が、もう終わっていた。その動きだけを書いていない。
+    Late,
 }

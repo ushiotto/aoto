@@ -111,6 +111,8 @@ pub struct Hand {
     pub track: TrackId,
     pub target: Automated,
     pub before: ParamValue,
+    /// 動かしたか。まとめて送られた編集で、値が前と同じものは、偽 (途中で動いて、戻ったのかもしれない)。
+    pub moved: bool,
 }
 
 impl Hand {
@@ -146,6 +148,7 @@ pub(crate) fn hand_of(project: &Project, index: usize, command: &Command) -> Opt
         track,
         target,
         before,
+        moved: true,
     })
 }
 

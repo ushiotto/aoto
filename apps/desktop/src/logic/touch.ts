@@ -67,6 +67,8 @@ export interface Touches {
   moved: (key: string, grip: string | null, at: number, commands: readonly SentCommand[]) => void;
   /** `key` の値を送る依頼に、まだ送っていない動きを添える。添えた動きは、忘れる。 */
   told: (request: Request | null, base: View, key: string) => Request | null;
+  /** `key` の値を送る依頼 1 つの行く末が決まった。作られないまま列から除かれた依頼も、ここへ来る。 */
+  settled: (key: string) => void;
   /** いま掴んでいるドラッグは `dragging`。放したことを、これから伝えるもの: 動きを伝えてあって、もう掴んでいないもの。 */
   released: (dragging: string | undefined, at: number) => readonly LetGo[];
 }
@@ -84,25 +86,30 @@ interface Touching {
   moves: readonly Moved[];
   /** 掴んでいると伝えたか。伝えていなければ、放したことも伝えない。 */
   told: boolean;
+  /** 行く末の決まっていない依頼の数。 */
+  waiting: number;
   /** 放した時刻。伝えるのは、待っている動きを送ったあとでも、放したのは、このとき。 */
   let_go: number | null;
 }
 
-/** 覚えておく手の数。答えを待つあいだに、つぎつぎに掴んだぶん。 */
-const HANDS_MAX = 16;
-
-/** 送る列は、同じジェスチャーの未送信の値を最新のものに入れ替えるので、途中の値は、ここに残す。 */
+/**
+ * 送る列は、同じジェスチャーの未送信の値を最新のものに入れ替えるので、途中の値は、ここに残す。
+ *
+ * 動きを持っているのは、それを送る依頼が待っているあいだだけ: 前の依頼が断られて、送るはずの依頼が列から除かれたら、もう掴んでいない手の
+ * 動きは捨てる。放したことは、それでも必ず伝える。
+ */
 export function createTouches(): Touches {
   let hands: readonly Touching[] = [];
   const put = (hand: Touching) => {
-    hands = [...hands.filter(({ key }) => key !== hand.key), hand].slice(-HANDS_MAX);
+    hands = [...hands.filter(({ key }) => key !== hand.key), hand];
   };
   return {
     moved(key, grip, at, commands) {
       const own = hands.find((hand) => hand.key === key);
       const before = own?.moves ?? [];
       const kept = before.length < TRAIL_MAX ? before : before.filter((_, index) => index % 2 === 0);
-      put({ key, grip, moves: [...kept, { at, values: valuesOf(commands) }], told: own?.told ?? false, let_go: null });
+      const moves = [...kept, { at, values: valuesOf(commands) }];
+      put({ key, grip, moves, told: own?.told ?? false, waiting: (own?.waiting ?? 0) + 1, let_go: null });
     },
     told(request, base, key) {
       const own = hands.find((hand) => hand.key === key);
@@ -115,15 +122,19 @@ export function createTouches(): Touches {
       );
       return touching(request, { type: own.grip === null ? "loose" : "held" }, each);
     },
+    settled(key) {
+      hands = hands
+        .map((hand) => (hand.key === key ? { ...hand, waiting: hand.waiting - 1 } : hand))
+        // 掴んでいない手 (キー、1 刻み) は、放したことを伝えない。送り終えたら、忘れてよい。
+        .filter(({ grip, waiting }) => grip !== null || waiting > 0);
+    },
     released(dragging, at) {
       hands = hands.map((hand) =>
         hand.grip === null || hand.grip === dragging ? hand : { ...hand, let_go: hand.let_go ?? at },
       );
-      const ended = hands.flatMap(({ key, told, let_go: when, moves }) =>
-        told && when !== null && moves.length === 0 ? [{ key, at: when }] : [],
-      );
-      hands = hands.filter(({ key }) => !ended.some((one) => one.key === key));
-      return ended;
+      const over = hands.filter(({ let_go: when, waiting }) => when !== null && waiting === 0);
+      hands = hands.filter((hand) => !over.includes(hand));
+      return over.flatMap(({ key, told, let_go: when }) => (told && when !== null ? [{ key, at: when }] : []));
     },
   };
 }

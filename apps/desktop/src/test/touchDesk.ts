@@ -9,7 +9,7 @@ import { playhead } from "./fixtures";
 import { at as shownAt, drive } from "./handStage";
 import { pressIn } from "./steps";
 
-export const ARMED: Writing = { armed: true, hands: [], refused: null };
+export const ARMED: Writing = { armed: true, hands: [], refused: [] };
 export const armed = (revision: number, writing: Writing = ARMED, devices: readonly Device[] = drive(0)): View =>
   shownAt(revision, devices, { playhead: playhead({ rolling: true, writing }) });
 

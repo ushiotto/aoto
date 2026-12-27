@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Automated, ClipId, Command, CommandError, Generation, Position, Revision, Session,
+    Automated, ClipId, Command, CommandError, Generation, Hand, Position, Revision, Session,
 };
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
@@ -46,7 +46,7 @@ pub struct Document {
 
 /// 手が書いた線だけが変えた、revision の範囲。
 #[derive(Debug, Clone, PartialEq)]
-struct Overtaken {
+pub(crate) struct Overtaken {
     first: Revision,
     last: Revision,
     /// 書いた線。
@@ -162,6 +162,37 @@ impl Document {
         own.last = last;
         own.lines.extend(lines);
         self.overtaken = Some(own);
+    }
+
+    pub(crate) fn overtaken(&self) -> Option<&Overtaken> {
+        self.overtaken.as_ref()
+    }
+
+    /// 書いた線を、なかったことにする。`session` と `overtaken` は、書く前のもの。
+    pub(crate) fn give_back(&mut self, session: Session, overtaken: Option<Overtaken>) {
+        self.session = session;
+        self.overtaken = overtaken;
+    }
+
+    /// つまみの動きを書いた線を入れる ([`Session::draw`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::draw`] が失敗したとき。その場合は何も変わらない。
+    pub(crate) fn draw(
+        &mut self,
+        command: &Command,
+        since: Position,
+        launches: &Acknowledged,
+    ) -> Result<(), CommandError> {
+        let run = |session: &mut Session| session.draw(command, since);
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
+    }
+
+    /// 手が `hands` に触った ([`Session::take_over`])。
+    pub(crate) fn take_over(&mut self, hands: &[Hand]) {
+        self.session.take_over(hands);
     }
 
     /// そのとき書いた線。そのあとほかの編集があれば、`None`。

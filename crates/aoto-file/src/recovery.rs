@@ -152,6 +152,8 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gesture: Option<String>,
     },
+    /// つまみの動きを書いた線 ([`Session::draw`])。`since` は、触り始める前の位置。
+    Draw { command: Command, since: Position },
 }
 
 impl Entry {
@@ -163,6 +165,7 @@ impl Entry {
             Self::Batch { commands, gesture } => {
                 session.transact(commands, None, gesture.as_deref())
             }
+            Self::Draw { command, since } => session.draw(command, *since),
         }
     }
 }

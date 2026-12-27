@@ -3,4 +3,4 @@
 /**
  * エンベロープに書かなかった理由。つまみの値は、どれでも、いつものとおり変わっている。
  */
-export type WriteRefusalReason = "stopped" | "no_clip" | "not_automatable" | "master" | "too_many_envelopes" | "too_many_points" | "gone";
+export type WriteRefusalReason = "stopped" | "no_clip" | "not_automatable" | "master" | "too_many_envelopes" | "too_many_points" | "gone" | "late";

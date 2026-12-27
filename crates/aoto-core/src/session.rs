@@ -4,7 +4,7 @@ use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::envelope::{Automated, DroppedEnvelope};
 use crate::history::{
-    apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
+    apply_all, Change, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, TrackId, MAX_COUNTER};
@@ -383,7 +383,9 @@ impl Session {
             None => Ok(()),
         };
         match command.route() {
-            Route::Edit(_) => self.commit(std::slice::from_ref(command), gesture),
+            Route::Edit(_) => {
+                self.commit(std::slice::from_ref(command), Grouping::Gesture(gesture))
+            }
             Route::Runtime(runtime) => {
                 not_in_a_gesture()?;
                 self.runtime.apply(&self.project, runtime, None)
@@ -469,7 +471,25 @@ impl Session {
         if commands.is_empty() {
             return Err(CommandError::EmptyBatch);
         }
-        self.commit(commands, gesture)
+        self.commit(commands, Grouping::Gesture(gesture))
+    }
+
+    /// つまみの動きを書いた線にする編集 `command` を実行する。位置 `since` (触り始める前) よりあとの、つまみの書き換えと合わせて、
+    /// Undo の 1 段になる ([`crate::history`] の「つまみの動きを書いた線」)。続いているジェスチャーは、ここで終わる。
+    ///
+    /// # Errors
+    ///
+    /// 線を書くコマンドではないとき、[`Session::dispatch`] が失敗するとき。その場合、状態は一切変わらない。
+    pub fn draw(&mut self, command: &Command, since: Position) -> Result<(), CommandError> {
+        if !matches!(command, Command::EnvelopeSet { .. }) {
+            return Err(CommandError::NotAnEdit);
+        }
+        self.commit(std::slice::from_ref(command), Grouping::Since(since))
+    }
+
+    /// 手が `hands` に触った: いま鳴っている線から、手のものにする ([`crate::Override`])。値を変えた編集なら、もうなっている。
+    pub fn take_over(&mut self, hands: &[Hand]) {
+        self.runtime.take_over(&self.project, hands);
     }
 
     fn expect_revision(&self, expected_revision: Option<Revision>) -> Result<(), CommandError> {
@@ -488,7 +508,11 @@ impl Session {
     ///
     /// 途中の状態は `self.project` に直に作る (プロジェクトの写しを作らない)。通らないコマンドがあれば、
     /// それまでの変更を逆向きに適用して元に戻す。ID・revision・履歴・再生の状態は、確定まで触らない。
-    fn commit(&mut self, commands: &[Command], gesture: Option<&str>) -> Result<(), CommandError> {
+    fn commit(&mut self, commands: &[Command], grouping: Grouping<'_>) -> Result<(), CommandError> {
+        let gesture = match grouping {
+            Grouping::Gesture(gesture) => gesture,
+            Grouping::Since(_) => None,
+        };
         if gesture.is_some_and(|key| key.is_empty() || key.len() > MAX_GESTURE_BYTES) {
             return Err(CommandError::InvalidValue(format!(
                 "a gesture key must be 1 to {MAX_GESTURE_BYTES} bytes long"
@@ -526,10 +550,12 @@ impl Session {
             };
             match applied {
                 Ok(planned) => {
-                    // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、触ったことにしない。
-                    hands.extend(
-                        hand.filter(|hand| commands.len() == 1 || hand.moved_in(&self.project)),
-                    );
+                    // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、動かしたことにしない。
+                    let moved = |own: &Hand| commands.len() == 1 || own.moved_in(&self.project);
+                    hands.extend(hand.map(|own| Hand {
+                        moved: moved(&own),
+                        ..own
+                    }));
                     changes.extend(planned);
                 }
                 Err(error) => {
@@ -546,9 +572,10 @@ impl Session {
         }
         self.next_id = next_id;
         self.history
-            .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
+            .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);
-        self.runtime.take_over(&self.project, &hands);
+        let turned: Vec<Hand> = hands.iter().filter(|own| own.moved).copied().collect();
+        self.runtime.take_over(&self.project, &turned);
         self.dropped = dropped;
         self.hands = LastHands(hands);
         Ok(())

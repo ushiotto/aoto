@@ -245,6 +245,7 @@ impl Operator {
     fn turn(&mut self, app: &mut App, mut moves: Vec<Move>, now: u64, ran: &mut Ran) {
         // 同じ先を動かすつまみが 2 つあれば、あとに届いたほうが残る。
         moves.sort_by_key(|own| own.arrived);
+        let writes = app.writing_clock().is_some();
         let mut fresh: Vec<(MappedTo, Command, bool)> = Vec::new();
         let mut caught: Vec<(&Move, ParamValue)> = Vec::new();
         let mut trails: Vec<(MappedTo, Vec<(u64, ParamValue)>)> = Vec::new();
@@ -269,9 +270,12 @@ impl Operator {
                 };
                 let trail = own.trail.iter().skip(skip);
                 let trail = trail.filter_map(|(at, value)| Some((*at, mapping.value_at(*value)?)));
-                trails.push((mapping.target, trail.collect()));
+                let trail: Vec<(u64, ParamValue)> = trail.collect();
+                // 動いて戻ったことも、書くことになっていれば、動き。
+                let went = writes && trail.iter().any(|(_, passed)| *passed != current);
+                trails.push((mapping.target, trail));
                 fresh.retain(|(target, ..)| *target != mapping.target);
-                fresh.push((mapping.target, command, value != current));
+                fresh.push((mapping.target, command, value != current || went));
                 caught.push((own, value));
             }
         }

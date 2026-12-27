@@ -1,0 +1,459 @@
+//! 音を出さずに、アプリの入口 (`aoto-app`) と本物のエンジンをつなぐ土台。
+
+pub use std::sync::{Arc, Mutex};
+
+pub use aoto_app::surface::{Input, Operator, Sight, Surface};
+pub use aoto_app::{
+    Acknowledged, App, AudioAsk, Document, Sound, JOINED_MS, LET_GO_HELD_MS, LET_GO_MS,
+    REMEMBERED_MS,
+};
+pub use aoto_core::{
+    Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
+    PointShape, Project, Ref, Runtime, Session, STEP,
+};
+pub use aoto_engine::Engine;
+pub use aoto_ipc::{
+    AudioRefusal, AudioReport, Expected, HandGrip, HandMove, Heard, Request, View,
+    WriteRefusalReason,
+};
+pub use proptest::prelude::*;
+
+pub const RATE: u32 = 48_000;
+/// 10 ms。
+pub const BLOCK: u64 = 480;
+pub const BLOCK_MS: u64 = 10;
+/// アプリの時計が始まった時刻。
+pub const EPOCH: u64 = 1_800_000_000_000;
+
+pub struct Stage {
+    pub engine: Engine,
+    pub playing: (Generation, Project, Runtime),
+    pub frames: u64,
+    /// 最後のブロックを書いてから過ぎた時間。
+    pub late: u64,
+    pub out: Vec<f32>,
+    /// UNIX 時刻が、直されたぶん。
+    pub skew: i64,
+    /// 音が途切れたぶん。
+    pub stalled: u64,
+    /// 音声の流れがあるか。
+    pub open: bool,
+}
+
+impl Stage {
+    pub fn now(&self) -> u64 {
+        EPOCH + self.frames * 1_000 / u64::from(RATE) + self.late + self.stalled
+    }
+}
+
+#[derive(Clone)]
+pub struct Deck(pub Arc<Mutex<Stage>>);
+
+impl Sound for Deck {
+    fn publish(&mut self, document: &Document) {
+        let session = document.session();
+        self.0.lock().expect("stage").playing = (
+            document.generation(),
+            session.project().clone(),
+            session.runtime().clone(),
+        );
+    }
+
+    fn audio(&mut self, _: AudioAsk<'_>, _: &Document) -> Result<AudioReport, AudioRefusal> {
+        Err(AudioRefusal::needs_app())
+    }
+
+    fn playhead(&self, document: &Document) -> Option<Heard> {
+        let stage = self.0.lock().expect("stage");
+        let at = stage.engine.resume_point()?;
+        let own = at.document == document.generation();
+        stage.open.then(|| Heard {
+            position: at.position.beats(),
+            rolling: own && stage.engine.is_rolling(),
+            count_in_left: None,
+            at_ms: stage.now() - EPOCH,
+            unix_ms: stage.now().saturating_add_signed(stage.skew),
+            pending: false,
+            launches: if own {
+                at.launches.report()
+            } else {
+                aoto_core::LaunchReport::default()
+            },
+        })
+    }
+
+    fn launches(&self, document: &Document) -> Acknowledged {
+        let heard = self.playhead(document);
+        Acknowledged {
+            report: heard.map_or_default(|heard| heard.launches),
+            idle: false,
+        }
+    }
+}
+
+/// ブロック 1 つの頭で、トラック 1 が鳴らしていたところ。
+#[derive(Debug, Clone, Copy)]
+pub struct Sounded {
+    pub at: u64,
+    pub launch: u64,
+    pub clip: ClipId,
+    /// クリップの頭から進んだ拍と、1 ms に進む拍。
+    pub elapsed: f64,
+    pub pace: f64,
+}
+
+pub struct Rig {
+    pub app: App,
+    pub deck: Deck,
+    /// ブロックの頭ごとに、鳴っていたところ。
+    pub log: Vec<Sounded>,
+}
+
+pub const PAN: Automated = EnvelopeTarget::TrackMix {
+    param: MixParam::Pan,
+};
+pub const VOLUME: Automated = EnvelopeTarget::TrackMix {
+    param: MixParam::VolumeDb,
+};
+
+pub fn dispatch(command: Command) -> Request {
+    Request::dispatch(command)
+}
+
+impl Rig {
+    /// トラック 2 つ、シーン 2 つ。どのスロットにも、頭から鳴り続けるノートのある、長さ `beats` のクリップ。
+    pub fn new(beats: f64) -> Self {
+        let mut session = Session::default();
+        let mut add = |command: Command| session.dispatch(&command).expect("setup");
+        add(Command::SceneAdd { name: "A".into() });
+        add(Command::SceneAdd { name: "B".into() });
+        for track in 1..=2_usize {
+            add(Command::TrackAdd {
+                name: format!("T{track}"),
+            });
+        }
+        let empty = session.project().clone();
+        let mut add = |command: Command| session.dispatch(&command).expect("setup");
+        for track in 1..=empty.tracks.len() {
+            for scene in 1..=empty.scenes.len() {
+                if empty.tracks[track - 1].clips[scene - 1].is_none() {
+                    add(Command::ClipSet {
+                        track: track.into(),
+                        scene: scene.into(),
+                        name: "c".into(),
+                    });
+                    add(Command::ClipSetLength {
+                        track: track.into(),
+                        scene: scene.into(),
+                        beats,
+                    });
+                }
+                add(Command::NoteAdd {
+                    track: track.into(),
+                    scene: scene.into(),
+                    pitch: 60,
+                    start: 0.0,
+                    length: beats * 0.9,
+                    velocity: 100,
+                });
+            }
+        }
+        let playing = (
+            Generation::FIRST,
+            session.project().clone(),
+            session.runtime().clone(),
+        );
+        let deck = Deck(Arc::new(Mutex::new(Stage {
+            engine: Engine::new(RATE),
+            playing,
+            frames: 0,
+            late: 0,
+            out: Vec::new(),
+            skew: 0,
+            stalled: 0,
+            open: true,
+        })));
+        Self {
+            app: App::with_sound(session, deck.clone()),
+            deck,
+            log: Vec::new(),
+        }
+    }
+
+    /// 頼む側の時計。
+    pub fn now(&self) -> u64 {
+        let stage = self.deck.0.lock().expect("stage");
+        stage.now().saturating_add_signed(stage.skew)
+    }
+
+    /// ブロック 1 つぶん鳴らす。
+    pub fn block(&mut self) {
+        self.log.extend(self.sounded());
+        let mut stage = self.deck.0.lock().expect("stage");
+        let stage = &mut *stage;
+        let from = stage.out.len();
+        let frames = usize::try_from(BLOCK).expect("small");
+        stage.out.resize(from + frames * 2, 0.0);
+        let (generation, project, runtime) = &stage.playing;
+        stage
+            .engine
+            .render_project(*generation, project, runtime, &mut stage.out[from..]);
+        stage.frames += BLOCK;
+        stage.late = 0;
+    }
+
+    /// 次のブロックの頭で、トラック 1 が鳴らしているところ。
+    pub fn sounded(&self) -> Option<Sounded> {
+        let document = self.app.document();
+        let heard = self.deck.playhead(document).filter(|own| own.rolling)?;
+        let project = document.session().project();
+        let runtime = document.session().runtime_as_of(&heard.launches);
+        let own = runtime.sounding_on(project.tracks[0].id)?;
+        Some(Sounded {
+            at: heard.at_ms + EPOCH,
+            launch: own.launch,
+            clip: own.clip,
+            elapsed: own.origin.elapsed(heard.position).to_f64(),
+            pace: project.tempo / 60_000.0,
+        })
+    }
+
+    /// `ms` ミリ秒鳴らし、50 ms ごとに、アプリ本体と同じ見回りをする。
+    pub fn play(&mut self, ms: u64) -> Vec<(View, Request)> {
+        let mut told = Vec::new();
+        for turn in 0..ms / BLOCK_MS {
+            self.block();
+            if turn % 5 == 4 {
+                told.extend(self.app.tend_writing());
+            }
+        }
+        told
+    }
+
+    pub fn run(&mut self, command: Command) -> View {
+        self.app.execute(&dispatch(command)).expect("command")
+    }
+
+    pub fn armed(beats: f64) -> Self {
+        let mut rig = Self::new(beats);
+        rig.run(Command::EnvelopeArm { armed: true });
+        rig.run(Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        });
+        rig.play(20);
+        rig
+    }
+
+    pub fn hand(
+        &mut self,
+        gesture: &str,
+        grip: HandGrip,
+        param: MixParam,
+        moves: &[(u64, f32)],
+    ) -> View {
+        let commands = moves.last().map(|(_, value)| turn(param, *value));
+        let moves = moves.iter().map(|(at, value)| HandMove {
+            command: 1,
+            at: *at,
+            value: ParamValue::Number(*value),
+        });
+        self.app
+            .execute(&Request::Touch {
+                gesture: gesture.into(),
+                grip,
+                commands: commands.into_iter().collect(),
+                moves: moves.collect(),
+                expected: Expected::NOTHING,
+            })
+            .expect("touch")
+    }
+
+    pub fn turn_now(&mut self, gesture: &str, value: f32) -> View {
+        let now = self.now();
+        self.hand(gesture, HandGrip::Held, MixParam::Pan, &[(now, value)])
+    }
+
+    pub fn release(&mut self, gesture: &str) -> View {
+        let at = self.now();
+        self.hand(gesture, HandGrip::Released { at }, MixParam::Pan, &[])
+    }
+
+    pub fn project(&self) -> Project {
+        self.app.document().session().project().clone()
+    }
+
+    /// いま触っているものの数。
+    pub fn hands(&self) -> usize {
+        let writing = self.app.playhead().playhead.writing;
+        writing.map_or_default(|own| own.hands).len()
+    }
+
+    /// トラック 1 のクリップの線: 何番めのシーン (0 始まり) の、どの先か。
+    pub fn lines(&self) -> Vec<(usize, Automated)> {
+        let project = self.project();
+        let clips = project.tracks[0].clips.iter().enumerate();
+        clips
+            .flat_map(|(scene, own)| own.iter().map(move |own| (scene, own)))
+            .flat_map(|(scene, own)| own.envelopes.iter().map(move |own| (scene, own.target)))
+            .collect()
+    }
+
+    /// トラック 1 の、`scene` 番め (0 始まり) のクリップ。
+    pub fn clip(&self, scene: usize) -> aoto_core::Clip {
+        let project = self.project();
+        project.tracks[0].clips[scene].clone().expect("clip")
+    }
+
+    /// `1/cc/20` を、トラック 1 のパンに割り当てる。
+    pub fn map_pan(&mut self) {
+        self.run(Command::MappingAdd {
+            source: "1/cc/20".parse().expect("source"),
+            target: "track_mix/1/pan".parse().expect("target"),
+        });
+    }
+
+    /// トラック 1 のシーン 1 のクリップに、あと `room` 個だけ足せるまで、デバイスの線を足す。
+    pub fn fill_envelopes(&mut self, room: usize) {
+        let wanted = aoto_core::MAX_ENVELOPES_PER_CLIP - room;
+        for _ in 0..wanted {
+            if self.lines().len() == wanted {
+                return;
+            }
+            let position = self.project().tracks[0].devices.len() + 1;
+            self.run(Command::DeviceInsert {
+                track: aoto_core::Host::Track(1.into()),
+                position,
+                kind: aoto_core::DeviceKind::Eq,
+            });
+            let device = self.project().tracks[0].devices[position - 1];
+            for param in device.kind().params() {
+                let own = param.descriptor();
+                let value = device
+                    .settings
+                    .get(*param)
+                    .and_then(aoto_core::ParamValue::number);
+                let (true, Some(value)) = (
+                    own.automation != aoto_core::Automation::Never && self.lines().len() < wanted,
+                    value,
+                ) else {
+                    continue;
+                };
+                self.run(Command::EnvelopeSet {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    target: EnvelopeTarget::DeviceParam {
+                        device: Ref::Id { id: device.id },
+                        param: *param,
+                    },
+                    points: vec![aoto_core::EnvelopePoint {
+                        beat: 0.0,
+                        value: value.into(),
+                        shape: PointShape::Hold,
+                    }],
+                });
+            }
+        }
+    }
+
+    /// `first` からの 1 周と、`second` からの 1 周の、10 ms ごとの大きさの違いの、いちばん大きいもの。`skip` のブロックは除く。
+    pub fn worst_difference(
+        &self,
+        first: usize,
+        second: usize,
+        skip: impl Fn(usize) -> bool,
+    ) -> f64 {
+        let stage = self.deck.0.lock().expect("stage");
+        let frames = 480 * 2;
+        let level = |from: usize| {
+            let own = stage.out[from..from + frames].iter();
+            let sum: f64 = own.map(|own| f64::from(*own).powi(2)).sum();
+            10.0 * sum.max(1e-12).log10()
+        };
+        // ノートの鳴っている 1.8 秒のうち、頭と、離すところを除く。
+        let blocks = (5..170).filter(|block| !skip(*block));
+        let off = blocks.map(|block| {
+            let from = block * frames;
+            (level(first + from) - level(second + from)).abs()
+        });
+        off.fold(0.0, f64::max)
+    }
+
+    pub fn refusals(&self) -> Vec<(WriteRefusalReason, Option<Automated>)> {
+        let writing = self.app.playhead().playhead.writing;
+        let refused = writing.map_or_default(|own| own.refused);
+        refused.iter().map(|own| (own.reason, own.target)).collect()
+    }
+
+    pub fn refused(&self) -> Option<WriteRefusalReason> {
+        let writing = self.app.playhead().playhead.writing?;
+        writing.refused.last().map(|own| own.reason)
+    }
+
+    /// トラック 1 のシーン 1 のクリップの、`target` の値。
+    pub fn at(&self, target: Automated, beat: f64) -> Option<f64> {
+        let project = self.project();
+        let clip = project.tracks[0].clips[0].clone().expect("clip");
+        value_at(&clip, target, beat)
+    }
+}
+
+pub fn turn(param: MixParam, value: f32) -> Command {
+    Command::TrackSetMix {
+        track: 1.into(),
+        param,
+        value,
+    }
+}
+
+/// エンベロープの、`beat` での値 (この試験で動かす値は、どれも目盛りどおりの線)。
+pub fn value_at(clip: &aoto_core::Clip, target: Automated, beat: f64) -> Option<f64> {
+    let points = &clip.envelope(target)?.points;
+    let number = |at: usize| f64::from(points[at].value.number().expect("number"));
+    let after = points.partition_point(|own| own.beat <= beat);
+    if after == 0 {
+        return Some(number(0));
+    }
+    let from = &points[after - 1];
+    if after == points.len() || from.shape == PointShape::Hold {
+        return Some(number(after - 1));
+    }
+    let along = (beat - from.beat) / (points[after].beat - from.beat);
+    Some(number(after - 1) + (number(after) - number(after - 1)) * along)
+}
+
+pub fn close(found: Option<f64>, wanted: f64) -> bool {
+    found.is_some_and(|found| (found - wanted).abs() < 0.01)
+}
+
+/// このプロセスだけのファイル。
+pub fn scratch(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("aoto-knob-{name}-{}.aoto", std::process::id()))
+}
+
+/// MIDI のつまみ `1/cc/20`。
+#[derive(Default)]
+pub struct Midi {
+    surface: Surface,
+    operator: Operator,
+}
+
+impl Midi {
+    /// `value` が届いた。`apply` なら、待っているものと一緒に当てる。
+    pub fn send(&mut self, rig: &mut Rig, value: u8, apply: bool) {
+        let ns = (rig.now() - EPOCH) * 1_000_000;
+        self.surface.follow(&Sight::of(rig.app.document()));
+        let message = MidiMessage::Control {
+            channel: 0,
+            controller: 20,
+            value,
+        };
+        self.surface.receive(&Input::INJECTED, None, ns, message);
+        if apply {
+            let portion = self.surface.take(&mut rig.app, usize::MAX, ns);
+            let ran = self.operator.run(portion);
+            assert!(ran.failed.is_empty(), "{:?}", ran.failed);
+            self.surface.settle(&self.operator);
+        }
+    }
+}

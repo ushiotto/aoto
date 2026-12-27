@@ -15,6 +15,6 @@ armed: boolean,
  */
 hands: Array<WritingHand>, 
 /**
- * 最後に触ったものを、書かなかった・途中までしか書かなかった理由。
+ * 触ったものを、書かなかった・途中までしか書かなかった理由。先 1 つに 1 つ。触り直すと消える。
  */
-refused: WriteRefusal | null, };
+refused: Array<WriteRefusal>, };

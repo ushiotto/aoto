@@ -59,6 +59,6 @@ test("a drag tells every move it made, also those that were merged, and that it 
 });
 
 test("why nothing was written is shown at the bottom", async () => {
-  await grabWriting({ ...ARMED, refused: { reason: "stopped", track: null, target: null } });
+  await grabWriting({ ...ARMED, refused: [{ reason: "stopped", track: null, target: null }] });
   expect(screen.getByText("線に書いていません: 曲が止まっています")).toBeDefined();
 });

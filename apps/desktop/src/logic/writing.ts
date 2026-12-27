@@ -14,6 +14,7 @@ const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
   too_many_envelopes: "このクリップのエンベロープが、上限の数だけあります",
   too_many_points: "点が上限に届いたので、そこまでを書きました",
   gone: "書く前に、クリップかつまみがなくなりました",
+  late: "動かしたときのクリップは、もう終わっていました",
 };
 
 /** 先の名前の、パラメータのところ。 */
@@ -24,14 +25,16 @@ function paramOf(target: NonNullable<WriteRefusal["target"]>): string {
 const trackName = (project: Project, id: TrackId): string | undefined =>
   project.tracks.find((track) => track.id === id)?.name;
 
-/** 書かなかった (途中までしか書かなかった) 理由。なければ null。 */
+/** 書かなかった (途中までしか書かなかった) 理由。いちばん新しいもの。なければ null。 */
 export function refusalNote({ project, playhead }: Pick<View, "project" | "playhead">): string | null {
-  const refused = playhead.writing?.refused ?? null;
-  if (refused === null) return null;
+  const all = playhead.writing?.refused ?? [];
+  const refused = all.at(-1);
+  if (refused === undefined) return null;
   const where = refused.track === null ? undefined : trackName(project, refused.track);
   const what = refused.target === null ? undefined : paramOf(refused.target);
   const names = [where, what].filter((name) => name !== undefined).join(" ");
-  return `線に書いていません${names === "" ? "" : ` (${names})`}: ${REASONS[refused.reason]}`;
+  const others = all.length > 1 ? ` (ほかに ${all.length - 1} つ)` : "";
+  return `線に書いていません${names === "" ? "" : ` (${names})`}: ${REASONS[refused.reason]}${others}`;
 }
 
 /** 書くボタンに添える文。 */

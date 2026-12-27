@@ -39,15 +39,33 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
             live.dispatch_with(command, None, gesture.as_deref())
         }
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
+        Entry::Draw { command, since } => live.draw(command, *since),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
+}
+
+/// デモの 1 つめのクリップに、パンの線を書く。
+fn drawn(since: u64, value: u8) -> Entry {
+    let since = serde_json::from_value(since.into()).expect("a position");
+    Entry::Draw {
+        command: Command::EnvelopeSet {
+            track: 1.into(),
+            scene: 1.into(),
+            target: aoto_core::EnvelopeTarget::TrackMix {
+                param: aoto_core::MixParam::Pan,
+            },
+            points: vec![format!("0:0.{value}").parse().expect("point")],
+        },
+        since,
+    }
 }
 
 fn any_entry() -> impl Strategy<Value = Entry> {
     prop_oneof![
         4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
         1 => (batch(), gesture()).prop_map(|(commands, gesture)| Entry::Batch { commands, gesture }),
+        3 => (0_u64..12, 0_u8..4).prop_map(|(since, value)| drawn(since, value)),
     ]
 }
 
@@ -74,6 +92,7 @@ proptest! {
                 Entry::Batch { commands, gesture } => {
                     live.transact(commands, None, gesture.as_deref()).is_ok()
                 }
+                Entry::Draw { command, since } => live.draw(command, *since).is_ok(),
             };
             if passed {
                 journal.append(&Disk, entry).expect("append");

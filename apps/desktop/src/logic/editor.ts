@@ -92,6 +92,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const latest = commandsNow(hand, edit, base.project);
       return touches.told(latest && checkedRequest(latest, view, base, key), base, key);
     });
+    touches.settled(key);
     apply({ kind: "delivered", edit: edit.id, delivery });
     show(delivery);
     tellLetGo();

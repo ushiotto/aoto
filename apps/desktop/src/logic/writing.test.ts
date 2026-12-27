@@ -9,7 +9,10 @@ test("why nothing was written is told with the name of the knob", () => {
   const target = { type: "track_mix", param: "pan" } as const;
   const { id, name } = track({ id: 1007, name: "Lead" });
   const view = { ...armed(1), project: project({ tracks: [track({ id, name })] }) };
-  const refusing = (refused: WriteRefusal) => ({ ...view, playhead: playhead({ writing: { ...ARMED, refused } }) });
+  const refusing = (...refused: WriteRefusal[]) => ({
+    ...view,
+    playhead: playhead({ writing: { ...ARMED, refused } }),
+  });
   const told = refusing({ reason: "no_clip", track: id, target });
   expect(refusalNote(told)).toBe("線に書いていません (Lead pan): このトラックでは、クリップが鳴っていません");
   expect(writingTitle(told)).toBe(refusalNote(told));
@@ -17,6 +20,12 @@ test("why nothing was written is told with the name of the knob", () => {
   expect(refusalNote(refusing({ reason: "master", track: null, target: null }))).toMatch(
     /^線に書いていません: マスター/u,
   );
+  const late: WriteRefusal = { reason: "late", track: id, target };
+  const two = refusing(
+    { reason: "too_many_envelopes", track: id, target: { type: "track_mix", param: "volume_db" } },
+    late,
+  );
+  expect(refusalNote(two)).toMatch(/^線に書いていません \(Lead pan\): .*もう終わっていました \(ほかに 1 つ\)$/u);
   const hands = [{ track: 1, clip: 1, target }];
   expect(writingTitle(armed(1, { ...ARMED, hands }))).toMatch(/^1 つのつまみ/u);
   expect(armWriting(true)).toEqual({ type: "envelope_arm", armed: true });

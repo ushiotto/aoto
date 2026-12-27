@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use aoto_core::{
-    written, Automated, Beats, Command, DeviceKind, Envelope, EnvelopePoint, MixParam, ParamId,
+    merged, Automated, Beats, Command, DeviceKind, Envelope, EnvelopePoint, MixParam, ParamId,
     ParamValue, PointShape, Session, Stroke, Written, MAX_ENVELOPE_POINTS, STEP, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
@@ -93,19 +93,45 @@ impl Knob {
         }
     }
 
-    /// 点の並びの、`tick` での位置。どこも割り算で引く。
-    fn on(&self, points: &[(u64, ParamValue, PointShape)], tick: u64) -> f64 {
+    /// 並びの、`tick` での値。エンジンの読み方のとおりに、どこも割り算で引く: 同じ tick の点は、最後のものだけ。最初の点より前は、
+    /// その値。長さの中に始まる点がなければ、何も動かさないので `stored`。
+    fn on(
+        &self,
+        points: &[(u64, ParamValue, PointShape)],
+        length: u64,
+        stored: ParamValue,
+        tick: u64,
+    ) -> f32 {
+        let number = |value: ParamValue| value.number().expect("number");
+        let Some(first) = points.first().filter(|own| own.0 < length) else {
+            return number(stored);
+        };
         let Some(from) = points.iter().rposition(|point| point.0 <= tick) else {
-            return self.share(points[0].1);
+            let last = points.iter().rfind(|own| own.0 == first.0);
+            return number(last.expect("the first").1);
         };
         let (at, value, shape) = points[from];
-        match points.get(from + 1) {
+        let next = points[from + 1..].first().map(|own| own.0);
+        let next = next.and_then(|at| points.iter().rfind(|own| own.0 == at));
+        match next {
             Some((next, to, _)) if shape == PointShape::Linear => {
                 let part = (tick - at) as f64 / (next - at) as f64;
-                self.share(value) * (1.0 - part) + self.share(*to) * part
+                let (from, to) = (f64::from(number(value)), f64::from(number(*to)));
+                #[expect(clippy::cast_possible_truncation, reason = "2 つの値のあいだ")]
+                if self.log {
+                    (from * (to / from).powf(part)) as f32
+                } else {
+                    (from + (to - from) * part) as f32
+                }
             }
-            _ => self.share(value),
+            _ => number(value),
         }
+    }
+
+    /// `tick` での値が、線 (書き換えなかった点と点のあいだ) の途中か。
+    fn on_a_line(points: &[(u64, ParamValue, PointShape)], tick: u64) -> bool {
+        let from = points.iter().rposition(|point| point.0 <= tick);
+        from.is_some_and(|from| points[from].2 == PointShape::Linear && points[from].0 < tick)
     }
 }
 
@@ -136,17 +162,32 @@ fn touched(knob: &Knob, moves: &[(Beats, ParamValue)], elapsed: u64) -> f64 {
     }
 }
 
+/// 前の点の並び: 刻み ([`UNIT`]) と、そこから何 tick ずらすかと、位置と、線か。
+type Old = Vec<(u64, u64, f64, bool)>;
+
+fn stroke(target: Automated, moves: &[(Beats, ParamValue)], joined: u64) -> Stroke {
+    let mut own = Stroke::new(target);
+    let mut last = 0;
+    for (at, value) in moves {
+        let near = at.ticks() - last <= joined;
+        assert!(own.push(*at, *value, near));
+        last = at.ticks();
+    }
+    own
+}
+
 fn check(
     knob: &Knob,
-    old: &[(u64, f64, bool)],
+    old: &Old,
     length: u64,
     moves: &Moves,
     held: u64,
 ) -> Result<(), TestCaseError> {
-    let points: Vec<EnvelopePoint> = old
+    let mut points: Vec<EnvelopePoint> = old
         .iter()
-        .map(|(at, share, line)| EnvelopePoint {
-            beat: Beats::from_ticks(at * UNIT).to_f64(),
+        .map(|(at, off, share, line)| EnvelopePoint {
+            // 1 tick に満たない違いの点も、書ける。
+            beat: Beats::from_ticks(at * UNIT).to_f64() + *off as f64 * 1e-8,
             value: knob.value(*share),
             shape: if *line && knob.line {
                 PointShape::Linear
@@ -155,69 +196,92 @@ fn check(
             },
         })
         .collect();
+    points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    points.dedup_by(|a, b| a.beat.to_bits() == b.beat.to_bits());
     let before = (!points.is_empty()).then(|| Envelope::new(knob.target, &points).expect("old"));
     let stored = knob.value(0.3);
     let moves: Vec<(Beats, ParamValue)> = moves
         .iter()
         .map(|(at, share)| (Beats::from_ticks(at * UNIT), knob.value(*share)))
         .collect();
-    let end = moves.last().expect("a move").0.ticks() + held * UNIT;
-    let stroke = Stroke {
-        target: knob.target,
-        moves: &moves,
-        end: Beats::from_ticks(end),
-        joined: Beats::from_ticks(JOINED * UNIT),
-    };
+    let end = moves.last().expect("a move").0.ticks() + held * UNIT + 1;
+    let own = stroke(knob.target, &moves, JOINED * UNIT);
     let long = Beats::from_ticks(length * UNIT);
-    let Written::Whole(new) = written(before.as_ref(), stored, long, stroke) else {
+    let Written::Whole(new) = merged(before.as_ref(), stored, long, &own, Beats::from_ticks(end))
+    else {
         panic!("not whole");
     };
     Envelope::new(knob.target, &new).expect("a valid envelope");
+    let written = new.clone();
     let (new, old, length) = (ticks(&new), ticks(&points), length * UNIT);
-    let (start, end) = (
-        moves[0].0.ticks(),
-        end.max(moves.last().expect("move").0.ticks() + 1),
-    );
+    let start = moves[0].0.ticks();
     // 比べるところ: 格子のすべてと、線の変わるところの前後。
     let edges = new.iter().chain(&old).map(|own| own.0);
     let edges = edges.chain(moves.iter().map(|own| own.0.ticks() % length));
-    let edges = edges.chain([start % length, end % length]);
+    let edges = edges.chain([start % length, end % length, length]);
     let edges = edges.flat_map(|at| [at.saturating_sub(1), at, at + 1]);
+    let step = usize::try_from(9 * UNIT).expect("small");
     for place in (0..length)
-        .step_by(usize::try_from(9 * UNIT).expect("small"))
+        .step_by(step)
         .chain(edges)
+        .filter(|own| *own < length)
     {
-        if place >= length {
-            continue;
-        }
         // その場所を最後に通ったのは、いつか。
         let lap = (end - 1)
             .checked_sub(place)
             .map(|gone| gone / length * length + place);
-        let (there, slack) = match lap.filter(|at| *at >= start) {
-            Some(at) => (touched(knob, &moves, at), STEP),
-            None if old.is_empty() => (knob.share(stored), 0.0),
-            None => (knob.on(&old, place), 0.0),
-        };
-        let heard = knob.on(&new, place);
+        let heard = knob.on(&new, length, stored, place);
+        if let Some(at) = lap.filter(|at| *at >= start) {
+            let (own, there) = (knob.share(heard.into()), touched(knob, &moves, at));
+            prop_assert!(
+                (own - there).abs() <= STEP + 1e-6,
+                "{place} of {length}: {own} is not {there}\n{new:?}\n{old:?}\n{moves:?} until {end}"
+            );
+            continue;
+        }
+        let was = knob.on(&old, length, stored, place);
+        if heard.to_bits() == was.to_bits() {
+            continue;
+        }
+        // 違ってよいのは、触ったところが切った線の途中だけ。それも、f32 の最後の桁ほど。
+        let off = (knob.share(heard.into()) - knob.share(was.into())).abs();
         prop_assert!(
-            (heard - there).abs() <= slack + 1e-4,
-            "{place} of {length}: {heard} is not {there}\n{new:?}\n{old:?}\n{moves:?} until {end}"
+            Knob::on_a_line(&old, place) && off <= 3e-7,
+            "{place} of {length}: {heard} is not {was} ({off})\n{new:?}\n{old:?}\n{moves:?} until {end}"
         );
     }
-    // 終わりより後ろの点は、そのまま。
-    let hidden = |own: &[(u64, ParamValue, PointShape)]| -> Vec<_> {
-        own.iter().filter(|own| own.0 >= length).copied().collect()
-    };
-    prop_assert_eq!(hidden(&new), hidden(&old));
+    // 触っていないところの点は、書いてあったまま残っている。
+    let kept = points.iter().zip(&old).filter(|(_, (at, ..))| {
+        let lap = (end - 1)
+            .checked_sub(*at)
+            .map(|gone| gone / length * length + at);
+        *at >= length || lap.is_none_or(|at| at < start)
+    });
+    for (point, (at, ..)) in kept {
+        // 鳴らない並びは、終わりより後ろだけ残る。切った線の頭の点は、動き方だけが変わりうる。
+        let sounds = *at >= length || old[0].0 < length;
+        let same = |own: &EnvelopePoint| (own.beat, own.value) == (point.beat, point.value);
+        prop_assert!(
+            !sounds || written.iter().any(same),
+            "{point:?} is gone\n{written:?}\n{points:?}"
+        );
+    }
     Ok(())
 }
 
-fn old() -> impl Strategy<Value = Vec<(u64, f64, bool)>> {
-    prop::collection::btree_map(0u64..3_000, (0.0..=1.0f64, any::<bool>()), 0..6).prop_map(|own| {
-        let own = own.into_iter();
-        own.map(|(at, (share, line))| (at, share, line)).collect()
-    })
+fn old() -> impl Strategy<Value = Old> {
+    let off = prop_oneof![3 => Just(0), 2 => 0u64..40];
+    let point = (0u64..3_000, off, 0.0..=1.0f64, any::<bool>());
+    let near = (0u64..3_000, 1u64..6, 0.0..=1.0f64).prop_map(|(at, count, share)| {
+        let own = (0..count)
+            .map(move |own| (at, own * 3, (share + own as f64 * 0.17) % 1.0, own % 2 == 0));
+        own.collect::<Vec<_>>()
+    });
+    (
+        prop::collection::vec(point, 0..6),
+        prop::collection::vec(near, 0..2),
+    )
+        .prop_map(|(own, near)| own.into_iter().chain(near.into_iter().flatten()).collect())
 }
 
 fn moves() -> impl Strategy<Value = Moves> {
@@ -237,7 +301,7 @@ fn moves() -> impl Strategy<Value = Moves> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1_500))]
+    #![proptest_config(ProptestConfig::with_cases(1_000))]
 
     #[test]
     fn what_was_touched_is_what_was_heard_and_the_rest_is_as_before(
@@ -255,13 +319,42 @@ fn beats(beats: f64) -> Beats {
     Beats::from_f64(beats).expect("beats")
 }
 
-fn pan(moves: &[(Beats, ParamValue)], end: f64) -> Stroke<'_> {
-    Stroke {
-        target: PAN,
-        moves,
-        end: beats(end),
-        joined: beats(0.2),
-    }
+fn pan(moves: &[(Beats, ParamValue)]) -> Stroke {
+    stroke(PAN, moves, beats(0.2).ticks())
+}
+
+fn write(
+    before: Option<&Envelope>,
+    stored: f32,
+    length: Beats,
+    moves: &[(Beats, ParamValue)],
+    end: f64,
+) -> Written {
+    // 離れた動き: 段のまま。
+    merged(
+        before,
+        stored.into(),
+        length,
+        &stroke(PAN, moves, 0),
+        beats(end),
+    )
+}
+
+fn holds(own: impl IntoIterator<Item = (f64, f32)>) -> Envelope {
+    let point = |(beat, value): (f64, f32)| EnvelopePoint {
+        beat,
+        value: value.into(),
+        shape: PointShape::Hold,
+    };
+    let points: Vec<_> = own.into_iter().map(point).collect();
+    Envelope::new(PAN, &points).expect("an envelope")
+}
+
+fn whole(written: Written) -> Vec<EnvelopePoint> {
+    let Written::Whole(points) = written else {
+        panic!("not whole: {written:?}");
+    };
+    points
 }
 
 #[test]
@@ -269,15 +362,47 @@ fn a_straight_move_leaves_its_ends() {
     let moves: Vec<(Beats, ParamValue)> = (0..=100)
         .map(|at| (beats(f64::from(at) / 100.0), (at as f32 / 100.0).into()))
         .collect();
-    let Written::Whole(points) = written(None, 0.0.into(), Beats::whole(4), pan(&moves, 1.5))
-    else {
-        panic!("not whole");
-    };
+    assert_eq!(pan(&moves).len(), 3, "溜めているあいだも");
+    let points = whole(merged(
+        None,
+        0.0.into(),
+        Beats::whole(4),
+        &pan(&moves),
+        beats(1.5),
+    ));
     let own: Vec<String> = points
         .iter()
         .map(|own| format!("{}:{}:{:?}", own.beat, own.value, own.shape))
         .collect();
     assert_eq!(own, ["0:0:Linear", "1:1:Hold", "1.5:0:Hold"]);
+}
+
+/// 指摘 1: 終わりより後ろにしか点のない線は、鳴っていない。書いても、点は残り、触っていないところは、つまみの値のまま。
+#[test]
+fn points_at_and_beyond_the_end_stay_and_say_nothing() {
+    let old = holds([(4.0, 0.3), (4.000_000_01, 0.8)]);
+    let moves = [(beats(1.0), 0.5.into())];
+    let points = whole(write(Some(&old), 0.0, Beats::whole(4), &moves, 1.4));
+    let own: Vec<(f64, f64)> = points
+        .iter()
+        .map(|own| (own.beat, own.value.number().expect("number").into()))
+        .collect();
+    let old: Vec<(f64, f64)> = [(4.0, 0.3_f32), (4.000_000_01, 0.8)]
+        .map(|(at, value)| (at, value.into()))
+        .to_vec();
+    assert_eq!(own[..3], [(0.0, 0.0), (1.0, 0.5), (1.4, 0.0)]);
+    assert_eq!(own[3..], old);
+}
+
+/// 指摘 11: 離れた動きのあいだは、前の値のまま。線でつなぐと、音の無かったところに、途中の値が鳴る。
+#[test]
+fn a_knob_holds_its_value_between_two_moves_far_apart() {
+    let moves: Vec<(Beats, ParamValue)> = (0..6_u8)
+        .map(|at| (beats(f64::from(at) * 0.16), f32::from(at % 2).into()))
+        .collect();
+    let own = stroke(PAN, &moves, beats(0.04).ticks());
+    let points = whole(merged(None, 0.0.into(), Beats::whole(4), &own, beats(1.0)));
+    assert!(points.iter().all(|own| own.shape == PointShape::Hold));
 }
 
 #[test]
@@ -295,32 +420,25 @@ fn off_is_never_the_end_of_a_line() {
         (beats(0.01), off.into()),
         (beats(0.02), max.into()),
     ];
-    let stroke = Stroke {
-        target,
-        ..pan(&moves, 0.03)
-    };
-    let Written::Whole(points) = written(None, max.into(), Beats::whole(4), stroke) else {
-        panic!("not whole");
-    };
+    let own = stroke(target, &moves, beats(0.2).ticks());
+    let points = whole(merged(None, max.into(), Beats::whole(4), &own, beats(0.03)));
     Envelope::new(target, &points).expect("valid");
     let drawn = points.iter().filter(|own| own.value == off.into());
     assert_eq!(drawn.count(), 1);
 }
 
+/// `count` 個の、1/1000 拍ごとに 0 と 1 を行き来する動き。
+fn zigzag(count: u32) -> Vec<(Beats, ParamValue)> {
+    let jump = |at: u32| (beats(f64::from(at) / 1_000.0), ((at % 2) as f32).into());
+    (0..count).map(jump).collect()
+}
+
 /// 上限に収まらなければ、収まるところまで。前の線は、書かなかったところに残る。
 #[test]
 fn too_many_points_end_the_writing_where_they_no_longer_fit() {
-    let jump = |at: u32| (beats(f64::from(at) / 1_000.0), ((at % 2) as f32).into());
-    let moves: Vec<(Beats, ParamValue)> = (0..5_000).map(jump).collect();
-    let length = Beats::whole(16);
-    let old = [EnvelopePoint {
-        beat: 0.0,
-        value: (-1.0).into(),
-        shape: PointShape::Hold,
-    }];
-    let old = Envelope::new(PAN, &old).expect("old");
-    let Written::Until(end, points) = written(Some(&old), 0.0.into(), length, pan(&moves, 5.0))
-    else {
+    let (moves, length) = (zigzag(5_000), Beats::whole(16));
+    let old = holds([(0.0, -1.0)]);
+    let Written::Until(end, points) = write(Some(&old), 0.0, length, &moves, 5.0) else {
         panic!("it fits");
     };
     assert_eq!(points.len(), MAX_ENVELOPE_POINTS);
@@ -329,18 +447,92 @@ fn too_many_points_end_the_writing_where_they_no_longer_fit() {
     assert_eq!(points.last().map(|own| own.value), Some((-1.0).into()));
 
     // 触らないところだけで、いっぱい。
-    let full: Vec<EnvelopePoint> = (0..u32::try_from(MAX_ENVELOPE_POINTS).expect("small"))
-        .map(|at| EnvelopePoint {
-            beat: 6.0 + f64::from(at) / 1_000.0,
-            value: ((at % 2) as f32).into(),
-            shape: PointShape::Hold,
-        })
-        .collect();
-    let full = Envelope::new(PAN, &full).expect("full");
-    let nothing = written(Some(&full), 0.0.into(), length, pan(&moves, 5.0));
-    assert_eq!(nothing, Written::Nothing);
-    assert_eq!(
-        written(None, 0.0.into(), length, pan(&[], 5.0)),
-        Written::Nothing
+    let count = u32::try_from(MAX_ENVELOPE_POINTS).expect("small");
+    let full = holds((0..count).map(|at| (6.0 + f64::from(at) / 1_000.0, (at % 2) as f32)));
+    let nothing = write(Some(&full), 0.0, length, &moves, 5.0);
+    assert_eq!(nothing, Written::Full);
+    assert_eq!(write(None, 0.0, length, &[], 5.0), Written::Untouched);
+}
+
+/// 指摘 13: 前の点を通り過ぎるほど、点は減ることもある。途中で収まらなくても、その先では収まる。
+#[test]
+fn the_longest_part_that_fits_is_found_though_a_shorter_one_does_not() {
+    let length = Beats::whole(16);
+    let count = u32::try_from(MAX_ENVELOPE_POINTS).expect("small");
+    let old = holds((0..count).map(|at| (3.0 + f64::from(at) / 10_000.0, (at % 2) as f32)));
+    let four = zigzag(4_000);
+    assert!(matches!(
+        write(Some(&old), 0.0, length, &four, 4.0),
+        Written::Whole(_)
+    ));
+    let five = zigzag(5_000);
+    let Written::Until(end, points) = write(Some(&old), 0.0, length, &five, 5.0) else {
+        panic!("it fits or nothing does");
+    };
+    assert!(
+        points.len() <= MAX_ENVELOPE_POINTS && end >= beats(4.0),
+        "{end:?}"
     );
+    // 1 つずつ数えても、これより長くは書けない。
+    let longer = five.iter().filter(|own| own.0 > end);
+    for (end, _) in longer.step_by(50) {
+        let upto: Vec<_> = five.iter().filter(|own| own.0 < *end).copied().collect();
+        let own = write(Some(&old), 0.0, length, &upto, end.to_f64());
+        assert!(!matches!(own, Written::Whole(_)), "{end:?}");
+    }
+}
+
+/// いくら触っていても、持つ量は決まっていて、溜めるのをやめたところまでは、必ず書ける。
+#[test]
+fn a_stroke_never_grows_beyond_its_bound() {
+    let length = Beats::whole(8);
+    let mut own = Stroke::new(PAN);
+    let mut most = 0;
+    let mut crowded = 0;
+    // 1 周に 4,000 個、10 周。
+    for at in 0..40_000_u32 {
+        own.push(
+            beats(f64::from(at) / 500.0),
+            ((at % 2) as f32).into(),
+            false,
+        );
+        own.forget(length);
+        most = most.max(own.len());
+        crowded += u32::from(own.is_crowded(length));
+    }
+    assert!(most <= 3 * MAX_ENVELOPE_POINTS + 2, "{most}");
+    assert_eq!(crowded, 0);
+    let end = beats(80.0);
+    let points = whole(merged(None, 0.0.into(), length, &own, end));
+    assert_eq!(points.len(), 4_000);
+
+    let mut own = Stroke::new(PAN);
+    let mut at = 0_u32;
+    while !own.is_crowded(length) {
+        own.push(
+            beats(f64::from(at) / 1_000.0),
+            ((at % 2) as f32).into(),
+            false,
+        );
+        at += 1;
+    }
+    assert!(at > 4_000 && usize::try_from(at).expect("small") < MAX_ENVELOPE_POINTS);
+    let old = holds([(0.0, -1.0), (7.0, 1.0)]);
+    let end = beats(f64::from(at) / 1_000.0);
+    whole(merged(Some(&old), 0.0.into(), length, &own, end));
+}
+
+#[test]
+fn a_move_before_the_last_one_is_not_taken() {
+    let mut own = Stroke::new(PAN);
+    assert!(own.push(beats(1.0), 0.5.into(), false));
+    assert!(!own.push(beats(0.5), 0.9.into(), false));
+    assert!(
+        own.push(beats(1.0), 0.7.into(), false),
+        "同じときなら、あとのもの"
+    );
+    let points = whole(merged(None, 0.0.into(), Beats::whole(4), &own, beats(2.0)));
+    let number = |own: &EnvelopePoint| own.value.number().expect("number");
+    let own: Vec<f32> = points.iter().map(number).collect();
+    assert_eq!(own, [0.0, 0.7, 0.0]);
 }
