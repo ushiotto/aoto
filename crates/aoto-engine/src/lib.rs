@@ -17,6 +17,7 @@ pub mod dsp;
 mod envelope;
 pub mod exchange;
 pub mod launch;
+mod lfo;
 pub mod live;
 pub mod meters;
 mod metronome;
@@ -42,6 +43,7 @@ use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
 use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
+use lfo::SongClock;
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -369,7 +371,7 @@ impl Slots {
             // 止めたトラックの余韻が終わったかは、ここでは見ない (1 フレームでも進むところで render が見る):
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
             if clip.is_some() || !pool.is_idle() || !played.is_idle() || !flow.is_idle() {
-                chain.wake();
+                chain.wake(0);
             }
             if chain.is_active() {
                 strip.settle(&track.strip, plan.sample_rate());
@@ -504,6 +506,8 @@ pub struct Engine {
     flows: Vec<Flow>,
     /// 同じ計画が持ってきた、トラックごとの、エンベロープの時計 (計画の並び順。[`envelope`])。`chains` と同じに受け渡す。
     scores: Vec<Score>,
+    /// 同じ計画が持ってきた、曲の時計の履歴。LFO が読む ([`lfo`])。
+    clock: SongClock,
     /// `chains` がどの計画のものか。
     housed: Option<Stamp>,
     /// サチュレーターのフィルターのタップ。
@@ -567,6 +571,7 @@ impl Engine {
             cues: Vec::new(),
             flows: Vec::new(),
             scores: Vec::new(),
+            clock: SongClock::none(),
             housed: None,
             tables: Tables::new(),
             paces: Paces::new(rate),
@@ -605,6 +610,7 @@ impl Engine {
         self.launched = 0;
         self.metronome.cut();
         self.clear_tracks();
+        self.clock.forget();
         self.keys = Keys::NEW;
         self.master.clear();
         self.adopted = None;
@@ -644,7 +650,7 @@ impl Engine {
         if self.housed == Some(plan.stamp()) {
             return true;
         }
-        let Some((mut chains, cues, mut flows, mut scores)) = plan.racks().take() else {
+        let Some((mut chains, cues, mut flows, mut scores, mut clock)) = plan.racks().take() else {
             return false;
         };
         let index = plan.index();
@@ -666,12 +672,14 @@ impl Engine {
             let place = |id: TrackId| index.place(id).filter(|place| *place > own);
             chain.follow(old, place, |id: DeviceId| index.cue(id));
         }
+        clock.follow(&mut self.clock);
         self.metronome.aim(plan.latency_frames());
         plan.racks().give_back((
             std::mem::replace(&mut self.chains, chains),
             std::mem::replace(&mut self.cues, cues),
             std::mem::replace(&mut self.flows, flows),
             std::mem::replace(&mut self.scores, scores),
+            std::mem::replace(&mut self.clock, clock),
         ));
         self.housed = Some(plan.stamp());
         true
@@ -915,6 +923,7 @@ impl Engine {
             // エフェクトの置き場を受け取る前に、まっさらにしておく。
             self.generation = Some(plan.generation());
             self.clear_tracks();
+            self.clock.forget();
             self.keys.forget();
             self.metronome.cut();
             self.transport.open();
@@ -1312,6 +1321,10 @@ impl Engine {
         for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
             let len = chunk.len() / 2;
             let block = FrameRange::block(start, len);
+            let held = self.transport.position_at(start);
+            let held = held.map_or(Beats::ZERO, BeatPosition::beats);
+            let stops = self.transport.applied().stops;
+            self.clock.record(timeline, (held, stops), start, len);
             self.cues.iter_mut().for_each(Cue::clear);
             // マスターに、どこまで音が入ってくるか ([`Inlet::expect`])。
             let mut mixed = (0, false);
@@ -1364,7 +1377,8 @@ impl Engine {
                     strip.clear();
                     continue;
                 }
-                let drive = (!track.lanes.is_empty()).then(|| {
+                let drive = !(track.lanes.is_empty() && track.mods.is_empty());
+                let drive = drive.then(|| {
                     let playing = sounding.zip(timeline);
                     let launch = lane.active.map_or(0, |active| active.launch);
                     let playing = playing.map(|((clip, origin), timeline)| {
@@ -1374,11 +1388,14 @@ impl Engine {
                     Drive {
                         score,
                         lanes: &track.lanes,
+                        clock: &self.clock,
+                        mods: &track.mods,
                         stamp: plan.stamp().to_raw(),
                     }
                 });
-                // 読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
-                let drive = drive.filter(|drive| !drive.score.is_still(drive.lanes));
+                // LFO がなく、読める長さのどこにも線がなければ、エンベロープのないトラックと同じ道を通す。
+                let drive = drive
+                    .filter(|drive| !drive.mods.is_empty() || !drive.score.is_still(drive.lanes));
                 let Some(wet) = self.wet.get_mut(..len) else {
                     continue;
                 };
@@ -1386,8 +1403,9 @@ impl Engine {
                 let (fed, steady, heard) = if let Some(inlet) = inlet {
                     if !chain.is_active() {
                         strip.settle(&track.strip, self.rate);
+                        strip.begin(inlet.since);
                     }
-                    chain.wake();
+                    chain.wake(inlet.since);
                     inlet.drain(wet)
                 } else if idle {
                     // 余韻だけ。
@@ -1458,13 +1476,15 @@ impl Engine {
                         if !chain.is_active() {
                             strip.settle(&track.strip, self.rate);
                         }
-                        chain.wake();
+                        chain.wake(0);
                         let passed = gate.pass(open, ramp, heard, wet);
                         (fed, steady) = (fed.max(passed), steady || !gate.is_shut());
                         lived = lived.max(passed);
                     }
                     (fed, steady, lived > 0)
                 };
+                // この先に鳴り始める道があれば、そこへ入る音は、ここの音と同じだけ前から鳴っている。
+                let since = strip.heard();
                 let resting = chain.is_still(&self.cues) && !chain.ramping();
                 let resting = resting && chain.route.is_at_rest() && drive.is_none();
                 if self.rests && steady && fed == len && !heard && resting && !strip.ramping() {
@@ -1475,7 +1495,7 @@ impl Engine {
                     strip.skip(len, behind, self.rate);
                     for edge in chain.route.edges() {
                         let reach = edge.reach(len, len, true);
-                        expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
+                        expect(&mut self.inlets, &mut mixed, &edge.plan, (reach, since));
                     }
                     continue;
                 }
@@ -1497,7 +1517,7 @@ impl Engine {
                 let active = steady || chain.is_live() || draining;
                 for edge in chain.route.edges() {
                     let reach = edge.reach(flow, len, active);
-                    expect(&mut self.inlets, &mut mixed, &edge.plan, reach);
+                    expect(&mut self.inlets, &mut mixed, &edge.plan, (reach, since));
                 }
                 let wet = wet.get_mut(..flow).unwrap_or_default();
                 let (inlets, sent) = (&mut self.inlets, &mut self.work.sent_frames);
@@ -1665,7 +1685,7 @@ impl Player for Band<'_> {
                 if plain {
                     played.strike(struck, bend, (&track.source, self.tuning), 0);
                 }
-                chain.wake();
+                chain.wake(0);
                 strip.settle(&track.strip, self.plan.sample_rate());
             }
         }
@@ -1916,6 +1936,8 @@ struct Inlet {
     steady: bool,
     /// `sum` に足したか。
     heard: bool,
+    /// 入ってくる音が、このブロックの頭で、何フレーム前から鳴っているか (いちばん古いもの)。
+    since: u32,
 }
 
 impl Inlet {
@@ -1925,13 +1947,17 @@ impl Inlet {
             fed: 0,
             steady: false,
             heard: false,
+            since: 0,
         }
     }
 
     /// 出どころ 1 つが、`frames` フレームめまで鳴っている。`steady` なら、このあとも続く。
     /// 道が閉じていても、出どころが無音でも言う: いつ余韻だけになるかが、ブロックの切り方によらない。
-    fn expect(&mut self, frames: usize, steady: bool) {
+    fn expect(&mut self, frames: usize, steady: bool, since: u32) {
         self.fed = self.fed.max(frames);
+        if frames > 0 {
+            self.since = self.since.max(since);
+        }
         self.steady |= steady;
     }
 
@@ -1952,22 +1978,23 @@ impl Inlet {
                 sum.fill([0.0; 2]);
             }
         }
-        (self.fed, self.steady, self.heard) = (0, false, false);
+        (self.fed, self.steady, self.heard, self.since) = (0, false, false, 0);
         taken
     }
 }
 
-/// 道 `to` の先に、`fed` フレームめまで (`steady` なら、そのあとも) 音が来ると伝える。`mixed` は、マスターのぶん。
+/// 道 `to` の先に、`fed` フレームめまで (`steady` なら、そのあとも) 音が来ると伝える。`since` は、その音が何フレーム前から鳴っているか。
+/// `mixed` は、マスターのぶん。
 fn expect(
     inlets: &mut [Inlet],
     mixed: &mut (usize, bool),
     to: &route::EdgePlan,
-    (fed, steady): (usize, bool),
+    ((fed, steady), since): ((usize, bool), u32),
 ) {
     match to.feeds() {
         Some(Host::Track(at)) => {
             if let Some(next) = inlets.get_mut(at) {
-                next.expect(fed, steady);
+                next.expect(fed, steady, since);
             }
         }
         Some(Host::Master) => *mixed = (mixed.0.max(fed), mixed.1 | steady),

@@ -4,10 +4,10 @@
 #![cfg(test)]
 
 use aoto_core::strategies::param_value;
-use aoto_core::{ChainPart, DeviceKind, DeviceSettings, ParamId};
+use aoto_core::{Automation, ChainPart, DeviceKind, DeviceSettings, LfoRate, LfoShape, ParamId};
 use aoto_file::presets::{
-    decode, encode, Preset, PresetDevice, PresetError, CURRENT_VERSION, FACTORY_PRESETS,
-    MAX_PRESET_BYTES,
+    decode, encode, Preset, PresetDevice, PresetError, PresetLfo, PresetPull, CURRENT_VERSION,
+    FACTORY_PRESETS, MAX_PRESET_BYTES,
 };
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -76,7 +76,26 @@ proptest! {
         }
         let mut chain: Vec<_> = all.into_iter().map(plain).collect();
         chain.sort_by_key(|own| own.settings.kind().part());
-        let chain = Preset::Chain(chain);
+        let first = |index: usize| {
+            let own: &PresetDevice = &chain[index];
+            let mut params = own.settings.kind().params().iter().copied();
+            params.find(|param| param.descriptor().automation == Automation::Linear)
+        };
+        let pulls = (0..chain.len()).filter_map(|index| {
+            Some(PresetPull { device: index + 1, param: first(index)?, depth: -0.1 })
+        });
+        let lfo = |shape, rate| PresetLfo {
+            shape,
+            rate,
+            phase: 0.3,
+            seed: u32::MAX,
+            targets: pulls.clone().take(8).collect(),
+        };
+        let lfos = vec![
+            lfo(LfoShape::SampleHold, LfoRate::Hz(0.01)),
+            lfo(LfoShape::SawUp, LfoRate::Beats(1.0 / 3.0)),
+        ];
+        let chain = Preset::Chain { devices: chain, lfos };
         prop_assert_eq!(decode(&encode(&chain)).expect("read back"), chain);
     }
 
@@ -99,17 +118,117 @@ proptest! {
 #[test]
 fn the_version_1_sample_of_every_kind_still_opens() {
     let text = include_str!("fixtures/presets/every-kind.v1.aotopreset");
-    let Preset::Chain(devices) = decode(text).expect("open") else {
+    let Preset::Chain { devices, lfos } = decode(text).expect("open") else {
         panic!("a chain");
     };
+    assert_eq!(lfos, []);
     let mut kinds: Vec<_> = devices.iter().map(|own| own.settings.kind()).collect();
     kinds.sort_by_key(|kind| kind.name());
     let mut all = DeviceKind::ALL.to_vec();
     all.sort_by_key(|kind| kind.name());
     assert_eq!(kinds, all);
     let written: Value = serde_json::from_str(text).expect("json");
-    let again: Value = serde_json::from_str(&encode(&Preset::Chain(devices))).expect("json");
+    let again: Value =
+        serde_json::from_str(&encode(&Preset::Chain { devices, lfos })).expect("json");
     assert_eq!(written["payload"], again["payload"]);
+}
+
+/// 版 2 の見本 (LFO のあるチェーン)。出したあとは書き換えない。
+#[test]
+fn the_version_2_sample_with_lfos_still_opens() {
+    let text = include_str!("fixtures/presets/lfos.v2.aotopreset");
+    let preset = decode(text).expect("open");
+    let own: Vec<_> = preset
+        .lfos()
+        .iter()
+        .map(|lfo| {
+            (
+                lfo.shape,
+                lfo.rate,
+                lfo.phase,
+                lfo.seed,
+                lfo.targets[0].param,
+            )
+        })
+        .collect();
+    let expected = [
+        (
+            LfoShape::Sine,
+            LfoRate::Beats(4.0),
+            0.0,
+            7,
+            ParamId::CutoffHz,
+        ),
+        (
+            LfoShape::SampleHold,
+            LfoRate::Hz(0.5),
+            0.25,
+            7,
+            ParamId::DriveDb,
+        ),
+    ];
+    assert_eq!(own, expected);
+    let written: Value = serde_json::from_str(text).expect("json");
+    let again: Value = serde_json::from_str(&encode(&preset)).expect("json");
+    assert_eq!(written["payload"], again["payload"]);
+}
+
+/// 版 2 の、LFO のあるチェーン。`change` が、LFO を書き換える。
+fn swaying(version: u64, change: impl FnOnce(&mut Value)) -> String {
+    let mut lfo = json!({
+        "shape": "sine",
+        "rate": { "beats": 4.0 },
+        "phase": 0.0,
+        "seed": 1,
+        "targets": [{ "device": 2, "param": "cutoff_hz", "depth": 0.5 }],
+    });
+    change(&mut lfo);
+    let devices = [device("drive", &json!({})), device("filter", &json!({}))];
+    let payload = json!({ "kind": "chain", "devices": devices, "lfos": [lfo] });
+    json!({ "format": "aoto-preset", "version": version, "payload": payload }).to_string()
+}
+
+/// チェーンの外を指すもの、動かせない先、範囲の外の値は、断る。知らない形とパラメータは、新しい aoto のもの。
+#[test]
+fn a_chain_keeps_only_lfos_that_move_what_is_in_it() {
+    let good = decode(&swaying(2, |_| {})).expect("open");
+    let own = &good.lfos()[0];
+    assert_eq!(
+        (own.targets[0].device, own.targets[0].param),
+        (2, ParamId::CutoffHz)
+    );
+    // 版 1 に、LFO はない。
+    let old = refusal(&swaying(1, |_| {}));
+    assert!(old.to_string().contains("unknown field \"lfos\""), "{old}");
+    let broken: [fn(&mut Value); 12] = [
+        |own| own["targets"][0]["device"] = json!(0),
+        |own| own["targets"][0]["device"] = json!(3),
+        |own| own["targets"][0]["param"] = json!("filter"),
+        |own| own["targets"][0]["depth"] = json!(1.5),
+        |own| own["targets"][0]["more"] = json!(1),
+        |own| own["targets"] = json!([]),
+        |own| own["targets"] = json!([own["targets"][0], own["targets"][0]]),
+        |own| own["rate"] = json!({ "hz": 21.0 }),
+        |own| own["rate"] = json!(4),
+        |own| own["phase"] = json!(-0.5),
+        |own| own["seed"] = json!(0.5),
+        |own| own["more"] = json!(1),
+    ];
+    for (at, change) in broken.into_iter().enumerate() {
+        let error = refusal(&swaying(2, change));
+        assert!(!matches!(error, PresetError::Newer(_)), "{at}: {error}");
+    }
+    let newer: [fn(&mut Value); 2] = [
+        |own| own["shape"] = json!("wobble"),
+        |own| own["targets"][0]["param"] = json!("cutoff_khz"),
+    ];
+    for change in newer {
+        let error = refusal(&swaying(2, change));
+        assert!(matches!(error, PresetError::Newer(_)), "{error}");
+    }
+    let device = json!({ "kind": "device", "devices": [device("drive", &json!({}))], "lfos": [] });
+    let device = json!({ "format": "aoto-preset", "version": 2, "payload": device });
+    refusal(&device.to_string());
 }
 
 /// あとの版がパラメータを足したとき、前のプリセットでは、それが書かれていない。表の既定値になる。

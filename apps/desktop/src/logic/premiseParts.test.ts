@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { bus, project, track } from "../test/fixtures";
-import { members, noteThere, sameClip, sameClipSound, sameSend, trackIn } from "./premiseParts";
+import { holdsLine, members, noteThere, sameClip, sameClipSound, sameSend, trackIn } from "./premiseParts";
 
 const at = { track: { id: 90 }, scene: { clip: 51 } };
 
@@ -38,4 +38,16 @@ test("tracks are found by their ID", () => {
   expect(trackIn(song, { id: 20 })?.role).toBe("return");
   expect(trackIn(song, { id: 1 })).toBeUndefined();
   expect(members(song, { id: 10 })).toBe(members(song, { id: 20 }));
+});
+
+test("an LFO is found by its ID on its own track", () => {
+  const lfo = { id: 30, shape: "sine" as const, rate: { beats: 4 }, phase: 0, seed: 1, targets: [] };
+  const seen = project({ tracks: [{ ...track(), lfos: [lfo] }, bus("return")] });
+  const remove = { type: "lfo_remove", track: { id: 10 }, lfo: { id: 30 } } as const;
+  expect(holdsLine(remove, { seen, now: seen })).toBe(true);
+  expect(holdsLine(remove, { seen, now: project({ tracks: [track()] }) })).toBe(false);
+  expect(holdsLine({ ...remove, track: { id: 20 } }, { seen, now: seen })).toBe(false);
+  const add = { type: "lfo_add", track: { id: 10 }, shape: "sine", rate: { hz: 1 } } as const;
+  expect(holdsLine(add, { seen, now: seen })).toBe(true);
+  expect(holdsLine(add, { seen, now: project({ tracks: [] }) })).toBe(false);
 });

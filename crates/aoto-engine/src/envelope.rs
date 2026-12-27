@@ -22,15 +22,16 @@
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamValue,
-    PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
+    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamId,
+    ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
 };
 
+use crate::lfo::{Instant, SongClock, TrackMods};
 use crate::timeline::Timeline;
 
 /// 目盛り: つまみの端から端までと、対数か。
-#[derive(Debug, Clone, Copy)]
-struct Scale {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Scale {
     min: f64,
     max: f64,
     log: bool,
@@ -39,30 +40,51 @@ struct Scale {
 
 impl Scale {
     /// `target` の目盛り。数でないもの (選択肢) は `None`。
-    fn of(target: Automated, rate: SampleRate) -> Option<Self> {
-        let (min, max, scaling, smoothing) = match target {
+    pub(crate) fn of(target: Automated, rate: SampleRate) -> Option<Self> {
+        let (min, max, scaling, ramp) = match target {
             Automated::DeviceParam { param, .. } => {
                 let own = param.descriptor();
                 let Range::Number { min, max, .. } = own.range else {
                     return None;
                 };
-                (min, max, own.scaling, own.smoothing)
+                let ramp = driven_ramp(param, rate).unwrap_or(0);
+                (min, max, own.scaling, ramp)
             }
             Automated::TrackMix { param } => {
                 let own = param.descriptor();
-                (own.min, own.max, own.scaling, own.smoothing)
+                let ramp = ramp_of(own.smoothing, rate);
+                (own.min, own.max, own.scaling, ramp)
             }
             Automated::SendLevel { .. } => {
                 let own = MixParam::VolumeDb.descriptor();
-                (own.min, own.max, own.scaling, own.smoothing)
+                let ramp = ramp_of(own.smoothing, rate);
+                (own.min, own.max, own.scaling, ramp)
             }
         };
         Some(Self {
             min: min.into(),
             max: max.into(),
             log: scaling == Scaling::Logarithmic && min > 0.0,
-            ramp: ramp_of(smoothing, rate),
+            ramp,
         })
+    }
+
+    /// `base` から、目盛り全体の `share` (負なら下へ) だけ動いて、範囲に収めたところ。範囲の外 (オフ) からは、動かない。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "f32 の 2 つの値のあいだに収めてあるので、あふれない"
+    )]
+    pub(crate) fn shift(&self, base: f32, share: f64) -> f32 {
+        let from = f64::from(base);
+        if share == 0.0 || !(self.min..=self.max).contains(&from) {
+            return base;
+        }
+        let to = if self.log {
+            from * (share * (self.max / self.min).ln()).exp()
+        } else {
+            from + share * (self.max - self.min)
+        };
+        to.clamp(self.min, self.max) as f32
     }
 
     /// つなぐ速さ。
@@ -102,6 +124,19 @@ impl Scale {
             ((to - from) / (self.max - self.min)).abs()
         }
     }
+}
+
+/// つまみではすぐに切り替わる値 ([`Smoothing::Step`]) を、エンベロープか LFO が動かすときに、値の飛ぶところをつなぐ時間。
+/// つまみなら 1 度の段で済むが、四角の LFO は、1 拍に何度も飛ぶ。
+const STEPPED: Smoothing = Smoothing::Ramp { ms: 5 };
+
+/// エンベロープか LFO が線で動かす `param` の、値の飛ぶところをつなぐフレーム数。あいだの値がないものは `None`。
+pub(crate) fn driven_ramp(param: ParamId, rate: SampleRate) -> Option<u32> {
+    let own = param.descriptor();
+    (own.automation == Automation::Linear).then(|| match own.smoothing {
+        Smoothing::Step => STEPPED.frames(rate),
+        smoothing => ramp_of(smoothing, rate),
+    })
 }
 
 /// 値そのものが動く時間のフレーム数。
@@ -500,14 +535,84 @@ struct Tick {
     end_lap: u64,
 }
 
+/// フレームごとの履歴。いちばん遅れて読むところまで届く長さで、計画が置き場を持ってくる。
+#[derive(Debug)]
+pub(crate) struct Ring<T> {
+    places: Box<[T]>,
+    /// 次に書くところ。
+    head: usize,
+    /// まっさらに戻してから書いたフレーム数 (`places` の長さで止まる)。
+    written: usize,
+}
+
+impl<T: Copy + Default> Ring<T> {
+    /// 置き場のないもの。何も確保しない。
+    pub(crate) fn none() -> Self {
+        Self {
+            places: Box::default(),
+            head: 0,
+            written: 0,
+        }
+    }
+
+    /// 1 度に書く長さのどこからでも、`late` フレーム前まで読めるもの。確保する (制御側で呼ぶ)。
+    pub(crate) fn reaching(late: u32) -> Self {
+        let late = usize::try_from(late).unwrap_or(0);
+        let frames = (late + crate::CHUNK_FRAMES + 1).next_power_of_two();
+        Self {
+            places: vec![T::default(); frames].into_boxed_slice(),
+            head: 0,
+            written: 0,
+        }
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    pub(crate) const fn written(&self) -> usize {
+        self.written
+    }
+
+    pub(crate) const fn clear(&mut self) {
+        self.written = 0;
+    }
+
+    /// 前の計画の履歴 `old` の続きになる。確保も解放もしない。
+    pub(crate) fn follow(&mut self, old: &mut Self) {
+        if old.len() >= self.len() {
+            std::mem::swap(&mut self.places, &mut old.places);
+            (self.head, self.written) = (old.head, old.written);
+        } else {
+            for back in (1..=old.written).rev() {
+                self.push(old.back(back));
+            }
+        }
+    }
+
+    pub(crate) fn push(&mut self, own: T) {
+        let len = self.places.len();
+        if let Some(place) = self.places.get_mut(self.head) {
+            *place = own;
+            self.head = (self.head + 1) & (len - 1);
+            self.written = (self.written + 1).min(len);
+        }
+    }
+
+    /// `back` フレーム前に書いたもの (1 が、いちばん新しい)。書いていなければ、空。
+    pub(crate) fn back(&self, back: usize) -> T {
+        if back == 0 || back > self.written {
+            return T::default();
+        }
+        let at = (self.head + self.places.len() - back) & self.places.len().wrapping_sub(1);
+        self.places.get(at).copied().unwrap_or_default()
+    }
+}
+
 /// トラック 1 つの時計の履歴。計画が、線のあるトラックにだけ、読む長さぶんの置き場を持ってくる。
 #[derive(Debug)]
 pub(crate) struct Score {
-    ring: Box<[Option<Tick>]>,
-    /// 次に書くところ。
-    head: usize,
-    /// まっさらに戻してから書いたフレーム数 (`ring` の長さで止まる)。
-    written: usize,
+    ring: Ring<Option<Tick>>,
     /// いま書いている音のかたまりのフレーム数。
     chunk: usize,
     /// 最後に書いたクリップと、頭からの長さと、1 フレームの長さと、クリップの長さ。
@@ -521,16 +626,12 @@ pub(crate) struct Score {
 impl Score {
     /// `late` フレーム前まで読める履歴。線がなければ、何も確保しない。確保する (制御側で呼ぶ)。
     pub(crate) fn new(lanes: &TrackLanes, late: u32) -> Self {
-        let frames = if lanes.is_empty() {
-            0
-        } else {
-            let late = usize::try_from(late).unwrap_or(0);
-            (late + crate::CHUNK_FRAMES + 1).next_power_of_two()
-        };
         Self {
-            ring: vec![None; frames].into_boxed_slice(),
-            head: 0,
-            written: 0,
+            ring: if lanes.is_empty() {
+                Ring::none()
+            } else {
+                Ring::reaching(late)
+            },
             chunk: 0,
             last: None,
             run: 0,
@@ -541,24 +642,17 @@ impl Score {
 
     /// 前の計画の、同じトラックの履歴 `old` の続きになる。確保も解放もしない。
     pub(crate) fn follow(&mut self, old: &mut Self) {
-        if self.ring.is_empty() {
+        if self.ring.len() == 0 {
             return;
         }
         (self.last, self.run) = (old.last, old.run);
         (self.sole, self.kept) = (old.sole, old.kept);
-        if old.ring.len() >= self.ring.len() {
-            std::mem::swap(&mut self.ring, &mut old.ring);
-            (self.head, self.written) = (old.head, old.written);
-        } else {
-            for back in (1..=old.written).rev() {
-                self.push(old.back(back));
-            }
-        }
+        self.ring.follow(&mut old.ring);
     }
 
     /// まっさらに戻す。確保も解放もしない。
     pub(crate) const fn clear(&mut self) {
-        self.written = 0;
+        self.ring.clear();
         self.last = None;
         self.sole = None;
         self.kept = 0;
@@ -577,7 +671,7 @@ impl Score {
         len: usize,
     ) {
         self.chunk = len;
-        if self.ring.is_empty() {
+        if self.ring.len() == 0 {
             return;
         }
         let clip = sounding.map(|(_, clip, ..)| clip);
@@ -587,7 +681,7 @@ impl Score {
         self.kept = self.kept.saturating_add(len);
         let Some((launch, clip, length, origin, timeline)) = sounding else {
             self.last = None;
-            (0..len).for_each(|_| self.push(None));
+            (0..len).for_each(|_| self.ring.push(None));
             return;
         };
         let length = length.ticks().max(1);
@@ -608,7 +702,7 @@ impl Score {
                 self.run = self.run.wrapping_add(1);
             }
             self.last = Some((clip, elapsed, step, length));
-            self.push(Some(Tick {
+            self.ring.push(Some(Tick {
                 clip,
                 launch,
                 run: self.run,
@@ -620,48 +714,47 @@ impl Score {
         }
     }
 
-    fn push(&mut self, tick: Option<Tick>) {
-        let len = self.ring.len();
-        if let Some(place) = self.ring.get_mut(self.head) {
-            *place = tick;
-            self.head = (self.head + 1) & (len - 1);
-            self.written = (self.written + 1).min(len);
-        }
-    }
-
-    /// `back` フレーム前に書いたもの (1 が、いちばん新しい)。
-    fn back(&self, back: usize) -> Option<Tick> {
-        if back > self.written {
-            return None;
-        }
-        let at = (self.head + self.ring.len() - back) & self.ring.len().wrapping_sub(1);
-        self.ring.get(at).copied().flatten()
-    }
-
     /// いま書いている音の `at` フレームめから、`late` フレーム前の時計。
     fn at(&self, at: usize, late: u32) -> Option<Tick> {
         let late = usize::try_from(late).unwrap_or(usize::MAX);
-        self.back(self.chunk.saturating_sub(at).saturating_add(late))
+        self.ring
+            .back(self.chunk.saturating_sub(at).saturating_add(late))
     }
 }
 
-/// 値を使うところが見るもの: トラックの時計と、いまの計画の線。
+/// 値を使うところが見るもの: トラックの時計と、いまの計画の線と、曲の時計と、いまの計画の LFO。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drive<'a> {
     pub(crate) score: &'a Score,
     pub(crate) lanes: &'a TrackLanes,
+    pub(crate) clock: &'a SongClock,
+    pub(crate) mods: &'a TrackMods,
     /// 計画の印。
     pub(crate) stamp: u64,
+}
+
+impl Drive<'_> {
+    /// ストリップの音量かパンを動かすか。
+    pub(crate) fn moves_strip(&self) -> bool {
+        let strip = |own| matches!(own, Automated::TrackMix { .. });
+        self.lanes.moves_strip() || self.mods.targets().any(strip)
+    }
+
+    /// `to` へのセンドの量を動かすか。
+    pub(crate) fn moves_send(&self, to: TrackId) -> bool {
+        let own = Automated::SendLevel { to };
+        self.lanes.moves_send(to) || self.mods.find(own).is_some()
+    }
 }
 
 /// 1 フレームでの、値の動き。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Motion {
-    /// エンベロープは動かしていない。
+    /// エンベロープも LFO も動かしていない。
     Still,
-    /// このフレームで、エンベロープが離した: つまみの値へ戻る。
+    /// このフレームで、離した: つまみの値へ戻る。
     Free,
-    /// エンベロープの値。`jumps` なら、前のフレームから飛んでいる。
+    /// 動かしている値。`jumps` なら、前のフレームから飛んでいる。
     At { value: ParamValue, jumps: bool },
 }
 
@@ -681,6 +774,19 @@ pub(crate) struct Cursor {
     lane: (usize, usize),
     segment: usize,
     breaks: u32,
+    /// いまの計画の、この値を揺らす LFO の場所と、最後に揺らしたときのこと。
+    knob: Option<usize>,
+    swung: Option<Swung>,
+}
+
+/// LFO が値を揺らしたときのこと。
+#[derive(Debug, Clone, Copy)]
+struct Swung {
+    now: Instant,
+    base: f32,
+    value: f32,
+    /// 時計が、前のフレームから動いたか。
+    turning: bool,
 }
 
 impl Cursor {
@@ -694,26 +800,110 @@ impl Cursor {
             lane: (0, 0),
             segment: 0,
             breaks: 0,
+            knob: None,
+            swung: None,
         }
     }
 
-    /// エンベロープが、いま動かしているか。
+    /// エンベロープか LFO が、いま動かしているか。
     pub(crate) const fn is_driven(&self) -> bool {
-        self.seen.is_some()
+        self.seen.is_some() || self.swung.is_some()
+    }
+
+    /// 動かしている値が、これからも動くか。曲が止まっていれば、LFO は止まっている。
+    pub(crate) fn is_moving(&self) -> bool {
+        self.seen.is_some() || self.swung.is_some_and(|own| own.turning)
     }
 
     /// まだ何も読んでいないことにする。
     pub(crate) const fn reset(&mut self) {
         self.seen = None;
+        self.swung = None;
     }
 
-    /// いま書いている音の `at` フレームめの値を、`late` フレーム前の時計で読む。1 フレームに 1 度、順に呼ぶ。
-    pub(crate) fn read(&mut self, drive: Option<Drive<'_>>, at: usize, late: u32) -> Motion {
-        let tick = drive.and_then(|drive| Some((drive.score.at(at, late)?, drive)));
-        let mut jumps = drive.is_some_and(|drive| {
-            let replaced = drive.stamp != self.stamp;
-            replaced && self.take_plan(drive)
+    /// いま書いている音の `at` フレームめの値を、`late` フレーム前の時計で読む。1 フレームに 1 度、順に呼ぶ。`stored` は、つまみの値を引く
+    /// (LFO があるときだけ引く: 表を引くのは、毎フレームでは軽くない)。
+    ///
+    /// もとの値 (エンベロープが動かしていればその値、いなければ `stored`) に、LFO の揺れを足す。
+    pub(crate) fn read(
+        &mut self,
+        drive: Option<Drive<'_>>,
+        at: usize,
+        late: u32,
+        stored: impl FnOnce() -> f32,
+    ) -> Motion {
+        let replaced = drive.is_some_and(|drive| drive.stamp != self.stamp);
+        let line = self.read_line(drive, at, late, replaced);
+        if self.knob.is_none() && self.swung.is_none() {
+            return line;
+        }
+        self.sway(drive, (at, late), stored(), (line, replaced))
+    }
+
+    /// エンベロープを読んだ結果 `line` に、LFO の揺れを足す。
+    fn sway(
+        &mut self,
+        drive: Option<Drive<'_>>,
+        (at, late): (usize, u32),
+        stored: f32,
+        (line, replaced): (Motion, bool),
+    ) -> Motion {
+        let before = self.swung.take();
+        let knob = drive.and_then(|drive| {
+            let knob = drive.mods.knob(self.knob?)?;
+            Some((knob, drive.clock.at(at, late)?))
         });
+        let Some((knob, now)) = knob else {
+            return match (line, before) {
+                (line, None) => line,
+                (Motion::At { value, .. }, Some(_)) => Motion::At { value, jumps: true },
+                (Motion::Still | Motion::Free, Some(_)) => Motion::Free,
+            };
+        };
+        let (base, mut jumps) = match line {
+            Motion::At { value, jumps } => (value.number().unwrap_or(stored), jumps),
+            Motion::Still => (stored, false),
+            Motion::Free => (stored, true),
+        };
+        let same = before.filter(|own| own.base.to_bits() == base.to_bits() && own.now == now);
+        let value = match same {
+            Some(own) if !replaced => own.value,
+            _ => knob.swing(base, now),
+        };
+        jumps = jumps
+            || before.is_none_or(|own| {
+                // つまみの値か、LFO が変わった: 前のフレームの値が、いまの計画では違う。
+                let was = if line == Motion::Still {
+                    stored
+                } else {
+                    own.base
+                };
+                (replaced && knob.swing(was, own.now).to_bits() != own.value.to_bits())
+                    || (own.now != now && knob.jumps(own.now, now))
+            });
+        self.swung = Some(Swung {
+            now,
+            base,
+            value,
+            turning: before.is_none_or(|own| own.now != now),
+        });
+        Motion::At {
+            value: ParamValue::Number(value),
+            jumps,
+        }
+    }
+
+    /// エンベロープだけを読む。`replaced` なら、前のフレームから計画が替わっている。
+    #[inline]
+    fn read_line(
+        &mut self,
+        drive: Option<Drive<'_>>,
+        at: usize,
+        late: u32,
+        replaced: bool,
+    ) -> Motion {
+        let tick = drive.and_then(|drive| Some((drive.score.at(at, late)?, drive)));
+        let mut jumps = drive.is_some_and(|drive| replaced && self.take_plan(drive));
         let read = tick.and_then(|(tick, drive)| {
             if self.by_hand.contains(&Some(tick.launch)) {
                 return None;
@@ -750,6 +940,7 @@ impl Cursor {
         self.stamp = drive.stamp;
         self.lacks = None;
         self.by_hand = drive.lanes.hands_on(self.target);
+        self.knob = drive.mods.find(self.target);
         let Some((seen, value)) = self.seen else {
             return false;
         };

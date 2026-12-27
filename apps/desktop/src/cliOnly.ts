@@ -9,6 +9,9 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 /** 音のフォルダ。 */
 const SOUNDS = "音のフォルダと、音を探す画面は、これから (GitHub の issue 42 の R27-B2)";
+/** トラックの LFO。 */
+const LFO =
+  "LFO の画面は、これから (GitHub の issue 50 の R35-B の 2 つめ)。それまでは aoto --live lfo-... で足し、変える";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
@@ -22,6 +25,14 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
   asset_replace: BY_FILE,
+  lfo_add: LFO,
+  lfo_remove: LFO,
+  lfo_set_shape: LFO,
+  lfo_set_rate: LFO,
+  lfo_set_phase: LFO,
+  lfo_set_seed: LFO,
+  lfo_set_depth: LFO,
+  lfo_clear_target: LFO,
 };
 
 /**

@@ -62,6 +62,7 @@ use aoto_pcm::{Sample, Samples};
 
 use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
+use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
 use crate::stream::Flow;
@@ -665,6 +666,8 @@ pub(crate) struct TrackPlan {
     pub(crate) strip: StripPlan,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
     pub(crate) edges: Vec<EdgePlan>,
+    /// チェーンに入るまでの、音の遅れ。
+    pub(crate) arrived: u32,
     /// 鳴らすことになっている起動の世代 (`aoto_core::Runtime::launch_of`)。書き出しは、これを鳴らす。
     pub(crate) standing: Option<u64>,
     /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
@@ -673,6 +676,8 @@ pub(crate) struct TrackPlan {
     pub(crate) cells: Cells,
     /// クリップのエンベロープ。
     pub(crate) lanes: TrackLanes,
+    /// LFO。
+    pub(crate) mods: TrackMods,
 }
 
 /// トラックのクリップ 1 つと、そのフォローアクション。
@@ -861,22 +866,29 @@ fn racks(
     let cues = keyed.map_or(0, |last| last + 1);
     let chains = tracks.iter().map(|track| {
         let sound = (track.effects.as_slice(), track.edges.as_slice());
-        (Host::Track(track.id), sound, track.lanes.targets())
+        let lanes = track.lanes.targets().iter().copied();
+        let driven: Vec<aoto_core::Automated> = lanes.chain(track.mods.targets()).collect();
+        (Host::Track(track.id), sound, driven, track.arrived)
     });
-    let chains = chains.chain([(Host::Master, (master, &[][..]), &[][..])]);
-    let chains = chains.map(|(host, (effects, edges), driven)| {
-        Chain::new(host, effects, edges, driven, tanks, rate)
+    let chains = chains.chain([(Host::Master, (master, &[][..]), Vec::new(), 0)]);
+    let chains = chains.map(|(host, (effects, edges), driven, arrived)| {
+        Chain::new(host, effects, edges, &driven, tanks, rate).fed_after(arrived)
     });
-    let scores = tracks.iter().map(|track| {
-        let chain = track.effects.iter().map(|device| device.delay).sum();
+    // どこかの値が時計を読む、いちばん遅いところ。
+    let late = |track: &TrackPlan| {
+        let chain: u32 = track.effects.iter().map(|device| device.delay).sum();
+        let chain = chain + track.arrived;
         let ends = track.edges.iter().map(|edge| edge.late);
-        Score::new(&track.lanes, ends.fold(chain, u32::max))
-    });
+        ends.fold(chain, u32::max)
+    };
+    let scores = tracks.iter();
+    let scores = scores.map(|track| Score::new(&track.lanes, late(track)));
     Racks::new((
         chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
         scores.collect(),
+        SongClock::new(tracks.iter().map(late).max().unwrap_or(0)),
     ))
 }
 
@@ -1356,17 +1368,19 @@ impl Planner {
         let master = project.master.devices.iter().zip(compiled.master);
         let master: Vec<DevicePlan> = master.take(MAX_EFFECTS).map(effect).collect();
         let order = compiled.order.iter().zip(compiled.edges);
-        let order = order.zip(compiled.delays);
+        let order = order.zip(compiled.delays).zip(compiled.arrivals);
         let tracks: Vec<TrackPlan> = order
-            .filter_map(|((at, edges), delays)| {
+            .filter_map(|(((at, edges), delays), arrived)| {
+                let edges = (edges, arrived);
                 Some((project.tracks.get(*at)?, heard.get(*at)?, edges, delays))
             })
             .take(MAX_TRACKS)
             .map(|own| (NoteChain::of(own.0.part(ChainPart::Notes)), own))
             .map(|(notes, own)| (notes.heard(), notes, own))
             .map(
-                |(pitches, notes, (track, heard, edges, delays))| TrackPlan {
+                |(pitches, notes, (track, heard, (edges, arrived), delays))| TrackPlan {
                     edges,
+                    arrived,
                     id: track.id,
                     notes,
                     source: Source::of(project, track, samples, self.rate),
@@ -1425,6 +1439,7 @@ impl Planner {
                     lanes: TrackLanes::of(track, runtime.hands(), |clip| {
                         self.lanes.of(clip, bpm, self.rate)
                     }),
+                    mods: TrackMods::of(track, self.rate),
                 },
             )
             .collect();
