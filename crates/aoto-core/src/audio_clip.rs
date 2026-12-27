@@ -10,6 +10,8 @@
 //! - **ループ** ([`AudioClip::looping`]) を入れると、音はループの終わりから頭へ折り返して、クリップの終わりまで鳴り続ける。
 //!   折り返す間隔は音の長さで決まり、拍とは合わない (合わせるのはワープ)。
 //!
+//! ワープ ([`AudioClip::warp`]) を入れると、音もテンポに合わせて進む ([`crate::warp`])。高さは [`AudioClip::transpose`] だけが決め、長さは変えない。
+//!
 //! # 区間は、書いたまま持つ
 //!
 //! 区間・ループ・始まりは、どれもファイルのフレーム番号で、互いに独立して持つ。片方を動かしても、もう片方は書き換えない
@@ -22,6 +24,7 @@ use crate::command::CommandError;
 use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
 use crate::project::{ClipContent, Project, SameBits, MAX_CLIP_BEATS};
+use crate::warp::Warp;
 use crate::AssetSource;
 
 /// 区間の端に書けるフレーム番号の上限 (いちばん大きいアセットに入る、いちばん多いフレーム)。
@@ -61,7 +64,7 @@ impl FrameSpan {
 }
 
 /// オーディオクリップの中身。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct AudioClip {
@@ -77,7 +80,7 @@ pub struct AudioClip {
     pub loop_span: FrameSpan,
     /// 音量 (dB)。
     pub gain_db: f32,
-    /// 高さ (半音)。読む速さを変えるので、長さも変わる。
+    /// 高さ (半音)。ワープを切っていれば、読む速さを変えるので、長さも変わる。
     pub transpose: f32,
     /// 高さの微調整 (セント)。
     pub fine: f32,
@@ -87,6 +90,10 @@ pub struct AudioClip {
     pub fade_out_ms: f32,
     /// ループの折り返しで重ねる時間。
     pub loop_fade_ms: f32,
+    /// テンポに合わせた伸び縮み。もとのテンポを決めるまで、`None` (JSON にも現れない)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub warp: Option<Warp>,
 }
 
 impl PartialEq for AudioClip {
@@ -126,6 +133,7 @@ impl AudioClip {
             fade_in_ms: default(ClipParam::FadeInMs),
             fade_out_ms: default(ClipParam::FadeOutMs),
             loop_fade_ms: default(ClipParam::LoopFadeMs),
+            warp: None,
         }
     }
 
@@ -150,6 +158,12 @@ impl AudioClip {
         })
     }
 
+    /// 入れてあるワープ。
+    #[must_use]
+    pub fn warped(&self) -> Option<&Warp> {
+        self.warp.as_ref().filter(|warp| warp.enabled)
+    }
+
     /// 頭から 1 度鳴らしきるのにかかる長さ (拍)。くり返すか、何も鳴らなければ `None`。
     #[must_use]
     pub fn beats(&self, source: &AssetSource, bpm: f64) -> Option<f64> {
@@ -161,7 +175,11 @@ impl AudioClip {
             clippy::cast_precision_loss,
             reason = "アセットのフレーム数は 2^53 よりずっと小さい"
         )]
-        let frames = (spans.region.end - spans.start) as f64;
+        let [start, end] = [spans.start, spans.region.end].map(|frame| frame as f64);
+        if let Some(warp) = self.warped() {
+            return Some(warp.beat_at(end) - warp.beat_at(start));
+        }
+        let frames = end - start;
         let semitones = f64::from(self.transpose) + f64::from(self.fine) / 100.0;
         let seconds = frames / f64::from(source.sample_rate) / (semitones / 12.0).exp2();
         Some(seconds * bpm / 60.0)
@@ -188,6 +206,11 @@ impl AudioClip {
             ClipParam::FadeOutMs => &mut self.fade_out_ms,
             ClipParam::LoopFadeMs => &mut self.loop_fade_ms,
         }
+    }
+
+    /// ヒープに持つ大きさ (バイト)。
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.warp.as_ref().map_or(0, Warp::heap_bytes)
     }
 
     /// 値が、コマンドで作れるものか。アセットの長さとは比べない: 短いファイルに差し替えたあとの区間は、はみ出していてよい
@@ -217,12 +240,20 @@ impl AudioClip {
             fade_in_ms: _,
             fade_out_ms: _,
             loop_fade_ms: _,
+            warp,
         } = self;
+        let on = |warp: &Option<Warp>| warp.as_ref().is_some_and(|warp| warp.enabled);
+        let map = |warp: &Option<Warp>| {
+            let warp = warp.as_ref();
+            warp.map(|warp| (warp.mode, warp.markers.clone()))
+        };
         let edits = [
             *region != other.region,
             *start != other.start,
             *looping != other.looping,
             *loop_span != other.loop_span,
+            on(warp) != on(&other.warp),
+            map(warp) != map(&other.warp),
         ];
         let params = ClipParam::ALL.map(|param| !self.get(param).same_bits(&other.get(param)));
         let differs = edits.into_iter().chain(params);
@@ -306,7 +337,7 @@ pub fn cut_clips(project: &Project) -> Vec<CutClip> {
 pub enum ClipParam {
     /// 音量 (dB)
     GainDb,
-    /// 高さ (半音)。読む速さを変えるので、長さも変わる
+    /// 高さ (半音)。ワープを切っていれば、読む速さを変えるので、長さも変わる
     Transpose,
     /// 高さの微調整 (セント)
     Fine,
@@ -521,20 +552,42 @@ mod tests {
         let mut edited = vec![
             AudioClip {
                 region: span(1, 2),
-                ..clip
+                ..clip.clone()
             },
-            AudioClip { start: 3, ..clip },
+            AudioClip {
+                start: 3,
+                ..clip.clone()
+            },
             AudioClip {
                 looping: true,
-                ..clip
+                ..clip.clone()
             },
             AudioClip {
                 loop_span: span(1, 2),
-                ..clip
+                ..clip.clone()
             },
         ];
+        let marker = |frame, beat| crate::WarpMarker { frame, beat };
+        let warp = Warp {
+            enabled: false,
+            mode: crate::WarpMode::Beats,
+            markers: crate::WarpMarkers::new(vec![marker(0, 0.0), marker(1_000, 1.0)])
+                .expect("markers"),
+        };
+        edited.push(AudioClip {
+            warp: Some(warp.clone()),
+            ..clip.clone()
+        });
+        let off = AudioClip {
+            warp: Some(warp),
+            ..clip.clone()
+        };
+        let mut on = off.clone();
+        on.warp.as_mut().expect("warp").enabled = true;
+        seen |= off.differing(&on);
+        assert_eq!(seen.count_ones(), 1, "入れる・切るも、1 つの編集");
         edited.extend(ClipParam::ALL.map(|param| {
-            let mut edited = clip;
+            let mut edited = clip.clone();
             *edited.value_mut(param) = 1.5;
             edited
         }));

@@ -2,6 +2,8 @@ target/
 node_modules/
 dist/
 *.aoto
+# 保存のときの排他のファイル。
+.*.aoto.lock
 .DS_Store
 apps/desktop/src-tauri/gen/
 *.wav

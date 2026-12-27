@@ -101,6 +101,14 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
+  // ワープは、まだ画面からは送らない (src/cliOnly.ts)。マーカーを続けて動かすときのまとめ方は、画面を作るとき (#46 の B) に選ぶ。
+  clip_set_warp: "once",
+  clip_set_warp_tempo: "once",
+  clip_set_warp_bars: "once",
+  clip_scale_warp: "once",
+  warp_marker_add: "once",
+  warp_marker_move: "once",
+  warp_marker_remove: "once",
   follow_set_seed: "playback",
   // エンベロープの点: 矢印で続けて動かすと、同じ点のあいだはまとまる ({@link gestureTarget})。ドラッグ 1 回は、離したときの 1 つだけ
   // (src/logic/action.ts の `Alone`)。

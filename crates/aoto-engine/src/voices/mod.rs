@@ -95,12 +95,16 @@
 //! | kick・hat | 消音まで計算し続ける | -120 dB を下回ったら終わり (差は 1e-6 未満) |
 //! | 出力のごく小さい値 | 32-bit float の非正規化数も出す | 非正規化数になる値 (-758 dB 未満) は 0 |
 
+mod guide;
 pub(crate) mod kernel;
+mod map;
 mod pool;
 mod reel;
 mod sampler;
 mod source;
+mod stretch;
 
+pub(crate) use map::Lender;
 pub use pool::Pool;
 pub(crate) use pool::PLAYED;
 pub use reel::clip_slopes;

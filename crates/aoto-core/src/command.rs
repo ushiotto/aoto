@@ -17,6 +17,7 @@ use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
 use crate::transport::SongPosition;
+use crate::warp::{WarpError, WarpScale};
 
 /// `Command` を、組に分けて書く。できる `Command` は、組のない 1 つの enum (JSON も型も、組を知らない)。
 ///
@@ -315,6 +316,64 @@ commands! {
             param: ClipParam,
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
             value: f32,
+        },
+    }
+    Warping {
+        /// オーディオクリップの音を、曲のテンポに合わせて伸び縮みさせる (true) / もとの速さで鳴らす (false)。入れると、高さ (transpose と fine) を変えても
+        /// 長さは変わらない。入れる前に、もとのテンポを決める (clip-set-warp-tempo か clip-set-warp-bars。拍は、音から自動では見つけない)。切っても、マーカーは残る。
+        /// やり方は 1 つ (beats) で、ドラムとループに向く。長く伸びる和音には濁りがのり、低い和音や倍音の多いパッドでは、-20 dB ほどのざらつきが聞こえることがある。
+        /// 46 半音より高く移調すると、55 ms より詰まった打音のあいだは、無音になることがある
+        ClipSetWarp {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            enabled: bool,
+        },
+        /// オーディオクリップの、もとのテンポを BPM で決める。はじめて決めたときは、鳴らす区間の頭を拍 0 として、ワープを入れる。もう決めてあれば、
+        /// 最初のマーカーを動かさずに、ほかのマーカーの拍を同じ割合で伸び縮みさせる (入れるか切るかは、そのまま)
+        ClipSetWarpTempo {
+            track: TrackRef,
+            scene: ClipRef,
+            bpm: f64,
+        },
+        /// オーディオクリップの、もとのテンポを「鳴らす区間は、いまの拍子で bars 小節」から決める。マーカーの扱いは clip-set-warp-tempo と同じ。
+        /// クリップの長さは変わらない (変えるのは clip-set-length)
+        ClipSetWarpBars {
+            track: TrackRef,
+            scene: ClipRef,
+            bars: f64,
+        },
+        /// オーディオクリップの、もとのテンポを 2 倍 (double) か半分 (halve) にする (拍を倍・半分に読み違えたとき)
+        ClipScaleWarp {
+            track: TrackRef,
+            scene: ClipRef,
+            by: WarpScale,
+        },
+        /// ワープのマーカーを足す: 音の frame フレームめを、beat 拍めに合わせる。拍を省くと、いまそこに来ている拍 (進み方は変わらない)。
+        /// 拍は、音の中の拍で、クリップの頭 (clip-set-start) を動かしても変わらない
+        WarpMarkerAdd {
+            track: TrackRef,
+            scene: ClipRef,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            frame: u64,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            beat: Option<f64>,
+        },
+        /// ワープのマーカーを動かす。marker は番号 (1 始まり、音の中の順)。隣のマーカーは越えられず、ほかのマーカーは動かない
+        WarpMarkerMove {
+            track: TrackRef,
+            scene: ClipRef,
+            marker: usize,
+            #[cfg_attr(feature = "ts", ts(type = "number"))]
+            frame: u64,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            beat: f64,
+        },
+        /// ワープのマーカーを 1 つ消す。2 つより少なくはできない
+        WarpMarkerRemove {
+            track: TrackRef,
+            scene: ClipRef,
+            marker: usize,
         },
     }
     ClipPlaces {
@@ -691,6 +750,13 @@ impl Command {
             | Self::ClipSetLoop { .. }
             | Self::ClipSetLoopEnabled { .. }
             | Self::ClipSetSound { .. }
+            | Self::ClipSetWarp { .. }
+            | Self::ClipSetWarpTempo { .. }
+            | Self::ClipSetWarpBars { .. }
+            | Self::ClipScaleWarp { .. }
+            | Self::WarpMarkerAdd { .. }
+            | Self::WarpMarkerMove { .. }
+            | Self::WarpMarkerRemove { .. }
             | Self::ClipClear { .. }
             | Self::ClipMove { .. }
             | Self::ClipCopy { .. }
@@ -846,6 +912,9 @@ pub enum CommandError {
     /// オーディオクリップの値が通らない (範囲の外、数でない)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidClipParam(#[from] ClipParamError),
+    /// ワープが通らない (マーカーの順、数、テンポの範囲)。何も変えていない。
+    #[error("{0}")]
+    Warp(#[from] WarpError),
     /// エンベロープが通らない (動かせない値、点の順、数)。何も変えていない。
     #[error("{0}")]
     Envelope(#[from] EnvelopeError),

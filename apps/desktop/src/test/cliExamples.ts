@@ -4,6 +4,7 @@ import { PRESETS } from "./cliPresets";
 import { RECORDING } from "./cliRecording";
 import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
+import { WARP_EXAMPLES } from "./warpExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
 import type { AssetSource, Command, Request } from "../types";
 
@@ -229,4 +230,5 @@ export const GROUPED_EXAMPLES: Command[] = [
   ...CLIP_EXAMPLES,
   ...TRANSPORT_EXAMPLES,
   ...ENVELOPE_EXAMPLES,
+  ...WARP_EXAMPLES,
 ];

@@ -575,6 +575,47 @@ fn command_arguments(command: &Command) -> Vec<String> {
             param,
             value: to,
         } => ("clip-set-sound", vec![s(track), s(scene), s(param), s(to)]),
+        Command::ClipSetWarp {
+            track,
+            scene,
+            enabled,
+        } => ("clip-set-warp", vec![s(track), s(scene), s(enabled)]),
+        Command::ClipSetWarpTempo { track, scene, bpm } => {
+            ("clip-set-warp-tempo", vec![s(track), s(scene), s(bpm)])
+        }
+        Command::ClipSetWarpBars { track, scene, bars } => {
+            ("clip-set-warp-bars", vec![s(track), s(scene), s(bars)])
+        }
+        Command::ClipScaleWarp { track, scene, by } => {
+            ("clip-scale-warp", vec![s(track), s(scene), value(by)])
+        }
+        Command::WarpMarkerAdd {
+            track,
+            scene,
+            frame,
+            beat,
+        } => (
+            "warp-marker-add",
+            [s(track), s(scene), s(frame)]
+                .into_iter()
+                .chain(beat.iter().map(s))
+                .collect(),
+        ),
+        Command::WarpMarkerMove {
+            track,
+            scene,
+            marker,
+            frame,
+            beat,
+        } => (
+            "warp-marker-move",
+            vec![s(track), s(scene), s(marker), s(frame), s(beat)],
+        ),
+        Command::WarpMarkerRemove {
+            track,
+            scene,
+            marker,
+        } => ("warp-marker-remove", vec![s(track), s(scene), s(marker)]),
         Command::EnvelopeArm { armed } => ("envelope-arm", vec![s(armed)]),
         Command::EnvelopeResume { scope } => (
             "envelope-resume",
@@ -2509,6 +2550,62 @@ fn table() -> Vec<(Request, bool)> {
             scene: at,
             param: ClipParam::Transpose,
             value: 49.0,
+        }),
+        no(Command::ClipSetWarp {
+            track: loops,
+            scene: at,
+            enabled: true,
+        }),
+        // 鳴らす区間は 2 フレームしかない。
+        ok(Command::ClipSetWarpBars {
+            track: loops,
+            scene: at,
+            bars: 0.000_02,
+        }),
+        ok(Command::ClipSetWarpTempo {
+            track: loops,
+            scene: at,
+            bpm: 100.0,
+        }),
+        ok(Command::ClipScaleWarp {
+            track: loops,
+            scene: at,
+            by: aoto_core::WarpScale::Double,
+        }),
+        ok(Command::WarpMarkerAdd {
+            track: loops,
+            scene: at,
+            frame: 2,
+            beat: None,
+        }),
+        ok(Command::WarpMarkerMove {
+            track: loops,
+            scene: at,
+            marker: 1,
+            frame: 0,
+            beat: -0.000_1,
+        }),
+        no(Command::WarpMarkerMove {
+            track: loops,
+            scene: at,
+            marker: 1,
+            frame: 2,
+            beat: -0.000_1,
+        }),
+        ok(Command::WarpMarkerRemove {
+            track: loops,
+            scene: at,
+            marker: 2,
+        }),
+        no(Command::WarpMarkerRemove {
+            track: loops,
+            scene: at,
+            marker: 1,
+        }),
+        ok(Command::ClipSetWarp {
+            track: loops,
+            scene: at,
+            enabled: false,
         }),
         no(Command::NotesClear {
             track: loops,

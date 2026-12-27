@@ -144,6 +144,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_envelopes", enveloped()?),
         ("sampler_riff", sampled()?),
         ("audio_loops", looped()?),
+        ("audio_warped", warped()?),
     ])
 }
 
@@ -631,6 +632,86 @@ fn looped() -> Result<Session, BuildError> {
     commands.extend(place(3, 2, 0.4));
     commands.push(Command::SceneLaunch { scene: 1.into() });
     session(Session::default(), &commands)
+}
+
+/// テンポに合わせて伸び縮みするオーディオクリップ 3 本: 半分ほどに縮めてループで回し続けるもの、2 倍に伸ばして 1 オクターブ下げたもの、
+/// マーカーで拍を前後にずらして 7 半音上げたもの。サンプルは [`Sound`]。
+fn warped() -> Result<Session, BuildError> {
+    let mut commands = Sound::ALL
+        .map(|sound| Command::AssetAdd {
+            source: Box::new(sound.source()),
+        })
+        .to_vec();
+    commands.push(Command::SceneAdd {
+        name: "A".to_owned(),
+    });
+    let scene = || ClipRef::from(1);
+    for (track, asset, beats, bpm, semitones) in [
+        (1_usize, 1_usize, 4.0, 70.0, 0.0),
+        (2, 2, 4.0, 240.0, -12.0),
+        (3, 1, 2.0, 120.0, 7.0),
+    ] {
+        let track = track.into();
+        commands.extend([
+            Command::AudioTrackAdd {
+                name: "Warp".to_owned(),
+            },
+            Command::ClipSetAudio {
+                track,
+                scene: 1.into(),
+                asset: asset.into(),
+                name: None,
+            },
+            Command::ClipSetLength {
+                track,
+                scene: scene(),
+                beats,
+            },
+            Command::ClipSetWarpTempo {
+                track,
+                scene: scene(),
+                bpm,
+            },
+            Command::ClipSetSound {
+                track,
+                scene: scene(),
+                param: ClipParam::Transpose,
+                value: semitones,
+            },
+        ]);
+    }
+    commands.push(Command::ClipSetLoopEnabled {
+        track: 1.into(),
+        scene: scene(),
+        enabled: true,
+    });
+    for (frame, beat) in [(4_000, 0.25), (9_000, 0.75)] {
+        commands.push(Command::WarpMarkerAdd {
+            track: 3.into(),
+            scene: scene(),
+            frame,
+            beat: Some(beat),
+        });
+    }
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
+/// [`all_tracks_looping_audio`] のクリップを、どれも 2 倍に伸ばしたもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_warped_audio(semitones: f32) -> Result<Session, BuildError> {
+    let session = all_tracks_with_audio(semitones, true)?;
+    let warp = |track: usize| Command::ClipSetWarpTempo {
+        track: track.into(),
+        scene: ClipRef::from(1),
+        bpm: session.project().tempo * 2.0,
+    };
+    let mut commands: Vec<Command> = (1..=MAX_TRACKS).map(warp).collect();
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    self::session(session, &commands)
 }
 
 /// オーディオクリップでいちばん重い状態: 上限の数のトラックすべてで、ステレオのクリップが `semitones` だけ上げて、ループで鳴り続ける。

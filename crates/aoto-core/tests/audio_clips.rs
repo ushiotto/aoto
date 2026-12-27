@@ -68,7 +68,7 @@ fn clip(session: &Session) -> &Clip {
 }
 
 fn audio(session: &Session) -> AudioClip {
-    *clip(session).audio().expect("audio")
+    clip(session).audio().expect("audio").clone()
 }
 
 fn refused(session: &mut Session, command: &Command) -> CommandError {

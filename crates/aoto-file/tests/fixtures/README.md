@@ -52,6 +52,8 @@
 | `v22-envelopes.aoto` | 同じ `aoto` で `envelopes.sh` を実行。エンベロープが、いまのクリップにも、履歴 (置く・点を足す・動かす・消す・丸ごと消す、先のデバイス・センド・トラックごと消す。Undo・Redo の両方) にも入っている。版 22 より前には、この見本はない |
 | `v23-early.aoto` / `v23-history.aoto` / `v23-mixer.aoto` / `v23-transport.aoto` / `v23-devices.aoto` / `v23-launch.aoto` / `v23-assets.aoto` / `v23-routing.aoto` / `v23-follow.aoto` / `v23-sampler.aoto` / `v23-echoes.aoto` / `v23-dynamics.aoto` / `v23-mapping.aoto` / `v23-clips.aoto` / `v23-master.aoto` / `v23-moves.aoto` / `v23-notes.aoto` / `v23-arm.aoto` / `v23-envelopes.aoto` | 版 23 (トラックのストリップに、入力の音を聞くか `monitor` を足した) にした最初の `aoto` で、同じスクリプトを実行。版 22 の見本とは、版の番号と、どのストリップにも入る `"monitor": "off"` しか違わない (`tests/monitor.rs`) |
 | `v23-monitor.aoto` | 同じ `aoto` で `monitor.sh` を実行。入力の音を聞くことにしたオーディオトラックが、いまの状態にも、Undo と Redo (選ぶ・替える・やめる・トラックごと消す) にも入っている。版 23 より前には、この見本はない |
+| `v24-early.aoto` / `v24-history.aoto` / `v24-mixer.aoto` / `v24-transport.aoto` / `v24-devices.aoto` / `v24-launch.aoto` / `v24-assets.aoto` / `v24-routing.aoto` / `v24-follow.aoto` / `v24-sampler.aoto` / `v24-echoes.aoto` / `v24-dynamics.aoto` / `v24-mapping.aoto` / `v24-clips.aoto` / `v24-master.aoto` / `v24-moves.aoto` / `v24-notes.aoto` / `v24-arm.aoto` / `v24-envelopes.aoto` / `v24-monitor.aoto` | 版 24 (オーディオクリップがワープを持てる) にした最初の `aoto` で、同じスクリプトを実行。版 23 の見本とは、版の番号しか違わない (`tests/warp.rs`) |
+| `v24-warp.aoto` | 同じ `aoto` で `warp.sh` を実行。ワープが、いまのクリップにも、履歴 (もとのテンポを決める・小節から決める・倍と半分・マーカーを足す・動かす・消す・切る・トラックごと消す。Undo・Redo の両方) にも入っている。版 24 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。
@@ -86,5 +88,10 @@ AOTO=target/debug/aoto OUT=/tmp/v3-history.aoto sh crates/aoto-file/tests/fixtur
 
 ## 版を上げたとき
 
-新しい版の `aoto` で上のようにスクリプトを実行し、`vN-history.aoto` として足す (ほかの見本はそのまま残す)。
+新しい版の `aoto` で `make.sh` を実行し、その版の見本を全部足す (ほかの版の見本はそのまま残す)。作業は一時フォルダでするので、できあがったファイルのほかは残らない。
+
+```sh
+AOTO=target/debug/aoto sh crates/aoto-file/tests/fixtures/make.sh <N>
+```
+
 足し忘れると `every_version_has_a_fixture` が落ちる。手順の書き方は `src/migrations/mod.rs`。
