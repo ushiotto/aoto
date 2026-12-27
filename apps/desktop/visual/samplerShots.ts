@@ -36,7 +36,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     script: "demo",
     dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
     marker: 2,
-    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 9 },
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 8 },
   },
   {
     name: "clip-missing",

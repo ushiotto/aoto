@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl, type Control } from "./controls";
-import { openClip } from "./mapChain";
+import { controlSurvey, openClip } from "./mapChain";
 import { keyRows, type Gesture } from "./mapKeys";
 import { gesturesOf } from "./mapSession";
 import type { Survey } from "./mapParts";
@@ -74,4 +74,9 @@ const keySurvey = (state: Script): Survey => ({
   },
 });
 
-export const warpSurveys = (state: Script): Survey[] => [partSurvey(state), keySurvey(state)];
+export const warpSurveys = (state: Script): Survey[] => [
+  partSurvey(state),
+  // くり返さないクリップだけにある。
+  controlSurvey("clip-fade-out", openClip(state, "map_clips_warped", false), ".wave-handle.fade-out", 1),
+  keySurvey(state),
+];

@@ -593,7 +593,7 @@ fn clips_and(
     sounding(files, &commands, fate, budget)
 }
 
-/// [`clips`] の先頭のクリップの区間を 1 小節とし、くり返しをやめて、途中にマーカーを 1 つ足したもの。前半は速く、後半は遅い。
+/// [`clips`] の先頭のクリップの区間を 1 小節とし、くり返しをやめて、途中にマーカーを 1 つ、終わりにフェードを足したもの。前半は速く、後半は遅い。
 fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
     let at = Session::demo().project().tracks.len() + 1;
     let (track_ref, scene) = (at.into(), 1.into());
@@ -613,6 +613,12 @@ fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
             scene,
             frame: 42_000,
             beat: Some(2.0),
+        },
+        Command::ClipSetSound {
+            track: track_ref,
+            scene,
+            param: ClipParam::FadeOutMs,
+            value: 300.0,
         },
     ];
     clips_and(track, clip, files, (Fate::Kept, budget), &more)
