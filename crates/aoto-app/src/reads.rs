@@ -25,16 +25,15 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_file::assets::Task;
 use aoto_file::sounds::SoundHome;
-use aoto_file::Progress;
+use aoto_file::{Heard, Progress};
 use aoto_ipc::{Job, JobId, JobKind, JobState, Request, SoundReport, SoundSeen, View};
 
-use crate::answering::{heard, Answering};
+use crate::answering::Answering;
 use crate::jobs::{shown, Disk, Stopped};
 use crate::{looked, sounds, App, AssetWork, Begun, Error};
 
@@ -59,8 +58,6 @@ pub trait Reader: Send {
 pub struct Read {
     id: JobId,
     files: Disk,
-    /// `files` で終わった読み書きの数。
-    answers: Arc<AtomicU64>,
     progress: Arc<Progress>,
     home: SoundHome,
     path: PathBuf,
@@ -117,8 +114,8 @@ struct Asked {
 /// スレッドが、いま読んでいるもの。
 struct Reading {
     id: JobId,
-    /// 終わった読み書きの数と、それを見ていて分かったこと。
-    answers: Arc<AtomicU64>,
+    progress: Arc<Progress>,
+    /// `progress` を見ていて分かったこと。
     answering: Answering,
     /// もう答えたなら、その答え。返ってきたものは捨てる。
     answered: Option<Arc<Error>>,
@@ -143,8 +140,7 @@ impl Reads {
     /// 時刻 `now` に、読み込みを見る。
     fn watch(&mut self, now: Duration) {
         if let Some(reading) = &mut self.reading {
-            let answers = reading.answers.load(Ordering::SeqCst);
-            reading.answering.look(now, answers);
+            reading.answering.look(now, reading.progress.answers());
         }
     }
 
@@ -158,7 +154,7 @@ impl Reads {
         };
         let reading = Reading {
             id: read.id,
-            answers: Arc::clone(&read.answers),
+            progress: Arc::clone(&read.progress),
             answering: Answering::default(),
             answered: None,
         };
@@ -201,11 +197,12 @@ impl App {
         }
         let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
-        let (files, answers) = heard(Arc::clone(&self.files));
         let read = Read {
             id,
-            files,
-            answers,
+            files: Arc::new(Heard {
+                files: Arc::clone(&self.files),
+                progress: Arc::clone(&progress),
+            }),
             progress: Arc::clone(&progress),
             home,
             path: path.to_owned(),

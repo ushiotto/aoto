@@ -1,89 +1,17 @@
 //! ディスクが答えているか。
 //!
-//! 「答えた」は、頼んだ読み書きが 1 つ終わること。失敗して終わるのも、答え。どの読み書きも [`Disk`] を通るので、ヘッダーも、控えも、
-//! 索引も、同じに数える ([`Heard`])。
+//! 「答えた」は、頼んだ読み書きが 1 つ終わること。失敗して終わるのも、答え。数えるのは [`aoto_file::Progress::answers`]。
 //!
 //! 「答えない」は、[`STUCK_AFTER`] のあいだ見ていて、1 つも終わらないこと ([`Answering`])。見ていなかった時間 (スリープ、遅れた見回り) は
 //! 数えない。1 度そうみなしたら、あとから何かが届いても、その読み込みのあいだは変えない: 届いたのが最後の 1 つかもしれない。
 
-use std::ffi::OsStr;
-use std::fs::File;
-use std::io::Result;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
-
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Files, Replace};
-
-use crate::jobs::Disk;
+use std::time::Duration;
 
 /// 頼んだ読み書きが 1 つも終わらないまま、これだけたったら、ディスクが答えないとみなす。
 pub const STUCK_AFTER: Duration = Duration::from_secs(5);
 
 /// 見回りの間がこれより空いたら、そのあいだは見ていなかったことにする。
 const LONGEST_STEP: Duration = Duration::from_millis(500);
-
-/// 終わった読み書きを数えるディスク。
-struct Heard {
-    files: Disk,
-    answers: Arc<AtomicU64>,
-}
-
-/// `files` と同じことをして、終わった読み書きを数えるディスクと、その数。
-pub(crate) fn heard(files: Disk) -> (Disk, Arc<AtomicU64>) {
-    let answers = Arc::default();
-    let heard = Heard {
-        files,
-        answers: Arc::clone(&answers),
-    };
-    (Arc::new(heard), answers)
-}
-
-impl Heard {
-    fn answered<T>(&self, answer: Result<T>) -> Result<T> {
-        self.answers.fetch_add(1, Ordering::SeqCst);
-        answer
-    }
-}
-
-impl Files for Heard {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> Result<File> {
-        self.answered(self.files.create(dir, name, mode))
-    }
-
-    fn read(&self, file: &mut File, buffer: &mut [u8]) -> Result<usize> {
-        self.answered(self.files.read(file, buffer))
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> Result<()> {
-        self.answered(self.files.write(file, bytes))
-    }
-
-    fn sync(&self, file: &File) -> Result<()> {
-        self.answered(self.files.sync(file))
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> Result<()> {
-        self.answered(self.files.rename(dir, from, to, replace))
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> Result<()> {
-        self.answered(self.files.sync_dir(dir))
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> Result<()> {
-        self.answered(self.files.relocate(from, name, to, new))
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> Result<()> {
-        self.answered(self.files.unlink(dir, name, permit))
-    }
-
-    fn now(&self) -> SystemTime {
-        self.files.now()
-    }
-}
 
 /// 1 つの読み込みを見ていて分かったこと。
 #[derive(Debug, Default)]

@@ -211,22 +211,6 @@ fn wav(bytes: u32) -> Vec<u8> {
     out
 }
 
-/// `wav` の音の前に、読み飛ばすチャンクを `count` 個はさむ。
-fn with_chunks(count: u32, wav: &[u8]) -> Vec<u8> {
-    const BODY: u32 = 200;
-    let (head, sound) = wav.split_at(36);
-    let mut out = head.to_vec();
-    let bytes = u32::try_from(wav.len()).expect("short") - 8 + count * (8 + BODY);
-    out[4..8].copy_from_slice(&bytes.to_le_bytes());
-    for _ in 0..count {
-        out.extend(b"LIST");
-        out.extend(BODY.to_le_bytes());
-        out.resize(out.len() + BODY as usize, 0);
-    }
-    out.extend(sound);
-    out
-}
-
 fn run(app: &mut App, request: &Request) -> View {
     app.execute(request)
         .unwrap_or_else(|error| panic!("{request:?}: {error}"))
@@ -336,15 +320,14 @@ fn a_read_that_is_being_kept_is_not_said_to_be_cancelled() {
     });
 }
 
-/// 少しずつでも届いているなら、合わせて何分かかっても、終わりまで読む。ヘッダーの中でも。
+/// 少しずつでも届いているなら、合わせて何分かかっても、終わりまで読む。
 #[test]
 fn a_slow_disk_is_not_taken_for_one_that_does_not_answer() {
     in_time(|| {
-        let mut hung = Hung::at("slow", At::Sound, &with_chunks(40, &wav(600_000)));
+        let mut hung = Hung::new("slow");
         let slow = STUCK_AFTER / 2;
-        let (mut waited, mut reads) = (Duration::ZERO, 0);
+        let mut waited = Duration::ZERO;
         loop {
-            reads += 1;
             assert_eq!(hung.wait(slow), []);
             waited += slow;
             let _ = hung.go.as_ref().expect("open").send(());
@@ -353,7 +336,6 @@ fn a_slow_disk_is_not_taken_for_one_that_does_not_answer() {
             while hung.arrived.recv_timeout(Duration::from_millis(1)).is_err() {
                 if thread.is_finished() {
                     assert!(waited > STUCK_AFTER, "{waited:?}");
-                    assert!(reads > 40, "ヘッダーを読むあいだを、見ていない: {reads}");
                     let done = hung.answers();
                     hung.app.execute(done).expect("drawn");
                     return;

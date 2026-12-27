@@ -692,24 +692,28 @@ fn inspect(file: impl Read + Seek, path: &Path) -> Result<Facts, FileError> {
     })
 }
 
-/// `task` のファイルシステムを通して読む `file`。ヘッダーを読むあいだも、読んだことが伝わり、やめると言われたら止まる。
-struct Through<'a, F> {
-    task: &'a Task<'a, F>,
+/// ヘッダーを読むあいだも、読み終えたことを伝え、やめると言われたら止まる `file`。
+struct Header<'a> {
+    progress: &'a Progress,
     file: &'a File,
 }
 
-impl<F: Files> Read for Through<'_, F> {
+impl Read for Header<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if self.task.progress.is_cancelled() {
+        if self.progress.is_cancelled() {
             return Err(std::io::Error::other("cancelled"));
         }
-        self.task.files.read(&mut self.file.try_clone()?, buffer)
+        let mut file = self.file;
+        let read = file.read(buffer);
+        self.progress.answer();
+        read
     }
 }
 
-impl<F> Seek for Through<'_, F> {
+impl Seek for Header<'_> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        self.file.seek(to)
+        let mut file = self.file;
+        file.seek(to)
     }
 }
 
@@ -727,26 +731,26 @@ pub(crate) struct Original {
 }
 
 impl Original {
-    fn open<F: Files>(task: &Task<'_, F>, path: &Path) -> Result<Self, FileError> {
+    fn open(progress: &Progress, path: &Path) -> Result<Self, FileError> {
         let file = crate::dir::open_to_read(path).map_err(FileError::io(path))?;
         let found = file.metadata().map_err(FileError::io(path))?;
-        Self::of_file(task, file, found, path)
+        Self::of_file(progress, file, found, path)
     }
 
     /// 索引で見つけた音。写す・読むのは、開いて、しるしと比べたファイルそのもの。
-    pub(crate) fn listed<F: Files>(
-        task: &Task<'_, F>,
+    pub(crate) fn listed(
+        progress: &Progress,
         path: &Path,
         seen: &Token,
     ) -> Result<Self, FileError> {
         let (file, found) = open_listed(path, seen)?;
-        Self::of_file(task, file, found, path)
+        Self::of_file(progress, file, found, path)
     }
 
     /// 開いてある `file` と、そのとき見た `found`。写し終えたあとで、この `found` のままかを確かめる
     /// ([`Original::is_untouched`]) ので、ここで見直さない。`path` は、断るときに言う場所。
-    fn of_file<F: Files>(
-        task: &Task<'_, F>,
+    fn of_file(
+        progress: &Progress,
         file: File,
         found: Metadata,
         path: &Path,
@@ -764,7 +768,13 @@ impl Original {
             }
             .into());
         }
-        let facts = inspect(Through { task, file: &file }, path)?;
+        let facts = inspect(
+            Header {
+                progress,
+                file: &file,
+            },
+            path,
+        )?;
         let length = found.len();
         let original = Self {
             file,
@@ -1440,8 +1450,8 @@ pub fn prepare_import<F: Files>(
     seen: Option<&Token>,
 ) -> Result<(AssetSource, Ready<F>), FileError> {
     let original = match seen {
-        Some(seen) => Original::listed(&task, path, seen)?,
-        None => Original::open(&task, path)?,
+        Some(seen) => Original::listed(task.progress, path, seen)?,
+        None => Original::open(task.progress, path)?,
     };
     let (content, ready) = copied(task, folder, held, &original, |_| Ok(Wrong::Refuse))?;
     Ok((original.source(content)?, ready))
@@ -1534,7 +1544,7 @@ pub(crate) fn copy_and_judge<F: Files>(
     };
     let stamp = Stamp::of(&found);
     let mut judge = |verdict| *judged = Some(Judged { stamp, verdict });
-    let original = Original::of_file(&task, file, found, &shown).inspect_err(|error| {
+    let original = Original::of_file(task.progress, file, found, &shown).inspect_err(|error| {
         if let FileError::Asset(
             AssetError::Broken { .. }
             | AssetError::Unsupported { .. }
@@ -1612,7 +1622,7 @@ pub fn prepare_locate<F: Files>(
     wanted: &Identity,
     replace: bool,
 ) -> Result<(Located, Ready<F>), FileError> {
-    let original = Original::open(&task, path)?;
+    let original = Original::open(task.progress, path)?;
     let accept = |found: &Identity| {
         if found == wanted || replace {
             return Ok(Wrong::SetAside);
@@ -2241,12 +2251,7 @@ mod tests {
         let file = File::open(&path).expect("open");
         let compared = file.metadata().expect("look");
         std::fs::write(&path, wav(96)).expect("rewrite");
-        let task = Task {
-            files: crate::Disk,
-            wait: crate::LOCK_WAIT,
-            progress: &Progress::default(),
-        };
-        let untouched = Original::of_file(&task, file, compared, &path)
+        let untouched = Original::of_file(&Progress::default(), file, compared, &path)
             .is_ok_and(|it| it.is_untouched().expect("look"));
         std::fs::remove_dir_all(&dir).expect("remove");
         assert!(!untouched, "書き換えられたあとの見た目を、もとにした");
