@@ -80,13 +80,16 @@ const leftText = ({
 /** アプリがしたことの言葉。1 つめが、したこと。続くのは、知っておくこと。`changed` は、文書が変わったか。 */
 export function doneTexts(done: PresetDone, changed = true): string[] {
   switch (done.did) {
-    case "saved":
+    case "saved": {
+      const { lfo_targets_left_out: left = 0 } = done;
       return [
         `「${shownName(done.name)}」を保存しました`,
         ...(done.key_left_out ? ["コンプレッサーの鍵 (ほかのトラック) は、入れていません"] : []),
+        ...(left > 0 ? [`LFO が動かす先のうち ${left} 個は、入れていません`] : []),
       ];
+    }
     case "loaded": {
-      const { envelopes_removed: envelopes = 0 } = done;
+      const { envelopes_removed: envelopes = 0, lfo_targets_removed: pulls = 0 } = done;
       const name = shownName(done.name);
       return [
         changed
@@ -95,6 +98,7 @@ export function doneTexts(done: PresetDone, changed = true): string[] {
         ...(envelopes > 0
           ? [`入れ替わったデバイスを動かすエンベロープが ${envelopes} 本、クリップから消えました (Undo で戻ります)`]
           : []),
+        ...(pulls > 0 ? [`入れ替わったデバイスの値 ${pulls} 個を、LFO が動かさなくなりました (Undo で戻ります)`] : []),
         ...(done.key_left_out ? ["コンプレッサーの鍵は入っていません。要るなら、選び直してください"] : []),
       ];
     }

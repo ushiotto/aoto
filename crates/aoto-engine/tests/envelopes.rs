@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, LaunchQuantize, MixParam,
-    ParamId, ParamValue, PointShape, Range, Session, SongPosition,
+    Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, LaunchQuantize, LfoShape,
+    MixParam, ParamId, ParamValue, PointShape, Range, Session, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{render_offline, Engine};
@@ -148,6 +148,85 @@ fn band() -> Session {
     s
 }
 
+/// [`band`] の同じ値と、書いていない値を、LFO でも揺らしたもの: 拍のものと Hz のもの、跳ぶ形とつながる形、リターンとグループも。
+fn swaying_band() -> Session {
+    type Own = (
+        usize,
+        LfoShape,
+        &'static str,
+        &'static [(&'static str, f32)],
+    );
+    let mut s = band();
+    let lfos: [Own; 6] = [
+        (
+            1,
+            LfoShape::Triangle,
+            "0.5",
+            &[
+                ("device_param/4/cutoff_hz", 0.3),
+                ("track_mix/volume_db", -0.1),
+                ("send_level/3", 0.2),
+            ],
+        ),
+        (
+            1,
+            LfoShape::SampleHold,
+            "7hz",
+            &[
+                ("device_param/7/lim_ceiling_db", 0.2),
+                ("track_mix/pan", 0.6),
+                ("device_param/2/drive_db", 0.4),
+            ],
+        ),
+        (
+            2,
+            LfoShape::Square,
+            "0.25",
+            &[("device_param/4/cutoff_hz", -0.3), ("track_mix/pan", 1.0)],
+        ),
+        (
+            2,
+            LfoShape::Sine,
+            "11hz",
+            &[
+                ("track_mix/volume_db", 0.05),
+                ("device_param/2/drive_db", 0.3),
+            ],
+        ),
+        (
+            3,
+            LfoShape::SawDown,
+            "0.375",
+            &[
+                ("track_mix/volume_db", -0.1),
+                ("device_param/1/delay_feedback", 0.2),
+            ],
+        ),
+        (4, LfoShape::SawUp, "3hz", &[("track_mix/pan", 0.5)]),
+    ];
+    let mut counts = [0usize; 5];
+    for (track, shape, rate, targets) in lfos {
+        counts[track] += 1;
+        let rate = rate.parse().unwrap();
+        let lfo = counts[track].into();
+        let track = track.into();
+        run(&mut s, &[Command::LfoAdd { track, shape, rate }]);
+        for (target, depth) in targets {
+            let (target, depth) = (target.parse().unwrap(), *depth);
+            run(
+                &mut s,
+                &[Command::LfoSetDepth {
+                    track,
+                    lfo,
+                    target,
+                    depth,
+                }],
+            );
+        }
+    }
+    s
+}
+
 fn plan_at(session: &Session, rate: u32) -> RenderPlan {
     let (project, runtime) = (session.project(), session.runtime());
     RenderPlan::new(Generation::FIRST, project, runtime, rate)
@@ -231,6 +310,15 @@ fn deed() -> impl Strategy<Value = Command> {
             target: "send_level/3".parse().unwrap(),
         }),
         1 => Just(Command::Undo),
+        2 => (1usize..3, 1usize..3, prop_oneof![Just("0.25"), Just("1"), Just("0.7hz"), Just("20hz")])
+            .prop_map(|(track, lfo, rate)| Command::LfoSetRate { track: track.into(), lfo: lfo.into(), rate: rate.parse().unwrap() }),
+        2 => (1usize..3, 1usize..3, -1.0f32..1.0).prop_map(|(track, lfo, depth)| Command::LfoSetDepth {
+            track: track.into(),
+            lfo: lfo.into(),
+            target: "device_param/4/cutoff_hz".parse().unwrap(),
+            depth,
+        }),
+        1 => (1usize..3).prop_map(|track| Command::LfoRemove { track: track.into(), lfo: 1.into() }),
         // 鍵の出どころが替わると、コンプレッサーの待つ長さが変わる。
         2 => (2usize..7, any::<bool>()).prop_map(|(device, on)| Command::DeviceSetKey {
             track: 1.into(),
@@ -265,13 +353,14 @@ proptest! {
     /// 鳴っているあいだに何をしても、ブロックの切り方と、中身が同じ計画への取り替えでは、1 ビットも変わらない。
     #[test]
     fn the_output_does_not_depend_on_blocks_or_on_equal_plans(
+        sways: bool,
         deeds in prop::collection::vec((0usize..12_000, deed()), 0..10),
         cuts in prop::collection::vec(1usize..700, 1..30),
     ) {
         const FRAMES: usize = 14_000;
         let mut deeds = deeds;
         deeds.sort_by_key(|(at, _)| *at);
-        let mut session = band();
+        let mut session = if sways { swaying_band() } else { band() };
         let mut script = vec![(0, session.clone())];
         for (at, deed) in &deeds {
             // 並びが変わって当たらなくなったものは、飛ばす。
@@ -310,10 +399,11 @@ proptest! {
     /// どの値も、書いた拍の音に効く。
     #[test]
     fn values_act_on_the_sound_of_their_beat_on_every_path(
+        sways: bool,
         late in prop::collection::vec((1usize..4, 0usize..5), 1..6),
     ) {
         const FRAMES: usize = 20_000;
-        let plain = band();
+        let plain = if sways { swaying_band() } else { band() };
         let mut delayed = plain.clone();
         for (track, at) in late {
             let first = if track == 3 { 1 } else { 2 };
@@ -339,6 +429,113 @@ proptest! {
         for (at, (a, b)) in plain.iter().zip(&delayed[shift * 2..]).enumerate() {
             prop_assert!((a - b).abs() < 1e-5, "frame {}: {a} {b} (shift {shift})", at / 2);
         }
+    }
+}
+
+/// リターンとグループのデバイスの値も、入ってくる音の拍のもの: 前のトラックが遅れても、1 ビットも変わらない。
+#[test]
+fn an_lfo_behind_other_tracks_reads_the_beat_of_the_sound_that_arrives() {
+    let mut plain = swaying_band();
+    let track = 4.into();
+    run(
+        &mut plain,
+        &[
+            insert(4, 1, DeviceKind::Drive),
+            Command::TrackSetOutput {
+                track: 1.into(),
+                group: Some(4.into()),
+            },
+            Command::LfoSetDepth {
+                track,
+                lfo: 1.into(),
+                target: "device_param/1/drive_db".parse().unwrap(),
+                depth: 0.5,
+            },
+        ],
+    );
+    let mut delayed = plain.clone();
+    run(
+        &mut delayed,
+        &[
+            insert(1, 2, DeviceKind::Saturator),
+            Command::DeviceSetBypass {
+                track: 1.into(),
+                device: 2.into(),
+                bypassed: true,
+            },
+        ],
+    );
+    let shift = (plan(&delayed).latency_frames() - plan(&plain).latency_frames()) as usize;
+    assert!(shift > 0);
+    let (plain, delayed) = (play(&plain, 24_000), play(&delayed, 24_000));
+    let heard = &plain[..(24_000 - shift) * 2];
+    let same = bits(heard) == bits(&delayed[shift * 2..]);
+    assert!(same, "shift {shift}");
+}
+
+/// 鳴っている途中でリターンに挿したデバイスも、鳴っている途中に音の来はじめた、空だったリターンとグループのデバイスも、はじめから、入ってくる音の
+/// 拍を読む。
+#[test]
+fn a_bus_that_begins_to_sound_midway_reads_the_beat_of_the_sound_at_once() {
+    let sways = |track: usize| Command::LfoSetDepth {
+        track: track.into(),
+        lfo: 1.into(),
+        target: "device_param/1/drive_db".parse().unwrap(),
+        depth: 0.5,
+    };
+    let mut plain = swaying_band();
+    for (track, bus) in [
+        (5usize, Command::ReturnAdd { name: "q".into() }),
+        (6, Command::GroupAdd { name: "h".into() }),
+    ] {
+        let lfo = Command::LfoAdd {
+            track: track.into(),
+            shape: LfoShape::Triangle,
+            rate: "0.0625".parse().unwrap(),
+        };
+        let device = insert(track, 1, DeviceKind::Drive);
+        run(&mut plain, &[bus, device, lfo, sways(track)]);
+    }
+    let mut delayed = plain.clone();
+    run(
+        &mut delayed,
+        &[
+            insert(1, 2, DeviceKind::Saturator),
+            Command::DeviceSetBypass {
+                track: 1.into(),
+                device: 2.into(),
+                bypassed: true,
+            },
+        ],
+    );
+    let shift = (plan(&delayed).latency_frames() - plan(&plain).latency_frames()) as usize;
+    assert!(shift > 0);
+    let inserted = [insert(3, 1, DeviceKind::Drive), sways(3)];
+    let opened = [Command::SendSet {
+        track: 1.into(),
+        to: 5.into(),
+        level_db: 0.0,
+    }];
+    let routed = [Command::TrackSetOutput {
+        track: 1.into(),
+        group: Some(6.into()),
+    }];
+    for midway in [&inserted[..], &opened[..], &routed[..]] {
+        let heard = |s: &Session, before: usize| {
+            let mut s = s.clone();
+            let mut engine = Engine::new(SR);
+            let mut out = vec![0.0; before * 2 + 24_000];
+            let (first, rest) = out.split_at_mut(before * 2);
+            engine.render(&plan(&s), first);
+            run(&mut s, midway);
+            engine.render(&plan(&s), rest);
+            out
+        };
+        let (plain, delayed) = (heard(&plain, 9_000), heard(&delayed, 9_000 + shift));
+        let pairs = plain.iter().zip(&delayed[shift * 2..]);
+        let worst = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        // 道をつなぎ替えると、混ぜる順の丸めだけが違う (LFO がなくても)。
+        assert!(worst < 5e-9, "{midway:?}: {worst} (shift {shift})");
     }
 }
 

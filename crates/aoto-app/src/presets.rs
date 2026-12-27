@@ -8,20 +8,21 @@
 //! プリセットのための [`Command`] はない。当てる編集は、抜く・挿す・設定するの並びで、1 つのまとまりとして実行する:
 //! 位置・数の上限・役割の決まりはどれもそのまま効き、1 つでも通らなければ何も変わらず、Undo 1 回で ID まで戻る。
 //! 抜けたデバイスを指していた MIDI の割り当ては `device_remove` が一緒に外し、Undo が一緒に戻す。
+//! 抜けたデバイスを指していた LFO の先も同じ。チェーンごと当てるときは、それで先のなくなった LFO も消し、プリセットの LFO を足す。
 //! 音源は抜き挿しできない (トラックにいつも 1 つある) ので、設定だけを変える。だから、音源への割り当ては残る。
 
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetId, AssetSource, ChainError, ChainPart, Command, CommandError, Device, DeviceId,
-    DeviceRef, DeviceSettings, Host, HostRef, Instrument, ParamId, ParamValue, Project, TrackId,
-    TrackRef, TrackRole,
+    AssetId, AssetSource, Automated, ChainError, ChainPart, Command, CommandError, Device,
+    DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef, Instrument, Lfo, LfoRef,
+    ParamId, ParamValue, Project, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
-use aoto_file::presets::{Preset, PresetDevice, PresetError};
+use aoto_file::presets::{Preset, PresetDevice, PresetError, PresetLfo, PresetPull};
 use aoto_file::Verdict;
 use aoto_ipc::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
@@ -48,6 +49,8 @@ pub enum Misfit {
     InstrumentIsFixed,
     #[error("it goes to another part of the chain (note devices come before the instrument, effects after it), so it cannot take the place of that device")]
     OtherPart,
+    #[error("it has an LFO, and the master has no place for one")]
+    NoLfoHere,
     #[error(transparent)]
     Refused(CommandError),
 }
@@ -58,6 +61,8 @@ pub(crate) enum Act {
     Save {
         name: PresetName,
         preset: Box<Preset>,
+        /// 入れなかった、LFO の先の数。
+        left_out: usize,
         overwrite: Option<Seen>,
         /// 音のもと。音のないプリセットなら `None` (プロジェクトのフォルダには触らない)。
         from: Option<AssetsOf>,
@@ -99,6 +104,7 @@ impl Act {
             Self::Save {
                 name,
                 preset,
+                left_out,
                 overwrite,
                 from,
             } => {
@@ -107,6 +113,7 @@ impl Act {
                 PresetDone::Saved {
                     name: name.as_str().to_owned(),
                     key_left_out: key_left_out(&preset),
+                    lfo_targets_left_out: u32::try_from(left_out).unwrap_or(u32::MAX),
                 }
             }
             Self::Rename { from, seen, to } => {
@@ -233,7 +240,7 @@ fn entry(entry: Entry) -> PresetEntry {
         name: entry.name,
         seen: entry.seen.map(|seen| PresetSeen(seen.as_str().to_owned())),
         state,
-        chain: matches!(preset, Some(Preset::Chain(_))),
+        chain: matches!(preset, Some(Preset::Chain { .. })),
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
         sound_checked: match entry.sound {
@@ -249,14 +256,25 @@ fn entry(entry: Entry) -> PresetEntry {
     }
 }
 
-/// `preset` を、音源のある (`plays`) チェーンに当てられない理由。`replaces` は、置き換えるデバイスの部分。
+/// チェーンの持ち主に、何の置き場があるか。
+#[derive(Clone, Copy)]
+struct Place {
+    /// 音源。
+    plays: bool,
+    /// LFO。トラックにはどれにもある。
+    sways: bool,
+}
+
+/// `preset` を、`place` のチェーンに当てられない理由。`replaces` は、置き換えるデバイスの部分。
 /// 中身だけで決まるもの: 読み込み ([`edits`]) も、並べる答え ([`misfits`]) も、これに尋ねる。
-fn misfit(preset: &Preset, plays: bool, replaces: Option<ChainPart>) -> Option<Misfit> {
+fn misfit(preset: &Preset, place: Place, replaces: Option<ChainPart>) -> Option<Misfit> {
+    let Place { plays, sways } = place;
     let own = match preset {
-        Preset::Chain(_) => {
+        Preset::Chain { .. } => {
             return match (plays, preset.plays()) {
                 (false, true) => Some(Misfit::NoInstrumentHere),
                 (true, false) => Some(Misfit::NeedsInstrument),
+                _ if !sways && !preset.lfos().is_empty() => Some(Misfit::NoLfoHere),
                 _ => replaces.map(|_| Misfit::WholeChain),
             }
         }
@@ -297,13 +315,15 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
         (PresetHost::Group, TrackRole::Group.has_instrument()),
         (PresetHost::Master, false),
     ] {
-        match misfit(preset, plays, None) {
+        let sways = host != PresetHost::Master;
+        let place = Place { plays, sways };
+        match misfit(preset, place, None) {
             Some(why) => add(why, Some(host), None),
-            None => fitting = fitting.or(Some(plays)),
+            None => fitting = fitting.or(Some(place)),
         }
     }
     for part in [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio] {
-        if let Some(why) = fitting.and_then(|plays| misfit(preset, plays, Some(part))) {
+        if let Some(why) = fitting.and_then(|place| misfit(preset, place, Some(part))) {
             add(why, None, Some(part));
         }
     }
@@ -314,6 +334,50 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
 pub(crate) fn envelopes(project: &Project) -> usize {
     let clips = project.tracks.iter().flat_map(|track| &track.clips);
     clips.flatten().map(|clip| clip.envelopes.len()).sum()
+}
+
+/// LFO が動かす先の数。
+pub(crate) fn pulls(project: &Project) -> usize {
+    let lfos = project.tracks.iter().flat_map(|track| &track.lfos);
+    lfos.map(|lfo| lfo.targets.len()).sum()
+}
+
+/// チェーンの持ち主の LFO。マスターにはない。
+fn lfos(project: &Project, host: Host<TrackId>) -> &[Lfo] {
+    let Host::Track(id) = host else { return &[] };
+    let track = project.tracks.iter().find(|own| own.id == id);
+    track.map_or(&[], |track| &track.lfos)
+}
+
+/// LFO の先のデバイス。デバイスの値でなければ `None`。
+const fn device_of(target: Automated) -> Option<DeviceId> {
+    match target {
+        Automated::DeviceParam { device, .. } => Some(device),
+        Automated::TrackMix { .. } | Automated::SendLevel { .. } => None,
+    }
+}
+
+/// `lfo` のうち、`devices` を動かすところ。1 つもなければ `None`。
+fn carried(lfo: &Lfo, devices: &[Device]) -> Option<PresetLfo> {
+    let targets = lfo.targets.iter().filter_map(|own| {
+        let Automated::DeviceParam { device, param } = own.target else {
+            return None;
+        };
+        let place = devices.iter().position(|own| own.id == device)?;
+        Some(PresetPull {
+            device: place + 1,
+            param,
+            depth: own.depth,
+        })
+    });
+    let targets: Vec<PresetPull> = targets.collect();
+    (!targets.is_empty()).then_some(PresetLfo {
+        shape: lfo.shape,
+        rate: lfo.rate,
+        phase: lfo.phase,
+        seed: lfo.seed,
+        targets,
+    })
 }
 
 /// チェーンの持ち主と、いまのデバイス。
@@ -351,22 +415,32 @@ fn device_in(
     })
 }
 
-/// チェーン `host` (か、その中の `device` 1 つ) の、いまの設定。
+/// チェーン `host` (か、その中の `device` 1 つ) の、いまの設定と、入れなかった LFO の先の数。
 pub(crate) fn snapshot(
     project: &Project,
     host: HostRef,
     device: Option<DeviceRef>,
-) -> Result<Preset, CommandError> {
-    let (_, devices) = chain(project, host)?;
+) -> Result<(Preset, usize), CommandError> {
+    let (owner, devices) = chain(project, host)?;
+    let lfos = lfos(project, owner);
     let own = |device: &Device| {
         let sample = device.settings.sample();
         let asset = sample.and_then(|id| project.assets.iter().find(|asset| asset.id == id));
         PresetDevice::of(device, asset.map(|asset| asset.source.clone()))
     };
-    Ok(match device {
-        Some(device) => Preset::Device(Box::new(own(device_in(host, devices, device)?))),
-        None => Preset::Chain(devices.iter().map(own).collect()),
-    })
+    if let Some(device) = device {
+        let device = device_in(host, devices, device)?;
+        let targets = lfos.iter().flat_map(|lfo| &lfo.targets);
+        let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
+        return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
+    }
+    let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
+    let carried: Vec<_> = carried.collect();
+    let kept: usize = carried.iter().map(|lfo| lfo.targets.len()).sum();
+    let all: usize = lfos.iter().map(|lfo| lfo.targets.len()).sum();
+    let devices = devices.iter().map(own).collect();
+    let lfos = carried;
+    Ok((Preset::Chain { devices, lfos }, all - kept))
 }
 
 /// どこに当てるか。頼まれたときに決まる: 番号は、そのときのチェーンのもの。
@@ -376,6 +450,7 @@ pub(crate) struct Spot {
     /// 頼まれたときのチェーン。並びが変わったら ([`Spot::overtaken`])、置き換えるものの設定が変わったら
     /// ([`Spot::overwrites_an_edit`])、当てない。
     chain: Vec<Device>,
+    lfos: Vec<Lfo>,
     position: Option<usize>,
     replaces: Option<DeviceId>,
 }
@@ -392,6 +467,7 @@ impl Spot {
         Ok(Self {
             host: track,
             chain: devices.to_vec(),
+            lfos: lfos(project, track).to_vec(),
             position,
             replaces: replaces.transpose()?.map(|own| own.id),
         })
@@ -408,15 +484,31 @@ impl Spot {
     /// `preset` を当てると、頼まれたあとの編集を消すことになるか。置き換えないデバイスの変更は、数えない。
     pub(crate) fn overwrites_an_edit(&self, project: &Project, preset: &Preset) -> bool {
         let replaced = |own: &Device| match preset {
-            Preset::Chain(_) => true,
+            Preset::Chain { .. } => true,
             Preset::Device(_) if preset.plays() => own.kind().part() == ChainPart::Instrument,
             Preset::Device(_) => Some(own.id) == self.replaces,
         };
         let Ok((_, now)) = chain(project, self.host.into()) else {
             return true;
         };
+        // 抜くデバイスを動かす LFO も、一緒に変わる。
+        let gone: Vec<DeviceId> = self
+            .chain
+            .iter()
+            .filter(|own| replaced(own))
+            .map(|own| own.id)
+            .collect();
+        let moving = |lfos: &[Lfo]| -> Vec<Lfo> {
+            let mut lfos = lfos.to_vec();
+            lfos.retain(|lfo| {
+                let mut devices = lfo.targets.iter().filter_map(|own| device_of(own.target));
+                devices.any(|device| gone.contains(&device))
+            });
+            lfos
+        };
         let mut before = self.chain.iter().filter(|own| replaced(own));
         before.any(|own| !now.contains(own))
+            || moving(&self.lfos) != moving(lfos(project, self.host))
     }
 }
 
@@ -434,12 +526,19 @@ pub(crate) fn edits(
         .position(|own| own.kind().part() == ChainPart::Instrument);
     let replaced = devices.iter().find(|own| Some(own.id) == spot.replaces);
     let part = replaced.map(|own| own.kind().part());
-    if let Some(why) = misfit(preset, instrument.is_some(), part) {
+    let place = Place {
+        plays: instrument.is_some(),
+        sways: spot.host != Host::Master,
+    };
+    if let Some(why) = misfit(preset, place, part) {
         return Err(why);
     }
     let mut edits = Vec::new();
     match preset {
-        Preset::Chain(wanted) => {
+        Preset::Chain {
+            devices: wanted,
+            lfos: swaying,
+        } => {
             if spot.position.is_some() {
                 return Err(Misfit::WholeChain);
             }
@@ -455,6 +554,14 @@ pub(crate) fn edits(
                 } else {
                     insert(&mut edits, host, position, device);
                 }
+            }
+            if let Host::Track(track) = host {
+                sway(
+                    &mut edits,
+                    track,
+                    (lfos(project, spot.host), devices),
+                    swaying,
+                );
             }
         }
         Preset::Device(device) if device.settings.kind().part() == ChainPart::Instrument => {
@@ -483,6 +590,56 @@ pub(crate) fn edits(
         }
     }
     Ok(edits)
+}
+
+/// `devices` を抜いて先のなくなる LFO を消し、`wanted` を、うしろに足す。はじめから先のなかった LFO には、触らない。
+fn sway(
+    edits: &mut Vec<Command>,
+    track: TrackRef,
+    (lfos, devices): (&[Lfo], &[Device]),
+    wanted: &[PresetLfo],
+) {
+    let emptied = lfos.iter().filter(|lfo| {
+        let mut targets = lfo.targets.iter();
+        let goes = |device| devices.iter().any(|own| own.id == device);
+        !lfo.targets.is_empty() && targets.all(|own| device_of(own.target).is_some_and(goes))
+    });
+    let emptied: Vec<_> = emptied.map(|lfo| lfo.id).collect();
+    let left = lfos.len() - emptied.len();
+    let gone = emptied.into_iter().map(|id| Command::LfoRemove {
+        track,
+        lfo: id.into(),
+    });
+    edits.extend(gone);
+    for (position, own) in (left + 1..).zip(wanted) {
+        let lfo = LfoRef::Position(position);
+        edits.extend([
+            Command::LfoAdd {
+                track,
+                shape: own.shape,
+                rate: own.rate,
+            },
+            Command::LfoSetPhase {
+                track,
+                lfo,
+                phase: own.phase,
+            },
+            Command::LfoSetSeed {
+                track,
+                lfo,
+                seed: own.seed,
+            },
+        ]);
+        edits.extend(own.targets.iter().map(|pull| Command::LfoSetDepth {
+            track,
+            lfo,
+            target: EnvelopeTargetRef::DeviceParam {
+                device: pull.device.into(),
+                param: pull.param,
+            },
+            depth: pull.depth,
+        }));
+    }
 }
 
 fn remove(track: HostRef, id: DeviceId) -> Command {

@@ -15,7 +15,10 @@ mod sampler_support;
 
 use std::f64::consts::TAU;
 
-use aoto_core::{ClipParam, ClipRef, Command, SongPosition, WarpScale};
+use aoto_core::{
+    ClipParam, ClipRef, Command, DeviceKind, Filter, LfoRate, LfoShape, ParamId, SongPosition,
+    WarpScale,
+};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use aoto_pcm::{Pcm, SoundKey};
@@ -847,6 +850,78 @@ fn clip_envelopes_move_in_beats_of_the_song() {
     let soft = 0.5 * 10.0_f64.powf(-12.0 / 20.0);
     assert!((out[40_000] - 0.5).abs() < 1e-3, "{}", out[40_000]);
     assert!((out[70_000] - soft).abs() < 1e-3, "{}", out[70_000]);
+}
+
+/// トラックの LFO は、伸ばしたクリップの時計ではなく、曲の位置で回る: 頭出しをしても、テンポを変えても。クリップは 3 拍で折り返し、
+/// LFO は 8 拍で 1 周するので、クリップの位置で回れば、違う値になる。
+#[test]
+fn an_lfo_on_the_filter_of_a_warped_clip_follows_the_song() {
+    const CUTOFF: f64 = 1_000.0;
+    let scene = |cutoff: f64, sways: bool| {
+        let mut studio = with_clip(mono(tone(2_000.0, 0.5, 480_000)), 3.0);
+        #[expect(clippy::cast_possible_truncation, reason = "数百から数千 Hz")]
+        let cutoff = cutoff as f32;
+        studio.run(&[
+            source_tempo(SONG * 1.33),
+            Command::DeviceInsert {
+                track: TRACK.into(),
+                position: 1,
+                kind: DeviceKind::Filter,
+            },
+            Command::DeviceSetParam {
+                track: TRACK.into(),
+                device: 1.into(),
+                param: ParamId::Filter,
+                value: Filter::Lowpass.into(),
+            },
+            Command::DeviceSetParam {
+                track: TRACK.into(),
+                device: 1.into(),
+                param: ParamId::CutoffHz,
+                value: cutoff.into(),
+            },
+        ]);
+        if sways {
+            studio.run(&[
+                Command::LfoAdd {
+                    track: TRACK.into(),
+                    shape: LfoShape::Sine,
+                    rate: LfoRate::Beats(8.0),
+                },
+                Command::LfoSetDepth {
+                    track: TRACK.into(),
+                    lfo: 1.into(),
+                    target: "device_param/1/cutoff_hz".parse().expect("target"),
+                    depth: 0.15,
+                },
+            ]);
+        }
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        let mut out = render(&mut engine, &studio.plan(), 36_000);
+        studio.run(&[seek(5.0)]);
+        out.extend(render(&mut engine, &studio.plan(), 30_000));
+        studio.run(&[tempo(90.0)]);
+        out.extend(render(&mut engine, &studio.plan(), 40_000));
+        left(&out)
+    };
+    let swayed = scene(CUTOFF, true);
+    let song = [
+        (12_000, 0.5),
+        (30_000, 1.25),
+        (50_000, 5.0 + 14.0 / 24.0),
+        (64_000, 5.0 + 28.0 / 24.0),
+        (80_000, 6.25 + 14.0 / 32.0),
+        (100_000, 6.25 + 34.0 / 32.0),
+    ];
+    for (at, beat) in song {
+        // 目盛りは 20 Hz から 20 kHz の対数。
+        let place = 0.15 * (TAU * beat / 8.0).sin();
+        let still = scene(CUTOFF * 1_000.0_f64.powf(place), false);
+        let around = at - 240..at + 240;
+        let off = decibels(power(&swayed[around.clone()])) - decibels(power(&still[around]));
+        assert!(off.abs() < 0.15, "beat {beat}: {off} dB");
+    }
 }
 
 /// 1 度だけの計画も、書き出しも、ワープの写しを残さない。

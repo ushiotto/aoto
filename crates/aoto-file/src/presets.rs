@@ -2,12 +2,14 @@
 //! (置き場は [`crate::library`])。
 //!
 //! ```json
-//! {"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":[{"kind":"drive","bypassed":false,"params":{"drive_db":6.0,"distortion":"hard"}}]}}
+//! {"format":"aoto-preset","version":2,"payload":{"kind":"device","devices":[{"kind":"drive","bypassed":false,"params":{"drive_db":6.0,"distortion":"hard"}}]}}
 //! ```
 //!
 //! - 値は、パラメータの名前 (`ParamId`) と値の組。`device-set-param` と同じ表 (`ParamId::descriptor`) で検査する。
 //! - ID・トラック・パスは入らない: どのプロジェクトのどのトラックにも当てられる。
 //! - サンプラーの音は、中身の指紋で指す (`sound`)。音そのものは、ライブラリの `sounds/` にある。
+//! - チェーンのプリセットには、そのデバイスを動かす LFO も入る (`lfos`)。先は、並びの番号 (1 始まり) とパラメータで書く。チェーンの外の
+//!   先 (音量・パン・センド) は入らない。中に先の残らない LFO は、入らない。
 //! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
 //!
 //! # 前とあとの版
@@ -17,8 +19,9 @@
 //! - ほかの変え方をするときは [`STEPS`] に手順を足す ([`CURRENT_VERSION`] が上がる)。
 
 use aoto_core::{
-    AssetSource, ChainPart, Device, DeviceKind, DeviceSettings, Identity, ParamError, ParamId,
-    ParamValue, Range, MAX_EFFECTS_PER_TRACK,
+    AssetSource, Automation, ChainPart, Device, DeviceKind, DeviceSettings, Identity, LfoError,
+    LfoRate, LfoShape, ParamError, ParamId, ParamValue, Range, MAX_EFFECTS_PER_TRACK,
+    MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -28,8 +31,18 @@ use crate::unique::Unique;
 /// 封筒の `format` に書く印。
 pub const FORMAT: &str = "aoto-preset";
 
-/// 版 `n` (1 始まり) を `n + 1` にする手順の並び。出したことのある手順は書き換えない。
-const STEPS: [fn(&mut Value); 0] = [];
+/// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
+const STEPS: [Step; 1] = [without_lfos];
+
+type Step = fn(&Value) -> Result<(), PresetError>;
+
+/// 版 1 → 2: チェーンに LFO が入るようになった。書き換えるところはない。版 1 に LFO はないので、あれば壊れている。
+fn without_lfos(payload: &Value) -> Result<(), PresetError> {
+    match payload.get("lfos") {
+        Some(_) => Err(broken("the payload has an unknown field \"lfos\"")),
+        None => Ok(()),
+    }
+}
 
 /// いまの版。保存はいつもこの版で書く。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
@@ -42,7 +55,30 @@ pub const MAX_PRESET_BYTES: u64 = 256 * 1024;
 pub enum Preset {
     Device(Box<PresetDevice>),
     /// 1 本のチェーン。ノートのデバイス、音源 (音源のあるトラックのものだけ)、エフェクトの順。
-    Chain(Vec<PresetDevice>),
+    Chain {
+        devices: Vec<PresetDevice>,
+        lfos: Vec<PresetLfo>,
+    },
+}
+
+/// プリセットの中の LFO 1 つ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetLfo {
+    pub shape: LfoShape,
+    pub rate: LfoRate,
+    pub phase: f32,
+    pub seed: u32,
+    /// 1 つはある。
+    pub targets: Vec<PresetPull>,
+}
+
+/// LFO が動かす、チェーンの中のパラメータ 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PresetPull {
+    /// デバイスの、プリセットの中の番号 (1 始まり)。
+    pub device: usize,
+    pub param: ParamId,
+    pub depth: f32,
 }
 
 /// プリセットの中のデバイス 1 つ。
@@ -67,6 +103,8 @@ pub enum PresetError {
     Broken(String),
     #[error("it is not a valid aoto preset: {0}")]
     Value(#[from] ParamError),
+    #[error("it is not a valid aoto preset: {0}")]
+    Lfo(#[from] LfoError),
 }
 
 fn broken(problem: impl Into<String>) -> PresetError {
@@ -123,7 +161,15 @@ impl Preset {
     pub fn devices(&self) -> &[PresetDevice] {
         match self {
             Self::Device(device) => std::slice::from_ref(&**device),
-            Self::Chain(devices) => devices,
+            Self::Chain { devices, .. } => devices,
+        }
+    }
+
+    #[must_use]
+    pub fn lfos(&self) -> &[PresetLfo] {
+        match self {
+            Self::Device(_) => &[],
+            Self::Chain { lfos, .. } => lfos,
         }
     }
 
@@ -156,7 +202,7 @@ impl Preset {
             return Err(broken("it has more devices than a chain can hold"));
         }
         let notes = devices.iter().any(|own| own.part() == ChainPart::Notes);
-        if matches!(self, Self::Chain(_)) && notes && instruments == 0 {
+        if matches!(self, Self::Chain { .. }) && notes && instruments == 0 {
             return Err(broken("it has note devices but no instrument"));
         }
         if !devices.is_sorted_by_key(PresetDevice::part) {
@@ -174,14 +220,29 @@ pub fn encode(preset: &Preset) -> String {
     let devices: Vec<Value> = preset.devices().iter().map(encode_device).collect();
     let kind = match preset {
         Preset::Device(_) => "device",
-        Preset::Chain(_) => "chain",
+        Preset::Chain { .. } => "chain",
     };
-    json!({
-        "format": FORMAT,
-        "version": CURRENT_VERSION,
-        "payload": { "kind": kind, "devices": devices },
-    })
-    .to_string()
+    let mut payload = json!({ "kind": kind, "devices": devices });
+    let lfos: Vec<Value> = preset.lfos().iter().map(encode_lfo).collect();
+    if let (Some(payload), false) = (payload.as_object_mut(), lfos.is_empty()) {
+        payload.insert("lfos".to_owned(), lfos.into());
+    }
+    json!({ "format": FORMAT, "version": CURRENT_VERSION, "payload": payload }).to_string()
+}
+
+fn encode_lfo(lfo: &PresetLfo) -> Value {
+    let PresetLfo {
+        shape,
+        rate,
+        phase,
+        seed,
+        targets,
+    } = lfo;
+    let targets = targets
+        .iter()
+        .map(|own| json!({ "device": own.device, "param": own.param.name(), "depth": own.depth }));
+    let targets: Vec<Value> = targets.collect();
+    json!({ "shape": shape, "rate": rate, "phase": phase, "seed": seed, "targets": targets })
 }
 
 fn encode_device(device: &PresetDevice) -> Value {
@@ -233,17 +294,18 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
             "preset format version {version}, and this aoto reads up to {CURRENT_VERSION}"
         )));
     }
-    let mut payload = envelope.take("payload")?;
+    let payload = envelope.take("payload")?;
     envelope.end()?;
     let done = usize::try_from(version - 1).unwrap_or(usize::MAX);
     for step in STEPS.iter().skip(done) {
-        step(&mut payload);
+        step(&payload)?;
     }
     let mut payload = Fields::of(payload, "the payload")?;
     let kind = payload.take("kind")?;
     let Value::Array(devices) = payload.take("devices")? else {
         return Err(broken("the devices are not a list"));
     };
+    let lfos = payload.maybe("lfos");
     payload.end()?;
     // 長い並びは、1 つずつ読む前に断る。
     if devices.len() > MAX_EFFECTS_PER_TRACK + 1 {
@@ -252,7 +314,11 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     let devices = devices.into_iter().map(decode_device);
     let mut devices = devices.collect::<Result<Vec<_>, _>>()?;
     let preset = match kind.as_str() {
-        Some("chain") => Preset::Chain(devices),
+        Some("chain") => {
+            let lfos = lfos.map_or_else(|| Ok(Vec::new()), |lfos| decode_lfos(lfos, &devices))?;
+            Preset::Chain { devices, lfos }
+        }
+        Some("device") if lfos.is_some() => return Err(broken("only a chain has LFOs")),
         Some("device") => match (devices.pop(), devices.is_empty()) {
             (Some(device), true) => Preset::Device(Box::new(device)),
             _ => return Err(broken("a device preset holds exactly one device")),
@@ -262,6 +328,84 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     };
     preset.check()?;
     Ok(preset)
+}
+
+fn decode_lfos(value: Value, devices: &[PresetDevice]) -> Result<Vec<PresetLfo>, PresetError> {
+    let Value::Array(lfos) = value else {
+        return Err(broken("the lfos are not a list"));
+    };
+    let found = lfos.len();
+    if found > MAX_LFOS_PER_TRACK {
+        return Err(LfoError::TooMany { found }.into());
+    }
+    let lfos = lfos.into_iter();
+    lfos.map(|own| decode_lfo(own, devices)).collect()
+}
+
+/// 知らない形と知らない速さは、新しい aoto のもの。
+fn decode_lfo(value: Value, devices: &[PresetDevice]) -> Result<PresetLfo, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value).map_err(|error| broken(format!("the {key} of an LFO: {error}")))
+    }
+    let mut fields = Fields::of(value, "an LFO")?;
+    let shape = fields.take("shape")?;
+    let shape =
+        LfoShape::deserialize(&shape).map_err(|_| newer(format!("an LFO of the shape {shape}")))?;
+    let Value::Array(targets) = fields.take("targets")? else {
+        return Err(broken("the targets of an LFO are not a list"));
+    };
+    let found = targets.len();
+    if found > MAX_LFO_TARGETS {
+        return Err(LfoError::TooManyTargets { found }.into());
+    }
+    let mut pulls: Vec<PresetPull> = Vec::new();
+    for target in targets {
+        let mut fields = Fields::of(target, "a target of an LFO")?;
+        let device: usize = part(&mut fields, "device")?;
+        let name: String = part(&mut fields, "param")?;
+        let depth: f32 = part(&mut fields, "depth")?;
+        fields.end()?;
+        let own = device.checked_sub(1).and_then(|index| devices.get(index));
+        let own = own.ok_or_else(|| broken("an LFO moves a device that is not in the chain"))?;
+        let kind = own.settings.kind();
+        let param = kind.params().iter().find(|param| param.name() == name);
+        let param =
+            *param.ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))?;
+        if param.descriptor().automation != Automation::Linear {
+            return Err(broken(format!("an LFO cannot move {param}")));
+        }
+        if !(-1.0..=1.0).contains(&depth) {
+            return Err(LfoError::Depth { found: depth }.into());
+        }
+        if pulls
+            .iter()
+            .any(|own| (own.device, own.param) == (device, param))
+        {
+            return Err(broken(format!("an LFO moves {param} twice")));
+        }
+        pulls.push(PresetPull {
+            device,
+            param,
+            depth,
+        });
+    }
+    if pulls.is_empty() {
+        return Err(broken("an LFO moves nothing"));
+    }
+    let own = PresetLfo {
+        shape,
+        rate: part(&mut fields, "rate")?,
+        phase: part(&mut fields, "phase")?,
+        seed: part(&mut fields, "seed")?,
+        targets: pulls,
+    };
+    fields.end()?;
+    own.rate.check()?;
+    if !(0.0..=1.0).contains(&own.phase) {
+        return Err(LfoError::Phase { found: own.phase }.into());
+    }
+    Ok(own)
 }
 
 fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {

@@ -86,7 +86,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
     }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips", "devices"] {
+        for child in ["id", "clips", "devices", "lfos"] {
             own.as_object_mut().expect("object").remove(child);
         }
         add(
@@ -98,6 +98,22 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 clip: None,
             },
         );
+        for lfo in &track.lfos {
+            // 先は、先のもの (デバイス、センド) と一緒に消える: LFO 自身の中身には数えない。
+            let mut own = serde_json::to_value(lfo).expect("lfo");
+            for child in ["id", "targets"] {
+                own.as_object_mut().expect("object").remove(child);
+            }
+            add(
+                lfo.id.get(),
+                Entity {
+                    kind: "lfo",
+                    own,
+                    track: Some(track.id.get()),
+                    clip: None,
+                },
+            );
+        }
         for clip in track.clips.iter().flatten() {
             let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
             add(
@@ -162,6 +178,8 @@ fn busy_session() -> Session {
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 60, "start": 0.0, "length": 1.0}),
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 62, "start": 1.0, "length": 1.0}),
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 64, "start": 2.0, "length": 1.0}),
+        json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"beats": 4.0}}),
+        json!({"type": "lfo_add", "track": 2, "shape": "square", "rate": {"hz": 2.0}}),
     ] {
         s.dispatch(&command(c)).expect("build");
     }
@@ -258,6 +276,13 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
                 replaced += 1;
             }
         }
+    }
+    let lfo = number(&json["lfo"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| track?.lfos.get(i));
+    if let Some(lfo) = lfo {
+        json["lfo"] = by_id(lfo.id.get());
+        replaced += 1;
     }
     if let Some(track) = track {
         json["track"] = by_id(track.id.get());
@@ -388,6 +413,10 @@ proptest! {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
                     prop_assert!(gone.iter().all(|id| before[id].kind == "device"));
                 }
+                Command::LfoRemove { .. } => {
+                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "lfo"));
+                }
                 Command::ClipClear { .. } | Command::ClipSet { .. } => {
                     // スロットのクリップ 1 つと、そのノート。
                     let clips: Vec<u64> = gone.iter().filter(|id| before[id].kind == "clip").copied().collect();
@@ -412,7 +441,7 @@ proptest! {
         for c in &setup {
             let _ = s.dispatch(c);
         }
-        // シーンは消せないので、消えうるもの (トラック・デバイス・クリップ・ノート・割り当て) から選ぶ。
+        // シーンは消せないので、消えうるもの (トラック・デバイス・LFO・クリップ・ノート・割り当て) から選ぶ。
         let candidates: Vec<(u64, Entity)> = entities(s.project())
             .into_iter()
             .filter(|(_, entity)| entity.kind != "scene")
@@ -450,6 +479,15 @@ proptest! {
                     let input = if own["source"]["input"] == "probe" { "again" } else { "probe" };
                     source["input"] = json!(input);
                     json!({"type": "mapping_set_source", "mapping": by_id(target), "source": source})
+                }
+                "lfo" => {
+                    let seed = now.map_or(1, |e| e.own["seed"].as_u64().expect("seed"));
+                    json!({
+                        "type": "lfo_set_seed",
+                        "track": by_id(track.expect("track")),
+                        "lfo": by_id(target),
+                        "seed": seed ^ 1,
+                    })
                 }
                 "clip" => {
                     let beats = now.map_or(4.0, |e| e.own["length_beats"].as_f64().expect("beats"));
@@ -499,7 +537,8 @@ proptest! {
                             | CommandError::NoSuchDevice { .. }
                             | CommandError::NoSuchClip { .. }
                             | CommandError::NoSuchNote(_)
-                            | CommandError::NoSuchMapping(_))
+                            | CommandError::NoSuchMapping(_)
+                            | CommandError::NoSuchLfo { .. })
                     ),
                     "消えた id {} を指したコマンドの結果: {:?}", target, result
                 );
@@ -604,7 +643,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             let json = serde_json::to_value(&same).expect("serialize");
             for field in [
                 "track", "scene", "note", "device", "to", "group", "source", "mapping", "to_track",
-                "to_scene",
+                "to_scene", "lfo",
             ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
@@ -625,8 +664,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 56 個のコマンドが track を、36 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を取る。クリップの ID で指せるのは 33 個。
-    // エンベロープの 5 個は、先の中でも、デバイスとセンドの宛先を取る。
+    // 64 個のコマンドが track を、36 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 33 個。
+    // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
             .iter()
@@ -645,10 +684,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("source", "id"),
             count("mapping", "id"),
             count("to_track", "id"),
-            count("to_scene", "id"),
+            (count("to_scene", "id"), count("lfo", "id")),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (56, 36, 33, 4, 5, 3, 1, 1, 3, 2, 2, 10),
+        (64, 36, 33, 4, 5, 3, 1, 1, 3, 2, (2, 7), 14),
         "{kinds:?}"
     );
 }

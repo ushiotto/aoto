@@ -6,10 +6,11 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, MappingRef, NoteRef, Ref, Revision, SceneRef,
-    TrackId, TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, Ref, Revision,
+    SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
+use crate::lfo::{LfoError, LfoRate, LfoShape};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::overrides::ResumeScope;
@@ -623,6 +624,62 @@ commands! {
         /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
         TransportSeek { position: SongPosition },
     }
+    Lfos {
+        /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
+        /// rate は、1 周の拍数 (`4`、`0.25`。0.0625 から 256) か、1 秒に回る数 (`0.5hz`。0.01hz から 20hz)。
+        /// 拍なら、位相は曲の位置だけで決まる (頭出しとループの折り返しで、曲と一緒に跳ぶ。曲のループが 1 周より短いと、折り返すたびに跳ぶ)。
+        /// hz なら、再生を始めてから鳴らした長さだけで決まる (始めるたびに、周の頭から)。どちらも、止めているあいだは止まる
+        LfoAdd {
+            track: TrackRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            shape: LfoShape,
+            rate: LfoRate,
+        },
+        /// LFO を消す。動かしていた値は、もとの値に戻る。一覧は show の tracks の lfos
+        LfoRemove { track: TrackRef, lfo: LfoRef },
+        /// LFO の形を替える。値の飛ぶところ (`square`、`saw`、`sample_hold`) も、つまみを動かしたときより速くは動かない (端から端まで、その値の傾斜の時間)
+        LfoSetShape {
+            track: TrackRef,
+            lfo: LfoRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            shape: LfoShape,
+        },
+        /// LFO の速さを替える。書き方は lfo-add と同じ
+        LfoSetRate {
+            track: TrackRef,
+            lfo: LfoRef,
+            rate: LfoRate,
+        },
+        /// LFO を、周のどこから始めるかを決める (1 周を 1 とした割合。0 から 1)
+        LfoSetPhase {
+            track: TrackRef,
+            lfo: LfoRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            phase: f32,
+        },
+        /// `sample_hold` の値を決める種を替える。同じ種なら、同じ周でいつも同じ値
+        LfoSetSeed {
+            track: TrackRef,
+            lfo: LfoRef,
+            seed: u32,
+        },
+        /// LFO が target を動かす量を決める。まだ動かしていなければ、足す。target の書き方は envelope-set と同じ (線の引ける値だけ)。
+        /// depth は、つまみの端から端までを 1 とした割合 (-1 から 1。負なら逆向き)。もとの値 (手の上書き、なければエンベロープ、なければ
+        /// つまみ) に足し、全部の LFO を足してから範囲に収める。つまみの値もエンベロープも変わらない。例: `lfo-set-depth 1 1 device_param/4/cutoff_hz 0.2`
+        LfoSetDepth {
+            track: TrackRef,
+            lfo: LfoRef,
+            target: EnvelopeTargetRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            depth: f32,
+        },
+        /// LFO が target を動かすのをやめる
+        LfoClearTarget {
+            track: TrackRef,
+            lfo: LfoRef,
+            target: EnvelopeTargetRef,
+        },
+    }
     Mappings {
         /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
         /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`。
@@ -789,6 +846,14 @@ impl Command {
             | Self::MappingAdd { .. }
             | Self::MappingSetSource { .. }
             | Self::MappingSetRange { .. }
+            | Self::LfoAdd { .. }
+            | Self::LfoRemove { .. }
+            | Self::LfoSetShape { .. }
+            | Self::LfoSetRate { .. }
+            | Self::LfoSetPhase { .. }
+            | Self::LfoSetSeed { .. }
+            | Self::LfoSetDepth { .. }
+            | Self::LfoClearTarget { .. }
             | Self::EnvelopeSet { .. }
             | Self::EnvelopeClear { .. }
             | Self::EnvelopeSetPoint { .. }
@@ -918,6 +983,11 @@ pub enum CommandError {
     /// エンベロープが通らない (動かせない値、点の順、数)。何も変えていない。
     #[error("{0}")]
     Envelope(#[from] EnvelopeError),
+    /// LFO が通らない (範囲の外の値、動かせない先、数)。何も変えていない。
+    #[error("{0}")]
+    Lfo(#[from] LfoError),
+    #[error("track {track} has no LFO {lfo}")]
+    NoSuchLfo { track: TrackRef, lfo: LfoRef },
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

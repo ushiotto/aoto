@@ -7,9 +7,10 @@ use std::io::{BufReader, Read};
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
     Detector, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget, Filter,
-    FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, ParamId, ParamValue,
-    PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Session, Strip,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
+    FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate, LfoShape,
+    MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType,
+    Session, Strip, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
+    MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -1358,6 +1359,96 @@ pub fn all_tracks_enveloped(points: usize) -> Result<Session, BuildError> {
                 points: points.collect(),
             });
         }
+    }
+    session(busy, &commands)
+}
+
+/// [`all_tracks_equalized_and_saturated`] の、すべてのトラックのフィルターのカットオフと、EQ の 8 つの値 (4 つのバンドの周波数と
+/// ゲイン) を、LFO 2 つ (拍のものと Hz のもの) で `depth` だけ揺らしたもの。どの値も、毎フレーム変わる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_swaying(depth: f32) -> Result<Session, BuildError> {
+    let busy = all_tracks_equalized_and_saturated()?;
+    let knobs = [
+        ParamId::EqLowShelfHz,
+        ParamId::EqLowShelfDb,
+        ParamId::EqBell1Hz,
+        ParamId::EqBell1Db,
+        ParamId::EqBell2Hz,
+        ParamId::EqBell2Db,
+        ParamId::EqHighShelfHz,
+        ParamId::EqHighShelfDb,
+    ];
+    let mut commands = Vec::new();
+    for (index, own) in busy.project().tracks.iter().enumerate() {
+        let track = (index + 1).into();
+        let find = |kind| own.devices.iter().find(|own| own.kind() == kind);
+        let (Some(filter), Some(eq)) = (find(DeviceKind::Filter), find(DeviceKind::Eq)) else {
+            continue;
+        };
+        let aims = std::iter::once((1usize, filter.id, ParamId::CutoffHz))
+            .chain(knobs.into_iter().map(|param| (2, eq.id, param)));
+        for rate in [LfoRate::Beats(1.0), LfoRate::Hz(3.0)] {
+            let shape = LfoShape::Sine;
+            commands.push(Command::LfoAdd { track, shape, rate });
+        }
+        commands.extend(aims.map(|(lfo, id, param)| Command::LfoSetDepth {
+            track,
+            lfo: lfo.into(),
+            target: EnvelopeTarget::DeviceParam {
+                device: Ref::Id { id },
+                param,
+            },
+            depth,
+        }));
+    }
+    session(busy, &commands)
+}
+
+/// [`all_tracks_busy`] と同じ音の `tracks` 本で、トラックごとに LFO 1 つが、カットオフ (`cutoff`。フィルターはどれもローパス) か、
+/// ストリップの音量を揺らしたもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn tracks_with_one_lfo(tracks: usize, cutoff: bool) -> Result<Session, BuildError> {
+    let stress = Stress {
+        tracks,
+        ..Stress::FULL
+    };
+    let busy = every_track_playing(stress, busy_tones)?;
+    let mut commands = Vec::new();
+    for (index, own) in busy.project().tracks.iter().enumerate() {
+        let track = (index + 1).into();
+        let filter = own
+            .devices
+            .iter()
+            .find(|own| own.kind() == DeviceKind::Filter);
+        let Some(filter) = filter else { continue };
+        let device = Ref::Id { id: filter.id };
+        commands.push(Command::DeviceSetParam {
+            track: (index + 1).into(),
+            device,
+            param: ParamId::Filter,
+            value: Filter::Lowpass.into(),
+        });
+        let (shape, rate) = (LfoShape::Sine, LfoRate::Beats(1.0));
+        commands.push(Command::LfoAdd { track, shape, rate });
+        let param = ParamId::CutoffHz;
+        commands.push(Command::LfoSetDepth {
+            track,
+            lfo: 1.into(),
+            target: if cutoff {
+                EnvelopeTarget::DeviceParam { device, param }
+            } else {
+                EnvelopeTarget::TrackMix {
+                    param: MixParam::VolumeDb,
+                }
+            },
+            depth: 0.1,
+        });
     }
     session(busy, &commands)
 }

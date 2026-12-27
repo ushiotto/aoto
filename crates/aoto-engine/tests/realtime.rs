@@ -1780,6 +1780,92 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
     assert!(out.iter().any(|x| *x != 0.0));
 }
 
+/// 上限いっぱいの LFO が、すべてのトラックの値を揺らしているあいだも、頭出し・停止・速さの書き換え・先のデバイスの抜き差し・遅れの
+/// 長くなる計画への取り替えのどれも、確保も解放もしない。
+#[test]
+fn moving_values_with_lfos_never_allocates_or_frees() {
+    use aoto_core::LfoShape::{SampleHold, SawDown, SawUp, Sine, Square, Triangle};
+    let shapes = [Sine, Triangle, SawUp, SawDown, Square, SampleHold];
+    let mut s = Session::demo();
+    let tracks = s.project().tracks.len();
+    for track in 1..=tracks {
+        let devices = s.project().tracks[track - 1].devices.clone();
+        let mut knobs = devices
+            .iter()
+            .flat_map(|own| {
+                let params = own.kind().params().iter();
+                let linear = params
+                    .filter(|own| own.descriptor().automation == aoto_core::Automation::Linear);
+                linear.map(|param| aoto_core::EnvelopeTargetRef::DeviceParam {
+                    device: aoto_core::Ref::Id { id: own.id },
+                    param: *param,
+                })
+            })
+            .cycle();
+        for lfo in 1..=aoto_core::MAX_LFOS_PER_TRACK {
+            let shape = shapes[lfo % shapes.len()];
+            let rate = if lfo % 2 == 0 { "0.125" } else { "17hz" }.parse().unwrap();
+            s.dispatch(&Command::LfoAdd {
+                track: track.into(),
+                shape,
+                rate,
+            })
+            .unwrap();
+            for target in knobs.by_ref().take(aoto_core::MAX_LFO_TARGETS) {
+                s.dispatch(&Command::LfoSetDepth {
+                    track: track.into(),
+                    lfo: lfo.into(),
+                    target,
+                    depth: 0.2,
+                })
+                .unwrap();
+            }
+        }
+    }
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    let mut step = Command::SceneLaunch { scene: 3.into() };
+    let mut heard = false;
+    for round in 0..80 {
+        s.dispatch(&step).unwrap();
+        step = match round {
+            10 | 30 => Command::DeviceInsert {
+                track: 2.into(),
+                position: 2,
+                kind: DeviceKind::Limiter,
+            },
+            20 => Command::DeviceRemove {
+                track: 2.into(),
+                device: 3.into(),
+            },
+            40 => Command::TransportStop,
+            45 => Command::SceneLaunch { scene: 3.into() },
+            60 => Command::LfoRemove {
+                track: 2.into(),
+                lfo: 1.into(),
+            },
+            _ if round % 3 == 0 => Command::TransportSeek {
+                position: "1.5".parse().unwrap(),
+            },
+            _ => Command::LfoSetRate {
+                track: 2.into(),
+                lfo: 2.into(),
+                rate: aoto_core::LfoRate::Beats(0.1 + f64::from(round)),
+            },
+        };
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        sender.reclaim();
+        assert!(out.iter().all(|x| x.is_finite()));
+        heard |= out.iter().any(|x| *x != 0.0);
+    }
+    assert!(heard);
+}
+
 /// 1 つのクリップの上限いっぱい (32 本、どれも 4,096 点) を、1 ブロックに集めても、離れたところへの頭出しと、線を引き直した計画への
 /// 取り替えを混ぜても、確保も解放もしない。
 #[test]
