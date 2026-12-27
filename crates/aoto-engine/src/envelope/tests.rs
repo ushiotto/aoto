@@ -821,6 +821,53 @@ fn the_corners_that_random_deeds_rarely_reach() {
             ],
         ),
         (
+            // リミッターは 182 フレーム遅れて読むので、置き換えられた起動の音がまだ来る。そのあいだは、手のもの。
+            "a hand in the very frame of a launch that does not wait",
+            vec![(
+                1,
+                named("device_param/9/lim_ceiling_db"),
+                vec![(0, 0.0, false)],
+            )],
+            vec![
+                (0, Deed::Tempo(70.0)),
+                (656, Deed::Launch(1)),
+                (
+                    656,
+                    Deed::Knob(
+                        named("device_param/9/lim_ceiling_db"),
+                        0.233_459_723_468_902_9,
+                    ),
+                ),
+            ],
+        ),
+        (
+            // フェーダーは 182 フレーム遅れて読む: 上書きの終わった起動の音が、まだ来る。
+            "the last sound of a launch that was by hand",
+            vec![(1, pan, vec![(0, 0.0, false)])],
+            vec![
+                (1, Deed::Knob(pan, 0.034_335_190_506_833_21)),
+                (2_762, Deed::Stop),
+                (2_763, Deed::Launch(1)),
+                (2_800, Deed::Knob(pan, 0.5)),
+                (4_000, Deed::Launch(1)),
+                (4_050, Deed::Tempo(133.7)),
+                (4_100, Deed::Resume(None)),
+            ],
+        ),
+        (
+            // 遅れ (72 フレーム) より短いあいだに、2 度起動する: 手が触った起動の音が、まだ来る。
+            "two launches within the delay after a hand",
+            vec![(1, named("device_param/6/gain_db"), vec![(0, 0.0, false)])],
+            vec![
+                (
+                    1,
+                    Deed::Knob(named("device_param/6/gain_db"), 0.526_297_385_296_975_6),
+                ),
+                (8_334, Deed::Launch(1)),
+                (8_263, Deed::Launch(1)),
+            ],
+        ),
+        (
             "a line that starts over within a frame",
             vec![(1, pan, vec![(0, 0.0, false), (8_799, 1.0, false)])],
             vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],
@@ -1133,7 +1180,9 @@ fn points_on_one_tick_are_the_later_one() {
     );
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
-    let lanes = TrackLanes::of(track, &[], |clip| ClipLanes::new(clip, 403.2, rate).into());
+    let lanes = TrackLanes::of(track, std::iter::empty(), |clip| {
+        ClipLanes::new(clip, 403.2, rate).into()
+    });
     let lane = &lanes.clips[0].lanes[0];
     assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
     assert_eq!(lane.segments[0].value.number(), Some(1.0));
@@ -1156,8 +1205,12 @@ fn a_hand_belongs_to_its_own_track() {
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
         let rate = aoto_core::SampleRate::new(SR).expect("rate");
         let lanes = |clip: &aoto_core::Clip| ClipLanes::new(clip, 403.2, rate).into();
-        TrackLanes::of(&tracks[track], by_hand, lanes).hand_on(target)
+        TrackLanes::of(&tracks[track], by_hand.iter(), lanes).hands_on(target)
     };
-    assert_eq!((of(0, &by_hand), of(1, &by_hand)), (Some(7), Some(8)));
-    assert_eq!(of(1, &by_hand[..1]), None);
+    assert_eq!(of(0, &by_hand), [Some(7), None]);
+    assert_eq!(of(1, &by_hand), [Some(8), None]);
+    assert_eq!(of(1, &by_hand[..1]), [None, None]);
+    // 続いているものと、終わったもの。
+    let both = [hand(0, 7), hand(1, 9), hand(1, 8)];
+    assert_eq!(of(1, &both), [Some(9), Some(8)]);
 }

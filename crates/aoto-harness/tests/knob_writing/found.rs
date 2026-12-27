@@ -652,3 +652,25 @@ fn a_touch_that_changes_no_value_is_still_unsaved_work() {
     assert!(view.dirty);
     assert_eq!(rig.hands(), 1);
 }
+
+/// 待たない停止は、鳴っている起動の依頼を消すが、エンジンが受け取るまでは、まだそれが鳴っている (#196): そこまでの動きは書く。
+#[test]
+fn a_stop_that_does_not_wait_keeps_what_was_moved_before_it() {
+    let mut rig = Rig::armed(4.0);
+    rig.run(Command::LaunchSetQuantize {
+        quantize: aoto_core::LaunchQuantize::None,
+    });
+    rig.play(300);
+    let now = rig.now();
+    rig.hand("mouse", HandGrip::Held, MixParam::Pan, &[(now, 0.5)]);
+    rig.play(200);
+    rig.run(stop_track());
+    // 停止を頼んだのと同じブロックで動かした手も、まだ鳴っている起動のもの。
+    let now = rig.now();
+    rig.hand("mouse", HandGrip::Held, MixParam::Pan, &[(now, 0.9)]);
+    rig.play(300);
+    assert_eq!(rig.hands(), 0);
+    assert!(close(rig.at(PAN, 0.8), 0.5), "{:?}", rig.at(PAN, 0.8));
+    let end = rig.at(PAN, 1.2);
+    assert!(close(end, 0.0), "{end:?}");
+}

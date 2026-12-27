@@ -251,6 +251,57 @@ fn an_override_ends_with_its_launch_and_not_before_the_next_one_sounds() {
     assert_eq!(s.runtime().overrides()[0].launch, 2);
 }
 
+/// 終わった上書きは、`overrides` からは消えるが、エンジンには渡し続ける: その起動の音が、まだトラックの中を通っている。先ごとに 1 つまで。
+#[test]
+fn the_engine_still_gets_the_last_override_that_ended() {
+    let mut s = playing();
+    let hands = |s: &Session| -> Vec<u64> { s.runtime().hands().map(|own| own.launch).collect() };
+    run(&mut s, &turn(1, PAN, 0.1));
+    let first = hands(&s);
+    run(&mut s, &launch(1, 1));
+    settle(&mut s);
+    assert_eq!((shown(&s), hands(&s)), (vec![], first.clone()));
+    run(&mut s, &turn(1, PAN, 0.2));
+    assert_eq!(hands(&s), [first[0] + 1, first[0]]);
+    run(&mut s, &launch(1, 1));
+    settle(&mut s);
+    assert_eq!(hands(&s), [first[0] + 1]);
+    // 戻したものは、終わったものも戻る。
+    run(&mut s, &resume(Some((1, Some(PAN)))));
+    assert_eq!(hands(&s), [] as [u64; 0]);
+}
+
+/// 待たない起動と停止は、鳴っている起動の依頼を消すが、エンジンが受け取るまでは、まだそれが鳴っている: 手が触れば、その起動の上書き。
+#[test]
+fn a_hand_after_a_launch_or_a_stop_that_does_not_wait_overrides_what_still_sounds() {
+    let quantize = aoto_core::LaunchQuantize::None;
+    for next in [
+        launch(1, 1),
+        launch(1, 2),
+        Command::TrackStop { track: 1.into() },
+    ] {
+        let mut s = playing();
+        run(&mut s, &Command::LaunchSetQuantize { quantize });
+        let before = caught_up(&s);
+        let sounds = before
+            .lanes
+            .iter()
+            .find(|lane| lane.track == s.project().tracks[0].id);
+        let sounds = sounds.and_then(|lane| lane.active).expect("active").launch;
+        s.settle_launches(&before, false);
+        run(&mut s, &next);
+        // 報告は、依頼のあとに何度読んでも、まだ前の起動のところ。
+        s.settle_launches(&before, false);
+        s.settle_launches(&before, false);
+        run(&mut s, &turn(1, PAN, 0.25));
+        let own = s.runtime().overrides();
+        assert_eq!(own.len(), 1, "{next:?}");
+        assert_eq!((own[0].target, own[0].launch), (id(&s, 1, PAN), sounds));
+        settle(&mut s);
+        assert_eq!(s.runtime().overrides(), [], "{next:?}");
+    }
+}
+
 #[test]
 fn stopping_the_song_keeps_the_hand_and_stopping_the_track_ends_it() {
     let mut s = playing();

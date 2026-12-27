@@ -389,8 +389,14 @@ fn refused(kind: u8, taken: &std::path::Path) -> Request {
     }
 }
 
-fn run(steps: Vec<Step>, taken: &std::path::Path) -> Result<(), TestCaseError> {
+fn run(steps: Vec<Step>, waits: bool, taken: &std::path::Path) -> Result<(), TestCaseError> {
     let mut rig = Rig::armed(BEATS);
+    if !waits {
+        // 起動も停止も、頼んだすぐあとのブロックから。
+        rig.run(Command::LaunchSetQuantize {
+            quantize: aoto_core::LaunchQuantize::None,
+        });
+    }
     let mut model = Model::of(&rig);
     // 触り始める前のもの。ほかの編集が何もなければ、Undo 1 回でここに戻る。
     let mut before: Option<Project> = None;
@@ -616,9 +622,12 @@ proptest! {
 
     /// 何をどの順でしても、線は、触っていたところが鳴っていたとおりで、ほかは前のまま。
     #[test]
-    fn whatever_happens_the_line_is_what_was_heard(steps in prop::collection::vec(step(), 1..40)) {
+    fn whatever_happens_the_line_is_what_was_heard(
+        steps in prop::collection::vec(step(), 1..40),
+        waits in any::<bool>(),
+    ) {
         let taken = scratch("model");
         std::fs::write(&taken, "somebody's").expect("write");
-        run(steps, &taken)?;
+        run(steps, waits, &taken)?;
     }
 }
