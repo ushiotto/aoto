@@ -123,7 +123,9 @@ test("a scan is a job next to the others: it can be stopped, and searching goes 
 test("a scan that goes on after the panel was closed can still be stopped from the bar below", async () => {
   await renderApp();
   await openSounds();
+  // この画面が頼んだものではない (CLI からの) 確認でも、同じ。
   tellScan(job());
+  expect(await button("調べ直す")).toHaveProperty("disabled", true);
   expect(document.querySelectorAll(".job")).toHaveLength(1);
   await press("音を探す欄を閉じる");
   expect(document.querySelector(".status .job")?.textContent).toContain("音のフォルダの確認");
