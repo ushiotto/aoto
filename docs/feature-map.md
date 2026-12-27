@@ -185,6 +185,18 @@
 | (ウィンドウ全体) | (キー) | `⌘A` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › HandControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
+| (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ワープのマーカーを選んで押す | `warp_marker_remove` |
+| (ウィンドウ全体) | (キー) | `⌘→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale をバイパスする` | クリック | `device_set_bypass` |
@@ -590,13 +602,13 @@
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `別の音を選ぶ…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › Grip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | 左右にドラッグ | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ⌥ クリック | `clip_set_sound` |

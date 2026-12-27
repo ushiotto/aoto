@@ -22,6 +22,13 @@ async function openWarp(page: Page, state: Script) {
 function gestures(page: Page, element: Locator, { name, role }: Control): Gesture[] | Promise<Gesture[]> {
   if (role === "listbox")
     return [{ gesture: "マーカーのないところを押す", act: () => element.click({ position: { x: 40, y: 8 } }) }];
+  if (role === "textbox") {
+    const fill = async () => {
+      await element.fill("90");
+      await element.press("Enter");
+    };
+    return [{ gesture: "入力して Enter", act: fill }];
+  }
   if (name !== "選んだマーカーの拍を打ち込む") return gesturesOf(element, role);
   const act = async () => {
     await element.click();

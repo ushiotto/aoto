@@ -172,7 +172,8 @@ type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}` | "m
 export function clipSurveys(state: Script): Survey[] {
   const STUCK = ["map_clips_missing", "map_clips_damaged"] as const;
   return [
-    controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS})`),
+    // ワープの段は、もとのテンポを決めたクリップで調べる (visual/mapWarp.ts)。ここでは、押せないボタンが並ぶ。
+    controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS}):not(.warp-bar *)`),
     controlSurvey("clip-loop", openClip(state, "map_clips", false), "[data-operation=clip_loop]", 1),
     controlSurvey("clip-empty", openClip(state, "map_clips", true), `.sample-picker :is(${CONTROLS})`, 1),
     controlSurvey("clip-record", openClip(state, "map_clips", true), ".roll-bar button", 1),
