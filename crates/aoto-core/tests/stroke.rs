@@ -398,6 +398,31 @@ fn a_straight_move_leaves_its_ends() {
     assert_eq!(own, ["0:0:Linear", "1:1:Hold", "1.5:0:Hold"]);
 }
 
+/// ゆっくり曲がる動きの、どの隣どうしもほぼまっすぐでも、まとめた線は、どの動きからも 1 刻みより離れない: 捨てた動きを、忘れない。
+#[test]
+fn a_slow_curve_is_not_drawn_as_one_line() {
+    let moves: Vec<(Beats, ParamValue)> = (0_u16..=200)
+        .map(|at| (f64::from(at) / 200.0, f32::from(at) / 200.0))
+        .map(|(at, value)| (beats(at), (value * value).into()))
+        .collect();
+    let stroke = pan(&moves);
+    let points = whole(merged(
+        None,
+        0.0.into(),
+        Beats::whole(4),
+        &stroke,
+        beats(1.5),
+    ));
+    let knob = &knobs()[0];
+    let points = ticks(&points);
+    for (at, value) in &moves {
+        let there = knob.on(&points, Beats::whole(4).ticks(), 0.0.into(), at.ticks());
+        let off = (knob.share(there.into()) - knob.share(*value)).abs();
+        assert!(off <= STEP * 1.01, "{at:?}: {off}");
+    }
+    assert!(points.len() < 20, "{}", points.len());
+}
+
 /// 指摘 1: 終わりより後ろにしか点のない線は、鳴っていない。書いても、点は残り、触っていないところは、つまみの値のまま。
 #[test]
 fn points_at_and_beyond_the_end_stay_and_say_nothing() {
