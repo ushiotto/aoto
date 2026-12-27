@@ -63,3 +63,14 @@ test("a request that could not be delivered is unknown too: the queue goes on af
   await answer(ok(10));
   await expect(later).resolves.toMatchObject({ sent: true });
 });
+
+test("what the screen reads by itself is waited for without a notice, and given up like the others", async () => {
+  const { outbox, execute, advance, waiting } = app();
+  const read = outbox.aside(() => ({ op: "sound_search" }), true);
+  await vi.waitFor(() => {
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+  advance(ANSWER_TIMEOUT_MS);
+  await expect(read).resolves.toMatchObject({ outcome: { refusal: { kind: "outcome_unknown" } } });
+  expect(waiting).not.toHaveBeenCalled();
+});

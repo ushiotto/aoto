@@ -1,4 +1,5 @@
 import { fileName } from "../logic/cli";
+import { plain } from "../logic/plainText";
 import { folderText, guideText, missingText, needsScan } from "../logic/sounds";
 import { useMore } from "../hooks/useMore";
 import type { SoundActions } from "../hooks/useSounds";
@@ -30,14 +31,15 @@ export function SoundFolders({ sounds, scan, cancel, add }: Props) {
         <ul {...more} aria-label="音を探すフォルダ">
           {folders.map((folder) => {
             const text = folderText(folder);
+            const name = plain(fileName(folder.path));
             return (
-              <li key={folder.path} title={`${folder.path}\n${text}`}>
-                <CutText text={fileName(folder.path)} tail={8} />
+              <li key={folder.path} title={`${plain(folder.path)}\n${text}`}>
+                <CutText text={name} tail={8} />
                 <span className={`fit ${folder.state === "missing" ? "error" : "dim"}`}>{text}</span>
                 <OpButton
                   operation="sound_folder_remove"
                   className="sound-drop"
-                  aria-label={`${fileName(folder.path)} を、探すフォルダから外す`}
+                  aria-label={`${name} を、探すフォルダから外す`}
                   title="探すフォルダから外す (中のファイルには触らない)"
                   onClick={() => {
                     sounds.remove(folder.path);
@@ -53,7 +55,7 @@ export function SoundFolders({ sounds, scan, cancel, add }: Props) {
       {folders
         .filter(({ state }) => state === "missing")
         .map((folder) => (
-          <p key={folder.path} className="error" title={folder.problem}>
+          <p key={folder.path} className="error" title={plain(folder.problem ?? "")}>
             {missingText(folder)}
           </p>
         ))}

@@ -39,7 +39,7 @@ export interface DocumentSession
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。仕事になったら (テイクの一覧)、終わりまで待つ。まだ何も表示していなければ、送らない。
-   * `quiet` なら、通っても、下の帯の行は前の操作のままにする (操作のあとの読み直しで、その操作の行を隠さない)。
+   * `quiet` なら、通っても断られても、下の帯は前の操作のままにする (画面がひとりでに読むもの。読めなかった理由は、読んだ欄が出す)。
    */
   send: (build: (answered: View | null) => AsideRequest | null, quiet?: boolean) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
@@ -86,9 +86,9 @@ export function useDocumentSession(): DocumentSession {
   /** 送った依頼の結果を画面に出す。前提が違って断られたら、読み直すだけで、送り直さない。 */
   const show = useCallback(
     (delivery: Delivery, quiet = false) => {
-      const report = reportOf(delivery);
+      const report = reportOf(delivery, quiet);
       if (!report) return;
-      emit(quiet && report.event.kind === "ran" ? { ...report.event, line: null } : report.event);
+      emit(report.event);
       if (!report.reload) return;
       // 見ていた状態が違っていた。続いていたジェスチャーも、そこで終わり。
       editor.endGesture();
@@ -150,7 +150,7 @@ export function useDocumentSession(): DocumentSession {
   const send = useCallback(
     async (build: (answered: View | null) => AsideRequest | null, quiet = false): Promise<Delivery> => {
       if (view === null) return { sent: false };
-      const delivery = await settled(await outbox.aside(build));
+      const delivery = await settled(await outbox.aside(build, quiet));
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
       if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
       show(delivery, quiet);

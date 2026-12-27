@@ -99,9 +99,9 @@ export interface ListNotice {
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  /** `line` が null なら、下の帯の行は、前の操作のまま (操作のあとの読み直し)。 */
+  /** `line` が null なら、下の帯の行も結果も、前の操作のまま (欄がひとりでに読んだもの)。 */
   | { kind: "ran"; line: string | null; request?: Request; view: View; dropped: number }
-  | { kind: "failed"; line: string; error: string; dropped: number }
+  | { kind: "failed"; line: string | null; error: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "samples"; view: View }
@@ -194,7 +194,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     }
     case "failed": {
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
-      const last = withDropped({ line: event.line, error: event.error }, event.dropped);
+      const failed = event.line === null ? state.last : { line: event.line, error: event.error };
+      const last = withDropped(failed, event.dropped);
       return { ...state, waiting: null, last };
     }
     case "waiting":

@@ -24,8 +24,8 @@ export function BrowserPanel({ session, close }: Props) {
       </div>
       <div className="presets">
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
-        <SearchInput focused label="音を名前とフォルダで探す" value={sounds.typed} onChange={sounds.search} />
-        <SoundResults sounds={sounds} />
+        <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />
+        <SoundResults sounds={sounds} scanning={scan !== null} />
       </div>
     </section>
   );

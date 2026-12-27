@@ -1,7 +1,9 @@
 // 音のフォルダと、見つけた音: 依頼と、画面に出す言葉。探す手順は soundSearch.ts。
 import type { Request, SoundCursor, SoundEntry, SoundFolder, SoundProblem, SoundReport } from "../types";
 import { fileName } from "./cli";
+import { plain } from "./plainText";
 import type { OutsideRequest } from "./request";
+import type { SoundList } from "./soundPages";
 
 /** 1 度に読む音の数。アプリが返す上限。 */
 export const PAGE = 500;
@@ -44,7 +46,7 @@ const REFUSED: Readonly<Record<string, string>> = {
 /** 最後に調べたとき読めなかったフォルダ `path` と、すること。知らない理由は、アプリの言うまま出す。 */
 export function missingText({ path, problem = "" }: SoundFolder): string {
   const known = REFUSED[/\(os error (\d+)\)$/u.exec(problem)?.[1] ?? ""];
-  return `${fileName(path)} ${known ?? `を読めません: ${problem}`}`;
+  return plain(`${fileName(path)} ${known ?? `を読めません: ${problem}`}`);
 }
 
 /** 一覧の上に出す、いまの状態と、すること。言うことがなければ null。 */
@@ -67,9 +69,24 @@ export function guideText({ folders, index }: SoundReport, scanning: boolean): s
 export const needsScan = ({ folders, index }: SoundReport): boolean =>
   folders.length > 0 && (index.state !== "ready" || folders.some(({ state }) => state === "unscanned"));
 
-/** 見つけた数。 */
-export function matchedText(words: string, matched: number): string {
+const canList = ({ report }: SoundList): boolean => report?.index.state === "ready" && report.folders.length > 0;
+
+/** 見つけた音を並べるか。使えない索引の答えは、並べない。 */
+export const isListed = (list: SoundList): boolean => canList(list) && list.matched > 0;
+
+/**
+ * 一覧の上に出す、探したことのいまの状態。言うことがなければ null: フォルダのほうが、することを言っている ({@link guideText})。
+ * 読めない・調べていないフォルダがあるうちは、音が無いとは言わずに、見つけた数だけを言う。
+ */
+export function foundText(list: SoundList, scanning: boolean): string | null {
+  const { report, state, words, matched } = list;
+  if (state === "waiting") return "別の仕事が終わるのを待っています…";
+  if (typeof state === "object" || (report !== null && !canList(list))) return null;
+  if (state === "asking") return "読んでいます…";
   if (matched > 0) return `${countText(matched)} 個`;
+  const folders = report?.folders ?? [];
+  if (folders.every(({ state: seen, found }) => seen !== "scanned" && (found?.sounds ?? 0) === 0)) return null;
+  if (scanning || folders.some(({ state: seen }) => seen !== "scanned")) return "0 個";
   return words.trim() === "" ? "調べたフォルダに、音はありません" : "その言葉を含む音はありません";
 }
 
@@ -113,10 +130,10 @@ export function soundRow({ path, folder, shape, problem, missing = false }: Soun
   const form = shape && `${length}, ${String(shape.sample_rate)} Hz, ${String(shape.channels)} ch`;
   const gone = missing ? "フォルダが、いま読めません" : undefined;
   return {
-    name,
-    place: `${fileName(folder)}${inside}`,
+    name: plain(name),
+    place: plain(`${fileName(folder)}${inside}`),
     detail: why ?? length,
     dim: why !== null || missing,
-    title: [path, form, why ?? undefined, gone].filter((line) => line !== undefined).join("\n"),
+    title: [plain(path), form, why ?? undefined, gone].filter((line) => line !== undefined).join("\n"),
   };
 }

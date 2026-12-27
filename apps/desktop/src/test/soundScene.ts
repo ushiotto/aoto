@@ -70,12 +70,12 @@ export function holdSearch() {
   return () => deliver?.();
 }
 
-/** アプリが、音のフォルダを見る仕事を知らせてきた (無ければ null)。 */
-export function tellScan(scan: Job | null) {
+/** アプリが、音のフォルダを見る仕事を知らせてきた (無ければ null)。`job` は、並んで進む仕事。 */
+export function tellScan(scan: Job | null, job: Job | null = null) {
   const { scan: _, ...rest } = app.current;
   app.current = scan === null ? rest : { ...rest, scan };
   act(() => {
-    vi.mocked(api.onJobChanged).mock.lastCall?.[0](scan === null ? {} : { scan });
+    vi.mocked(api.onJobChanged).mock.lastCall?.[0]({ ...(scan && { scan }), ...(job && { job }) });
   });
 }
 
@@ -116,6 +116,17 @@ export const soundApp: Answering = (request) => {
   if (request.op === "sound_scan") return answers.sound_scan();
   return request.op === "sound_search" ? answers.sound_search(request) : {};
 };
+
+/** 探すと `sounds` と答え、ほかには何も変えないアプリ役。 */
+export const searchFinds =
+  (sounds: SoundReport): Answering =>
+  ({ op }) =>
+    op === "sound_search" ? { sounds } : {};
+/** `op` だけを断る。 */
+export const refusingOnly =
+  (op: Request["op"], refusal: Answer): Answering =>
+  (request, view) =>
+    request.op === op ? refusal : soundApp(request, view);
 
 /** 画面が送った、音のフォルダの依頼。古い順。 */
 export const soundRequests = (): Request[] =>

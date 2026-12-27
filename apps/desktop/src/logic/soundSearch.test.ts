@@ -5,7 +5,7 @@ import { bench, many, names, settle } from "../test/soundBench";
 test("only the pages that are looked at are read, one after another", async () => {
   const app = bench(many(1800, "kick"));
   app.search.need(200);
-  app.search.ask("");
+  app.search.open();
   await app.answerAll();
   expect([app.list().sounds.length, app.list().matched, app.log.length]).toEqual([500, 1800, 1]);
   app.search.need(1200);
@@ -20,7 +20,7 @@ test("only the pages that are looked at are read, one after another", async () =
 test("scrolling back stops the reading after the page that is on its way", async () => {
   const app = bench(many(3000, "kick"));
   app.search.need(3000);
-  app.search.ask("");
+  app.search.open();
   await app.answer();
   app.search.need(100);
   await app.answerAll();
@@ -29,43 +29,52 @@ test("scrolling back stops the reading after the page that is on its way", async
 
 test("while one answer is on its way, only the newest words are searched next", async () => {
   const app = bench([...many(3, "kick"), ...many(2, "hat")]);
+  app.search.open();
+  await app.answerAll();
   for (const words of ["k", "ki", "hat"]) app.search.ask(words);
   await app.answer();
   expect(app.list().sounds).toEqual([]);
   await app.answerAll();
   expect(names(app.list())).toEqual(many(2, "hat"));
-  expect(app.log.map(({ words }) => words)).toEqual(["k", "hat"]);
+  expect(app.log.map(({ words }) => words)).toEqual([undefined, "k", "hat"]);
   expect(app.list().words).toBe("hat");
 });
 
-test("the line below shows what was typed, and not what the panel reads on its own", () => {
-  const typed = bench([]);
-  typed.search.ask("k");
-  expect(typed.asked[0]?.quiet).toBe(false);
-  const opened = bench([]);
-  opened.search.again();
-  expect(opened.asked[0]?.quiet).toBe(true);
+test("the line below shows what was typed, and not what the panel reads on its own", async () => {
+  const app = bench([]);
+  app.search.open();
+  expect(app.asked[0]?.quiet).toBe(true);
+  await app.answer();
+  app.search.ask("k");
+  expect(app.asked[0]?.quiet).toBe(false);
+  await app.answer();
+  app.state.blocked = true;
+  app.search.ask("ki");
+  app.state.blocked = false;
+  await app.tick();
+  expect(app.asked[0]?.quiet, "待ってから、ひとりでに頼む").toBe(true);
 });
 
 test("an index that changed between two pages starts the list again, without mixing the two", async () => {
   const app = bench(many(1200, "old"));
   app.search.need(1200);
-  app.search.ask("");
+  app.search.open();
   await app.answer();
   app.becomes(many(1100, "new"));
   await app.answer();
   expect(names(app.list()), "読み直すまでは、前の一覧").toEqual(many(500, "old"));
   await app.answerAll();
   expect(names(app.list())).toEqual(many(1100, "new"));
-  expect(app.list()).toMatchObject({ matched: 1100, unread: null });
+  expect(app.list()).toMatchObject({ matched: 1100, state: "settled" });
 });
 
 test("another job is waited for, without asking, and without losing the words", async () => {
   const app = bench(many(3, "kick"));
   app.state.blocked = true;
+  app.search.open();
   app.search.ask("kick");
   expect(app.asked).toEqual([]);
-  expect(app.list().waiting).toBe(true);
+  expect(app.list().state).toBe("waiting");
   await app.tick();
   expect(app.asked).toEqual([]);
   app.search.ask("kick 1");
@@ -73,7 +82,7 @@ test("another job is waited for, without asking, and without losing the words", 
   await app.tick();
   await app.answerAll();
   expect(names(app.list())).toEqual(["kick 1"]);
-  expect(app.list().waiting).toBe(false);
+  expect(app.list().state).toBe("settled");
   expect(app.timers.size).toBe(0);
 });
 
@@ -81,9 +90,9 @@ test("a job that began just before the search is waited for too, on every page",
   const app = bench(many(700, "kick"));
   app.search.need(700);
   app.state.fails = "job_running";
-  app.search.ask("");
+  app.search.open();
   await app.answer();
-  expect(app.list()).toMatchObject({ waiting: true, unread: null });
+  expect(app.list()).toMatchObject({ state: "waiting" });
   app.state.fails = null;
   await app.tick();
   await app.answer();
@@ -98,18 +107,18 @@ test("a job that began just before the search is waited for too, on every page",
 test("a search that failed says why, keeps the list, and reads no more until asked again", async () => {
   const app = bench(many(1200, "kick"));
   app.search.need(600);
-  app.search.ask("");
+  app.search.open();
   await app.answer();
   app.state.fails = "cancelled";
   await app.answerAll();
-  expect(app.list().unread).toContain("やめました");
+  expect(app.list()).toHaveProperty("state.why", "やめました。何も変わっていません: no");
   expect(app.list().sounds.length).toBe(500);
   app.search.need(1200);
   expect(app.asked).toEqual([]);
   app.state.fails = null;
   app.search.again();
   await app.answerAll();
-  expect(app.list()).toMatchObject({ unread: null, matched: 1200 });
+  expect(app.list()).toMatchObject({ state: "settled", matched: 1200 });
   expect(app.list().sounds.length).toBe(1200);
 });
 
@@ -117,7 +126,7 @@ test("a job of the same lane takes its turn between two pages, and the reading g
   const app = bench(many(1800, "kick"));
   const steps: string[] = [];
   app.search.need(1800);
-  app.search.ask("");
+  app.search.open();
   const [begun, second] = ["first", "second"].map((name) =>
     app.search.between(() => {
       steps.push(`${name} after ${String(app.log.length)}`);
@@ -138,7 +147,7 @@ test("a job of the same lane takes its turn between two pages, and the reading g
 
 test("no page is read during a job of the same lane, even if nothing was being read when it began", async () => {
   const app = bench(many(1800, "kick"));
-  app.search.ask("");
+  app.search.open();
   await app.answerAll();
   await app.search.between(() => {
     app.search.need(1800);
@@ -146,13 +155,4 @@ test("no page is read during a job of the same lane, even if nothing was being r
     return Promise.resolve();
   });
   expect(app.asked).toHaveLength(1);
-});
-
-test("what a folder request answered is shown, and leaves the sounds as they are", async () => {
-  const app = bench(many(3, "kick"));
-  app.search.ask("");
-  await app.answerAll();
-  app.search.heard({ folders: [], index: { state: "missing" } });
-  expect(app.list().report?.folders).toEqual([]);
-  expect(app.list().sounds.length).toBe(3);
 });

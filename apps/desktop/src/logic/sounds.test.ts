@@ -1,12 +1,13 @@
 import { expect, test } from "vitest";
-import type { SoundEntry, SoundFolder, SoundReport } from "../types";
+import type { SoundEntry, SoundFolder, SoundIndex, SoundReport } from "../types";
+import type { SoundList } from "./soundPages";
 import {
   addFolder,
   countText,
   folderText,
+  foundText,
   guideText,
   lengthText,
-  matchedText,
   missingText,
   needsScan,
   removeFolder,
@@ -87,10 +88,28 @@ test("with everything looked at, there is nothing to say", () => {
   expect(needsScan(report({ folders: [] }))).toBe(false);
 });
 
-test("an empty result says whether the words were the reason", () => {
-  expect(matchedText("kick", 1200)).toBe("1,200 個");
-  expect(matchedText("kick", 0)).toBe("その言葉を含む音はありません");
-  expect(matchedText(" ", 0)).toBe("調べたフォルダに、音はありません");
+const gone = (sounds: number) => folder({ state: "missing", found: { sounds, unusable: 0, gave_up: 0, left_out: [] } });
+
+test("one line says how the search stands, and an empty result whether the words were the reason", () => {
+  const list = (change: Partial<SoundList>): SoundList => ({
+    report: report(),
+    words: "",
+    sounds: [],
+    matched: 0,
+    state: "settled",
+    ...change,
+  });
+  expect(foundText(list({ matched: 1200 }), false)).toBe("1,200 個");
+  expect(foundText(list({ words: "kick" }), false)).toBe("その言葉を含む音はありません");
+  expect(foundText(list({ words: " " }), false)).toBe("調べたフォルダに、音はありません");
+  expect(foundText(list({}), true), "調べているうちは、無いと言わない").toBe("0 個");
+  expect(foundText(list({ state: "waiting", matched: 3 }), false)).toContain("待っています");
+  expect(foundText(list({ state: "asking", report: null }), false)).toBe("読んでいます…");
+  expect(foundText(list({ state: { why: "no" }, matched: 3 }), false)).toBeNull();
+  const index: SoundIndex = { state: "missing" };
+  expect(foundText(list({ report: report({ index }) }), false)).toBeNull();
+  expect(foundText(list({ words: "zzz", report: report({ folders: [gone(4)] }) }), false)).toBe("0 個");
+  expect(foundText(list({ report: report({ folders: [gone(0)] }) }), false)).toBeNull();
 });
 
 test("a length is short below ten seconds, and minutes above", () => {

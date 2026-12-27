@@ -126,6 +126,8 @@ const NAMES: Readonly<Record<JobKind, string>> = {
 
 const MIB = 1024 * 1024;
 
+export const jobName = ({ kind }: Job): string => NAMES[kind];
+
 /** 進み具合の文 (`音声ファイルの取り込み 42% (430 / 1024 MiB)`)。合計が分からないあいだは、数を出さない。 */
 export function jobText({ kind, state, done_bytes: done, total_bytes: total }: Job): string {
   const name = NAMES[kind];

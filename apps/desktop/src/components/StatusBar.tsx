@@ -45,7 +45,8 @@ export function StatusBar({ status, showRecovery, showAssets, cancelJob, ...butt
         {result}
       </span>
       <span className="spacer" />
-      <JobProgress job={status.job ?? (status.browser ? null : status.scan)} cancel={cancelJob} />
+      <JobProgress job={status.job} cancel={cancelJob} />
+      <JobProgress job={status.browser ? null : status.scan} cancel={cancelJob} />
       {broken !== null && (
         <OpButton
           operation="assets_open"

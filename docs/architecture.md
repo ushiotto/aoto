@@ -578,6 +578,7 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 - 大きな音は止めない。代わりに、サチュレーターの遅れ (`bindings/LATENCY_FRAMES.ts`) と、トラックの出力で 0 dB を超えたサンプルの数を出す。
 
 下の帯の CLI の行は、送った依頼そのもの: `aoto --live <コマンド> <引数…> --expected-document <文書> --expected-revision <revision> [--gesture <合言葉>]`。
+貼り付ける先は zsh と bash: 見えない字は、どちらも読める `$'\xe2\x80\xae'` の形で書く (dash の `sh` では読めない)。
 何をしたか (コマンドと引数) が先にあるので、狭い窓で行が切れても読める。`-` で始まる引数があるときは、そこから先を `--` のうしろに置く
 (`aoto --live device-set-param id:7 id:12 gain_db --expected-revision 12 -- -3`)。
 実行すると同じ依頼になり (`aoto-cli` の `every_line_the_gui_shows_reproduces_its_request`)、画面が進んだあとに実行すると、
@@ -2745,8 +2746,11 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 
 **画面。** 下の帯の「Sounds」が、右のトラックの欄と同じところに、音を探す欄を開く (出るのは、どちらか 1 つ)。波形と、取り込むボタンは、まだない。
 
-- **操作 1 つに、依頼 1 つ。** フォルダを足しても、調べない。足したら、フォーカスを「いま調べる」へ移す。調べる・外すが終わったら、画面が自分で探し直す
-  (操作ではないので、下の帯には出さない)。画面の外 (CLI) がフォルダか索引を変えたときも、欄が開いていれば探し直す。
+- **操作 1 つに、依頼 1 つ。** フォルダを足しても、調べない。足したら、フォーカスを「いま調べる」へ移す。足す・調べる・外すが終わったら、画面が自分で
+  探し直す。画面の外 (CLI) がフォルダか索引を変えたときも、同じ。画面がひとりでに読むものは、通っても断られても、下の帯の、利用者の操作の行を変えない
+  (読めなかった理由は、欄が出す)。欄を閉じているあいだは、何も頼まない: 次に開いたときに探す。
+- **状態は 1 つの値** (`src/logic/soundPages.ts`)。読めた一覧も、頼んだ依頼も、どの言葉の、何回目の探し直しのものかを持ち、前の回への答えは
+  何も変えない。画面が出すのは、その値から決まる 1 つの状態 (読んでいる・見つけた数・待っている・読めない) で、並ぶのは、欄にある言葉の音だけ。
 - **`sound_search` だけで描く。** その答えに、フォルダと索引の状態も入っている。`sound_folders` は送らない。
 - **一覧の長さは、はじめのページの `matched` × 決まった行の高さ。** 描くのは見えている行だけ (`rowWindow.ts` の `evenWindow`)。読んでいない行は、場所を取り、
   「読んでいます…」と出す。
@@ -2755,12 +2759,13 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 - **ほかの仕事のあいだは、待って、自分で続ける。** 探すのは、ふつうの仕事なので、取り込みなどのあいだは断られる。空とも、誤りとも言わない。
 - **文書のものではない。** 一覧と探す言葉は、文書が替わっても、欄を閉じても残る。欄を閉じているあいだの、調べる仕事の進み具合と「やめる」は、下の帯に出る。
 - **見分けられる名前。** 行には、見るフォルダからの場所も出す。入りきらない名前と場所は、真ん中を省き (`src/logic/cutText.ts`)、すべては `title` にある。
+  改行や、字の向きを変える字は、しるし (`⟨U+202E⟩`) で見せる (`src/logic/plainText.ts`)。依頼のパスは、そのまま。下の帯の行にも、見える形で書く。
 
 守りは `aoto-file/tests/durable/sounds.rs` (何を入れるか、読むだけのこと、壊れた索引)、`sounds_paging.rs` (音が出入りするあいだのページを、
 素朴な一覧と比べる)、`sounds_safety.rs` (リンクと入れ替えのなかで、外を読まず、中に書かず、確定が 1 度であること)、`sounds_outlines.rs` (波形の絵と控え)、
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
-(ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`、画面は `src/logic/soundSearch.test.ts`、
-`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
+(ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
+`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
 

@@ -12,6 +12,7 @@ import {
   listed,
   LOOPS,
   openSounds,
+  refusingOnly,
   searchBox,
   shelfBecomes,
   sound,
@@ -54,12 +55,12 @@ test("the first folder is added, then scanned only when asked, and the focus is 
   expect(panel()?.textContent).toContain("音の入ったフォルダを選んでください");
   await press("フォルダを足す…");
   await settled();
-  expect(soundRequests()).toEqual([SEARCH, { op: "sound_folder_add", path: DRUMS }]);
+  expect(soundRequests()).toEqual([SEARCH, { op: "sound_folder_add", path: DRUMS }, SEARCH]);
   expect(document.activeElement).toBe(await button("いま調べる"));
   expect(panel()?.textContent).toContain("まだ調べていません");
   await press("いま調べる");
   await settled();
-  expect(soundRequests().slice(2)).toEqual([{ op: "sound_scan" }, SEARCH]);
+  expect(soundRequests().slice(3)).toEqual([{ op: "sound_scan" }, SEARCH]);
   expect(listed()).toEqual(["Kick.wav", "Snare.wav"]);
   await button("調べ直す");
 });
@@ -72,7 +73,7 @@ test("a folder that was not chosen, or could not be added, changes nothing and s
   await settled();
   expect(soundRequests()).toEqual([SEARCH]);
   vi.mocked(api.pickFolder).mockResolvedValueOnce("/Volumes/Gone");
-  answering({ kind: "rejected", message: "the folder is not there" });
+  answering(refusingOnly("sound_folder_add", { kind: "rejected", message: "the folder is not there" }));
   await press("フォルダを足す…");
   expect((await screen.findByRole("alert")).textContent).toContain("the folder is not there");
   expect(listed()).toHaveLength(3);

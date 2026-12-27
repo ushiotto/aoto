@@ -1,33 +1,38 @@
 import { useNeeded } from "../hooks/useNeeded";
 import { useEvenWindow } from "../hooks/useRowWindow";
 import type { SoundActions } from "../hooks/useSounds";
-import { matchedText, ROW_HEIGHT, soundRow } from "../logic/sounds";
+import { plain } from "../logic/plainText";
+import { foundText, isListed, ROW_HEIGHT, soundRow } from "../logic/sounds";
 import type { SoundEntry } from "../types";
 import { CutText } from "./CutText";
 import { OpButton } from "./OpButton";
 
-/** 見つけた音と、その数。探せなければ、空とは言わずに、その理由と、することを出す。 */
-export function SoundResults({ sounds }: { sounds: SoundActions }) {
+interface Props {
+  sounds: SoundActions;
+  /** フォルダを調べているか。 */
+  scanning: boolean;
+}
+
+/** 見つけた音と、いまの状態 1 つ (見つけた数、待っていること、探せない理由と、すること)。 */
+export function SoundResults({ sounds, scanning }: Props) {
   const { list, again, need } = sounds;
-  const { report, unread, waiting, words, matched } = list;
-  const ready = report?.index.state === "ready" && report.folders.length > 0;
+  const { state, words, matched } = list;
+  const text = foundText(list, scanning);
   return (
     <>
-      {waiting && <p className="dim">別の仕事が終わるのを待っています…</p>}
-      {unread !== null && (
+      {typeof state === "object" && (
         <div className="sound-unread">
           <p className="error" role="alert">
-            {unread}
+            {plain(state.why)}
           </p>
           <OpButton operation="sound_retry" title="はじめから探し直す" onClick={again}>
             もう 1 度探す
           </OpButton>
         </div>
       )}
-      {report === null && unread === null && !waiting && <p className="dim">読んでいます…</p>}
-      {ready && <output className="dim">{matchedText(words, matched)}</output>}
+      {text !== null && <output className="dim">{text}</output>}
       {/* 別の言葉の一覧は、いちばん上から見せる。 */}
-      {ready && matched > 0 && <Rows key={words} sounds={list.sounds} matched={matched} need={need} />}
+      {isListed(list) && <Rows key={words} sounds={list.sounds} matched={matched} need={need} />}
     </>
   );
 }

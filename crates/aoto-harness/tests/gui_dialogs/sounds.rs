@@ -179,7 +179,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let fresh = Shelf::new("sounds-first");
     let first = fresh.add("shared");
     vec![
-        ("sounds_first", fresh.script(&[first])),
+        ("sounds_first", fresh.script(&[first, search("")])),
         (
             "sounds",
             both("sounds").script(&[search("kick"), search("zzz")]),
@@ -196,6 +196,10 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         (
             "sounds_scanning",
             both("sounds-scanning").scanning().script(&[]),
+        ),
+        (
+            "sounds_two_jobs",
+            both("sounds-two-jobs").scanning().importing().script(&[]),
         ),
         (
             "sounds_waiting",

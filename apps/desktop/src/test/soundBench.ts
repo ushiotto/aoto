@@ -1,8 +1,10 @@
 // 見つけた音を 1 ページずつ読む手順 (src/logic/soundSearch.ts) を比べる相手: 索引が変わるアプリ役。
 import { expect } from "vitest";
 import type { Delivery } from "../logic/outbox";
+import type { Outcome } from "../logic/refusal";
 import type { OutsideRequest } from "../logic/request";
-import { createSoundSearch, NO_SOUNDS, type SoundList } from "../logic/soundSearch";
+import { listOf, SHELF, type SoundList } from "../logic/soundPages";
+import { createSoundSearch } from "../logic/soundSearch";
 import type { FailureKind, SoundEntry, SoundReport } from "../types";
 import { view } from "./fixtures";
 
@@ -12,8 +14,8 @@ type Search = Extract<OutsideRequest, { op: "sound_search" }>;
 const entry = (name: string): SoundEntry => ({ path: `/s/${name}`, folder: "/s", seen: name, bytes: 1 });
 export const names = (list: SoundList) => list.sounds.map(({ seen }) => seen);
 export const many = (count: number, of: string) => Array.from({ length: count }, (_, at) => `${of} ${String(at)}`);
-const report = (page?: SoundReport["page"]): SoundReport => ({
-  folders: [{ path: "/s", state: "scanned" }],
+export const reportOf = (folder: string, page?: SoundReport["page"]): SoundReport => ({
+  folders: [{ path: folder, state: "scanned" }],
   index: { state: "ready", sounds: 1 },
   ...(page && { page }),
 });
@@ -28,9 +30,13 @@ export const settle = async (left = 10): Promise<void> => {
 export function bench(start: readonly string[]) {
   let index = start;
   let version = 0;
-  let list = NO_SOUNDS;
-  const state: { blocked: boolean; fails: FailureKind | null } = { blocked: false, fails: null };
-  const asked: { request: Search; quiet: boolean; resolve: (delivery: Delivery) => void }[] = [];
+  let list = listOf(SHELF);
+  const state: { blocked: boolean; fails: FailureKind | null; folder: string } = {
+    blocked: false,
+    fails: null,
+    folder: "/s",
+  };
+  const asked: { request: Search; quiet: boolean; early: Outcome; resolve: (delivery: Delivery) => void }[] = [];
   const log: Search[] = [];
   const timers = new Set<() => void>();
   const search = createSoundSearch({
@@ -38,7 +44,7 @@ export function bench(start: readonly string[]) {
       new Promise((resolve) => {
         if (request.op !== "sound_search") throw new Error(request.op);
         log.push(request);
-        asked.push({ request, quiet, resolve });
+        asked.push({ request, quiet, early: outcomeOf(request), resolve });
       }),
     after: (_, run) => {
       timers.add(run);
@@ -51,21 +57,22 @@ export function bench(start: readonly string[]) {
       list = changed;
     },
   });
-  const outcomeOf = ({ words = "", after }: Search): Extract<Delivery, { sent: true }>["outcome"] => {
+  const foundBy = (words: string) => index.filter((name) => name.includes(words));
+  const outcomeOf = ({ words = "", after }: Search): Outcome => {
     if (state.fails !== null) return { ok: false, refusal: { kind: state.fails, message: "no" } };
     const [from = 0, of = version] = (after ?? "").split("-").filter(Boolean).map(Number);
     if (of !== version) return { ok: false, refusal: { kind: "stale", message: "changed" } };
-    const found = index.filter((name) => name.includes(words));
+    const found = foundBy(words);
     const end = from + LIMIT;
     const more = end < found.length ? { next: `${String(end)}-${String(version)}` } : {};
     const page = { sounds: found.slice(from, end).map((name) => entry(name)), matched: found.length, ...more };
-    return { ok: true, view: view({ sounds: report(page) }) };
+    return { ok: true, view: view({ sounds: reportOf(state.folder, page) }) };
   };
-  /** 待っている依頼 1 つに答える。 */
-  const answer = async () => {
+  /** 待っている依頼 1 つに答える。`early` なら、頼まれたときに決めてあった答えを、いま届ける。 */
+  const answer = async (early = false) => {
     expect(asked.length, "1 度に頼むのは 1 つ").toBe(1);
     const one = asked.shift();
-    one?.resolve({ sent: true, request: one.request, outcome: outcomeOf(one.request), dropped: 0 });
+    one?.resolve({ sent: true, request: one.request, outcome: early ? one.early : outcomeOf(one.request), dropped: 0 });
     await settle();
   };
   const answerAll = async (): Promise<void> => {
@@ -88,6 +95,7 @@ export function bench(start: readonly string[]) {
     answer,
     answerAll,
     tick,
+    found: foundBy,
     list: () => list,
     becomes(next: readonly string[]) {
       index = next;
