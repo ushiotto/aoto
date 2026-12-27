@@ -16,6 +16,7 @@ const press = (name: string, overrides: Partial<Press> = {}): Press => ({
   ...overrides,
 });
 const cmd = (name: string, overrides: Partial<Press> = {}) => press(name, { metaKey: true, ...overrides });
+const held = { repeat: true };
 const focus = (
   area: Area = "global",
   field: Field = null,
@@ -172,7 +173,6 @@ test("while a dialog is up only its own keys work: Tab cycles, Escape cancels, n
 });
 
 test("a held key repeats undo, redo, nudges and selection moves, and nothing else", () => {
-  const held = { repeat: true };
   expect(at(cmd("z", held))?.effect).not.toBeNull();
   expect(at(cmd("Z", { shiftKey: true, ...held }))?.effect).not.toBeNull();
   expect(at(press("ArrowRight", held), focus("grid"))?.effect).not.toBeNull();
@@ -185,7 +185,6 @@ test("a held key repeats undo, redo, nudges and selection moves, and nothing els
 });
 
 test("in a dialog a held Enter or Space does not press the button; outside, the button keeps it", () => {
-  const held = { repeat: true };
   for (const name of ["Enter", " "]) {
     expect(at(press(name, held), focus("dialog", "button")), name).toMatchObject({ effect: null });
     expect(at(press(name), focus("dialog", "button")), name).toBeNull();

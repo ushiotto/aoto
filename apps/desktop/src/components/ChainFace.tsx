@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import type { AssetActions } from "../hooks/useAssets";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
@@ -23,13 +23,15 @@ interface Props {
   start: DeviceId | null;
   /** デバイス 1 つ (null なら、チェーン全体) のプリセットの欄を開く。 */
   browse: (device: DeviceId | null) => void;
+  /** 並びと、足す欄のあいだに置くもの。 */
+  children?: ReactNode;
 }
 
 /**
  * トラックかマスターのデバイスチェーン。上から順に、ノートが音源まで、音がその先を通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは
  * 一覧できる)。
  */
-export function ChainFace({ view, host, audio, meters, assets, run, grasp, root, start, browse }: Props) {
+export function ChainFace({ view, host, audio, meters, assets, run, grasp, root, start, browse, children }: Props) {
   const { devices } = host;
   const groups = kindsFor(host);
   const [chosen, setChosen] = useState<DeviceId | null>(start);
@@ -56,6 +58,7 @@ export function ChainFace({ view, host, audio, meters, assets, run, grasp, root,
           browse(device.id);
         }}
       />
+      {children}
       <div className="chain-foot">
         <select
           className="route-target chain-add"

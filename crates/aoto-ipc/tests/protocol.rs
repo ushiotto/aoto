@@ -374,6 +374,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
             Box::new(aoto_ipc::SampleOutline {
                 asset,
                 content: aoto_core::Identity::from_digest(2, [0; 32]),
+                span: aoto_core::FrameSpan { start: 0, end: 1 },
                 points: vec![[-1, 1]],
                 onsets: vec![0],
                 onsets_left_out: 1,
@@ -794,7 +795,14 @@ fn samples() -> Vec<String> {
         },
         Request::AssetVerify,
         Request::AssetUnused,
-        Request::SampleOutline { asset: 1.into() },
+        Request::SampleOutline {
+            asset: 1.into(),
+            part: Some(aoto_ipc::OutlinePart {
+                start: 0,
+                end: 1,
+                points: 1,
+            }),
+        },
         Request::AssetPurge { expected },
         Request::AssetRestore {
             folder: None,

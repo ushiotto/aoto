@@ -10,9 +10,11 @@ export interface BeatMap {
   frameAt: (beat: number) => number;
 }
 
-/** もとの速さで読むとき、1 秒に読むフレーム数 (高さを変えると、変わる)。 */
-const paceOf = ({ transpose, fine }: AudioClip, { sample_rate: rate }: AssetSource): number =>
-  rate * 2 ** ((transpose + fine / 100) / 12);
+/** もとの速さで読むとき、ファイルの速さの何倍か (高さを変えると、変わる)。 */
+export const speedOf = ({ transpose, fine }: AudioClip): number => 2 ** ((transpose + fine / 100) / 12);
+
+/** もとの速さで読むとき、1 秒に読むフレーム数。 */
+const paceOf = (audio: AudioClip, { sample_rate: rate }: AssetSource): number => rate * speedOf(audio);
 
 /** いつも同じ速さ: 1 拍に `slope` フレーム。 */
 const even = (slope: number): BeatMap => ({

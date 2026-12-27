@@ -74,7 +74,12 @@ const seen = (own: Partial<Seen>): Seen => ({
 });
 
 const PICKS = new Map<string | null, PickedPoints | null>([["plot", second]]);
-const targets = { offered: () => [], pickedIn: (id: string | null) => PICKS.get(id) ?? null, markerIn: () => null };
+const targets = {
+  offered: () => [],
+  pickedIn: (id: string | null) => PICKS.get(id) ?? null,
+  markerIn: () => null,
+  lfoIn: () => null,
+};
 
 test("the points of a lane belong to the keys only while the lane itself has the focus", () => {
   const own = seen({ target: "plot" });

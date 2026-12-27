@@ -523,6 +523,7 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
         .filter_map(|asset| {
             let outline = Request::SampleOutline {
                 asset: asset.into(),
+                part: None,
             };
             app.execute(&outline).ok()?.sample_outline
         })

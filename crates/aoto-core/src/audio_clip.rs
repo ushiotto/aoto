@@ -46,7 +46,8 @@ pub struct FrameSpan {
 
 impl FrameSpan {
     /// 重なるところ。なければ `None`。
-    fn within(self, other: Self) -> Option<Self> {
+    #[must_use]
+    pub fn within(self, other: Self) -> Option<Self> {
         let (start, end) = (self.start.max(other.start), self.end.min(other.end));
         (start < end).then_some(Self { start, end })
     }

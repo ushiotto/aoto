@@ -37,7 +37,7 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
   return (
     <div
       ref={ref}
-      className={`dial${turning.holding.includes(param) ? " dragging" : ""}`}
+      className={`dial${turning.holding.includes(param) ? " dragging" : ""}${driven.pickable}`}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は、⇧ の細かい動きと、対数の目盛りと、オフの位置を持てない
       role="slider"
       tabIndex={0}

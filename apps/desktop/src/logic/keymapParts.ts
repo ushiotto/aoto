@@ -1,6 +1,11 @@
-// 欄 1 つの中だけで効くキー (src/logic/keymap.ts の表の一部) を、欄の順に並べたもの。
-import { BROWSER_KEYS } from "./keymapBrowser";
+// 自分の欄を持つものの行を 1 つに: エンベロープ、ワープ、LFO、音を探す欄。
+import { LANES } from "./keylessLane";
+import { BROWSER, BROWSER_KEYS } from "./keymapBrowser";
 import { LANE_KEYS } from "./keymapLane";
-import { WARP_KEYS } from "./keymapWarp";
+import { LFO_KEYS, LFOS } from "./keymapLfo";
+import { WARP, WARP_KEYS } from "./keymapWarp";
 
-export const PART_KEYS = [...LANE_KEYS, ...WARP_KEYS, ...BROWSER_KEYS] as const;
+/** キーのある行。 */
+export const PART_KEYS = [...LANE_KEYS, ...WARP_KEYS, ...LFO_KEYS, ...BROWSER_KEYS] as const;
+/** キーのない行。 */
+export const PARTS = [...LANES, ...WARP, ...LFOS, ...BROWSER] as const;

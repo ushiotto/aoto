@@ -203,6 +203,24 @@
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ワープのマーカーを選んで押す | `warp_marker_remove` |
 | (ウィンドウ全体) | (キー) | `⌘→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `▾ LFO 1` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `＋ LFO` | クリック | `lfo_add` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › Choice | combobox | `LFO 1 の形` | 選択 | `lfo_set_shape` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoRate | combobox | `LFO 1 の速さ` | 選択 | `lfo_set_rate` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoRate | combobox | `LFO 1 の速さ` | 「Hz で…」を選んで入力、Enter | `lfo_set_rate` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow | button | `LFO 1 を消す` | クリック | `lfo_remove` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoDial | slider | `LFO 1 の始まり` | 左右にドラッグ | `lfo_set_phase` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoDial | slider | `LFO 1 の始まり` | ダブルクリックか Enter で入力、Enter | `lfo_set_phase` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › ValueInput | textbox | `LFO 1 の種` | 入力して Enter | `lfo_set_seed` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets › LfoDial | slider | `LFO 1 が <target> を動かす量` | 左右にドラッグ | `lfo_set_depth` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets › LfoDial | slider | `LFO 1 が <target> を動かす量` | ダブルクリックか Enter で入力、Enter | `lfo_set_depth` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets | button | `LFO 1 から <target> を外す` | クリック | `lfo_clear_target` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets | button | `LFO 1 の先を、つまみを押して選ぶ` | クリックして、つまみを押す | `lfo_set_depth` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets | combobox | `LFO 1 の先を選ぶ` | 選択 | `lfo_set_depth` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `終える` | クリック | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `⌫ / ⌦` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_clear_target` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
@@ -662,6 +680,7 @@
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
+| Workspace › Footer › LearnBar › Bar | button | `やめる` | クリック | `midi_learn` `midi_status` |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |

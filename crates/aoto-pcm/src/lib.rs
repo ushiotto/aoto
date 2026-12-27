@@ -13,12 +13,16 @@
 
 mod onsets;
 mod outline;
+mod peaks;
 mod shelf;
 
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
 
+use std::ops::Range;
+
 use aoto_core::SampleRate;
+use peaks::Peaks;
 
 /// 音の前後に置く、無音のフレーム数。補間が端の外を読むとき、場合分けをせずに 0 を読めるようにする。
 pub const PAD_FRAMES: usize = 192;
@@ -33,6 +37,8 @@ pub struct Pcm {
     broken: u64,
     /// 波形の絵。多くても 4 KiB なので、[`Pcm::bytes`] には数えない。
     outline: Vec<[i16; 2]>,
+    /// 範囲を決めた絵 ([`Pcm::outline_of`]) のための表。
+    peaks: Peaks,
     /// 打音の頭。
     onsets: Vec<u32>,
 }
@@ -50,13 +56,14 @@ impl std::fmt::Debug for Pcm {
     }
 }
 
-/// `frames` フレームの音の大きさ (バイト)。読み込む前に、台帳の値から求められる。
+/// `frames` フレームの音の大きさ (バイト。絵の表を含む)。読み込む前に、台帳の値から求められる。
 #[must_use]
 pub fn resident_bytes(frames: u64, channels: u16) -> u64 {
     let padded = frames.saturating_add(2 * PAD_FRAMES as u64);
     padded
         .saturating_mul(u64::from(channels.clamp(1, 2)))
         .saturating_mul(size_of::<f32>() as u64)
+        .saturating_add(Peaks::bytes(frames))
 }
 
 /// 音を受け取って [`Pcm`] を作る。大きさは、はじめに決める (途中で伸ばさない)。
@@ -68,6 +75,7 @@ pub struct Loader {
     rate: SampleRate,
     broken: u64,
     outliner: Outliner,
+    peaks: Peaks,
 }
 
 /// 1 度にきれいにするサンプルの数。偶数なので、ステレオの 1 フレームを分けない。
@@ -97,7 +105,7 @@ pub(crate) fn in_batches(samples: &[f64], broken: &mut u64, mut each: impl FnMut
 }
 
 impl Loader {
-    /// `frames` フレーム、`channels` チャンネル (1 か 2) の音の置き場を確保する。確保できなければ `None`
+    /// `frames` フレーム、`channels` チャンネル (1 か 2) の音の置き場を、絵の表まで含めて確保する。確保できなければ `None`
     /// (メモリが足りないときに、プロセスごと落ちない)。
     #[must_use]
     pub fn new(frames: u64, channels: u16, rate: SampleRate) -> Option<Self> {
@@ -121,6 +129,7 @@ impl Loader {
             rate,
             broken: 0,
             outliner: Outliner::new(frames as u64, channels)?,
+            peaks: Peaks::reserve(frames)?,
         })
     }
 
@@ -162,6 +171,7 @@ impl Loader {
             rate,
             broken,
             outliner,
+            mut peaks,
         } = self;
         if left.len() != PAD_FRAMES + frames || frames == 0 {
             return None;
@@ -170,9 +180,11 @@ impl Loader {
         if let Some(right) = &mut right {
             right.resize(right.len() + PAD_FRAMES, 0.0);
         }
+        peaks.fill(sounding(&left, right.as_deref(), frames));
         Some(Pcm {
             onsets: onsets::find(&left, right.as_deref(), frames, rate),
             outline: outliner.finish()?,
+            peaks,
             left,
             right,
             frames,
@@ -180,6 +192,15 @@ impl Loader {
             broken,
         })
     }
+}
+
+/// 前後の無音を除いた、左右の列。
+fn sounding<'a>(left: &'a [f32], right: Option<&'a [f32]>, frames: usize) -> peaks::Sides<'a> {
+    let inner = |padded: &'a [f32]| {
+        let inside = PAD_FRAMES..PAD_FRAMES + frames;
+        padded.get(inside).unwrap_or_default()
+    };
+    (inner(left), right.map(inner))
 }
 
 impl Pcm {
@@ -246,6 +267,24 @@ impl Pcm {
     pub fn outline(&self) -> &[[i16; 2]] {
         &self.outline
     }
+
+    /// 範囲 `span` (フレーム。音の外は捨てる) を、多くても `points` 個に等分した絵。1 点は、1 フレームより短くしない。
+    ///
+    /// 全体を [`OUTLINE_POINTS`] 個にしたものは、[`Pcm::outline`] と同じ。手間は、点の数だけで決まる ([`peaks`])。
+    #[must_use]
+    pub fn outline_of(&self, span: &Range<usize>, points: usize) -> Vec<[i16; 2]> {
+        let end = span.end.min(self.frames);
+        let length = end.saturating_sub(span.start);
+        let points = points.min(length);
+        let edge = |point: usize| {
+            let whole = length as u128 * point as u128 / points.max(1) as u128;
+            span.start + usize::try_from(whole).unwrap_or(length)
+        };
+        let sides = sounding(&self.left, self.right.as_deref(), self.frames);
+        (0..points)
+            .map(|point| self.peaks.over(sides, &(edge(point)..edge(point + 1))))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -274,7 +313,8 @@ mod tests {
         assert_eq!(left.len(), 3 + 2 * PAD_FRAMES);
         assert_eq!(right.len(), left.len());
         assert!(left[..PAD_FRAMES].iter().all(|x| *x == 0.0));
-        let bytes = (left.len() + right.len()) * 4;
+        // 音の列と、絵の表の 2 段に 1 つずつ。
+        let bytes = (left.len() + right.len()) * 4 + 2 * 4;
         assert_eq!(pcm.bytes(), bytes as u64);
         assert_eq!(pcm.outline(), [[-250, 250], [0, 500], [0, 0]]);
     }

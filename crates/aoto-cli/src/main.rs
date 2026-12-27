@@ -19,8 +19,8 @@ use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, PresetSeen, RateChoice, RecordState, Request, Response, Shown,
-    SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, RateChoice, RecordState, Request,
+    Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -426,11 +426,20 @@ enum Action {
     AssetPurge,
     /// (--live のみ) サンプラーかオーディオクリップが使っている音の、波形の絵を JSON で表示する。`sample_outline` の "points" に、長さを等分した
     /// 区間 (多くても 1024 個) ごとの [最小, 最大]。フルスケールが 1000。"onsets" に、打音の頭のフレーム (ワープが頭をそのまま残すところ。
-    /// 頭のほうから 4096 個まで)、`onsets_left_out` に、入りきらなかった数。読み込めていない音 (show の "samples" が ready でない)
+    /// 頭のほうから 4096 個まで)、`onsets_left_out` に、入りきらなかった数。--start と --end で、範囲を決めて細かく見られる (打音も、その範囲のもの)。読み込めていない音 (show の "samples" が ready でない)
     /// なら断る。何も変えない
     SampleOutline {
         /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
         asset: AssetRef,
+        /// この範囲だけを描く: はじまり (ファイルのフレーム)
+        #[arg(long, requires = "end")]
+        start: Option<u64>,
+        /// 範囲の終わり (そのフレームは入らない)。音の終わりを超えたぶんは、捨てる
+        #[arg(long, requires = "start")]
+        end: Option<u64>,
+        /// 範囲を描く点の数 (4096 まで。書かなければ 1024)。範囲がこれより短ければ、1 フレームに 1 点
+        #[arg(long, requires = "start")]
+        points: Option<u16>,
     },
     /// (--live のみ) 進んでいる仕事 (音声ファイルの取り込みなど) か、最近終わった仕事の結果を見る。何も変えない。
     /// 終わっていれば、その仕事を始めたコマンドと同じ結果と終了コードになる。その結果がどの文書の、どの状態のものかは
@@ -1146,7 +1155,19 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         },
         Action::AssetVerify => Request::AssetVerify,
         Action::AssetUnused => Request::AssetUnused,
-        Action::SampleOutline { asset } => Request::SampleOutline { asset: *asset },
+        Action::SampleOutline {
+            asset,
+            start,
+            end,
+            points,
+        } => Request::SampleOutline {
+            asset: *asset,
+            part: start.zip(*end).map(|(start, end)| OutlinePart {
+                start,
+                end,
+                points: points.unwrap_or(1024),
+            }),
+        },
         Action::AssetPurge => Request::AssetPurge { expected },
         Action::AssetRestore { folder } => Request::AssetRestore {
             folder: folder.clone(),

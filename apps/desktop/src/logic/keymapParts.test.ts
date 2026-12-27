@@ -1,11 +1,11 @@
 import { expect, test } from "vitest";
 import { OPERATIONS } from "./keymap";
 import { BROWSER_KEYS } from "./keymapBrowser";
-import { PART_KEYS } from "./keymapParts";
+import { PART_KEYS, PARTS } from "./keymapParts";
 
 test("the keys of a part work in that part only", () => {
   const areas = new Set(PART_KEYS.flatMap((row) => row.areas));
-  expect([...areas].toSorted()).toEqual(["browser", "lane", "warp"]);
+  expect([...areas].toSorted()).toEqual(["browser", "lane", "lfo", "warp"]);
 });
 
 test("every operation that repeats is relative or local, never a file action", () => {
@@ -26,6 +26,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "warp_marker_hop",
     "warp_marker_next",
     "warp_marker_previous",
+    "lfo_step",
+    "lfo_step_fine",
     ...BROWSER_KEYS.map(({ id }) => id),
     "param_step",
     "param_step_fine",
@@ -33,4 +35,11 @@ test("every operation that repeats is relative or local, never a file action", (
     "focus_next",
     "focus_previous",
   ]);
+});
+
+test("every row of the parts with a panel of their own has one name, and only the keyed ones have chords", () => {
+  const ids = [...PART_KEYS, ...PARTS].map(({ id }) => id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toEqual(expect.arrayContaining(["envelope_step", "warp_marker_remove", "lfo_step", "lfo_add"]));
+  expect(PART_KEYS.filter(({ chords }) => chords.length === 0)).toEqual([]);
 });

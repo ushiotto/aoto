@@ -433,6 +433,14 @@ button:disabled {
   background: var(--accent);
 }
 
+.dial.idle {
+  color: var(--dim);
+}
+
+.dial.idle .dial-fill {
+  background: var(--dim);
+}
+
 .dial.dragging .dial-fill {
   background: var(--warn);
 }
@@ -488,6 +496,7 @@ button:disabled {
 }
 
 .dial-choice select,
+.lfo-line select,
 .route-target {
   height: 24px;
   padding: 0 6px;
@@ -532,6 +541,91 @@ button:disabled {
 .chain-foot button {
   flex: none;
   height: 28px;
+}
+
+/* トラックの LFO の段。デバイスの一覧を押し出さないよう、欄の半分まで。 */
+.lfos {
+  flex: none;
+  max-height: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding-top: 8px;
+  border-top: var(--bw) solid var(--ink);
+}
+
+.lfo-head,
+.lfo-line,
+.lfo-target,
+.lfo-seed,
+.lfo-typing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.lfo-head button,
+.lfo-line button,
+.lfo-target button {
+  height: 24px;
+  flex: none;
+}
+
+.lfo-target button {
+  width: 24px;
+  padding: 0;
+}
+
+.lfo-list,
+.lfo-targets {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  list-style: none;
+}
+
+.lfo-list {
+  min-height: 0;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.lfo {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 6px;
+  border: var(--bw) solid var(--ink);
+}
+
+.lfo-line select {
+  flex: 1;
+  min-width: 0;
+}
+
+.lfo-head button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.lfo-pick:disabled,
+.lfo-pick:disabled :is(option, optgroup) {
+  color: var(--dim);
+}
+
+.lfo-note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.lfo-rate-input {
+  width: 64px;
+  height: 24px;
 }
 
 /* 断る理由の付いた選択肢は長い。欄は、残った幅まで。 */
@@ -656,7 +750,7 @@ button:disabled {
 .sample-state output {
   flex-basis: 100%;
   margin: 0;
-  line-height: 1.5;
+  line-height: 16px;
 }
 
 .sample-head button,
@@ -1192,7 +1286,7 @@ button:disabled {
 .wave-note {
   margin: 0;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 16px;
   color: var(--dim);
 }
 
@@ -2026,7 +2120,7 @@ button:disabled {
   }
 }
 
-.mapping,
+.mapping-row,
 .mapping-range {
   min-width: 0;
   display: flex;
@@ -2046,7 +2140,8 @@ button:disabled {
 }
 
 /* 割り当てるあいだ、選べる部品に印を付ける。 */
-body.mapping [data-map] {
+body.mapping [data-map],
+.pickable {
   outline: var(--bw) dashed var(--accent);
   outline-offset: -1px;
   cursor: pointer;
@@ -2212,14 +2307,17 @@ body.mapping [data-map] {
   display: contents;
 }
 
-/* 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。 */
+/*
+ * 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。行の高さは、割り切れる px: 下の欄の高さに端数があると、上の帯の
+ * 文字が半端な位置に来て、丸めが、その前の配置で変わる (同じ画面が、開くたびに違って見える。visual/layoutGuard.ts が見る)。
+ */
 .roll-empty {
   padding-top: 10px;
   overflow: hidden;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.6;
+  line-height: 19px;
 }
 
 .roll-bar {

@@ -48,8 +48,8 @@ test("an answer that arrives after a newer change from the CLI does not put the 
 
   deliver();
   await vi.waitFor(() => {
-    // 起動時の show と audio_status、それに、この依頼。音声を余分に読んでいれば、ここで数が合わない。
-    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(3);
+    // 起動時の show と audio_status と midi_status、それに、この依頼。音声を余分に読んでいれば、ここで数が合わない。
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(4);
   });
   expect(audioAsked()).toEqual(["audio_status"]);
   // 古い応答 (121) で上書きしない。下の帯も、いちばん新しい操作のまま。
@@ -73,8 +73,8 @@ test("a late answer about the previous document is not drawn over the new one", 
 
   deliver();
   await vi.waitFor(() => {
-    // 文書が替わっても、音声は読み直さない (起動時の show と audio_status、それに、この依頼)。
-    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(3);
+    // 文書が替わっても、音声は読み直さない (起動時の show と audio_status と midi_status、それに、この依頼)。
+    expect(vi.mocked(api.execute).mock.settledResults).toHaveLength(4);
   });
   expect(audioAsked()).toEqual(["audio_status"]);
   expect(screen.getByText("90.00")).toBeDefined();
@@ -123,8 +123,8 @@ test("clicks made before the first answer wait their turn and expect what the an
   fireEvent.click(faster());
   fireEvent.click(faster());
   await vi.waitFor(() => {
-    // 起動時の show と audio_status、それに、最初の 1 つ。
-    expect(vi.mocked(api.execute).mock.calls).toHaveLength(3);
+    // 起動時の show と audio_status と midi_status、それに、最初の 1 つ。
+    expect(vi.mocked(api.execute).mock.calls).toHaveLength(4);
   });
   expect(requests()).toHaveLength(1);
   expect(audioAsked()).toEqual(["audio_status"]);
