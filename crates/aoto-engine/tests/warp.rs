@@ -1181,6 +1181,43 @@ fn a_crossfaded_turn_keeps_the_level() {
     }
 }
 
+/// 重ねて折り返している途中でテンポが変わっても、伸びた音は打ち消し合わず、ループの頭の打音は、新しいテンポの拍に鳴る。
+#[test]
+fn a_change_of_tempo_while_the_loop_turns_keeps_the_level_and_the_hit() {
+    let turn = 27_000;
+    let after = |samples: Vec<f64>, before: usize, bpm: f64| {
+        let mut studio = with_clip(mono(samples), 64.0);
+        let fade = sound_of(ClipParam::LoopFadeMs, 40.0);
+        studio.run(&[source_tempo(180.0), fade]);
+        studio.run(&around(6_000, 18_000));
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        let mut out = render(&mut engine, &studio.plan(), before);
+        studio.run(&[tempo(bpm)]);
+        out.extend(render(&mut engine, &studio.plan(), 6_000));
+        left(&out)
+    };
+    for before in [turn - 1_500, turn - 1_000, turn - 500, turn - 100] {
+        for bpm in [70.0, 100.0, 150.0, 220.0] {
+            for hz in [200.0, 233.0, 700.0] {
+                let out = after(tone(hz, 0.5, 96_000), before, bpm);
+                let parts = out[1_000..].windows(480).step_by(24);
+                let least = parts.map(power).fold(f64::MAX, f64::min);
+                let least = decibels(least / 0.125);
+                assert!(least > -1.0, "{before} {bpm} {hz}: {least}");
+            }
+            let mut samples = vec![0.0; 24_000];
+            samples[6_000] = 0.8;
+            let out = after(samples, before, bpm);
+            let due = before as f64 + (turn - before) as f64 * SONG / bpm;
+            let hits = sounded(&out[before..], 0.3);
+            assert_eq!(hits.len(), 1, "{before} {bpm}: {hits:?}");
+            let at = before + hits[0].0;
+            assert!(at.abs_diff(whole(due)) <= 1, "{before} {bpm}: {at} {due}");
+        }
+    }
+}
+
 /// 計画の写しは、もとの計画より長く残っても、ワープの写しを残さない。
 #[test]
 fn copies_of_a_plan_let_go_of_the_map() {
@@ -1227,30 +1264,34 @@ fn a_slow_rise_after_the_loop_is_never_heard() {
 /// 鳴り始めや折り返しと同じフレームに丸まる頭も、飛ばさない: 飛ばすと、そこから先を読めず、次の頭まで無音になる。
 #[test]
 fn a_hit_in_the_same_frame_as_the_start_or_the_turn_is_not_a_wall() {
-    // 正弦波の頭は、ファイルの 2 つめのフレーム。
-    let mut samples = tone(200.0, 0.5, 96_000);
-    samples[..6_000].copy_from_slice(&tone(200.0, 0.5, 6_000));
-    samples[6_000..6_101].fill(0.0);
-    for (n, x) in tone(200.0, 0.5, 80_000).iter().enumerate() {
-        samples[6_100 + n] = *x;
-    }
+    let quiet = |out: &[f64]| {
+        let part = out.windows(480).step_by(48);
+        part.filter(|part| power(part) < 0.02).count()
+    };
+    // 正弦波の頭は、ファイルの 2 つめのフレーム。頭から鳴らしても、離れたところへ動かしても、鳴る。
+    let mut studio = with_clip(mono(tone(200.0, 0.5, 96_000)), 1_000.0);
+    studio.run(&[source_tempo(60.0), launch(1)]);
     for bpm in [20.0, 60.0, 130.0, 300.0, 900.0] {
+        for beat in [0.0, 0.002, 0.1, 0.9] {
+            studio.run(&[tempo(bpm), seek(beat)]);
+            let out = left(&play(&studio, 3_000));
+            assert_eq!(quiet(&out[300..]), 0, "{bpm} {beat}");
+        }
+    }
+    // 無音のあとの頭の、すぐ手前へ折り返す。
+    let mut samples = vec![0.0; 96_000];
+    for (sample, x) in samples[6_100..].iter_mut().zip(tone(200.0, 0.5, 80_000)) {
+        *sample = x;
+    }
+    for bpm in [60.0, 130.0, 300.0, 900.0] {
         for turn in [6_100, 6_099, 6_098] {
             let mut studio = with_clip(mono(samples.clone()), 1_000.0);
             studio.run(&[source_tempo(60.0), tempo(bpm)]);
             studio.run(&around(turn, 30_000));
             studio.run(&[launch(1)]);
-            let quiet = |out: &[f64]| {
-                let part = out.windows(480).step_by(48);
-                part.filter(|part| power(part) < 0.02).count()
-            };
             let out = left(&play(&studio, 60_000));
-            let gap = whole(100.0 * 60.0 / bpm) / 48 + 12;
-            assert!(quiet(&out) <= gap, "{bpm} {turn}: {}", quiet(&out));
-            // 頭の直後へ動かしても。
-            studio.run(&[seek(0.002)]);
-            let out = left(&play(&studio, 3_000));
-            assert!(quiet(&out[300..]) <= gap, "{bpm}: {}", quiet(&out));
+            let first = whole(6_100.0 * 60.0 / bpm) + 100;
+            assert_eq!(quiet(&out[first..]), 0, "{bpm} {turn}");
         }
     }
 }

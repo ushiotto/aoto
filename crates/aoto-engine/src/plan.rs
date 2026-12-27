@@ -808,7 +808,7 @@ pub struct RenderPlan {
     racks: Racks,
     /// 1 度だけの計画 ([`RenderPlan::with_samples`]) が貸した写し。続けて作る計画では [`Planner`] が持つ。最後に手放すよう、最後に置く。
     /// 写し ([`Clone`]) とは分け合う: どちらを先に捨てても、残ったほうが最後に手放す。
-    _lender: Option<Arc<Lender>>,
+    lender: Option<Arc<Lender>>,
 }
 
 /// ID の順に並べた、トラックの位置と、鍵のあるデバイスの置き場の番号。計画を受け取るときに、音声スレッドが全部を見て回らない。
@@ -898,7 +898,7 @@ impl Clone for RenderPlan {
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
             racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
-            _lender: self._lender.clone(),
+            lender: self.lender.clone(),
         }
     }
 }
@@ -950,7 +950,7 @@ impl PartialEq for RenderPlan {
             // `tracks` と `master` から決まる。
             index: _,
             racks: _,
-            _lender: _,
+            lender: _,
         } = self;
         (
             generation,
@@ -1004,7 +1004,7 @@ impl RenderPlan {
     ) -> Self {
         let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
         Self {
-            _lender: Some(Arc::new(planner.lender)),
+            lender: Some(Arc::new(planner.lender)),
             ..plan
         }
     }
@@ -1461,7 +1461,7 @@ impl Planner {
             master,
             tracks,
             latency,
-            _lender: None,
+            lender: None,
         }
     }
 
