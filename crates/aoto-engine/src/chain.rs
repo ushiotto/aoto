@@ -1843,7 +1843,8 @@ impl Chain {
             for slot in before.chain(&mut self.slots) {
                 slot.resting = false;
                 if slot.fresh {
-                    slot.heard = self.heard;
+                    // 余韻の途中に挿してから、はじめて音が来る。
+                    slot.heard = heard;
                 }
                 slot.unit.restart_clock();
             }

@@ -571,14 +571,14 @@ fn scenes() -> Vec<Scene> {
             stop(),
             vec![Path(AT - 258, swaying_gain()), Source(AT, launch())],
         ),
-        // 余韻だけになったグループに挿しておいて、鳴っている音をまたつなぐ。
+        // 余韻だけになったグループに挿しておいて、また鳴らす。
         (
-            "join a group that still rings",
+            "start into a group that still rings",
             vec![insert(3, DeviceKind::Reverb)],
             vec![
-                Path(1_000, vec![to_group(None)]),
+                Source(1_000, stop()),
                 Path(2_500, swaying_gain()),
-                Path(AT, vec![to_group(Some(3))]),
+                Source(AT, launch()),
             ],
         ),
         ("send", vec![unsend()], vec![Path(AT, vec![send(1)])]),
