@@ -126,6 +126,7 @@ mod recovery;
 mod samples;
 mod sounds;
 pub mod surface;
+mod writing;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -133,7 +134,7 @@ use std::sync::Arc;
 
 use aoto_core::{
     whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, LaunchReport, MappedTo,
-    MidiMessage, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
+    MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
@@ -168,6 +169,8 @@ use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 use sounds::{Going, Look, Scans};
 pub use sounds::{Scan, Scanned, Scanner};
+use writing::Touching;
+pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -541,6 +544,8 @@ pub struct App {
     sounds: Result<SoundHome, String>,
     /// 音のフォルダを見る仕事。
     scans: Scans,
+    /// つまみの動きを、エンベロープに書いているところ。
+    writer: writing::Writer,
 }
 
 /// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
@@ -750,6 +755,7 @@ impl App {
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
+            writer: writing::Writer::default(),
         };
         app.hold_assets();
         app.sound.publish(&app.document);
@@ -865,6 +871,7 @@ impl App {
     /// 進んでいる仕事はやめ、入れるのを待っているテイクは置き場に残す。変える依頼は断る ([`Error::Quitting`])。
     /// 待たない (録音も仕事も、終わりはいつもどおり届く)。何度呼んでもよい。終えられなかったら [`App::resume`]。
     pub fn leave(&mut self) {
+        self.end_writing();
         self.flush();
         self.quitting = true;
         self.stop_if_overtaken();
@@ -937,11 +944,14 @@ impl App {
         PlayheadChange {
             document: self.document.id(),
             sequence: self.sequence,
-            playhead: Playhead::of(
-                session.project(),
-                session.runtime(),
-                self.sound.playhead(&self.document),
-            ),
+            playhead: Playhead {
+                writing: self.writing(),
+                ..Playhead::of(
+                    session.project(),
+                    session.runtime(),
+                    self.sound.playhead(&self.document),
+                )
+            },
         }
     }
 
@@ -962,7 +972,10 @@ impl App {
             sequence: self.sequence,
             project: session.project().clone(),
             revision: session.revision(),
-            playhead: Playhead::of(session.project(), &runtime, heard),
+            playhead: Playhead {
+                writing: self.writing(),
+                ..Playhead::of(session.project(), &runtime, heard)
+            },
             reductions: self.sound.reductions(&self.document),
             dropped_envelopes: session.dropped().to_vec(),
             runtime,
@@ -970,7 +983,7 @@ impl App {
                 .document
                 .path()
                 .map(|path| path.to_string_lossy().into_owned()),
-            dirty: self.document.dirty(),
+            dirty: self.dirty(),
             recovery: self.recovery.as_ref().map_or_else(
                 |_| Vec::new(),
                 |recovery| recovery.recoverable(self.document.path()),
@@ -1097,24 +1110,68 @@ impl App {
 
     /// 編集を 1 つ実行して、書き留める。
     fn edit(&mut self, command: Command) -> Result<(), Error> {
-        let launches = self.sound.launches(&self.document);
-        self.document.dispatch(&command, None, None, &launches)?;
-        self.journal(&Entry::Dispatch {
+        self.edit_with(Entry::Dispatch {
             command,
             gesture: None,
-        });
-        Ok(())
+        })
     }
 
     /// 編集 `commands` を、1 つのまとまりとして実行して、記録に書き留める (Undo の 1 段)。
     fn edit_together(&mut self, commands: Vec<Command>) -> Result<(), Error> {
-        let launches = self.sound.launches(&self.document);
-        self.document.transact(&commands, None, None, &launches)?;
-        self.journal(&Entry::Batch {
+        self.edit_with(Entry::Batch {
             commands,
             gesture: None,
+        })
+    }
+
+    fn edit_with(&mut self, entry: Entry) -> Result<(), Error> {
+        self.change(aoto_ipc::Expected::NOTHING, entry, None)
+            .map(|_| ())
+    }
+
+    /// `entry` を実行して、編集なら書き留める。返すのは、その前の履歴の位置。`pressed` は、パッドで押した時刻。
+    ///
+    /// 触っているつまみのうち、これが終わらせるものは、先に書く。これが断られたら、それも、なかったことにする。
+    fn change(
+        &mut self,
+        expected: aoto_ipc::Expected,
+        entry: Entry,
+        pressed: Option<u64>,
+    ) -> Result<Position, Error> {
+        self.document.expect(expected)?;
+        let (commands, gesture) = match &entry {
+            Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
+            Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
+            // 依頼ではないので、手を終わらせない。
+            Entry::Draw { .. } => (&[][..], &None),
+        };
+        let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
+        let held = self.hold_for(commands, gesture.as_deref());
+        let since = self.document.session().position();
+        let done = self.expect_edits(expected, commands).and_then(|()| {
+            let launches = self.sound.launches(&self.document);
+            match (&entry, pressed) {
+                (Entry::Dispatch { command, .. }, Some(at)) => {
+                    self.document.press(command, at, &launches)?;
+                }
+                (Entry::Dispatch { command, gesture }, None) => {
+                    (self.document).dispatch(command, gesture.as_deref(), &launches)?;
+                }
+                (Entry::Batch { commands, gesture }, _) => {
+                    (self.document).transact(commands, gesture.as_deref(), &launches)?;
+                }
+                (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
+            }
+            Ok(())
         });
-        Ok(())
+        if let Err(error) = done {
+            self.give_back(held);
+            return Err(error);
+        }
+        let mut entries = self.keep(held);
+        entries.extend(edits.then_some(entry));
+        self.journal(&entries);
+        Ok(since)
     }
 
     /// 仕事を始められるか: 前提がいまと合っていて、ほかの仕事が進んでいないか。
@@ -1959,11 +2016,16 @@ impl App {
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
         let unsaved = self.document.path().is_none();
         let mut left = Vec::new();
+        // 触っているつまみも、ここまでを書いて、保存する。保存が断られたら、触っているままにする。
+        let held = self.hold_all();
         let saved = (self.document).save(&*self.files, path, acknowledged, ready, &mut left);
         let saved = saved.map_err(Error::from);
         if saved.as_ref().is_err_and(|error| !error.is_not_durable()) {
+            self.give_back(held);
             return saved.map(|()| None);
         }
+        // 書いた線は、もうファイルにあるか、始め直す記録に入る。
+        drop(self.keep(held));
         let mut keep_journal = saved.is_err();
         if unsaved && !left.is_empty() {
             // 残すと書き付けられなければ、記録を残す: 記録のあるフォルダは、次の起動も片付けない。
@@ -1985,10 +2047,15 @@ impl App {
     }
 
     /// 通った編集を、復旧用の記録に書き留める。
-    fn journal(&mut self, entry: &Entry) {
-        if let Ok(recovery) = &mut self.recovery {
+    fn journal(&mut self, entries: &[Entry]) {
+        if let Some(recovery) = self.recovery.as_mut().ok().filter(|_| !entries.is_empty()) {
             let document = &self.document;
-            recovery.note(document.id(), &document.origin(), document.session(), entry);
+            recovery.note(
+                document.id(),
+                &document.origin(),
+                document.session(),
+                entries,
+            );
         }
     }
 
@@ -2092,6 +2159,7 @@ impl App {
         }
         // ここから先は失敗しない。
         self.document.recover(journal, recovered, matches);
+        self.writer.drop_passes();
         recovery.erase(replaced);
         let kept = if left.is_empty() {
             Ok(())
@@ -2208,6 +2276,7 @@ impl App {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);
         }
+        let heard = self.before_request(request);
         let mut audio = None;
         let mut begun = Begun::Done(AssetWork::default());
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
@@ -2369,52 +2438,65 @@ impl App {
                 expected,
                 gesture,
             } => {
-                self.document.expect(*expected)?;
-                let launches = self.sound.launches(&self.document);
-                match pressed {
-                    Some(at) => self.document.press(command, at, &launches)?,
-                    None => self.document.dispatch(
-                        command,
-                        expected.revision,
-                        gesture.as_deref(),
-                        &launches,
-                    )?,
-                }
-                if command.class() == CommandClass::Edit {
-                    self.journal(&Entry::Dispatch {
-                        command: command.clone(),
-                        gesture: gesture.clone(),
-                    });
-                }
+                let entry = Entry::Dispatch {
+                    command: command.clone(),
+                    gesture: gesture.clone(),
+                };
+                let since = self.change(*expected, entry, pressed)?;
+                let touching = Touching::now(gesture.as_deref(), std::slice::from_ref(command));
+                self.after_touching(touching, since, heard.as_ref());
             }
             Request::Batch {
                 commands,
                 expected,
                 gesture,
             } => {
-                self.document.expect(*expected)?;
-                let launches = self.sound.launches(&self.document);
-                self.document.transact(
-                    commands,
-                    expected.revision,
-                    gesture.as_deref(),
-                    &launches,
-                )?;
-                self.journal(&Entry::Batch {
+                let entry = Entry::Batch {
                     commands: commands.clone(),
                     gesture: gesture.clone(),
-                });
+                };
+                let since = self.change(*expected, entry, None)?;
+                let touching = Touching::now(gesture.as_deref(), commands);
+                self.after_touching(touching, since, heard.as_ref());
+            }
+            Request::Touch {
+                gesture,
+                grip,
+                commands,
+                moves,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                self.check_moves(commands, moves)?;
+                let since = if commands.is_empty() {
+                    self.document.session().position()
+                } else {
+                    let entry = Entry::Batch {
+                        commands: commands.clone(),
+                        gesture: Some(gesture.clone()),
+                    };
+                    self.change(*expected, entry, None)?
+                };
+                let touching = Touching {
+                    gesture: Some(gesture),
+                    grip: *grip,
+                    moves,
+                    commands,
+                };
+                self.after_touching(touching, since, heard.as_ref());
             }
             Request::New { expected } => {
                 self.document.expect(*expected)?;
                 let replaced = self.document.id();
                 self.document.reset();
+                self.writer.drop_passes();
                 self.forget_journal(replaced);
             }
             Request::Open { path, expected } => {
                 self.document.expect(*expected)?;
                 let replaced = self.document.id();
                 self.document.open(path)?;
+                self.writer.drop_passes();
                 self.forget_journal(replaced);
             }
             Request::Save {
@@ -2578,9 +2660,10 @@ impl App {
             // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
             Request::Quit { discard, expected } => {
                 self.document.expect(*expected)?;
-                if self.document.dirty() && !*discard {
+                if self.dirty() && !*discard {
                     return Err(Error::UnsavedChanges);
                 }
+                self.writer.drop_passes();
                 // 通った依頼は、作業の終わり: 保存してあるか、捨てると決めた。記録を残すと、次の起動が、
                 // 捨てたはずの作業を「前の起動が残した作業」として並べる。
                 self.forget_journal(self.document.id());
@@ -2824,6 +2907,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
         Request::Dispatch { .. }
         | Request::Batch { .. }
+        | Request::Touch { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }

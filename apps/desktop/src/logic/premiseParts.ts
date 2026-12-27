@@ -66,11 +66,12 @@ const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean 
 /** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
 export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
 export const isLine = (command: SentCommand): command is LineCommand => command.type.startsWith("envelope_");
-export const holdsLine = (command: LineCommand, between: Between) =>
-  command.type === "envelope_resume"
-    ? command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined
-    : holdsPoints(command, between);
-const holdsPoints = (command: Exclude<LineCommand, { type: "envelope_resume" }>, between: Between) =>
+export function holdsLine(command: LineCommand, between: Between): boolean {
+  if (command.type === "envelope_arm") return true;
+  if (command.type !== "envelope_resume") return holdsPoints(command, between);
+  return command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined;
+}
+const holdsPoints = (command: Exclude<LineCommand, { type: "envelope_arm" | "envelope_resume" }>, between: Between) =>
   sameClip(command, between) &&
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   (command.type === "envelope_clear" ||

@@ -9,7 +9,7 @@ use aoto_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::DocumentId;
+use crate::{DocumentId, Writing};
 
 /// ある時点の再生位置。曲の位置と、止まっていないクリップそれぞれの位置。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +47,10 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Override>>", optional))]
     pub overrides: Vec<Override>,
+    /// つまみの動きを、エンベロープに書くところ。書くことになっておらず、書かなかったものもなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub writing: Option<Box<Writing>>,
 }
 
 /// 再生位置の訂正。変更が音声スレッドに当たったあとで、画面に 1 度だけ届く (イベント `playhead_moved`)。
@@ -73,6 +77,10 @@ pub struct Heard {
     pub count_in_left: Option<Beats>,
     /// 読んだ時刻 (アプリの起動からのミリ秒)。
     pub at_ms: u64,
+    /// 同じ時刻を、UNIX 時刻のミリ秒で。頼む側の言う時刻 ([`crate::HandMove::at`]) と比べるのに使う。
+    pub unix_ms: u64,
+    /// 位置の粒: 音声の 1 ブロックの長さ (ミリ秒、切り上げ)。`position` は、これより新しくはならない。
+    pub grain_ms: u64,
     /// 位置に関わる変更が、まだ当たっていないか ([`Playhead::pending`])。
     pub pending: bool,
     /// 起動の依頼をどこまで当て、何が鳴り、何が待っているか (位置と同じときに書かれたもの)。
@@ -94,6 +102,7 @@ impl Playhead {
         pending: false,
         slots: Vec::new(),
         overrides: Vec::new(),
+        writing: None,
     };
 
     /// いま音を出しているクリップと、そのトラック。起動を待っているだけのものは入らず、止まるのを待っているものは入る。曲が
@@ -125,6 +134,7 @@ impl Playhead {
         Self {
             slots: runtime.slots(project, launches, position),
             overrides: runtime.overrides_as_of(launches),
+            writing: None,
             beats: position.to_f64(),
             position: BarBeatTick::of(position, project.transport.time_signature),
             rolling,

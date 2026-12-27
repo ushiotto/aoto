@@ -1,7 +1,7 @@
 import type { AssetSource, Command, Expected, Request, ResumeScope, SlotRef } from "../types";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
-import { argument, audioWords, quote } from "./cliWords";
+import { argument, audioWords, quote, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { POSITIONALS } from "./cliOrder";
@@ -49,6 +49,9 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
 /** 聞き始めるときに見ていた番号。無ければ空。 */
 const turnWords = (turn: number | undefined): string[] => (turn === undefined ? [] : [`--turn ${turn}`]);
 
+/** 録音する、またはテイクを戻すスロットの番号。 */
+const placeWords = (slot: SlotRef): string[] => [argument(slot.track), argument(slot.scene)];
+
 /** 取り込んだ音を置くスロットの書き方。無ければ空。 */
 const slotWords = (slot: SlotRef | undefined): string[] =>
   slot === undefined ? [] : ["--track", argument(slot.track), "--scene", argument(slot.scene)];
@@ -78,6 +81,8 @@ export function requestToCli(request: Request): string {
     case "batch":
       // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
       return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
+    case "touch":
+      return liveLine(request.op, touchWords(request), optionWords(request, request.gesture));
     case "show":
     case "audio_status":
     case "audio_devices":
@@ -143,11 +148,7 @@ export function requestToCli(request: Request): string {
     case "asset_collect":
       return liveLine("asset-collect", [request.folder], optionWords(request));
     case "record_start":
-      return liveLine(
-        "record-start",
-        [argument(request.slot.track), argument(request.slot.scene)],
-        optionWords(request),
-      );
+      return liveLine("record-start", placeWords(request.slot), optionWords(request));
     case "monitor_listen":
       return liveLine("monitor-listen", [String(request.listening)], optionWords(request), turnWords(request.turn));
     case "record_stop":
@@ -157,11 +158,7 @@ export function requestToCli(request: Request): string {
     case "job_status":
       return liveLine("job-status", [request.job]);
     case "take_recover":
-      return liveLine(
-        "take-recover",
-        [request.take, argument(request.slot.track), argument(request.slot.scene)],
-        optionWords(request),
-      );
+      return liveLine("take-recover", [request.take, ...placeWords(request.slot)], optionWords(request));
     case "take_discard":
       return liveLine("take-discard", [request.take], optionWords(request));
     case "recovery_discard":

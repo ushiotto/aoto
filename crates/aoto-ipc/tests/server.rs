@@ -126,6 +126,7 @@ impl State {
                 Ok(()) => Response::ok(self.answer(&s)),
                 Err(e) => rejected(e.to_string()),
             },
+            Request::Touch { .. } => rejected("nothing plays in this test".to_owned()),
             Request::Open { path, .. } => rejected(path.display().to_string()),
             Request::New { .. } => {
                 *s = Session::default();

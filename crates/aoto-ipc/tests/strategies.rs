@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 46;
+const VARIANTS: usize = 48;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -66,7 +66,8 @@ fn index(request: &Request) -> usize {
         Request::SoundFolderRemove { .. } => 43,
         Request::SoundScan { .. } => 44,
         Request::SoundSearch { .. } => 45,
-        Request::SoundOutline { .. } => 46,
+        Request::Touch { .. } => 46,
+        Request::SoundOutline { .. } => 47,
     }
 }
 
@@ -95,6 +96,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
+        | Request::Touch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
@@ -138,6 +140,11 @@ fn paths() -> Vec<PathBuf> {
 fn the_strategies_generate_every_request_in_every_class() {
     let all = samples(any_request(paths()), 2000);
     let generated: BTreeSet<usize> = all.iter().map(index).collect();
+    assert!(
+        generated.iter().all(|index| *index < VARIANTS),
+        "VARIANTS が、index の数より少ない (足りないぶんの variant が作られなくても、下の検査が気づきません)。\
+         VARIANTS を、index のいちばん大きい番号 + 1 にしてください。"
+    );
     let missing: Vec<usize> = (0..VARIANTS).filter(|i| !generated.contains(i)).collect();
     assert!(
         missing.is_empty(),

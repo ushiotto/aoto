@@ -4,13 +4,13 @@ use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::envelope::DroppedEnvelope;
 use crate::history::{
-    apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
+    apply_all, Change, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
-use crate::overrides::hand_of;
-use crate::parameters::Catalog;
+use crate::overrides::{hand_of, Hand};
+use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 
@@ -51,9 +51,23 @@ pub struct Session {
     /// 再生の状態。保存しない (読んだセッションは、何も鳴っていない状態から始まる)。
     #[serde(skip)]
     runtime: Runtime,
+    /// 最後の編集で、手が触った値 ([`Session::hands`])。保存しない。
+    #[serde(skip)]
+    hands: LastHands,
     /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
     #[serde(skip)]
     dropped: Vec<DroppedEnvelope>,
+}
+
+/// 最後の編集で手が触った値。いま起きたことの知らせで、セッションの中身ではないので、比べるときは見ない: 保存して開いたものは、
+/// 保存する前と同じ。
+#[derive(Debug, Clone, Default)]
+struct LastHands(Vec<Hand>);
+
+impl PartialEq for LastHands {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Default for Session {
@@ -87,6 +101,16 @@ pub struct ProjectView {
     pub clip_parameters: ClipCatalog,
 }
 
+/// つまみの動きを書いた線 1 つ ([`Session::draw`])。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drawn {
+    /// 線を書くコマンド ([`Command::EnvelopeSet`])。
+    pub command: Command,
+    /// 触り始める前の、履歴の位置。
+    pub since: Position,
+}
+
 impl Session {
     /// 画面確認用のデモプロジェクト ([`Project::demo`]) から始める。履歴は空、revision は 0。
     #[must_use]
@@ -104,7 +128,62 @@ impl Session {
             next_id,
             runtime: Runtime::default(),
             dropped: Vec::new(),
+            hands: LastHands::default(),
         }
+    }
+
+    /// 最後の編集 (Undo を含む) で、手が触った、トラックの値 ([`crate::Override`] の始まりと同じ決まり)。触った順。
+    #[must_use]
+    pub fn hands(&self) -> &[Hand] {
+        &self.hands.0
+    }
+
+    /// `commands` を実行する手。通らないコマンドのものは、入らない。
+    pub fn hands_of<'a>(&'a self, commands: &'a [Command]) -> impl Iterator<Item = Hand> + 'a {
+        let hands = commands.iter().enumerate();
+        hands.filter_map(|(index, own)| hand_of(&self.project, index, own))
+    }
+
+    /// つまみを動かすコマンド `command` に、途中の値として `value` を渡せるか。つまみを動かさないコマンドなら、何も確かめない。
+    ///
+    /// # Errors
+    ///
+    /// そのつまみが取れない値のとき。
+    pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
+        let hand = hand_of(&self.project, 0, command);
+        hand.map_or(Ok(()), |hand| hand.target.accept(value).map(drop))
+    }
+
+    /// `commands` が、手の動きを添えられる並びか: どれもつまみを動かすコマンドで、同じつまみを 2 度は動かさない。2 度動かすと、どの動きが
+    /// どちらのものか決まらず、つまみでないコマンドの動きには、書くところがない。
+    ///
+    /// # Errors
+    ///
+    /// そうでないとき。
+    pub fn check_hands(&self, commands: &[Command]) -> Result<(), CommandError> {
+        let mut known: Vec<Hand> = Vec::with_capacity(commands.len());
+        for (index, command) in commands.iter().enumerate() {
+            if !command.turns_a_knob() {
+                return Err(CommandError::InvalidValue(format!(
+                    "command {} does not turn a knob, so a hand cannot do it",
+                    index + 1
+                )));
+            }
+            // 通らないコマンドは、実行のときに断られる。マスターの値は、エンベロープの先にならない。
+            let Some(hand) = hand_of(&self.project, index, command) else {
+                continue;
+            };
+            let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
+            if let Some(first) = known.iter().find(same) {
+                return Err(CommandError::InvalidValue(format!(
+                    "commands {} and {} turn the same knob; put all its moves on one command",
+                    first.command + 1,
+                    index + 1
+                )));
+            }
+            known.push(hand);
+        }
+        Ok(())
     }
 
     /// 最後の編集で、クリップを別のトラックへ移した・写したときに、先がなくて置いてきたエンベロープ。
@@ -342,7 +421,9 @@ impl Session {
             None => Ok(()),
         };
         match command.route() {
-            Route::Edit(_) => self.commit(std::slice::from_ref(command), gesture),
+            Route::Edit(_) => {
+                self.commit(std::slice::from_ref(command), Grouping::Gesture(gesture))
+            }
             Route::Runtime(runtime) => {
                 not_in_a_gesture()?;
                 self.runtime.apply(&self.project, runtime, None)
@@ -428,7 +509,34 @@ impl Session {
         if commands.is_empty() {
             return Err(CommandError::EmptyBatch);
         }
-        self.commit(commands, gesture)
+        self.commit(commands, Grouping::Gesture(gesture))
+    }
+
+    /// つまみの動きを書いた線 `lines` を入れる。どの線も、触り始める前の位置よりあとの、同じつまみの書き換えと合わせて、全部で Undo の
+    /// 1 段になる ([`crate::history`] の「つまみの動きを書いた線」)。続いているジェスチャーは、ここで終わる。
+    ///
+    /// # Errors
+    ///
+    /// 線を書くコマンドではないとき、[`Session::transact`] が失敗するとき。その場合、状態は一切変わらない。
+    pub fn draw(&mut self, lines: &[Drawn]) -> Result<(), CommandError> {
+        if lines.is_empty() {
+            return Err(CommandError::EmptyBatch);
+        }
+        let mut turned = Vec::with_capacity(lines.len());
+        for Drawn { command, since } in lines {
+            let Command::EnvelopeSet { track, target, .. } = command else {
+                return Err(CommandError::NotAnEdit);
+            };
+            let target = self.project.envelope_target(*track, *target)?;
+            turned.push((self.project.track(*track)?.id, target, *since));
+        }
+        let commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
+        self.commit(&commands, Grouping::Since(&turned))
+    }
+
+    /// 手が `hands` に触った: いま鳴っている線から、手のものにする ([`crate::Override`])。値を変えた編集なら、もうなっている。
+    pub fn take_over(&mut self, hands: &[Hand]) {
+        self.runtime.take_over(&self.project, hands);
     }
 
     fn expect_revision(&self, expected_revision: Option<Revision>) -> Result<(), CommandError> {
@@ -447,7 +555,11 @@ impl Session {
     ///
     /// 途中の状態は `self.project` に直に作る (プロジェクトの写しを作らない)。通らないコマンドがあれば、
     /// それまでの変更を逆向きに適用して元に戻す。ID・revision・履歴・再生の状態は、確定まで触らない。
-    fn commit(&mut self, commands: &[Command], gesture: Option<&str>) -> Result<(), CommandError> {
+    fn commit(&mut self, commands: &[Command], grouping: Grouping<'_>) -> Result<(), CommandError> {
+        let gesture = match grouping {
+            Grouping::Gesture(gesture) => gesture,
+            Grouping::Since(_) => None,
+        };
         if gesture.is_some_and(|key| key.is_empty() || key.len() > MAX_GESTURE_BYTES) {
             return Err(CommandError::InvalidValue(format!(
                 "a gesture key must be 1 to {MAX_GESTURE_BYTES} bytes long"
@@ -476,7 +588,7 @@ impl Session {
             {
                 dropped.extend(self.project.left_behind((*track, *scene), *to_track));
             }
-            let hand = hand_of(&self.project, command);
+            let hand = hand_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
@@ -485,10 +597,12 @@ impl Session {
             };
             match applied {
                 Ok(planned) => {
-                    // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、触ったことにしない。
-                    hands.extend(
-                        hand.filter(|hand| commands.len() == 1 || hand.moved_in(&self.project)),
-                    );
+                    // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、動かしたことにしない。
+                    let moved = |own: &Hand| commands.len() == 1 || own.moved_in(&self.project);
+                    hands.extend(hand.map(|own| Hand {
+                        moved: moved(&own),
+                        ..own
+                    }));
                     changes.extend(planned);
                 }
                 Err(error) => {
@@ -505,10 +619,12 @@ impl Session {
         }
         self.next_id = next_id;
         self.history
-            .record(position, changes, gesture, HISTORY_BYTE_BUDGET);
+            .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);
-        self.runtime.take_over(&self.project, &hands);
+        let turned: Vec<Hand> = hands.iter().filter(|own| own.moved).copied().collect();
+        self.runtime.take_over(&self.project, &turned);
         self.dropped = dropped;
+        self.hands = LastHands(hands);
         Ok(())
     }
 
@@ -529,6 +645,7 @@ impl Session {
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
         self.dropped = Vec::new();
+        self.hands = LastHands::default();
         self.runtime.reconcile(before, &self.project);
     }
 }

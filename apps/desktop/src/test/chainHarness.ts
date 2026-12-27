@@ -67,7 +67,7 @@ function apply(current: Project, command: Command): Project {
 /** 依頼が運ぶ Command。 */
 function commandsIn(request: Request): readonly Command[] {
   if (request.op === "dispatch") return [request.command];
-  return request.op === "batch" ? request.commands : [];
+  return request.op === "batch" || request.op === "touch" ? request.commands : [];
 }
 
 /** 依頼を中身に当てる。前提が違えば、`stale` で断る。 */

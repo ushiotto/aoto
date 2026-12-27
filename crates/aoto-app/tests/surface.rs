@@ -110,7 +110,7 @@ impl Stage {
     }
 
     fn run(&mut self) -> Ran {
-        let portion = self.surface.take(&mut self.app, usize::MAX);
+        let portion = self.surface.take(&mut self.app, usize::MAX, self.now);
         let ran = self.operator.run(portion);
         self.follow();
         self.surface.settle(&self.operator);
