@@ -362,7 +362,9 @@ impl Model {
             if old.is_none() && lines.count() >= self.room[pass.scene] {
                 continue;
             }
-            let end = self.reached(rig, pass, at.min(pass.silent_at()));
+            // 動くより前に放したという知らせは、動いてすぐ放したこと。
+            let at = at.min(pass.silent_at()).max(pass.last() + 1);
+            let end = self.reached(rig, pass, at);
             let bounds = Some(self.over(old, pass, end));
             parts.insert(
                 part,

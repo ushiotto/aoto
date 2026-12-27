@@ -2739,22 +2739,18 @@ fn table() -> Vec<(Request, bool)> {
             false,
         ),
         (batch(vec![Command::Undo]), false),
+        // 手で動かせるのは、つまみだけ。同じつまみは 1 度だけ。
         (
             touch(HandGrip::Held, vec![Command::TempoSet { bpm: 135.0 }], 0),
-            true,
-        ),
-        (
-            touch(
-                HandGrip::Released { at: 5 },
-                vec![Command::TempoSet { bpm: 134.0 }],
-                1,
-            ),
-            true,
-        ),
-        (
-            touch(HandGrip::Loose, vec![Command::TempoSet { bpm: 133.0 }], 2),
             false,
         ),
+        (touch(HandGrip::Held, vec![pan(0.5), pan(-0.5)], 0), false),
+        (touch(HandGrip::Held, vec![pan(-0.25)], 0), true),
+        (
+            touch(HandGrip::Released { at: 5 }, vec![pan(0.25)], 1),
+            true,
+        ),
+        (touch(HandGrip::Loose, vec![pan(0.0)], 2), false),
         (touch(HandGrip::Released { at: 5 }, Vec::new(), 0), true),
         (batch(Vec::new()), false),
         ok(Command::Undo),
@@ -3147,6 +3143,15 @@ fn gesture(command: Command, key: &str) -> Request {
         command,
         expected: Expected::NOTHING,
         gesture: Some(key.to_owned()),
+    }
+}
+
+/// トラック 1 のパンを動かす。
+fn pan(value: f32) -> Command {
+    Command::TrackSetMix {
+        track: 1.into(),
+        param: MixParam::Pan,
+        value,
     }
 }
 
