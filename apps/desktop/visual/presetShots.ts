@@ -1,0 +1,73 @@
+// プリセットの欄と、ライブラリのフォルダを撮る状態。台本は visual/scripts/dialogs.ts (crates/aoto-harness/tests/gui_dialogs/presets.rs)。
+import type { Shot } from "./shots";
+
+const CHAIN = ["Bass のデバイスチェーン", "Bass のチェーンのプリセット"];
+const at = (
+  script: NonNullable<Shot["dialogs"]>["script"],
+  presses: string[],
+  shows: string | null = null,
+): Pick<Shot, "script" | "dialogs"> => ({ script: "demo", dialogs: { script, presses, shows } });
+
+export const PRESET_SHOTS: Shot[] = [
+  {
+    name: "presets-chain",
+    shows: "チェーンのプリセット: aoto のものを当てたところ。続けて別のものを押せる",
+    ...at("presets", [...CHAIN, "aoto の Acid Saw を当てる"]),
+    seen: { ".sample-search": 1, ".presets output": 1 },
+  },
+  {
+    name: "presets-refused",
+    shows:
+      "マスターのプリセット: 当てられないものは、理由と一緒にうしろに並ぶ (音源がある、読めない、新しい aoto のもの)",
+    ...at("presets", ["Master のデバイスチェーン", "Master のチェーンのプリセット"]),
+  },
+  {
+    name: "presets-device",
+    shows: "デバイス 1 つのプリセットを当てた。鍵が入っていないと言う",
+    ...at("presets_device", [
+      "Bass のデバイスチェーン",
+      "Bass 6 Compressor",
+      "Bass 6 Compressor のプリセット",
+      "Duck を当てる",
+    ]),
+  },
+  {
+    name: "presets-save",
+    shows: "いまのチェーンを保存する名前を打つ欄",
+    ...at("presets", [...CHAIN, "保存…"]),
+  },
+  {
+    name: "presets-delete",
+    shows: "プリセットを消す前に、名前をすべて見せて尋ねる",
+    ...at(
+      "presets",
+      [...CHAIN, "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す"],
+      "このプリセットを消しますか?",
+    ),
+  },
+  {
+    name: "presets-monitored",
+    shows: "下にモニターの帯が出ているときの、プリセットを消す前の確認",
+    ...at(
+      "presets_monitored",
+      [...CHAIN, "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す"],
+      "このプリセットを消しますか?",
+    ),
+    hears: "deaf",
+  },
+  {
+    name: "presets-unread",
+    shows: "ライブラリを読めない: 理由と、することを言い、空には見せない",
+    ...at("presets_unread", CHAIN),
+  },
+  {
+    name: "preferences-library",
+    shows: "音声の設定の、ライブラリのフォルダの面",
+    ...at("presets", ["音声の設定", "Lib"]),
+  },
+  {
+    name: "preferences-library-unread",
+    shows: "ライブラリを読めないときの、フォルダの面: 別のフォルダを選べる",
+    ...at("presets_unread", ["音声の設定", "Lib"]),
+  },
+];

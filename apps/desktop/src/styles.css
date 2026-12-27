@@ -510,6 +510,30 @@ button:disabled {
   height: 28px;
 }
 
+.chain-face {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chain-foot {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.chain-foot .chain-add {
+  flex: 1;
+  min-width: 0;
+}
+
+.chain-foot button {
+  flex: none;
+  height: 28px;
+}
+
 /* 断る理由の付いた選択肢は長い。欄は、残った幅まで。 */
 .route-output .route-target {
   flex: 1;
@@ -699,6 +723,193 @@ button:disabled {
 .sample-list button[aria-pressed="true"] {
   color: var(--on-accent);
   background: var(--accent);
+}
+
+/* プリセットの欄。デバイスの並びの代わりに出る。一覧だけが縦にスクロールする。 */
+.presets {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.presets p,
+.presets output {
+  flex: none;
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.presets output,
+.preset-note output span {
+  display: block;
+}
+
+/* 続けて押して、残しておく結果が増えても、一覧を押し出さない。 */
+.preset-note {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.preset-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-bar strong,
+.preset-bar .sample-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-bar button {
+  height: 24px;
+  flex: none;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.preset-name {
+  height: 24px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--accent);
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+}
+
+.preset-ask {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  color: var(--on-warn);
+  background: var(--warn);
+  border: var(--bw) solid var(--ink);
+}
+
+.preset-ask p {
+  max-height: 64px;
+  overflow-y: auto;
+}
+
+.preset-ask button {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.preset-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.preset-list[inert] {
+  opacity: 0.5;
+}
+
+/* 高さは src/logic/presetRows.ts の HEIGHTS と同じ: 見えている行だけを描くので、高さが決まっていないと、並びがずれる。 */
+.preset-row {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.preset-row.refused {
+  height: 82px;
+}
+
+.preset-row button {
+  height: 22px;
+  flex: none;
+  padding: 0 6px;
+  font-size: 10px;
+  text-transform: none;
+}
+
+.preset-row .preset-load {
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.preset-load .fit {
+  max-width: 100%;
+}
+
+.preset-load strong {
+  font-size: 12px;
+}
+
+/* 当てられない理由。長ければ 4 行まで (すべては、ポインターを重ねると出る)。 */
+.preset-why {
+  max-height: 52px;
+  overflow: hidden;
+  line-height: 13px;
+  white-space: normal;
+}
+
+.preset-origin {
+  flex: none;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+/* 理由が長くても、トラックの列が入る高さに収める (中でスクロールする)。 */
+.library-folder {
+  flex: 1;
+  min-width: 0;
+  max-height: 62px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.library-folder p,
+.library-folder .preset-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 11px;
+}
+
+/* 読み直すボタンは、理由が長くても見えるところに。 */
+.library-folder > [data-operation="presets_open"] {
+  order: -1;
+}
+
+.library-folder .library-path {
+  flex: 1;
 }
 
 /* 波形。ハンドルは区間の外側へ出すので、枠のまわりを空ける。 */
@@ -1645,6 +1856,8 @@ body.mapping [data-map] {
 
 /* 先に縮むのは CLI の行。結果 (ok、エラー) は帯の 6 割までを使え、それを超える分だけ省略する。 */
 .status .line {
+  /* 名前の中の続いた空白も、そのまま写し取れるように。 */
+  white-space: pre;
   flex: 0 1000 auto;
 }
 

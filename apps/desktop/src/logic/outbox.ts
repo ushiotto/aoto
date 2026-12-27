@@ -58,8 +58,9 @@ export interface Outbox {
    * - `seen` は、操作したときに画面に出ていた表示。
    * - `build` は、前提にする表示を受け取って依頼を作る (その表示の文書と revision を前提に添える)。送るものが無ければ null。
    * - `fresh` は、`seen` だけを前提にするか。新規・開く・保存は、確かめたときに見ていたものだけを前提にする。
+   * - `counted` が偽なら、{@link Outbox.pending} にも {@link Tally} にも入れない: 頼んだ操作のほうで数えている (src/logic/line.ts)。
    */
-  send: (seen: View, build: (base: View) => Built, fresh?: boolean) => Promise<Delivery>;
+  send: (seen: View, build: (base: View) => Built, fresh?: boolean, counted?: boolean) => Promise<Delivery>;
   /**
    * つまみの、絶対値の依頼を 1 つ送る ({@link Replaceable})。
    *
@@ -127,7 +128,22 @@ interface Entry {
   next: () => Built;
   /** 値の置き換えができる依頼なら、何を動かしているか ({@link Outbox.replace})。 */
   what: Replaceable | null;
+  /** 数に入れるか ({@link Outbox.send})。 */
+  counted: boolean;
   settle: (delivery: Delivery) => void;
+}
+
+/** 答えを待っている依頼と、列で待つ依頼の数。 */
+const pendingOf = (unanswered: Entry | null, queue: readonly Entry[]): Pending => ({
+  unanswered: unanswered?.counted === true ? 1 : 0,
+  queued: queue.filter(({ counted }) => counted).length,
+});
+
+/** 数に入れるときの、依頼の行く末。 */
+function fateOf(delivery: Delivery): keyof Tally {
+  if (!delivery.sent) return "unsent";
+  if (delivery.outcome.ok) return "done";
+  return delivery.outcome.refusal.kind === "outcome_unknown" ? "unknown" : "refused";
 }
 
 const unknown = (message: string): Outcome => ({ ok: false, refusal: { kind: "outcome_unknown", message } });
@@ -173,8 +189,8 @@ const attempt = (courier: Courier, request: Request): Promise<Outcome> =>
 export function createOutbox(courier: Courier): Outbox {
   const queue: Entry[] = [];
   let running = false;
-  /** 送って、答えを待っている依頼があるか。 */
-  let unanswered = false;
+  /** 送って、答えを待っている依頼。 */
+  let unanswered: Entry | null = null;
   let chain: Chain | null = null;
   /** 最後に通った、文書の外の依頼 ({@link Outbox.aside}) の答え。 */
   let answered: View | null = null;
@@ -182,19 +198,14 @@ export function createOutbox(courier: Courier): Outbox {
   const watchers: { tally: Tally; resolve: (tally: Tally) => void }[] = [];
 
   /** 依頼 1 つの行く末を、待っている人たちの数に入れる。 */
-  const count = (delivery: Delivery) => {
-    for (const { tally } of watchers) {
-      if (!delivery.sent) tally.unsent += 1;
-      else if (delivery.outcome.ok) tally.done += 1;
-      else if (delivery.outcome.refusal.kind === "outcome_unknown") tally.unknown += 1;
-      else tally.refused += 1;
-    }
+  const count = ({ counted }: Entry, delivery: Delivery) => {
+    if (counted) for (const { tally } of watchers) tally[fateOf(delivery)] += 1;
   };
 
   /** 待っている依頼を、送らないことにする。 */
   const drop = (entries: Entry[]): number => {
     for (const entry of entries) {
-      count({ sent: false });
+      count(entry, { sent: false });
       entry.settle({ sent: false });
     }
     return entries.length;
@@ -225,21 +236,21 @@ export function createOutbox(courier: Courier): Outbox {
       const own = entry.chain;
       const request = entry.next();
       if (request === null || request === "nothing") {
-        if (request === null) count({ sent: false });
+        if (request === null) count(entry, { sent: false });
         entry.settle({ sent: false });
         continue;
       }
-      unanswered = true;
+      unanswered = entry;
       // oxlint-disable-next-line no-await-in-loop -- 依頼は 1 つずつ順に送る。前の答えが、次の依頼の前提になる
       const outcome = await attempt(courier, request);
-      unanswered = false;
+      unanswered = null;
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
       if (outcome.ok) {
         if (own === null) answered = outcome.view;
         else own.base = outcome.view;
       }
       const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(entry, outcome) };
-      count(delivery);
+      count(entry, delivery);
       entry.settle(delivery);
     }
     running = false;
@@ -250,30 +261,37 @@ export function createOutbox(courier: Courier): Outbox {
   const enqueue = (
     seen: View,
     build: (base: View) => Built,
-    { fresh, what }: { fresh: boolean; what: Replaceable | null },
+    { fresh, what = null, counted = true }: { fresh: boolean; what?: Replaceable | null; counted?: boolean },
   ): Promise<Delivery> => {
     const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
     const own = continued ?? { base: seen };
     chain = own;
     return new Promise((resolve) => {
-      queue.push({ chain: own, document: seen.document, next: () => build(own.base), what, settle: resolve });
+      queue.push({ chain: own, document: seen.document, next: () => build(own.base), what, counted, settle: resolve });
       void pump();
     });
   };
 
   return {
-    send: (seen, build, fresh = false) => enqueue(seen, build, { fresh, what: null }),
+    send: (seen, build, fresh = false, counted = true) => enqueue(seen, build, { fresh, counted }),
     replace(seen, what, build) {
       if (queue.at(-1)?.what?.same === what.same) queue.pop()?.settle({ sent: false });
       return enqueue(seen, build, { fresh: false, what });
     },
     aside(build) {
       return new Promise((resolve) => {
-        queue.push({ chain: null, document: null, next: () => build(answered), what: null, settle: resolve });
+        queue.push({
+          chain: null,
+          document: null,
+          next: () => build(answered),
+          what: null,
+          counted: true,
+          settle: resolve,
+        });
         void pump();
       });
     },
-    pending: () => ({ unanswered: unanswered ? 1 : 0, queued: queue.length }),
+    pending: () => pendingOf(unanswered, queue),
     idle() {
       const tally: Tally = { done: 0, refused: 0, unknown: 0, unsent: 0 };
       if (!running) return Promise.resolve(tally);

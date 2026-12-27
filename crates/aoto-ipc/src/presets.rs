@@ -2,7 +2,7 @@
 //!
 //! ここにあるのは型だけ。ファイルの読み書きは `aoto_file::library`、プロジェクトへの当て方は `aoto_app::presets`。
 
-use aoto_core::DeviceKind;
+use aoto_core::{ChainPart, DeviceKind};
 use serde::{Deserialize, Serialize};
 
 /// プリセットの依頼 (`preset_*` と `library_set`) への答え。
@@ -33,12 +33,37 @@ const fn is_zero(count: &u32) -> bool {
     *count == 0
 }
 
+/// 並べた自分のプリセットのしるし: どのライブラリのフォルダの、どのファイルの、どの中身か。比べるだけのもの。
+///
+/// 消す・名前を変える・置き換える依頼に、`preset_list` の答えのものをそのまま添える。アプリは、ライブラリの排他を取ってから、いまの
+/// ものと比べ、違えば何も変えずに断る: 確かめたものと同じ名前の、別のものには届かない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(transparent)]
+pub struct PresetSeen(pub String);
+
+impl From<String> for PresetSeen {
+    fn from(token: String) -> Self {
+        Self(token)
+    }
+}
+
+impl std::fmt::Display for PresetSeen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// 並べたプリセット 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PresetEntry {
     /// `preset_load` などに、そのまま書く名前。`factory:` で始まるものは、aoto に入っているもの。
     pub name: String,
+    /// 消す・名前を変える・置き換えるときに添えるしるし。それができないもの (aoto に入っているもの、読めないもの) には、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seen: Option<PresetSeen>,
     pub state: PresetState,
     /// チェーン 1 本か (偽なら、デバイス 1 つ)。読めなければ偽。
     pub chain: bool,
@@ -52,6 +77,34 @@ pub struct PresetEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// 中身からして当たらないところ。どの文書でも同じなので、並べたあとに編集しても古くならない。いまの文書しだいの断り
+    /// (デバイスが多すぎる、など) は、読み込みの答えが言う。どこにでも当たるか、中身を読めなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PresetMisfit>>", optional))]
+    pub misfits: Vec<PresetMisfit>,
+}
+
+/// プリセットが当たらないところと、その理由 (`preset_load` の断りと同じ文)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PresetMisfit {
+    /// これらのチェーンには、どう頼んでも当たらない。
+    pub hosts: Vec<PresetHost>,
+    /// 当たるチェーンでも、これらの部分のデバイスとは置き換えられない (`replaces`)。
+    pub parts: Vec<ChainPart>,
+    pub reason: String,
+}
+
+/// チェーンの持ち主の種類: トラックの役割か、マスター。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PresetHost {
+    Track,
+    Audio,
+    Return,
+    Group,
+    Master,
 }
 
 /// プリセットを使えるか。使えないものは、読み込みも、置き換えも、名前の変更も、消すのも断る。

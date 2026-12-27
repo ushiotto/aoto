@@ -1154,7 +1154,8 @@ fn a_hand_belongs_to_its_own_track() {
     };
     let by_hand = [hand(0, 7), hand(1, 8)];
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
-        let lanes = |_: &aoto_core::Clip| unreachable!("no envelopes");
+        let rate = aoto_core::SampleRate::new(SR).expect("rate");
+        let lanes = |clip: &aoto_core::Clip| ClipLanes::new(clip, 403.2, rate).into();
         TrackLanes::of(&tracks[track], by_hand, lanes).hand_on(target)
     };
     assert_eq!((of(0, &by_hand), of(1, &by_hand)), (Some(7), Some(8)));

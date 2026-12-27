@@ -57,7 +57,7 @@ fn save(name: &str, track: HostRef) -> Request {
         name: name.to_owned(),
         track,
         device: None,
-        overwrite: false,
+        overwrite: None,
         expected: Expected::NOTHING,
     }
 }

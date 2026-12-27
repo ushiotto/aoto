@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isAnother, pressesButtons } from "./heldKey";
+import { isAnother, pressesButtons, repeats } from "./heldKey";
 
 const held = { key: "Enter", button: 1, operation: "track_arm" };
 
@@ -14,4 +14,8 @@ test("only the same key on the same button with the same operation goes on", () 
 
 test("Enter and Space press a button", () => {
   expect(["Enter", " ", "a", "Escape"].filter((key) => pressesButtons(key))).toEqual(["Enter", " "]);
+});
+
+test("a held key steps the tempo again and again, but loads a preset once", () => {
+  expect(["tempo_up", undefined, "preset_load"].map((operation) => repeats(operation))).toEqual([true, true, false]);
 });

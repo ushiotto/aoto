@@ -71,6 +71,14 @@
 | パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
 | パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
+| チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
+| プリセットを、チェーンかデバイスに当てる (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE>] <NAME> <TRACK>` |
+| いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-save [--device <DEVICE>] [--overwrite <SEEN>] <NAME> <TRACK>` |
+| プリセットの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-rename --seen <SEEN> <FROM> <TO>` |
+| プリセットを消す (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-delete --seen <SEEN> <NAME>` |
+| ライブラリのフォルダを見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
+| ライブラリのフォルダを選ぶ | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set <FOLDER>` |
+| ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
 | エンベロープの欄を開く・閉じる・先を選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの点を足す・動かす (⇧ で細かく) | — | エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす | `aoto --live envelope-set-point / aoto --live envelope-move-point / aoto --live envelope-set` |
 | エンベロープの点を、選んだ点のうしろに足す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point` |

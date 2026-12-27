@@ -201,7 +201,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
     // 文書そのものと、その音声ファイルすべてについてのもの。テイクの名前は使い回さないので、どれのことかはアプリが確かめる。
-    // プリセットも、当てる先とライブラリの中身は、アプリが確かめる。
+    // プリセットを当てるチェーンは、続けて押した分を数えに入れて、`chainChanged` (src/logic/presets.ts) が確かめる。ライブラリの中身は、アプリが確かめる。
     case "new":
     case "open":
     case "save":

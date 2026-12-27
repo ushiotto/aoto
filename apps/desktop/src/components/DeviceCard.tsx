@@ -16,11 +16,13 @@ interface Props extends Omit<ComponentProps<typeof DeviceBody>, "prefix"> {
   removal: Removal;
   /** つまみを開く。 */
   onOpen: () => void;
+  /** プリセットの欄を開く。 */
+  onPresets: () => void;
 }
 
 /** チェーンのデバイス 1 つ: 見出し (並べ替え・開く・バイパス・消す) と、開いていればつまみ。 */
 export function DeviceCard(props: Props) {
-  const { host, device, number, open, readings, dragging, run, removal, onOpen } = props;
+  const { host, device, number, open, readings, dragging, run, removal, onOpen, onPresets } = props;
   const { drag } = dragging;
   const prefix = nameOf(host, device);
   const states = [
@@ -40,6 +42,7 @@ export function DeviceCard(props: Props) {
         dragging={dragging}
         run={run}
         onOpen={onOpen}
+        onPresets={onPresets}
         removal={removal}
       />
       {readings}

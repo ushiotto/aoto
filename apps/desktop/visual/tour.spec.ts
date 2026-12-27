@@ -133,9 +133,9 @@ for (const shot of SHOTS) {
       if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
       else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();
       // 送った依頼は、どれも台本の手 (偽の API は、台本の手に当たる依頼が来るたびに、それを 1 つ減らす)。
-      // 起動したときに 1 度だけ音声の状態を読む依頼は、数えない。
+      // 起動したときに音声の状態を、音声の設定を開いたときにデバイスの一覧を、1 度だけ読む依頼は、数えない。
       const left = await page.evaluate(() => window.aotoStage?.documentSteps.length);
-      const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status");
+      const asked = (await takeReceived(page)).filter(({ op }) => op !== "audio_status" && op !== "audio_devices");
       expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
     if (shot.lane) await showLane(page, shot.lane);
@@ -182,6 +182,7 @@ for (const shot of SHOTS) {
       "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら、CI の artifact `visual` (report/index.html に expected / actual / diff) で違いを確かめ、scripts/update-visual.sh --from-ci で基準を CI の画像に置き換えて、画像の差分をコミットしてください。",
     ).toHaveScreenshot([testInfo.project.name, image]);
 
-    if (await page.getByRole("alertdialog").isVisible()) await expectTransportBehind(page);
+    // 欄の中で尋ねる確認 (プリセットを消すなど) は、画面のほかを止めない。
+    if (await page.locator("[role=alertdialog][aria-modal=true]").isVisible()) await expectTransportBehind(page);
   });
 }

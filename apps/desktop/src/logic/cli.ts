@@ -107,7 +107,7 @@ function libraryLine(request: Extract<Request, { op: `preset_${string}` | "libra
     case "preset_save":
       return liveLine("preset-save", [request.name, argument(request.track)], optionWords(request), [
         ...(request.device === undefined ? [] : ["--device", argument(request.device)]),
-        ...(request.overwrite === true ? ["--overwrite"] : []),
+        ...(request.overwrite === undefined ? [] : ["--overwrite", request.overwrite]),
       ]);
     case "preset_list":
       return liveLine("preset-list", []);
@@ -117,9 +117,9 @@ function libraryLine(request: Extract<Request, { op: `preset_${string}` | "libra
         ...(request.replaces === undefined ? [] : ["--replaces", argument(request.replaces)]),
       ]);
     case "preset_rename":
-      return liveLine("preset-rename", [request.from, request.to], optionWords(request));
+      return liveLine("preset-rename", [request.from, request.to], optionWords(request), ["--seen", request.seen]);
     case "preset_delete":
-      return liveLine("preset-delete", [request.name], optionWords(request));
+      return liveLine("preset-delete", [request.name], optionWords(request), ["--seen", request.seen]);
     case "library_set":
       return liveLine("library-set", request.folder === null ? [] : [request.folder], optionWords(request));
     default:
