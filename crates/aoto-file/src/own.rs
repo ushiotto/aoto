@@ -1,4 +1,4 @@
-//! aoto 自身の 2 つのファイル (設定と索引) の置き場所 ([`Own`]) と、そこを書き換える権利 ([`Claim`])。
+//! aoto 自身のファイル (設定・索引・波形の絵の控え) の置き場所 ([`Own`]) と、そこを書き換える権利 ([`Claim`])。
 //!
 //! 「利用者のフォルダには書かない」は、ここでも守る。置き場所がリンクで利用者の音を指していても、見るフォルダの中に
 //! 入っていても、書かない:
@@ -6,6 +6,8 @@
 //! - 利用者が選んだ土台 (`HOME`、`AOTO_SOUNDS` の親) より下では、フォルダもファイルも、リンクをたどらずに開く。
 //! - 開いたフォルダが、見るフォルダの中なら断る。比べるのは、パスの文字ではなく、どのフォルダか ([`Dir::lineage`])。
 //! - もう何かあれば、aoto の書いたものと読めるときだけ置き換える。違うものは、そのまま残して断る。
+//!
+//! 見るフォルダを持たないライブラリの設定も、同じ決まりで置く。
 //!
 //! どれも、排他のファイルを作る前に確かめる。置き換えるのは、排他してから確かめたその中身だけ。
 
@@ -15,21 +17,44 @@ use std::fs::{File, Metadata};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::search::folded;
-use super::SoundError;
 use crate::assets::Task;
 use crate::dir::{ours_alone, Dir, Found};
 use crate::identity::{Hashing, Stamp};
 use crate::save::{lock, replace_when, Belief, Place, Seen, Target, WriteLock};
 use crate::setting::{is_absent, MAX_SETTING_BYTES};
+use crate::sounds::folded;
 use crate::{removal, FileError, Files};
 
 /// 頭を、少なくともどこまで持っておくか。設定は、全部が入る。
 const HEAD_BYTES: u64 = MAX_SETTING_BYTES;
 
+/// 置き場所を使えない理由。どれも、何も変えていない。
+#[derive(Debug)]
+pub(crate) enum OwnError {
+    /// aoto のものでないものがある。
+    NotOurs {
+        path: PathBuf,
+        problem: String,
+    },
+    /// 見るフォルダの中にある。
+    OwnPlace {
+        path: PathBuf,
+        folder: PathBuf,
+    },
+    /// 確定する前に、やめると言われた。
+    Cancelled,
+    File(FileError),
+}
+
+impl From<FileError> for OwnError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
+
 /// aoto のファイルの置き場所。
 #[derive(Clone)]
-pub(super) struct Own {
+pub(crate) struct Own {
     /// 利用者が選んだ土台。ここまでは、リンクをたどる。
     base: PathBuf,
     /// 土台からのフォルダ。
@@ -47,9 +72,18 @@ impl std::fmt::Debug for Own {
     }
 }
 
+/// 同じ場所なら、同じもの。
+impl PartialEq for Own {
+    fn eq(&self, other: &Self) -> bool {
+        self.path() == other.path()
+    }
+}
+
+impl Eq for Own {}
+
 /// 見るフォルダを、どこまで見て確かめるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Check<'a> {
+pub(crate) enum Check<'a> {
     /// すべて。答えないボリュームでは待つので、それ専用の仕事 (調べる・足す) だけが使う。
     Every,
     /// 置き場所の途中にある名前と同じ名前のものだけ。ほかは、置き場所を含みようがないので、触らない。
@@ -59,10 +93,10 @@ pub(super) enum Check<'a> {
 }
 
 /// どのフォルダか (デバイスと i ノード)。
-pub(super) type Id = (u64, u64);
+pub(crate) type Id = (u64, u64);
 
 /// `folders` が、いま、どのフォルダか。開けない・ないものは `None`: いまある置き場所を含んでいない。
-pub(super) fn ids_of(folders: &[PathBuf]) -> Vec<Option<Id>> {
+pub(crate) fn ids_of(folders: &[PathBuf]) -> Vec<Option<Id>> {
     folders.iter().map(|folder| id_of(folder)).collect()
 }
 
@@ -71,7 +105,7 @@ fn id_of(folder: &Path) -> Option<Id> {
 }
 
 impl Own {
-    pub(super) fn new(
+    pub(crate) fn new(
         base: &Path,
         below: &Path,
         name: &str,
@@ -87,7 +121,12 @@ impl Own {
         }
     }
 
-    pub(super) fn path(&self) -> PathBuf {
+    /// 同じフォルダの、別のファイル。
+    pub(crate) fn beside(&self, name: &str, ours: fn(&[u8]) -> bool, limit: u64) -> Self {
+        Self::new(&self.base, &self.below, name, ours, limit)
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
         self.base.join(&self.below).join(&self.name)
     }
 
@@ -103,10 +142,14 @@ impl Own {
                 }
                 Err(error) => {
                     let shown = dir.shown(name);
-                    let problem = format!(
-                        "{} cannot be opened as a folder ({error}); aoto follows no link there",
-                        shown.display()
-                    );
+                    let problem = if shown.is_symlink() {
+                        format!(
+                            "{} is a link, and aoto follows no link there; replace the link with the folder that it leads to",
+                            shown.display()
+                        )
+                    } else {
+                        format!("{} cannot be opened as a folder ({error})", shown.display())
+                    };
                     return Err(std::io::Error::other(problem));
                 }
             };
@@ -115,7 +158,7 @@ impl Own {
     }
 
     /// 読むために開く。なければ `None`。使えないなら、その理由。
-    pub(super) fn find(&self) -> Result<Option<(File, Stamp)>, String> {
+    pub(crate) fn find(&self) -> Result<Option<(File, Stamp)>, String> {
         let dir = match self.descend() {
             Ok((dir, missing)) if missing.is_empty() => dir,
             Ok(_) => return Ok(None),
@@ -127,23 +170,22 @@ impl Own {
         match dir.find(&self.name, None) {
             Ok(Found::Missing) => Ok(None),
             Ok(Found::File(file, found)) => Ok(Some((file, Stamp::of(&found)))),
-            Ok(Found::Other(what)) => Err(format!("it is {what}, not a file that aoto wrote")),
+            Ok(Found::Other(_)) if self.path().is_symlink() => Err(
+                "it is a link, and aoto follows no link there; replace the link with the file that it leads to"
+                    .to_owned(),
+            ),
+            Ok(Found::Other(what)) => Err(format!("it is {what}, not a file; move it away")),
             Err(error) => Err(error.to_string()),
         }
     }
 
     /// 置き場所が、`folders` のどれかの中なら断る。
-    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), SoundError> {
+    pub(crate) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), OwnError> {
         let (dir, _) = self.descend().map_err(FileError::io(&self.path()))?;
         self.is_outside(&dir, folders, check)
     }
 
-    fn is_outside(
-        &self,
-        dir: &Dir,
-        folders: &[PathBuf],
-        check: Check<'_>,
-    ) -> Result<(), SoundError> {
+    fn is_outside(&self, dir: &Dir, folders: &[PathBuf], check: Check<'_>) -> Result<(), OwnError> {
         let lineage = dir.lineage().map_err(FileError::io(dir.path()))?;
         let names = dir
             .path()
@@ -161,7 +203,7 @@ impl Own {
                 Check::Every | Check::Likely => id_of(folder),
             };
             if id.is_some_and(|id| lineage.contains(&id)) {
-                return Err(SoundError::OwnPlace {
+                return Err(OwnError::OwnPlace {
                     path: self.path(),
                     folder: folder.clone(),
                 });
@@ -174,14 +216,14 @@ impl Own {
     ///
     /// # Errors
     ///
-    /// 置き場所が `folders` の中のとき ([`SoundError::OwnPlace`])、aoto のものでないものがあるとき ([`SoundError::NotOurs`])。
+    /// 置き場所が `folders` の中のとき ([`OwnError::OwnPlace`])、aoto のものでないものがあるとき ([`OwnError::NotOurs`])。
     /// どちらも、何も作っていない。排他を取れないとき、読めないとき。
-    pub(super) fn claim<F: Files>(
+    pub(crate) fn claim<F: Files>(
         &self,
         task: &Task<'_, F>,
         folders: &[PathBuf],
         check: Check<'_>,
-    ) -> Result<Claim<'_>, SoundError> {
+    ) -> Result<Claim<'_>, OwnError> {
         let path = self.path();
         let (mut dir, missing) = self.descend().map_err(FileError::io(&path))?;
         self.is_outside(&dir, folders, check)?;
@@ -218,9 +260,9 @@ impl Own {
         task: &Task<'_, F>,
         dir: &Dir,
         whole: bool,
-    ) -> Result<There, SoundError> {
+    ) -> Result<There, OwnError> {
         let path = self.path();
-        let foreign = |problem: &str| SoundError::NotOurs {
+        let foreign = |problem: &str| OwnError::NotOurs {
             path: path.clone(),
             problem: problem.to_owned(),
         };
@@ -281,7 +323,7 @@ enum There {
 }
 
 /// 置き場所を書き換える権利。持っているあいだ、ほかの aoto (別のプロセスも) は、そこを書き換えない。
-pub(super) struct Claim<'a> {
+pub(crate) struct Claim<'a> {
     own: &'a Own,
     place: Place,
     lock: WriteLock,
@@ -290,12 +332,12 @@ pub(super) struct Claim<'a> {
 
 impl Claim<'_> {
     /// 置き場所が、`folders` のどれかの中なら断る。
-    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), SoundError> {
+    pub(crate) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), OwnError> {
         self.own.is_outside(self.place.dir(), folders, check)
     }
 
     /// いまある aoto のファイル。
-    pub(super) fn stamp(&self) -> Option<Stamp> {
+    pub(crate) fn stamp(&self) -> Option<Stamp> {
         match self.there {
             There::Nothing => None,
             There::Whole(seen) => Some(seen.stamp),
@@ -304,16 +346,23 @@ impl Claim<'_> {
     }
 
     /// 中身を `bytes` に置き換える。名前を付け替える直前が、確定の瞬間: それまでにやめると言われていれば、何も変えずに
-    /// [`SoundError::Cancelled`]。過ぎたら、もうやめられない。
-    pub(super) fn replace<F: Files>(
+    /// [`OwnError::Cancelled`]。過ぎたら、もうやめられない。
+    ///
+    /// 長すぎるファイルとは、中身を比べて入れ替えることができない。それを消すのも確定のうちなので、消す前に確定する。
+    pub(crate) fn replace<F: Files>(
         self,
         task: &Task<'_, F>,
         bytes: &[u8],
-    ) -> Result<(), SoundError> {
+    ) -> Result<(), OwnError> {
+        let commit = || {
+            let going = task.progress.commit();
+            going.then_some(()).ok_or(OwnError::Cancelled)
+        };
         let (belief, seen) = match self.there {
             There::Nothing => (Belief::Absent, None),
             There::Whole(seen) => (Belief::Holds(seen.identity), Some(seen)),
             There::Only(stamp) => {
+                commit()?;
                 let (dir, name) = (self.place.dir(), self.place.name());
                 let removed = removal::cache(&task.files, dir, name, &stamp);
                 removed.map_err(FileError::io(self.place.path()))?;
@@ -322,10 +371,7 @@ impl Claim<'_> {
         };
         let target = Target { belief, seen };
         let (lock, place) = (&self.lock, &self.place);
-        replace_when(&task.files, lock, place, bytes, target, || {
-            let going = task.progress.commit();
-            going.then_some(()).ok_or(SoundError::Cancelled)
-        })?;
+        replace_when(&task.files, lock, place, bytes, target, commit)?;
         Ok(())
     }
 }
@@ -350,7 +396,7 @@ mod tests {
         };
         let refused = |folder: &Path, check: Check<'_>| {
             let claimed = own.claim(&task, &[folder.to_owned()], check);
-            matches!(claimed, Err(SoundError::OwnPlace { .. }))
+            matches!(claimed, Err(OwnError::OwnPlace { .. }))
         };
         let gone = dir.join("gone");
         let ids = ids_of(&[dir.clone(), gone.clone()]);

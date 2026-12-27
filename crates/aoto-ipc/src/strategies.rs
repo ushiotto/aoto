@@ -51,7 +51,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::TakeList
         | Request::PresetList
         | Request::SoundFolders
-        | Request::SoundSearch { .. } => {}
+        | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::Touch { expected, .. }
@@ -482,11 +483,20 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         limit,
         after: after.map(|after| after.to_owned().into()),
     });
+    let outline = (
+        prop::sample::select(vec!["a.wav", "/x/é.wav"]),
+        "[0-9a-f]{0,4}",
+    )
+        .prop_map(|(path, seen)| Request::SoundOutline {
+            path: path.into(),
+            seen: seen.into(),
+        });
     prop_oneof![
         1 => Just(Request::SoundFolders),
         1 => add.boxed(),
         1 => remove.boxed(),
         1 => expected().prop_map(|expected| Request::SoundScan { expected }).boxed(),
+        1 => outline.boxed(),
         2 => search.boxed(),
     ]
 }

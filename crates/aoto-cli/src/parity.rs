@@ -233,6 +233,10 @@ fn arguments(request: &Request) -> Vec<String> {
             with(expected, &None, rest)
         }
         Request::SoundScan { expected } => with(expected, &None, words(&["sound-scan"])),
+        Request::SoundOutline { path, seen } => {
+            let path = path.to_str().expect("a path");
+            words(&["sound-outline", path, "--seen", &seen.0])
+        }
         Request::SoundSearch {
             query,
             limit,
@@ -1024,7 +1028,7 @@ impl Side {
     /// この側のライブラリ。設定ファイルは、側の場所が書いてあって中身が同じにならないので、外に置く。
     fn library(&self) -> LibraryHome {
         let setting = self.dir.with_extension("settings").join("library.json");
-        LibraryHome::chosen_in(setting, self.dir.join("library"))
+        LibraryHome::chosen_in(&setting, self.dir.join("library"))
     }
 
     /// この側の、音のフォルダの設定と索引。外に置くのは、ライブラリの設定と同じ理由。
@@ -1114,6 +1118,10 @@ impl Side {
                 query: query.clone(),
                 limit: *limit,
                 after: after.as_ref().map(|after| self.sound_next(after)),
+            },
+            Request::SoundOutline { path, seen } => Request::SoundOutline {
+                path: self.dir.join(path),
+                seen: self.sound_seen(path, seen),
             },
             // どの側にも、まだ何もない場所。
             Request::LibrarySet { folder, expected } => Request::LibrarySet {
@@ -1776,6 +1784,7 @@ impl Rig {
             | Request::PresetList
             | Request::SoundFolders
             | Request::SoundSearch { .. }
+            | Request::SoundOutline { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
@@ -1828,6 +1837,7 @@ fn variant(request: &Request) -> String {
         Request::SoundFolderRemove { .. } => "sound-folder-remove".to_owned(),
         Request::SoundScan { .. } => "sound-scan".to_owned(),
         Request::SoundSearch { .. } => "sound-search".to_owned(),
+        Request::SoundOutline { .. } => "sound-outline".to_owned(),
         Request::PresetLoad { .. } => "preset-load".to_owned(),
         Request::PresetRename { .. } => "preset-rename".to_owned(),
         Request::PresetDelete { .. } => "preset-delete".to_owned(),
@@ -2833,6 +2843,10 @@ fn table() -> Vec<(Request, bool)> {
         (sound_search("", Some("listed-now")), true),
         (sound_search("hat", Some("listed-now")), false),
         (sound_search("", Some("0")), false),
+        (sound_outline("0"), false),
+        (sound_outline("listed-now"), true),
+        // 2 度めは、控えてあるもの。
+        (sound_outline("listed-now"), true),
         (sound_import("listed-now"), true),
         (sound_import("0"), false),
         ok(Command::Undo),
@@ -2899,6 +2913,13 @@ fn sound_search(words: &str, after: Option<&str>) -> Request {
         },
         limit: Some(1),
         after: after.map(|after| SoundCursor(after.to_owned())),
+    }
+}
+
+fn sound_outline(seen: &str) -> Request {
+    Request::SoundOutline {
+        path: Path::new(SOUNDS).join(SOUND),
+        seen: SoundSeen(seen.to_owned()),
     }
 }
 
@@ -3097,6 +3118,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }

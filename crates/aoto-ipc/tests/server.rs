@@ -157,6 +157,7 @@ impl State {
             | Request::PresetList
             | Request::SoundFolders
             | Request::SoundSearch { .. }
+            | Request::SoundOutline { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }

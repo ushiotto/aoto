@@ -11,6 +11,7 @@ mod journal;
 mod library;
 mod save;
 mod sounds;
+mod sounds_outlines;
 mod sounds_paging;
 mod sounds_safety;
 mod takes;

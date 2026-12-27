@@ -582,6 +582,14 @@
   },
   {
     "request": {
+      "op": "sound_outline",
+      "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
+      "seen": "0123456789abcdef0123456789abcdef"
+    },
+    "line": "aoto --live sound-outline --seen 0123456789abcdef0123456789abcdef '/Volumes/Sound disk/Drums/Kick 1.wav'"
+  },
+  {
+    "request": {
       "op": "asset_import",
       "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
       "seen": "0123456789abcdef0123456789abcdef"

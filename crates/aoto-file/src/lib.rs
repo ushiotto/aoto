@@ -14,6 +14,7 @@ mod kinds;
 pub mod library;
 pub mod migrations;
 mod moves;
+mod own;
 pub mod presets;
 pub mod progress;
 mod quarantine;
@@ -38,6 +39,7 @@ pub use aoto_core::{Identity, InvalidIdentity};
 
 pub use assets::{
     AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, References, Unused, UnusedFile,
+    Verdict,
 };
 pub use dir::Dir;
 pub use files::{Disk, Files, Replace};

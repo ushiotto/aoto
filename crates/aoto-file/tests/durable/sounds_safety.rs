@@ -20,10 +20,10 @@ use crate::sounds::{names, put, with, Midway, Shelf};
 
 /// 1 つのものの、変わってはいけないこと: 種類と権限、長さ、更新時刻と状態の変更時刻、中身 (リンクなら、その先)。
 /// 読まれた時刻 (atime) は、読めば変わるので、約束しない。
-type Still = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
+pub type Still = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
 
 /// `dir` の中のすべて。
-fn everything(dir: &Path) -> BTreeMap<PathBuf, Still> {
+pub fn everything(dir: &Path) -> BTreeMap<PathBuf, Still> {
     let mut found = BTreeMap::new();
     let mut left = vec![dir.to_owned()];
     while let Some(path) = left.pop() {
@@ -56,7 +56,7 @@ fn all(shelf: &Shelf) -> Vec<String> {
 }
 
 /// 決めた操作の前に、何かをするディスク。`now` に渡るのは、操作の名前。
-struct Before<A: Fn(&str)>(A);
+pub struct Before<A: Fn(&str)>(pub A);
 
 impl<A: Fn(&str)> Files for Before<A> {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
@@ -92,7 +92,7 @@ impl<A: Fn(&str)> Files for Before<A> {
 }
 
 /// 音のヘッダーを初めて読むときに、1 度だけ `act` をするディスク。
-fn midway(act: impl Fn()) -> impl Files {
+pub fn midway(act: impl Fn()) -> impl Files {
     let fired = Cell::new(false);
     Midway(move || {
         if !fired.replace(true) {
@@ -267,6 +267,49 @@ fn a_folder_that_is_moved_out_during_a_scan_is_left_at_once() {
         (tally.files, &tally.unreadable_first[..]),
         (0, &["in".to_owned()][..])
     );
+}
+
+/// 根のフォルダごと別のものに替わったら、続きは読まない: 中のフォルダが一緒に動いていても、もとのパスに戻っていても、そこはもう、
+/// 足したフォルダの中ではない。
+#[test]
+fn a_folder_whose_root_was_swapped_is_not_read() {
+    for back in [false, true] {
+        let shelf = Shelf::new("sound-root-swapped");
+        let root = shelf.root("Samples");
+        for name in ["1", "2", "3", "4", "5"] {
+            put(
+                &root.join("in").join(name).with_extension("wav"),
+                &wav(48, 1),
+            );
+        }
+        shelf.add(&root).expect("add");
+        let aside = root.with_extension("aside");
+        let files = midway(|| {
+            std::fs::rename(&root, &aside).expect("move");
+            std::fs::create_dir(&root).expect("another root");
+            if back {
+                std::fs::rename(aside.join("in"), root.join("in")).expect("back");
+            }
+        });
+        let read = scan_through(&shelf.home, &files).expect("scan");
+        assert_eq!(read, 1, "{back}: 替わったあとも、ヘッダーを読んだ");
+        assert_eq!(all(&shelf), [""; 0], "{back}");
+    }
+}
+
+/// 最後の音を読んでいるあいだに動かされたら、次に開くものがなくても気づく。
+#[test]
+fn a_folder_that_is_moved_out_while_its_last_sound_is_read_is_left_out() {
+    let shelf = Shelf::new("sound-moved-last");
+    let root = shelf.root("Samples");
+    put(&root.join("in/only.wav"), &wav(48, 1));
+    let outside = shelf.root("Outside");
+    shelf.add(&root).expect("add");
+    let files = midway(|| {
+        std::fs::rename(root.join("in"), outside.join("in")).expect("move");
+    });
+    assert_eq!(scan_through(&shelf.home, &files).expect("scan"), 1);
+    assert_eq!(all(&shelf), [""; 0]);
 }
 
 /// 調べているあいだに、もう 1 つの aoto がフォルダか索引を変えたら、古いほうの結果は使わない。
