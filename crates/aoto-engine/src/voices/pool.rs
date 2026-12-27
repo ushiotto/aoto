@@ -931,8 +931,8 @@ mod tests {
         let playing = || {
             let mut pool = Pool::new();
             pool.reconcile(Some(&clip), 0, &tuning);
-            pool.note_on(0, &note, note.start, &Source::Saw, &tuning);
-            pool.note_on(0, &note, again, &Source::Saw, &tuning);
+            pool.note_on(0, &note, (note.start, 0.0), &Source::Saw, &tuning);
+            pool.note_on(0, &note, (again, 0.0), &Source::Saw, &tuning);
             assert_eq!(pool.held().count(), 1);
             pool
         };

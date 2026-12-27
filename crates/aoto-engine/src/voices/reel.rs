@@ -381,7 +381,13 @@ impl Reel {
                     return;
                 };
                 let since = since + frames(waited) * setting.pace;
-                self.now = self.hand_over(&before, &patch, &setting, since);
+                // 待つあいだにテンポが変わっていれば、前の音は古いテンポで進んでいて、曲と合っていない: 打音の境を、それでは決めない。
+                let in_step = waited == 0 || self.pace.to_bits() == setting.pace.to_bits();
+                self.now = if in_step {
+                    self.hand_over(&before, &patch, &setting, since)
+                } else {
+                    before.recut(&patch, &setting, since)
+                };
                 // 曲に合わせる音は、鳴り終わっていても、新しい鳴らし方ではまだ続いていることがある。
                 let again = patch.map.is_some();
                 self.played = Some(patch);

@@ -1867,6 +1867,28 @@ fn a_hit_stays_on_its_beat_when_the_tempo_drops_after_a_seek() {
     }
 }
 
+/// 混ぜ終わるのを待つあいだにテンポが変わっても、打音は拍から 1 フレーム以内。
+#[test]
+fn a_hit_stays_on_its_beat_when_the_tempo_changes_twice_while_mixing() {
+    let own = 84.822_933_254_325_79;
+    let scene = Scene {
+        gaps: vec![8_589, 4_718, 9_958, 4_073],
+        source_bpm: own,
+        semitones: 0.0,
+        cents: 0.0,
+        region: (0.0, 1.0),
+        looped: Some((0.0, 0.761_943_426_550_895_8)),
+        fade: 0.0,
+        steps: vec![
+            (48, own, Some(Turn::Seek(3.876_770_822_677_490_6))),
+            (1, 975.879_677_030_231_7, None),
+            (700, own, None),
+        ],
+        blocks: vec![1],
+    };
+    assert_eq!(scene.check().expect("on the beat"), Tally::default());
+}
+
 /// 登りかけた低い打音の途中でテンポが遅くなると、1 ms までは手前で待ち、新しい拍の上で鳴る。それより長く待てば、落ちる。
 #[test]
 fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
@@ -1903,6 +1925,10 @@ fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
         late.truncate(out.len());
         assert!(scene.judge(&late, &lists, slack).is_err(), "+{more}");
     }
+    // 新しい拍が 1 ms より先なら、待たずに、もとの音へ戻り、移り直す。
+    let mut slower = scene;
+    slower.steps[3].1 = 40.0;
+    assert_eq!(slower.check().expect("slower"), Tally::default());
 }
 
 /// 境界で起動したクリップも同じ: 境界は、フレームの頭ちょうどとは限らない。クリップの頭の打音も、1 度だけ鳴る。
