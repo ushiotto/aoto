@@ -651,3 +651,73 @@ fn a_line_written_by_another_edit_is_in_the_recovery_record() {
     assert_eq!(*kept.session.project(), rig.project());
     std::fs::remove_dir_all(&dir).expect("dir");
 }
+
+/// 同じ手の、前の動きより前の動きは、場所が前の動きと同じところに丸められても、書かずに、そう言う。テンポを変えたすぐあとは、
+/// 数え直した場所が戻らないように、数ミリ秒ぶんの時刻が、1 つの場所になる。
+#[test]
+fn a_move_from_before_the_last_one_is_told_even_where_two_moments_share_a_place() {
+    let mut rig = Rig::armed(4.0);
+    rig.run(Command::TempoSet { bpm: 140.0 });
+    rig.play(10);
+    rig.app.tend_writing();
+    rig.deck.0.lock().expect("stage").stalled += 4;
+    rig.app.tend_writing();
+    rig.run(Command::TempoSet { bpm: 100.0 });
+    rig.play(10);
+    rig.app.tend_writing();
+    let now = rig.now();
+    let start = rig.sounded().expect("sounds").elapsed;
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(now - 5, 0.5)]);
+    assert_eq!(rig.refusals(), []);
+    // 0.5 が鳴っている。
+    rig.play(300);
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(now - 6, -0.5)]);
+    let told = rig.refusals();
+    rig.play(100);
+    rig.release("a");
+    let written = rig.at(PAN, start + 0.25);
+    let late = [(WriteRefusalReason::Late, Some(PAN))];
+    assert_eq!((told.as_slice(), written), (late.as_slice(), Some(0.5)));
+}
+
+/// 止める前の時刻の動きは、同じ起動がまた鳴っていても、どこでもない: 終わった起動で触っていたものは、その続きを待たずに書く。
+#[test]
+fn a_move_from_before_the_stop_does_not_go_on_with_what_was_touched_after_it() {
+    let mut rig = Rig::armed(2.0);
+    rig.run(Command::LaunchSetQuantize {
+        quantize: aoto_core::LaunchQuantize::None,
+    });
+    rig.play(100);
+    rig.run(Command::TransportStop);
+    let stopped = rig.now();
+    rig.play(50);
+    rig.run(Command::TransportStart);
+    rig.play(100);
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(rig.now(), 0.5)]);
+    rig.play(100);
+    rig.run(launch(2));
+    rig.play(100);
+    assert_eq!(rig.lines(), []);
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(stopped - 20, -0.5)]);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    assert_eq!(rig.refusals(), [(WriteRefusalReason::Late, Some(PAN))]);
+}
+
+/// 起動のすぐあとに音が途切れても、途切れる前に鳴っていたところでの動きは、その起動のもの。
+#[test]
+fn a_move_before_the_sound_broke_off_belongs_to_the_launch_that_had_begun() {
+    let mut rig = Rig::armed(4.0);
+    rig.run(Command::LaunchSetQuantize {
+        quantize: aoto_core::LaunchQuantize::None,
+    });
+    rig.run(launch(2));
+    rig.play(10);
+    rig.app.tend_writing();
+    let moved = rig.now() - 2;
+    rig.deck.0.lock().expect("stage").stalled += 167;
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, 0.5)]);
+    assert_eq!(rig.refusals(), []);
+    rig.play(100);
+    rig.release("a");
+    assert_eq!(rig.lines(), [(1, PAN)]);
+}

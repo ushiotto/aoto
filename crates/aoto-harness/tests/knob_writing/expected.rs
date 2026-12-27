@@ -217,7 +217,11 @@ impl Model {
         let first = rig
             .log
             .partition_point(|own| own.0 + BLOCK_MS <= from.saturating_sub(EDGE));
-        let blocks = rig.log[first..].iter().copied().chain([rig.head()]);
+        // 音が途切れても、次のブロックの頭は、前のブロックの終わり: 起動の境目は、途切れる前にある。
+        let (at, sounded) = rig.head();
+        let ended = rig.log.last().map_or(at, |own| own.0 + BLOCK_MS);
+        let head = (at.min(ended), sounded);
+        let blocks = rig.log[first..].iter().copied().chain([head]);
         let blocks: Vec<Block> = blocks.take_while(|own| own.0 <= to + EDGE).collect();
         blocks.windows(2).any(|own| match (own[0].1, own[1].1) {
             (None, None) => false,
