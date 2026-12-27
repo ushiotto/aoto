@@ -1629,8 +1629,25 @@ impl Scene {
         whole((40.0 / speed.exp2()).max(40.0)) + 60
     }
 
-    fn check(&self) -> Result<(), TestCaseError> {
-        let (out, [expected, nearly, mixed], slack) = self.play();
+    /// 山として見分けられる、打音と打音のあいだの、いちばん短い長さ。打音 1 つの山は、カーネルの sinc が 0 になるまで: 読む速さが
+    /// `v` なら、両側に `1 / v` フレーム (高く読むときは 1 フレーム)。山が重ならないのは、その 2 倍から。
+    fn resolved(&self, slack: usize) -> usize {
+        let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
+        whole((2.0 / speed.exp2()).ceil().max(2.0)) + 2 * slack
+    }
+
+    /// 返すのは、詰まりすぎていて ([`Self::resolved`])、数えずに、鳴っていることだけを見た打音の数。
+    fn check(&self) -> Result<usize, TestCaseError> {
+        let (out, lists, slack) = self.play();
+        self.judge(&out, &lists, slack)
+    }
+
+    fn judge(
+        &self,
+        out: &[f64],
+        [expected, nearly, mixed]: &[Vec<usize>; 3],
+        slack: usize,
+    ) -> Result<usize, TestCaseError> {
         // 高く読めば、打音は、読む速さで割った大きさ (折り返しを消すカーネル) になる。
         let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
         let level = HIT / speed.exp2().max(1.0);
@@ -1638,11 +1655,22 @@ impl Scene {
         prop_assert!(most <= HIT * 1.05, "外の音: {}", most);
         // 山: まわり (カーネルの長さ) でいちばん大きいところ。
         let near = whole((10.0 / speed.exp2()).max(10.0));
+        // 低く読んで速く縮めると、打音の間がそれより狭いことがある。となりの山を、同じ打音と数えない。
+        let mut due: Vec<usize> = expected.iter().chain(mixed).copied().collect();
+        due.sort_unstable();
+        let nearest = |at: usize| {
+            let others = due.iter().map(|other| other.abs_diff(at));
+            others.filter(|far| *far > 0).min().unwrap_or(usize::MAX)
+        };
+        let least = self.resolved(slack);
+        let clear = expected.iter().map(|at| nearest(*at));
+        let clear = clear.filter(|gap| *gap >= least);
+        let wide = clear.fold(near, |wide, gap| wide.min(gap - 1 - slack));
         let mut heard = Vec::new();
         for n in 0..out.len() {
-            let around = &out[n.saturating_sub(near)..(n + near + 1).min(out.len())];
+            let around = &out[n.saturating_sub(wide)..(n + wide + 1).min(out.len())];
             let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
-            let apart = heard.last().is_none_or(|last| n - last > near);
+            let apart = heard.last().is_none_or(|last| n - last > wide);
             if apart && out[n].abs() >= level * 0.45 && out[n].abs() >= top {
                 heard.push(n);
             }
@@ -1650,20 +1678,36 @@ impl Scene {
         // 打音から離れたところは、まったくの無音 (補間の裾と、拍を待つ 1 ms のほかは): 小さな漏れも、見逃さない。
         let far = self.skirt();
         let mut quiet = vec![1e-4; out.len()];
-        // 直前でテンポが変わると、もう始まっていた補間の裾は残る。低く読めば打音の幅が広いので、裾も大きい。
-        let begun = if speed < 0.0 { HIT * 1.05 } else { 0.2 };
-        let faint = expected.iter().chain(&mixed).map(|at| (at, 0.1));
-        for (at, most) in faint.chain(nearly.iter().map(|at| (at, begun))) {
+        let mut loud = |at: usize, reach: usize, most: f64| {
             let end = quiet.len();
-            for quiet in &mut quiet[at.saturating_sub(far).min(end)..(at + far).min(end)] {
+            for quiet in &mut quiet[at.saturating_sub(reach).min(end)..(at + reach + 1).min(end)] {
                 *quiet = f64::max(*quiet, most);
             }
+        };
+        // 山は、カーネルが初めて 0 になるまで。
+        let lobe = whole((1.0 / speed.exp2()).max(1.0).ceil());
+        for at in expected.iter().chain(mixed) {
+            loud(*at, far, 0.1);
         }
-        for at in expected.iter().chain(&mixed) {
-            let end = quiet.len();
-            quiet[at.saturating_sub(near + slack).min(end)..(at + near + slack).min(end)].fill(2.0);
+        // 直前でテンポが変わると、もう始まっていた補間の裾は残る。低く読めば打音の幅が広いので、山の途中まで聞こえていることもある。
+        for at in nearly {
+            loud(*at, far, if speed < 0.0 { 0.35 } else { 0.2 });
+            loud(
+                *at,
+                lobe + slack,
+                if speed < 0.0 { HIT * 1.05 } else { 0.2 },
+            );
         }
-        for n in 0..out.len().saturating_sub(far) {
+        for at in mixed {
+            loud(*at, near + slack, 2.0);
+        }
+        // 山の先に残るのは、副極 (山の 22 %) だけ: 2 度めの打音なら、もっと大きい。
+        for at in expected {
+            loud(*at, near + slack, 0.35 * level);
+            loud(*at, lobe + slack, 2.0);
+        }
+        // 終わりまで見る: このあとに来るはずだった打音の裾は、`nearly` に入っている。
+        for n in 0..out.len() {
             prop_assert!(
                 out[n].abs() <= quiet[n],
                 "{}: {} ({:?})",
@@ -1672,19 +1716,39 @@ impl Scene {
                 expected
             );
         }
-        let inside = |n: &&usize| **n >= near && **n + near + 2 < out.len();
+        // 山の全体が、出力の中にあるもの。
+        let inside = |n: &&usize| **n >= lobe + slack && **n + lobe + slack < out.len();
         for n in heard.iter().filter(inside) {
-            let mut hits = expected.iter().chain(&mixed);
+            let mut hits = expected.iter().chain(mixed);
             // 低く読む打音は幅が広い: 鳴る手前で別の音に替わっても、立ち上がりは聞こえている。
             let cut = nearly.iter().any(|at| at.abs_diff(*n) <= near);
             let hit = cut || hits.any(|at| at.abs_diff(*n) <= slack);
             prop_assert!(hit, "余分な打音: {} (あるはず: {:?})", n, expected);
         }
+        let mut crowded = 0;
         for n in expected.iter().filter(inside) {
+            let gap = nearest(*n);
+            if gap < least {
+                crowded += 1;
+                let around = &out[n - slack..=n + slack];
+                let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+                prop_assert!(top >= level * 0.45, "鳴らない: {} ({})", n, top);
+                continue;
+            }
             let times = heard.iter().filter(|at| at.abs_diff(*n) <= slack).count();
             prop_assert!(times == 1, "{} 回: {} (聞こえた: {:?})", times, n, heard);
+            // 山の幅の中で 2 度鳴れば、山は 1 つに見える。面積 (打音 1 つなら、大きさ ÷ 読む速さ) は、2 つぶんになる。
+            let half = far.min(gap / 2);
+            let cut = nearly.iter().chain(mixed);
+            if n + half < out.len()
+                && *n >= half
+                && !cut.into_iter().any(|at| at.abs_diff(*n) <= 2 * far)
+            {
+                let area = out[n - half..=n + half].iter().sum::<f64>() * speed.exp2() / HIT;
+                prop_assert!((0.3..1.3).contains(&area), "面積 {}: {}", area, n);
+            }
         }
-        Ok(())
+        Ok(crowded)
     }
 }
 
@@ -1709,6 +1773,28 @@ fn a_sound_that_has_ended_stays_ended_when_the_tempo_drops() {
         blocks: vec![1],
     };
     scene.check().expect("ended");
+}
+
+/// 打音が 110 フレームおきに 3 つ鳴る場面: 26 倍に縮めたループ。低く読むと、山の裾は、となりの打音まで届く。
+fn dense(semitones: f32) -> Scene {
+    Scene {
+        gaps: vec![6_183, 4_847, 2_689, 3_017],
+        source_bpm: 29.175_289_274_607_334,
+        semitones,
+        cents: 0.0,
+        region: (0.325_962_600_073_609_55, 0.711_404_254_816_325_2),
+        looped: Some((0.339_617_767_101_199_95, 0.680_810_199_477_228_5)),
+        fade: 0.0,
+        steps: vec![(402, 757.460_351_327_492_4, None)],
+        blocks: vec![1],
+    }
+}
+
+/// 山の裾が届くほど詰まっていても、どれも拍の上で、1 度だけ鳴る。
+#[test]
+fn hits_closer_than_their_own_skirts_are_all_heard() {
+    let found = dense(-45.253_788).check().expect("every hit");
+    assert_eq!(found, 0, "数えられる場面のはず");
 }
 
 proptest! {
@@ -1794,12 +1880,67 @@ proptest! {
         }
     }
 
-    /// どんな移調・伸び縮み・ループでも、どこでテンポを変えても: 打音は、どれも 1 度だけ、拍から 1 フレーム以内に鳴り、区間とループの
-    /// 外の音は聞こえない。1 万場面で試すとき: `PROPTEST_CASES=10000 cargo test --release -p aoto-engine --test warp every_hit`
-    #[test]
-    fn every_hit_sounds_once_on_its_beat_and_nothing_else(scene in scene()) {
-        scene.check()?;
+}
+
+/// 数え方が見逃さないこと: 正しい出力に、2 度めの打音を足しても、打音を 1 つ消しても、落ちる。
+#[test]
+fn the_count_sees_a_doubled_and_a_missing_hit() {
+    for semitones in [-45.253_788, -24.0, 0.0, 12.0, 30.0] {
+        let scene = dense(semitones);
+        let (out, lists, slack) = scene.play();
+        assert_eq!(scene.judge(&out, &lists, slack).expect("as it is"), 0);
+        let hits = lists[0].clone();
+        assert_eq!(hits.len(), 3, "{semitones}: {hits:?}");
+        let (at, width) = (hits[1], 54);
+        for later in [2, 23] {
+            // 2 つの音が、どちらも鳴らす。
+            let mut both = out.clone();
+            for (n, x) in both.iter_mut().enumerate() {
+                if (at + later - width..=at + later + width).contains(&n) {
+                    *x += out[n - later];
+                }
+            }
+            let found = scene.judge(&both, &lists, slack);
+            assert!(found.is_err(), "both {semitones} +{later}");
+            // 前の音が切れて、次の音が、打音から鳴らし直す。山が何フレームも続く低い読み方では、2 フレームの鳴らし直しは、
+            // 山が 1 割ほど広がるだけなので、2 度とは数えない。
+            if later == 2 && semitones < 0.0 {
+                continue;
+            }
+            let mut again = out.clone();
+            again[at + later..=at + later + width].copy_from_slice(&out[at..=at + width]);
+            let found = scene.judge(&again, &lists, slack);
+            assert!(found.is_err(), "again {semitones} +{later}");
+        }
+        for gone in &hits {
+            let mut silent = out.clone();
+            let end = silent.len();
+            silent[gone - width..(gone + width).min(end)].fill(0.0);
+            let found = scene.judge(&silent, &lists, slack);
+            assert!(found.is_err(), "gone {semitones} {gone}");
+        }
     }
+}
+
+/// どんな移調・伸び縮み・ループでも、どこでテンポを変えても: 打音は、どれも 1 度だけ、拍から 1 フレーム以内に鳴り、区間とループの
+/// 外の音は聞こえない。1 万場面で試すとき: `PROPTEST_CASES=10000 cargo test --release -p aoto-engine --test warp every_hit`
+#[test]
+fn every_hit_sounds_once_on_its_beat_and_nothing_else() {
+    let crowded = std::cell::Cell::new((0_u32, 0_u32));
+    let mut runner = proptest::test_runner::TestRunner::default();
+    let result = runner.run(&scene(), |scene| {
+        let found = scene.check()?;
+        let (all, some) = crowded.get();
+        crowded.set((all + 1, some + u32::from(found > 0)));
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}\n{runner}");
+    }
+    let (all, some) = crowded.get();
+    println!("{all} 場面のうち {some} に、詰まりすぎて数えられない打音がある");
+    // 数えられない場面ばかりになったら、この試験は何も見ていない。
+    assert!(some * 20 <= all, "{some} / {all}");
 }
 
 /// 鳴らしている途中の操作。
