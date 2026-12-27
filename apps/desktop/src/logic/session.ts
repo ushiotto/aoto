@@ -16,15 +16,10 @@ import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import { corrected } from "./playhead";
 import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
 
-export type { HostId, Lifted, PanelFace, Slot } from "./picked";
+export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
+import { shelvedBy } from "./presets";
 import { recordingAfter, type Heard } from "./recording";
 import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
-
-/** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
-export interface StripFold {
-  folded: boolean;
-  toggle: () => void;
-}
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -51,6 +46,8 @@ export interface SessionState extends Dialogs, Picked {
   shortcuts: boolean;
   /** 音声ファイルの一覧を開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
   assetList: boolean;
+  /** 画面の外 (CLI) が、ライブラリを変えた回数。変わったら、開いているプリセットの一覧を読み直す。 */
+  shelved: number;
   /** 録ったテイクの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま (テイクは、文書の外にある)。 */
   takeList: boolean;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
@@ -75,6 +72,7 @@ export const INITIAL_SESSION: SessionState = {
   preferences: false,
   shortcuts: false,
   assetList: false,
+  shelved: 0,
   takeList: false,
   heard: null,
   putAway: null,
@@ -103,7 +101,8 @@ export interface ListNotice {
 
 export type SessionEvent =
   | { kind: "loaded"; view: View }
-  | { kind: "ran"; line: string; request?: Request; view: View; dropped: number }
+  /** `line` が null なら、下の帯の行は、前の操作のまま (操作のあとの読み直し)。 */
+  | { kind: "ran"; line: string | null; request?: Request; view: View; dropped: number }
   | { kind: "failed"; line: string; error: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
@@ -196,7 +195,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "ran": {
       // 答えが返った。もう待っていない。
       const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
-      const drawn = answer(answered, event.view, withDropped({ line: event.line }, event.dropped));
+      const last = withDropped(event.line === null ? state.last : { line: event.line }, event.dropped);
+      const drawn = answer(answered, event.view, last);
       const shown = checking(drawn, event.request, event.view);
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       if (drawn === answered) return { ...shown, last: withDropped(state.last, event.dropped) };
@@ -204,18 +204,17 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       const landed = landedAt(event.request, event.view);
       return landed === null ? shown : { ...shown, ...pick(shown, { kind: "selected", at: landed }) };
     }
-    case "failed":
+    case "failed": {
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
-      return {
-        ...state,
-        waiting: null,
-        last: withDropped({ line: event.line, error: event.error }, event.dropped),
-      };
+      const last = withDropped({ line: event.line, error: event.error }, event.dropped);
+      return { ...state, waiting: null, last };
+    }
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
     case "external": {
       const last = { line: requestToCli(event.request), external: true };
-      return checking(show(working(state, event.view), event.view, last), event.request, event.view);
+      const known = shelvedBy(state, event.request);
+      return checking(show(working(known, event.view), event.view, last), event.request, event.view);
     }
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。

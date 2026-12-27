@@ -3,6 +3,12 @@ import type { Project } from "../types";
 import { stillLifted, type Lifted } from "./clipMoves";
 import { slotAt, slotOf, type HostId, type Slot } from "./slots";
 
+/** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
+export interface StripFold {
+  folded: boolean;
+  toggle: () => void;
+}
+
 export { landedAt, type Lifted } from "./clipMoves";
 export type { HostId, Slot } from "./slots";
 

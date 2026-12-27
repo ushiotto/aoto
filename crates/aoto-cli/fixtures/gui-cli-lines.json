@@ -404,11 +404,11 @@
       "device": {
         "id": 12
       },
-      "overwrite": true,
+      "overwrite": "00000000000000000000000000000abc",
       "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live preset-save --device id:12 --overwrite --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12 -- -dash master"
+    "line": "aoto --live preset-save --device id:12 --overwrite 00000000000000000000000000000abc --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12 -- -dash master"
   },
   {
     "request": {
@@ -442,20 +442,22 @@
     "request": {
       "op": "preset_rename",
       "from": "Bass",
+      "seen": "0123456789abcdef0123456789abcdef",
       "to": "低音 1",
       "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live preset-rename Bass '低音 1' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+    "line": "aoto --live preset-rename --seen 0123456789abcdef0123456789abcdef Bass '低音 1' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {
       "op": "preset_delete",
-      "name": "Bass",
+      "name": "A  B",
+      "seen": "0123456789abcdef0123456789abcdef",
       "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12
     },
-    "line": "aoto --live preset-delete Bass --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+    "line": "aoto --live preset-delete --seen 0123456789abcdef0123456789abcdef 'A  B' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
   },
   {
     "request": {
@@ -2694,6 +2696,118 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "clip_set_warp",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "enabled": true
+      }
+    },
+    "line": "aoto --live clip-set-warp id:7 clip:9 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_warp_tempo",
+        "track": 1,
+        "scene": 2,
+        "bpm": 174.5
+      }
+    },
+    "line": "aoto --live clip-set-warp-tempo 1 2 174.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_warp_bars",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "bars": 2
+      }
+    },
+    "line": "aoto --live clip-set-warp-bars id:7 clip:9 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_scale_warp",
+        "track": 1,
+        "scene": 2,
+        "by": "halve"
+      }
+    },
+    "line": "aoto --live clip-scale-warp 1 2 halve"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_add",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "frame": 24000,
+        "beat": -1.5
+      }
+    },
+    "line": "aoto --live warp-marker-add id:7 clip:9 24000 -- -1.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_add",
+        "track": 1,
+        "scene": 2,
+        "frame": 100,
+        "beat": null
+      }
+    },
+    "line": "aoto --live warp-marker-add 1 2 100"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_move",
+        "track": 1,
+        "scene": 2,
+        "marker": 2,
+        "frame": 48000,
+        "beat": 3.25
+      }
+    },
+    "line": "aoto --live warp-marker-move 1 2 2 48000 3.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_remove",
+        "track": 1,
+        "scene": 2,
+        "marker": 3
+      }
+    },
+    "line": "aoto --live warp-marker-remove 1 2 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "track_add",
         "name": "Bass"
       },
@@ -4883,6 +4997,134 @@
       "expected_revision": 12
     },
     "line": "aoto --live envelope-clear 1 2 send_level/3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_warp",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "enabled": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-warp id:7 clip:9 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_warp_tempo",
+        "track": 1,
+        "scene": 2,
+        "bpm": 174.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-warp-tempo 1 2 174.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_set_warp_bars",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "bars": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-set-warp-bars id:7 clip:9 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "clip_scale_warp",
+        "track": 1,
+        "scene": 2,
+        "by": "halve"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-scale-warp 1 2 halve --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_add",
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "clip": 9
+        },
+        "frame": 24000,
+        "beat": -1.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live warp-marker-add id:7 clip:9 24000 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -1.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_add",
+        "track": 1,
+        "scene": 2,
+        "frame": 100,
+        "beat": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live warp-marker-add 1 2 100 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_move",
+        "track": 1,
+        "scene": 2,
+        "marker": 2,
+        "frame": 48000,
+        "beat": 3.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live warp-marker-move 1 2 2 48000 3.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "warp_marker_remove",
+        "track": 1,
+        "scene": 2,
+        "marker": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live warp-marker-remove 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

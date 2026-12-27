@@ -25,7 +25,7 @@ const REACH: usize = 104;
 /// 細かく見る点の数の上限。
 const DENSE: usize = 768;
 /// 細かく見る場所の数 (片側) の上限。
-const NEAR: i64 = 16;
+const NEAR: usize = 16;
 /// 粗い 1 点に読むフレーム数の上限。
 const TAPS: usize = 4;
 /// これより大きい差で似ているときだけ、狙った場所から遠いほうを選ぶ。粗い刻み (0.25 ms) が山の頂上を外して失うぶん (150 Hz で 0.006) より
@@ -60,6 +60,10 @@ pub(super) struct Guide<'a> {
     right: Option<&'a [f32]>,
     /// 位置 0 の、列の添字。
     origin: i64,
+}
+
+const fn signed(count: usize) -> i64 {
+    count.cast_signed() as i64
 }
 
 fn whole(at: f64) -> i64 {
@@ -157,7 +161,7 @@ impl<'a> Guide<'a> {
 
     /// `frame` から、`step` フレームごとの和 (読むのは、1 つにつき [`TAPS`] まで)。
     fn coarse(&self, frame: i64, step: i64, out: &mut [f32]) {
-        let taps = step.clamp(1, TAPS as i64);
+        let taps = step.clamp(1, signed(TAPS));
         for tap in 0..taps {
             self.read(frame + tap * step / taps, step, out);
         }
@@ -176,7 +180,7 @@ impl<'a> Guide<'a> {
         let mut own = [0.0; POINTS];
         let own = own.get_mut(..points).unwrap_or_default();
         self.coarse(from, step, own);
-        let reach = REACH as i64;
+        let reach = signed(REACH);
         let mut near = [0.0; POINTS + 2 * REACH];
         self.coarse(centre - reach * step, step, &mut near);
         let power = product(own, own);
@@ -229,15 +233,15 @@ impl<'a> Guide<'a> {
         (low, high): (i64, i64),
     ) -> Match {
         let over = (aim.over >> 32).max(1);
-        let step = whole(speed).max(over.div_euclid(DENSE as i64) + 1);
+        let step = whole(speed).max(over.div_euclid(signed(DENSE)) + 1);
         let points = usize::try_from(over / step).unwrap_or(0).clamp(1, DENSE);
-        let reach = (coarse / step).clamp(1, NEAR);
+        let reach = (coarse / step).clamp(1, signed(NEAR));
         let mut own = [0.0; DENSE];
         let own = own.get_mut(..points).unwrap_or_default();
         self.read(aim.from >> 32, step, own);
         let power = product(own, own);
         // 両隣も見るので、選べるところより 1 つ外まで読む。
-        let mut near = [0.0; DENSE + 2 * NEAR as usize + 2];
+        let mut near = [0.0; DENSE + 2 * NEAR + 2];
         self.read(best.at - (reach + 1) * step, step, &mut near);
         let like = |side: i64| {
             let index = usize::try_from(side + reach + 1).unwrap_or(0);
@@ -381,7 +385,7 @@ mod tests {
             assert!((at - to as f64).abs() <= reach as f64, "{to}: {at}");
             assert!((0.0..=1.0).contains(&like));
         }
-        let (at, _) = find(&sample, LONG as i64 + 5_000, LONG as i64 + 9_000, 1_000);
+        let (at, _) = find(&sample, signed(LONG) + 5_000, signed(LONG) + 9_000, 1_000);
         assert_eq!(at, LONG as f64 + 9_000.0);
     }
 }

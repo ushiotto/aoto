@@ -17,11 +17,13 @@ interface Props {
   dragging: ChainDragging;
   run: (action: Action) => void;
   onOpen: () => void;
+  /** このデバイスのプリセットの欄を開く。 */
+  onPresets: () => void;
   removal: Removal;
 }
 
 /** デバイスの見出し: 並べ替えのつまみ、開くボタン、バイパス、消すボタン (その場で確かめる)。音源は、開くだけ。 */
-export function DeviceHead({ device, prefix, number, open, dragging, run, onOpen, removal }: Props) {
+export function DeviceHead({ device, prefix, number, open, dragging, run, onOpen, onPresets, removal }: Props) {
   if (removal.asking === device.id) {
     return (
       <RemoveConfirm
@@ -63,6 +65,17 @@ export function DeviceHead({ device, prefix, number, open, dragging, run, onOpen
       >
         {number} {KIND_NAMES[device.kind]}
       </OpButton>
+      {open && (
+        <OpButton
+          operation="presets_open"
+          className="device-presets"
+          aria-label={`${prefix} のプリセット`}
+          title="このデバイスのプリセットを、試す・保存する"
+          onClick={onPresets}
+        >
+          Pre
+        </OpButton>
+      )}
       {!source && (
         <OpButton
           operation="device_bypass"

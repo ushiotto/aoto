@@ -32,16 +32,16 @@ interface Picking {
 }
 
 /** 文書についての操作と、文書の外の依頼を送る口。 */
-export interface DocumentSession extends SessionState, Picking, FileActions, Omit<Edits, "shown"> {
+export interface DocumentSession
+  extends SessionState, Picking, FileActions, Omit<Edits, "shown">, Pick<SendFile, "sendFile" | "line" | "after"> {
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
-  /** 文書の依頼を、ほかの操作と同じ列で送り、仕事になったら終わりまで待って、結果を下の帯に出す。 */
-  sendFile: SendFile["sendFile"];
   /**
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。仕事になったら (テイクの一覧)、終わりまで待つ。まだ何も表示していなければ、送らない。
+   * `quiet` なら、通っても、下の帯の行は前の操作のままにする (操作のあとの読み直しで、その操作の行を隠さない)。
    */
-  send: (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
+  send: (build: (answered: View | null) => AsideRequest | null, quiet?: boolean) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
   notice: (event: AudioNotice | ListNotice | RecordingNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
@@ -85,10 +85,10 @@ export function useDocumentSession(): DocumentSession {
 
   /** 送った依頼の結果を画面に出す。前提が違って断られたら、読み直すだけで、送り直さない。 */
   const show = useCallback(
-    (delivery: Delivery) => {
+    (delivery: Delivery, quiet = false) => {
       const report = reportOf(delivery);
       if (!report) return;
-      emit(report.event);
+      emit(quiet && report.event.kind === "ran" ? { ...report.event, line: null } : report.event);
       if (!report.reload) return;
       // 見ていた状態が違っていた。続いていたジェスチャーも、そこで終わり。
       editor.endGesture();
@@ -101,7 +101,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { run, grasp, shown } = useEdits({ view, hand, editor, show });
 
-  const { sendFile, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
+  const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
   useViewSync(state.job, {
     load: start(read),
@@ -135,7 +135,7 @@ export function useDocumentSession(): DocumentSession {
   // 新規・開く・保存・窓を閉じる (赤いボタン・⌘W・⌘Q は、どれもここへ来る)。
   const files = useFileActions({
     view,
-    outbox,
+    outbox: pressed,
     after,
     read,
     send: sendFile,
@@ -148,12 +148,12 @@ export function useDocumentSession(): DocumentSession {
   const [picks] = useState(() => picking(emit));
 
   const send = useCallback(
-    async (build: (answered: View | null) => AsideRequest | null): Promise<Delivery> => {
+    async (build: (answered: View | null) => AsideRequest | null, quiet = false): Promise<Delivery> => {
       if (view === null) return { sent: false };
       const delivery = await settled(await outbox.aside(build));
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
       if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
-      show(delivery);
+      show(delivery, quiet);
       return delivery;
     },
     [view, outbox, editor, settled, show],
@@ -169,6 +169,8 @@ export function useDocumentSession(): DocumentSession {
     read,
     sendFile,
     send,
+    line,
+    after,
     notice: emit,
     failed,
   };

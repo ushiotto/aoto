@@ -90,6 +90,10 @@ impl Setting {
 }
 
 /// 音の鳴らし方: もとの速さで読むか、切れ端で伸び縮みさせるか。
+#[expect(
+    clippy::large_enum_variant,
+    reason = "置き場は先に確保してある。箱に入れると、音声スレッドで確保することになる"
+)]
 #[derive(Debug, Clone)]
 enum Deck {
     Plain(Sampler),

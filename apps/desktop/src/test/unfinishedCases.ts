@@ -5,6 +5,7 @@ import type { Mapping, Project } from "../types";
 import { CHAIN, down, move, settled, up } from "./chainHarness";
 import { chordDevice } from "./deviceFixtures";
 import { clip, note, project, track, transport } from "./fixtures";
+import { PRESET_CASES } from "./presetUnfinished";
 import { LANE_CASES } from "./laneScreens";
 import { RECORDING_CASES } from "./recordingUnfinished";
 
@@ -187,5 +188,6 @@ export const CASES: Unfinished[] = [
     gone: song(bass(), { mappings: [] }),
   },
   ...RECORDING_CASES,
+  ...PRESET_CASES,
   ...LANE_CASES,
 ];

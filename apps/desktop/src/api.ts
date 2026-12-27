@@ -146,6 +146,9 @@ export const pickFileToSave = (current: string | null) =>
 export const pickAudioFile = () =>
   open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });
 
+/** ライブラリのフォルダを選んでもらう。やめたら null。 */
+export const pickFolder = () => open({ multiple: false, directory: true });
+
 /** 保存していない変更を捨ててよいか確かめる。 */
 export const confirmDiscard = () =>
   ask("保存していない変更があります。捨てて続けますか?", { title: "aoto", kind: "warning" });

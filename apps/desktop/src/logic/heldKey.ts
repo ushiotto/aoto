@@ -13,6 +13,12 @@ export interface PressedOn<Button> {
 /** ボタンを押すキーか。 */
 export const pressesButtons = (key: string): boolean => key === "Enter" || key === " ";
 
+/** 押したままでも、1 度しか効かせない操作: 繰り返すたびに、Undo の段が増える。 */
+const ONCE = new Set<string | undefined>(["preset_load"]);
+
+/** 押したままの繰り返しでも、押したことにする操作か。 */
+export const repeats = (operation: string | undefined): boolean => !ONCE.has(operation);
+
 /** いまキーの下にあるボタンと操作が、押し下げたとき (`held`。知らなければ null) のものと違うか。 */
 export const isAnother = <Button>(held: PressedOn<Button> | null, now: PressedOn<Button>): boolean =>
   held === null || held.key !== now.key || held.button !== now.button || held.operation !== now.operation;

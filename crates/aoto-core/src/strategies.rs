@@ -287,7 +287,7 @@ pub fn warping() -> impl Strategy<Value = Command> {
             .prop_map(|(track, scene, bpm)| Command::ClipSetWarpTempo { track, scene, bpm }),
         2 => (on(), at(), bars)
             .prop_map(|(track, scene, bars)| Command::ClipSetWarpBars { track, scene, bars }),
-        1 => (on(), at(), any_value::<WarpScale>())
+        2 => (on(), at(), any_value::<WarpScale>())
             .prop_map(|(track, scene, by)| Command::ClipScaleWarp { track, scene, by }),
         3 => (on(), at(), frame(), prop::option::of(beat())).prop_map(
             |(track, scene, frame, beat)| Command::WarpMarkerAdd { track, scene, frame, beat }
@@ -301,7 +301,7 @@ pub fn warping() -> impl Strategy<Value = Command> {
                 beat,
             }
         ),
-        1 => (on(), at(), 0usize..5)
+        2 => (on(), at(), 0usize..5)
             .prop_map(|(track, scene, marker)| Command::WarpMarkerRemove { track, scene, marker }),
     ]
 }

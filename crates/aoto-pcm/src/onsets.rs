@@ -76,14 +76,15 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
-    fn onsets(samples: &[f32], right: Option<&[f32]>) -> Vec<u32> {
+    fn onsets(samples: &[f32], right: Option<&[f32]>) -> Vec<usize> {
         let padded = |samples: &[f32]| {
             let pad = vec![0.0; PAD_FRAMES];
             [&pad, samples, &pad].concat()
         };
         let rate = SampleRate::new(RATE).expect("rate");
         let right = right.map(padded);
-        find(&padded(samples), right.as_deref(), samples.len(), rate)
+        let found = find(&padded(samples), right.as_deref(), samples.len(), rate);
+        found.into_iter().map(|at| at as usize).collect()
     }
 
     /// 減っていく音を、`at` のそれぞれで叩く。
@@ -102,9 +103,9 @@ mod tests {
     fn every_hit_is_found_at_its_first_frame() {
         let at = [0, 5_000, 12_345, 20_047, 27_999];
         let samples = hits(&at, 40_000);
-        assert_eq!(onsets(&samples, None), at.map(|at| at as u32));
+        assert_eq!(onsets(&samples, None), at);
         let silence = vec![0.0; 40_000];
-        assert_eq!(onsets(&silence, Some(&samples)), at.map(|at| at as u32));
+        assert_eq!(onsets(&silence, Some(&samples)), at);
     }
 
     #[test]

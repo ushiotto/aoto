@@ -12,6 +12,7 @@ import type { InputChange } from "./InputChange";
 import type { JobId } from "./JobId";
 import type { MapTarget } from "./MapTarget";
 import type { MidiInputs } from "./MidiInputs";
+import type { PresetSeen } from "./PresetSeen";
 import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
@@ -182,7 +183,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "preset_save", name: string, track: Host<Ref<TrackId>>, device?: Ref<DeviceId>, overwrite?: boolean, 
+expected_revision?: Revision, } | { "op": "preset_save", name: string, track: Host<Ref<TrackId>>, device?: Ref<DeviceId>, overwrite?: PresetSeen, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -198,7 +199,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "preset_rename", from: string, to: string, 
+expected_revision?: Revision, } | { "op": "preset_rename", from: string, seen: PresetSeen, to: string, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -206,7 +207,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "preset_delete", name: string, 
+expected_revision?: Revision, } | { "op": "preset_delete", name: string, seen: PresetSeen, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

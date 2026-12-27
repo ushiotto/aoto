@@ -236,13 +236,12 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (WRAPPING | LOOPING | LAUNCHING, Mode::Smoke) => (1_024, 1),
         (WORST | RESUMED | RINGING, Mode::Smoke) => (512, 1),
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
-        (LOOPING_FAST, Mode::Full) => (65_536, 10),
+        (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
-        (WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         (
             BUSY | DEVICES | MOVING | ENVELOPED | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING
             | MASTERED,

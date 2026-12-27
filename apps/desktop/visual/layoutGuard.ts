@@ -12,7 +12,7 @@ import { CONTROLS } from "./controls";
 export const LAYOUT_MESSAGE = [
   "配置が崩れている要素があります (下の一覧)。apps/desktop/src/styles.css を直してください。",
   "  ページがスクロールする: あふれる中身は、スクロールする領域 (.session、.roll) の中に置く。flex の子には `min-width: 0` を書かないと、中身の幅まで広がる。",
-  "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` を書き、全文を title に入れる。",
+  "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` (続いた空白を見せるなら `pre`) を書き、全文を title に入れる。",
   "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",
   "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
   "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--strip-folded-h、--scene-w)。",
@@ -60,8 +60,9 @@ function boxProblems(slack: number): string[] {
     const overX = element.scrollWidth - element.clientWidth;
     const overY = element.scrollHeight - element.clientHeight;
     if (overX > slack && !dom.scrolls(style.overflowX)) {
-      const ellipsis =
-        style.overflowX === "hidden" && style.textOverflow === "ellipsis" && style.whiteSpace === "nowrap";
+      // `pre` も折り返さない (続いた空白をそのまま見せる)。
+      const oneLine = style.whiteSpace === "nowrap" || style.whiteSpace === "pre";
+      const ellipsis = style.overflowX === "hidden" && style.textOverflow === "ellipsis" && oneLine;
       const full = element.closest("[title]")?.getAttribute("title") ?? "";
       if (!ellipsis) problems.add(`あふれている: ${dom.who(element)} の中身が横に ${overX}px はみ出している`);
       else if (!full.includes(element.textContent.trim()))

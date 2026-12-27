@@ -10,6 +10,7 @@
 
 #![cfg(test)]
 
+#[expect(dead_code, reason = "ここでは、サンプラーの音源は鳴らさない")]
 mod sampler_support;
 
 use std::f64::consts::TAU;
@@ -27,6 +28,17 @@ const SONG: f64 = 120.0;
 /// 確かめる伸び縮み。
 const RATIOS: [f64; 6] = [0.5, 0.75, 0.97, 1.04, 1.33, 2.0];
 const RATE: f64 = SR as f64;
+
+/// いちばん近い整数のフレーム。
+fn whole(frames: f64) -> usize {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "テストの中のフレーム数は、小さい正の数"
+    )]
+    let whole = frames.round() as usize;
+    whole
+}
 
 fn at(scene: usize) -> ClipRef {
     ClipRef::from(scene)
@@ -173,7 +185,10 @@ fn stretched(samples: &[f64], ratio: f64, more: &[Command]) -> Vec<f64> {
     studio.run(&[source_tempo(SONG * ratio)]);
     studio.run(more);
     studio.run(&[launch(1)]);
-    left(&play(&studio, (samples.len() as f64 * ratio) as usize))
+    left(&play(
+        &studio,
+        whole((samples.len() as f64 * ratio).floor()),
+    ))
 }
 
 fn noise(seed: u64, frames: usize) -> Vec<f64> {
@@ -228,8 +243,8 @@ fn a_click_track_stays_on_the_grid() {
     let samples = clicks(gap, 30);
     for ratio in RATIOS {
         let out = stretched(&samples, ratio, &[]);
-        for hit in 1..29 {
-            let at = (hit as f64 * gap as f64 * ratio).round() as usize;
+        for hit in 1..29_usize {
+            let at = whole(hit as f64 * gap as f64 * ratio);
             let found = loudest(&out, at, 1_200);
             assert!(found.abs_diff(at) <= 1, "{ratio}: {hit}: {at} {found}");
             let click = power(&out[at..at + 240]);
@@ -346,7 +361,7 @@ fn noise_keeps_its_level_all_the_way() {
     let original = power(&samples);
     for ratio in RATIOS {
         let out = stretched(&samples, ratio, &[]);
-        let parts = out[2_400..out.len() - 2_400].chunks_exact(2_400);
+        let parts = out[2_400..out.len() - 2_400].as_chunks::<2_400>().0.iter();
         let levels: Vec<f64> = parts.map(|it| decibels(power(it) / original)).collect();
         let (low, high) = levels.iter().fold((0.0_f64, 0.0_f64), |(low, high), x| {
             (low.min(*x), high.max(*x))
@@ -380,7 +395,7 @@ fn a_drum_keeps_its_attack_bit_for_bit() {
     for ratio in RATIOS {
         let out = stretched(&samples, ratio, &[]);
         for hit in 1..13 {
-            let at = (hit as f64 * gap as f64 * ratio).round() as usize;
+            let at = whole(hit as f64 * gap as f64 * ratio);
             for n in 0..1_000 {
                 let (heard, own) = (out[at + n], samples[hit * gap + n]);
                 assert!((heard - own).abs() < 1e-6, "{ratio}: {hit}: {n}");
@@ -435,7 +450,7 @@ fn every_marker_puts_its_hit_on_its_beat() {
     studio.run(&[shift(last.expect("warp"), 204_000, 9.0), launch(1)]);
     let out = left(&play(&studio, 24_000 * 9));
     for (frame, beat) in beats {
-        let at = (beat * 24_000.0) as usize;
+        let at = whole((beat * 24_000.0_f64).floor());
         assert!(loudest(&out, at, 1_000).abs_diff(at) <= 1, "{frame}");
     }
 }
@@ -566,7 +581,7 @@ fn a_seek_into_a_beat_equals_playing_through() {
             let _ = render(&mut engine, &studio.plan(), 1_000);
             studio.run(&[seek(beat)]);
             let out = left(&render(&mut engine, &studio.plan(), 40_000));
-            let from = (beat * 24_000.0).round() as usize;
+            let from = whole(beat * 24_000.0);
             let off = difference(&out[300..], &through[from + 300..from + 40_000]);
             let first = (300..40_000).find(|n| (out[*n] - through[from + n]).abs() > 1e-6);
             assert!(off < 1e-6, "{ratio}: {beat}: {off} {first:?}");
@@ -644,7 +659,7 @@ fn a_fade_out_goes_on_through_a_change_of_tempo() {
             most < 1e-3 || (out[0] > 0.4 && most < 0.51),
             "{bpm}: {most}"
         );
-        let end = 60_000 + (12_000.0 * SONG / bpm).round() as usize;
+        let end = 60_000 + whole(12_000.0 * SONG / bpm);
         assert!(
             out[end - 20] > 0.0 && out[end + 1..].iter().all(|x| *x == 0.0),
             "{bpm}"
@@ -678,7 +693,7 @@ fn the_extremes_stay_bounded_and_end_on_their_beat() {
                 sound_of(ClipParam::Fine, 100.0 * side),
                 launch(1),
             ]);
-            let end = (samples.len() as f64 * bpm / SONG).round() as usize;
+            let end = whole(samples.len() as f64 * bpm / SONG);
             let out = left(&play(&studio, end + 5_000));
             let case = format!("{bpm} BPM, {side}");
             assert!(out.iter().all(|x| x.abs() <= most * 1.5), "{case}");
@@ -706,7 +721,7 @@ fn a_sound_full_of_onsets_stays_on_the_grid() {
     let samples = clicks(gap, count);
     let out = stretched(&samples, 1.0 / 6.0, &[]);
     assert!(out.iter().all(|x| x.abs() < 1.4));
-    let place = |hit: usize| (hit as f64 * gap as f64 / 6.0).round() as usize;
+    let place = |hit: usize| whole(hit as f64 * gap as f64 / 6.0);
     let on_time = |hit: &usize| out[place(*hit)].abs() > 0.85;
     let heard = (1..count - 1).filter(on_time).count();
     assert!(heard > count * 9 / 10, "{heard}");
