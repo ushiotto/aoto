@@ -2827,6 +2827,137 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "lfo_add",
+        "track": {
+          "id": 7
+        },
+        "shape": "saw_down",
+        "rate": {
+          "beats": 0.25
+        }
+      }
+    },
+    "line": "aoto --live lfo-add id:7 saw_down 0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_remove",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        }
+      }
+    },
+    "line": "aoto --live lfo-remove id:7 id:30"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_shape",
+        "track": 1,
+        "lfo": 2,
+        "shape": "sample_hold"
+      }
+    },
+    "line": "aoto --live lfo-set-shape 1 2 sample_hold"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_rate",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "rate": {
+          "hz": 0.5
+        }
+      }
+    },
+    "line": "aoto --live lfo-set-rate id:7 id:30 0.5hz"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_phase",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "phase": 0.75
+      }
+    },
+    "line": "aoto --live lfo-set-phase id:7 id:30 0.75"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_seed",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "seed": 12345
+      }
+    },
+    "line": "aoto --live lfo-set-seed id:7 id:30 12345"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_depth",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "target": {
+          "type": "device_param",
+          "device": {
+            "id": 12
+          },
+          "param": "cutoff_hz"
+        },
+        "depth": -0.25
+      }
+    },
+    "line": "aoto --live lfo-set-depth id:7 id:30 device_param/id:12/cutoff_hz -- -0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_clear_target",
+        "track": 1,
+        "lfo": 1,
+        "target": {
+          "type": "send_level",
+          "to": 3
+        }
+      }
+    },
+    "line": "aoto --live lfo-clear-target 1 1 send_level/3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "envelope_resume",
         "scope": {
           "type": "all"
@@ -5189,6 +5320,153 @@
       "expected_revision": 12
     },
     "line": "aoto --live envelope-arm true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_add",
+        "track": {
+          "id": 7
+        },
+        "shape": "saw_down",
+        "rate": {
+          "beats": 0.25
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-add id:7 saw_down 0.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_remove",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-remove id:7 id:30 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_shape",
+        "track": 1,
+        "lfo": 2,
+        "shape": "sample_hold"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-shape 1 2 sample_hold --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_rate",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "rate": {
+          "hz": 0.5
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-rate id:7 id:30 0.5hz --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_phase",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "phase": 0.75
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-phase id:7 id:30 0.75 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_seed",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "seed": 12345
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-seed id:7 id:30 12345 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_depth",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "target": {
+          "type": "device_param",
+          "device": {
+            "id": 12
+          },
+          "param": "cutoff_hz"
+        },
+        "depth": -0.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-depth id:7 id:30 device_param/id:12/cutoff_hz --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_clear_target",
+        "track": 1,
+        "lfo": 1,
+        "target": {
+          "type": "send_level",
+          "to": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-clear-target 1 1 send_level/3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
