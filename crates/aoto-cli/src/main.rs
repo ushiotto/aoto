@@ -2124,14 +2124,14 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// ターミナルに貼り付けたときと同じように、シェル (`sh`) に行を語へ分けさせる。
+    /// ターミナルに貼り付けたときと同じように、シェル (`bash`。`$'…'` は zsh と同じに読む) に行を語へ分けさせる。
     fn shell_words(line: &str) -> Vec<String> {
         let _alone = not_while_purging();
-        let output = std::process::Command::new("sh")
+        let output = std::process::Command::new("bash")
             .args(["-c", &format!("printf '%s\\0' {line}")])
             .output()
-            .expect("run sh");
-        assert!(output.status.success(), "sh could not read: {line}");
+            .expect("run bash");
+        assert!(output.status.success(), "bash could not read: {line}");
         String::from_utf8(output.stdout)
             .expect("utf-8")
             .split_terminator('\0')

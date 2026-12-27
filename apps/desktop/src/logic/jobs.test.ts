@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
 import type { Job, JobEnd, Refusal, Request } from "../types";
-import { ASK_MS, cancelJobRequest, createJobs, jobText } from "./jobs";
+import { ASK_MS, cancelJobRequest, createJobs, jobText, MAX_EARLY } from "./jobs";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
 
@@ -72,6 +72,45 @@ test("the end may arrive before the answer that says the job was started", async
   jobs.ended(ended({ refusal: CANCELLED }));
   await expect(jobs.settled(started)).resolves.toEqual(delivered({ ok: false, refusal: CANCELLED }));
   expect(execute).not.toHaveBeenCalled();
+});
+
+const OUTLINE = "00000000000000a1.8";
+const DRAW: Request = { op: "sound_outline", path: "/s/kick.wav", seen: "1" };
+
+test.each([
+  { first: "the outline", order: [OUTLINE, JOB] },
+  { first: "the import", order: [JOB, OUTLINE] },
+])(
+  "an outline and an import that both end before their answers keep their own results ($first first)",
+  async ({ order }) => {
+    const { jobs, execute, timers } = bench();
+    for (const id of order) jobs.ended(ended({ id, view: view({ path: `/tmp/${id}.aoto` }) }));
+    const read = job({ id: OUTLINE, kind: "outline" });
+    const drawing: Outcome = { ok: true, view: view({ started: OUTLINE, read }) };
+    await expect(jobs.settled({ sent: true, request: DRAW, outcome: drawing, dropped: 0 })).resolves.toMatchObject({
+      request: DRAW,
+      outcome: { ok: true, view: { path: `/tmp/${OUTLINE}.aoto` } },
+    });
+    await expect(jobs.settled(started)).resolves.toMatchObject({
+      request: SAVE,
+      outcome: { ok: true, view: { path: `/tmp/${JOB}.aoto` } },
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(timers.size).toBe(0);
+  },
+);
+
+test("ends that nobody claims are forgotten, and the app is asked for them instead", async () => {
+  const { jobs, execute, tick } = bench();
+  jobs.ended(ended({ refusal: CANCELLED }));
+  for (let other = 0; other < MAX_EARLY; other += 1) {
+    jobs.ended(ended({ id: `00000000000000b1.${String(other)}`, refusal: CANCELLED }));
+  }
+  const done: Outcome = { ok: true, view: view({ job: job({ state: "done" }) }) };
+  execute.mockResolvedValueOnce(done);
+  const saved = jobs.settled(started);
+  tick();
+  await expect(saved).resolves.toEqual(delivered(done));
 });
 
 test("when the end never arrives, the app is asked until the job is over", async () => {

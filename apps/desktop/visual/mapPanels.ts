@@ -1,10 +1,8 @@
-// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション。
+// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション、音を探す欄。
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { byHandSurvey, laneSurveys } from "./mapLane";
-import { lfoSurveys } from "./mapLfo";
-import { warpSurveys } from "./mapWarp";
+import { moveSurveys } from "./mapMoves";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -20,7 +18,7 @@ import {
   PUNCH,
   PUNCH_PANEL,
 } from "./mapSession";
-import { SCRIPTS } from "./scripts/index";
+import { soundSurveys } from "./mapSounds";
 import type { Script } from "./stage";
 
 const LEARN = "割り当てる";
@@ -59,7 +57,7 @@ const panelSurvey = (
   },
 });
 
-/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクションとエンベロープ、ワープの段。 */
+/** 開いたときだけ出る欄: メトロノームの設定、クリップのフォローアクションとエンベロープ、ワープの段、音を探す欄。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
   panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
@@ -68,8 +66,6 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("punch-panel", state, PUNCH_PANEL, [PUNCH]),
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
-  ...laneSurveys(SCRIPTS.map_envelope),
-  byHandSurvey(SCRIPTS.map_by_hand),
-  ...warpSurveys(SCRIPTS.map_stopped),
-  ...lfoSurveys(SCRIPTS.map_lfo),
+  ...moveSurveys(),
+  ...soundSurveys(state),
 ];

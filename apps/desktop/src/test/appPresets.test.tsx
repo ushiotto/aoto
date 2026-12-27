@@ -117,6 +117,20 @@ test("a change of the library from outside is read while the panel is open, and 
   expect(listReads()).toBe(2);
 });
 
+test("a change from outside that cannot be read is told in the panel, and the old list is gone", async () => {
+  await openLibrary();
+  await openChainPresets();
+  expect(names()).toHaveLength(6);
+  libraryBecomes({ kind: "rejected", message: "the library is away" });
+  act(() => {
+    external({}, { op: "preset_save", name: "New", track: 1 });
+  });
+  await settled();
+  expect(panel().getByText(/the library is away/u)).toBeDefined();
+  expect(names()).toEqual([]);
+  expect(document.querySelector(".status .line")?.textContent).toContain("preset-save");
+});
+
 test("of 2,000 presets only those in sight are drawn, and what was left out is said", async () => {
   const many = Array.from({ length: 2000 }, (_, at) => chainPreset({ name: `P${at}` }));
   serve();

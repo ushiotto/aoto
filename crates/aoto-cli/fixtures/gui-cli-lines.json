@@ -574,6 +574,13 @@
   },
   {
     "request": {
+      "op": "sound_folder_remove",
+      "path": "/Volumes/音\n'‮gnp\\"
+    },
+    "line": "aoto --live sound-folder-remove $'/Volumes/音\\x0a\\'\\xe2\\x80\\xaegnp\\\\'"
+  },
+  {
+    "request": {
       "op": "sound_scan",
       "expected_document": "9f3c2a1b00e4d571.0",
       "expected_revision": 12

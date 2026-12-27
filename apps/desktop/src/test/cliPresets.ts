@@ -23,6 +23,7 @@ export const PRESETS: Request[] = [
   { op: "sound_folders" },
   { op: "sound_folder_add", path: "/Volumes/Sound disk/Drums", ...SEEN },
   { op: "sound_folder_remove", path: "/Volumes/Sound disk/Drums" },
+  { op: "sound_folder_remove", path: "/Volumes/音\n'\u202Egnp\\" },
   { op: "sound_scan", ...SEEN },
   { op: "sound_search", words: "" },
   { op: "sound_search", words: "-deep  キック", min_seconds: 0.5, max_seconds: 2, limit: 20 },

@@ -1,4 +1,4 @@
-import { jobText } from "../logic/jobs";
+import { jobName, jobText } from "../logic/jobs";
 import { tooltipOf } from "../logic/keyHelp";
 import type { Job, JobId } from "../types";
 import { OpButton } from "./OpButton";
@@ -14,7 +14,7 @@ export function JobProgress({ job, cancel }: Props) {
   if (job === null) return null;
   const text = jobText(job);
   return (
-    <span className="job">
+    <fieldset className="job" aria-label={jobName(job)}>
       <span className="fit" title={text}>
         {text}
       </span>
@@ -28,6 +28,6 @@ export function JobProgress({ job, cancel }: Props) {
       >
         やめる
       </OpButton>
-    </span>
+    </fieldset>
   );
 }

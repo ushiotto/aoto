@@ -25,6 +25,8 @@ export interface Session
   midi: Midi;
   /** ショートカットの一覧を開く・閉じる。 */
   showShortcuts: (open: boolean) => void;
+  /** 音を探す欄を開く・閉じる。 */
+  showBrowser: (open: boolean) => void;
   /** 進んでいる仕事をやめる。書きかけは、アプリが片づける。 */
   cancelJob: (job: JobId) => void;
   /** ダイアログが出ていて、うしろの画面が操作できないか。キーと、画面の `inert` が、同じこの値を見る。 */
@@ -39,6 +41,12 @@ export function useSession(): Session {
   const showShortcuts = useCallback(
     (open: boolean) => {
       notice({ kind: "shortcuts", open });
+    },
+    [notice],
+  );
+  const showBrowser = useCallback(
+    (open: boolean) => {
+      notice({ kind: "browser", open });
     },
     [notice],
   );
@@ -64,5 +72,5 @@ export function useSession(): Session {
     },
     [send],
   );
-  return { ...session, sound, midi, ...stores, showShortcuts, modal, cancelJob };
+  return { ...session, sound, midi, ...stores, showShortcuts, showBrowser, modal, cancelJob };
 }

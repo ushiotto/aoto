@@ -1,0 +1,13 @@
+// 機能地図 (docs/feature-map.md) の、値を時間で動かすものの行: エンベロープの線、上書き、ワープの段、LFO の段。
+import { byHandSurvey, laneSurveys } from "./mapLane";
+import { lfoSurveys } from "./mapLfo";
+import type { Survey } from "./mapParts";
+import { warpSurveys } from "./mapWarp";
+import { SCRIPTS } from "./scripts/index";
+
+export const moveSurveys = (): Survey[] => [
+  ...laneSurveys(SCRIPTS.map_envelope),
+  byHandSurvey(SCRIPTS.map_by_hand),
+  ...warpSurveys(SCRIPTS.map_stopped),
+  ...lfoSurveys(SCRIPTS.map_lfo),
+];

@@ -1,0 +1,32 @@
+// 文書の外で起きていること (進んでいる仕事、ディスクの上のライブラリと音のフォルダ) の、画面の状態。
+import type { Job, Request, View } from "../types";
+import { shelvedBy } from "./presets";
+import { soundedBy } from "./sounds";
+import { isNewer, jobSeen } from "./viewOrder";
+
+export interface Aside {
+  /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
+  job: Job | null;
+  /** 並んで進んでいる、音のフォルダを見る仕事。無ければ null。 */
+  scan: Job | null;
+  /** 画面の外 (CLI) が、ライブラリを変えた回数。変わったら、開いているプリセットの一覧を読み直す。 */
+  shelved: number;
+  /** 画面の外 (CLI) が、音のフォルダか索引を変えた回数。変わったら、開いている欄が探し直す。 */
+  sounded: number;
+}
+
+export const NOTHING_ASIDE: Aside = { job: null, scan: null, shelved: 0, sounded: 0 };
+
+/**
+ * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
+ * 採る (古い表示からは採らない)。知らせ (`job_changed`) が届かなくても、出している仕事と、やめるボタンが合う。
+ */
+export function working<S extends Aside & { view: View | null }>(state: S, view: View): S {
+  if (state.view !== null && isNewer(state.view, view)) return state;
+  const [job, scan] = [jobSeen(state.job, view), jobSeen(state.scan, { job: view.scan })];
+  return job === state.job && scan === state.scan ? state : { ...state, job, scan };
+}
+
+/** 画面の外から来た依頼 `request` のあとの状態。 */
+export const changedBy = <S extends Aside>(state: S, request: Request): S =>
+  soundedBy(shelvedBy(state, request), request);

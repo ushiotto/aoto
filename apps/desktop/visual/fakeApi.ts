@@ -34,8 +34,8 @@ let hearMeters: (meters: Meters) => void = () => {};
 
 /** 進んでいる仕事を画面に知らせる (アプリ本体では、刻みが知らせる。答えの `job` は、画面は読まない)。 */
 let hearJob: Parameters<typeof Api.onJobChanged>[0] = () => {};
-const tellJob = ({ view: { job } }: Stage) => {
-  hearJob(job ? { job } : {});
+const tellJob = ({ view: { job, scan } }: Stage) => {
+  hearJob({ ...(job && { job }), ...(scan && { scan }) });
 };
 
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
@@ -93,7 +93,8 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   const [scripted] = current.documentSteps;
   if (!scripted || requestToCli(scripted.request) !== requestToCli(request)) return null;
   // 機能地図では、同じ一覧を何度も開く。
-  if (!(current.lenient && (request.op === "take_list" || request.op === "preset_list"))) current.documentSteps.shift();
+  const lists = request.op === "take_list" || request.op === "preset_list" || request.op === "sound_search";
+  if (!(current.lenient && lists)) current.documentSteps.shift();
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
   current.view = scripted.view;
   tellJob(current);

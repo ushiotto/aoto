@@ -217,9 +217,6 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "preset_rename":
     case "preset_delete":
     case "library_set":
-    case "sound_folder_add":
-    case "sound_folder_remove":
-    case "sound_scan":
       return null;
     default:
       return aim satisfies never;

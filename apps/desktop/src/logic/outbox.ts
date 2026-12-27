@@ -77,8 +77,9 @@ export interface Outbox {
    *
    * `build` は、送る直前に依頼を作る。受け取るのは、最後に通った文書の外の依頼の答え (まだ無ければ null):
    * 続けて選んだ設定は、前の依頼が通ったあとの設定から作る。送るものが無ければ null。
+   * `quiet` なら、答えが遅くても {@link Courier.waiting} に知らせない。
    */
-  aside: (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
+  aside: (build: (answered: View | null) => AsideRequest | null, quiet?: boolean) => Promise<Delivery>;
   /** いま列にある依頼の数 (窓を閉じる前に、待つものがあるかを見る)。 */
   pending: () => Pending;
   /**
@@ -130,6 +131,8 @@ interface Entry {
   what: Replaceable | null;
   /** 数に入れるか ({@link Outbox.send})。 */
   counted: boolean;
+  /** 答えが遅くても、知らせない。 */
+  quiet?: boolean;
   settle: (delivery: Delivery) => void;
 }
 
@@ -149,7 +152,7 @@ function fateOf(delivery: Delivery): keyof Tally {
 const unknown = (message: string): Outcome => ({ ok: false, refusal: { kind: "outcome_unknown", message } });
 
 /** 依頼を送って、答えを待つ。待ちすぎたら、待つのをやめる。 */
-const attempt = (courier: Courier, request: Request): Promise<Outcome> =>
+const attempt = (courier: Courier, request: Request, quiet = false): Promise<Outcome> =>
   new Promise((resolve) => {
     const timers: (() => void)[] = [];
     const finish = (outcome: Outcome) => {
@@ -158,7 +161,7 @@ const attempt = (courier: Courier, request: Request): Promise<Outcome> =>
     };
     timers.push(
       courier.after(WAITING_NOTICE_MS, () => {
-        courier.waiting(request);
+        if (!quiet) courier.waiting(request);
       }),
       courier.after(ANSWER_TIMEOUT_MS, () => {
         finish(unknown(`no answer within ${ANSWER_TIMEOUT_MS / 1000} s`));
@@ -242,7 +245,7 @@ export function createOutbox(courier: Courier): Outbox {
       }
       unanswered = entry;
       // oxlint-disable-next-line no-await-in-loop -- 依頼は 1 つずつ順に送る。前の答えが、次の依頼の前提になる
-      const outcome = await attempt(courier, request);
+      const outcome = await attempt(courier, request, entry.quiet);
       unanswered = null;
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
       if (outcome.ok) {
@@ -278,7 +281,7 @@ export function createOutbox(courier: Courier): Outbox {
       if (queue.at(-1)?.what?.same === what.same) queue.pop()?.settle({ sent: false });
       return enqueue(seen, build, { fresh: false, what });
     },
-    aside(build) {
+    aside(build, quiet = false) {
       return new Promise((resolve) => {
         queue.push({
           chain: null,
@@ -286,6 +289,7 @@ export function createOutbox(courier: Courier): Outbox {
           next: () => build(answered),
           what: null,
           counted: true,
+          quiet,
           settle: resolve,
         });
         void pump();

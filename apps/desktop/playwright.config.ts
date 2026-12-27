@@ -33,7 +33,13 @@ export default defineConfig({
     { name: "laptop", ...tour, use: { viewport: DEFAULT_WINDOW } },
     {
       name: "small",
-      testMatch: ["tour.spec.ts", "fold.spec.ts", "recordingReach.spec.ts", "presetReach.spec.ts"],
+      testMatch: [
+        "tour.spec.ts",
+        "fold.spec.ts",
+        "recordingReach.spec.ts",
+        "presetReach.spec.ts",
+        "soundReach.spec.ts",
+      ],
       use: { viewport: MIN_WINDOW },
     },
     // 機能地図: 部品の調査 (組ごとに独立) がすべて終わってから、結果を 1 つの表にして比べる。

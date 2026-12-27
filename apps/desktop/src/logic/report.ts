@@ -13,15 +13,18 @@ export type { Delivery, SessionState };
  *
  * 断られたら、その依頼の行と一緒に理由を出す。前提が違っていた (`stale`) などで読み直すときも、依頼は送り直さない
  * (src/logic/refusal.ts)。
+ *
+ * `quiet` は、画面がひとりでに読んだもの: 通っても断られても、下の帯は、利用者の操作のまま。その `stale` は、文書のことではないので、
+ * 読み直さない。
  */
-export function reportOf(delivery: Delivery): { event: SessionEvent; reload: boolean } | null {
+export function reportOf(delivery: Delivery, quiet = false): { event: SessionEvent; reload: boolean } | null {
   if (!delivery.sent) return null;
   const { request, outcome, dropped } = delivery;
-  const line = requestToCli(request);
+  const line = quiet ? null : requestToCli(request);
   if (!outcome.ok) {
     return {
       event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
-      reload: reloadsAfter(outcome.refusal),
+      reload: reloadsAfter(outcome.refusal) && !(quiet && outcome.refusal.kind === "stale"),
     };
   }
   // 読んだだけの表示は、最後の操作の行を変えない。
