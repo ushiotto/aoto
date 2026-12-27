@@ -499,7 +499,11 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
                 Some((from, to)) => now.clip.map(|own| from + (to - from) * own.fract()),
             };
             let (is, was) = (read(0), read(1));
-            let moves = (is.beat - was.beat).abs() > 2.0 * bpm / 60.0 / f64::from(SR);
+            let leaps = |a: Now, b: Now| (a.beat - b.beat).abs() > 2.0 * bpm / 60.0 / f64::from(SR);
+            // 折り返す拍がフレームの途中に来ると、エンジンはそのフレームから、ここの数え方は次のフレームから、次の周になる。
+            // 遅れて読む値では、次のフレームが、もう `history` にある。
+            let soon = history.get((frame + 1).saturating_sub(own.late));
+            let moves = leaps(is, was) || soon.is_some_and(|soon| leaps(*soon, is));
             // 線が折り返す拍を受け持つフレームは、もう次の周の値になる。
             let ahead = is
                 .clip
@@ -983,4 +987,18 @@ fn a_phase_of_one_is_a_phase_of_nought() {
             assert!(heard[0] == heard[1], "{shape} {rate}");
         }
     }
+}
+
+/// 折り返しがフレームの途中に来る並び (CI で見つかったもの)。
+#[test]
+fn a_wrap_in_the_middle_of_a_frame_is_allowed_for_late_targets() {
+    let deeds = vec![
+        (0, Deed::Add(LfoShape::Sine, LfoRate::Beats(0.0625))),
+        (0, Deed::Depth(1, 1, -0.287_654_58)),
+        (0, Deed::Depth(1, 0, 0.0)),
+        (6, Deed::Tempo(300.0)),
+        (1, Deed::Loop(Some((0.0, 0.25)))),
+        (1, Deed::Rate(1, LfoRate::Beats(0.25))),
+    ];
+    compare(&(None, deeds), 1, &mut Reach::default()).expect("as written");
 }
