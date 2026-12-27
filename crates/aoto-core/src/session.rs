@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
-use crate::envelope::{Automated, DroppedEnvelope};
+use crate::envelope::DroppedEnvelope;
 use crate::history::{
     apply_all, Change, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{AssetId, IdAllocator, Revision, TrackId, MAX_COUNTER};
+use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
 use crate::overrides::{hand_of, Hand};
 use crate::parameters::{Catalog, ParamValue};
@@ -101,6 +101,16 @@ pub struct ProjectView {
     pub clip_parameters: ClipCatalog,
 }
 
+/// つまみの動きを書いた線 1 つ ([`Session::draw`])。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drawn {
+    /// 線を書くコマンド ([`Command::EnvelopeSet`])。
+    pub command: Command,
+    /// 触り始める前の、履歴の位置。
+    pub since: Position,
+}
+
 impl Session {
     /// 画面確認用のデモプロジェクト ([`Project::demo`]) から始める。履歴は空、revision は 0。
     #[must_use]
@@ -128,14 +138,10 @@ impl Session {
         &self.hands.0
     }
 
-    /// `commands` が手で触る先。通らないコマンドのものは、入らない。
-    pub fn touched_by<'a>(
-        &'a self,
-        commands: &'a [Command],
-    ) -> impl Iterator<Item = (TrackId, Automated)> + 'a {
+    /// `commands` を実行する手。通らないコマンドのものは、入らない。
+    pub fn hands_of<'a>(&'a self, commands: &'a [Command]) -> impl Iterator<Item = Hand> + 'a {
         let hands = commands.iter().enumerate();
-        let hands = hands.filter_map(|(index, own)| hand_of(&self.project, index, own));
-        hands.map(|hand| (hand.track, hand.target))
+        hands.filter_map(|(index, own)| hand_of(&self.project, index, own))
     }
 
     /// つまみを動かすコマンド `command` に、途中の値として `value` を渡せるか。つまみを動かさないコマンドなら、何も確かめない。
@@ -146,6 +152,38 @@ impl Session {
     pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
         let hand = hand_of(&self.project, 0, command);
         hand.map_or(Ok(()), |hand| hand.target.accept(value).map(drop))
+    }
+
+    /// `commands` が、手の動きを添えられる並びか: どれもつまみを動かすコマンドで、同じつまみを 2 度は動かさない。2 度動かすと、どの動きが
+    /// どちらのものか決まらず、つまみでないコマンドの動きには、書くところがない。
+    ///
+    /// # Errors
+    ///
+    /// そうでないとき。
+    pub fn check_hands(&self, commands: &[Command]) -> Result<(), CommandError> {
+        let mut known: Vec<Hand> = Vec::with_capacity(commands.len());
+        for (index, command) in commands.iter().enumerate() {
+            if !command.turns_a_knob() {
+                return Err(CommandError::InvalidValue(format!(
+                    "command {} does not turn a knob, so a hand cannot do it",
+                    index + 1
+                )));
+            }
+            // 通らないコマンドは、実行のときに断られる。マスターの値は、エンベロープの先にならない。
+            let Some(hand) = hand_of(&self.project, index, command) else {
+                continue;
+            };
+            let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
+            if let Some(first) = known.iter().find(same) {
+                return Err(CommandError::InvalidValue(format!(
+                    "commands {} and {} turn the same knob; put all its moves on one command",
+                    first.command + 1,
+                    index + 1
+                )));
+            }
+            known.push(hand);
+        }
+        Ok(())
     }
 
     /// 最後の編集で、クリップを別のトラックへ移した・写したときに、先がなくて置いてきたエンベロープ。
@@ -474,17 +512,26 @@ impl Session {
         self.commit(commands, Grouping::Gesture(gesture))
     }
 
-    /// つまみの動きを書いた線にする編集 `command` を実行する。位置 `since` (触り始める前) よりあとの、つまみの書き換えと合わせて、
-    /// Undo の 1 段になる ([`crate::history`] の「つまみの動きを書いた線」)。続いているジェスチャーは、ここで終わる。
+    /// つまみの動きを書いた線 `lines` を入れる。どの線も、触り始める前の位置よりあとの、同じつまみの書き換えと合わせて、全部で Undo の
+    /// 1 段になる ([`crate::history`] の「つまみの動きを書いた線」)。続いているジェスチャーは、ここで終わる。
     ///
     /// # Errors
     ///
-    /// 線を書くコマンドではないとき、[`Session::dispatch`] が失敗するとき。その場合、状態は一切変わらない。
-    pub fn draw(&mut self, command: &Command, since: Position) -> Result<(), CommandError> {
-        if !matches!(command, Command::EnvelopeSet { .. }) {
-            return Err(CommandError::NotAnEdit);
+    /// 線を書くコマンドではないとき、[`Session::transact`] が失敗するとき。その場合、状態は一切変わらない。
+    pub fn draw(&mut self, lines: &[Drawn]) -> Result<(), CommandError> {
+        if lines.is_empty() {
+            return Err(CommandError::EmptyBatch);
         }
-        self.commit(std::slice::from_ref(command), Grouping::Since(since))
+        let mut turned = Vec::with_capacity(lines.len());
+        for Drawn { command, since } in lines {
+            let Command::EnvelopeSet { track, target, .. } = command else {
+                return Err(CommandError::NotAnEdit);
+            };
+            let target = self.project.envelope_target(*track, *target)?;
+            turned.push((self.project.track(*track)?.id, target, *since));
+        }
+        let commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
+        self.commit(&commands, Grouping::Since(&turned))
     }
 
     /// 手が `hands` に触った: いま鳴っている線から、手のものにする ([`crate::Override`])。値を変えた編集なら、もうなっている。

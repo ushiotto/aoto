@@ -2597,6 +2597,21 @@ fn real_default_device_opens_silently_and_closes() {
     assert_eq!(status.state, AudioState::Running);
 }
 
+// 位置の粒は、音声スレッドが最後に書いたブロックの長さ。数えた時刻が、どこまで信じられるかを決める (つまみの動きを書く)。
+#[test]
+fn the_grain_of_the_playhead_is_the_block_the_audio_thread_wrote() {
+    let rig = Rig::playing(two_devices());
+    let grain = |frames| {
+        rig.mock.pump(frames).expect("a running stream");
+        let app = rig.state.app();
+        let audio = rig.state.audio.lock().expect("lock");
+        audio.playhead(app.document()).expect("heard").grain_ms
+    };
+    assert_eq!(grain(480), 10);
+    assert_eq!(grain(512), 11);
+    assert_eq!(grain(4_800), 100);
+}
+
 // 再生位置は、答えに添える (位置のための通信は、それだけ)。音声の流れが動いていれば、コールバックが書いた位置と、
 // 読んだ時刻。動いていなければ、最後に止まった流れの位置。1 度も動いていなければ、命じた位置 (時刻なし)。
 #[test]

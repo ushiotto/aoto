@@ -128,12 +128,18 @@ impl Knob {
         }
     }
 
-    /// `tick` での値が、線 (書き換えなかった点と点のあいだ) の途中か。
-    fn on_a_line(points: &[(u64, ParamValue, PointShape)], tick: u64) -> bool {
-        let from = points.iter().rposition(|point| point.0 <= tick);
-        from.is_some_and(|from| points[from].2 == PointShape::Linear && points[from].0 < tick)
+    /// `tick` が、点と点を結ぶ線の途中なら、その 2 つの端。
+    fn line_at(points: &[(u64, ParamValue, PointShape)], tick: u64) -> Option<Ends> {
+        let from = points.iter().rposition(|point| point.0 <= tick)?;
+        let own = points[from];
+        let next = points.get(from + 1)?.0;
+        // 同じ tick の点は、最後のものだけが鳴る。
+        let to = *points.iter().rfind(|point| point.0 == next)?;
+        (own.2 == PointShape::Linear && own.0 < tick).then_some((own, to))
     }
 }
+
+type Ends = ((u64, ParamValue, PointShape), (u64, ParamValue, PointShape));
 
 fn ticks(points: &[EnvelopePoint]) -> Vec<(u64, ParamValue, PointShape)> {
     let own = points.iter();
@@ -243,11 +249,26 @@ fn check(
         if heard.to_bits() == was.to_bits() {
             continue;
         }
-        // 違ってよいのは、触ったところが切った線の途中だけ。それも、f32 の最後の桁ほど。
-        let off = (knob.share(heard.into()) - knob.share(was.into())).abs();
+        // 違ってよいのは、触ったところが途中か端を切った線だけ。それも、決まりに書いた幅まで。
+        let own = Knob::line_at(&old, place);
+        let cut = own.is_some_and(|(from, to)| {
+            (from.0..to.0).step_by(step).chain([to.0 - 1]).any(|at| {
+                let lap = (end - 1)
+                    .checked_sub(at)
+                    .map(|gone| gone / length * length + at);
+                at < length && lap.is_some_and(|at| at >= start)
+            }) || [start % length, (end - 1) % length]
+                .iter()
+                .any(|at| (from.0..=to.0).contains(at))
+        });
+        let number = |own: ParamValue| f64::from(own.number().expect("number")).abs();
+        let bound = own.map_or(0.0, |(from, to)| {
+            number(from.1).max(number(to.1)) * 3.0 / 16_777_216.0
+        });
+        let off = (f64::from(heard) - f64::from(was)).abs();
         prop_assert!(
-            Knob::on_a_line(&old, place) && off <= 3e-7,
-            "{place} of {length}: {heard} is not {was} ({off})\n{new:?}\n{old:?}\n{moves:?} until {end}"
+            cut && off <= bound,
+            "{place} of {length}: {heard} is not {was} ({off} > {bound})\n{new:?}\n{old:?}\n{moves:?} until {end}"
         );
     }
     // 触っていないところの点は、書いてあったまま残っている。
@@ -516,10 +537,13 @@ fn a_stroke_never_grows_beyond_its_bound() {
         );
         at += 1;
     }
-    assert!(at > 4_000 && usize::try_from(at).expect("small") < MAX_ENVELOPE_POINTS);
+    assert_eq!(usize::try_from(at).expect("small"), MAX_ENVELOPE_POINTS + 2);
     let old = holds([(0.0, -1.0), (7.0, 1.0)]);
     let end = beats(f64::from(at) / 1_000.0);
-    whole(merged(Some(&old), 0.0.into(), length, &own, end));
+    let Written::Until(_, points) = merged(Some(&old), 0.0.into(), length, &own, end) else {
+        panic!("more than fits");
+    };
+    assert_eq!(points.len(), MAX_ENVELOPE_POINTS);
 }
 
 #[test]
@@ -535,4 +559,31 @@ fn a_move_before_the_last_one_is_not_taken() {
     let number = |own: &EnvelopePoint| own.value.number().expect("number");
     let own: Vec<f32> = points.iter().map(number).collect();
     assert_eq!(own, [0.0, 0.7, 0.0]);
+}
+
+/// 触ったところは、点を足しても上限ちょうどまで書ける。
+#[test]
+fn exactly_as_many_moves_as_fit_are_written() {
+    let ends = |count: usize| {
+        // 前の線がなければ、頭の点と、放したところの点が、1 つずつ足される。
+        let own = (0..count).map(|at| {
+            let value = if at % 2 == 0 { 0.5_f32 } else { -0.5 };
+            (Beats::from_ticks((at as u64 + 1) * UNIT), value.into())
+        });
+        let own: Vec<(Beats, ParamValue)> = own.collect();
+        let mut stroke = Stroke::new(PAN);
+        for (at, value) in &own {
+            assert!(!stroke.is_crowded(beats(16.0)), "{count}");
+            assert!(stroke.push(*at, *value, false));
+        }
+        let end = Beats::from_ticks((count as u64 + 1) * UNIT);
+        merged(None, 0.0_f32.into(), beats(16.0), &stroke, end)
+    };
+    let fits = MAX_ENVELOPE_POINTS - 2;
+    assert_eq!(whole(ends(fits)).len(), MAX_ENVELOPE_POINTS);
+    let Written::Until(end, points) = ends(fits + 1) else {
+        panic!("one too many");
+    };
+    assert_eq!(points.len(), MAX_ENVELOPE_POINTS);
+    assert_eq!(end.ticks(), (fits as u64 + 1) * UNIT);
 }

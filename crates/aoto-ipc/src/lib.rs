@@ -140,6 +140,8 @@ pub enum Request {
     /// 触ってから放すまでの編集 (同じ `gesture`) と合わせて、Undo の 1 段。
     /// 書かないことになっていれば、`batch` と同じ。`commands` が空なら、何も変えずに、放したことだけを伝える。
     /// `moves` が触れていないつまみは、依頼が届いたときに動いたことになる (`dispatch` と `batch` で動かしたつまみも)。
+    /// `commands` に入れられるのは、つまみを動かすコマンドだけで、同じつまみは 1 度だけ (違えば、何も変えずに断る)。
+    /// 同じ `released` が 2 度届いても、2 度めは何もしない。
     Touch {
         gesture: String,
         grip: HandGrip,

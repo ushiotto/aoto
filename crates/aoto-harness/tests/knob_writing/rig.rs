@@ -4,12 +4,11 @@ pub use std::sync::{Arc, Mutex};
 
 pub use aoto_app::surface::{Input, Operator, Sight, Surface};
 pub use aoto_app::{
-    Acknowledged, App, AudioAsk, Document, Sound, JOINED_MS, LET_GO_HELD_MS, LET_GO_MS,
-    REMEMBERED_MS,
+    Acknowledged, App, AudioAsk, Document, Sound, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS,
 };
 pub use aoto_core::{
     Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
-    PointShape, Project, Ref, Runtime, Session, STEP,
+    PointShape, Project, Ref, Runtime, Session,
 };
 pub use aoto_engine::Engine;
 pub use aoto_ipc::{
@@ -73,6 +72,7 @@ impl Sound for Deck {
             count_in_left: None,
             at_ms: stage.now() - EPOCH,
             unix_ms: stage.now().saturating_add_signed(stage.skew),
+            grain_ms: BLOCK_MS,
             pending: false,
             launches: if own {
                 at.launches.report()
@@ -91,10 +91,12 @@ impl Sound for Deck {
     }
 }
 
-/// ブロック 1 つの頭で、トラック 1 が鳴らしていたところ。
+/// ブロック 1 つの頭の時刻と、そこでトラック 1 が鳴らしていたところ。
+pub type Block = (u64, Option<Sounded>);
+
+/// 鳴っていたところ。エンジンの報告だけから読む (アプリの読み方には、依らない)。
 #[derive(Debug, Clone, Copy)]
 pub struct Sounded {
-    pub at: u64,
     pub launch: u64,
     pub clip: ClipId,
     /// クリップの頭から進んだ拍と、1 ms に進む拍。
@@ -105,8 +107,9 @@ pub struct Sounded {
 pub struct Rig {
     pub app: App,
     pub deck: Deck,
-    /// ブロックの頭ごとに、鳴っていたところ。
-    pub log: Vec<Sounded>,
+    pub log: Vec<Block>,
+    /// トラック 1 の、起動の世代と、頼んだクリップ。
+    launched: Vec<(u64, ClipId)>,
 }
 
 pub const PAN: Automated = EnvelopeTarget::TrackMix {
@@ -158,6 +161,11 @@ impl Rig {
                 });
             }
         }
+        Self::of(session)
+    }
+
+    /// `session` を開いたアプリと、本物のエンジン。
+    pub fn of(session: Session) -> Self {
         let playing = (
             Generation::FIRST,
             session.project().clone(),
@@ -177,6 +185,7 @@ impl Rig {
             app: App::with_sound(session, deck.clone()),
             deck,
             log: Vec::new(),
+            launched: Vec::new(),
         }
     }
 
@@ -188,7 +197,7 @@ impl Rig {
 
     /// ブロック 1 つぶん鳴らす。
     pub fn block(&mut self) {
-        self.log.extend(self.sounded());
+        self.log.push(self.head());
         let mut stage = self.deck.0.lock().expect("stage");
         let stage = &mut *stage;
         let from = stage.out.len();
@@ -207,15 +216,27 @@ impl Rig {
         let document = self.app.document();
         let heard = self.deck.playhead(document).filter(|own| own.rolling)?;
         let project = document.session().project();
-        let runtime = document.session().runtime_as_of(&heard.launches);
-        let own = runtime.sounding_on(project.tracks[0].id)?;
+        let mut lanes = heard.launches.lanes.iter();
+        let lane = lanes.find(|own| own.track == project.tracks[0].id)?;
+        let own = lane.active?;
+        let asked = self
+            .launched
+            .iter()
+            .find(|(launch, _)| *launch == own.launch);
         Some(Sounded {
-            at: heard.at_ms + EPOCH,
             launch: own.launch,
-            clip: own.clip,
+            clip: own
+                .moved
+                .unwrap_or_else(|| asked.expect("a launch of ours").1),
             elapsed: own.origin.elapsed(heard.position).to_f64(),
             pace: project.tempo / 60_000.0,
         })
+    }
+
+    /// 次のブロック。
+    pub fn head(&self) -> Block {
+        let at = self.deck.0.lock().expect("stage").now();
+        (at, self.sounded())
     }
 
     /// `ms` ミリ秒鳴らし、50 ms ごとに、アプリ本体と同じ見回りをする。
@@ -231,7 +252,26 @@ impl Rig {
     }
 
     pub fn run(&mut self, command: Command) -> View {
-        self.app.execute(&dispatch(command)).expect("command")
+        self.attempt(command).expect("command")
+    }
+
+    /// 断られるかもしれない依頼。
+    pub fn attempt(&mut self, command: Command) -> Result<View, aoto_app::Error> {
+        let scene = match &command {
+            Command::ClipLaunch { scene, .. } => Some(*scene),
+            _ => None,
+        };
+        let done = self.app.execute(&dispatch(command))?;
+        if let Some(scene) = scene {
+            let session = self.app.document().session();
+            let track = &session.project().tracks[0];
+            let clip = session.project().clip(1.into(), scene);
+            let asked = session.runtime().requests_of(track.id).last();
+            if let (Ok((_, clip)), Some(asked)) = (clip, asked) {
+                self.launched.push((asked.launch, clip.id));
+            }
+        }
+        Ok(done)
     }
 
     pub fn armed(beats: f64) -> Self {

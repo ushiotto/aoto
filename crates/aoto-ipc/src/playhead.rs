@@ -79,6 +79,8 @@ pub struct Heard {
     pub at_ms: u64,
     /// 同じ時刻を、UNIX 時刻のミリ秒で。頼む側の言う時刻 ([`crate::HandMove::at`]) と比べるのに使う。
     pub unix_ms: u64,
+    /// 位置の粒: 音声の 1 ブロックの長さ (ミリ秒、切り上げ)。`position` は、これより新しくはならない。
+    pub grain_ms: u64,
     /// 位置に関わる変更が、まだ当たっていないか ([`Playhead::pending`])。
     pub pending: bool,
     /// 起動の依頼をどこまで当て、何が鳴り、何が待っているか (位置と同じときに書かれたもの)。

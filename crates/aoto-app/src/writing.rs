@@ -19,7 +19,8 @@
 //! ところは動かない。
 //!
 //! 再生位置は、音声スレッドが次に書くブロックの頭で、動かした値が鳴り始めるのも、次のブロックの頭。だから書いた線は、鳴ったものから、
-//! 多くてもブロック 1 つぶんと 1 ms ずれる。つまみは、次に動くまで同じ値で鳴るので、動きは段として書く。[`JOINED_MS`] より近い動きのあいだ
+//! 多くてもブロック 1 つぶんと 1 ms ずれる。時計と音の進み方が違うときは、ブロック 1 つと 5 ms 離れたところで数え直すので
+//! ([`heard`])、そのぶんまで。つまみは、次に動くまで同じ値で鳴るので、動きは段として書く。[`JOINED_MS`] より近い動きのあいだ
 //! だけは、線で書く: 線の途中の値は、鳴っていた段から、多くてもそのぶんだけ早い。
 //!
 //! スピーカーまでの遅れ (デバイスのバッファと、出力の遅れと、先読みするデバイス) は、直さない: 手は、それだけ遅れて聞こえた音に合わせて
@@ -27,20 +28,25 @@
 //!
 //! # いつ終わるか
 //!
-//! - 放した ([`HandGrip::Released`])。放すときの分からないもの ([`HandGrip::Loose`]) は、最後に動いてから [`LET_GO_MS`] で (掴んでいるものも、
-//!   [`LET_GO_HELD_MS`] 何も届かなければ)。そのあとの動きは、別の `Pass`。
-//! - 同じ値を、別の手 (別の合言葉) が触った。
+//! 終わりは、次のうち**いちばん早いもの**。どれも、起きたときの時刻で決まり、アプリがいつ知ったかには依らない ([`Pass::close`])。
+//!
+//! - 放した ([`HandGrip::Released`])。
+//! - 黙った: 放すときの分からないもの ([`HandGrip::Loose`]) は、最後に動いてから [`LET_GO_MS`]。掴んでいるものも、
+//!   [`LET_GO_HELD_MS`] 何も届かなければ。そのあとの動きは、別の `Pass`。
 //! - そのトラックで次の起動が始まった・止まった、フォローアクションで移った。前のクリップには、そこまでを書く。
+//! - 同じ値を、別の手 (別の合言葉) が触った。
 //! - 曲が止まった。頭出し、停止、保存、つまみを動かすのではない編集 (Undo も) の、**すぐ前**。
+//!
+//! 終わったと分かっても、もっと早い終わりが遅れて届くかもしれないので、すぐには書かない ([`Writer::settle`])。書くのは、放したと届いたか、
+//! その手が次のところで動いたか、別の依頼が終わらせたときで、どれも来なければ、最後に何か届いてから [`LATE_MS`] で。ほかの手が動いて
+//! いても待たない: 溜まるのは、手と先の組ごとに、いま触っているものと、終わったばかりのものの 2 つまで。
+//! 終わった起動の動きは、まだ書いていない `Pass` の続きとしてだけ受け取る。
 //!
 //! 終わらせた線は、依頼とは別の、自分の段と、自分の知らせになる。頼んだ側が前提にした revision は、書く前のものでも通る
 //! ([`Document::overtake`])。ただし、書いた線そのものを変える依頼には、その線を見ていてもらう。触っている線を変える依頼は、触っている
 //! ものを終わらせない: 放したときに、変わった線の上に書く。
 //!
 //! 触っているものは、保存していない作業に数える ([`App::dirty`])。別の文書に替えて、保存していない作業を捨てたら、一緒に捨てる。
-//!
-//! まだ動いている手があるあいだは、放したことになったほかの手を、まだ書かない: 書くと、画面の表示が替わる。書く長さは、放したことに
-//! なったところまで。
 //!
 //! # 持つ量
 //!
@@ -51,8 +57,8 @@ mod heard;
 
 use aoto_core::{
     merged, Automated, Automation, Beats, Clip, ClipId, ClipRef, Command, CommandClass,
-    CommandError, EnvelopeTarget, EnvelopeTargetRef, Hand, Host, ParamValue, Position, Project,
-    Ref, ResumeScope, Session, Stroke, TrackId, TrackRef, Written, MAX_ENVELOPES_PER_CLIP,
+    CommandError, Drawn, EnvelopeTarget, EnvelopeTargetRef, Hand, Host, ParamValue, Position,
+    Project, Ref, ResumeScope, Session, Stroke, TrackId, TrackRef, Written, MAX_ENVELOPES_PER_CLIP,
 };
 use aoto_ipc::{
     DocumentId, Expected, HandGrip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
@@ -70,10 +76,23 @@ pub const LET_GO_MS: u64 = 800;
 /// 掴んでいる手も、これだけ何も届かなければ、放したことになる。放したと言うはずの相手が、いなくなっている (窓の読み直し、途中で
 /// 終わった台本)。
 pub const LET_GO_HELD_MS: u64 = 60_000;
+/// 終わったものを、書かずに待つ長さ: もっと早く放していたという知らせが、これだけは遅れてよい。
+pub const LATE_MS: u64 = 500;
 /// これより近い動きのあいだは、線で書く。画面 (1 秒に 60 回) も MIDI も、続けて動いているあいだは、これより細かく届く。
 pub const JOINED_MS: u64 = 20;
 /// 書かなかった理由を覚えておく数。
 const REFUSALS: usize = 16;
+
+/// 触ってから、書くまで。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// 触っている。
+    Going,
+    /// 起動が終わった。もっと早く放していたという知らせを、少し待つ。
+    Over,
+    /// もう待たない: 書いてよい。
+    Done,
+}
 
 /// 触ってから放すまで: 手 1 つの、先 1 つ。
 #[derive(Debug, Clone)]
@@ -92,8 +111,11 @@ struct Pass {
     stroke: Stroke,
     /// 最後に動いたときと、そこの長さ。
     last: (u64, u64),
-    /// 終わりの長さ。決まるまでは、まだ触っている。
+    /// この手から最後に何か届いたか、起動が終わったと分かった時刻。
+    news: u64,
+    /// 分かっている、いちばん早い終わりの長さ。
     end: Option<u64>,
+    stage: Stage,
     /// 点の上限に届いて、溜めるのをやめた。
     full: bool,
 }
@@ -103,33 +125,42 @@ impl Pass {
         (self.track, self.target)
     }
 
-    const fn patience(&self) -> u64 {
-        if self.held {
-            LET_GO_HELD_MS
-        } else {
-            LET_GO_MS
-        }
+    fn is_over(&self) -> bool {
+        self.stage == Stage::Over
     }
 
-    /// `end` で終わる。もう終わりが決まっているなら、そのまま。動いてすぐ放しても、動きは 1 つの動き。
+    fn is_done(&self) -> bool {
+        self.stage == Stage::Done
+    }
+
+    /// 黙って放したことになる時刻。
+    const fn silent_at(&self) -> u64 {
+        let patience = if self.held { LET_GO_HELD_MS } else { LET_GO_MS };
+        self.last.0.saturating_add(patience)
+    }
+
+    /// `end` で終わる。もっと早い終わりが分かっていれば、そのまま。動いてすぐ放しても、動きは 1 つの動き。
     fn close(&mut self, end: u64) {
-        let least = self.last.1.saturating_add(1);
-        self.end.get_or_insert(end.max(least));
+        let end = end.max(self.last.1.saturating_add(1));
+        self.end = Some(self.end.map_or(end, |own| own.min(end)));
     }
 
-    /// 時刻 `at` に放す (放したことになる)。
+    /// 時刻 `at` に放した。
     fn let_go(&mut self, record: &Record, at: u64) {
         let at = at.max(self.last.0.saturating_add(1));
         let end = record.reached(self.track, self.launch, self.clip, at);
         self.close(end.unwrap_or(self.last.1));
     }
 
-    /// 時刻 `now` までに、黙って放していたら、そこで終わる。
-    fn fall_silent(&mut self, record: &Record, now: u64) {
-        let until = self.last.0.saturating_add(self.patience());
-        if now >= until {
-            self.let_go(record, until);
-        }
+    /// 時刻 `now` で、もう待たない。それより前に黙っていたなら、そこまで。
+    fn finish(&mut self, record: &Record, now: u64) {
+        self.let_go(record, self.silent_at().min(now));
+        self.stage = Stage::Done;
+    }
+
+    /// 時刻 `now` で、まだ触っているか。
+    fn is_going(&self, now: u64) -> bool {
+        self.stage == Stage::Going && self.end.is_none() && now < self.silent_at()
     }
 }
 
@@ -189,16 +220,38 @@ impl Writer {
         self.refused.drain(..over);
     }
 
-    /// 起動の終わったものは、そこまで。
-    fn cut(&mut self, ended: &[Ended]) {
+    /// 時刻 `now` までに終わっていて、遅れて届くものも、もう待たないものは、書いてよい。黙った手が、ほかの先をまだ動かしているなら、一緒に
+    /// 書けるように待つ (割り当てたつまみの、端に届いた先など)。
+    fn settle(&mut self, now: u64) {
+        let going: Vec<Option<String>> = self
+            .passes
+            .iter()
+            .filter(|pass| pass.is_going(now))
+            .map(|pass| pass.hand.clone())
+            .collect();
+        for pass in &mut self.passes {
+            let ended = pass.is_over() || !pass.is_going(now) && !going.contains(&pass.hand);
+            if ended && now >= pass.news.saturating_add(LATE_MS) {
+                pass.finish(&self.record, now);
+            }
+        }
+    }
+
+    /// 起動の終わったものは、そこまで。`streams` は、音の流れがまだあるか: なければ、待つものもない。
+    fn cut(&mut self, ended: &[Ended], streams: bool) {
+        let now = self.record.now();
         for own in ended {
             let here = |pass: &&mut Pass| {
                 (pass.track, pass.launch, pass.clip) == (own.track, own.launch, own.clip)
             };
-            self.passes
-                .iter_mut()
-                .filter(here)
-                .for_each(|pass| pass.close(own.end));
+            for pass in self.passes.iter_mut().filter(here) {
+                pass.close(own.end);
+                pass.stage = Stage::Over;
+                pass.news = now;
+            }
+        }
+        for pass in self.passes.iter_mut().filter(|_| !streams) {
+            pass.finish(&self.record, now);
         }
     }
 }
@@ -290,7 +343,8 @@ impl App {
 
     /// 書くところの知らせ ([`aoto_ipc::Playhead::writing`])。
     pub(crate) fn writing(&self) -> Option<Box<Writing>> {
-        let open = self.writer.passes.iter().filter(|pass| pass.end.is_none());
+        let now = self.writer.record.now();
+        let open = self.writer.passes.iter().filter(|pass| pass.is_going(now));
         let hands = open.map(|pass| WritingHand {
             track: pass.track,
             clip: pass.clip,
@@ -348,7 +402,49 @@ impl App {
             self.writer.refused.clear();
             self.writer.of = document;
         }
-        self.listen()
+        let heard = self.listen();
+        self.part(request, heard.as_ref());
+        heard
+    }
+
+    /// 依頼 `request` の手が、起動の終わったものから離れて動いたなら、それを先に書く: 次に触ったことは、別の段になる。
+    fn part(&mut self, request: &Request, heard: Option<&Heard>) {
+        let (commands, gesture, moves) = match request {
+            Request::Touch {
+                commands,
+                gesture,
+                moves,
+                ..
+            } => (commands.as_slice(), Some(gesture), moves.as_slice()),
+            Request::Batch {
+                commands, gesture, ..
+            } => (commands.as_slice(), gesture.as_ref(), &[][..]),
+            Request::Dispatch {
+                command, gesture, ..
+            } => (std::slice::from_ref(command), gesture.as_ref(), &[][..]),
+            _ => return,
+        };
+        let Some(heard) = heard.filter(|_| self.writer.passes.iter().any(Pass::is_over)) else {
+            return;
+        };
+        let session = self.document.session();
+        let hands: Vec<_> = session.hands_of(commands).collect();
+        let writer = &mut self.writer;
+        for pass in writer.passes.iter_mut().filter(|pass| pass.is_over()) {
+            let own = |hand: &&Hand| (hand.track, hand.target) == pass.own();
+            let Some(hand) = hands.iter().find(own) else {
+                continue;
+            };
+            let goes_on = moves
+                .iter()
+                .filter(|own| own.command == hand.command + 1)
+                .filter_map(|own| writer.record.place(pass.track, told(own.at, heard)?).ok())
+                .any(|own| (own.launch, own.clip) == (pass.launch, pass.clip));
+            if pass.hand.as_ref() == gesture && !goes_on {
+                pass.finish(&writer.record, heard.at_ms);
+            }
+        }
+        self.write_done();
     }
 
     /// いま何が鳴っているかを記録に書き足し、もう終わっているものを書く。
@@ -356,23 +452,17 @@ impl App {
         let heard = self.sound.playhead(&self.document);
         let writer = &mut self.writer;
         let ended = writer.record.hear(heard.as_ref(), self.document.session());
-        writer.cut(&ended);
-        if let Some(heard) = &heard {
-            for pass in &mut writer.passes {
-                pass.fall_silent(&writer.record, heard.at_ms);
-            }
-        }
-        // 起動の終わったものは、すぐに。黙っただけのものは、だれも触っていなくなってから。
-        if !ended.is_empty() || writer.passes.iter().all(|pass| pass.end.is_some()) {
-            self.write_closed();
-        }
+        writer.cut(&ended, heard.is_some());
+        let now = writer.record.now();
+        writer.settle(now);
+        self.write_done();
         heard
     }
 
-    /// 終わっているものを書く。だれの依頼でもない。
-    fn write_closed(&mut self) {
-        if self.writer.passes.iter().any(|pass| pass.end.is_some()) {
-            let entries = self.draw_closed();
+    /// 書いてよいものを書く。だれの依頼でもない。
+    fn write_done(&mut self) {
+        if self.writer.passes.iter().any(Pass::is_done) {
+            let entries = self.draw_done();
             self.noted(&entries);
         }
     }
@@ -389,7 +479,12 @@ impl App {
     /// 触っているもののうち、コマンド `commands` が終わらせるものを、先に書く。同じ値を、別の手が触るのも、前の手の終わり。
     pub(crate) fn hold_for(&mut self, commands: &[Command], gesture: Option<&str>) -> Held {
         let ends_all = !commands.iter().all(goes_with_writing);
-        let touched: Vec<_> = self.document.session().touched_by(commands).collect();
+        let touched: Vec<_> = self
+            .document
+            .session()
+            .hands_of(commands)
+            .map(|hand| (hand.track, hand.target))
+            .collect();
         self.hold(|pass| {
             ends_all || pass.hand.as_deref() != gesture && touched.contains(&pass.own())
         })
@@ -409,7 +504,7 @@ impl App {
         let heard = self.sound.playhead(&self.document);
         let session = self.document.session();
         let ended = self.writer.record.hear(heard.as_ref(), session);
-        self.writer.cut(&ended);
+        self.writer.cut(&ended, heard.is_some());
         let mut before = Box::new(Before {
             session: self.document.session().clone(),
             overtaken: self.document.overtaken().cloned(),
@@ -420,11 +515,11 @@ impl App {
             entries: Vec::new(),
         });
         let writer = &mut self.writer;
+        let now = writer.record.now();
         for pass in writer.passes.iter_mut().filter(|pass| ends(pass)) {
-            // 音の流れがなくなっていたら、もう `cut` が終わらせている。
-            pass.let_go(&writer.record, heard.as_ref().map_or(0, |own| own.at_ms));
+            pass.finish(&writer.record, now);
         }
-        before.entries = self.draw_closed();
+        before.entries = self.draw_done();
         Held(Some(before))
     }
 
@@ -485,12 +580,13 @@ impl App {
         Ok(())
     }
 
-    /// 動きの、指すつまみと値が、通るものか。
+    /// 手の依頼が、通るものか: 並びと、動きの指すつまみと、値。
     pub(crate) fn check_moves(
         &self,
         commands: &[Command],
         moves: &[HandMove],
     ) -> Result<(), CommandError> {
+        self.document.session().check_hands(commands)?;
         for own in moves {
             let command = own
                 .command
@@ -515,23 +611,30 @@ impl App {
         self.journal(&entries);
     }
 
-    /// 終わっているものを、触り始めた順に書く。返すのは、記録に書き留めるもの。
-    fn draw_closed(&mut self) -> Vec<Entry> {
+    /// 書いてよいものを書く。1 つの手のものは、まとめて 1 つの編集にする。返すのは、記録に書き留めるもの。
+    fn draw_done(&mut self) -> Vec<Entry> {
         let passes = std::mem::take(&mut self.writer.passes);
-        let (closed, open): (Vec<Pass>, _) = passes.into_iter().partition(|own| own.end.is_some());
+        let (done, open): (Vec<Pass>, _) = passes.into_iter().partition(Pass::is_done);
         self.writer.passes = open;
         let before = self.document.session().revision();
+        // 同じ線は、触った順に、1 つずつ重ねる。
+        let mut groups: Vec<Vec<Pass>> = Vec::new();
+        for pass in done {
+            let same = |own: &Pass| (own.clip, own.target) == (pass.clip, pass.target);
+            let again = groups.iter().flatten().any(same);
+            let hands = |own: &&mut Vec<Pass>| own.iter().all(|own| own.hand == pass.hand);
+            match groups.iter_mut().rfind(hands).filter(|_| !again) {
+                Some(group) => group.push(pass),
+                None => groups.push(vec![pass]),
+            }
+        }
         let mut entries = Vec::new();
         let mut lines = Vec::new();
-        for pass in closed {
-            let own = pass.own();
-            let line = (pass.clip, pass.target);
-            match self.draw(pass) {
-                Ok(drawn) => {
-                    entries.push(drawn);
-                    lines.push(line);
-                }
-                Err(reason) => self.writer.refuse((reason, Some(own))),
+        for group in groups {
+            let own: Vec<_> = group.iter().map(|own| (own.clip, own.target)).collect();
+            if let Some(entry) = self.draw(group) {
+                entries.push(entry);
+                lines.extend(own);
             }
         }
         if !entries.is_empty() {
@@ -540,50 +643,101 @@ impl App {
         entries
     }
 
-    fn draw(&mut self, pass: Pass) -> Result<Entry, WriteRefusalReason> {
-        let own = pass.own();
+    /// 手 1 つの線を、まとめて書く。
+    fn draw(&mut self, group: Vec<Pass>) -> Option<Entry> {
+        let mut own: Vec<Ready> = Vec::with_capacity(group.len());
+        for pass in group {
+            match self.ready(&pass, &own) {
+                Ok(ready) => own.push(ready),
+                Err(reason) => self.writer.refuse((reason, Some(pass.own()))),
+            }
+        }
+        let (Some(first), launches) = (own.first(), self.sound.launches(&self.document)) else {
+            return None;
+        };
+        let hand = first.hand.clone();
+        let lines: Vec<Drawn> = own.iter().map(|own| own.line.clone()).collect();
+        if self.document.draw(&lines, &launches).is_err() {
+            for own in &own {
+                let reason = WriteRefusalReason::Gone;
+                self.writer.refuse((reason, Some((own.track, own.target))));
+            }
+            return None;
+        }
+        let since = self.document.session().position();
+        for own in &own {
+            // ここからは、書いた線が鳴る。先もトラックも、いま書いたところにある。
+            let resume = Command::EnvelopeResume {
+                scope: ResumeScope::Value {
+                    track: Ref::Id { id: own.track },
+                    target: named(own.target),
+                },
+            };
+            drop(self.document.dispatch(&resume, None, &launches));
+            if own.full {
+                let reason = WriteRefusalReason::TooManyPoints;
+                self.writer.refuse((reason, Some((own.track, own.target))));
+            }
+            // 同じつまみに、もう触っているもの: ここまでの値は、いまの段のもの。
+            for pass in &mut self.writer.passes {
+                if pass.own() == (own.track, own.target) {
+                    pass.since = since;
+                }
+            }
+        }
+        let mut commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
+        let expected = Expected::NOTHING;
+        let told = match commands.pop() {
+            Some(command) if commands.is_empty() => Request::Dispatch {
+                command,
+                expected,
+                gesture: hand,
+            },
+            last => {
+                commands.extend(last);
+                Request::Batch {
+                    commands,
+                    expected,
+                    gesture: hand,
+                }
+            }
+        };
+        self.writer.written.push(told);
+        Some(Entry::Draw { lines })
+    }
+
+    /// `pass` を書いた線。`others` は、一緒に書くもの。
+    fn ready(&self, pass: &Pass, others: &[Ready]) -> Result<Ready, WriteRefusalReason> {
         let project = self.document.session().project();
         let clip = clip_of(project, pass.track, pass.clip).ok_or(WriteRefusalReason::Gone)?;
         let end = Beats::from_ticks(pass.end.unwrap_or(pass.last.1));
         let old = clip.envelope(pass.target);
-        let room = old.is_some() || clip.envelopes.len() < MAX_ENVELOPES_PER_CLIP;
+        let mut new = others.iter().filter(|own| own.new_in == Some(pass.clip));
+        let taken = clip.envelopes.len() + new.by_ref().count();
+        if old.is_none() && taken >= MAX_ENVELOPES_PER_CLIP {
+            return Err(WriteRefusalReason::TooManyEnvelopes);
+        }
         let (points, full) = match merged(old, pass.before, length(clip), &pass.stroke, end) {
-            _ if !room => return Err(WriteRefusalReason::TooManyEnvelopes),
             Written::Whole(points) => (points, pass.full),
             Written::Until(_, points) => (points, true),
             Written::Full => return Err(WriteRefusalReason::TooManyPoints),
             Written::Untouched => return Err(WriteRefusalReason::Late),
         };
-        let command = Command::EnvelopeSet {
-            track: Ref::Id { id: pass.track },
-            scene: ClipRef::Clip { clip: pass.clip },
-            target: named(pass.target),
-            points,
-        };
-        let launches = self.sound.launches(&self.document);
-        let done = self.document.draw(&command, pass.since, &launches);
-        done.map_err(|_| WriteRefusalReason::Gone)?;
-        // ここからは、書いた線が鳴る。
-        let resume = Command::EnvelopeResume {
-            scope: ResumeScope::Value {
-                track: Ref::Id { id: pass.track },
-                target: named(pass.target),
+        Ok(Ready {
+            hand: pass.hand.clone(),
+            track: pass.track,
+            target: pass.target,
+            new_in: old.is_none().then_some(pass.clip),
+            full,
+            line: Drawn {
+                command: Command::EnvelopeSet {
+                    track: Ref::Id { id: pass.track },
+                    scene: ClipRef::Clip { clip: pass.clip },
+                    target: named(pass.target),
+                    points,
+                },
+                since: pass.since,
             },
-        };
-        // 先もトラックも、いま書いたところにある。
-        drop(self.document.dispatch(&resume, None, &launches));
-        if full {
-            let reason = WriteRefusalReason::TooManyPoints;
-            self.writer.refuse((reason, Some(own)));
-        }
-        self.writer.written.push(Request::Dispatch {
-            command: command.clone(),
-            expected: Expected::NOTHING,
-            gesture: pass.hand,
-        });
-        Ok(Entry::Draw {
-            command,
-            since: pass.since,
         })
     }
 
@@ -623,9 +777,10 @@ impl App {
             let own = |pass: &&mut Pass| pass.hand.as_deref() == touching.gesture;
             for pass in writer.passes.iter_mut().filter(own) {
                 pass.let_go(&writer.record, at);
+                pass.finish(&writer.record, heard.at_ms);
             }
-            self.write_closed();
         }
+        self.write_done();
     }
 
     /// 手 `hands` の動きを、触っているものに足す。返すのは、書かないものと、その理由。
@@ -707,6 +862,17 @@ impl App {
     }
 }
 
+/// 書くばかりになった線 1 つ。
+struct Ready {
+    hand: Option<String>,
+    track: TrackId,
+    target: Automated,
+    /// 新しい線なら、足すクリップ。
+    new_in: Option<ClipId>,
+    full: bool,
+    line: Drawn,
+}
+
 /// 動き 1 つ。
 struct Moved {
     /// アプリの時計で。分からなければ `None`。
@@ -740,11 +906,12 @@ impl Writer {
         pass.held = touching.grip == HandGrip::Held;
         if pass.full {
             // 理由は、書くときに言う。
+            pass.last.0 = pass.last.0.max(at);
             return Ok(());
         }
         if pass.stroke.is_crowded(length) {
             pass.full = true;
-            pass.end = Some(place.elapsed.max(pass.last.1.saturating_add(1)));
+            pass.close(place.elapsed);
             return Ok(());
         }
         let near = at.saturating_sub(pass.last.0) <= JOINED_MS;
@@ -769,21 +936,25 @@ impl Writer {
         clip: &Clip,
     ) -> Result<&mut Pass, WriteRefusalReason> {
         let key = (hand.track, hand.target);
+        let mine = |pass: &Pass| {
+            pass.own() == key && pass.hand.as_deref() == touching.gesture && !pass.is_done()
+        };
         let known = self.passes.iter().rposition(|pass| {
+            // 黙って放したあとの動きは、別のもの。
             let here = (pass.launch, pass.clip) == (place.launch, place.clip);
-            here && pass.own() == key && pass.hand.as_deref() == touching.gesture
+            here && mine(pass) && at < pass.silent_at()
         });
-        let open = known.filter(|index| {
-            // 黙って放したあとの動きは、別のもの。点がいっぱいのものは、放すまで、そのまま。
-            let record = &self.record;
-            self.passes.get_mut(*index).is_some_and(|pass| {
-                pass.fall_silent(record, at);
-                pass.end.is_none() || pass.full
-            })
-        });
-        let index = if let Some(index) = open {
+        let now = self.record.now();
+        let index = if let Some(index) = known {
             index
+        } else if place.over {
+            // 終わった起動で、新しく触り始めることはない。
+            return Err(WriteRefusalReason::Late);
         } else {
+            // 前に触っていたものには、もう何も届かない。
+            for pass in self.passes.iter_mut().filter(|pass| mine(pass)) {
+                pass.finish(&self.record, now);
+            }
             // まだ書いていない、同じクリップの新しい線も、上限に数える。
             let mut new: Vec<Automated> = Vec::new();
             for pass in self.passes.iter().filter(|pass| pass.clip == clip.id) {
@@ -805,12 +976,16 @@ impl Writer {
                 since: own.since,
                 stroke: Stroke::new(hand.target),
                 last: (at, place.elapsed),
+                news: now,
                 end: None,
+                stage: Stage::Going,
                 full: false,
             });
             self.passes.len() - 1
         };
-        self.passes.get_mut(index).ok_or(WriteRefusalReason::Gone)
+        let pass = self.passes.get_mut(index).ok_or(WriteRefusalReason::Gone)?;
+        pass.news = now;
+        Ok(pass)
     }
 }
 

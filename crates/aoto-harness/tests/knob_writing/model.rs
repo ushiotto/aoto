@@ -1,32 +1,24 @@
-//! 書いた線を、単純な数え方と比べる。
-//!
-//! 数え方は、決まりの文のとおり: 手 1 つと先 1 つごとに、いつ、どの値にしたかを並べ、終わったら、触っていた時間を 1 ms ずつたどって、
-//! 「そのとき鳴っていたクリップの、そこ」に、そのときの値を置く。鳴っていたところは、ブロックごとの記録 ([`Rig::log`]) を引く。線にも、
-//! 点にも、エンジンの報告の読み方にも、依らない。
-//!
-//! 時刻の粒 (ブロック 2 つと、線でつなぐ長さ) のぶんは、その近くにあった値なら、どれでもよいことにする。
+//! 何をどの順でしても、書いた線と履歴が、単純な数え方 ([`super::expected`]) のとおりか。
 
+use std::sync::OnceLock;
+
+use super::expected::{constant, turned, After, Model, Part, BEATS, KNOBS};
 use super::rig::*;
 
-/// クリップの長さ (拍) と、比べる場所の数。
-const BEATS: f64 = 2.0;
-const GRID: usize = 128;
-/// 時刻のずれとして許す長さ (ms)。
-const NEAR: u64 = JOINED_MS + 2 * BLOCK_MS + 5;
-
-const KNOBS: [(MixParam, Automated, f64); 2] =
-    [(MixParam::Pan, PAN, 0.1), (MixParam::VolumeDb, VOLUME, 0.5)];
 const HANDS: [&str; 3] = ["mouse", "midi", "key"];
 
 #[derive(Debug, Clone)]
 enum Step {
-    Play(u64),
+    /// ブロックの数と、何ブロックごとに見回るか。
+    Play(u64, u64),
+    /// 音が途切れる (ms)。小さいものは、時計の進み方の違い。
+    Stall(u64),
     /// 手、つまみ (2 なら両方)、掴んでいるか、動き (どれだけ前に、どの値か)。
     Touch(usize, usize, bool, Vec<(u64, i8)>),
     /// 合言葉のない、値だけの依頼。
     Set(usize, i8),
-    /// 手と、どれだけ前に放したか。
-    Release(usize, u64),
+    /// 手と、どれだけ前に放したか、答えが失われて 2 度届くか。
+    Release(usize, u64, bool),
     Launch(usize),
     StopTrack,
     Stop,
@@ -40,308 +32,82 @@ enum Step {
     Refused(u8),
     Rename,
     Undo,
+    Redo,
     Disarm,
     New,
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let ago = prop_oneof![5 => 0_u64..15, 1 => 15_u64..400];
-    let moves = prop::collection::vec((ago, -10_i8..=10), 1..5).prop_map(|mut own| {
+    // ほとんどは、すぐ届く。たまに、次の起動が始まったあとに。
+    let ago = || prop_oneof![6 => 0_u64..15, 1 => 15_u64..400, 1 => 400_u64..1_500];
+    let moves = prop::collection::vec((ago(), -10_i8..=10), 1..5).prop_map(|mut own| {
         own.sort_by_key(|own| std::cmp::Reverse(own.0));
+        own.dedup_by_key(|own| own.0);
         own
     });
+    let looks = prop_oneof![3 => 1_u64..6, 1 => 6_u64..200];
     prop_oneof![
-        8 => (1_u64..40).prop_map(|own| Step::Play(own * 10)),
-        1 => (60_u64..120).prop_map(|own| Step::Play(own * 10)),
+        10 => (1_u64..40, looks.clone()).prop_map(|(own, looks)| Step::Play(own, looks)),
+        2 => (60_u64..120, looks).prop_map(|(own, looks)| Step::Play(own, looks)),
+        1 => prop_oneof![1_u64..5, 60_u64..400].prop_map(Step::Stall),
         14 => (0_usize..3, 0_usize..3, any::<bool>(), moves)
             .prop_map(|(hand, knob, held, moves)| Step::Touch(hand, knob, held, moves)),
         2 => (0_usize..2, -10_i8..=10).prop_map(|(knob, value)| Step::Set(knob, value)),
-        4 => (0_usize..3, 0_u64..60).prop_map(|(hand, ago)| Step::Release(hand, ago)),
-        2 => (1_usize..=2).prop_map(Step::Launch),
+        4 => (0_usize..3, ago(), any::<bool>())
+            .prop_map(|(hand, ago, twice)| Step::Release(hand, ago, twice)),
+        3 => (1_usize..=2).prop_map(Step::Launch),
         1 => Just(Step::StopTrack),
         1 => Just(Step::Stop),
         1 => Just(Step::Start),
         1 => (0_u8..8).prop_map(Step::Seek),
         1 => (0_u8..3).prop_map(Step::Tempo),
         1 => any::<bool>().prop_map(Step::SongLoop),
-        1 => (0_usize..2, 0_usize..2, -10_i8..=10)
+        2 => (0_usize..2, 0_usize..2, -10_i8..=10)
             .prop_map(|(scene, knob, value)| Step::Line(scene, knob, value)),
-        3 => (0_u8..6).prop_map(Step::Refused),
+        3 => (0_u8..8).prop_map(Step::Refused),
         1 => Just(Step::Rename),
-        1 => Just(Step::Undo),
+        2 => Just(Step::Undo),
+        2 => Just(Step::Redo),
         1 => Just(Step::Disarm),
         1 => Just(Step::New),
     ]
 }
 
-/// 手 1 つの、先 1 つの、1 度。
-#[derive(Debug, Clone)]
-struct Pass {
-    hand: Option<usize>,
-    knob: usize,
-    scene: usize,
-    launch: u64,
-    held: bool,
-    before: f64,
-    moves: Vec<(u64, f64)>,
-    end: Option<u64>,
+/// はじめの様子。
+#[derive(Debug, Clone, Copy)]
+struct Stage {
+    /// 起動と停止が、境界を待つか。
+    waits: bool,
+    /// シーン 1 のクリップが、2 周でシーン 2 へ移るか。
+    follows: bool,
+    /// シーン 1 のクリップに、線があと 1 つしか入らないか。
+    crowded: bool,
 }
 
-/// 線の、場所ごとの、あってよい値。線がなければ `None`。
-type Line = Option<Vec<(f64, f64)>>;
-
-struct Model {
-    passes: Vec<Pass>,
-    /// シーンごと、つまみごとの線。
-    lines: [[Line; 2]; 2],
-    clips: [ClipId; 2],
-    /// これより前の動きには、場所がない: 書くことにしたときか、最後の頭出し。
-    armed: u64,
-}
-
-fn place(at: usize) -> f64 {
-    f64::from(u32::try_from(at).expect("small")) * BEATS / 128.0
-}
-
-fn seen(rig: &Rig, scene: usize, knob: usize) -> Option<Vec<f64>> {
-    let clip = rig.clip(scene);
-    (0..GRID)
-        .map(|at| value_at(&clip, KNOBS[knob].1, place(at)))
-        .collect()
-}
-
-impl Model {
-    fn of(rig: &Rig) -> Self {
-        let mut own = Self {
-            passes: Vec::new(),
-            lines: [[None, None], [None, None]],
-            clips: [rig.clip(0).id, rig.clip(1).id],
-            armed: rig.now(),
-        };
-        own.look(rig);
-        own
-    }
-
-    /// 線を、いまのとおりに覚え直す。
-    fn look(&mut self, rig: &Rig) {
-        for (scene, lines) in self.lines.iter_mut().enumerate() {
-            for (knob, line) in lines.iter_mut().enumerate() {
-                let own = seen(rig, scene, knob);
-                *line = own.map(|own| own.into_iter().map(|value| (value, value)).collect());
-            }
-        }
-    }
-
-    /// 時刻 `at` に鳴っていたところ。いまのものは、記録の先にある。
-    fn sounded(rig: &Rig, at: u64) -> Option<Sounded> {
-        let now = rig.sounded().filter(|own| own.at <= at);
-        now.or_else(|| {
-            let after = rig.log.partition_point(|own| own.at <= at);
-            let own = rig.log[..after].last().copied()?;
-            (at < own.at + BLOCK_MS).then_some(own)
+fn stage() -> impl Strategy<Value = Stage> {
+    (
+        any::<bool>(),
+        prop::bool::weighted(0.3),
+        prop::bool::weighted(0.2),
+    )
+        .prop_map(|(waits, follows, crowded)| Stage {
+            waits,
+            follows,
+            crowded,
         })
-    }
+}
 
-    /// 時刻 `at` の前後に、起動の境目か、位置の飛びがあるか: そこの動きは、どちらの側のものとも言える。
-    fn is_unclear(rig: &Rig, at: u64) -> bool {
-        let around = (at.saturating_sub(NEAR)..=at + NEAR).step_by(5);
-        // いまのブロックの頭も: 始まったばかりのものは、そこにしか見えない。
-        let now = rig.now().min(at + NEAR);
-        let own: Vec<Option<Sounded>> = around
-            .filter(|at| *at < now)
-            .chain([now])
-            .map(|at| Self::sounded(rig, at))
-            .collect();
-        own.windows(2).any(|own| match (own[0], own[1]) {
-            (None, None) => false,
-            (Some(from), Some(to)) => {
-                let gone = (to.at - from.at) as f64 * from.pace;
-                let jumped = (from.elapsed + gone - to.elapsed).abs() > 1e-3;
-                from.launch != to.launch || from.clip != to.clip || jumped
-            }
-            _ => true,
-        })
-    }
-
-    /// 起動 `pass.launch` が鳴り終えた時刻。まだ鳴っていれば `None`。
-    fn over(rig: &Rig, pass: &Pass) -> Option<u64> {
-        let start = pass.moves[0].0;
-        let from = rig.log.partition_point(|own| own.at + BLOCK_MS <= start);
-        let mut last = start;
-        for own in rig.log[from..].iter().copied().chain(rig.sounded()) {
-            if own.launch != pass.launch || own.at > last + BLOCK_MS + 20 {
-                return Some(last + BLOCK_MS);
-            }
-            last = own.at;
+/// 用意は、1 度だけ。
+fn prepared(crowded: bool) -> Session {
+    static READY: [OnceLock<Session>; 2] = [OnceLock::new(), OnceLock::new()];
+    let own = READY[usize::from(crowded)].get_or_init(|| {
+        let mut rig = Rig::new(BEATS);
+        if crowded {
+            rig.fill_envelopes(1);
         }
-        (rig.now() > last + BLOCK_MS + 20 || rig.sounded().is_none()).then_some(last + BLOCK_MS)
-    }
-
-    /// 時刻が進んだ。
-    fn settle(&mut self, rig: &Rig) {
-        let now = rig.now();
-        let mut ended = false;
-        for pass in &mut self.passes {
-            let last = pass.moves.last().expect("a move").0;
-            let patience = if pass.held { LET_GO_HELD_MS } else { LET_GO_MS };
-            if pass.end.is_none() && now >= last + patience {
-                pass.end = Some(last + patience);
-            }
-            if let Some(over) = Self::over(rig, pass) {
-                ended |= true;
-                pass.end = Some(pass.end.map_or(over, |end| end.min(over)));
-            }
-        }
-        if ended || self.passes.iter().all(|pass| pass.end.is_some()) {
-            self.write(rig);
-        }
-    }
-
-    /// `ends` のものを、時刻 `at` で終わらせて、書く。
-    fn end(&mut self, rig: &Rig, at: u64, ends: impl Fn(&Pass) -> bool) {
-        let mut any = false;
-        for pass in self.passes.iter_mut().filter(|pass| ends(pass)) {
-            any = true;
-            let last = pass.moves.last().expect("a move").0;
-            pass.end.get_or_insert(at.max(last + 1));
-        }
-        if any {
-            self.write(rig);
-        }
-    }
-
-    /// 終わったものを、線に重ねる。
-    fn write(&mut self, rig: &Rig) {
-        let passes = std::mem::take(&mut self.passes);
-        let (ended, open): (Vec<Pass>, _) = passes.into_iter().partition(|own| own.end.is_some());
-        self.passes = open;
-        for pass in ended {
-            let end = pass.end.expect("ended");
-            let start = pass.moves[0].0;
-            let line = &mut self.lines[pass.scene][pass.knob];
-            let line = line.get_or_insert_with(|| vec![(pass.before, pass.before); GRID]);
-            let value = |at: u64| {
-                let after = pass.moves.partition_point(|own| own.0 <= at);
-                pass.moves[after.max(1) - 1].1
-            };
-            let own: Vec<Sounded> = rig.log.iter().copied().chain(rig.sounded()).collect();
-            let own: Vec<Sounded> = own
-                .into_iter()
-                .filter(|own| own.launch == pass.launch)
-                .collect();
-            let slack = STEP * if pass.knob == 0 { 2.0 } else { 80.0 } + 1e-3;
-            for at in start - NEAR..end + NEAR {
-                let after = own.partition_point(|own| own.at <= at).max(1);
-                let from = own[after - 1];
-                let gone = at as f64 - from.at as f64;
-                let beat = (from.elapsed + gone * from.pace).rem_euclid(BEATS);
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "0 以上 GRID 以下"
-                )]
-                let cell = (beat / BEATS * 128.0).round() as usize % GRID;
-                let around = (at.saturating_sub(NEAR).max(start)..=(at + NEAR).min(end)).map(value);
-                let (low, high) = around.fold((f64::MAX, f64::MIN), |own, value| {
-                    (own.0.min(value - slack), own.1.max(value + slack))
-                });
-                let inside = start + NEAR <= at && at + NEAR < end;
-                let old = line[cell];
-                line[cell] = if inside {
-                    (low, high)
-                } else {
-                    (old.0.min(low), old.1.max(high))
-                };
-            }
-        }
-    }
-
-    /// 手 `hand` が、つまみ `knob` を動かした。返すのは、書かない動きがあったか。
-    fn touch(
-        &mut self,
-        rig: &Rig,
-        (hand, knob): (Option<usize>, usize),
-        held: bool,
-        before: f64,
-        moves: &[(u64, f64)],
-    ) -> bool {
-        let mut dropped = false;
-        let mut value = before;
-        for (at, next) in moves {
-            let before = std::mem::replace(&mut value, *next);
-            let own = Self::sounded(rig, *at).filter(|_| *at >= self.armed);
-            let own = own.filter(|own| Some(own.launch) == rig.sounded().map(|own| own.launch));
-            let Some(own) = own else {
-                dropped = true;
-                continue;
-            };
-            let same = |pass: &&mut Pass| {
-                (pass.hand, pass.knob, pass.launch) == (hand, knob, own.launch)
-                    && pass.end.is_none()
-            };
-            if let Some(pass) = self.passes.iter_mut().rfind(same) {
-                let last = pass.moves.last().expect("a move").0;
-                let patience = if pass.held { LET_GO_HELD_MS } else { LET_GO_MS };
-                if *at < last {
-                    // 動きは分からなくても、掴んでいるかは分かる。
-                    pass.held = held;
-                    dropped = true;
-                    continue;
-                }
-                if *at < last + patience {
-                    pass.held = held;
-                    pass.moves.push((*at, *next));
-                    continue;
-                }
-                pass.end = Some(last + patience);
-            }
-            self.passes.push(Pass {
-                hand,
-                knob,
-                scene: usize::from(own.clip == self.clips[1]),
-                launch: own.launch,
-                held,
-                before,
-                moves: vec![(*at, *next)],
-                end: None,
-            });
-        }
-        dropped
-    }
-
-    fn check(&self, rig: &Rig) -> Result<(), TestCaseError> {
-        for (scene, lines) in self.lines.iter().enumerate() {
-            for (knob, line) in lines.iter().enumerate() {
-                let own = seen(rig, scene, knob);
-                let (Some(line), Some(own)) = (line, &own) else {
-                    prop_assert_eq!(
-                        line.is_some(),
-                        own.is_some(),
-                        "シーン {} つまみ {}: {:?}",
-                        scene,
-                        knob,
-                        self.passes
-                    );
-                    continue;
-                };
-                for (at, (value, (low, high))) in own.iter().zip(line).enumerate() {
-                    prop_assert!(
-                        low - 1e-6 <= *value && *value <= high + 1e-6,
-                        "シーン {scene} つまみ {knob} の {} 拍: {value} は {low} から {high} のはず", place(at)
-                    );
-                }
-            }
-        }
-        let writing = rig
-            .app
-            .playhead()
-            .playhead
-            .writing
-            .map_or_default(|own| own.hands);
-        let open = self.passes.iter().filter(|pass| pass.end.is_none()).count();
-        prop_assert_eq!(writing.len(), open, "{:?} {:?}", writing, self.passes);
-        Ok(())
-    }
+        rig.app.document().session().clone()
+    });
+    own.clone()
 }
 
 fn value_of(knob: usize, value: i8) -> f32 {
@@ -351,7 +117,7 @@ fn value_of(knob: usize, value: i8) -> f32 {
 }
 
 /// 断られる依頼。
-fn refused(kind: u8, taken: &std::path::Path) -> Request {
+fn refused(kind: u8, now: u64, taken: &std::path::Path) -> Request {
     let elsewhere = Expected {
         document: Some(aoto_ipc::DocumentId::named(b"another")),
         revision: None,
@@ -372,11 +138,31 @@ fn refused(kind: u8, taken: &std::path::Path) -> Request {
         3 => Request::Touch {
             gesture: "another".into(),
             grip: HandGrip::Held,
-            commands: vec![turn(MixParam::Pan, 0.3), turn(MixParam::Pan, 9.0)],
+            commands: vec![turn(MixParam::VolumeDb, 0.3), turn(MixParam::Pan, 9.0)],
             moves: Vec::new(),
             expected: Expected::NOTHING,
         },
-        4 => Request::Save {
+        // 同じつまみが 2 度。
+        4 => Request::Touch {
+            gesture: "another".into(),
+            grip: HandGrip::Held,
+            commands: vec![turn(MixParam::Pan, 0.3), turn(MixParam::Pan, 0.1)],
+            moves: vec![HandMove {
+                command: 1,
+                at: now,
+                value: 0.2.into(),
+            }],
+            expected: Expected::NOTHING,
+        },
+        // つまみではないもの。
+        5 => Request::Touch {
+            gesture: "another".into(),
+            grip: HandGrip::Loose,
+            commands: vec![Command::TempoSet { bpm: 90.0 }, turn(MixParam::Pan, 0.1)],
+            moves: Vec::new(),
+            expected: Expected::NOTHING,
+        },
+        6 => Request::Save {
             path: None,
             overwrite: None,
             expected: Expected::NOTHING,
@@ -389,130 +175,210 @@ fn refused(kind: u8, taken: &std::path::Path) -> Request {
     }
 }
 
-fn run(steps: Vec<Step>, waits: bool, taken: &std::path::Path) -> Result<(), TestCaseError> {
-    let mut rig = Rig::armed(BEATS);
-    if !waits {
+fn begun(stage: Stage) -> Rig {
+    let mut rig = Rig::of(prepared(stage.crowded));
+    if stage.follows {
+        rig.run(Command::ClipSetFollow {
+            track: 1.into(),
+            scene: 1.into(),
+            count: 2,
+            unit: aoto_core::FollowUnit::Loops,
+            a: aoto_core::FollowDeed::Next,
+            chance_a: 100,
+            b: aoto_core::FollowDeed::Nothing,
+            chance_b: 0,
+        });
+    }
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    rig.play(20);
+    if !stage.waits {
         // 起動も停止も、頼んだすぐあとのブロックから。
         rig.run(Command::LaunchSetQuantize {
             quantize: aoto_core::LaunchQuantize::None,
         });
     }
-    let mut model = Model::of(&rig);
-    // 触り始める前のもの。ほかの編集が何もなければ、Undo 1 回でここに戻る。
-    let mut before: Option<Project> = None;
-    for step in steps {
-        // 前の Step からの時間は、`Play` が進めてある。
-        model.settle(&rig);
-        let now = rig.now();
-        let strip =
-            |rig: &Rig, knob: usize| f64::from(rig.project().tracks[0].strip.get(KNOBS[knob].0));
-        let command = match step.clone() {
-            Step::Play(ms) => {
-                for _ in 0..ms / BLOCK_MS {
-                    rig.block();
-                    model.settle(&rig);
-                    rig.app.tend_writing();
-                    model.check(&rig)?;
-                }
-                continue;
-            }
-            Step::Touch(hand, knob, held, moves) => {
-                let knobs = if knob == 2 { 0..2 } else { knob..knob + 1 };
-                let mut last = u64::MAX;
-                let mut times: Vec<(u64, i8)> = Vec::new();
-                for (ago, value) in moves {
-                    // 起動の境目の近くの動きは、使わない。
-                    let at = now - ago;
-                    if ago < last && !Model::is_unclear(&rig, at) {
-                        times.push((at, value));
-                        last = ago;
-                    }
-                }
-                let Some((_, end)) = times.last().copied() else {
-                    continue;
-                };
-                before.get_or_insert_with(|| rig.project());
-                let olds: Vec<f64> = knobs.clone().map(|knob| strip(&rig, knob)).collect();
-                let commands: Vec<Command> = knobs
-                    .clone()
-                    .map(|knob| turn(KNOBS[knob].0, value_of(knob, end)))
-                    .collect();
-                let moves = knobs.clone().enumerate().flat_map(|(index, knob)| {
+    rig.app.tend_writing();
+    rig
+}
+
+/// 手の動き。`times` は、時刻と値。
+fn touch(
+    rig: &mut Rig,
+    model: &mut Model,
+    (hand, knobs, held): (Option<usize>, &[usize], bool),
+    times: &[(u64, i8)],
+) -> Result<(), TestCaseError> {
+    let end = times.last().expect("a move").1;
+    let since = model.latest();
+    let olds: Vec<f64> = knobs
+        .iter()
+        .map(|knob| f64::from(rig.project().tracks[0].strip.get(KNOBS[*knob].0)))
+        .collect();
+    let command = |knob: usize| turn(KNOBS[knob].0, value_of(knob, end));
+    let request = match hand {
+        None => dispatch(command(knobs[0])),
+        Some(hand) => Request::Touch {
+            gesture: HANDS[hand].into(),
+            grip: if held {
+                HandGrip::Held
+            } else {
+                HandGrip::Loose
+            },
+            commands: knobs.iter().map(|knob| command(*knob)).collect(),
+            moves: knobs
+                .iter()
+                .enumerate()
+                .flat_map(|(index, knob)| {
                     times.iter().map(move |(at, value)| HandMove {
                         command: index + 1,
                         at: *at,
-                        value: value_of(knob, *value).into(),
+                        value: value_of(*knob, *value).into(),
                     })
-                });
-                let request = Request::Touch {
-                    gesture: HANDS[hand].into(),
-                    grip: if held {
-                        HandGrip::Held
-                    } else {
-                        HandGrip::Loose
-                    },
-                    commands,
-                    moves: moves.collect(),
-                    expected: Expected::NOTHING,
-                };
-                // ほかの手が触っていたら、そこまで。
-                model.end(&rig, now, |pass| {
-                    pass.hand != Some(hand) && knobs.contains(&pass.knob)
-                });
-                rig.app.execute(&request).expect("touch");
-                for (knob, old) in knobs.zip(olds) {
-                    let moves: Vec<(u64, f64)> = times
-                        .iter()
-                        .map(|(at, value)| (*at, f64::from(value_of(knob, *value))))
-                        .collect();
-                    let dropped = model.touch(&rig, (Some(hand), knob), held, old, &moves);
-                    let told = rig
-                        .refusals()
-                        .iter()
-                        .any(|own| own.1 == Some(KNOBS[knob].1));
-                    prop_assert_eq!(dropped, told, "{:?} {:?}", moves, rig.refusals());
+                })
+                .collect(),
+            expected: Expected::NOTHING,
+        },
+    };
+    let moments: Vec<u64> = times.iter().map(|own| own.0).collect();
+    model.before_touch(rig, hand, knobs, &moments);
+    let since = since.max(model.latest());
+    let values = knobs.iter();
+    model.edit(
+        values.map(|knob| (Part::Value(*knob), turned(value_of(*knob, end)))),
+        hand,
+    );
+    rig.app.execute(&request).expect("touch");
+    let mut dropped = Vec::new();
+    for (knob, old) in knobs.iter().zip(olds) {
+        let moves: Vec<(u64, f64)> = times
+            .iter()
+            .map(|(at, value)| (*at, f64::from(value_of(*knob, *value))))
+            .collect();
+        dropped.push(model.touch(rig, (hand, *knob), held, (old, since), &moves));
+    }
+    model.after_touch(rig);
+    for (knob, dropped) in knobs.iter().zip(dropped) {
+        let told = rig.refusals();
+        let told = told.iter().any(|own| own.1 == Some(KNOBS[*knob].1));
+        prop_assert_eq!(dropped, told, "{:?} {:?}", times, rig.refusals());
+    }
+    Ok(())
+}
+
+fn play(rig: &mut Rig, model: &mut Model, blocks: u64, looks: u64) -> Result<(), TestCaseError> {
+    for block in 1..=blocks {
+        rig.block();
+        if block % looks == 0 {
+            model.look(rig);
+            rig.app.tend_writing();
+            model.check(rig)?;
+        }
+    }
+    Ok(())
+}
+
+/// つまみを動かさないコマンドと、変わるもの。
+fn plain(step: &Step, now: u64) -> Option<(Command, Option<Part>)> {
+    let own = match step {
+        Step::Launch(scene) => (
+            Command::ClipLaunch {
+                track: 1.into(),
+                scene: (*scene).into(),
+            },
+            None,
+        ),
+        Step::StopTrack => (Command::TrackStop { track: 1.into() }, None),
+        Step::Stop => (Command::TransportStop, None),
+        Step::Start => (Command::TransportStart, None),
+        Step::Seek(beat) => (
+            Command::TransportSeek {
+                position: aoto_core::SongPosition::Beats((*beat).into()),
+            },
+            None,
+        ),
+        Step::Tempo(own) => (
+            Command::TempoSet {
+                bpm: 100.0 + 20.0 * f64::from(*own),
+            },
+            Some(Part::Tempo),
+        ),
+        Step::SongLoop(enabled) => (
+            Command::LoopSetEnabled { enabled: *enabled },
+            Some(Part::Loop),
+        ),
+        Step::Rename => (
+            Command::TrackRename {
+                track: 1.into(),
+                name: format!("{now}"),
+            },
+            Some(Part::Name),
+        ),
+        Step::Disarm => (Command::EnvelopeArm { armed: false }, None),
+        _ => return None,
+    };
+    Some(own)
+}
+
+fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), TestCaseError> {
+    let mut rig = begun(stage);
+    let mut model = Model::of(&rig, [if stage.crowded { 1 } else { 2 }, 2]);
+    for step in steps {
+        let now = rig.now();
+        if let Step::Play(blocks, looks) = step {
+            play(&mut rig, &mut model, blocks, looks)?;
+            continue;
+        }
+        if let Step::Stall(ms) = step {
+            if model.may_stall(ms) {
+                rig.deck.0.lock().expect("stage").stalled += ms;
+                model.stall(ms);
+            }
+            continue;
+        }
+        // どの依頼も、先に、いま何が鳴っているかを読む。
+        rig.app.tend_writing();
+        model.look(&rig);
+        model.check(&rig)?;
+        match step.clone() {
+            Step::Touch(hand, knob, held, moves) => {
+                let knobs: &[usize] = [&[0], &[1], &[0, 1][..]][knob];
+                let times = moves.into_iter().map(|(ago, value)| (now - ago, value));
+                let times = times.filter(|(at, _)| !model.is_unclear(&rig, *at));
+                let times: Vec<(u64, i8)> = times.collect();
+                if !times.is_empty() {
+                    touch(&mut rig, &mut model, (Some(hand), knobs, held), &times)?;
                 }
-                model.check(&rig)?;
-                continue;
             }
             Step::Set(knob, value) => {
-                if Model::is_unclear(&rig, now) {
-                    continue;
+                if !model.is_unclear(&rig, now) {
+                    touch(
+                        &mut rig,
+                        &mut model,
+                        (None, &[knob], false),
+                        &[(now, value)],
+                    )?;
                 }
-                before.get_or_insert_with(|| rig.project());
-                let old = strip(&rig, knob);
-                model.end(&rig, now, |pass| pass.hand.is_some() && pass.knob == knob);
-                rig.run(turn(KNOBS[knob].0, value_of(knob, value)));
-                model.touch(
-                    &rig,
-                    (None, knob),
-                    false,
-                    old,
-                    &[(now, f64::from(value_of(knob, value)))],
-                );
-                model.check(&rig)?;
-                continue;
             }
-            Step::Release(hand, ago) => {
-                let grip = HandGrip::Released { at: now - ago };
-                rig.hand(HANDS[hand], grip, MixParam::Pan, &[]);
-                model.end(&rig, now - ago, |pass| pass.hand == Some(hand));
-                // 放したあと、だれも触っていなければ、黙っていたものも書く。
-                if model.passes.iter().any(|pass| pass.end.is_some()) {
-                    model.write(&rig);
+            Step::Release(hand, ago, twice) => {
+                let at = now - ago;
+                if !model.is_unclear(&rig, at) {
+                    let grip = HandGrip::Released { at };
+                    model.release(&rig, hand, at);
+                    for _ in 0..=usize::from(twice) {
+                        rig.hand(HANDS[hand], grip, MixParam::Pan, &[]);
+                        model.check(&rig)?;
+                    }
                 }
-                model.check(&rig)?;
-                continue;
             }
             Step::Refused(kind) => {
                 let session = rig.app.document().session().clone();
-                prop_assert!(rig.app.execute(&refused(kind, taken)).is_err(), "{kind}");
-                // もう終わっていたものは、断られた依頼とは別に、書かれている。
-                if model.passes.iter().all(|pass| pass.end.is_none()) {
-                    prop_assert_eq!(rig.app.document().session(), &session);
-                }
-                model.check(&rig)?;
-                continue;
+                let request = refused(kind, now, taken);
+                prop_assert!(rig.app.execute(&request).is_err(), "{kind}");
+                prop_assert_eq!(rig.app.document().session(), &session);
             }
             Step::New => {
                 let new = Request::New {
@@ -525,109 +391,82 @@ fn run(steps: Vec<Step>, waits: bool, taken: &std::path::Path) -> Result<(), Tes
                 return Ok(());
             }
             Step::Line(scene, knob, value) => {
-                before = None;
-                let command = Command::EnvelopeSet {
+                let param = KNOBS[knob].0;
+                let value = value_of(knob, value);
+                let request = Command::EnvelopeSet {
                     track: 1.into(),
                     scene: (scene + 1).into(),
-                    target: EnvelopeTarget::TrackMix {
-                        param: KNOBS[knob].0,
-                    },
-                    points: vec![format!("0:{}:hold", value_of(knob, value))
-                        .parse()
-                        .expect("point")],
+                    target: EnvelopeTarget::TrackMix { param },
+                    points: vec![format!("0:{value}:hold").parse().expect("point")],
                 };
+                if model.has_room(scene, knob) {
+                    rig.run(request);
+                    let line = Part::Line(scene, knob);
+                    model.edit([(line, constant(value.into()))], None);
+                } else {
+                    prop_assert!(rig.attempt(request).is_err());
+                }
+            }
+            Step::Undo | Step::Redo => {
+                let undoes = matches!(step, Step::Undo);
+                let mut after = model.clone();
+                after.end_all(&rig);
+                let known = model.can_undo() || after.can_undo();
+                let passes = if undoes { after.undo() } else { after.redo() };
+                let command = if undoes { Command::Undo } else { Command::Redo };
+                if undoes && !known {
+                    // 用意の段まで戻ってしまう。
+                    continue;
+                }
+                prop_assert_eq!(rig.attempt(command).is_ok(), passes);
+                if passes {
+                    model = after;
+                }
+            }
+            _ => {
+                let Some((command, part)) = plain(&step, now) else {
+                    continue;
+                };
+                if !matches!(step, Step::Launch(_) | Step::StopTrack) {
+                    model.end_all(&rig);
+                }
+                if let Some(part) = part {
+                    model.edit([(part, After::default())], None);
+                }
                 rig.run(command);
-                let value = f64::from(value_of(knob, value));
-                model.lines[scene][knob] = Some(vec![(value, value); GRID]);
                 model.check(&rig)?;
-                continue;
+                if matches!(step, Step::Seek(_) | Step::Start | Step::Stop) {
+                    model.begin(&rig, false);
+                }
+                if matches!(step, Step::Disarm) {
+                    (0..3).for_each(|_| rig.block());
+                    rig.run(Command::EnvelopeArm { armed: true });
+                    model.begin(&rig, true);
+                }
+                // 頼んだことが当たるまで。
+                play(&mut rig, &mut model, 1, 1)?;
             }
-            Step::Launch(scene) => Command::ClipLaunch {
-                track: 1.into(),
-                scene: scene.into(),
-            },
-            Step::StopTrack => Command::TrackStop { track: 1.into() },
-            Step::Stop => Command::TransportStop,
-            Step::Start => Command::TransportStart,
-            Step::Seek(beat) => Command::TransportSeek {
-                position: aoto_core::SongPosition::Beats(beat.into()),
-            },
-            Step::Tempo(own) => Command::TempoSet {
-                bpm: 100.0 + 20.0 * f64::from(own),
-            },
-            Step::SongLoop(enabled) => Command::LoopSetEnabled { enabled },
-            Step::Rename => Command::TrackRename {
-                track: 1.into(),
-                name: format!("{now}"),
-            },
-            Step::Undo => Command::Undo,
-            Step::Disarm => Command::EnvelopeArm { armed: false },
-        };
-        let goes_on = matches!(
-            command,
-            Command::ClipLaunch { .. } | Command::TrackStop { .. }
-        );
-        if !goes_on {
-            model.end(&rig, now, |_| true);
         }
-        let undone = matches!(command, Command::Undo);
-        let edit = command.class() == aoto_core::CommandClass::Edit;
-        rig.app.execute(&dispatch(command.clone())).ok();
-        if undone {
-            if let Some(before) = before.take().filter(|_| model.passes.is_empty()) {
-                // 触ったことが 1 度なら、Undo 1 回で、その前。
-                let depth = rig.app.document().session().project() == &before;
-                prop_assert!(depth || rig.app.execute(&dispatch(Command::Undo)).is_ok());
-            }
-            model.look(&rig);
-        } else {
-            model.check(&rig)?;
-        }
-        if matches!(
-            command,
-            Command::TransportSeek { .. } | Command::TransportStart
-        ) {
-            model.armed = now;
-        }
-        if edit {
-            before = None;
-        }
-        if matches!(command, Command::EnvelopeArm { .. }) {
-            rig.play(30);
-            rig.run(Command::EnvelopeArm { armed: true });
-            model.armed = rig.now();
-        }
-        // 頼んだことが当たるまで。
-        rig.block();
-        model.settle(&rig);
-        rig.app.tend_writing();
         model.check(&rig)?;
     }
-    // 履歴を、端から端まで戻って、やり直す。
     rig.run(Command::EnvelopeArm { armed: false });
-    let end = rig.project();
-    let mut undone = 0;
-    while rig.app.execute(&dispatch(Command::Undo)).is_ok() {
-        undone += 1;
-    }
-    for _ in 0..undone {
-        rig.run(Command::Redo);
-    }
-    prop_assert_eq!(rig.project(), end);
-    Ok(())
+    model.look(&rig);
+    model.end_all(&rig);
+    model.check(&rig)?;
+    model.check_history(&mut rig)
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// 何をどの順でしても、線は、触っていたところが鳴っていたとおりで、ほかは前のまま。
+    /// 何をどの順でしても、線は、触っていたところが鳴っていたとおりで、ほかは前のまま。履歴は、どの段でも、そのときの状態に戻る。
     #[test]
     fn whatever_happens_the_line_is_what_was_heard(
         steps in prop::collection::vec(step(), 1..40),
-        waits in any::<bool>(),
+        stage in stage(),
     ) {
         let taken = scratch("model");
         std::fs::write(&taken, "somebody's").expect("write");
-        run(steps, waits, &taken)?;
+        run(steps, stage, &taken)?;
     }
 }

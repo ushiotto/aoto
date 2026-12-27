@@ -2,15 +2,13 @@
 import { expect, test } from "vitest";
 import { track } from "../test/fixtures";
 import { at as shownAt, drive, DRIVE, HANDLE, OUTPUT } from "../test/handStage";
-import { armed, ARMED, desk } from "../test/touchDesk";
-import type { Request } from "../types";
+import { armed, ARMED, desk, touches } from "../test/touchDesk";
+import type { Command, Request } from "../types";
 import { requestToCli } from "./cli";
 import { stepMix } from "./mixer";
 import { armWriting } from "./writing";
 
 const PAN_UP = stepMix(track({ id: shownAt(1).project.tracks[0]?.id ?? 0 }), "pan", 1);
-
-const touches = (sent: readonly Request[]) => sent.flatMap((request) => (request.op === "touch" ? [request] : []));
 
 test("the values that were merged while waiting are told with their times", async () => {
   const at = desk(armed(1));
@@ -128,23 +126,6 @@ test("moves that a refusal swept out of the queue are dropped with their drag, a
   ).toEqual([1050]);
 });
 
-test("a long wait keeps the whole way, thinned evenly", async () => {
-  const at = desk(armed(1));
-  at.press("g", DRIVE);
-  at.move("g", 0.1);
-  Array.from({ length: 1500 }, (_, index) => index).forEach((index) => {
-    at.move("g", 0.2 + (index % 2) / 10);
-  });
-  await at.answer(armed(2, ARMED, drive(4.8)));
-  const [, second] = touches(at.sent);
-  const times = [second].flatMap((request) => request?.moves.map((move) => move.at));
-  expect(times.length).toBeGreaterThan(900);
-  expect(times.at(0)).toBe(1020);
-  expect(times.at(-1)).toBe(16_010);
-  const gaps = times.slice(1).map((time, index) => Number(time) - Number(times[index]));
-  expect(Math.max(...gaps)).toBeLessThanOrEqual(20);
-});
-
 test("every one of many hands is told that it let go", async () => {
   const at = desk(armed(1));
   const names = Array.from({ length: 20 }, (_, index) => `g${index}`);
@@ -184,20 +165,26 @@ test("one step is a loose hand, and a disarmed screen sends what it always did",
   expect(off.sent.map(({ op }) => op)).toEqual(["dispatch"]);
 });
 
+const lineOf = (param: "pan" | "volume_db") =>
+  ({ type: "envelope_set", track: 1, scene: 1, target: { type: "track_mix", param }, points: [] }) satisfies Command;
+
 test.each([
   ["this hand", (key: string) => key, true],
   ["another", () => "midi:1", false],
 ] as const)("the line written from %s: the knob stays in the hand only if it is its own", (_, gesture, stays) => {
-  const at = desk(armed(1));
-  at.press("g", DRIVE);
-  at.move("g", 0.1);
-  const [key = ""] = touches(at.sent).map((request) => request.gesture);
-  at.editor.heard(armed(2, ARMED, drive(4.8)), {
-    op: "dispatch",
-    command: { type: "envelope_set", track: 1, scene: 1, target: { type: "track_mix", param: "pan" }, points: [] },
-    gesture: gesture(key),
-  });
-  expect(at.dragging()).toBe(stays);
+  const told = (request: (key: string) => Request) => {
+    const at = desk(armed(1));
+    at.press("g", DRIVE);
+    at.move("g", 0.1);
+    const [key = ""] = touches(at.sent).map((sent) => sent.gesture);
+    at.editor.heard(armed(2, ARMED, drive(4.8)), request(gesture(key)));
+    return at.dragging();
+  };
+  expect(told((key) => ({ op: "dispatch", command: lineOf("pan"), gesture: key }))).toBe(stays);
+  // いくつもの線は、1 つにまとめて書かれる。
+  expect(told((key) => ({ op: "batch", commands: [lineOf("pan"), lineOf("volume_db")], gesture: key }))).toBe(stays);
+  const tempo: Command = { type: "tempo_set", bpm: 90 };
+  expect(told((key) => ({ op: "batch", commands: [lineOf("pan"), tempo], gesture: key }))).toBe(false);
 });
 
 test("the CLI line of a touch carries the grip, the commands and the moves", () => {

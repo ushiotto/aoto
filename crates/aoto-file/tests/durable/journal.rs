@@ -39,7 +39,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
             live.dispatch_with(command, None, gesture.as_deref())
         }
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
-        Entry::Draw { command, since } => live.draw(command, *since),
+        Entry::Draw { lines } => live.draw(lines),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -48,16 +48,16 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
 /// デモの 1 つめのクリップに、パンの線を書く。
 fn drawn(since: u64, value: u8) -> Entry {
     let since = serde_json::from_value(since.into()).expect("a position");
-    Entry::Draw {
-        command: Command::EnvelopeSet {
-            track: 1.into(),
-            scene: 1.into(),
-            target: aoto_core::EnvelopeTarget::TrackMix {
-                param: aoto_core::MixParam::Pan,
-            },
-            points: vec![format!("0:0.{value}").parse().expect("point")],
+    let command = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: aoto_core::EnvelopeTarget::TrackMix {
+            param: aoto_core::MixParam::Pan,
         },
-        since,
+        points: vec![format!("0:0.{value}").parse().expect("point")],
+    };
+    Entry::Draw {
+        lines: vec![aoto_core::Drawn { command, since }],
     }
 }
 
@@ -92,7 +92,7 @@ proptest! {
                 Entry::Batch { commands, gesture } => {
                     live.transact(commands, None, gesture.as_deref()).is_ok()
                 }
-                Entry::Draw { command, since } => live.draw(command, *since).is_ok(),
+                Entry::Draw { lines } => live.draw(lines).is_ok(),
             };
             if passed {
                 journal.append(&Disk, entry).expect("append");

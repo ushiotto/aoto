@@ -923,6 +923,7 @@ fn to_text(script: &Script) -> String {
                 count_in_left: None,
                 at_ms: 0,
                 unix_ms: 0,
+                grain_ms: 0,
                 pending: false,
                 launches: engine.launches().report(),
             }

@@ -380,7 +380,7 @@ enum Action {
     /// ふつうの device-set-param などは、いま動かした loose と同じ
     Touch {
         grip: HandGrip,
-        /// 動かすコマンドの JSON の配列。省くと、放したことだけを伝える
+        /// 動かすコマンドの JSON の配列。つまみを動かすコマンドだけで、同じつまみは 1 度だけ。省くと、放したことだけを伝える
         #[arg(default_value = "[]")]
         commands: String,
         /// 途中の動きの JSON の配列: コマンドの番号 (1 始まり)、動かした時刻、値。省くと、いま動いたことになる

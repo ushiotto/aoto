@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Automated, ClipId, Command, CommandError, Generation, Hand, Position, Revision, Session,
+    Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Position, Revision, Session,
 };
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
@@ -181,11 +181,10 @@ impl Document {
     /// [`Session::draw`] が失敗したとき。その場合は何も変わらない。
     pub(crate) fn draw(
         &mut self,
-        command: &Command,
-        since: Position,
+        lines: &[Drawn],
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run = |session: &mut Session| session.draw(command, since);
+        let run = |session: &mut Session| session.draw(lines);
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }

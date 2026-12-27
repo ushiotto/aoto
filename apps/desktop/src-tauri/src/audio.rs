@@ -216,6 +216,8 @@ pub struct Link {
     progress: Board,
     /// 左を出すチャンネルの、フレームの中での位置 ([`ChannelPair::offset`])。右は、その次。
     left: AtomicU16,
+    /// 最後のコールバックのフレーム数。
+    block: AtomicU32,
     /// 制御側が、止めるよう頼んだ。
     asked_to_stop: AtomicBool,
     /// コールバックが、持っていたものを返した: もう鳴らさず、位置も書かない。
@@ -232,6 +234,7 @@ impl Link {
             start: start.copied(),
             progress: Board::default(),
             left: AtomicU16::new(pair.offset()),
+            block: AtomicU32::new(0),
             asked_to_stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         }
@@ -242,6 +245,12 @@ impl Link {
     #[must_use]
     pub fn progress(&self) -> Option<Progress> {
         self.progress.read().as_ref().map(Progress::from_words)
+    }
+
+    /// 最後のコールバックのフレーム数: 位置は、この粒でしか進まない。まだ 1 度も呼ばれていなければ 0。
+    #[must_use]
+    pub fn block_frames(&self) -> u32 {
+        self.block.load(Ordering::Relaxed)
     }
 
     /// 左右を出す組を替える (制御側)。流れは止めない: 次のコールバックが、頭から新しい組に書く。
@@ -587,6 +596,8 @@ impl Renderer {
         };
         let channels = self.channels;
         let left = usize::from(self.link.left.load(Ordering::Relaxed));
+        let whole = u32::try_from(data.len() / channels).unwrap_or(u32::MAX);
+        self.link.block.store(whole, Ordering::Relaxed);
         let plan = core.receiver.latest();
         core.tap.obey(&mut core.engine);
         core.tap.mind();

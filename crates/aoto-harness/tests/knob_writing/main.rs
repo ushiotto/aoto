@@ -5,7 +5,9 @@
 
 #![cfg(test)]
 
+mod again;
 mod cases;
+mod expected;
 mod found;
 mod model;
 mod rig;

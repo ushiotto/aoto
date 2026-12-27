@@ -103,7 +103,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     const from = last;
     if (from === null) return;
     const ended = touches.released(hand.drag?.grip, now());
-    tellAll(ended, (build) => operate(hand.seen ?? from.view, build, from.show));
+    tellAll(ended, (build) => operate(hand.seen ?? from.view, build, from.show), touches.reached);
   };
 
   /** つまみの値ではない操作を送る。 */
@@ -111,6 +111,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     const delivery = await outbox.send(view, build);
     apply({ kind: "delivered", edit: null, delivery });
     show(delivery);
+    return delivery;
   };
 
   /** つまみの値を決める操作。見ていた音がもう無ければ送らず、することが無ければ (端)、何も言わない。 */

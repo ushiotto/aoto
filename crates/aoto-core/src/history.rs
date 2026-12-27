@@ -55,9 +55,9 @@
 //!
 //! # つまみの動きを書いた線 ([`Grouping::Since`])
 //!
-//! つまみの動きを書いた線は、触り始めた位置からあとの、つまみの書き換えと合わせて、1 段にする: 1 度触ったことは、合言葉があっても
-//! なくても、Undo 1 回で触る前に戻る。手が重なっていたら、重なっていたぶんは、すべて同じ段になる (先に書いた線も)。
-//! あいだに、つまみではない編集 (ほかの人が線を直した、など) があれば、まとめるのは、そのあとのぶんだけ。
+//! つまみの動きを書いた線は、触り始めた位置からあとの、**そのつまみの**書き換えと合わせて、1 段にする: 1 度触ったことは、合言葉が
+//! あってもなくても、あいだにほかの手やだれかの線の書き換えがはさまっていても、Undo 1 回で、値も線も触る前に戻る。はさまっていた
+//! ものは、自分の段のまま、その前に残る (値の書き換えと、ほかのつまみや線の書き換えは、どちらを先にしても同じ結果になる)。
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -1914,12 +1914,10 @@ impl Entry {
         merged.filter(|_| mine.is_empty())
     }
 
-    /// 手がしたことだけか: つまみの書き換えと、その動きを書いた線。線だけの段は、だれかが線を直したもの。
-    fn is_by_hand(&self) -> bool {
-        let line = |own: &Change| matches!(own, Change::Envelope { .. });
-        let mut turns = self.changes.iter().filter(|own| !line(own));
-        turns.clone().next().is_some()
-            && turns.all(|own| dials(std::slice::from_ref(own)).is_some())
+    /// つまみの値と、線の書き換えだけか。
+    fn is_of_dials(&self) -> bool {
+        let mut changes = self.changes.iter();
+        changes.all(|own| matches!(own, Change::Envelope { .. }) || dial_of(own).is_some())
     }
 }
 
@@ -1931,6 +1929,24 @@ enum Dial {
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
     Master,
+}
+
+impl Dial {
+    /// `target` の、つまみの値。
+    const fn value_of(track: TrackId, target: Automated) -> Self {
+        match target {
+            Automated::DeviceParam { device, param } => Self::Param(device, param),
+            Automated::TrackMix { param } => Self::Strip(track, param),
+            Automated::SendLevel { to } => Self::Send(track, to),
+        }
+    }
+}
+
+/// `change` が、つまみ 1 つの書き換えなら、そのつまみ。
+fn dial_of(change: &Change) -> Option<Dial> {
+    dials(std::slice::from_ref(change))?
+        .first()
+        .map(|own| own.0)
 }
 
 /// `changes` が、互いに違うつまみの書き換えだけなら、つまみと、その変更。
@@ -1968,14 +1984,12 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
     Some(found)
 }
 
-/// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。線の書き換えは、当てる順のまま残す (値の書き換えとは、
-/// どちらが先でも同じ)。
+/// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。
 fn condensed(changes: impl IntoIterator<Item = Change>) -> Vec<Change> {
     let mut kept: Vec<Change> = Vec::new();
     for change in changes {
         let joined = kept.iter_mut().rev().find_map(|own| {
-            let turned = !matches!(change, Change::Envelope { .. });
-            let joined = own.followed_by(&change).filter(|_| turned)?;
+            let joined = own.followed_by(&change)?;
             Some((own, joined))
         });
         match joined {
@@ -1991,8 +2005,8 @@ fn condensed(changes: impl IntoIterator<Item = Change>) -> Vec<Change> {
 pub(crate) enum Grouping<'a> {
     /// 合言葉 ([`crate::history`] の「ジェスチャー」)。
     Gesture(Option<&'a str>),
-    /// この位置よりあとの、手がしたことと 1 段にする。
-    Since(Position),
+    /// どのつまみも、その位置よりあとの書き換えと、合わせて 1 段にする。
+    Since(&'a [(TrackId, Automated, Position)]),
 }
 
 /// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
@@ -2145,8 +2159,10 @@ impl History {
             .sum::<usize>();
         let gesture = match grouping {
             Grouping::Gesture(gesture) => gesture,
-            Grouping::Since(since) => {
-                changes = self.gathered(since, changes);
+            Grouping::Since(turned) => {
+                let mut own = self.gathered(turned);
+                own.append(&mut changes);
+                changes = own;
                 None
             }
         };
@@ -2174,14 +2190,35 @@ impl History {
         }
     }
 
-    /// `since` よりあとの、手がしたことだけの段を取り出して、`changes` の前に並べたもの。
-    fn gathered(&mut self, since: Position, changes: Vec<Change>) -> Vec<Change> {
+    /// つまみ `turned` の、それぞれの位置よりあとの書き換えだけを、段から取り出して、まとめたもの。ほかの書き換えは、その段に残る。
+    /// つまみと線の書き換えではない段があれば、そこまで: その前のものは、順を替えられない。
+    fn gathered(&mut self, turned: &[(TrackId, Automated, Position)]) -> Vec<Change> {
+        let turned: Vec<(Dial, u64)> = turned
+            .iter()
+            .map(|(track, target, since)| (Dial::value_of(*track, *target), since.0))
+            .collect();
+        let since = turned.iter().map(|own| own.1).min().unwrap_or(u64::MAX);
         let own = self.undo.iter().rev();
-        let own = own.take_while(|own| own.position.0 > since.0 && own.is_by_hand());
+        let own = own.take_while(|own| own.position.0 > since && own.is_of_dials());
         let from = self.undo.len() - own.count();
-        let own = self.undo.split_off(from);
-        self.bytes -= own.iter().map(Entry::bytes).sum::<usize>();
-        condensed(own.into_iter().flat_map(|own| own.changes).chain(changes))
+        let mut found = Vec::new();
+        for mut entry in self.undo.split_off(from) {
+            self.bytes -= entry.bytes();
+            let at = entry.position.0;
+            let is_own = |change: &Change| {
+                let dial = dial_of(change);
+                let mut turned = turned.iter();
+                turned.any(|(own, since)| Some(*own) == dial && at > *since)
+            };
+            let (taken, rest) = entry.changes.into_iter().partition(is_own);
+            found.extend::<Vec<Change>>(taken);
+            entry.changes = rest;
+            if !entry.changes.is_empty() {
+                self.bytes += entry.bytes();
+                self.undo.push_back(entry);
+            }
+        }
+        condensed(found)
     }
 
     /// 続いているジェスチャーを終える。終えたジェスチャーの合言葉を返す ([`History::resume_gesture`] で元に戻せる)。

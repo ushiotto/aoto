@@ -191,7 +191,7 @@ fn the_next_launch_ends_the_pass_at_the_boundary() {
     });
     rig.play(100);
     assert!(rig.at(PAN, 2.1).is_none(), "起動の予約では、終わらない");
-    rig.play(1_000); // 小節の頭で移る
+    rig.play(1_000 + LATE_MS); // 小節の頭で移る
     assert!(close(rig.at(PAN, 1.5), 0.0));
     assert!(close(rig.at(PAN, 3.95), 0.5));
     let project = rig.project();
@@ -336,25 +336,35 @@ fn another_hand_on_the_same_knob_ends_the_first() {
     assert!(close(rig.at(PAN, 0.2), 0.5) && close(rig.at(PAN, 0.6), 0.0));
 }
 
+/// 黙った手は、ほかの手が掴んでいても、終わったら書く。掴んでいる手の見ていた revision は、そのまま通る。
 #[test]
-fn a_loose_hand_waits_for_a_held_one() {
+fn a_loose_hand_is_written_while_another_still_holds() {
     let mut rig = Rig::armed(4.0);
     let view = rig.turn_now("a", 0.5);
     let now = rig.now();
-    rig.hand("midi", HandGrip::Loose, MixParam::VolumeDb, &[(now, -6.0)]);
-    let revision = rig.play(LET_GO_MS + 200);
-    assert!(
-        revision.is_empty(),
-        "掴んでいる手の見ている revision を進めない"
+    let view = Expected::seen(
+        view.document,
+        rig.hand("midi", HandGrip::Loose, MixParam::VolumeDb, &[(now, -6.0)])
+            .revision,
     );
-    assert!(view.playhead.writing.is_some());
-    rig.release("a");
-    rig.play(50);
+    assert_eq!(rig.play(LET_GO_MS + 100).len(), 1);
     assert!(close(rig.at(VOLUME, 1.0), -6.0));
     assert!(
         close(rig.at(VOLUME, 1.95), 0.0),
         "放したことになったところまで"
     );
+    assert_eq!(rig.hands(), 1);
+    let touch = Request::Touch {
+        gesture: "a".into(),
+        grip: HandGrip::Held,
+        commands: vec![turn(MixParam::Pan, 0.7)],
+        moves: Vec::new(),
+        expected: view,
+    };
+    rig.app.execute(&touch).expect("only a line was written");
+    rig.play(50);
+    rig.release("a");
+    assert!(close(rig.at(PAN, 1.5), 0.5));
 }
 
 #[test]

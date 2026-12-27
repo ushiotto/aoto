@@ -762,6 +762,18 @@ impl Command {
         }
     }
 
+    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量)。
+    #[must_use]
+    pub const fn turns_a_knob(&self) -> bool {
+        matches!(
+            self,
+            Self::DeviceSetParam { .. }
+                | Self::TrackSetMix { .. }
+                | Self::SendSet { .. }
+                | Self::MasterSetVolume { .. }
+        )
+    }
+
     /// 編集 (プロジェクトを変える) か、再生 (再生の状態だけを変える) か。
     #[must_use]
     pub fn class(&self) -> CommandClass {

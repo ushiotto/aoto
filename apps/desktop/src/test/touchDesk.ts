@@ -13,6 +13,10 @@ export const ARMED: Writing = { armed: true, hands: [], refused: [] };
 export const armed = (revision: number, writing: Writing = ARMED, devices: readonly Device[] = drive(0)): View =>
   shownAt(revision, devices, { playhead: playhead({ rolling: true, writing }) });
 
+/** 送った依頼のうち、手の動き。 */
+export const touches = (sent: readonly Request[]) =>
+  sent.flatMap((request) => (request.op === "touch" ? [request] : []));
+
 const show = () => {};
 
 /** 答えを 1 つずつ返す、編集の入口。時計は `clock.ms`。 */

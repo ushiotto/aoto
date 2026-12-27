@@ -1513,6 +1513,7 @@ impl Controller {
                 count_in_left: progress.count_in_left,
                 at_ms,
                 unix_ms: unix_ms(),
+                grain_ms: self.grain_ms(),
                 pending: self.is_pending(),
                 launches: Self::report_of(&progress.resume, document),
             });
@@ -1525,6 +1526,7 @@ impl Controller {
             count_in_left: None,
             at_ms,
             unix_ms: unix_ms(),
+            grain_ms: self.grain_ms(),
             pending: self.is_pending(),
             launches: Self::report_of(resume, document),
         })
@@ -1543,6 +1545,15 @@ impl Controller {
             project,
             Self::reduction_of(document, self.rate(), reading.as_ref()),
         )
+    }
+
+    /// 音声スレッドが最後に書いたブロックの長さ (ミリ秒、切り上げ)。数を読むだけ。
+    fn grain_ms(&self) -> u64 {
+        let frames = self
+            .live
+            .as_ref()
+            .map_or(0, |live| live.wire.link.block_frames());
+        (u64::from(frames) * 1_000).div_ceil(u64::from(self.rate().hz()))
     }
 
     /// 流れのサンプルレート。流れがなければ、画面が遅れを計算するのと同じ 48 kHz。

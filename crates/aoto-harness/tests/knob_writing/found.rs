@@ -83,11 +83,11 @@ fn nothing_is_written_after_the_track_stopped() {
         rig.turn_now("a", 0.5);
         rig.run(stop_track());
         if tended {
-            rig.play(1_100);
+            rig.play(1_100 + LATE_MS);
         } else {
             // 止まるまでに 1 度も見回らない。
             (0..110).for_each(|_| rig.block());
-            rig.app.tend_writing();
+            rig.play(LATE_MS + 50);
         }
         assert!(close(rig.at(PAN, 0.0), 0.0), "{tended}");
         assert!(close(rig.at(PAN, 1.9), 0.0));
@@ -263,23 +263,24 @@ fn both_axes_keep_what_they_passed() {
     assert!(close(rig.at(VOLUME, 0.8), -3.0));
 }
 
-/// 指摘 10: 値と線は、どう送っても、Undo の 1 段。
+/// 指摘 10: 手 1 つの値と線は、どう送っても、Undo の 1 段。
 #[test]
 fn the_values_and_their_line_are_one_step_however_they_were_sent() {
-    let sent: [fn(&mut Rig); 4] = [
-        |rig| {
+    // 送り方と、手の数。
+    let sent: [(usize, fn(&mut Rig)); 4] = [
+        (1, |rig| {
             rig.run(turn(MixParam::Pan, 0.5));
-        },
+        }),
         // 合言葉のない依頼を、続けて。
-        |rig| {
+        (1, |rig| {
             rig.run(turn(MixParam::Pan, 0.5));
             rig.play(100);
             rig.run(turn(MixParam::VolumeDb, -3.0));
             rig.play(100);
             rig.run(turn(MixParam::Pan, 0.2));
-        },
+        }),
         // 2 つの手が、代わる代わる。
-        |rig| {
+        (2, |rig| {
             for step in 0..6_u8 {
                 let (now, value) = (rig.now(), f32::from(step) / 10.0);
                 rig.hand("a", HandGrip::Held, MixParam::Pan, &[(now, value)]);
@@ -287,8 +288,8 @@ fn the_values_and_their_line_are_one_step_however_they_were_sent() {
                 rig.play(50);
             }
             rig.release("a");
-        },
-        |rig| {
+        }),
+        (1, |rig| {
             let commands = vec![turn(MixParam::Pan, 0.5), turn(MixParam::VolumeDb, -4.0)];
             let batch = Request::Batch {
                 commands,
@@ -296,9 +297,9 @@ fn the_values_and_their_line_are_one_step_however_they_were_sent() {
                 gesture: None,
             };
             rig.app.execute(&batch).expect("batch");
-        },
+        }),
     ];
-    for (index, send) in sent.into_iter().enumerate() {
+    for (index, (hands, send)) in sent.into_iter().enumerate() {
         let mut rig = Rig::armed(4.0);
         rig.play(480);
         let before = rig.project();
@@ -307,9 +308,9 @@ fn the_values_and_their_line_are_one_step_however_they_were_sent() {
         assert_eq!(rig.hands(), 0, "{index}");
         assert!(rig.at(PAN, 1.05).is_some(), "{index}");
         let after = rig.project();
-        rig.run(Command::Undo);
+        (0..hands).for_each(|_| drop(rig.run(Command::Undo)));
         assert_eq!(rig.project(), before, "{index}");
-        rig.run(Command::Redo);
+        (0..hands).for_each(|_| drop(rig.run(Command::Redo)));
         assert_eq!(rig.project(), after, "{index}");
     }
 }
@@ -668,7 +669,7 @@ fn a_stop_that_does_not_wait_keeps_what_was_moved_before_it() {
     // 停止を頼んだのと同じブロックで動かした手も、まだ鳴っている起動のもの。
     let now = rig.now();
     rig.hand("mouse", HandGrip::Held, MixParam::Pan, &[(now, 0.9)]);
-    rig.play(300);
+    rig.play(300 + LATE_MS);
     assert_eq!(rig.hands(), 0);
     assert!(close(rig.at(PAN, 0.8), 0.5), "{:?}", rig.at(PAN, 0.8));
     let end = rig.at(PAN, 1.2);

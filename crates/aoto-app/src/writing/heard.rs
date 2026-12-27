@@ -3,11 +3,16 @@
 //! **動きの場所は、動いた時刻だけから、1 度だけ決まる。決まらなければ、どこでもない** ([`Record::place`])。時刻は、どれもアプリの、
 //! 進むだけの時計 ([`Heard::at_ms`])。
 //!
-//! 起動 1 つが鳴っているあいだを、テンポで進む区間 ([`Span`]) の並びで持つ。報告は、ブロックの粒でしか届かないので、報告のたびに
-//! 位置を合わせ直すと、動きの間隔が揺れる: 1 つの区間は、最初に読んだところから数え続ける。[`ADRIFT_MS`] ずれたら (音が途切れた)、
-//! 前の区間は、最後に合っていたところまでで、次は、いま読んだところから。あいだの時刻は、どこでもない。
+//! 起動 1 つが鳴っているあいだを、テンポで進む区間 ([`Span`]) の並びで持つ。報告は、ブロックの粒 ([`Heard::grain_ms`]) でしか届かない
+//! ので、報告のたびに位置を合わせ直すと、動きの間隔が揺れる: 1 つの区間は、最初に読んだところから数え続ける。**粒より大きく違ったら、
+//! 新しい報告が正しい**: 区間を分ける。急に違ったのなら音が途切れたので、あいだの時刻は、どこでもない。少しずつ離れたのなら
+//! (時計の進み方の違い)、続きから。前の動きは、前の区間のまま。
+//!
+//! 終わった起動も、しばらく覚えておく ([`Past`]): 遅れて届いた「放した」が、いつのことか分かるように。
 //!
 //! 起動の終わりは、エンジンが起きると決めた境界か、待っている依頼から計算した境界。どちらも、次の起動があってもなくても同じ。
+
+use std::collections::VecDeque;
 
 use aoto_core::{
     Beats, ClipId, ClipOrigin, LaunchAction, LaunchQuantize, LaunchReport, Project, Runtime,
@@ -15,8 +20,10 @@ use aoto_core::{
 };
 use aoto_ipc::Heard;
 
-/// 数えた長さが、報告とこれだけ違ったら、区間を分ける。
-const ADRIFT_MS: f64 = 150.0;
+/// 数えた長さは、報告と、1 ブロックとこれだけまでは違ってよい (時刻の丸めと、音声スレッドの揺れ)。
+const SLACK_MS: u64 = 5;
+/// 覚えておく、終わった起動の数。
+const PASTS: usize = 64;
 /// 時刻が、報告を読んだときより先でも、これだけまでなら、いまのこととする (時計が、少し直された)。
 pub(super) const AHEAD_MS: u64 = 150;
 /// 覚えておく長さ。
@@ -31,6 +38,8 @@ struct Span {
     /// ある時刻と、そのときの、クリップの頭から進んだ長さ (tick)。
     anchor: (u64, u64),
     ticks_per_ms: f64,
+    /// 前の区間が進んだ長さ: 数え直しても、戻ることはない (戻ると、あとの動きが、前の動きより前になる)。
+    least: u64,
 }
 
 impl Span {
@@ -42,11 +51,12 @@ impl Span {
     fn elapsed(&self, at: u64) -> u64 {
         let (from, elapsed) = self.anchor;
         let gone = |ms: u64| (ms as f64 * self.ticks_per_ms).round() as u64;
-        if at >= from {
+        let own = if at >= from {
             elapsed.saturating_add(gone(at - from))
         } else {
             elapsed.saturating_sub(gone(from - at))
-        }
+        };
+        own.max(self.least)
     }
 }
 
@@ -55,12 +65,22 @@ impl Span {
 struct Stretch {
     now: Sounding,
     spans: Vec<Span>,
-    /// 最後の報告での長さ。
+    /// 最後の報告での長さと、数えた長さより、どれだけ進んでいたか (ミリ秒)。
     seen: u64,
+    off: f64,
     /// 起きると分かっている終わりの長さ。
     until: Option<u64>,
     /// 決まった長さで、次へ移る (か、止まる) クリップなら、その間隔。
     every: Option<u64>,
+}
+
+/// 終わった起動。
+#[derive(Debug, Clone)]
+struct Past {
+    own: Stretch,
+    /// 終わりの長さと、終わったと分かった時刻。
+    end: u64,
+    known: u64,
 }
 
 /// 動きの場所: どの起動の、どのクリップの、頭からどれだけ進んだところか。
@@ -69,6 +89,8 @@ pub(super) struct Place {
     pub launch: u64,
     pub clip: ClipId,
     pub elapsed: u64,
+    /// その起動は、もう終わっている。
+    pub over: bool,
 }
 
 /// 場所の決まらない理由。
@@ -93,7 +115,11 @@ pub(super) struct Ended {
 #[derive(Debug, Default)]
 pub(super) struct Record {
     stretches: Vec<Stretch>,
+    /// 古い順。
+    past: VecDeque<Past>,
     last: Option<Last>,
+    /// 最後に読んだ時刻。
+    now: u64,
 }
 
 /// 最後に読んだ報告。
@@ -110,6 +136,7 @@ struct Last {
 impl Record {
     /// 報告 `heard` を書き足す。返すのは、前の報告から、いままでに終わった起動。
     pub(super) fn hear(&mut self, heard: Option<&Heard>, session: &Session) -> Vec<Ended> {
+        self.now = heard.map_or(self.now, |heard| heard.at_ms);
         let heard = heard.filter(|heard| heard.rolling);
         let project = session.project();
         let runtime = heard.map(|heard| session.runtime_as_of(&heard.launches));
@@ -125,12 +152,20 @@ impl Record {
                     let jumped = self.last.is_some_and(|last| last.jumped);
                     going.push(own.followed(heard, next, project.tempo, jumped));
                 }
-                _ => ended.push(Ended {
-                    track: own.now.track,
-                    launch: own.now.launch,
-                    clip: own.now.clip,
-                    end: own.end(heard, next),
-                }),
+                _ => {
+                    let end = own.end(heard, next);
+                    ended.push(Ended {
+                        track: own.now.track,
+                        launch: own.now.launch,
+                        clip: own.now.clip,
+                        end,
+                    });
+                    self.past.push_back(Past {
+                        own,
+                        end,
+                        known: self.now,
+                    });
+                }
             }
         }
         if let Some(heard) = heard {
@@ -152,6 +187,10 @@ impl Record {
             }
         }
         self.stretches = going;
+        let oldest = self.now.saturating_sub(REMEMBERED_MS);
+        self.past.retain(|own| own.known >= oldest);
+        let over = self.past.len().saturating_sub(PASTS);
+        self.past.drain(..over);
         self.last = heard.map(|heard| Last {
             at: heard.at_ms,
             song: heard.position,
@@ -176,19 +215,37 @@ impl Record {
         }
     }
 
-    /// 時刻 `at` に、トラック `track` で鳴っていたところ。
-    pub(super) fn place(&self, track: TrackId, at: u64) -> Result<Place, Nowhere> {
-        let own = self.stretches.iter().find(|own| own.now.track == track);
-        let own = own.ok_or(Nowhere::Silent)?;
-        Ok(Place {
-            launch: own.now.launch,
-            clip: own.now.clip,
-            elapsed: own.at(at).ok_or(Nowhere::Over)?,
-        })
+    /// 最後に読んだ時刻。
+    pub(super) const fn now(&self) -> u64 {
+        self.now
     }
 
-    /// 起動 `launch` のクリップ `clip` が、時刻 `at` までに進む長さ。いまより少し先なら、このまま鳴ったとして。分からない時刻なら、
-    /// 最後に確かめた長さ。
+    /// 時刻 `at` に、トラック `track` で鳴っていたところ。
+    pub(super) fn place(&self, track: TrackId, at: u64) -> Result<Place, Nowhere> {
+        let place = |own: &Stretch, elapsed: u64, over: bool| Place {
+            launch: own.now.launch,
+            clip: own.now.clip,
+            elapsed,
+            over,
+        };
+        let own = self.stretches.iter().find(|own| own.now.track == track);
+        if let Some((own, elapsed)) = own.and_then(|own| Some((own, own.at(at)?))) {
+            return Ok(place(own, elapsed, false));
+        }
+        let mut past = self.past.iter().rev();
+        let past = past
+            .by_ref()
+            .filter(|past| past.own.now.track == track)
+            .find_map(|past| Some((past, past.at(at)?)));
+        match past {
+            Some((past, elapsed)) => Ok(place(&past.own, elapsed, true)),
+            None if own.is_some() => Err(Nowhere::Over),
+            None => Err(Nowhere::Silent),
+        }
+    }
+
+    /// 起動 `launch` のクリップ `clip` が、時刻 `at` までに進んだ (いまより少し先なら、このまま進む) 長さ。終わった起動なら、終わりまで。
+    /// 分からない時刻なら、その前の、最後に確かめたところ。
     pub(super) fn reached(
         &self,
         track: TrackId,
@@ -197,13 +254,25 @@ impl Record {
         at: u64,
     ) -> Option<u64> {
         let here =
-            |own: &&Stretch| (own.now.track, own.now.launch, own.now.clip) == (track, launch, clip);
-        let own = self.stretches.iter().find(here)?;
-        let ahead = || {
-            let last = own.spans.last().filter(|last| at > last.to)?;
-            Some(own.within(last.elapsed(at)))
+            |own: &Stretch| (own.now.track, own.now.launch, own.now.clip) == (track, launch, clip);
+        if let Some(own) = self.stretches.iter().find(|own| here(own)) {
+            return Some(own.reached(at));
+        }
+        let past = self.past.iter().rev().find(|past| here(&past.own))?;
+        Some(past.own.reached(at).min(past.end))
+    }
+}
+
+impl Past {
+    /// 時刻 `at` に鳴っていたなら、そこまでに進んだ長さ。
+    fn at(&self, at: u64) -> Option<u64> {
+        let last = self.own.spans.last()?;
+        let elapsed = if at > last.to {
+            last.elapsed(at)
+        } else {
+            self.own.at(at)?
         };
-        Some(own.at(at).or_else(ahead).unwrap_or(own.seen))
+        (elapsed < self.end).then_some(elapsed)
     }
 }
 
@@ -217,6 +286,7 @@ impl Stretch {
             to: heard.at_ms,
             anchor: (heard.at_ms, elapsed),
             ticks_per_ms,
+            least: 0,
         };
         // それより前から鳴っていたのなら、前の報告でも鳴っていたはず。はじめての報告なら、それより前は知らない。
         #[expect(
@@ -235,6 +305,7 @@ impl Stretch {
                 ..span
             }],
             seen: elapsed,
+            off: 0.0,
             until: None,
             every: None,
         }
@@ -252,24 +323,39 @@ impl Stretch {
             to: heard.at_ms,
             anchor: (heard.at_ms, elapsed),
             ticks_per_ms,
+            least: 0,
         };
         match self.spans.last_mut() {
             Some(last) if jumped => {
                 span.from = last.to;
                 self.spans = vec![span];
             }
-            // テンポが変わったのは、前の報告のすぐあと。長さは続いている。
-            Some(last) if last.ticks_per_ms.to_bits() != ticks_per_ms.to_bits() => {
-                span.from = last.to + 1;
-                self.spans.push(span);
-            }
             Some(last) => {
-                let off = elapsed.abs_diff(last.elapsed(heard.at_ms)) as f64;
-                if off <= ADRIFT_MS * ticks_per_ms {
-                    last.to = heard.at_ms;
+                // テンポが変わったのは、前の報告のすぐあと。長さは続いている。
+                let turned = last.ticks_per_ms.to_bits() != ticks_per_ms.to_bits();
+                let counted = if turned {
+                    let own = Span {
+                        anchor: (last.to, last.elapsed(last.to)),
+                        ..span
+                    };
+                    own.elapsed(heard.at_ms)
                 } else {
-                    // 音が途切れた。いつからかは、分からない。
+                    last.elapsed(heard.at_ms)
+                };
+                let gone = elapsed.abs_diff(counted) as f64 / ticks_per_ms;
+                let off = if elapsed < counted { -gone } else { gone };
+                let allowed = heard.grain_ms.saturating_add(SLACK_MS) as f64;
+                let jumped = (off - self.off).abs() > allowed;
+                self.off = off;
+                if turned || gone > allowed {
+                    span.least = last.elapsed(last.to);
+                    if !jumped {
+                        span.from = last.to + 1;
+                    }
+                    self.off = 0.0;
                     self.spans.push(span);
+                } else {
+                    last.to = heard.at_ms;
                 }
             }
             None => self.spans.push(span),
@@ -309,6 +395,16 @@ impl Stretch {
         let own = self.spans.iter().rev().find(|own| own.from <= at)?;
         // 最後の報告より先か、前の区間とのあいだ。
         (at <= own.to).then(|| self.within(own.elapsed(at)))
+    }
+
+    /// 時刻 `at` までに進んだ長さ。最後の報告より先なら、このまま鳴ったとして。分からない時刻なら、その前の、最後に確かめたところ。
+    fn reached(&self, at: u64) -> u64 {
+        let own = self.spans.iter().rposition(|own| own.from <= at);
+        let Some((index, own)) = own.and_then(|index| Some((index, self.spans.get(index)?))) else {
+            return 0;
+        };
+        let last = index + 1 == self.spans.len();
+        self.within(own.elapsed(if last { at } else { at.min(own.to) }))
     }
 
     /// 報告を読んだときには、この起動が鳴っていた: 報告の粒のぶん、終わりを越えて数えることはない。

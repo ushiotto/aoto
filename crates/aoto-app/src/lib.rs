@@ -165,7 +165,7 @@ pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 use writing::Touching;
-pub use writing::{JOINED_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
+pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -1070,7 +1070,8 @@ impl App {
         let (commands, gesture) = match &entry {
             Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
             Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
-            Entry::Draw { command, .. } => (std::slice::from_ref(command), &None),
+            // 依頼ではないので、手を終わらせない。
+            Entry::Draw { .. } => (&[][..], &None),
         };
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
         let held = self.hold_for(commands, gesture.as_deref());
@@ -1087,9 +1088,7 @@ impl App {
                 (Entry::Batch { commands, gesture }, _) => {
                     (self.document).transact(commands, gesture.as_deref(), &launches)?;
                 }
-                (Entry::Draw { command, since }, _) => {
-                    self.document.draw(command, *since, &launches)?;
-                }
+                (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
             }
             Ok(())
         });

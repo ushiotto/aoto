@@ -93,7 +93,7 @@ pub use runtime::{
     ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
     SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
-pub use session::{ProjectView, Session};
+pub use session::{Drawn, ProjectView, Session};
 pub use stroke::{merged, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{
