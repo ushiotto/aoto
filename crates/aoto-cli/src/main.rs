@@ -18,8 +18,8 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, Grip, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, PresetSeen,
-    RateChoice, RecordState, Request, Response, Shown, SlotRef, TakeFate,
+    FileIdentity, HandGrip, InputChange, InputChannels, Job, JobId, JobState, MidiInputs,
+    PresetSeen, RateChoice, RecordState, Request, Response, Shown, SlotRef, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -379,7 +379,7 @@ enum Action {
     /// `aoto --live --gesture sweep touch held '[{"type":"track_set_mix","track":1,"param":"pan","value":0.5}]' '[{"command":1,"at":1800000000000,"value":0.5}]'`
     /// ふつうの device-set-param などは、いま動かした loose と同じ
     Touch {
-        grip: Grip,
+        grip: HandGrip,
         /// 動かすコマンドの JSON の配列。省くと、放したことだけを伝える
         #[arg(default_value = "[]")]
         commands: String,
@@ -1113,6 +1113,11 @@ fn batch_commands(
 fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<aoto_ipc::View, CliError> {
     file.answer(request)
         .map_err(|error| match (error, request) {
+            (aoto_app::Error::PlaybackNeedsApp, Request::Touch { .. }) => {
+                CliError::PlaybackNeedsLive {
+                    name: "touch".to_owned(),
+                }
+            }
             (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
                 CliError::PlaybackNeedsLive {
                     name: subcommand_name(command),

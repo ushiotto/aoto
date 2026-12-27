@@ -594,7 +594,7 @@ fn the_id_translation_counts_only_what_it_rewrites() {
 fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
     let s = busy_session();
     let mut kinds = BTreeSet::new();
-    for c in samples(direct(), 12_000) {
+    for c in samples(direct(), 20_000) {
         for clip_ids in [false, true] {
             let (same, replaced) = with_ids(&c, s.project(), clip_ids);
             if replaced == 0 {

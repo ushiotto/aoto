@@ -1,5 +1,6 @@
 // エンベロープの欄の、キーの無い操作 (src/logic/keyless.ts の表の一部)。
 import { RESUME_ALL } from "./laneCommands";
+import { armWriting } from "./writing";
 import { button, pointer, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 
 /** エンベロープの欄にあるボタンへの行き方。 */
@@ -26,6 +27,12 @@ export const LANES = [
   ),
   pointer("envelope_shape", "選んだ点から次の点までを、線か段にする", ["envelope_set_point", "envelope_set"], IN_LANE),
   pointer("envelope_clear", "エンベロープを消す (つまみの値に戻る)", ["envelope_clear"], IN_LANE),
+  button(
+    "envelope_arm",
+    "つまみの動きを、鳴っているクリップのエンベロープに書く・書かない",
+    ["envelope_arm"],
+    armWriting(true),
+  ),
   button("envelope_resume_all", "手で上書きした値を、すべてエンベロープに戻す", ["envelope_resume"], RESUME_ALL),
   pointer("envelope_resume", "手で上書きした値を、エンベロープに戻す", ["envelope_resume"], IN_LANE),
 ] as const satisfies readonly Operation[];

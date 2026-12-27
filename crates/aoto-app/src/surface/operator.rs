@@ -100,7 +100,7 @@ impl Turn {
         Request::Touch {
             gesture: self.gesture.clone(),
             // つまみから手を離したことは、届かない。
-            grip: aoto_ipc::Grip::Loose,
+            grip: aoto_ipc::HandGrip::Loose,
             commands: self
                 .commands
                 .iter()

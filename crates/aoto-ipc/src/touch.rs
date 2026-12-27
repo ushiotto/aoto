@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Grip {
+pub enum HandGrip {
     /// 掴んでいる。`released` が届くまで、動かなくても触っている。
     Held,
     /// 放すときが分からない (MIDI のつまみ、キー、1 刻み)。しばらく動かなければ、放したことになる。
@@ -41,9 +41,9 @@ pub struct HandMove {
 /// `held` でも `loose` でも `released:<時刻>` でもない。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("expected held, loose or released:<unix time in milliseconds>, found \"{0}\"")]
-pub struct InvalidGrip(String);
+pub struct InvalidHandGrip(String);
 
-impl fmt::Display for Grip {
+impl fmt::Display for HandGrip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Held => f.write_str("held"),
@@ -53,11 +53,11 @@ impl fmt::Display for Grip {
     }
 }
 
-impl FromStr for Grip {
-    type Err = InvalidGrip;
+impl FromStr for HandGrip {
+    type Err = InvalidHandGrip;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let wrong = || InvalidGrip(text.to_owned());
+        let wrong = || InvalidHandGrip(text.to_owned());
         match text {
             "held" => Ok(Self::Held),
             "loose" => Ok(Self::Loose),

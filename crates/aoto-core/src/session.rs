@@ -53,10 +53,21 @@ pub struct Session {
     runtime: Runtime,
     /// 最後の編集で、手が触った値 ([`Session::hands`])。保存しない。
     #[serde(skip)]
-    hands: Vec<Hand>,
+    hands: LastHands,
     /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
     #[serde(skip)]
     dropped: Vec<DroppedEnvelope>,
+}
+
+/// 最後の編集で手が触った値。いま起きたことの知らせで、セッションの中身ではないので、比べるときは見ない: 保存して開いたものは、
+/// 保存する前と同じ。
+#[derive(Debug, Clone, Default)]
+struct LastHands(Vec<Hand>);
+
+impl PartialEq for LastHands {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Default for Session {
@@ -107,14 +118,14 @@ impl Session {
             next_id,
             runtime: Runtime::default(),
             dropped: Vec::new(),
-            hands: Vec::new(),
+            hands: LastHands::default(),
         }
     }
 
     /// 最後の編集 (Undo を含む) で、手が触った、トラックの値 ([`crate::Override`] の始まりと同じ決まり)。触った順。
     #[must_use]
     pub fn hands(&self) -> &[Hand] {
-        &self.hands
+        &self.hands.0
     }
 
     /// `commands` が手で触る先。通らないコマンドのものは、入らない。
@@ -539,7 +550,7 @@ impl Session {
         self.project_changed(revision, &before);
         self.runtime.take_over(&self.project, &hands);
         self.dropped = dropped;
-        self.hands = hands;
+        self.hands = LastHands(hands);
         Ok(())
     }
 
@@ -560,7 +571,7 @@ impl Session {
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
         self.dropped = Vec::new();
-        self.hands = Vec::new();
+        self.hands = LastHands::default();
         self.runtime.reconcile(before, &self.project);
     }
 }

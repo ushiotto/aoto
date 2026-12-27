@@ -20,7 +20,7 @@ use aoto_core::{
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Heard, Playhead};
+use aoto_ipc::{Heard, Playhead, Writing};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -777,6 +777,26 @@ fn scripts() -> Vec<Script> {
                 }),
             ])
             .heard(TAKEN),
+        // そのあと、つまみの動きを書くことにした。
+        script("envelope_writing", Session::demo())
+            .setup(
+                std::iter::once(envelope(2, 2, "track_mix/volume_db", "0:0 3:-12 4:0"))
+                    .chain(enveloped())
+                    .collect(),
+            )
+            .steps(vec![
+                click_clip(2, 2),
+                Box::new(|project| {
+                    let track = &project.tracks[1];
+                    Command::TrackSetMix {
+                        track: track.id.into(),
+                        param: MixParam::VolumeDb,
+                        value: track.strip.volume_db - 1.0,
+                    }
+                }),
+                Box::new(|_| Command::EnvelopeArm { armed: true }),
+            ])
+            .heard(TAKEN),
         // 起動したクリップから、1 拍で次のクリップへ移ったところ。
         script("follow", Session::demo())
             .setup(vec![follow(2, 2, 1, 3), follow(2, 3, 16, 2)])
@@ -910,6 +930,12 @@ fn to_text(script: &Script) -> String {
         let launches = heard.as_ref().map(|heard| heard.launches.clone());
         let shown = json!(Playhead {
             at_ms: None,
+            writing: runtime.is_writing().then(|| {
+                Box::new(Writing {
+                    armed: true,
+                    ..Writing::default()
+                })
+            }),
             ..Playhead::of(project, runtime, heard)
         });
         // アプリと同じく、次の手は、エンジンがどこまで当てたかを知っている (手が触った値を、エンベロープが動かしていたか)。

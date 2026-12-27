@@ -7,6 +7,8 @@ import type { DeviceChoice } from "./DeviceChoice";
 import type { DeviceId } from "./DeviceId";
 import type { DocumentId } from "./DocumentId";
 import type { FileIdentity } from "./FileIdentity";
+import type { HandGrip } from "./HandGrip";
+import type { HandMove } from "./HandMove";
 import type { Host } from "./Host";
 import type { InputChange } from "./InputChange";
 import type { JobId } from "./JobId";
@@ -36,6 +38,14 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "batch", commands: Array<Command>, gesture?: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "touch", gesture: string, grip: HandGrip, commands: Array<Command>, moves: Array<HandMove>, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

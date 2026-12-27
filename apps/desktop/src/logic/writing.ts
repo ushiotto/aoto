@@ -1,0 +1,46 @@
+// つまみの動きを、エンベロープに書くところの、画面の文。React にも時計にも依存しない。
+import type { Project, TrackId, View, WriteRefusal } from "../types";
+import type { ScreenCommand } from "./action";
+import { isWriting } from "./touch";
+
+/** 書く・書かないを切り替える。 */
+export const armWriting = (armed: boolean): ScreenCommand => ({ type: "envelope_arm", armed });
+
+const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
+  stopped: "曲が止まっています",
+  no_clip: "このトラックでは、クリップが鳴っていません",
+  not_automatable: "時間で動かせない値です",
+  master: "マスターの値は、クリップに書けません",
+  too_many_envelopes: "このクリップのエンベロープが、上限の数だけあります",
+  too_many_points: "点が上限に届いたので、そこまでを書きました",
+  gone: "書く前に、クリップかつまみがなくなりました",
+};
+
+/** 先の名前の、パラメータのところ。 */
+function paramOf(target: NonNullable<WriteRefusal["target"]>): string {
+  return target.type === "send_level" ? "Send" : target.param;
+}
+
+const trackName = (project: Project, id: TrackId): string | undefined =>
+  project.tracks.find((track) => track.id === id)?.name;
+
+/** 書かなかった (途中までしか書かなかった) 理由。なければ null。 */
+export function refusalNote({ project, playhead }: Pick<View, "project" | "playhead">): string | null {
+  const refused = playhead.writing?.refused ?? null;
+  if (refused === null) return null;
+  const where = refused.track === null ? undefined : trackName(project, refused.track);
+  const what = refused.target === null ? undefined : paramOf(refused.target);
+  const names = [where, what].filter((name) => name !== undefined).join(" ");
+  return `線に書いていません${names === "" ? "" : ` (${names})`}: ${REASONS[refused.reason]}`;
+}
+
+/** 書くボタンに添える文。 */
+export function writingTitle(view: Pick<View, "project" | "playhead">): string {
+  const hands = view.playhead.writing?.hands.length ?? 0;
+  if (hands > 0) return `${hands} つのつまみの動きを、エンベロープに書いています`;
+  const note = refusalNote(view);
+  if (note !== null) return note;
+  return isWriting(view)
+    ? "つまみの動きを、鳴っているクリップのエンベロープに書く (いまは入)"
+    : "つまみの動きを、鳴っているクリップのエンベロープに書く (いまは切)";
+}

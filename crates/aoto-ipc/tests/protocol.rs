@@ -20,7 +20,7 @@ use aoto_ipc::{
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, Failure, FileIdentity, Greeting, Grip, HandMove, Hello, Job, JobId, JobKind,
+    Expected, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello, Job, JobId, JobKind,
     JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus,
     PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState,
     Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
@@ -600,7 +600,7 @@ fn samples() -> Vec<String> {
         },
         Request::Touch {
             gesture: String::new(),
-            grip: Grip::Held,
+            grip: HandGrip::Held,
             commands: vec![Command::Undo],
             moves: vec![HandMove {
                 command: 1,
@@ -611,14 +611,14 @@ fn samples() -> Vec<String> {
         },
         Request::Touch {
             gesture: String::new(),
-            grip: Grip::Released { at: 0 },
+            grip: HandGrip::Released { at: 0 },
             commands: Vec::new(),
             moves: Vec::new(),
             expected,
         },
         Request::Touch {
             gesture: String::new(),
-            grip: Grip::Loose,
+            grip: HandGrip::Loose,
             commands: Vec::new(),
             moves: Vec::new(),
             expected,

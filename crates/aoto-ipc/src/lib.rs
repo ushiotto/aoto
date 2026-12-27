@@ -82,7 +82,7 @@ pub use recording::{
 };
 pub use server::{serve, serve_with, Reply, Server};
 pub use touch::{
-    Grip, HandMove, InvalidGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
+    HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
@@ -142,7 +142,7 @@ pub enum Request {
     /// `moves` が触れていないつまみは、依頼が届いたときに動いたことになる (`dispatch` と `batch` で動かしたつまみも)。
     Touch {
         gesture: String,
-        grip: Grip,
+        grip: HandGrip,
         commands: Vec<Command>,
         moves: Vec<HandMove>,
         #[serde(flatten)]

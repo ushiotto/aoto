@@ -1,5 +1,5 @@
 import type { AssetSource, Command, Expected, Request, ResumeScope, SlotRef } from "../types";
-import { argument, audioWords, quote } from "./cliWords";
+import { argument, audioWords, quote, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { POSITIONALS } from "./cliOrder";
@@ -135,12 +135,17 @@ export function requestToCli(request: Request): string {
     case "batch":
       // まとめて実行するコマンドは、依頼と同じ形の JSON で渡す (`aoto batch '[{"type":"tempo_set","bpm":120}]'`)。
       return liveLine(request.op, [JSON.stringify(request.commands)], optionWords(request, request.gesture));
+    case "touch":
+      return liveLine(request.op, touchWords(request), optionWords(request, request.gesture));
     case "show":
     case "audio_status":
     case "audio_devices":
     case "audio_restart":
     case "meters":
     case "midi_status":
+    case "asset_verify":
+    case "asset_unused":
+    case "take_list":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
       return liveLine("audio-set", [], audioWords(request));
@@ -155,7 +160,8 @@ export function requestToCli(request: Request): string {
         [...(request.only === undefined ? [] : ["--only", String(request.only)]), ...optionWords(request)],
       );
     case "new":
-      return liveLine(request.op, [], optionWords(request));
+    case "asset_purge":
+      return liveLine(request.op.replaceAll("_", "-"), [], optionWords(request));
     case "open":
       return liveLine(request.op, [request.path], optionWords(request));
     case "save":
@@ -185,12 +191,6 @@ export function requestToCli(request: Request): string {
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
     case "sample_outline":
       return liveLine("sample-outline", [argument(request.asset)]);
-    case "asset_verify":
-    case "asset_unused":
-    case "take_list":
-      return liveLine(request.op.replaceAll("_", "-"), []);
-    case "asset_purge":
-      return liveLine("asset-purge", [], optionWords(request));
     case "asset_restore":
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":

@@ -106,7 +106,7 @@ export function useDocumentSession(): DocumentSession {
   useViewSync(state.job, {
     load: start(read),
     onExternal: (change) => {
-      editor.heard(change.view);
+      editor.heard(change.view, change.request);
       emit({ kind: "external", ...change });
     },
     onMoved: (change) => {

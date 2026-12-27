@@ -165,7 +165,7 @@ pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 use writing::Touching;
-pub use writing::{JOINED_MS, LET_GO_MS};
+pub use writing::{JOINED_MS, LET_GO_HELD_MS, LET_GO_MS};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]

@@ -2466,6 +2466,12 @@ body.mapping [data-map] {
   margin-right: 8px;
 }
 
+/* つまみの動きを、エンベロープに書くことになっている。 */
+.transport button.writing {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
 /* 狭い窓では、間を詰める: 設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts)。 */
 @media (width < 1100px) {
   .transport {
@@ -2476,6 +2482,10 @@ body.mapping [data-map] {
   .signature,
   .loop-range {
     margin: 0;
+  }
+
+  .wide-only {
+    display: none;
   }
 }
 

@@ -19,7 +19,8 @@
 //!
 //! # いつ終わるか
 //!
-//! - 放した ([`Grip::Released`])。放すときの分からないもの ([`Grip::Loose`]) は、[`LET_GO_MS`] 動かなければ。
+//! - 放した ([`HandGrip::Released`])。放すときの分からないもの ([`HandGrip::Loose`]) は、[`LET_GO_MS`] 動かなければ (掴んでいるものも、
+//!   [`LET_GO_HELD_MS`] 何も届かなければ)。
 //! - 同じ値を、別の手 (別の合言葉) が触った。
 //! - そのトラックで次の起動が始まった・止まった、フォローアクションで移った。前のクリップには、そこまでを書く。
 //! - 曲が止まった。頭出し、停止、保存、つまみを動かすのではない編集 (Undo も) の、**すぐ前**。
@@ -40,7 +41,7 @@ use aoto_core::{
     Sounding, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_ipc::{
-    DocumentId, Expected, Grip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
+    DocumentId, Expected, HandGrip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
     WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 
@@ -50,6 +51,9 @@ use crate::{App, Entry, Error};
 
 /// 放すときの分からない手が、これだけ動かなければ、放したことになる。
 pub const LET_GO_MS: u64 = 800;
+/// 掴んでいる手も、これだけ何も届かなければ、放したことになる。放したと言うはずの相手が、いなくなっている (窓の読み直し、途中で
+/// 終わった台本)。
+pub const LET_GO_HELD_MS: u64 = 60_000;
 /// これより近い動きのあいだは、線で書く。画面も MIDI も、動いているあいだは、これよりずっと細かく届く。
 pub const JOINED_MS: u64 = 100;
 /// 動かしたときとして信じる、いちばん前。それより前のことは、時計が合っていない。
@@ -215,7 +219,7 @@ fn named(target: Automated) -> aoto_core::EnvelopeTargetRef {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Touching<'a> {
     pub(crate) gesture: Option<&'a str>,
-    pub(crate) grip: Grip,
+    pub(crate) grip: HandGrip,
     pub(crate) moves: &'a [HandMove],
     pub(crate) commands: &'a [Command],
 }
@@ -224,7 +228,7 @@ impl<'a> Touching<'a> {
     pub(crate) const fn now(gesture: Option<&'a str>, commands: &'a [Command]) -> Self {
         Self {
             gesture,
-            grip: Grip::Loose,
+            grip: HandGrip::Loose,
             moves: &[],
             commands,
         }
@@ -408,8 +412,9 @@ impl App {
                     // 曲のループを折り返すと、クリップの頭も動く。
                     pass.origin = own.origin;
                     pass.follow(heard);
-                    let let_go = pass.touched.saturating_add(LET_GO_MS);
-                    if !pass.held && pass.ended.is_none() && heard.at_ms >= let_go {
+                    let patience = if pass.held { LET_GO_HELD_MS } else { LET_GO_MS };
+                    let let_go = pass.touched.saturating_add(patience);
+                    if pass.ended.is_none() && heard.at_ms >= let_go {
                         pass.ended = Some(now);
                     }
                     self.writer.passes.push(pass);
@@ -558,7 +563,7 @@ impl App {
                 self.writer.refuse(reason, Some((hand.track, hand.target)));
             }
         }
-        if let (Grip::Released { at }, Some(heard)) = (touching.grip, heard) {
+        if let (HandGrip::Released { at }, Some(heard)) = (touching.grip, heard) {
             let at = told(at, heard);
             let ended = self
                 .writer
@@ -632,7 +637,7 @@ impl App {
             None => self.writer.passes.last_mut(),
         };
         let pass = pass.ok_or(WriteRefusalReason::Gone)?;
-        pass.held = touching.grip == Grip::Held;
+        pass.held = touching.grip == HandGrip::Held;
         pass.ended = None;
         for one in &own {
             if let Ok(value) = pass.target.accept(one.value) {

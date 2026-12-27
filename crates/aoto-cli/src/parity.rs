@@ -2611,22 +2611,22 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (batch(vec![Command::Undo]), false),
         (
-            touch(Grip::Held, vec![Command::TempoSet { bpm: 135.0 }], 0),
+            touch(HandGrip::Held, vec![Command::TempoSet { bpm: 135.0 }], 0),
             true,
         ),
         (
             touch(
-                Grip::Released { at: 5 },
+                HandGrip::Released { at: 5 },
                 vec![Command::TempoSet { bpm: 134.0 }],
                 1,
             ),
             true,
         ),
         (
-            touch(Grip::Loose, vec![Command::TempoSet { bpm: 133.0 }], 2),
+            touch(HandGrip::Loose, vec![Command::TempoSet { bpm: 133.0 }], 2),
             false,
         ),
-        (touch(Grip::Released { at: 5 }, Vec::new(), 0), true),
+        (touch(HandGrip::Released { at: 5 }, Vec::new(), 0), true),
         (batch(Vec::new()), false),
         ok(Command::Undo),
         ok(Command::ClipClear { track, scene: clip }),
@@ -2958,7 +2958,7 @@ fn gesture(command: Command, key: &str) -> Request {
 }
 
 /// `moves` 個の動きのある、手の依頼。どれも、指すのは並びの番号そのまま。
-fn touch(grip: Grip, commands: Vec<Command>, moves: usize) -> Request {
+fn touch(grip: HandGrip, commands: Vec<Command>, moves: usize) -> Request {
     Request::Touch {
         gesture: "sweep".to_owned(),
         grip,

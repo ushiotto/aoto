@@ -8,14 +8,17 @@
 use std::sync::{Arc, Mutex};
 
 use aoto_app::surface::{Input, Operator, Sight, Surface};
-use aoto_app::{Acknowledged, App, AudioAsk, Document, Sound, JOINED_MS, LET_GO_MS};
+use aoto_app::{
+    Acknowledged, App, AudioAsk, Document, Sound, JOINED_MS, LET_GO_HELD_MS, LET_GO_MS,
+};
 use aoto_core::{
     Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
     PointShape, Project, Ref, Runtime, Session, TrackId, STEP,
 };
 use aoto_engine::Engine;
 use aoto_ipc::{
-    AudioRefusal, AudioReport, Expected, Grip, HandMove, Heard, Request, View, WriteRefusalReason,
+    AudioRefusal, AudioReport, Expected, HandGrip, HandMove, Heard, Request, View,
+    WriteRefusalReason,
 };
 use proptest::prelude::*;
 
@@ -84,7 +87,7 @@ impl Sound for Deck {
     fn launches(&self, document: &Document) -> Acknowledged {
         let heard = self.playhead(document);
         Acknowledged {
-            report: heard.map(|heard| heard.launches).unwrap_or_default(),
+            report: heard.map_or_default(|heard| heard.launches),
             idle: false,
         }
     }
@@ -212,7 +215,13 @@ impl Rig {
         rig
     }
 
-    fn hand(&mut self, gesture: &str, grip: Grip, param: MixParam, moves: &[(u64, f32)]) -> View {
+    fn hand(
+        &mut self,
+        gesture: &str,
+        grip: HandGrip,
+        param: MixParam,
+        moves: &[(u64, f32)],
+    ) -> View {
         let commands = moves.last().map(|(_, value)| turn(param, *value));
         let moves = moves.iter().map(|(at, value)| HandMove {
             command: 1,
@@ -232,12 +241,12 @@ impl Rig {
 
     fn turn_now(&mut self, gesture: &str, value: f32) -> View {
         let now = self.now();
-        self.hand(gesture, Grip::Held, MixParam::Pan, &[(now, value)])
+        self.hand(gesture, HandGrip::Held, MixParam::Pan, &[(now, value)])
     }
 
     fn release(&mut self, gesture: &str) -> View {
         let at = self.now();
-        self.hand(gesture, Grip::Released { at }, MixParam::Pan, &[])
+        self.hand(gesture, HandGrip::Released { at }, MixParam::Pan, &[])
     }
 
     fn project(&self) -> Project {
@@ -345,11 +354,11 @@ fn the_next_turn_sounds_like_the_hand_did() {
         rig.deck.0.lock().expect("stage").late = 3;
         let now = rig.now();
         let moves = [(now, gain(step * 10))];
-        rig.hand("a", Grip::Held, MixParam::VolumeDb, &moves);
+        rig.hand("a", HandGrip::Held, MixParam::VolumeDb, &moves);
         rig.block();
     }
     let at = rig.now();
-    let grip = Grip::Released { at };
+    let grip = HandGrip::Released { at };
     rig.hand("a", grip, MixParam::VolumeDb, &[]);
     let clip = rig.project().tracks[0].clips[0].clone().expect("clip");
     let points = clip.envelope(VOLUME).expect("written").points.len();
@@ -397,7 +406,7 @@ fn a_hand_held_over_the_loop_keeps_the_last_turn() {
 fn a_hand_that_only_presses_writes_nothing() {
     let mut rig = Rig::armed(2.0);
     let before = rig.project();
-    rig.hand("a", Grip::Held, MixParam::Pan, &[]);
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[]);
     rig.play(500);
     rig.release("a");
     rig.play(1_000);
@@ -524,7 +533,7 @@ fn refusals_say_why_and_the_knob_still_moves() {
     assert_eq!(rig.refused(), Some(WriteRefusalReason::NoClip));
     rig.run(Command::MasterSetVolume { volume_db: -3.0 });
     assert_eq!(rig.refused(), Some(WriteRefusalReason::Master));
-    let synth = rig.project().tracks[1].devices[0].clone();
+    let synth = rig.project().tracks[1].devices[0];
     let own = synth.kind().params().iter().copied().find(|param| {
         param.descriptor().automation == aoto_core::Automation::Never
             && synth
@@ -572,7 +581,7 @@ fn a_move_that_names_nothing_is_refused_before_anything_changes() {
     for (command, value) in [(0, 0.1), (2, 0.1), (1, 7.0)] {
         let touch = Request::Touch {
             gesture: "a".into(),
-            grip: Grip::Held,
+            grip: HandGrip::Held,
             commands: vec![turn(MixParam::Pan, 0.1)],
             moves: vec![HandMove {
                 command,
@@ -593,8 +602,8 @@ fn a_late_request_writes_where_the_hand_was() {
     let moved = rig.now();
     rig.play(300);
     // 300 ms 待たされて届いた。
-    rig.hand("a", Grip::Held, MixParam::Pan, &[(moved, 0.5)]);
-    let grip = Grip::Released { at: moved + 250 };
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, 0.5)]);
+    let grip = HandGrip::Released { at: moved + 250 };
     rig.play(300);
     rig.hand("a", grip, MixParam::Pan, &[]);
     assert!(close(rig.at(PAN, 0.95), 0.0));
@@ -641,7 +650,7 @@ fn a_loose_hand_waits_for_a_held_one() {
     let mut rig = Rig::armed(4.0);
     let view = rig.turn_now("a", 0.5);
     let now = rig.now();
-    rig.hand("midi", Grip::Loose, MixParam::VolumeDb, &[(now, -6.0)]);
+    rig.hand("midi", HandGrip::Loose, MixParam::VolumeDb, &[(now, -6.0)]);
     let revision = rig.play(LET_GO_MS + 200);
     assert!(
         revision.is_empty(),
@@ -725,7 +734,7 @@ fn a_refused_request_leaves_the_hand_on_the_knob() {
         },
         Request::Touch {
             gesture: "b".into(),
-            grip: Grip::Held,
+            grip: HandGrip::Held,
             commands: vec![turn(MixParam::Pan, 7.0)],
             moves: Vec::new(),
             expected: Expected::NOTHING,
@@ -738,7 +747,7 @@ fn a_refused_request_leaves_the_hand_on_the_knob() {
         let writing = rig.app.playhead().playhead.writing.expect("armed");
         assert_eq!(writing.hands.len(), 1, "{request:?}");
     }
-    assert!(rig.app.tend_writing().is_empty());
+    assert_eq!(rig.app.tend_writing().len(), 0);
     rig.play(200);
     rig.release("a");
     assert!(close(rig.at(PAN, 1.7), 0.5), "1 つの線のまま");
@@ -863,6 +872,17 @@ fn a_hand_on_a_knob_is_unsaved_work() {
     assert!(!close(rig.at(PAN, 0.4), 0.6), "捨てると言ったもの");
 }
 
+/// 放したと言わずにいなくなった相手の手も、いつまでも残らない。
+#[test]
+fn a_hand_that_never_says_it_let_go_is_let_go() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(480);
+    rig.turn_now("a", 0.5);
+    assert_eq!(rig.play(LET_GO_HELD_MS - 200).len(), 0);
+    assert_eq!(rig.play(400).len(), 1);
+    assert!(close(rig.at(PAN, 1.2), 0.5));
+}
+
 /// 動かしてから届くまでのあいだに、時計が直される。その動きの場所は分からなくなるが、順も、続きも、線も失わない。
 #[test]
 fn a_wall_clock_that_jumps_on_the_way_keeps_the_order_and_the_rest() {
@@ -875,7 +895,7 @@ fn a_wall_clock_that_jumps_on_the_way_keeps_the_order_and_the_rest() {
         rig.deck.0.lock().expect("stage").skew = skew;
         // 直される前と後の動きが、1 つの依頼に入る。
         let moves = [(before, 0.4), (rig.now(), 0.2)];
-        rig.hand("a", Grip::Held, MixParam::Pan, &moves);
+        rig.hand("a", HandGrip::Held, MixParam::Pan, &moves);
         rig.play(250); // 2 拍
         rig.turn_now("a", -0.5);
         rig.play(250);
@@ -894,7 +914,11 @@ fn a_wall_clock_that_jumps_neither_moves_nor_loses_the_line() {
         for loose in [false, true] {
             let mut rig = Rig::armed(4.0);
             rig.play(480); // 1 拍め
-            let grip = if loose { Grip::Loose } else { Grip::Held };
+            let grip = if loose {
+                HandGrip::Loose
+            } else {
+                HandGrip::Held
+            };
             let go = |rig: &mut Rig, value: f32| {
                 let now = rig.now();
                 rig.hand("a", grip, MixParam::Pan, &[(now, value)]);
@@ -1067,10 +1091,10 @@ proptest! {
                     let at = rig.now();
                     let grip = if let Step::Hold(_, _, ago) = step {
                         let moves = [(at - ago, value)];
-                        rig.hand(gestures[*knob], Grip::Held, param, &moves);
+                        rig.hand(gestures[*knob], HandGrip::Held, param, &moves);
                         true
                     } else {
-                        rig.hand(gestures[*knob], Grip::Loose, param, &[(at, value)]);
+                        rig.hand(gestures[*knob], HandGrip::Loose, param, &[(at, value)]);
                         false
                     };
                     touch = Some((*knob, target, grip));
@@ -1078,7 +1102,7 @@ proptest! {
                 }
                 Step::Release(knob) => {
                     let at = rig.now();
-                    rig.hand(gestures[*knob], Grip::Released { at }, KNOBS[*knob].0, &[]);
+                    rig.hand(gestures[*knob], HandGrip::Released { at }, KNOBS[*knob].0, &[]);
                     false
                 }
                 Step::Launch(scene) => {
@@ -1155,7 +1179,7 @@ proptest! {
             // 終わったものを、書かれた線と比べる。
             let settle = |rig: &Rig, tapes: &mut Vec<Tape>, undone: bool| -> Result<(), TestCaseError> {
                 let writing = rig.app.playhead().playhead.writing;
-                let hands = writing.map(|own| own.hands).unwrap_or_default();
+                let hands = writing.map_or_default(|own| own.hands);
                 let project = rig.project();
                 for tape in std::mem::take(tapes) {
                     let target = KNOBS[tape.knob].1;

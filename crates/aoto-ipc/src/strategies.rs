@@ -10,7 +10,7 @@ use aoto_core::{ParamValue, Revision};
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Grip, HandMove,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, HandGrip, HandMove,
     InputChange, JobId, MidiInputs, RateChoice, Request, SlotRef,
 };
 
@@ -140,9 +140,9 @@ pub fn batch() -> impl Strategy<Value = Request> {
 /// 手の動きつきの編集。放しただけのものも、並びの外を指す動きも、通らない値の動きも含む。
 pub fn touch() -> impl Strategy<Value = Request> {
     let grip = prop_oneof![
-        Just(Grip::Held),
-        Just(Grip::Loose),
-        (0u64..5_000).prop_map(|at| Grip::Released { at }),
+        Just(HandGrip::Held),
+        Just(HandGrip::Loose),
+        (0u64..5_000).prop_map(|at| HandGrip::Released { at }),
     ];
     let value = prop_oneof![
         3 => (-1.0f32..1.0).prop_map(ParamValue::Number),

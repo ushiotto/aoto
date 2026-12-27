@@ -1912,7 +1912,8 @@ impl Entry {
         merged.filter(|_| mine.is_empty())
     }
 
-    /// この段で動かしたつまみの、エンベロープを書く `changes` を足したもの。変更は順に当てるので、足しても働きは変わらない。
+    /// この段で動かしたつまみの、エンベロープを書く `changes` を足したもの。変更は順に当てるので、足しても働きは変わらない
+    /// (だから、どのトラックのクリップかまでは見ない)。
     fn drawn_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
         let [line @ Change::Envelope { target, .. }] = changes else {
             return None;

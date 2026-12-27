@@ -70,6 +70,10 @@ fn knobs() -> [Knob; 3] {
 }
 
 impl Knob {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "つまみの値は f32 の範囲の中"
+    )]
     fn value(&self, share: f64) -> ParamValue {
         let value = if self.log {
             self.min * (self.max / self.min).powf(share)
@@ -179,7 +183,10 @@ fn check(
     let edges = edges.chain(moves.iter().map(|own| own.0.ticks() % length));
     let edges = edges.chain([start % length, end % length]);
     let edges = edges.flat_map(|at| [at.saturating_sub(1), at, at + 1]);
-    for place in (0..length).step_by(9 * UNIT as usize).chain(edges) {
+    for place in (0..length)
+        .step_by(usize::try_from(9 * UNIT).expect("small"))
+        .chain(edges)
+    {
         if place >= length {
             continue;
         }
@@ -322,7 +329,7 @@ fn too_many_points_end_the_writing_where_they_no_longer_fit() {
     assert_eq!(points.last().map(|own| own.value), Some((-1.0).into()));
 
     // 触らないところだけで、いっぱい。
-    let full: Vec<EnvelopePoint> = (0..MAX_ENVELOPE_POINTS as u32)
+    let full: Vec<EnvelopePoint> = (0..u32::try_from(MAX_ENVELOPE_POINTS).expect("small"))
         .map(|at| EnvelopePoint {
             beat: 6.0 + f64::from(at) / 1_000.0,
             value: ((at % 2) as f32).into(),

@@ -66,7 +66,7 @@ export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenR
  */
 export type DocumentRequest = Exclude<
   Request,
-  AsideRequest | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" }
+  AsideRequest | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" | "touch" }
 >;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */
