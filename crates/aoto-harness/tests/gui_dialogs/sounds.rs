@@ -101,10 +101,10 @@ impl Shelf {
     }
 
     /// `names` のフォルダを足して、調べ終わった。
-    fn scanned(self, names: &[&str]) -> Self {
-        let mut shelf = self.added(names);
-        run(&mut shelf.app, &SCAN);
-        shelf
+    fn scanned(mut self, names: &[&str]) -> Self {
+        self = self.added(names);
+        run(&mut self.app, &SCAN);
+        self
     }
 
     /// フォルダを調べている途中。
