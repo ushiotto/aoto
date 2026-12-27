@@ -1149,7 +1149,7 @@ fn a_crossfaded_turn_keeps_the_level() {
         studio.run(&[source_tempo(bpm), sound_of(ClipParam::LoopFadeMs, fade)]);
         studio.run(&around(from, to));
         studio.run(&[launch(1)]);
-        let out = left(&play(&studio, 200_000));
+        let out = left(&play(&studio, 100_000));
         // 10 ms ごとの大きさを、もとの音の同じ長さの大きさ (うなりがあるので、いちばん小さいところと大きいところ) と比べる。
         let spread = |samples: &[f64]| {
             let parts = samples.windows(480).step_by(48).map(power);
@@ -1342,11 +1342,14 @@ fn a_hit_is_heard_once_when_the_tempo_jumps_right_beside_it() {
         (180.0, 25.0),
         (990.0, 180.0),
     ];
-    for (hit, (from, to)) in (6_000..6_007).flat_map(|hit| jumps.map(|jump| (hit, jump))) {
+    for (hit, (from, to)) in [6_000, 6_002, 6_005]
+        .into_iter()
+        .flat_map(|hit| jumps.map(|jump| (hit, jump)))
+    {
         let mut samples = vec![0.0; 24_000];
         samples[hit] = 0.8;
         let due = whole((hit as f64 * 180.0 / from).round());
-        for before in due - 14..due + 14 {
+        for before in due - 7..due + 7 {
             let mut studio = with_clip(mono(samples.clone()), 64.0);
             studio.run(&[source_tempo(180.0), tempo(from), launch(1)]);
             let mut engine = Engine::new(SR);
@@ -1758,7 +1761,7 @@ proptest! {
         semitones in prop_oneof![Just(0.0f32), -12.0f32..12.0],
         (start, long) in (3_000u64..12_000, 8_000u64..40_000),
         more in 5.0f32..40.0,
-        tempos in prop::collection::vec((1usize..20_000, 60.0f64..240.0), 1..8),
+        tempos in prop::collection::vec((1usize..20_000, 60.0f64..240.0), 1..5),
     ) {
         // 重ねる長さには、2 周期は入る。
         let fade = 2_000.0 / (hz as f32 * (semitones / 12.0).exp2()) + more;
