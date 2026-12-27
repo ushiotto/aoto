@@ -456,6 +456,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetCollect { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
+        | Request::Touch { .. }
         | Request::New { .. }
         | Request::Open { .. }
         | Request::Recover { .. }
@@ -548,6 +549,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
+        | Request::Touch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
@@ -601,6 +603,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
+        | Request::Touch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
         | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
@@ -1683,7 +1686,7 @@ proptest! {
                 | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } => false,
                 Request::Dispatch { .. }
-                | Request::Batch { .. }
+                | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetImport { .. }
                 | Request::AssetLocate { .. }
                 | Request::TakeRecover { .. }
@@ -1838,7 +1841,12 @@ proptest! {
                         }
                     }
                 }
-                Request::Batch { commands, .. } => {
+                // 放しただけ。何も鳴っていないので、書くものもない。
+                Request::Touch { commands, .. } if commands.is_empty() => {
+                    prop_assert_eq!(session, was);
+                    prop_assert_eq!(workspace.files(), files);
+                }
+                Request::Batch { commands, .. } | Request::Touch { commands, .. } => {
                     prop_assert_eq!(document.generation(), before.generation());
                     prop_assert_eq!(document.path(), before.path());
                     prop_assert_eq!(workspace.files(), files);
@@ -2157,6 +2165,7 @@ impl Workspace {
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
+            | Request::Touch { .. }
             | Request::New { .. }
             | Request::Recover { .. }
             | Request::RecoveryDiscard { .. }

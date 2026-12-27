@@ -42,6 +42,14 @@ export const CLIP_SHOTS: Shot[] = [
     seen: { ".mixer .by-hand": 1, ".transport .by-hand": 1, ".lane-tools .by-hand": 1 },
   },
   {
+    name: "envelope-writing",
+    shows:
+      "つまみの動きを、鳴っているクリップに書くことにした (帯の端の Write)。手で上書きした値もあり、帯は、いちばん混んでいる",
+    script: "envelope_writing",
+    clicks: ["Bass シーン2 Reese A", "Bass の音量を下げる", "つまみの動きを書く"],
+    seen: { ".transport .writing": 1, ".transport .by-hand": 1 },
+  },
+  {
     name: "envelope-audio",
     shows: "オーディオクリップの、まだ線のない音量: つまみの値が点線で出ている。横は、波形ではなくクリップの拍",
     script: "demo",

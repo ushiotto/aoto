@@ -18,9 +18,9 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, PresetSeen,
-    RateChoice, RecordState, Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen,
-    TakeFate,
+    FileIdentity, HandGrip, InputChange, InputChannels, Job, JobId, JobState, MidiInputs,
+    PresetSeen, RateChoice, RecordState, Request, Response, Shown, SlotRef, SoundCursor,
+    SoundQuery, SoundSeen, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -430,6 +430,20 @@ enum Action {
         /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
         commands: Option<String>,
     },
+    /// 手でつまみを動かす。編集は batch と同じで、envelope-arm true のあいだは、その動きを、鳴っているクリップのエンベロープに書く
+    /// (書くのは放したとき。同じ --gesture の動きと合わせて、Undo 1 回で戻る)。GRIP は held (掴んでいる。released まで)、loose
+    /// (しばらく動かなければ、放したことになる)、released:<時刻>。時刻は、どれも UNIX 時刻のミリ秒:
+    /// `aoto --live --gesture sweep touch held '[{"type":"track_set_mix","track":1,"param":"pan","value":0.5}]' '[{"command":1,"at":1800000000000,"value":0.5}]'`
+    /// ふつうの device-set-param などは、いま動かした loose と同じ
+    Touch {
+        grip: HandGrip,
+        /// 動かすコマンドの JSON の配列。つまみを動かすコマンドだけで、同じつまみは 1 度だけ。省くと、放したことだけを伝える
+        #[arg(default_value = "[]")]
+        commands: String,
+        /// 途中の動きの JSON の配列: コマンドの番号 (1 始まり)、動かした時刻、値。省くと、いま動いたことになる
+        #[arg(default_value = "[]")]
+        moves: String,
+    },
     /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数・左右を出している組、
     /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
     AudioStatus,
@@ -581,9 +595,11 @@ enum CliError {
     )]
     NothingToExpect,
     #[error(
-        "--gesture goes with a command that edits the project, or with batch (not with show, render, new, open or save)"
+        "--gesture goes with a command that edits the project, or with batch or touch (not with show, render, new, open or save)"
     )]
     NothingToGesture,
+    #[error("touch needs its moves as a JSON array, like '[{{\"command\":1,\"at\":1800000000000,\"value\":0.5}}]': {0}")]
+    Moves(serde_json::Error),
     #[error(
         "batch needs a JSON array of commands, like '[{{\"type\":\"tempo_set\",\"bpm\":120}}]' \
          (as the argument, or on standard input): {0}"
@@ -1036,7 +1052,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
     }
-    let edits = matches!(cli.action, Action::Command(_) | Action::Batch { .. });
+    let edits = matches!(
+        cli.action,
+        Action::Command(_) | Action::Batch { .. } | Action::Touch { .. }
+    );
     if cli.gesture.is_some() && !edits {
         return Err(CliError::NothingToGesture);
     }
@@ -1051,6 +1070,17 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             commands: batch_commands(commands.as_deref(), input)?,
             expected,
             gesture,
+        },
+        Action::Touch {
+            grip,
+            commands,
+            moves,
+        } => Request::Touch {
+            gesture: gesture.unwrap_or_else(|| "touch".to_owned()),
+            grip: *grip,
+            commands: batch_commands(Some(commands), std::io::empty())?,
+            moves: serde_json::from_str(moves).map_err(CliError::Moves)?,
+            expected,
         },
         Action::Show | Action::Render { .. } => Request::Show,
         Action::AssetImport {
@@ -1204,6 +1234,11 @@ fn batch_commands(
 fn run_file(file: &aoto_app::ProjectFile, request: &Request) -> Result<aoto_ipc::View, CliError> {
     file.answer(request)
         .map_err(|error| match (error, request) {
+            (aoto_app::Error::PlaybackNeedsApp, Request::Touch { .. }) => {
+                CliError::PlaybackNeedsLive {
+                    name: "touch".to_owned(),
+                }
+            }
             (aoto_app::Error::PlaybackNeedsApp, Request::Dispatch { command, .. }) => {
                 CliError::PlaybackNeedsLive {
                     name: subcommand_name(command),
@@ -1280,6 +1315,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AssetRestore { .. }
         | Request::Dispatch { .. }
         | Request::Batch { .. }
+        | Request::Touch { .. }
         | Request::New { .. }
         | Request::Quit { .. }
         | Request::Recover { .. }

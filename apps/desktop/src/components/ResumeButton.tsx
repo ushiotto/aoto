@@ -25,7 +25,7 @@ export function ResumeButton({ view, run }: Props) {
         run(RESUME_ALL);
       }}
     >
-      ↺ Env
+      ↺<span className="wide-only"> Env</span>
     </OpButton>
   );
 }

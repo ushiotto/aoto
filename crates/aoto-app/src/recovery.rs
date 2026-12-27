@@ -309,22 +309,25 @@ impl Recovery {
         Ok(())
     }
 
-    /// 文書 `document` で通った編集を書き留める。`session` は、その編集のあとの状態。
+    /// 文書 `document` で通った編集 `entries` を、順に書き留める。`session` は、そのすべてのあとの状態。
     ///
-    /// 記録がまだなければ (保存してから最初の編集)、`session` から始める。あれば、1 行足す。
+    /// 記録がまだなければ (保存してから最初の編集)、`session` から始める。あれば、編集 1 つに 1 行足す。
     /// 書けなくても、編集は通ったまま: 理由を覚えておき ([`Recovery::protection`])、次の編集で記録を作り直す。
     pub(crate) fn note(
         &mut self,
         document: DocumentId,
         origin: &Origin,
         session: &Session,
-        entry: &Entry,
+        entries: &[Entry],
     ) {
         let appended = match &mut self.journal {
             Some(journal) if journal.log_bytes() <= LOG_LIMIT_BYTES => {
-                self.since_sync += 1;
-                journal
-                    .append(&*self.files, entry)
+                let mut entries = entries.iter();
+                entries
+                    .try_for_each(|entry| {
+                        self.since_sync += 1;
+                        journal.append(&*self.files, entry)
+                    })
                     .and_then(|()| {
                         if self.since_sync >= SYNC_EVERY {
                             self.since_sync = 0;

@@ -855,6 +855,19 @@ fn the_corners_that_random_deeds_rarely_reach() {
             ],
         ),
         (
+            // 遅れ (72 フレーム) より短いあいだに、2 度起動する: 手が触った起動の音が、まだ来る。
+            "two launches within the delay after a hand",
+            vec![(1, named("device_param/6/gain_db"), vec![(0, 0.0, false)])],
+            vec![
+                (
+                    1,
+                    Deed::Knob(named("device_param/6/gain_db"), 0.526_297_385_296_975_6),
+                ),
+                (8_334, Deed::Launch(1)),
+                (8_263, Deed::Launch(1)),
+            ],
+        ),
+        (
             "a line that starts over within a frame",
             vec![(1, pan, vec![(0, 0.0, false), (8_799, 1.0, false)])],
             vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],

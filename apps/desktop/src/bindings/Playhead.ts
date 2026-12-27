@@ -2,6 +2,7 @@
 import type { BarBeatTick } from "./BarBeatTick";
 import type { Override } from "./Override";
 import type { SlotState } from "./SlotState";
+import type { Writing } from "./Writing";
 
 /**
  * ある時点の再生位置。曲の位置と、止まっていないクリップそれぞれの位置。
@@ -44,4 +45,8 @@ slots?: Array<SlotState>,
  * 手で上書きした値。鳴っているクリップにエンベロープがあっても、いまは、つまみの値が鳴っている。`envelope-resume` か、
  * そのトラックの次の起動で終わる。なければ、項目ごと出ない。
  */
-overrides?: Array<Override>, };
+overrides?: Array<Override>, 
+/**
+ * つまみの動きを、エンベロープに書くところ。書くことになっておらず、書かなかったものもなければ、項目ごと出ない。
+ */
+writing?: Writing, };

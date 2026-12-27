@@ -388,6 +388,13 @@ commands! {
             target: EnvelopeTargetRef,
             point: usize,
         },
+        /// つまみの動きを、鳴っているクリップのエンベロープに書くかどうか。初めは書かない (true / false)。文書を開くと、また書かなくなる。
+        /// 書いているところと、書かなかった理由は show の playhead.writing。手は、スピーカーから聞こえた音に合わせて動くので、線は、聞こえるまでの
+        /// 遅れ (音声の設定のバッファと、デバイスの出力の遅れと、先読みするデバイスのぶん) だけ、うしろにずれる。直さない
+        EnvelopeArm {
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            armed: bool,
+        },
         /// 手で上書きした値を、エンベロープに戻す。TRACK だけならそのトラックのすべて、何も書かなければ、どれも戻す。上書きは show の playhead.overrides
         EnvelopeResume {
             #[cfg_attr(feature = "cli", command(flatten))]
@@ -614,6 +621,7 @@ pub(crate) enum RuntimeCommand {
     TransportToggle,
     TransportSeek { position: SongPosition },
     FollowSetSeed { seed: u32 },
+    EnvelopeArm { armed: bool },
     EnvelopeResume { scope: ResumeScope },
 }
 
@@ -724,6 +732,9 @@ impl Command {
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
             }
+            Self::EnvelopeArm { armed } => {
+                Route::Runtime(RuntimeCommand::EnvelopeArm { armed: *armed })
+            }
             Self::EnvelopeResume { scope } => {
                 Route::Runtime(RuntimeCommand::EnvelopeResume { scope: *scope })
             }
@@ -749,6 +760,18 @@ impl Command {
                 scene: *scene,
             }),
         }
+    }
+
+    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量)。
+    #[must_use]
+    pub const fn turns_a_knob(&self) -> bool {
+        matches!(
+            self,
+            Self::DeviceSetParam { .. }
+                | Self::TrackSetMix { .. }
+                | Self::SendSet { .. }
+                | Self::MasterSetVolume { .. }
+        )
     }
 
     /// 編集 (プロジェクトを変える) か、再生 (再生の状態だけを変える) か。

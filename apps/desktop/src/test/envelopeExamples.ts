@@ -36,6 +36,7 @@ export const ENVELOPE_EXAMPLES: Command[] = [
     point: 1,
   },
   { type: "envelope_clear", track: 1, scene: 2, target: { type: "send_level", to: 3 } },
+  { type: "envelope_arm", armed: true },
   { type: "envelope_resume", scope: { type: "all" } },
   { type: "envelope_resume", scope: { type: "track", track: { id: 7 } } },
   {

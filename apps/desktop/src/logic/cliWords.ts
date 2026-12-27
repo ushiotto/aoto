@@ -1,4 +1,4 @@
-import type { AudioChange } from "../types";
+import type { AudioChange, HandGrip, Request } from "../types";
 
 /** シェルが 1 語として読む形にする。 */
 export const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
@@ -34,3 +34,13 @@ export function argument(value: unknown): string {
   }
   return String(value);
 }
+
+/** 掴んでいるか (`touch` の `grip`)。 */
+const gripWords = (grip: HandGrip): string => (grip.type === "released" ? `released:${grip.at}` : grip.type);
+
+/** `touch` の引数: 掴んでいるか、動かす Command、途中の動き。 */
+export const touchWords = ({ grip, commands, moves }: Extract<Request, { op: "touch" }>): string[] => [
+  gripWords(grip),
+  JSON.stringify(commands),
+  JSON.stringify(moves),
+];
