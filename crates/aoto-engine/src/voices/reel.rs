@@ -157,7 +157,7 @@ impl Deck {
     }
 
     /// 次の音に替わる。消えていくあいだは、いまの読み方のまま。
-    const fn leave(&mut self) {
+    fn leave(&mut self) {
         if let Self::Warped(voice) = self {
             voice.coast();
         }
@@ -178,7 +178,7 @@ impl Deck {
     }
 
     /// 自分のほかに読んでいる音の数。
-    const fn joining(&self) -> u64 {
+    fn joining(&self) -> u64 {
         match self {
             Self::Plain(_) => 0,
             Self::Warped(voice) => voice.joining(),

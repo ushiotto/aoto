@@ -17,8 +17,6 @@
 //! 区間・ループ・始まりは、どれもファイルのフレーム番号で、互いに独立して持つ。片方を動かしても、もう片方は書き換えない
 //! (区間を縮めてから戻せば、ループも元どおり)。食い違うときに何が鳴るかは [`AudioClip::spans`] だけが決める。
 
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 
 use crate::assets::MAX_ASSET_BYTES;
@@ -224,7 +222,6 @@ impl AudioClip {
         for param in ClipParam::ALL {
             param.check(self.get(param))?;
         }
-        self.warp.as_ref().map_or(Ok(()), Warp::check)?;
         Ok(())
     }
 
@@ -248,7 +245,7 @@ impl AudioClip {
         let on = |warp: &Option<Warp>| warp.as_ref().is_some_and(|warp| warp.enabled);
         let map = |warp: &Option<Warp>| {
             let warp = warp.as_ref();
-            warp.map(|warp| (warp.mode, Arc::clone(&warp.markers)))
+            warp.map(|warp| (warp.mode, warp.markers.clone()))
         };
         let edits = [
             *region != other.region,
@@ -574,7 +571,8 @@ mod tests {
         let warp = Warp {
             enabled: false,
             mode: crate::WarpMode::Beats,
-            markers: Arc::new(vec![marker(0, 0.0), marker(1_000, 1.0)]),
+            markers: crate::WarpMarkers::new(vec![marker(0, 0.0), marker(1_000, 1.0)])
+                .expect("markers"),
         };
         edited.push(AudioClip {
             warp: Some(warp.clone()),

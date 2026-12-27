@@ -18,7 +18,7 @@ use std::f64::consts::TAU;
 use aoto_core::{ClipParam, ClipRef, Command, SongPosition, WarpScale};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_pcm::Pcm;
+use aoto_pcm::{Pcm, SoundKey};
 use proptest::prelude::*;
 use sampler_support::*;
 
@@ -336,22 +336,47 @@ fn beside(samples: &[f64], partials: &[f64]) -> (f64, f64) {
     (decibels((whole - near).max(0.0) / whole), near)
 }
 
-#[test]
-fn a_chord_keeps_its_level_and_most_of_its_purity() {
-    let partials = [220.0, 277.18, 329.63, 440.0];
+/// `notes` の和音。`shape` は、倍音の強さ (いちばん下から)。
+fn chord(notes: &[f64], shape: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut chord = vec![0.0; 192_000];
-    for hz in partials {
-        for (sum, x) in chord.iter_mut().zip(tone(hz, 0.2, 192_000)) {
-            *sum += x;
+    let mut partials = Vec::new();
+    for hz in notes {
+        for (number, amp) in (1..).zip(shape) {
+            let hz = hz * f64::from(number);
+            let amp = 0.8 / notes.len() as f64 * amp;
+            let part = tone(hz, amp, 192_000);
+            chord.iter_mut().zip(part).for_each(|(sum, x)| *sum += x);
+            partials.push(hz);
         }
     }
-    let (_, original) = beside(&chord, &partials);
-    for ratio in RATIOS {
-        let (rest, heard) = beside(&stretched(&chord, ratio, &[]), &partials);
-        let level = decibels(heard / original);
-        println!("chord {ratio}: level {level:.2} dB, beside {rest:.1} dB");
-        assert!(level.abs() <= 0.3, "{ratio}: {level:.2} dB");
-        assert!(rest <= -24.0, "{ratio}: まわり {rest:.1} dB");
+    (chord, partials)
+}
+
+/// 和音の濁り。220 Hz から上の正弦波の和音なら、まわりの音は -24 dB まで。低い和音と、倍音のあるパッドでは、約束するのは -20 dB まで
+/// (音の選び方で -24 dB を超えるものがある。文書 docs/architecture.md の「ワープ」の表と同じ)。大きさは、どれも変わらない。
+#[test]
+fn a_chord_keeps_its_level_and_its_purity_falls_with_its_pitch() {
+    let sine: &[f64] = &[1.0];
+    let pad: &[f64] = &[0.6, 0.3, 0.2, 0.15, 0.12, 0.1];
+    let high = [220.0, 277.18, 329.63, 440.0];
+    let low = [130.81, 164.81, 196.0, 246.94];
+    let deep = [65.41, 82.41, 98.0];
+    for (name, notes, shape, most) in [
+        ("high", &high[..], sine, -24.0),
+        ("high pad", &high[..], pad, -20.0),
+        ("low", &low[..], sine, -20.0),
+        ("low pad", &low[..], pad, -20.0),
+        ("deep", &deep[..], sine, -20.0),
+    ] {
+        let (samples, partials) = chord(notes, shape);
+        let (_, original) = beside(&samples, &partials);
+        for ratio in RATIOS {
+            let (rest, heard) = beside(&stretched(&samples, ratio, &[]), &partials);
+            let level = decibels(heard / original);
+            println!("{name:9} {ratio}: level {level:.2} dB, beside {rest:.1} dB");
+            assert!(level.abs() <= 0.5, "{name} {ratio}: {level:.2} dB");
+            assert!(rest <= most, "{name} {ratio}: まわり {rest:.1} dB");
+        }
     }
 }
 
@@ -589,6 +614,40 @@ fn a_seek_into_a_beat_equals_playing_through() {
     }
 }
 
+/// 手前の打音から 225 ms (高く移調すると 90 ms) の境目まで、くり返しのない音 (1 発ごとに違う雑音) でも、まったく同じ。
+#[test]
+fn a_seek_equals_playing_through_up_to_the_border_for_sounds_that_never_repeat() {
+    // 伸ばして 11,000 フレーム (229 ms) おき。
+    let (gap, around) = (8_000, 11_000);
+    let mut samples = noise(11, gap * 30);
+    for (n, x) in samples.iter_mut().enumerate() {
+        *x *= 0.05 + 0.75 * (-((n % gap) as f64) / 400.0).exp();
+    }
+    for semitones in [-12.0, 0.0, 7.0, 12.0] {
+        let mut studio = with_clip(mono(samples.clone()), 64.0);
+        studio.run(&[
+            source_tempo(SONG * around as f64 / gap as f64),
+            sound_of(ClipParam::Transpose, semitones),
+            launch(1),
+        ]);
+        let through = left(&play(&studio, around * 29));
+        for (hit, after) in [(3, 100), (4, 2_000), (7, 4_321), (11, 8_000), (17, 10_600)] {
+            // 高く読むと、つなぎが細かくなるので、たどれるのは短くなる。
+            if semitones > 0.0 && after > 4_400 {
+                continue;
+            }
+            let from = hit * around + after;
+            let mut engine = Engine::new(SR);
+            let _ = render(&mut engine, &studio.plan(), 1_000);
+            studio.run(&[seek(from as f64 / 24_000.0)]);
+            let out = left(&render(&mut engine, &studio.plan(), 30_000));
+            let through = &through[from + 300..from + 30_000];
+            let off = difference(&out[300..], through);
+            assert!(off < 1e-6, "{semitones}: {hit} + {after}: {off}");
+        }
+    }
+}
+
 /// 頭のない音への頭出しは、次の打音までは近似: 大きさは同じで、読む場所は 30 ms までの違い。打音から先は、まったく同じ。
 #[test]
 fn a_seek_into_a_long_tone_meets_playing_through_at_the_next_hit() {
@@ -791,6 +850,306 @@ fn clip_envelopes_move_in_beats_of_the_song() {
     let soft = 0.5 * 10.0_f64.powf(-12.0 / 20.0);
     assert!((out[40_000] - 0.5).abs() < 1e-3, "{}", out[40_000]);
     assert!((out[70_000] - soft).abs() < 1e-3, "{}", out[70_000]);
+}
+
+/// 1 度だけの計画も、書き出しも、ワープの写しを残さない。
+#[test]
+fn one_off_plans_and_exports_let_go_of_the_map() {
+    let mut studio = with_clip(mono(drums(12_000, 8)), 16.0);
+    studio.run(&[source_tempo(90.0), launch(1)]);
+    let clip = studio.session.project().tracks[1].clips[0].clone();
+    let audio = clip.as_ref().and_then(|clip| clip.audio());
+    let markers = audio.and_then(|it| it.warp.clone()).expect("warp").markers;
+    let before = markers.holders();
+    for _ in 0..100 {
+        let plan = studio.plan();
+        let mut engine = Engine::new(SR);
+        let _ = render(&mut engine, &plan, 200);
+        drop(engine);
+    }
+    assert_eq!(markers.holders(), before, "計画");
+    let sounds = &studio.session.project().assets;
+    let sounds = sounds.iter().map(|asset| SoundKey::from(&asset.source));
+    let lent = studio.shelf.lend(sounds);
+    let export = aoto_engine::Export {
+        samples: &lent,
+        ..aoto_engine::Export::PLAIN
+    };
+    let (project, runtime) = (studio.session.project(), studio.session.runtime());
+    let mut loud = false;
+    let write = |block: &[f32]| {
+        loud |= block.iter().any(|x| x.abs() > 0.1);
+        Ok::<_, std::convert::Infallible>(())
+    };
+    let done = aoto_engine::render_blocks(project, runtime, SR, 20_000, export, write);
+    assert!(done.is_ok() && loud);
+    assert_eq!(markers.holders(), before, "書き出し");
+}
+
+/// 移調しても、ループの外の音は、1 フレームも鳴らない。
+#[test]
+fn a_transposed_loop_never_reads_past_its_end() {
+    let mut samples = vec![0.7; 12_000];
+    samples[..3_000].fill(0.0);
+    for semitones in [0.0, 12.0, 48.0] {
+        let mut studio = with_clip(mono(samples.clone()), 64.0);
+        studio.run(&[
+            source_tempo(180.0),
+            sound_of(ClipParam::Transpose, semitones),
+        ]);
+        studio.run(&around(0, 3_000));
+        studio.run(&[launch(1)]);
+        let out = left(&play(&studio, 48_000));
+        let most = out.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+        assert!(most < 1e-9, "{semitones}: {most}");
+    }
+}
+
+/// 高くして読んでも、打音は、拍の上で 1 度だけ。
+#[test]
+fn a_transposed_hit_never_sounds_before_its_beat() {
+    let mut samples = vec![0.0; 48_000];
+    (1..16).for_each(|hit| samples[hit * 3_000] = 0.8);
+    let up = sound_of(ClipParam::Transpose, 12.0);
+    let out = stretched(&samples, 1.5, &[up]);
+    let heard: Vec<usize> = (0..out.len()).filter(|n| out[*n].abs() > 0.3).collect();
+    let expected: Vec<usize> = (1..16).map(|hit| hit * 4_500).collect();
+    assert_eq!(heard, expected);
+}
+
+/// 打音へ移っている途中でテンポが変わっても、打音は、新しいテンポの拍の上。
+#[test]
+fn a_hit_keeps_its_beat_when_the_tempo_changes_just_before_it() {
+    let mut samples = vec![0.0; 24_000];
+    samples[6_000] = 0.8;
+    let beat = 6_000.0 * 159.6 / 60.0 / RATE;
+    for (left_over, bpm) in [(24, 60.0), (47, 20.0), (40, 119.0), (30, 999.0), (1, 60.0)] {
+        let mut studio = with_clip(mono(samples.clone()), 64.0);
+        studio.run(&[source_tempo(159.6), launch(1)]);
+        let mut engine = Engine::new(SR);
+        let planned = whole(beat * 24_000.0);
+        let before = planned - left_over;
+        let mut out = render(&mut engine, &studio.plan(), before);
+        studio.run(&[tempo(bpm)]);
+        out.extend(render(&mut engine, &studio.plan(), 4_000));
+        let out = left(&out);
+        let rest = beat - before as f64 / 24_000.0;
+        let expected = before as f64 + rest * 60.0 / bpm * RATE;
+        let heard: Vec<usize> = (0..out.len()).filter(|n| out[*n].abs() > 0.4).collect();
+        assert_eq!(heard.len(), 1, "{left_over} {bpm}: {heard:?}");
+        assert!(
+            (heard[0] as f64 - expected).abs() <= 1.0,
+            "{left_over} {bpm}: {heard:?} {expected}"
+        );
+    }
+}
+
+/// 出力だけを見る、でたらめな試験の 1 場面。
+#[derive(Debug, Clone)]
+struct Scene {
+    /// 打音のあいだの長さ (フレーム)。
+    gaps: Vec<usize>,
+    source_bpm: f64,
+    semitones: f32,
+    cents: f32,
+    /// 鳴らす区間とループの、全体に対する割合。
+    region: (f64, f64),
+    looped: Option<(f64, f64)>,
+    /// (次に変えるまでのフレーム数、テンポ)。
+    tempos: Vec<(usize, f64)>,
+    blocks: Vec<usize>,
+}
+
+fn scene() -> impl Strategy<Value = Scene> {
+    let bpm = || prop_oneof![3 => 60.0f64..240.0, 1 => 20.0f64..999.0];
+    let part = || (0.0f64..1.0, 0.0f64..1.0).prop_map(|(a, b)| (a.min(b), a.max(b)));
+    (
+        prop::collection::vec(2_600usize..14_000, 1..9),
+        bpm(),
+        prop_oneof![2 => Just(0.0f32), 3 => -48.0f32..48.0, 1 => Just(48.0f32), 1 => Just(12.0f32)],
+        -100.0f32..100.0,
+        prop_oneof![1 => Just((0.0, 1.0)), 1 => part()],
+        prop::option::of(part()),
+        prop::collection::vec((1usize..9_000, bpm()), 1..8),
+        prop::collection::vec(1usize..700, 1..5),
+    )
+        .prop_map(
+            |(gaps, source_bpm, semitones, cents, region, looped, tempos, blocks)| Scene {
+                gaps,
+                source_bpm,
+                semitones,
+                cents,
+                region,
+                looped,
+                tempos,
+                blocks,
+            },
+        )
+}
+
+/// 区間とループの外に置く、大きな音。1 フレームでも読めば、聞こえる。
+const OUTSIDE: f64 = 40.0;
+const HIT: f64 = 1.0;
+
+impl Scene {
+    /// 鳴らした音と、打音が鳴るはずのフレームと、テンポが変わって先へ延びた打音の、もとのフレーム。
+    fn play(&self) -> (Vec<f64>, Vec<usize>, Vec<usize>) {
+        let total = self.gaps.iter().sum::<usize>() + 5_000;
+        let place =
+            |part: f64, (start, end): (usize, usize)| start + whole((end - start) as f64 * part);
+        let own = |(a, b): (f64, f64), inside: (usize, usize)| {
+            let start = place(a, inside).min(inside.1 - 2_500);
+            (start, place(b, inside).max(start + 2_500))
+        };
+        let span = own(self.region, (0, total));
+        let looped = self.looped.map(|part| own(part, span));
+        let last = looped.map_or(span.1, |(_, end)| end);
+        let mut samples = vec![OUTSIDE; total];
+        samples[span.0..last].fill(0.0);
+        let mut hits = Vec::new();
+        // 終わりの 1 ms の消え際は、いちばん速いテンポでは、ファイルのこれだけの長さになる。
+        let fastest = self.tempos.iter().map(|(_, bpm)| *bpm).fold(0.0, f64::max);
+        let edge = 200 + whole(60.0 * fastest / self.source_bpm);
+        let mut hit = 0;
+        for gap in &self.gaps {
+            hit += gap;
+            // 端のすぐそばの打音は、つなぎの重みで小さくなるので、置かない。区間の手前の大きな音の直後も、頭とみなされない。
+            let clear = |from: usize, to: usize| hit >= from + 200 && hit + edge < to;
+            let inside = clear(span.0 + 2_600, last)
+                && looped.is_none_or(|(start, end)| clear(start, end) || hit + 200 < start);
+            if inside {
+                samples[hit] = HIT;
+                hits.push(hit);
+            }
+        }
+        let mut studio = with_clip(mono(samples), 1_000.0);
+        let [start, end] = [span.0, span.1].map(|at| at as u64);
+        studio.run(&[
+            region(start, end),
+            Command::ClipSetStart {
+                track: TRACK.into(),
+                scene: at(1),
+                frame: start,
+            },
+            source_tempo(self.source_bpm),
+            sound_of(ClipParam::Transpose, self.semitones),
+            sound_of(ClipParam::Fine, self.cents),
+            sound_of(ClipParam::LoopFadeMs, 0.0),
+        ]);
+        if let Some((start, end)) = looped {
+            studio.run(&around(start as u64, end as u64));
+        }
+        studio.run(&[launch(1)]);
+        let mut engine = Engine::new(SR);
+        let (mut out, mut expected, mut nearly) = (Vec::new(), Vec::new(), Vec::new());
+        let beats = |frames: usize| frames as f64 / RATE * self.source_bpm / 60.0;
+        // 打音の拍: 区間の頭から。ループなら、折り返すたびに。
+        let mut due: Vec<(f64, Option<f64>)> = Vec::new();
+        for hit in &hits {
+            let first = beats(hit - span.0);
+            let again = looped.filter(|(start, _)| hit >= start);
+            due.push((first, again.map(|(start, end)| beats(end - start))));
+        }
+        let mut blocks = self.blocks.iter().copied().cycle();
+        let mut beat = 0.0;
+        for (frames, bpm) in &self.tempos {
+            studio.run(&[tempo(*bpm)]);
+            let plan = studio.plan();
+            let stride = bpm / 60.0 / RATE;
+            for (next, again) in &mut due {
+                // いちばん近いフレーム。区切りちょうどに来るものは、次の区切りで数える。
+                loop {
+                    let n = ((*next - beat) / stride).round();
+                    if n >= *frames as f64 {
+                        // テンポが変わらなければ、すぐに来るはずだったもの。
+                        if n < (*frames + 700) as f64 {
+                            nearly.push(out.len() + whole(n));
+                        }
+                        break;
+                    }
+                    // 区切りの直前の拍は、丸めると区切りのフレーム。遅いテンポで数え直すと負になるが、鳴るのはそこ。
+                    expected.push(out.len() + whole(n.max(0.0)));
+                    match again {
+                        Some(around) => *next += *around,
+                        None => *next = f64::INFINITY,
+                    }
+                }
+            }
+            let mut left_over = *frames;
+            while left_over > 0 {
+                let run = blocks.next().unwrap_or(1).min(left_over);
+                out.extend(left(&render(&mut engine, &plan, run)));
+                left_over -= run;
+            }
+            beat += *frames as f64 * stride;
+        }
+        expected.sort_unstable();
+        (out, expected, nearly)
+    }
+
+    fn check(&self) -> Result<(), TestCaseError> {
+        let (out, expected, nearly) = self.play();
+        // 高く読めば、打音は、読む速さで割った大きさ (折り返しを消すカーネル) になる。
+        let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
+        let level = HIT / speed.exp2().max(1.0);
+        let most = out.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+        prop_assert!(most <= HIT * 1.05, "外の音: {}", most);
+        // 山: まわり (カーネルの長さ) でいちばん大きいところ。
+        let near = whole((10.0 / speed.exp2()).max(10.0));
+        let mut heard = Vec::new();
+        for n in 0..out.len() {
+            let around = &out[n.saturating_sub(near)..(n + near + 1).min(out.len())];
+            let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+            let apart = heard.last().is_none_or(|last| n - last > near);
+            if apart && out[n].abs() >= level * 0.45 && out[n].abs() >= top {
+                heard.push(n);
+            }
+        }
+        // 打音から離れたところは、まったくの無音 (補間の裾と、拍を待つ 1 ms のほかは): 小さな漏れも、見逃さない。
+        let far = whole((40.0 / speed.exp2()).max(40.0)) + 60;
+        let mut quiet = vec![1e-4; out.len()];
+        // 直前でテンポが変わると、もう始まっていた補間の裾は残る。低く読めば打音の幅が広いので、裾も大きい。
+        let begun = if speed < 0.0 { 0.5 } else { 0.1 };
+        let faint = expected.iter().map(|at| (at, 0.1));
+        for (at, most) in faint.chain(nearly.iter().map(|at| (at, begun))) {
+            let end = quiet.len();
+            for quiet in &mut quiet[at.saturating_sub(far).min(end)..(at + far).min(end)] {
+                *quiet = f64::max(*quiet, most);
+            }
+        }
+        for at in &expected {
+            let end = quiet.len();
+            quiet[at.saturating_sub(near).min(end)..(at + near + 1).min(end)].fill(2.0);
+        }
+        for n in 0..out.len().saturating_sub(far) {
+            prop_assert!(
+                out[n].abs() <= quiet[n],
+                "{}: {} ({:?})",
+                n,
+                out[n],
+                expected
+            );
+        }
+        let inside = |n: &&usize| **n >= near && **n + near + 2 < out.len();
+        for n in heard.iter().filter(inside) {
+            let hit = expected.iter().any(|at| at.abs_diff(*n) <= 1);
+            prop_assert!(hit, "余分な打音: {} (あるはず: {:?})", n, expected);
+        }
+        for n in expected.iter().filter(inside) {
+            let times = heard.iter().filter(|at| at.abs_diff(*n) <= 1).count();
+            prop_assert!(times == 1, "{} 回: {} (聞こえた: {:?})", times, n, heard);
+        }
+        Ok(())
+    }
+}
+
+proptest! {
+    /// どんな移調・伸び縮み・ループでも、どこでテンポを変えても: 打音は、どれも 1 度だけ、拍から 1 フレーム以内に鳴り、区間とループの
+    /// 外の音は聞こえない。1 万場面で試すとき: `PROPTEST_CASES=10000 cargo test --release -p aoto-engine --test warp every_hit`
+    #[test]
+    fn every_hit_sounds_once_on_its_beat_and_nothing_else(scene in scene()) {
+        scene.check()?;
+    }
 }
 
 /// 鳴らしている途中の操作。

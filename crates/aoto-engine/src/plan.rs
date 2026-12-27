@@ -806,6 +806,8 @@ pub struct RenderPlan {
     index: Index,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
+    /// 1 度だけの計画 ([`RenderPlan::with_samples`]) が貸した写し。続けて作る計画では [`Planner`] が持つ。最後に手放すよう、最後に置く。
+    _lender: Option<Lender>,
 }
 
 /// ID の順に並べた、トラックの位置と、鍵のあるデバイスの置き場の番号。計画を受け取るときに、音声スレッドが全部を見て回らない。
@@ -895,6 +897,7 @@ impl Clone for RenderPlan {
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
             racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
+            _lender: None,
         }
     }
 }
@@ -946,6 +949,7 @@ impl PartialEq for RenderPlan {
             // `tracks` と `master` から決まる。
             index: _,
             racks: _,
+            _lender: _,
         } = self;
         (
             generation,
@@ -986,6 +990,9 @@ impl RenderPlan {
     }
 
     /// [`new`](Self::new) と同じだが、サンプラーが `samples` の音を鳴らす。
+    ///
+    /// ワープの写しは、この計画が持つ。鳴らしたエンジンを先に捨てれば、すべて解放される (計画を先に捨てると、鳴っている写しは
+    /// 置いていかれる: 音声スレッドに解放させない)。
     #[must_use]
     pub fn with_samples(
         generation: Generation,
@@ -994,7 +1001,11 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        Planner::starting(sample_rate, generation, project, runtime, samples).1
+        let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
+        Self {
+            _lender: Some(planner.lender),
+            ..plan
+        }
     }
 
     /// この計画の印。前のブロックと同じ印なら、同じ計画。
@@ -1449,6 +1460,7 @@ impl Planner {
             master,
             tracks,
             latency,
+            _lender: None,
         }
     }
 

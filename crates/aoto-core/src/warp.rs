@@ -23,7 +23,7 @@ use crate::assets::AssetSource;
 use crate::audio_clip::{FrameSpan, MAX_ASSET_FRAMES};
 use crate::command::CommandError;
 use crate::project::{SameBits, MAX_BPM, MIN_BPM};
-use crate::time::{Bpm, TimeSignature};
+use crate::time::{Bpm, TimeSignature, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 
 /// マーカーの数の上限。いちばん長いクリップ (1,024 拍) の、1 拍に 1 つ。
 pub const MAX_WARP_MARKERS: usize = 1_024;
@@ -54,7 +54,7 @@ impl PartialEq for WarpMarker {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum WarpMode {
-    /// 打音の頭をそのまま残し、あいだを短い切れ端でつなぐ。ドラムとループに向く。長く伸びる和音には、わずかな濁りがのる。
+    /// 打音の頭をそのまま残し、あいだを短い切れ端でつなぐ。ドラムとループに向く。長く伸びる和音には濁りがのる (低いほど、倍音が多いほど)。
     #[default]
     Beats,
 }
@@ -66,8 +66,81 @@ pub enum WarpMode {
 pub struct Warp {
     pub enabled: bool,
     pub mode: WarpMode,
-    /// フレームの順。2 つ以上。`Arc` で持つ理由は、[`crate::ClipContent::Notes`] と同じ。
-    pub markers: Arc<Vec<WarpMarker>>,
+    pub markers: WarpMarkers,
+}
+
+/// 確かめたマーカーの並び: 2 つ以上あり、フレームも拍も並び順に増え、どの区間の傾きも [`SLOPES`] の中。だから、写しはどちら向きにも
+/// 必ず求まり、数でない値にならない。作る道は [`Self::new`] だけ: コマンドも、ファイルの読み込みも、ここを通る。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "Array<WarpMarker>"))]
+#[serde(try_from = "Vec<WarpMarker>")]
+pub struct WarpMarkers(
+    // `Arc` で持つ理由は、[`crate::ClipContent::Notes`] と同じ。
+    Arc<Vec<WarpMarker>>,
+);
+
+/// 1 拍に進むフレーム数の範囲: 読めるいちばん低いレートのいちばん速いテンポから、いちばん高いレートのいちばん遅いテンポまで。
+/// アセットを違うレートのものに差し替えても、並びは書き換わらないので、アセットのレートによらない範囲にする。
+const SLOPES: (f64, f64) = (
+    60.0 * MIN_SAMPLE_RATE_HZ as f64 / MAX_BPM * (1.0 - ROUNDING),
+    60.0 * MAX_SAMPLE_RATE_HZ as f64 / MIN_BPM * (1.0 + ROUNDING),
+);
+
+impl WarpMarkers {
+    /// 決まりに合っているか確かめて作る。アセットの長さとは比べない ([`crate::AudioClip`] の区間と同じ: 短いファイルに差し替えたあとは、
+    /// はみ出していてよい)。
+    ///
+    /// # Errors
+    ///
+    /// 数・順・範囲・傾きのどれかが、決まりに合わない。
+    pub fn new(markers: Vec<WarpMarker>) -> Result<Self, WarpError> {
+        in_order(&markers)?;
+        for (a, b) in markers.iter().zip(markers.iter().skip(1)) {
+            let found = real(b.frame - a.frame) / (b.beat - a.beat);
+            if !(SLOPES.0..=SLOPES.1).contains(&found) {
+                let (from, to) = (a.frame, b.frame);
+                return Err(WarpError::SlopeOutOfRange { from, to, found });
+            }
+        }
+        Ok(Self(Arc::new(markers)))
+    }
+
+    /// コマンドが作れるもの: [`Self::new`] に加えて、どの区間も、`source` のレートで数えたテンポが範囲の中。
+    fn for_source(markers: Vec<WarpMarker>, source: &AssetSource) -> Result<Self, WarpError> {
+        in_order(&markers)?;
+        for (a, b) in markers.iter().zip(markers.iter().skip(1)) {
+            let frames = real(b.frame - a.frame);
+            let found = tempo_of(b.beat - a.beat, frames, f64::from(source.sample_rate));
+            let (low, high) = (MIN_BPM * (1.0 - ROUNDING), MAX_BPM * (1.0 + ROUNDING));
+            if !(low..=high).contains(&found) {
+                let (from, to) = (a.frame, b.frame);
+                return Err(WarpError::TempoOutOfRange { from, to, found });
+            }
+        }
+        Self::new(markers)
+    }
+
+    /// 同じ並びを、写さずに分け合っている数 (手放し忘れを確かめるため)。
+    #[must_use]
+    pub fn holders(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+}
+
+impl TryFrom<Vec<WarpMarker>> for WarpMarkers {
+    type Error = WarpError;
+
+    fn try_from(markers: Vec<WarpMarker>) -> Result<Self, WarpError> {
+        Self::new(markers)
+    }
+}
+
+impl std::ops::Deref for WarpMarkers {
+    type Target = [WarpMarker];
+
+    fn deref(&self) -> &[WarpMarker] {
+        &self.0
+    }
 }
 
 /// もとのテンポの読み違いの直し方。
@@ -111,6 +184,12 @@ pub enum WarpError {
     },
     #[error("the source tempo must be between {MIN_BPM} and {MAX_BPM} BPM everywhere, but from frame {from} to {to} it would be {found:.3}")]
     TempoOutOfRange { from: u64, to: u64, found: f64 },
+    #[error(
+        "warp markers must be {:.0} to {:.0} frames apart per beat, but from frame {from} to {to} it would be {found}",
+        SLOPES.0,
+        SLOPES.1
+    )]
+    SlopeOutOfRange { from: u64, to: u64, found: f64 },
     #[error("the number of bars must be above 0, found {found}")]
     NoBars { found: f64 },
 }
@@ -141,6 +220,39 @@ const fn within(frame: u64, source: &AssetSource) -> Result<(), WarpError> {
     Ok(())
 }
 
+/// 数・順・範囲の決まり。
+fn in_order(markers: &[WarpMarker]) -> Result<(), WarpError> {
+    let found = markers.len();
+    if found < 2 {
+        return Err(WarpError::TooFewMarkers);
+    }
+    if found > MAX_WARP_MARKERS {
+        return Err(WarpError::TooManyMarkers { found });
+    }
+    let mut before: Option<&WarpMarker> = None;
+    for marker in markers {
+        let WarpMarker { frame, beat } = *marker;
+        if frame > MAX_ASSET_FRAMES {
+            let frames = MAX_ASSET_FRAMES;
+            let found = frame;
+            return Err(WarpError::OutOfSound { found, frames });
+        }
+        if !(-MAX_WARP_BEATS..=MAX_WARP_BEATS).contains(&beat) {
+            return Err(WarpError::OutOfTime { found: beat });
+        }
+        if let Some(after) = before.filter(|it| frame <= it.frame || beat <= it.beat) {
+            return Err(WarpError::OutOfOrder {
+                frame,
+                beat,
+                after_frame: after.frame,
+                after_beat: after.beat,
+            });
+        }
+        before = Some(marker);
+    }
+    Ok(())
+}
+
 impl Warp {
     /// `span` の頭を拍 0 とする、テンポ `bpm` の音として、ワープを入れる。
     pub(crate) fn steady(
@@ -156,12 +268,11 @@ impl Warp {
     fn spanning(span: FrameSpan, beats: f64, source: &AssetSource) -> Result<Self, WarpError> {
         let markers = [(span.start, 0.0), (span.end, beats)];
         let markers = markers.map(|(frame, beat)| WarpMarker { frame, beat });
-        let warp = Self {
+        Ok(Self {
             enabled: true,
             mode: WarpMode::default(),
-            markers: Arc::new(markers.to_vec()),
-        };
-        warp.checked(source)
+            markers: WarpMarkers::for_source(markers.to_vec(), source)?,
+        })
     }
 
     /// 最初のマーカーから最後のマーカーまでの、フレーム数と拍数。
@@ -212,55 +323,6 @@ impl Warp {
         Some((*self.markers.get(anchor)?, slope))
     }
 
-    /// 決まりに合っているか。アセットとは比べない ([`crate::AudioClip`] の区間と同じ: 短いファイルに差し替えたあとは、はみ出していてよい)。
-    pub(crate) fn check(&self) -> Result<(), WarpError> {
-        let found = self.markers.len();
-        if found < 2 {
-            return Err(WarpError::TooFewMarkers);
-        }
-        if found > MAX_WARP_MARKERS {
-            return Err(WarpError::TooManyMarkers { found });
-        }
-        let mut before: Option<&WarpMarker> = None;
-        for marker in self.markers.iter() {
-            let WarpMarker { frame, beat } = *marker;
-            if frame > MAX_ASSET_FRAMES {
-                let frames = MAX_ASSET_FRAMES;
-                let found = frame;
-                return Err(WarpError::OutOfSound { found, frames });
-            }
-            if !(-MAX_WARP_BEATS..=MAX_WARP_BEATS).contains(&beat) {
-                return Err(WarpError::OutOfTime { found: beat });
-            }
-            if let Some(after) = before.filter(|it| frame <= it.frame || beat <= it.beat) {
-                return Err(WarpError::OutOfOrder {
-                    frame,
-                    beat,
-                    after_frame: after.frame,
-                    after_beat: after.beat,
-                });
-            }
-            before = Some(marker);
-        }
-        Ok(())
-    }
-
-    /// コマンドが作れるもの: [`Self::check`] に加えて、どの区間のテンポも範囲の中。
-    fn checked(self, source: &AssetSource) -> Result<Self, WarpError> {
-        self.check()?;
-        let next = self.markers.iter().skip(1);
-        for (a, b) in self.markers.iter().zip(next) {
-            let frames = real(b.frame - a.frame);
-            let found = tempo_of(b.beat - a.beat, frames, f64::from(source.sample_rate));
-            let (low, high) = (MIN_BPM * (1.0 - ROUNDING), MAX_BPM * (1.0 + ROUNDING));
-            if !(low..=high).contains(&found) {
-                let (from, to) = (a.frame, b.frame);
-                return Err(WarpError::TempoOutOfRange { from, to, found });
-            }
-        }
-        Ok(self)
-    }
-
     /// `edit` で並びを書き換えたもの。
     fn with(
         &self,
@@ -269,11 +331,10 @@ impl Warp {
     ) -> Result<Self, WarpError> {
         let mut markers = self.markers.to_vec();
         edit(&mut markers)?;
-        let edited = Self {
-            markers: Arc::new(markers),
+        Ok(Self {
+            markers: WarpMarkers::for_source(markers, source)?,
             ..*self
-        };
-        edited.checked(source)
+        })
     }
 
     /// 最初のマーカーを動かさずに、ほかのマーカーの、そこからの拍を `share` で書き換える。
@@ -378,7 +439,7 @@ impl Warp {
 
     /// ヒープに持つ大きさ (バイト)。
     pub(crate) fn heap_bytes(&self) -> usize {
-        size_of_val(self.markers.as_slice())
+        size_of_val::<[WarpMarker]>(&self.markers)
     }
 }
 

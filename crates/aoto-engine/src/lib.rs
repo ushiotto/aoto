@@ -2071,7 +2071,7 @@ pub fn render_blocks<E>(
     export: Export<'_>,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
-    let mut engine = Engine::new(sample_rate);
+    // エンジンより先に作る: 後に捨てるので、エンジンが借りたもの (ワープの写し) も残らない。
     let plan = RenderPlan::with_samples(
         Generation::FIRST,
         project,
@@ -2080,6 +2080,7 @@ pub fn render_blocks<E>(
         sample_rate,
     )
     .for_export(export.click);
+    let mut engine = Engine::new(sample_rate);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);

@@ -93,7 +93,7 @@ impl Drop for Lender {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{WarpMarker, WarpMode};
+    use aoto_core::{WarpMarker, WarpMarkers, WarpMode};
 
     use super::{Arc, Lender, Warp};
 
@@ -103,7 +103,7 @@ mod tests {
         Warp {
             enabled: true,
             mode: WarpMode::Beats,
-            markers: Arc::new(markers.collect()),
+            markers: WarpMarkers::new(markers.collect()).expect("markers"),
         }
     }
 

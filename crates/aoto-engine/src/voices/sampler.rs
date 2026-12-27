@@ -426,12 +426,6 @@ impl Patch {
         self.origin
     }
 
-    /// `from` から `until` まで、補間のタップが、鳴らす区間からはみ出さないか。
-    pub(super) fn is_calm(&self, kernel: &Kernel, from: i64, until: i64) -> bool {
-        let reach = signed(kernel.half()) << 32;
-        from >= reach && until <= self.length.cast_signed() - reach
-    }
-
     /// 位置 `at` を補間して読む。
     #[inline]
     pub(super) fn read(&self, kernel: &Kernel, at: i64) -> Frame {
@@ -453,6 +447,29 @@ impl Patch {
         let (left, right) = self.sample.padded();
         let left = taps(left);
         [left, right.map_or(left, taps)]
+    }
+
+    /// 位置 `at` を、区間の `low` 番めから `high` 番めの手前までのほかは無音だとして、補間して読む (逆再生のないクリップだけ)。
+    pub(super) fn read_between(&self, kernel: &Kernel, at: i64, (low, high): (i64, i64)) -> Frame {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
+        )]
+        let fraction = at as u32;
+        let count = 2 * kernel.half();
+        let first = (at >> 32) + 1 - signed(kernel.half());
+        let place = |frame: i64| usize::try_from(frame - first).unwrap_or(0).min(count);
+        let read = |samples: &[f32]| {
+            let mut taps = [0.0; 2 * PAD_FRAMES];
+            if let Some(inside) = taps.get_mut(place(low)..place(high)) {
+                self.copy(samples, low.max(first), inside);
+            }
+            kernel.read(fraction, taps.get(..count).unwrap_or_default())
+        };
+        let (left, right) = self.sample.padded();
+        let left = read(left);
+        [left, right.map_or(left, read)]
     }
 
     /// 位置 `at` を、鳴らす区間の外は無音だとして、補間して読む。

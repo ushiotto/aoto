@@ -348,6 +348,35 @@ fn a_shorter_replacement_leaves_the_markers_and_they_can_be_mended() {
     assert_eq!(markers(&s), [(0, 0.0), (40_000, 1.5)]);
 }
 
+/// レートの違うファイルに差し替えても、並びは変わらず、写しはどちら向きにも求まる。
+#[test]
+fn a_replacement_of_any_rate_keeps_a_map_that_can_be_played() {
+    for bpm in [20.0, 999.0] {
+        for sample_rate in [8_000, 768_000] {
+            let mut s = session();
+            run(&mut s, &[tempo(bpm)]);
+            let before = warp(&s).clone();
+            let other = Box::new(AssetSource {
+                sample_rate,
+                ..source()
+            });
+            let asset = 1.into();
+            run(
+                &mut s,
+                &[Command::AssetReplace {
+                    asset,
+                    source: other,
+                }],
+            );
+            assert_eq!(warp(&s), &before);
+            for beat in [-1e6, -1.0, 0.0, 3.3, 1e6] {
+                let frame = before.frame_at(beat);
+                assert!((before.beat_at(frame) - beat).abs() < 1e-6, "{beat}");
+            }
+        }
+    }
+}
+
 /// 作れるワープ。
 fn maps() -> impl Strategy<Value = Warp> {
     let step = (1_000u64..200_000, 20.0f64..999.0);
@@ -363,7 +392,7 @@ fn maps() -> impl Strategy<Value = Warp> {
         Warp {
             enabled: true,
             mode: aoto_core::WarpMode::Beats,
-            markers: std::sync::Arc::new(markers),
+            markers: aoto_core::WarpMarkers::new(markers).expect("markers"),
         }
     })
 }
