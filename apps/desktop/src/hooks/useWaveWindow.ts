@@ -79,7 +79,7 @@ export function useWaveHand(
   });
   const pinch = useEffectEvent((e: Event) => {
     e.preventDefault();
-    const before = (e.type === "gesturestart" ? null : spread.current) ?? 1;
+    const before = e.type === "gesturestart" ? 1 : (spread.current ?? spreadOf(e));
     spread.current = spreadOf(e);
     const { share } = boxAt(xOf(e));
     change((now) => zoomed(now, before / spreadOf(e), share));
@@ -92,13 +92,15 @@ export function useWaveHand(
     element?.addEventListener("wheel", turn, { passive: false });
     element?.addEventListener("gesturestart", pinch);
     element?.addEventListener("gesturechange", pinch);
-    // 指が波形の外で離れても、終わりを聞く。
+    // 指が波形の外で離れても、終わりを聞く。窓を離れると、終わりは届かないことがある。
     window.addEventListener("gestureend", settle);
+    window.addEventListener("blur", settle);
     return () => {
       element?.removeEventListener("wheel", turn);
       element?.removeEventListener("gesturestart", pinch);
       element?.removeEventListener("gesturechange", pinch);
       window.removeEventListener("gestureend", settle);
+      window.removeEventListener("blur", settle);
     };
   }, []);
   const zoomIn = () => {

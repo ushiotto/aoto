@@ -73,6 +73,22 @@ test("a pinch that also comes as a wheel zooms once, and the wheel works again a
   expect(sight()).toBe(WHOLE);
 });
 
+test("a pinch whose end never comes stops when the window is left", async () => {
+  await openClip();
+  pinch("gesturestart", 1);
+  pinch("gesturechange", 2);
+  expect(sight()).toBe(HALF);
+  fireEvent.blur(window);
+  wheel({ deltaY: 500, ctrlKey: true });
+  wheel({ deltaY: 500, ctrlKey: true });
+  expect(sight()).toBe(WHOLE);
+  closer();
+  // 戻ってから届いた続きは、そこを始めとして、飛ばない。
+  fireEvent.blur(window);
+  pinch("gesturechange", 4);
+  expect(sight()).toBe(HALF);
+});
+
 test("a flag just outside the part is not grabbed", async () => {
   await openClip({ project: WARPED });
   closer();
