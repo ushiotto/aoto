@@ -269,6 +269,21 @@ fn a_folder_that_is_moved_out_during_a_scan_is_left_at_once() {
     );
 }
 
+/// 最後の音を読んでいるあいだに動かされたら、次に開くものがなくても気づく。
+#[test]
+fn a_folder_that_is_moved_out_while_its_last_sound_is_read_is_left_out() {
+    let shelf = Shelf::new("sound-moved-last");
+    let root = shelf.root("Samples");
+    put(&root.join("in/only.wav"), &wav(48, 1));
+    let outside = shelf.root("Outside");
+    shelf.add(&root).expect("add");
+    let files = midway(|| {
+        std::fs::rename(root.join("in"), outside.join("in")).expect("move");
+    });
+    assert_eq!(scan_through(&shelf.home, &files).expect("scan"), 1);
+    assert_eq!(all(&shelf), [""; 0]);
+}
+
 /// 調べているあいだに、もう 1 つの aoto がフォルダか索引を変えたら、古いほうの結果は使わない。
 #[test]
 fn an_older_scan_never_replaces_what_another_aoto_did_meanwhile() {

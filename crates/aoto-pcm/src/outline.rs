@@ -125,6 +125,14 @@ mod tests {
         }
     }
 
+    /// 小さすぎて値にならない音も、無音には見えない。
+    #[test]
+    fn a_very_quiet_sound_does_not_look_silent() {
+        let mut quiet = Outliner::new(3, 1).expect("mono");
+        quiet.push(&[1e-6, -1e-6, 0.0]);
+        assert_eq!(quiet.finish(), Some(vec![[0, 1], [-1, 0], [0, 0]]));
+    }
+
     #[test]
     fn a_short_sound_and_one_without_a_shape_have_no_outline() {
         assert!(Outliner::new(4, 0).is_none());

@@ -118,6 +118,38 @@ fn an_outline_is_the_one_of_the_imported_sound_and_is_made_once() {
     assert_eq!(listed.kept_files(), [listed.place()]);
 }
 
+/// 控えのファイルは 16 個なので、17 個の音のどれか 2 つは、同じファイルに入る。それでも、どの音にも自分の絵が出る。
+#[test]
+fn sounds_that_share_a_cache_file_keep_their_own_outlines() {
+    let listed = Listed::new("outline-shared");
+    for seed in 2..=17 {
+        put(
+            &listed.root.join(format!("{seed}.wav")),
+            &wav(u16::from(seed), seed),
+        );
+    }
+    listed.shelf.scan();
+    let draw = |files: &dyn Fn() -> std::io::Result<()>| -> Vec<Outline> {
+        let all = listed.shelf.all().into_iter();
+        all.map(|sound| {
+            let home = &listed.shelf.home;
+            let drawn = with(Midway(files), |task| {
+                home.outline(&task, &sound.path, &sound.seen)
+            });
+            drawn.expect("outline").0
+        })
+        .collect()
+    };
+    let made = draw(&|| Ok(()));
+    assert_eq!(made.len(), 17);
+    assert!(listed.kept_files().len() <= 16);
+    let mut lengths: Vec<usize> = made.iter().map(|it| it.points.len()).collect();
+    lengths.sort_unstable();
+    assert_eq!(lengths, (2..=17).chain([1024]).collect::<Vec<_>>());
+    let kept = draw(&|| Err(std::io::Error::other("the sound was read")));
+    assert_eq!(kept, made);
+}
+
 /// しるしのファイルでなければ、控えがあっても見せない。
 #[test]
 fn an_outline_is_shown_only_for_the_file_that_was_listed() {
@@ -184,7 +216,8 @@ fn a_sound_that_changes_while_it_is_read_and_a_cancelled_outline_keep_nothing() 
         ),
         "{error}"
     );
-    put(&listed.path, &wav(FRAMES, 1));
+    // 1 度には読みきれない長さ: 読んでいる途中で、やめると言われる。
+    put(&listed.path, &wav(60_000, 1));
     listed.shelf.scan();
     let progress = Progress::default();
     let reads = Cell::new(0);

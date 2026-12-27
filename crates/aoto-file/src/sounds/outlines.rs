@@ -296,11 +296,11 @@ mod tests {
             kept = added(kept, one(n));
         }
         assert_eq!(kept.len(), KEPT);
-        kept = added(kept, one(0));
+        kept = added(kept, one(5));
         assert_eq!(kept.len(), KEPT, "同じ音の絵は 1 つ");
         kept = added(kept, one(KEPT));
         assert_eq!(kept.len(), KEPT);
-        let order: Vec<usize> = (2..KEPT).chain([0, KEPT]).collect();
+        let order: Vec<usize> = (1..5).chain(6..KEPT).chain([5, KEPT]).collect();
         let order: Vec<String> = order.iter().map(|n| format!("{n:032x}")).collect();
         assert_eq!(names(&kept), order);
     }
