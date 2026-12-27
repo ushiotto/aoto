@@ -1,6 +1,9 @@
 //! 利用者の音のフォルダを、読むためだけに開いたもの ([`Source`])。書く・作る・名前を変える・消す口は、ない。
 //!
 //! 音のフォルダに触るのは、ここだけ (`aoto-harness/tests/layering.rs` が見る)。
+//!
+//! 根のフォルダは、パスのどの部分もリンクでないときだけ開く。中へは、開いて持っているフォルダから、名前 1 つずつ、リンクを
+//! たどらずに入る。手元にないもの (iCloud など) は、開く前にも、開いてからも確かめ、読まない: 読むと、取り寄せが始まる。
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek, SeekFrom};
@@ -11,7 +14,7 @@ use std::path::Path;
 use rustix::fs::{AtFlags, FileType, Stat};
 use rustix::io::Errno;
 
-use crate::dir::{Dir, Found};
+use crate::dir::{flags, flags_of_stat, Dir, Found, DATALESS};
 use crate::identity::Stamp;
 use crate::Files;
 
@@ -47,41 +50,38 @@ impl Seen {
         Self {
             kind,
             stamp: Stamp::of_stat(found),
-            hidden: flags(found) & HIDDEN != 0,
-            not_downloaded: flags(found) & DATALESS != 0,
+            hidden: flags_of_stat(found) & HIDDEN != 0,
+            not_downloaded: flags_of_stat(found) & DATALESS != 0,
         }
-    }
-
-    /// どのボリュームのものか。
-    pub(super) fn volume(&self) -> u64 {
-        self.stamp.file().0
     }
 }
 
 /// `UF_HIDDEN` (`sys/stat.h`)。
 const HIDDEN: u32 = 0x8000;
-/// `SF_DATALESS` (`sys/stat.h`)。
-const DATALESS: u32 = 0x4000_0000;
 
-#[cfg(target_os = "macos")]
-fn flags(found: &Stat) -> u32 {
-    found.st_flags
-}
-
-#[cfg(not(target_os = "macos"))]
-fn flags(_found: &Stat) -> u32 {
-    0
+/// 開いて、読もうとした結果。
+pub(super) enum Opened<'a, F> {
+    /// ファイルの、頭からを読む読み手と、開いたものの見た目。
+    File(Header<'a, F>, Stamp),
+    /// もうない。ファイルでなくなっている。
+    Gone,
+    NotDownloaded,
 }
 
 impl Source {
-    /// `path` を、開かずに見る。
-    pub(super) fn look_at(path: &Path) -> std::io::Result<Seen> {
-        Ok(Seen::of(&rustix::fs::lstat(path)?))
+    /// 根のフォルダ `path` を開く。途中のどこかがリンクに替わっていたら、開かない。
+    pub(super) fn open(path: &Path) -> std::io::Result<Self> {
+        Dir::open_whole(path).map(Self)
     }
 
-    /// 根のフォルダ `path` を開く。リンクに替わっていたら、開かない。
-    pub(super) fn open(path: &Path) -> std::io::Result<Self> {
-        Dir::open_exactly(path).map(Self)
+    /// 開いたこのフォルダそのものを見る。
+    pub(super) fn see(&self) -> std::io::Result<Seen> {
+        Ok(Seen::of(&rustix::fs::fstat(self.0.as_fd())?))
+    }
+
+    /// このフォルダと、それが入っているフォルダ。
+    pub(super) fn lineage(&self) -> std::io::Result<Vec<(u64, u64)>> {
+        self.0.lineage()
     }
 
     /// この中の `name` のフォルダを開く。リンクに替わっていたら、開かない。
@@ -110,15 +110,15 @@ impl Source {
         }))
     }
 
-    /// この中の `name` のファイルの、頭から `limit` バイトぶんまでを読む読み手と、開いたものの見た目。
-    /// ファイルでなくなっていれば `None`。
+    /// この中の `name` のファイルを、頭から `limit` バイトぶんまで読むために開く。
     pub(super) fn read<'a, F: Files>(
         &self,
         name: &OsStr,
         files: &'a F,
         limit: u64,
-    ) -> std::io::Result<Option<(Header<'a, F>, Stamp)>> {
+    ) -> std::io::Result<Opened<'a, F>> {
         Ok(match self.0.find(name, None)? {
+            Found::File(_, found) if flags(&found) & DATALESS != 0 => Opened::NotDownloaded,
             Found::File(file, found) => {
                 let header = Header {
                     files,
@@ -126,9 +126,9 @@ impl Source {
                     left: limit,
                     exhausted: false,
                 };
-                Some((header, Stamp::of(&found)))
+                Opened::File(header, Stamp::of(&found))
             }
-            Found::Missing | Found::Other(_) => None,
+            Found::Missing | Found::Other(_) => Opened::Gone,
         })
     }
 }

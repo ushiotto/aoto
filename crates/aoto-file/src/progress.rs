@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::fs::File;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 use crate::Files;
 
@@ -18,18 +18,40 @@ pub struct Progress {
     total: AtomicU64,
     /// 見つけたものの数。数えない仕事では 0 のまま。
     found: AtomicU64,
-    cancelled: AtomicBool,
+    /// [`GOING`]・[`CANCELLED`]・[`COMMITTED`] のどれか。`GOING` から、1 度だけ変わる。
+    outcome: AtomicU8,
 }
+
+const GOING: u8 = 0;
+/// やめると言われた。もう確定しない。
+const CANCELLED: u8 = 1;
+/// 確定する瞬間を過ぎた。もうやめられない。
+const COMMITTED: u8 = 2;
 
 impl Progress {
     /// やめさせる。読み書きは、次のひとかたまり (256 KiB まで) の前で止まる。取り消せない。
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+    /// 返すのは、やめさせられたか: 確定する瞬間 ([`Progress::commit`]) を過ぎていれば、何もせず `false`。
+    pub fn cancel(&self) -> bool {
+        self.settle(CANCELLED)
+    }
+
+    /// ここから先は、やめられない。結果が本当になる操作 (名前の付け替え) の直前に、1 度だけ呼ぶ。
+    /// 返すのは、進めてよいか: 先にやめると言われていれば `false`。
+    pub fn commit(&self) -> bool {
+        self.settle(COMMITTED)
+    }
+
+    /// まだどちらでもなければ `outcome` に決める。返すのは、決まったのが `outcome` か。
+    fn settle(&self, outcome: u8) -> bool {
+        let settled =
+            self.outcome
+                .compare_exchange(GOING, outcome, Ordering::SeqCst, Ordering::SeqCst);
+        settled.map_or_else(|already| already == outcome, |_| true)
     }
 
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        self.outcome.load(Ordering::SeqCst) == CANCELLED
     }
 
     /// 済んだバイト数と、合計 (まだ分からなければ `None`)。
@@ -137,6 +159,21 @@ mod tests {
         // 飛ばした分け前も、済んだことになる。
         drop(progress.part(20));
         assert_eq!(progress.bytes(), (30, Some(30)));
+    }
+
+    /// やめるのと確定するのは、先に言ったほうだけが通る。
+    #[test]
+    fn a_job_is_cancelled_or_committed_and_never_both() {
+        let committed = Progress::default();
+        assert!(committed.commit());
+        assert!(!committed.cancel(), "確定したものを、やめたと言った");
+        assert!(!committed.is_cancelled());
+        assert!(committed.commit());
+        let cancelled = Progress::default();
+        assert!(cancelled.cancel());
+        assert!(!cancelled.commit(), "やめたものを、確定した");
+        assert!(cancelled.cancel());
+        assert!(cancelled.is_cancelled());
     }
 
     #[test]

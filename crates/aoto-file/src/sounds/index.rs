@@ -4,18 +4,16 @@
 //! どれも「調べ直しが要る」になる ([`IndexState`])。
 
 use std::fs::File;
-use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::search::folded;
-use super::{is_inside, SoundError, Tally, MAX_FOLDERS, MAX_INDEX_BYTES, MAX_SOUNDS};
-use crate::assets::{Facts, Task};
+use super::{is_inside, Tally, MAX_FOLDERS, MAX_INDEX_BYTES, MAX_SOUNDS};
+use crate::assets::Facts;
 use crate::identity::Stamp;
-use crate::save::{folder, lock, replace, resolve, Belief, Target};
-use crate::{AssetFolder, FileError, Files};
+use crate::{FileError, Files};
 
 /// 版の行。
 const HEAD: &str = "{\"format\":\"aoto-sound-index\",\"version\":1}\n";
@@ -158,8 +156,10 @@ struct Seal {
 pub(super) struct Opened {
     roots: Vec<Root>,
     entries: Vec<Entry>,
-    /// 探す相手 (フォルダの名前と、その中の場所) を、比べる形にしたもの。`entries` と同じ並び。
+    /// 探す相手 (根のフォルダの中の場所) を、比べる形にしたもの。`entries` と同じ並び。
     hay: Vec<Box<str>>,
+    /// 根のフォルダの名前を、比べる形にしたもの。`roots` と同じ並び: 音ごとには持たない。
+    labels: Vec<String>,
     digest: String,
 }
 
@@ -174,8 +174,12 @@ impl Opened {
     }
 
     /// 音と、その探す相手。並べる順。
-    pub(super) fn rows(&self) -> impl Iterator<Item = (&Entry, &str)> {
-        self.entries.iter().zip(self.hay.iter().map(AsRef::as_ref))
+    pub(super) fn rows(&self) -> impl Iterator<Item = (&Entry, Hay<'_>)> {
+        self.entries.iter().zip(&self.hay).map(|(entry, path)| {
+            let label = self.labels.get(entry.folder);
+            let label = label.map_or("", String::as_str);
+            (entry, Hay { label, path })
+        })
     }
 
     pub(super) fn root(&self, entry: &Entry) -> Option<&Root> {
@@ -191,39 +195,115 @@ impl Opened {
     }
 }
 
+/// 音 1 つの、探す相手: `<根のフォルダの名前>/<その中の場所>`。つなげずに持つ。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Hay<'a> {
+    label: &'a str,
+    path: &'a str,
+}
+
+impl Hay<'_> {
+    /// つなげたものに、`word` が含まれるか。
+    pub(super) fn contains(&self, word: &str) -> bool {
+        let across = || {
+            let mut slashes = word.match_indices('/');
+            slashes.any(|(at, _)| {
+                let (before, after) = word.split_at(at);
+                let after = after.strip_prefix('/').unwrap_or_default();
+                self.label.ends_with(before) && self.path.starts_with(after)
+            })
+        };
+        self.path.contains(word) || self.label.contains(word) || across()
+    }
+}
+
 /// 書く形にした索引。
+#[derive(Debug)]
 pub(super) struct Encoded {
     pub(super) bytes: Vec<u8>,
     pub(super) digest: String,
+    pub(super) roots: Vec<Root>,
+    /// 入れた音の数。
+    pub(super) sounds: usize,
 }
 
 /// 並べる順にして、書く形にする。上限を超えたぶんは入れず、そのフォルダの数 ([`Tally::omitted`]) に足す。
-pub(super) fn encode(mut roots: Vec<Root>, mut entries: Vec<Entry>) -> Result<Encoded, FileError> {
-    encode_within(&mut roots, &mut entries, MAX_SOUNDS, MAX_INDEX_BYTES)
+pub(super) fn encode(roots: Vec<Root>, entries: Vec<Entry>) -> Result<Encoded, FileError> {
+    let room = Room {
+        sounds: MAX_SOUNDS,
+        bytes: MAX_INDEX_BYTES - TAIL_ROOM,
+        hay: MAX_HAY_BYTES,
+    };
+    encode_within(roots, entries, room)
 }
 
 /// フォルダの行と指紋の行のために空けておくバイト数。フォルダは [`MAX_FOLDERS`] まで、場所と理由の長さには OS の上限がある。
 const TAIL_ROOM: u64 = 4 * 1024 * 1024;
 
+/// 読めなかった場所を、いくつまで名前で言うか。
+pub(super) const SHOWN_UNREADABLE: usize = 5;
+
+/// 索引に書いてある 1 つの場所・理由の長さの上限 (バイト)。名前は 765 バイトまでで、入れ子は [`super::MAX_DEPTH`] までなので、
+/// 調べて見つかるものは、どれも入る。
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+
+/// 開いた索引が持つ、探す相手の長さの合計の上限 (バイト)。
+const MAX_HAY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 索引に、あとどれだけ入るか。
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    sounds: usize,
+    bytes: u64,
+    hay: u64,
+}
+
+impl Room {
+    /// 長さ `line` の行と、長さ `hay` の探す相手を 1 つ入れた残り。入らなければ `None`。
+    fn without(self, line: usize, hay: usize) -> Option<Self> {
+        Some(Self {
+            sounds: self.sounds.checked_sub(1)?,
+            bytes: self.bytes.checked_sub(line as u64)?,
+            hay: self.hay.checked_sub(hay as u64)?,
+        })
+    }
+}
+
+/// `entry` の行。
+fn row(entry: &Entry) -> Result<Vec<u8>, FileError> {
+    let mut line = serde_json::to_vec(entry).map_err(FileError::Encode)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
 fn encode_within(
-    roots: &mut [Root],
-    entries: &mut [Entry],
-    most: usize,
-    limit: u64,
+    mut roots: Vec<Root>,
+    mut entries: Vec<Entry>,
+    mut room: Room,
 ) -> Result<Encoded, FileError> {
     // 名前の順。同じ名前なら、フォルダの順 (足した順)、場所の順。どの 2 つも、同じにはならない。
     entries.sort_by_cached_key(|entry| (folded(entry.name()), entry.folder, entry.path.clone()));
+    let mut fits = |entry: &Entry, line: &[u8]| {
+        let left = room.without(line.len(), folded(&entry.path).len());
+        room = left.unwrap_or(room);
+        left.is_some()
+    };
+    let is_missing = |roots: &[Root], entry: &Entry| {
+        let within = roots.get(entry.folder);
+        within.is_some_and(|root| root.missing.is_some())
+    };
+    // 読めなかったフォルダの、前の索引にあった音が先。新しく見つけた音の数で、消えることはない。
+    let mut kept = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        kept.push(is_missing(&roots, entry) && fits(entry, &row(entry)?));
+    }
     let mut bytes = HEAD.as_bytes().to_vec();
-    let room = limit.saturating_sub(TAIL_ROOM.min(limit / 4));
-    let mut kept = 0;
-    let mut line = Vec::new();
-    for entry in entries.iter() {
-        line.clear();
-        serde_json::to_writer(&mut line, entry).map_err(FileError::Encode)?;
-        line.push(b'\n');
-        if kept < most && (bytes.len() + line.len()) as u64 <= room {
+    let mut sounds = 0;
+    for (entry, kept) in entries.iter().zip(kept) {
+        let mut line = row(entry)?;
+        if kept || (!is_missing(&roots, entry) && fits(entry, &line)) {
             bytes.append(&mut line);
-            kept += 1;
+            sounds += 1;
         } else if let Some(root) = roots.get_mut(entry.folder) {
             let tally = &mut root.tally;
             tally.omitted += 1;
@@ -236,9 +316,7 @@ fn encode_within(
             }
         }
     }
-    let tail = Tail {
-        folders: roots.to_vec(),
-    };
+    let tail = Tail { folders: roots };
     serde_json::to_writer(&mut bytes, &tail).map_err(FileError::Encode)?;
     bytes.push(b'\n');
     let digest = digest(&bytes);
@@ -247,7 +325,12 @@ fn encode_within(
     };
     serde_json::to_writer(&mut bytes, &seal).map_err(FileError::Encode)?;
     bytes.push(b'\n');
-    Ok(Encoded { bytes, digest })
+    Ok(Encoded {
+        bytes,
+        digest,
+        roots: tail.folders,
+        sounds,
+    })
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -259,26 +342,23 @@ fn digest(bytes: &[u8]) -> String {
     text
 }
 
-/// 索引のファイルを開く。
-pub(super) fn find(path: &Path) -> Result<(File, Stamp), IndexState> {
-    let damaged = |error: std::io::Error| match error.kind() {
-        ErrorKind::NotFound => IndexState::Missing,
-        _ => IndexState::Damaged(error.to_string()),
-    };
-    let file = crate::dir::open_to_read(path).map_err(damaged)?;
-    let found = file.metadata().map_err(damaged)?;
-    if !found.is_file() {
-        return Err(IndexState::Damaged("it is not a file".to_owned()));
-    }
-    Ok((file, Stamp::of(&found)))
+/// `head` で始まるファイルが、aoto の索引か (版が違っても、壊れていても)。空のものは、なくなるものがないので、置き換えてよい。
+pub(super) fn is_ours(head: &[u8]) -> bool {
+    head.is_empty() || head.starts_with(KIND.as_bytes())
 }
 
 /// 索引を読む。
-pub(super) fn read(file: File) -> Result<Opened, IndexState> {
+pub(super) fn read<F: Files>(files: &F, mut file: File) -> Result<Opened, IndexState> {
     let mut bytes = Vec::new();
-    file.take(MAX_INDEX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| IndexState::Damaged(error.to_string()))?;
+    let mut buffer = vec![0; 256 * 1024];
+    while bytes.len() as u64 <= MAX_INDEX_BYTES {
+        let read = files.read(&mut file, &mut buffer);
+        let read = read.map_err(|error| IndexState::Damaged(error.to_string()))?;
+        match buffer.get(..read) {
+            Some(read) if !read.is_empty() => bytes.extend_from_slice(read),
+            _ => break,
+        }
+    }
     decode(&bytes)
 }
 
@@ -311,25 +391,30 @@ fn decode(bytes: &[u8]) -> Result<Opened, IndexState> {
         .ok_or_else(wrong)?;
     let (rows, tail) = body.rsplit_once('\n').unwrap_or(("", body));
     let Tail { folders: roots } = serde_json::from_str(tail).map_err(|_| wrong())?;
-    if roots.len() > MAX_FOLDERS || roots.iter().any(|root| !root.path.is_absolute()) {
+    if roots.len() > MAX_FOLDERS || !roots.iter().all(is_written_root) {
         return Err(wrong());
     }
-    let labels: Vec<String> = roots.iter().map(|root| label(&root.path)).collect();
+    let labels = roots.iter().map(|root| folded(&label(&root.path)));
+    let labels: Vec<String> = labels.collect();
     let mut entries = Vec::new();
+    let mut room = MAX_HAY_BYTES;
     let mut hay = Vec::new();
     for row in rows.lines() {
         let entry: Entry = serde_json::from_str(row).map_err(|_| wrong())?;
-        let label = labels.get(entry.folder).ok_or_else(wrong)?;
-        if !is_inside(&entry.path) || entries.len() >= MAX_SOUNDS {
+        let fits = entry.path.len() <= MAX_TEXT_BYTES && entries.len() < MAX_SOUNDS;
+        if !fits || entry.folder >= labels.len() || !is_inside(&entry.path) {
             return Err(wrong());
         }
-        hay.push(folded(&format!("{label}/{}", entry.path)).into_boxed_str());
+        let path = folded(&entry.path).into_boxed_str();
+        room = room.checked_sub(path.len() as u64).ok_or_else(wrong)?;
+        hay.push(path);
         entries.push(entry);
     }
     Ok(Opened {
         roots,
         entries,
         hay,
+        labels,
         digest: seal.sha256,
     })
 }
@@ -340,25 +425,140 @@ fn label(root: &Path) -> String {
     name.map_or_else(String::new, std::borrow::Cow::into_owned)
 }
 
-/// 索引を置き換える。フォルダがなければ作る。
-pub(super) fn write<F: Files>(
-    task: &Task<'_, F>,
-    path: &Path,
-    bytes: &[u8],
-) -> Result<(), SoundError> {
-    AssetFolder::at(folder(path))?.open_or_make(&task.files)?;
-    let place = resolve(path)?;
-    let lock = task.patiently(|wait| lock(&place, wait))?;
-    if task.progress.is_cancelled() {
-        return Err(SoundError::Cancelled);
+/// aoto が書く長さと形の、フォルダの行か。
+fn is_written_root(root: &Root) -> bool {
+    let short = |text: &str| text.len() <= MAX_TEXT_BYTES;
+    let unreadable = &root.tally.unreadable_first;
+    root.path.is_absolute()
+        && root.path.to_str().is_some_and(short)
+        && root.missing.as_deref().is_none_or(short)
+        && unreadable.len() <= SHOWN_UNREADABLE
+        && unreadable.iter().all(|at| short(at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(folder: usize, path: &str) -> Entry {
+        let stamp = Stamp::of(&std::fs::metadata(std::env::temp_dir()).expect("temp"));
+        Entry {
+            folder,
+            path: path.into(),
+            mark: Mark::of(&stamp),
+            sound: Err(Problem::Broken),
+        }
     }
-    let target = Target {
-        belief: Belief::Unchecked,
-        seen: None,
+
+    fn root(path: &str, missing: bool, files: u64) -> Root {
+        Root {
+            path: path.into(),
+            missing: missing.then(|| "it is gone".to_owned()),
+            tally: Tally {
+                files,
+                unusable: files,
+                ..Tally::default()
+            },
+        }
+    }
+
+    const PLENTY: Room = Room {
+        sounds: 100,
+        bytes: 1 << 20,
+        hay: 1 << 20,
     };
-    match replace(&task.files, &lock, &place, bytes, target) {
-        // 電源が切れて前の索引に戻っても、困らない。
-        Ok(_) | Err(FileError::NotDurable { .. }) => Ok(()),
-        Err(error) => Err(error.into()),
+
+    fn paths(encoded: &Encoded) -> Vec<String> {
+        let opened = decode(&encoded.bytes).expect("whole");
+        let paths = opened.sounds().iter().map(|entry| entry.path.to_string());
+        paths.collect()
+    }
+
+    /// 上限に達していても、いまは読めないフォルダの、前からあった音は残る。入らないのは、新しいほう。
+    #[test]
+    fn the_sounds_of_a_missing_folder_stay_whichever_limit_is_reached() {
+        let roots = || vec![root("/A", false, 2), root("/B", true, 1)];
+        let entries = || vec![entry(0, "a.wav"), entry(0, "err.wav"), entry(1, "z.wav")];
+        let line = row(&entry(0, "err.wav")).expect("row").len() as u64;
+        for room in [
+            Room {
+                sounds: 2,
+                ..PLENTY
+            },
+            Room {
+                bytes: 2 * line,
+                ..PLENTY
+            },
+            Room { hay: 12, ..PLENTY },
+        ] {
+            let encoded = encode_within(roots(), entries(), room).expect("encode");
+            assert_eq!(paths(&encoded), ["a.wav", "z.wav"], "{room:?}");
+            assert_eq!(encoded.sounds, 2);
+            let tallies = encoded.roots.iter().map(|root| &root.tally);
+            let tallies: Vec<_> = tallies
+                .map(|it| (it.files, it.unusable, it.omitted))
+                .collect();
+            assert_eq!(tallies, [(1, 1, 1), (1, 1, 0)]);
+        }
+        let encoded = encode_within(roots(), entries(), PLENTY).expect("encode");
+        assert_eq!(paths(&encoded), ["a.wav", "err.wav", "z.wav"]);
+    }
+
+    /// 小さい索引が、開くと大きくなることはない: 長い場所は断り、根のフォルダの名前は 1 度だけ持つ。
+    #[test]
+    fn a_small_index_cannot_grow_when_it_is_opened() {
+        let refused = |roots: Vec<Root>, entries: Vec<Entry>| {
+            let encoded = encode_within(roots, entries, PLENTY).expect("encode");
+            matches!(decode(&encoded.bytes), Err(IndexState::Damaged(_)))
+        };
+        let long = "x".repeat(MAX_TEXT_BYTES + 1);
+        let one = || vec![entry(0, "a.wav")];
+        assert!(!refused(vec![root("/A", false, 1)], one()));
+        assert!(refused(vec![root(&format!("/{long}"), false, 1)], one()));
+        assert!(refused(vec![root("/A", false, 1)], vec![entry(0, &long)]));
+        let why = Root {
+            missing: Some(long.clone()),
+            ..root("/A", true, 1)
+        };
+        assert!(refused(vec![why], one()));
+        for unreadable_first in [
+            vec![long.clone()],
+            vec!["a".to_owned(); SHOWN_UNREADABLE + 1],
+        ] {
+            let mut odd = root("/A", false, 1);
+            odd.tally.unreadable_first = unreadable_first;
+            assert!(refused(vec![odd], one()));
+        }
+
+        // 根の名前は、音の数だけ写さない。
+        let label = "L".repeat(1000);
+        let entries = (0..50).map(|at| entry(0, &format!("{at}.wav"))).collect();
+        let roots = vec![root(&format!("/{label}"), false, 50)];
+        let encoded = encode_within(roots, entries, PLENTY).expect("encode");
+        let opened = decode(&encoded.bytes).expect("whole");
+        let held: usize = opened.hay.iter().map(|hay| hay.len()).sum();
+        assert!(held < 50 * 10, "{held}");
+        assert!(opened
+            .rows()
+            .all(|(_, hay)| hay.contains(&label.to_lowercase())));
+    }
+
+    /// 根の名前とその中の場所を、つなげて探したのと同じ答え。
+    #[test]
+    fn a_word_is_found_across_the_folder_and_the_path_in_it() {
+        let hay = Hay {
+            label: "drum kit",
+            path: "kicks/a/b.wav",
+        };
+        let whole = format!("{}/{}", hay.label, hay.path);
+        for start in 0..whole.len() {
+            for end in start + 1..=whole.len() {
+                let word = whole.get(start..end).expect("ascii");
+                assert!(hay.contains(word), "{word}");
+            }
+        }
+        for word in ["kit/a", "drum/kicks", "kitkicks", "//", "t/k/", "/kicks/b"] {
+            assert_eq!(hay.contains(word), whole.contains(word), "{word}");
+        }
     }
 }

@@ -664,7 +664,7 @@ fn read_stem(dir: &Dir, stem: &OsStr) -> Result<Option<Result<Stored, PresetErro
         Ok(Found::Other(what)) => return broken(format!("it is {what}")),
         Ok(Found::File(file, found)) => (file, found),
     };
-    let text = match read_short(file, MAX_PRESET_BYTES) {
+    let text = match read_short(&crate::Disk, file, MAX_PRESET_BYTES) {
         Ok(text) => text,
         Err(error) => return broken(error.to_string()),
     };

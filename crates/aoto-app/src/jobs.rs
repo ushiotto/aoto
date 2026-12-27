@@ -441,10 +441,13 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    /// やめる。最初の理由だけが残る。
-    pub(crate) fn stop(&mut self, why: Stopped) {
-        self.stopped.get_or_insert(why);
-        self.progress.cancel();
+    /// やめる。最初の理由だけが残る。返すのは、やめられたか: もう確定していれば、何も変えない。
+    pub(crate) fn stop(&mut self, why: Stopped) -> bool {
+        let stopping = self.progress.cancel();
+        if stopping {
+            self.stopped.get_or_insert(why);
+        }
+        stopping
     }
 
     /// 覚えておくための、名前と進み具合。

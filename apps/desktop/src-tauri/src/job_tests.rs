@@ -188,8 +188,11 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
     let bench = Bench::new("scan");
     let next = || bench.scans.try_recv().expect("a scan was started");
     let expected = Expected::NOTHING;
+    let samples = bench.dir.join("Samples");
+    std::fs::create_dir(&samples).expect("dir");
+    std::fs::write(samples.join("kick.wav"), wav(1000)).expect("wav");
     let add = Request::SoundFolderAdd {
-        path: bench.dir.clone(),
+        path: samples,
         expected,
     };
     let scan = Request::SoundScan { expected };

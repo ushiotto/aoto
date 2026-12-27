@@ -123,7 +123,7 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
             ..Query::default()
         };
         let started = Instant::now();
-        let page = home.search(&query, &progress).expect("search");
+        let page = home.search(&query, &progress).expect("search").0;
         println!("page of {words:?}: {:?}", started.elapsed());
         page
     };
@@ -154,7 +154,7 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
             progress: &progress,
         };
         let started = Instant::now();
-        assert_eq!(home.scan(&task).expect("scan"), expected);
+        assert_eq!(home.scan(&task).expect("scan").0, expected);
         let (read, _) = progress.bytes();
         println!(
             "scan that opened {expected}: {:?}, read {read} bytes, peak {} bytes",

@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::ffi::OsStr;
 use std::fs::{File, Permissions};
-use std::os::unix::fs::{symlink, MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::{symlink, FileExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -57,19 +57,20 @@ impl Shelf {
     }
 
     pub fn add(&self, path: &Path) -> Result<PathBuf, SoundError> {
-        with(&Disk, |task| self.home.add(&task, path))
+        with(&Disk, |task| self.home.add(&task, path)).map(|(path, _)| path)
     }
 
     pub fn remove(&self, path: &Path) -> Result<(), SoundError> {
-        with(&Disk, |task| self.home.remove(&task, path))
+        with(&Disk, |task| self.home.remove(&task, path)).map(drop)
     }
 
     pub fn scan(&self) -> u64 {
-        with(&Disk, |task| self.home.scan(&task)).expect("scan")
+        with(&Disk, |task| self.home.scan(&task)).expect("scan").0
     }
 
     pub fn search(&self, query: &Query) -> Result<Page, SoundError> {
-        self.home.search(query, &Progress::default())
+        let found = self.home.search(query, &Progress::default());
+        found.map(|(page, _)| page)
     }
 
     fn all(&self) -> Vec<Sound> {
@@ -352,7 +353,9 @@ struct Counting {
 impl Files for Counting {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let read = Disk.read(file, buffer)?;
-        self.reads.set(self.reads.get() + read as u64);
+        if !is_ours(file) {
+            self.reads.set(self.reads.get() + read as u64);
+        }
         Ok(read)
     }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -492,12 +495,20 @@ fn the_sounds_of_a_folder_that_is_gone_stay_and_say_so() {
     assert_eq!(shelf.found(""), ["a.wav"]);
 }
 
-/// ヘッダーを読む前に、何かをする。失敗したら、その読み込みの失敗。
-struct Midway<A: Fn() -> std::io::Result<()>>(A);
+/// aoto の設定か索引か (どれも `{` で始まる)。音は `RIFF`。
+fn is_ours(file: &File) -> bool {
+    let mut first = [0];
+    file.read_at(&mut first, 0).is_ok() && first == *b"{"
+}
+
+/// 音のヘッダーを読む前に、何かをする。失敗したら、その読み込みの失敗。設定と索引の読み込みでは、何もしない。
+pub struct Midway<A: Fn() -> std::io::Result<()>>(pub A);
 
 impl<A: Fn() -> std::io::Result<()>> Files for Midway<A> {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
-        (self.0)()?;
+        if !is_ours(file) {
+            (self.0)()?;
+        }
         Disk.read(file, buffer)
     }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -616,7 +627,8 @@ fn a_cancelled_scan_and_a_scan_that_fails_leave_the_index_before_it() {
     let stopped = shelf.home.scan(&task).expect_err("cancelled");
     assert!(matches!(stopped, SoundError::Cancelled));
     assert_eq!(files_in(&shelf.app()), before);
-    assert_eq!(progress.found(), 2, "やめると言われたあとも、調べ続けた");
+    // 名前が返る順はファイルシステムしだいなので、前からある a.wav は、先に数えられていることも、いないこともある。
+    assert!(progress.found() <= 2, "やめると言われたあとも、調べ続けた");
 
     // 索引を書く途中の、どの操作で失敗しても止まっても、前のものか、新しいもの。
     let clean = Faulty::new(Fault::None);
@@ -712,10 +724,14 @@ fn words_are_found_in_names_and_folders_as_macos_compares_names() {
         ["Kicks/tight.wav"],
         "根のフォルダの名前"
     );
+    assert_eq!(shelf.found("kit/KICKS/t"), ["Kicks/tight.wav"]);
     assert_eq!(shelf.found("ガラス").len(), 1);
     assert_eq!(shelf.found("カラス"), [""; 0], "濁点のない別の名前");
     assert_eq!(shelf.found("CAFE\u{301}"), ["Caf\u{e9}/loop.wav"]);
-    assert_eq!(shelf.found("STRASSE"), ["Straße.wav"]);
+    for word in ["STRASSE", "STRAẞE", "straße", "Strasse"] {
+        assert_eq!(shelf.found(word), ["Straße.wav"], "{word}");
+    }
+    assert_eq!(shelf.found("k\u{131}ck"), [""; 0], "点のない ı は別の文字");
     assert_eq!(shelf.found("οδος"), ["ΟΔΟΣ.wav"]);
     assert_eq!(shelf.found("deep\u{3000}kick"), ["Kicks/Deep Kick 01.wav"]);
     assert_eq!(

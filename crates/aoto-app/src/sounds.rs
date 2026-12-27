@@ -42,17 +42,21 @@ pub(crate) enum Act {
 
 impl Act {
     pub(crate) fn run(self, home: &SoundHome, task: &Task<'_, Disk>) -> Result<SoundReport, Error> {
-        let page = match self {
-            Self::List => None,
-            Self::Remove(path) => {
-                home.remove(task, &path)?;
-                None
+        let (page, overview) = match self {
+            Self::List => (None, home.overview()?),
+            Self::Remove(path) => (None, home.remove(task, &path)?),
+            Self::Search(query) => {
+                let (page, overview) = home.search(&query, task.progress)?;
+                (Some(page), overview)
             }
-            Self::Search(query) => Some(home.search(&query, task.progress)?),
         };
+        // 答えが決まったあとで「やめる」と言われても、やめたことにはしない。
+        if !task.progress.commit() {
+            return Err(SoundError::Cancelled.into());
+        }
         Ok(SoundReport {
             page: page.map(shown_page),
-            ..report(home.overview()?)
+            ..report(overview)
         })
     }
 }
@@ -135,16 +139,16 @@ impl Scan {
 
 impl Look {
     fn run(self, home: &SoundHome, task: &Task<'_, Disk>) -> Result<SoundReport, Error> {
-        let opened = match self {
-            Self::Scan => Some(home.scan(task)?),
-            Self::Add(path) => {
-                home.add(task, &path)?;
-                None
+        let (opened, overview) = match self {
+            Self::Scan => {
+                let (opened, overview) = home.scan(task)?;
+                (Some(opened), overview)
             }
+            Self::Add(path) => (None, home.add(task, &path)?.1),
         };
         Ok(SoundReport {
             opened,
-            ..report(home.overview()?)
+            ..report(overview)
         })
     }
 }
@@ -158,10 +162,13 @@ pub(crate) struct Going {
 }
 
 impl Going {
-    /// やめる。最初の理由だけが残る。
-    pub(crate) fn stop(&mut self, why: Stopped) {
-        self.stopped.get_or_insert(why);
-        self.progress.cancel();
+    /// やめる。最初の理由だけが残る。返すのは、やめられたか: もう確定していれば、何も変えない。
+    pub(crate) fn stop(&mut self, why: Stopped) -> bool {
+        let stopping = self.progress.cancel();
+        if stopping {
+            self.stopped.get_or_insert(why);
+        }
+        stopping
     }
 
     pub(crate) fn shown(&self) -> Job {

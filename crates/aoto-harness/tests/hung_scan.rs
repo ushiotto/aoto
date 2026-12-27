@@ -1,4 +1,4 @@
-//! 音のフォルダが答えなくなって、それを調べる仕事が、OS の呼び出しの中で止まっていても、ほかのことは進む: 保存・取り込み・探す・
+//! 音のフォルダか、aoto の設定・索引を置いたところが答えなくなって、それを調べる仕事が、OS の呼び出しの中で止まっていても、ほかのことは進む: 保存・取り込み・探す・
 //! 開く・終えるは、どれも断られず、待たされない。仕事を止めているのは、ほんとうに止まったスレッド (錠を持ったまま止まれば、
 //! このテストは終わらない)。
 
@@ -6,6 +6,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -126,9 +127,35 @@ fn save(path: &Path) -> Request {
     }
 }
 
-/// 閉じているあいだ、名前が [`Gate::THREAD`] のスレッドの読み込みを止めておくディスク。
+/// 調べる仕事が、どこで止まるか。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// 音のヘッダーの読み込み。
+    #[default]
+    Folder,
+    Setting,
+    Index,
+    /// 索引の名前を付け替えた、すぐあと。
+    Placed,
+}
+
+/// `file` が何か: 音、索引、残りは設定。
+fn what(file: &File) -> At {
+    let mut head = [0; 27];
+    let _ = file.read_at(&mut head, 0);
+    if head.starts_with(b"RIFF") {
+        At::Folder
+    } else if head == *b"{\"format\":\"aoto-sound-index" {
+        At::Index
+    } else {
+        At::Setting
+    }
+}
+
+/// 閉じているあいだ、名前が [`Gate::THREAD`] のスレッドを、決めたところで止めておくディスク。
 #[derive(Default)]
 struct Gate {
+    at: At,
     open: Mutex<bool>,
     changed: Condvar,
     /// 止まったら、知らせる先。
@@ -142,6 +169,17 @@ impl Gate {
         *self.open.lock().expect("lock") = true;
         self.changed.notify_all();
     }
+
+    /// いま `at` にいる。そこで止まるスレッドなら、開くまで止まる。
+    fn pass(&self, at: At) {
+        if at == self.at && std::thread::current().name() == Some(Self::THREAD) {
+            if let Some(stuck) = self.stuck.lock().expect("lock").take() {
+                stuck.send(()).expect("the test is waiting");
+            }
+            let open = self.open.lock().expect("lock");
+            let _open = self.changed.wait_while(open, |open| !*open);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -149,13 +187,7 @@ struct Slow(Arc<Gate>);
 
 impl Files for Slow {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if std::thread::current().name() == Some(Gate::THREAD) {
-            if let Some(stuck) = self.0.stuck.lock().expect("lock").take() {
-                stuck.send(()).expect("the test is waiting");
-            }
-            let open = self.0.open.lock().expect("lock");
-            let _open = self.0.changed.wait_while(open, |open| !*open);
-        }
+        self.0.pass(what(file));
         Disk.read(file, buffer)
     }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -168,7 +200,9 @@ impl Files for Slow {
         Disk.sync(file)
     }
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
+        let done = Disk.rename(dir, from, to, replace);
+        self.0.pass(At::Placed);
+        done
     }
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         Disk.sync_dir(dir)
@@ -192,7 +226,7 @@ struct Stuck {
 }
 
 impl Stuck {
-    fn new(name: &str) -> Self {
+    fn new(name: &str, at: At) -> Self {
         let workspace = Workspace::new(name);
         // 前に調べた索引がある。
         let mut before = workspace.app();
@@ -200,7 +234,10 @@ impl Stuck {
         run(&mut before, &SCAN);
         workspace.sound("New.wav", 70);
 
-        let gate = Arc::new(Gate::default());
+        let gate = Arc::new(Gate {
+            at,
+            ..Gate::default()
+        });
         let (sender, stuck) = channel();
         *gate.stuck.lock().expect("lock") = Some(sender);
         let recovery = workspace.dir.join("recovery");
@@ -263,7 +300,37 @@ impl Drop for Stuck {
 
 #[test]
 fn everything_else_goes_on_while_a_scan_hangs_in_a_folder_that_does_not_answer() {
-    let mut stuck = Stuck::new("hang");
+    everything_else_goes_on(Stuck::new("hang", At::Folder));
+}
+
+/// 仕事が、aoto の設定や索引を読むところで止まっても、同じ: 開いた索引の錠を、読むあいだは持たない。
+#[test]
+fn everything_else_goes_on_while_a_scan_hangs_in_the_setting_or_the_index() {
+    everything_else_goes_on(Stuck::new("setting", At::Setting));
+    everything_else_goes_on(Stuck::new("index", At::Index));
+}
+
+/// 索引を置き換えたあとで「やめる」と言っても、やめたことにはならず、そう断られる。終えるときも、やめたとは言わない。
+#[test]
+fn a_scan_that_has_replaced_the_index_cannot_be_cancelled() {
+    let mut stuck = Stuck::new("late", At::Placed);
+    let cancel = Request::JobCancel {
+        job: Some(stuck.scan),
+    };
+    let error = stuck.app.execute(&cancel).expect_err("too late");
+    assert!(matches!(error, Error::TooLateToCancel { job } if job == stuck.scan));
+    let quit = Request::Quit {
+        discard: true,
+        expected: ANY,
+    };
+    let scan = run(&mut stuck.app, &quit).scan.expect("the scan");
+    assert_eq!(scan.state, JobState::Running);
+    let scanned = stuck.answers();
+    let view = stuck.app.execute(scanned).expect("done");
+    assert_eq!(report(&view).index, SoundIndex::Ready { sounds: 3 });
+}
+
+fn everything_else_goes_on(mut stuck: Stuck) {
     let (first, second) = (
         stuck.workspace.dir.join("a.aoto"),
         stuck.workspace.dir.join("b.aoto"),
@@ -323,7 +390,7 @@ fn everything_else_goes_on_while_a_scan_hangs_in_a_folder_that_does_not_answer()
 
 #[test]
 fn the_app_quits_while_a_scan_hangs() {
-    let mut stuck = Stuck::new("quit");
+    let mut stuck = Stuck::new("quit", At::Folder);
     let quit = Request::Quit {
         discard: true,
         expected: ANY,
@@ -342,7 +409,7 @@ fn the_app_quits_while_a_scan_hangs() {
 /// 仕事の名前は、どちらの列でも同じように使える。名前のない「やめる」は、並んで進むほうには届かない。
 #[test]
 fn a_scan_is_asked_about_and_cancelled_by_its_name() {
-    let mut stuck = Stuck::new("cancel");
+    let mut stuck = Stuck::new("cancel", At::Folder);
     let (scan, mut other) = (stuck.scan, stuck.workspace.app());
     let status = Request::JobStatus { job: scan };
     let running = run(&mut stuck.app, &status);
@@ -385,7 +452,7 @@ fn a_scan_is_asked_about_and_cancelled_by_its_name() {
 
 #[test]
 fn the_result_of_a_scan_is_given_to_whoever_asks_by_its_name() {
-    let mut stuck = Stuck::new("result");
+    let mut stuck = Stuck::new("result", At::Folder);
     let status = Request::JobStatus { job: stuck.scan };
     let scanned = stuck.answers();
     stuck.app.execute(scanned).expect("the scan");

@@ -1031,7 +1031,7 @@ impl Side {
             .sounds()
             .search(&Query::default(), &Progress::default());
         let path = std::fs::canonicalize(self.dir.join(path)).expect("a sound");
-        let sounds = page.expect("search").sounds;
+        let sounds = page.expect("search").0.sounds;
         let found = sounds.into_iter().find(|sound| sound.path == path);
         SoundSeen(found.map_or_else(String::new, |it| it.seen.as_str().to_owned()))
     }
@@ -1046,7 +1046,7 @@ impl Side {
             ..Query::default()
         };
         let page = self.sounds().search(&first, &Progress::default());
-        SoundCursor(page.expect("search").next.unwrap_or_default())
+        SoundCursor(page.expect("search").0.next.unwrap_or_default())
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -1602,6 +1602,10 @@ impl Rig {
             Request::AssetImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. } => &self.live_side,
+            // 保存したファイルを、フォルダとして足そうとしたとき。
+            Request::SoundFolderAdd { path, .. } if self.live_side.dir.join(path).is_file() => {
+                &self.live_side
+            }
             _ => &self.file_side,
         };
         let on_file = cli(

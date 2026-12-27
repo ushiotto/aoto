@@ -5,15 +5,12 @@ use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::index::{encode, Entry, Mark, Opened, Problem, Root, Shape};
-use super::source::{Kind, Source};
+use super::index::{encode, Encoded, Entry, Mark, Opened, Problem, Root, Shape, SHOWN_UNREADABLE};
+use super::source::{Kind, Opened as Reading, Seen, Source};
 use super::{SoundError, Tally, MAX_DEPTH, MAX_HEADER_BYTES, MAX_NAMES, MAX_SOUNDS};
 use crate::assets::{examine, Task};
 use crate::dir::is_exhausted;
 use crate::{AssetError, FileError, Files};
-
-/// 読めなかった場所を、いくつまで名前で言うか。
-const SHOWN_UNREADABLE: usize = 5;
 
 /// aoto が取り込める音の拡張子。
 const WAV: [&str; 2] = ["wav", "wave"];
@@ -49,8 +46,7 @@ const PACKAGES: [&str; 20] = [
 
 /// 調べ終えた結果。
 pub(super) struct Scanned {
-    pub(super) bytes: Vec<u8>,
-    pub(super) digest: String,
+    pub(super) encoded: Encoded,
     /// ヘッダーを読んだファイルの数。
     pub(super) read: u64,
 }
@@ -79,7 +75,9 @@ pub(super) fn scan<F: Files>(
         let mut walk = Walk {
             task,
             number,
+            root: path,
             volume: 0,
+            strayed: false,
             known: &known,
             tally: Tally::default(),
             found: &mut found,
@@ -113,10 +111,8 @@ pub(super) fn scan<F: Files>(
     if task.progress.is_cancelled() {
         return Err(SoundError::Cancelled);
     }
-    let encoded = encode(roots, found)?;
     Ok(Scanned {
-        bytes: encoded.bytes,
-        digest: encoded.digest,
+        encoded: encode(roots, found)?,
         read,
     })
 }
@@ -124,12 +120,60 @@ pub(super) fn scan<F: Files>(
 /// ヘッダーを読んだ結果: 開いたファイルの見た目と、音の形か、使えない理由。
 type Examined = (Mark, Result<Shape, Problem>);
 
+/// 開いて持っているフォルダ 1 つと、それが入っているはずのところ。
+struct Level<'a> {
+    source: &'a Source,
+    id: (u64, u64),
+    /// 入っているフォルダと、その中での名前。根のフォルダにはない。
+    within: Option<(&'a Level<'a>, &'a OsStr)>,
+}
+
+/// 名前 1 つをどう扱うか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// 数えもしない (音ではない)。
+    Ignore,
+    Enter,
+    Sound,
+    OtherAudio,
+    Link,
+    Hidden,
+    Package,
+    NotDownloaded,
+    OtherVolume,
+    Own,
+}
+
+/// `volume` にあるフォルダの中の `name` を、どう扱うか。
+fn verdict(name: &str, seen: &Seen, volume: u64) -> Verdict {
+    let extension = extension(name);
+    let is = |list: &[&str]| list.contains(&extension.as_str());
+    if name.starts_with('.') || seen.hidden {
+        return Verdict::Hidden;
+    }
+    match seen.kind {
+        Kind::Link => Verdict::Link,
+        Kind::Folder if is(&PACKAGES) => Verdict::Package,
+        Kind::Folder if seen.stamp.file().0 != volume => Verdict::OtherVolume,
+        Kind::Folder if seen.not_downloaded => Verdict::NotDownloaded,
+        Kind::Folder => Verdict::Enter,
+        Kind::File if is(&WAV) && is_own(name) => Verdict::Own,
+        Kind::File if is(&WAV) && seen.not_downloaded => Verdict::NotDownloaded,
+        Kind::File if is(&WAV) => Verdict::Sound,
+        Kind::File if is(&OTHER_AUDIO) => Verdict::OtherAudio,
+        Kind::File | Kind::Other => Verdict::Ignore,
+    }
+}
+
 struct Walk<'a, 'k, F> {
     task: &'a Task<'a, F>,
-    /// 根のフォルダの番号。
+    /// 根のフォルダの番号と場所。
     number: usize,
+    root: &'a Path,
     /// 根のフォルダのあるボリューム。
     volume: u64,
+    /// いま調べているフォルダが、調べているあいだに、もとの場所からなくなった。
+    strayed: bool,
     known: &'a HashMap<&'k str, &'k Entry>,
     tally: Tally,
     found: &'a mut Vec<Entry>,
@@ -137,52 +181,75 @@ struct Walk<'a, 'k, F> {
     names: &'a mut u64,
 }
 
+/// 調べているあいだに、フォルダが別のところへ動いた。
+const REPLACED: &str = "it was moved or replaced while it was being scanned";
+
 impl<F: Files> Walk<'_, '_, F> {
     /// 根のフォルダを調べる。返すのは、調べられなかったなら、その理由。
     fn root(&mut self, path: &Path) -> Result<Option<String>, SoundError> {
-        let opened = match open_root(path) {
+        let (source, id) = match open_root(path) {
             Ok(opened) => opened,
             Err(error) if is_exhausted(&error) => return Err(FileError::io(path)(error).into()),
             Err(error) => return Ok(Some(error.to_string())),
         };
-        let (source, file) = opened;
-        self.volume = file.0;
-        self.folder(&source, "", 0)?;
+        self.volume = id.0;
+        let root = Level {
+            source: &source,
+            id,
+            within: None,
+        };
+        if let Some(why) = self.folder(&root, "", 0)? {
+            return Ok(Some(why));
+        }
         // 途中で外されたボリュームでは、残りがすべて「読めない・ない」に見える。なくなったのは、音ではない。
         Ok(match open_root(path) {
-            Ok((_, now)) if now == file => None,
-            Ok(_) => Some("it was replaced while it was being scanned".to_owned()),
+            Ok((_, now)) if now == id => None,
+            Ok(_) => Some(REPLACED.to_owned()),
             Err(error) => Some(error.to_string()),
         })
     }
 
-    /// `source` (根のフォルダからの場所は `at`) の中を調べる。
-    fn folder(&mut self, source: &Source, at: &str, depth: usize) -> Result<(), SoundError> {
-        let names = match source.names() {
-            Ok(names) => names,
-            Err(error) => return self.unreadable(at, error),
-        };
+    /// 開いて持っている `level` が、いまも、根のフォルダの場所から名前をたどって着くところにあるか。
+    ///
+    /// 開いたフォルダは、よそへ動かされても開いたまま使える。だから、中のものを開く前と、索引に入れる前に、確かめる。
+    fn is_in_place(&self, level: &Level<'_>) -> bool {
+        let mut level = level;
+        while let Some((parent, name)) = level.within {
+            let seen = parent.source.look(name);
+            let same = matches!(seen, Ok(Some(seen)) if seen.stamp.file() == level.id);
+            if !same {
+                return false;
+            }
+            level = parent;
+        }
+        matches!(open_root(self.root), Ok((_, now)) if now == level.id)
+    }
+
+    /// `level` (根のフォルダからの場所は `at`) の中を調べる。返すのは、根のフォルダの中の名前を読めなかったなら、その理由。
+    fn folder(
+        &mut self,
+        level: &Level<'_>,
+        at: &str,
+        depth: usize,
+    ) -> Result<Option<String>, SoundError> {
+        let (first, before) = (self.found.len(), self.tally.clone());
+        self.strayed = false;
         let mut inner = Vec::new();
-        for name in names {
-            if self.task.progress.is_cancelled() {
-                return Err(SoundError::Cancelled);
+        let mut problem = self.names(level, at, &mut inner)?;
+        if self.strayed || !self.is_in_place(level) {
+            // よそで見たものは、1 つも入れない。
+            self.found.truncate(first);
+            self.tally = before;
+            inner.clear();
+            problem = Some(std::io::Error::other(REPLACED));
+        }
+        match problem {
+            Some(error) if depth == 0 => {
+                exhausted(at, &error)?;
+                return Ok(Some(error.to_string()));
             }
-            let name = match name {
-                Ok(name) => name,
-                // 続きは読めない。
-                Err(error) => {
-                    self.unreadable(at, error)?;
-                    break;
-                }
-            };
-            if *self.names >= MAX_NAMES {
-                self.tally.cut_short = true;
-                break;
-            }
-            *self.names += 1;
-            if let Some(folder) = self.name(source, at, &name)? {
-                inner.push(folder);
-            }
+            Some(error) => self.unreadable(at, &error)?,
+            None => {}
         }
         for name in inner {
             let path = joined(at, &name);
@@ -190,19 +257,70 @@ impl<F: Files> Walk<'_, '_, F> {
                 self.tally.too_deep += 1;
                 continue;
             }
-            match source.enter(OsStr::new(&name)) {
-                Ok(folder) => self.folder(&folder, &path, depth + 1)?,
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => self.unreadable(&path, error)?,
+            let name = OsStr::new(&name);
+            let entered = level.source.enter(name);
+            let (source, seen) = match entered.and_then(|it| it.see().map(|seen| (it, seen))) {
+                Ok(entered) => entered,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    self.unreadable(&path, &error)?;
+                    continue;
+                }
+            };
+            // 名前を見てから開くまでに、替わっているかもしれない。
+            match verdict(&name.to_string_lossy(), &seen, self.volume) {
+                Verdict::OtherVolume => self.tally.volumes += 1,
+                Verdict::NotDownloaded => self.tally.not_downloaded += 1,
+                Verdict::Hidden => self.tally.hidden += 1,
+                _ => {
+                    let within = Level {
+                        source: &source,
+                        id: seen.stamp.file(),
+                        within: Some((level, name)),
+                    };
+                    self.folder(&within, &path, depth + 1)?;
+                }
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// `level` の中の名前を 1 つずつ調べ、これから入るフォルダを `inner` に足す。返すのは、続きを読めなかったなら、その理由。
+    fn names(
+        &mut self,
+        level: &Level<'_>,
+        at: &str,
+        inner: &mut Vec<String>,
+    ) -> Result<Option<std::io::Error>, SoundError> {
+        let names = match level.source.names() {
+            Ok(names) => names,
+            Err(error) => return Ok(Some(error)),
+        };
+        for name in names {
+            if self.task.progress.is_cancelled() {
+                return Err(SoundError::Cancelled);
+            }
+            let name = match name {
+                Ok(name) => name,
+                Err(error) => return Ok(Some(error)),
+            };
+            if *self.names >= MAX_NAMES {
+                self.tally.cut_short = true;
+                break;
+            }
+            *self.names += 1;
+            inner.extend(self.name(level, at, &name)?);
+            if self.strayed {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// `at` の中の `name` を調べる。返すのは、これから入るフォルダなら、その名前。
     fn name(
         &mut self,
-        source: &Source,
+        level: &Level<'_>,
         at: &str,
         name: &OsString,
     ) -> Result<Option<String>, SoundError> {
@@ -210,50 +328,40 @@ impl<F: Files> Walk<'_, '_, F> {
             self.tally.unnamed += 1;
             return Ok(None);
         };
-        let extension = extension(name);
         // 手元にないものを、`.<名前>.icloud` という印で置いておく、前の版の macOS の形。
-        if name.starts_with('.') && extension == "icloud" {
+        if name.starts_with('.') && extension(name) == "icloud" {
             self.tally.not_downloaded += 1;
             return Ok(None);
         }
-        let seen = match source.look(OsStr::new(name)) {
+        let seen = match level.source.look(OsStr::new(name)) {
             Ok(Some(seen)) => seen,
             Ok(None) => return Ok(None),
-            Err(error) => return self.unreadable(&joined(at, name), error).map(|()| None),
+            Err(error) => return self.unreadable(&joined(at, name), &error).map(|()| None),
         };
-        let sound = WAV.contains(&extension.as_str());
-        if name.starts_with('.') || seen.hidden {
-            self.tally.hidden += 1;
-        } else if seen.kind == Kind::Link {
-            self.tally.links += 1;
-        } else if seen.kind == Kind::Folder {
-            if PACKAGES.contains(&extension.as_str()) {
-                self.tally.packages += 1;
-            } else if seen.volume() != self.volume {
-                self.tally.volumes += 1;
-            } else if seen.not_downloaded {
-                self.tally.not_downloaded += 1;
-            } else {
-                return Ok(Some(name.to_owned()));
+        let tally = &mut self.tally;
+        let counted = match verdict(name, &seen, self.volume) {
+            Verdict::Ignore => return Ok(None),
+            Verdict::Enter => return Ok(Some(name.to_owned())),
+            Verdict::Sound => {
+                self.sound(level, joined(at, name), name, &Mark::of(&seen.stamp))?;
+                return Ok(None);
             }
-        } else if seen.kind == Kind::File && sound {
-            if is_own(name) {
-                self.tally.own += 1;
-            } else if seen.not_downloaded {
-                self.tally.not_downloaded += 1;
-            } else {
-                self.sound(source, joined(at, name), name, &Mark::of(&seen.stamp))?;
-            }
-        } else if seen.kind == Kind::File && OTHER_AUDIO.contains(&extension.as_str()) {
-            self.tally.other_audio += 1;
-        }
+            Verdict::OtherAudio => &mut tally.other_audio,
+            Verdict::Link => &mut tally.links,
+            Verdict::Hidden => &mut tally.hidden,
+            Verdict::Package => &mut tally.packages,
+            Verdict::NotDownloaded => &mut tally.not_downloaded,
+            Verdict::OtherVolume => &mut tally.volumes,
+            Verdict::Own => &mut tally.own,
+        };
+        *counted += 1;
         Ok(None)
     }
 
     /// 音 `path` を足す。
     fn sound(
         &mut self,
-        source: &Source,
+        level: &Level<'_>,
         path: String,
         name: &str,
         mark: &Mark,
@@ -273,7 +381,7 @@ impl<F: Files> Walk<'_, '_, F> {
                 ..(*known).clone()
             }
         } else {
-            let Some((mark, sound)) = self.header(source, name, &path, *mark)? else {
+            let Some((mark, sound)) = self.header(level, name, &path, *mark)? else {
                 return Ok(());
             };
             Entry {
@@ -295,15 +403,25 @@ impl<F: Files> Walk<'_, '_, F> {
     /// 音 `name` のヘッダーを読む。書くのは、開いたファイルの見た目 (`looked` は、開く前に見たもの)。なくなっていれば `None`。
     fn header(
         &mut self,
-        source: &Source,
+        level: &Level<'_>,
         name: &str,
         path: &str,
         looked: Mark,
     ) -> Result<Option<Examined>, SoundError> {
-        let opened = source.read(OsStr::new(name), &self.task.files, MAX_HEADER_BYTES);
+        if !self.is_in_place(level) {
+            self.strayed = true;
+            return Ok(None);
+        }
+        let opened = level
+            .source
+            .read(OsStr::new(name), &self.task.files, MAX_HEADER_BYTES);
         let (mut header, stamp) = match opened {
-            Ok(Some(opened)) => opened,
-            Ok(None) => return Ok(None),
+            Ok(Reading::File(header, stamp)) => (header, stamp),
+            Ok(Reading::Gone) => return Ok(None),
+            Ok(Reading::NotDownloaded) => {
+                self.tally.not_downloaded += 1;
+                return Ok(None);
+            }
             Err(error) => {
                 exhausted(path, &error)?;
                 self.task.progress.find(0);
@@ -330,8 +448,8 @@ impl<F: Files> Walk<'_, '_, F> {
     }
 
     /// `at` を読めなかった。数えて、続ける。
-    fn unreadable(&mut self, at: &str, error: std::io::Error) -> Result<(), SoundError> {
-        exhausted(at, &error)?;
+    fn unreadable(&mut self, at: &str, error: &std::io::Error) -> Result<(), SoundError> {
+        exhausted(at, error)?;
         self.tally.unreadable += 1;
         if self.tally.unreadable_first.len() < SHOWN_UNREADABLE {
             let shown = if at.is_empty() { "." } else { at };
@@ -352,14 +470,12 @@ fn exhausted(at: &str, error: &std::io::Error) -> Result<(), SoundError> {
 
 /// 根のフォルダと、それがどのフォルダか。
 fn open_root(path: &Path) -> std::io::Result<(Source, (u64, u64))> {
-    let seen = Source::look_at(path)?;
-    if seen.kind != Kind::Folder {
-        return Err(std::io::Error::other("it is no longer a folder"));
-    }
+    let source = Source::open(path)?;
+    let seen = source.see()?;
     if seen.not_downloaded {
         return Err(std::io::Error::other("it is not downloaded to this Mac"));
     }
-    Ok((Source::open(path)?, seen.stamp.file()))
+    Ok((source, seen.stamp.file()))
 }
 
 fn joined(at: &str, name: &str) -> String {
@@ -383,4 +499,45 @@ fn is_own(name: &str) -> bool {
         && stem
             .bytes()
             .all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::Stamp;
+
+    /// ほかのボリュームも、手元にないものも、テストの一時フォルダには作れないので、見たものから決めるところを確かめる。
+    #[test]
+    fn what_is_done_with_a_name_follows_from_what_was_seen() {
+        let folder = std::fs::metadata(std::env::temp_dir()).expect("temp");
+        let stamp = Stamp::of(&folder);
+        let here = stamp.file().0;
+        let seen = |kind, hidden, not_downloaded| Seen {
+            kind,
+            stamp,
+            hidden,
+            not_downloaded,
+        };
+        let plain = |kind| seen(kind, false, false);
+        let of = |name: &str, seen: &Seen| verdict(name, seen, here);
+        assert_eq!(of("Kicks", &plain(Kind::Folder)), Verdict::Enter);
+        assert_eq!(
+            verdict("Disk", &plain(Kind::Folder), here + 1),
+            Verdict::OtherVolume
+        );
+        let away = |kind| seen(kind, false, true);
+        assert_eq!(of("Kicks", &away(Kind::Folder)), Verdict::NotDownloaded);
+        assert_eq!(of("a.wav", &away(Kind::File)), Verdict::NotDownloaded);
+        assert_eq!(of("a.mp3", &away(Kind::File)), Verdict::OtherAudio);
+        for name in ["a.wav", "a.WAV", "a.wave", "a.Wave"] {
+            assert_eq!(of(name, &plain(Kind::File)), Verdict::Sound, "{name}");
+        }
+        assert_eq!(of("a.txt", &plain(Kind::File)), Verdict::Ignore);
+        assert_eq!(of("a.wav", &plain(Kind::Other)), Verdict::Ignore);
+        assert_eq!(of("a.wav", &plain(Kind::Link)), Verdict::Link);
+        assert_eq!(of("a.wav", &seen(Kind::File, true, false)), Verdict::Hidden);
+        assert_eq!(of("Song.logicx", &plain(Kind::Folder)), Verdict::Package);
+        let own = format!("{}.wav", "0a".repeat(32));
+        assert_eq!(of(&own, &plain(Kind::File)), Verdict::Own);
+    }
 }

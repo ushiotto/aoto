@@ -263,10 +263,10 @@ enum SoundAction {
         /// 言葉。フォルダと名前のどこかに、どれも含むもの (大文字と小文字は区別しない)。省くと、すべて
         words: Vec<String>,
         /// 長さの下限 (秒)
-        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true)]
+        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true, value_parser = seconds)]
         min_seconds: Option<f64>,
         /// 長さの上限 (秒)
-        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true)]
+        #[arg(long, value_name = "SECONDS", allow_hyphen_values = true, value_parser = seconds)]
         max_seconds: Option<f64>,
         /// サンプリングレート (Hz)
         #[arg(long, value_name = "HZ")]
@@ -1153,6 +1153,15 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             expected,
         },
     })
+}
+
+/// 秒。`nan` と `inf` は、起動中のアプリへ送ると「条件なし」になってしまう (JSON に書けない) ので、ここで断る。
+fn seconds(text: &str) -> Result<f64, String> {
+    let seconds = text
+        .parse()
+        .ok()
+        .filter(|seconds: &f64| seconds.is_finite());
+    seconds.ok_or_else(|| "expected a number of seconds, like 0.5".to_owned())
 }
 
 /// `midi-send` の 1 バイト。

@@ -438,6 +438,10 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         ("source.rs", &writing[..]),
         ("walk.rs", &around[..]),
         ("search.rs", &around[..]),
+        (
+            "index.rs",
+            &["OpenOptions", "rustix", "dir::Dir", "replace", "lock"][..],
+        ),
     ] {
         let text = std::fs::read_to_string(root.join(file)).expect("read");
         assert!(shipped_lines(&text).count() > 10, "{file} が読めていません");
@@ -451,7 +455,7 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         found.is_empty(),
         "利用者の音のフォルダに、読む口のほかから触っています:\n{}\n\
          そこは利用者のもので、aoto は読むだけです。読むものは sounds/source.rs の Source に足し、書くもの (索引・設定) は \
-         sounds/index.rs と setting.rs に置いて、aoto の場所にだけ書いてください。",
+         sounds/own.rs の Own を通して、aoto の場所にだけ書いてください。",
         found.join("\n")
     );
 }

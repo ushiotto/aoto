@@ -80,6 +80,9 @@ pub enum AssetError {
     /// 索引で見つけた音の場所に、いまは別のものがある。
     #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. Nothing was imported. Scan the folders again (`aoto sound-scan`) and look at it before you import it", path.display())]
     SoundChanged { path: PathBuf },
+    /// 索引で見つけた音の中身が、手元にない (iCloud など)。
+    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. Nothing was imported. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
+    SoundNotDownloaded { path: PathBuf },
     #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
     /// 探しているアセットの中身ではない。
@@ -705,7 +708,8 @@ struct Original {
 impl Original {
     fn open(path: &Path) -> Result<Self, FileError> {
         let file = crate::dir::open_to_read(path).map_err(FileError::io(path))?;
-        Self::of_file(file, path)
+        let found = file.metadata().map_err(FileError::io(path))?;
+        Self::of_file(file, found, path)
     }
 
     /// 索引で見つけた音。写すのは、開いて、しるしと比べたファイルそのもの。
@@ -719,20 +723,37 @@ impl Original {
         };
         // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
         let real = std::fs::canonicalize(path).map_err(gone)?;
-        let file = crate::dir::open_to_read(&real).map_err(gone)?;
-        let found = file.metadata().map_err(FileError::io(path))?;
-        if Token::of(&real, &Stamp::of(&found)) != *seen {
-            return Err(AssetError::SoundChanged {
-                path: path.to_owned(),
-            }
-            .into());
+        let changed = || AssetError::SoundChanged {
+            path: path.to_owned(),
+        };
+        let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
+            return Err(changed().into());
+        };
+        // たどり終えたあとで途中がリンクに替わっていたら、開かない。
+        let folder = Dir::open_whole(folder).map_err(gone)?;
+        let away = || AssetError::SoundNotDownloaded {
+            path: path.to_owned(),
+        };
+        if folder.is_dataless(name).map_err(FileError::io(path))? {
+            return Err(away().into());
         }
-        Self::of_file(file, path)
+        let (file, found) = match folder.find(name, None).map_err(gone)? {
+            Found::File(file, found) => (file, found),
+            Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
+            Found::Other(_) => return Err(changed().into()),
+        };
+        if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
+            return Err(away().into());
+        }
+        if Token::of(&real, &Stamp::of(&found)) != *seen {
+            return Err(changed().into());
+        }
+        Self::of_file(file, found, path)
     }
 
-    /// 開いてある `file`。`path` は、断るときに言う場所。
-    fn of_file(file: File, path: &Path) -> Result<Self, FileError> {
-        let found = file.metadata().map_err(FileError::io(path))?;
+    /// 開いてある `file` と、そのとき見た `found`。写し終えたあとで、この `found` のままかを確かめる
+    /// ([`Original::is_untouched`]) ので、ここで見直さない。`path` は、断るときに言う場所。
+    fn of_file(file: File, found: Metadata, path: &Path) -> Result<Self, FileError> {
         if !found.is_file() {
             return Err(AssetError::NotAFile {
                 path: path.to_owned(),
@@ -1396,12 +1417,12 @@ pub fn prepare_copy<F: Files>(
         Some(dir) => dir.find(&name, None).map_err(FileError::io(&shown))?,
         None => Found::Missing,
     };
-    let file = match found {
-        Found::File(file, _) => file,
+    let (file, found) = match found {
+        Found::File(file, found) => (file, found),
         Found::Missing => return Err(lost("it is not there").into()),
         Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
     };
-    let original = Original::of_file(file, &shown)?;
+    let original = Original::of_file(file, found, &shown)?;
     let accept = |found: &Identity| {
         if *found == wanted.content {
             Ok(Wrong::SetAside)
@@ -2078,5 +2099,28 @@ mod tests {
         let unsupported = why_not_alone(Err(std::io::ErrorKind::Unsupported.into()));
         let unsupported = unsupported.expect("a reason");
         assert!(unsupported.contains("cannot lock"), "{unsupported}");
+    }
+
+    /// 取り込みが最後に見比べるのは、しるしと比べたときの見た目。比べたすぐあとに書き換えられても、気づく。
+    #[test]
+    fn what_was_compared_is_what_the_copy_is_checked_against() {
+        let dir = std::env::temp_dir().join(format!("aoto-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("a.wav");
+        let wav = |frames: u8| {
+            let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
+            wav[4] += frames * 2;
+            wav[40] = frames * 2;
+            wav.resize(wav.len() + usize::from(frames) * 2, 7);
+            wav
+        };
+        std::fs::write(&path, wav(48)).expect("write");
+        let file = File::open(&path).expect("open");
+        let compared = file.metadata().expect("look");
+        std::fs::write(&path, wav(96)).expect("rewrite");
+        let untouched = Original::of_file(file, compared, &path)
+            .is_ok_and(|it| it.is_untouched().expect("look"));
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(!untouched, "書き換えられたあとの見た目を、もとにした");
     }
 }

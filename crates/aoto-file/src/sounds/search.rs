@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use icu_normalizer::ComposingNormalizerBorrowed;
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use sha2::{Digest as _, Sha256};
 
-use super::index::{Entry, Opened, Problem};
+use super::index::{Entry, Hay, Opened, Problem};
 use super::{short, SoundError, Token, MAX_SOUNDS};
 use crate::Progress;
 
@@ -66,11 +66,24 @@ pub(super) fn folded(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
+    let apart = DecomposingNormalizerBorrowed::new_nfd().normalize(text);
+    let folded: String = apart.chars().flat_map(fold).collect();
     let nfc = ComposingNormalizerBorrowed::new_nfc();
-    // 大文字にしてから小文字にすると、小文字が 2 つある文字 (`ς` と `σ`) や `ß` と `SS` も、同じになる。
-    let upper = text.to_uppercase();
-    let lower: String = upper.chars().flat_map(char::to_lowercase).collect();
-    nfc.normalize(&lower).into_owned()
+    nfc.normalize(&folded).into_owned()
+}
+
+/// Unicode の case folding (full)。どの 2 文字を同じとみなすかが、`CaseFolding.txt` の C と F と同じになる。
+///
+/// 大文字にしてから小文字にすると、小文字が 2 つある文字 (`ς` と `σ`) や `ß` と `SS` が、同じになる。もう 1 度くり返すと、
+/// 大文字の `ẞ` (小文字は `ß`) も同じになる。`ı` は、大文字が `I` でも、`i` とは別の文字。
+fn fold(letter: char) -> impl Iterator<Item = char> {
+    let dotless = letter == '\u{131}';
+    let folds = (!dotless).then(|| {
+        let once = letter.to_uppercase().flat_map(char::to_lowercase);
+        let twice = once.flat_map(char::to_uppercase);
+        twice.flat_map(char::to_lowercase)
+    });
+    folds.into_iter().flatten().chain(dotless.then_some(letter))
 }
 
 /// 確かめた探し方。
@@ -157,7 +170,7 @@ impl<'a> Ready<'a> {
         Ok(page)
     }
 
-    fn accepts(&self, entry: &Entry, hay: &str) -> bool {
+    fn accepts(&self, entry: &Entry, hay: Hay<'_>) -> bool {
         let Query {
             min_seconds,
             max_seconds,
@@ -178,7 +191,7 @@ impl<'a> Ready<'a> {
             // 形が分からないものは、形で絞ったときには出さない。
             Err(_) => !shaped,
         };
-        fits && self.words.iter().all(|word| hay.contains(word.as_str()))
+        fits && self.words.iter().all(|word| hay.contains(word))
     }
 
     /// 続きを頼めるのが、どの索引・フォルダ・探し方か。1 ページの数は、途中で変えてよい。

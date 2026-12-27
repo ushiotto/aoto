@@ -116,3 +116,17 @@ fn a_folder_is_added_scanned_searched_page_by_page_and_a_sound_of_it_imported() 
         Some(1)
     );
 }
+
+/// `nan` は、起動中のアプリへは「条件なし」としか送れない。送る前に断るので、どちらでも同じ答えになる。
+#[test]
+fn a_length_that_is_not_a_number_is_refused_before_it_is_sent() {
+    let home = Home::new("sound-nan");
+    for odd in ["nan", "inf", "-inf"] {
+        for flag in ["--min-seconds", "--max-seconds"] {
+            let (code, _, err) = home.aoto(&["sound-search", flag, odd]);
+            assert_eq!(code, Some(2), "{flag} {odd}: {err}");
+            let (code, _, err) = home.aoto(&["--live", "sound-search", flag, odd]);
+            assert_eq!(code, Some(2), "{flag} {odd}: {err}");
+        }
+    }
+}

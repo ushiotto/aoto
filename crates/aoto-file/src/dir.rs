@@ -76,10 +76,38 @@ pub(crate) fn open_to_read(path: &Path) -> std::io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
+/// `SF_DATALESS` (`sys/stat.h`): 中身が手元にない (iCloud など)。読むと、取り寄せが始まる。
+pub(crate) const DATALESS: u32 = 0x4000_0000;
+
+/// 開いたもの、見たものの、BSD の旗。
+#[cfg(target_os = "macos")]
+pub(crate) fn flags(found: &Metadata) -> u32 {
+    std::os::macos::fs::MetadataExt::st_flags(found)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn flags(_found: &Metadata) -> u32 {
+    0
+}
+
+/// [`flags`] と同じものを、開かずに見た結果から。
+#[cfg(target_os = "macos")]
+pub(crate) fn flags_of_stat(found: &rustix::fs::Stat) -> u32 {
+    found.st_flags
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn flags_of_stat(_found: &rustix::fs::Stat) -> u32 {
+    0
+}
+
 /// いまのプロセスの利用者。
 pub(crate) fn user() -> u32 {
     rustix::process::getuid().as_raw()
 }
+
+/// [`Dir::lineage`] が、いくつ上までたどるか (パスの長さの上限 1024 バイトに入る深さより多い)。
+const MOST_ANCESTORS: usize = 1024;
 
 /// 「なければ作って開く」を、いくつまで試すか ([`Dir::open_read_only`])。
 const CREATE_ATTEMPTS: u32 = 16;
@@ -107,6 +135,58 @@ impl Dir {
             fd,
             path: path.to_owned(),
         })
+    }
+
+    /// 絶対パス `path` のフォルダを開く。途中のどこかがシンボリックリンクなら、開かない。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_whole(path: &Path) -> std::io::Result<Self> {
+        /// `O_NOFOLLOW_ANY` (`sys/fcntl.h`): パスのどの部分も、リンクならたどらずに失敗する。
+        const NOFOLLOW_ANY: OFlags = OFlags::from_bits_retain(0x2000_0000);
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | NOFOLLOW_ANY;
+        let fd = rustix::fs::open(path, flags, Mode::empty())?;
+        Ok(Self {
+            fd,
+            path: path.to_owned(),
+        })
+    }
+
+    /// 絶対パス `path` のフォルダを開く。途中のどこかがシンボリックリンクなら、開かない。
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn open_whole(path: &Path) -> std::io::Result<Self> {
+        let mut dir = Self::open(Path::new("/"))?;
+        for part in path.components() {
+            match part {
+                std::path::Component::RootDir => {}
+                std::path::Component::Normal(name) => dir = dir.enter_exactly(name)?,
+                _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+            }
+        }
+        Ok(dir)
+    }
+
+    /// どのフォルダか (デバイスと i ノード)。
+    pub(crate) fn id(&self) -> std::io::Result<(u64, u64)> {
+        Ok(Stamp::of_stat(&rustix::fs::fstat(&self.fd)?).file())
+    }
+
+    /// このフォルダと、それが入っているフォルダを上までたどった、それぞれがどのフォルダか。パスの書き方によらない。
+    pub(crate) fn lineage(&self) -> std::io::Result<Vec<(u64, u64)>> {
+        let mut found = vec![self.id()?];
+        let mut up = PathBuf::from("..");
+        while found.len() < MOST_ANCESTORS {
+            let next = rustix::fs::statat(&self.fd, &up, AtFlags::SYMLINK_NOFOLLOW)?;
+            let next = Stamp::of_stat(&next).file();
+            // いちばん上の `..` は、それ自身。
+            if found.last() == Some(&next) {
+                // `/Users` などは、`/` にも、書き込めるほうのボリュームにも入っている (firmlink)。`..` で着くのは `/` だけ。
+                let data = rustix::fs::lstat("/System/Volumes/Data");
+                found.extend(data.map(|data| Stamp::of_stat(&data).file()));
+                return Ok(found);
+            }
+            found.push(next);
+            up.push("..");
+        }
+        Err(std::io::Error::other("it is nested too deeply"))
     }
 
     /// このフォルダから見た `relative` のフォルダを開く (絶対パスなら、そのフォルダ)。
@@ -147,6 +227,15 @@ impl Dir {
             }
             Ok(_) => Ok(Look::Other),
             Err(Errno::NOENT) => Ok(Look::Missing),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `name` の中身が、手元にないか ([`DATALESS`])。開かずに見る。なければ `false`。
+    pub(crate) fn is_dataless(&self, name: &OsStr) -> std::io::Result<bool> {
+        match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(found) => Ok(flags_of_stat(&found) & DATALESS != 0),
+            Err(Errno::NOENT) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }

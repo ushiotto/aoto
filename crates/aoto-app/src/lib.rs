@@ -288,6 +288,12 @@ pub enum Error {
          Wait for it, or cancel it (`aoto --live job-cancel {job}`). Everything else goes on beside it"
     )]
     ScanRunning { job: JobId },
+    /// やめると言われたが、仕事はもう確定した。やめたことにはしない。
+    #[error(
+        "job {job} has already made its change and is about to end, so it was not cancelled. \
+         `aoto --live job-status {job}` tells how it ended"
+    )]
+    TooLateToCancel { job: JobId },
     #[error("the preset {name:?} does not fit there: {why}. Nothing was changed")]
     PresetMisfit { name: String, why: Misfit },
     /// 終わった仕事が通らなかった理由 (尋ねるたびに、同じものを返す)。
@@ -2236,10 +2242,13 @@ impl App {
                 // 名前がなければ、並んで進んでいるほうは、やめない: 何をやめるのか、頼んだ人が知らないかもしれない。
                 let scan = self.scans.running.as_mut();
                 let scan = scan.filter(|going| *job == Some(going.id));
-                match (running, scan) {
-                    (Some(running), _) => running.stop(Stopped::Asked),
-                    (None, Some(going)) => going.stop(Stopped::Asked),
+                let (job, stopping) = match (running, scan) {
+                    (Some(running), _) => (running.id, running.stop(Stopped::Asked)),
+                    (None, Some(going)) => (going.id, going.stop(Stopped::Asked)),
                     (None, None) => return Err(Error::NoSuchJob),
+                };
+                if !stopping {
+                    return Err(Error::TooLateToCancel { job });
                 }
             }
             Request::AssetVerify => {
