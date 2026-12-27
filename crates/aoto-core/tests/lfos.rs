@@ -506,3 +506,32 @@ proptest! {
         prop_assert_eq!(session.project(), &start);
     }
 }
+
+/// まとめて実行している途中で上限に当たると、それまでのぶんも含めて、何も変わらない。
+#[test]
+fn a_batch_that_meets_a_limit_changes_nothing() {
+    let start = {
+        let mut session = session();
+        run(&mut session, &[add(1, LfoShape::Sine, "1")]);
+        session
+    };
+    let many = vec![add(1, LfoShape::Square, "2"); MAX_LFOS_PER_TRACK];
+    let params = DeviceKind::Eq.params().iter();
+    let linear = params.filter(|own| own.descriptor().automation == Automation::Linear);
+    let mut wide = vec![Command::DeviceInsert {
+        track: Host::Track(1.into()),
+        position: 2,
+        kind: DeviceKind::Eq,
+    }];
+    let aims = linear.map(|own| depth(1, 1, &format!("device_param/2/{own}"), 0.5));
+    wide.extend(aims.take(MAX_LFO_TARGETS + 1));
+    for commands in [many, wide] {
+        let mut session = start.clone();
+        // 1 つ少なければ、まとめて通る。
+        let fits = &commands[..commands.len() - 1];
+        session.clone().transact(fits, None, None).expect("fits");
+        assert!(session.transact(&commands, None, None).is_err());
+        assert_eq!(session, start);
+        assert_eq!(session.project(), start.project());
+    }
+}

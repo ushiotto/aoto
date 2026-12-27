@@ -132,3 +132,106 @@ fn a_broken_lfo_is_refused() {
         assert!(!opens(change), "{at}");
     }
 }
+
+/// 同じファイルのほかのトラックの先、2 度めの先、多すぎる LFO、数でない値も、いまの状態にあっても履歴にあっても断る。
+#[test]
+fn a_broken_lfo_is_refused_in_the_project_and_in_the_history() {
+    let file: Value = serde_json::from_str(&fixture("v25-lfo.aoto")).expect("json");
+    let opens = |text: &str| decode(text).is_ok_and(|session| validate(&session).is_ok());
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut file = file.clone();
+        change(&mut file["payload"]);
+        assert_ne!(file["payload"], Value::Null);
+        file.to_string()
+    };
+    // フィルター (5) は、リターンではなくトラック 1 のもの。
+    let foreign = json!({"type": "device_param", "device": 5, "param": "cutoff_hz"});
+    let tracks: [&dyn Fn(&mut Value); 4] = [
+        &|own| own[1]["lfos"][0]["targets"][0]["target"] = foreign.clone(),
+        &|own| {
+            let again = own[0]["lfos"][0]["targets"][1].clone();
+            let targets = own[0]["lfos"][0]["targets"].as_array_mut();
+            targets.expect("targets").push(again);
+        },
+        &|own| {
+            let first = own[0]["lfos"][0].clone();
+            let lfos = own[0]["lfos"].as_array_mut().expect("lfos");
+            for id in 900..907 {
+                let mut more = first.clone();
+                more["id"] = json!(id);
+                lfos.push(more);
+            }
+            assert_eq!(lfos.len(), 9);
+        },
+        // 先のないセンド (いまは、自分から自分へ)。
+        &|own| own[0]["lfos"][1]["targets"][0]["target"]["to"] = json!(1),
+    ];
+    assert!(opens(&changed(&|_| {})));
+    for (at, change) in tracks.iter().enumerate() {
+        assert!(
+            !opens(&changed(&|own| change(&mut own["project"]["tracks"]))),
+            "{at}"
+        );
+    }
+    // 数でないもの。JSON の数に収まらないものも。
+    for wrong in ["null", "\"0.5\"", "NaN", "1e999", "[]"] {
+        for field in ["phase", "depth", "beats"] {
+            for side in ["project", "history"] {
+                let mut file = file.clone();
+                let payload = &mut file["payload"];
+                let lfo = if side == "project" {
+                    &mut payload["project"]["tracks"][0]["lfos"][0]
+                } else {
+                    let undo = payload["history"]["undo"].as_array_mut().expect("undo");
+                    let mut steps = undo.iter_mut().rev();
+                    let step = steps.find(|step| {
+                        let after = &step["changes"][0]["after"];
+                        after["targets"]
+                            .as_array()
+                            .is_some_and(|own| !own.is_empty())
+                    });
+                    &mut step.expect("step")["changes"][0]["after"]
+                };
+                let place = match field {
+                    "phase" => &mut lfo["phase"],
+                    "depth" => &mut lfo["targets"][0]["depth"],
+                    _ => &mut lfo["rate"],
+                };
+                *place = json!("@");
+                let wrong = if field == "beats" {
+                    format!("{{\"beats\":{wrong}}}")
+                } else {
+                    wrong.into()
+                };
+                let text = file.to_string().replace("\"@\"", &wrong);
+                assert!(!opens(&text), "{side} {field} {wrong}");
+            }
+        }
+    }
+    // 履歴のほう: 戻すか、やり直すと、決まりに合わない状態になるもの。
+    let histories: [&dyn Fn(&mut Value); 3] = [
+        &|after| after["targets"][0]["target"]["device"] = json!(9_999),
+        &|after| {
+            let again = after["targets"][0].clone();
+            after["targets"]
+                .as_array_mut()
+                .expect("targets")
+                .push(again);
+        },
+        &|after| after["phase"] = json!(1.5),
+    ];
+    for (at, change) in histories.iter().enumerate() {
+        let text = changed(&|own| {
+            let undo = own["history"]["undo"].as_array_mut().expect("undo");
+            let mut steps = undo.iter_mut().rev();
+            let step = steps.find(|step| {
+                let after = &step["changes"][0]["after"];
+                after["targets"]
+                    .as_array()
+                    .is_some_and(|own| !own.is_empty())
+            });
+            change(&mut step.expect("step")["changes"][0]["after"]);
+        });
+        assert!(!opens(&text), "history {at}");
+    }
+}
