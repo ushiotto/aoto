@@ -16,6 +16,7 @@ mod history;
 mod identity;
 mod ids;
 mod launch;
+mod lfo;
 mod mapping;
 mod midi;
 mod mixer;
@@ -62,11 +63,15 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId, SceneRef,
-    TrackId, TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId,
+    SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
+};
+pub use lfo::{
+    Lfo, LfoError, LfoRate, LfoShape, LfoTarget, LFO_BEATS, LFO_HZ, MAX_LFOS_PER_TRACK,
+    MAX_LFO_TARGETS,
 };
 pub use mapping::{
     control_of, share_of, MapControl, MapRange, MapSource, MapTarget, MapTargetRef, MappedTo,

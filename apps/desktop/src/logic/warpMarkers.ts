@@ -1,9 +1,10 @@
 // ワープのマーカーの帯: どこに描き、どれを選んでいて、押すと何が起きるか。DOM に依存しない。
 import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
+import type { Alone } from "./action";
 import { beatText } from "./laneDrawing";
 import { secondsOf, secondsText } from "./sampler";
 import { createTrail, sameMarker, type MarkerTrail } from "./markerTrail";
-import type { SeenMarker, WarpAt } from "./warpCommands";
+import { addMarker, markersNow, type SeenMarker, type WarpAt } from "./warpCommands";
 import { WARP_TEMPOS } from "../parameters";
 import { brokenGap, nearHit } from "./warpRoom";
 
@@ -41,7 +42,7 @@ export function stuckNote({ markers, source }: MarkerRow): string[] {
   const [from, to] = [markers[at], markers[at + 1]];
   if (!from || !to) return [];
   const bpm = ((to.beat - from.beat) * 60 * source.sample_rate) / (to.frame - from.frame);
-  const [slowest, fastest] = WARP_TEMPOS.map(Math.round);
+  const [slowest, fastest] = WARP_TEMPOS.map((bound) => Math.round(bound));
   return [
     `マーカー ${at + 1} と ${at + 2} のあいだは、もとのテンポが ${Number(bpm.toFixed(1))} BPM で、範囲 (${slowest}〜${fastest} BPM) の外です。そこを直すまで、ほかのマーカーは動かせません。そのどちらかを動かすか消す、または、もとのテンポを書き直してください`,
   ];
@@ -68,6 +69,17 @@ const choiceAt = ({ clip, sound }: WarpAt, frame: number, beat: number | null): 
   trail: createTrail(),
 });
 export const chosenMarker = (at: WarpAt, { frame, beat }: WarpMarker): MarkerChoice => choiceAt(at, frame, beat);
+/** `frame` に足す。通ったら、それを選んだものとして `arrive` に渡す。通らなければ null。 */
+export const adding = (at: WarpAt, frame: number, arrive: (next: MarkerChoice | null) => void): Alone => ({
+  alone: addMarker(at, frame),
+  passed: ({ project }) => {
+    const added = markersNow(project, at)?.find((marker) => marker.frame === frame);
+    arrive(added ? chosenMarker(at, added) : null);
+  },
+  refused: () => {
+    arrive(null);
+  },
+});
 /** `frame` に足して、届くのを待つ。 */
 export const awaited = (at: WarpAt, frame: number): MarkerChoice => choiceAt(at, frame, null);
 
@@ -84,7 +96,7 @@ export function liveMarker(held: MarkerChoice, row: MarkerRow | null): MarkerCho
   if (row === null || held.clip !== row.at.clip || held.sound !== row.at.sound) return null;
   const { frame, beat, trail } = held;
   if (beat === null) return held;
-  const index = trail.find(row.markers, held.astray ? null : { frame, beat });
+  const index = trail.locate(row.markers, held.astray ? null : { frame, beat });
   if (index === null && !trail.isWaiting()) return null;
   if (index === null) return held.astray ? held : { ...held, astray: true };
   const now = shownMarkers(row)[index];

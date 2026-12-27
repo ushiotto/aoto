@@ -10,8 +10,11 @@ test.each(WARP_ROOMS)("marker $index of $markers moves exactly as far as the com
 });
 
 test("the table has rooms that end at the file, at a neighbour, and at the tempo", () => {
-  const ends = WARP_ROOMS.flatMap(({ frames, room }) => (room ? [room[0] === 0, room[1] === frames] : []));
-  expect(new Set(ends)).toEqual(new Set([true, false]));
+  const ends = WARP_ROOMS.filter(({ room }) => room !== null).map(({ frames, room }) => [
+    room?.[0] === 0,
+    room?.[1] === frames,
+  ]);
+  expect(new Set(ends.flat())).toEqual(new Set([true, false]));
   // 音を差し替えて、ほかの区間が範囲の外になった並び。
   expect(WARP_ROOMS.filter(({ room }) => room === null).length).toBeGreaterThan(1);
 });

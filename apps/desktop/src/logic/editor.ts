@@ -84,12 +84,9 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
   let last: { view: View; show: Show } | null = null;
 
   const apply = (event: HandEvent): Send | null => {
-    const next = step(hand, event);
-    if (next.hand !== hand) {
-      ({ hand } = next);
-      changed(hand);
-    }
-    return next.send;
+    const { hand: next, send } = step(hand, event);
+    if (next !== hand) changed((hand = next));
+    return send;
   };
 
   /**
@@ -166,11 +163,11 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
       const pressed = now();
       const build = (base: View) => {
         const latest = commandsOf(action, base.project);
-        const [now] = latest;
-        if (now === undefined) return null;
+        const [fresh] = latest;
+        if (fresh === undefined) return null;
         const request = checkedRequest(latest, isFromNow(action) ? base : view, base, key);
         broken = request === null;
-        return sending(action, now, base, touchedOnce(request, base, pressed, latest));
+        return sending(action, fresh, base, touchedOnce(request, base, pressed, latest));
       };
       void operate(view, build, (delivery) => {
         answered(delivery);

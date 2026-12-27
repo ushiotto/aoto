@@ -86,7 +86,7 @@ const onMarker =
   ): Intent =>
   (project) => {
     const markers = markersNow(project, at);
-    const index = markers && trail.findSending(markers, held);
+    const index = markers && trail.locateSending(markers, held);
     const now = index === null ? undefined : markers?.[index];
     return index === null || markers === null || now === undefined ? null : build(index, now, markers);
   };

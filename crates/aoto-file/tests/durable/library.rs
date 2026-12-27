@@ -912,7 +912,11 @@ fn a_sound_is_only_called_unused_when_every_preset_could_be_read() {
     shelf.save("two", &sampler).expect("save");
     let two = shelf.presets().join("two.aotopreset");
     let newer = std::fs::read_to_string(&two).expect("read");
-    std::fs::write(&two, newer.replace("\"version\":1", "\"version\":2")).expect("write");
+    let version = |own: u64| format!("\"version\":{own}");
+    let now = aoto_file::presets::CURRENT_VERSION;
+    let newer = newer.replace(&version(now), &version(now + 1));
+    assert!(newer.contains(&version(now + 1)));
+    std::fs::write(&two, newer).expect("write");
     let deleted = shelf.delete_with(&Disk, "one").expect("delete");
     let left = deleted.left_sound.expect("the sound stays");
     assert_eq!(left.state, SoundUse::Unknown);

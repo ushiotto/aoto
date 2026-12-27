@@ -70,6 +70,7 @@ use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, De
 use crate::envelope::{check_envelopes, check_targets, Automated, Envelope};
 use crate::ids::{AssetId, ClipId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
+use crate::lfo::{check_lfos, Lfo};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Monitor, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
@@ -329,6 +330,13 @@ pub(crate) enum Change {
         mapping: usize,
         value: Box<Mapping>,
     },
+    /// トラックの LFO 1 つ (並びの `lfo` 番め、1 始まり): 足す (`before` がない)・消す (`after` がない)・書き換える (ID は変わらない)。
+    Lfo {
+        track_id: TrackId,
+        lfo: usize,
+        before: Option<Box<Lfo>>,
+        after: Option<Box<Lfo>>,
+    },
     /// MIDI の割り当ての、出どころか範囲の書き換え。ID と先は変わらない。
     MappingChanged {
         mapping: usize,
@@ -434,9 +442,38 @@ fn check_asset_exists(project: &Project, asset: AssetId) -> Result<(), CommandEr
         .ok_or_else(|| broken(format!("there is no asset {asset}")))
 }
 
-/// 変更を当てたあとの (か、これから入れる) `track` のエンベロープの先が、どれもそのトラックにあるか。
+/// 変更を当てたあとの (か、これから入れる) `track` のエンベロープと LFO の先が、どれもそのトラックにあるか。
 fn check_track_targets(track: &Track) -> Result<(), CommandError> {
-    check_targets(track).map_err(|(scene, problem)| broken(format!("scene {scene}: {problem}")))
+    check_targets(track).map_err(|(scene, problem)| broken(format!("scene {scene}: {problem}")))?;
+    check_lfos(track).map_err(|(lfo, problem)| broken(format!("LFO {lfo}: {problem}")))
+}
+
+/// トラック `track_id` の `lfo` 番め (1 始まり) の LFO を `from` から `to` にする (`None` なら、ない)。
+fn put_lfo(
+    project: &mut Project,
+    (track_id, lfo): (TrackId, usize),
+    from: Option<&Lfo>,
+    to: Option<&Lfo>,
+) -> Result<(), CommandError> {
+    let track = track_by_id(project, track_id)?;
+    let index = match from {
+        Some(_) => position(lfo, track.lfos.len(), "LFO")?,
+        None => insertion(lfo, track.lfos.len(), "LFO")?,
+    };
+    let kept = from.zip(to).is_none_or(|(from, to)| from.id == to.id);
+    if !kept || from.is_some_and(|from| track.lfos.get(index) != Some(from)) {
+        return Err(broken(format!(
+            "LFO {lfo} of track {track_id} is not the one that was recorded"
+        )));
+    }
+    let before = track.lfos.clone();
+    let taken = index..index + usize::from(from.is_some());
+    track.lfos.splice(taken, to.cloned());
+    let checked = check_track_targets(track);
+    if checked.is_err() {
+        track.lfos = before;
+    }
+    checked
 }
 
 /// ID が `clip_id` のクリップと、そのトラックの位置 (0 始まり)。
@@ -1273,6 +1310,18 @@ impl Change {
                 put_envelope(project, (*clip_id, *target), from.as_ref(), to.as_ref())
             }
             (
+                Self::Lfo {
+                    track_id,
+                    lfo,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                put_lfo(project, (*track_id, *lfo), from.as_deref(), to.as_deref())
+            }
+            (
                 Self::NoteAdded {
                     track,
                     scene,
@@ -1379,6 +1428,8 @@ impl Change {
                 let (before, after) = (before.as_ref()?, after.as_ref()?);
                 Some(bit(before != after, 0))
             }
+            // 足す・消すのと、動かす先が増える・減るのは、値の書き換えではない。
+            Self::Lfo { before, after, .. } => before.as_ref()?.differing(after.as_ref()?),
             Self::Note { before, after, .. } => {
                 let Note {
                     id,
@@ -1674,6 +1725,25 @@ impl Change {
                 })
             }
             (
+                Self::Lfo {
+                    track_id,
+                    lfo,
+                    before,
+                    after,
+                },
+                Self::Lfo {
+                    track_id: same_track,
+                    lfo: same_lfo,
+                    before: joint,
+                    after: newer,
+                },
+            ) if (track_id, lfo) == (same_track, same_lfo) && after == joint => Some(Self::Lfo {
+                track_id: *track_id,
+                lfo: *lfo,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
+            (
                 Self::MasterVolume { before, after },
                 Self::MasterVolume {
                     before: joint,
@@ -1771,6 +1841,11 @@ impl Change {
                 .flatten()
                 .map(Envelope::heap_bytes)
                 .sum(),
+            Self::Lfo { before, after, .. } => [before, after]
+                .into_iter()
+                .flatten()
+                .map(|own| lfo_bytes(own))
+                .sum(),
             Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
                 size_of::<Asset>() + value.source.name.len()
             }
@@ -1826,6 +1901,7 @@ impl Change {
             | Self::ClipLaunch { .. }
             | Self::ClipAudio { .. }
             | Self::Envelope { .. }
+            | Self::Lfo { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
@@ -1844,12 +1920,17 @@ fn clip_heap_bytes(clip: &Clip) -> usize {
         + envelopes.sum::<usize>()
 }
 
+fn lfo_bytes(lfo: &Lfo) -> usize {
+    size_of::<Lfo>() + size_of_val(lfo.targets.as_slice())
+}
+
 fn track_bytes(track: &Track) -> usize {
     let clips: usize = track.clips.iter().flatten().map(clip_heap_bytes).sum();
     size_of::<Track>()
         + track.name.len()
         + track.devices.len() * size_of::<Device>()
         + track.sends.len() * size_of::<TrackSend>()
+        + track.lfos.iter().map(lfo_bytes).sum::<usize>()
         + track.clips.len() * size_of::<Option<Clip>>()
         + clips
 }
@@ -2394,6 +2475,7 @@ enum Kind {
     Device(DeviceKind),
     Clip,
     Note,
+    Lfo,
 }
 
 impl std::fmt::Display for Kind {
@@ -2406,6 +2488,7 @@ impl std::fmt::Display for Kind {
             Self::Device(kind) => write!(f, "{kind} device"),
             Self::Clip => f.write_str("clip"),
             Self::Note => f.write_str("note"),
+            Self::Lfo => f.write_str("LFO"),
         }
     }
 }
@@ -2446,6 +2529,8 @@ fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     out.push((track.id.raw(), (Kind::Track(track.role), None)));
     let devices = track.devices.iter();
     out.extend(devices.map(|device| (device.id.raw(), device_named(device, Some(track.id.raw())))));
+    let lfos = track.lfos.iter();
+    out.extend(lfos.map(|lfo| (lfo.id.raw(), (Kind::Lfo, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
         clip_ids(clip, track.id.raw(), out);
     }
@@ -2569,6 +2654,19 @@ impl Ids {
             | Change::Note { .. }
             | Change::MappingChanged { .. }
             | Change::AssetReplaced { .. } => {}
+            Change::Lfo {
+                track_id,
+                before,
+                after,
+                ..
+            } => {
+                let named = |own: &Lfo| (own.id.raw(), (Kind::Lfo, Some(track_id.raw())));
+                match (before, after) {
+                    (Some(own), None) => removed.push(named(own)),
+                    (None, Some(own)) => added.push(named(own)),
+                    (Some(_), Some(_)) | (None, None) => {}
+                }
+            }
             Change::MappingAdded { value, .. } => {
                 added.push((value.id.raw(), (Kind::Mapping, None)));
             }

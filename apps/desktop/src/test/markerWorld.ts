@@ -46,7 +46,7 @@ function applied(line: Line, request: Request, name: number): { line: Line; hit:
   if (own === undefined) return null;
   if (command.type === "warp_marker_remove") return { line: line.filter((one) => one !== own), hit: own.name };
   const { frame, beat } = command;
-  return { line: line.map((one) => (one === own ? { ...own, frame, beat } : one)), hit: own.name };
+  return { line: line.with(command.marker - 1, { frame, beat, name: own.name }), hit: own.name };
 }
 
 export type MarkerWorld = ReturnType<typeof markerWorld>;
@@ -54,7 +54,7 @@ export type MarkerWorld = ReturnType<typeof markerWorld>;
 export function markerWorld() {
   let names = 10;
   let added = 0;
-  let line: Line = MARKERS.map((marker, name) => ({ ...marker, name }));
+  let line: Line = MARKERS.map(({ frame, beat }, name) => ({ frame, beat, name }));
   let shown = view({ project: warpSong(bare(line)) });
   let drawn = shown;
   const past: Line[] = [line];
@@ -110,8 +110,9 @@ export function markerWorld() {
     };
   /** 選んだもの `held` と同じ姿の、別のマーカーがあるか。中身では見分けられない。 */
   const isTwin = (next: Line, held: WarpMarker | null): boolean => {
-    const names = line.filter((one) => held !== null && sameMarker(one, held)).map((one) => one.name);
-    return next.some((one) => held !== null && sameMarker(one, held) && !names.includes(one.name));
+    if (held === null) return false;
+    const own = line.find((one) => sameMarker(one, held));
+    return next.some((one) => sameMarker(one, held) && one.name !== own?.name);
   };
   const hear = () => {
     drawn = shown;

@@ -168,6 +168,8 @@ pub(crate) struct Compiled {
     pub(crate) edges: Vec<Vec<EdgePlan>>,
     /// トラックごと (処理の順)、デバイスごと (チェーンの順。音源も) の、鍵を待つぶんを含めた遅れ。
     pub(crate) delays: Vec<Vec<u32>>,
+    /// トラックごと (処理の順) の、チェーンに入るまでの遅れ。
+    pub(crate) arrivals: Vec<u32>,
     /// マスターのデバイスごとの遅れ (鍵を待つことはない: どの音も、マスターに着くまでに、鍵の出どころを出ている)。
     pub(crate) master: Vec<u32>,
     /// 鍵のあるデバイス。並びが、鍵の置き場 ([`Cue`]) の番号。
@@ -349,6 +351,10 @@ pub(crate) fn compile(project: &Project, heard: &[Heard], rate: SampleRate) -> C
         delays: order
             .iter()
             .filter_map(|index| delays.get(*index).cloned())
+            .collect(),
+        arrivals: order
+            .iter()
+            .filter_map(|index| arrival.get(*index).copied())
             .collect(),
         keyed: keys.iter().map(|key| key.device).collect(),
         latency: total + master.iter().sum::<u32>(),
@@ -751,8 +757,7 @@ pub(crate) struct Edge {
     reading: Reading,
     /// 音量とパンをエンベロープが動かすトラックでは、この道の遅れで読む、自分のフェーダー。
     own: Option<Strip>,
-    /// 鳴り始めてから通したフレーム数と、まだ何も通していないか。
-    heard: u32,
+    /// まだ何も通していないか。
     fresh: bool,
 }
 
@@ -783,7 +788,6 @@ impl Edge {
             }),
             reading: Reading::at(plan.late),
             own: None,
-            heard: 0,
             fresh: true,
         }
     }
@@ -814,8 +818,6 @@ impl Edge {
     fn wait_for(&mut self, line: &Line) {
         self.tap = Tap::at(self.plan.delay);
         self.hold = line.missing(self.plan.delay);
-        // チェーンを出る音は、もう鳴っている。
-        self.heard = u32::MAX;
         self.reading = Reading::at(self.plan.late);
     }
 
@@ -928,7 +930,7 @@ impl Edge {
         let send = matches!(self.plan.port, Port::Send);
         let to = self.plan.target.filter(|_| send);
         let moves = to.zip(mix.drive);
-        let moves = moves.is_some_and(|(to, drive)| drive.lanes.moves_send(to));
+        let moves = moves.is_some_and(|(to, drive)| drive.moves_send(to));
         // 自分のフェーダーは、ストリップと同じ値に落ち着くまで使う。
         let own = self.own;
         let faded = strip.follows(mix) || own.is_some_and(|own| own.ramping() || strip.ramping());
@@ -940,7 +942,7 @@ impl Edge {
             return;
         }
         // 出力の先を替えて閉じている道は、門も自分で通る。
-        let mut own = own.unwrap_or_else(|| strip.own_fader(send, self.reading, self.heard));
+        let mut own = own.unwrap_or_else(|| strip.own_fader(send, self.reading));
         own.settle(
             &StripPlan {
                 audible: send || mix.plan.audible,
@@ -949,6 +951,7 @@ impl Edge {
             mix.rate,
         );
         let mut gains = self.gains(own.gains());
+        let mut heard = strip.heard();
         for (at, frame) in buf.iter_mut().enumerate() {
             let turning = self.ramping() || own.ramping();
             if self.hold > 0 {
@@ -963,13 +966,13 @@ impl Edge {
                 step(
                     &mut self.level_db,
                     &mut self.fader,
-                    (mix.drive, at, self.reading.now().min(self.heard)),
+                    (mix.drive, at, self.reading.now().min(heard)),
                     (self.plan.level_db, shifts, self.fresh),
                     mix.paces.level_db(),
                 );
             }
             own.drive(mix, at, self.plan.late);
-            self.heard = self.heard.saturating_add(1);
+            heard = heard.saturating_add(1);
             self.fresh = false;
             if turning || self.ramping() || own.ramping() {
                 gains = self.gains(own.gains());
@@ -995,8 +998,6 @@ impl Edge {
         }
         self.aim();
         self.reading.skip(frames, SWITCH.frames(rate));
-        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
-        self.heard = self.heard.saturating_add(frames);
         self.fresh = false;
     }
 

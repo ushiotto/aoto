@@ -769,6 +769,29 @@ fn command_arguments(command: &Command) -> Vec<String> {
             "envelope-remove-point",
             vec![s(track), s(scene), s(target), s(point)],
         ),
+        Command::LfoAdd { track, shape, rate } => ("lfo-add", vec![s(track), s(shape), s(rate)]),
+        Command::LfoRemove { track, lfo } => ("lfo-remove", vec![s(track), s(lfo)]),
+        Command::LfoSetShape { track, lfo, shape } => {
+            ("lfo-set-shape", vec![s(track), s(lfo), s(shape)])
+        }
+        Command::LfoSetRate { track, lfo, rate } => {
+            ("lfo-set-rate", vec![s(track), s(lfo), s(rate)])
+        }
+        Command::LfoSetPhase { track, lfo, phase } => {
+            ("lfo-set-phase", vec![s(track), s(lfo), s(phase)])
+        }
+        Command::LfoSetSeed { track, lfo, seed } => {
+            ("lfo-set-seed", vec![s(track), s(lfo), s(seed)])
+        }
+        Command::LfoSetDepth {
+            track,
+            lfo,
+            target,
+            depth,
+        } => ("lfo-set-depth", vec![s(track), s(lfo), s(target), s(depth)]),
+        Command::LfoClearTarget { track, lfo, target } => {
+            ("lfo-clear-target", vec![s(track), s(lfo), s(target)])
+        }
         Command::MappingAdd { source, target } => ("mapping-add", vec![s(source), s(target)]),
         Command::MappingSetSource { mapping, source } => {
             ("mapping-set-source", vec![s(mapping), s(source)])
@@ -2687,6 +2710,57 @@ fn table() -> Vec<(Request, bool)> {
             track,
             scene: clip,
             target: "track_mix/volume_db".parse().expect("target"),
+        }),
+        ok(Command::LfoAdd {
+            track,
+            shape: aoto_core::LfoShape::SawDown,
+            rate: aoto_core::LfoRate::Beats(0.25),
+        }),
+        no(Command::LfoAdd {
+            track,
+            shape: aoto_core::LfoShape::Sine,
+            rate: aoto_core::LfoRate::Hz(200.0),
+        }),
+        ok(Command::LfoSetShape {
+            track,
+            lfo: 1.into(),
+            shape: aoto_core::LfoShape::SampleHold,
+        }),
+        ok(Command::LfoSetRate {
+            track,
+            lfo: 1.into(),
+            rate: aoto_core::LfoRate::Hz(0.5),
+        }),
+        ok(Command::LfoSetPhase {
+            track,
+            lfo: 1.into(),
+            phase: 0.25,
+        }),
+        ok(Command::LfoSetSeed {
+            track,
+            lfo: 1.into(),
+            seed: 7,
+        }),
+        ok(Command::LfoSetDepth {
+            track,
+            lfo: 1.into(),
+            target: "track_mix/pan".parse().expect("target"),
+            depth: -0.5,
+        }),
+        no(Command::LfoSetDepth {
+            track,
+            lfo: 1.into(),
+            target: "device_param/1/instrument".parse().expect("target"),
+            depth: 0.5,
+        }),
+        ok(Command::LfoClearTarget {
+            track,
+            lfo: 1.into(),
+            target: "track_mix/pan".parse().expect("target"),
+        }),
+        ok(Command::LfoRemove {
+            track,
+            lfo: 1.into(),
         }),
         // 下のスロットへ写し、移し、もとへ戻す。下にシーンが無ければ、複製できない。
         no(Command::ClipDuplicate { track, scene: clip }),

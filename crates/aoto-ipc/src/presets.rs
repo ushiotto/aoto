@@ -153,6 +153,11 @@ pub enum PresetDone {
         name: String,
         /// コンプレッサーの鍵 (ほかのトラック) は入れなかった。
         key_left_out: bool,
+        /// LFO が動かす先のうち、入れなかったものの数: チェーンの外のもの (音量・パン・センド)。デバイス 1 つのプリセットなら、その
+        /// デバイスを動かすもの全部 (LFO はチェーンのプリセットにだけ入る)。0 なら、項目ごと出ない。
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+        lfo_targets_left_out: u32,
     },
     Loaded {
         name: String,
@@ -162,6 +167,10 @@ pub enum PresetDone {
         #[serde(default, skip_serializing_if = "is_zero")]
         #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
         envelopes_removed: u32,
+        /// 抜いたデバイスと一緒に消えた、LFO が動かす先の数。Undo で戻る。0 なら、項目ごと出ない。
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+        lfo_targets_removed: u32,
     },
     Renamed {
         from: String,

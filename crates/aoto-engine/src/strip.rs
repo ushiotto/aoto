@@ -73,7 +73,7 @@ pub(crate) struct Strip {
     live: bool,
     /// エンベロープを読むところ (音量、パン)。
     faders: [Cursor; 2],
-    /// 鳴り始めてから通したフレーム数と、まだ何も通していないか ([`crate::chain`] のデバイスの置き場と同じ)。
+    /// 通す音が何フレーム前から鳴っているかと、まだ何も通していないか ([`crate::chain`] のデバイスの置き場と同じ)。
     heard: u32,
     fresh: bool,
     /// 時計を読むところ。
@@ -123,9 +123,9 @@ impl Strip {
 }
 
 impl Mix<'_> {
-    /// ストリップの音量かパンを動かすエンベロープがあるか。
+    /// ストリップの音量かパンを動かすエンベロープか LFO があるか。
     fn moves_strip(&self) -> bool {
-        self.drive.is_some_and(|drive| drive.lanes.moves_strip())
+        self.drive.is_some_and(|drive| drive.moves_strip())
     }
 }
 
@@ -137,7 +137,7 @@ pub(crate) fn step(
     (stored, moved, fresh): (f32, bool, bool),
     pace: &Pace,
 ) {
-    match cursor.read(drive, at, late) {
+    match cursor.read(drive, at, late, || stored) {
         Motion::Still => value.advance(),
         Motion::Free => {
             value.release(stored, pace.ramp);
@@ -207,6 +207,16 @@ impl Strip {
         self.tune();
     }
 
+    /// 鳴り始めたところ。入ってくる音は、`heard` フレーム前から鳴っている。
+    pub(crate) const fn begin(&mut self, heard: u32) {
+        self.heard = heard;
+    }
+
+    /// 通している音が、何フレーム前から鳴っているか。時計は、それより前を読まない。
+    pub(crate) const fn heard(&self) -> u32 {
+        self.heard
+    }
+
     /// 向かう途中の値があるか。なければ、無音を通しても、何も変わらない。
     pub(crate) const fn ramping(&self) -> bool {
         let [volume, pan] = &self.faders;
@@ -219,8 +229,8 @@ impl Strip {
 
     /// 主な出力のほかの道が持つ、自分のフェーダー: 音の遅れが出力と違うので、同じ線を別の時刻に読む。センド (`send`) の門は、
     /// いつも開いている。
-    pub(crate) fn own_fader(mut self, send: bool, reading: Reading, heard: u32) -> Self {
-        (self.reading, self.heard) = (reading, heard);
+    pub(crate) fn own_fader(mut self, send: bool, reading: Reading) -> Self {
+        self.reading = reading;
         if send {
             self.gate.snap(1.0);
         }

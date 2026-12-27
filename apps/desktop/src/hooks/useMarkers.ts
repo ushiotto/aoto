@@ -1,8 +1,9 @@
 import type { RefObject } from "react";
 import type { Action, Intent } from "../logic/action";
 import { sameMarker } from "../logic/markerTrail";
-import { addMarker, followed, markersNow, removeMarker, setBeat, typedBeat } from "../logic/warpCommands";
+import { followed, removeMarker, setBeat, typedBeat } from "../logic/warpCommands";
 import {
+  adding,
   awaited,
   chosenMarker,
   freeFrame,
@@ -64,22 +65,13 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
   const addAt = (frame: number) => {
     // ダブルクリックの 2 度めは、同じところに足す: 1 度めが、もう向かっている。
     if (row === null || (choice?.beat === null && choice.frame === frame)) return;
-    const { at } = row;
-    const waiting = awaited(at, frame);
-    const arrive = (next: MarkerChoice | null) => {
-      setChoice((held) => (held === waiting ? next : held));
-    };
+    const waiting = awaited(row.at, frame);
     setChoice(waiting);
-    run({
-      alone: addMarker(at, frame),
-      passed: ({ project }) => {
-        const added = markersNow(project, at)?.find((marker) => marker.frame === frame);
-        arrive(added ? chosenMarker(at, added) : null);
-      },
-      refused: () => {
-        arrive(null);
-      },
-    });
+    run(
+      adding(row.at, frame, (next) => {
+        setChoice((held) => (held === waiting ? next : held));
+      }),
+    );
   };
   const leave = () => {
     setTyped(null);

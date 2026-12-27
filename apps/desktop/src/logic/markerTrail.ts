@@ -33,12 +33,12 @@ export interface Attempt {
 
 export interface MarkerTrail {
   /** `markers` の中の番号 (0 始まり)。確かでなければ null。`held` は、最後に見た姿 (1 度見失ったなら、null)。 */
-  find: (markers: Markers, held: WarpMarker | null) => number | null;
+  locate: (markers: Markers, held: WarpMarker | null) => number | null;
   /**
    * 送る直前の並びの中の番号。ここへ来る並びは、押したときに見ていたものから、自分の操作だけで変わったものなので、
    * 前に送った移動のとおりなら、それが通ったあとの姿 (答えは、まだここに伝わっていない)。
    */
-  findSending: (markers: Markers, held: WarpMarker) => number | null;
+  locateSending: (markers: Markers, held: WarpMarker) => number | null;
   /** 並び `markers` の `index` のマーカーを `next` にする操作を、いま送った。 */
   send: (markers: Markers, index: number, next: WarpMarker) => Attempt;
   /** 送った移動の答えを待っているか。 */
@@ -67,8 +67,8 @@ export function createTrail(): MarkerTrail {
     if (indexIn(known, markers) === null) known = [...known, { markers, index }].slice(-REMEMBERED);
   };
   return {
-    find: (markers, held) => indexIn(known, markers) ?? (held && placeOf(markers, held)),
-    findSending: (markers, held) => indexIn(known, markers) ?? indexIn(sent, markers) ?? placeOf(markers, held),
+    locate: (markers, held) => indexIn(known, markers) ?? (held && placeOf(markers, held)),
+    locateSending: (markers, held) => indexIn(known, markers) ?? indexIn(sent, markers) ?? placeOf(markers, held),
     send(markers, index, { frame, beat }) {
       const next = { frame, beat };
       const trying = { markers: markers.with(index, next), index };
