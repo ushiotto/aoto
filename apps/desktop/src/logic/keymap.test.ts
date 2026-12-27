@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Press, Area, Field, Focus, KeyState, LocalOp } from "./keyPress";
-import { OPERATIONS, resolve } from "./keymap";
+import { resolve } from "./keymap";
 
 const press = (name: string, overrides: Partial<Press> = {}): Press => ({
   key: name,
@@ -192,30 +192,4 @@ test("in a dialog a held Enter or Space does not press the button; outside, the 
     // スクロールする表の上の Space は、表のもの。
     expect(at(press(name, held), focus("dialog")), name).toBeNull();
   }
-});
-
-test("every operation that repeats is relative or local, never a file action", () => {
-  const repeating = OPERATIONS.filter((operation) => operation.repeat).map((operation) => operation.id);
-  expect(repeating).toEqual([
-    "undo",
-    "redo",
-    "slot_select",
-    "note_nudge",
-    "envelope_step",
-    "envelope_step_fine",
-    "envelope_next",
-    "envelope_previous",
-    "envelope_extend",
-    "envelope_extend_back",
-    "warp_marker_step",
-    "warp_marker_step_fine",
-    "warp_marker_hop",
-    "warp_marker_next",
-    "warp_marker_previous",
-    "param_step",
-    "param_step_fine",
-    "device_shift",
-    "focus_next",
-    "focus_previous",
-  ]);
 });

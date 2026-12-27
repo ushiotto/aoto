@@ -10,6 +10,7 @@
 //! - `CLIP_REGIONS.ts` — オーディオクリップの、鳴り始め・区間・ループ・つなぎ方 (`Regions::of_clip`)、フェードの長さ (発音そのものから。
 //!   `clip_slopes`)、鳴らしきるのに要る拍 (`AudioClip::beats`)。画面の式は `apps/desktop/src/logic/clipWave.ts`。
 //! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
+//! - `OUTLINE_LIMIT.ts` — 波形の絵 1 枚の、点の数の上限 (画面が、細かい絵を尋ねるとき)。
 //! - `WARP_JOIN.ts` — 伸び縮みさせるループのつなぎ方を決める長さ (画面の式が読む)。
 //! - `WARP_TEMPOS.ts` — ワープのマーカーのあいだの、もとのテンポの範囲 (画面の式が読む)。
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
@@ -706,6 +707,16 @@ fn warp_tempos() -> String {
     )
 }
 
+/// 波形の絵 1 枚の、点の数の上限。
+fn outline_limit() -> String {
+    format!(
+        "{}/** 波形の絵 1 枚の、点の数の上限。Rust の `MAX_OUTLINE_POINTS` の写し。 */\n\
+         export const OUTLINE_LIMIT = {};\n",
+        header(),
+        aoto_ipc::MAX_OUTLINE_POINTS
+    )
+}
+
 /// マーカー `marker` (1 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム。コマンドを送って、通るかどうかで確かめる。
 /// どこへも動かせなければ `None`。
 fn room(
@@ -935,6 +946,7 @@ fn export_bindings_engine_tables() {
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("SCALES.ts", scales()),
+        ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),
         ("WARP_TEMPOS.ts", warp_tempos()),
         ("WARP_ROOMS.ts", warp_rooms()),

@@ -64,7 +64,7 @@ export function answerTo(request: Request): Outcome {
       ? { ok: true, view: { ...app.current, audio: app.audio } }
       : { ok: false, refusal: app.unlisted };
   }
-  if (request.op === "sample_outline") return outlineOf(app.current, request.asset);
+  if (request.op === "sample_outline") return outlineOf(app.current, request);
   if (request.op === "take_list")
     return "kind" in app.takes
       ? { ok: false, refusal: app.takes }

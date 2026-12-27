@@ -10,6 +10,9 @@ const LOCAL: Readonly<Record<LocalOp, true>> = {
   extend_next: true,
   extend_previous: true,
   select_all: true,
+  zoom_in: true,
+  zoom_out: true,
+  zoom_whole: true,
 };
 const isLocalOp = (name: string): name is LocalOp => Object.hasOwn(LOCAL, name);
 export const LOCAL_OPS: readonly LocalOp[] = Object.keys(LOCAL).filter((name) => isLocalOp(name));

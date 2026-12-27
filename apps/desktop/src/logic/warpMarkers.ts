@@ -7,32 +7,36 @@ import { createTrail, sameMarker, type MarkerTrail } from "./markerTrail";
 import { addMarker, markersNow, type SeenMarker, type WarpAt } from "./warpCommands";
 import { WARP_TEMPOS } from "../parameters";
 import { brokenGap, nearHit } from "./warpRoom";
+import { headsOf, type Heads } from "./waveHeads";
+import { frameAt, isSeen, shareAt, wholeOf, type WaveWindow } from "./waveWindow";
 
 /** 帯に出すもの。ワープを入れてあるクリップにだけ、ある。 */
-export interface MarkerRow {
+export interface MarkerRow extends Heads {
   at: WarpAt;
   source: AssetSource;
   markers: readonly WarpMarker[];
-  /** 打音の頭 (フレーム、増える順)。絵がまだ無ければ、空。 */
-  hits: readonly number[];
+  /** 帯の幅に見せている範囲。 */
+  seen: WaveWindow;
 }
-const NO_HITS: readonly number[] = [];
 
 export const markerRow = (
   at: WarpAt,
   source: AssetSource,
   { warp }: AudioClip,
   outline: SampleOutline | null,
+  /** 見ている範囲の、細かい絵。 */
+  part: SampleOutline | null = null,
+  seen: WaveWindow = wholeOf(source.frames),
 ): MarkerRow | null =>
-  warp?.enabled === true ? { at, source, markers: warp.markers, hits: outline?.onsets ?? NO_HITS } : null;
+  warp?.enabled === true ? { at, source, markers: warp.markers, ...headsOf(outline, part), seen } : null;
 
-/** 打音が多すぎて、印を付けないところがあるなら、その知らせ。 */
-export function hitsNote({ source, hits }: MarkerRow, outline: SampleOutline | null): string[] {
-  const [left, last] = [outline?.onsets_left_out ?? 0, hits.at(-1)];
-  if (left === 0 || last === undefined) return [];
+/** 見ている範囲に、打音が多すぎて印を付けないところがあるなら、その知らせ。 */
+export function hitsNote({ source, known, seen }: MarkerRow, outline: SampleOutline | null): string[] {
+  const [left, last] = [outline?.onsets_left_out ?? 0, outline?.onsets.at(-1)];
+  if (left === 0 || last === undefined || (known.start <= seen.start && known.end >= seen.end)) return [];
   const upto = secondsText(secondsOf({ ...source, frames: last }));
   return [
-    `打音が多いので、頭の印は ${upto} までの ${hits.length} 個だけです。うしろの ${left} 個には、印がなく、合わせられません`,
+    `打音が多いので、頭の印は ${upto} までの ${outline?.onsets.length} 個だけです。うしろの ${left} 個は、拡大すると、印が付いて合わせられます`,
   ];
 }
 
@@ -119,7 +123,14 @@ export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null)
 export function seenMarker(choice: MarkerChoice | null, row: MarkerRow | null): SeenMarker | null {
   const picked = pickedMarker(choice, row);
   if (choice === null || row === null || picked === null) return null;
-  return { at: row.at, source: row.source, hits: row.hits, marker: picked.marker, trail: choice.trail };
+  return {
+    at: row.at,
+    source: row.source,
+    hits: row.hits,
+    known: row.known,
+    marker: picked.marker,
+    trail: choice.trail,
+  };
 }
 
 /** 隣のマーカー。何も選んでいなければ、進む向きの、端のもの。 */
@@ -150,8 +161,8 @@ export interface StripBox {
 /** マーカーを掴める近さ (px)。 */
 const REACH = 6;
 /** その近さの、フレーム数。 */
-export const reachIn = ({ source }: MarkerRow, { width }: StripBox): number =>
-  width > 0 ? (REACH / width) * source.frames : 0;
+export const reachIn = ({ seen }: MarkerRow, { width }: StripBox): number =>
+  width > 0 ? (REACH / width) * (seen.end - seen.start) : 0;
 
 /** 帯の `x` を押した: 近くのマーカーか、足すフレーム。近くに打音の頭があれば、その頭に足す (`free` なら、押したところに)。 */
 export function pressStrip(
@@ -162,13 +173,13 @@ export function pressStrip(
 ): { marker: WarpMarker } | { frame: number } | null {
   if (strip.width <= 0) return null;
   const { frames } = row.source;
-  const px = (frame: number) => strip.x + (frame / frames) * strip.width;
+  const px = (frame: number) => strip.x + shareAt(row.seen, frame) * strip.width;
   const near = shownMarkers(row)
     .map((marker) => ({ marker, away: Math.abs(px(marker.frame) - x) }))
     .filter(({ away }) => away <= REACH)
     .toSorted((a, b) => a.away - b.away)[0];
   if (near) return { marker: near.marker };
-  const frame = Math.max(0, Math.min(frames, Math.round(((x - strip.x) / strip.width) * frames)));
+  const frame = Math.max(0, Math.min(frames, Math.round(frameAt(row.seen, (x - strip.x) / strip.width))));
   const hit = free ? null : nearHit(row.hits, frame, reachIn(row, strip), [0, frames]);
   const at = hit ?? frame;
   // 頭には、もうマーカーがあるかもしれない (そこまでが、6 px より少しだけ遠い)。
@@ -179,26 +190,31 @@ export function pressStrip(
 /** 帯の絵: ファイルの中のマーカーの旗。座標は、幅 1000・高さ 10。 */
 export const flagsPath = (row: MarkerRow): string =>
   shownMarkers(row)
-    .map(({ frame }) => `M${((frame / row.source.frames) * 1000).toFixed(2)} 0v10`)
+    .filter(({ frame }) => isSeen(row.seen, frame))
+    .map(({ frame }) => `M${(shareAt(row.seen, frame) * 1000).toFixed(2)} 0v10`)
     .join("");
 
 /** 打音の頭の印 (帯の下の端)。重なって見分けられないものは、1 つにする。 */
-export function hitsPath({ frames }: AssetSource, hits: readonly number[]): string {
-  const places = new Set(hits.map((hit) => Math.round((hit / frames) * 2000) / 2));
+export function hitsPath(seen: WaveWindow, hits: readonly number[]): string {
+  const near = hits.filter((hit) => isSeen(seen, hit));
+  const places = new Set(near.map((hit) => Math.round(shareAt(seen, hit) * 2000) / 2));
   return Array.from(places, (at) => `M${at} 6v4`).join("");
 }
 
 /** 要素にするマーカーの数の上限 (1,024 個まであるので)。 */
 const MARKS = 64;
 
-/** 読み上げる・目立たせるマーカー: 選んだもののまわり。 */
+/** 読み上げる・目立たせるマーカー: 見えているうちの、選んだもののまわり。 */
 export function markerMarks(row: MarkerRow, index: number | null) {
-  const shown = shownMarkers(row);
-  const start = Math.max(0, Math.min(shown.length - MARKS, (index ?? 0) - MARKS / 2));
-  return shown.slice(start, start + MARKS).map((marker, at) => ({
-    number: start + at + 1,
-    chosen: start + at === index,
-    left: `${(marker.frame / row.source.frames) * 100}%`,
+  const near = shownMarkers(row)
+    .map((marker, at) => ({ marker, at }))
+    .filter(({ marker }) => isSeen(row.seen, marker.frame));
+  const chosen = near.findIndex(({ at }) => at === index);
+  const start = Math.max(0, Math.min(near.length - MARKS, chosen - MARKS / 2));
+  return near.slice(start, start + MARKS).map(({ marker, at }) => ({
+    number: at + 1,
+    chosen: at === index,
+    left: `${shareAt(row.seen, marker.frame) * 100}%`,
     label: `${beatText(marker.beat)}、${placeText(marker, row.source)}`,
   }));
 }

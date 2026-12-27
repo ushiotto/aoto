@@ -120,8 +120,9 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
   };
   const problems = new Set<string>();
   // ダイアログの下になって操作できない部品 (inert) は、見ない: 見えなくてよい。
+  // 拡大した波形の外にあるハンドル (.away) も見ない: フォーカスを受けると見えるところへ動くことを、tour.spec.ts が確かめる。
   const controls = Array.from(document.querySelectorAll(selector)).filter(
-    (control) => control.closest("[inert]") === null,
+    (control) => control.closest("[inert]") === null && !control.matches(".wave-handle.away"),
   );
   const scrolled = Array.from(document.querySelectorAll("*"), (element) => ({
     element,

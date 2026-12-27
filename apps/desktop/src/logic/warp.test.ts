@@ -5,6 +5,7 @@ import { present } from "../test/present";
 import type { AudioClip, TimeSignature, Warp, WarpMarker } from "../types";
 import { DENOMINATORS } from "./transport";
 import { barBeats, beatLines, beatMap, markerMap, ownBars, ownTempo } from "./warp";
+import { wholeOf } from "./waveWindow";
 
 const MARKERS = [
   { frame: 1000, beat: 0 },
@@ -63,7 +64,7 @@ test("the bars are those of the region that sounds, in the signature of the song
 });
 
 const lined = (markers: readonly WarpMarker[], signature: TimeSignature, frames = 96_000) =>
-  beatLines(audio({ warp: { enabled: true, mode: "beats", markers: [...markers] } }), { ...source, frames }, signature);
+  beatLines(audio({ warp: { enabled: true, mode: "beats", markers: [...markers] } }), signature, wholeOf(frames));
 const FOUR = { numerator: 4, denominator: 4 };
 
 test("the lines are the beats of the sound, and there are none without warp", () => {
@@ -71,8 +72,14 @@ test("the lines are the beats of the sound, and there are none without warp", ()
   expect(lines.map(({ at: place }) => Math.round(place * 61_000))).toEqual([1000, 25_000, 37_000, 49_000, 61_000]);
   expect(lines.map(({ bar }) => bar)).toEqual([true, false, false, false, true]);
   const off = audio({ warp: { enabled: false, mode: "beats", markers: MARKERS } });
-  expect(beatLines(off, source, FOUR)).toEqual([]);
-  expect(beatLines(audio(), source, FOUR)).toEqual([]);
+  expect(beatLines(off, FOUR, wholeOf(96_000))).toEqual([]);
+  expect(beatLines(audio(), FOUR, wholeOf(96_000))).toEqual([]);
+});
+
+test("only the lines of the part that is seen are drawn, at their places in the whole sound", () => {
+  const warp = { enabled: true, mode: "beats" as const, markers: MARKERS };
+  const lines = beatLines(audio({ warp }), FOUR, { start: 20_000, end: 40_000, frames: 61_000 });
+  expect(lines.map(({ at: place }) => Math.round(place * 61_000))).toEqual([25_000, 37_000]);
 });
 
 /** 0 拍から `beats` 拍までの音の線の、拍と、小節の頭か。 */

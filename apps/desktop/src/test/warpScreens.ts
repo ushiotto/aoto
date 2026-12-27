@@ -3,6 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { external } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
+import { audioClip } from "./clipFixtures";
 import { song, warped } from "./clipHarness";
 import { press } from "./screenSteps";
 import type { Unfinished } from "./unfinishedCases";
@@ -57,6 +58,20 @@ export const WARP_CASES: Unfinished[] = [
     trace: ".marker-strip.dragging",
     from: WARPED,
     gone: song({ warp: without }),
+  },
+  {
+    what: "a wave that is zoomed into",
+    owner: "hooks/useWaveWindow.ts",
+    begin: async () => {
+      await press("Loops シーン1 Break");
+      await press("波形を拡大");
+      return () => {
+        fireEvent.click(screen.getByRole("button", { name: "波形を縮小" }));
+      };
+    },
+    trace: ".wave-sight",
+    from: WARPED,
+    gone: song({}, audioClip({ id: 51, asset: 72 })),
   },
   {
     what: "the bars being typed for a region",

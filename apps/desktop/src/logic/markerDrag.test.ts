@@ -14,8 +14,16 @@ import {
   liveMarkerDrag,
 } from "./markerDrag";
 import type { MarkerRow } from "./warpMarkers";
+import { wholeOf } from "./waveWindow";
 
-const ROW: MarkerRow = { at: AT, source: BREAK.source, markers: M, hits: [30_000] };
+const ROW: MarkerRow = {
+  at: AT,
+  source: BREAK.source,
+  markers: M,
+  hits: [30_000],
+  known: { start: 0, end: 48_000 },
+  seen: wholeOf(48_000),
+};
 /** 480 px が 48,000 フレーム: 1 px が 100 フレーム。 */
 const STRIP = { x: 100, width: 480 };
 const GRAB = present(grabMarker(ROW, M[1], 343, STRIP));
@@ -93,4 +101,21 @@ test("the drawing on the way has the marker where it is held, and says what a re
   expect(clipWith(plain, markers)).toBe(plain);
   expect(dragReading(drag)).toBe("1 拍目を 541.7 ms に · 離すと確定");
   expect(dragReading(to(397))).toBe("1 拍目を 625 ms に (打音の頭) · 離すと確定");
+});
+
+test("a hit that is found under a resting pointer takes the marker only when the hand moves again", () => {
+  const found = { ...ROW, hits: [26_100, 30_000] };
+  const resting = to(363);
+  expect(to(363, false, found, resting)).toBe(resting);
+  expect(to(364, false, found, resting)).toMatchObject({ to: { frame: 26_100 }, onHit: true });
+  // ⌘ を替えたのは、手の動き。
+  expect(to(397, true, ROW, to(397))).toMatchObject({ to: { frame: 29_400 }, onHit: false });
+});
+
+test("in a window of a quarter of the sound, a pixel is a quarter of the frames, and so is the reach of a hit", () => {
+  const near = { ...ROW, seen: { start: 18_000, end: 30_000, frames: 48_000 } };
+  const held = present(grabMarker(near, M[1], 340, STRIP));
+  expect(to(400, false, near, held).to.frame).toBe(25_500);
+  const hits = { ...near, hits: [25_650] };
+  expect([to(400, false, hits, held).to.frame, to(399, false, hits, held).to.frame]).toEqual([25_650, 25_475]);
 });

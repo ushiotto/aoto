@@ -17,6 +17,7 @@ const marker = {
   marker: MARKERS[1],
   trail: createTrail(),
   hits: [30_000],
+  known: { start: 0, end: 48_000 },
 };
 const pressed = (
   key: string,
