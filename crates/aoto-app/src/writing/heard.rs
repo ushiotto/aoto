@@ -120,6 +120,8 @@ pub(super) struct Record {
     last: Option<Last>,
     /// 最後に読んだ時刻。
     now: u64,
+    /// 最後に、再生位置を動かしたか、曲を動かした・止めた時刻。これより前の動きは、どこでもない。
+    moved: u64,
 }
 
 /// 最後に読んだ報告。
@@ -203,6 +205,9 @@ impl Record {
     /// 依頼が通ったあと: いま頼まれた起動と停止の起きる境界を、報告を待たずに書き留める。`jumps` は、再生位置を動かす依頼か:
     /// それより前の動きは、もう場所がない。
     pub(super) fn asked(&mut self, session: &Session, jumps: bool) {
+        if jumps {
+            self.moved = self.now;
+        }
         let Some(last) = &mut self.last else {
             return;
         };
@@ -222,6 +227,9 @@ impl Record {
 
     /// 時刻 `at` に、トラック `track` で鳴っていたところ。
     pub(super) fn place(&self, track: TrackId, at: u64) -> Result<Place, Nowhere> {
+        if at < self.moved {
+            return Err(Nowhere::Over);
+        }
         let place = |own: &Stretch, elapsed: u64, over: bool| Place {
             launch: own.now.launch,
             clip: own.now.clip,

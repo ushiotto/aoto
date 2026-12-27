@@ -909,6 +909,11 @@ impl Writer {
             pass.last.0 = pass.last.0.max(at);
             return Ok(());
         }
+        if at < pass.last.0 {
+            // 同じ手の、前の動きより前。時計が直された。場所ではなく時刻で比べる: 数え直したすぐあとは、いくつもの時刻が 1 つの場所に
+            // なり、場所では、前の動きを黙って書き換えてしまう。
+            return Err(WriteRefusalReason::Late);
+        }
         if pass.stroke.is_crowded(length) {
             pass.full = true;
             pass.close(place.elapsed);
@@ -917,10 +922,9 @@ impl Writer {
         let near = at.saturating_sub(pass.last.0) <= JOINED_MS;
         let beat = Beats::from_ticks(place.elapsed);
         if !pass.stroke.push(beat, value, near) {
-            // 同じ手の、前の動きより前。時計が直された。
             return Err(WriteRefusalReason::Late);
         }
-        pass.last = (at.max(pass.last.0), place.elapsed);
+        pass.last = (at, place.elapsed);
         pass.stroke.forget(length);
         Ok(())
     }
