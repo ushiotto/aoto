@@ -16,7 +16,7 @@ interface Props {
 /** 見つけた音と、いまの状態 1 つ (見つけた数、待っていること、探せない理由と、すること)。 */
 export function SoundResults({ sounds, scanning }: Props) {
   const { list, again, need } = sounds;
-  const { state, words, matched } = list;
+  const { state, matched } = list;
   const text = foundText(list, scanning);
   return (
     <>
@@ -31,8 +31,7 @@ export function SoundResults({ sounds, scanning }: Props) {
         </div>
       )}
       {text !== null && <output className="dim">{text}</output>}
-      {/* 別の言葉の一覧は、いちばん上から見せる。 */}
-      {isListed(list) && <Rows key={words} sounds={list.sounds} matched={matched} need={need} />}
+      {isListed(list) && <Rows sounds={list.sounds} matched={matched} need={need} />}
     </>
   );
 }

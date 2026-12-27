@@ -79,12 +79,8 @@ export function nextPage(shelf: Shelf): Asking | null {
   return { words, edition, after: pages.next, quiet: true };
 }
 
-/** はじめから探し直す。待っているなら、待ったまま。 */
-const anew = (shelf: Shelf): Shelf => ({
-  ...shelf,
-  edition: shelf.edition + 1,
-  halt: shelf.halt === "waiting" ? shelf.halt : null,
-});
+/** はじめから探し直す。待っていても、すぐ頼む (まだ探せなければ、また待つ)。 */
+const anew = (shelf: Shelf): Shelf => ({ ...shelf, edition: shelf.edition + 1, halt: null });
 
 function answered(shelf: Shelf, answer: SoundAnswer): Shelf {
   const { asking } = shelf;

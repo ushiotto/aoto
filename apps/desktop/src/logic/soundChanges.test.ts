@@ -72,6 +72,17 @@ test("an answer without a list is a failure, and is not asked for again and agai
   expect(app.list().state).toEqual({ why: "答えに、音の一覧がありません" });
 });
 
+test("a list that could not be read again is not shown as it was", async () => {
+  const app = bench(many(3, "kick"));
+  app.search.open();
+  await app.answer();
+  app.state.fails = "cancelled";
+  app.search.again();
+  expect(app.list().sounds.length, "読み直しているあいだは残す").toBe(3);
+  await app.answer();
+  expect(app.list().sounds).toEqual([]);
+});
+
 test("while an empty search is done again, the list does not say that there is nothing", async () => {
   const app = bench([]);
   app.search.open();
