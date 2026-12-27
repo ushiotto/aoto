@@ -407,18 +407,18 @@ pub(crate) struct TrackLanes {
     clips: Vec<Arc<ClipLanes>>,
     /// どれかのクリップが動かす先。
     targets: Vec<Automated>,
-    /// 手で上書きした先と、どの起動のあいだか ([`aoto_core::Override`]): そのあいだ、その先の線はないのと同じ。
+    /// 手で上書きした先と、どの起動のあいだか ([`aoto_core::Runtime::hands`]): そのあいだ、その先の線はないのと同じ。
     by_hand: Vec<(Automated, u64)>,
 }
 
 impl TrackLanes {
     /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。確保する (制御側で呼ぶ)。
-    pub(crate) fn of(
+    pub(crate) fn of<'a>(
         track: &Track,
-        overrides: &[Override],
+        hands: impl Iterator<Item = &'a Override>,
         lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
     ) -> Self {
-        let by_hand = overrides.iter().filter(|own| own.track == track.id);
+        let by_hand = hands.filter(|own| own.track == track.id);
         let clips = track.clips.iter().flatten();
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
@@ -461,10 +461,10 @@ impl TrackLanes {
         own.is_some_and(|own| !own.lanes.is_empty())
     }
 
-    /// `target` が手のものなら、どの起動のあいだか。先 1 つに、上書きは 1 つまで。
-    fn hand_on(&self, target: Automated) -> Option<u64> {
-        let mut by_hand = self.by_hand.iter();
-        by_hand.find(|own| own.0 == target).map(|own| own.1)
+    /// `target` が手のものなら、どの起動のあいだか。先 1 つに、続いているものと終わったものが、1 つずつまで。
+    fn hands_on(&self, target: Automated) -> [Option<u64>; 2] {
+        let mut by_hand = self.by_hand.iter().filter(|own| own.0 == target);
+        std::array::from_fn(|_| by_hand.next().map(|own| own.1))
     }
 
     /// `clip` の、`target` を動かす線の場所。
@@ -676,7 +676,7 @@ pub(crate) struct Cursor {
     /// いまの計画で、この線のないことが分かっているクリップ (同じクリップを、毎フレーム探さない)。
     lacks: Option<ClipId>,
     /// いまの計画で、手のものになっている起動 (計画が替わったときに 1 度だけ引く: 上書きの数は、フレームの仕事に入らない)。
-    by_hand: Option<u64>,
+    by_hand: [Option<u64>; 2],
     /// `seen` のクリップの線の場所と、区間と、そこまでに飛んだ数。
     lane: (usize, usize),
     segment: usize,
@@ -690,7 +690,7 @@ impl Cursor {
             stamp: 0,
             seen: None,
             lacks: None,
-            by_hand: None,
+            by_hand: [None; 2],
             lane: (0, 0),
             segment: 0,
             breaks: 0,
@@ -715,7 +715,7 @@ impl Cursor {
             replaced && self.take_plan(drive)
         });
         let read = tick.and_then(|(tick, drive)| {
-            if self.by_hand == Some(tick.launch) {
+            if self.by_hand.contains(&Some(tick.launch)) {
                 return None;
             }
             let kept = !jumps;
@@ -749,7 +749,7 @@ impl Cursor {
     fn take_plan(&mut self, drive: Drive<'_>) -> bool {
         self.stamp = drive.stamp;
         self.lacks = None;
-        self.by_hand = drive.lanes.hand_on(self.target);
+        self.by_hand = drive.lanes.hands_on(self.target);
         let Some((seen, value)) = self.seen else {
             return false;
         };

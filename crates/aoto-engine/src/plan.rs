@@ -1421,7 +1421,7 @@ impl Planner {
                     } else {
                         Cells::default()
                     },
-                    lanes: TrackLanes::of(track, runtime.overrides(), |clip| {
+                    lanes: TrackLanes::of(track, runtime.hands(), |clip| {
                         self.lanes.of(clip, bpm, self.rate)
                     }),
                 },
