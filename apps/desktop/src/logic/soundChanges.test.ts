@@ -71,3 +71,15 @@ test("an answer without a list is a failure, and is not asked for again and agai
   expect(app.asked).toEqual([]);
   expect(app.list().state).toEqual({ why: "答えに、音の一覧がありません" });
 });
+
+test("while an empty search is done again, the list does not say that there is nothing", async () => {
+  const app = bench([]);
+  app.search.open();
+  await app.answer();
+  expect(app.list().state).toBe("settled");
+  app.becomes(many(2, "kick"));
+  app.search.again();
+  expect(app.list().state).toBe("asking");
+  await app.answer();
+  expect(app.list()).toMatchObject({ state: "settled", matched: 2 });
+});
