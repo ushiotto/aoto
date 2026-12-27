@@ -568,3 +568,26 @@ fn the_answer_of_a_change_is_the_state_of_that_moment() {
         SoundError::File(FileError::NotDurable { .. })
     ));
 }
+
+/// 設定を排他しているあいだは、見るフォルダに触らない: 答えないフォルダがあると、ほかの aoto が、外すこともできなくなる。
+#[test]
+fn a_folder_is_not_looked_at_while_the_setting_is_held() {
+    let shelf = Shelf::new("sound-held");
+    let (first, second) = (shelf.root("First"), shelf.root("Second"));
+    shelf.add(&first).expect("add");
+    let held = || {
+        let lock = File::open(shelf.app().join(".sounds.json.lock")).expect("lock");
+        matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    };
+    // 排他したすぐあとに、足そうとしているフォルダがなくなる。見直せば、断ることになる。
+    let gone = Cell::new(false);
+    let files = Before(|_| {
+        if !gone.get() && held() {
+            std::fs::remove_dir(&second).expect("remove");
+            gone.set(true);
+        }
+    });
+    with(&files, |task| shelf.home.add(&task, &second)).expect("add");
+    assert!(gone.get());
+    assert_eq!(shelf.home.folders().expect("folders"), [first, second]);
+}

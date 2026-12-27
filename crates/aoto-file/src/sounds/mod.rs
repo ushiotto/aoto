@@ -393,18 +393,21 @@ impl SoundHome {
     fn change<F: Files>(
         &self,
         task: &Task<'_, F>,
-        check: Check,
+        check: Check<'_>,
         edit: impl Fn(&mut Vec<PathBuf>) -> Result<(), SoundError>,
     ) -> Result<Overview, SoundError> {
-        let mut planned = self.listed(&task.files)?;
-        edit(&mut planned)?;
+        let read = self.listed(&task.files)?;
+        let mut folders = read.clone();
+        edit(&mut folders)?;
         if task.progress.is_cancelled() {
             return Err(SoundError::Cancelled);
         }
-        let claim = self.setting.claim(task, &planned, check)?;
-        let mut folders = self.listed(&task.files)?;
-        edit(&mut folders)?;
-        if folders != planned {
+        let claim = self.setting.claim(task, &folders, check)?;
+        // 排他を待つあいだに変わっていなければ、もう決まっている。フォルダは答えないかもしれないので、排他したまま見直さない。
+        let now = self.listed(&task.files)?;
+        if now != read {
+            folders = now;
+            edit(&mut folders)?;
             claim.keep_out(&folders, check)?;
         }
         let (_, opened) = self.open_index(&task.files);
@@ -434,9 +437,12 @@ impl SoundHome {
         let (stamp, before) = self.open_index(&task.files);
         let before = before.ok();
         let walk::Scanned { encoded, read } = walk::scan(task, &folders, before.as_deref())?;
+        // フォルダを見るのは、排他の前に 1 度だけ。答えないフォルダを、排他したまま待つと、外すこともできなくなる。
+        let ids = own::ids_of(&folders);
+        let outside = Check::Known(&ids);
         // 排他は、いつもこの順。設定も押さえるのは、比べてから置き換えるまでに、フォルダが変わらないように。
-        let _setting = self.setting.claim(task, &folders, Check::Every)?;
-        let index = self.index.claim(task, &folders, Check::Every)?;
+        let _setting = self.setting.claim(task, &folders, outside)?;
+        let index = self.index.claim(task, &folders, outside)?;
         let digest = |index: &Arc<index::Opened>| index.digest().clone();
         let started_from = before.as_ref().map(digest);
         let unmoved = index.stamp() == stamp || {

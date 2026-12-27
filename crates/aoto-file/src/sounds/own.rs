@@ -49,11 +49,25 @@ impl std::fmt::Debug for Own {
 
 /// 見るフォルダを、どこまで見て確かめるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Check {
+pub(super) enum Check<'a> {
     /// すべて。答えないボリュームでは待つので、それ専用の仕事 (調べる・足す) だけが使う。
     Every,
     /// 置き場所の途中にある名前と同じ名前のものだけ。ほかは、置き場所を含みようがないので、触らない。
     Likely,
+    /// 先に見ておいたもの ([`ids_of`]。フォルダと同じ並び)。フォルダには触らないので、排他を持ったままでも待たない。
+    Known(&'a [Option<Id>]),
+}
+
+/// どのフォルダか (デバイスと i ノード)。
+pub(super) type Id = (u64, u64);
+
+/// `folders` が、いま、どのフォルダか。開けない・ないものは `None`: いまある置き場所を含んでいない。
+pub(super) fn ids_of(folders: &[PathBuf]) -> Vec<Option<Id>> {
+    folders.iter().map(|folder| id_of(folder)).collect()
+}
+
+fn id_of(folder: &Path) -> Option<Id> {
+    Dir::open_whole(folder).and_then(|folder| folder.id()).ok()
 }
 
 impl Own {
@@ -119,12 +133,17 @@ impl Own {
     }
 
     /// 置き場所が、`folders` のどれかの中なら断る。
-    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check) -> Result<(), SoundError> {
+    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), SoundError> {
         let (dir, _) = self.descend().map_err(FileError::io(&self.path()))?;
         self.is_outside(&dir, folders, check)
     }
 
-    fn is_outside(&self, dir: &Dir, folders: &[PathBuf], check: Check) -> Result<(), SoundError> {
+    fn is_outside(
+        &self,
+        dir: &Dir,
+        folders: &[PathBuf],
+        check: Check<'_>,
+    ) -> Result<(), SoundError> {
         let lineage = dir.lineage().map_err(FileError::io(dir.path()))?;
         let names = dir
             .path()
@@ -135,13 +154,13 @@ impl Own {
             let name = folder.file_name().map(OsStr::to_string_lossy);
             name.is_none_or(|name| names.contains(&folded(&name)))
         };
-        for folder in folders {
-            if check == Check::Likely && !likely(folder) {
-                continue;
-            }
-            // 開けない・ないフォルダは、いま開いているこの置き場所を含んでいない。
-            let id = Dir::open_whole(folder).and_then(|folder| folder.id());
-            if id.is_ok_and(|id| lineage.contains(&id)) {
+        for (at, folder) in folders.iter().enumerate() {
+            let id = match check {
+                Check::Known(ids) => ids.get(at).copied().flatten(),
+                Check::Likely if !likely(folder) => None,
+                Check::Every | Check::Likely => id_of(folder),
+            };
+            if id.is_some_and(|id| lineage.contains(&id)) {
                 return Err(SoundError::OwnPlace {
                     path: self.path(),
                     folder: folder.clone(),
@@ -161,7 +180,7 @@ impl Own {
         &self,
         task: &Task<'_, F>,
         folders: &[PathBuf],
-        check: Check,
+        check: Check<'_>,
     ) -> Result<Claim<'_>, SoundError> {
         let path = self.path();
         let (mut dir, missing) = self.descend().map_err(FileError::io(&path))?;
@@ -271,7 +290,7 @@ pub(super) struct Claim<'a> {
 
 impl Claim<'_> {
     /// 置き場所が、`folders` のどれかの中なら断る。
-    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check) -> Result<(), SoundError> {
+    pub(super) fn keep_out(&self, folders: &[PathBuf], check: Check<'_>) -> Result<(), SoundError> {
         self.own.is_outside(self.place.dir(), folders, check)
     }
 
@@ -308,5 +327,41 @@ impl Claim<'_> {
             going.then_some(()).ok_or(SoundError::Cancelled)
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Disk, Progress, LOCK_WAIT};
+
+    /// 先に見ておいたもので確かめるときは、フォルダを開かない: 開けば答えの違う 2 つの場所で、見ておいたほうの答えになる。
+    #[test]
+    fn what_was_looked_at_before_is_not_looked_at_again() {
+        let dir = std::env::temp_dir().join(format!("aoto-own-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("app")).expect("dir");
+        let dir = std::fs::canonicalize(dir).expect("real");
+        let own = Own::new(&dir, Path::new("app"), "sounds.index", |_| true, 1);
+        let progress = Progress::default();
+        let task = Task {
+            files: &Disk,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let refused = |folder: &Path, check: Check<'_>| {
+            let claimed = own.claim(&task, &[folder.to_owned()], check);
+            matches!(claimed, Err(SoundError::OwnPlace { .. }))
+        };
+        let gone = dir.join("gone");
+        let ids = ids_of(&[dir.clone(), gone.clone()]);
+        assert!(ids[0].is_some() && ids[1].is_none());
+        let answers = [
+            refused(&gone, Check::Every),
+            refused(&gone, Check::Known(&ids[..1])),
+            refused(&dir, Check::Every),
+            refused(&dir, Check::Known(&ids[1..])),
+        ];
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert_eq!(answers, [false, true, true, false]);
     }
 }

@@ -215,6 +215,10 @@ fn a_page_goes_on_after_a_scan_that_found_nothing_new() {
         let refused = after(wrong).expect_err(wrong);
         assert!(matches!(refused, SoundError::Moved), "{wrong}: {refused}");
     }
+    // 索引が替われば、断る。前のページより前に、音が 1 つ増えている。
+    put(&root.join("a0.wav"), &wav(4, 1));
+    shelf.scan();
+    assert!(matches!(after(&next), Err(SoundError::Moved)));
     std::fs::remove_file(shelf.index()).expect("cleared");
     assert!(matches!(after(&next), Err(SoundError::Moved)));
 }

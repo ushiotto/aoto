@@ -557,6 +557,24 @@ fn a_folder_that_goes_away_during_the_scan_keeps_what_was_known() {
     assert_eq!(known, [Ok((1, 48_000, 48)); 3]);
     assert!(shelf.all().iter().all(|sound| sound.missing));
 
+    // いくつか調べ終えたあとで外れても、新しく見たものと前のものが混ざらない。
+    std::fs::rename(&aside, &root).expect("back");
+    let progress = Progress::default();
+    let files = Midway(|| {
+        if progress.found() == 1 {
+            let _ = std::fs::rename(&root, &aside);
+        }
+        Ok(())
+    });
+    let task = Task {
+        files: &files,
+        wait: LOCK_WAIT,
+        progress: &progress,
+    };
+    shelf.home.scan(&task).expect("scan");
+    let known: Vec<_> = shelf.all().iter().map(|sound| sound.shape).collect();
+    assert_eq!(known, [Ok((1, 48_000, 48)); 3]);
+
     // 外したディスクのあとに、同じ名前の空のフォルダが残っても、同じ。
     std::fs::rename(&aside, &root).expect("back");
     let files = Midway(|| {
@@ -728,6 +746,7 @@ fn words_are_found_in_names_and_folders_as_macos_compares_names() {
     assert_eq!(shelf.found("ガラス").len(), 1);
     assert_eq!(shelf.found("カラス"), [""; 0], "濁点のない別の名前");
     assert_eq!(shelf.found("CAFE\u{301}"), ["Caf\u{e9}/loop.wav"]);
+    assert_eq!(shelf.found("cafe"), [""; 0], "é は e ではない");
     for word in ["STRASSE", "STRAẞE", "straße", "Strasse"] {
         assert_eq!(shelf.found(word), ["Straße.wav"], "{word}");
     }
