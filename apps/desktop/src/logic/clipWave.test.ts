@@ -16,6 +16,7 @@ const time = { length: 4, tempo: 120 };
 const notes = (from: AudioClip, source = SECOND, at = time) => clipNotes(from, source, at);
 const handles = (from: AudioClip, source = SECOND) => clipHandles(from, source, 120);
 const kinds = (from: AudioClip, source = SECOND) => handles(from, source).map(({ kind }) => kind);
+/** ハンドルを、幅 300 px の枠で `x` px 動かしたときに、つまみが動くぶん。 */
 const pull = (from: AudioClip, kind: string, x: number) =>
   handleReading(present(handles(from).find((one) => one.kind === kind)), x, 300)[0];
 const at = (from: AudioClip, kind: string, source = SECOND) =>
@@ -92,19 +93,33 @@ test("under warp a fade covers, and is dragged by, the part of the file heard in
   expect(clipDrawing(fast, SECOND, { length: 0.5, tempo: 174 }).cut).toBeCloseTo(0.5);
 });
 
-test("where the speed changes on the way, each fade is dragged at the speed its handle is at", () => {
-  // 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。
-  const markers = [
-    { frame: 0, beat: 0 },
-    { frame: 24_000, beat: 1 },
-    { frame: 48_000, beat: 3 },
-  ];
-  const uneven = audio({ fade_in_ms: 100, fade_out_ms: 100, warp: { enabled: true, mode: "beats", markers } });
-  expect(pull(uneven, "fade-in", 30)).toBeCloseTo(0.1);
-  expect(pull(uneven, "fade-out", 30)).toBeCloseTo(-0.2);
-  // ちょうどマーカーの上にあるハンドルは、これから伸びる向きの速さで。
-  expect(pull({ ...uneven, fade_in_ms: 500 }, "fade-in", 30)).toBeCloseTo(0.2);
-  expect(pull({ ...uneven, fade_out_ms: 1000 }, "fade-out", 30)).toBeCloseTo(-0.1);
+/** 前の半分は 1 拍 (0.5 秒)、後ろの半分は 2 拍 (1 秒)。 */
+const uneven = audio({
+  fade_in_ms: 400,
+  fade_out_ms: 900,
+  warp: {
+    enabled: true,
+    mode: "beats",
+    markers: [
+      { frame: 0, beat: 0 },
+      { frame: 24_000, beat: 1 },
+      { frame: 48_000, beat: 3 },
+    ],
+  },
+});
+const seconds = (kind: string, x: number) => present(pull(uneven, kind, x));
+const longer = {
+  "fade-in": (x: number) => ({ ...uneven, fade_in_ms: 400 + seconds("fade-in", x) * 1000 }),
+  "fade-out": (x: number) => ({ ...uneven, fade_out_ms: 900 + seconds("fade-out", x) * 1000 }),
+};
+const DRAGS = (["fade-in", "fade-out"] as const).flatMap((kind) => [-90, -30, 15, 60, 90].map((x) => ({ kind, x })));
+
+test("where the speed changes on the way, a dragged fade ends where the pointer is", () => {
+  for (const { kind, x } of DRAGS)
+    expect(present(at(longer[kind](x), kind)) - present(at(uneven, kind)), `${kind} ${x}`).toBeCloseTo(x / 300);
+  // 40% から 60% へ: マーカーまでの 0.1 秒と、その先の 0.2 秒。
+  expect(seconds("fade-in", 60)).toBeCloseTo(0.3);
+  expect(seconds("fade-in", 0)).toBe(0);
 });
 
 test("what will not sound as it is set is said, with what to do", () => {

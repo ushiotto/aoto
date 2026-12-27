@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { Action } from "../logic/action";
+import type { Submit } from "../hooks/useDrafts";
+import type { Action, ScreenCommand } from "../logic/action";
 import type { SoundClip } from "../logic/clips";
 import { warpFace } from "../logic/warpFace";
 import { scaleWarp, setWarpBars, setWarpTempo, toggleWarp, type WarpAt } from "../logic/warpCommands";
@@ -19,14 +20,13 @@ interface Props {
 
 /** ワープの帯: 入り切りと、もとのテンポ (BPM か、区間の小節の数で)。もとのテンポをまだ決めていなければ、小節の数だけを聞く。 */
 export function WarpBar({ project, at, clip, asset, run, children }: Props) {
-  const { on, tempo, bars } = warpFace(project, clip, asset);
-  /** 打った文字から作った操作を送る。読めなければ false。 */
-  const send = (action: Action | null) => {
-    if (action !== null) run(action);
-    return action !== null;
-  };
-  // 打ちかけは、別のクリップや別の音に持ち越さない。
-  const key = `${at.clip} ${at.sound}`;
+  const { on, tempo, bars, about } = warpFace(project, clip, asset);
+  /** 打った文字から作った操作を送る。読めなければ null。 */
+  const send = (alone: ScreenCommand | null): Submit | null =>
+    alone &&
+    ((ends) => {
+      run({ alone, ...ends });
+    });
   return (
     <div className="warp-bar">
       <OpButton
@@ -48,7 +48,7 @@ export function WarpBar({ project, at, clip, asset, run, children }: Props) {
       <label title="鳴らす区間は、いまの拍子で何小節か。もとのテンポが、ここから決まる (クリップの長さは変わらない)">
         区間{" "}
         <ValueInput
-          key={key}
+          on={about.bars}
           label="鳴らす区間の小節の数"
           value={bars ?? ""}
           read={(typed) => send(setWarpBars(at, typed))}
@@ -62,7 +62,7 @@ export function WarpBar({ project, at, clip, asset, run, children }: Props) {
           <label className="warp-tempo" title="音のもとのテンポ (最初から最後のマーカーまでの平均)">
             もとのテンポ{" "}
             <ValueInput
-              key={key}
+              on={about.tempo}
               label="音のもとのテンポ (BPM)"
               value={tempo}
               read={(typed) => send(setWarpTempo(at, typed))}

@@ -146,8 +146,8 @@ export interface WaveHandle {
   /** 場所 (長さを 1 とする)。 */
   at: number;
   value: number;
-  /** 枠の左端から右端まで動かすと、つまみ何本ぶん動くか。左へ動かすほど大きくなるものは、負。 */
-  pull: number;
+  /** 枠の幅の `share` だけ右へ動かすと、つまみ何本ぶん動くか。左へ動かすほど大きくなるものは、負。 */
+  pull: (share: number) => number;
 }
 
 /** サンプラーの波形のハンドル。 */
@@ -161,7 +161,7 @@ export function handlesOf(sampler: Source, sound: Sound): Handle[] {
     param,
     at: sampler[param],
     value: sampler[param],
-    pull: 1,
+    pull: asPlace,
   });
   const region: Handle[] = [
     { ...edge("smp_start"), name: "始点", mark: "[", kind: "start" },
@@ -184,7 +184,7 @@ export function handlesOf(sampler: Source, sound: Sound): Handle[] {
     at: seam,
     value: sampler.smp_loop_fade_ms,
     // つまみ 1 本ぶんは 1 秒。ループの中へ引くほど長い (逆再生では、つなぎ目が左にある)。
-    pull: secondsOf(sound) * (reverse ? 1 : -1),
+    pull: (share) => share * secondsOf(sound) * (reverse ? 1 : -1),
   };
   return [...region, ...looped, crossfade];
 }
@@ -195,8 +195,11 @@ export function handleText({ param, kind, value }: WaveHandle, sound: Sound): st
   return kind === "fade" ? full : `${full} (${secondsText(exact(value) * secondsOf(sound))})`;
 }
 
-/** ポインターの横の位置 `x` を、ハンドルのパラメータの向きの位置 (つまみ 1 本ぶんを 1 とする) にする。`width` は枠の幅。 */
-export const handleReading = ({ pull }: WaveHandle, x: number, width: number): number[] => [(x / width) * pull];
+/** 場所を指すハンドル: 枠の幅が、つまみ 1 本ぶん。 */
+export const asPlace = (share: number): number => share;
+
+/** ポインターを、掴んだところから横に `x` 動かしたときに、パラメータが動くぶん (つまみ 1 本ぶんを 1 とする)。`width` は枠の幅。 */
+export const handleReading = ({ pull }: WaveHandle, x: number, width: number): number[] => [pull(x / width)];
 
 /** 場所を CSS の百分率に。 */
 export const percent = (share: number): string => `${Math.round(share * 1_000_000) / 10_000}%`;

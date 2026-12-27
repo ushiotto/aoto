@@ -35,6 +35,23 @@ export const WARP_CASES: Unfinished[] = [
     from: WARPED,
     gone: song({ warp: without }),
   },
+  {
+    what: "the bars being typed for a region",
+    owner: "hooks/useDrafts.ts",
+    begin: async () => {
+      await press("Loops シーン1 Break");
+      const field = screen.getByRole("textbox", { name: "鳴らす区間の小節の数" });
+      field.focus();
+      fireEvent.change(field, { target: { value: "1" } });
+      return () => {
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Enter" });
+      };
+    },
+    trace: 'input[value="1"]',
+    // もとのテンポが無い: 区間や拍子が変わっても、欄は空のまま。
+    from: song(),
+    gone: song({ region: { start: 0, end: 24_000 } }),
+  },
 ];
 
 export const WARP_SCREENS: Record<string, () => Promise<unknown>> = {

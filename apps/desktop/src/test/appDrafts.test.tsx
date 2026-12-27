@@ -138,6 +138,23 @@ test("a side that was refused goes out again together with the other", async () 
   ]);
 });
 
+test("a refused side is marked while the other one can still be typed, and Enter sends it once more", async () => {
+  const user = await renderApp();
+  const [loop] = RANGES;
+  await user.clear(loop.first());
+  await user.type(loop.first(), "5:1{Enter}");
+  await settled();
+  expect([loop.first().value, loop.first().getAttribute("aria-invalid")]).toEqual(["5:1", "true"]);
+  await user.keyboard("{Enter}");
+  await settled();
+  expect(sentRanges()).toHaveLength(2);
+  await user.tab();
+  expect(loop.first().getAttribute("aria-invalid")).toBe("true");
+  await user.tab();
+  expect([loop.first().value, loop.first().getAttribute("aria-invalid")]).toEqual(["1:1:000", "false"]);
+  expect(sentRanges()).toHaveLength(2);
+});
+
 test("turning a mapping around keeps the focus on its button", async () => {
   await renderApp();
   await openMappings();

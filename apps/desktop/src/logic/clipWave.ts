@@ -8,7 +8,7 @@ import type { ClipKnob } from "./chain";
 import { showParam } from "./paramValue";
 import { secondsOf, secondsText } from "./sampler";
 import { beatMap, ownMap, type BeatMap } from "./warp";
-import { joinLoop, joinNote, outlinePath, type Join, type Stretch, type WaveHandle } from "./waveform";
+import { asPlace, joinLoop, joinNote, outlinePath, type Join, type Stretch, type WaveHandle } from "./waveform";
 
 type Frames = readonly [start: number, end: number];
 type Points = Parameters<typeof outlinePath>[0];
@@ -160,7 +160,7 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     param,
     at: Math.min(1, frame / frames),
     value: frame / frames,
-    pull: 1,
+    pull: asPlace,
   });
   const { region, loop_span: span } = audio;
   const regions = clipRegions(audio, source, tempo);
@@ -176,9 +176,10 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
   ];
   const last = (loop ?? played)[1];
   // つまみ 1 本ぶんは 1 秒。端のフェードは鳴る時間、クロスフェードはファイルの中の時間。
-  // ワープで速さが場所ごとに違えば、いまハンドルのあるところの速さで。
-  const map = clipMap(audio, source, tempo, loop);
-  const heard = (frame: number, toward: 1 | -1) => frames / ((map.slopeAt(frame, toward) * tempo) / 60);
+  // ワープで速さが場所ごとに違うので、動いた先までを、マーカーをまたいで、対応から求める。
+  const { beatAt } = clipMap(audio, source, tempo, loop);
+  /** `frame` から、枠の幅の `share` だけ右までの、鳴る時間 (秒)。 */
+  const heard = (frame: number, share: number) => ((beatAt(frame + share * frames) - beatAt(frame)) * 60) / tempo;
   const [risen, falling] = [Math.min(last, start + rise), audio.fade_out_ms > 0 ? last - fall : last];
   const fadeIn: ClipHandle = {
     param: "clip_fade_in_ms",
@@ -187,7 +188,7 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     kind: "fade-in",
     at: risen / frames,
     value: audio.fade_in_ms,
-    pull: heard(risen, 1),
+    pull: (share) => heard(risen, share),
   };
   const fadeOut: ClipHandle = {
     param: "clip_fade_out_ms",
@@ -196,7 +197,7 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     kind: "fade-out",
     at: falling / frames,
     value: audio.fade_out_ms,
-    pull: -heard(falling, -1),
+    pull: (share) => -heard(falling, share),
   };
   const crossfade: ClipHandle = {
     param: "clip_loop_fade_ms",
@@ -205,7 +206,7 @@ export function clipHandles(audio: AudioClip, source: AssetSource, tempo: number
     kind: "fade",
     at: (last - (join?.overlap ?? 0)) / frames,
     value: audio.loop_fade_ms,
-    pull: -secondsOf(source),
+    pull: (share) => -share * secondsOf(source),
   };
   return [
     ...edges,

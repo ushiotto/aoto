@@ -449,7 +449,35 @@ fn clips() -> Vec<(u64, u32, AudioClip, f64)> {
         let tempo = [own, 120.0, 60.0, 174.5, 31.0][next(5) as usize];
         clips.push((frames, rate, audio, tempo));
     }
+    clips.extend(inner_markers());
     clips
+}
+
+/// 端にマーカーが無いワープ: 最初のマーカーより前と、最後のマーカーより後ろは、いちばん近い区間の傾きのまま続く。前と後ろで
+/// 傾きが違うので、取り違えると、答えが変わる。
+fn inner_markers() -> Vec<(u64, u32, AudioClip, f64)> {
+    let mut rows = Vec::new();
+    for (frames, rate) in [(48_000, 48_000), (200_000, 44_100)] {
+        for (looping, start) in [(false, 0), (false, frames / 10), (true, frames / 10)] {
+            for beats in [[1.0, 1.5, 3.0], [-2.0, 0.0, 0.5]] {
+                let asset = serde_json::from_value(json!(1)).expect("an id");
+                let mut audio = AudioClip::whole(asset, &source(frames, rate));
+                (audio.looping, audio.start) = (looping, start);
+                (audio.fade_in_ms, audio.fade_out_ms) = (250.0, 250.0);
+                let seconds = frames as f64 / f64::from(rate);
+                let places = [frames / 4, frames / 2, frames * 3 / 4];
+                let markers: Vec<_> = places
+                    .into_iter()
+                    .zip(beats)
+                    .map(|(frame, beat)| json!({ "frame": frame, "beat": beat * seconds }))
+                    .collect();
+                let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
+                audio.warp = serde_json::from_value(warp).expect("a map in range");
+                rows.push((frames, rate, audio, 120.0));
+            }
+        }
+    }
+    rows
 }
 
 /// 1 度だけ鳴るクリップが、鳴らしきる拍の半分で読んでいる、ファイルのフレーム。

@@ -168,7 +168,7 @@ export const CASES: Unfinished[] = [
   },
   {
     what: "a loop range",
-    owner: "components/TextFields.tsx",
+    owner: "hooks/useDrafts.ts",
     begin: () => {
       type(box("ループの始まり"), "2:1");
       return Promise.resolve(enter);
@@ -178,7 +178,7 @@ export const CASES: Unfinished[] = [
   },
   {
     what: "the range of a mapping",
-    owner: "components/TextFields.tsx",
+    owner: "hooks/useDrafts.ts",
     begin: async () => {
       await press("音声の設定");
       await press("Map");

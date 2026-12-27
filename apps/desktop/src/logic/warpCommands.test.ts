@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { BREAK } from "../test/clipFixtures";
 import { AT, MARKERS as M, REFS, warpSong } from "../test/warpFixtures";
+import type { WarpMarker } from "../types";
 import { commandsOf, type Action } from "./action";
 import { addMarker, removeMarker, scaleWarp, setWarpBars, setWarpTempo, toggleWarp, typeBeat } from "./warpCommands";
 
@@ -34,11 +35,12 @@ test("a marker is named by the number it has when the request is sent, and not a
   expect(addMarker(AT, 12)).toEqual({ type: "warp_marker_add", ...REFS, frame: 12, beat: null });
 });
 
+const moveOf = (seen: WarpMarker, text: string) => typeBeat(AT, seen, text)?.move ?? null;
+
 test("a typed beat moves the beat and keeps the place, also to 0 and below", () => {
-  const typed = (text: string) => sent(typeBeat(AT, M[0], text));
+  const typed = (text: string) => sent(moveOf(M[0], text));
   expect(typed("-0.5")).toEqual([{ type: "warp_marker_move", ...REFS, marker: 1, frame: 0, beat: -0.5 }]);
-  expect(sent(typeBeat(AT, M[1], " 0 "))).toEqual([
-    { type: "warp_marker_move", ...REFS, marker: 2, frame: 24_000, beat: 0 },
-  ]);
+  expect(typeBeat(AT, M[1], " 0 ")?.next).toEqual({ frame: 24_000, beat: 0 });
+  expect(sent(moveOf(M[1], " 0 "))).toEqual([{ type: "warp_marker_move", ...REFS, marker: 2, frame: 24_000, beat: 0 }]);
   for (const text of ["", "two", "0", " 0 ", "Infinity"]) expect(typed(text)).toBeNull();
 });

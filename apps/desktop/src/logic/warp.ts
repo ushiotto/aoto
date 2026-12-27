@@ -8,8 +8,6 @@ import type { AssetSource, AudioClip, TimeSignature, WarpMarker } from "../types
 export interface BeatMap {
   beatAt: (frame: number) => number;
   frameAt: (beat: number) => number;
-  /** `frame` のすぐうしろ (`toward` が 1) か、すぐ手前 (-1) で、1 拍に読むフレーム数。 */
-  slopeAt: (frame: number, toward: 1 | -1) => number;
 }
 
 /** もとの速さで読むとき、1 秒に読むフレーム数 (高さを変えると、変わる)。 */
@@ -20,7 +18,6 @@ const paceOf = ({ transpose, fine }: AudioClip, { sample_rate: rate }: AssetSour
 const even = (slope: number): BeatMap => ({
   beatAt: (frame) => frame / slope,
   frameAt: (beat) => beat * slope,
-  slopeAt: () => slope,
 });
 
 /** マーカーのあいだはまっすぐで、外は、いちばん近い区間の傾きのまま続く。2 つに満たなければ null (Rust は作らない)。 */
@@ -41,7 +38,6 @@ export function markerMap(markers: readonly WarpMarker[]): BeatMap | null {
       const { from, slope } = spanAt((marker) => marker.beat <= beat);
       return from.frame + (beat - from.beat) * slope;
     },
-    slopeAt: (frame, toward) => spanAt((marker) => (toward === 1 ? marker.frame <= frame : marker.frame < frame)).slope,
   };
 }
 
@@ -78,7 +74,7 @@ export interface BeatLine {
   /** 小節の頭か。 */
   bar: boolean;
 }
-/** 線の数の上限。これより詰まるなら、1 小節・2 小節・4 小節ごと…と間引く。 */
+/** 線の数 (両端も入れて) の上限。これより多ければ、1 小節・2 小節・4 小節ごと…と間引く: 残るのは、いつも小節の頭。 */
 const MOST_LINES = 64;
 
 /** 音の中の拍の線。ワープを入れていなければ、ない: 曲の拍と、音の拍がずれていく。 */
@@ -87,11 +83,13 @@ export function beatLines({ warp }: AudioClip, { frames }: AssetSource, signatur
   if (map === null) return [];
   const [from, to] = [map.beatAt(0), map.beatAt(frames)];
   const bar = barBeats(signature);
-  let step = 1;
-  while ((to - from) / step > MOST_LINES) step = step < bar ? bar : step * 2;
-  const first = Math.ceil(from / step);
-  return Array.from({ length: Math.max(0, Math.floor(to / step) - first + 1) }, (_, index) => {
-    const beat = (first + index) * step;
+  // 1 拍は、分母の音符 (Rust の `TimeSignature::beat_unit`)。
+  let step = 4 / signature.denominator;
+  const first = () => Math.ceil(from / step);
+  const count = () => Math.max(0, Math.floor(to / step) - first() + 1);
+  while (count() > MOST_LINES) step = step < bar ? bar : step * 2;
+  return Array.from({ length: count() }, (_, index) => {
+    const beat = (first() + index) * step;
     return { at: map.frameAt(beat) / frames, bar: beat % bar === 0 };
   });
 }

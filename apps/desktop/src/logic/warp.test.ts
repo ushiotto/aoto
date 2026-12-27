@@ -2,8 +2,9 @@ import { expect, test } from "vitest";
 import { OWN_TEMPOS } from "../test/clipRegions";
 import { audioClip, BREAK } from "../test/clipFixtures";
 import { present } from "../test/present";
-import type { AudioClip, Warp } from "../types";
-import { beatLines, beatMap, markerMap, ownBars, ownTempo } from "./warp";
+import type { AudioClip, TimeSignature, Warp, WarpMarker } from "../types";
+import { DENOMINATORS } from "./transport";
+import { barBeats, beatLines, beatMap, markerMap, ownBars, ownTempo } from "./warp";
 
 const MARKERS = [
   { frame: 1000, beat: 0 },
@@ -61,23 +62,66 @@ test("the bars are those of the region that sounds, in the signature of the song
   expect(ownBars(audio({ region }), { numerator: 4, denominator: 4 })).toBeNull();
 });
 
-test("the lines are the beats of the sound, thinned to whole bars when there are too many", () => {
-  const warp: Warp = { enabled: true, mode: "beats", markers: MARKERS };
-  const four = { numerator: 4, denominator: 4 };
-  const lines = beatLines(audio({ warp }), { ...source, frames: 61_000 }, four);
+const lined = (markers: readonly WarpMarker[], signature: TimeSignature, frames = 96_000) =>
+  beatLines(audio({ warp: { enabled: true, mode: "beats", markers: [...markers] } }), { ...source, frames }, signature);
+const FOUR = { numerator: 4, denominator: 4 };
+
+test("the lines are the beats of the sound, and there are none without warp", () => {
+  const lines = lined(MARKERS, FOUR, 61_000);
   expect(lines.map(({ at: place }) => Math.round(place * 61_000))).toEqual([1000, 25_000, 37_000, 49_000, 61_000]);
   expect(lines.map(({ bar }) => bar)).toEqual([true, false, false, false, true]);
-  expect(beatLines(audio({ warp: { ...warp, enabled: false } }), source, four)).toEqual([]);
-  expect(beatLines(audio(), source, four)).toEqual([]);
-  const spaced = (beats: number, signature = four) => {
-    const markers = [
-      { frame: 0, beat: 0 },
-      { frame: 96_000, beat: beats },
-    ];
-    return beatLines(audio({ warp: { ...warp, markers } }), source, signature);
-  };
-  expect(spaced(64)).toHaveLength(65);
-  expect(spaced(65)).toHaveLength(17);
+  const off = audio({ warp: { enabled: false, mode: "beats", markers: MARKERS } });
+  expect(beatLines(off, source, FOUR)).toEqual([]);
+  expect(beatLines(audio(), source, FOUR)).toEqual([]);
+});
+
+/** 0 拍から `beats` 拍までの音の線の、拍と、小節の頭か。 */
+const spaced = (beats: number, signature: TimeSignature) => {
+  const markers = [
+    { frame: 0, beat: 0 },
+    { frame: 96_000, beat: beats },
+  ];
+  return lined(markers, signature).map(({ at: place, bar }) => ({ beat: place * beats, bar }));
+};
+
+test("a beat is the note of the signature, as in the engine", () => {
+  const lines = spaced(4, { numerator: 3, denominator: 8 });
+  expect(lines.map(({ beat }) => beat)).toEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]);
+  expect(lines.filter(({ bar }) => bar).map(({ beat }) => beat)).toEqual([0, 1.5, 3]);
+});
+
+const SIGNATURES = DENOMINATORS.flatMap((denominator) =>
+  Array.from({ length: 64 }, (_, index) => ({ numerator: index + 1, denominator: Number(denominator) })),
+);
+
+test("in every signature there are at most 64 lines, and thinning them leaves only the starts of bars", () => {
+  for (const signature of SIGNATURES) {
+    const [unit, bar] = [4 / signature.denominator, barBeats(signature)];
+    const said = `${signature.numerator}/${signature.denominator}`;
+    // 63 拍ぶん (線は、両端を入れて 64 本) までは、どの拍も。
+    const whole = spaced(63 * unit, signature);
+    expect(whole, said).toHaveLength(64);
+    const heads = whole.filter((line) => line.bar).map(({ beat }) => (beat / bar).toFixed(6));
+    const bars = Array.from({ length: Math.floor(63 / signature.numerator) + 1 }, (_, index) => index.toFixed(6));
+    expect(heads, said).toEqual(bars);
+    // 1 本でも多ければ、小節の頭だけ: 1 小節ごとか、2 小節ごと。
+    const thinned = spaced(64 * unit, signature);
+    expect(thinned.length, said).toBeLessThanOrEqual(64);
+    expect(new Set(thinned.map((line) => line.bar)), said).toEqual(new Set([true]));
+    const last = present(thinned.at(-1)).beat / bar;
+    expect(
+      [thinned.length - 1, (thinned.length - 1) * 2].map((count) => count.toFixed(6)),
+      said,
+    ).toContain(last.toFixed(6));
+  }
+});
+
+test("a long sound shows every second, fourth, eighth bar", () => {
+  expect(spaced(300, FOUR)).toHaveLength(38);
   expect(spaced(300, { numerator: 3, denominator: 4 })).toHaveLength(51);
-  expect(spaced(300).every(({ bar }) => bar)).toBe(true);
+  expect(
+    spaced(1.5 * 64, { numerator: 3, denominator: 8 })
+      .map(({ beat }) => beat)
+      .slice(0, 3),
+  ).toEqual([0, 3, 6]);
 });

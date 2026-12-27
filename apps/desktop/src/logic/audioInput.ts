@@ -53,6 +53,12 @@ export function chosenInputValues(seen: AudioSeen): { device: string; channels: 
   };
 }
 
+/** ずらしの欄が、何についてのものか: フレームの長さはレートで、遅れはデバイスで変わる。 */
+export function offsetOn(seen: AudioSeen): string {
+  const { device, offset } = chosenInputValues(seen);
+  return JSON.stringify([offset, device, chosenInput(seen)?.id, seen.status?.settings.sample_rate]);
+}
+
 /** 入力の設定だけの変更。出力の設定は書かない (いまのまま。流れも開き直さない)。 */
 const inputChange = (seen: AudioSeen, input: InputChange): AudioChange | null =>
   seen.status === null ? null : { input };

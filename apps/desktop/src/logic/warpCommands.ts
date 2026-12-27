@@ -75,11 +75,12 @@ const onMarker =
 export const removeMarker = (at: WarpAt, seen: WarpMarker): Intent =>
   onMarker(at, seen, (marker) => ({ type: "warp_marker_remove", ...refs(at), marker }));
 
-/** マーカーの拍を、打った数にする (0 も、負の数もある)。読めない・同じなら null。 */
-export function typeBeat(at: WarpAt, seen: WarpMarker, typed: string): Intent | null {
+/** マーカーの拍を、打った数にする (0 も、負の数もある) 操作と、その結果。読めない・同じなら null。 */
+export function typeBeat(at: WarpAt, seen: WarpMarker, typed: string): { move: Intent; next: WarpMarker } | null {
   const beat = typed.trim() === "" ? Number.NaN : Number(typed);
   if (!Number.isFinite(beat) || typed.trim() === beatEdit(seen.beat)) return null;
-  return onMarker(at, seen, (marker) => ({ type: "warp_marker_move", ...refs(at), marker, frame: seen.frame, beat }));
+  const next = { frame: seen.frame, beat };
+  return { move: onMarker(at, seen, (marker) => ({ type: "warp_marker_move", ...refs(at), marker, ...next })), next };
 }
 
 /** 打ち込む欄に、はじめに入れる文字。 */

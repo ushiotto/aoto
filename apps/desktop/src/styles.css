@@ -2623,6 +2623,11 @@ body.mapping [data-map] {
   outline: none;
 }
 
+/* 断られて、まだ効いていないもの。 */
+.range[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
 /* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */
 .status .keys-button,
 .status .recovery-mark,

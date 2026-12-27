@@ -21,6 +21,8 @@ export interface MarkerChoice {
   frame: number;
   /** 足しているところで、まだ届いていなければ null。 */
   beat: number | null;
+  /** 自分で動かしているところ: 届けば、このフレームと拍になる。 */
+  next?: WarpMarker;
 }
 
 export const chosenMarker = ({ at }: MarkerRow, { frame, beat }: WarpMarker): MarkerChoice => ({
@@ -37,38 +39,47 @@ export const awaited = ({ at }: MarkerRow, frame: number): MarkerChoice => ({
   beat: null,
 });
 
+/** 選んだものを `next` に動かして、届くのを待つ。 */
+export const moving = (choice: MarkerChoice, next: WarpMarker): MarkerChoice => ({ ...choice, next });
+
+/** ファイルの中にあるマーカー。短いファイルに差し替えると、うしろが、はみ出す。見えないものは、選べない。 */
+const shownMarkers = ({ markers, source }: MarkerRow): readonly WarpMarker[] =>
+  markers.filter(({ frame }) => frame <= source.frames);
+
 /**
- * 続けて選んでいられるか。同じフレームのもの (拍が変わった) か、同じ拍のもの (フレームが変わった) が、選んでいたマーカー。どちらも
- * 無ければ、消えた。
+ * 続けて選んでいられるか。確かに同じマーカーのときだけ: フレームも拍も同じか、自分の操作 (足した・動かした) の結果が届いた。片方だけが
+ * 同じものは、選ばない: 消えて、残りの拍が 2 倍になったのかもしれず、そのまま消すと、別のマーカーが消える。
  */
 export function liveMarker(held: MarkerChoice, row: MarkerRow | null): MarkerChoice | null {
   if (row === null || held.clip !== row.at.clip || held.sound !== row.at.sound) return null;
-  const own =
-    row.markers.find(({ frame }) => frame === held.frame) ?? row.markers.find(({ beat }) => beat === held.beat);
-  if (own === undefined) return held.beat === null ? held : null;
-  return own.frame === held.frame && own.beat === held.beat ? held : { ...held, frame: own.frame, beat: own.beat };
+  const { frame, beat, next } = held;
+  const shown = shownMarkers(row);
+  if (beat === null) {
+    const added = shown.find((marker) => marker.frame === frame);
+    return added === undefined ? held : chosenMarker(row, added);
+  }
+  if (shown.some((marker) => sameMarker(marker, { frame, beat }))) return held;
+  return next !== undefined && shown.some((marker) => sameMarker(marker, next)) ? chosenMarker(row, next) : null;
 }
 
 /** 選んでいるマーカーと、その番号 (0 始まり)。 */
 export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null) {
   const { frame, beat } = choice ?? { frame: 0, beat: null };
   if (row === null || beat === null) return null;
-  const index = row.markers.findIndex((marker) => sameMarker(marker, { frame, beat }));
-  const marker = row.markers[index];
+  const shown = shownMarkers(row);
+  const index = shown.findIndex((marker) => sameMarker(marker, { frame, beat }));
+  const marker = shown[index];
   return marker === undefined ? null : { index, marker };
 }
-
-/** ファイルの中にあるマーカーの数。短いファイルに差し替えると、うしろが、はみ出す。 */
-export const shownMarkers = ({ markers, source }: MarkerRow): number =>
-  markers.filter(({ frame }) => frame <= source.frames).length;
 
 /** 隣のマーカー。何も選んでいなければ、進む向きの、端のもの。 */
 export function neighbourMarker(choice: MarkerChoice | null, row: MarkerRow | null, step: 1 | -1): MarkerChoice | null {
   if (row === null) return null;
-  const last = shownMarkers(row) - 1;
+  const shown = shownMarkers(row);
+  const last = shown.length - 1;
   const index = pickedMarker(choice, row)?.index;
   const start = step === 1 ? -1 : last + 1;
-  const next = row.markers[Math.max(0, Math.min(last, (index ?? start) + step))];
+  const next = shown[Math.max(0, Math.min(last, (index ?? start) + step))];
   return next === undefined ? choice : chosenMarker(row, next);
 }
 
@@ -98,8 +109,7 @@ export function pressStrip(
   if (strip.width <= 0) return null;
   const { frames } = row.source;
   const px = (frame: number) => strip.x + (frame / frames) * strip.width;
-  const near = row.markers
-    .slice(0, shownMarkers(row))
+  const near = shownMarkers(row)
     .map((marker) => ({ marker, away: Math.abs(px(marker.frame) - x) }))
     .filter(({ away }) => away <= REACH)
     .toSorted((a, b) => a.away - b.away)[0];
@@ -109,8 +119,7 @@ export function pressStrip(
 
 /** 帯の絵: ファイルの中のマーカーの旗。座標は、幅 1000・高さ 10。 */
 export const flagsPath = (row: MarkerRow): string =>
-  row.markers
-    .slice(0, shownMarkers(row))
+  shownMarkers(row)
     .map(({ frame }) => `M${((frame / row.source.frames) * 1000).toFixed(2)} 0v10`)
     .join("");
 
@@ -119,9 +128,9 @@ const MARKS = 64;
 
 /** 読み上げる・目立たせるマーカー: 選んだもののまわり。 */
 export function markerMarks(row: MarkerRow, index: number | null) {
-  const count = shownMarkers(row);
-  const start = Math.max(0, Math.min(count - MARKS, (index ?? 0) - MARKS / 2));
-  return row.markers.slice(start, Math.min(count, start + MARKS)).map((marker, at) => ({
+  const shown = shownMarkers(row);
+  const start = Math.max(0, Math.min(shown.length - MARKS, (index ?? 0) - MARKS / 2));
+  return shown.slice(start, start + MARKS).map((marker, at) => ({
     number: start + at + 1,
     chosen: start + at === index,
     left: `${(marker.frame / row.source.frames) * 100}%`,

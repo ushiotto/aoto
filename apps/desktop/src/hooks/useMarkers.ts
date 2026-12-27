@@ -1,11 +1,12 @@
 import type { RefObject } from "react";
-import type { Action } from "../logic/action";
+import type { Action, Alone } from "../logic/action";
 import { addMarker, removeMarker, sameMarker, typeBeat } from "../logic/warpCommands";
 import {
   awaited,
   chosenMarker,
   freeFrame,
   liveMarker,
+  moving,
   neighbourMarker,
   pickedMarker,
   pressStrip,
@@ -36,20 +37,21 @@ export interface MarkerHand {
 export function useMarkers(row: MarkerRow | null, run: (action: Action) => void): MarkerHand {
   const { root, land } = useLanding<HTMLDivElement, null>((strip) => strip);
   const [choice, setChoice] = useBound<MarkerChoice>((held) => liveMarker(held, row));
-  // 拍が、打っているあいだに変わったら、打ちかけも捨てる (選択は、続く)。
   const [typed, setTyped] = useBound<MarkerChoice>((held) => (liveMarker(held, row) === held ? held : null));
   const picked = pickedMarker(choice, row);
 
-  const addAt = (frame: number) => {
-    if (row === null) return;
-    const waiting = awaited(row, frame);
+  /** 自分の操作を送り、結果 `waiting` が届くのを待つ。通らなければ、もとの選択に戻す。 */
+  const sendAwaiting = (alone: Alone["alone"], waiting: MarkerChoice, before: MarkerChoice | null) => {
     setChoice(waiting);
     run({
-      alone: addMarker(row.at, frame),
+      alone,
       refused: () => {
-        setChoice((held) => (held === waiting ? null : held));
+        setChoice((held) => (held === waiting ? before : held));
       },
     });
+  };
+  const addAt = (frame: number) => {
+    if (row !== null) sendAwaiting(addMarker(row.at, frame), awaited(row, frame), null);
   };
   const leave = () => {
     setTyped(null);
@@ -92,8 +94,8 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
       cancel,
       commit: (text) => {
         cancel();
-        const intent = row && picked && typed && typeBeat(row.at, picked.marker, text);
-        if (intent) run({ alone: intent });
+        const edit = row && picked && typed && typeBeat(row.at, picked.marker, text);
+        if (edit && choice) sendAwaiting(edit.move, moving(choice, edit.next), choice);
       },
     },
     target: useKeyTarget({

@@ -13,6 +13,7 @@ import {
   markerMarks,
   markerReading,
   markerRow,
+  moving,
   neighbourMarker,
   pickedMarker,
   pressStrip,
@@ -35,16 +36,39 @@ test("only a clip with warp on has a strip", () => {
   expect(markerRow(AT, source, audio(warpSong(null)))).toBeNull();
 });
 
-test("the choice follows its marker when one side of it changes, and ends with it", () => {
+test("the choice stays only while its marker is certainly there: its frame and its beat", () => {
   const row = rowOf();
   const held = chosenMarker(row, M[1]);
   expect(liveMarker(held, row)).toBe(held);
-  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.5 }, M[2]]))).toEqual({ ...held, beat: 1.5 });
-  expect(liveMarker(held, rowOf([M[0], { frame: 30_000, beat: 1 }, M[2]]))).toEqual({ ...held, frame: 30_000 });
-  expect(liveMarker(held, rowOf([M[0], { frame: 30_000, beat: 1.5 }, M[2]]))).toBeNull();
+  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.5 }, M[2]]))).toBeNull();
+  // 選んでいた点が消えて、拍が 2 倍になった: 同じ拍の点は、別の点。
+  expect(liveMarker(held, rowOf([M[0], { frame: 12_000, beat: 1 }, M[2]]))).toBeNull();
   expect(liveMarker(held, null)).toBeNull();
   expect(liveMarker(held, { ...row, at: { ...AT, clip: 52 } })).toBeNull();
   expect(liveMarker(held, { ...row, at: { ...AT, sound: "70 b" } })).toBeNull();
+});
+
+test("after a move of its own the choice is where it was moved to, and nowhere else", () => {
+  const moved = { frame: 24_000, beat: 1.5 };
+  const held = moving(chosenMarker(rowOf(), M[1]), moved);
+  expect(liveMarker(held, rowOf())).toBe(held);
+  const arrived = rowOf([M[0], moved, M[2]]);
+  expect(liveMarker(held, arrived)).toEqual(chosenMarker(arrived, moved));
+  expect(liveMarker(held, rowOf([M[0], { frame: 24_000, beat: 1.25 }, M[2]]))).toBeNull();
+});
+
+test("a marker past the end of the file cannot be chosen", () => {
+  const past = rowOf([
+    { frame: 60_000, beat: 0 },
+    { frame: 84_000, beat: 1 },
+  ]);
+  expect([neighbourMarker(null, past, 1), neighbourMarker(null, past, -1)]).toEqual([null, null]);
+  const held = chosenMarker(past, present(past.markers[0]));
+  expect([liveMarker(held, past), pickedMarker(held, past)]).toEqual([null, null]);
+  expect(markerMarks(past, null)).toEqual([]);
+  expect(freeFrame(past, null)).toBeNull();
+  const short = rowOf(M, 30_000);
+  expect(liveMarker(chosenMarker(short, M[2]), short)).toBeNull();
 });
 
 test("a marker that is on its way is chosen when it arrives", () => {

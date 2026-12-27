@@ -1,5 +1,6 @@
 import { useCallback, useRef } from "react";
 import { execute } from "../api";
+import { told, type Ends } from "../logic/action";
 import {
   AUDIO_DEVICES,
   AUDIO_RESTART,
@@ -21,7 +22,7 @@ import type { SendAside } from "./useMidi";
 
 export interface Audio {
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。変更は、送る直前の設定から作る。 */
-  set: (choice: AudioChoice) => void;
+  set: (choice: AudioChoice, ends?: Ends) => void;
   /** 音声の流れを開き直す。CLI の `aoto --live audio-restart` と同じ操作。 */
   restart: () => void;
   /** 音声の設定の欄を開く・閉じる。開くときに、デバイスの一覧を読む。 */
@@ -86,7 +87,7 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
   }, [notice]);
 
   // 最後に届いた知らせの状態。列で待っている設定の依頼は、押したあとに届いた知らせも踏まえて作る。
-  const told = useRef<AudioStatus | null>(null);
+  const latest = useRef<AudioStatus | null>(null);
 
   useAudioSync({
     // 起動したときに読むのは、状態だけ (下の帯に出す)。一覧は、欄を開いたときに読む。
@@ -94,16 +95,17 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
       void hear();
     },
     onChanged: (status) => {
-      told.current = status;
+      latest.current = status;
       notice({ kind: "audio", status });
       relist(status);
     },
   });
 
   const request = useCallback(
-    (build: (answered: View | null) => OutsideRequest | null) => {
+    (build: (answered: View | null) => OutsideRequest | null, ends: Ends = {}) => {
       const perform = async () => {
         const delivery = await send(build);
+        told(ends, delivery.sent && delivery.outcome.ok);
         if (!delivery.sent) return;
         // 断られたのは、見ていた一覧が古かったから (デバイスが抜かれた、など)。読み直す。
         // 通ったら、答えが運んできた出来事 (設定を変えた、開き直した) で読み直す。
@@ -116,16 +118,16 @@ export function useAudio({ send, notice, preferences, audio }: Wiring): Audio {
   );
 
   const set = useCallback(
-    (choice: AudioChoice) => {
+    (choice: AudioChoice, ends?: Ends) => {
       request((answered) => {
         // 押したときの設定・前の依頼の答え・知らせのうち、いちばん新しいもの (番号で決まる) から作る。
-        const newest = [answered?.audio?.status, told.current].reduce<AudioSeen>(
+        const newest = [answered?.audio?.status, latest.current].reduce<AudioSeen>(
           (seen, status) => (status ? seeStatus(seen, status) : seen),
           audio,
         );
         const change = choice(newest);
         return change === null ? null : audioSet(change);
-      });
+      }, ends);
     },
     [request, audio],
   );

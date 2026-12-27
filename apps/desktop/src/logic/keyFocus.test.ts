@@ -214,3 +214,11 @@ test("interrupting tells every declared part that a dialog came up, and only tho
   expect(cancel).not.toHaveBeenCalled();
   expect(interrupted).toHaveBeenCalledTimes(1);
 });
+
+test("a key is told only to the parts the focus is in", () => {
+  const targets = createKeyTargets();
+  const heard = { field: vi.fn<(key: string) => void>(), elsewhere: vi.fn<(key: string) => void>() };
+  for (const [id, pressed] of Object.entries(heard)) targets.declare(id, () => ({ pressed }));
+  targets.pressed("Escape", ["field", "gone"]);
+  expect([heard.field.mock.calls, heard.elsewhere.mock.calls]).toEqual([[["Escape"]], []]);
+});

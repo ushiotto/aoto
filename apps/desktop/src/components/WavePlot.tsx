@@ -121,7 +121,8 @@ function Grip({ handle, text, turning, label }: GripProps) {
       onPointerDown={(e) => {
         const box = e.currentTarget.parentElement?.getBoundingClientRect();
         if (box === undefined) return;
-        turning.begin(e, [param], (pointer) => handleReading(handle, pointer.clientX, box.width));
+        const from = e.clientX;
+        turning.begin(e, [param], (pointer) => handleReading(handle, pointer.clientX - from, box.width));
       }}
       {...turning.handlers}
       {...keyParams(param)}
