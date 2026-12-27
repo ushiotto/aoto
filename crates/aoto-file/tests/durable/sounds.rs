@@ -586,7 +586,8 @@ fn folders_that_are_too_deep_are_counted_and_not_entered() {
     put(&deep(MAX_DEPTH).join("out.wav"), &wav(48, 1));
     shelf.add(&root).expect("add");
     shelf.scan();
-    assert_eq!(shelf.found(""), ["in.wav"]);
+    assert_eq!(shelf.all().len(), 1);
+    assert!(shelf.all()[0].path.ends_with("in.wav"));
     let folders = shelf.home.overview().expect("overview").folders;
     assert!(matches!(&folders[0].state, FolderState::Scanned(tally) if tally.too_deep == 1));
 }
