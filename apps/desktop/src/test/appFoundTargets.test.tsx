@@ -88,11 +88,13 @@ test("a result goes with its sound: it is not said of the next one", async () =>
 });
 
 test("the new slot is scrolled into sight, and the focus stays with the list", async () => {
-  answering(foundBut("asset_import", { project: songOf(voice(), voice({ id: 30, clips: [clip({ id: 5 }), null] })) }));
+  const after = songOf(voice(), voice({ id: 30, clips: [clip({ id: 5 }), null] }));
+  answering(foundBut("asset_import", { project: after, imported: { asset: 1, track: 30, scene: 1 } }));
   await press(TRACK);
   await settled();
   expect(scrollIntoView.mock.contexts).toEqual([document.querySelector('[data-slot="30/1"]')]);
   expect(document.activeElement).toBe(list());
+  answering(foundBut("asset_import", { imported: { asset: 2 } }));
   await press("取り込むだけ");
   await settled();
   expect(scrollIntoView.mock.contexts).toHaveLength(1);

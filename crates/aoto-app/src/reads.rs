@@ -28,7 +28,7 @@ use aoto_file::sounds::SoundHome;
 use aoto_file::{Heard, Progress};
 use aoto_ipc::{Job, JobId, JobKind, Request, SoundReport, SoundSeen, View};
 
-use crate::jobs::Disk;
+use crate::jobs::{Disk, Line};
 use crate::lane::Asked;
 use crate::{looked, sounds, App, Begun, Error};
 
@@ -155,6 +155,6 @@ impl App {
         let ReadDone { id, outcome } = done;
         let asked = self.reads.returned(&mut self.jobs, id)?;
         let name = (id, JobKind::Outline, asked.progress);
-        self.sounds_done(&asked.request, name, outcome)
+        self.sounds_done(Line::Reads, &asked.request, name, outcome)
     }
 }

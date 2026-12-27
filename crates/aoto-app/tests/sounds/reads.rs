@@ -21,6 +21,13 @@ impl Reader for Reads {
     }
 }
 
+struct Works(Sender<Work>);
+impl Worker for Works {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
 /// 音が 2 つ見つかっていて、読むのを手で進めるアプリ。
 struct Bench {
     workspace: Workspace,
@@ -326,12 +333,6 @@ fn a_read_that_cannot_be_started_is_not_waited_for() {
 /// 終わった仕事の答えを整えても、並んで進んでいる取り込みは、答えに残る。
 #[test]
 fn an_import_stays_in_the_answer_of_a_read_that_ended() {
-    struct Works(Sender<Work>);
-    impl Worker for Works {
-        fn start(&mut self, work: Work) -> Result<(), String> {
-            self.0.send(work).map_err(|error| error.to_string())
-        }
-    }
     let mut bench = Bench::new("both");
     let (sender, works) = channel();
     bench.app = bench.app.with_worker(Works(sender));
@@ -362,12 +363,34 @@ fn many_reads_do_not_push_out_the_result_of_another_job() {
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
     bench.app = bench.app.with_scanner(Scans(sender));
+    let (worker, works) = channel();
+    bench.app = bench.app.with_worker(Works(worker));
+    let import = Request::AssetImport {
+        path: bench.workspace.samples().join("Snare.wav"),
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    let import = run(&mut bench.app, &import).started.expect("a job");
+    let imported = works.try_recv().expect("the import").run();
+    bench.app.execute(imported).expect("imported");
     let scan = run(&mut bench.app, &SCAN).started.expect("a job");
     let scanned = scans.try_recv().expect("the scan").run();
     bench.app.execute(scanned).expect("scanned");
     let snare = bench.snare.clone();
+    // 読み終えたものも、代わられたものも。
+    for _ in 0..40 {
+        bench.ask(&snare);
+        let done = bench.handed().run();
+        bench.app.execute(done).expect("drawn");
+    }
+    for job in [scan, import] {
+        bench.status(job).expect("still known");
+    }
     let ids: Vec<_> = (0..40).map(|_| bench.ask(&snare)).collect();
-    bench.status(scan).expect("still known");
+    for job in [scan, import] {
+        bench.status(job).expect("still known");
+    }
     // 最後のものは、まだ読んでいる。その前の 16 個を覚えている。
     let kept = ids.iter().map(|id| bench.status(*id).map(drop));
     let kept: Vec<_> = kept.collect();

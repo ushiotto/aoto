@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { clip, project, track } from "../test/fixtures";
 import { samplerDevice } from "../test/samplerFixture";
-import type { ImportTarget, SoundEntry } from "../types";
+import type { SoundEntry } from "../types";
 import type { Choice } from "./soundChoice";
-import { foundTargets, landedAt, unusable } from "./foundImport";
+import { foundTargets, slotOf, unusable, whyNotImport } from "./foundImport";
 
 const SONG = project({
   tracks: [
@@ -56,16 +56,20 @@ test("a sound that cannot be imported says why", () => {
   expect(unusable(here({ ...sound, missing: true }))).toContain("フォルダが、いま読めません");
 });
 
-const audio = (id: number) => track({ id, role: "audio", devices: [] });
+const failed = (lost: boolean) => ({ state: "failed" as const, why: { text: "ない", full: "", lost } });
 
-test("the slot a sound landed in is the named one, or the new track's", () => {
-  const before = project({ tracks: [audio(12)] });
-  const after = project({ tracks: [audio(12), track({ id: 20 }), audio(19), audio(21), track({ id: 22 })] });
-  const landed = (into?: ImportTarget) => landedAt(before, after, into);
-  expect(landed({ type: "slot", track: { id: 12 }, scene: { id: 1 } })).toEqual({ track: 12, scene: 1 });
-  // 写しているあいだに、ほかのトラック (19) も足されていた。取り込みは、いつも終わりに足す。
-  expect(landed({ type: "new_audio_track", scene: { id: 2 } })).toEqual({ track: 21, scene: 2 });
-  expect(landedAt(before, before, { type: "new_audio_track", scene: { id: 2 } })).toBeNull();
-  expect(landed({ type: "sampler", track: { id: 12 } })).toBeNull();
-  expect(landed()).toBeNull();
+test("an import waits for the file to be there, and for the one before it", () => {
+  const sound: SoundEntry = { path: "/s/a.wav", folder: "/s", seen: "a", bytes: 1 };
+  const choice: Choice = { sound, at: 0, state: "here" };
+  expect(whyNotImport(choice, { state: "asking" }, false)).toBeNull();
+  expect(whyNotImport(choice, failed(false), false)).toBeNull();
+  expect(whyNotImport(choice, failed(true), true)).toBe("ない");
+  expect(whyNotImport(choice, { state: "asking" }, true)).toContain("前の取り込み");
+  expect(whyNotImport({ ...choice, state: "gone" }, { state: "asking" }, false)).toContain("見つかりません");
+});
+
+test("only a clip has a slot to show", () => {
+  expect(slotOf({ asset: 1, track: 21, scene: 2 })).toEqual({ track: 21, scene: 2 });
+  expect(slotOf({ asset: 1, track: 21 })).toBeNull();
+  expect(slotOf({ asset: 1 })).toBeNull();
 });

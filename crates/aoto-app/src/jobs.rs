@@ -494,6 +494,20 @@ pub(crate) fn shown(id: JobId, kind: JobKind, state: JobState, progress: &Progre
     }
 }
 
+/// 仕事が進む列。終わった結果は、列ごとに覚える: 一覧の中を動く・打つだけで次々に終わるものが、ほかの列の結果を押し出さない。
+/// 仕事の種類では分けない: 同じ種類が、別の列でも進む (音を探すことと、音のフォルダを外すこと)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Line {
+    /// 1 度に 1 つの、ほかのすべて ([`Jobs::running`])。
+    Jobs,
+    /// 音のフォルダを調べる ([`crate::sounds`])。
+    Scans,
+    /// 見つけた音を読む ([`crate::reads`])。
+    Reads,
+    /// 索引を探す ([`crate::searches`])。
+    Searches,
+}
+
 /// 終わった仕事。
 struct Ended {
     job: Job,
@@ -505,7 +519,8 @@ pub(crate) struct Jobs {
     /// 次の仕事の名前。
     next: JobId,
     pub(crate) running: Option<Running>,
-    ended: VecDeque<Ended>,
+    /// 列ごとに、[`REMEMBERED`] 個まで。
+    ended: BTreeMap<Line, VecDeque<Ended>>,
     /// 準備を進める先。なければ、依頼の中で続けて行う。
     pub(crate) worker: Option<Box<dyn Worker>>,
 }
@@ -515,7 +530,7 @@ impl Jobs {
         Self {
             next: JobId::fresh(),
             running: None,
-            ended: VecDeque::new(),
+            ended: BTreeMap::new(),
             worker: None,
         }
     }
@@ -530,28 +545,28 @@ impl Jobs {
         self.next = id.next();
     }
 
-    /// 仕事の結果を覚える。音を読む・探す仕事は、一覧の中を動く・打つだけで次々に終わるので、別に数える: ほかの仕事の結果を押し出さない。
+    /// `line` で終わった仕事の結果を覚える。
     pub(crate) fn remember(
         &mut self,
+        line: Line,
         (id, kind, progress): (JobId, JobKind, Arc<Progress>),
         result: Result<AssetWork, Arc<Error>>,
     ) {
-        let own = |kind| match kind {
-            JobKind::Outline | JobKind::Sounds => Some(kind),
-            _ => None,
-        };
-        let same = |ended: &Ended| own(ended.job.kind) == own(kind);
-        if self.ended.iter().filter(|ended| same(ended)).count() >= REMEMBERED {
-            let oldest = self.ended.iter().position(same);
-            oldest.map(|oldest| self.ended.remove(oldest));
+        let ended = self.ended.entry(line).or_default();
+        if ended.len() >= REMEMBERED {
+            ended.pop_front();
         }
         let job = shown(id, kind, JobState::Done, &progress);
-        self.ended.push_back(Ended { job, result });
+        ended.push_back(Ended { job, result });
     }
 
     /// 終わった仕事 `id` の結果。知らなければ `None`。
     pub(crate) fn result(&self, id: JobId) -> Option<Result<(Job, AssetWork), Error>> {
-        let ended = self.ended.iter().find(|ended| ended.job.id == id)?;
+        let ended = self
+            .ended
+            .values()
+            .flatten()
+            .find(|ended| ended.job.id == id)?;
         Some(match &ended.result {
             Ok(work) => Ok((ended.job.clone(), work.clone())),
             Err(error) => Err(Error::Job(Arc::clone(error))),

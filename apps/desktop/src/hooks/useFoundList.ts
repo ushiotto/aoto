@@ -1,6 +1,6 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { keyArea } from "../logic/keyFocus";
-import { choiceIn, chosenAt, moved, pageOf, scrollFor, type Choice } from "../logic/soundChoice";
+import { chosenAt, moved, pageOf, scrollFor, type Choice } from "../logic/soundChoice";
 import { useKeyTarget } from "./useKeyTarget";
 import type { SoundActions } from "./useSounds";
 
@@ -19,16 +19,16 @@ export interface FoundList {
 }
 
 /**
- * 見つけた音の一覧の、選ぶことと、フォーカスとキー。`root` は、一覧のある欄。`place` は、選んだ音の上で Enter を押したときにすること。
+ * 見つけた音の一覧の、選ぶことと、フォーカスとキー。`root` は、一覧のある欄。`choice` は、いま選んでいるもの、`place` は、その上で Enter を押したときにすること。
  * フォーカスは一覧が 1 つだけ持つ: 行は見えているものしか描かないので、行に置くと、送ったときに行き場がなくなる。
  */
 export function useFoundList(
   root: RefObject<HTMLElement | null>,
   { list, chosen, choose }: Pick<SoundActions, "list" | "chosen" | "choose">,
-  place: (choice: Choice) => void,
+  choice: Choice | null,
+  place: () => void,
 ): FoundList {
   const box = () => root.current?.querySelector<HTMLElement>("[role=listbox]") ?? null;
-  const choice = choiceIn(list, chosen);
   // 選ぶと、下に波形が出て一覧が縮む。縮んだあとの高さで、選んだ行を見えるところに置く。
   useLayoutEffect(() => {
     const element = root.current?.querySelector<HTMLElement>("[role=listbox]");
@@ -58,7 +58,7 @@ export function useFoundList(
       by(-page())();
     },
     commit: () => {
-      if (choice !== null) place(choice);
+      if (choice !== null) place();
     },
   });
   const field = useKeyTarget({ next: enter, commit: enter });

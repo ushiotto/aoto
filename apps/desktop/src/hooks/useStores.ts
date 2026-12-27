@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import type { SessionState } from "../logic/session";
 import { useAssets, type AssetActions } from "./useAssets";
+import { useFoundImport, type FoundImports } from "./useFoundImport";
 import type { DocumentSession } from "./useDocumentSession";
 import { usePresets, type PresetActions } from "./usePresets";
 import { useSounds, type SoundActions } from "./useSounds";
@@ -16,6 +17,8 @@ export interface Stores {
   presets: PresetActions;
   /** 音のフォルダと、音を探すこと。 */
   sounds: SoundActions;
+  /** 見つけた音を取り込むこと。 */
+  imports: FoundImports;
 }
 
 interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "line" | "after" | "notice" | "failed"> {
@@ -45,5 +48,6 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     document: session.view?.document ?? null,
   });
   const sounds = useSounds({ send, sounded: session.sounded });
-  return { assets, takes, presets, sounds };
+  const imports = useFoundImport(assets.importFound, session.view?.document ?? null);
+  return { assets, takes, presets, sounds, imports };
 }

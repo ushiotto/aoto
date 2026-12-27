@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 use aoto_core::{
     AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, HostRef, Identity,
     MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
-    SceneRef, TrackRef,
+    SceneId, SceneRef, TrackId, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -897,6 +897,9 @@ pub struct AssetAnswer {
     /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind: Option<LeftBehind>,
+    /// `asset-import` の結果 ([`View::imported`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<Imported>,
     /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_report: Option<Box<AssetReport>>,
@@ -958,6 +961,7 @@ impl From<&View> for AssetAnswer {
             sample_outline: view.sample_outline.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
+            imported: view.imported,
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
             recording: view.recording.clone(),
@@ -1834,6 +1838,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_behind: Option<LeftBehind>,
+    /// `asset_import` で取り込んだものと、入れたところ。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub imported: Option<Imported>,
     /// `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1853,7 +1861,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedAdd>>", optional))]
     pub refused_adds: Vec<RefusedAdd>,
-    /// 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+    /// 終わった仕事の結果 (`asset_report`・`left_behind`・`imported`) が、どの文書の、どの状態のものか。あとから尋ねた結果
     /// ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -2030,6 +2038,21 @@ pub struct LeftBehind {
     /// もとのフォルダ。
     pub from: String,
     pub files: Vec<LeftAsset>,
+}
+
+/// `asset_import` で取り込んだものと、入れたところ。入れたあとに見つけ直すのではなく、入れたときに決まったもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Imported {
+    pub asset: AssetId,
+    /// クリップか、サンプラーの音を入れたトラック (足したものも)。取り込んだだけなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub track: Option<TrackId>,
+    /// クリップを置いたシーン。クリップでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scene: Option<SceneId>,
 }
 
 /// 仕事が終わったときの、文書と場所と revision。

@@ -14,16 +14,18 @@ export interface FoundWhy {
 
 const LOST: ReadonlySet<FailureKind> = new Set(["sound_gone", "sound_changed", "sound_not_downloaded"]);
 
-/** 読む許可がないときの、OS の断りの番号 (macOS と Linux で同じ)。 */
-const FORBIDDEN = /\(os error (?:1|13)\)/u;
+/** 読む許可がないときの、OS の断りの番号 (macOS と Linux で同じ)。文の終わりにある。 */
+const FORBIDDEN = /\(os error (?:1|13)\)$/u;
 
 /** `path` の音への頼みが、通らなかった理由。どの音のことかは欄に名前で出ているので、知らない理由からも、文のはじめの場所は省く。 */
 export function foundWhy(delivery: Delivery, path: string): FoundWhy {
   if (!delivery.sent || delivery.outcome.ok) return { text: whyNot(delivery), full: whyNot(delivery), lost: false };
   const { refusal } = delivery.outcome;
-  const { text, full } = briefly(refusal);
+  const { short, full } = briefly(refusal);
   const lost = LOST.has(refusal.kind);
-  if (FORBIDDEN.test(refusal.message))
-    return { text: "読む許可がありません。アクセス権を確かめてください", full, lost };
-  return { text: text.startsWith(`${path}: `) ? text.slice(path.length + 2) : text, full, lost };
+  // 種類で分かるものは、文を読まない: 文には場所も入っていて、何とでも書いてありうる。
+  if (short !== null) return { text: short, full, lost };
+  const { message } = refusal;
+  if (FORBIDDEN.test(message)) return { text: "読む許可がありません。アクセス権を確かめてください", full, lost };
+  return { text: message.startsWith(`${path}: `) ? message.slice(path.length + 2) : message, full, lost };
 }

@@ -6,7 +6,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Search, Searcher, MAX_SEARCHES, STUCK_AFTER};
+use aoto_app::{Search, Searcher, STUCK_AFTER};
 use aoto_ipc::{JobId, JobKind, JobState};
 
 use super::*;
@@ -166,13 +166,11 @@ fn only_the_named_search_is_cancelled() {
     assert_eq!(matched(&bench.app.execute(done).expect("found")), 1);
 }
 
-/// 並ぶのは決まった数まで。その先は、始めずに、もう 1 度頼むように言う。1 つ終われば、また頼める。
+/// 並ぶのは 16 個まで。その先は、始めずに、もう 1 度頼むように言う。1 つ終われば、また頼める。
 #[test]
 fn the_queue_has_an_end() {
     let mut bench = Bench::new("full");
-    let ids: Vec<_> = (0..MAX_SEARCHES)
-        .map(|_| bench.ask(&search("kick")))
-        .collect();
+    let ids: Vec<_> = (0..16).map(|_| bench.ask(&search("kick"))).collect();
     let error = bench.app.execute(&search("kick")).expect_err("full");
     assert!(matches!(error, Error::ManySearches));
     assert!(error.to_string().contains("try again"), "{error}");
@@ -252,19 +250,44 @@ fn searches_end_when_nobody_can_run_them() {
     assert!(matches!(error, Error::Quitting));
 }
 
-/// 打つたびの検索がいくつあっても、ほかの仕事の結果は、忘れない。
+/// 打つたびの検索がいくつあっても、ほかの仕事の結果は、忘れない。検索と同じ種類 (`Sounds`) の、フォルダを外す仕事も:
+/// 忘れると、CLI は、済んだのに「済んだか分からない」と言う。
 #[test]
 fn many_searches_do_not_push_out_the_result_of_another_job() {
+    struct Works(Sender<aoto_app::Work>);
+    impl aoto_app::Worker for Works {
+        fn start(&mut self, work: aoto_app::Work) -> Result<(), String> {
+            self.0.send(work).map_err(|error| error.to_string())
+        }
+    }
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
-    bench.app = bench.app.with_scanner(Scans(sender));
+    let (worker, works) = channel();
+    bench.app = (bench.app)
+        .with_scanner(Scans(sender))
+        .with_worker(Works(worker));
     let scan = run(&mut bench.app, &SCAN).started.expect("a job");
     let scanned = scans.try_recv().expect("the scan").run();
     bench.app.execute(scanned).expect("scanned");
-    for _ in 0..40 {
-        bench.ask(&search("kick"));
-        let done = bench.handed().run();
-        bench.app.execute(done).expect("found");
+    let remove = Request::SoundFolderRemove {
+        path: bench.workspace.samples(),
+        expected: ANY,
+    };
+    let removal = run(&mut bench.app, &remove).started.expect("a job");
+    let removed = works.try_recv().expect("the removal").run();
+    bench.app.execute(removed).expect("removed");
+    let ids: Vec<_> = (0..40)
+        .map(|_| {
+            let id = bench.ask(&search("kick"));
+            let done = bench.handed().run();
+            bench.app.execute(done).expect("found");
+            id
+        })
+        .collect();
+    for job in [scan, removal] {
+        bench.status(job).expect("still known");
     }
-    bench.status(scan).expect("still known");
+    // 検索の結果は、16 個まで。
+    assert_eq!(bench.status(ids[23]).map(drop), Err(FailureKind::NoSuchJob));
+    bench.status(ids[24]).expect("one of the last 16");
 }

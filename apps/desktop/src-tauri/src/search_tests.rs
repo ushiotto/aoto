@@ -151,6 +151,21 @@ fn searches_and_other_jobs_go_on_beside_each_other_over_the_live_connection() {
     }
 }
 
+/// 並ぶ検索は、画面と CLI の分を合わせて 16 個まで。17 個めは、どちらから頼んでも断る。
+#[test]
+fn the_window_and_the_live_connection_share_one_queue_of_16() {
+    let bench = found("limit");
+    let ask = |from| super::handle(&bench.state, &page(None), from);
+    for _ in 0..8 {
+        ask(super::jobs::From::Window).expect("begin");
+        ask(super::jobs::From::Cli).expect("begin");
+    }
+    for from in [super::jobs::From::Window, super::jobs::From::Cli] {
+        let refused = ask(from).expect_err("one too many");
+        assert!(matches!(refused, aoto_app::Error::ManySearches));
+    }
+}
+
 /// 画面の検索は、終わりが画面に届く。CLI の検索は、画面には知らせない。
 #[test]
 fn the_end_of_a_search_reaches_the_window_that_asked() {

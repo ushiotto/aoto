@@ -155,17 +155,17 @@ use aoto_file::{
 pub use aoto_file::{LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Job, JobId,
-    JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange,
-    PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
-    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
-    SoundReport, SoundSeen, TakeList, View,
+    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Imported,
+    Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead,
+    PlayheadChange, PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets,
+    RecordingChange, Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline,
+    SlotRef, SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
 pub use document::{file_document, Document, ProjectFile};
 use imports::Landing;
-use jobs::{AssetsOf, Commit, Jobs, Plan, Prepared, Running};
+use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
 pub use presets::Misfit;
@@ -595,6 +595,8 @@ struct AssetWork {
     of: Option<Box<ResultOf>>,
     /// `take-list` の答え。
     takes: Option<Box<TakeList>>,
+    /// 取り込んだものと、入れたところ。
+    imported: Option<Imported>,
     /// プリセットの依頼の答え。
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
@@ -807,8 +809,8 @@ impl App {
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
-            reads: Lane::new(JobKind::Outline),
-            searches: Lane::new(JobKind::Sounds),
+            reads: Lane::new(Line::Reads, JobKind::Outline),
+            searches: Lane::new(Line::Searches, JobKind::Sounds),
             writer: writing::Writer::default(),
         };
         app.hold_assets();
@@ -1052,6 +1054,7 @@ impl App {
             assets,
             samples,
             left_behind: None,
+            imported: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
             refused_keys: session.project().refused_keys(),
@@ -1383,12 +1386,13 @@ impl App {
             Some(why) => Error::Cancelled { why },
             None => error,
         });
-        self.sounds_done(&going.request, name, outcome)
+        self.sounds_done(Line::Scans, &going.request, name, outcome)
     }
 
     /// 文書に関わらない、音のフォルダの仕事が終わった。結果を覚えて答える。
     fn sounds_done(
         &mut self,
+        line: Line,
         request: &Request,
         name: (JobId, JobKind, Arc<Progress>),
         outcome: Result<Box<SoundReport>, Error>,
@@ -1399,12 +1403,12 @@ impl App {
                     of: Some(Box::new(self.result_of())),
                     ..looked(report)
                 };
-                self.jobs.remember(name, Ok(work.clone()));
+                self.jobs.remember(line, name, Ok(work.clone()));
                 Ok(self.passed(request, None, &work))
             }
             Err(error) => {
                 let error = Arc::new(error);
-                self.jobs.remember(name, Err(Arc::clone(&error)));
+                self.jobs.remember(line, name, Err(Arc::clone(&error)));
                 Err(Error::Job(error))
             }
         }
@@ -1658,9 +1662,10 @@ impl App {
                 session.check_room_for_edit(landing.new_ids())?;
                 let project = session.project();
                 project.check_room_for_asset()?;
-                let commands = landing.commands(project, source);
+                let commands = landing.clone().commands(project, source);
                 ready.commit(&self.asset_folder()?)?;
                 self.edit_together(commands)?;
+                work.imported = landing.landed(self.document.session().project());
             }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
@@ -1949,13 +1954,14 @@ impl App {
                     of: Some(Box::new(self.result_of())),
                     ..work
                 };
-                self.jobs.remember(name, Ok(work.clone()));
+                self.jobs.remember(Line::Jobs, name, Ok(work.clone()));
                 Ok(self.passed(&request, None, &work))
             }
             Err(error) => {
                 self.unplaced(name.0, &error);
                 let error = Arc::new(self.applied_but_not_durable(error));
-                self.jobs.remember(name, Err(Arc::clone(&error)));
+                self.jobs
+                    .remember(Line::Jobs, name, Err(Arc::clone(&error)));
                 Err(Error::Job(error))
             }
         }
@@ -2333,6 +2339,7 @@ impl App {
         View {
             audio: view.audio,
             left_behind: view.left_behind,
+            imported: view.imported,
             asset_report: view.asset_report,
             result_of: view.result_of,
             started: view.started,
@@ -2780,6 +2787,7 @@ impl App {
         View {
             audio,
             left_behind: work.left_behind.clone(),
+            imported: work.imported,
             asset_report: work.report.clone(),
             result_of: work.of.clone(),
             takes: work.takes.clone(),

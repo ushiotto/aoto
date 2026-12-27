@@ -40,7 +40,11 @@ test("until the list is read again as far as the choice, nothing is said to be g
   const waiting = choiceIn(listOf([entry("a")], { matched: 3 }), chosen);
   expect(waiting).toMatchObject({ at: 2, state: "unread", sound: { path: "/s/c" } });
   expect(why(waiting)).toBe("");
-  expect(choiceIn(listOf([], { state: { why: "no" } }), chosen)?.state).toBe("unread");
+  const failed = choiceIn(listOf([], { state: { why: "no" } }), chosen);
+  expect(failed?.state, "待っても読めない").toBe("unlisted");
+  expect(why(failed)).toContain("もう 1 度探して");
+  // 続きだけを読めなかったなら、読めたところまでは、いまのもの。
+  expect(choiceIn({ ...ABC, state: { why: "no" } }, chosen)?.state).toBe("here");
 });
 
 test("a file that moved behind what is read is not found, and comes back when it is read", () => {
@@ -50,8 +54,7 @@ test("a file that moved behind what is read is not found, and comes back when it
   expect(choiceIn(listOf([...first, entry("c")]), chosen)).toMatchObject({ at: 3, state: "here" });
 });
 
-test("other words end the choice", () => {
-  expect(choiceIn({ ...ABC, words: "" }, chosenAt(ABC, 1))).toBeNull();
+test("without a choice there is nothing to look up", () => {
   expect(choiceIn(ABC, null)).toBeNull();
 });
 

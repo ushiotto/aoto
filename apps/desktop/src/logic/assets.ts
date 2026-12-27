@@ -18,7 +18,7 @@ export const importing = (slot?: SlotIds): AssetAim => ({
   ...(slot === undefined ? {} : { into: { type: "slot", ...slot } }),
 });
 /** 見つけた音 `sound` を、`into` へ取り込む (無ければ、取り込むだけ)。見ていた中身でなければ、アプリが断る。 */
-export const importingFound = ({ seen }: SoundEntry, into?: ImportTarget): AssetAim => ({
+export const importingFound = ({ seen }: Pick<SoundEntry, "seen">, into?: ImportTarget): AssetAim => ({
   op: "asset_import",
   seen,
   ...(into === undefined ? {} : { into }),

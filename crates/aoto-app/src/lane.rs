@@ -21,7 +21,7 @@ use aoto_file::Progress;
 use aoto_ipc::{Job, JobId, JobKind, JobState, Request};
 
 use crate::answering::Answering;
-use crate::jobs::{shown, Jobs, Stopped};
+use crate::jobs::{shown, Jobs, Line, Stopped};
 use crate::Error;
 
 type Start<W> = Box<dyn FnMut(W) -> Result<(), String> + Send>;
@@ -46,6 +46,7 @@ struct Going {
 }
 
 pub(crate) struct Lane<W> {
+    line: Line,
     kind: JobKind,
     /// 進める先。なければ、依頼の中で続けて行う。
     start: Option<Start<W>>,
@@ -56,8 +57,9 @@ pub(crate) struct Lane<W> {
 }
 
 impl<W> Lane<W> {
-    pub(crate) const fn new(kind: JobKind) -> Self {
+    pub(crate) const fn new(line: Line, kind: JobKind) -> Self {
         Self {
+            line,
             kind,
             start: None,
             asked: VecDeque::new(),
@@ -151,6 +153,7 @@ impl<W> Lane<W> {
             going.answered = Some(Arc::clone(error));
         }
         jobs.remember(
+            self.line,
             (asked.id, self.kind, asked.progress),
             Err(Arc::clone(error)),
         );

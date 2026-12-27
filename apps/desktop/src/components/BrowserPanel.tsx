@@ -9,7 +9,7 @@ import { SoundResults } from "./SoundResults";
 import { SearchInput } from "./TextFields";
 
 interface Props {
-  session: Pick<Session, "sounds" | "scan" | "cancelJob" | "assets" | "selected">;
+  session: Pick<Session, "sounds" | "scan" | "cancelJob" | "imports" | "selected">;
   view: View;
   close: () => void;
 }
@@ -18,7 +18,8 @@ interface Props {
 export function BrowserPanel({ session, view, close }: Props) {
   const { sounds, scan, cancelJob } = session;
   const { root, target, add } = useBrowsing(sounds, close);
-  const { found, targets, importing } = useFound(root, session, view);
+  const found = useFound(root, session, view);
+  const { choice } = found.list;
   return (
     <section ref={root} className="chain" aria-label="音を探す" {...target}>
       <div className="chain-head">
@@ -29,19 +30,11 @@ export function BrowserPanel({ session, view, close }: Props) {
       </div>
       <div className="presets">
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
-        <div className="found-search" {...found.field}>
+        <div className="found-search" {...found.list.field}>
           <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />
         </div>
-        <SoundResults sounds={sounds} scanning={scan !== null} found={found} />
-        {found.choice !== null && (
-          <FoundSound
-            choice={found.choice}
-            jobs={sounds.jobs}
-            targets={targets}
-            importing={importing}
-            land={found.land}
-          />
-        )}
+        <SoundResults sounds={sounds} scanning={scan !== null} found={found.list} />
+        {choice !== null && <FoundSound choice={choice} found={found} />}
       </div>
     </section>
   );

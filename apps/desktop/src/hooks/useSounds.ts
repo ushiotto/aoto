@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickFolder } from "../api";
 import { plain } from "../logic/plainText";
 import { whyNot } from "../logic/refusal";
@@ -12,7 +12,7 @@ import type { DocumentSession } from "./useDocumentSession";
 /** 音のフォルダと、音を探すこと。どれも依頼 1 つ。文書の外のことなので、文書が替わっても続く。 */
 export interface SoundActions {
   list: SoundList;
-  /** 打った文字で探す。 */
+  /** 打った文字で探す。選んでいたものは、そこで終わる: 同じ言葉に戻しても、戻らない。 */
   search: (typed: string) => void;
   /** はじめから探し直す。 */
   again: () => void;
@@ -108,5 +108,12 @@ export function useSounds({ send, sounded }: Wiring): SoundActions {
   }, [pages]);
 
   const { open, close, ask, again, need } = pages;
-  return { list, search: ask, again, need, open, close, ...actions, chosen, choose, jobs: deps, acting, problem };
+  const search = useCallback(
+    (typed: string) => {
+      choose(null);
+      ask(typed);
+    },
+    [ask],
+  );
+  return { list, search, again, need, open, close, ...actions, chosen, choose, jobs: deps, acting, problem };
 }

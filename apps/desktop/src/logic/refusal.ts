@@ -73,9 +73,9 @@ export function refusalText(refusal: Refusal): string {
   return notice === undefined ? refusal.message : `${notice}: ${refusal.message}`;
 }
 
-/** 断られたことの、短い言い方と、すべて。前置きのある種類なら、アプリの文は `full` にだけ入れる。 */
-export function briefly(refusal: Refusal): { text: string; full: string } {
-  return { text: HANDLING[refusal.kind].notice ?? refusal.message, full: refusalText(refusal) };
+/** 断られたことの、短い言い方 (種類だけでは言えなければ null) と、アプリの文も入れた、すべて。 */
+export function briefly(refusal: Refusal): { short: string | null; full: string } {
+  return { short: HANDLING[refusal.kind].notice ?? null, full: refusalText(refusal) };
 }
 
 /** 依頼が通らなかった理由 (ダイアログに出す)。 */

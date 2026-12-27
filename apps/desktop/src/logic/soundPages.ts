@@ -149,5 +149,4 @@ export function listOf(shelf: Shelf): SoundList {
 export interface Chosen {
   sound: SoundEntry;
   at: number;
-  words: string;
 }

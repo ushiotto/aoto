@@ -2522,6 +2522,7 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 - **取り込みの行き先** (`asset_import` の `into`、`aoto-app/src/imports.rs`)。空のスロット・サンプラーのトラック・新しいオーディオトラックのどれか。
   写す前に、いまの文書の ID に決めて確かめ、確定は、参照を足す・トラックを足す・クリップを置く (音を選ぶ) を 1 つのまとまりで行う:
   Undo 1 回ですべて戻り、断られれば、どれも残らない。サンプラーでは、音源の種類と音だけが替わり、ほかの値はそのまま。
+  結果には、入れたところ (`imported`: アセットと、トラックとシーンの ID) が付く。あとから `job_status` で尋ねても同じ: 曲を見比べて探さない。
   新しいトラックの名前は、拡張子を除いたファイルの名前 (制御文字は空白に、前後の空白は落とし、空なら `Audio 2` の形)。
 - **1 度に 1 つ。** (音のフォルダを調べる仕事・見つけた音を読む仕事・索引から音を探す仕事は、別の列で並んで進む: 「音のフォルダと、音を探すこと」の節)。進んでいるあいだの別の仕事は、待たせずに断る (`job_running`)。列に並べると、頼んだときに見ていた状態と、
   始まるときの状態が違ってくるので、いつ頼み直すかは頼んだ人が決める。
@@ -2550,7 +2551,7 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 | 落ちる | 参照は増えない。書きかけは、次にそのフォルダへ書くときに隔離される (書き留め `.import.aoto-note` に名前がある) | 同じ。もとの作業は記録に残る | 同じ |
 
 - **見える。** `View` と `show` の `job` に、いまの仕事と進み具合 (読んだ・写したバイト数) が出る。仕事を始めた依頼の答えには `started`
-  (仕事の名前) が付き、結果は `job_status` で読める (最後の 16 件。見つけた音を読む仕事は、別に 16 件)。結果には `result_of` (終わったときの文書・場所・revision) が付く:
+  (仕事の名前) が付き、結果は `job_status` で読める (列ごとに、最後の 16 件: 次々に終わる検索や波形の読み込みが、ほかの仕事の結果を押し出さない)。結果には `result_of` (終わったときの文書・場所・revision) が付く:
   あとから尋ねた答えの、ほかの項目は、いまの文書のもの。`aoto --live asset-import …` は、終わるまで尋ね続けて、仕事に
   ならない依頼と同じ形の結果と終了コードを返す (やめたら 8、別の仕事が進んでいたら 9)。端末なら標準エラーに進み具合を書く。
   Ctrl-C で止めても、仕事は進む。
@@ -2781,13 +2782,17 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
   改行や、字の向きを変える字は、しるし (`⟨U+202E⟩`) で見せる (`src/logic/plainText.ts`)。依頼のパスは、そのまま。下の帯の行にも、見える形で書く。
 - **選んだ音は、場所としるし (`path` と `seen`) で持つ** (`src/logic/soundChoice.ts`)。何番めかではないので、探し直しても、ページを読み足しても、別の音に
   移らない。読み直した一覧で、しるしが変わっていればファイルが変わったと、なくなっていれば一覧にないと言って、波形とボタンを引っ込める。
+  一覧を読めなかったときも、引っ込めて、探し直すように言う。探す言葉が変わったら、選んでいたものは終わる (同じ言葉に戻しても、戻らない)。
 - **波形は、取り込まずに読む** (`sound_outline`、`src/logic/foundOutline.ts`)。頼むのは、いつも 1 つ: 矢印で速く移れば、途中の音は飛ばし、いま選んでいる音だけを
   読む。取り込みの列には入れない。欄を閉じるか、選ぶのをやめたら、名指しでやめる。読めなければ、その場所で理由を言い、「もう 1 度」で読み直す。
   理由は種類 (`sound_gone`・`sound_changed`・`sound_not_downloaded`・`not_answering`) で見分け、短い言葉ですることを言う (`src/logic/foundWhy.ts`)。
-  もうない・変わった・手元にないと分かった音は、アプリも取り込みを断るので、ボタンを押せなくする。
+  もうない・変わった・手元にないと分かった音は、アプリも取り込みを断るので、取り込めなくする。
+- **取り込めるかを決めるのは 1 か所** (`src/logic/foundImport.ts` の `whyNotImport`)。ボタンも Enter も、同じ `start` (`src/hooks/useFound.ts`) を通る。
+- **進んでいる取り込みと結果は、欄ではなく文書のもの** (`src/hooks/useFoundImport.ts`、`useStores` が 1 つ持つ)。欄を閉じて開いても忘れず、2 つめは
+  始めない。結果は、場所としるしの両方が同じ音にだけ出す。
 - **行き先は、押す前に名前で出ている** (`src/logic/foundImport.ts`)。選んでいる空のオーディオのスロット、そのトラックのサンプラー、新しいトラック、取り込むだけ。
   取り込みは編集 1 つで、Undo 1 回で戻る。名前を出してから入れるまでに、行き先が埋まった・消えた・別の文書になったら、入れずに、そう言う。
-  入ったスロットが見えていなければ、そこまで送る。フォーカスは一覧に残る。
+  入ったスロット (アプリの答えの `imported`) が見えていなければ、そこまで送る。フォーカスは一覧に残る。
 - **キー** (`src/logic/keymapBrowser.ts`)。探す欄の ↓ と Enter で、はじめの音へ移る。一覧の ↑↓ と PageUp・PageDown は音を移り、読み終えた行の端で止まる。
   Enter は、選んでいるのが空のオーディオのスロットのときだけ、そこへ置く。フォーカスは一覧に残る。Space は、ここでも曲の再生と停止。
 - 選んだ音を**聞くこと**と、一覧から**運ぶこと**は、まだない (#42)。
@@ -2797,7 +2802,7 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
 (ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`・`search_tests.rs` (取り込み・プリセットと、検索が、断り合わない。CLI の接続からも)、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
 `soundChoice.test.ts`・`foundOutline.test.ts`・`foundImport.test.ts`、
-`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
+`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
 

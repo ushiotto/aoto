@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
 import { assetRequest, importing, importingFound, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
-import { landedAt } from "../logic/foundImport";
+import { slotOf } from "../logic/foundImport";
 import { foundWhy, type FoundWhy } from "../logic/foundWhy";
 import type { Delivery } from "../logic/outbox";
 import { objection, stated, type Stated } from "../logic/premise";
@@ -13,7 +13,7 @@ import type { Asset, ImportTarget, SoundEntry, View } from "../types";
 type Performed = "given_up" | { view: View } | { why: string; delivery?: Delivery };
 
 /** 見つけた音の取り込みの結果: 入ったスロット (スロットでなければ null) か、通らなかった理由。 */
-export type Imported = { at: Slot | null } | { why: FoundWhy };
+type Placed = { at: Slot | null } | { why: FoundWhy };
 
 /**
  * 音声ファイルの操作。どれも依頼 1 つで、アプリの仕事になる (進み具合とやめるボタンは、下の帯と一覧に出る)。
@@ -26,7 +26,7 @@ export interface AssetActions {
    */
   importFile: (seen: View, slot?: SlotIds) => Promise<boolean>;
   /** 見つけた音 `sound` を、`into` へ取り込む (無ければ、取り込むだけ)。返すのは、入ったスロットか、通らなかった理由。 */
-  importFound: (seen: View, sound: SoundEntry, into?: ImportTarget) => Promise<Imported>;
+  importFound: (seen: View, sound: Pick<SoundEntry, "path" | "seen">, into?: ImportTarget) => Promise<Placed>;
   /** ファイルを選んで、`asset` をそこから持ってくる。`replace` なら、中身が違っても差し替える。 */
   locate: (seen: View, asset: Asset, replace: boolean) => void;
   /** すべて、中身まで読んで確かめる。 */
@@ -98,13 +98,13 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
 
   const importFile = useCallback((seen: View, slot?: SlotIds) => start(seen, importing(slot)), [start]);
   const importFound = useCallback(
-    async (seen: View, sound: SoundEntry, into?: ImportTarget): Promise<Imported> => {
+    async (seen: View, sound: Pick<SoundEntry, "path" | "seen">, into?: ImportTarget): Promise<Placed> => {
       const aim = importingFound(sound, into);
       const result = await perform(seen, aim, sound.path).catch((error: unknown): Performed => ({
         why: String(error),
       }));
       if (result === "given_up") return { at: null };
-      if ("view" in result) return { at: landedAt(seen.project, result.view.project, into) };
+      if ("view" in result) return { at: slotOf(result.view.imported) };
       const { why, delivery } = result;
       return { why: delivery ? foundWhy(delivery, sound.path) : { text: why, full: why, lost: false } };
     },

@@ -17,7 +17,8 @@ export type FoundWave =
   | { state: "failed"; why: FoundWhy };
 
 interface Deps extends Pick<SearchDeps, "send" | "cancel"> {
-  changed: (wave: FoundWave) => void;
+  /** `sound` の絵が変わった。 */
+  changed: (wave: FoundWave, sound: Sound) => void;
 }
 
 export interface FoundOutline {
@@ -52,10 +53,10 @@ export function createFoundOutline({ send, cancel, changed }: Deps): FoundOutlin
   const ask = async (): Promise<void> => {
     if (wanted === null || beginning) return;
     const own = turn;
-    const { path } = wanted;
+    const sound = wanted;
     beginning = true;
     const sent = { begun: false };
-    const delivery = await send(outlineRequest(wanted), true, (job) => {
+    const delivery = await send(outlineRequest(sound), true, (job) => {
       sent.begun = true;
       beginning = false;
       if (own === turn) going = job;
@@ -65,7 +66,7 @@ export function createFoundOutline({ send, cancel, changed }: Deps): FoundOutlin
     if (own === turn) {
       going = null;
       beginning = false;
-      changed(waveOf(delivery, path));
+      changed(waveOf(delivery, sound.path), sound);
     } else if (!sent.begun) {
       beginning = false;
       void ask();
@@ -78,7 +79,7 @@ export function createFoundOutline({ send, cancel, changed }: Deps): FoundOutlin
     if (sound === null) {
       if (going !== null) cancel(going);
     } else {
-      changed({ state: "asking" });
+      changed({ state: "asking" }, sound);
       void ask();
     }
     going = null;

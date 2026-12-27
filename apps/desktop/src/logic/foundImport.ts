@@ -1,6 +1,7 @@
 // 見つけた音の、取り込む行き先。どれも依頼 1 つ (`asset_import`) で、参照と行き先が Undo 1 回で戻る。DOM に依存しない。
 import { lostText, type Choice } from "./soundChoice";
-import type { ImportTarget, Project, SoundEntry } from "../types";
+import type { Imported, ImportTarget, Project, SoundEntry } from "../types";
+import type { FoundWave } from "./foundOutline";
 import { plain } from "./plainText";
 import { samplerOf } from "./sampler";
 import { openEmpty, slotIds, type Slot } from "./slots";
@@ -63,12 +64,17 @@ function notImportable(sound: SoundEntry): string | null {
 /** 選んでいる音を、見ることも取り込むこともできないわけ。できるなら null。 */
 export const unusable = (choice: Choice): string | null => lostText(choice) ?? notImportable(choice.sound);
 
-/** 取り込んだ音が入ったスロット。`before` は、頼む前に見ていた中身。スロットに入れる行き先でなければ null。 */
-export function landedAt(before: Project, after: Project, into: ImportTarget | undefined): Slot | null {
-  if (into === undefined || into.type === "sampler" || typeof into.scene === "number") return null;
-  const scene = into.scene.id;
-  if (into.type === "slot") return typeof into.track === "number" ? null : { track: into.track.id, scene };
-  const known = new Set(before.tracks.map(({ id }) => id));
-  const made = after.tracks.findLast(({ id, role }) => role === "audio" && !known.has(id));
-  return made === undefined ? null : { track: made.id, scene };
+/**
+ * 選んでいる音を、いま取り込めないわけ。取り込めるなら null。キーもボタンも、これだけで決める。`wave` は、その音の波形
+ * (読もうとして、もうないと分かることがある)、`busy` は、前の取り込みが終わっていないか。
+ */
+export function whyNotImport(choice: Choice, wave: FoundWave, busy: boolean): string | null {
+  const lost = wave.state === "failed" && wave.why.lost ? wave.why.text : null;
+  return unusable(choice) ?? lost ?? (busy ? "前の取り込みが終わるのを待っています" : null);
 }
+
+/** 取り込んだ音の入ったスロット。スロットでなければ null。 */
+export const slotOf = (imported: Imported | undefined): Slot | null =>
+  imported?.track === undefined || imported.scene === undefined
+    ? null
+    : { track: imported.track, scene: imported.scene };

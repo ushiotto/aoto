@@ -3,15 +3,26 @@ import { createFoundOutline, type FoundWave } from "../logic/foundOutline";
 import type { SoundEntry } from "../types";
 import type { SoundActions } from "./useSounds";
 
-/** 見つけた音の波形の絵。音が替わったら読み直し、消えたら (欄を閉じた、別のものを選んだ) 頼みをやめる。 */
+const ASKING: FoundWave = { state: "asking" };
+
+/** 見つけた音の波形の絵。音が替わったら読み直し、null になるか欄を閉じたら、頼みをやめる。返すのは、いつも `sound` のもの。 */
 export function useFoundOutline(
-  { path, seen }: SoundEntry,
+  sound: SoundEntry | null,
   jobs: SoundActions["jobs"],
 ): { wave: FoundWave; again: () => void } {
-  const [wave, setWave] = useState<FoundWave>({ state: "asking" });
-  const [outline] = useState(() => createFoundOutline({ ...jobs, changed: setWave }));
+  const [read, setRead] = useState<{ wave: FoundWave; path: string; seen: string } | null>(null);
+  const [outline] = useState(() =>
+    createFoundOutline({
+      ...jobs,
+      changed: (wave, { path, seen }) => {
+        setRead({ wave, path, seen });
+      },
+    }),
+  );
+  const path = sound?.path;
+  const seen = sound?.seen;
   useEffect(() => {
-    outline.want({ path, seen });
+    outline.want(path === undefined || seen === undefined ? null : { path, seen });
   }, [outline, path, seen]);
   useEffect(
     () => () => {
@@ -19,5 +30,5 @@ export function useFoundOutline(
     },
     [outline],
   );
-  return { wave, again: outline.again };
+  return { wave: read !== null && read.path === path && read.seen === seen ? read.wave : ASKING, again: outline.again };
 }
