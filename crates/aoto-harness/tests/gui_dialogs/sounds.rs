@@ -201,10 +201,6 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
             "sounds_two_jobs",
             both("sounds-two-jobs").scanning().importing().script(&[]),
         ),
-        (
-            "sounds_waiting",
-            both("sounds-waiting").importing().script(&[]),
-        ),
         ("sounds_unread", unread()),
         (
             "map_sounds",

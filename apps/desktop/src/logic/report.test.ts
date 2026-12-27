@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { Request, View } from "../types";
+import type { Outcome } from "./refusal";
 import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
 import { reportOf, statusLine, statusText } from "./report";
 
@@ -90,4 +91,11 @@ test("what the screen read by itself leaves the line below, but says which opera
   expect(refused("outcome_unknown", 2)).toMatchObject({ event: { line: null, dropped: 2 }, reload: true });
   expect(sessionReducer(open, unread(0)).last).toEqual(open.last);
   expect(sessionReducer(open, unread(2)).last).toEqual({ ...open.last, dropped: 2 });
+});
+
+test("a search that was cancelled leaves the line below, and another cancelled job tells it", () => {
+  const outcome: Outcome = { ok: false, refusal: { kind: "cancelled", message: "stopped" } };
+  const lineOf = (request: Request) => reportOf({ sent: true, request, outcome, dropped: 0 })?.event;
+  expect(lineOf({ op: "sound_search", words: "k" })).toMatchObject({ kind: "failed", line: null });
+  expect(lineOf({ op: "sound_scan" })).toMatchObject({ kind: "failed", line: "aoto --live sound-scan" });
 });

@@ -15,12 +15,13 @@ export type { Delivery, SessionState };
  * (src/logic/refusal.ts)。
  *
  * `quiet` は、画面がひとりでに読んだもの: 通っても断られても、下の帯は、利用者の操作のまま。その `stale` は、文書のことではないので、
- * 読み直さない。
+ * 読み直さない。やめた検索も、同じ: 打ち直すたびに、前の言葉の検索をやめる (src/logic/soundSearch.ts)。
  */
 export function reportOf(delivery: Delivery, quiet = false): { event: SessionEvent; reload: boolean } | null {
   if (!delivery.sent) return null;
   const { request, outcome, dropped } = delivery;
-  const line = quiet ? null : requestToCli(request);
+  const stopped = request.op === "sound_search" && !outcome.ok && outcome.refusal.kind === "cancelled";
+  const line = quiet || stopped ? null : requestToCli(request);
   if (!outcome.ok) {
     return {
       event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },

@@ -34,31 +34,46 @@ use aoto_ipc::{
 use crate::jobs::{Disk, Stopped};
 use crate::Error;
 
-/// 設定と索引だけを見る頼み。利用者のフォルダには触らない。
-pub(crate) enum Act {
-    List,
-    Remove(PathBuf),
-    Search(Query),
+/// 設定と索引を読むだけの頼み。利用者のフォルダには触らず、何も書かない。
+pub(crate) enum Seek {
+    Folders,
+    Sounds(Query),
 }
 
-impl Act {
-    pub(crate) fn run(self, home: &SoundHome, task: &Task<'_, Disk>) -> Result<SoundReport, Error> {
+impl Seek {
+    pub(crate) fn run(&self, home: &SoundHome, progress: &Progress) -> Result<SoundReport, Error> {
         let (page, overview) = match self {
-            Self::List => (None, home.overview()?),
-            Self::Remove(path) => (None, home.remove(task, &path)?),
-            Self::Search(query) => {
-                let (page, overview) = home.search(&query, task.progress)?;
+            Self::Folders => (None, home.overview()?),
+            Self::Sounds(query) => {
+                let (page, overview) = home.search(query, progress)?;
                 (Some(page), overview)
             }
         };
-        // 答えが決まったあとで「やめる」と言われても、やめたことにはしない。
-        if !task.progress.commit() {
-            return Err(SoundError::Cancelled.into());
-        }
+        settled(progress)?;
         Ok(SoundReport {
             page: page.map(shown_page),
             ..report(overview)
         })
+    }
+}
+
+/// 見るフォルダから `path` を外す。変えるのは aoto の設定だけ。
+pub(crate) fn remove(
+    home: &SoundHome,
+    task: &Task<'_, Disk>,
+    path: &Path,
+) -> Result<SoundReport, Error> {
+    let overview = home.remove(task, path)?;
+    settled(task.progress)?;
+    Ok(report(overview))
+}
+
+/// 答えが決まった。このあとで「やめる」と言われても、やめたことにはしない。
+fn settled(progress: &Progress) -> Result<(), Error> {
+    if progress.commit() {
+        Ok(())
+    } else {
+        Err(SoundError::Cancelled.into())
     }
 }
 

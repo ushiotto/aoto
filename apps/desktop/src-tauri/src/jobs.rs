@@ -10,15 +10,16 @@
 //! 利用者の音のフォルダを見る仕事 ([`Scan`]) も、別のスレッドで進める ([`keep_scanning`]): 答えないディスクで止まっても、止まるのは
 //! そのスレッドだけで、保存も取り込みも進む。アプリを終えるときも、待たない ([`AppState::jobs_settle`] は数えない)。
 //! 見つけた音を読む仕事 ([`Read`]) も、同じ理由で、また別のスレッドで進める ([`keep_reading`])。答えないディスクを見つけるのは、
-//! 刻みのスレッド ([`AppState::tend_reads`])。
+//! 刻みのスレッド ([`AppState::tend_lanes`])。
+//! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める ([`keep_searching`]): 打つたびに頼まれるので、ほかの仕事を断らせない。
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    App, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, SoundHome, Work,
-    Worker, SAMPLE_BUDGET_BYTES,
+    App, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, Search, Searcher,
+    SoundHome, Work, Worker, SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
@@ -88,6 +89,14 @@ impl Reader for Reads {
     }
 }
 
+struct Searches(Sender<Search>);
+
+impl Searcher for Searches {
+    fn start(&mut self, search: Search) -> Result<(), String> {
+        self.0.send(search).map_err(|error| error.to_string())
+    }
+}
+
 struct Loads(Sender<Load>);
 
 impl SampleLoader for Loads {
@@ -137,6 +146,17 @@ impl AppState {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         let app = Mutex::new(app.with_reader(Reads(reads)));
+        (Self { app, ..self }, received)
+    }
+
+    /// 音の索引を、このあと [`keep_searching`] が探すようにする。
+    pub fn with_searches(self) -> (Self, Receiver<Search>) {
+        let (searches, received) = std::sync::mpsc::channel();
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_searcher(Searches(searches)));
         (Self { app, ..self }, received)
     }
 
@@ -190,11 +210,18 @@ impl AppState {
         self.conclude(id, done)
     }
 
-    /// 音を読む仕事を見回る ([`App::tend_reads`])。返すのは、読み終わるのを待たずに終わったものについて、知らせること。
-    pub fn tend_reads(&self, now: Duration) -> Vec<Told> {
+    /// 音の索引を 1 度探して、結果を伝える。
+    pub fn search_through(&self, search: Search) -> Told {
+        let id = search.job();
+        let searched = search.run();
+        self.conclude(id, searched)
+    }
+
+    /// 音を読む仕事と探す仕事を見回る ([`App::tend_lanes`])。返すのは、スレッドが返るのを待たずに終わったものについて、知らせること。
+    pub fn tend_lanes(&self, now: Duration) -> Vec<Told> {
         let ended = {
             let mut app = self.app();
-            let ended = app.tend_reads(now);
+            let ended = app.tend_lanes(now);
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
             let ended = ended.into_iter().map(|(id, error)| {
                 let at = started.iter().position(|started| started.job == id);
@@ -291,6 +318,15 @@ pub fn keep_reading(handle: tauri::AppHandle, reads: Receiver<Read>) {
     std::thread::spawn(move || {
         for read in reads {
             tell(&handle, handle.state::<AppState>().read_through(read));
+        }
+    });
+}
+
+/// 音の索引を探すスレッドを起こす。アプリが終わるまで、来た頼みを 1 つずつ探し、結果を画面に知らせる。
+pub fn keep_searching(handle: tauri::AppHandle, searches: Receiver<Search>) {
+    std::thread::spawn(move || {
+        for search in searches {
+            tell(&handle, handle.state::<AppState>().search_through(search));
         }
     });
 }

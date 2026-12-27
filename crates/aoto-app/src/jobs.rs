@@ -146,8 +146,8 @@ pub(crate) enum Plan {
     },
     /// 利用者のライブラリを読み書きする。プロジェクトには触らないので、書くのも、ここで済ませる。
     Library { home: LibraryHome, act: Act },
-    /// 音の索引を読む・見るフォルダから外す。利用者のフォルダには触らない。
-    Sounds { home: SoundHome, act: sounds::Act },
+    /// 見るフォルダから外す。利用者のフォルダには触らない。
+    Sounds { home: SoundHome, path: PathBuf },
     /// プリセットを読んで、要る音を写す。
     Preset {
         home: LibraryHome,
@@ -328,7 +328,9 @@ impl Plan {
                     hold,
                 }))
             }
-            Self::Sounds { home, act } => Prepared::Sounds(Box::new(act.run(&home, &task)?)),
+            Self::Sounds { home, path } => {
+                Prepared::Sounds(Box::new(sounds::remove(&home, &task, &path)?))
+            }
             Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
             Self::Preset { home, name, folder } => {
                 Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
@@ -528,14 +530,17 @@ impl Jobs {
         self.next = id.next();
     }
 
-    /// 仕事の結果を覚える。音を読む仕事は、一覧の中を動くだけで次々に終わるので、別に数える: ほかの仕事の結果を押し出さない。
+    /// 仕事の結果を覚える。音を読む・探す仕事は、一覧の中を動く・打つだけで次々に終わるので、別に数える: ほかの仕事の結果を押し出さない。
     pub(crate) fn remember(
         &mut self,
         (id, kind, progress): (JobId, JobKind, Arc<Progress>),
         result: Result<AssetWork, Arc<Error>>,
     ) {
-        let same =
-            |ended: &Ended| (ended.job.kind == JobKind::Outline) == (kind == JobKind::Outline);
+        let own = |kind| match kind {
+            JobKind::Outline | JobKind::Sounds => Some(kind),
+            _ => None,
+        };
+        let same = |ended: &Ended| own(ended.job.kind) == own(kind);
         if self.ended.iter().filter(|ended| same(ended)).count() >= REMEMBERED {
             let oldest = self.ended.iter().position(same);
             oldest.map(|oldest| self.ended.remove(oldest));

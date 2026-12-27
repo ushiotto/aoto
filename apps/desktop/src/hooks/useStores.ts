@@ -44,6 +44,6 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     shelved: session.shelved,
     document: session.view?.document ?? null,
   });
-  const sounds = useSounds({ send, after, job: session.job, sounded: session.sounded });
+  const sounds = useSounds({ send, sounded: session.sounded });
   return { assets, takes, presets, sounds };
 }

@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 mod reads;
+mod searches;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

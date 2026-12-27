@@ -29,19 +29,7 @@ test("a search that began before a folder changed does not bring the old folders
   expect(app.list().sounds.length, "探し直す").toBe(4);
 });
 
-test("scrolled back while waiting, the list stops saying so when the other job is over", async () => {
-  const app = bench(many(501, "kick"));
-  app.search.open();
-  await app.answerAll();
-  app.state.blocked = true;
-  app.search.need(501);
-  app.search.need(100);
-  app.state.blocked = false;
-  await app.tick();
-  expect(app.list()).toMatchObject({ state: "settled" });
-});
-
-test("a closed panel asks nothing, and forgets that it was to ask again", async () => {
+test("a closed panel asks nothing", async () => {
   const app = bench(many(1200, "kick"));
   app.search.need(1200);
   app.search.open();
@@ -50,12 +38,6 @@ test("a closed panel asks nothing, and forgets that it was to ask again", async 
   await app.answer();
   app.search.again();
   expect(app.asked).toEqual([]);
-  app.state.blocked = true;
-  app.search.open();
-  expect(app.timers.size).toBe(1);
-  app.search.close();
-  expect(app.timers.size).toBe(0);
-  app.state.blocked = false;
   app.search.open();
   await app.answerAll();
   expect(app.list()).toMatchObject({ state: "settled", matched: 1200 });

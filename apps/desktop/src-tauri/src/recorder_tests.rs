@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_app::{Scribing, Work};
+use aoto_app::{Scribing, Search, SoundHome, Work};
 use aoto_core::{Command, LaunchQuantize, Session, TakeEnd};
 use aoto_ipc::{
     AudioChange, AudioRefusalReason, AudioReport, Expected, InputChange, RateChoice, RecordState,
@@ -44,6 +45,7 @@ struct Studio {
     mock: Mock,
     works: Receiver<Work>,
     scribings: Receiver<Scribing>,
+    searches: Receiver<Search>,
     pen: Option<Scribing>,
     /// ホストの時計 (ナノ秒)。
     now: u64,
@@ -75,6 +77,8 @@ impl Studio {
         let state = AppState::starting_from(Session::default(), audio, Ok(&dir.join("recovery")));
         let (state, works) = state.with_jobs();
         let (state, scribings) = state.with_recorder();
+        let (state, _) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
+        let (state, searches) = state.with_searches();
         state.launch_audio();
         let mut studio = Self {
             dir,
@@ -82,6 +86,7 @@ impl Studio {
             mock,
             works,
             scribings,
+            searches,
             pen: None,
             now: 1_000 * MS,
             blocks: 0,
@@ -111,6 +116,25 @@ impl Studio {
 
     fn run(&self, request: &Request) -> View {
         handle(&self.state, request).unwrap_or_else(|error| panic!("{request:?}: {error}"))
+    }
+
+    /// CLI の接続から頼む。
+    fn run_live(&mut self, request: &Request) -> aoto_ipc::Answer {
+        let spare = super::tests::state().0;
+        let state = Arc::new(std::mem::replace(&mut self.state, spare));
+        let path = self.dir.join("s");
+        let server = aoto_ipc::serve(&path, {
+            let state = Arc::clone(&state);
+            move |request: Request| super::reply_to_cli(&state, &request, |_| {}).0
+        })
+        .expect("serve");
+        let response = aoto_ipc::call(&path, request).expect("an answer");
+        server.shutdown().expect("shutdown");
+        self.state = Arc::into_inner(state).expect("the server is gone");
+        match response {
+            aoto_ipc::Response::Ok(answer) => *answer,
+            aoto_ipc::Response::Error(failure) => panic!("{request:?}: {failure}"),
+        }
     }
 
     fn refused(&self, request: &Request) -> AudioRefusalReason {
@@ -747,6 +771,54 @@ fn opening_another_document_ends_the_take_and_keeps_it() {
     assert_eq!(takes.len(), 1);
     assert_eq!(takes[0].state, StoredTakeState::Finished);
     studio.assert_put_away();
+}
+
+/// 音の索引を探している途中でも、残ったテイクをクリップにできる。検索は、そのまま続く。画面からも、CLI の接続からも。
+#[test]
+fn a_take_is_recovered_in_the_middle_of_a_search() {
+    recovered_in_the_middle_of_a_search("searching", |studio, request| {
+        studio.run(request);
+    });
+    recovered_in_the_middle_of_a_search("searching-live", |studio, request| {
+        studio.run_live(request);
+    });
+}
+
+fn recovered_in_the_middle_of_a_search(name: &str, ask: fn(&mut Studio, &Request)) {
+    let mut studio = Studio::recording(name);
+    studio.run(&Request::New { expected: ANY });
+    studio.finish();
+    let take = studio.takes().remove(0).take;
+    studio.edit(Command::AudioTrackAdd {
+        name: "Voice".to_owned(),
+    });
+    studio.edit(Command::SceneAdd {
+        name: "A".to_owned(),
+    });
+    let search = Request::SoundSearch {
+        query: aoto_ipc::SoundQuery::default(),
+        limit: None,
+        after: None,
+    };
+    ask(&mut studio, &search);
+    let held = studio.searches.try_recv().expect("the search");
+    let recover = Request::TakeRecover {
+        take,
+        slot: SlotRef {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+        expected: ANY,
+    };
+    ask(&mut studio, &recover);
+    let work = studio.works.try_recv().expect("the job of the take");
+    studio.state.work_through(work);
+    let view = studio.run(&Request::Show);
+    assert!(view.project.tracks[0].clips[0].is_some());
+    let searching = held.job();
+    studio.state.search_through(held);
+    let found = studio.run(&Request::JobStatus { job: searching });
+    assert!(found.sounds.is_some());
 }
 
 /// 曲を止めると、録音もそのフレームで終わる。

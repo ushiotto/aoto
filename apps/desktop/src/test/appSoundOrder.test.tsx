@@ -1,5 +1,5 @@
 // 音を探す欄: 打った言葉・フォルダの操作・ほかの仕事が重なっても、欄に出ることは 1 つで、いまの言葉のものである。
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import type { Job, SoundIndex } from "../types";
@@ -14,7 +14,6 @@ import {
   listed,
   LOOPS,
   openSounds,
-  searchBox,
   searchFinds,
   shelfBecomes,
   sound,
@@ -38,7 +37,7 @@ beforeEach(() => {
   answering(soundApp);
 });
 
-test("the sounds of the words before are not shown under new words, neither while asking nor while waiting", async () => {
+test("the sounds of the words before are not shown under new words while asking", async () => {
   await renderApp();
   await openSounds();
   const deliver = holdSearch();
@@ -50,10 +49,6 @@ test("the sounds of the words before are not shown under new words, neither whil
   expect(listed()).toEqual(["Kick.wav"]);
   await typeWords("zzz");
   expect(panel()).toContain("その言葉を含む音はありません");
-  tellJob(IMPORT);
-  await typeWords("kick");
-  expect(panel()).toContain("待っています");
-  expect(panel()).not.toContain("ありません");
 });
 
 test("a folder that cannot be read is not called empty", async () => {
@@ -152,21 +147,17 @@ test("what the panel reads by itself leaves the user's line below, even when it 
   expect([lineBelow(), resultBelow()]).toEqual(["$ aoto --live sound-scan", "ok · CLI から"]);
 });
 
-test("after the panel was closed nothing is searched, neither after a wait nor after a scan", async () => {
+test("after the panel was closed nothing is searched, not even after a scan", async () => {
   await renderApp();
   await openSounds();
   answering({ started: SCAN.id });
   await press("調べ直す");
   answering(soundApp);
-  tellJob(IMPORT);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  fireEvent.change(searchBox(), { target: { value: "kick" } });
-  fireEvent.click(screen.getByRole("button", { name: "音を探す欄を閉じる" }));
+  await typeWords("kick");
+  await press("音を探す欄を閉じる");
   const before = soundRequests().length;
-  tellJob(null);
   endJob(SCAN.id, { op: "sound_scan" }, { kind: "cancelled", message: "stopped" });
-  await act(() => vi.advanceTimersByTimeAsync(700));
-  vi.useRealTimers();
+  await settled();
   expect(soundRequests()).toHaveLength(before);
   await openSounds();
   expect(listed()).toEqual(["Kick.wav"]);

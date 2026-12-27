@@ -86,7 +86,7 @@ impl Bench {
         let mut ended = Vec::new();
         while self.now < until {
             self.now += TICK;
-            let told = self.app.tend_reads(self.now).into_iter();
+            let told = self.app.tend_lanes(self.now).into_iter();
             ended.extend(told.map(|(id, error)| (id, aoto_app::refusal(&error).kind)));
         }
         ended
@@ -130,7 +130,7 @@ fn an_outline_goes_beside_a_scan_and_outlives_the_document() {
     assert_eq!(report(&drawn).index, SoundIndex::Ready { sounds: 2 });
     assert_eq!(bench.app.document(), &document);
     assert_eq!(drawn.read, None);
-    assert!(bench.app.tend_reads(TICK).is_empty(), "2 度は知らせない");
+    assert!(bench.app.tend_lanes(TICK).is_empty(), "2 度は知らせない");
 
     let status = bench.status(read.id).expect("done");
     let job = status.read.clone().expect("the ended read");
@@ -258,7 +258,7 @@ fn quitting_ends_the_read_without_its_thread() {
         expected: ANY,
     };
     assert_eq!(run(&mut bench.app, &quit).read, None);
-    let told = bench.app.tend_reads(TICK);
+    let told = bench.app.tend_lanes(TICK);
     let (id, Error::Job(error)) = &told[1] else {
         panic!("{told:?}");
     };

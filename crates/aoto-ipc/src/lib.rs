@@ -483,6 +483,7 @@ pub enum Request {
         expected: Expected,
     },
     /// 音を探すフォルダと、索引の状態を並べる ([`View::sounds`])。フォルダは見ない (最後に調べたときのことを言う)。何も変えない。
+    /// [`Request::SoundSearch`] と同じ列で進む。
     SoundFolders,
     /// 音を探すフォルダを足す。フォルダの中は読むだけで、何も変えない。足しただけでは、調べない (`sound_scan`)。
     /// もうあるもの・ほかのフォルダと入れ子になるものは断る。
@@ -509,6 +510,9 @@ pub enum Request {
     ///
     /// 続きは、前のページの [`SoundPage::next`] を `after` に書いて、同じ探し方で頼む。そのあいだに索引・フォルダ・探し方の
     /// どれかが変わっていたら断る ([`Failure::Stale`])。飛ばしたりくり返したりしたページは、返さない。
+    ///
+    /// 起動中のアプリでは、ほかのどの仕事とも並んで進む仕事になり、頼まれた順に、どれにも答える。いらなくなったら、名前を書いてやめる
+    /// ([`Request::JobCancel`])。並びすぎたら断る ([`Failure::JobRunning`])。
     SoundSearch {
         #[serde(flatten)]
         query: SoundQuery,
@@ -1834,7 +1838,7 @@ pub struct View {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub result_of: Option<Box<ResultOf>>,
     /// いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
-    /// 進み具合は、通し番号が同じでも変わる。
+    /// 進み具合は、通し番号が同じでも変わる。音の索引を探す仕事は、それを名指しで尋ねた答え ([`Request::JobStatus`]) にだけ出る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub job: Option<Job>,

@@ -30,6 +30,8 @@ mod recorder;
 #[cfg(test)]
 mod recorder_tests;
 #[cfg(test)]
+mod search_tests;
+#[cfg(test)]
 mod tests;
 
 use std::ffi::OsString;
@@ -458,7 +460,7 @@ fn keep_ticking(handle: tauri::AppHandle) {
             }) {
                 report(format_args!("could not notify the window: {e}"));
             }
-            for told in handle.state::<AppState>().tend_reads(began.elapsed()) {
+            for told in handle.state::<AppState>().tend_lanes(began.elapsed()) {
                 jobs::tell(&handle, told);
             }
             let (written, refused) = handle.state::<AppState>().tend_writing();
@@ -592,6 +594,7 @@ fn main() -> ExitCode {
                 std::env::var_os("HOME"),
             ));
             let (state, reads) = state.with_reads();
+            let (state, searches) = state.with_searches();
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();
@@ -602,6 +605,7 @@ fn main() -> ExitCode {
             jobs::keep_working(handle.clone(), works);
             jobs::keep_scanning(handle.clone(), scans);
             jobs::keep_reading(handle.clone(), reads);
+            jobs::keep_searching(handle.clone(), searches);
             jobs::keep_loading(handle.clone(), loads);
             recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);

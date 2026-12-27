@@ -44,6 +44,5 @@ export const SOUND_SHOTS: Shot[] = [
     shows: "調べることと取り込みが並んで進む: 下の帯から、どちらもやめられる",
     ...at("sounds_two_jobs", []),
   },
-  { name: "sounds-waiting", shows: "取り込みが終わるのを待ってから、探す", ...at("sounds_waiting") },
   { name: "sounds-unread", shows: "フォルダの一覧を読めない: 理由を言い、空には見せない", ...at("sounds_unread") },
 ];
