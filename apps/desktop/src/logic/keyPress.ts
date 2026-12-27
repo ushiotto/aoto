@@ -14,7 +14,7 @@ import type { Lifted, Picked, Slot } from "./picked";
 export type { Chord, Press } from "./chord";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "chain" | "dialog";
+export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "lfo" | "chain" | "dialog";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;

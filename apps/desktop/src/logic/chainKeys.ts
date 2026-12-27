@@ -17,7 +17,7 @@ export const KNOB_COMMANDS = [
 ] as const;
 
 /** 矢印の向き: 右と上が増える。 */
-const directionOf = (key: string): Direction => (key === "ArrowRight" || key === "ArrowUp" ? 1 : -1);
+export const directionOf = (key: string): Direction => (key === "ArrowRight" || key === "ArrowUp" ? 1 : -1);
 
 /**
  * 矢印: フォーカスのあるつまみを 1 刻み動かす。つまみが 2 つの値を持つ (EQ のハンドル) なら、左右で 1 つめ、上下で 2 つめ。

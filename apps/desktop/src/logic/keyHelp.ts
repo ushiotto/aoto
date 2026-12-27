@@ -30,6 +30,7 @@ export const AREA_NAMES: Readonly<Record<Area, string>> = {
   clip: "オーディオクリップの欄",
   lane: "エンベロープの欄",
   warp: "ワープのマーカーの帯",
+  lfo: "LFO のつまみ",
   chain: "デバイスチェーン",
   dialog: "ダイアログ",
 };

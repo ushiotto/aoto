@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
+import { LearnBar } from "./LearnBar";
 import { MonitorBar } from "./MonitorBar";
 import { RecordingBar } from "./RecordingBar";
 import { StatusBar } from "./StatusBar";
@@ -14,11 +15,12 @@ interface Props {
   browserOpener: RefObject<HTMLButtonElement | null>;
 }
 
-/** 画面の下の端: モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
+/** 画面の下の端: 割り当ての帯 (欄を開かずに、MIDI の割り当てを待っているとき)、モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
 export function Footer({ view, session, meters, browserOpener }: Props) {
   const { sound: audio, takes } = session;
   return (
     <>
+      <LearnBar project={view.project} midi={session.midi} />
       <MonitorBar view={view} status={session.audio.status} send={audio.send} />
       <RecordingBar view={view} putAway={session.putAway} takes={takes} meters={meters} />
 
