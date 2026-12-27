@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, HandGrip, HandMove,
-    InputChange, JobId, MidiInputs, RateChoice, Request, SlotRef, SoundQuery,
+    ImportTarget, InputChange, JobId, MidiInputs, RateChoice, Request, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -321,11 +321,15 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
     ]
 }
 
-fn slot() -> impl Strategy<Value = Option<SlotRef>> {
-    let at = (0_usize..4, 0_usize..4);
-    prop::option::of(at.prop_map(|(track, scene)| SlotRef {
-        track: track.into(),
-        scene: scene.into(),
+fn into() -> impl Strategy<Value = Option<ImportTarget>> {
+    let at = (0_u8..3, 0_usize..4, 0_usize..4);
+    prop::option::of(at.prop_map(|(kind, track, scene)| {
+        let (track, scene) = (track.into(), scene.into());
+        match kind {
+            0 => ImportTarget::Slot { track, scene },
+            1 => ImportTarget::Sampler { track },
+            _ => ImportTarget::NewAudioTrack { scene },
+        }
     }))
 }
 
@@ -338,10 +342,10 @@ fn slot() -> impl Strategy<Value = Option<SlotRef>> {
 pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let path = prop::sample::select(paths);
     prop_oneof![
-        2 => (path.clone(), slot(), prop::option::of(Just("0")), expected()).prop_map(
-            |(path, slot, seen, expected)| Request::AssetImport {
+        2 => (path.clone(), into(), prop::option::of(Just("0")), expected()).prop_map(
+            |(path, into, seen, expected)| Request::AssetImport {
                 path,
-                slot,
+                into,
                 seen: seen.map(|seen| seen.to_owned().into()),
                 expected,
             },

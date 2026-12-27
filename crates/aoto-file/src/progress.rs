@@ -16,6 +16,8 @@ pub struct Progress {
     done: AtomicU64,
     /// 合計。0 は、まだ分からない。
     total: AtomicU64,
+    /// 終わった読み書きの数。どれだけ進んだかではなく、ディスクが答えているかを見るためのもの。
+    answers: AtomicU64,
     /// 見つけたものの数。数えない仕事では 0 のまま。
     found: AtomicU64,
     /// [`GOING`]・[`CANCELLED`]・[`COMMITTED`] のどれか。`GOING` から、1 度だけ変わる。
@@ -66,6 +68,17 @@ impl Progress {
     #[must_use]
     pub fn found(&self) -> u64 {
         self.found.load(Ordering::SeqCst)
+    }
+
+    /// 終わった読み書きの数。失敗して終わったものも数える。ふつうの仕事では 0 のまま ([`crate::Heard`])。
+    #[must_use]
+    pub fn answers(&self) -> u64 {
+        self.answers.load(Ordering::SeqCst)
+    }
+
+    /// 読み書きが 1 つ終わった。
+    pub(crate) fn answer(&self) {
+        self.answers.fetch_add(1, Ordering::SeqCst);
     }
 
     /// 1 つ見つけて、そのために `bytes` バイト読んだ。

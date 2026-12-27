@@ -53,7 +53,8 @@ test("a clip uses its file, too; an import can say into which slot", () => {
   const clipped = { ...SEEN.project, tracks: [loops([audioClip({ id: 51, asset: 40 })])] };
   expect(assetRows({ ...SEEN, project: clipped }, null).find((row) => row.asset.id === 40)?.detail).toContain("Loops");
   const slot = { track: { id: 90 }, scene: { id: 1 } };
-  expect(assetRequest(importing(slot), SEEN, "/a.wav")).toEqual({ op: "asset_import", slot, path: "/a.wav", ...WHERE });
+  const into = { type: "slot", ...slot };
+  expect(assetRequest(importing(slot), SEEN, "/a.wav")).toEqual({ op: "asset_import", into, path: "/a.wav", ...WHERE });
 });
 
 test("a checked content is said only of what was checked, and never over what is seen now", () => {

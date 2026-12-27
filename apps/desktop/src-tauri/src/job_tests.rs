@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, Scan, SoundHome, Work};
+use aoto_app::{LibraryHome, Read, Scan, SoundHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
@@ -24,6 +24,7 @@ struct Bench {
     state: AppState,
     works: Receiver<Work>,
     scans: Receiver<Scan>,
+    reads: Receiver<Read>,
 }
 
 impl Bench {
@@ -36,11 +37,13 @@ impl Bench {
         let (state, works) = state.with_jobs();
         let state = state.with_library(Ok(LibraryHome::at(dir.join("library"))));
         let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
+        let (state, reads) = state.with_reads();
         let bench = Self {
             dir,
             state,
             works,
             scans,
+            reads,
         };
         // 音声ファイルの置き場所は、保存したファイルの隣。
         handle(&bench.state, &bench.save("song.aoto")).expect("save");
@@ -58,7 +61,7 @@ impl Bench {
     fn import(&self) -> Request {
         Request::AssetImport {
             path: self.dir.join("kick.wav"),
-            slot: None,
+            into: None,
             seen: None,
             expected: Expected::NOTHING,
         }
@@ -226,6 +229,78 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
     assert!(!matches!(told, Told::Ended(_)), "{told:?}");
 }
 
+/// 見つけた音を読んでいるあいだに代わられた・やめた・答えないと分かった頼みは、スレッドが返らなくても、始めた側に 1 度だけ届く。
+/// アプリを終えるときは、それを待たない。
+#[test]
+fn a_read_that_ends_before_its_thread_is_told_once() {
+    let bench = Bench::new("read");
+    let expected = Expected::NOTHING;
+    let samples = bench.dir.join("Samples");
+    std::fs::create_dir(&samples).expect("dir");
+    std::fs::write(samples.join("kick.wav"), wav(1000)).expect("wav");
+    let add = Request::SoundFolderAdd {
+        path: samples,
+        expected,
+    };
+    for request in [add, Request::SoundScan { expected }] {
+        answer(&bench.state, &request).expect("begin");
+        bench
+            .state
+            .scan_through(bench.scans.try_recv().expect("it"));
+    }
+    let search = Request::SoundSearch {
+        query: aoto_ipc::SoundQuery::default(),
+        limit: None,
+        after: None,
+    };
+    answer(&bench.state, &search).expect("search");
+    let Told::Ended(end) = bench.state.work_through(bench.work()) else {
+        panic!("the search was not told");
+    };
+    let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
+    let sound = sounds.page.expect("a page").sounds[0].clone();
+    let outline = Request::SoundOutline {
+        path: sound.path.into(),
+        seen: sound.seen,
+    };
+    let ended = |told: &[Told]| {
+        let told = told.iter().map(|told| match told {
+            Told::Ended(end) => {
+                assert_eq!(end.request, outline);
+                let refusal = end.refusal.as_ref().expect("a refusal");
+                Some((end.id, refusal.kind))
+            }
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
+    };
+
+    let first = answer(&bench.state, &outline).expect("begin").started;
+    let hung = bench.reads.try_recv().expect("the read");
+    super::handle(&bench.state, &outline, From::Cli).expect("begin");
+    let last = answer(&bench.state, &outline).expect("begin").started;
+    let first = first.map(|id| (id, FailureKind::Replaced));
+    // CLI が始めたものは、待っている CLI が尋ねる。
+    assert_eq!(
+        ended(&bench.state.tend_reads(Duration::ZERO)),
+        [first, None]
+    );
+    assert!(bench.state.jobs_settle(Duration::from_millis(30)));
+    assert_eq!(
+        bench.state.read_through(hung),
+        Told::Nothing,
+        "2 度は届かない"
+    );
+    let read = bench.reads.try_recv().expect("the read");
+    let Told::Ended(end) = bench.state.read_through(read) else {
+        panic!("the outline was not told");
+    };
+    assert_eq!(Some(end.id), last);
+    let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
+    assert!(sounds.outline.is_some());
+    assert_eq!(bench.state.tend_reads(Duration::ZERO), []);
+}
+
 /// 進み具合は、変わったときに知らせる。変わらなくても、進んでいるあいだは時々知らせ直す。終わったことは 1 度だけ。
 #[test]
 fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() {
@@ -331,11 +406,13 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let (state, works) = state.with_jobs();
     let (state, loads) = state.with_loads();
     let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
+    let (state, reads) = state.with_reads();
     let bench = Bench {
         dir,
         state,
         works,
         scans,
+        reads,
     };
     handle(&bench.state, &bench.save("song.aoto")).expect("save");
     handle(&bench.state, &bench.import()).expect("begin");

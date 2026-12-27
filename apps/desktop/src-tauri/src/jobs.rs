@@ -9,14 +9,16 @@
 //!
 //! 利用者の音のフォルダを見る仕事 ([`Scan`]) も、別のスレッドで進める ([`keep_scanning`]): 答えないディスクで止まっても、止まるのは
 //! そのスレッドだけで、保存も取り込みも進む。アプリを終えるときも、待たない ([`AppState::jobs_settle`] は数えない)。
+//! 見つけた音を読む仕事 ([`Read`]) も、同じ理由で、また別のスレッドで進める ([`keep_reading`])。答えないディスクを見つけるのは、
+//! 刻みのスレッド ([`AppState::tend_reads`])。
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    App, LibraryHome, Load, Order, SampleLoader, Scan, Scanner, SoundHome, Work, Worker,
-    SAMPLE_BUDGET_BYTES,
+    App, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, SoundHome, Work,
+    Worker, SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
@@ -78,6 +80,14 @@ impl Scanner for Scans {
     }
 }
 
+struct Reads(Sender<Read>);
+
+impl Reader for Reads {
+    fn start(&mut self, read: Read) -> Result<(), String> {
+        self.0.send(read).map_err(|error| error.to_string())
+    }
+}
+
 struct Loads(Sender<Load>);
 
 impl SampleLoader for Loads {
@@ -116,6 +126,17 @@ impl AppState {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         let app = Mutex::new(app.with_sounds(home).with_scanner(Scans(scans)));
+        (Self { app, ..self }, received)
+    }
+
+    /// 見つけた音を、このあと [`keep_reading`] が読むようにする。
+    pub fn with_reads(self) -> (Self, Receiver<Read>) {
+        let (reads, received) = std::sync::mpsc::channel();
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_reader(Reads(reads)));
         (Self { app, ..self }, received)
     }
 
@@ -162,6 +183,31 @@ impl AppState {
         self.conclude(id, scanned)
     }
 
+    /// 見つけた音を 1 つ読んで、結果を伝える。
+    pub fn read_through(&self, read: Read) -> Told {
+        let id = read.job();
+        let done = read.run();
+        self.conclude(id, done)
+    }
+
+    /// 音を読む仕事を見回る ([`App::tend_reads`])。返すのは、読み終わるのを待たずに終わったものについて、知らせること。
+    pub fn tend_reads(&self, now: Duration) -> Vec<Told> {
+        let ended = {
+            let mut app = self.app();
+            let ended = app.tend_reads(now);
+            let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+            let ended = ended.into_iter().map(|(id, error)| {
+                let at = started.iter().position(|started| started.job == id);
+                (id, error, at.map(|at| started.remove(at)))
+            });
+            ended.collect::<Vec<_>>()
+        };
+        let told = ended
+            .into_iter()
+            .map(|(id, error, started)| told(id, Err(error), started));
+        told.collect()
+    }
+
     /// 終わった仕事 `id` をアプリに渡し、画面に知らせることを決める。
     fn conclude<'r>(&self, id: JobId, finished: impl Into<Order<'r>>) -> Told {
         // 誰が始めたかは、錠を放す前に取る: 放したとたんに次の仕事が始まって、[`AppState::job_started`] が上書きしうる
@@ -180,25 +226,7 @@ impl AppState {
             let at = started.iter().position(|started| started.job == id);
             (result, at.map(|at| started.remove(at)).or(own))
         };
-        let Some(Started { request, from, .. }) = started else {
-            return Told::Nothing;
-        };
-        match (from, result) {
-            (From::Window, result) => {
-                let (view, refusal) = match result {
-                    Ok(view) => (Some(Box::new(view)), None),
-                    Err(error) => (None, Some(aoto_app::refusal(&error))),
-                };
-                Told::Ended(Box::new(JobEnd {
-                    id,
-                    request,
-                    view,
-                    refusal,
-                }))
-            }
-            (From::Cli, Ok(view)) => Told::External(Box::new(view), request),
-            (From::Cli, Err(_)) => Told::Nothing,
-        }
+        told(id, result, started)
     }
 
     /// 進んでいる仕事と録音が片づく (書きかけを消し終える、テイクを閉じる) のを待つ。待つのは `limit` まで。片づいたら `true`。
@@ -214,6 +242,29 @@ impl AppState {
             std::thread::sleep(Duration::from_millis(5));
         }
         false
+    }
+}
+
+/// `started` が始めた仕事 `id` の結果 `result` について、画面に知らせること。
+fn told(id: JobId, result: Result<View, aoto_app::Error>, started: Option<Started>) -> Told {
+    let Some(Started { request, from, .. }) = started else {
+        return Told::Nothing;
+    };
+    match (from, result) {
+        (From::Window, result) => {
+            let (view, refusal) = match result {
+                Ok(view) => (Some(Box::new(view)), None),
+                Err(error) => (None, Some(aoto_app::refusal(&error))),
+            };
+            Told::Ended(Box::new(JobEnd {
+                id,
+                request,
+                view,
+                refusal,
+            }))
+        }
+        (From::Cli, Ok(view)) => Told::External(Box::new(view), request),
+        (From::Cli, Err(_)) => Told::Nothing,
     }
 }
 
@@ -235,7 +286,16 @@ pub fn keep_scanning(handle: tauri::AppHandle, scans: Receiver<Scan>) {
     });
 }
 
-fn tell(handle: &tauri::AppHandle, told: Told) {
+/// 見つけた音を読むスレッドを起こす。アプリが終わるまで、来た頼みを 1 つずつ読み、結果を画面に知らせる。
+pub fn keep_reading(handle: tauri::AppHandle, reads: Receiver<Read>) {
+    std::thread::spawn(move || {
+        for read in reads {
+            tell(&handle, handle.state::<AppState>().read_through(read));
+        }
+    });
+}
+
+pub fn tell(handle: &tauri::AppHandle, told: Told) {
     match told {
         Told::Ended(end) => {
             if let Err(e) = handle.emit(JOB_ENDED, end) {

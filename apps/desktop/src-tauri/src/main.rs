@@ -437,17 +437,19 @@ fn keep_ticking(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut feed = jobs::Feed::default();
         let mut recordings = jobs::Feed::default();
+        let began = Instant::now();
         loop {
             std::thread::sleep(TICK_INTERVAL);
             let now = {
                 let state = handle.state::<AppState>();
                 let app = state.app();
-                (app.job(), app.scan())
+                let (job, scan, read) = (app.job(), app.scan(), app.read());
+                JobChange { job, scan, read }
             };
-            let running = now.0.is_some() || now.1.is_some();
-            if let Err(e) = feed.tell(now, running, |(job, scan)| {
-                handle.emit(jobs::JOB_CHANGED, JobChange { job, scan })
-            }) {
+            let running = [&now.job, &now.scan, &now.read]
+                .into_iter()
+                .any(Option::is_some);
+            if let Err(e) = feed.tell(now, running, |now| handle.emit(jobs::JOB_CHANGED, now)) {
                 report(format_args!("could not notify the window: {e}"));
             }
             let now = handle.state::<AppState>().app().recording();
@@ -455,6 +457,9 @@ fn keep_ticking(handle: tauri::AppHandle) {
                 handle.emit(jobs::RECORDING_CHANGED, change)
             }) {
                 report(format_args!("could not notify the window: {e}"));
+            }
+            for told in handle.state::<AppState>().tend_reads(began.elapsed()) {
+                jobs::tell(&handle, told);
             }
             let (written, refused) = handle.state::<AppState>().tend_writing();
             for (view, request) in written {
@@ -586,6 +591,7 @@ fn main() -> ExitCode {
                 std::env::var_os("AOTO_SOUNDS"),
                 std::env::var_os("HOME"),
             ));
+            let (state, reads) = state.with_reads();
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();
@@ -595,6 +601,7 @@ fn main() -> ExitCode {
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
             jobs::keep_scanning(handle.clone(), scans);
+            jobs::keep_reading(handle.clone(), reads);
             jobs::keep_loading(handle.clone(), loads);
             recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);

@@ -362,7 +362,7 @@ fn job() -> Value {
         &mut app,
         &Request::AssetImport {
             path,
-            slot: None,
+            into: None,
             seen: None,
             expected,
         },
@@ -467,7 +467,7 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
             &mut app,
             &Request::AssetImport {
                 path,
-                slot: None,
+                into: None,
                 seen: None,
                 expected,
             },

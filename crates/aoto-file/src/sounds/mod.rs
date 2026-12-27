@@ -526,7 +526,12 @@ impl SoundHome {
         seen: &Token,
     ) -> Result<(Outline, Overview), SoundError> {
         let folders = self.listed(&task.files)?;
-        let sound = Original::listed(path, seen)?;
+        let sound = Original::listed(task.progress, path, seen).map_err(|error| {
+            if task.progress.is_cancelled() {
+                return SoundError::Cancelled;
+            }
+            error.into()
+        })?;
         let outline = outlines::outline(task, &sound, seen, &self.index, &folders)?;
         // 控えから出したときも、控えているあいだに変わったときも: 見せるのは、いまもそのファイルのときだけ。
         still_listed(path, seen)?;
