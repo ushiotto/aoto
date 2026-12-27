@@ -1920,12 +1920,12 @@ impl Scene {
                 let from = *from + 48;
                 let end = (n + far).min(out.len());
                 let still = steps.iter().all(|step| !(from - 47..end).contains(step));
-                let lone = due
+                let single = due
                     .iter()
                     .all(|other| other == n || *other >= n + 2 * far || other + 2 * far <= *n);
                 let handed = changes.iter().any(|(at, _)| at + 48 == from);
                 if handed {
-                    if !still || !lone || end < from + lobe {
+                    if !still || !single || end < from + lobe {
                         covered += 1;
                         continue;
                     }
@@ -1933,11 +1933,12 @@ impl Scene {
                     let gain = changes.iter().rfind(|(at, _)| at + 48 == from);
                     let gain = gain.map_or((1.0, 0.0), |(_, gain)| *gain);
                     let shape = self.own_shape(gain.1);
-                    for k in from.max(n + slack)..end - slack {
+                    let tail = out.iter().enumerate().take(end - slack);
+                    for (k, x) in tail.skip(from.max(n + slack)) {
                         let near = shape.get(k - n - slack..=k - n + slack).unwrap_or_default();
                         let low = near.iter().fold(f64::INFINITY, |low, x| low.min(*x));
                         let high = near.iter().fold(f64::NEG_INFINITY, |high, x| high.max(*x));
-                        let x = out[k] / gain.0;
+                        let x = x / gain.0;
                         let fits = near.is_empty() || (low - 0.01..=high + 0.01).contains(&x);
                         prop_assert!(fits, "裾 {}: {} ({}〜{}、{})", k, x, low, high, n);
                     }

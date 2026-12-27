@@ -17,6 +17,7 @@ export type JobRequest = Extract<
       | "preset_list"
       | "sound_folders"
       | "sound_search"
+      | "sound_outline"
       | "job_status"
       | "job_cancel";
   }
@@ -45,6 +46,7 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "preset_list",
   "sound_folders",
   "sound_search",
+  "sound_outline",
   "job_status",
   "job_cancel",
 ]);

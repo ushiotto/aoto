@@ -438,6 +438,7 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         ("source.rs", &writing[..]),
         ("walk.rs", &around[..]),
         ("search.rs", &around[..]),
+        ("outlines.rs", &around[..]),
         (
             "index.rs",
             &["OpenOptions", "rustix", "dir::Dir", "replace", "lock"][..],
@@ -455,7 +456,7 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         found.is_empty(),
         "利用者の音のフォルダに、読む口のほかから触っています:\n{}\n\
          そこは利用者のもので、aoto は読むだけです。読むものは sounds/source.rs の Source に足し、書くもの (索引・設定) は \
-         sounds/own.rs の Own を通して、aoto の場所にだけ書いてください。",
+         crates/aoto-file/src/own.rs の Own を通して、aoto の場所にだけ書いてください。",
         found.join("\n")
     );
 }

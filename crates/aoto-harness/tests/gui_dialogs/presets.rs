@@ -24,7 +24,7 @@ impl Shelf {
     fn new(name: &str, track: &str, names: &[&str]) -> Self {
         let mut place = Place::new(name);
         let music = place.root.join("music");
-        let home = LibraryHome::chosen_in(place.root.join("library.json"), music.join("aoto"));
+        let home = LibraryHome::chosen_in(&place.root.join("library.json"), music.join("aoto"));
         let app = place.start(NOW).with_library(Ok(home));
         let compressor = app.view().project.tracks[TRACK - 1].devices.len() + 1;
         let mut shelf = Self {

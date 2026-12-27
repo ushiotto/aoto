@@ -75,13 +75,13 @@ pub enum AssetError {
     #[error("{}: {problem}", path.display())]
     OutOfRange { path: PathBuf, problem: String },
     /// 索引で見つけた音 ([`crate::sounds::Token`]) が、もうそこにない。
-    #[error("{}: this sound is no longer there (it was moved, renamed or deleted after the folder was scanned, or its volume is gone). Nothing was imported. Scan the folders again (`aoto sound-scan`)", path.display())]
+    #[error("{}: this sound is no longer there (it was moved, renamed or deleted after the folder was scanned, or its volume is gone). It was not used. Scan the folders again (`aoto sound-scan`)", path.display())]
     SoundGone { path: PathBuf },
     /// 索引で見つけた音の場所に、いまは別のものがある。
-    #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. Nothing was imported. Scan the folders again (`aoto sound-scan`) and look at it before you import it", path.display())]
+    #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. It was not used. Scan the folders again (`aoto sound-scan`) and look at it before you use it", path.display())]
     SoundChanged { path: PathBuf },
     /// 索引で見つけた音の中身が、手元にない (iCloud など)。
-    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. Nothing was imported. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
+    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. It was not used. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
     SoundNotDownloaded { path: PathBuf },
     #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
@@ -693,7 +693,7 @@ fn inspect(file: impl Read + Seek, path: &Path) -> Result<Facts, FileError> {
 }
 
 /// 取り込むファイル。開いて、ヘッダーと大きさを確かめてある。
-struct Original {
+pub(crate) struct Original {
     file: File,
     path: PathBuf,
     found: Metadata,
@@ -712,42 +712,9 @@ impl Original {
         Self::of_file(file, found, path)
     }
 
-    /// 索引で見つけた音。写すのは、開いて、しるしと比べたファイルそのもの。
-    fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
-        let gone = |error: std::io::Error| match error.kind() {
-            ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
-                path: path.to_owned(),
-            }
-            .into(),
-            _ => FileError::io(path)(error),
-        };
-        // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
-        let real = std::fs::canonicalize(path).map_err(gone)?;
-        let changed = || AssetError::SoundChanged {
-            path: path.to_owned(),
-        };
-        let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
-            return Err(changed().into());
-        };
-        // たどり終えたあとで途中がリンクに替わっていたら、開かない。
-        let folder = Dir::open_whole(folder).map_err(gone)?;
-        let away = || AssetError::SoundNotDownloaded {
-            path: path.to_owned(),
-        };
-        if folder.is_dataless(name).map_err(FileError::io(path))? {
-            return Err(away().into());
-        }
-        let (file, found) = match folder.find(name, None).map_err(gone)? {
-            Found::File(file, found) => (file, found),
-            Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
-            Found::Other(_) => return Err(changed().into()),
-        };
-        if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
-            return Err(away().into());
-        }
-        if Token::of(&real, &Stamp::of(&found)) != *seen {
-            return Err(changed().into());
-        }
+    /// 索引で見つけた音。写す・読むのは、開いて、しるしと比べたファイルそのもの。
+    pub(crate) fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
+        let (file, found) = open_listed(path, seen)?;
         Self::of_file(file, found, path)
     }
 
@@ -841,10 +808,86 @@ impl Original {
         .into()
     }
 
+    /// 頼まれた場所。
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// チャンネル数、サンプリングレート、長さ (フレーム)。
+    pub(crate) fn shape(&self) -> (u16, u32, u64) {
+        let facts = &self.facts;
+        (facts.channels, facts.sample_rate, facts.frames)
+    }
+
+    /// 頭から読む読み手。読んだぶんだけ `part` を進める。
+    pub(crate) fn reader<'a, F: Files + ?Sized>(
+        &self,
+        files: &'a F,
+        part: &'a Part<'a>,
+    ) -> Result<impl Read + 'a, FileError> {
+        let io = || FileError::io(&self.path);
+        let mut file = self.file.try_clone().map_err(io())?;
+        file.rewind().map_err(io())?;
+        let metered = Metered::new(files, file, part);
+        Ok(BufReader::with_capacity(64 * 1024, metered))
+    }
+
     /// 開いてから、書き換えられていないか (大きさ・更新時刻・状態の変更時刻)。
     fn is_untouched(&self) -> std::io::Result<bool> {
         Ok(Stamp::of(&self.file.metadata()?) == Stamp::of(&self.found))
     }
+}
+
+/// 索引で見つけた音 `path` を開く。しるし `seen` のファイルでなければ、その理由で断る。
+fn open_listed(path: &Path, seen: &Token) -> Result<(File, Metadata), FileError> {
+    let gone = |error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
+            path: path.to_owned(),
+        }
+        .into(),
+        _ => FileError::io(path)(error),
+    };
+    // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
+    let real = std::fs::canonicalize(path).map_err(gone)?;
+    let changed = || AssetError::SoundChanged {
+        path: path.to_owned(),
+    };
+    let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
+        return Err(changed().into());
+    };
+    // たどり終えたあとで途中がリンクに替わっていたら、開かない。
+    let folder = Dir::open_whole(folder).map_err(gone)?;
+    let away = || AssetError::SoundNotDownloaded {
+        path: path.to_owned(),
+    };
+    if folder.is_dataless(name).map_err(FileError::io(path))? {
+        return Err(away().into());
+    }
+    let (file, found) = match folder.find(name, None).map_err(gone)? {
+        Found::File(file, found) => (file, found),
+        Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
+        Found::Other(_) => return Err(changed().into()),
+    };
+    if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
+        return Err(away().into());
+    }
+    if Token::of(&real, &Stamp::of(&found)) != *seen {
+        return Err(changed().into());
+    }
+    Ok((file, found))
+}
+
+/// `path` が、いまも、しるし `seen` のファイルか。読み始めるときと同じように場所からたどり直すので、開いたファイルがよそへ動いたことも分かる。
+///
+/// # Errors
+///
+/// なくなった・替わった・手元にないなら、その理由。
+pub(crate) fn still_listed(path: &Path, seen: &Token) -> Result<(), FileError> {
+    open_listed(path, seen).map(drop)
 }
 
 /// 表示する名前: もとのファイルの名前。長すぎれば、文字の境目で切る。
@@ -1392,6 +1435,31 @@ pub fn prepare_take<F: Files>(
     Ok((original.source(content)?, ready))
 }
 
+/// 音のファイルを読んで分かったこと。読んだところより先のことは、言わない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// ヘッダーが使えないので、そこでやめた。その先は読んでいない。
+    BadHeader,
+    /// 終わりまで読んだ。言われた中身ではなかった。
+    WrongContent,
+    /// 終わりまで読んだ。言われた中身だった。
+    RightContent,
+}
+
+/// 読んだファイルの見た目と、分かったこと。作るのは、読んだところ ([`copy_and_judge`]) だけ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Judged {
+    stamp: Stamp,
+    verdict: Verdict,
+}
+
+impl Judged {
+    /// いまの見た目が `now` のファイルについて、言えること。読んだときのままでなければ、ない。
+    pub(crate) fn of(&self, now: &Stamp) -> Option<Verdict> {
+        (self.stamp == *now).then_some(self.verdict)
+    }
+}
+
 /// アセット `wanted` を `from` から `to` に写す準備をする (プロジェクトとライブラリの間)。返すのは、参照に書く中身。
 /// 中身の指紋が合わなければ写さない: プリセットが、違う音を鳴らすことはない。
 /// 行き先の名前に違うファイルがあれば、確定のときに、消さずによける。
@@ -1405,6 +1473,18 @@ pub fn prepare_copy<F: Files>(
     to: &AssetFolder,
     held: Held,
     wanted: &AssetSource,
+) -> Result<(AssetSource, Ready<F>), FileError> {
+    copy_and_judge(task, from, to, held, wanted, &mut None)
+}
+
+/// [`prepare_copy`] と同じ。`wanted` のファイルを読んで分かったことがあれば、断るときも、`judged` に入れる。
+pub(crate) fn copy_and_judge<F: Files>(
+    task: Task<'_, F>,
+    from: &AssetFolder,
+    to: &AssetFolder,
+    held: Held,
+    wanted: &AssetSource,
+    judged: &mut Option<Judged>,
 ) -> Result<(AssetSource, Ready<F>), FileError> {
     let lost = |reason: &str| AssetError::NoSound {
         name: wanted.name.clone(),
@@ -1422,11 +1502,24 @@ pub fn prepare_copy<F: Files>(
         Found::Missing => return Err(lost("it is not there").into()),
         Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
     };
-    let original = Original::of_file(file, found, &shown)?;
+    let stamp = Stamp::of(&found);
+    let mut judge = |verdict| *judged = Some(Judged { stamp, verdict });
+    let original = Original::of_file(file, found, &shown).inspect_err(|error| {
+        if let FileError::Asset(
+            AssetError::Broken { .. }
+            | AssetError::Unsupported { .. }
+            | AssetError::OutOfRange { .. },
+        ) = error
+        {
+            judge(Verdict::BadHeader);
+        }
+    })?;
     let accept = |found: &Identity| {
         if *found == wanted.content {
+            judge(Verdict::RightContent);
             Ok(Wrong::SetAside)
         } else {
+            judge(Verdict::WrongContent);
             Err(lost("its content was changed").into())
         }
     };

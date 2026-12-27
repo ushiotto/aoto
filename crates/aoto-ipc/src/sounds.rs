@@ -19,6 +19,26 @@ pub struct SoundReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub page: Option<SoundPage>,
+    /// `sound_outline` の答え。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub outline: Option<SoundOutline>,
+}
+
+/// 見つけた音 1 つの、波形の絵。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SoundOutline {
+    /// 頼まれた音。
+    pub path: String,
+    pub seen: SoundSeen,
+    pub shape: SoundShape,
+    /// 長さを等分した区間ごとの `[最小, 最大]`。[`crate::SampleOutline::points`] と同じもの。
+    pub points: Vec<[i16; 2]>,
+    /// 絵を控えられなかったなら、その理由。次に頼まれたときも、音を終わりまで読む。控えてあれば、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub not_kept: Option<String>,
 }
 
 /// 索引を使えるか。`ready` でなければ、どの理由でも `sound_scan` で直る。

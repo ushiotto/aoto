@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! 設定と索引だけを見るもの ([`Act`]: 並べる・探す・外す)          ふつうの仕事 ([`crate::jobs`])。すぐに終わる
-//! 利用者のフォルダに触るもの ([`Look`]: 調べる・足す)             それ専用の仕事 ([`Scan`])。ふつうの仕事と並んで進む
+//! 利用者のフォルダに触るもの ([`Look`]: 調べる・足す・波形の絵)           それ専用の仕事 ([`Scan`])。ふつうの仕事と並んで進む
 //! ```
 //!
 //! # なぜ、別の仕事なのか
@@ -26,8 +26,8 @@ use aoto_file::sounds::{
 use aoto_file::{Progress, LOCK_WAIT};
 use aoto_ipc::{
     Job, JobId, JobKind, JobState, Request, SoundCount, SoundCursor, SoundEntry, SoundFolder,
-    SoundFolderState, SoundIndex, SoundLeftOut, SoundPage, SoundProblem, SoundQuery, SoundReport,
-    SoundSeen, SoundShape, SoundSkip,
+    SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery,
+    SoundReport, SoundSeen, SoundShape, SoundSkip,
 };
 
 use crate::jobs::{Disk, Stopped};
@@ -65,6 +65,8 @@ impl Act {
 pub(crate) enum Look {
     Scan,
     Add(PathBuf),
+    /// 見つけた音 1 つを終わりまで読んで、波形の絵にする。
+    Outline(PathBuf, SoundSeen),
 }
 
 /// 音のフォルダを見る仕事を進める先。アプリ本体が、ふつうの仕事 ([`crate::Worker`]) とは別のスレッドを 1 つ持ってつなぐ
@@ -145,6 +147,25 @@ impl Look {
                 (Some(opened), overview)
             }
             Self::Add(path) => (None, home.add(task, &path)?.1),
+            Self::Outline(path, seen) => {
+                let (outline, overview) = home.outline(task, &path, &seen.0.as_str().into())?;
+                let (channels, sample_rate, frames) = outline.shape;
+                let outline = SoundOutline {
+                    path: path.to_string_lossy().into_owned(),
+                    seen,
+                    shape: SoundShape {
+                        channels,
+                        sample_rate,
+                        frames,
+                    },
+                    points: outline.points,
+                    not_kept: outline.not_kept,
+                };
+                return Ok(SoundReport {
+                    outline: Some(outline),
+                    ..report(overview)
+                });
+            }
         };
         Ok(SoundReport {
             opened,
@@ -214,6 +235,7 @@ fn report(overview: Overview) -> SoundReport {
         },
         opened: None,
         page: None,
+        outline: None,
     }
 }
 

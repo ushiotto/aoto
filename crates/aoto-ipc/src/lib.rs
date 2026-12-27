@@ -75,7 +75,7 @@ pub use midi::{
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, SoundUse,
+    PresetState, SoundDepth, SoundUse,
 };
 pub use recording::{
     KeptReason, RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate,
@@ -84,7 +84,8 @@ pub use recording::{
 pub use server::{serve, serve_with, Reply, Server};
 pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
-    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip,
+    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
+    SoundSkip,
 };
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
@@ -506,6 +507,12 @@ pub enum Request {
         #[cfg_attr(feature = "ts", ts(optional))]
         after: Option<SoundCursor>,
     },
+    /// 見つけた音の、波形の絵を返す ([`SoundReport::outline`])。プロジェクトの音の [`Request::SampleOutline`] と、同じ作り方。
+    /// 取り込まなくてよく、音のファイルは読むだけ。`path` と `seen` は、`sound_search` の答えのもの: いまもそのファイルのときだけ見せる。
+    ///
+    /// 初めての音は終わりまで読むので、`sound_scan` と同じく、ほかの仕事と並んで進む仕事になる ([`View::scan`])。1 度作ったものは、
+    /// アプリの場所に控える。`sound_scan` が進んでいるあいだは、断る。
+    SoundOutline { path: PathBuf, seen: SoundSeen },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -659,7 +666,8 @@ impl Request {
             | Self::TakeList
             | Self::PresetList
             | Self::SoundFolders
-            | Self::SoundSearch { .. } => RequestClass::Check,
+            | Self::SoundSearch { .. }
+            | Self::SoundOutline { .. } => RequestClass::Check,
             Self::PresetSave { .. }
             | Self::PresetRename { .. }
             | Self::PresetDelete { .. }
@@ -1431,7 +1439,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 41;
+pub const PROTOCOL_VERSION: u32 = 42;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1820,7 +1828,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sounds: Option<Box<SoundReport>>,
-    /// 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`)。`job` とは別に、並んで進む: これが進んでいても、
+    /// 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`・`sound_outline`)。`job` とは別に、並んで進む: これが進んでいても、
     /// ほかの仕事は断られない。`job_cancel` には、いつもこの `id` を書く。どの答えにも出る。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

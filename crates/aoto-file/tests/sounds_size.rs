@@ -163,5 +163,48 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
         );
         assert!(read <= expected * 128, "音 1 つに {read} バイトを読んだ");
     }
+    outline_of_a_long_sound(&home, &folder);
     std::fs::remove_dir_all(&dir).expect("clean");
+}
+
+/// 絵を作るのに使うメモリは、音の長さによらない。時間は、2 度めと比べて書き出す。
+fn outline_of_a_long_sound(home: &SoundHome, folder: &Path) {
+    let mib = std::env::var("AOTO_OUTLINE_MIB").map_or(8, |it| it.parse().expect("a number"));
+    let path = folder.join("Long.wav");
+    std::fs::write(&path, wav(mib * 512 * 1024)).expect("wav");
+    let progress = Progress::default();
+    let task = Task {
+        files: &Disk,
+        wait: LOCK_WAIT,
+        progress: &progress,
+    };
+    home.scan(&task).expect("scan");
+    let query = Query {
+        words: "long".to_owned(),
+        ..Query::default()
+    };
+    let page = home.search(&query, &progress).expect("search").0;
+    let before = HEAP.allocated();
+    let highest = HEAP.max_allocated();
+    // ここまでの最大より多く使わないと、測れない。その差だけ、先に持っておく。
+    let ballast = vec![0_u8; highest.saturating_sub(before)];
+    let base = HEAP.allocated();
+    for _ in 0..2 {
+        let progress = Progress::default();
+        let task = Task {
+            files: &Disk,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let started = Instant::now();
+        let drawn = home.outline(&task, &path, &page.sounds[0].seen);
+        assert_eq!(drawn.expect("outline").0.points.len(), 1024);
+        let peak = HEAP.max_allocated().saturating_sub(base);
+        println!(
+            "outline of {mib} MiB: {:?}, peak {peak} bytes",
+            started.elapsed()
+        );
+        assert!(peak < 4 * MIB, "{peak}");
+    }
+    drop(ballast);
 }

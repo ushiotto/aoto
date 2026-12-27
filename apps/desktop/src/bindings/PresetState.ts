@@ -3,4 +3,4 @@
 /**
  * プリセットを使えるか。使えないものは、読み込みも、置き換えも、名前の変更も、消すのも断る。
  */
-export type PresetState = "ready" | "newer" | "unreadable" | "sound_missing";
+export type PresetState = "ready" | "newer" | "unreadable" | "sound_missing" | "sound_damaged" | "sound_unreadable";

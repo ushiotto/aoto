@@ -39,6 +39,8 @@ test("what cannot be used says why, wherever it is", () => {
   expect(why({ state: "newer", problem: "v9" })).toMatch(/aoto を更新すると.*v9/u);
   expect(why({ state: "unreadable", problem: "bad json" })).toMatch(/読めない.*bad json/u);
   expect(why({ state: "sound_missing", problem: "gone" })).toMatch(/音がライブラリにない.*gone/u);
+  expect(why({ state: "sound_damaged", problem: "wrong length" })).toMatch(/壊れている.*wrong length/u);
+  expect(why({ state: "sound_unreadable", problem: "denied" })).toMatch(/調べられない.*denied/u);
 });
 
 test("what fits comes first, in the order of the app, and only the user's own readable ones can be edited", () => {

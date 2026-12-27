@@ -34,6 +34,10 @@ function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, pa
       return `読めないので、触りません: ${problem}`;
     case "sound_missing":
       return `音がライブラリにないので、当てられません: ${problem}`;
+    case "sound_damaged":
+      return `音のファイルが壊れているので、当てられません: ${problem}`;
+    case "sound_unreadable":
+      return `音のファイルを調べられないので、当てられません: ${problem}`;
     case "ready": {
       const misfit =
         misfits.find(({ hosts }) => hosts.includes(host)) ??

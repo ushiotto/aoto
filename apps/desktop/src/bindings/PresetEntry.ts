@@ -3,6 +3,7 @@ import type { DeviceKind } from "./DeviceKind";
 import type { PresetMisfit } from "./PresetMisfit";
 import type { PresetSeen } from "./PresetSeen";
 import type { PresetState } from "./PresetState";
+import type { SoundDepth } from "./SoundDepth";
 
 /**
  * 並べたプリセット 1 つ。
@@ -28,6 +29,12 @@ devices: Array<DeviceKind>,
  * サンプラーの音の名前。
  */
 sound?: string, 
+/**
+ * 音の状態 (`ready`・`sound_damaged`) を、どこまで見て言っているか。並べるときに見るのは長さだけ (`length`) なので、`ready` でも、
+ * 中身が壊れていて、当てるときに断ることがある。`header` と `content` は、このアプリが当てるときに読んだ結果で、音のファイルが
+ * そのあと変わっていないあいだだけ。音が要らない・ない・調べられないなら、項目ごと出ない。
+ */
+sound_checked?: SoundDepth, 
 /**
  * 使えないなら、その理由。
  */

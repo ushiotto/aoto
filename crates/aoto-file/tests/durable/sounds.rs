@@ -73,7 +73,7 @@ impl Shelf {
         found.map(|(page, _)| page)
     }
 
-    fn all(&self) -> Vec<Sound> {
+    pub fn all(&self) -> Vec<Sound> {
         let query = Query {
             limit: Some(MAX_PAGE),
             ..Query::default()
@@ -495,10 +495,10 @@ fn the_sounds_of_a_folder_that_is_gone_stay_and_say_so() {
     assert_eq!(shelf.found(""), ["a.wav"]);
 }
 
-/// aoto の設定か索引か (どれも `{` で始まる)。音は `RIFF`。
+/// aoto の設定か索引 (`{` で始まる)、波形の絵の控え (`aoto-`) か。音は `RIFF`。
 fn is_ours(file: &File) -> bool {
     let mut first = [0];
-    file.read_at(&mut first, 0).is_ok() && first == *b"{"
+    file.read_at(&mut first, 0).is_ok() && matches!(first, [b'{' | b'a'])
 }
 
 /// 音のヘッダーを読む前に、何かをする。失敗したら、その読み込みの失敗。設定と索引の読み込みでは、何もしない。
@@ -927,6 +927,11 @@ fn nothing_in_the_folders_of_the_user_is_ever_opened_for_writing() {
     let sounds = shelf.all();
     assert_eq!(sounds.len(), 3);
     assert_eq!(sounds[0].shape, Ok((1, 48_000, 48)));
+    let (path, seen) = (&sounds[0].path, &sounds[0].seen);
+    for _ in 0..2 {
+        let drawn = with(&Disk, |task| shelf.home.outline(&task, path, seen));
+        assert_eq!(drawn.expect("outline").0.not_kept, None);
+    }
     let folder = AssetFolder::at(&shelf.root("project").join("song.aoto.assets")).expect("folder");
     import(&folder, &sounds[0].path, Some(&sounds[0].seen)).expect("import");
     shelf.remove(&added).expect("remove");

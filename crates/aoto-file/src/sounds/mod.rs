@@ -3,11 +3,13 @@
 //! ```text
 //! ~/Library/Application Support/dev.aoto.app/sounds.json   見るフォルダ (設定)
 //! ~/Library/Caches/dev.aoto.app/sounds.index               最後に調べ終えたときの索引 (消えてもよい)
+//! ~/Library/Caches/dev.aoto.app/outlines-<0〜f>.index      作った波形の絵の控え (消えてもよい)
 //! ```
 //!
 //! # 決まり
 //!
-//! - **利用者のフォルダは、読むだけ。** 触るのは `source` の `Source` だけで、書く・名前を変える・消す口を持たない。
+//! - **利用者のフォルダは、読むだけ。** 調べるときに触るのは `source` の `Source` だけで、書く・名前を変える・消す口を持たない。
+//!   見つけた音 1 つを開く (取り込む・波形の絵を作る) のは [`crate::assets`] の、しるしを比べてから読むだけの口。
 //! - **勝手に調べない。** 調べるのは、頼まれたときだけ ([`SoundHome::scan`])。探すとき・並べるときは、索引と設定しか読まないので、
 //!   答えないボリュームで止まらない。
 //! - **索引は、いつも 1 回の調べ終えた結果。** 途中でやめた・壊れたときは、前のものが残る。読めない索引は、ないのと同じ
@@ -22,7 +24,7 @@
 //! (`<SHA-256>.wav`)、読めないもの。読めなくなった根のフォルダ (外したディスクなど) の音は、前の索引のものを残して、そう言う。
 
 mod index;
-mod own;
+mod outlines;
 mod search;
 mod source;
 mod walk;
@@ -35,15 +37,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::assets::Task;
+use crate::assets::{still_listed, Original, Task};
 use crate::identity::Stamp;
+use crate::own::{ids_of, Check, Own, OwnError};
 use crate::{Disk, FileError, Files, Progress};
 
 use index::Root;
-use own::{Check, Own};
 use source::Source;
 
 pub use index::{IndexState, Problem};
+pub use outlines::Outline;
+pub(crate) use search::folded;
 pub use search::{Page, Query, Sound, DEFAULT_PAGE, MAX_PAGE};
 
 /// 見るフォルダの数の上限。
@@ -65,7 +69,7 @@ const SETTING_FORMAT: &str = "aoto-sounds";
 /// 音のフォルダへの頼みが通らなかった理由。どれも、何も変えていない。
 #[derive(Debug, thiserror::Error)]
 pub enum SoundError {
-    #[error("{}: the setting for the sound folders cannot be used ({problem}). Nothing was changed. Repair or remove that file", path.display())]
+    #[error("{}: the setting for the sound folders cannot be used: {problem}. Nothing was changed", path.display())]
     Setting { path: PathBuf, problem: String },
     #[error("{}: not a folder that can be listed ({problem}). Nothing was changed", path.display())]
     NotAFolder { path: PathBuf, problem: String },
@@ -97,6 +101,17 @@ pub enum SoundError {
     Cancelled,
     #[error(transparent)]
     File(#[from] FileError),
+}
+
+impl From<OwnError> for SoundError {
+    fn from(error: OwnError) -> Self {
+        match error {
+            OwnError::NotOurs { path, problem } => Self::NotOurs { path, problem },
+            OwnError::OwnPlace { path, folder } => Self::OwnPlace { path, folder },
+            OwnError::Cancelled => Self::Cancelled,
+            OwnError::File(error) => Self::File(error),
+        }
+    }
 }
 
 /// 並べた音のしるし: どの場所の、どのファイルの、いつの中身か。比べるだけのもの。
@@ -285,11 +300,12 @@ impl SoundHome {
     }
 
     fn listed<F: Files>(&self, files: &F) -> Result<Vec<PathBuf>, SoundError> {
-        let wrong = |problem: String| SoundError::Setting {
+        let unusable = |problem: String| SoundError::Setting {
             path: self.setting.path(),
             problem,
         };
-        let Some((file, _)) = self.setting.find().map_err(wrong)? else {
+        let wrong = |problem: String| unusable(crate::setting::to_mend(&problem));
+        let Some((file, _)) = self.setting.find().map_err(unusable)? else {
             return Ok(Vec::new());
         };
         let text = crate::setting::read_short(files, file, crate::setting::MAX_SETTING_BYTES);
@@ -361,7 +377,7 @@ impl SoundHome {
                 return Err(SoundError::TooMany);
             }
             folders.push(found.clone());
-            self.index.keep_out(folders, Check::Every)
+            Ok(self.index.keep_out(folders, Check::Every)?)
         })?;
         Ok((found, overview))
     }
@@ -438,7 +454,7 @@ impl SoundHome {
         let before = before.ok();
         let walk::Scanned { encoded, read } = walk::scan(task, &folders, before.as_deref())?;
         // フォルダを見るのは、排他の前に 1 度だけ。答えないフォルダを、排他したまま待つと、外すこともできなくなる。
-        let ids = own::ids_of(&folders);
+        let ids = ids_of(&folders);
         let outside = Check::Known(&ids);
         // 排他は、いつもこの順。設定も押さえるのは、比べてから置き換えるまでに、フォルダが変わらないように。
         let _setting = self.setting.claim(task, &folders, outside)?;
@@ -460,8 +476,8 @@ impl SoundHome {
         } else {
             match index.replace(task, &encoded.bytes) {
                 // 電源が切れて前の索引に戻っても、困らない。
-                Ok(()) | Err(SoundError::File(FileError::NotDurable { .. })) => {}
-                Err(error) => return Err(error),
+                Ok(()) | Err(OwnError::File(FileError::NotDurable { .. })) => {}
+                Err(error) => return Err(error.into()),
             }
         }
         let state = IndexState::Ready(encoded.sounds);
@@ -495,6 +511,30 @@ impl SoundHome {
         let (_, opened) = self.open_index(&Disk);
         let page = ready.page(opened.as_deref().ok(), &folders, progress)?;
         Ok((page, overview(&folders, &opened)))
+    }
+
+    /// 見つけた音 `path` の、波形の絵。`seen` は、並べたときのしるし: いまもそのファイルのときだけ、見せる。
+    /// 初めてなら、音を終わりまで読むので、長くかかりうる。作ったものは控える ([`outlines`])。
+    ///
+    /// # Errors
+    ///
+    /// 音がない・変わった・手元にない・読めないとき、設定が読めないとき、やめると言われたとき。
+    pub fn outline<F: Files>(
+        &self,
+        task: &Task<'_, F>,
+        path: &Path,
+        seen: &Token,
+    ) -> Result<(Outline, Overview), SoundError> {
+        let folders = self.listed(&task.files)?;
+        let sound = Original::listed(path, seen)?;
+        let outline = outlines::outline(task, &sound, seen, &self.index, &folders)?;
+        // 控えから出したときも、控えているあいだに変わったときも: 見せるのは、いまもそのファイルのときだけ。
+        still_listed(path, seen)?;
+        if !task.progress.commit() {
+            return Err(SoundError::Cancelled);
+        }
+        let (_, opened) = self.open_index(&task.files);
+        Ok((outline, overview(&folders, &opened)))
     }
 
     /// 索引を開く。使えなければ、その状態。いまあるファイルの見た目も返す。

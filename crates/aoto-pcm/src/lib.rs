@@ -12,20 +12,16 @@
 //! 置き場そのものを捨てるとき (アプリの終わり) に、まだ借りられている音は、解放せずに置いていく ([`Shelf`] の `Drop`)。
 
 mod onsets;
+mod outline;
 mod shelf;
 
+pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
 
 use aoto_core::SampleRate;
 
 /// 音の前後に置く、無音のフレーム数。補間が端の外を読むとき、場合分けをせずに 0 を読めるようにする。
 pub const PAD_FRAMES: usize = 192;
-
-/// 波形の絵 ([`Pcm::outline`]) の点の数の上限。どれだけ長い音でも、これより細かくはしない。
-pub const OUTLINE_POINTS: usize = 1024;
-
-/// 波形の絵の値で、フルスケール (1.0) にあたる数。
-pub const OUTLINE_UNIT: i16 = 1000;
 
 /// 読み込んだ音 1 つ (32-bit float、チャンネルごとの列、もとのファイルのレートのまま)。
 pub struct Pcm {
@@ -71,6 +67,33 @@ pub struct Loader {
     frames: usize,
     rate: SampleRate,
     broken: u64,
+    outliner: Outliner,
+}
+
+/// 1 度にきれいにするサンプルの数。偶数なので、ステレオの 1 フレームを分けない。
+const BATCH: usize = 1024;
+
+/// チャンネル交互の `samples` を、鳴らせる値にして、ひとかたまりずつ `each` に渡す。
+///
+/// 数でない値 (NaN) と無限大は 0 にして、`broken` に数える: 1 つでも混ざると、あとのエフェクトの状態が壊れる。
+pub(crate) fn in_batches(samples: &[f64], broken: &mut u64, mut each: impl FnMut(&[f32])) {
+    let mut batch = [0.0; BATCH];
+    for samples in samples.chunks(BATCH) {
+        for (clean, sample) in batch.iter_mut().zip(samples) {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "32-bit float に丸める。入らない大きさは無限大になり、次の行で 0 になる"
+            )]
+            let sample = *sample as f32;
+            *clean = if sample.is_finite() {
+                sample
+            } else {
+                *broken += 1;
+                0.0
+            };
+        }
+        each(batch.get(..samples.len()).unwrap_or_default());
+    }
 }
 
 impl Loader {
@@ -97,42 +120,36 @@ impl Loader {
             frames,
             rate,
             broken: 0,
+            outliner: Outliner::new(frames as u64, channels)?,
         })
     }
 
     /// チャンネル交互の `samples` を足す。決めた長さを超えるぶんは、捨てる。
     ///
-    /// 数でない値 (NaN) と無限大は 0 にして、数える ([`Pcm::broken_samples`]): 1 つでも混ざると、あとのエフェクトの状態が壊れる。
+    /// 数でない値 (NaN) と無限大は 0 にして、数える ([`Pcm::broken_samples`])。
     pub fn push(&mut self, samples: &[f64]) {
-        let end = PAD_FRAMES + self.frames;
-        let broken = &mut self.broken;
-        let mut clean = |sample: f64| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "32-bit float に丸める。入らない大きさは無限大になり、次の行で 0 になる"
-            )]
-            let sample = sample as f32;
-            if sample.is_finite() {
-                sample
-            } else {
-                *broken += 1;
-                0.0
-            }
-        };
-        let left = &mut self.left;
-        match &mut self.right {
-            None => {
-                let room = end.saturating_sub(left.len());
-                left.extend(samples.iter().take(room).map(|sample| clean(*sample)));
-            }
-            Some(right) => {
-                let room = end.saturating_sub(left.len());
-                for [l, r] in samples.as_chunks::<2>().0.iter().take(room) {
-                    left.push(clean(*l));
-                    right.push(clean(*r));
+        let Self {
+            left,
+            right,
+            broken,
+            outliner,
+            ..
+        } = self;
+        let channels = if right.is_some() { 2 } else { 1 };
+        let room = (PAD_FRAMES + self.frames).saturating_sub(left.len());
+        let taken = room.min(samples.len() / channels) * channels;
+        let samples = samples.get(..taken).unwrap_or_default();
+        in_batches(samples, broken, |samples| {
+            outliner.push_clean(samples);
+            match right {
+                None => left.extend(samples),
+                Some(right) => {
+                    let frames = samples.as_chunks::<2>().0;
+                    left.extend(frames.iter().map(|[l, _]| l));
+                    right.extend(frames.iter().map(|[_, r]| r));
                 }
             }
-        }
+        });
     }
 
     /// 音を仕上げる。決めた長さに足りなければ `None`。
@@ -144,6 +161,7 @@ impl Loader {
             frames,
             rate,
             broken,
+            outliner,
         } = self;
         if left.len() != PAD_FRAMES + frames || frames == 0 {
             return None;
@@ -154,7 +172,7 @@ impl Loader {
         }
         Some(Pcm {
             onsets: onsets::find(&left, right.as_deref(), frames, rate),
-            outline: outline(&left, right.as_deref(), frames),
+            outline: outliner.finish()?,
             left,
             right,
             frames,
@@ -223,39 +241,11 @@ impl Pcm {
     /// 波形の絵: 長さを等分した区間 (多くても [`OUTLINE_POINTS`] 個) ごとの、最小と最大 (左右を合わせて)。
     ///
     /// 値は、フルスケール (1.0) を [`OUTLINE_UNIT`] とする整数で、外側へ丸めてある (0 でない音は、0 に見えない)。
-    /// 仕上げるとき ([`Loader::finish`]) に 1 度だけ作ったもので、尋ねるたびに音を読み直さない。
+    /// 読み込みながら 1 度だけ作ったもの ([`Outliner`]) で、尋ねるたびに音を読み直さない。
     #[must_use]
     pub fn outline(&self) -> &[[i16; 2]] {
         &self.outline
     }
-}
-
-/// 左右の列 (前後の無音つき) から、[`Pcm::outline`] を作る。
-fn outline(left: &[f32], right: Option<&[f32]>, frames: usize) -> Vec<[i16; 2]> {
-    let points = OUTLINE_POINTS.min(frames);
-    let edge = |point: usize| {
-        let whole = point as u128 * frames as u128 / points.max(1) as u128;
-        PAD_FRAMES + usize::try_from(whole).unwrap_or(frames)
-    };
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "i16 に収めてから替える (`as` は、はみ出した値を端に寄せる)"
-    )]
-    let rounded = |value: f32| value as i16;
-    let unit = f32::from(OUTLINE_UNIT);
-    (0..points)
-        .map(|point| {
-            let range = edge(point)..edge(point + 1);
-            let columns = [Some(left), right].into_iter().flatten();
-            let samples = columns.filter_map(|column| column.get(range.clone()));
-            let [low, high] = samples
-                .flatten()
-                .fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], x| {
-                    [low.min(*x), high.max(*x)]
-                });
-            [rounded((low * unit).floor()), rounded((high * unit).ceil())]
-        })
-        .collect()
 }
 
 #[cfg(test)]

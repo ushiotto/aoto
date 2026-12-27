@@ -185,7 +185,9 @@ enum PresetAction {
         overwrite: Option<PresetSeen>,
     },
     /// ライブラリのプリセットと、aoto に入っているプリセット (factory: で始まる) を "presets" に並べる: 名前、使えるか ("state")、
-    /// 入っているデバイス。壊れたもの・新しい aoto のものも、そういうものとして並ぶ
+    /// 入っているデバイス。壊れたもの・新しい aoto のものも、そういうものとして並ぶ。音は、あるかと長さだけを見る ("`sound_checked`" が
+    /// "length"): "ready" でも、中身が壊れていれば、当てるときに断る。--live なら、当てたときに読んで分かったこと
+    /// ("content" は終わりまで、"header" はヘッダーが使えず、そこまで) を、音のファイルが変わるまで覚えている
     PresetList,
     /// プリセットを当てる (Undo 1 回で戻る)。チェーンのプリセットは、チェーンを置き換える (音源のあるものは、音源のあるトラックにだけ)。
     /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
@@ -280,6 +282,17 @@ enum SoundAction {
         /// 前のページの "next"
         #[arg(long, value_name = "NEXT", allow_hyphen_values = true)]
         after: Option<SoundCursor>,
+    },
+    /// 見つけた音の、波形の絵を "sounds" の "outline" に出す: "points" に、長さを等分した区間ごとの [最小, 最大] (フルスケールが 1000)。
+    /// 取り込まなくてよく、音のファイルは読むだけ。初めての音は終わりまで読み、作った絵はアプリの場所に控える (控えられなければ
+    /// "`not_kept`" に理由)。--live では sound-scan と同じ列で進むので、調べているあいだは断る
+    #[command(name = "sound-outline")]
+    Outline {
+        /// 音 (sound-search の "path")
+        path: PathBuf,
+        /// その音のしるし (sound-search の "seen")。いまのファイルが違えば、断る
+        #[arg(long, value_name = "SEEN")]
+        seen: SoundSeen,
     },
 }
 
@@ -985,6 +998,10 @@ impl SoundAction {
                 limit: *limit,
                 after: after.clone(),
             },
+            Self::Outline { path, seen } => Request::SoundOutline {
+                path: absolute(path)?,
+                seen: seen.clone(),
+            },
         })
     }
 }
@@ -1346,7 +1363,8 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SoundFolderAdd { .. }
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
-        | Request::SoundSearch { .. } => request,
+        | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. } => request,
     })
 }
 
