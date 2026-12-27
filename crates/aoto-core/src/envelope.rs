@@ -27,6 +27,7 @@ use crate::ids::{
     ClipId, ClipRef, DeviceId, DeviceRef, Host, InvalidSelector, Raw, TrackId, TrackRef,
 };
 use crate::mixer::MixParam;
+use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Track, MAX_CLIP_BEATS};
 use crate::time::{Beats, MIN_CLIP_LOOP};
@@ -148,8 +149,8 @@ pub struct DroppedEnvelope {
     pub target: Automated,
 }
 
-/// いま、エンベロープが動かしている値 1 つ。つまみの値 (`stored`) は、そのあいだ聞こえない: 手で動かしても、クリップが
-/// 止まるか替わるまで、エンベロープが勝つ。
+/// いま、エンベロープが動かしている値 1 つ。つまみの値 (`stored`) は、そのあいだ聞こえない。手で動かすと、つまみの値が鳴り、
+/// ここから外れて、上書き ([`crate::Override`]) になる。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DrivenValue {
     pub track: TrackId,
@@ -158,10 +159,12 @@ pub struct DrivenValue {
     pub stored: ParamValue,
 }
 
-/// 鳴っているクリップ `playing` (トラックとクリップ) のエンベロープが、いま動かしている値。
+/// 鳴っているクリップ `playing` (トラックとクリップ) のエンベロープが、いま動かしている値。手で上書きしたもの
+/// (`overrides`) は、入らない。
 pub fn driven_values(
     project: &Project,
     playing: impl IntoIterator<Item = (TrackId, ClipId)>,
+    overrides: &[Override],
 ) -> Vec<DrivenValue> {
     let mut driven = Vec::new();
     for (track_id, clip_id) in playing {
@@ -171,6 +174,10 @@ pub fn driven_values(
         let Some(clip) = clip else { continue };
         let sounding = clip.envelopes.iter();
         for envelope in sounding.filter(|own| own.sounds_in(clip.length_beats)) {
+            let by_hand = |own: &Override| (own.track, own.target) == (track_id, envelope.target);
+            if overrides.iter().any(by_hand) {
+                continue;
+            }
             if let Some(stored) = track.stored(envelope.target) {
                 driven.push(DrivenValue {
                     track: track_id,

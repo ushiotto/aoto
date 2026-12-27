@@ -4,7 +4,8 @@
 //! テンポとループの範囲で先を求めて描く (`apps/desktop/src/logic/playhead.ts`)。
 
 use aoto_core::{
-    BarBeatTick, Beats, ClipId, LaunchReport, Project, Runtime, SlotPhase, SlotState, TrackId,
+    BarBeatTick, Beats, ClipId, LaunchReport, Override, Project, Runtime, SlotPhase, SlotState,
+    TrackId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,11 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SlotState>>", optional))]
     pub slots: Vec<SlotState>,
+    /// 手で上書きした値。鳴っているクリップにエンベロープがあっても、いまは、つまみの値が鳴っている。`envelope-resume` か、
+    /// そのトラックの次の起動で終わる。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Override>>", optional))]
+    pub overrides: Vec<Override>,
 }
 
 /// 再生位置の訂正。変更が音声スレッドに当たったあとで、画面に 1 度だけ届く (イベント `playhead_moved`)。
@@ -87,6 +93,7 @@ impl Playhead {
         at_ms: None,
         pending: false,
         slots: Vec::new(),
+        overrides: Vec::new(),
     };
 
     /// いま音を出しているクリップと、そのトラック。起動を待っているだけのものは入らず、止まるのを待っているものは入る。曲が
@@ -117,6 +124,7 @@ impl Playhead {
         let launches = heard.as_ref().map_or(&untouched, |heard| &heard.launches);
         Self {
             slots: runtime.slots(project, launches, position),
+            overrides: runtime.overrides_as_of(launches),
             beats: position.to_f64(),
             position: BarBeatTick::of(position, project.transport.time_signature),
             rolling,

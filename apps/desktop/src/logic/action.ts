@@ -13,11 +13,11 @@ type ById<R> = [Exclude<R, number>] extends [never] ? R : Exclude<R, number>;
 type TargetField =
   "track" | "scene" | "note" | "device" | "to" | "group" | "asset" | "mapping" | "source" | "to_track" | "to_scene";
 
-/** MIDI の割り当ての先は、中に対象の項目を持つ。 */
+/** MIDI の割り当ての先と、エンベロープに戻すものは、中に対象の項目を持つ。 */
 type Addressed<C> = {
-  [K in keyof C]: K extends TargetField ? ById<C[K]> : K extends "target" ? AddressedEach<C[K]> : C[K];
+  [K in keyof C]: K extends TargetField ? ById<C[K]> : K extends "target" | "scope" ? AddressedEach<C[K]> : C[K];
 };
-type AddressedEach<C> = C extends unknown ? { [K in keyof C]: K extends TargetField ? ById<C[K]> : C[K] } : never;
+type AddressedEach<C> = C extends unknown ? Addressed<C> : never;
 
 /**
  * 画面が組み立ててよい Command。生成された `Command` と同じ形で、対象を番号で指す書き方だけがない:

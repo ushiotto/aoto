@@ -3,7 +3,7 @@ import { slotState, playhead } from "../test/fixtures";
 import { at, CUTOFF, drawn, PAN, SEND } from "../test/laneFixtures";
 import { DRIVEN_CASES, DRIVEN_PROJECT } from "../../visual/scripts/driven";
 import type { SlotPhase } from "../types";
-import { drivenNames, markOf } from "./driven";
+import { drives, markOf, type Drive } from "./driven";
 import { pointingAt } from "./lane";
 import { targetText } from "./mapWords";
 
@@ -14,7 +14,7 @@ const project = drawn([
   { target: PAN, points: [at(4, 1)] },
 ]);
 const names = (phase: SlotPhase, rolling = true, clip = 50) =>
-  Array.from(drivenNames({ project, playhead: playhead({ rolling, slots: [slotState(10, clip, phase)] }) }));
+  Array.from(drives({ project, playhead: playhead({ rolling, slots: [slotState(10, clip, phase)] }) }).keys());
 
 test("the envelopes of a sounding clip drive their targets", () => {
   expect(names("playing")).toEqual(["device_param/id:10/id:1004/cutoff_hz", "send_level/id:10/id:20"]);
@@ -24,25 +24,41 @@ test("a clip that only waits, a stopped transport and another clip drive nothing
   expect(names("queued")).toEqual([]);
   expect(names("playing", false)).toEqual([]);
   expect(names("playing", true, 99)).toEqual([]);
-  expect(
-    Array.from(drivenNames({ project: { ...project, tracks: [] }, playhead: playhead({ rolling: true }) })),
-  ).toEqual([]);
+  expect(Array.from(drives({ project: { ...project, tracks: [] }, playhead: playhead({ rolling: true }) }))).toEqual(
+    [],
+  );
 });
 
 test("the screen and the core name the same targets, in every phase", () => {
   expect(new Set(DRIVEN_CASES.map(({ driven }) => driven.length)).size).toBeGreaterThan(2);
   for (const { playhead: now, driven } of DRIVEN_CASES) {
     const expected = driven.map(({ track, target }) => targetText({ ...pointingAt(target), track: { id: track } }));
-    expect(drivenNames({ project: DRIVEN_PROJECT, playhead: now })).toEqual(new Set(expected));
+    const shown = Array.from(drives({ project: DRIVEN_PROJECT, playhead: now })).filter(([, own]) => own === "driven");
+    expect(new Set(shown.map(([name]) => name))).toEqual(new Set(expected));
   }
 });
 
-test("the mark says why, and an unmarked part stays as it was", () => {
-  expect(markOf(true).say("800 Hz")).toMatch(/^800 Hz。いまはエンベロープ/u);
-  expect(markOf(true).classOf("dial-value")).toBe("dial-value driven");
-  expect([markOf(false).say("800 Hz"), markOf(false).note, markOf(false).classOf("")]).toEqual([
-    "800 Hz",
-    undefined,
-    undefined,
+test("a value taken over by hand is marked as such, and stays so where no line is", () => {
+  const overrides = [
+    { track: 10, target: CUTOFF, launch: 1 },
+    { track: 10, target: PAN, launch: 1 },
+  ];
+  const now = playhead({ rolling: true, slots: [slotState(10, 50, "playing")], overrides });
+  expect(Array.from(drives({ project, playhead: now }))).toEqual([
+    ["device_param/id:10/id:1004/cutoff_hz", "by_hand"],
+    ["send_level/id:10/id:20", "driven"],
+    ["track_mix/id:10/pan", "by_hand"],
   ]);
+});
+
+/** 線も上書きもない部品の印。 */
+const UNMARKED = markOf(new Map<string, Drive>().get("none"));
+
+test("the mark says why, and an unmarked part stays as it was", () => {
+  expect(markOf("driven").say("800 Hz")).toMatch(/^800 Hz。いまはエンベロープ/u);
+  expect(markOf("driven").classOf("dial-value")).toBe("dial-value driven");
+  expect([UNMARKED.say("800 Hz"), UNMARKED.note, UNMARKED.classOf("")]).toEqual(["800 Hz", undefined, undefined]);
+  expect(markOf("by_hand").say("800 Hz")).toMatch(/^800 Hz。エンベロープを手で上書き/u);
+  expect(markOf("by_hand").classOf("dial-value")).toBe("dial-value by-hand");
+  expect([markOf("by_hand"), markOf("driven")].map(({ byHand }) => byHand)).toEqual([true, false]);
 });

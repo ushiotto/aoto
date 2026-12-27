@@ -168,12 +168,12 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 点を選んで押す | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | 点を選んで押す | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 点を選んで押す | `envelope_remove_point` |
@@ -182,6 +182,8 @@
 | (ウィンドウ全体) | (キー) | `⇧⌘→` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⇧⌘←` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘A` | エンベロープの点を選んで押す | — (画面の中だけ) |
+| Workspace › Transport › PunchControls › ClickControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale をバイパスする` | クリック | `device_set_bypass` |

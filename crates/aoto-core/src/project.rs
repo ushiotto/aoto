@@ -2184,6 +2184,7 @@ impl Project {
             | Command::TransportToggle
             | Command::TransportSeek { .. }
             | Command::FollowSetSeed { .. }
+            | Command::EnvelopeResume { .. }
             | Command::Undo
             | Command::Redo => Ok(Vec::new()),
         }
