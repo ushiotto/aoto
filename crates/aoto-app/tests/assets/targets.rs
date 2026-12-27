@@ -248,6 +248,72 @@ fn a_target_that_goes_away_meanwhile_ends_the_import() {
     }
 }
 
+/// 編集と、そのあとでも音が入るか。
+type Edit<'a> = (&'a dyn Fn(&mut App), bool);
+
+/// 写しているあいだに、そのトラックの音か音源を選んだら、あとから選んだほうが残る。つまみを動かしただけなら、入る。
+#[test]
+fn what_was_chosen_for_the_sampler_meanwhile_wins() {
+    let set = |param, value| {
+        move |app: &mut App| {
+            let device = app.view().project.tracks[1].source().expect("it").id;
+            let command = Command::DeviceSetParam {
+                track: 2.into(),
+                device: device.into(),
+                param,
+                value,
+            };
+            run(app, &dispatch(command));
+        }
+    };
+    let pick = |app: &mut App| {
+        let command = Command::TrackSetSample {
+            track: 2.into(),
+            asset: 2.into(),
+        };
+        run(app, &dispatch(command));
+    };
+    let clear = |app: &mut App| {
+        run(
+            app,
+            &dispatch(Command::TrackClearSample { track: 2.into() }),
+        );
+    };
+    let instrument = set(
+        ParamId::Instrument,
+        ParamValue::Instrument(Instrument::Sampler),
+    );
+    let knob = set(ParamId::SmpDecayMs, ParamValue::Number(99.0));
+    let edits: [Edit; 4] = [
+        (&pick, false),
+        (&clear, false),
+        (&instrument, false),
+        (&knob, true),
+    ];
+    for (at, (edit, lands)) in edits.into_iter().enumerate() {
+        for prepared in [false, true] {
+            let mut scene = scene(SAMPLER);
+            let files = scene.workspace.wavs(FOLDER);
+            let (_, work) = scene.begin();
+            let mut work = Some(work);
+            let mut prepare = || work.take().expect("once").run();
+            let ready = prepared.then(&mut prepare);
+            edit(&mut scene.app);
+            let before = scene.app.view();
+            let finished = scene.app.execute(ready.unwrap_or_else(prepare));
+            let after = scene.app.view();
+            if lands {
+                landed(SAMPLER, &before.project, &finished.expect("landed").project);
+            } else {
+                assert_eq!(why(finished), Stopped::SamplerChanged, "{at}");
+                assert_eq!(after.project, before.project, "{at}");
+                assert_eq!(after.revision, before.revision);
+                assert_eq!(scene.workspace.wavs(FOLDER), files, "{at}");
+            }
+        }
+    }
+}
+
 /// ほかの編集で番号がずれても、頼んだトラックと、足したばかりのトラックに入る。
 #[test]
 fn a_target_is_found_after_the_numbers_changed() {

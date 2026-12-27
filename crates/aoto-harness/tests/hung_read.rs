@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Read, ReadDone, Reader, SoundHome, STUCK_AFTER};
+use aoto_app::{App, Error, Read, ReadDone, Reader, SoundHome, STUCK_AFTER};
 use aoto_core::Session;
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
@@ -26,21 +26,39 @@ const TICK: Duration = Duration::from_millis(50);
 /// テストが、待ってはいけないものを待っているとみなすまで。
 const DEADLINE: Duration = Duration::from_secs(120);
 
-/// 名前が [`THREAD`] のスレッドが音を読むたびに、`go` に 1 つ届くまで止めるディスク。
+/// 止めるところ。
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    /// 音を読むたびに。
+    Sound,
+    /// 絵の控えの名前を付け替えるとき。
+    Rename,
+}
+
+/// 名前が [`THREAD`] のスレッドを、`at` で、`go` に 1 つ届くまで止めるディスク。
 #[derive(Clone)]
 struct Drip {
+    at: At,
     arrived: Sender<()>,
     go: Arc<Mutex<Receiver<()>>>,
+}
+
+impl Drip {
+    fn stop(&self) {
+        if std::thread::current().name() == Some(THREAD) {
+            let _ = self.arrived.send(());
+            // 口が閉じたら、もう止まらない。
+            let _ = self.go.lock().expect("lock").recv();
+        }
+    }
 }
 
 impl Files for Drip {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut head = [0; 4];
         let sound = file.read_at(&mut head, 0).is_ok() && head == *b"RIFF";
-        if sound && std::thread::current().name() == Some(THREAD) {
-            let _ = self.arrived.send(());
-            // 口が閉じたら、もう止まらない。
-            let _ = self.go.lock().expect("lock").recv();
+        if sound && self.at == At::Sound {
+            self.stop();
         }
         Disk.read(file, buffer)
     }
@@ -54,6 +72,9 @@ impl Files for Drip {
         Disk.sync(file)
     }
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        if self.at == At::Rename && to.to_string_lossy().starts_with("outlines-") {
+            self.stop();
+        }
         Disk.rename(dir, from, to, replace)
     }
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
@@ -75,7 +96,7 @@ impl Reader for Reads {
     }
 }
 
-/// 音を読むスレッドが、最初の読み込みで止まっているアプリ。
+/// 音を読むスレッドが、最初に止めるところで止まっているアプリ。
 struct Hung {
     app: App,
     dir: PathBuf,
@@ -90,14 +111,19 @@ struct Hung {
 
 impl Hung {
     fn new(name: &str) -> Self {
+        Self::at(name, At::Sound, &wav(600_000))
+    }
+
+    fn at(name: &str, at: At, sound: &[u8]) -> Self {
         let dir = std::env::temp_dir().join(format!("aoto-hung-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Samples")).expect("dir");
         let dir = std::fs::canonicalize(dir).expect("real");
-        std::fs::write(dir.join("Samples/Long.wav"), wav(600_000)).expect("wav");
+        std::fs::write(dir.join("Samples/Long.wav"), sound).expect("wav");
         let (arrive, arrived) = channel();
         let (go, may_go) = channel();
         let disk = Drip {
+            at,
             arrived: arrive,
             go: Arc::new(Mutex::new(may_go)),
         };
@@ -185,6 +211,22 @@ fn wav(bytes: u32) -> Vec<u8> {
     out
 }
 
+/// `wav` の音の前に、読み飛ばすチャンクを `count` 個はさむ。
+fn with_chunks(count: u32, wav: &[u8]) -> Vec<u8> {
+    const BODY: u32 = 200;
+    let (head, sound) = wav.split_at(36);
+    let mut out = head.to_vec();
+    let bytes = u32::try_from(wav.len()).expect("short") - 8 + count * (8 + BODY);
+    out[4..8].copy_from_slice(&bytes.to_le_bytes());
+    for _ in 0..count {
+        out.extend(b"LIST");
+        out.extend(BODY.to_le_bytes());
+        out.resize(out.len() + BODY as usize, 0);
+    }
+    out.extend(sound);
+    out
+}
+
 fn run(app: &mut App, request: &Request) -> View {
     app.execute(request)
         .unwrap_or_else(|error| panic!("{request:?}: {error}"))
@@ -233,7 +275,7 @@ fn everything_else_goes_on_while_a_read_hangs() {
             assert_eq!(view.read.map(|it| it.id), Some(hung.job));
         }
         assert_eq!(
-            hung.wait(STUCK_AFTER),
+            hung.wait(STUCK_AFTER + TICK),
             [(hung.job, FailureKind::NotAnswering)]
         );
         let ask = hung.ask.clone();
@@ -243,6 +285,10 @@ fn everything_else_goes_on_while_a_read_hangs() {
         let done = hung.answers();
         // もう答えた読み込みは、ディスクが答えても、続きを読まない。
         assert_eq!(hung.arrived.try_iter().count(), 0);
+        // 何かが届いただけでは、また頼めない: スレッドは、まだ返っていない。
+        assert_eq!(hung.wait(TICK), []);
+        let error = hung.app.execute(&ask).expect_err("not back yet");
+        assert_eq!(aoto_app::refusal(&error).kind, FailureKind::NotAnswering);
         hung.app.execute(done).expect_err("already answered");
         run(&mut hung.app, &ask);
         let read = hung.reads.try_recv().expect("the lane is free");
@@ -266,14 +312,39 @@ fn the_app_quits_while_a_read_hangs() {
     });
 }
 
-/// 少しずつでも届いているなら、合わせて何分かかっても、終わりまで読む。
+/// 控えを書く瞬間を過ぎていたら、やめたとは言わない。代わる・終えるは、それでも、すぐに答える。
+#[test]
+fn a_read_that_is_being_kept_is_not_said_to_be_cancelled() {
+    in_time(|| {
+        let mut hung = Hung::at("keeping", At::Rename, &wav(600));
+        let cancel = Request::JobCancel {
+            job: Some(hung.job),
+        };
+        let error = hung.app.execute(&cancel).expect_err("too late");
+        assert!(matches!(error, Error::TooLateToCancel { job } if job == hung.job));
+        assert_eq!(hung.app.read().map(|it| it.id), Some(hung.job));
+        assert_eq!(hung.wait(TICK), []);
+        let done = hung.answers();
+        let view = hung.app.execute(done).expect("drawn");
+        assert!(view.sounds.expect("sounds").outline.is_some());
+
+        let mut hung = Hung::at("replaced", At::Rename, &wav(600));
+        let ask = hung.ask.clone();
+        let next = run(&mut hung.app, &ask).started.expect("a job");
+        assert_eq!(hung.wait(TICK), [(hung.job, FailureKind::Replaced)]);
+        assert_eq!(hung.app.read().map(|it| it.id), Some(next));
+    });
+}
+
+/// 少しずつでも届いているなら、合わせて何分かかっても、終わりまで読む。ヘッダーの中でも。
 #[test]
 fn a_slow_disk_is_not_taken_for_one_that_does_not_answer() {
     in_time(|| {
-        let mut hung = Hung::new("slow");
+        let mut hung = Hung::at("slow", At::Sound, &with_chunks(40, &wav(600_000)));
         let slow = STUCK_AFTER / 2;
-        let mut waited = Duration::ZERO;
+        let (mut waited, mut reads) = (Duration::ZERO, 0);
         loop {
+            reads += 1;
             assert_eq!(hung.wait(slow), []);
             waited += slow;
             let _ = hung.go.as_ref().expect("open").send(());
@@ -282,6 +353,7 @@ fn a_slow_disk_is_not_taken_for_one_that_does_not_answer() {
             while hung.arrived.recv_timeout(Duration::from_millis(1)).is_err() {
                 if thread.is_finished() {
                     assert!(waited > STUCK_AFTER, "{waited:?}");
+                    assert!(reads > 40, "ヘッダーを読むあいだを、見ていない: {reads}");
                     let done = hung.answers();
                     hung.app.execute(done).expect("drawn");
                     return;

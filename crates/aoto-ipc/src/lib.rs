@@ -927,8 +927,8 @@ impl Answer {
     /// `result_of` を残す (残りの項目は、結果のころの文書のものではない)。
     #[must_use]
     pub fn of_finished_job(mut self) -> Self {
-        self.job = None;
         // 並んで進んでいるものは、残す。
+        self.job.take_if(|job| job.state == JobState::Done);
         for beside in [&mut self.files.scan, &mut self.files.read] {
             beside.take_if(|job| job.state == JobState::Done);
         }

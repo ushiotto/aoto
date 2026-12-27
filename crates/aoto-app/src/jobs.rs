@@ -425,6 +425,10 @@ pub enum Stopped {
     SlotLost,
     #[error("the track it was for was removed, so nothing was added")]
     TrackLost,
+    #[error(
+        "another sound or instrument was chosen for its track meanwhile, so nothing was added"
+    )]
+    SamplerChanged,
     #[error("the scene it was for was removed, so nothing was added")]
     SceneLost,
     #[error("there is no room for another track any more, so nothing was added")]
@@ -514,10 +518,14 @@ impl Jobs {
         }
     }
 
-    pub(crate) fn take_name(&mut self) -> JobId {
-        let id = self.next;
+    /// 次の仕事の名前。始まったら [`Jobs::named`] を呼ぶまで、同じものを返す。
+    pub(crate) const fn name(&self) -> JobId {
+        self.next
+    }
+
+    /// 仕事 `id` が始まった。渡せなかった仕事には呼ばないので、始まらなかったものは番号を使わない。
+    pub(crate) fn named(&mut self, id: JobId) {
         self.next = id.next();
-        id
     }
 
     /// 仕事の結果を覚える。音を読む仕事は、一覧の中を動くだけで次々に終わるので、別に数える: ほかの仕事の結果を押し出さない。

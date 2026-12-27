@@ -11,8 +11,11 @@
 //! # 答えないディスク
 //!
 //! 止まった読み込みは、やめる合図も見られない。だから、答えはスレッドが返るのを待たない: 代わられた・やめたは、すぐに答える。
-//! [`STUCK_AFTER`] のあいだ 1 バイトも進まなければ、[`Error::NotAnswering`] と答え、そのスレッドが返るまで、次の頼みも同じ理由で
+//! 答えないと分かれば ([`crate::answering`])、[`Error::NotAnswering`] と答え、そのスレッドが返るまで、次の頼みも同じ理由で
 //! すぐに断る。もう 1 本のスレッドは起こさない: それも止まりうるので、きりがない。
+//!
+//! 名指しで「やめる」と言われたときだけは、控えを書く瞬間を過ぎていたら断る ([`Error::TooLateToCancel`]): やめたと言ったあとに、
+//! 書いたものが現れないように。代わる・終えるは、何も書かないとは言わないので、いつでもすぐに答える。
 //!
 //! # 文書とは関わらない
 //!
@@ -22,6 +25,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,16 +34,11 @@ use aoto_file::sounds::SoundHome;
 use aoto_file::Progress;
 use aoto_ipc::{Job, JobId, JobKind, JobState, Request, SoundReport, SoundSeen, View};
 
+use crate::answering::{heard, Answering};
 use crate::jobs::{shown, Disk, Stopped};
 use crate::{looked, sounds, App, AssetWork, Begun, Error};
 
-/// 1 バイトも進まないまま、これだけたったら、ディスクが答えないとみなす。
-pub const STUCK_AFTER: Duration = Duration::from_secs(5);
-
-/// 1 度の見回りで進める時間の上限。見回りのほうが遅れたぶんを、ディスクのせいにしない。
-const LONGEST_STEP: Duration = Duration::from_millis(500);
-
-/// 控えのファイルを、ほかの aoto が書き終えるのを待つ時間。[`STUCK_AFTER`] より短く: 待っているだけのものを、止まったとみなさない。
+/// 控えのファイルを、ほかの aoto が書き終えるのを待つ時間。[`crate::STUCK_AFTER`] より短く: 待っているだけのものを、止まったとみなさない。
 const KEEP_WAIT: Duration = Duration::from_secs(1);
 
 /// 音を読む仕事を進める先。アプリ本体が、ほかの仕事とは別のスレッドを 1 つ持ってつなぐ ([`App::with_reader`])。
@@ -60,6 +59,8 @@ pub trait Reader: Send {
 pub struct Read {
     id: JobId,
     files: Disk,
+    /// `files` で終わった読み書きの数。
+    answers: Arc<AtomicU64>,
     progress: Arc<Progress>,
     home: SoundHome,
     path: PathBuf,
@@ -116,10 +117,9 @@ struct Asked {
 /// スレッドが、いま読んでいるもの。
 struct Reading {
     id: JobId,
-    progress: Arc<Progress>,
-    /// 前に見たときの、進んだバイト数と、そこから進んでいない時間。
-    bytes: u64,
-    idle: Duration,
+    /// 終わった読み書きの数と、それを見ていて分かったこと。
+    answers: Arc<AtomicU64>,
+    answering: Answering,
     /// もう答えたなら、その答え。返ってきたものは捨てる。
     answered: Option<Arc<Error>>,
 }
@@ -131,28 +131,20 @@ pub(crate) struct Reads {
     reader: Option<Box<dyn Reader>>,
     asked: Option<Asked>,
     reading: Option<Reading>,
-    /// 前の見回りの時刻。
-    looked: Duration,
     /// スレッドが返る前に答えた頼み。始めた側に、まだ伝えていないもの。
     ended: Vec<(JobId, Arc<Error>)>,
 }
 
 impl Reads {
     fn is_stuck(&self) -> bool {
-        (self.reading.as_ref()).is_some_and(|reading| reading.idle >= STUCK_AFTER)
+        (self.reading.as_ref()).is_some_and(|reading| reading.answering.has_given_up())
     }
 
-    /// 時刻 `now` までに、読み込みが進んだかを見る。
+    /// 時刻 `now` に、読み込みを見る。
     fn watch(&mut self, now: Duration) {
-        let step = now.saturating_sub(std::mem::replace(&mut self.looked, now));
         if let Some(reading) = &mut self.reading {
-            let bytes = reading.progress.bytes().0;
-            reading.idle = if bytes == reading.bytes {
-                reading.idle.saturating_add(step.min(LONGEST_STEP))
-            } else {
-                Duration::ZERO
-            };
-            reading.bytes = bytes;
+            let answers = reading.answers.load(Ordering::SeqCst);
+            reading.answering.look(now, answers);
         }
     }
 
@@ -166,9 +158,8 @@ impl Reads {
         };
         let reading = Reading {
             id: read.id,
-            progress: Arc::clone(&read.progress),
-            bytes: 0,
-            idle: Duration::ZERO,
+            answers: Arc::clone(&read.answers),
+            answering: Answering::default(),
             answered: None,
         };
         reader.start(read).map_err(Error::NoWorker)?;
@@ -208,17 +199,20 @@ impl App {
         if self.reads.is_stuck() {
             return Err(Error::NotAnswering);
         }
-        let id = self.jobs.take_name();
+        let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
+        let (files, answers) = heard(Arc::clone(&self.files));
         let read = Read {
             id,
-            files: Arc::clone(&self.files),
+            files,
+            answers,
             progress: Arc::clone(&progress),
             home,
             path: path.to_owned(),
             seen: seen.clone(),
         };
         if self.reads.reader.is_none() {
+            self.jobs.named(id);
             return Ok(Begun::Done(looked(read.run().outcome?)));
         }
         self.end_read(Error::ReadReplaced);
@@ -232,6 +226,7 @@ impl App {
             self.reads.asked = None;
             return Err(error);
         }
+        self.jobs.named(id);
         Ok(Begun::Started(id))
     }
 
@@ -251,13 +246,23 @@ impl App {
         self.reads.ended.push((asked.id, error));
     }
 
-    /// `job` が、答えを待っている頼みなら、やめる。返すのは、やめたか。
-    pub(crate) fn cancel_read(&mut self, job: JobId, why: Stopped) -> bool {
-        let found = (self.reads.asked.as_ref()).is_some_and(|asked| asked.id == job);
-        if found {
-            self.end_read(Error::Cancelled { why });
+    /// `job` が、答えを待っている頼みなら、頼まれたとおりにやめる。返すのは、やめたか。
+    ///
+    /// # Errors
+    ///
+    /// 控えを書く瞬間を過ぎていれば [`Error::TooLateToCancel`]。その頼みは、続きを待つ。
+    pub(crate) fn cancel_read(&mut self, job: Option<JobId>) -> Result<bool, Error> {
+        let asked = self.reads.asked.as_ref();
+        let Some(asked) = asked.filter(|asked| Some(asked.id) == job) else {
+            return Ok(false);
+        };
+        if !asked.progress.cancel() {
+            return Err(Error::TooLateToCancel { job: asked.id });
         }
-        found
+        self.end_read(Error::Cancelled {
+            why: Stopped::Asked,
+        });
+        Ok(true)
     }
 
     /// アプリを終えるので、やめる。スレッドは待たない。

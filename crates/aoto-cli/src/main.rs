@@ -389,7 +389,7 @@ enum Action {
         #[arg(long, requires = "scene")]
         new_track: bool,
         /// このトラック (番号か id:<n>) のサンプラーの音にする。トラックの音源はサンプラーに替わり、前に選んでいた音も替わる
-        /// (Undo で、音源も前の音も戻る)
+        /// (Undo で、音源も前の音も戻る)。写しているあいだに、音か音源を選び直したら、そちらを残して、何も取り込まない
         #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene"])]
         sampler: Option<TrackRef>,
         /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る

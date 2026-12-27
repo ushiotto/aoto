@@ -4,64 +4,99 @@
 //! なったら、そこでやめる ([`Landing::overtaken`])。確定は、参照と行き先を 1 つの編集で足す ([`Landing::commands`]): Undo 1 回で
 //! すべて戻り、どれかだけが残ることはない。
 
-use aoto_core::{AssetSource, Command, CommandError, Project, SceneId, TrackId, TrackRole};
+use std::path::Path;
+
+use aoto_core::{
+    AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Project, SceneId, TrackId,
+    TrackRole, MAX_ASSET_NAME_BYTES,
+};
 use aoto_ipc::ImportTarget;
 
 use crate::jobs::Stopped;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Landing {
     /// 参照を足すだけ。
     Assets,
     Slot(TrackId, SceneId),
-    /// このトラックのサンプラーの音。
-    Sampler(TrackId),
-    /// 新しいオーディオトラックの、このシーン。
-    NewAudioTrack(SceneId),
+    /// このトラックのサンプラーの音。頼まれたときに鳴っていたものを、まだ鳴らしていれば。
+    Sampler(TrackId, Option<Playing>),
+    /// 新しいオーディオトラックの、このシーン。トラックの名前 ([`track_name`]) も。
+    NewAudioTrack(SceneId, Option<String>),
+}
+
+/// トラックの音源が鳴らすもの。写しているあいだに替わっていたら、あとから選んだほうを残す。つまみの値は、入れても変わらないので、見ない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Playing {
+    device: DeviceId,
+    instrument: Instrument,
+    sample: Option<AssetId>,
+}
+
+impl Playing {
+    fn of(project: &Project, track: TrackId) -> Option<Self> {
+        let track = project.tracks.iter().find(|it| it.id == track)?;
+        let source = track.source()?;
+        Some(Self {
+            device: source.id,
+            instrument: track.instrument(),
+            sample: source.settings.sample(),
+        })
+    }
 }
 
 impl Landing {
-    /// `into` を、`project` のものに決める。入れられないなら、その理由。
-    pub(crate) fn of(project: &Project, into: Option<ImportTarget>) -> Result<Self, CommandError> {
+    /// ファイル `path` の行き先 `into` を、`project` のものに決める。入れられないなら、その理由。
+    pub(crate) fn of(
+        project: &Project,
+        into: Option<ImportTarget>,
+        path: &Path,
+    ) -> Result<Self, CommandError> {
         Ok(match into {
             None => Self::Assets,
             Some(ImportTarget::Slot { track, scene }) => {
                 let (track, scene) = project.empty_audio_slot(track, scene)?;
                 Self::Slot(track, scene)
             }
-            Some(ImportTarget::Sampler { track }) => Self::Sampler(project.sampler_track(track)?),
+            Some(ImportTarget::Sampler { track }) => {
+                let track = project.sampler_track(track)?;
+                Self::Sampler(track, Playing::of(project, track))
+            }
             Some(ImportTarget::NewAudioTrack { scene }) => {
-                Self::NewAudioTrack(project.scene_for_new_audio_track(scene)?)
+                Self::NewAudioTrack(project.scene_for_new_audio_track(scene)?, track_name(path))
             }
         })
     }
 
     /// 入れるのに要る、新しい ID の数。
-    pub(crate) const fn new_ids(self) -> usize {
+    pub(crate) const fn new_ids(&self) -> usize {
         match self {
-            Self::Assets | Self::Sampler(_) => 1,
+            Self::Assets | Self::Sampler(..) => 1,
             Self::Slot(..) => 2,
-            Self::NewAudioTrack(_) => 3,
+            Self::NewAudioTrack(..) => 3,
         }
     }
 
     /// 頼まれたあとの編集で、もう入れられなくなったなら、その理由。
-    pub(crate) fn overtaken(self, project: &Project) -> Option<Stopped> {
+    pub(crate) fn overtaken(&self, project: &Project) -> Option<Stopped> {
         match self {
             Self::Assets => None,
             Self::Slot(track, scene) => {
-                let empty = project.empty_audio_slot(track.into(), scene.into());
+                let empty = project.empty_audio_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
             }
-            Self::Sampler(track) => {
-                let there = project.sampler_track(track.into());
-                there.is_err().then_some(Stopped::TrackLost)
-            }
-            Self::NewAudioTrack(scene) => match project.scene_for_new_audio_track(scene.into()) {
-                Ok(_) => None,
-                Err(CommandError::NoSuchScene(_)) => Some(Stopped::SceneLost),
-                Err(_) => Some(Stopped::TracksFull),
+            Self::Sampler(track, playing) => match project.sampler_track((*track).into()) {
+                Ok(track) if Playing::of(project, track) == *playing => None,
+                Ok(_) => Some(Stopped::SamplerChanged),
+                Err(_) => Some(Stopped::TrackLost),
             },
+            Self::NewAudioTrack(scene, _) => {
+                match project.scene_for_new_audio_track((*scene).into()) {
+                    Ok(_) => None,
+                    Err(CommandError::NoSuchScene(_)) => Some(Stopped::SceneLost),
+                    Err(_) => Some(Stopped::TracksFull),
+                }
+            }
         }
     }
 
@@ -77,13 +112,13 @@ impl Landing {
         let rest = match self {
             Self::Assets => Vec::new(),
             Self::Slot(track, scene) => vec![clip(track.into(), scene)],
-            Self::Sampler(track) => vec![Command::TrackSetSample {
+            Self::Sampler(track, _) => vec![Command::TrackSetSample {
                 track: track.into(),
                 asset,
             }],
-            Self::NewAudioTrack(scene) => vec![
+            Self::NewAudioTrack(scene, name) => vec![
                 Command::AudioTrackAdd {
-                    name: track_name(project, &source.name),
+                    name: name.unwrap_or_else(|| default_name(project)),
                 },
                 clip((project.tracks.len() + 1).into(), scene),
             ],
@@ -95,39 +130,60 @@ impl Landing {
     }
 }
 
-/// ファイル `file` の音のために足すトラックの名前: 拡張子を除いた名前。長さは、アセットの名前の上限まで。制御文字は空白にし、
-/// 前後の空白は、画面で打った名前と同じに落とす。何も残らなければ、画面で足すときの名前 (`Audio 2`)。
-fn track_name(project: &Project, file: &str) -> String {
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    let stem = stem.replace(char::is_control, " ");
-    let name = stem.trim();
-    if name.is_empty() {
-        let audio = project
-            .tracks
-            .iter()
-            .filter(|it| it.role == TrackRole::Audio);
-        return format!("Audio {}", audio.count() + 1);
+/// ファイル `path` の音のために足すトラックの名前: 拡張子を除いた名前。拡張子を除いてから、アセットの名前の上限で切る。制御文字は
+/// 空白にし、前後の空白は、画面で打った名前と同じに落とす。何も残らないか、点だけなら `None` ([`default_name`])。
+fn track_name(path: &Path) -> Option<String> {
+    let file = path.file_name()?.to_string_lossy();
+    let stem = file.rsplit_once('.').map_or(&*file, |(stem, _)| stem);
+    let mut name = stem.replace(char::is_control, " ").trim().to_owned();
+    while name.len() > MAX_ASSET_NAME_BYTES {
+        name.pop();
     }
-    name.to_owned()
+    name.truncate(name.trim_end().len());
+    name.chars().any(|it| it != '.').then_some(name)
+}
+
+/// 画面で足すオーディオトラックの名前 (`Audio 2`)。
+fn default_name(project: &Project) -> String {
+    let audio = project.tracks.iter();
+    let audio = audio.filter(|it| it.role == TrackRole::Audio);
+    format!("Audio {}", audio.count() + 1)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
     use super::*;
 
     #[test]
     fn a_new_track_is_named_after_the_file() {
-        let project = Project::default();
         for (file, name) in [
-            ("Break 01.wav", "Break 01"),
-            ("v1.2 loop.WAV", "v1.2 loop"),
-            ("  a\tb\n.wav", "a b"),
-            ("no extension", "no extension"),
-            (" .wav", "Audio 1"),
-            (".wav", "Audio 1"),
-            ("\u{7}.wav", "Audio 1"),
+            ("Break 01.wav", Some("Break 01")),
+            ("v1.2 loop.WAV", Some("v1.2 loop")),
+            ("  a\tb\n.wav", Some("a b")),
+            ("no extension", Some("no extension")),
+            ("a..wav", Some("a.")),
+            (" .wav", None),
+            (".wav", None),
+            ("..wav", None),
+            ("....wav", None),
+            ("\u{7}.wav", None),
         ] {
-            assert_eq!(track_name(&project, file), name, "{file:?}");
+            assert_eq!(track_name(Path::new(file)).as_deref(), name, "{file:?}");
         }
+        assert_eq!(default_name(&Project::default()), "Audio 1");
+    }
+
+    /// 読めない文字は、置き換えると長くなる。それで上限を超えても、名前の中の点からうしろを、拡張子と取り違えない。
+    #[test]
+    fn a_long_name_is_cut_after_its_extension_is_taken_off() {
+        let mut file = b"v1.2 ".to_vec();
+        file.resize(200, 0xff);
+        file.extend(b".wav");
+        let name = track_name(Path::new(OsStr::from_bytes(&file))).expect("a name");
+        assert!(name.starts_with("v1.2 \u{fffd}"), "{name}");
+        assert_eq!(name.len(), 5 + 83 * 3);
     }
 }

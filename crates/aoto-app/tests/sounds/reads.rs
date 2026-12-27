@@ -5,9 +5,9 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Read, Reader, STUCK_AFTER};
+use aoto_app::{Read, Reader, Work, Worker, STUCK_AFTER};
 use aoto_core::Command;
-use aoto_ipc::{JobId, JobKind, JobState};
+use aoto_ipc::{Answer, JobId, JobKind, JobState, Response};
 
 use super::*;
 
@@ -66,6 +66,11 @@ impl Bench {
         id
     }
 
+    /// 取り込みと並んで頼む。
+    fn ask_beside(&mut self, request: &Request) -> JobId {
+        run(&mut self.app, request).started.expect("a job")
+    }
+
     fn handed(&self) -> Read {
         self.reads.try_recv().expect("handed to the thread")
     }
@@ -86,6 +91,14 @@ impl Bench {
         }
         ended
     }
+}
+
+/// 仕事の答えを、CLI が書き出す形にする。
+fn printed(view: View) -> Answer {
+    let Response::Ok(answer) = aoto_app::response(&Ok(view)) else {
+        panic!("an answer");
+    };
+    answer.of_finished_job()
 }
 
 fn frames(view: &View) -> u64 {
@@ -191,7 +204,7 @@ fn a_disk_that_does_not_answer_is_said_so_until_it_does() {
     let (kick, snare) = (bench.kick.clone(), bench.snare.clone());
     let first = bench.ask(&kick);
     let hung = bench.handed();
-    assert_eq!(bench.wait(STUCK_AFTER.saturating_sub(TICK)), []);
+    assert_eq!(bench.wait(STUCK_AFTER), []);
     // やめても、代わられても、止まっているスレッドを待つ時間は、数え直さない。
     let waiting = bench.ask(&snare);
     let ended = [
@@ -214,25 +227,22 @@ fn a_disk_that_does_not_answer_is_said_so_until_it_does() {
     let error = bench.app.execute(hung.run()).expect_err("replaced");
     assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Replaced);
     bench.ask(&kick);
-    assert_eq!(
-        bench.wait(STUCK_AFTER.saturating_sub(TICK)),
-        [],
-        "はじめから数える"
-    );
+    assert_eq!(bench.wait(STUCK_AFTER), [], "はじめから数える");
     let read = bench.handed();
     assert_eq!(frames(&bench.app.execute(read.run()).expect("drawn")), 50);
 }
 
-/// 見回りが遅れただけなら、止まったとは言わない。
+/// 見回りが遅れただけなら、止まったとは言わない。あと少しで止まったとみなすところでも。
 #[test]
 fn a_late_look_is_not_blamed_on_the_disk() {
     let mut bench = Bench::new("late");
     let kick = bench.kick.clone();
+    bench.now += Duration::from_secs(3_600);
     bench.ask(&kick);
+    assert_eq!(bench.wait(STUCK_AFTER), []);
     bench.now += Duration::from_secs(3_600);
     assert_eq!(bench.wait(TICK), []);
-    assert_eq!(bench.wait(STUCK_AFTER / 2), []);
-    assert_eq!(bench.wait(STUCK_AFTER / 2).len(), 1);
+    assert_eq!(bench.wait(TICK).len(), 1);
 }
 
 /// 終えるときは、読み込みを待たず、頼みは「やめた」で終わる。待っていたものを、読みはじめもしない。
@@ -248,8 +258,18 @@ fn quitting_ends_the_read_without_its_thread() {
         expected: ANY,
     };
     assert_eq!(run(&mut bench.app, &quit).read, None);
-    let told = bench.wait(TICK);
-    assert_eq!(told[1], (waiting, FailureKind::Cancelled));
+    let told = bench.app.tend_reads(TICK);
+    let (id, Error::Job(error)) = &told[1] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(*id, waiting);
+    let quitting = matches!(
+        **error,
+        Error::Cancelled {
+            why: Stopped::Quitting
+        }
+    );
+    assert!(quitting, "{error}");
     let error = bench.app.execute(&kick).expect_err("quitting");
     assert!(matches!(error, Error::Quitting));
     bench.app.execute(hung.run()).expect_err("replaced");
@@ -294,6 +314,44 @@ fn a_read_that_cannot_be_started_is_not_waited_for() {
         assert!(matches!(error, Error::NoWorker(_)));
         assert_eq!(bench.app.read(), None);
     }
+    // 始まらなかったものは、番号を使わない。
+    let (sender, reads) = channel();
+    bench.app = bench.app.with_reader(Reads(sender));
+    bench.reads = reads;
+    assert_eq!(bench.ask(&kick), waiting.next());
+}
+
+/// 終わった仕事の答えを整えても、並んで進んでいる取り込みは、答えに残る。
+#[test]
+fn an_import_stays_in_the_answer_of_a_read_that_ended() {
+    struct Works(Sender<Work>);
+    impl Worker for Works {
+        fn start(&mut self, work: Work) -> Result<(), String> {
+            self.0.send(work).map_err(|error| error.to_string())
+        }
+    }
+    let mut bench = Bench::new("both");
+    let (sender, works) = channel();
+    bench.app = bench.app.with_worker(Works(sender));
+    let import = Request::AssetImport {
+        path: bench.workspace.samples().join("Snare.wav"),
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    let import = run(&mut bench.app, &import).started.expect("a job");
+    let kick = bench.kick.clone();
+    let read = bench.ask_beside(&kick);
+    let done = bench.handed().run();
+    bench.app.execute(done).expect("drawn");
+    let status = bench.status(read).expect("done");
+    let answer = printed(status);
+    assert_eq!(answer.job.expect("still running").id, import);
+    assert_eq!(answer.files.read, None);
+    let imported = works.try_recv().expect("the import").run();
+    bench.app.execute(imported).expect("imported");
+    let answer = printed(bench.status(import).expect("done"));
+    assert_eq!(answer.job, None);
 }
 
 /// 一覧の中を動くだけで終わる頼みがいくつあっても、ほかの仕事の結果は、忘れない。
@@ -308,8 +366,11 @@ fn many_reads_do_not_push_out_the_result_of_another_job() {
     let snare = bench.snare.clone();
     let ids: Vec<_> = (0..40).map(|_| bench.ask(&snare)).collect();
     bench.status(scan).expect("still known");
-    assert_eq!(bench.status(ids[0]).map(drop), Err(FailureKind::NoSuchJob));
-    assert_eq!(bench.status(ids[38]).map(drop), Err(FailureKind::Replaced));
+    // 最後のものは、まだ読んでいる。その前の 16 個を覚えている。
+    let kept = ids.iter().map(|id| bench.status(*id).map(drop));
+    let kept: Vec<_> = kept.collect();
+    assert_eq!(kept[..23], [Err(FailureKind::NoSuchJob); 23]);
+    assert_eq!(kept[23..39], [Err(FailureKind::Replaced); 16]);
     // 読み終えていないものは、文書の編集を止めない。
     let tempo = Request::Dispatch {
         command: Command::TempoSet { bpm: 99.0 },

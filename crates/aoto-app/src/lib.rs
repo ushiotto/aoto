@@ -118,6 +118,7 @@
 //! assert!(!app.document().dirty());
 //! ```
 
+mod answering;
 mod document;
 mod imports;
 mod jobs;
@@ -134,6 +135,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub use answering::STUCK_AFTER;
 use aoto_core::{
     whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, LaunchReport, MappedTo,
     MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
@@ -165,7 +167,7 @@ pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 pub use presets::Misfit;
 use presets::{Act, Spot};
 use reads::Reads;
-pub use reads::{Read, ReadDone, Reader, STUCK_AFTER};
+pub use reads::{Read, ReadDone, Reader};
 use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
@@ -1214,7 +1216,7 @@ impl App {
     /// 仕事を始める。進める先があれば渡し、なければ、ここで準備して確定する。
     /// 呼ぶのは、[`App::may_begin`] で確かめたあと。
     fn begin(&mut self, request: &Request, commit: Commit, plan: Plan) -> Result<Begun, Error> {
-        let id = self.jobs.take_name();
+        let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
         let work = Work {
             id,
@@ -1233,9 +1235,11 @@ impl App {
         };
         if let Some(worker) = &mut self.jobs.worker {
             worker.start(work).map_err(Error::NoWorker)?;
+            self.jobs.named(id);
             self.jobs.running = Some(running);
             return Ok(Begun::Started(id));
         }
+        self.jobs.named(id);
         let finished = work.run();
         self.commit(running, finished).map(Begun::Done)
     }
@@ -1250,7 +1254,7 @@ impl App {
     ) -> Result<Begun, Error> {
         let project = self.document.session().project();
         project.check_room_for_asset()?;
-        let landing = Landing::of(project, into)?;
+        let landing = Landing::of(project, into, path)?;
         let folder = self.asset_folder()?;
         let path = path.to_owned();
         let seen = seen.map(|seen| Token::from(seen.0.as_str()));
@@ -1325,7 +1329,7 @@ impl App {
             return Err(Error::ScanRunning { job: running.id });
         }
         let home = self.sounds.clone().map_err(Error::NoSounds)?;
-        let id = self.jobs.take_name();
+        let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
         let scan = Scan {
             id,
@@ -1335,9 +1339,11 @@ impl App {
             look,
         };
         let Some(scanner) = &mut self.scans.scanner else {
+            self.jobs.named(id);
             return Ok(Begun::Done(looked(scan.run().outcome?)));
         };
         scanner.start(scan).map_err(Error::NoWorker)?;
+        self.jobs.named(id);
         self.scans.running = Some(Going {
             id,
             request: request.clone(),
@@ -2318,7 +2324,7 @@ impl App {
                 }
             }
             Request::JobCancel { job } => {
-                if job.is_some_and(|job| self.cancel_read(job, Stopped::Asked)) {
+                if self.cancel_read(*job)? {
                     return Ok(self.passed(request, None, &AssetWork::default()));
                 }
                 let running = self.jobs.running.as_mut();
