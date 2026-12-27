@@ -49,6 +49,8 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   // 仕事 (src/logic/jobs.ts)。どれも、何も変わっていない。
   job_running: { reload: false, notice: "別の仕事が進んでいるので、実行していません" },
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
+  replaced: { reload: false, notice: "あとから頼んだ音に替わりました" },
+  not_answering: { reload: false, notice: "ディスクが答えないので、音を読めません" },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
   // 録音。どれも、何も変わっていない。
   not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },

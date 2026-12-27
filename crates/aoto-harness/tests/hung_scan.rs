@@ -362,7 +362,7 @@ fn everything_else_goes_on(mut stuck: Stuck) {
     // 取り込む。見つけた音も、そのしるしのまま。
     let import = Request::AssetImport {
         path: kick.path.into(),
-        slot: None,
+        into: None,
         seen: Some(kick.seen),
         expected: ANY,
     };
@@ -443,7 +443,7 @@ fn a_scan_is_asked_about_and_cancelled_by_its_name() {
     stuck.run(&save(&song));
     let import = Request::AssetImport {
         path: stuck.workspace.samples().join("Kick.wav"),
-        slot: None,
+        into: None,
         seen: None,
         expected: ANY,
     };

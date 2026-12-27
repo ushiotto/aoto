@@ -98,6 +98,8 @@ pub enum JobKind {
     Sounds,
     /// 音のフォルダを調べる・足す。ほかの仕事と並んで進む ([`View::scan`])。
     Scan,
+    /// 見つけた音を読んで、波形の絵にする。ほかの仕事とも、音のフォルダの仕事とも並んで進む ([`View::read`])。
+    Outline,
 }
 
 impl JobKind {
@@ -120,6 +122,7 @@ impl JobKind {
             Self::Preset => "preset",
             Self::Sounds => "sounds",
             Self::Scan => "scan",
+            Self::Outline => "outline",
         }
     }
 }
@@ -157,7 +160,7 @@ pub struct Job {
 }
 
 /// いま進んでいる仕事を、画面に知らせるイベント。知らせるのは 1 か所 (アプリの刻み) だけなので、起きた順に届く。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct JobChange {
     /// いま進んでいる仕事。なければ、項目ごと出ない。
@@ -168,6 +171,10 @@ pub struct JobChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub scan: Option<Job>,
+    /// 答えを待っている、見つけた音を読む仕事。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub read: Option<Job>,
 }
 
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。

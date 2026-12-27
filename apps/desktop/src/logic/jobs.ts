@@ -43,9 +43,10 @@ const outcomeOf = ({ view, refusal }: JobEnd): Outcome | null => {
 
 const nothing = () => {};
 
-/** 仕事 `id` が終わったか。音のフォルダの確認は、ほかの仕事と並んで進む (`scan`)。 */
+/** 仕事 `id` が終わったか。音のフォルダの確認 (`scan`) と、見つけた音の読み込み (`read`) は、ほかの仕事と並んで進む。 */
 const isOver = (outcome: Outcome, id: JobId): boolean =>
-  !outcome.ok || [outcome.view.job, outcome.view.scan].some((job) => job?.id === id && job.state === "done");
+  !outcome.ok ||
+  [outcome.view.job, outcome.view.scan, outcome.view.read].some((job) => job?.id === id && job.state === "done");
 
 export function createJobs({ execute, after }: JobDeps): Jobs {
   /** 最後に届いた、終わった知らせ。依頼の答えより先に届くことがある。画面が待つのは 1 度に 1 つなので、1 つ覚えれば足りる。 */
@@ -109,6 +110,7 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   preset: "プリセットの読み込み",
   sounds: "音の索引の読み込み",
   scan: "音のフォルダの確認",
+  outline: "音の波形の読み込み",
 };
 
 const MIB = 1024 * 1024;

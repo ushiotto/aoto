@@ -726,7 +726,7 @@ fn a_key_to_another_track_is_left_out_and_said_so() {
 fn sampled(work: &Workspace, app: &mut App) {
     let import = Request::AssetImport {
         path: work.wav(),
-        slot: None,
+        into: None,
         seen: None,
         expected: ANY,
     };

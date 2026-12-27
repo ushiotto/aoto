@@ -12,7 +12,7 @@ use aoto_app::{App, Work, Worker};
 use aoto_core::{Command, Session};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
-use aoto_ipc::{AssetReport, AssetStatus, Expected, Request, SlotRef, View};
+use aoto_ipc::{AssetReport, AssetStatus, Expected, ImportTarget, Request, View};
 
 pub const ANY: Expected = Expected::NOTHING;
 
@@ -109,7 +109,7 @@ pub fn run(app: &mut App, request: &Request) -> View {
 pub fn import(path: PathBuf) -> Request {
     Request::AssetImport {
         path,
-        slot: None,
+        into: None,
         seen: None,
         expected: ANY,
     }
@@ -117,12 +117,14 @@ pub fn import(path: PathBuf) -> Request {
 
 /// `path` を取り込んで、`track` の `scene` に置く。
 pub fn import_to(path: PathBuf, track: usize, scene: usize) -> Request {
+    let (track, scene) = (track.into(), scene.into());
+    import_into(path, ImportTarget::Slot { track, scene })
+}
+
+pub fn import_into(path: PathBuf, into: ImportTarget) -> Request {
     Request::AssetImport {
         path,
-        slot: Some(SlotRef {
-            track: track.into(),
-            scene: scene.into(),
-        }),
+        into: Some(into),
         seen: None,
         expected: ANY,
     }
@@ -196,6 +198,8 @@ pub struct Dying {
     pub left: Arc<AtomicUsize>,
     /// 時計を、何日進めて見せるか。
     pub days: Arc<AtomicUsize>,
+    /// 失敗するのは 1 度だけで、そのあとは、また通る。
+    pub heals: bool,
 }
 
 impl Dying {
@@ -211,6 +215,9 @@ impl Dying {
         let left = self
             .left
             .try_update(Ordering::SeqCst, Ordering::SeqCst, taken);
+        if left.is_err() && self.heals {
+            self.left.store(usize::MAX, Ordering::SeqCst);
+        }
         left.map(drop)
             .map_err(|_| std::io::ErrorKind::StorageFull.into())
     }

@@ -37,7 +37,9 @@ test("a WAV is imported straight into the empty slot with one request", async ()
   const user = await openEmpty();
   await user.click(picker().getByRole("button", { name: "取り込む…" }));
   await settled();
-  expect(requests()).toEqual([{ op: "asset_import", slot: SLOT, path: "/tmp/found.wav", ...seen(0) }]);
+  expect(requests()).toEqual([
+    { op: "asset_import", into: { type: "slot", ...SLOT }, path: "/tmp/found.wav", ...seen(0) },
+  ]);
   expect(screen.getByText(live("asset-import /tmp/found.wav --track id:90 --scene id:2"))).toBeDefined();
 });
 

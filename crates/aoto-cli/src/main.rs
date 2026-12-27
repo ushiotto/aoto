@@ -17,10 +17,10 @@ use aoto_core::{
 };
 use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
-    Answer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Failure,
-    FileIdentity, HandGrip, InputChange, InputChannels, Job, JobId, JobState, MidiInputs,
-    PresetSeen, RateChoice, RecordState, Request, Response, Shown, SlotRef, SoundCursor,
-    SoundQuery, SoundSeen, TakeFate,
+    Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
+    Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
+    JobId, JobState, MidiInputs, PresetSeen, RateChoice, RecordState, Request, Response, Shown,
+    SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -285,7 +285,8 @@ enum SoundAction {
     },
     /// 見つけた音の、波形の絵を "sounds" の "outline" に出す: "points" に、長さを等分した区間ごとの [最小, 最大] (フルスケールが 1000)。
     /// 取り込まなくてよく、音のファイルは読むだけ。初めての音は終わりまで読み、作った絵はアプリの場所に控える (控えられなければ
-    /// "`not_kept`" に理由)。--live では sound-scan と同じ列で進むので、調べているあいだは断る
+    /// "`not_kept`" に理由)。--live では、ほかの仕事と並んで進む。答えるのは、いつも最後の頼み:
+    /// 新しいものが来たら、前のものは終わる ("kind":"replaced"。音に悪いところはない)。ディスクが答えなければ、待たずに終わる ("`not_answering`")
     #[command(name = "sound-outline")]
     Outline {
         /// 音 (sound-search の "path")
@@ -372,16 +373,25 @@ enum Action {
     },
     /// 音声ファイル (WAV: 16 / 24 / 32 bit 整数、32 bit 浮動小数) を取り込む。確かめて、プロジェクトの隣のフォルダ
     /// (<ファイル名>.assets) に写し終えてから、参照を足す。もとのファイルは変えない。Undo で戻るのは参照だけ (ファイルは残る)
+    ///
+    /// --track・--new-track・--sampler を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
+    #[command(group(clap::ArgGroup::new("place").args(["track", "new_track"])))]
     AssetImport {
         /// 取り込む .wav
         path: PathBuf,
-        /// 取り込んだ音を鳴らすクリップを置く、オーディオトラック (番号か id:<n>)。そのシーンのスロットが空でなければ断る。
-        /// Undo 1 回で、参照もクリップも戻る
+        /// 取り込んだ音を鳴らすクリップを置く、オーディオトラック (番号か id:<n>)。そのシーンのスロットが空でなければ断る
         #[arg(long, requires = "scene")]
         track: Option<TrackRef>,
         /// クリップを置くシーン (番号か id:<n>)
-        #[arg(long, requires = "track")]
+        #[arg(long, requires = "place")]
         scene: Option<SceneRef>,
+        /// オーディオトラックをいちばん後ろに足して、--scene のところにクリップを置く。トラックの名前は、拡張子を除いたファイルの名前
+        #[arg(long, requires = "scene")]
+        new_track: bool,
+        /// このトラック (番号か id:<n>) のサンプラーの音にする。トラックの音源はサンプラーに替わり、前に選んでいた音も替わる
+        /// (Undo で、音源も前の音も戻る)。写しているあいだに、音か音源を選び直したら、そちらを残して、何も取り込まない
+        #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene"])]
+        sampler: Option<TrackRef>,
         /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
         #[arg(long, value_name = "SEEN")]
         seen: Option<SoundSeen>,
@@ -427,7 +437,7 @@ enum Action {
     },
     /// (--live のみ) 進んでいる仕事をやめる。書きかけは片付き、プロジェクトも保存先も変わらない
     JobCancel {
-        /// この仕事のときだけやめる。省くと、いま進んでいるもの
+        /// この仕事のときだけやめる。省くと、show の "job"。並んで進むもの ("scan" と "read") は、名前を書いたときだけやめる
         job: Option<JobId>,
     },
     /// (--live のみ) 隔離した音声ファイルを、もとの場所に戻す
@@ -1104,12 +1114,19 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             path,
             track,
             scene,
+            new_track,
+            sampler,
             seen,
         } => Request::AssetImport {
             path: path.clone(),
-            slot: track
-                .zip(*scene)
-                .map(|(track, scene)| SlotRef { track, scene }),
+            into: match (*sampler, *track, *scene) {
+                (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
+                (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
+                (None, None, Some(scene)) if *new_track => {
+                    Some(ImportTarget::NewAudioTrack { scene })
+                }
+                _ => None,
+            },
             seen: seen.clone(),
             expected,
         },
@@ -1298,12 +1315,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         },
         Request::AssetImport {
             path,
-            slot,
+            into,
             seen,
             expected,
         } => Request::AssetImport {
             path: absolute(&path)?,
-            slot,
+            into,
             seen,
             expected,
         },
@@ -1432,9 +1449,10 @@ fn run_live(
     }
 }
 
-/// 仕事 `job` がまだ進んでいれば、その進み具合の行。音のフォルダを調べる仕事は、ほかの仕事と並んで進む。
+/// 仕事 `job` がまだ進んでいれば、その進み具合の行。音のフォルダを調べる仕事と、見つけた音を読む仕事は、ほかの仕事と並んで進む。
 fn still_going(answer: &Answer, job: JobId) -> Option<String> {
-    [answer.job.as_deref(), answer.files.scan.as_ref()]
+    let AssetAnswer { scan, read, .. } = &*answer.files;
+    [answer.job.as_deref(), scan.as_ref(), read.as_ref()]
         .into_iter()
         .flatten()
         .find(|now| now.id == job && now.state != JobState::Done)
@@ -1678,6 +1696,8 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Unsaved { .. }
             | aoto_ipc::Failure::Quitting { .. }
             | aoto_ipc::Failure::NoSuchJob { .. }
+            | aoto_ipc::Failure::Replaced { .. }
+            | aoto_ipc::Failure::NotAnswering { .. }
             | aoto_ipc::Failure::NotArmed { .. }
             | aoto_ipc::Failure::AlreadyRecording { .. }
             | aoto_ipc::Failure::NotRecording { .. }
@@ -2578,6 +2598,67 @@ mod tests {
             let line = ["aoto", "asset-import", &*tone, half, "1"];
             assert!(Cli::try_parse_from(line).is_err(), "{half}");
         }
+    }
+
+    /// `--new-track` と `--sampler` も、1 つの編集。行き先は 1 つしか書けない。
+    #[test]
+    fn an_import_can_fill_a_new_track_or_a_sampler_in_one_step() {
+        let dir = temp("import-into");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("song.aoto");
+        let file = std::fs::File::create(dir.join("Break 1.wav")).expect("create");
+        let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
+        writer.write(&[0.5; 100]).expect("write");
+        writer.finish().expect("finish");
+        let run = |args: &[&str]| {
+            let line = Cli {
+                project: project.clone(),
+                live: false,
+                expected_revision: None,
+                expected_document: None,
+                gesture: None,
+                action: parse(args),
+            };
+            let output = run(&line).map_err(|error| error.to_string())?;
+            serde_json::from_str::<serde_json::Value>(&output).map_err(|error| error.to_string())
+        };
+        run(&["track-add", "Synth"]).expect("track");
+        let before = run(&["scene-add", "A"]).expect("scene");
+        let tone = dir.join("Break 1.wav").to_string_lossy().into_owned();
+        let placed = run(&["asset-import", &*tone, "--new-track", "--scene", "1"]);
+        let placed = placed.expect("a new track");
+        let (asset, track) = (&placed["assets"][0]["id"], &placed["tracks"][1]);
+        assert_eq!(track["name"], "Break 1");
+        assert_eq!(&track["clips"][0]["audio"]["asset"], asset);
+        assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
+        let sampled = run(&["asset-import", &*tone, "--sampler", "1"]).expect("a sampler");
+        let devices = sampled["tracks"][0]["devices"].as_array().expect("devices");
+        let own = devices.iter().find(|own| own["kind"] == "instrument");
+        let own = own.expect("the instrument");
+        assert_eq!(own["instrument"], "sampler");
+        assert_eq!(own["sample"], sampled["assets"][0]["id"]);
+        assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
+        for wrong in [
+            &["--new-track"][..],
+            &["--new-track", "--track", "1", "--scene", "1"],
+            &["--sampler", "1", "--scene", "1"],
+            &["--sampler", "1", "--track", "1", "--scene", "1"],
+            &["--sampler", "1", "--new-track", "--scene", "1"],
+        ] {
+            let line = ["aoto", "asset-import", &*tone];
+            let line = line.iter().chain(wrong);
+            assert!(Cli::try_parse_from(line).is_err(), "{wrong:?}");
+        }
+        let mut help = command();
+        let help = help.find_subcommand_mut("asset-import").expect("it");
+        let help = help.render_long_help().to_string();
+        assert!(
+            help.contains("トラックの音源はサンプラーに替わり"),
+            "{help}"
+        );
     }
 
     /// 書き出しは、選んだサンプルを読んで鳴らす。起動中のアプリのものも、答えにあるフォルダから。読めなければ、無音で書き出し、
