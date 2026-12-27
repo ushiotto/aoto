@@ -269,27 +269,32 @@ fn a_folder_that_is_moved_out_during_a_scan_is_left_at_once() {
     );
 }
 
-/// 根のフォルダごと別のものに替わったら、中のフォルダがもとのパスに戻っていても、続きは読まない: そこはもう、足したフォルダの中ではない。
+/// 根のフォルダごと別のものに替わったら、続きは読まない: 中のフォルダが一緒に動いていても、もとのパスに戻っていても、そこはもう、
+/// 足したフォルダの中ではない。
 #[test]
-fn a_folder_that_comes_back_under_another_root_is_not_read() {
-    let shelf = Shelf::new("sound-root-swapped");
-    let root = shelf.root("Samples");
-    for name in ["1", "2", "3", "4", "5"] {
-        put(
-            &root.join("in").join(name).with_extension("wav"),
-            &wav(48, 1),
-        );
+fn a_folder_whose_root_was_swapped_is_not_read() {
+    for back in [false, true] {
+        let shelf = Shelf::new("sound-root-swapped");
+        let root = shelf.root("Samples");
+        for name in ["1", "2", "3", "4", "5"] {
+            put(
+                &root.join("in").join(name).with_extension("wav"),
+                &wav(48, 1),
+            );
+        }
+        shelf.add(&root).expect("add");
+        let aside = root.with_extension("aside");
+        let files = midway(|| {
+            std::fs::rename(&root, &aside).expect("move");
+            std::fs::create_dir(&root).expect("another root");
+            if back {
+                std::fs::rename(aside.join("in"), root.join("in")).expect("back");
+            }
+        });
+        let read = scan_through(&shelf.home, &files).expect("scan");
+        assert_eq!(read, 1, "{back}: 替わったあとも、ヘッダーを読んだ");
+        assert_eq!(all(&shelf), [""; 0], "{back}");
     }
-    shelf.add(&root).expect("add");
-    let aside = root.with_extension("aside");
-    let files = midway(|| {
-        std::fs::rename(&root, &aside).expect("move");
-        std::fs::create_dir(&root).expect("another root");
-        std::fs::rename(aside.join("in"), root.join("in")).expect("back");
-    });
-    let read = scan_through(&shelf.home, &files).expect("scan");
-    assert_eq!(read, 1, "替わったあとも、ヘッダーを読んだ");
-    assert_eq!(all(&shelf), [""; 0]);
 }
 
 /// 最後の音を読んでいるあいだに動かされたら、次に開くものがなくても気づく。
