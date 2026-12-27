@@ -13,12 +13,16 @@
 
 mod onsets;
 mod outline;
+mod peaks;
 mod shelf;
 
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
 
+use std::ops::Range;
+
 use aoto_core::SampleRate;
+use peaks::Peaks;
 
 /// 音の前後に置く、無音のフレーム数。補間が端の外を読むとき、場合分けをせずに 0 を読めるようにする。
 pub const PAD_FRAMES: usize = 192;
@@ -33,6 +37,8 @@ pub struct Pcm {
     broken: u64,
     /// 波形の絵。多くても 4 KiB なので、[`Pcm::bytes`] には数えない。
     outline: Vec<[i16; 2]>,
+    /// 範囲を決めた絵 ([`Pcm::outline_of`]) のための表。音の 1/60 に届かないので、[`Pcm::bytes`] には数えない。
+    peaks: Peaks,
     /// 打音の頭。
     onsets: Vec<u32>,
 }
@@ -173,6 +179,7 @@ impl Loader {
         Some(Pcm {
             onsets: onsets::find(&left, right.as_deref(), frames, rate),
             outline: outliner.finish()?,
+            peaks: Peaks::of(sounding(&left, right.as_deref(), frames)),
             left,
             right,
             frames,
@@ -180,6 +187,15 @@ impl Loader {
             broken,
         })
     }
+}
+
+/// 前後の無音を除いた、左右の列。
+fn sounding<'a>(left: &'a [f32], right: Option<&'a [f32]>, frames: usize) -> peaks::Sides<'a> {
+    let inner = |padded: &'a [f32]| {
+        let inside = PAD_FRAMES..PAD_FRAMES + frames;
+        padded.get(inside).unwrap_or_default()
+    };
+    (inner(left), right.map(inner))
 }
 
 impl Pcm {
@@ -245,6 +261,24 @@ impl Pcm {
     #[must_use]
     pub fn outline(&self) -> &[[i16; 2]] {
         &self.outline
+    }
+
+    /// 範囲 `span` (フレーム。音の外は捨てる) を、多くても `points` 個に等分した絵。1 点は、1 フレームより短くしない。
+    ///
+    /// 全体を [`OUTLINE_POINTS`] 個にしたものは、[`Pcm::outline`] と同じ。手間は、点の数だけで決まる ([`peaks`])。
+    #[must_use]
+    pub fn outline_of(&self, span: &Range<usize>, points: usize) -> Vec<[i16; 2]> {
+        let end = span.end.min(self.frames);
+        let length = end.saturating_sub(span.start);
+        let points = points.min(length);
+        let edge = |point: usize| {
+            let whole = length as u128 * point as u128 / points.max(1) as u128;
+            span.start + usize::try_from(whole).unwrap_or(length)
+        };
+        let sides = sounding(&self.left, self.right.as_deref(), self.frames);
+        (0..points)
+            .map(|point| self.peaks.over(sides, &(edge(point)..edge(point + 1))))
+            .collect()
     }
 }
 

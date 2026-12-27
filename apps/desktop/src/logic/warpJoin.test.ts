@@ -59,7 +59,14 @@ test("a hit right before the seam is not played twice, and is said", () => {
 });
 
 test("hits that did not fit into the picture leave a doubt, unless they come after the loop", () => {
-  const outline = { asset: 70, content: BREAK.source.content, points: [], onsets: [1000], onsets_left_out: 3 };
+  const outline = {
+    asset: 70,
+    content: BREAK.source.content,
+    span: { start: 0, end: 96_000 },
+    points: [],
+    onsets: [1000],
+    onsets_left_out: 3,
+  };
   expect(hitsOf(null)).toEqual(NO_HITS);
   expect(hitsOf(outline)).toEqual({ onsets: [1000], more: true });
   const unsure = lap(at(2), 480, hitsOf(outline));

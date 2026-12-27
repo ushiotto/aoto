@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
 use aoto_core::{AssetId, AssetSource, Command, Identity, Session};
 use aoto_file::Identify;
-use aoto_ipc::{Request, SampleStatus, View};
+use aoto_ipc::{OutlinePart, Request, SampleStatus, View, MAX_OUTLINE_POINTS};
 use proptest::prelude::*;
 
 use crate::studio::*;
@@ -250,6 +250,7 @@ fn an_outline_is_of_the_sound_that_is_loaded_now() {
     let mut desk = Desk::with_song("outline", 1);
     let outline = |asset: AssetId| Request::SampleOutline {
         asset: asset.into(),
+        part: None,
     };
     let asset = desk.app.view().project.assets[0].id;
     let refused = |desk: &mut Desk, why: &str| {
@@ -288,6 +289,44 @@ fn an_outline_is_of_the_sound_that_is_loaded_now() {
     assert_eq!(answered.points, of(3));
 }
 
+/// 範囲を決めた絵は、その範囲だけを名乗る。音の終わりを超えたぶんは捨て、描くものがなければ断る。
+#[test]
+fn a_part_of_a_sound_is_pictured_by_itself() {
+    let mut desk = Desk::with_song("part", 1);
+    desk.choose(1, 1);
+    desk.settle();
+    let mut part = |start: u64, end: u64, points: u16| {
+        let part = Some(OutlinePart { start, end, points });
+        let asset = 1.into();
+        let answer = desk.app.execute(&Request::SampleOutline { asset, part });
+        answer.map(|view| view.sample_outline.expect("outline"))
+    };
+    let whole = part(0, 50, 1_024).expect("whole");
+    assert_eq!((whole.span.start, whole.span.end), (0, 50));
+    assert_eq!((whole.points.len(), whole.onsets.len()), (50, 1));
+    let half = part(25, 9_000, 5).expect("cut at the end");
+    assert_eq!((half.span.start, half.span.end), (25, 50));
+    assert_eq!((half.points.len(), half.onsets.len()), (5, 0));
+    assert_eq!(half.points[0], whole.points[25]);
+    for (start, end) in [(50, 60), (10, 10), (20, 10), (u64::MAX, u64::MAX)] {
+        let error = part(start, end, 10).expect_err("nothing there").to_string();
+        assert!(error.contains("50 frames"), "{error}");
+    }
+    for points in [0, MAX_OUTLINE_POINTS + 1] {
+        let error = part(0, 50, points)
+            .expect_err("too many or none")
+            .to_string();
+        assert!(error.contains("1 to 4096"), "{error}");
+    }
+    assert_eq!(
+        part(0, 50, MAX_OUTLINE_POINTS)
+            .expect("the most")
+            .points
+            .len(),
+        50
+    );
+}
+
 /// 同じ中身のファイルが鳴っていても、どこも使っていないファイルの絵は、本文とヘルプのとおり、返さない。
 #[test]
 fn an_unused_asset_has_no_outline_even_if_its_content_is_loaded() {
@@ -297,7 +336,8 @@ fn an_unused_asset_has_no_outline_even_if_its_content_is_loaded() {
     desk.settle();
     let mut outline = |asset: usize| {
         let asset = asset.into();
-        desk.app.execute(&Request::SampleOutline { asset })
+        desk.app
+            .execute(&Request::SampleOutline { asset, part: None })
     };
     assert!(outline(1).expect("used").sample_outline.is_some());
     let error = outline(4).map(|view| view.sequence).expect_err("unused");

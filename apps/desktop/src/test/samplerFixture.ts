@@ -55,5 +55,11 @@ export function outlineOf(current: View, asked: Extract<Request, { op: "sample_o
     onsets: ONSETS,
     onsets_left_out: content.sha256 === "pad" ? 904 : 0,
   };
-  return { ok: true, view: { ...current, sample_outline: { asset: found.id, content, ...sound } } };
+  return {
+    ok: true,
+    view: {
+      ...current,
+      sample_outline: { asset: found.id, content, span: { start: 0, end: found.source.frames }, ...sound },
+    },
+  };
 }
