@@ -65,7 +65,7 @@ test.each([
   face().getByRole("slider", { name: "Loops Break Gain" }).focus();
   await user.keyboard("{Enter}-6");
   changed(3, { project: song(change) });
-  expect(face().queryAllByRole("textbox")).toHaveLength(drafts);
+  expect(face().queryAllByRole("textbox", { name: /の新しい値$/u })).toHaveLength(drafts);
   await user.keyboard("{Enter}");
   await settled();
   expect(commandsSent()).toMatchObject(values.map((value) => ({ param: "gain_db", value })));

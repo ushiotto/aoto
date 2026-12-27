@@ -61,6 +61,9 @@ type FromNow =
   | "device_insert"
   | "clip_set_length"
   | "clip_set_loop_enabled"
+  | "clip_set_warp"
+  | "warp_marker_move"
+  | "warp_marker_remove"
   | "clip_set_follow"
   | "mapping_set_range";
 /** 部品やキーが、そのまま渡してよい Command。 */
@@ -93,11 +96,20 @@ export interface Confirmed {
  * これだけで Undo の 1 段になる操作: 離したときに 1 つだけ送るドラッグ、点を消す。直前に同じものを動かしていても (矢印、もう 1 度のドラッグ)、
  * まとめない。
  */
-export interface Alone {
+export interface Alone extends Ends {
   alone: ScreenCommand | Intent;
+}
+/** 送ったものの行く末を、待っているところに知らせる。 */
+export interface Ends {
+  /** 通って、画面に出た。 */
+  passed?: () => void;
   /** 通らなかった (断られた・送らなかった・行く末が分からない)。 */
   refused?: () => void;
 }
+/** 送ったものが通ったか。 */
+export const told = ({ passed, refused }: Ends, ok: boolean): void => {
+  (ok ? passed : refused)?.();
+};
 
 /**
  * 続けて動かすと Undo の 1 段にまとまる操作のうち、選んだものを動かすもの。選択 `within` が替わったら、同じものを動かしていても、段を分ける。

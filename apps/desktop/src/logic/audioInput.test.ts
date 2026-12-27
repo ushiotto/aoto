@@ -10,6 +10,7 @@ import {
   inputDeviceChange,
   inputOptions,
   offsetChange,
+  offsetOn,
   parseOffset,
 } from "./audioInput";
 
@@ -70,4 +71,13 @@ test("the values on screen are the settings, and the offset is read as a signed 
   });
   expect([" 128 ", "-64", "−64", "+5"].map((text) => parseOffset(text))).toEqual([128, -64, -64, 5]);
   expect(["", "1.5", "a", "1 2", "--3"].map((text) => parseOffset(text))).toEqual([null, null, null, null, null]);
+});
+
+test("an offset is about the device and the rate it was typed for", () => {
+  const line = { device: { id: "mock:line" } } as const;
+  const { settings } = audioStatus();
+  const faster = { ...having(), status: audioStatus({ settings: { ...settings, sample_rate: { hz: 96_000 } } }) };
+  const all = [having(), having(line), having({ ...line, offset_frames: 3 }), faster];
+  expect(new Set(all.map((seen) => offsetOn(seen))).size).toBe(4);
+  expect(offsetOn(having({ ...line, channels: "2" }))).toBe(offsetOn(having(line)));
 });

@@ -83,6 +83,7 @@ export function useKeyboard(wiring: Wiring): void {
     if (event.key === "Alt") KEY_TARGETS.option(true);
     showKeptFocus();
     const path = seenFrom(event.target instanceof Element ? event.target : null);
+    KEY_TARGETS.pressed(event.key, targetsOn(path));
     const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
     if (resolved === null) return;
     event.preventDefault();

@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { Turning } from "../hooks/useTurn";
 import type { Fade } from "../logic/clipWave";
 import { keyParams } from "../logic/keyFocus";
 import { spokenNow, spokenRange } from "../logic/paramValue";
 import { handleReading, outlinePath, overText, percent, PLOT, type Stretch, type WaveHandle } from "../logic/waveform";
+import type { BeatLine } from "../logic/warp";
 import type { SampleOutline } from "../types";
 
 interface Props {
@@ -19,6 +20,10 @@ interface Props {
   handles: readonly WaveHandle[];
   /** ハンドルの読み上げとツールチップ。 */
   textOf: (handle: WaveHandle) => string;
+  /** 音の拍の線。 */
+  beats?: readonly BeatLine[];
+  /** 波形のすぐ上に、同じ幅で並べるもの。 */
+  above?: ReactNode;
   /** 設定のとおりには鳴らないところ。 */
   notes: readonly string[];
   turning: Turning;
@@ -30,17 +35,35 @@ interface Props {
 const band = ({ from, to }: Stretch) => ({ x: from * PLOT.width, width: (to - from) * PLOT.width });
 /** 絵の座標での、縦の線。 */
 const rule = (at: number) => ({ x1: at * PLOT.width, x2: at * PLOT.width, y1: 0, y2: PLOT.height });
+const NO_BEATS: readonly BeatLine[] = [];
 const FADES: ReadonlySet<WaveHandle["kind"]> = new Set(["fade", "fade-in", "fade-out"]);
 
 /** 波形と、その上の区間・ループ・フェードのハンドル。サンプラーも、オーディオクリップも、これで描く。 */
-export function WavePlot({ outline, played, loop, fades, cut = null, handles, textOf, notes, turning, prefix }: Props) {
+export function WavePlot({
+  outline,
+  played,
+  loop,
+  fades,
+  cut = null,
+  handles,
+  textOf,
+  beats = NO_BEATS,
+  above,
+  notes,
+  turning,
+  prefix,
+}: Props) {
   const path = useMemo(() => outlinePath(outline?.points ?? []), [outline]);
   const over = overText(outline?.points ?? []);
   return (
     <figure className="wave" aria-label={`${prefix} の波形`}>
+      {above}
       <div className="wave-plot">
         <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} preserveAspectRatio="none" aria-hidden="true">
           {played && <rect className="wave-played" y={0} height={PLOT.height} {...band(played)} />}
+          {beats.map(({ at, bar }) => (
+            <line key={at} className={bar ? "wave-bar" : "wave-beat"} {...rule(at)} />
+          ))}
           <line className="wave-zero" x1={0} x2={PLOT.width} y1={PLOT.height / 2} y2={PLOT.height / 2} />
           <path className="wave-shape" d={path} />
           {fades.map((fade) => (
@@ -98,7 +121,8 @@ function Grip({ handle, text, turning, label }: GripProps) {
       onPointerDown={(e) => {
         const box = e.currentTarget.parentElement?.getBoundingClientRect();
         if (box === undefined) return;
-        turning.begin(e, [param], (pointer) => handleReading(handle, pointer.clientX, box.width));
+        const from = e.clientX;
+        turning.begin(e, [param], (pointer) => handleReading(handle, pointer.clientX - from, box.width));
       }}
       {...turning.handlers}
       {...keyParams(param)}

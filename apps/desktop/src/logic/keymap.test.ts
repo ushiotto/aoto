@@ -20,12 +20,7 @@ const focus = (
   field: Field = null,
   local: LocalOp[] = [],
   noteId: number | null = null,
-): Focus => ({
-  area,
-  field,
-  note: noteId,
-  local,
-});
+): Focus => ({ area, field, note: noteId, local });
 
 const PROJECT = project({
   tracks: [
@@ -212,6 +207,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "envelope_previous",
     "envelope_extend",
     "envelope_extend_back",
+    "warp_marker_next",
+    "warp_marker_previous",
     "param_step",
     "param_step_fine",
     "device_shift",

@@ -7,6 +7,7 @@ import { external } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
 import { at, drawn, PAN } from "./laneFixtures";
 import { press } from "./screenSteps";
+import { WARP_SCREENS } from "./warpScreens";
 import type { Unfinished } from "./unfinishedCases";
 
 const plot = () => screen.getByRole("listbox", { name: "エンベロープの点" });
@@ -59,7 +60,9 @@ export const LANE_CASES: Unfinished[] = [
   },
 ];
 
+/** エンベロープの欄と、オーディオクリップのワープの段。 */
 export const LANE_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...WARP_SCREENS,
   "the envelope of a clip, with a point chosen": async () => {
     act(() => {
       external({ project: drawn([{ target: PAN, points: [at(0, 0), at(1, 0.5)] }]) }, { op: "show" });

@@ -1,3 +1,4 @@
+import type { Ends } from "../logic/action";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
 import {
   chosenInputValues,
@@ -6,6 +7,7 @@ import {
   inputDeviceChange,
   inputOptions,
   offsetChange,
+  offsetOn,
   parseOffset,
 } from "../logic/audioInput";
 import { tooltipOf } from "../logic/keyHelp";
@@ -16,7 +18,7 @@ import { ValueInput } from "./TextFields";
 interface Props {
   audio: AudioSeen;
   /** 音声の設定を変える。CLI の `aoto --live audio-set …` と同じ操作。 */
-  setAudio: (choice: AudioChoice) => void;
+  setAudio: (choice: AudioChoice, ends?: Ends) => void;
   /** 録ったテイクの一覧を開く。 */
   showTakes: () => void;
 }
@@ -47,11 +49,13 @@ export function AudioInput({ audio, setAudio, showTakes }: Props) {
         <ValueInput
           label="録音のずらし (フレーム)"
           value={chosen.offset}
+          on={offsetOn(audio)}
           read={(typed) => {
             const frames = parseOffset(typed);
-            if (frames === null) return false;
-            setAudio((seen) => offsetChange(seen, frames));
-            return true;
+            if (frames === null) return null;
+            return (ends) => {
+              setAudio((seen) => offsetChange(seen, frames), ends);
+            };
           }}
         />
       </div>

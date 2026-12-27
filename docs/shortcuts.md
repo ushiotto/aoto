@@ -37,6 +37,9 @@
 | 次の点までを選ぶ | ⇧⌘→ | エンベロープの欄 | — |
 | 前の点までを選ぶ | ⇧⌘← | エンベロープの欄 | — |
 | 点をすべて選ぶ | ⌘A | エンベロープの欄 | — |
+| 選んだワープのマーカーを消す | ⌫ / ⌦ | ワープのマーカーの帯 | `aoto --live warp-marker-remove` |
+| 次のワープのマーカーを選ぶ | ⌘→ | ワープのマーカーの帯 | — |
+| 前のワープのマーカーを選ぶ | ⌘← | ワープのマーカーの帯 | — |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -88,6 +91,13 @@
 | つまみの動きを、鳴っているクリップのエンベロープに書く・書かない | — | Tab でボタンへ移り、Enter か Space | `aoto --live envelope-arm` |
 | 手で上書きした値を、すべてエンベロープに戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
 | 手で上書きした値を、エンベロープに戻す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
+| オーディオクリップを、曲のテンポに合わせて伸び縮みさせる・させない | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-warp` |
+| オーディオクリップの、もとのテンポを決める (BPM か、区間の小節の数で) | — | オーディオクリップの「ワープ」の段の欄へ Tab で移り、書いて Enter | `aoto --live clip-set-warp-tempo / aoto --live clip-set-warp-bars` |
+| オーディオクリップの、もとのテンポを半分にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
+| オーディオクリップの、もとのテンポを 2 倍にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
+| ワープのマーカーを足す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-add` |
+| 選んだワープのマーカーの拍を打ち込む | — | マーカーの帯で選び、Enter か F2 | `aoto --live warp-marker-move` |
+| 選んだワープのマーカーを、ボタンで消す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-remove` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

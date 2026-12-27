@@ -3,6 +3,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { byHandSurvey, laneSurveys } from "./mapLane";
+import { warpSurveys } from "./mapWarp";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -57,7 +58,7 @@ const panelSurvey = (
   },
 });
 
-/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクションとエンベロープ。 */
+/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクションとエンベロープ、ワープの段。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
   panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
@@ -68,4 +69,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
   ...laneSurveys(SCRIPTS.map_envelope),
   byHandSurvey(SCRIPTS.map_by_hand),
+  ...warpSurveys(SCRIPTS.map_stopped),
 ];

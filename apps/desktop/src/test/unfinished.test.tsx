@@ -5,6 +5,7 @@ import { expect, test, vi } from "vitest";
 import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { chainApp, settled } from "./chainHarness";
 import { view } from "./fixtures";
+import { OUTSIDE, unfounded } from "./outsideChanges";
 import { guiSources } from "./sources";
 import { CASES, SONG } from "./unfinishedCases";
 
@@ -34,6 +35,24 @@ test.each(CASES)(
     finish();
     await settled();
     expect(requests().slice(before)).toEqual([]);
+  },
+);
+
+test.each(CASES.flatMap((one) => Object.entries(OUTSIDE).map(([outside, change]) => ({ one, outside, change }))))(
+  "what $one.what relies on still holds when it is sent after $outside changed",
+  async ({ one: { begin, from = SONG }, change }) => {
+    serve(view({ project: from }));
+    answering(chainApp);
+    await renderApp();
+    const finish = await begin();
+    const before = requests().length;
+    act(() => {
+      external({ project: change(from), revision: 1 }, { op: "show" });
+    });
+    await settled();
+    finish();
+    await settled();
+    expect(unfounded(requests().slice(before), from, change(from))).toEqual([]);
   },
 );
 

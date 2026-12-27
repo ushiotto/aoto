@@ -1,0 +1,52 @@
+import { useId, useMemo } from "react";
+import type { MarkerHand } from "../hooks/useMarkers";
+import { shortcutOf } from "../logic/keyHelp";
+import { keyArea } from "../logic/keyFocus";
+import { flagsPath, markerMarks, type MarkerRow } from "../logic/warpMarkers";
+
+interface Props {
+  row: MarkerRow;
+  hand: MarkerHand;
+}
+
+const KEYS = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
+
+/** 波形の上の、ワープのマーカーの帯。押すと足し、マーカーを押すと選ぶ。フォーカスは帯に 1 つだけ置く。 */
+export function MarkerStrip({ row, hand }: Props) {
+  const id = useId();
+  const path = useMemo(() => flagsPath(row), [row]);
+  const index = hand.picked?.index ?? null;
+  return (
+    <div
+      ref={hand.root}
+      className="marker-strip"
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <select> は、選ぶものを音の場所に置けない
+      role="listbox"
+      aria-label="ワープのマーカー"
+      aria-activedescendant={index === null ? undefined : `${id}${index + 1}`}
+      tabIndex={0}
+      title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない) — ${KEYS}`}
+      onPointerDown={hand.press}
+      {...hand.target}
+      {...keyArea("warp")}
+    >
+      <svg viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">
+        <path className="marker-flags" d={path} />
+      </svg>
+      {markerMarks(row, index).map(({ number, chosen, left, label }) => (
+        <div
+          key={number}
+          id={`${id}${number}`}
+          className={`marker${chosen ? " chosen" : ""}`}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- 上の listbox の中身。<option> は、<select> の外に置けない
+          role="option"
+          aria-selected={chosen}
+          aria-label={label}
+          aria-posinset={number}
+          aria-setsize={row.markers.length}
+          style={{ left }}
+        />
+      ))}
+    </div>
+  );
+}

@@ -1,18 +1,9 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useDrafts, type Submit } from "../hooks/useDrafts";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { useKeyTarget } from "../hooks/useKeyTarget";
-import type { Action } from "../logic/action";
-import {
-  giveUp,
-  liveDrafts,
-  settle,
-  textOf,
-  typeIn,
-  unsent,
-  type Drafts,
-  type Field,
-  type Texts,
-} from "../logic/draft";
+import type { Action, Alone } from "../logic/action";
+import type { Field, Texts } from "../logic/draft";
 
 // 文字を打つ欄は、ここにあるものだけ (lint の aoto/no-raw-input)。打ちかけを、いつ捨てるか・いつ送るかを、1 か所で決める。
 
@@ -58,41 +49,25 @@ interface RangeProps {
   sides: Readonly<Record<Side, Field & { label: string }>>;
   title?: string;
   /** 打った側の文字から、送る操作を作る。読めない・変わらないなら null。 */
-  read: (texts: Texts<Side>) => Action | null;
+  read: (texts: Texts<Side>) => Alone["alone"] | null;
   run: (action: Action) => void;
   /** 欄のうしろに並べるもの。 */
   children?: ReactNode;
 }
 
-/**
- * 範囲の両端の欄。Enter か、欄の外へ出ると、打った側だけを確定する。読めなければ、元に戻す。だれかがその側の値を変えたら、その側の
- * 打ちかけだけを捨てる。
- */
+/** 範囲の両端の欄。打った側だけを確定する ({@link useDrafts})。 */
 export function RangeInputs({ sides, title, read, run, children }: RangeProps) {
-  const [held, setDrafts] = useState<Drafts<Side>>(new Map());
-  const drafts = liveDrafts(held, sides);
-  if (drafts !== held) setDrafts(drafts);
-  const commit = () => {
-    const texts = unsent(drafts, sides);
-    if (texts === null) return;
-    const action = read(texts);
-    setDrafts(action === null ? giveUp(drafts) : settle(drafts));
-    if (action !== null) run(action);
-  };
-  const target = useKeyTarget({ commit });
+  const draft = useDrafts(sides, (texts) => {
+    const alone = read(texts);
+    return (
+      alone &&
+      ((ends) => {
+        run({ alone, ...ends });
+      })
+    );
+  });
   const input = (side: Side) => (
-    <input
-      className="range"
-      aria-label={sides[side].label}
-      title={title}
-      value={textOf(drafts, sides, side)}
-      spellCheck={false}
-      onChange={(e) => {
-        setDrafts(typeIn(drafts, sides, side, e.target.value));
-      }}
-      onBlur={commit}
-      {...target}
-    />
+    <input className="range" aria-label={sides[side].label} title={title} {...draft(side)} />
   );
   return (
     <>
@@ -108,34 +83,16 @@ interface ValueProps {
   label: string;
   /** いまの値。 */
   value: string;
-  /** 打った文字を読んで、送る。読めなければ false (元に戻す)。 */
-  read: (typed: string) => boolean;
+  /** その文字が何のことか: 値と、読み方を決めるもの (クリップ、区間、拍子…) のすべて。どれかが替わったら、打ちかけを捨てる。 */
+  on: string;
+  /** 打った文字を読んで、送るものを作る。読めなければ null (元に戻す)。 */
+  read: (typed: string) => Submit | null;
 }
 
-/** いつも出ている、値 1 つの欄。確定と打ちかけの扱いは、{@link RangeInputs} と同じ。 */
-export function ValueInput({ label, value, read }: ValueProps) {
-  const [held, setDrafts] = useState<Drafts<"value">>(new Map());
-  const field = { value: { text: value, on: value } };
-  const drafts = liveDrafts(held, field);
-  if (drafts !== held) setDrafts(drafts);
-  const commit = () => {
-    const typed = unsent(drafts, field)?.value;
-    if (typed !== undefined) setDrafts(read(typed) ? settle(drafts) : giveUp(drafts));
-  };
-  const target = useKeyTarget({ commit });
-  return (
-    <input
-      className="range"
-      aria-label={label}
-      value={textOf(drafts, field, "value")}
-      spellCheck={false}
-      onChange={(e) => {
-        setDrafts(typeIn(drafts, field, "value", e.target.value));
-      }}
-      onBlur={commit}
-      {...target}
-    />
-  );
+/** いつも出ている、値 1 つの欄 ({@link useDrafts})。 */
+export function ValueInput({ label, value, on, read }: ValueProps) {
+  const draft = useDrafts({ value: { text: value, on } }, (texts) => read(texts.value ?? value));
+  return <input className="range" aria-label={label} {...draft("value")} />;
 }
 
 interface SearchProps {
