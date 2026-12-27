@@ -11,6 +11,9 @@
 //! - 上書きした先か、トラックか、その先を動かすエンベロープが、どのクリップからもなくなった。
 //! - 別の文書になった。
 //!
+//! 起動が終わっても、その音は、まだトラックの中にある: 値を使うところは、音と同じだけ遅れて読む (先読みするデバイスのぶん)。だから、
+//! 終わった上書きは、先ごとに最後の 1 つを、エンジンにだけ渡し続ける ([`crate::Runtime::hands`])。
+//!
 //! Undo / Redo は、つまみの値を戻すだけで、上書きを始めも終えもしない: 手が触ったのではない。
 
 use serde::{Deserialize, Serialize};
@@ -183,12 +186,15 @@ pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
     });
 }
 
-/// エンジンが、報告 `report` のところまで進んだ: 終わった起動の上書きを消す。まだ当たっていない起動のものは残す。
-pub(crate) fn settle(overrides: &mut Vec<Override>, report: &LaunchReport) {
-    overrides.retain(|own| {
+/// エンジンが、報告 `report` のところまで進んだ: 終わった起動の上書きを消して、返す。まだ当たっていない起動のものは残す。
+pub(crate) fn settle(overrides: &mut Vec<Override>, report: &LaunchReport) -> Vec<Override> {
+    let goes_on = |own: &Override| {
         let mut lanes = report.lanes.iter().filter(|lane| lane.track == own.track);
         let sounds = |launch| launch == own.launch;
         own.launch > report.applied
             || lanes.any(|lane| lane.active.is_some_and(|active| sounds(active.launch)))
-    });
+    };
+    let (kept, ended) = std::mem::take(overrides).into_iter().partition(goes_on);
+    *overrides = kept;
+    ended
 }

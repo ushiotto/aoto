@@ -251,6 +251,9 @@ pub struct Runtime {
     /// ([`overrides_as_of`](Self::overrides_as_of))。
     #[serde(skip)]
     overrides: Vec<Override>,
+    /// 終わった起動の上書き。先ごとに、最後の 1 つ。その起動の音が、まだトラックの中を通っているかもしれない ([`hands`](Self::hands))。
+    #[serde(skip)]
+    faded: Vec<Override>,
     /// トラックごとに、いま鳴っているもの (最後の報告から)。手が触った値を、どの起動が動かしていたかを決める。
     #[serde(skip)]
     sounding: Vec<Sounding>,
@@ -310,6 +313,12 @@ impl Runtime {
     #[must_use]
     pub fn overrides(&self) -> &[Override] {
         &self.overrides
+    }
+
+    /// エンジンに渡す上書き。終わった起動のものも、先ごとに最後の 1 つを入れる: 値は、音と同じだけ遅れて読むので、終わったあとも、
+    /// その起動のところがまだ読まれる。
+    pub fn hands(&self) -> impl Iterator<Item = &Override> {
+        self.overrides.iter().chain(&self.faded)
     }
 
     /// エンジンが報告 `report` のところまで進んだとき、まだ続いている上書き。
@@ -487,23 +496,29 @@ impl Runtime {
             }
             RuntimeCommand::FollowSetSeed { seed } => self.follow_seed = seed,
             RuntimeCommand::EnvelopeResume { scope } => match scope {
-                ResumeScope::All => self.overrides.clear(),
+                ResumeScope::All => self.give_back(|_| true),
                 ResumeScope::Track { track } => {
                     let of = project.track(track)?.id;
-                    self.overrides.retain(|own| own.track != of);
+                    self.give_back(|own| own.track == of);
                 }
                 ResumeScope::Value { track, target } => {
                     let one = (
                         project.track(track)?.id,
                         project.envelope_target(track, target)?,
                     );
-                    self.overrides.retain(|own| (own.track, own.target) != one);
+                    self.give_back(|own| (own.track, own.target) == one);
                 }
             },
         }
         self.mark_followers(project);
         self.revision = revision;
         Ok(())
+    }
+
+    /// `which` の上書きを、エンベロープに戻す。
+    fn give_back(&mut self, which: impl Fn(&Override) -> bool) {
+        self.overrides.retain(|own| !which(own));
+        self.faded.retain(|own| !which(own));
     }
 
     /// フォローアクションのあるトラックの依頼に、移りうる印をつける。印は消さない。
@@ -685,6 +700,7 @@ impl Runtime {
         }
         self.mark_followers(project);
         overrides::reconcile(&mut self.overrides, project);
+        overrides::reconcile(&mut self.faded, project);
     }
 
     /// 報告 `report` のところまで進んだ、再生の状態。再生の状態を報告に合わせるのは、ここだけ: コマンドの前にセッションを
@@ -770,14 +786,27 @@ impl Runtime {
             let active = lane.active?;
             let mut requests = self.requests.iter();
             let entry = requests.find(|own| own.track == lane.track && own.launch == active.launch);
+            // 待たない依頼は、鳴っている起動の依頼を消す。エンジンが受け取るまでは、まだそれが鳴っている: 前に知ったことから。
+            let known = || {
+                let mut known = self.sounding.iter();
+                known.find(|own| (own.track, own.launch) == (lane.track, active.launch))
+            };
+            let clip = active.moved.or_else(|| match entry {
+                Some(entry) => clip_of(entry),
+                None => known().map(|own| own.clip),
+            });
             Some(Sounding {
                 track: lane.track,
                 launch: active.launch,
-                clip: active.moved.or_else(|| clip_of(entry?))?,
+                clip: clip?,
             })
         });
         self.sounding = sounding.collect();
-        overrides::settle(&mut self.overrides, report);
+        for ended in overrides::settle(&mut self.overrides, report) {
+            let one = (ended.track, ended.target);
+            self.faded.retain(|own| (own.track, own.target) != one);
+            self.faded.push(ended);
+        }
         self.returned.retain(|_, launch| *launch > report.applied);
         self.disarmed.retain(|_, launch| *launch > report.applied);
         self.requests.retain(|entry| {
