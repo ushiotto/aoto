@@ -43,6 +43,8 @@ const WINDOW_ONLY: &[&str] = &[
     "SAMPLE_JOIN",
     "CHAIN_PARTS",
     "SCALES",
+    "WARP_ROOMS",
+    "WARP_TEMPOS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
@@ -311,5 +313,19 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         let mut json = serde_json::to_value(view(7)).expect("json");
         json["sequence"] = other.clone();
         assert!(serde_json::from_value::<View>(json).is_err(), "{other}");
+    }
+}
+
+/// 絵に入れる打音は、頭のほうから決まった数まで。残りは、数で言う。
+#[test]
+fn an_outline_says_how_many_onsets_it_leaves_out() {
+    let limit = aoto_ipc::MAX_OUTLINE_ONSETS;
+    let content = aoto_core::Identity::from_digest(1, [1; 32]);
+    let asset = serde_json::from_value(serde_json::json!(1)).expect("an id");
+    let onsets: Vec<u32> = (0..5_000).collect();
+    for (found, left) in [(0, 0), (limit, 0), (limit + 1, 1), (5_000, 5_000 - limit)] {
+        let outline = aoto_ipc::SampleOutline::new(asset, content, &[], &onsets[..found]);
+        assert_eq!(outline.onsets, onsets[..found.min(limit)]);
+        assert_eq!(outline.onsets_left_out, left);
     }
 }

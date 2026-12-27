@@ -5,10 +5,13 @@
 import type { NoteId, Request, View } from "../types";
 import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
+import { chordOf, isComposing, sameChord, type Chord, type Press } from "./chord";
 import type { Chosen } from "./lanePicked";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
+
+export type { Chord, Press } from "./chord";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
 export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "lfo" | "chain" | "dialog";
@@ -35,28 +38,6 @@ export interface Focus extends Chosen {
   params?: readonly KnobParam[];
   /** フォーカスのある要素とその外側の部品が、いま引き受ける操作。 */
   local: readonly LocalOp[];
-}
-
-/** キーを 1 つ押したこと (`KeyboardEvent` のうち、使うものだけ)。 */
-export interface Press {
-  key: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-  /** 日本語入力などの変換中。 */
-  isComposing: boolean;
-  /** 変換を確定するキーは、ブラウザによっては `isComposing` が false で、`keyCode` が 229。 */
-  keyCode?: number;
-  /** 押しっぱなしで繰り返されたもの。 */
-  repeat: boolean;
-}
-
-/** 既定のキー。`key` は、小文字の 1 文字か、キーの名前 (`Escape`、`ArrowLeft`、` ` = Space)。 */
-export interface Chord {
-  key: string;
-  meta?: true;
-  shift?: true;
 }
 
 /** 操作を決めるのに使う、いまの画面の状態。 */
@@ -125,6 +106,7 @@ export const shift = (name: string): Chord => ({ key: name, shift: true });
 export const cmd = (key: string): Chord => ({ key, meta: true });
 export const shiftCmd = (key: string): Chord => ({ key, meta: true, shift: true });
 export const key = (name: string): Chord => ({ key: name });
+export const option = (arrow: string): Chord => ({ key: arrow, alt: true });
 export const ARROWS: readonly Chord[] = [key("ArrowLeft"), key("ArrowRight"), key("ArrowUp"), key("ArrowDown")];
 export const FINE_ARROWS: readonly Chord[] = ARROWS.map((arrow) => shift(arrow.key));
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
@@ -192,19 +174,6 @@ export const request = <Id extends string>(
 });
 
 export const POINTER_ONLY = "ポインターで位置を決める。キーボードからは CLI";
-
-/** 変換中 (日本語入力) のキーか。変換中のキーは、どの操作にも当てない。 */
-export const isComposing = (press: Press): boolean => press.isComposing || press.keyCode === 229;
-
-/** 押したキーを、表のキーの書き方にする。Ctrl・Option を使う操作は無いので、押されていれば null。 */
-export function chordOf(press: Press): Chord | null {
-  if (press.ctrlKey || press.altKey) return null;
-  const name = press.key.length === 1 ? press.key.toLowerCase() : press.key;
-  return { key: name, ...(press.metaKey ? { meta: true } : {}), ...(press.shiftKey ? { shift: true } : {}) };
-}
-
-export const sameChord = (a: Chord, b: Chord): boolean =>
-  a.key === b.key && (a.meta === true) === (b.meta === true) && (a.shift === true) === (b.shift === true);
 
 /** 入力欄が、自分の編集に使う ⌘ つきのキー (欄の中の取り消し、すべて選ぶ、切り取り・コピー・貼り付け、行の端への移動)。 */
 const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace"]);

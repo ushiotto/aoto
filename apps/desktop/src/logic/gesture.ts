@@ -101,13 +101,13 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
   clip_set_sound: "steps",
-  // ワープ: どれも 1 回が 1 段。
+  // ワープ: 1 回が 1 段。マーカーを矢印で続けて動かすのだけは、まとまる。
   clip_set_warp: "once",
   clip_set_warp_tempo: "once",
   clip_set_warp_bars: "once",
   clip_scale_warp: "once",
   warp_marker_add: "once",
-  warp_marker_move: "once",
+  warp_marker_move: "steps",
   warp_marker_remove: "once",
   follow_set_seed: "playback",
   // エンベロープの点: 矢印で続けて動かすと、同じ点のあいだはまとまる ({@link gestureTarget})。ドラッグ 1 回は、離したときの 1 つだけ
@@ -177,9 +177,8 @@ function lfoName(command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_se
 }
 
 /**
- * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。
- * アプリがまとめるのも、同じデバイスの同じパラメータの書き換えだけ。デバイスの ID は文書の中で 1 つなので、
- * トラックは書かない (合言葉は 64 文字まで)。
+ * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。アプリが
+ * まとめるのも、同じ対象の書き換えだけ。デバイスの ID は文書の中で 1 つなので、トラックは書かない (合言葉は 64 文字まで)。
  */
 export function gestureTarget(command: SentCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
@@ -192,6 +191,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
   if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
   if (command.type === "lfo_set_depth" || command.type === "lfo_set_phase") return lfoName(command);
+  if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

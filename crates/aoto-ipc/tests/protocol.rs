@@ -369,6 +369,8 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 asset,
                 content: aoto_core::Identity::from_digest(2, [0; 32]),
                 points: vec![[-1, 1]],
+                onsets: vec![0],
+                onsets_left_out: 1,
             })
         }),
         asset_help: full.then(String::new),

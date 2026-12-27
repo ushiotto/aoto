@@ -70,8 +70,8 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
-  // エンベロープの点を動かすのも、値の書き換え。
-  for (const variant of stepped) expect(variant).toMatch(/_set(_|$)|^envelope_move_point$/u);
+  // エンベロープの点とワープのマーカーを動かすのも、値の書き換え。
+  for (const variant of stepped) expect(variant).toMatch(/_set(_|$)|^envelope_move_point$|^warp_marker_move$/u);
   expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
 

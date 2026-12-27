@@ -2,35 +2,39 @@ import { useId, useMemo } from "react";
 import type { MarkerHand } from "../hooks/useMarkers";
 import { shortcutOf } from "../logic/keyHelp";
 import { keyArea } from "../logic/keyFocus";
-import { flagsPath, markerMarks, type MarkerRow } from "../logic/warpMarkers";
+import { flagsPath, hitsPath, markerMarks, type MarkerRow } from "../logic/warpMarkers";
 
 interface Props {
   row: MarkerRow;
   hand: MarkerHand;
 }
 
-const KEYS = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
+const KEYS = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、${shortcutOf("warp_marker_step")} で動かし (${shortcutOf("warp_marker_hop")} で打音の頭へ)、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
 
-/** 波形の上の、ワープのマーカーの帯。押すと足し、マーカーを押すと選ぶ。フォーカスは帯に 1 つだけ置く。 */
+/** 波形の上の、ワープのマーカーの帯。押すと足し、マーカーを押すと選んで、掴む。フォーカスは帯に 1 つだけ置く。 */
 export function MarkerStrip({ row, hand }: Props) {
   const id = useId();
   const path = useMemo(() => flagsPath(row), [row]);
+  const { source, hits } = row;
+  const heads = useMemo(() => hitsPath(source, hits), [source, hits]);
   const index = hand.picked?.index ?? null;
   return (
     <div
       ref={hand.root}
-      className="marker-strip"
+      className={`marker-strip${hand.drag === null ? "" : " dragging"}`}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <select> は、選ぶものを音の場所に置けない
       role="listbox"
       aria-label="ワープのマーカー"
       aria-activedescendant={index === null ? undefined : `${id}${index + 1}`}
       tabIndex={0}
-      title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない) — ${KEYS}`}
+      title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない)。マーカーは左右にドラッグ (打音の頭に合う。⌘ で合わせない) — ${KEYS}`}
       onPointerDown={hand.press}
+      {...hand.handlers}
       {...hand.target}
       {...keyArea("warp")}
     >
       <svg viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">
+        <path className="marker-hits" d={heads} />
         <path className="marker-flags" d={path} />
       </svg>
       {markerMarks(row, index).map(({ number, chosen, left, label }) => (

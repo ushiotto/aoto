@@ -10,6 +10,8 @@
 //! - `CLIP_REGIONS.ts` — オーディオクリップの、鳴り始め・区間・ループ・つなぎ方 (`Regions::of_clip`)、フェードの長さ (発音そのものから。
 //!   `clip_slopes`)、鳴らしきるのに要る拍 (`AudioClip::beats`)。画面の式は `apps/desktop/src/logic/clipWave.ts`。
 //! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
+//! - `WARP_TEMPOS.ts` — ワープのマーカーのあいだの、もとのテンポの範囲 (画面の式が読む)。
+//! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
 //! コミット済みのものと違えば `scripts/check.sh types` が落ちる。
@@ -19,8 +21,9 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetSource, AudioClip, BandSwitch, ChainPart, DeviceKind, DeviceSettings, EqSettings,
+    AssetSource, AudioClip, BandSwitch, ChainPart, Command, DeviceKind, DeviceSettings, EqSettings,
     FrameSpan, Identity, ParamId, ParamValue, SampleMode, SampleRate, SamplerSettings, ScaleType,
+    Session, WarpMarker, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::voices::{clip_slopes, Join, Regions, EDGE_SECONDS, LONG_LOOP_SECONDS};
@@ -596,6 +599,229 @@ fn scales() -> String {
     )
 }
 
+/// ワープのマーカーのあいだの、もとのテンポの範囲。
+fn warp_tempos() -> String {
+    format!(
+        "{}/** ワープのマーカーのあいだの、もとのテンポ (BPM) の、いちばん小さい値と大きい値 (丸めのぶんを含む)。Rust の `WARP_TEMPOS` の写し。 */\n\
+         export const WARP_TEMPOS = {} as const;\n",
+        header(),
+        json!([WARP_TEMPOS.0, WARP_TEMPOS.1])
+    )
+}
+
+/// マーカー `marker` (1 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム。コマンドを送って、通るかどうかで確かめる。
+/// どこへも動かせなければ `None`。
+fn room(
+    session: &Session,
+    track: usize,
+    marker: usize,
+    now: WarpMarker,
+    frames: u64,
+) -> Option<[u64; 2]> {
+    let passes = |frame: u64| {
+        let command = Command::WarpMarkerMove {
+            track: track.into(),
+            scene: 1.into(),
+            marker,
+            frame,
+            beat: now.beat,
+        };
+        session.clone().dispatch(&command).is_ok()
+    };
+    // 通るところは、ひと続き。いまの場所は、差し替えたあとの音では、通らないことがある。
+    let start = std::iter::once(now.frame).chain((0..=1_000).map(|part| frames * part / 1_000));
+    let start = start.into_iter().find(|frame| passes(*frame))?;
+    let (mut low, mut below) = (start, None);
+    while low > below.map_or(0, |below| below + 1) {
+        let middle = u64::midpoint(below.map_or(0, |below| below + 1), low);
+        if passes(middle) {
+            low = middle;
+        } else {
+            below = Some(middle);
+        }
+    }
+    let (mut high, mut above) = (start, frames + 1);
+    while high + 1 < above {
+        let middle = u64::midpoint(high, above);
+        if passes(middle) {
+            high = middle;
+        } else {
+            above = middle;
+        }
+    }
+    Some([low, high])
+}
+
+/// マーカーの場所 (ファイルの長さに対する割合) と、書くなら、その拍。
+type Place = (f64, Option<f64>);
+/// ファイルの長さとレート、マーカーと、もとのテンポ、あとで差し替える音のレート。
+type Map<'a> = (u64, u32, &'a [Place], f64, Option<u32>);
+
+/// マーカーを動かせる範囲の、答え合わせの表。
+fn warp_rooms() -> String {
+    let maps: [Map; 10] = [
+        (
+            48_000,
+            48_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            120.0,
+            None,
+        ),
+        (
+            200_000,
+            44_100,
+            &[(0.1, None), (0.4, None), (0.8, None)],
+            97.3,
+            None,
+        ),
+        // 隣との範囲より先に、テンポの上限と下限に当たる。
+        (
+            9_600_000,
+            96_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            990.0,
+            None,
+        ),
+        (
+            9_600_000,
+            96_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            21.0,
+            None,
+        ),
+        (
+            96_000,
+            8_000,
+            &[(0.2, None), (0.3, None), (0.9, None)],
+            21.0,
+            None,
+        ),
+        (
+            400_000,
+            192_000,
+            &[(0.0, None), (0.01, None), (1.0, None)],
+            990.0,
+            None,
+        ),
+        (1_000, 48_000, &[(0.0, None), (1.0, None)], 400.0, None),
+        // 差し替えたら、終わり (はじめ、両方) の区間が、テンポの範囲の外になった。
+        (
+            192_000,
+            48_000,
+            &[(0.0, None), (0.5, Some(7.0)), (1.0, None)],
+            120.0,
+            Some(24_000),
+        ),
+        (
+            192_000,
+            48_000,
+            &[
+                (0.0, None),
+                (0.25, Some(0.5)),
+                (0.5, Some(5.0)),
+                (1.0, None),
+            ],
+            120.0,
+            Some(24_000),
+        ),
+        (
+            192_000,
+            48_000,
+            &[(0.0, None), (0.5, None), (1.0, None)],
+            30.0,
+            Some(24_000),
+        ),
+    ];
+    let mut rows = Vec::new();
+    for (frames, rate, places, bpm, replaced) in maps {
+        let mut session = Session::demo();
+        let track = session.project().tracks.len() + 1;
+        let (track_ref, scene) = (track.into(), 1.into());
+        let sound = |rate| {
+            Box::new(AssetSource {
+                content: Identity::from_digest(1 << 30, [1; 32]),
+                ..source(frames, rate)
+            })
+        };
+        let ends =
+            [places.first(), places.last()].map(|place| at(frames, place.expect("places").0));
+        let commands = [
+            Command::AudioTrackAdd {
+                name: "Loops".to_owned(),
+            },
+            Command::AssetAdd {
+                source: sound(rate),
+            },
+            Command::ClipSetAudio {
+                track: track_ref,
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+            Command::ClipSetRegion {
+                track: track_ref,
+                scene,
+                start: ends[0],
+                end: ends[1],
+            },
+            Command::ClipSetWarpTempo {
+                track: track_ref,
+                scene,
+                bpm,
+            },
+        ];
+        let inner = places.iter().skip(1).take(places.len() - 2);
+        let adds = inner.map(|(place, beat)| Command::WarpMarkerAdd {
+            track: track_ref,
+            scene,
+            frame: at(frames, *place),
+            beat: *beat,
+        });
+        let replace = replaced.map(|rate| Command::AssetReplace {
+            asset: 1.into(),
+            source: sound(rate),
+        });
+        for command in commands.into_iter().chain(adds).chain(replace) {
+            session
+                .dispatch(&command)
+                .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+        }
+        let clip = session.project().tracks[track - 1].clips[0].as_ref();
+        let markers = clip
+            .and_then(|clip| clip.audio()?.warp.clone())
+            .expect("warp")
+            .markers;
+        for (index, marker) in markers.iter().enumerate() {
+            let found = room(&session, track, index + 1, *marker, frames);
+            let rate = replaced.unwrap_or(rate);
+            rows.push(format!(
+                "  {{ frames: {frames}, rate: {rate}, markers: {}, index: {index}, room: {} }},\n",
+                json!(*markers),
+                json!(found)
+            ));
+        }
+    }
+    format!(
+        "{}import type {{ WarpMarker }} from \"./WarpMarker\";\n\n\
+         /**\n * ワープのマーカー `index` (0 始まり) を、拍を変えずに動かせる、いちばん手前と奥のフレーム `room`。コマンド `warp-marker-move` が通るかどうかで\n \
+         * 確かめた。どこへも動かせなければ null。画面の式 (src/logic/warpRoom.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
+         export const WARP_ROOMS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  \
+         readonly markers: readonly WarpMarker[];\n  readonly index: number;\n  readonly room: readonly [number, number] | null;\n}}> = [\n{}];\n",
+        header(),
+        rows.concat()
+    )
+}
+
+/// 長さ `frames` の、割合 `place` のフレーム。
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "0 から 1 の割合"
+)]
+fn at(frames: u64, place: f64) -> u64 {
+    (frames as f64 * place).round() as u64
+}
+
 fn header() -> &'static str {
     "// This file was generated by scripts/gen-types.sh (crates/aoto-harness/tests/engine_tables.rs). \
      Do not edit this file manually.\n"
@@ -612,6 +838,8 @@ fn export_bindings_engine_tables() {
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("SCALES.ts", scales()),
+        ("WARP_TEMPOS.ts", warp_tempos()),
+        ("WARP_ROOMS.ts", warp_rooms()),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;

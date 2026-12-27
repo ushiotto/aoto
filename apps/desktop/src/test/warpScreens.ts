@@ -1,19 +1,26 @@
 // ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。LFO の段の分も、ここから渡す。
 import { act, fireEvent, screen } from "@testing-library/react";
+import { vi } from "vitest";
 import { external } from "./appHarness";
-import { settled } from "./chainHarness";
+import { down, move, settled, up } from "./chainHarness";
 import { song, warped } from "./clipHarness";
 import { LFO_CASES, LFO_SCREENS } from "./lfoScreens";
 import { press } from "./screenSteps";
 import type { Unfinished } from "./unfinishedCases";
 
 const WARPED = song({ warp: warped() });
+/** 帯。480 px。 */
+function strip() {
+  const found = screen.getByRole("listbox", { name: "ワープのマーカー" });
+  vi.spyOn(found, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 480, 16));
+  return found;
+}
+
 /** クリップを開き、真ん中のマーカーを選ぶ。 */
 async function choose() {
   await press("Loops シーン1 Break");
-  const strip = screen.getByRole("listbox", { name: "ワープのマーカー" });
-  strip.focus();
-  for (const _ of [1, 2]) fireEvent.keyDown(strip, { key: "ArrowRight", metaKey: true });
+  strip().focus();
+  for (const _ of [1, 2]) fireEvent.keyDown(strip(), { key: "ArrowRight", metaKey: true });
 }
 
 const without = { ...warped(), markers: warped().markers.toSpliced(1, 1) };
@@ -34,6 +41,22 @@ export const WARP_CASES: Unfinished[] = [
       };
     },
     trace: "input.marker-beat",
+    from: WARPED,
+    gone: song({ warp: without }),
+  },
+  {
+    what: "a warp marker being dragged",
+    owner: "hooks/useMarkerDrag.ts",
+    begin: async () => {
+      await press("Loops シーン1 Break");
+      down(strip(), 240);
+      move(strip(), 280);
+      return () => {
+        move(strip(), 280);
+        up(strip(), 280);
+      };
+    },
+    trace: ".marker-strip.dragging",
     from: WARPED,
     gone: song({ warp: without }),
   },

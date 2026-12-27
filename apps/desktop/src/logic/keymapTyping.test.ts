@@ -2,18 +2,18 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import { OPERATIONS, resolve } from "./keymap";
-import type { Area, Chord, Field } from "./keyPress";
+import type { Chord, Area, Field } from "./keyPress";
 
 const STATE = { view: view(), selected: { track: 10, scene: 1 }, lifted: null };
 
 /** その欄にフォーカスを置いて `chord` を押すと、当たる操作。 */
 function idOf(chord: Chord, area: Area, field: Field): string | undefined {
-  const { key, meta = false, shift = false } = chord;
+  const { key, meta = false, shift = false, alt = false } = chord;
   const press = {
     key,
     metaKey: meta,
     shiftKey: shift,
-    altKey: false,
+    altKey: alt,
     ctrlKey: false,
     isComposing: false,
     repeat: false,

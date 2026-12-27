@@ -26,7 +26,7 @@ const KEY = "(キー)";
 
 /** 登録簿のキーを、Playwright の書き方にする (`⇧⌘S` → `Meta+Shift+s`)。 */
 const pressOf = (chord: Chord) =>
-  `${chord.meta === true ? "Meta+" : ""}${chord.shift === true ? "Shift+" : ""}${chord.key === " " ? "Space" : chord.key}`;
+  `${chord.meta === true ? "Meta+" : ""}${chord.alt === true ? "Alt+" : ""}${chord.shift === true ? "Shift+" : ""}${chord.key === " " ? "Space" : chord.key}`;
 
 /** キーを押す前に、フォーカスを置く場所。ボタンの上では、Space と Enter がボタンのものになる。 */
 const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
