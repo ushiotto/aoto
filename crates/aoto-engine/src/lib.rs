@@ -392,6 +392,8 @@ impl Slots {
                         let age = timeline.frames_since_tick(since, at.frame);
                         if track.notes.is_empty() {
                             let source = outlet.source;
+                            let run = beats_between(since, song);
+                            let age = (age, run - age as f64 * tuning.pace());
                             outlet.pool.resume(index, note, on, source, tuning, age);
                             return;
                         }
@@ -1413,6 +1415,7 @@ impl Engine {
                         done: 0,
                         lived: 0,
                         clip,
+                        clock: timeline.map(|timeline| (timeline, origin)),
                         notes: &track.notes,
                         flow,
                         hands: (fingers, hand),
@@ -1714,6 +1717,17 @@ impl Player for Mute {
     fn bend(&mut self, _: u8, _: f64) {}
 }
 
+/// 曲の上の tick `since` から `now` までの拍 (`now` のほうが前なら負)。
+fn beats_between(since: i64, now: Beats) -> f64 {
+    let ticks = now.ticks().cast_signed().saturating_sub(since);
+    let beats = Beats::from_ticks(ticks.unsigned_abs()).to_f64();
+    if ticks < 0 {
+        -beats
+    } else {
+        beats
+    }
+}
+
 /// トラック 1 つの、エフェクトに入る前の音を、ブロック 1 つぶん作る。イベントを受け取るたびに、
 /// そのフレームの手前までを書いてから、発音に当てる。
 ///
@@ -1731,6 +1745,8 @@ struct Stage<'a> {
     /// `dry` の、ここまで発音が鳴っていた (これより後は、足していない)。
     lived: usize,
     clip: Option<&'a ClipPlan>,
+    /// クリップの時計と、その頭。
+    clock: Option<(&'a Timeline, ClipOrigin)>,
     /// 音源の前の、ノートの加工。
     notes: &'a NoteChain,
     flow: &'a mut Flow,
@@ -1863,7 +1879,12 @@ impl Sink for Stage<'_> {
                 tuning,
                 ..
             } = &mut self.outlet;
-            pool.note_on(note, planned, tick, source, tuning);
+            // 拍は、フレームの頭ちょうどとは限らない。
+            let spare = self.clock.map_or(0.0, |(timeline, origin)| {
+                let since = origin.after(Beats::from_ticks(tick));
+                beats_between(since, timeline.beats_at(frame))
+            });
+            pool.note_on(note, planned, (tick, spare), source, tuning);
             return;
         }
         let own = Entrant {

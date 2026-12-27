@@ -492,18 +492,19 @@ impl Pool {
         self.census.stolen += 1;
     }
 
-    /// 添字 `index` のノート `note` が、次に書くフレームで発音する。
+    /// 添字 `index` のノート `note` が、次に書くフレームで発音する。`spare` は、発音の拍から、そのフレームの頭までの拍
+    /// (1 フレームに満たない。オーディオクリップが使う)。
     pub(crate) fn note_on(
         &mut self,
         index: usize,
         note: &PlannedNote,
-        on: u64,
+        (on, spare): (u64, f64),
         source: &Source,
         tuning: &Tuning,
     ) {
         if let Source::Reel(patch) = source {
             if let Some(patch) = patch {
-                self.enter(index, note, on, (patch, 0), tuning);
+                self.enter(index, note, on, (patch, 0, spare), tuning);
             }
         } else if let Some(voice) = Voice::start(source, note, tuning) {
             self.hold((index, Cause::Note), note, on, voice, tuning);
@@ -511,6 +512,7 @@ impl Pool {
     }
 
     /// 添字 `index` のノート `note` は、`age` フレーム前に発音していた。次に書くフレームで、途中から鳴らし始める。
+    /// `spare` は、`age` に丸めた残り (拍。オーディオクリップが使う)。
     /// もう鳴り終わっているはずなら、鳴らさない。
     pub(crate) fn resume(
         &mut self,
@@ -519,11 +521,11 @@ impl Pool {
         on: u64,
         source: &Source,
         tuning: &Tuning,
-        age: u64,
+        (age, spare): (u64, f64),
     ) {
         if let Source::Reel(patch) = source {
             if let Some(patch) = patch {
-                self.enter(index, note, on, (patch, age), tuning);
+                self.enter(index, note, on, (patch, age, spare), tuning);
             }
         } else if let Some(voice) = Voice::resume(source, note, tuning, age) {
             self.hold((index, Cause::Note), note, on, voice, tuning);
@@ -745,7 +747,7 @@ impl Pool {
         index: usize,
         note: &PlannedNote,
         on: u64,
-        (patch, age): (&Patch, u64),
+        (patch, age, spare): (&Patch, u64, f64),
         tuning: &Tuning,
     ) {
         self.release_holder(index, tuning);
@@ -768,7 +770,7 @@ impl Pool {
             self.vacate(place, held);
             (place, reel)
         };
-        reel.turn_to(patch, age, tuning);
+        reel.turn_to(patch, (age, spare), tuning);
         self.put(place, (index, Cause::Note), note, on, Voice::Reel(reel));
     }
 

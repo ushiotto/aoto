@@ -56,8 +56,8 @@ impl Mix {
 /// 次に鳴らすもの。いま混ぜている途中なら、混ぜ終わってから。
 #[derive(Debug, Clone)]
 enum Want {
-    /// `age` フレーム前に始まったはずの周を鳴らす。
-    Start { patch: Patch, age: u64 },
+    /// `age` フレーム前に始まったはずの周を鳴らす。`spare` は、それに丸めた残り (拍)。
+    Start { patch: Patch, age: u64, spare: f64 },
     /// いまの音を、この鳴らし方で続ける。伸び縮みさせる音なら、クリップの頭から `since` 拍のところから
     /// (頼まれたときの拍。混ぜ終わるのを `waited` フレーム待てば、そのぶん先)。
     Recut {
@@ -101,7 +101,8 @@ impl Setting {
 )]
 #[derive(Debug, Clone)]
 enum Deck {
-    Plain(Sampler),
+    /// と、いまのフレームに丸めた残り (拍。[`Deck::at`])。
+    Plain(Sampler, f64),
     Warped(Stretcher),
 }
 
@@ -123,7 +124,7 @@ impl Deck {
         match Self::map(patch, pace) {
             Some(map) => Stretcher::at(patch, map, kernels, (rate, pace), (age, spare, edge))
                 .map(Self::Warped),
-            None => Sampler::reel(patch, kernels, age, edge).map(Self::Plain),
+            None => Sampler::reel(patch, kernels, age, edge).map(|voice| Self::Plain(voice, spare)),
         }
     }
 
@@ -136,10 +137,11 @@ impl Deck {
             return Self::at(patch, setting, (age, spare), false);
         }
         match self {
-            Self::Plain(voice) => voice.recut(patch).map(Self::Plain),
+            Self::Plain(voice, spare) => voice.recut(patch).map(|voice| Self::Plain(voice, *spare)),
             Self::Warped(voice) => {
                 let age = patch.age_at(voice.position_in(patch));
-                Sampler::reel(patch, setting.kernels, age, false).map(Self::Plain)
+                Sampler::reel(patch, setting.kernels, age, false)
+                    .map(|voice| Self::Plain(voice, 0.0))
             }
         }
     }
@@ -148,20 +150,22 @@ impl Deck {
     fn elapsed(&self, pace: f64) -> Option<f64> {
         match self {
             Self::Warped(voice) => Some(voice.elapsed()),
-            Self::Plain(voice) => voice.is_mapped().then(|| frames(voice.age()) * pace),
+            Self::Plain(voice, spare) => voice
+                .is_mapped()
+                .then(|| frames(voice.age()) * pace + spare),
         }
     }
 
     fn done(&self) -> bool {
         match self {
-            Self::Plain(voice) => voice.done(),
+            Self::Plain(voice, _) => voice.done(),
             Self::Warped(voice) => voice.done(),
         }
     }
 
     fn frames_left(&self) -> u32 {
         match self {
-            Self::Plain(voice) => voice.frames_left(),
+            Self::Plain(voice, _) => voice.frames_left(),
             Self::Warped(voice) => voice.frames_left(),
         }
     }
@@ -171,15 +175,15 @@ impl Deck {
         match self {
             Self::Warped(voice) => voice.coast(),
             // ワープを入れていなければ、いままでの混ぜ方のまま。
-            Self::Plain(voice) if same && voice.until_hit() < i64::from(over) => voice.give_up(),
-            Self::Plain(_) => {}
+            Self::Plain(voice, _) if same && voice.until_hit() < i64::from(over) => voice.give_up(),
+            Self::Plain(..) => {}
         }
     }
 
     /// 次の打音が鳴るまでのフレーム数 (いま鳴るなら 0)。
     fn until_hit(&self) -> i64 {
         match self {
-            Self::Plain(voice) => voice.until_hit(),
+            Self::Plain(voice, _) => voice.until_hit(),
             Self::Warped(voice) => voice.until_hit(),
         }
     }
@@ -190,14 +194,14 @@ impl Deck {
 
     fn stop(&mut self) {
         match self {
-            Self::Plain(voice) => voice.stop(),
+            Self::Plain(voice, _) => voice.stop(),
             Self::Warped(voice) => voice.stop(),
         }
     }
 
     fn render(&mut self, out: &mut [Frame]) -> usize {
         match self {
-            Self::Plain(voice) => voice.render(None, out),
+            Self::Plain(voice, _) => voice.render(None, out),
             Self::Warped(voice) => voice.render(out),
         }
     }
@@ -205,7 +209,7 @@ impl Deck {
     /// 自分のほかに読んでいる音の数。
     fn joining(&self) -> u64 {
         match self {
-            Self::Plain(_) => 0,
+            Self::Plain(..) => 0,
             Self::Warped(voice) => voice.joining(),
         }
     }
@@ -253,10 +257,12 @@ impl Reel {
     }
 
     /// 次に書くフレームから、`patch` の、周の頭から `age` フレームめのところに替わる。何も鳴っていなくて、途中からなら、立ち上げる。
-    pub(super) fn turn_to(&mut self, patch: &Patch, age: u64, tuning: &Tuning) {
+    /// `spare` は、`age` に丸めた残り (拍): 捨てると、あとでテンポが遅くなったとき、その比だけ、ずれが大きくなる。
+    pub(super) fn turn_to(&mut self, patch: &Patch, (age, spare): (u64, f64), tuning: &Tuning) {
         self.want = Some(Want::Start {
             patch: patch.clone(),
             age,
+            spare,
         });
         self.setting = Some(Setting::of(tuning));
         self.fade_frames = tuning.fade_frames();
@@ -275,14 +281,22 @@ impl Reel {
         }
         self.setting = Some(setting);
         self.want = match self.want.take() {
-            Some(Want::Start { age: waited, .. }) => Some(Want::Start {
-                patch: patch.clone(),
-                age: if moved {
-                    age(frames(waited) * before, setting.pace)
+            Some(Want::Start {
+                age: waited, spare, ..
+            }) => {
+                let since = frames(waited) * before + spare;
+                let turned = age(since, setting.pace);
+                let (age, spare) = if moved {
+                    (turned, since - frames(turned) * setting.pace)
                 } else {
-                    waited
-                },
-            }),
+                    (waited, spare)
+                };
+                Some(Want::Start {
+                    patch: patch.clone(),
+                    age,
+                    spare,
+                })
+            }
             None if same && Deck::map(patch, setting.pace).is_some() => {
                 if let Some(Deck::Warped(voice)) = &mut self.now {
                     voice.retempo(setting.pace);
@@ -345,7 +359,7 @@ impl Reel {
         };
         match self.want.take() {
             None => return,
-            Some(Want::Start { patch, age }) => {
+            Some(Want::Start { patch, age, spare }) => {
                 let before = self.now.take().filter(|voice| !voice.done());
                 let over = match &before {
                     _ if age > 0 => self.fade_frames,
@@ -354,7 +368,7 @@ impl Reel {
                 };
                 // 前の音が最後まで受け止めるなら、区間の途中から始まる音も、自分では立ち上げない (2 重に下げない)。
                 let own_edge = before.is_none() || over < self.fade_frames;
-                self.now = Deck::at(&patch, &setting, (age, 0.0), own_edge);
+                self.now = Deck::at(&patch, &setting, (age, spare), own_edge);
                 self.played = Some(patch);
                 self.begin_mix(before, over, false);
             }

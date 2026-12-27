@@ -552,7 +552,7 @@ impl Entrant {
             Origin::Clip { index, on, .. } => {
                 let (source, tuning) = (out.source, out.tuning);
                 out.pool
-                    .resume(index, &self.planned, on, source, tuning, age);
+                    .resume(index, &self.planned, on, source, tuning, (age, 0.0));
             }
             Origin::Key { index, tag } => {
                 let strike = Strike {

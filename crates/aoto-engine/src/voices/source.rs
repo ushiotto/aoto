@@ -162,7 +162,7 @@ impl Tuning {
         self.kernels
     }
 
-    pub(super) const fn pace(&self) -> f64 {
+    pub(crate) const fn pace(&self) -> f64 {
         self.pace
     }
 

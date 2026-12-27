@@ -1464,6 +1464,28 @@ fn scene() -> impl Strategy<Value = Scene> {
         )
 }
 
+/// 打音へ移る長さで、その手前で待てる長さ (1 ms)。
+const HOLD: usize = 48;
+
+/// 決まりをゆるめて見た数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    /// 詰まりすぎていて ([`Scene::resolved`])、数えずに、鳴っていることだけを見た打音。
+    crowded: usize,
+    /// テンポが遅くなって、登りかけた山が手前で待った打音。
+    held: usize,
+}
+
+/// 打音が鳴るはずのフレーム。
+#[derive(Debug, Clone)]
+struct Due {
+    expected: Vec<usize>,
+    /// 次の区切りで変わらなければ来るはずだったフレームと、その区切り。
+    nearly: Vec<(usize, usize)>,
+    /// 移った直後で、まだ混ぜている途中のもの。
+    mixed: Vec<usize>,
+}
+
 /// 区間とループの外に置く、大きな音。1 フレームでも読めば、聞こえる。
 const OUTSIDE: f64 = 40.0;
 const HIT: f64 = 1.0;
@@ -1471,7 +1493,7 @@ const HIT: f64 = 1.0;
 impl Scene {
     /// 鳴らした音と、打音が鳴るはずのフレームと、テンポが変わって先へ延びた打音の、もとのフレームと、移った直後で、
     /// まだ混ぜている途中の打音のフレーム。
-    fn play(&self) -> (Vec<f64>, [Vec<usize>; 3], usize) {
+    fn play(&self) -> (Vec<f64>, Due, usize) {
         let total = self.gaps.iter().sum::<usize>() + 5_000;
         let place =
             |part: f64, (start, end): (usize, usize)| start + whole((end - start) as f64 * part);
@@ -1549,8 +1571,8 @@ impl Scene {
         let mut beat = 0.0;
         let mut cents = self.cents;
         let mut stopped = false;
-        // 移った先は、そのときのテンポのフレームに丸まる。遅いテンポに変われば、その半端が、何フレームかになる。
-        let (mut sought, mut slack) = (0.0, 1);
+        // 移ったあとでテンポが変わっても、1 フレームまで。
+        let slack = 1;
         for (frames, bpm, turn) in &self.steps {
             studio.run(&[tempo(*bpm)]);
             let mut fresh = 0;
@@ -1568,7 +1590,6 @@ impl Scene {
                     due = if stopped { Vec::new() } else { from(near) };
                     // 移った直後は、前の音と混ぜている途中。
                     fresh = 300;
-                    sought = *bpm;
                 }
                 Some(Turn::Stop) => {
                     studio.run(&[Command::TrackStop {
@@ -1579,13 +1600,12 @@ impl Scene {
                 }
                 None => {}
             }
-            slack = slack.max(1 + whole((sought / bpm).ceil()));
             let plan = studio.plan();
             let stride = bpm / 60.0 / RATE;
             // 打音の直後で替わった音は、その裾を、新しいテンポで読み直す。
             let just = from(beat - self.skirt() as f64 * stride);
             if !stopped && just.iter().any(|(at, _)| *at < beat) {
-                nearly.push(out.len());
+                nearly.push((out.len(), 0));
             }
             for (next, again) in &mut due {
                 // いちばん近いフレーム。区切りちょうどに来るものは、次の区切りで数える。
@@ -1594,7 +1614,7 @@ impl Scene {
                     if n >= *frames as f64 {
                         // テンポが変わらなければ、すぐに来るはずだったもの。
                         if n < (*frames + 700) as f64 {
-                            nearly.push(out.len() + whole(n));
+                            nearly.push((out.len() + whole(n), out.len() + frames));
                         }
                         break;
                     }
@@ -1620,7 +1640,15 @@ impl Scene {
             beat += *frames as f64 * stride;
         }
         expected.sort_unstable();
-        (out, [expected, nearly, mixed], slack)
+        (
+            out,
+            Due {
+                expected,
+                nearly,
+                mixed,
+            },
+            slack,
+        )
     }
 
     /// 打音のまわりの、補間の裾と、拍を待つ 1 ms が聞こえうる長さ。低く読めば、そのぶん広い。
@@ -1636,8 +1664,7 @@ impl Scene {
         whole((2.0 / speed.exp2()).ceil().max(2.0)) + 2 * slack
     }
 
-    /// 返すのは、詰まりすぎていて ([`Self::resolved`])、数えずに、鳴っていることだけを見た打音の数。
-    fn check(&self) -> Result<usize, TestCaseError> {
+    fn check(&self) -> Result<Tally, TestCaseError> {
         let (out, lists, slack) = self.play();
         self.judge(&out, &lists, slack)
     }
@@ -1645,9 +1672,13 @@ impl Scene {
     fn judge(
         &self,
         out: &[f64],
-        [expected, nearly, mixed]: &[Vec<usize>; 3],
+        Due {
+            expected,
+            nearly,
+            mixed,
+        }: &Due,
         slack: usize,
-    ) -> Result<usize, TestCaseError> {
+    ) -> Result<Tally, TestCaseError> {
         // 高く読めば、打音は、読む速さで割った大きさ (折り返しを消すカーネル) になる。
         let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
         let level = HIT / speed.exp2().max(1.0);
@@ -1690,7 +1721,7 @@ impl Scene {
             loud(*at, far, 0.1);
         }
         // 直前でテンポが変わると、もう始まっていた補間の裾は残る。低く読めば打音の幅が広いので、山の途中まで聞こえていることもある。
-        for at in nearly {
+        for (at, _) in nearly {
             loud(*at, far, if speed < 0.0 { 0.35 } else { 0.2 });
             loud(
                 *at,
@@ -1707,6 +1738,22 @@ impl Scene {
             loud(*at, lobe + slack, 2.0);
         }
         // 終わりまで見る: このあとに来るはずだった打音の裾は、`nearly` に入っている。
+        // 低く読むと、山を登りかけたところでテンポが遅くなることがある。決まり (docs/architecture.md の「ワープ」、テンポの変化):
+        // 打音へ移っている 1 ms の途中で変わっても、打音は新しい拍の上に来る。それまでは、手前で待つ。待つのは、移る長さ (1 ms)
+        // まで。それより先になるなら、もとの音へ戻る。だから、許すのは、区切りから 1 ms 以内に来るはずだった打音が、もとの時刻から
+        // 1 ms 以内の新しい時刻に鳴るときの、そのあいだだけ。
+        let mut held = 0;
+        for (at, before) in nearly.iter().filter(|_| speed < 0.0) {
+            let due = expected.iter().chain(mixed);
+            let due = due
+                .filter(|due| (*at..=at + HOLD + slack).contains(due))
+                .min();
+            if let Some(due) = due.filter(|_| *before > 0 && *at <= before + HOLD + slack) {
+                held += usize::from(due - at > slack);
+                let end = quiet.len();
+                quiet[(*before).min(end)..(due + 1).min(end)].fill(HIT * 1.05);
+            }
+        }
         for n in 0..out.len() {
             prop_assert!(
                 out[n].abs() <= quiet[n],
@@ -1721,7 +1768,7 @@ impl Scene {
         for n in heard.iter().filter(inside) {
             let mut hits = expected.iter().chain(mixed);
             // 低く読む打音は幅が広い: 鳴る手前で別の音に替わっても、立ち上がりは聞こえている。
-            let cut = nearly.iter().any(|at| at.abs_diff(*n) <= near);
+            let cut = nearly.iter().any(|(at, _)| at.abs_diff(*n) <= near);
             let hit = cut || hits.any(|at| at.abs_diff(*n) <= slack);
             prop_assert!(hit, "余分な打音: {} (あるはず: {:?})", n, expected);
         }
@@ -1739,7 +1786,7 @@ impl Scene {
             prop_assert!(times == 1, "{} 回: {} (聞こえた: {:?})", times, n, heard);
             // 山の幅の中で 2 度鳴れば、山は 1 つに見える。面積 (打音 1 つなら、大きさ ÷ 読む速さ) は、2 つぶんになる。
             let half = far.min(gap / 2);
-            let cut = nearly.iter().chain(mixed);
+            let cut = nearly.iter().map(|(at, _)| at).chain(mixed);
             if n + half < out.len()
                 && *n >= half
                 && !cut.into_iter().any(|at| at.abs_diff(*n) <= 2 * far)
@@ -1748,7 +1795,7 @@ impl Scene {
                 prop_assert!((0.3..1.3).contains(&area), "面積 {}: {}", area, n);
             }
         }
-        Ok(crowded)
+        Ok(Tally { crowded, held })
     }
 }
 
@@ -1790,11 +1837,119 @@ fn dense(semitones: f32) -> Scene {
     }
 }
 
+/// 頭出しのあとでテンポが遅くなっても、打音は拍から 1 フレーム以内。前の 1 フレームに満たない半端は、テンポの比だけ大きくならない。
+#[test]
+fn a_hit_stays_on_its_beat_when_the_tempo_drops_after_a_seek() {
+    for (from, to) in [
+        (100.0, 30.0),
+        (900.0, 900.0),
+        (900.0, 225.0),
+        (900.0, 90.0),
+        (900.0, 30.0),
+    ] {
+        for step in 0..40 {
+            let mut samples = vec![0.0; 40_000];
+            samples[30_000] = HIT;
+            let mut studio = with_clip(mono(samples), 64.0);
+            studio.run(&[source_tempo(100.0), tempo(from), launch(1)]);
+            let mut engine = Engine::new(SR);
+            let _ = render(&mut engine, &studio.plan(), 50);
+            let place = 0.7 + 0.000_037 * f64::from(step);
+            studio.run(&[seek(place)]);
+            let mut out = render(&mut engine, &studio.plan(), 1);
+            studio.run(&[tempo(to)]);
+            out.extend(render(&mut engine, &studio.plan(), 40_000));
+            let left_over = 30_000.0 / RATE * 100.0 / 60.0 - place - from / 60.0 / RATE;
+            let due = 1.0 + left_over / (to / 60.0 / RATE);
+            let off = loudest(&left(&out), whole(due), 200) as f64 - due;
+            assert!(off.abs() <= 1.0, "{from} -> {to}, {place}: {off}");
+        }
+    }
+}
+
+/// 登りかけた低い打音の途中でテンポが遅くなると、1 ms までは手前で待ち、新しい拍の上で鳴る。それより長く待てば、落ちる。
+#[test]
+fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
+    let scene = Scene {
+        gaps: vec![9_661, 12_433, 13_639, 11_311, 6_473],
+        source_bpm: 168.011_247_936_917_44,
+        semitones: -30.488_634,
+        cents: 0.0,
+        region: (0.208_247_313_919_661_1, 0.570_101_073_769_629_5),
+        looped: Some((0.288_076_866_363_376_1, 0.935_873_373_832_386)),
+        fade: 0.0,
+        steps: vec![
+            (7_564, 200.085_821_568_048_7, None),
+            (2_266, 65.470_940_291_809_5, None),
+            (7_116, 971.516_536_662_167_9, None),
+            (400, 168.011_247_936_917_44, None),
+        ],
+        blocks: vec![1],
+    };
+    let (out, lists, slack) = scene.play();
+    let found = scene.judge(&out, &lists, slack).expect("as it is");
+    assert_eq!(
+        found,
+        Tally {
+            crowded: 0,
+            held: 1
+        }
+    );
+    let change = 7_564 + 2_266 + 7_116;
+    // 待っている値のまま、2 フレーム、2 ms (合わせて 3 ms) 長く。
+    for more in [2, 96] {
+        let mut late = out.clone();
+        late.splice(change + 1..change + 1, vec![out[change]; more]);
+        late.truncate(out.len());
+        assert!(scene.judge(&late, &lists, slack).is_err(), "+{more}");
+    }
+}
+
+/// 境界で起動したクリップも同じ: 境界は、フレームの頭ちょうどとは限らない。クリップの頭の打音も、1 度だけ鳴る。
+#[test]
+fn a_hit_stays_on_its_beat_when_the_tempo_drops_after_a_launch_on_the_grid() {
+    for (from, to) in [(150.0, 150.0), (150.0, 50.0), (900.0, 90.0), (900.0, 30.0)] {
+        for step in 0..30 {
+            let from = from + 0.137 * f64::from(step);
+            let mut samples = vec![0.0; 40_000];
+            samples[0] = HIT;
+            samples[30_000] = HIT;
+            let mut studio = with_clip(mono(samples), 64.0);
+            studio.run(&[
+                source_tempo(100.0),
+                tempo(from),
+                Command::LaunchSetQuantize {
+                    quantize: aoto_core::LaunchQuantize::Quarter,
+                },
+                Command::TransportStart,
+            ]);
+            let mut engine = Engine::new(SR);
+            let mut out = render(&mut engine, &studio.plan(), 100);
+            studio.run(&[launch(1)]);
+            let grid = 60.0 / from * RATE;
+            let change = whole(grid) + 6;
+            out.extend(render(&mut engine, &studio.plan(), change - 100));
+            studio.run(&[tempo(to)]);
+            out.extend(render(&mut engine, &studio.plan(), 130_000));
+            let gone = (change as f64 - grid) * from / 60.0 / RATE;
+            let beat = 30_000.0 / RATE * 100.0 / 60.0;
+            let due = change as f64 + (beat - gone) / (to / 60.0 / RATE);
+            let out = left(&out);
+            let loud = out.iter().enumerate().filter(|(_, x)| x.abs() > 0.5);
+            let loud: Vec<f64> = loud.map(|(at, _)| at as f64).collect();
+            assert_eq!(loud.len(), 2, "{from} -> {to}: {loud:?}");
+            for (at, due) in loud.iter().zip([grid, due]) {
+                assert!((at - due).abs() <= 1.0, "{from} -> {to}: {at} ({due})");
+            }
+        }
+    }
+}
+
 /// 山の裾が届くほど詰まっていても、どれも拍の上で、1 度だけ鳴る。
 #[test]
 fn hits_closer_than_their_own_skirts_are_all_heard() {
     let found = dense(-45.253_788).check().expect("every hit");
-    assert_eq!(found, 0, "数えられる場面のはず");
+    assert_eq!(found, Tally::default(), "数えられる場面のはず");
 }
 
 proptest! {
@@ -1888,8 +2043,11 @@ fn the_count_sees_a_doubled_and_a_missing_hit() {
     for semitones in [-45.253_788, -24.0, 0.0, 12.0, 30.0] {
         let scene = dense(semitones);
         let (out, lists, slack) = scene.play();
-        assert_eq!(scene.judge(&out, &lists, slack).expect("as it is"), 0);
-        let hits = lists[0].clone();
+        assert_eq!(
+            scene.judge(&out, &lists, slack).expect("as it is"),
+            Tally::default()
+        );
+        let hits = lists.expected.clone();
         assert_eq!(hits.len(), 3, "{semitones}: {hits:?}");
         let (at, width) = (hits[1], 54);
         for later in [2, 23] {
@@ -1926,21 +2084,25 @@ fn the_count_sees_a_doubled_and_a_missing_hit() {
 /// 外の音は聞こえない。1 万場面で試すとき: `PROPTEST_CASES=10000 cargo test --release -p aoto-engine --test warp every_hit`
 #[test]
 fn every_hit_sounds_once_on_its_beat_and_nothing_else() {
-    let crowded = std::cell::Cell::new((0_u32, 0_u32));
+    let seen = std::cell::Cell::new((0_usize, Tally::default()));
     let mut runner = proptest::test_runner::TestRunner::default();
     let result = runner.run(&scene(), |scene| {
         let found = scene.check()?;
-        let (all, some) = crowded.get();
-        crowded.set((all + 1, some + u32::from(found > 0)));
+        let (all, sum) = seen.get();
+        let sum = Tally {
+            crowded: sum.crowded + usize::from(found.crowded > 0),
+            held: sum.held + usize::from(found.held > 0),
+        };
+        seen.set((all + 1, sum));
         Ok(())
     });
     if let Err(error) = result {
         panic!("{error}\n{runner}");
     }
-    let (all, some) = crowded.get();
-    println!("{all} 場面のうち {some} に、詰まりすぎて数えられない打音がある");
-    // 数えられない場面ばかりになったら、この試験は何も見ていない。
-    assert!(some * 20 <= all, "{some} / {all}");
+    let (all, Tally { crowded, held }) = seen.get();
+    println!("{all} 場面のうち: 詰まりすぎて数えられない打音 {crowded}、手前で待った打音 {held}");
+    // ゆるめて見た場面ばかりになったら、この試験は何も見ていない。
+    assert!((crowded + held) * 20 <= all, "{crowded} + {held} / {all}");
 }
 
 /// 鳴らしている途中の操作。
