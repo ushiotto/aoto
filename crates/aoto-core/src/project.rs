@@ -17,10 +17,11 @@ use crate::envelope::{
 use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, IdAllocator, MappingId,
-    MappingRef, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, IdAllocator, LfoId,
+    LfoRef, MappingId, MappingRef, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
+use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
@@ -387,6 +388,10 @@ pub struct Track {
     pub strip: Strip,
     /// シーンと同じ長さ。空スロットは `None`。リターンとグループでは、いつも空の並び。
     pub clips: Vec<Option<Clip>>,
+    /// このトラックの値を揺らす LFO ([`crate::Lfo`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
+    pub lfos: Vec<Lfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -431,6 +436,7 @@ impl PartialEq for Track {
             devices,
             strip,
             clips,
+            lfos,
         } = self;
         *id == other.id
             && *name == other.name
@@ -439,6 +445,7 @@ impl PartialEq for Track {
             && *devices == other.devices
             && *strip == other.strip
             && *clips == other.clips
+            && *lfos == other.lfos
     }
 }
 
@@ -482,6 +489,7 @@ impl Track {
             role: TrackRole::Track,
             output: None,
             sends: Vec::new(),
+            lfos: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             strip: Strip::default(),
             clips: vec![None; scenes],
@@ -497,6 +505,7 @@ impl Track {
             role,
             output: None,
             sends: Vec::new(),
+            lfos: Vec::new(),
             devices: Vec::new(),
             strip: Strip::default(),
             clips: Vec::new(),
@@ -878,6 +887,10 @@ impl Project {
                 scene,
             },
             problem: error.to_string(),
+        })?;
+        check_lfos(track).map_err(|(lfo, error)| InvalidProject {
+            location: here,
+            problem: format!("LFO {lfo}: {error}"),
         })
     }
 
@@ -1410,12 +1423,24 @@ impl Project {
         kept
     }
 
-    /// トラック `track_id` のクリップの、`gone` を動かすエンベロープを消す変更。先を消す変更より前に並べる。
+    /// トラック `track_id` の、`gone` を動かすエンベロープを消し、LFO が `gone` を動かすのをやめる変更。先を消す変更より前に並べる。
     fn unautomated(&self, track_id: TrackId, gone: impl Fn(Automated) -> bool) -> Vec<Change> {
         let track = self.tracks.iter().find(|track| track.id == track_id);
         let clips = track
             .into_iter()
             .flat_map(|track| track.clips.iter().flatten());
+        let lfos = track.into_iter().flat_map(|track| (1..).zip(&track.lfos));
+        let lfos = lfos.filter_map(|(number, lfo)| {
+            let mut after = lfo.clone();
+            let own = lfo.targets.iter().filter(|own| gone(own.target));
+            own.for_each(|own| after.aim(own.target, None));
+            (after != *lfo).then(|| Change::Lfo {
+                track_id,
+                lfo: number,
+                before: Some(Box::new(lfo.clone())),
+                after: Some(Box::new(after)),
+            })
+        });
         clips
             .flat_map(|clip| {
                 let own = clip.envelopes.iter().filter(|own| gone(own.target));
@@ -1426,7 +1451,28 @@ impl Project {
                     after: None,
                 })
             })
+            .chain(lfos)
             .collect()
+    }
+
+    /// トラック `track` の LFO `lfo` を `edit` で書き換える変更。
+    fn retune(
+        &self,
+        track: TrackRef,
+        lfo: LfoRef,
+        edit: impl FnOnce(&mut Lfo) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let own = self.track(track)?;
+        let (index, before) = lfo_position(own, track, lfo)?;
+        let mut after = before.clone();
+        edit(&mut after)?;
+        after.check()?;
+        Ok(vec![Change::Lfo {
+            track_id: own.id,
+            lfo: index + 1,
+            before: Some(Box::new(before.clone())),
+            after: Some(Box::new(after)),
+        }])
     }
 
     /// クリップのエンベロープ 1 つを、`edit` で書き換える変更。`edit` は、いまの点の並びを受け取る (なければ `None`)。
@@ -2213,6 +2259,73 @@ impl Project {
             Command::ClipClearFollow { track, scene } => {
                 self.reclip(*track, *scene, |launch| launch.follow = None)
             }
+            Command::LfoAdd { track, shape, rate } => {
+                let own = self.track(*track)?;
+                let found = own.lfos.len() + 1;
+                if found > MAX_LFOS_PER_TRACK {
+                    return Err(LfoError::TooMany { found }.into());
+                }
+                let id: LfoId = ids.allocate()?;
+                let value = Lfo {
+                    id,
+                    shape: *shape,
+                    rate: *rate,
+                    phase: 0.0,
+                    // 足すたびに違う、でたらめでない種。
+                    seed: u32::try_from(id.get() & u64::from(u32::MAX)).unwrap_or(0),
+                    targets: Vec::new(),
+                };
+                value.check()?;
+                Ok(vec![Change::Lfo {
+                    track_id: own.id,
+                    lfo: found,
+                    before: None,
+                    after: Some(Box::new(value)),
+                }])
+            }
+            Command::LfoRemove { track, lfo } => {
+                let own = self.track(*track)?;
+                let (index, value) = lfo_position(own, *track, *lfo)?;
+                Ok(vec![Change::Lfo {
+                    track_id: own.id,
+                    lfo: index + 1,
+                    before: Some(Box::new(value.clone())),
+                    after: None,
+                }])
+            }
+            Command::LfoSetShape { track, lfo, shape } => self.retune(*track, *lfo, |own| {
+                own.shape = *shape;
+                Ok(())
+            }),
+            Command::LfoSetRate { track, lfo, rate } => self.retune(*track, *lfo, |own| {
+                own.rate = *rate;
+                Ok(())
+            }),
+            Command::LfoSetPhase { track, lfo, phase } => self.retune(*track, *lfo, |own| {
+                // -0.0 は 0.0 にする (`crate::ParamDescriptor::canonical` と同じ理由)。
+                own.phase = phase + 0.0;
+                Ok(())
+            }),
+            Command::LfoSetSeed { track, lfo, seed } => self.retune(*track, *lfo, |own| {
+                own.seed = *seed;
+                Ok(())
+            }),
+            Command::LfoSetDepth {
+                track,
+                lfo,
+                target,
+                depth,
+            } => self.retune(*track, *lfo, |own| {
+                let target = self.envelope_target(*track, *target)?;
+                own.aim(target, Some(depth + 0.0));
+                Ok(())
+            }),
+            Command::LfoClearTarget { track, lfo, target } => self.retune(*track, *lfo, |own| {
+                let target = self.envelope_target(*track, *target)?;
+                own.depth(target).ok_or(LfoError::NoTarget { target })?;
+                own.aim(target, None);
+                Ok(())
+            }),
             Command::MappingAdd { source, target } => {
                 check_mapping_count(self.mappings.len() + 1)?;
                 let target = self.map_target(*target)?;
@@ -2437,6 +2550,13 @@ impl Entity for Mapping {
     }
 }
 
+impl Entity for Lfo {
+    type Id = LfoId;
+    fn id(&self) -> LfoId {
+        self.id
+    }
+}
+
 impl Entity for Note {
     type Id = NoteId;
     fn id(&self) -> NoteId {
@@ -2450,6 +2570,12 @@ fn position_of<T: Entity>(items: &[T], selector: Ref<T::Id>) -> Option<usize> {
         Ref::Position(number) => number.checked_sub(1).filter(|index| *index < items.len()),
         Ref::Id { id } => items.iter().position(|item| item.id() == id),
     }
+}
+
+fn lfo_position(own: &Track, track: TrackRef, lfo: LfoRef) -> Result<(usize, &Lfo), CommandError> {
+    position_of(&own.lfos, lfo)
+        .and_then(|index| Some((index, own.lfos.get(index)?)))
+        .ok_or(CommandError::NoSuchLfo { track, lfo })
 }
 
 fn note_index(notes: &[Note], note: NoteRef) -> Result<usize, CommandError> {
