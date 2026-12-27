@@ -3,6 +3,8 @@
 
 #![cfg(test)]
 
+mod reads;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -65,77 +67,6 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
-}
-
-/// 索引のいちばん前の音の、波形の絵の依頼。
-fn outline(app: &mut App) -> Request {
-    let found = run(app, &search(""));
-    let page = report(&found).page.as_ref().expect("a page");
-    let first = page.sounds.first().expect("a sound");
-    Request::SoundOutline {
-        path: first.path.clone().into(),
-        seen: first.seen.clone(),
-    }
-}
-
-/// 波形の絵は、利用者のフォルダに触るので、調べるのと同じ列で進む: 取り込みや保存を止めず、調べているあいだは断る。
-/// 取り込む前の絵は、取り込んで鳴らす音の絵と同じで、文書は何も変わらない。
-#[test]
-fn an_outline_goes_beside_the_other_jobs_and_changes_nothing() {
-    let workspace = Workspace::new("outline");
-    let (sender, scans) = channel();
-    let mut app = workspace.app();
-    run(&mut app, &add(&workspace.samples()));
-    run(&mut app, &SCAN);
-    let request = outline(&mut app);
-    let mut app = app.with_scanner(Scans(sender));
-    let document = app.document().clone();
-
-    let begun = run(&mut app, &SCAN);
-    let refused = app.execute(&request).expect_err("a scan goes on");
-    assert!(matches!(refused, Error::ScanRunning { job } if Some(job) == begun.started));
-    let scanned = scans.try_recv().expect("the scan").run();
-    app.execute(scanned).expect("scanned");
-
-    let begun = run(&mut app, &request);
-    let job = begun.started.expect("a job");
-    assert_eq!(begun.scan.map(|it| it.id), Some(job));
-    // ほかの仕事は、そのあいだも始まって終わる。
-    run(&mut app, &search("kick"));
-    let drawn = scans.try_recv().expect("the outline").run();
-    let view = app.execute(drawn).expect("drawn");
-    let outline = report(&view).outline.as_ref().expect("an outline");
-    assert_eq!(outline.shape.frames, 50);
-    assert_eq!(outline.points.len(), 50);
-    // 0x0707 は 1799。
-    assert_eq!(outline.points[0], [54, 55]);
-    assert_eq!(outline.not_kept, None);
-    assert_eq!(report(&view).index, SoundIndex::Ready { sounds: 2 });
-    assert_eq!(app.document(), &document);
-
-    // やめたものは、やめたと答える。
-    let job = run(&mut app, &request).started;
-    run(&mut app, &Request::JobCancel { job });
-    let drawn = scans.try_recv().expect("the outline").run();
-    let error = app.execute(drawn).expect_err("cancelled");
-    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Cancelled);
-
-    let Request::SoundOutline { path, .. } = &request else {
-        panic!("{request:?}");
-    };
-    std::fs::remove_file(path).expect("remove");
-    run(&mut app, &request);
-    let drawn = scans.try_recv().expect("the outline").run();
-    let Err(Error::Job(error)) = app.execute(drawn) else {
-        panic!("the sound is gone");
-    };
-    assert!(
-        matches!(
-            &*error,
-            Error::File(FileError::Asset(AssetError::SoundGone { .. }))
-        ),
-        "{error}"
-    );
 }
 
 struct Scans(Sender<Scan>);
@@ -250,7 +181,7 @@ fn a_sound_that_changed_or_went_away_is_refused_with_its_own_reason_and_changes_
     let path = PathBuf::from(&kick.path);
     let import = Request::AssetImport {
         path: path.clone(),
-        slot: None,
+        into: None,
         seen: Some(kick.seen),
         expected: ANY,
     };

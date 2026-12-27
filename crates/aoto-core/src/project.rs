@@ -940,6 +940,27 @@ impl Project {
         check_asset_count(self.assets.len() + 1)
     }
 
+    /// サンプラーの音を選べるトラック ([`Command::TrackSetSample`])。
+    ///
+    /// # Errors
+    ///
+    /// ないとき、音源を持たないとき。
+    pub fn sampler_track(&self, track: TrackRef) -> Result<TrackId, CommandError> {
+        self.instrument_of(track).map(|(id, _)| id)
+    }
+
+    /// オーディオトラックを 1 つ足して ([`Command::AudioTrackAdd`])、そのクリップを置けるシーン。
+    ///
+    /// # Errors
+    ///
+    /// シーンがないとき、もうトラックを足せないとき。
+    pub fn scene_for_new_audio_track(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
+        let found = self.scenes.get(self.scene_index(scene)?);
+        let found = found.ok_or(CommandError::NoSuchScene(scene))?;
+        self.check_room(TrackRole::Audio)?;
+        Ok(found.id)
+    }
+
     pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
         let index = self.track_index(track)?;
         self.tracks

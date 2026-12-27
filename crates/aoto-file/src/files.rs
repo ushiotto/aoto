@@ -5,10 +5,12 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::dir::{durable, Dir};
 use crate::removal::Permit;
+use crate::Progress;
 
 /// 置き換えるとき、置き換える先にもうあるものをどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,57 @@ pub trait Files {
     }
 }
 
+/// `files` に頼み、読み書きが 1 つ終わるたびに、`progress` に伝える ([`Progress::answers`])。
+pub struct Heard<F> {
+    pub files: F,
+    pub progress: Arc<Progress>,
+}
+
+impl<F> Heard<F> {
+    fn answered<T>(&self, answer: std::io::Result<T>) -> std::io::Result<T> {
+        self.progress.answer();
+        answer
+    }
+}
+
+impl<F: Files> Files for Heard<F> {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        self.answered(self.files.create(dir, name, mode))
+    }
+
+    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.answered(self.files.read(file, buffer))
+    }
+
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        self.answered(self.files.write(file, bytes))
+    }
+
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        self.answered(self.files.sync(file))
+    }
+
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        self.answered(self.files.rename(dir, from, to, replace))
+    }
+
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        self.answered(self.files.sync_dir(dir))
+    }
+
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        self.answered(self.files.relocate(from, name, to, new))
+    }
+
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        self.answered(self.files.unlink(dir, name, permit))
+    }
+
+    fn now(&self) -> SystemTime {
+        self.files.now()
+    }
+}
+
 /// 指す先のファイルシステムに、そのまま頼む (借りたもの、スレッドの間で分け合うもの)。
 macro_rules! forward {
     ($pointer:ty) => {
@@ -147,7 +200,7 @@ macro_rules! forward {
 
 forward!(&F);
 forward!(Box<F>);
-forward!(std::sync::Arc<F>);
+forward!(Arc<F>);
 
 /// 本物のファイルシステム。
 #[derive(Debug, Clone, Copy, Default)]

@@ -181,6 +181,8 @@ fn index(failure: &Failure) -> usize {
         Failure::NotRecording { .. } => 20,
         Failure::TakeInUse { .. } => 21,
         Failure::NoSuchTake { .. } => 22,
+        Failure::Replaced { .. } => 23,
+        Failure::NotAnswering { .. } => 24,
     }
 }
 
@@ -228,6 +230,8 @@ fn failures() -> Vec<Failure> {
         Failure::NotRecording { message: message() },
         Failure::TakeInUse { message: message() },
         Failure::NoSuchTake { message: message() },
+        Failure::Replaced { message: message() },
+        Failure::NotAnswering { message: message() },
     ]
 }
 
@@ -236,7 +240,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=22).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=24).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
@@ -272,6 +276,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         presets: None,
         sounds: None,
         scan: None,
+        read: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

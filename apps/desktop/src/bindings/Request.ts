@@ -10,6 +10,7 @@ import type { FileIdentity } from "./FileIdentity";
 import type { HandGrip } from "./HandGrip";
 import type { HandMove } from "./HandMove";
 import type { Host } from "./Host";
+import type { ImportTarget } from "./ImportTarget";
 import type { InputChange } from "./InputChange";
 import type { JobId } from "./JobId";
 import type { MapTarget } from "./MapTarget";
@@ -107,7 +108,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "asset_import", path: string, slot?: SlotRef, seen?: SoundSeen, 
+expected_revision?: Revision, } | { "op": "asset_import", path: string, into?: ImportTarget, seen?: SoundSeen, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

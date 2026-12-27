@@ -438,7 +438,7 @@ pub fn cause(error: &Error) -> &Error {
 }
 
 /// 仕事がやめになった理由。ほかの結果なら panic する。
-fn why(result: Result<View, Error>) -> Stopped {
+pub fn why(result: Result<View, Error>) -> Stopped {
     let error = result
         .map(|view| view.sequence)
         .expect_err("it went through");

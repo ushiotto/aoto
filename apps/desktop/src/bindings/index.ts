@@ -75,6 +75,7 @@ export type { HandGrip } from "./HandGrip";
 export type { HandMove } from "./HandMove";
 export type { Host } from "./Host";
 export type { Identity } from "./Identity";
+export type { ImportTarget } from "./ImportTarget";
 export type { InputChange } from "./InputChange";
 export type { InputChannels } from "./InputChannels";
 export type { InputDevice } from "./InputDevice";

@@ -15,7 +15,7 @@ export type AssetAim = Extract<Aim, { op: "asset_import" | "asset_locate" | "ass
  */
 export const importing = (slot?: SlotIds): AssetAim => ({
   op: "asset_import",
-  ...(slot === undefined ? {} : { slot }),
+  ...(slot === undefined ? {} : { into: { type: "slot", ...slot } }),
 });
 /** 音声ファイルを、中身まで読んで確かめる。何も変えない。読めなかった音は、アプリが読み直す。 */
 export const VERIFY: AssetAim = { op: "asset_verify" };

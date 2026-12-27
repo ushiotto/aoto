@@ -17,8 +17,8 @@ use std::time::Duration;
 use aoto_app::{App, AudioAsk, Document, Error, InputEnd, Scribe, Scribing, Sound, Work, Worker};
 use aoto_core::{Beats, Command, RecordEdge, SampleFrame, Session, TakeEnd, TakeTurn};
 use aoto_ipc::{
-    AudioRefusal, AudioRefusalReason, AudioReport, Expected, KeptReason, RecordState, Request,
-    SlotRef, StoredTakeState, TakeFate, View,
+    AudioRefusal, AudioRefusalReason, AudioReport, Expected, ImportTarget, KeptReason, RecordState,
+    Request, SlotRef, StoredTakeState, TakeFate, View,
 };
 use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
@@ -513,7 +513,10 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
     let slot = desk.slot();
     let filled = desk.run(&Request::AssetImport {
         path: wav,
-        slot: Some(slot),
+        into: Some(ImportTarget::Slot {
+            track: slot.track,
+            scene: slot.scene,
+        }),
         seen: None,
         expected: ANY,
     });
@@ -741,7 +744,7 @@ fn publishing_waits_for_another_job_and_then_goes_on_by_itself() {
     std::fs::write(&wav, kick()).expect("wav");
     desk.run(&Request::AssetImport {
         path: wav,
-        slot: None,
+        into: None,
         seen: None,
         expected: ANY,
     });
@@ -839,7 +842,7 @@ fn a_clip_moved_around_a_recording_is_never_replaced_and_never_costs_the_take() 
             std::fs::write(&wav, kick()).expect("wav");
             desk.run(&Request::AssetImport {
                 path: wav,
-                slot: Some(SlotRef {
+                into: Some(ImportTarget::Slot {
                     track: track.into(),
                     scene: 2.into(),
                 }),
@@ -1154,7 +1157,7 @@ fn nothing_is_started_once_the_app_is_leaving() {
     std::fs::write(&wav, kick()).expect("wav");
     desk.run(&Request::AssetImport {
         path: wav,
-        slot: None,
+        into: None,
         seen: None,
         expected: ANY,
     });
