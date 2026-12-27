@@ -1,8 +1,10 @@
 #!/bin/sh
-# コミット前の速い検査: 整形だけ (Rust は全体、フロントエンドはコミットするファイルだけ。合わせて 1 秒ほど)。
+# コミット前の速い検査: 衝突の印と整形 (Rust は全体、フロントエンドはコミットするファイルだけ。合わせて 1 秒ほど)。
 # 重い検査は pre-push と CI。
 # 有効化: git config core.hooksPath .githooks
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+scripts/check-conflict-marks.sh --cached || exit 1
 
 if git diff --cached --name-only --diff-filter=ACMR | grep -q '\.rs$'; then
   cargo fmt --all --check >/dev/null 2>&1 || {

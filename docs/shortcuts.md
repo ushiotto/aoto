@@ -64,6 +64,11 @@
 | 音声ファイルを、別の中身のファイルに差し替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate --replace <ASSET> <PATH>` |
 | 音声ファイルを、中身まで読んで確かめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-verify` |
 | プロジェクトの音声ファイルの一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
+| 音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
+| 音を探すフォルダを足す (中身は読むだけ。調べるのは、別のボタン) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-add <FOLDER>` |
+| 音を探すフォルダから外す (中のファイルには触らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-remove <FOLDER>` |
+| 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
+| 音を、はじめから探し直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |

@@ -103,7 +103,7 @@ interface SearchProps {
   onChange: (typed: string) => void;
 }
 
-/** 一覧を絞る欄。打つたびに効き、アプリには何も送らない。 */
+/** 一覧を絞る欄。打つたびに効く。 */
 export function SearchInput({ focused, label, value, onChange }: SearchProps) {
   const ref = useFocusOnMount<HTMLInputElement>(focused);
   return (

@@ -1,7 +1,18 @@
+import { markHidden } from "./plainText";
 import type { AudioChange, HandGrip, Request } from "../types";
 
-/** シェルが 1 語として読む形にする。 */
-export const quote = (word: string) => (/^[\w.+\-/:]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+const bytesOf = (letter: string) =>
+  Array.from(new TextEncoder().encode(letter), (byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
+
+/**
+ * シェルが 1 語として読む形にする。見えない字は、見える書き方にする (zsh と bash の `$'…\x0a'`): 行を見て分かり、貼り付けても同じ語になる。
+ */
+export function quote(word: string): string {
+  if (/^[\w.+\-/:]+$/u.test(word)) return word;
+  const escaped = word.replaceAll(/[\\']/gu, String.raw`\$&`);
+  const seen = markHidden(escaped, bytesOf);
+  return seen === escaped ? `'${word.replaceAll("'", "'\\''")}'` : `$'${seen}'`;
+}
 
 /** `audio-set` のオプション。変える項目だけを書く (`--device default --sample-rate 96000 --buffer 256 --channels 3/4`)。 */
 export function audioWords({ device, sample_rate: rate, buffer, pair, input = {} }: AudioChange): string[] {

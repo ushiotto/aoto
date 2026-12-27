@@ -416,5 +416,38 @@ class Workflow(unittest.TestCase):
                 )
 
 
+class ConflictMarks(unittest.TestCase):
+    """マージの衝突の印が残ったファイルは、文書でも、コミットする前でも見つかる。"""
+
+    SCRIPT = ROOT / "scripts/check-conflict-marks.sh"
+
+    def check(self, text, *args, staged=None):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*command):
+                subprocess.run(["git", *command], cwd=directory, check=True, capture_output=True)
+
+            git("init", "-q")
+            note = Path(directory, "note.md")
+            note.write_text(text if staged is None else staged, encoding="utf-8")
+            git("add", "note.md")
+            note.write_text(text, encoding="utf-8")
+            return subprocess.run([self.SCRIPT, *args], cwd=directory, capture_output=True, text=True)
+
+    def test_every_mark_that_a_merge_leaves_is_found_with_its_place(self):
+        for mark in ("<" * 7 + " HEAD", "|" * 7 + " 5238421", ">" * 7 + " 5238421 (Title)", "<" * 7):
+            answer = self.check(f"前\n{mark}\n後\n")
+            self.assertEqual(answer.returncode, 1, mark)
+            self.assertIn("note.md:2:", answer.stderr)
+
+    def test_headings_quotes_and_longer_lines_are_not_marks(self):
+        answer = self.check("見出し\n" + "=" * 7 + "\n" + "<" * 8 + "\n 字下げ " + "<" * 7 + " HEAD\n> > 引用\n")
+        self.assertEqual((answer.returncode, answer.stderr), (0, ""))
+
+    def test_before_a_commit_what_is_staged_counts(self):
+        mark = "<" * 7 + " HEAD\n"
+        self.assertEqual(self.check("直した\n", "--cached", staged=mark).returncode, 1)
+        self.assertEqual(self.check(mark, "--cached", staged="直した\n").returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

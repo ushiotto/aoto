@@ -1,4 +1,4 @@
-// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション。
+// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション、音を探す欄。
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
@@ -19,6 +19,7 @@ import {
   PUNCH,
   PUNCH_PANEL,
 } from "./mapSession";
+import { soundSurveys } from "./mapSounds";
 import { SCRIPTS } from "./scripts/index";
 import type { Script } from "./stage";
 
@@ -58,7 +59,7 @@ const panelSurvey = (
   },
 });
 
-/** 開いたときだけ出る欄: メトロノームの設定と、クリップのフォローアクションとエンベロープ、ワープの段。 */
+/** 開いたときだけ出る欄: メトロノームの設定、クリップのフォローアクションとエンベロープ、ワープの段、音を探す欄。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
   panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
@@ -70,4 +71,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   ...laneSurveys(SCRIPTS.map_envelope),
   byHandSurvey(SCRIPTS.map_by_hand),
   ...warpSurveys(SCRIPTS.map_stopped),
+  ...soundSurveys(state),
 ];

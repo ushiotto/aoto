@@ -185,7 +185,7 @@ async function restore(page: Page) {
   else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();
   if (!hidden.includes(LANE)) await page.getByRole("combobox", { name: ENVELOPE }).selectOption("");
   if (!hidden.includes("section.chain"))
-    await page.getByRole("button", { name: /^(トラック|マスター)の欄を閉じる$/u }).click();
+    await page.getByRole("button", { name: /^(トラックの|マスターの|音を探す)欄を閉じる$/u }).click();
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
   else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();

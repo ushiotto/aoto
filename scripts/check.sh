@@ -6,7 +6,7 @@
 #   scripts/check.sh fmt clippy 名前を並べると、その検査だけ
 #
 # 検査の名前:
-#   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*.sh)
+#   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*.sh)。衝突の印が残っていないか
 #   fmt       cargo fmt --check
 #   clippy    clippy (アプリ本体以外。Cargo.toml の [workspace.lints] と clippy.toml が中身)
 #   test      cargo test (アプリ本体以外。性質テスト・層の検査・音の指紋を含む)
@@ -37,6 +37,7 @@ run() {
   case "$1" in
     ci)
       step "ci"
+      ./scripts/check-conflict-marks.sh
       python3 scripts/tests/ci_test.py
       ;;
     fmt)

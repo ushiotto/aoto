@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { Request, View } from "../types";
 import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
-import { statusLine, statusText } from "./report";
+import { reportOf, statusLine, statusText } from "./report";
 
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
@@ -75,4 +75,19 @@ test("the first read arriving late, after New, does not put the previous documen
   expect(afterNew.view).toBe(fresh);
   expect(sessionReducer(afterNew, { kind: "loaded", view: first })).toBe(afterNew);
   expect(sessionReducer(afterNew, { kind: "external", view: first, request: { op: "show" } })).toBe(afterNew);
+});
+
+const unread = (dropped: number) => ({ kind: "failed", line: null, error: "no", dropped }) as const;
+
+test("what the screen read by itself leaves the line below, but says which operations were not sent", () => {
+  const request: Request = { op: "sound_search" };
+  const refused = (kind: "stale" | "outcome_unknown", dropped: number) =>
+    reportOf({ sent: true, request, outcome: { ok: false, refusal: { kind, message: "no" } }, dropped }, true);
+  expect(refused("stale", 0), "文書のことではないので、読み直さない").toMatchObject({
+    event: { line: null },
+    reload: false,
+  });
+  expect(refused("outcome_unknown", 2)).toMatchObject({ event: { line: null, dropped: 2 }, reload: true });
+  expect(sessionReducer(open, unread(0)).last).toEqual(open.last);
+  expect(sessionReducer(open, unread(2)).last).toEqual({ ...open.last, dropped: 2 });
 });

@@ -3,6 +3,7 @@ import type { SessionState } from "../logic/session";
 import { useAssets, type AssetActions } from "./useAssets";
 import type { DocumentSession } from "./useDocumentSession";
 import { usePresets, type PresetActions } from "./usePresets";
+import { useSounds, type SoundActions } from "./useSounds";
 import { useTakes, type TakeActions } from "./useTakes";
 
 /** ディスクに置いてあるものの操作と、その一覧。 */
@@ -13,13 +14,15 @@ export interface Stores {
   takes: TakeActions;
   /** 利用者のライブラリのプリセットの操作。 */
   presets: PresetActions;
+  /** 音のフォルダと、音を探すこと。 */
+  sounds: SoundActions;
 }
 
 interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "line" | "after" | "notice" | "failed"> {
-  session: Pick<SessionState, "view" | "takeList" | "shelved">;
+  session: Pick<SessionState, "view" | "takeList" | "shelved" | "sounded" | "job">;
 }
 
-/** 音声ファイル・テイク・プリセット。どれも、アプリが別のスレッドで進める仕事になる。 */
+/** 音声ファイル・テイク・プリセット・音のフォルダ。どれも、アプリが別のスレッドで進める仕事になる。 */
 export function useStores({ read, sendFile, send, line, after, notice, failed, session }: Wiring): Stores {
   const showAssets = useCallback(
     (open: boolean) => {
@@ -41,5 +44,6 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     shelved: session.shelved,
     document: session.view?.document ?? null,
   });
-  return { assets, takes, presets };
+  const sounds = useSounds({ send, after, job: session.job, sounded: session.sounded });
+  return { assets, takes, presets, sounds };
 }

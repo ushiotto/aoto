@@ -1,0 +1,35 @@
+import { expect, test } from "vitest";
+import { view } from "../test/fixtures";
+import type { Job, Request } from "../types";
+import { changedBy, NOTHING_ASIDE, working } from "./aside";
+
+const job = (id: string, change: Partial<Job> = {}): Job => ({
+  id,
+  kind: "scan",
+  state: "running",
+  done_bytes: 0,
+  ...change,
+});
+const START = { ...NOTHING_ASIDE, view: view({ sequence: "5" }) };
+
+test("a job and a scan of the folders are followed next to each other", () => {
+  const both = working(START, view({ sequence: "5", job: job("a.1"), scan: job("a.2") }));
+  expect(both).toMatchObject({ job: { id: "a.1" }, scan: { id: "a.2" } });
+  expect(working(both, view({ sequence: "4" }))).toBe(both);
+  expect(working(both, view({ sequence: "6", scan: job("a.2") }))).toMatchObject({ job: null, scan: { id: "a.2" } });
+  const asked = view({ sequence: "6", job: job("a.1"), scan: job("a.2", { state: "done" }) });
+  expect(working(both, asked)).toMatchObject({ job: { id: "a.1" }, scan: null });
+});
+
+const after = (request: Request) => {
+  const { shelved, sounded } = changedBy(NOTHING_ASIDE, request);
+  return [shelved, sounded];
+};
+
+test("what the outside changed is counted for the list that shows it", () => {
+  expect(after({ op: "library_set", folder: null })).toEqual([1, 0]);
+  expect(after({ op: "sound_folder_add", path: "/s" })).toEqual([0, 1]);
+  expect(after({ op: "sound_folder_remove", path: "/s" })).toEqual([0, 1]);
+  expect(after({ op: "sound_scan" })).toEqual([0, 1]);
+  expect(after({ op: "sound_search" })).toEqual([0, 0]);
+});

@@ -1,6 +1,5 @@
+import type { ComponentProps } from "react";
 import { assetMark } from "../logic/assets";
-import type { AudioSeen } from "../logic/audio";
-import { indicatorText, isSilent, stateText } from "../logic/audioText";
 import { tooltipOf } from "../logic/keyHelp";
 import { recoveryMark } from "../logic/recoveryDialog";
 import { statusLine, statusText, type SessionState } from "../logic/report";
@@ -8,16 +7,11 @@ import type { JobId } from "../types";
 import { JobProgress } from "./JobProgress";
 import { Notices } from "./Notices";
 import { OpButton } from "./OpButton";
+import { StatusButtons } from "./StatusButtons";
 
-interface Props {
+interface Props extends Omit<ComponentProps<typeof StatusButtons>, "browser"> {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
-  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job" | "checked">;
-  /** 音声の状態 (まだ読めていなければ、読めなかった理由)。 */
-  audio: Pick<AudioSeen, "status" | "statusError">;
-  /** 音声の設定の欄を開いているか。 */
-  preferences: boolean;
-  showPreferences: (open: boolean) => void;
-  showShortcuts: (open: boolean) => void;
+  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job" | "scan" | "browser" | "checked">;
   /** 前の起動が残した、保存していない作業の一覧を出す。 */
   showRecovery: () => void;
   /** 音声ファイルの一覧を出す。 */
@@ -28,20 +22,11 @@ interface Props {
 
 /**
  * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
- * 仕事 (音声ファイルの取り込みなど) が進んでいるあいだは、進み具合と、やめるボタンも出す。
+ * 仕事 (音声ファイルの取り込みなど) が進んでいるあいだは、進み具合と、やめるボタンも出す。音のフォルダの確認は、音を探す欄が閉じているときに。
  * つまみの動きをエンベロープに書かなかったら、その理由も出す。
- * 右の端は、使えない音声ファイルのしるし (あるときだけ。押すと、一覧が出る)、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
+ * 右の端は、使えない音声ファイルのしるし (あるときだけ。押すと、一覧が出る)、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、音を探す欄を開くボタン、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
-export function StatusBar({
-  status,
-  audio,
-  preferences,
-  showPreferences,
-  showShortcuts,
-  showRecovery,
-  showAssets,
-  cancelJob,
-}: Props) {
+export function StatusBar({ status, showRecovery, showAssets, cancelJob, ...buttons }: Props) {
   const line = statusLine(status);
   const result = statusText(status);
   const broken = assetMark(status.view, status.checked);
@@ -61,6 +46,7 @@ export function StatusBar({
       </span>
       <span className="spacer" />
       <JobProgress job={status.job} cancel={cancelJob} />
+      <JobProgress job={status.browser ? null : status.scan} cancel={cancelJob} />
       {broken !== null && (
         <OpButton
           operation="assets_open"
@@ -83,29 +69,7 @@ export function StatusBar({
           {leftover}
         </OpButton>
       )}
-      <OpButton
-        operation="shortcuts"
-        className="keys-button"
-        aria-label="ショートカットの一覧"
-        title={tooltipOf("shortcuts")}
-        onClick={() => {
-          showShortcuts(true);
-        }}
-      >
-        Keys
-      </OpButton>
-      <OpButton
-        operation="preferences"
-        className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
-        aria-label="音声の設定"
-        aria-expanded={preferences}
-        title={stateText(audio.status, audio.statusError)}
-        onClick={() => {
-          showPreferences(!preferences);
-        }}
-      >
-        {indicatorText(audio.status)}
-      </OpButton>
+      <StatusButtons browser={status.browser} {...buttons} />
     </footer>
   );
 }

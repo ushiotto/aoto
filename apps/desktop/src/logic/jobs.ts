@@ -15,6 +15,9 @@ export const ASK_MS = 2000;
  */
 export const JOB_SILENCE_MS = 3000;
 
+/** 答えより先に終わった仕事を、いくつまで覚えるか。1 つごとに表示がまるごと付いてくる。忘れたものは、アプリに尋ねれば分かる。 */
+export const MAX_EARLY = 4;
+
 /** 仕事をやめる依頼。見ているのと別の仕事は、やめない。 */
 export const cancelJobRequest = (job: JobId): OutsideRequest => ({ op: "job_cancel", job });
 
@@ -49,14 +52,15 @@ const isOver = (outcome: Outcome, id: JobId): boolean =>
   [outcome.view.job, outcome.view.scan, outcome.view.read].some((job) => job?.id === id && job.state === "done");
 
 export function createJobs({ execute, after }: JobDeps): Jobs {
-  /** 最後に届いた、終わった知らせ。依頼の答えより先に届くことがある。画面が待つのは 1 度に 1 つなので、1 つ覚えれば足りる。 */
-  let last: JobEnd | null = null;
+  /** 依頼の答えより先に届いた、終わった知らせ。並んで進む仕事があるので、1 つとは限らない。古いものから捨てる。 */
+  const early = new Map<JobId, Outcome>();
   const waiting = new Map<JobId, (outcome: Outcome) => void>();
 
   const result = (job: JobId): Promise<Outcome> =>
     new Promise((resolve) => {
-      const known = last?.id === job ? outcomeOf(last) : null;
-      if (known !== null) {
+      const known = early.get(job);
+      if (known !== undefined) {
+        early.delete(job);
         resolve(known);
         return;
       }
@@ -87,9 +91,16 @@ export function createJobs({ execute, after }: JobDeps): Jobs {
       return { ...delivery, outcome: await result(delivery.outcome.view.started) };
     },
     ended(end) {
-      last = end;
       const outcome = outcomeOf(end);
-      if (outcome !== null) waiting.get(end.id)?.(outcome);
+      if (outcome === null) return;
+      const settle = waiting.get(end.id);
+      if (settle !== undefined) {
+        settle(outcome);
+        return;
+      }
+      early.set(end.id, outcome);
+      const [oldest] = early.keys();
+      if (early.size > MAX_EARLY && oldest !== undefined) early.delete(oldest);
     },
   };
 }
@@ -114,6 +125,8 @@ const NAMES: Readonly<Record<JobKind, string>> = {
 };
 
 const MIB = 1024 * 1024;
+
+export const jobName = ({ kind }: Job): string => NAMES[kind];
 
 /** 進み具合の文 (`音声ファイルの取り込み 42% (430 / 1024 MiB)`)。合計が分からないあいだは、数を出さない。 */
 export function jobText({ kind, state, done_bytes: done, total_bytes: total }: Job): string {
