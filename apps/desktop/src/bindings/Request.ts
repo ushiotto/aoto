@@ -265,4 +265,4 @@ min_seconds?: number, max_seconds?: number,
 /**
  * サンプリングレート (Hz)。
  */
-sample_rate?: number, channels?: number, };
+sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, };

@@ -105,25 +105,33 @@ fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
     };
     let bytes = Fingerprinting::new(file, source.content.bytes());
     let input = BufReader::with_capacity(64 * 1024, bytes);
-    let mut wav = WavReader::forward(input).map_err(failed)?;
+    let wav = WavReader::forward(input).map_err(failed)?;
     let declared = (wav.channels(), wav.sample_rate(), wav.frames());
     if declared != (source.channels, source.sample_rate, source.frames) {
         return Err(Unloaded::Damaged);
     }
     let rate = SampleRate::new(source.sample_rate).map_err(|_| Unloaded::Damaged)?;
     let mut loader = Loader::new(source.frames, source.channels, rate).ok_or(Unloaded::NoMemory)?;
-    // チャンネル交互で読むので、偶数にする。
-    let mut block = vec![0.0; 8_192];
-    loop {
-        let read = wav.read(&mut block).map_err(failed)?;
-        match block.get(..read) {
-            Some(samples) if read > 0 => loader.push(samples),
-            _ => break,
-        }
-    }
-    let bytes = wav.finish().map_err(failed)?.into_inner();
+    let input = each_block(wav, |samples| loader.push(samples)).map_err(failed)?;
+    let bytes = input.into_inner();
     if bytes.finish().map_err(|error| unreadable(&error))? != Some(source.content) {
         return Err(Unloaded::Damaged);
     }
     loader.finish().ok_or(Unloaded::Damaged)
+}
+
+/// `wav` を終わりまで読み、チャンネル交互のサンプルを、ひとかたまりずつ `each` に渡す。返すのは、読み終えた入力。
+pub(crate) fn each_block<R: Read>(
+    mut wav: WavReader<R>,
+    mut each: impl FnMut(&[f64]),
+) -> Result<R, aoto_audiofile::Error> {
+    // ステレオの 1 フレームを分けないように、偶数にする。
+    let mut block = vec![0.0; 8_192];
+    loop {
+        let read = wav.read(&mut block)?;
+        match block.get(..read) {
+            Some(samples) if read > 0 => each(samples),
+            _ => return wav.finish(),
+        }
+    }
 }

@@ -66,6 +66,7 @@ fn index(request: &Request) -> usize {
         Request::SoundFolderRemove { .. } => 43,
         Request::SoundScan { .. } => 44,
         Request::SoundSearch { .. } => 45,
+        Request::SoundOutline { .. } => 46,
     }
 }
 
@@ -90,6 +91,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. }
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }

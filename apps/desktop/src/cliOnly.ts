@@ -38,6 +38,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   sound_folder_remove: SOUNDS,
   sound_scan: SOUNDS,
   sound_search: SOUNDS,
+  sound_outline: SOUNDS,
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
   midi_send:

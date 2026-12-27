@@ -12,7 +12,8 @@ use aoto_file::library::{Deleted, Library, LibraryError, LibraryHome, PresetName
 use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError};
 use aoto_file::removal::Permit;
 use aoto_file::{
-    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Depth, Dir, Disk, FileError, Files, Held, Progress,
+    Replace, LOCK_WAIT,
 };
 
 use crate::assets::wav;
@@ -545,7 +546,10 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
     no_sound(lend().map(drop).expect_err("missing"));
     let listing = shelf.library.list(&Progress::default()).expect("list");
     let entry = listing.entries.iter().find(|entry| entry.name == "one");
-    assert!(entry.expect("listed").sound_missing);
+    assert_eq!(
+        entry.expect("listed").sound,
+        Some((AssetCheck::Missing, Depth::Quick))
+    );
     // プロジェクト側にもなければ、保存も断る。前のプリセットはそのまま。
     std::fs::remove_dir_all(&assets).expect("remove");
     no_sound(shelf.save("three", &preset).expect_err("no sound to keep"));
@@ -699,7 +703,7 @@ fn the_folder_is_chosen_by_the_setting_and_an_unreadable_setting_stops_everythin
     let folder = Folder::new("home");
     let setting = folder.dir.join("app/library.json");
     let default = folder.dir.join("aoto");
-    let home = LibraryHome::chosen_in(setting.clone(), default.clone());
+    let home = LibraryHome::chosen_in(&setting, default.clone());
     assert_eq!(home.library().expect("default").path(), default);
     assert!(!default.exists());
     let progress = Progress::default();
@@ -754,7 +758,7 @@ fn the_environment_decides_where_the_library_is() {
     assert_eq!(
         home(None, Some("/home")),
         Ok(LibraryHome::chosen_in(
-            "/home/Library/Application Support/dev.aoto.app/library.json".into(),
+            Path::new("/home/Library/Application Support/dev.aoto.app/library.json"),
             "/home/Music/aoto".into(),
         ))
     );
@@ -776,7 +780,7 @@ fn a_setting_that_cannot_be_followed_or_is_too_long_never_means_the_default_libr
     let progress = Progress::default();
     let save = default.save(task(Disk, &progress), &name("X"), &gain(1.0), None, None);
     save.expect("save");
-    let home = LibraryHome::chosen_in(setting.clone(), default.path().to_owned());
+    let home = LibraryHome::chosen_in(&setting, default.path().to_owned());
     let refused = |why: &str| {
         let outcome = home.library().map(drop);
         assert!(
@@ -805,6 +809,44 @@ fn a_setting_that_cannot_be_followed_or_is_too_long_never_means_the_default_libr
     std::os::unix::fs::symlink(gone, folder.dir.join("app")).expect("link");
     refused("the folder of the setting is a broken link");
     assert!(default.read("X").is_ok());
+}
+
+/// 設定への道は、音のフォルダの設定と同じ決まり: 土台より下のリンクは、届く先があっても、たどらない。前に通っていたものを黙って
+/// 使わなくなるのではなく、どの操作も理由と直し方を言って断り、リンクの先はそのまま残す。
+#[test]
+fn a_setting_behind_a_working_link_is_refused_with_the_reason_and_left_alone() {
+    let folder = Folder::new("setting-link");
+    let app = folder.dir.join("app");
+    let setting = app.join("library.json");
+    let kept = folder.dir.join("dotfiles");
+    std::fs::create_dir(&kept).expect("dir");
+    std::fs::create_dir(&app).expect("dir");
+    let real = kept.join("library.json");
+    let text = br#"{"format":"aoto-library","version":1,"folder":"/elsewhere"}"#;
+    std::fs::write(&real, text).expect("write");
+    let home = LibraryHome::chosen_in(&setting, folder.dir.join("aoto"));
+    let progress = Progress::default();
+    let refused = |what: &str| {
+        let chosen = home.choose(&task(Disk, &progress), None).map(drop);
+        for outcome in [home.library().map(drop), chosen] {
+            let Err(LibraryError::Setting { problem, .. }) = &outcome else {
+                panic!("{what}: {outcome:?}");
+            };
+            assert!(problem.contains("link"), "{what}: {problem}");
+        }
+        assert_eq!(std::fs::read(&real).expect("read"), text, "{what}");
+        assert_eq!(files_in(&kept).len(), 1, "{what}: 排他のファイルも作らない");
+    };
+    std::os::unix::fs::symlink(&real, &setting).expect("link");
+    refused("the file is a link");
+    std::fs::remove_dir_all(&app).expect("remove");
+    std::os::unix::fs::symlink(&kept, &app).expect("link");
+    refused("the folder is a link");
+    // 書いてあるとおりに直せば、前のフォルダに戻る。
+    std::fs::remove_file(&app).expect("unlink");
+    std::fs::rename(&kept, &app).expect("move");
+    let library = home.library().expect("mended");
+    assert_eq!(library.path(), Path::new("/elsewhere"));
 }
 
 /// ライブラリのフォルダそのものがリンクに替わったら、たどらない。リンクの先は、読みも変えもしない。
@@ -843,7 +885,7 @@ fn a_library_folder_that_became_a_link_is_refused_by_every_operation() {
     );
     assert_eq!(before, after);
     // 選ぶときにも断る。うしろの `/` でも、たどらない。
-    let home = LibraryHome::chosen_in(shelf.folder.dir.join("library.json"), outside);
+    let home = LibraryHome::chosen_in(&shelf.folder.dir.join("library.json"), outside);
     for path in [
         shelf.library.path().to_owned(),
         shelf.library.path().join(""),

@@ -180,6 +180,7 @@ export type { SoundFolder } from "./SoundFolder";
 export type { SoundFolderState } from "./SoundFolderState";
 export type { SoundIndex } from "./SoundIndex";
 export type { SoundLeftOut } from "./SoundLeftOut";
+export type { SoundOutline } from "./SoundOutline";
 export type { SoundPage } from "./SoundPage";
 export type { SoundProblem } from "./SoundProblem";
 export type { SoundQuery } from "./SoundQuery";

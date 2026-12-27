@@ -56,6 +56,8 @@ export function libraryLine(request: LibraryRequest): string {
         [],
         searchWords(request),
       );
+    case "sound_outline":
+      return liveLine("sound-outline", [request.path], [], ["--seen", request.seen]);
     default:
       return request satisfies never;
   }

@@ -2561,6 +2561,10 @@ impl App {
                 let query = sounds::query(query, *limit, after.as_ref());
                 begun = self.browse(request, sounds::Act::Search(query))?;
             }
+            Request::SoundOutline { path, seen } => {
+                let look = Look::Outline(path.clone(), seen.clone());
+                begun = self.look(request, aoto_ipc::Expected::NOTHING, look)?;
+            }
             Request::SoundFolderRemove { path, expected } => {
                 self.may_begin(*expected)?;
                 begun = self.browse(request, sounds::Act::Remove(path.clone()))?;
@@ -2813,7 +2817,8 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundFolderAdd { .. }
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
-        | Request::SoundSearch { .. } => false,
+        | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。

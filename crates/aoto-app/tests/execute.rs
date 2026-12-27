@@ -481,6 +481,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. }
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
@@ -545,6 +546,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. }
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -598,6 +600,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
+        | Request::SoundOutline { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -1681,7 +1684,7 @@ proptest! {
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
-                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } => false,
+                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. }
                 | Request::AssetImport { .. }
@@ -1743,7 +1746,8 @@ proptest! {
                 }
                 // このアプリは、音のフォルダを持たない (あるときのことは `tests/sounds.rs`)。
                 Request::SoundFolders
-                | Request::SoundSearch { .. } => {
+                | Request::SoundSearch { .. }
+                | Request::SoundOutline { .. } => {
                     prop_assert!(false, "音のフォルダのないアプリで通りました: {:?}", request);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
@@ -1984,6 +1988,7 @@ proptest! {
                     | Request::PresetList
                     | Request::SoundFolders
                     | Request::SoundSearch { .. }
+                    | Request::SoundOutline { .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2181,6 +2186,7 @@ impl Workspace {
             | Request::PresetList
             | Request::SoundFolders
             | Request::SoundSearch { .. }
+            | Request::SoundOutline { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }

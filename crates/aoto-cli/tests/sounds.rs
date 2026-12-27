@@ -97,6 +97,16 @@ fn a_folder_is_added_scanned_searched_page_by_page_and_a_sound_of_it_imported() 
 
     let drum = home.run(&["sound-search", "DRUMS", "kick"]);
     let sound = &drum["sounds"]["page"]["sounds"][0];
+    let (path, seen) = (sound["path"].as_str(), sound["seen"].as_str());
+    let (path, seen) = (path.expect("path"), seen.expect("seen"));
+    for _ in 0..2 {
+        let drawn = home.run(&["sound-outline", path, "--seen", seen]);
+        let outline = &drawn["sounds"]["outline"];
+        assert_eq!(outline["points"], serde_json::json!(vec![[54, 55]; 4]));
+        assert!(outline["not_kept"].is_null(), "{outline}");
+    }
+    let (code, _, error) = home.aoto(&["sound-outline", path, "--seen", "0"]);
+    assert_eq!(code, Some(1), "{error}");
     let import = |sound: &Value| {
         home.aoto(&[
             "asset-import",

@@ -25,9 +25,9 @@ use aoto_ipc::{
     PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Protection,
     QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
     Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor, SoundEntry,
-    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundPage, SoundProblem, SoundQuery,
-    SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake, StoredTakeState, TakeFate,
-    TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -402,6 +402,7 @@ fn presets() -> PresetReport {
             chain: false,
             devices: vec![aoto_core::DeviceKind::Gain],
             sound: Some(String::new()),
+            sound_checked: Some(AssetDepth::Length),
             problem: Some(String::new()),
             misfits: vec![PresetMisfit {
                 hosts: vec![PresetHost::Master],
@@ -482,6 +483,17 @@ fn sounds() -> SoundReport {
             sounds: problems.map(entry).into(),
             matched: 0,
             next: Some(SoundCursor(String::new())),
+        }),
+        outline: Some(SoundOutline {
+            path: String::new(),
+            seen: SoundSeen(String::new()),
+            shape: SoundShape {
+                channels: 0,
+                sample_rate: 0,
+                frames: 0,
+            },
+            points: vec![[0, 0]],
+            not_kept: Some(String::new()),
         }),
     }
 }
@@ -842,6 +854,10 @@ fn samples() -> Vec<String> {
             },
             limit: Some(0),
             after: Some(SoundCursor(String::new())),
+        },
+        Request::SoundOutline {
+            path: "a".into(),
+            seen: SoundSeen(String::new()),
         },
         Request::JobStatus { job: job_id() },
         Request::JobCancel { job: None },

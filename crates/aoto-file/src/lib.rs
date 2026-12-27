@@ -14,6 +14,7 @@ mod kinds;
 pub mod library;
 pub mod migrations;
 mod moves;
+mod own;
 pub mod presets;
 pub mod progress;
 mod quarantine;

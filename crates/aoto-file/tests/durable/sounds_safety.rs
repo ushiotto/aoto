@@ -20,10 +20,10 @@ use crate::sounds::{names, put, with, Midway, Shelf};
 
 /// 1 つのものの、変わってはいけないこと: 種類と権限、長さ、更新時刻と状態の変更時刻、中身 (リンクなら、その先)。
 /// 読まれた時刻 (atime) は、読めば変わるので、約束しない。
-type Still = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
+pub type Still = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
 
 /// `dir` の中のすべて。
-fn everything(dir: &Path) -> BTreeMap<PathBuf, Still> {
+pub fn everything(dir: &Path) -> BTreeMap<PathBuf, Still> {
     let mut found = BTreeMap::new();
     let mut left = vec![dir.to_owned()];
     while let Some(path) = left.pop() {
@@ -92,7 +92,7 @@ impl<A: Fn(&str)> Files for Before<A> {
 }
 
 /// 音のヘッダーを初めて読むときに、1 度だけ `act` をするディスク。
-fn midway(act: impl Fn()) -> impl Files {
+pub fn midway(act: impl Fn()) -> impl Files {
     let fired = Cell::new(false);
     Midway(move || {
         if !fired.replace(true) {

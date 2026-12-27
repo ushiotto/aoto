@@ -22,9 +22,10 @@ use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, SoundUse as Use,
 };
 use aoto_file::presets::{Preset, PresetDevice, PresetError};
+use aoto_file::{AssetCheck, Depth};
 use aoto_ipc::{
-    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, SoundUse,
+    AssetDepth, LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport,
+    PresetSeen, PresetState, SoundUse,
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
@@ -185,11 +186,31 @@ pub(crate) fn key_left_out(preset: &Preset) -> bool {
 
 fn entry(entry: Entry) -> PresetEntry {
     let (state, problem) = match &entry.preset {
-        Ok(_) if entry.sound_missing => (
-            PresetState::SoundMissing,
-            Some("its sound is not in the library".to_owned()),
-        ),
-        Ok(_) => (PresetState::Ready, None),
+        Ok(_) => match entry.sound {
+            None | Some((AssetCheck::Ok, _)) => (PresetState::Ready, None),
+            Some((AssetCheck::Missing, _)) => (
+                PresetState::SoundMissing,
+                Some("its sound is not in the library".to_owned()),
+            ),
+            Some((AssetCheck::Changed, Depth::Quick)) => (
+                PresetState::SoundDamaged,
+                Some(
+                    "the file of its sound in the library does not have the right length"
+                        .to_owned(),
+                ),
+            ),
+            Some((AssetCheck::Changed, Depth::Full)) => (
+                PresetState::SoundDamaged,
+                Some(
+                    "the content of its sound in the library was wrong when it was last loaded"
+                        .to_owned(),
+                ),
+            ),
+            Some((AssetCheck::Unreadable, _)) => (
+                PresetState::SoundUnreadable,
+                Some("its sound in the library cannot be examined".to_owned()),
+            ),
+        },
         Err(error @ PresetError::Newer(_)) => (PresetState::Newer, Some(error.to_string())),
         Err(error) => (PresetState::Unreadable, Some(error.to_string())),
     };
@@ -202,6 +223,13 @@ fn entry(entry: Entry) -> PresetEntry {
         chain: matches!(preset, Some(Preset::Chain(_))),
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
+        sound_checked: match entry.sound {
+            Some((AssetCheck::Ok | AssetCheck::Changed, depth)) => Some(match depth {
+                Depth::Quick => AssetDepth::Length,
+                Depth::Full => AssetDepth::Content,
+            }),
+            _ => None,
+        },
         problem,
         misfits: preset.as_ref().map_or_default(misfits),
     }

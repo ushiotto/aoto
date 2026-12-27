@@ -40,7 +40,7 @@ impl Workspace {
     }
 
     fn home(&self) -> LibraryHome {
-        LibraryHome::chosen_in(self.dir.join("library.json"), self.dir.join("library"))
+        LibraryHome::chosen_in(&self.dir.join("library.json"), self.dir.join("library"))
     }
 
     fn app(&self) -> App {
@@ -611,6 +611,64 @@ fn a_preset_that_cannot_be_read_says_no_place_and_one_without_its_sound_still_do
     assert_eq!(tone.state, PresetState::SoundMissing);
     assert_eq!(listed_misfit(tone, PresetHost::Track, None), None);
     assert!(listed_misfit(tone, PresetHost::Master, None).is_some());
+}
+
+/// #186: 一覧が言うのは、確かめたことだけ。長さしか見ていないうちはそう言い、当てて分かったことは、ファイルが変わるまで覚えておく。
+#[test]
+fn the_list_says_how_far_a_sound_was_checked_and_forgets_it_when_the_file_changes() {
+    let work = Workspace::new("checked");
+    let mut app = work.app();
+    sampled(&work, &mut app);
+    let told = |app: &mut App| {
+        let listed = run(app, &Request::PresetList).presets;
+        let entries = listed.and_then(|it| it.presets).expect("a list");
+        let entry = entries.iter().find(|it| it.name == "sampled");
+        let entry = serde_json::to_value(entry.expect("listed")).expect("json");
+        let text = |key: &str| entry[key].as_str().unwrap_or("-").to_owned();
+        (text("state"), text("sound_checked"))
+    };
+    let is = |state: &str, checked: &str| (state.to_owned(), checked.to_owned());
+    // フォルダには、排他のファイルもある。
+    let mut sounds = std::fs::read_dir(work.dir.join("library/sounds"))
+        .expect("sounds")
+        .map(|entry| entry.expect("entry").path());
+    let file = sounds
+        .find(|path| path.extension().is_some_and(|own| own == "wav"))
+        .expect("a sound");
+    let whole = std::fs::read(&file).expect("read");
+    let put = |bytes: &[u8]| {
+        // 名前を付け替えて置く: 時刻の細かさによらず、別のファイルになる。
+        let beside = file.with_extension("new");
+        std::fs::write(&beside, bytes).expect("write");
+        std::fs::rename(beside, &file).expect("place");
+    };
+    assert_eq!(told(&mut app), is("ready", "length"));
+    run(&mut app, &load("sampled", 1));
+    assert_eq!(told(&mut app), is("ready", "content"));
+    // 長さが同じで、中身が違う。
+    let mut wrong = whole.clone();
+    *wrong.last_mut().expect("a byte") ^= 1;
+    put(&wrong);
+    assert_eq!(
+        told(&mut app),
+        is("ready", "length"),
+        "前の結果を使い続けた"
+    );
+    for _ in 0..2 {
+        let before = app.document().clone();
+        app.execute(&load("sampled", 1)).expect_err("damaged");
+        assert_eq!(app.document(), &before);
+        assert_eq!(told(&mut app), is("sound_damaged", "content"));
+    }
+    // 直せば、また分からないところから。
+    put(&whole);
+    assert_eq!(told(&mut app), is("ready", "length"));
+    run(&mut app, &load("sampled", 1));
+    // 長さが違うことは、読まなくても分かる。
+    put(&whole[..whole.len() - 2]);
+    assert_eq!(told(&mut app), is("sound_damaged", "length"));
+    std::fs::remove_file(&file).expect("remove");
+    assert_eq!(told(&mut app), is("sound_missing", "-"));
 }
 
 #[test]

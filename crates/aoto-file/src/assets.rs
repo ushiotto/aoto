@@ -75,13 +75,13 @@ pub enum AssetError {
     #[error("{}: {problem}", path.display())]
     OutOfRange { path: PathBuf, problem: String },
     /// 索引で見つけた音 ([`crate::sounds::Token`]) が、もうそこにない。
-    #[error("{}: this sound is no longer there (it was moved, renamed or deleted after the folder was scanned, or its volume is gone). Nothing was imported. Scan the folders again (`aoto sound-scan`)", path.display())]
+    #[error("{}: this sound is no longer there (it was moved, renamed or deleted after the folder was scanned, or its volume is gone). It was not used. Scan the folders again (`aoto sound-scan`)", path.display())]
     SoundGone { path: PathBuf },
     /// 索引で見つけた音の場所に、いまは別のものがある。
-    #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. Nothing was imported. Scan the folders again (`aoto sound-scan`) and look at it before you import it", path.display())]
+    #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. It was not used. Scan the folders again (`aoto sound-scan`) and look at it before you use it", path.display())]
     SoundChanged { path: PathBuf },
     /// 索引で見つけた音の中身が、手元にない (iCloud など)。
-    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. Nothing was imported. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
+    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. It was not used. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
     SoundNotDownloaded { path: PathBuf },
     #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
@@ -693,7 +693,7 @@ fn inspect(file: impl Read + Seek, path: &Path) -> Result<Facts, FileError> {
 }
 
 /// 取り込むファイル。開いて、ヘッダーと大きさを確かめてある。
-struct Original {
+pub(crate) struct Original {
     file: File,
     path: PathBuf,
     found: Metadata,
@@ -712,8 +712,8 @@ impl Original {
         Self::of_file(file, found, path)
     }
 
-    /// 索引で見つけた音。写すのは、開いて、しるしと比べたファイルそのもの。
-    fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
+    /// 索引で見つけた音。写す・読むのは、開いて、しるしと比べたファイルそのもの。
+    pub(crate) fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
         let gone = |error: std::io::Error| match error.kind() {
             ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
                 path: path.to_owned(),
@@ -841,8 +841,36 @@ impl Original {
         .into()
     }
 
+    /// 頼まれた場所。
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// チャンネル数、サンプリングレート、長さ (フレーム)。
+    pub(crate) fn shape(&self) -> (u16, u32, u64) {
+        let facts = &self.facts;
+        (facts.channels, facts.sample_rate, facts.frames)
+    }
+
+    /// 頭から読む読み手。読んだぶんだけ `part` を進める。
+    pub(crate) fn reader<'a, F: Files + ?Sized>(
+        &self,
+        files: &'a F,
+        part: &'a Part<'a>,
+    ) -> Result<impl Read + 'a, FileError> {
+        let io = || FileError::io(&self.path);
+        let mut file = self.file.try_clone().map_err(io())?;
+        file.rewind().map_err(io())?;
+        let metered = Metered::new(files, file, part);
+        Ok(BufReader::with_capacity(64 * 1024, metered))
+    }
+
     /// 開いてから、書き換えられていないか (大きさ・更新時刻・状態の変更時刻)。
-    fn is_untouched(&self) -> std::io::Result<bool> {
+    pub(crate) fn is_untouched(&self) -> std::io::Result<bool> {
         Ok(Stamp::of(&self.file.metadata()?) == Stamp::of(&self.found))
     }
 }

@@ -5,6 +5,8 @@
 use aoto_core::{ChainPart, DeviceKind};
 use serde::{Deserialize, Serialize};
 
+use crate::AssetDepth;
+
 /// プリセットの依頼 (`preset_*` と `library_set`) への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -73,6 +75,12 @@ pub struct PresetEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sound: Option<String>,
+    /// 音の状態 (`ready`・`sound_damaged`) を、どこまで見て言っているか。並べるときに見るのは長さだけ (`length`) なので、`ready` でも、
+    /// 中身が壊れていて、当てるときに断ることがある。`content` は、このアプリが当てるときに中身まで読んだ結果で、音のファイルが
+    /// そのあと変わっていないあいだだけ。音が要らない・ない・読めないなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sound_checked: Option<AssetDepth>,
     /// 使えないなら、その理由。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -112,12 +120,17 @@ pub enum PresetHost {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum PresetState {
+    /// 使えないと分かっているところがない。音をどこまで見たかは [`PresetEntry::sound_checked`]。
     Ready,
     /// 新しい aoto が書いたもの。
     Newer,
     Unreadable,
     /// 読めるが、音がライブラリにない。読み込みだけを断る。
     SoundMissing,
+    /// 読めるが、ライブラリにある音が、プリセットの言う音ではない (長さか中身が違う)。読み込みだけを断る。
+    SoundDamaged,
+    /// 読めるが、音のファイルを調べられない (権限がない、など)。読み込みは断るかもしれない。
+    SoundUnreadable,
 }
 
 /// プリセットの依頼がしたこと。

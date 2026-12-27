@@ -62,7 +62,7 @@ pub struct Page {
 }
 
 /// 名前を比べる形にする。
-pub(super) fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
