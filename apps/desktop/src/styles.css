@@ -2478,6 +2478,10 @@ body.mapping [data-map] {
     gap: 6px;
   }
 
+  .transport button {
+    padding: 0 8px;
+  }
+
   .position,
   .signature,
   .loop-range {
