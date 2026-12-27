@@ -470,6 +470,7 @@ fn a_dropout_right_after_a_change_of_tempo_is_still_a_dropout() {
 #[test]
 fn counting_anew_never_goes_back() {
     let mut rig = Rig::armed(4.0);
+    rig.app.tend_writing(); // ここから数えたものが、このあとの遅れで、鳴ったところより先になる
     rig.deck.0.lock().expect("stage").stalled += 4;
     rig.block();
     let turned = rig.now();
@@ -478,4 +479,175 @@ fn counting_anew_never_goes_back() {
     let moves = [(turned, 0.5), (turned + 1, -0.5)];
     rig.hand("a", HandGrip::Held, MixParam::Pan, &moves);
     assert_eq!(rig.refused(), None);
+}
+
+/// フォローアクションで止まったことに、あとで気づいても、終わりは、止まったところ。次のクリップはないので、境目からしか分からない。
+#[test]
+fn a_follow_action_that_stopped_the_track_noticed_late_ends_at_its_turn() {
+    let mut rig = Rig::new(2.0);
+    rig.run(Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::FollowUnit::Loops,
+        a: aoto_core::FollowDeed::Stop,
+        chance_a: 100,
+        b: aoto_core::FollowDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    rig.play(700);
+    rig.turn_now("a", 0.5);
+    unattended(&mut rig, 520); // 止まって 220 ms
+    rig.play(LATE_MS + 100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    let points = pan_points(&rig, 0);
+    assert!(points[0].0 < 1e-9 && points.len() == 2, "{points:?}");
+    assert!(close(rig.at(PAN, 1.3), 0.0) && close(rig.at(PAN, 1.99), 0.5));
+}
+
+/// 2 つのつまみを一緒に動かす手で、途中で動いて、もとの値に戻ったほうも、鳴っている線から、つまみを取る。
+#[test]
+fn a_hand_that_came_back_to_the_stored_value_still_overrides_the_line() {
+    let mut rig = Rig::armed(4.0);
+    rig.run(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: EnvelopeTarget::TrackMix {
+            param: MixParam::Pan,
+        },
+        points: vec!["0:-0.5:hold".parse().expect("point")],
+    });
+    rig.play(100);
+    let overridden = |rig: &Rig| {
+        let session = rig.app.document().session();
+        let mut hands = session.runtime().hands();
+        hands.any(|own| own.target == PAN)
+    };
+    assert!(!overridden(&rig));
+    let now = rig.now();
+    let own = |command, at, value: f32| HandMove {
+        command,
+        at,
+        value: value.into(),
+    };
+    let request = Request::Touch {
+        gesture: "a".into(),
+        grip: HandGrip::Held,
+        commands: vec![turn(MixParam::Pan, 0.0), turn(MixParam::VolumeDb, -6.0)],
+        moves: vec![own(1, now - 10, 0.5), own(1, now, 0.0), own(2, now, -6.0)],
+        expected: Expected::NOTHING,
+    };
+    rig.app.execute(&request).expect("touch");
+    assert!(overridden(&rig));
+}
+
+/// 触り続けた手の動きが、次の起動をまたいで 1 度に届く。前の起動の線を書いたときの値は、その段のもの: 次の起動の線だけを
+/// 取り消すと、つまみは、そこへ戻る。
+#[test]
+fn undoing_the_line_of_the_next_launch_keeps_the_knob_where_the_first_left_it() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(1_600);
+    rig.run(launch(2));
+    rig.play(200);
+    rig.turn_now("a", 0.5);
+    unattended(&mut rig, 400);
+    let now = rig.now();
+    let moves = [(now - 300, 0.25), (now - 100, -0.5)];
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &moves);
+    rig.play(100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    rig.turn_now("a", 0.75);
+    rig.play(100);
+    rig.release("a");
+    assert_eq!(rig.lines(), [(0, PAN), (1, PAN)]);
+    let knob = |rig: &Rig| rig.project().tracks[0].strip.pan;
+    rig.run(Command::Undo);
+    assert_eq!((rig.lines(), knob(&rig)), (vec![(0, PAN)], -0.5));
+    rig.run(Command::Undo);
+    assert_eq!((rig.lines(), knob(&rig)), (vec![], 0.0));
+}
+
+/// 同じクリップの鳴らし直しをまたいだ動きが、放したことと一緒に届く。前の起動のものも、次の起動のものも、同じ線に残る。
+#[test]
+fn a_trail_over_a_relaunch_of_the_same_clip_keeps_both_ends() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(1_600);
+    rig.run(launch(1));
+    rig.play(200);
+    rig.turn_now("a", 0.5); // 3.6 拍
+    unattended(&mut rig, 400); // 次の起動の 0.4 拍
+    let now = rig.now();
+    let moves = [(now - 300, 0.25), (now - 100, -0.5)];
+    rig.hand("a", HandGrip::Released { at: now }, MixParam::Pan, &moves);
+    rig.play(LATE_MS + 100);
+    let points = pan_points(&rig, 0);
+    assert!(close(rig.at(PAN, 3.7), 0.5), "{points:?}");
+    assert!(close(rig.at(PAN, 3.95), 0.25), "{points:?}");
+    assert!(close(rig.at(PAN, 0.3), -0.5), "{points:?}");
+}
+
+/// 2 つのつまみに触っているあいだに、クリップの線があと 1 つになる。1 つは書け、もう 1 つは、理由を言って断る。
+#[test]
+fn a_clip_that_fills_up_under_the_hand_still_takes_what_fits() {
+    let mut rig = Rig::new(4.0);
+    rig.fill_envelopes(2);
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    rig.play(100);
+    let now = rig.now();
+    let own = |command, value: f32| HandMove {
+        command,
+        at: now,
+        value: value.into(),
+    };
+    let request = Request::Touch {
+        gesture: "a".into(),
+        grip: HandGrip::Held,
+        commands: vec![turn(MixParam::Pan, 0.5), turn(MixParam::VolumeDb, -6.0)],
+        moves: vec![own(1, 0.5), own(2, -6.0)],
+        expected: Expected::NOTHING,
+    };
+    rig.app.execute(&request).expect("touch");
+    assert_eq!(rig.refusals(), []);
+    rig.run(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: EnvelopeTarget::DeviceParam {
+            device: 2.into(),
+            param: aoto_core::ParamId::DriveDb,
+        },
+        points: vec!["0:3:hold".parse().expect("point")],
+    });
+    rig.play(100);
+    rig.release("a");
+    let full = (WriteRefusalReason::TooManyEnvelopes, Some(VOLUME));
+    assert_eq!(rig.refusals(), [full]);
+    assert!(rig.at(PAN, 0.5).is_some() && rig.at(VOLUME, 0.5).is_none());
+}
+
+/// ほかの編集が、触っているつまみを終わらせて線を書いても、復旧用の記録から戻るのは、いまの状態そのもの。
+#[test]
+fn a_line_written_by_another_edit_is_in_the_recovery_record() {
+    let dir = std::env::temp_dir().join(format!("aoto-knob-writing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut rig = Rig::new(4.0);
+    let session = rig.app.document().session().clone();
+    rig.app = App::with_sound_and_recovery(session, rig.deck.clone(), Ok(&dir.join("recovery")));
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    rig.play(100);
+    rig.turn_now("a", 0.5);
+    rig.play(50);
+    rig.run(Command::TempoSet { bpm: 90.0 });
+    assert!(close(rig.at(PAN, 0.25), 0.5));
+    let mut files = std::fs::read_dir(dir.join("recovery"))
+        .expect("dir")
+        .flatten();
+    let own = files.find(|own| own.path().extension().is_some_and(|own| own == "journal"));
+    let kept = aoto_file::recovery::read(&own.expect("journal").path()).expect("read");
+    assert_eq!(*kept.session.project(), rig.project());
+    std::fs::remove_dir_all(&dir).expect("dir");
 }
