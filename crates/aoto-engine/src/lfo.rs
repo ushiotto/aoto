@@ -219,7 +219,24 @@ impl Wave {
 
     /// 続けて読んだ 2 点 `before` と `now` のあいだで、値が飛んだか。
     fn jumps(&self, before: Instant, now: Instant) -> bool {
-        let (was, place) = (self.place(before), self.place(now));
+        self.leaps((before, self.place(before)), (now, self.place(now)))
+    }
+
+    /// `before` のあとに続く `now` での値を `out` に書く。返すのは、1 つ前から飛んだところ (0 番めのビットから)。
+    pub(crate) fn follow(&self, before: Instant, now: &[Instant], out: &mut [f64]) -> u32 {
+        let mut last = (before, self.place(before));
+        let mut leaps = 0;
+        for (index, (now, out)) in now.iter().zip(out).enumerate() {
+            let next = (*now, self.place(*now));
+            *out = self.level(next.1);
+            leaps |= u32::from(last.0 != next.0 && self.leaps(last, next)) << index;
+            last = next;
+        }
+        leaps
+    }
+
+    /// 続けて読んだ 2 点 (と、そこでの居どころ) のあいだで、値が飛んだか。
+    fn leaps(&self, (before, was): (Instant, Place), (now, place): (Instant, Place)) -> bool {
         let edge = match self.shape {
             LfoShape::Sine | LfoShape::Triangle => false,
             LfoShape::SawUp | LfoShape::SawDown => place.phase < was.phase,
@@ -290,6 +307,8 @@ pub(crate) struct Knob {
     scale: Scale,
     /// LFO と、その量 (並び順に足す)。
     pulls: Vec<(Wave, f64)>,
+    /// 並び順での、それぞれの LFO の番号。
+    lfos: Vec<usize>,
 }
 
 impl Knob {
@@ -300,6 +319,17 @@ impl Knob {
             .map(|(wave, depth)| depth * wave.level(wave.place(now)))
             .sum();
         self.scale.shift(base, sum)
+    }
+
+    /// LFO の番号と、形と、量 (並び順に足す)。
+    pub(crate) fn pulls(&self) -> impl Iterator<Item = (usize, &Wave, f64)> {
+        let pulls = self.lfos.iter().zip(&self.pulls);
+        pulls.map(|(index, (wave, depth))| (*index, wave, *depth))
+    }
+
+    /// もとの値 `base` を、目盛り全体の `share` だけ動かした値。
+    pub(crate) fn shift(&self, base: f32, share: f64) -> f32 {
+        self.scale.shift(base, share)
     }
 
     /// 続けて読んだ 2 点のあいだで、どれかの LFO が飛んだか。量が 0 の LFO は、何も動かさないので、飛びにも数えない: 数えると、一緒に
@@ -320,17 +350,19 @@ impl TrackMods {
     /// 確保する (制御側で呼ぶ)。
     pub(crate) fn of(track: &Track, rate: SampleRate) -> Self {
         let mut knobs: Vec<Knob> = Vec::new();
-        for lfo in &track.lfos {
+        for (index, lfo) in track.lfos.iter().enumerate() {
             let wave = Wave::new(lfo, rate);
             for own in &lfo.targets {
                 let pull = (wave, f64::from(own.depth));
                 if let Some(knob) = knobs.iter_mut().find(|knob| knob.target == own.target) {
                     knob.pulls.push(pull);
+                    knob.lfos.push(index);
                 } else if let Some(scale) = Scale::of(own.target, rate) {
                     knobs.push(Knob {
                         target: own.target,
                         scale,
                         pulls: vec![pull],
+                        lfos: vec![index],
                     });
                 }
             }

@@ -19,6 +19,8 @@
 //! いくつ越えたか ([`Segment::breaks`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
 //! ([`is_steep`])。
 
+mod run;
+
 use std::sync::Arc;
 
 use aoto_core::{
@@ -29,12 +31,16 @@ use aoto_core::{
 use crate::lfo::{Instant, SongClock, TrackMods};
 use crate::timeline::Timeline;
 
+pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
+
 /// 目盛り: つまみの端から端までと、対数か。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scale {
     min: f64,
     max: f64,
     log: bool,
+    /// 対数の目盛りの、端から端までの比の対数。
+    span: f64,
     ramp: u32,
 }
 
@@ -65,6 +71,7 @@ impl Scale {
             min: min.into(),
             max: max.into(),
             log: scaling == Scaling::Logarithmic && min > 0.0,
+            span: (f64::from(max) / f64::from(min)).ln(),
             ramp,
         })
     }
@@ -80,7 +87,7 @@ impl Scale {
             return base;
         }
         let to = if self.log {
-            from * (share * (self.max / self.min).ln()).exp()
+            from * (share * self.span).exp()
         } else {
             from + share * (self.max - self.min)
         };
@@ -213,6 +220,11 @@ impl Reading {
             waited: 0,
             left: 0,
         }
+    }
+
+    /// 読むところが、移る途中でも、移るのを待っているのでもないか。
+    pub(crate) const fn is_settled(&self) -> bool {
+        self.now == self.target
     }
 
     /// これから `late` フレーム前へ移る。何度言っても、1 度と同じ。
