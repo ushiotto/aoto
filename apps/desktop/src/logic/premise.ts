@@ -21,9 +21,9 @@ import {
   sameClip,
   sameTarget,
   noteThere,
-  isLine,
-  holdsLine,
-  type LineCommand,
+  isApart,
+  holdsApart,
+  type ApartCommand,
   sameClipSound,
   sendThere,
   mappingThere,
@@ -37,7 +37,7 @@ import { isPlace } from "./sampler";
 import { isEmptyFor } from "./slots";
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, LineCommand>, between: Between): boolean {
+function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -156,7 +156,7 @@ export const checkedRequest = (
 ): Request | null =>
   commands.every((command) => {
     const between = { seen: seen.project, now: base.project };
-    return isLine(command) ? holdsLine(command, between) : holds(command, between);
+    return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })
     ? commandsRequest(commands, believedOf(base), gesture)
     : null;

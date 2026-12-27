@@ -551,8 +551,10 @@ impl Entrant {
         match self.origin {
             Origin::Clip { index, on, .. } => {
                 let (source, tuning) = (out.source, out.tuning);
+                // 半端が要るのはオーディオクリップだけで、ここへは来ない: 音源のないトラックには、ノートのデバイスを置けない
+                // (`aoto_core::ChainError::NoPlaceForNotes`)。
                 out.pool
-                    .resume(index, &self.planned, on, source, tuning, age);
+                    .resume(index, &self.planned, on, source, tuning, (age, 0.0));
             }
             Origin::Key { index, tag } => {
                 let strike = Strike {

@@ -392,6 +392,8 @@ impl Slots {
                         let age = timeline.frames_since_tick(since, at.frame);
                         if track.notes.is_empty() {
                             let source = outlet.source;
+                            let counted = age as f64 * tuning.pace();
+                            let age = (age, remainder(since, song, counted));
                             outlet.pool.resume(index, note, on, source, tuning, age);
                             return;
                         }
@@ -1413,6 +1415,7 @@ impl Engine {
                         done: 0,
                         lived: 0,
                         clip,
+                        clock: timeline.map(|timeline| (timeline, origin)),
                         notes: &track.notes,
                         flow,
                         hands: (fingers, hand),
@@ -1714,6 +1717,21 @@ impl Player for Mute {
     fn bend(&mut self, _: u8, _: f64) {}
 }
 
+/// 曲の上の tick `since` から `now` までの拍から、`counted` 拍 (数え終えたフレームのぶん) を引いた残り。1 フレームに満たない。
+///
+/// 位置は tick の単位でしか分からないので、1 tick に満たない残りは、位置ではなく丸めの誤差: 0 にする。残すと、拍がフレームの頭
+/// ちょうどのときに、頭から鳴らし続けた音と、丸めの向きが変わる。
+fn remainder(since: i64, now: Beats, counted: f64) -> f64 {
+    let ticks = now.ticks().cast_signed().saturating_sub(since);
+    let beats = Beats::from_ticks(ticks.unsigned_abs()).to_f64();
+    let rest = if ticks < 0 { -beats } else { beats } - counted;
+    if rest.abs() <= Beats::from_ticks(1).to_f64() {
+        0.0
+    } else {
+        rest
+    }
+}
+
 /// トラック 1 つの、エフェクトに入る前の音を、ブロック 1 つぶん作る。イベントを受け取るたびに、
 /// そのフレームの手前までを書いてから、発音に当てる。
 ///
@@ -1731,6 +1749,8 @@ struct Stage<'a> {
     /// `dry` の、ここまで発音が鳴っていた (これより後は、足していない)。
     lived: usize,
     clip: Option<&'a ClipPlan>,
+    /// クリップの時計と、その頭。
+    clock: Option<(&'a Timeline, ClipOrigin)>,
     /// 音源の前の、ノートの加工。
     notes: &'a NoteChain,
     flow: &'a mut Flow,
@@ -1863,7 +1883,12 @@ impl Sink for Stage<'_> {
                 tuning,
                 ..
             } = &mut self.outlet;
-            pool.note_on(note, planned, tick, source, tuning);
+            // 拍は、フレームの頭ちょうどとは限らない。
+            let spare = self.clock.map_or(0.0, |(timeline, origin)| {
+                let since = origin.after(Beats::from_ticks(tick));
+                remainder(since, timeline.beats_at(frame), 0.0)
+            });
+            pool.note_on(note, planned, (tick, spare), source, tuning);
             return;
         }
         let own = Entrant {
@@ -2071,7 +2096,7 @@ pub fn render_blocks<E>(
     export: Export<'_>,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
-    let mut engine = Engine::new(sample_rate);
+    // エンジンより先に作る: 後に捨てるので、エンジンが借りたもの (ワープの写し) も残らない。
     let plan = RenderPlan::with_samples(
         Generation::FIRST,
         project,
@@ -2080,6 +2105,7 @@ pub fn render_blocks<E>(
         sample_rate,
     )
     .for_export(export.click);
+    let mut engine = Engine::new(sample_rate);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
     let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);

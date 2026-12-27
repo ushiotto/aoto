@@ -25,10 +25,11 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
-use crate::time::TimeSignature;
+use crate::time::{Bpm, TimeSignature};
 use crate::transport::{
     check_count_in, check_metronome_level, check_span, SongPosition, TransportSettings,
 };
+use crate::warp::{existing, Warp, WarpMarker};
 
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 999.0;
@@ -1184,14 +1185,27 @@ impl Project {
         let before = clip
             .audio()
             .ok_or(CommandError::NotAnAudioClip { track, scene })?;
-        let mut after = *before;
+        let mut after = before.clone();
         edit(&mut after, &self.asset(before.asset.into())?.source)?;
         Ok(vec![Change::ClipAudio {
             track: track_index + 1,
             scene: scene_index + 1,
-            before: Box::new(*before),
+            before: Box::new(before.clone()),
             after: Box::new(after),
         }])
+    }
+
+    /// オーディオのクリップのワープを、`edit` の答えに替える変更。
+    fn rewarp(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+        edit: impl FnOnce(&AudioClip, &AssetSource) -> Result<Warp, CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        self.resound(track, scene, |audio, source| {
+            audio.warp = Some(edit(audio, source)?);
+            Ok(())
+        })
     }
 
     /// `host` のチェーン。
@@ -1459,7 +1473,7 @@ impl Project {
                 }
                 ClipContent::Notes(Arc::new(own))
             }
-            ClipContent::Audio(audio) => ClipContent::Audio(*audio),
+            ClipContent::Audio(audio) => ClipContent::Audio(audio.clone()),
         };
         let copy = Clip {
             id,
@@ -1806,6 +1820,65 @@ impl Project {
             } => self.resound(*track, *scene, |audio, _| {
                 *audio.value_mut(*param) = param.accept(*value)?;
                 Ok(())
+            }),
+            Command::ClipSetWarp {
+                track,
+                scene,
+                enabled,
+            } => self.rewarp(*track, *scene, |audio, _| {
+                let mut warp = existing(audio.warp.as_ref())?.clone();
+                warp.enabled = *enabled;
+                Ok(warp)
+            }),
+            Command::ClipSetWarpTempo { track, scene, bpm } => {
+                check_tempo(*bpm)?;
+                let bpm = Bpm::clamped(*bpm);
+                self.rewarp(*track, *scene, |audio, source| {
+                    Ok(match &audio.warp {
+                        Some(warp) => warp.at_tempo(bpm, source),
+                        None => Warp::steady(audio.region, bpm, source),
+                    }?)
+                })
+            }
+            Command::ClipSetWarpBars { track, scene, bars } => {
+                let length = (*bars, self.transport.time_signature);
+                self.rewarp(*track, *scene, |audio, source| {
+                    let before = audio.warp.as_ref();
+                    Ok(Warp::of_bars(before, audio.region, length, source)?)
+                })
+            }
+            Command::ClipScaleWarp { track, scene, by } => {
+                self.rewarp(*track, *scene, |audio, source| {
+                    Ok(existing(audio.warp.as_ref())?.scaled(*by, source)?)
+                })
+            }
+            Command::WarpMarkerAdd {
+                track,
+                scene,
+                frame,
+                beat,
+            } => self.rewarp(*track, *scene, |audio, source| {
+                Ok(existing(audio.warp.as_ref())?.adding(*frame, *beat, source)?)
+            }),
+            Command::WarpMarkerMove {
+                track,
+                scene,
+                marker,
+                frame,
+                beat,
+            } => self.rewarp(*track, *scene, |audio, source| {
+                let to = WarpMarker {
+                    frame: *frame,
+                    beat: *beat,
+                };
+                Ok(existing(audio.warp.as_ref())?.moving(*marker, to, source)?)
+            }),
+            Command::WarpMarkerRemove {
+                track,
+                scene,
+                marker,
+            } => self.rewarp(*track, *scene, |audio, source| {
+                Ok(existing(audio.warp.as_ref())?.removing(*marker, source)?)
             }),
             Command::ClipClear { track, scene } => {
                 let (track_index, scene_index) = self.slot_index(*track, *scene)?;

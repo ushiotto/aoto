@@ -86,6 +86,21 @@ export const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {
   return sound !== null && sound === clipSoundOf(seen, clipIn(seen, at));
 };
 
+/** ワープの操作。マーカーの場所も、もとのテンポも、見ていた音の中でだけ意味がある。 */
+type WarpCommand = Extract<
+  SentCommand,
+  { type: `clip_set_warp${string}` | "clip_scale_warp" | `warp_marker_${string}` }
+>;
+const isWarp = (command: SentCommand): command is WarpCommand => command.type.includes("warp");
+const holdsWarp = (command: WarpCommand, between: Between) =>
+  sameClip(command, between) && sameClipSound(command, between);
+
+/** エンベロープとワープの操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
+export type ApartCommand = LineCommand | WarpCommand;
+export const isApart = (command: SentCommand): command is ApartCommand => isLine(command) || isWarp(command);
+export const holdsApart = (command: ApartCommand, between: Between) =>
+  isLine(command) ? holdsLine(command, between) : holdsWarp(command, between);
+
 const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);
 export const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }) =>

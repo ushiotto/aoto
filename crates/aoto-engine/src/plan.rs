@@ -71,7 +71,7 @@ use crate::strip::StripPlan;
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
-use crate::voices::{Patch, Source};
+use crate::voices::{Lender, Patch, Source};
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -806,6 +806,9 @@ pub struct RenderPlan {
     index: Index,
     /// エフェクトの置き場。鳴らすエンジンが、1 度だけ受け取る ([`crate::chain`])。
     racks: Racks,
+    /// 1 度だけの計画 ([`RenderPlan::with_samples`]) が貸した写し。続けて作る計画では [`Planner`] が持つ。最後に手放すよう、最後に置く。
+    /// 写し ([`Clone`]) とは分け合う: どちらを先に捨てても、残ったほうが最後に手放す。
+    lender: Option<Arc<Lender>>,
 }
 
 /// ID の順に並べた、トラックの位置と、鍵のあるデバイスの置き場の番号。計画を受け取るときに、音声スレッドが全部を見て回らない。
@@ -895,6 +898,7 @@ impl Clone for RenderPlan {
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
             racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
+            lender: self.lender.clone(),
         }
     }
 }
@@ -946,6 +950,7 @@ impl PartialEq for RenderPlan {
             // `tracks` と `master` から決まる。
             index: _,
             racks: _,
+            lender: _,
         } = self;
         (
             generation,
@@ -986,6 +991,9 @@ impl RenderPlan {
     }
 
     /// [`new`](Self::new) と同じだが、サンプラーが `samples` の音を鳴らす。
+    ///
+    /// ワープの写しは、この計画が持つ。鳴らしたエンジンを先に捨てれば、すべて解放される (計画を先に捨てると、鳴っている写しは
+    /// 置いていかれる: 音声スレッドに解放させない)。
     #[must_use]
     pub fn with_samples(
         generation: Generation,
@@ -994,7 +1002,11 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        Planner::starting(sample_rate, generation, project, runtime, samples).1
+        let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
+        Self {
+            lender: Some(Arc::new(planner.lender)),
+            ..plan
+        }
     }
 
     /// この計画の印。前のブロックと同じ印なら、同じ計画。
@@ -1135,7 +1147,7 @@ impl Kept {
         &mut self,
         clip: &Clip,
         (frame_ticks, heard): (u64, u128),
-        rate: SampleRate,
+        (rate, lender): (SampleRate, &mut Lender),
     ) -> Arc<ClipPlan> {
         let usable = |plan: &Arc<ClipPlan>| plan.fits(frame_ticks) && plan.heard == heard;
         let found = self.indexes.iter().position(usable);
@@ -1143,7 +1155,9 @@ impl Kept {
             self.indexes.remove(position)
         } else {
             let sound = clip.audio().zip(self.sample.as_ref());
-            let patch = sound.and_then(|(audio, sample)| Patch::of_clip(audio, sample, rate));
+            let patch = sound.and_then(|(audio, sample)| {
+                Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))
+            });
             Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, heard))
         };
         self.indexes.insert(0, Arc::clone(&plan));
@@ -1214,6 +1228,8 @@ pub struct Planner {
     lanes: KeptLanes,
     /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
     tanks: Tanks,
+    /// ワープの写し。貸したものは、発音が持っているあいだ、ここにも残る ([`Lender`])。
+    lender: Lender,
 }
 
 /// 長い履歴を持つデバイスが、まだ解放されていない計画のものと合わせて、多くなりすぎる: いま作れば、メモリに上限がなくなる。
@@ -1242,6 +1258,7 @@ impl Planner {
             kept: BTreeMap::new(),
             lanes: KeptLanes::default(),
             tanks: Tanks::default(),
+            lender: Lender::default(),
         }
     }
 
@@ -1319,6 +1336,7 @@ impl Planner {
         runtime: &Runtime,
         samples: &Samples,
     ) -> RenderPlan {
+        self.lender.sweep();
         let bpm = Bpm::clamped(project.tempo);
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
@@ -1443,6 +1461,7 @@ impl Planner {
             master,
             tracks,
             latency,
+            lender: None,
         }
     }
 
@@ -1465,7 +1484,7 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, (frame_ticks, heard), self.rate);
+        let index = kept.index(clip, (frame_ticks, heard), (self.rate, &mut self.lender));
         used.insert(clip.id, kept);
         index
     }

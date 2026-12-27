@@ -89,6 +89,16 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
 | `all_strips_routed` (暫定) | 64 | 2816 | 512 | 3.486 | 3059 | 3063 | 3350 | 3367 | 0.3157 | - |
 | `all_tracks_ringing` (暫定) | 64 | 4096 | 128 | 0.5977 | 4462 | 4408 | 4933 | 4800 | 1.8 | - |
 | `all_tracks_ringing` (暫定) | 64 | 4096 | 512 | 0.6006 | 17760 | 17700 | 18140 | 18510 | 1.735 | - |
+| `all_tracks_audio_clips` (暫定) | 64 | 0 | 128 | 6.281 | 424.6 | 205.1 | 941.6 | 2163 | 0.8112 | - |
+| `all_tracks_audio_clips` (暫定) | 64 | 0 | 512 | 9.034 | 1181 | 735.2 | 9463 | 3729 | 0.3496 | - |
+| `all_tracks_warped_clips` (暫定) | 64 | 0 | 128 | 6.908 | 386 | 208.7 | 2289 | 1193 | 0.4472 | - |
+| `all_tracks_warped_clips` (暫定) | 64 | 0 | 512 | 7.26 | 1469 | 1143 | 6931 | 2481 | 0.2326 | - |
+| `all_tracks_audio_clips_two_octaves_up` (暫定) | 64 | 0 | 128 | 2.963 | 900.1 | 373.5 | 2871 | 11680 | 4.381 | - |
+| `all_tracks_audio_clips_two_octaves_up` (暫定) | 64 | 0 | 512 | 3.204 | 3329 | 1470 | 82400 | 8028 | 0.7526 | - |
+| `all_tracks_warped_clips_two_octaves_up` (暫定) | 64 | 0 | 128 | 2.277 | 1171 | 684.1 | 10050 | 21280 | 7.978 | - |
+| `all_tracks_warped_clips_two_octaves_up` (暫定) | 64 | 0 | 512 | 2.472 | 4316 | 2952 | 14520 | 10140 | 0.951 | - |
+| `all_tracks_warped_clips_resumed` (暫定) | 64 | 0 | 128 | 3.992 | 668 | 397.5 | 398.5 | 1347 | 0.505 | - |
+| `all_tracks_warped_clips_resumed` (暫定) | 64 | 0 | 512 | 4.631 | 2303 | 3428 | 800.5 | 1827 | 0.1713 | - |
 | `all_notes_sounding` | 64 | 262144 | 128 | 3.032 | 879.5 | 845.7 | 875.2 | 1050 | 0.3938 | 32.2 |
 | `all_notes_sounding` | 64 | 262144 | 512 | 2.93 | 3640 | 3881 | 3346 | 3588 | 0.3364 | 32.2 |
 | `all_notes_wrapping` | 64 | 262144 | 128 | 2.91 | 916.4 | 841.9 | 902.6 | 1398 | 0.5244 | 32.2 |
@@ -108,7 +118,10 @@ CI (macOS のジョブ) は `scripts/check.sh bench` で、計測が動くこと
 
 **暫定**の行は、ほかの処理が動いている機械 (load average 15.5〜18.1) で 4 回測った最小値で、比較用のデータ (下の JSON) には
 まだ入れていない。`all_tracks_ringing` は load average 7.7〜9.8 で 3 回測った最小値で、外乱を含むいちばん遅いブロックは
-9063 µs (128 フレーム) と 28630 µs (512 フレーム)。`all_strips_routed` は load average 3.2〜3.4 で 3 回測った最小値。静かな機械で `scripts/bench.sh --update` し直すと、ほかの行と同じ条件の値に置き換わる。
+9063 µs (128 フレーム) と 28630 µs (512 フレーム)。`all_strips_routed` は load average 3.2〜3.4 で 3 回測った最小値。
+オーディオクリップの 5 つ (`all_tracks_audio_clips` から `all_tracks_warped_clips_resumed` まで。loaded machine) は、load average 30〜54 で 3 回測った最小値。
+遅いほうの値 (p99 と worst) はほとんど外乱なので、比べるなら median を見る。ワープの重いブロックを、ブロックごとに測り分けた値は #191。
+静かな機械で `scripts/bench.sh --update` し直すと、ほかの行と同じ条件の値に置き換わる。
 
 ## 締め切りに間に合わないもの
 
