@@ -8,7 +8,12 @@ export type PresetDone = { "did": "saved", name: string,
 /**
  * コンプレッサーの鍵 (ほかのトラック) は入れなかった。
  */
-key_left_out: boolean, } | { "did": "loaded", name: string, 
+key_left_out: boolean, 
+/**
+ * LFO が動かす先のうち、入れなかったものの数: チェーンの外のもの (音量・パン・センド)。デバイス 1 つのプリセットなら、その
+ * デバイスを動かすもの全部 (LFO はチェーンのプリセットにだけ入る)。0 なら、項目ごと出ない。
+ */
+lfo_targets_left_out?: number, } | { "did": "loaded", name: string, 
 /**
  * 保存したときに、入れなかった鍵がある。要るなら `device-set-key` で付ける。
  */
@@ -16,7 +21,11 @@ key_left_out: boolean,
 /**
  * 抜いたデバイスと一緒に、クリップから消えたエンベロープの数。Undo で戻る。0 なら、項目ごと出ない。
  */
-envelopes_removed?: number, } | { "did": "renamed", from: string, to: string, } | { "did": "deleted", name: string, 
+envelopes_removed?: number, 
+/**
+ * 抜いたデバイスと一緒に消えた、LFO が動かす先の数。Undo で戻る。0 なら、項目ごと出ない。
+ */
+lfo_targets_removed?: number, } | { "did": "renamed", from: string, to: string, } | { "did": "deleted", name: string, 
 /**
  * 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあれば、項目ごと出ない。
  */

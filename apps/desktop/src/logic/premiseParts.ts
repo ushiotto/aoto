@@ -53,6 +53,9 @@ export const sameTarget: Premise<{ to_track: Id; to_scene: Id }> = ({ to_track: 
 export const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
   notesIn(now, at).some(({ id }) => id === at.note.id);
 
+const lfoThere: Premise<{ track: Id; lfo: Id }> = ({ track, lfo }, { now }) =>
+  trackIn(now, track)?.lfos?.some(({ id }) => id === lfo.id) === true;
+
 type OnLine = InSlot & Pick<Extract<ScreenCommand, { type: "envelope_clear" }>, "target">;
 const lineIn = (project: Project, at: OnLine) => pointsAt(clipIn(project, at), envelopeText(at.target));
 /** エンベロープの点の並びが、見ていたまま (どちらにも無いなら、無いまま)。 */
@@ -63,15 +66,20 @@ const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean 
   return samePoints(own(now), own(seen));
 };
 
-/** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
-export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
-export const isLine = (command: SentCommand): command is LineCommand => command.type.startsWith("envelope_");
+/** エンベロープと LFO の Command (LFO は、まだ画面から送らない)。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
+export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` | `lfo_${string}` }>;
+export const isLine = (command: SentCommand): command is LineCommand => /^(?:envelope|lfo)_/u.test(command.type);
 export function holdsLine(command: LineCommand, between: Between): boolean {
   if (command.type === "envelope_arm") return true;
+  if (command.type === "lfo_add") return trackThere(command, between);
+  if ("lfo" in command) return lfoThere(command, between);
   if (command.type !== "envelope_resume") return holdsPoints(command, between);
   return command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined;
 }
-const holdsPoints = (command: Exclude<LineCommand, { type: "envelope_arm" | "envelope_resume" }>, between: Between) =>
+const holdsPoints = (
+  command: Exclude<LineCommand, { type: "envelope_arm" | "envelope_resume" | `lfo_${string}` }>,
+  between: Between,
+) =>
   sameClip(command, between) &&
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   (command.type === "envelope_clear" ||

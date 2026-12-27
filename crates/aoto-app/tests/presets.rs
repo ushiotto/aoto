@@ -11,9 +11,10 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
 use aoto_core::{
-    AssetSource, Automation, ChainError, ChainPart, Command, CommandError, Device, DeviceKind,
-    DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, MapTargetRef, MixParam,
-    ParamId, ParamValue, PointShape, Project, Range, Session, MAX_ASSETS,
+    AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError, Device,
+    DeviceKind, DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, LfoError,
+    LfoRate, LfoShape, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project, Range,
+    Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
@@ -1195,6 +1196,225 @@ fn a_load_does_not_overwrite_a_setting_that_changed_while_it_was_read() {
         if !lands {
             assert_eq!(project(&app), before);
         }
+    }
+}
+
+/// トラック 1 に LFO を足し、`targets` を動かす。
+fn sway(app: &mut App, lfo: usize, targets: &[(&str, f32)]) {
+    let (track, lfo) = (1.into(), lfo.into());
+    let (shape, rate) = (LfoShape::Triangle, LfoRate::Beats(2.0));
+    edit(app, Command::LfoAdd { track, shape, rate });
+    for (target, depth) in targets {
+        let (target, depth) = (target.parse().expect("target"), *depth);
+        let own = Command::LfoSetDepth {
+            track,
+            lfo,
+            target,
+            depth,
+        };
+        edit(app, own);
+    }
+}
+
+/// トラック `track` の LFO ごとの、形・ずれ・種と、動かすもの (デバイスの番号とパラメータ、ほかのものは名前) と量。
+fn swayed(app: &App, track: usize) -> Vec<String> {
+    let project = project(app);
+    let track = &project.tracks[track - 1];
+    let words = track.lfos.iter().map(|lfo| {
+        let targets = lfo.targets.iter().map(|own| {
+            let name = match own.target {
+                Automated::DeviceParam { device, param } => {
+                    let place = track.devices.iter().position(|own| own.id == device);
+                    format!("{}/{param}", place.expect("a device of the chain") + 1)
+                }
+                other => other.to_string(),
+            };
+            format!("{name}={}", own.depth)
+        });
+        let targets: Vec<_> = targets.collect();
+        format!(
+            "{} {} {} {}",
+            lfo.shape,
+            lfo.phase,
+            lfo.seed,
+            targets.join(" ")
+        )
+    });
+    words.collect()
+}
+
+/// チェーンのプリセットは、中を動かす LFO を持っていく。外を動かすものは入らず、その数を言う。当てると、写しは自分のデバイスを
+/// 動かし、入れ替えたデバイスだけを動かしていた LFO は消える。どれも Undo 1 回で戻る。
+#[test]
+fn a_chain_takes_the_lfos_that_move_it_and_says_what_it_left() {
+    let work = Workspace::new("lfos");
+    let mut app = work.app();
+    sway(
+        &mut app,
+        1,
+        &[
+            ("device_param/4/cutoff_hz", 0.25),
+            ("device_param/2/drive_db", -0.5),
+            ("track_mix/pan", 0.5),
+        ],
+    );
+    sway(&mut app, 2, &[("track_mix/volume_db", 0.1)]);
+    let (track, lfo) = (1.into(), 1.into());
+    edit(
+        &mut app,
+        Command::LfoSetPhase {
+            track,
+            lfo,
+            phase: 0.75,
+        },
+    );
+    edit(
+        &mut app,
+        Command::LfoSetSeed {
+            track,
+            lfo,
+            seed: 99,
+        },
+    );
+    let left_out = |view: &View| match done(view) {
+        PresetDone::Saved {
+            lfo_targets_left_out,
+            ..
+        } => lfo_targets_left_out,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(left_out(&run(&mut app, &save("chain", 1, None))), 2);
+    assert_eq!(left_out(&run(&mut app, &save("filter", 1, Some(4)))), 1);
+    assert_eq!(left_out(&run(&mut app, &save("gain", 1, Some(5)))), 0);
+    let removed = |view: &View| match done(view) {
+        PresetDone::Loaded {
+            lfo_targets_removed,
+            ..
+        } => lfo_targets_removed,
+        other => panic!("{other:?}"),
+    };
+
+    // 同じトラックに当てる: 半分だけ中を指していた LFO は、外の先を持って残る。
+    let before = project(&app);
+    let depth = app.document().session().undo_depth();
+    assert_eq!(removed(&run(&mut app, &load("chain", 1))), 2);
+    assert_eq!(app.document().session().undo_depth(), depth + 1);
+    let copy = "triangle 0.75 99 2/drive_db=-0.5 4/cutoff_hz=0.25";
+    let now = swayed(&app, 1);
+    assert_eq!(now.len(), 3);
+    assert!(now[0].ends_with("pan=0.5"), "{now:?}");
+    assert_eq!(now[2], copy);
+    // もう 1 度: 前の写しは、デバイスごと消える。溜まらない。
+    let once = project(&app);
+    assert_eq!(removed(&run(&mut app, &load("chain", 1))), 2);
+    assert_eq!(swayed(&app, 1), now);
+    edit(&mut app, Command::Undo);
+    assert_eq!(project(&app), once);
+    edit(&mut app, Command::Undo);
+    assert_eq!(project(&app), before);
+
+    // 別のトラックに当てた写しは、そこのデバイスを動かす。もとのトラックは変わらない。
+    assert_eq!(removed(&run(&mut app, &load("chain", 2))), 0);
+    assert_eq!(swayed(&app, 2), [copy]);
+    assert_eq!(project(&app).tracks[0], before.tracks[0]);
+}
+
+/// マスターには LFO の置き場がなく、トラックの数の上限も超えない。どちらも、何も変えずに断る。
+#[test]
+fn a_chain_with_an_lfo_is_refused_where_there_is_no_place_for_it() {
+    let work = Workspace::new("lfo-misfits");
+    let mut app = work.app();
+    edit(&mut app, Command::ReturnAdd { name: "r".into() });
+    let place = project(&app).tracks.len();
+    insert(&mut app, place, 1, DeviceKind::Filter);
+    let track = place.into();
+    let add = Command::LfoAdd {
+        track,
+        shape: LfoShape::Sine,
+        rate: LfoRate::Hz(1.0),
+    };
+    edit(&mut app, add.clone());
+    edit(
+        &mut app,
+        Command::LfoSetDepth {
+            track,
+            lfo: 1.into(),
+            target: "device_param/1/cutoff_hz".parse().expect("target"),
+            depth: 0.5,
+        },
+    );
+    run(&mut app, &save("space", place, None));
+    assert_eq!(
+        misfit(&mut app, &load("space", HostRef::Master)),
+        Misfit::NoLfoHere
+    );
+    let listed = run(&mut app, &Request::PresetList).presets.expect("report");
+    let listed = listed.presets.expect("list");
+    let entry = listed
+        .iter()
+        .find(|own| own.name == "space")
+        .expect("listed");
+    let mut hosts = entry.misfits.iter();
+    assert!(hosts.any(
+        |own| own.hosts == [PresetHost::Master] && own.reason == Misfit::NoLfoHere.to_string()
+    ));
+    edit(
+        &mut app,
+        Command::ReturnAdd {
+            name: "full".into(),
+        },
+    );
+    let full = place + 1;
+    for _ in 0..MAX_LFOS_PER_TRACK {
+        let mut add = add.clone();
+        if let Command::LfoAdd { track, .. } = &mut add {
+            *track = full.into();
+        }
+        edit(&mut app, add);
+    }
+    let why = misfit(&mut app, &load("space", full));
+    assert!(
+        matches!(
+            why,
+            Misfit::Refused(CommandError::Lfo(LfoError::TooMany { .. }))
+        ),
+        "{why}"
+    );
+}
+
+/// 頼んだあとに、抜くデバイスの揺れを変えていたら、当てない。ほかの揺れの変更は、じゃまをしない。
+#[test]
+fn a_load_does_not_overwrite_a_modulation_that_changed_while_it_was_read() {
+    let work = Workspace::new("lfo-race");
+    let depth = |target: &str, depth| Command::LfoSetDepth {
+        track: 1.into(),
+        lfo: 1.into(),
+        target: target.parse().expect("target"),
+        depth,
+    };
+    let wide = |replaces| load_at("factory:Wide Room", 1, None, replaces);
+    for (load, change, lands) in [
+        (
+            load("factory:Hard Kick", 1),
+            depth("device_param/4/cutoff_hz", 0.1),
+            false,
+        ),
+        (
+            load("factory:Hard Kick", 1),
+            depth("track_mix/pan", 0.1),
+            true,
+        ),
+        (wide(Some(4)), depth("device_param/4/cutoff_hz", 0.1), false),
+        (wide(Some(4)), depth("device_param/5/gain_db", 0.1), true),
+        (wide(None), depth("device_param/4/cutoff_hz", 0.1), true),
+    ] {
+        let (mut app, works) = work.working();
+        sway(&mut app, 1, &[]);
+        run(&mut app, &load);
+        let finished = works.recv().expect("work").run();
+        edit(&mut app, change.clone());
+        let outcome = app.execute(finished);
+        assert_eq!(outcome.is_ok(), lands, "{load:?} {change:?}");
     }
 }
 

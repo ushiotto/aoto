@@ -34,11 +34,18 @@ export function folderText({ state, found }: SoundFolder): string {
   return state === "missing" ? `読めない (前に調べた ${sounds})` : sounds;
 }
 
-/** 最後に調べたとき読めなかったフォルダと、その理由。1 つに 1 行。 */
-export const missingTexts = ({ folders }: SoundReport): string[] =>
-  folders
-    .filter(({ state }) => state === "missing")
-    .map(({ path, problem = "" }) => `${fileName(path)} を読めません: ${problem}。つないでから、調べ直してください`);
+/** OS の断りの番号 (macOS と Linux で同じ) のうち、することが分かっているもの。 */
+const REFUSED: Readonly<Record<string, string>> = {
+  1: "を読む許可がありません。システム設定の「プライバシーとセキュリティ」で許してから、調べ直してください",
+  2: "が見つかりません。つないでから、調べ直してください",
+  13: "を読む許可がありません。フォルダのアクセス権を変えてから、調べ直してください",
+};
+
+/** 最後に調べたとき読めなかったフォルダ `path` と、すること。知らない理由は、アプリの言うまま出す。 */
+export function missingText({ path, problem = "" }: SoundFolder): string {
+  const known = REFUSED[/\(os error (\d+)\)$/u.exec(problem)?.[1] ?? ""];
+  return `${fileName(path)} ${known ?? `を読めません: ${problem}`}`;
+}
 
 /** 一覧の上に出す、いまの状態と、すること。言うことがなければ null。 */
 export function guideText({ folders, index }: SoundReport, scanning: boolean): string | null {

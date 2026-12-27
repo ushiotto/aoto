@@ -1,5 +1,5 @@
 import { fileName } from "../logic/cli";
-import { folderText, guideText, missingTexts, needsScan } from "../logic/sounds";
+import { folderText, guideText, missingText, needsScan } from "../logic/sounds";
 import { useMore } from "../hooks/useMore";
 import type { SoundActions } from "../hooks/useSounds";
 import type { Job, JobId } from "../types";
@@ -50,11 +50,13 @@ export function SoundFolders({ sounds, scan, cancel, add }: Props) {
           })}
         </ul>
       )}
-      {missingTexts(report).map((text) => (
-        <p key={text} className="error">
-          {text}
-        </p>
-      ))}
+      {folders
+        .filter(({ state }) => state === "missing")
+        .map((folder) => (
+          <p key={folder.path} className="error" title={folder.problem}>
+            {missingText(folder)}
+          </p>
+        ))}
       {guide !== null && <p>{guide}</p>}
       <div className="preset-bar">
         <OpButton

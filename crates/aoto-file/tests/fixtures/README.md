@@ -54,6 +54,8 @@
 | `v23-monitor.aoto` | 同じ `aoto` で `monitor.sh` を実行。入力の音を聞くことにしたオーディオトラックが、いまの状態にも、Undo と Redo (選ぶ・替える・やめる・トラックごと消す) にも入っている。版 23 より前には、この見本はない |
 | `v24-early.aoto` / `v24-history.aoto` / `v24-mixer.aoto` / `v24-transport.aoto` / `v24-devices.aoto` / `v24-launch.aoto` / `v24-assets.aoto` / `v24-routing.aoto` / `v24-follow.aoto` / `v24-sampler.aoto` / `v24-echoes.aoto` / `v24-dynamics.aoto` / `v24-mapping.aoto` / `v24-clips.aoto` / `v24-master.aoto` / `v24-moves.aoto` / `v24-notes.aoto` / `v24-arm.aoto` / `v24-envelopes.aoto` / `v24-monitor.aoto` | 版 24 (オーディオクリップがワープを持てる) にした最初の `aoto` で、同じスクリプトを実行。版 23 の見本とは、版の番号しか違わない (`tests/warp.rs`) |
 | `v24-warp.aoto` | 同じ `aoto` で `warp.sh` を実行。ワープが、いまのクリップにも、履歴 (もとのテンポを決める・小節から決める・倍と半分・マーカーを足す・動かす・消す・切る・トラックごと消す。Undo・Redo の両方) にも入っている。版 24 より前には、この見本はない |
+| `v25-early.aoto` / `v25-history.aoto` / `v25-mixer.aoto` / `v25-transport.aoto` / `v25-devices.aoto` / `v25-launch.aoto` / `v25-assets.aoto` / `v25-routing.aoto` / `v25-follow.aoto` / `v25-sampler.aoto` / `v25-echoes.aoto` / `v25-dynamics.aoto` / `v25-mapping.aoto` / `v25-clips.aoto` / `v25-master.aoto` / `v25-moves.aoto` / `v25-notes.aoto` / `v25-arm.aoto` / `v25-envelopes.aoto` / `v25-monitor.aoto` / `v25-warp.aoto` | 版 25 (トラックが LFO を持てる) にした最初の `aoto` で、同じスクリプトを実行。版 24 の見本とは、版の番号しか違わない (`tests/lfos.rs`) |
+| `v25-lfo.aoto` | 同じ `aoto` で `lfo.sh` を実行。LFO が、いまのトラックにも、履歴 (足す・形・速さ・ずれ・種・量・先をやめる・消す、先のデバイス・センドごと消す。Undo・Redo の両方) にも入っている。版 25 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

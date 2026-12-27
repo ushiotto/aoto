@@ -7,7 +7,7 @@ import {
   guideText,
   lengthText,
   matchedText,
-  missingTexts,
+  missingText,
   needsScan,
   removeFolder,
   searchRequest,
@@ -57,9 +57,16 @@ test("a folder says how far it was looked at", () => {
   expect(folderText(folder())).toBe("1,234 個");
   expect(folderText(UNSCANNED)).toBe("まだ調べていない");
   expect(folderText(folder({ state: "missing", problem: "gone" }))).toBe("読めない (前に調べた 1,234 個)");
-  expect(missingTexts(report({ folders: [folder(), folder({ state: "missing", problem: "gone" })] }))).toEqual([
-    "Drums を読めません: gone。つないでから、調べ直してください",
-  ]);
+});
+
+test.each([
+  ["No such file or directory (os error 2)", "Drums が見つかりません。つないでから"],
+  ["Operation not permitted (os error 1)", "Drums を読む許可がありません。システム設定の"],
+  ["Permission denied (os error 13)", "Drums を読む許可がありません。フォルダのアクセス権"],
+  ["Input/output error (os error 5)", "Drums を読めません: Input/output error (os error 5)"],
+  ["it is a link", "Drums を読めません: it is a link"],
+])("a folder that failed with %s says what to do", (problem, says) => {
+  expect(missingText(folder({ state: "missing", problem }))).toContain(says);
 });
 
 test.each([

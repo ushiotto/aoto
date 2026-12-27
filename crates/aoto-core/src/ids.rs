@@ -181,6 +181,11 @@ entity_id!(
     "asset"
 );
 entity_id!(
+    /// LFO の ID。
+    LfoId,
+    "LFO"
+);
+entity_id!(
     /// MIDI の割り当ての ID。
     MappingId,
     "mapping"
@@ -250,6 +255,8 @@ pub type SceneRef = Ref<SceneId>;
 pub type AssetRef = Ref<AssetId>;
 /// MIDI の割り当ての指し方。
 pub type MappingRef = Ref<MappingId>;
+/// LFO の指し方 (トラックの中で)。
+pub type LfoRef = Ref<LfoId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
 

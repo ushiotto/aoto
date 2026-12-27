@@ -1425,6 +1425,11 @@ impl App {
         };
         let edits = presets::edits(project, spot, &preset, source.as_ref()).map_err(refused)?;
         let envelopes = presets::envelopes(project);
+        let mut pulls = presets::pulls(project);
+        if !edits.is_empty() {
+            let added = preset.lfos().iter().map(|lfo| lfo.targets.len());
+            pulls += added.sum::<usize>();
+        }
         // もう同じ設定なら、Undo の段を増やさない。
         if !edits.is_empty() {
             self.edit_together(edits).map_err(|error| match error {
@@ -1436,14 +1441,16 @@ impl App {
             placed.keep();
         }
         // 当てる編集は、エンベロープを足さない。減った分が、抜いたデバイスのもの。
-        let left = presets::envelopes(self.document.session().project());
-        let removed = envelopes.saturating_sub(left);
+        let project = self.document.session().project();
+        let removed = envelopes.saturating_sub(presets::envelopes(project));
+        let pulls = pulls.saturating_sub(presets::pulls(project));
         Ok(PresetReport {
             folder,
             done: Some(PresetDone::Loaded {
                 name,
                 key_left_out: presets::key_left_out(&preset),
                 envelopes_removed: u32::try_from(removed).unwrap_or(u32::MAX),
+                lfo_targets_removed: u32::try_from(pulls).unwrap_or(u32::MAX),
             }),
             ..PresetReport::default()
         })
@@ -2598,12 +2605,13 @@ impl App {
                 self.may_begin(*expected)?;
                 let act = |app: &Self| {
                     let project = app.document.session().project();
-                    let preset = presets::snapshot(project, *track, *device)?;
+                    let (preset, left_out) = presets::snapshot(project, *track, *device)?;
                     Ok(Act::Save {
                         name: PresetName::new(name)?,
                         overwrite: overwrite.as_ref().map(|seen| seen.0.as_str().into()),
                         from: preset.sound().is_some().then(|| app.assets_of()),
                         preset: Box::new(preset),
+                        left_out,
                     })
                 };
                 begun = self.shelve(request, act)?;

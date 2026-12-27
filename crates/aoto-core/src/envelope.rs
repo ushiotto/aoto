@@ -472,8 +472,8 @@ impl Clip {
     }
 }
 
-/// エンベロープの並び順。
-fn order(target: Automated) -> (u8, u64, &'static str) {
+/// エンベロープと、LFO の先の並び順。
+pub(crate) fn order(target: Automated) -> (u8, u64, &'static str) {
     match target {
         EnvelopeTarget::DeviceParam { device, param } => (0, device.raw(), param.name()),
         EnvelopeTarget::TrackMix { param } => (1, 0, param.name()),

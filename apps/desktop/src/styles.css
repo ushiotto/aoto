@@ -892,6 +892,12 @@ button:disabled {
   gap: 6px;
 }
 
+/* 行の高さに端数があると、下の欄の枠の線が 1 本だけ消える。 */
+.sound-folders p,
+.sound-unread p {
+  line-height: 16px;
+}
+
 /* 見るフォルダが多ければ、ここだけが縦にスクロールする。 */
 .sound-folders ul {
   max-height: 96px;
@@ -2920,6 +2926,17 @@ body.mapping [data-map] {
 }
 
 .device-head button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* フォルダを足すと、ここへ移る (押したあとなので、:focus-visible にはならない)。次は Enter で始まると、見て分かるように。 */
+.sound-folders [data-operation="sound_scan"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sound-list:focus-visible {
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 

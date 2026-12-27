@@ -10,10 +10,10 @@ use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, Automation, ChainPart, ClipId, ClipParam, ClipRef, Command,
     DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
-    FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize,
-    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
-    NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, ResumeScope, SceneId, SceneRef,
-    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize, LfoId,
+    LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
+    MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, ResumeScope,
+    SceneId, SceneRef, SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -270,6 +270,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => relocation().boxed(),
         2 => envelopes().boxed(),
         2 => warping().boxed(),
+        2 => lfos().boxed(),
     ]
 }
 
@@ -406,6 +407,47 @@ pub fn envelopes() -> impl Strategy<Value = Command> {
         }).boxed(),
         1 => (on(), at(), envelope_target()).prop_map(|(track, scene, (target, _))| {
             Command::EnvelopeClear { track, scene, target }
+        }).boxed(),
+    ]
+}
+
+/// LFO を足す・変える・消す編集。範囲の少し外の値と、動かせない先も出る。
+pub fn lfos() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![6 => (1usize..4).prop_map(Ref::Position), 1 => track()];
+    let lfo = || prop_oneof![8 => (0usize..4).prop_map(Ref::Position), 1 => selector::<LfoId>(9)];
+    let rate = || {
+        prop_oneof![
+            4 => prop::sample::select(vec![0.0625f64, 0.25, 0.5, 1.0, 3.0, 4.0, 256.0, 300.0])
+                .prop_map(LfoRate::Beats),
+            2 => (0.0f64..9.0).prop_map(LfoRate::Beats),
+            3 => (0.0f64..21.0).prop_map(LfoRate::Hz),
+            1 => prop::sample::select(vec![-1.0f64, 0.0, 0.01, 20.0]).prop_map(LfoRate::Hz),
+        ]
+    };
+    let share = |low: f32| {
+        prop_oneof![
+            8 => low..1.0f32,
+            2 => prop::sample::select(vec![low, -0.0, 1.0, 1.5]),
+        ]
+    };
+    let target = || envelope_target().prop_map(|(target, _)| target);
+    prop_oneof![
+        5 => (on(), any_value::<LfoShape>(), rate())
+            .prop_map(|(track, shape, rate)| Command::LfoAdd { track, shape, rate }).boxed(),
+        1 => (on(), lfo()).prop_map(|(track, lfo)| Command::LfoRemove { track, lfo }).boxed(),
+        2 => (on(), lfo(), any_value::<LfoShape>())
+            .prop_map(|(track, lfo, shape)| Command::LfoSetShape { track, lfo, shape }).boxed(),
+        2 => (on(), lfo(), rate())
+            .prop_map(|(track, lfo, rate)| Command::LfoSetRate { track, lfo, rate }).boxed(),
+        2 => (on(), lfo(), share(0.0))
+            .prop_map(|(track, lfo, phase)| Command::LfoSetPhase { track, lfo, phase }).boxed(),
+        1 => (on(), lfo(), any::<u32>())
+            .prop_map(|(track, lfo, seed)| Command::LfoSetSeed { track, lfo, seed }).boxed(),
+        9 => (on(), lfo(), target(), share(-1.0)).prop_map(|(track, lfo, target, depth)| {
+            Command::LfoSetDepth { track, lfo, target, depth }
+        }).boxed(),
+        2 => (on(), lfo(), target()).prop_map(|(track, lfo, target)| {
+            Command::LfoClearTarget { track, lfo, target }
         }).boxed(),
     ]
 }
@@ -825,6 +867,22 @@ pub const fn needs_warp(command: &Command) -> bool {
             | Command::WarpMarkerAdd { .. }
             | Command::WarpMarkerMove { .. }
             | Command::WarpMarkerRemove { .. }
+    )
+}
+
+/// LFO (ファイルの版 25 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_lfos(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::LfoAdd { .. }
+            | Command::LfoRemove { .. }
+            | Command::LfoSetShape { .. }
+            | Command::LfoSetRate { .. }
+            | Command::LfoSetPhase { .. }
+            | Command::LfoSetSeed { .. }
+            | Command::LfoSetDepth { .. }
+            | Command::LfoClearTarget { .. }
     )
 }
 

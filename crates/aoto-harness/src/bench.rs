@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, ParamId, SampleFrame, Session};
+use aoto_core::{Command, Generation, ParamId, SampleFrame, Session, MAX_TRACKS};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,10 @@ const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
 const MOVING: &str = "all_tracks_eq_moving";
 const ENVELOPED: &str = "all_tracks_eq_enveloped";
+const SWAYING: &str = "all_tracks_filter_eq_lfo";
+const SWAYING_CUTOFF: &str = "all_tracks_cutoff_lfo";
+const SWAYING_CUTOFF_FEW: &str = "sixteen_tracks_cutoff_lfo";
+const SWAYING_VOLUME: &str = "all_tracks_volume_lfo";
 const ROUTED: &str = "all_strips_routed";
 const ECHOING: &str = "all_strips_echoing";
 const KEYED: &str = "all_strips_keyed";
@@ -147,6 +151,10 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             DEVICES,
             MOVING,
             ENVELOPED,
+            SWAYING,
+            SWAYING_CUTOFF,
+            SWAYING_CUTOFF_FEW,
+            SWAYING_VOLUME,
             ROUTED,
             ECHOING,
             KEYED,
@@ -193,6 +201,10 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         ENVELOPED => Some(projects::all_tracks_enveloped(64)?),
+        SWAYING => Some(projects::all_tracks_swaying(0.1)?),
+        SWAYING_CUTOFF => Some(projects::tracks_with_one_lfo(MAX_TRACKS, true)?),
+        SWAYING_CUTOFF_FEW => Some(projects::tracks_with_one_lfo(16, true)?),
+        SWAYING_VOLUME => Some(projects::tracks_with_one_lfo(MAX_TRACKS, false)?),
         ROUTED => Some(projects::all_strips_routed()?),
         ECHOING => Some(projects::all_strips_echoing()?),
         KEYED => Some(projects::all_strips_keyed(1)?),
@@ -243,8 +255,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
         (
-            BUSY | DEVICES | MOVING | ENVELOPED | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING
-            | MASTERED,
+            BUSY | DEVICES | MOVING | ENVELOPED | SWAYING | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW
+            | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING | MASTERED,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -1006,7 +1018,10 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
          サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
          動かし続けるもの (いつも値が向かう途中)、`all_tracks_eq_enveloped` は、同じ値を、計画を取り替えずに、クリップの\n  \
-         エンベロープ (1 本に 64 点) で動かすもの、`all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
+         エンベロープ (1 本に 64 点) で動かすもの、`all_tracks_filter_eq_lfo` は、`all_tracks_eq_saturator` の全トラックで、\n  \
+         フィルターのカットオフと EQ の 8 つの値を LFO 2 つで揺らすもの、`all_tracks_cutoff_lfo` と `sixteen_tracks_cutoff_lfo` は、`all_tracks_busy` の\n  \
+         トラックすべて (と、16 本だけ) のカットオフを、`all_tracks_volume_lfo` はストリップの音量を、トラックごとに LFO 1 つで揺らすもの、\n  \
+         `all_strips_routed` は同じ数のストリップを、音の道の上限までつないだもの\n  \
          (いちばん深い入れ子のグループ、上限の数のリターン、輪にならないすべてのセンド、道ごとに違う遅れ)、\n  \
          `all_strips_echoing` は、同じ数のストリップすべてにディレイを、上限の数のリターンすべてにリバーブも挿したもの、\n  \
          `all_tracks_arpeggiated` は、`all_tracks_busy` のすべてのトラックに、6 つの音を足すコードと、いちばん速い\n  \

@@ -1,6 +1,6 @@
 import type { Command } from "../types";
 
-/** エンベロープの Command の例。`-` で始まる値だけが、`--` のうしろに行く (点は拍から始まる)。 */
+/** エンベロープと LFO の Command の例。`-` で始まる値だけが、`--` のうしろに行く (点は拍から始まる)。 */
 export const ENVELOPE_EXAMPLES: Command[] = [
   {
     type: "envelope_set",
@@ -37,6 +37,20 @@ export const ENVELOPE_EXAMPLES: Command[] = [
   },
   { type: "envelope_clear", track: 1, scene: 2, target: { type: "send_level", to: 3 } },
   { type: "envelope_arm", armed: true },
+  { type: "lfo_add", track: { id: 7 }, shape: "saw_down", rate: { beats: 0.25 } },
+  { type: "lfo_remove", track: { id: 7 }, lfo: { id: 30 } },
+  { type: "lfo_set_shape", track: 1, lfo: 2, shape: "sample_hold" },
+  { type: "lfo_set_rate", track: { id: 7 }, lfo: { id: 30 }, rate: { hz: 0.5 } },
+  { type: "lfo_set_phase", track: { id: 7 }, lfo: { id: 30 }, phase: 0.75 },
+  { type: "lfo_set_seed", track: { id: 7 }, lfo: { id: 30 }, seed: 12_345 },
+  {
+    type: "lfo_set_depth",
+    track: { id: 7 },
+    lfo: { id: 30 },
+    target: { type: "device_param", device: { id: 12 }, param: "cutoff_hz" },
+    depth: -0.25,
+  },
+  { type: "lfo_clear_target", track: 1, lfo: 1, target: { type: "send_level", to: 3 } },
   { type: "envelope_resume", scope: { type: "all" } },
   { type: "envelope_resume", scope: { type: "track", track: { id: 7 } } },
   {
