@@ -1,5 +1,5 @@
 // 波形の見ている範囲のキー (src/logic/keymap.ts の表の一部)。範囲は画面だけのもので、アプリには何も送らない。
-import { key, shift, type Operation } from "./keyPress";
+import { key, screenOnly, shift, type Operation } from "./keyPress";
 import { local } from "./localOps";
 
 const SIGHT = "波形のどこを見ているかは、画面だけの状態 (スクロールと同じ)";
@@ -30,12 +30,9 @@ export const WAVE_KEYS = [
     repeat: false,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_whole") },
   },
-  {
-    id: "wave_beyond",
-    label: "オーディオクリップの波形で、見えていないハンドルかマーカーのところへ動く",
-    chords: [],
-    areas: ["clip"],
-    repeat: false,
-    produces: { kind: "ui", reason: SIGHT, build: () => null },
-  },
+] as const satisfies readonly Operation[];
+
+/** キーのない行。 */
+export const WAVES = [
+  screenOnly("wave_beyond", "オーディオクリップの波形で、見えていないハンドルかマーカーのところへ動く", SIGHT),
 ] as const satisfies readonly Operation[];
