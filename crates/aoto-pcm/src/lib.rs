@@ -37,7 +37,7 @@ pub struct Pcm {
     broken: u64,
     /// 波形の絵。多くても 4 KiB なので、[`Pcm::bytes`] には数えない。
     outline: Vec<[i16; 2]>,
-    /// 範囲を決めた絵 ([`Pcm::outline_of`]) のための表。音の 1/60 に届かないので、[`Pcm::bytes`] には数えない。
+    /// 範囲を決めた絵 ([`Pcm::outline_of`]) のための表。
     peaks: Peaks,
     /// 打音の頭。
     onsets: Vec<u32>,
@@ -56,13 +56,14 @@ impl std::fmt::Debug for Pcm {
     }
 }
 
-/// `frames` フレームの音の大きさ (バイト)。読み込む前に、台帳の値から求められる。
+/// `frames` フレームの音の大きさ (バイト。絵の表を含む)。読み込む前に、台帳の値から求められる。
 #[must_use]
 pub fn resident_bytes(frames: u64, channels: u16) -> u64 {
     let padded = frames.saturating_add(2 * PAD_FRAMES as u64);
     padded
         .saturating_mul(u64::from(channels.clamp(1, 2)))
         .saturating_mul(size_of::<f32>() as u64)
+        .saturating_add(Peaks::bytes(frames))
 }
 
 /// 音を受け取って [`Pcm`] を作る。大きさは、はじめに決める (途中で伸ばさない)。
@@ -74,6 +75,7 @@ pub struct Loader {
     rate: SampleRate,
     broken: u64,
     outliner: Outliner,
+    peaks: Peaks,
 }
 
 /// 1 度にきれいにするサンプルの数。偶数なので、ステレオの 1 フレームを分けない。
@@ -103,7 +105,7 @@ pub(crate) fn in_batches(samples: &[f64], broken: &mut u64, mut each: impl FnMut
 }
 
 impl Loader {
-    /// `frames` フレーム、`channels` チャンネル (1 か 2) の音の置き場を確保する。確保できなければ `None`
+    /// `frames` フレーム、`channels` チャンネル (1 か 2) の音の置き場を、絵の表まで含めて確保する。確保できなければ `None`
     /// (メモリが足りないときに、プロセスごと落ちない)。
     #[must_use]
     pub fn new(frames: u64, channels: u16, rate: SampleRate) -> Option<Self> {
@@ -127,6 +129,7 @@ impl Loader {
             rate,
             broken: 0,
             outliner: Outliner::new(frames as u64, channels)?,
+            peaks: Peaks::reserve(frames)?,
         })
     }
 
@@ -168,6 +171,7 @@ impl Loader {
             rate,
             broken,
             outliner,
+            mut peaks,
         } = self;
         if left.len() != PAD_FRAMES + frames || frames == 0 {
             return None;
@@ -176,10 +180,11 @@ impl Loader {
         if let Some(right) = &mut right {
             right.resize(right.len() + PAD_FRAMES, 0.0);
         }
+        peaks.fill(sounding(&left, right.as_deref(), frames));
         Some(Pcm {
             onsets: onsets::find(&left, right.as_deref(), frames, rate),
             outline: outliner.finish()?,
-            peaks: Peaks::of(sounding(&left, right.as_deref(), frames)),
+            peaks,
             left,
             right,
             frames,
@@ -308,7 +313,8 @@ mod tests {
         assert_eq!(left.len(), 3 + 2 * PAD_FRAMES);
         assert_eq!(right.len(), left.len());
         assert!(left[..PAD_FRAMES].iter().all(|x| *x == 0.0));
-        let bytes = (left.len() + right.len()) * 4;
+        // 音の列と、絵の表の 2 段に 1 つずつ。
+        let bytes = (left.len() + right.len()) * 4 + 2 * 4;
         assert_eq!(pcm.bytes(), bytes as u64);
         assert_eq!(pcm.outline(), [[-250, 250], [0, 500], [0, 0]]);
     }

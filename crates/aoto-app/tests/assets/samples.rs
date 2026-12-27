@@ -327,6 +327,36 @@ fn a_part_of_a_sound_is_pictured_by_itself() {
     );
 }
 
+/// 断った絵の依頼は、文書も、版も、取り消せるものとやり直せるものも、変えない。
+#[test]
+fn a_refused_part_changes_nothing() {
+    let mut desk = Desk::with_song("refused-part", 1);
+    desk.choose(1, 1);
+    desk.settle();
+    desk.edit(Command::TrackAdd {
+        name: "Undone".to_owned(),
+    });
+    desk.edit(Command::Undo);
+    let before = (desk.app.view(), desk.app.document().clone());
+    assert!(before.0.can_undo && before.0.can_redo);
+    for (start, end, points) in [
+        (10, 10, 10),
+        (20, 10, 10),
+        (50, 60, 10),
+        (0, 50, 0),
+        (0, 50, MAX_OUTLINE_POINTS + 1),
+    ] {
+        let part = Some(OutlinePart { start, end, points });
+        let asset = 1.into();
+        let asked = desk.app.execute(&Request::SampleOutline { asset, part });
+        assert!(asked.is_err(), "{start}..{end} {points}");
+        let after = (desk.app.view(), desk.app.document().clone());
+        assert_eq!(after, before, "{start}..{end} {points}");
+    }
+    let redone = desk.edit(Command::Redo);
+    assert!(redone.can_undo && !redone.can_redo);
+}
+
 /// 同じ中身のファイルが鳴っていても、どこも使っていないファイルの絵は、本文とヘルプのとおり、返さない。
 #[test]
 fn an_unused_asset_has_no_outline_even_if_its_content_is_loaded() {
