@@ -60,9 +60,14 @@ impl Deck {
         self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// 届いた時刻を数える時計 (ナノ秒)。
+    fn now(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
     /// 届いたメッセージを渡す ([`Surface::receive`])。真なら、弾いた音にはしない。
     pub fn receive(&self, input: &Input, at: Option<u64>, message: MidiMessage) -> bool {
-        let now = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let now = self.now();
         let mut inside = self.inside();
         let taken = inside.surface.receive(input, at, now, message);
         if inside.surface.due() != Due::Nothing {
@@ -132,7 +137,8 @@ impl AppState {
             .operator
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let portion = self.deck.with(|surface| surface.take(&mut app, steps));
+        let now = self.deck.now();
+        let portion = self.deck.with(|surface| surface.take(&mut app, steps, now));
         let ran = operator.run(portion);
         let room = {
             let mut inside = self.deck.inside();

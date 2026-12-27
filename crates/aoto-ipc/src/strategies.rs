@@ -6,12 +6,12 @@
 use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
-use aoto_core::Revision;
+use aoto_core::{ParamValue, Revision};
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, InputChange, JobId,
-    MidiInputs, RateChoice, Request, SlotRef,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, Grip, HandMove,
+    InputChange, JobId, MidiInputs, RateChoice, Request, SlotRef,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -52,6 +52,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::PresetList => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
+        | Request::Touch { expected, .. }
         | Request::New { expected }
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
@@ -134,6 +135,33 @@ pub fn batch() -> impl Strategy<Value = Request> {
         expected,
         gesture,
     })
+}
+
+/// 手の動きつきの編集。放しただけのものも、並びの外を指す動きも、通らない値の動きも含む。
+pub fn touch() -> impl Strategy<Value = Request> {
+    let grip = prop_oneof![
+        Just(Grip::Held),
+        Just(Grip::Loose),
+        (0u64..5_000).prop_map(|at| Grip::Released { at }),
+    ];
+    let value = prop_oneof![
+        3 => (-1.0f32..1.0).prop_map(ParamValue::Number),
+        1 => Just(ParamValue::Number(1e9)),
+    ];
+    let moves = prop::collection::vec((0usize..4, 0u64..5_000, value), 0..4);
+    let gesture = gesture().prop_map(|own| own.unwrap_or_else(|| "hand:1".to_owned()));
+    (gesture, grip, commands(), moves, expected()).prop_map(
+        |(gesture, grip, commands, moves, expected)| Request::Touch {
+            gesture,
+            grip,
+            commands,
+            moves: moves
+                .into_iter()
+                .map(|(command, at, value)| HandMove { command, at, value })
+                .collect(),
+            expected,
+        },
+    )
 }
 
 /// 保存の「この版を置き換える」。たいていは付けない。付けるなら、どのファイルの中身でもない指紋
@@ -426,6 +454,7 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => Just(Request::Show),
         6 => dispatch().boxed(),
         2 => batch().boxed(),
+        1 => touch().boxed(),
         3 => document(paths.clone()).boxed(),
         1 => assets(paths.clone()).boxed(),
         2 => audio().boxed(),

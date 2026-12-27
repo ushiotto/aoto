@@ -38,6 +38,8 @@ pub struct Document {
     /// サンプラーが鳴らす音のうち、読み込んであるもの。プロジェクトの一部ではない (ファイルにも Undo にも入らない):
     /// 鳴らす側が、文書と一緒に受け取るためのもの。
     samples: Samples,
+    /// アプリが自分で書いた線 (`writing.rs`) だけが変えた revision の範囲。前のものを前提にした依頼も、通す。
+    overtaken: Option<(Revision, Revision)>,
 }
 
 impl Document {
@@ -62,6 +64,7 @@ impl Document {
             base: None,
             recovered: None,
             samples: Samples::NONE,
+            overtaken: None,
         }
     }
 
@@ -119,14 +122,33 @@ impl Document {
             });
         }
         let actual = self.session.revision();
+        let only_written = |seen: Revision| {
+            let own = self.overtaken.filter(|(_, last)| *last == actual);
+            own.is_some_and(|(first, _)| first <= seen && seen <= actual)
+        };
         match expected.revision {
-            Some(revision) if revision != actual => Err(CommandError::StaleRevision {
-                expected: revision,
-                actual,
+            Some(revision) if revision != actual && !only_written(revision) => {
+                Err(CommandError::StaleRevision {
+                    expected: revision,
+                    actual,
+                }
+                .into())
             }
-            .into()),
             _ => Ok(()),
         }
+    }
+
+    /// アプリが、つまみの動きを書いた。その前の revision は `before`。頼む側がまだ `before` を見ていても、そのあと変わったのは、
+    /// 自分の手が書いた線だけなので、断らない。
+    pub(crate) fn overtake(&mut self, before: Revision) {
+        let known = self.overtaken.filter(|(_, last)| *last == before);
+        let first = known.map_or(before, |own| own.0);
+        self.overtaken = Some((first, self.session.revision()));
+    }
+
+    /// エンベロープそのものを変える依頼には、書いた線も見ていてもらう。
+    pub(crate) fn forget_overtaken(&mut self) {
+        self.overtaken = None;
     }
 
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。
@@ -188,7 +210,7 @@ impl Document {
         };
     }
 
-    /// コマンドを実行する。`expected_revision` があれば、いまの revision がそれと同じときだけ実行する。
+    /// コマンドを実行する。前提は、先に [`Document::expect`] で確かめておく。
     /// `gesture` は、ジェスチャーの合言葉 ([`Session::dispatch_with`])。`launches` は、音声スレッドが当てた起動の依頼
     /// (当て終わったものを、先に消す)。
     ///
@@ -198,12 +220,10 @@ impl Document {
     pub(crate) fn dispatch(
         &mut self,
         command: &Command,
-        expected_revision: Option<Revision>,
         gesture: Option<&str>,
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run =
-            |session: &mut Session| session.dispatch_with(command, expected_revision, gesture);
+        let run = |session: &mut Session| session.dispatch_with(command, None, gesture);
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }
@@ -232,11 +252,10 @@ impl Document {
     pub(crate) fn transact(
         &mut self,
         commands: &[Command],
-        expected_revision: Option<Revision>,
         gesture: Option<&str>,
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run = |session: &mut Session| session.transact(commands, expected_revision, gesture);
+        let run = |session: &mut Session| session.transact(commands, None, gesture);
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }

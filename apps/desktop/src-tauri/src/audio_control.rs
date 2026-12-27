@@ -71,7 +71,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Sound};
@@ -513,6 +513,13 @@ pub struct Controller {
     preferences_not_saved: bool,
     /// まだ設定ファイルに書いていない設定。
     unsaved: Option<Settings>,
+}
+
+/// いまの UNIX 時刻 (ミリ秒)。画面の言う時刻 (`Date.now()`) と同じ時計。
+fn unix_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.map_or(0, |since| since.as_millis());
+    u64::try_from(since).unwrap_or(u64::MAX)
 }
 
 impl Controller {
@@ -1505,6 +1512,7 @@ impl Controller {
                 rolling: progress.rolling,
                 count_in_left: progress.count_in_left,
                 at_ms,
+                unix_ms: unix_ms(),
                 pending: self.is_pending(),
                 launches: Self::report_of(&progress.resume, document),
             });
@@ -1516,6 +1524,7 @@ impl Controller {
             rolling: false,
             count_in_left: None,
             at_ms,
+            unix_ms: unix_ms(),
             pending: self.is_pending(),
             launches: Self::report_of(resume, document),
         })

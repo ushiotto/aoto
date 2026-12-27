@@ -2,15 +2,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
-use crate::envelope::DroppedEnvelope;
+use crate::envelope::{Automated, DroppedEnvelope};
 use crate::history::{
     apply_all, Change, Direction, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
-use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
+use crate::ids::{AssetId, IdAllocator, Revision, TrackId, MAX_COUNTER};
 use crate::mixer::MixCatalog;
-use crate::overrides::hand_of;
-use crate::parameters::Catalog;
+use crate::overrides::{hand_of, Hand};
+use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 
@@ -51,6 +51,9 @@ pub struct Session {
     /// 再生の状態。保存しない (読んだセッションは、何も鳴っていない状態から始まる)。
     #[serde(skip)]
     runtime: Runtime,
+    /// 最後の編集で、手が触った値 ([`Session::hands`])。保存しない。
+    #[serde(skip)]
+    hands: Vec<Hand>,
     /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
     #[serde(skip)]
     dropped: Vec<DroppedEnvelope>,
@@ -104,7 +107,34 @@ impl Session {
             next_id,
             runtime: Runtime::default(),
             dropped: Vec::new(),
+            hands: Vec::new(),
         }
+    }
+
+    /// 最後の編集 (Undo を含む) で、手が触った、トラックの値 ([`crate::Override`] の始まりと同じ決まり)。触った順。
+    #[must_use]
+    pub fn hands(&self) -> &[Hand] {
+        &self.hands
+    }
+
+    /// `commands` が手で触る先。通らないコマンドのものは、入らない。
+    pub fn touched_by<'a>(
+        &'a self,
+        commands: &'a [Command],
+    ) -> impl Iterator<Item = (TrackId, Automated)> + 'a {
+        let hands = commands.iter().enumerate();
+        let hands = hands.filter_map(|(index, own)| hand_of(&self.project, index, own));
+        hands.map(|hand| (hand.track, hand.target))
+    }
+
+    /// つまみを動かすコマンド `command` に、途中の値として `value` を渡せるか。つまみを動かさないコマンドなら、何も確かめない。
+    ///
+    /// # Errors
+    ///
+    /// そのつまみが取れない値のとき。
+    pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
+        let hand = hand_of(&self.project, 0, command);
+        hand.map_or(Ok(()), |hand| hand.target.accept(value).map(drop))
     }
 
     /// 最後の編集で、クリップを別のトラックへ移した・写したときに、先がなくて置いてきたエンベロープ。
@@ -476,7 +506,7 @@ impl Session {
             {
                 dropped.extend(self.project.left_behind((*track, *scene), *to_track));
             }
-            let hand = hand_of(&self.project, command);
+            let hand = hand_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
@@ -509,6 +539,7 @@ impl Session {
         self.project_changed(revision, &before);
         self.runtime.take_over(&self.project, &hands);
         self.dropped = dropped;
+        self.hands = hands;
         Ok(())
     }
 
@@ -529,6 +560,7 @@ impl Session {
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
         self.dropped = Vec::new();
+        self.hands = Vec::new();
         self.runtime.reconcile(before, &self.project);
     }
 }

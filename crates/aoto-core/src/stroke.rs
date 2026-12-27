@@ -193,22 +193,18 @@ impl<'a> Line<'a> {
     fn at(&self, tick: u64) -> (ParamValue, PointShape) {
         let after = self.points.partition_point(|(own, _)| *own <= tick);
         let from = after.checked_sub(1).and_then(|own| self.knot(own));
-        match (from, self.target) {
-            (Some(from), Some(target)) => {
-                let next = self.knot(after);
-                let shape = if next.is_some() {
-                    from.2
-                } else {
-                    PointShape::Hold
-                };
-                (between(target, from, next, tick), shape)
-            }
-            // 最初の点より前は、最初の点の値。
-            _ => {
-                let first = self.points.first().map(|(_, point)| point.value);
-                (first.unwrap_or(self.stored), PointShape::Hold)
-            }
+        if let (Some(from), Some(target)) = (from, self.target) {
+            let next = self.knot(after);
+            let shape = if next.is_some() {
+                from.2
+            } else {
+                PointShape::Hold
+            };
+            return (between(target, from, next, tick), shape);
         }
+        // 最初の点より前は、最初の点の値。
+        let first = self.points.first().map(|(_, point)| point.value);
+        (first.unwrap_or(self.stored), PointShape::Hold)
     }
 
     /// `from` から `to` の手前までを、そのまま鳴らす点。`cut` なら、`to` の手前で終わる: そのあとに何を足しても、ここの音は変わらない。
@@ -379,20 +375,16 @@ fn thinned(target: Automated, knots: &[Knot]) -> Vec<Knot> {
         }
         let last = kept.last().filter(|own| own.2 == PointShape::Linear);
         let range = last.and_then(|last| Some((slope(last, -STEP)?, slope(last, STEP)?)));
-        match (range, knot.2) {
-            (Some((low, high)), PointShape::Linear) => {
-                open = (open.0.max(low), open.1.min(high));
-                skipped = Some(*knot);
+        if let (Some((low, high)), PointShape::Linear) = (range, knot.2) {
+            open = (open.0.max(low), open.1.min(high));
+            skipped = Some(*knot);
+        } else {
+            // 同じ値のまま待っていたのなら、待ち始めたところだけでよい。
+            let same = |own: &Knot| own.2 == PointShape::Hold && *own == (own.0, knot.1, knot.2);
+            if !kept.last().is_some_and(same) {
+                kept.push(*knot);
             }
-            _ => {
-                // 同じ値のまま待っていたのなら、待ち始めたところだけでよい。
-                let same =
-                    |own: &Knot| own.2 == PointShape::Hold && *own == (own.0, knot.1, knot.2);
-                if !kept.last().is_some_and(same) {
-                    kept.push(*knot);
-                }
-                open = (f64::NEG_INFINITY, f64::INFINITY);
-            }
+            open = (f64::NEG_INFINITY, f64::INFINITY);
         }
     }
     kept

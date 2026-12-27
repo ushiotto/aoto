@@ -712,6 +712,7 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         Just(Command::TransportToggle),
         position().prop_map(|position| Command::TransportSeek { position }),
         any::<u32>().prop_map(|seed| Command::FollowSetSeed { seed }),
+        any::<bool>().prop_map(|armed| Command::EnvelopeArm { armed }),
     ]
 }
 

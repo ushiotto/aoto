@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use aoto_core::{share_of, Command, MappedTo, Mapping, MappingId, ParamValue, Revision};
-use aoto_ipc::{Expected, Request, View};
+use aoto_ipc::{Expected, HandMove, Request, View};
 
 use super::bindings::{Aim, Key};
 use super::{Move, Portion, Step, NEAR, TOGETHER_NS, TURN_ENDS_NS};
@@ -80,6 +80,36 @@ impl Turn {
         let commands = self.commands.iter().map(|(_, command)| command.clone());
         request_of(commands.collect(), Some(self.gesture.clone()))
     }
+
+    /// 同じ依頼。つまみの動きを書くことになっていれば、`trails` (先と、途中の値と、その時刻) も言う。`now` は、同じ時計のいま。
+    fn told(&self, app: &App, trails: &[(MappedTo, Vec<(u64, ParamValue)>)], now: u64) -> Request {
+        let Some(unix_ms) = app.writing_clock() else {
+            return self.request();
+        };
+        let moves = trails.iter().flat_map(|(target, trail)| {
+            let mut commands = self.commands.iter();
+            let command = commands.position(|(own, _)| own == target);
+            trail.iter().filter_map(move |(at, value)| {
+                Some(HandMove {
+                    command: command? + 1,
+                    at: unix_ms.saturating_sub(now.saturating_sub(*at) / 1_000_000),
+                    value: *value,
+                })
+            })
+        });
+        Request::Touch {
+            gesture: self.gesture.clone(),
+            // つまみから手を離したことは、届かない。
+            grip: aoto_ipc::Grip::Loose,
+            commands: self
+                .commands
+                .iter()
+                .map(|(_, command)| command.clone())
+                .collect(),
+            moves: moves.collect(),
+            expected: Expected::NOTHING,
+        }
+    }
 }
 
 /// `commands` を、1 つの依頼で。
@@ -150,13 +180,18 @@ impl Operator {
 
     /// 取り出したものを、届いた順に当てる。1 つ ([`Step`]) が、多くても依頼 1 つになる。
     pub fn run(&mut self, portion: Portion<'_>) -> Ran {
-        let Portion { app, steps, gone } = portion;
+        let Portion {
+            app,
+            steps,
+            gone,
+            now,
+        } = portion;
         let mut ran = Ran::default();
         for step in steps {
             match step {
                 Step::Learned { key, target } => Self::learned(app, &key, target, &mut ran),
                 Step::Press { aims, at, .. } => Self::press(app, &aims, at, &mut ran),
-                Step::Turn(moves) => self.turn(app, moves, &mut ran),
+                Step::Turn(moves) => self.turn(app, moves, now, &mut ran),
             }
         }
         let mappings = &app.document().session().project().mappings;
@@ -188,13 +223,18 @@ impl Operator {
         }
     }
 
-    /// `own` が、いまの値をつかんでいるか、通り過ぎたか。
-    fn catches(&self, own: &Move, app: &App, current: ParamValue) -> bool {
+    /// `own` が、前からつかんでいるか。
+    fn holds(&self, own: &Move, current: ParamValue) -> bool {
         // 回しているあいだに、別のつまみが同じ先を動かしても、つかんだまま。休んでから戻ったら、つかみ直す。
-        let held = self.grips.get(&own.hold()).is_some_and(|grip| {
+        self.grips.get(&own.hold()).is_some_and(|grip| {
             grip.touched == own.aim.touched()
                 && (grip.value == current || own.follows(grip.moved, TURN_ENDS_NS))
-        });
+        })
+    }
+
+    /// `own` が、いまの値をつかんでいるか、通り過ぎたか。
+    fn catches(&self, own: &Move, app: &App, current: ParamValue) -> bool {
+        let held = self.holds(own, current);
         let place = own.aim.mapping().place(app.document().session().project());
         held || place.is_some_and(|place| {
             let (low, high) = (share_of(own.low), share_of(own.high));
@@ -202,11 +242,12 @@ impl Operator {
         })
     }
 
-    fn turn(&mut self, app: &mut App, mut moves: Vec<Move>, ran: &mut Ran) {
+    fn turn(&mut self, app: &mut App, mut moves: Vec<Move>, now: u64, ran: &mut Ran) {
         // 同じ先を動かすつまみが 2 つあれば、あとに届いたほうが残る。
         moves.sort_by_key(|own| own.arrived);
         let mut fresh: Vec<(MappedTo, Command, bool)> = Vec::new();
         let mut caught: Vec<(&Move, ParamValue)> = Vec::new();
+        let mut trails: Vec<(MappedTo, Vec<(u64, ParamValue)>)> = Vec::new();
         for own in &moves {
             let mapping = own.aim.mapping();
             let current = mapping.current(app.document().session().project());
@@ -220,6 +261,15 @@ impl Operator {
                 continue;
             }
             if let Some(command) = mapping.set(value) {
+                // つかむ前の値は、つまみの値にならなかった。
+                let skip = if self.holds(own, current) {
+                    0
+                } else {
+                    own.trail.len().saturating_sub(1)
+                };
+                let trail = own.trail.iter().skip(skip);
+                let trail = trail.filter_map(|(at, value)| Some((*at, mapping.value_at(*value)?)));
+                trails.push((mapping.target, trail.collect()));
                 fresh.retain(|(target, ..)| *target != mapping.target);
                 fresh.push((mapping.target, command, value != current));
                 caught.push((own, value));
@@ -242,7 +292,8 @@ impl Operator {
             for (target, command, _) in fresh {
                 turn.put(target, command);
             }
-            if !ran.record(app, turn.request(), None) {
+            let request = turn.told(app, &trails, now);
+            if !ran.record(app, request, None) {
                 return;
             }
             turn.revision = app.document().session().revision();

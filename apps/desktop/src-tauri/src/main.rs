@@ -153,6 +153,12 @@ impl AppState {
         self.audio().meters(app.document()).ok()
     }
 
+    /// つまみの動きを書いているところを進める ([`App::tend_writing`])。返すのは、画面に知らせるもの: 書いたものと、書かなかった理由。
+    fn tend_writing(&self) -> (Vec<(View, Request)>, Option<PlayheadChange>) {
+        let mut app = self.app();
+        (app.tend_writing(), app.writing_refused())
+    }
+
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
     /// 画面に知らせる位置を返す (変更 1 つにつき 1 度)。
     fn tick_audio(&self) -> Option<PlayheadChange> {
@@ -445,7 +451,12 @@ fn keep_ticking(handle: tauri::AppHandle) {
             }) {
                 report(format_args!("could not notify the window: {e}"));
             }
-            if let Some(change) = handle.state::<AppState>().tick_audio() {
+            let (written, refused) = handle.state::<AppState>().tend_writing();
+            for (view, request) in written {
+                notify_window(&handle, view, request);
+            }
+            let moved = handle.state::<AppState>().tick_audio();
+            for change in refused.into_iter().chain(moved) {
                 if let Err(e) = handle.emit("playhead_moved", change) {
                     report(format_args!("could not notify the window: {e}"));
                 }

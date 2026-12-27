@@ -125,6 +125,7 @@ mod recording;
 mod recovery;
 mod samples;
 pub mod surface;
+mod writing;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -163,6 +164,8 @@ use recovery::Recovery;
 pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
+use writing::Touching;
+pub use writing::{JOINED_MS, LET_GO_MS};
 
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
@@ -513,6 +516,8 @@ pub struct App {
     recordings: Recordings,
     /// 利用者のライブラリ (プリセット) がどこにあるか。渡されていなければ、使わない理由。
     home: Result<LibraryHome, String>,
+    /// つまみの動きを、エンベロープに書いているところ。
+    writer: writing::Writer,
 }
 
 /// 依頼が、音声ファイルについてしたこと ([`View`] に載せる)。
@@ -700,6 +705,7 @@ impl App {
             library: Library::new(),
             recordings: Recordings::new(),
             home: Err(NO_LIBRARY.to_owned()),
+            writer: writing::Writer::default(),
         };
         app.hold_assets();
         app.sound.publish(&app.document);
@@ -795,6 +801,7 @@ impl App {
     /// 進んでいる仕事はやめ、入れるのを待っているテイクは置き場に残す。変える依頼は断る ([`Error::Quitting`])。
     /// 待たない (録音も仕事も、終わりはいつもどおり届く)。何度呼んでもよい。終えられなかったら [`App::resume`]。
     pub fn leave(&mut self) {
+        self.end_writing();
         self.flush();
         self.quitting = true;
         self.stop_if_overtaken();
@@ -867,11 +874,14 @@ impl App {
         PlayheadChange {
             document: self.document.id(),
             sequence: self.sequence,
-            playhead: Playhead::of(
-                session.project(),
-                session.runtime(),
-                self.sound.playhead(&self.document),
-            ),
+            playhead: Playhead {
+                writing: self.writing(),
+                ..Playhead::of(
+                    session.project(),
+                    session.runtime(),
+                    self.sound.playhead(&self.document),
+                )
+            },
         }
     }
 
@@ -892,7 +902,10 @@ impl App {
             sequence: self.sequence,
             project: session.project().clone(),
             revision: session.revision(),
-            playhead: Playhead::of(session.project(), &runtime, heard),
+            playhead: Playhead {
+                writing: self.writing(),
+                ..Playhead::of(session.project(), &runtime, heard)
+            },
             reductions: self.sound.reductions(&self.document),
             dropped_envelopes: session.dropped().to_vec(),
             runtime,
@@ -1026,7 +1039,7 @@ impl App {
     /// 編集を 1 つ実行して、書き留める。
     fn edit(&mut self, command: Command) -> Result<(), Error> {
         let launches = self.sound.launches(&self.document);
-        self.document.dispatch(&command, None, None, &launches)?;
+        self.document.dispatch(&command, None, &launches)?;
         self.journal(&Entry::Dispatch {
             command,
             gesture: None,
@@ -1037,7 +1050,7 @@ impl App {
     /// 編集 `commands` を、1 つのまとまりとして実行して、記録に書き留める (Undo の 1 段)。
     fn edit_together(&mut self, commands: Vec<Command>) -> Result<(), Error> {
         let launches = self.sound.launches(&self.document);
-        self.document.transact(&commands, None, None, &launches)?;
+        self.document.transact(&commands, None, &launches)?;
         self.journal(&Entry::Batch {
             commands,
             gesture: None,
@@ -2052,6 +2065,7 @@ impl App {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);
         }
+        let heard = self.before_request(request);
         let mut audio = None;
         let mut begun = Begun::Done(AssetWork::default());
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
@@ -2202,12 +2216,9 @@ impl App {
                 let launches = self.sound.launches(&self.document);
                 match pressed {
                     Some(at) => self.document.press(command, at, &launches)?,
-                    None => self.document.dispatch(
-                        command,
-                        expected.revision,
-                        gesture.as_deref(),
-                        &launches,
-                    )?,
+                    None => self
+                        .document
+                        .dispatch(command, gesture.as_deref(), &launches)?,
                 }
                 if command.class() == CommandClass::Edit {
                     self.journal(&Entry::Dispatch {
@@ -2215,6 +2226,9 @@ impl App {
                         gesture: gesture.clone(),
                     });
                 }
+                let commands = std::slice::from_ref(command);
+                let touching = Touching::now(gesture.as_deref(), commands);
+                self.after_touching(touching, heard.as_ref());
             }
             Request::Batch {
                 commands,
@@ -2223,16 +2237,39 @@ impl App {
             } => {
                 self.document.expect(*expected)?;
                 let launches = self.sound.launches(&self.document);
-                self.document.transact(
-                    commands,
-                    expected.revision,
-                    gesture.as_deref(),
-                    &launches,
-                )?;
+                self.document
+                    .transact(commands, gesture.as_deref(), &launches)?;
                 self.journal(&Entry::Batch {
                     commands: commands.clone(),
                     gesture: gesture.clone(),
                 });
+                let touching = Touching::now(gesture.as_deref(), commands);
+                self.after_touching(touching, heard.as_ref());
+            }
+            Request::Touch {
+                gesture,
+                grip,
+                commands,
+                moves,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                self.check_moves(commands, moves)?;
+                if !commands.is_empty() {
+                    let launches = self.sound.launches(&self.document);
+                    self.document.transact(commands, Some(gesture), &launches)?;
+                    self.journal(&Entry::Batch {
+                        commands: commands.clone(),
+                        gesture: Some(gesture.clone()),
+                    });
+                }
+                let touching = Touching {
+                    gesture: Some(gesture),
+                    grip: *grip,
+                    moves,
+                    commands,
+                };
+                self.after_touching(touching, heard.as_ref());
             }
             Request::New { expected } => {
                 self.document.expect(*expected)?;
@@ -2619,6 +2656,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
         Request::Dispatch { .. }
         | Request::Batch { .. }
+        | Request::Touch { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Command;
 use crate::envelope::{Automated, EnvelopeTarget, EnvelopeTargetRef};
 use crate::ids::{ClipId, Host, TrackId, TrackRef};
+use crate::launch::ClipOrigin;
 use crate::parameters::ParamValue;
 use crate::project::Project;
 use crate::runtime::LaunchReport;
@@ -93,18 +94,23 @@ mod cli {
 
 /// トラックでいま鳴っているもの (エンジンの報告から)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Sounding {
-    pub(crate) track: TrackId,
-    pub(crate) launch: u64,
-    pub(crate) clip: ClipId,
+pub struct Sounding {
+    pub track: TrackId,
+    /// 起動の世代。
+    pub launch: u64,
+    pub clip: ClipId,
+    /// クリップの頭。
+    pub origin: ClipOrigin,
 }
 
 /// 手が触る値と、その前の値。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Hand {
-    track: TrackId,
-    target: Automated,
-    before: ParamValue,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hand {
+    /// 並びの何番めのコマンドか (0 始まり)。
+    pub command: usize,
+    pub track: TrackId,
+    pub target: Automated,
+    pub before: ParamValue,
 }
 
 impl Hand {
@@ -120,7 +126,7 @@ fn stored(project: &Project, track: TrackId, target: Automated) -> Option<ParamV
 }
 
 /// `command` が書く、エンベロープの先になる値。そうでなければ `None`。`project` は、`command` の前のもの。
-pub(crate) fn hand_of(project: &Project, command: &Command) -> Option<Hand> {
+pub(crate) fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
     let (track, target) = match *command {
         Command::DeviceSetParam {
             track: Host::Track(track),
@@ -136,6 +142,7 @@ pub(crate) fn hand_of(project: &Project, command: &Command) -> Option<Hand> {
     let track = project.track(track).ok()?.id;
     let before = stored(project, track, target)?;
     Some(Hand {
+        command: index,
         track,
         target,
         before,

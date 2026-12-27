@@ -902,6 +902,7 @@ fn to_text(script: &Script) -> String {
                 rolling: engine.is_rolling(),
                 count_in_left: None,
                 at_ms: 0,
+                unix_ms: 0,
                 pending: false,
                 launches: engine.launches().report(),
             }

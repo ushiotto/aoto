@@ -44,6 +44,10 @@
 //! (EQ のハンドルは、周波数とゲインを一緒に変える。MIDI のつまみを 2 つ同時に回すと、2 つを 1 つのバッチで送る。途中で 1 つ増えても
 //! よい)。つまみごとに、上の決まりでまとめる。違うつまみの書き換えは順番によらないので、まとめても働きは変わらない。
 //!
+//! もう 1 つ: 直前の段が、あるつまみの値を書き換えていて、今回の編集が、同じ合言葉で、そのつまみのエンベロープ 1 つを書き換えるなら、
+//! 直前の段に足す (`Entry::drawn_by`)。つまみの動きをエンベロープに書いたとき、触ってから放すまでの値の書き換えと、書いた線が、
+//! Undo の 1 段になる。
+//!
 //! それ以外 (ほかの変更が 2 つ以上あるバッチ、足す・消す・入れ替える編集、はみ出すノートを消すクリップの長さの変更、
 //! 別のパラメータ) は、まとめずに新しい段にする: まとめないのは、いつでも安全。
 //! 合言葉は続いたままなので、そのあとの同じパラメータの編集は、新しい段にまとまる。
@@ -1907,6 +1911,32 @@ impl Entry {
         let merged: Option<Vec<Change>> = merged.collect();
         merged.filter(|_| mine.is_empty())
     }
+
+    /// この段で動かしたつまみの、エンベロープを書く `changes` を足したもの。変更は順に当てるので、足しても働きは変わらない。
+    fn drawn_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
+        let [line @ Change::Envelope { target, .. }] = changes else {
+            return None;
+        };
+        let turned = self.changes.iter().any(|own| own.turns(*target));
+        turned.then(|| self.changes.iter().chain([line]).cloned().collect())
+    }
+}
+
+impl Change {
+    /// `target` の値 (つまみの値) を書き換える変更か。
+    fn turns(&self, target: Automated) -> bool {
+        match (self, target) {
+            (
+                Self::Param {
+                    device_id, param, ..
+                },
+                Automated::DeviceParam { device, param: own },
+            ) => (*device_id, *param) == (device, own),
+            (Self::StripValue { param, .. }, Automated::TrackMix { param: own }) => *param == own,
+            (Self::Send { to, .. }, Automated::SendLevel { to: own }) => *to == own,
+            _ => false,
+        }
+    }
 }
 
 /// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
@@ -2105,11 +2135,10 @@ impl History {
             .sum::<usize>();
         let continues = gesture.is_some() && self.gesture.as_deref() == gesture;
         self.gesture = gesture.map(str::to_owned);
-        let merged = self
-            .undo
-            .back_mut()
-            .filter(|_| continues)
-            .and_then(|last| Some((last.followed_by(&changes)?, last)));
+        let merged = self.undo.back_mut().filter(|_| continues).and_then(|last| {
+            let merged = last.followed_by(&changes);
+            Some((merged.or_else(|| last.drawn_by(&changes))?, last))
+        });
         if let Some((merged, last)) = merged {
             // まとめると、段の大きさが変わることがある (名前の長さなど)。数え直す。
             let before = last.bytes();
