@@ -24,12 +24,13 @@ export function WaveGrip({ handle, text, turning, label, seen, reveal }: GripPro
   const { param, kind, at, value } = handle;
   const frame = at * seen.frames;
   const away = !isSeen(seen, frame);
-  const followed = useFollowed<HTMLDivElement>(frame, reveal);
+  const held = turning.holding.includes(param);
+  const followed = useFollowed<HTMLDivElement>({ at: frame, away, held }, reveal);
   const { min, max } = spokenRange(param);
   return (
     <div
       {...followed}
-      className={`wave-handle ${kind}${turning.holding.includes(param) ? " dragging" : ""}${away ? " away" : ""}`}
+      className={`wave-handle ${kind}${held ? " dragging" : ""}${away ? " away" : ""}`}
       style={{ left: percent(edgedShare(seen, frame)) }}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は、波形の上にいくつも重ねて置けない
       role="slider"

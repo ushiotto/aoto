@@ -87,9 +87,16 @@ export const adding = (at: WarpAt, frame: number, arrive: (next: MarkerChoice | 
 /** `frame` に足して、届くのを待つ。 */
 export const awaited = (at: WarpAt, frame: number): MarkerChoice => choiceAt(at, frame, null);
 
-/** ファイルの中にあるマーカー。短いファイルに差し替えると、うしろが、はみ出す。見えないものは、選べない。 */
-const shownMarkers = ({ markers, source }: MarkerRow): readonly WarpMarker[] =>
-  markers.filter(({ frame }) => frame <= source.frames);
+/** ファイルの中にあるマーカー。短いファイルに差し替えると、うしろが、はみ出す。そこは、拡大しても見えないので、選べず、数えない。 */
+export const markersWithin = (markers: readonly WarpMarker[], frames: number): readonly WarpMarker[] =>
+  markers.filter(({ frame }) => frame <= frames);
+const shownMarkers = ({ markers, source }: MarkerRow) => markersWithin(markers, source.frames);
+
+/** 帯に描く旗と、その番号 (0 始まり)。指で掴めるのも、読み上げるのも、このうちだけ。 */
+const flagsIn = (row: MarkerRow) =>
+  shownMarkers(row)
+    .map((marker, index) => ({ marker, index }))
+    .filter(({ marker }) => isSeen(row.seen, marker.frame));
 
 /**
  * 続けて選んでいられるか。確かに同じマーカーなら、いまの姿で。送った答えを待っていて、まだ決まらないなら、そのまま持っておく。どちらでも
@@ -172,26 +179,27 @@ export function pressStrip(
   free: boolean,
 ): { marker: WarpMarker } | { frame: number } | null {
   if (strip.width <= 0) return null;
-  const { frames } = row.source;
+  const flags = flagsIn(row);
+  // 足すのも、見えているところにだけ。
+  const [low, high] = [Math.ceil(row.seen.start), Math.floor(Math.min(row.seen.end, row.source.frames))];
   const px = (frame: number) => strip.x + shareAt(row.seen, frame) * strip.width;
-  const near = shownMarkers(row)
-    .map((marker) => ({ marker, away: Math.abs(px(marker.frame) - x) }))
+  const near = flags
+    .map(({ marker }) => ({ marker, away: Math.abs(px(marker.frame) - x) }))
     .filter(({ away }) => away <= REACH)
     .toSorted((a, b) => a.away - b.away)[0];
   if (near) return { marker: near.marker };
-  const frame = Math.max(0, Math.min(frames, Math.round(frameAt(row.seen, (x - strip.x) / strip.width))));
-  const hit = free ? null : nearHit(row.hits, frame, reachIn(row, strip), [0, frames]);
+  const frame = Math.max(low, Math.min(high, Math.round(frameAt(row.seen, (x - strip.x) / strip.width))));
+  const hit = free ? null : nearHit(row.hits, frame, reachIn(row, strip), [low, high]);
   const at = hit ?? frame;
   // 頭には、もうマーカーがあるかもしれない (そこまでが、6 px より少しだけ遠い)。
-  const there = shownMarkers(row).find((marker) => marker.frame === at);
-  return there ? { marker: there } : { frame: at };
+  const there = flags.find(({ marker }) => marker.frame === at);
+  return there ? { marker: there.marker } : { frame: at };
 }
 
-/** 帯の絵: ファイルの中のマーカーの旗。座標は、幅 1000・高さ 10。 */
+/** 帯の絵: 見えているマーカーの旗。座標は、幅 1000・高さ 10。 */
 export const flagsPath = (row: MarkerRow): string =>
-  shownMarkers(row)
-    .filter(({ frame }) => isSeen(row.seen, frame))
-    .map(({ frame }) => `M${(shareAt(row.seen, frame) * 1000).toFixed(2)} 0v10`)
+  flagsIn(row)
+    .map(({ marker }) => `M${(shareAt(row.seen, marker.frame) * 1000).toFixed(2)} 0v10`)
     .join("");
 
 /** 打音の頭の印 (帯の下の端)。重なって見分けられないものは、1 つにする。 */
@@ -206,12 +214,10 @@ const MARKS = 64;
 
 /** 読み上げる・目立たせるマーカー: 見えているうちの、選んだもののまわり。 */
 export function markerMarks(row: MarkerRow, index: number | null) {
-  const near = shownMarkers(row)
-    .map((marker, at) => ({ marker, at }))
-    .filter(({ marker }) => isSeen(row.seen, marker.frame));
-  const chosen = near.findIndex(({ at }) => at === index);
+  const near = flagsIn(row);
+  const chosen = near.findIndex((one) => one.index === index);
   const start = Math.max(0, Math.min(near.length - MARKS, chosen - MARKS / 2));
-  return near.slice(start, start + MARKS).map(({ marker, at }) => ({
+  return near.slice(start, start + MARKS).map(({ marker, index: at }) => ({
     number: at + 1,
     chosen: at === index,
     left: `${shareAt(row.seen, marker.frame) * 100}%`,

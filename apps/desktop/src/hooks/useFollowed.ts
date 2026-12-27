@@ -1,33 +1,46 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import { focusRegion } from "./useFocusKeeper";
+
+interface Place {
+  /** 場所 (フレーム)。 */
+  at: number;
+  /** 見ている範囲の外にあるか。 */
+  away: boolean;
+  /** 指で掴んでいるか。そのあいだは、範囲も動かない。 */
+  held: boolean;
+}
 
 export interface Followed<T> {
   ref: RefObject<T | null>;
   onFocus: () => void;
-  onBlur: () => void;
 }
 
 /**
- * フォーカスがその要素に移ったとき・フォーカスのあるまま場所 `at` が替わったときに、`reveal` を呼ぶ。窓を離れて戻ったときは、呼ばない:
- * フォーカスは移っていないので、見ているところを動かさない。
+ * フォーカスのある要素を、見えないままにしない。フォーカスが移ったときと、場所が替わったときは、`reveal` で見えるところへ動く。範囲のほうが
+ * 動いて (拡大した・ずらした) 外に出たら、フォーカスを、囲んでいる図に渡す: 次の矢印が、見えないものを動かさない。拡大のキーは、図でも効く。
  */
-export function useFollowed<T extends HTMLElement>(at: number, reveal: (at: number) => void): Followed<T> {
+export function useFollowed<T extends HTMLElement>(
+  { at, away, held }: Place,
+  reveal: (at: number) => void,
+): Followed<T> {
   const ref = useRef<T>(null);
-  const windowLeft = useRef(false);
-  const isFocused = () => ref.current !== null && ref.current === document.activeElement;
-  const moved = useEffectEvent((to: number) => {
-    if (isFocused()) reveal(to);
+  const last = useRef(at);
+  const follow = useEffectEvent((now: Place) => {
+    if (now.held) return;
+    const moved = last.current !== now.at;
+    last.current = now.at;
+    const element = ref.current;
+    if (element === null || element !== document.activeElement) return;
+    if (moved) reveal(now.at);
+    else if (now.away) focusRegion(element.closest("figure"));
   });
   useEffect(() => {
-    moved(at);
-  }, [at]);
+    follow({ at, away, held });
+  }, [at, away, held]);
   return {
     ref,
     onFocus: () => {
-      if (!windowLeft.current) reveal(at);
-      windowLeft.current = false;
-    },
-    onBlur: () => {
-      windowLeft.current = isFocused();
+      reveal(at);
     },
   };
 }

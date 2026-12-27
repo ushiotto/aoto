@@ -201,6 +201,15 @@ for (const shot of SHOTS) {
       await expect(handle).not.toHaveClass(/away/u);
       await expect(handle).toBeInViewport({ ratio: 1 });
     }
+    // 拡大して外に出たら、フォーカスは残らず、矢印は何も動かさない。
+    if (names.length > 0) {
+      await takeReceived(page);
+      for (let times = 0; times < 4; times += 1) await page.keyboard.press("=");
+      await expect(page.locator(".wave-handle:focus")).toHaveCount(0);
+      await page.keyboard.press("ArrowRight");
+      expect(await takeReceived(page)).toEqual([]);
+      expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+    }
 
     // 欄の中で尋ねる確認 (プリセットを消すなど) は、画面のほかを止めない。
     if (await page.locator("[role=alertdialog][aria-modal=true]").isVisible()) await expectTransportBehind(page);

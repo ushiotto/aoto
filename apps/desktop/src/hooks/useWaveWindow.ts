@@ -58,7 +58,8 @@ export function useWaveHand(
   chosen: number | null,
 ): WaveHand {
   const stage = useRef<HTMLDivElement>(null);
-  const spread = useRef(1);
+  /** ピンチの途中なら、いまの倍率。 */
+  const spread = useRef<number | null>(null);
   const change = (next: Change) => {
     if (!frozen) move(next);
   };
@@ -72,26 +73,32 @@ export function useWaveHand(
     if (next === null) return;
     // 欄もページも、動かさず、拡大しない。
     e.preventDefault();
+    // 1 回のピンチが、Ctrl を押したホイールとしても届くことがある。2 度は拡大しない。
+    if (e.ctrlKey && spread.current !== null) return;
     change(next);
   });
   const pinch = useEffectEvent((e: Event) => {
     e.preventDefault();
-    const before = e.type === "gesturestart" ? 1 : spread.current;
+    const before = (e.type === "gesturestart" ? null : spread.current) ?? 1;
     spread.current = spreadOf(e);
     const { share } = boxAt(xOf(e));
     change((now) => zoomed(now, before / spreadOf(e), share));
+  });
+  const settle = useEffectEvent(() => {
+    spread.current = null;
   });
   useEffect(() => {
     const element = stage.current;
     element?.addEventListener("wheel", turn, { passive: false });
     element?.addEventListener("gesturestart", pinch);
     element?.addEventListener("gesturechange", pinch);
-    element?.addEventListener("gestureend", pinch);
+    // 指が波形の外で離れても、終わりを聞く。
+    window.addEventListener("gestureend", settle);
     return () => {
       element?.removeEventListener("wheel", turn);
       element?.removeEventListener("gesturestart", pinch);
       element?.removeEventListener("gesturechange", pinch);
-      element?.removeEventListener("gestureend", pinch);
+      window.removeEventListener("gestureend", settle);
     };
   }, []);
   const zoomIn = () => {

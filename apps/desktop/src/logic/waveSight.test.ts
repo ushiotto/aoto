@@ -25,6 +25,9 @@ test("the handles and the markers are places of the file", () => {
     { name: "区間の終点", frame: 24_000 },
     { name: "マーカー 1", frame: 6000 },
   ]);
+  // 短い音に差し替えたあとの、終わりより後ろのマーカーには、行けない。
+  const past = [48_000, 60_000].map((frame, beat) => ({ frame, beat }));
+  expect(placesOf(SEEN, [], past)).toEqual([{ name: "マーカー 1", frame: 48_000 }]);
 });
 
 test("what is outside is counted on each side, and the nearest is where the mark leads", () => {

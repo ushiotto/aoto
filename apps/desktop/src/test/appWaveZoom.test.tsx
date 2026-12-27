@@ -1,45 +1,21 @@
 // 波形の拡大: どこを見ているかは画面だけのもので、ドラッグのあいだは動かず、フォーカスと選択についていく。幅は 480 px。
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as api from "../api";
 import { down, move, settled, up } from "./chainHarness";
 import { changed, commandsSent, COPY, openClip, song, states, warped } from "./clipHarness";
 import { audioClip } from "./clipFixtures";
+import { closer, flags, HALF, handle, pinch, sight, wheel, WHOLE } from "./waveHarness";
 import { press, reading, REFS, strip, WARPED } from "./warpHarness";
 
 vi.mock(import("../api"));
 
-const stage = () => {
-  const found = document.querySelector(".wave-stage") ?? document.body;
-  vi.spyOn(found, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 480, 112));
-  return found;
-};
-/** ホイールを回す。欄の既定の動きを止めたら false。 */
-const wheel = (init: WheelEventInit) => fireEvent.wheel(stage(), { clientX: 240, ...init });
-/** `x` を中心に、2 倍に拡大する (1 度に進むのは、√2 倍まで)。 */
-const closer = (x = 240) => {
-  wheel({ clientX: x, deltaY: -500, ctrlKey: true });
-  wheel({ clientX: x, deltaY: -500, ctrlKey: true });
-};
-const sight = () => document.querySelector(".wave-sight output")?.textContent;
-const flags = () => document.querySelector(".marker-flags")?.getAttribute("d");
 const asked = () =>
   vi
     .mocked(api.execute)
     .mock.calls.flatMap(([request]) => (request.op === "sample_outline" && request.part ? [request.part] : []));
 const beyondOf = (side: string) => document.querySelector<HTMLElement>(`.wave-beyond.${side}`);
-const handle = (name: string) => screen.getByRole("slider", { name: `Loops Break ${name}` });
-/** WebKit の、ピンチの知らせ。既定の動きを止めたら true。 */
-const pinch = (type: string, scale: number) => {
-  const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: 240 });
-  fireEvent(stage(), event);
-  return event.defaultPrevented;
-};
 const shape = () => document.querySelector(".wave-shape")?.getAttribute("d");
-/** 全体を見ているあいだは、言うことがない。 */
-const WHOLE = undefined;
-const HALF = "250 ms〜750 ms だけを表示中 (音の全体は 1 s。「全体」で戻る)";
-
 test("a pinch zooms around the pointer, asks for the part once, and sends no command", async () => {
   await openClip({ project: WARPED });
   expect(sight()).toBe(WHOLE);
@@ -116,19 +92,6 @@ test("an edit keeps the part; another sound or another clip shows the whole agai
   expect(sight()).toBe(WHOLE);
 });
 
-test("a handle that is moved elsewhere takes the part along only if it has the focus", async () => {
-  await openClip();
-  closer();
-  changed(9, { project: song({ region: { start: 0, end: 40_000 } }), samples: states() });
-  expect(sight()).toBe(HALF);
-  act(() => {
-    handle("区間の終点").focus();
-  });
-  wheel({ deltaX: -480 });
-  changed(10, { project: song({ region: { start: 0, end: 44_000 } }), samples: states() });
-  expect(sight()).toContain("500 ms〜1 s");
-});
-
 test("the whole is drawn the same after a part that reached both ends", async () => {
   const user = await openClip();
   const before = shape();
@@ -149,20 +112,6 @@ test("what is outside is counted at the edge, not drawn there, and a press goes 
   await user.click(screen.getByRole("button", { name: /^右の外に/u }));
   expect(sight()).toContain("500 ms〜1 s");
   expect(handle("区間の終点").className).not.toContain("away");
-});
-
-test("the part follows the focus, but not a window that was left and came back", async () => {
-  await openClip();
-  closer();
-  act(() => {
-    handle("区間の終点").focus();
-  });
-  expect(sight()).toContain("500 ms〜1 s");
-  wheel({ deltaX: -480 });
-  expect(sight()).toContain("0 ms〜500 ms");
-  fireEvent.blur(handle("区間の終点"));
-  fireEvent.focus(handle("区間の終点"));
-  expect(sight()).toContain("0 ms〜500 ms");
 });
 
 test("the part follows the chosen marker, by keys and when it is moved out", async () => {

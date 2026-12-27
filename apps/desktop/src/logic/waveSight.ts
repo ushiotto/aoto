@@ -1,6 +1,7 @@
 // 波形のどこを見ているかの読みと、その外にあるもの。DOM に依存しない。
 import type { AssetSource, WarpMarker } from "../types";
 import { secondsOf, secondsText } from "./sampler";
+import { markersWithin } from "./warpMarkers";
 import type { WaveHandle } from "./waveform";
 import type { WaveWindow } from "./waveWindow";
 
@@ -16,14 +17,14 @@ export interface Place {
   frame: number;
 }
 
-/** 波形のハンドルと、帯のマーカーの場所。 */
+/** 波形のハンドルと、帯のマーカーの場所。ファイルの外のマーカーは、見に行けないので、入らない。 */
 export const placesOf = (
   { frames }: WaveWindow,
   handles: readonly WaveHandle[],
   markers: readonly WarpMarker[],
 ): Place[] => [
   ...handles.map(({ name, at }) => ({ name, frame: at * frames })),
-  ...markers.map(({ frame }, index) => ({ name: `マーカー ${index + 1}`, frame })),
+  ...markersWithin(markers, frames).map(({ frame }, index) => ({ name: `マーカー ${index + 1}`, frame })),
 ];
 
 /** 見えている範囲の片側の、外にあるもの。 */
