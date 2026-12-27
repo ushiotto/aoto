@@ -144,7 +144,7 @@ class DesktopProof(unittest.TestCase):
             env={
                 **os.environ, "PATH": f"{binaries}:{os.environ['PATH']}", "FAKE_ANSWERS": str(answers),
                 "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": REPO,
-                "GITHUB_SHA": self.repo.sha, "GITHUB_OUTPUT": str(output), **environment,
+                "GITHUB_SHA": self.repo.sha, "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": str(output), **environment,
             },
             capture_output=True, text=True, check=False,
         )
@@ -271,6 +271,14 @@ class DesktopProof(unittest.TestCase):
                 self.assert_runs("依存かツールの版が変わりました")
         self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle)]}
         self.assertEqual(self.decide()["decision"], "verified")
+
+    def test_the_run_that_is_asking_is_not_its_own_last_main_run(self):
+        # この実行も main の一覧の先頭に載るが、desktop はこの答えを待っているので、まだジョブがない。
+        self.answers[MAIN_RUNS]["workflow_runs"].insert(0, self.main_run(204, self.repo.sha))
+        self.answers[jobs_path(204)] = {"jobs": []}
+        self.assertEqual(self.decide(GITHUB_RUN_ID="204")["decision"], "verified")
+        # 自分以外の実行で desktop が決まらないときは、いままでどおり実行する。
+        self.assert_runs("main の実行 204 の desktop ジョブを確かめられません", GITHUB_RUN_ID="205")
 
     def test_a_run_from_a_branch_called_main_does_not_count_as_main(self):
         for changes in ({"event": "pull_request"}, {"head_repository": {"full_name": "someone/aoto"}}):
