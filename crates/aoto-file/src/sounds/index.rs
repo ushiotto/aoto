@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::search::folded;
+use super::search::{folded, Last};
 use super::{is_inside, Tally, MAX_FOLDERS, MAX_INDEX_BYTES, MAX_SOUNDS};
 use crate::assets::Facts;
 use crate::identity::Stamp;
@@ -161,6 +161,8 @@ pub(super) struct Opened {
     /// 根のフォルダの名前を、比べる形にしたもの。`roots` と同じ並び: 音ごとには持たない。
     labels: Vec<String>,
     digest: String,
+    /// 索引を手放せば、一緒になくなる。
+    last: Last,
 }
 
 impl Opened {
@@ -171,6 +173,16 @@ impl Opened {
 
     pub(super) fn sounds(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// 位置 `row` の音。
+    pub(super) fn entry(&self, row: u32) -> Option<&Entry> {
+        self.entries.get(usize::try_from(row).ok()?)
+    }
+
+    /// この索引を、最後に探したときのもの。
+    pub(super) fn last(&self) -> &Last {
+        &self.last
     }
 
     /// 音と、その探す相手。並べる順。
@@ -416,6 +428,7 @@ fn decode(bytes: &[u8]) -> Result<Opened, IndexState> {
         hay,
         labels,
         digest: seal.sha256,
+        last: Last::default(),
     })
 }
 
