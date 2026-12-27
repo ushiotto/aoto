@@ -100,8 +100,11 @@ echo "$evidence"
 # --- main のキャッシュが古くならないか ---
 
 runs=$(api "actions/workflows/ci.yml/runs?branch=main&per_page=30") || run "main の実行の一覧を取れません"
-candidates=$(printf '%s' "$runs" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg path "$WORKFLOW" '
+# この実行自身も一覧に載る。desktop はこの答えを待っていてまだジョブがないので、数えない。
+candidates=$(printf '%s' "$runs" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg path "$WORKFLOW" \
+  --arg self "${GITHUB_RUN_ID:-}" '
   [.workflow_runs[]
+    | select((.id | tostring) != $self)
     | select((.event == "push" or .event == "workflow_dispatch") and .path == $path)
     | select(.head_branch == "main" and .head_repository.full_name == $repo)
     | "\(.id):\(.head_sha)"] | join(" ")') || run "main の実行の一覧を読めません"
