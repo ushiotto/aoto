@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work, Worker};
 use aoto_core::{Command, Session};
@@ -215,7 +216,8 @@ impl Stuck {
         let work: Scan = scans.try_recv().expect("the scan");
         let thread = std::thread::Builder::new().name(Gate::THREAD.to_owned());
         let thread = thread.spawn(move || work.run()).expect("spawn");
-        stuck.recv().expect("the scan is in the folder");
+        let inside = stuck.recv_timeout(Duration::from_secs(60));
+        inside.expect("the scan is in the folder");
         Self {
             workspace,
             app,

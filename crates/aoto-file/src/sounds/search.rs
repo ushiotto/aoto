@@ -68,7 +68,7 @@ pub(super) fn folded(text: &str) -> String {
     }
     let nfc = ComposingNormalizerBorrowed::new_nfc();
     // 大文字にしてから小文字にすると、小文字が 2 つある文字 (`ς` と `σ`) や `ß` と `SS` も、同じになる。
-    let upper = nfc.normalize(text).to_uppercase();
+    let upper = text.to_uppercase();
     let lower: String = upper.chars().flat_map(char::to_lowercase).collect();
     nfc.normalize(&lower).into_owned()
 }

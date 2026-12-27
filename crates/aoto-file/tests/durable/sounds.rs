@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use aoto_file::assets::{self, Task};
 use aoto_file::removal::Permit;
 use aoto_file::sounds::{
-    FolderState, IndexState, Page, Problem, Query, Sound, Tally, Token, MAX_FOLDERS,
+    FolderState, IndexState, Page, Problem, Query, Sound, Tally, Token, MAX_DEPTH, MAX_FOLDERS,
     MAX_HEADER_BYTES, MAX_PAGE,
 };
 use aoto_file::{
@@ -492,12 +492,12 @@ fn the_sounds_of_a_folder_that_is_gone_stay_and_say_so() {
     assert_eq!(shelf.found(""), ["a.wav"]);
 }
 
-/// 1 つめのヘッダーを読んだところで、何かをする。
-struct Midway<A: Fn()>(A);
+/// ヘッダーを読む前に、何かをする。失敗したら、その読み込みの失敗。
+struct Midway<A: Fn() -> std::io::Result<()>>(A);
 
-impl<A: Fn()> Files for Midway<A> {
+impl<A: Fn() -> std::io::Result<()>> Files for Midway<A> {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
-        (self.0)();
+        (self.0)()?;
         Disk.read(file, buffer)
     }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -539,11 +539,56 @@ fn a_folder_that_goes_away_during_the_scan_keeps_what_was_known() {
     let aside = shelf.root("aside").join("Samples");
     let files = Midway(|| {
         let _ = std::fs::rename(&root, &aside);
+        Ok(())
     });
     with(&files, |task| shelf.home.scan(&task)).expect("scan");
     let known: Vec<_> = shelf.all().iter().map(|sound| sound.shape).collect();
     assert_eq!(known, [Ok((1, 48_000, 48)); 3]);
     assert!(shelf.all().iter().all(|sound| sound.missing));
+
+    // 外したディスクのあとに、同じ名前の空のフォルダが残っても、同じ。
+    std::fs::rename(&aside, &root).expect("back");
+    let files = Midway(|| {
+        if std::fs::rename(&root, &aside).is_ok() {
+            std::fs::create_dir(&root)?;
+        }
+        Ok(())
+    });
+    with(&files, |task| shelf.home.scan(&task)).expect("scan");
+    let known: Vec<_> = shelf.all().iter().map(|sound| sound.shape).collect();
+    assert_eq!(known, [Ok((1, 48_000, 48)); 3]);
+    assert!(shelf.all().iter().all(|sound| sound.missing));
+}
+
+/// 読めなかったのは、ファイルのせいとは限らない (つながりの悪いディスク)。見た目が同じでも、次には読む。
+#[test]
+fn a_sound_that_could_not_be_read_is_read_again_by_the_next_scan() {
+    let shelf = Shelf::new("sound-again");
+    let root = shelf.root("Samples");
+    put(&root.join("a.wav"), &wav(48, 1));
+    shelf.add(&root).expect("add");
+    let files = Midway(|| Err(std::io::Error::other("the disk did not answer")));
+    with(&files, |task| shelf.home.scan(&task)).expect("scan");
+    assert_eq!(shelf.all()[0].shape, Err(Problem::Unreadable));
+    shelf.scan();
+    assert_eq!(shelf.all()[0].shape, Ok((1, 48_000, 48)));
+}
+
+#[test]
+fn folders_that_are_too_deep_are_counted_and_not_entered() {
+    let shelf = Shelf::new("sound-deep");
+    let root = shelf.root("Samples");
+    let deep = |folders: usize| {
+        let inner = std::iter::repeat_n("d", folders);
+        inner.fold(root.clone(), |at, name| at.join(name))
+    };
+    put(&deep(MAX_DEPTH - 1).join("in.wav"), &wav(48, 1));
+    put(&deep(MAX_DEPTH).join("out.wav"), &wav(48, 1));
+    shelf.add(&root).expect("add");
+    shelf.scan();
+    assert_eq!(shelf.found(""), ["in.wav"]);
+    let folders = shelf.home.overview().expect("overview").folders;
+    assert!(matches!(&folders[0].state, FolderState::Scanned(tally) if tally.too_deep == 1));
 }
 
 #[test]
@@ -558,7 +603,10 @@ fn a_cancelled_scan_and_a_scan_that_fails_leave_the_index_before_it() {
     put(&root.join("c.wav"), &wav(48, 1));
 
     let progress = Progress::default();
-    let files = Midway(|| progress.cancel());
+    let files = Midway(|| {
+        progress.cancel();
+        Ok(())
+    });
     let task = Task {
         files: &files,
         wait: LOCK_WAIT,

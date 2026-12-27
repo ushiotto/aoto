@@ -218,3 +218,26 @@ fn a_page_goes_on_after_a_scan_that_found_nothing_new() {
     std::fs::remove_file(shelf.index()).expect("cleared");
     assert!(matches!(after(&next), Err(SoundError::Moved)));
 }
+
+/// 見るフォルダの数が同じでも、別のフォルダに替わっていれば、続きは断る: 外したフォルダのぶん、並びが変わっている。
+#[test]
+fn a_page_does_not_go_on_when_one_folder_was_swapped_for_another() {
+    let shelf = Shelf::new("sound-swap");
+    let [one, two, three] = ["one", "two", "three"].map(|name| shelf.root(name));
+    for root in [&one, &two] {
+        put(&root.join("a.wav"), &wav(4, 1));
+        shelf.add(root).expect("add");
+    }
+    shelf.scan();
+    let page = |after| {
+        shelf.search(&Query {
+            limit: Some(1),
+            after,
+            ..Query::default()
+        })
+    };
+    let next = page(None).expect("first").next;
+    shelf.remove(&one).expect("remove");
+    shelf.add(&three).expect("add");
+    assert!(matches!(page(next), Err(SoundError::Moved)));
+}
