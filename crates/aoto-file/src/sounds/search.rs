@@ -1,8 +1,11 @@
 //! 索引から探す。言葉はどれも、フォルダと名前のどこかに含まれること。並びはいつも、名前の順。
 //!
+//! 合ったものの位置は、開いた索引が、最後の探し方のぶんだけ覚える ([`Matches`])。続きのページは、索引を見直さない。
+//!
 //! 比べる形は、合成した文字の、大文字と小文字を区別しないもの ([`folded`]): macOS のふつうのボリュームが、同じ名前とみなすもの。
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use sha2::{Digest as _, Sha256};
@@ -18,7 +21,7 @@ pub const DEFAULT_PAGE: usize = 100;
 const MAX_WORDS_BYTES: usize = 1024;
 const MAX_WORDS: usize = 32;
 /// いくつ見るごとに、やめるかを確かめるか。
-const CHECK_EVERY: usize = 4096;
+const CHECK_EVERY: u32 = 4096;
 
 /// 探し方。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -86,6 +89,34 @@ fn fold(letter: char) -> impl Iterator<Item = char> {
     folds.into_iter().flatten().chain(dotless.then_some(letter))
 }
 
+/// ある探し方に合ったもの。
+#[derive(Debug)]
+struct Matches {
+    /// どの索引・フォルダ・探し方のものか ([`Ready::same`])。
+    same: String,
+    /// 索引の中の位置。並ぶ順。
+    rows: Box<[u32]>,
+}
+
+/// 最後の探し方に合ったもの。覚えるのは 1 つだけ。
+#[derive(Debug, Default)]
+pub(super) struct Last(Mutex<Option<Arc<Matches>>>);
+
+impl Last {
+    /// 覚えているのが `same` に合ったものなら、それ。
+    fn matches(&self, same: &str) -> Option<Arc<Matches>> {
+        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        last.as_ref().filter(|last| last.same == same).cloned()
+    }
+
+    /// 前の探し方のものに代えて覚える。
+    fn keep(&self, matches: Matches) -> Arc<Matches> {
+        let matches = Arc::new(matches);
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&matches));
+        matches
+    }
+}
+
 /// 確かめた探し方。
 pub(super) struct Ready<'a> {
     query: &'a Query,
@@ -143,31 +174,52 @@ impl<'a> Ready<'a> {
             Some(after) => position(after, &same).ok_or(SoundError::Moved)?,
             None => 0,
         };
+        let matches = if let Some(matches) = index.last().matches(&same) {
+            matches
+        } else {
+            let matches = self.matches(index, folders, same.clone(), progress)?;
+            index.last().keep(matches)
+        };
+        let rows = &matches.rows;
+        let first = rows.partition_point(|row| *row < start);
+        let mut rest = rows.iter().skip(first);
+        let shown = rest.by_ref().take(self.limit);
+        Ok(Page {
+            sounds: shown
+                .filter_map(|row| sound(index, index.entry(*row)?))
+                .collect(),
+            matched: rows.len(),
+            next: rest.next().map(|row| format!("{row}-{same}")),
+        })
+    }
+
+    /// 索引を終わりまで見て、合うものを並べる。
+    fn matches(
+        &self,
+        index: &Opened,
+        folders: &[PathBuf],
+        same: String,
+        progress: &Progress,
+    ) -> Result<Matches, SoundError> {
         let listed: Vec<bool> = index
             .roots()
             .iter()
             .map(|root| folders.contains(&root.path))
             .collect();
-        let mut page = Page::default();
-        for (at, (entry, hay)) in index.rows().enumerate() {
-            if at.is_multiple_of(CHECK_EVERY) && progress.is_cancelled() {
+        let mut rows = Vec::new();
+        for (row, (entry, hay)) in (0_u32..).zip(index.rows()) {
+            if row.is_multiple_of(CHECK_EVERY) && progress.is_cancelled() {
                 return Err(SoundError::Cancelled);
             }
             let shown = listed.get(entry.folder).copied().unwrap_or(false);
-            if !shown || !self.accepts(entry, hay) {
-                continue;
-            }
-            page.matched += 1;
-            if at < start {
-                continue;
-            }
-            if page.sounds.len() < self.limit {
-                page.sounds.extend(sound(index, entry));
-            } else if page.next.is_none() {
-                page.next = Some(format!("{at}-{same}"));
+            if shown && self.accepts(entry, hay) {
+                rows.push(row);
             }
         }
-        Ok(page)
+        Ok(Matches {
+            same,
+            rows: rows.into(),
+        })
     }
 
     fn accepts(&self, entry: &Entry, hay: Hay<'_>) -> bool {
@@ -224,10 +276,11 @@ impl<'a> Ready<'a> {
 }
 
 /// 続きの印 `after` の指す、索引の中の位置。`same` のものでなければ `None`。
-fn position(after: &str, same: &str) -> Option<usize> {
+fn position(after: &str, same: &str) -> Option<u32> {
     let (at, of) = after.split_once('-')?;
     let at = at.parse().ok()?;
-    (of == same && at < MAX_SOUNDS).then_some(at)
+    let is_inside = usize::try_from(at).is_ok_and(|at| at < MAX_SOUNDS);
+    (of == same && is_inside).then_some(at)
 }
 
 fn sound(index: &Opened, entry: &Entry) -> Option<Sound> {
