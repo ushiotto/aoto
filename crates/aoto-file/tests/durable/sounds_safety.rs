@@ -191,10 +191,19 @@ fn the_app_never_writes_in_a_sound_folder_that_holds_its_own_place() {
     symlink(&root, &alias).expect("link");
     inside(&SoundHome::at(&alias.join("aoto")), &root);
     assert_eq!(everything(&root), before);
-    // 置き場所のフォルダそのものがリンクなら、使わない。
-    let linked = SoundHome::at(&alias);
+    // 置き場所のフォルダそのものがリンクなら、先が見るフォルダでなくても、使わない。
+    let elsewhere = shelf.root("Elsewhere");
+    let to_elsewhere = shelf.app().with_file_name("Link");
+    symlink(&elsewhere, &to_elsewhere).expect("link");
+    let linked = SoundHome::at(&to_elsewhere);
     with(&Disk, |task| linked.add(&task, &root)).expect_err("a link");
-    assert_eq!(everything(&root), before);
+    assert_eq!(everything(&elsewhere).len(), 1, "リンクの先に書いた");
+    // 索引の置き場所だけを含むフォルダも。
+    let user = shelf.root("Home");
+    let caches = shelf.root("Home/Library/Caches");
+    std::fs::create_dir_all(user.join("Library/Application Support")).expect("dir");
+    let home = SoundHome::from_env(None, Some(user.into())).expect("home");
+    inside(&home, &caches);
 
     // 足したあとで、置き場所が中へ移った。
     shelf.add(&root).expect("add");
@@ -238,6 +247,7 @@ fn a_folder_that_is_moved_out_during_a_scan_is_left_at_once() {
     let shelf = Shelf::new("sound-moved");
     let root = shelf.root("Samples");
     put(&root.join("in/one.wav"), &wav(48, 1));
+    put(&root.join("in/other.wav"), &wav(48, 1));
     put(&root.join("in/sub/two.wav"), &wav(48, 1));
     let outside = shelf.root("Outside");
     shelf.add(&root).expect("add");
@@ -326,7 +336,13 @@ fn a_cancel_is_either_accepted_and_changes_nothing_or_refused() {
     shelf.add(&root).expect("add");
     let state = || {
         let folders = shelf.home.folders().expect("folders");
-        (folders, std::fs::read(shelf.index()).ok())
+        let names = std::fs::read_dir(shelf.app()).expect("list");
+        let names = names.map(|entry| entry.expect("entry").file_name());
+        let lock = |name: &OsStr| Path::new(name).extension() == Some(OsStr::new("lock"));
+        // 書きかけが残っていないことも見る。
+        let mut names: Vec<_> = names.filter(|name| !lock(name)).collect();
+        names.sort();
+        (folders, std::fs::read(shelf.index()).ok(), names)
     };
     // 足すのと、調べるのを、それぞれの `at` 番目の操作の直前で「やめる」と言いながら。
     for adding in [true, false] {
@@ -389,7 +405,13 @@ fn an_index_that_is_too_long_is_made_again() {
         index.expect("open").set_len(length).expect("sparse");
         let state = shelf.home.overview().expect("overview").index;
         assert!(matches!(state, IndexState::Damaged(_)), "{state:?}");
-        assert_eq!(shelf.scan(), 1);
+        let reads = Cell::new(0);
+        let files = Before(|what| reads.set(reads.get() + u32::from(what == "read")));
+        assert_eq!(scan_through(&shelf.home, &files).expect("scan"), 1);
+        assert!(
+            reads.get() < 1000,
+            "捨てる索引を、終わりまで読んだ: {reads:?}"
+        );
         assert_eq!(std::fs::read(shelf.index()).expect("read"), whole);
     }
 }

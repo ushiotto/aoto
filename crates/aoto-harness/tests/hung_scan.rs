@@ -1,6 +1,6 @@
 //! 音のフォルダか、aoto の設定・索引を置いたところが答えなくなって、それを調べる仕事が、OS の呼び出しの中で止まっていても、ほかのことは進む: 保存・取り込み・探す・
 //! 開く・終えるは、どれも断られず、待たされない。仕事を止めているのは、ほんとうに止まったスレッド (錠を持ったまま止まれば、
-//! このテストは終わらない)。
+//! 時間切れで落ちる)。
 
 #![cfg(test)]
 
@@ -9,7 +9,7 @@ use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -300,14 +300,14 @@ impl Drop for Stuck {
 
 #[test]
 fn everything_else_goes_on_while_a_scan_hangs_in_a_folder_that_does_not_answer() {
-    everything_else_goes_on(Stuck::new("hang", At::Folder));
+    in_time(|| everything_else_goes_on(Stuck::new("hang", At::Folder)));
 }
 
 /// 仕事が、aoto の設定や索引を読むところで止まっても、同じ: 開いた索引の錠を、読むあいだは持たない。
 #[test]
 fn everything_else_goes_on_while_a_scan_hangs_in_the_setting_or_the_index() {
-    everything_else_goes_on(Stuck::new("setting", At::Setting));
-    everything_else_goes_on(Stuck::new("index", At::Index));
+    in_time(|| everything_else_goes_on(Stuck::new("setting", At::Setting)));
+    in_time(|| everything_else_goes_on(Stuck::new("index", At::Index)));
 }
 
 /// 索引を置き換えたあとで「やめる」と言っても、やめたことにはならず、そう断られる。終えるときも、やめたとは言わない。
@@ -328,6 +328,23 @@ fn a_scan_that_has_replaced_the_index_cannot_be_cancelled() {
     let scanned = stuck.answers();
     let view = stuck.app.execute(scanned).expect("done");
     assert_eq!(report(&view).index, SoundIndex::Ready { sounds: 3 });
+}
+
+/// `test` を、時間を決めて行う。止まったスレッドを待ってしまう誤りがあれば、CI の制限まで黙って止まらずに、理由を言って落ちる。
+fn in_time(test: impl FnOnce() + Send + 'static) {
+    let (done, ended) = channel();
+    let thread = std::thread::spawn(move || {
+        test();
+        done.send(()).expect("the test is waiting");
+    });
+    match ended.recv_timeout(Duration::from_secs(120)) {
+        Err(RecvTimeoutError::Timeout) => panic!(
+            "調べる仕事が止まっているあいだに、ほかの依頼も止まりました。\
+             読み込みのあいだ持っている錠 (aoto-file/src/sounds/mod.rs の open_index など) を、読む前に手放してください"
+        ),
+        // 終わったか、途中で落ちた。
+        _ => thread.join().unwrap_or_else(|failed| std::panic::resume_unwind(failed)),
+    }
 }
 
 fn everything_else_goes_on(mut stuck: Stuck) {
