@@ -1,5 +1,5 @@
-// いま、エンベロープが動かしている値。つまみに出すのは、しまってある値のまま: 手で動かしても、そのクリップが止まるまで聞こえないので、
-// 印を付けて、なぜかを言う。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
+// いま、エンベロープが動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
+// 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
 import type { Playhead, TrackId, View } from "../types";
 import { pointingAt } from "./lane";
 import { soundsIn } from "./lanePoints";
@@ -15,28 +15,46 @@ function nameOf(track: TrackId, target: LaneTarget): string {
 const soundingIn = ({ rolling, slots = [] }: Playhead) =>
   rolling ? slots.filter(({ phase }) => phase !== "queued") : [];
 
-/** 動かしている先の名前のすべて。 */
-export function drivenNames({ project, playhead }: Pick<View, "project" | "playhead">): ReadonlySet<string> {
-  const names = soundingIn(playhead).flatMap(({ track: id, clip }) => {
+/** つまみの値と、鳴っている値の関係: エンベロープが動かしているか、手が上書きしているか。 */
+export type Drive = "driven" | "by_hand";
+
+/** エンベロープが動かしている先と、手で上書きした先の、名前のすべて。 */
+export function drives(view: Pick<View, "project" | "playhead">): ReadonlyMap<string, Drive> {
+  const { overrides = [] } = view.playhead;
+  return new Map<string, Drive>([
+    ...linesOf(view).map((name) => [name, "driven"] as const),
+    ...overrides.map(({ track, target }) => [nameOf(track, target), "by_hand"] as const),
+  ]);
+}
+
+/** 鳴っているクリップの、何かを動かす線の先。 */
+function linesOf({ project, playhead }: Pick<View, "project" | "playhead">): readonly string[] {
+  return soundingIn(playhead).flatMap(({ track: id, clip }) => {
     const track = project.tracks.find((one) => one.id === id);
     const playing = track?.clips.find((one) => one?.id === clip);
     if (!playing) return [];
     const { envelopes = [], length_beats: length } = playing;
     return envelopes.filter(({ points }) => soundsIn(points, length)).map(({ target }) => nameOf(id, target));
   });
-  return new Set(names);
 }
 
-const DRIVEN = "いまはエンベロープが動かしています。この値は、クリップが止まると鳴ります";
+const NOTES: Readonly<Record<Drive, string>> = {
+  driven: "いまはエンベロープが動かしています。手で動かすと、線に戻すまで、その値が鳴ります",
+  by_hand: "エンベロープを手で上書きしています。線に戻すか、次に起動するまで、この値が鳴ります",
+};
+const CLASSES: Readonly<Record<Drive, string>> = { driven: "driven", by_hand: "by-hand" };
 
-/** 部品の印。`driven` でなければ、class も文も、もとのまま。 */
-export function markOf(driven: boolean) {
+/** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。 */
+export function markOf(drive: Drive | undefined) {
+  const note = drive && NOTES[drive];
   return {
+    /** 手で上書きしているか。 */
+    byHand: drive === "by_hand",
     /** 足す文だけ。なければ undefined。 */
-    note: driven ? DRIVEN : undefined,
+    note,
     /** 文に、わけを足したもの。 */
-    say: (text: string) => (driven ? `${text}。${DRIVEN}` : text),
+    say: (text: string) => (note === undefined ? text : `${text}。${note}`),
     classOf: (...names: readonly string[]) =>
-      [...names, driven ? "driven" : ""].filter((name) => name !== "").join(" ") || undefined,
+      [...names, drive ? CLASSES[drive] : ""].filter((name) => name !== "").join(" ") || undefined,
   };
 }

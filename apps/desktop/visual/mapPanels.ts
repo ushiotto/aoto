@@ -2,7 +2,7 @@
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { laneSurveys } from "./mapLane";
+import { byHandSurvey, laneSurveys } from "./mapLane";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -67,4 +67,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
   ...laneSurveys(SCRIPTS.map_envelope),
+  byHandSurvey(SCRIPTS.map_by_hand),
 ];

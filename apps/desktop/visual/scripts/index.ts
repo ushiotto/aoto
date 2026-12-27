@@ -14,6 +14,7 @@ import { script as mapped } from "./mapped";
 import { script as transport } from "./transport";
 import { script as click_settings } from "./click_settings";
 import { script as envelope } from "./envelope";
+import { script as envelope_by_hand } from "./envelope_by_hand";
 import { script as follow } from "./follow";
 import { script as launching } from "./launching";
 import { script as transport_limit } from "./transport_limit";
@@ -31,7 +32,8 @@ import { script as routing_full } from "./routing_full";
 import { script as map_routing } from "./map_routing";
 import { script as map_stopped } from "./map_stopped";
 import { script as map_envelope } from "./map_envelope";
+import { script as map_by_hand } from "./map_by_hand";
 import { script as map_playing } from "./map_playing";
 import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, mapped, transport, click_settings, envelope, follow, launching, transport_limit, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_envelope, map_playing, map_stopping };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, mapped, transport, click_settings, envelope, envelope_by_hand, follow, launching, transport_limit, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_envelope, map_by_hand, map_playing, map_stopping };

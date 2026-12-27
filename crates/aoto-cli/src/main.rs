@@ -797,7 +797,12 @@ struct Answered {
 impl Answered {
     fn of(shown: Shown) -> Self {
         let cut_clips = aoto_core::cut_clips(&shown.view.project);
-        let driven = aoto_core::driven_values(&shown.view.project, shown.playhead.sounding());
+        let playhead = &shown.playhead;
+        let driven = aoto_core::driven_values(
+            &shown.view.project,
+            playhead.sounding(),
+            &playhead.overrides,
+        );
         Self {
             shown,
             cut_clips,

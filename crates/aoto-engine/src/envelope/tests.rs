@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     Automated, Command, DeviceKind, Envelope, EnvelopePoint, EnvelopeTargetRef, Generation,
-    LaunchQuantize, PointShape, Project, Session, SongPosition, TICKS_PER_BEAT,
+    LaunchQuantize, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -190,6 +190,8 @@ impl Aim {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Place {
     clip: aoto_core::ClipId,
+    /// 起動の世代。
+    launch: u64,
     origin: i64,
     length: u64,
     /// フレームの頭と、受け持つ最後の tick。
@@ -339,7 +341,7 @@ impl Model {
     /// 1 フレーム。`history` は、いままでの時計 (最後が、いまのフレーム)。
     fn step(
         &mut self,
-        (project, earlier): (&Project, &Project),
+        (project, earlier, launches): (&Project, &Project, &[u64]),
         history: &[Option<Place>],
         (frame, late): (f64, usize),
         stored: f64,
@@ -352,6 +354,8 @@ impl Model {
             let envelope = envelope(project, place.clip, self.target)?;
             seen(envelope, self.aim, clock, place)
         };
+        // 手が上書きしている起動のあいだは、線がないのと同じ。
+        let place = place.filter(|place| !launches.contains(&place.launch));
         let read = place.and_then(|place| Some((place, own(project, place)?)));
         let fresh = std::mem::take(&mut self.fresh);
         let Some((place, value)) = read else {
@@ -449,6 +453,8 @@ enum Deed {
     Follow(usize),
     Length(usize, f64),
     Undo,
+    /// 上書きを、エンベロープに戻す。先を言わなければ、すべて。
+    Resume(Option<usize>),
 }
 
 fn lane() -> impl Strategy<Value = Vec<(u32, f64, bool)>> {
@@ -474,11 +480,12 @@ fn deed() -> impl Strategy<Value = Deed> {
             .prop_map(|own| Deed::Loop(own.map(|(a, n)| (f64::from(a) / 8.0, f64::from(a + n) / 8.0)))),
         3 => (1usize..4, 0..TARGETS.len(), lane()).prop_map(|(a, b, c)| Deed::Envelope(a, b, c)),
         1 => (1usize..4, 0..TARGETS.len()).prop_map(|(a, b)| Deed::Clear(a, b)),
-        2 => (0..TARGETS.len(), 0.0..1.0f64).prop_map(|(a, b)| Deed::Knob(a, b)),
+        4 => (0..TARGETS.len(), 0.0..1.0f64).prop_map(|(a, b)| Deed::Knob(a, b)),
         2 => any::<bool>().prop_map(Deed::Key),
         1 => (1usize..4).prop_map(Deed::Follow),
         2 => (1usize..4, 0.2..1.1f64).prop_map(|(a, b)| Deed::Length(a, b)),
         1 => Just(Deed::Undo),
+        1 => prop::option::of(0..TARGETS.len()).prop_map(Deed::Resume),
     ]
 }
 
@@ -551,6 +558,15 @@ fn commands(deed: &Deed) -> Vec<Command> {
             beats: *beats,
         }],
         Deed::Undo => vec![Command::Undo],
+        Deed::Resume(to) => vec![Command::EnvelopeResume {
+            scope: match to {
+                None => ResumeScope::Track { track: 1.into() },
+                Some(to) => ResumeScope::Value {
+                    track: 1.into(),
+                    target: target(TARGETS[*to].to),
+                },
+            },
+        }],
         Deed::Knob(to, share) => vec![match target(TARGETS[*to].to) {
             EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
                 track: 1.into(),
@@ -584,14 +600,42 @@ fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     let next = timeline.beats_at(aoto_core::SampleFrame::new(frame + 1));
     let lane = engine.slots.lanes.get(engine.slots.route[first(plan)])?;
     let (clip, origin) = lane.sounding(&plan.tracks()[first(plan)])?;
+    let launch = lane.active?.launch;
     let since = |at: u64| u64::try_from(at.cast_signed() - origin.ticks()).unwrap_or(0);
     Some(Place {
         clip: clip.id(),
+        launch,
         origin: origin.ticks(),
         length: clip.loop_length().ticks(),
         elapsed: since(song.ticks()),
         end: since(next.ticks() - 1),
     })
+}
+
+/// 手が上書きした先 ([`TARGETS`] の番号) と、どの起動のあいだか。
+type Hands = Vec<(usize, u64)>;
+
+/// `deed` をしたあとの上書き。`playing` は、その直前のフレームで鳴っていたところ。
+fn by_hand(hands: &mut Hands, deed: &Deed, project: &Project, playing: Option<Place>) {
+    let of = |to: usize| project.envelope_target(1.into(), target(TARGETS[to].to));
+    if let (Deed::Knob(to, _), Some(own)) = (deed, playing) {
+        let lane = envelope(project, own.clip, of(*to).expect("target"));
+        let length = looped(project, own.clip);
+        if lane
+            .zip(length)
+            .is_some_and(|(lane, length)| tick(&lane.points[0]) < length)
+        {
+            hands.push((*to, own.launch));
+        }
+    }
+    if let Deed::Resume(to) = deed {
+        hands.retain(|(own, _)| to.is_some_and(|to| to != *own));
+    }
+    // 動かす線が 1 つもなくなった先に、上書きはない。
+    hands.retain(|(to, _)| {
+        let mut clips = project.tracks[0].clips.iter().flatten();
+        clips.any(|clip| envelope(project, clip.id, of(*to).expect("target")).is_some())
+    });
 }
 
 /// 線の書き方: シーン、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
@@ -634,13 +678,18 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
     let mut known = project.clone();
     // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
     let mut lost = false;
+    let mut hands = Hands::new();
     for frame in 0..10_000u64 {
         let mut fresh = None;
         while let Some((_, deed)) = deeds.next_if(|(at, _)| *at as u64 <= frame) {
+            let playing = frame.checked_sub(1);
+            let playing = playing.and_then(|frame| place(&engine, &now, frame));
+            session.settle_launches(&engine.launches().report(), false);
             for command in commands(deed) {
                 // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
                 drop(session.dispatch(&command));
             }
+            by_hand(&mut hands, deed, session.project(), playing);
             fresh = Some(session.project().clone());
         }
         if fresh.is_some() {
@@ -671,10 +720,12 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
                 history.push(place(&engine, &now, frame));
             }
             let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
-            for model in &mut models {
+            for (to, model) in models.iter_mut().enumerate() {
+                let own = hands.iter().filter(|(own, _)| *own == to);
+                let own: Vec<u64> = own.map(|(_, launch)| *launch).collect();
                 let stored = stored(project, model.target);
                 let late = model.aim.late + keyed;
-                model.step((project, &known), &history, (ticks, late), stored);
+                model.step((project, &known, &own), &history, (ticks, late), stored);
                 let heard = heard(&engine, &now, model.target);
                 let there = model.aim.value(model.current);
                 let slack = (model.aim.max - model.aim.min) * 2e-5;
@@ -757,6 +808,16 @@ fn the_corners_that_random_deeds_rarely_reach() {
                 (1_040, Deed::Envelope(1, makeup, rising.clone())),
                 (1_040, Deed::Envelope(1, pan, rising.clone())),
                 (1_040, Deed::Envelope(1, send, rising.clone())),
+            ],
+        ),
+        (
+            "the next launch while the plan still says the last one is by hand",
+            vec![(1, pan, rising.clone()), (2, pan, rising.clone())],
+            vec![
+                (2_000, Deed::Knob(pan, 0.9)),
+                (4_000, Deed::Launch(2)),
+                (6_000, Deed::Knob(pan, 0.1)),
+                (8_000, Deed::Launch(2)),
             ],
         ),
         (
@@ -1072,8 +1133,31 @@ fn points_on_one_tick_are_the_later_one() {
     );
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
-    let lanes = TrackLanes::of(track, |clip| ClipLanes::new(clip, 403.2, rate).into());
+    let lanes = TrackLanes::of(track, &[], |clip| ClipLanes::new(clip, 403.2, rate).into());
     let lane = &lanes.clips[0].lanes[0];
     assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
     assert_eq!(lane.segments[0].value.number(), Some(1.0));
+}
+
+/// 上書きは、同じ先でも、トラックごと。
+#[test]
+fn a_hand_belongs_to_its_own_track() {
+    let session = stage();
+    let target = Automated::TrackMix {
+        param: aoto_core::MixParam::Pan,
+    };
+    let tracks = &session.project().tracks;
+    let hand = |track: usize, launch| aoto_core::Override {
+        track: tracks[track].id,
+        target,
+        launch,
+    };
+    let by_hand = [hand(0, 7), hand(1, 8)];
+    let of = |track: usize, by_hand: &[aoto_core::Override]| {
+        let rate = aoto_core::SampleRate::new(SR).expect("rate");
+        let lanes = |clip: &aoto_core::Clip| ClipLanes::new(clip, 403.2, rate).into();
+        TrackLanes::of(&tracks[track], by_hand, lanes).hand_on(target)
+    };
+    assert_eq!((of(0, &by_hand), of(1, &by_hand)), (Some(7), Some(8)));
+    assert_eq!(of(1, &by_hand[..1]), None);
 }

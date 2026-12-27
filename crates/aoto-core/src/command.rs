@@ -12,6 +12,7 @@ use crate::ids::{
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
+use crate::overrides::ResumeScope;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
@@ -387,6 +388,11 @@ commands! {
             target: EnvelopeTargetRef,
             point: usize,
         },
+        /// 手で上書きした値を、エンベロープに戻す。TRACK だけならそのトラックのすべて、何も書かなければ、どれも戻す。上書きは show の playhead.overrides
+        EnvelopeResume {
+            #[cfg_attr(feature = "cli", command(flatten))]
+            scope: ResumeScope,
+        },
     }
     Notes {
         /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
@@ -608,6 +614,7 @@ pub(crate) enum RuntimeCommand {
     TransportToggle,
     TransportSeek { position: SongPosition },
     FollowSetSeed { seed: u32 },
+    EnvelopeResume { scope: ResumeScope },
 }
 
 /// コマンドの行き先。[`crate::Session::dispatch`] は、これで処理を分ける。
@@ -716,6 +723,9 @@ impl Command {
             | Self::MappingRemove { .. } => Route::Edit(self),
             Self::FollowSetSeed { seed } => {
                 Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
+            }
+            Self::EnvelopeResume { scope } => {
+                Route::Runtime(RuntimeCommand::EnvelopeResume { scope: *scope })
             }
             Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
             Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),

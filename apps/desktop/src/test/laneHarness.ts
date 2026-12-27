@@ -47,6 +47,7 @@ const laneApp = (target: LaneTarget, undone: Project) => (request: Request, curr
   if (!("kind" in answer) && request.op === "dispatch" && request.command.type === "undo")
     return { ...answer, project: undone };
   if ("kind" in answer || request.op !== "dispatch" || !request.command.type.startsWith("envelope_")) return answer;
+  if (request.command.type === "envelope_resume") return answer;
   const next = applied(current.project, request.command, target);
   return next === null
     ? { kind: "rejected" as const, message: "a point is already there" }

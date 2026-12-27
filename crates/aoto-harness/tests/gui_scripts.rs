@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use aoto_core::{
     driven_values, ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion,
     Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, MapControl,
-    MapSource, MapTarget, MapTargetRef, MixParam, ParamId, ParamValue, Project, SampleRate,
-    SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState, MAX_DEVICES_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project,
+    SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -758,6 +758,25 @@ fn scripts() -> Vec<Script> {
             .setup(enveloped())
             .steps(vec![click_clip(2, 2)])
             .heard(TAKEN),
+        // 鳴らしながら、エンベロープの動かしている音量とパンのうち、音量を、手で動かした。
+        script("envelope_by_hand", Session::demo())
+            .setup(
+                std::iter::once(envelope(2, 2, "track_mix/volume_db", "0:0 3:-12 4:0"))
+                    .chain(enveloped())
+                    .collect(),
+            )
+            .steps(vec![
+                click_clip(2, 2),
+                Box::new(|project| {
+                    let track = &project.tracks[1];
+                    Command::TrackSetMix {
+                        track: track.id.into(),
+                        param: MixParam::VolumeDb,
+                        value: track.strip.volume_db - 1.0,
+                    }
+                }),
+            ])
+            .heard(TAKEN),
         // 起動したクリップから、1 拍で次のクリップへ移ったところ。
         script("follow", Session::demo())
             .setup(vec![follow(2, 2, 1, 3), follow(2, 3, 16, 2)])
@@ -807,6 +826,25 @@ fn scripts() -> Vec<Script> {
             commands.push(envelope(1, 1, "device_param/7/filter", "0:lowpass:hold"));
             commands
         }),
+        // 手で上書きした値を、エンベロープに戻すボタン。
+        script("map_by_hand", Session::default())
+            .setup({
+                let mut commands = map_names();
+                commands.extend([
+                    envelope(1, 1, "track_mix/pan", "0:0 1:0.5 3:-0.5"),
+                    Command::ClipLaunch {
+                        track: 1.into(),
+                        scene: 1.into(),
+                    },
+                    Command::TrackSetMix {
+                        track: 1.into(),
+                        param: MixParam::Pan,
+                        value: 0.5,
+                    },
+                ]);
+                commands
+            })
+            .heard(TAKEN),
         script("map_playing", Session::default())
             .setup({
                 let mut commands = map_names();
@@ -854,7 +892,7 @@ fn to_text(script: &Script) -> String {
     // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置) か、エンジンに `heard` フレーム鳴らさせたもの。
     // どちらも時刻なし: 画面は、時間で進めない (撮る画像が、時刻によって変わらない)。
     let mut engine = Engine::new(48_000);
-    let mut playhead = |session: &Session| {
+    let mut playhead = |session: &mut Session| {
         let (project, runtime) = (session.project(), session.runtime());
         let heard = script.heard.map(|frames| {
             let plan = RenderPlan::new(Generation::FIRST, project, runtime, 48_000);
@@ -868,18 +906,24 @@ fn to_text(script: &Script) -> String {
                 launches: engine.launches().report(),
             }
         });
-        json!(Playhead {
+        let launches = heard.as_ref().map(|heard| heard.launches.clone());
+        let shown = json!(Playhead {
             at_ms: None,
             ..Playhead::of(project, runtime, heard)
-        })
+        });
+        // アプリと同じく、次の手は、エンジンがどこまで当てたかを知っている (手が触った値を、エンベロープが動かしていたか)。
+        if let Some(launches) = launches {
+            session.settle_launches(&launches, false);
+        }
+        shown
     };
     // 準備も、1 つずつエンジンに聞かせる (起動と、それを止める依頼が、同じブロックに届かないように)。
-    let mut at_start = playhead(&session);
+    let mut at_start = playhead(&mut session);
     for command in &script.setup {
         session
             .dispatch(command)
             .unwrap_or_else(|e| panic!("{} の準備 {command:?}: {e}", script.name));
-        at_start = playhead(&session);
+        at_start = playhead(&mut session);
     }
     let start = json!(session.project());
     let revision = session.revision();
@@ -899,7 +943,7 @@ fn to_text(script: &Script) -> String {
                     "project": session.project(),
                     "revision": session.revision(),
                     "runtime": session.runtime(),
-                    "playhead": playhead(&session),
+                    "playhead": playhead(&mut session),
                     });
                     for (name, value) in refused_in(&session) {
                         done[name] = value;
@@ -1038,20 +1082,31 @@ fn driven_cases() -> String {
             position: Some(0.0),
         }
     };
+    // 手で上書きした値は、動かしている値に入らない。
+    let by_hand = Override {
+        track: project.tracks[1].id,
+        target: project
+            .envelope_target(2.into(), "track_mix/pan".parse().expect("target"))
+            .expect("target"),
+        launch: 1,
+    };
     let phases = [SlotPhase::Playing, SlotPhase::Queued, SlotPhase::Stopping];
     let rows: Vec<String> = [true, false]
         .into_iter()
-        .flat_map(|rolling| phases.map(|phase| (rolling, phase)))
-        .map(|(rolling, phase)| {
+        .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new())))
+        .chain([(true, SlotPhase::Playing, vec![by_hand])])
+        .map(|(rolling, phase, overrides)| {
             let playhead = Playhead {
                 rolling,
                 slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
+                overrides,
                 ..Playhead::of(project, session.runtime(), None)
             };
-            let driven: Vec<Value> = driven_values(project, playhead.sounding())
-                .iter()
-                .map(|own| json!({ "track": own.track, "target": own.target }))
-                .collect();
+            let driven: Vec<Value> =
+                driven_values(project, playhead.sounding(), &playhead.overrides)
+                    .iter()
+                    .map(|own| json!({ "track": own.track, "target": own.target }))
+                    .collect();
             format!("  {},\n", json!({ "playhead": playhead, "driven": driven }))
         })
         .collect();
