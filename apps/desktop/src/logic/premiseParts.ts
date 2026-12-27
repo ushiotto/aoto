@@ -64,9 +64,13 @@ const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean 
 };
 
 /** エンベロープの Command。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
-export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
-export const isLine = (command: SentCommand): command is LineCommand => "target" in command && "scene" in command;
-export const holdsLine = (command: LineCommand, between: Between) =>
+type LineCommand = Extract<SentCommand, { type: `envelope_${string}` }>;
+const isLine = (command: SentCommand): command is LineCommand => command.type.startsWith("envelope_");
+const holdsLine = (command: LineCommand, between: Between) =>
+  command.type === "envelope_resume"
+    ? command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined
+    : holdsPoints(command, between);
+const holdsPoints = (command: Exclude<LineCommand, { type: "envelope_resume" }>, between: Between) =>
   sameClip(command, between) &&
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   (command.type === "envelope_clear" ||
@@ -80,6 +84,21 @@ export const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {
   const sound = clipSoundOf(now, clipIn(now, at));
   return sound !== null && sound === clipSoundOf(seen, clipIn(seen, at));
 };
+
+/** ワープの操作。マーカーの場所も、もとのテンポも、見ていた音の中でだけ意味がある。 */
+type WarpCommand = Extract<
+  SentCommand,
+  { type: `clip_set_warp${string}` | "clip_scale_warp" | `warp_marker_${string}` }
+>;
+const isWarp = (command: SentCommand): command is WarpCommand => command.type.includes("warp");
+const holdsWarp = (command: WarpCommand, between: Between) =>
+  sameClip(command, between) && sameClipSound(command, between);
+
+/** エンベロープとワープの操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
+export type ApartCommand = LineCommand | WarpCommand;
+export const isApart = (command: SentCommand): command is ApartCommand => isLine(command) || isWarp(command);
+export const holdsApart = (command: ApartCommand, between: Between) =>
+  isLine(command) ? holdsLine(command, between) : holdsWarp(command, between);
 
 const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);

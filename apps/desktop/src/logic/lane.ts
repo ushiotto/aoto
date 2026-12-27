@@ -35,6 +35,11 @@ export function pointingAt(target: LaneTarget) {
       return target satisfies never;
   }
 }
+/** レーンの先の、部品の名前 (`data-map`) としての書き方。 */
+export const partOf = ({ at, target }: Pick<Lane, "at" | "target">) => ({
+  ...pointingAt(target),
+  track: { id: at.track },
+});
 export const laneKey = (target: LaneTarget): string => envelopeText(pointingAt(target));
 
 const envelopeOf = (clip: Clip, key: string) => clip.envelopes?.find(({ target }) => laneKey(target) === key);

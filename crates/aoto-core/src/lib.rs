@@ -20,6 +20,7 @@ mod mapping;
 mod midi;
 mod mixer;
 mod note_devices;
+mod overrides;
 mod parameters;
 mod project;
 mod routing;
@@ -73,6 +74,7 @@ pub use mapping::{
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
+pub use overrides::{Override, ResumeScope};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue,
     Range, Scaling, Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,

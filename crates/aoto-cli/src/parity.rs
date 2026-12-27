@@ -22,7 +22,7 @@ use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots,
     Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
-    LaunchQuantize, MixParam, ParamId, SatShape, ScaleRoot, ScaleType, Session,
+    LaunchQuantize, MixParam, ParamId, ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
 };
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
@@ -554,6 +554,14 @@ fn command_arguments(command: &Command) -> Vec<String> {
             scene,
             marker,
         } => ("warp-marker-remove", vec![s(track), s(scene), s(marker)]),
+        Command::EnvelopeResume { scope } => (
+            "envelope-resume",
+            match scope {
+                ResumeScope::All => vec![],
+                ResumeScope::Track { track } => vec![s(track)],
+                ResumeScope::Value { track, target } => vec![s(track), s(target)],
+            },
+        ),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -2553,6 +2561,21 @@ fn table() -> Vec<(Request, bool)> {
             to_scene: 1.into(),
         }),
         ok(Command::FollowSetSeed { seed: 7 }),
+        ok(Command::EnvelopeResume {
+            scope: ResumeScope::All,
+        }),
+        ok(Command::EnvelopeResume {
+            scope: ResumeScope::Track { track },
+        }),
+        ok(Command::EnvelopeResume {
+            scope: ResumeScope::Value {
+                track,
+                target: "track_mix/pan".parse().expect("target"),
+            },
+        }),
+        no(Command::EnvelopeResume {
+            scope: ResumeScope::Track { track: 99.into() },
+        }),
         no(Command::SceneLaunch { scene: 99.into() }),
         ok(Command::TransportStop),
         ok(Command::TransportToggle),

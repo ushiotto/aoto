@@ -33,6 +33,15 @@ export const CLIP_SHOTS: Shot[] = [
     seen: { ".dial .driven": 1, ".lane-plot": 1 },
   },
   {
+    name: "envelope-by-hand",
+    shows:
+      "エンベロープの動かしていた音量を、手で動かした (パンは、まだ線が動かしている): 上書きの印と、線に戻すボタン (値 1 つと、帯の端のすべて)",
+    script: "envelope_by_hand",
+    clicks: ["Bass シーン2 Reese A", "Bass の音量を下げる"],
+    lane: { target: "Bass 音量" },
+    seen: { ".mixer .by-hand": 1, ".transport .by-hand": 1, ".lane-tools .by-hand": 1 },
+  },
+  {
     name: "envelope-audio",
     shows: "オーディオクリップの、まだ線のない音量: つまみの値が点線で出ている。横は、波形ではなくクリップの拍",
     script: "demo",

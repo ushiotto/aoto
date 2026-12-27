@@ -2696,6 +2696,55 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "all"
+        }
+      }
+    },
+    "line": "aoto --live envelope-resume"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "track",
+          "track": {
+            "id": 7
+          }
+        }
+      }
+    },
+    "line": "aoto --live envelope-resume id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
+          },
+          "target": {
+            "type": "device_param",
+            "device": {
+              "id": 12
+            },
+            "param": "cutoff_hz"
+          }
+        }
+      }
+    },
+    "line": "aoto --live envelope-resume id:7 device_param/id:12/cutoff_hz"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "clip_set_warp",
         "track": {
           "id": 7
@@ -4997,6 +5046,61 @@
       "expected_revision": 12
     },
     "line": "aoto --live envelope-clear 1 2 send_level/3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "all"
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-resume --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "track",
+          "track": {
+            "id": 7
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-resume id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
+          },
+          "target": {
+            "type": "device_param",
+            "device": {
+              "id": 12
+            },
+            "param": "cutoff_hz"
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-resume id:7 device_param/id:12/cutoff_hz --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

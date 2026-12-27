@@ -36,4 +36,14 @@ export const ENVELOPE_EXAMPLES: Command[] = [
     point: 1,
   },
   { type: "envelope_clear", track: 1, scene: 2, target: { type: "send_level", to: 3 } },
+  { type: "envelope_resume", scope: { type: "all" } },
+  { type: "envelope_resume", scope: { type: "track", track: { id: 7 } } },
+  {
+    type: "envelope_resume",
+    scope: {
+      type: "value",
+      track: { id: 7 },
+      target: { type: "device_param", device: { id: 12 }, param: "cutoff_hz" },
+    },
+  },
 ];

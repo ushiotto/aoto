@@ -12,8 +12,8 @@ use crate::{
     DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
     FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize,
     MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
-    NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, SceneId, SceneRef, SongPosition,
-    TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, ResumeScope, SceneId, SceneRef,
+    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -734,6 +734,13 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         (track()).prop_map(|track| Command::TrackStopNow { track }),
         scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
+        prop_oneof![
+            Just(ResumeScope::All),
+            track().prop_map(|track| ResumeScope::Track { track }),
+            (track(), envelope_target())
+                .prop_map(|(track, (target, _))| ResumeScope::Value { track, target }),
+        ]
+        .prop_map(|scope| Command::EnvelopeResume { scope }),
         Just(Command::TransportStart),
         Just(Command::TransportStop),
         Just(Command::TransportToggle),

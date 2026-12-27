@@ -89,6 +89,9 @@ const keySurvey = (state: Script): Survey => ({
   },
 });
 
+/** 手で上書きした値を、エンベロープに戻すボタン。上書きがあるあいだだけ出る。 */
+export const byHandSurvey = (state: Script): Survey => partSurvey("by-hand", state, "track_mix/pan", "button.by-hand");
+
 export const laneSurveys = (state: Script): Survey[] => [
   partSurvey("envelope", state, "track_mix/pan", `.lane :is(${CONTROLS})`),
   partSurvey("envelope-choice", state, "/filter", ".lane-tools select"),
