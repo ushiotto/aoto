@@ -146,7 +146,7 @@ export const pickFileToSave = (current: string | null) =>
 export const pickAudioFile = () =>
   open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });
 
-/** ライブラリのフォルダを選んでもらう。やめたら null。 */
+/** フォルダ (ライブラリの置き場所、音を探すところ) を選んでもらう。やめたら null。 */
 export const pickFolder = () => open({ multiple: false, directory: true });
 
 /** 保存していない変更を捨ててよいか確かめる。 */

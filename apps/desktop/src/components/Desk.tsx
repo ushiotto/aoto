@@ -5,18 +5,20 @@ import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
 import type { View } from "../types";
 import { DrivenBy } from "./DrivenBy";
-import { TrackPanel } from "./TrackPanel";
 import { PianoRoll } from "./PianoRoll";
 import { SessionGrid } from "./SessionGrid";
+import { SidePanel } from "./SidePanel";
 
 interface Props {
   view: View;
   session: Session;
   meters: MeterFeed;
+  /** 音を探す欄を閉じる。 */
+  closeBrowser: () => void;
 }
 
-/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
-export function Desk({ view, session, meters }: Props) {
+/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
+export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
   const fold = useStripFold(opensBelow(project, selected));
@@ -49,23 +51,18 @@ export function Desk({ view, session, meters }: Props) {
             />
           </div>
         </div>
-        {chained && (
-          <TrackPanel
-            key={chained.id}
-            view={view}
-            face={session.face}
-            host={chained}
-            audio={session.audio.status}
-            assets={session.assets}
-            presets={session.presets}
-            meters={meters}
-            run={run}
-            grasp={grasp}
-            show={(face) => {
-              showChain(face === null ? null : chained.id, face ?? undefined);
-            }}
-          />
-        )}
+        <SidePanel
+          session={session}
+          view={view}
+          host={chained}
+          meters={meters}
+          run={run}
+          grasp={grasp}
+          closeBrowser={closeBrowser}
+          show={(face) => {
+            showChain(face === null ? null : (chained?.id ?? null), face ?? undefined);
+          }}
+        />
       </div>
     </DrivenBy>
   );

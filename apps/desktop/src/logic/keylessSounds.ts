@@ -44,5 +44,25 @@ export const SOUNDS = [
     "プロジェクトの音声ファイルの一覧を出す",
     "一覧を出すだけで、何も送らない (CLI では show の assets と asset_files)",
   ),
+  request(
+    "sounds_open",
+    "音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる)",
+    ["sound_search"],
+    "aoto --live sound-search [WORDS]",
+  ),
+  request(
+    "sound_folder_add",
+    "音を探すフォルダを足す (中身は読むだけ。調べるのは、別のボタン)",
+    ["sound_folder_add"],
+    "aoto --live sound-folder-add <FOLDER>",
+  ),
+  request(
+    "sound_folder_remove",
+    "音を探すフォルダから外す (中のファイルには触らない)",
+    ["sound_folder_remove"],
+    "aoto --live sound-folder-remove <FOLDER>",
+  ),
+  request("sound_scan", "音のフォルダを調べて、一覧を新しくする", ["sound_scan"], "aoto --live sound-scan"),
+  request("sound_retry", "音を、はじめから探し直す", ["sound_search"], "aoto --live sound-search [WORDS]"),
   screenOnly("sample_open", "サンプラーの音を選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
 ] as const;

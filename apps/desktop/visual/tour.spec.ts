@@ -118,7 +118,7 @@ for (const shot of SHOTS) {
       expect(await takeReceived(page)).toEqual([]);
     }
     if (shot.dialogs) {
-      const { presses, slot } = shot.dialogs;
+      const { presses, slot, types } = shot.dialogs;
       if (slot !== undefined) {
         await page.locator("main.session").focus();
         // はじめの 1 度は、左上のスロットを選ぶ。
@@ -129,6 +129,7 @@ for (const shot of SHOTS) {
         await expect(page.locator(".clip.selected")).toBeVisible();
       }
       for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
+      if (types !== undefined) await page.keyboard.insertText(types);
       const dialog = page.getByRole("alertdialog");
       if (shot.dialogs.shows === null) await expect(dialog).toHaveCount(0);
       else await expect(page.getByRole("alertdialog", { name: shot.dialogs.shows, exact: true })).toBeVisible();

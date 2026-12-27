@@ -16,7 +16,7 @@ export const expecting = (believed: Believed): Required<Expected> => ({
   expected_revision: believed.revision,
 });
 
-/** 文書の外の依頼 (アプリの設定、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
+/** 文書の外の依頼 (アプリの設定、音のフォルダ、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
 export type OutsideRequest = Extract<
   Request,
   {
@@ -28,6 +28,9 @@ export type OutsideRequest = Extract<
       | "take_list"
       | "preset_list"
       | "sound_folders"
+      | "sound_folder_add"
+      | "sound_folder_remove"
+      | "sound_scan"
       | "sound_search"
       | "sound_outline"
       | "job_status"

@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
@@ -9,10 +10,12 @@ interface Props {
   view: View;
   session: Session;
   meters: MeterFeed;
+  /** 音を探す欄を開くボタン。欄を閉じたら、ここへ戻る。 */
+  browserOpener: RefObject<HTMLButtonElement | null>;
 }
 
 /** 画面の下の端: モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
-export function Footer({ view, session, meters }: Props) {
+export function Footer({ view, session, meters, browserOpener }: Props) {
   const { sound: audio, takes } = session;
   return (
     <>
@@ -25,6 +28,8 @@ export function Footer({ view, session, meters }: Props) {
         preferences={session.preferences}
         showPreferences={audio.show}
         showShortcuts={session.showShortcuts}
+        browserOpener={browserOpener}
+        showBrowser={session.showBrowser}
         showRecovery={session.recoveries.open}
         showAssets={session.assets.show}
         cancelJob={session.cancelJob}

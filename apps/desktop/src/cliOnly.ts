@@ -7,8 +7,6 @@ import type { Command, Request } from "./types";
 const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元・収集) の画面は、GitHub の issue 129";
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
-/** 音のフォルダ。 */
-const SOUNDS = "音のフォルダと、音を探す画面は、これから (GitHub の issue 42 の R27-B2)";
 
 /** ワープを決め、マーカーを動かす画面は、GitHub の issue 46 の 2 つめ (R31-B)。 */
 const WARP_EDITOR = "ワープ (もとのテンポとマーカー) を決める画面は、GitHub の issue 46 の R31-B";
@@ -43,12 +41,9 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_purge: HOUSEKEEPING,
   asset_restore: HOUSEKEEPING,
   asset_collect: HOUSEKEEPING,
-  sound_folders: SOUNDS,
-  sound_folder_add: SOUNDS,
-  sound_folder_remove: SOUNDS,
-  sound_scan: SOUNDS,
-  sound_search: SOUNDS,
-  sound_outline: SOUNDS,
+  sound_folders:
+    "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
+  sound_outline: "見つけた音の波形と、取り込むボタンは、これから (GitHub の issue 42 の R27-B2)",
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
   midi_send:

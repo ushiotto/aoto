@@ -870,6 +870,103 @@ button:disabled {
   font-size: 12px;
 }
 
+/* 真ん中を省く文字: 頭が縮み、うしろはいつも見える。 */
+.cut {
+  min-width: 0;
+  display: flex;
+  white-space: pre;
+}
+
+.cut .fit {
+  white-space: pre;
+}
+
+.cut span + span {
+  flex: none;
+}
+
+.sound-folders {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 見るフォルダが多ければ、ここだけが縦にスクロールする。 */
+.sound-folders ul {
+  max-height: 96px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sound-folders li {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-folders li .cut {
+  min-width: 40%;
+  flex: 1;
+  font-weight: 700;
+}
+
+.sound-folders .sound-drop {
+  width: 22px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+}
+
+.sound-unread {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.sound-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.sound-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 高さは src/logic/sounds.ts の ROW_HEIGHT と同じ: 見えている行だけを描くので、高さが決まっていないと、並びがずれる。 */
+.sound-row {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.sound-name {
+  min-width: 0;
+  flex: 1;
+}
+
+.sound-name .cut:first-child {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sound-detail {
+  flex: none;
+}
+
 /* 当てられない理由。長ければ 4 行まで (すべては、ポインターを重ねると出る)。 */
 .preset-why {
   max-height: 52px;

@@ -11,6 +11,14 @@ export interface RowWindow {
   after: number;
 }
 
+/** 上から `top` だけ送った、高さ `room` の枠に見える行。どの行も高さ `height` で、`count` 行ある。行の数によらず、すぐ決まる。 */
+export function evenWindow(count: number, height: number, top: number, room: number): RowWindow {
+  const start = Math.max(0, Math.min(top, count * height - room));
+  const from = Math.max(0, Math.floor(start / height) - SPARE);
+  const to = Math.min(count, Math.ceil((start + room) / height) + SPARE);
+  return { from, to, before: from * height, after: (count - to) * height };
+}
+
 /** 上から `top` だけ送った、高さ `room` の枠に見える行。`heights` は、行ごとの高さ。 */
 export function windowOf(heights: readonly number[], top: number, room: number): RowWindow {
   const ends: number[] = [];

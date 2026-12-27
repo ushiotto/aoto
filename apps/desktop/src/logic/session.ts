@@ -9,6 +9,7 @@ import type {
   Request,
   View,
 } from "../types";
+import { changedBy, NOTHING_ASIDE, working, type Aside } from "./aside";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
 import { requestToCli } from "./cli";
@@ -17,9 +18,8 @@ import { corrected } from "./playhead";
 import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
 
 export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
-import { shelvedBy } from "./presets";
 import { recordingAfter, type Heard } from "./recording";
-import { isNewer, isOlderNotice, isSame, jobSeen, refreshed } from "./viewOrder";
+import { isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -31,7 +31,7 @@ export interface LastRun {
   dropped?: number;
 }
 
-export interface SessionState extends Dialogs, Picked {
+export interface SessionState extends Dialogs, Picked, Aside {
   view: View | null;
   /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
   moved: PlayheadChange | null;
@@ -46,8 +46,8 @@ export interface SessionState extends Dialogs, Picked {
   shortcuts: boolean;
   /** 音声ファイルの一覧を開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
   assetList: boolean;
-  /** 画面の外 (CLI) が、ライブラリを変えた回数。変わったら、開いているプリセットの一覧を読み直す。 */
-  shelved: number;
+  /** 音を探す欄を開いているか。画面だけの状態。右の欄と同じ場所に出るので、どちらか 1 つ。文書が替わっても、開いたまま。 */
+  browser: boolean;
   /** 録ったテイクの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま (テイクは、文書の外にある)。 */
   takeList: boolean;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
@@ -58,8 +58,6 @@ export interface SessionState extends Dialogs, Picked {
   told: ProtectionChange | null;
   /** 音声ファイルを中身まで確かめた、いちばん新しい結果 (いまの表示に当てはまるものだけ: src/logic/assetCheck.ts)。 */
   checked: Checked | null;
-  /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
-  job: Job | null;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -68,18 +66,18 @@ export const INITIAL_SESSION: SessionState = {
   last: { line: requestToCli({ op: "show" }) },
   waiting: null,
   ...NOTHING_PICKED,
+  ...NOTHING_ASIDE,
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
   assetList: false,
-  shelved: 0,
+  browser: false,
   takeList: false,
   heard: null,
   putAway: null,
   ...NO_DIALOGS,
   told: null,
   checked: null,
-  job: null,
 };
 
 /** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
@@ -93,9 +91,9 @@ export type AudioNotice =
 /** 録音が進んだ・終わったという知らせと、読んだ結果の片づけ。 */
 export type RecordingNotice = { kind: "recording"; change: RecordingChange } | { kind: "put_away"; take: string };
 
-/** 一覧の開け閉め: ショートカット、音声ファイル、テイク。 */
+/** 一覧の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄。 */
 export interface ListNotice {
-  kind: "shortcuts" | "assets" | "takes";
+  kind: "shortcuts" | "assets" | "takes" | "browser";
   open: boolean;
 }
 
@@ -112,7 +110,7 @@ export type SessionEvent =
   | ListNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
-  | { kind: "job"; job: Job | null }
+  | { kind: "job"; job: Job | null; scan: Job | null }
   | RecordingNotice
   | AudioNotice;
 
@@ -152,16 +150,6 @@ function checking(state: SessionState, request: Request | undefined, view: View)
       ? checkedAfter(state.checked, request)
       : stillChecked(found, view, state.view);
   return checked === state.checked ? state : { ...state, checked };
-}
-
-/**
- * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
- * 採る (古い表示からは採らない)。知らせ (`job_changed`) が届かなくても、出している仕事と、やめるボタンが合う。
- */
-function working(state: SessionState, view: View): SessionState {
-  if (state.view !== null && isNewer(state.view, view)) return state;
-  const job = jobSeen(state.job, view);
-  return job === state.job ? state : { ...state, job };
 }
 
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
@@ -213,7 +201,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, waiting: requestToCli(event.request) };
     case "external": {
       const last = { line: requestToCli(event.request), external: true };
-      const known = shelvedBy(state, event.request);
+      const known = changedBy(state, event.request);
       return checking(show(working(known, event.view), event.view, last), event.request, event.view);
     }
     case "samples":
@@ -227,8 +215,11 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       };
     case "selected":
     case "lifted":
-    case "chain":
       return { ...state, ...pick(state, event) };
+    case "chain":
+      return { ...state, ...pick(state, event), browser: event.host === null && state.browser };
+    case "browser":
+      return { ...state, browser: event.open, chain: event.open ? null : state.chain };
     case "shortcuts":
       return { ...state, shortcuts: event.open };
     case "assets":
@@ -245,7 +236,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
     case "job":
-      return { ...state, job: event.job };
+      return { ...state, job: event.job, scan: event.scan };
     case "audio": {
       const audio = seeStatus(state.audio, event.status);
       return audio === state.audio ? state : { ...state, audio };

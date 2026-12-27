@@ -92,7 +92,7 @@ export function isAsNewAs(told: Pick<ProtectionChange, "document" | "sequence">,
 }
 
 /** 出している仕事 `shown` を、届いた表示のとおりにする。どの表示にも、そのとき進んでいた仕事が入っている。 */
-export function jobSeen(shown: Job | null, { job }: View): Job | null {
+export function jobSeen(shown: Job | null, { job }: { job?: Job | undefined }): Job | null {
   // 終わった仕事のことを尋ねた答え。ほかに進んでいる仕事があるかは、言っていない。
   if (job?.state === "done") return shown?.id === job.id ? null : shown;
   return job ?? null;

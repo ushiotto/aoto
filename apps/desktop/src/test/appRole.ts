@@ -38,6 +38,7 @@ export const isRead = (request: Request) =>
   request.op === "audio_devices" ||
   request.op === "take_list" ||
   request.op === "preset_list" ||
+  request.op === "sound_search" ||
   request.op === "sample_outline";
 
 export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
@@ -75,6 +76,7 @@ export function answerTo(request: Request): Outcome {
   const answer = app.answering(request, app.current);
   if (isRefusal(answer)) return { ok: false, refusal: answer };
   // 調べるだけの依頼は、通し番号を進めない。
-  if (request.op === "asset_verify") return { ok: true, view: { ...app.current, ...answer } };
+  if (request.op === "asset_verify" || request.op === "sound_search")
+    return { ok: true, view: { ...app.current, ...answer } };
   return { ok: true, view: advance(answer) };
 }

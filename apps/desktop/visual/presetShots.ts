@@ -1,5 +1,6 @@
-// プリセットの欄と、ライブラリのフォルダを撮る状態。台本は visual/scripts/dialogs.ts (crates/aoto-harness/tests/gui_dialogs/presets.rs)。
+// 利用者のディスクにあるものの欄 (プリセット、ライブラリのフォルダ、音を探す欄は soundShots.ts) を撮る状態。台本は visual/scripts/dialogs.ts (crates/aoto-harness/tests/gui_dialogs/presets.rs)。
 import type { Shot } from "./shots";
+import { SOUND_SHOTS } from "./soundShots";
 
 const CHAIN = ["Bass のデバイスチェーン", "Bass のチェーンのプリセット"];
 const at = (
@@ -9,6 +10,7 @@ const at = (
 ): Pick<Shot, "script" | "dialogs"> => ({ script: "demo", dialogs: { script, presses, shows } });
 
 export const PRESET_SHOTS: Shot[] = [
+  ...SOUND_SHOTS,
   {
     name: "presets-chain",
     shows: "チェーンのプリセット: aoto のものを当てたところ。続けて別のものを押せる",

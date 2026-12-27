@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { Session } from "../hooks/useSession";
 import { useMeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
@@ -14,23 +15,32 @@ interface Props {
 }
 
 /**
- * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーン)、モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき)、下の帯。その上に重ねて、ダイアログ
+ * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーンか、音を探す欄)、モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき)、下の帯。その上に重ねて、ダイアログ
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
   const { run, runFile } = session;
   const meters = useMeterFeed();
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} />
         <Transport view={view} run={run} />
 
-        <Desk view={view} session={session} meters={meters} />
+        <Desk
+          view={view}
+          session={session}
+          meters={meters}
+          closeBrowser={() => {
+            opener.current?.focus();
+            session.showBrowser(false);
+          }}
+        />
 
         {session.preferences && <PrefsPane view={view} session={session} />}
 
-        <Footer view={view} session={session} meters={meters} />
+        <Footer view={view} session={session} meters={meters} browserOpener={opener} />
       </div>
       <Overlays session={session} />
     </>

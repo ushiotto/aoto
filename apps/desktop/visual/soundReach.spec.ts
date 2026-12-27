@@ -1,0 +1,78 @@
+// 最小の窓で、100,000 個の一覧の行の高さが変わらず、終わりまでキーで送れて、そこまで読めること。
+import { expect, test } from "@playwright/test";
+import { PAGE, ROW_HEIGHT } from "../src/logic/sounds";
+import { open } from "./app";
+import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
+import { DIALOG_SCRIPTS } from "./scripts/dialogs";
+import { SCRIPTS } from "./scripts/index";
+
+const MANY = 100_000;
+
+test("the end of a hundred thousand rows is in reach of the keyboard, and is read", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "sounds" });
+  // 台本のはじめの答えを、`MANY` 個の音の、`PAGE` 個ずつのページにする。
+  await page.evaluate(
+    ({ matched, size }) => {
+      const stage = window.aotoStage;
+      const step = stage?.documentSteps[0];
+      if (stage === undefined || step === undefined || !("view" in step)) throw new Error("台本が違います");
+      const { sounds } = step.view;
+      const [sound] = sounds?.page?.sounds ?? [];
+      if (sounds === undefined || sound === undefined) throw new Error("台本に音がありません");
+      stage.documentSteps = Array.from({ length: matched / size }, (_, at) => {
+        const rows = Array.from({ length: size }, (__, row) => ({
+          ...sound,
+          path: `${sound.folder}/${String(at * size + row + 1)}.wav`,
+        }));
+        const next = at * size + size < matched ? { next: `cursor-${String(at + 1)}` } : {};
+        return {
+          request: { op: "sound_search", limit: size, ...(at > 0 && { after: `cursor-${String(at)}` }) },
+          view: { ...step.view, sounds: { ...sounds, page: { sounds: rows, matched, ...next } } },
+        };
+      });
+    },
+    { matched: MANY, size: PAGE },
+  );
+  await page.getByRole("button", { name: "音を探す", exact: true }).click();
+  const list = page.getByRole("region", { name: "見つけた音", exact: true });
+  const rows = list.locator(".sound-row");
+  await expect(rows.first()).toBeVisible();
+  expect(await list.evaluate(({ scrollHeight }) => scrollHeight)).toBe(MANY * ROW_HEIGHT);
+  expect((await rows.first().boundingBox())?.height).toBe(ROW_HEIGHT);
+
+  // 探す欄から Tab で一覧へ移り、キーで終わりまで送る。
+  await expect(page.getByRole("textbox", { name: "音を名前とフォルダで探す" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(list).toBeFocused();
+  await page.keyboard.press("End");
+  // 一覧の高さには端数があるので、最後の行の端の 1 px は、欠けて数えられることがある。
+  const last = rows.last();
+  await expect(last).toContainText(`${String(MANY)}.wav`, { timeout: 45_000 });
+  await expect(last).toHaveAttribute("aria-posinset", String(MANY));
+  await expect(last).toBeInViewport({ ratio: 0.95 });
+  expect(await rows.count()).toBeLessThan(40);
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});
+
+test("the bar keeps every mark and button in reach when it has all of them at once", async ({ page }, testInfo) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "map_sampler_missing", lenient: true });
+  const { recovery } = DIALOG_SCRIPTS.recovery.start;
+  const { scan } = DIALOG_SCRIPTS.sounds_scanning.start;
+  await page.evaluate(
+    (more) => {
+      if (window.aotoStage !== undefined) Object.assign(window.aotoStage.view, more);
+    },
+    { recovery, scan, path: `/Users/demo/Music/${"a very long folder name/".repeat(8)}song.aoto` },
+  );
+  // 保存の答えで、画面がいまの状態を読む。下の帯に、長い場所の入った CLI の行が出る。
+  await page.getByRole("button", { name: "Save As", exact: true }).click();
+  const later = page.getByRole("button", { name: "あとで", exact: true });
+  if (await later.isVisible()) await later.click();
+  const bar = page.getByRole("contentinfo");
+  await expect(bar.locator(".recovery-mark")).toHaveCount(2);
+  await expect(bar.getByRole("button")).toHaveCount(6);
+  for (const control of await bar.getByRole("button").all()) await expect(control).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("bar.png") });
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});
