@@ -1,0 +1,167 @@
+//! 音が 100,000 個あるときの、索引の大きさと、開く・探すのに使うメモリ。調べるときに読むバイト数と使うメモリは、
+//! ほんもののファイルで見る。
+//!
+//! 時間は、検査せずに書き出す (`cargo test --release -p aoto-file --test sounds_size -- --nocapture`)。ほんもののファイルの数は、
+//! 環境変数 `AOTO_SOUND_FILES` で変えられる。確保された量は、このテストのプロセス全体のもの (`cap`)。だから、このファイルの
+//! テストは 1 つだけ。
+
+#![cfg(test)]
+
+use std::alloc::System;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+use std::time::Instant;
+
+use aoto_file::assets::Task;
+use aoto_file::sounds::{IndexState, Query, SoundHome};
+use aoto_file::{Disk, Progress, LOCK_WAIT};
+use cap::Cap;
+use sha2::{Digest as _, Sha256};
+
+#[global_allocator]
+static HEAP: Cap<System> = Cap::new(System, usize::MAX);
+
+const ENTRIES: usize = 100_000;
+const MIB: usize = 1024 * 1024;
+
+/// ありそうな長さの場所。名前の順に並ぶ。
+fn place(number: usize) -> String {
+    let word = ["Kick", "Snare", "Hat", "Pad"][number % 4];
+    format!(
+        "Vendor {:02}/Pack of drums and synths {:03}/One shots/A{number:06} {word} 124 bpm Cmin.wav",
+        number % 40,
+        number % 900,
+    )
+}
+
+/// aoto が書くのと同じ形の索引を、1 行ずつ書く。返すのは、その長さ。
+fn write_index(path: &Path, folder: &Path) -> usize {
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path).expect("index"));
+    let mut hasher = Sha256::new();
+    let mut length = 0;
+    let mut put = |line: &str| {
+        hasher.update(line);
+        length += line.len();
+        file.write_all(line.as_bytes()).expect("write");
+    };
+    put("{\"format\":\"aoto-sound-index\",\"version\":1}\n");
+    for number in 0..ENTRIES {
+        let time = 1_700_000_000 + number;
+        put(&format!(
+            "{{\"f\":0,\"p\":\"{}\",\"m\":{{\"inode\":{},\"bytes\":{},\"modified\":[{time},123456789],\
+             \"changed\":[{time},987654321]}},\"s\":{{\"Ok\":{{\"c\":2,\"r\":44100,\"n\":{}}}}}}}\n",
+            place(number),
+            90_000_000 + number,
+            200_044 + number * 4,
+            50_000 + number,
+        ));
+    }
+    put(&format!(
+        "{{\"folders\":[{{\"path\":{:?},\"tally\":{{}}}}]}}\n",
+        folder.to_string_lossy()
+    ));
+    let mut seal = String::new();
+    for byte in hasher.finalize() {
+        write!(seal, "{byte:02x}").expect("text");
+    }
+    let seal = format!("{{\"sha256\":\"{seal}\"}}\n");
+    file.write_all(seal.as_bytes()).expect("write");
+    file.flush().expect("write");
+    length + seal.len()
+}
+
+/// `frames` フレームの、16 bit・モノラルの WAV。
+fn wav(frames: u32) -> Vec<u8> {
+    let size = frames * 2;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(48_000_u32.to_le_bytes());
+    wav.extend(96_000_u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend(size.to_le_bytes());
+    wav.resize(44 + size as usize, 1);
+    wav
+}
+
+#[test]
+fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
+    let dir = std::env::temp_dir().join(format!("aoto-sounds-size-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("app")).expect("dir");
+    let dir = std::fs::canonicalize(&dir).expect("real");
+    let folder = dir.join("Samples");
+    std::fs::create_dir(&folder).expect("dir");
+    let progress = Progress::default();
+    let task = Task {
+        files: &Disk,
+        wait: LOCK_WAIT,
+        progress: &progress,
+    };
+    let home = SoundHome::at(&dir.join("app"));
+    home.add(&task, &folder).expect("add");
+
+    // 開く。
+    let size = write_index(&dir.join("app/sounds.index"), &folder);
+    let before = HEAP.allocated();
+    let started = Instant::now();
+    let overview = home.overview().expect("overview");
+    let opening = started.elapsed();
+    assert_eq!(overview.index, IndexState::Ready(ENTRIES));
+    let (held, peak) = (HEAP.allocated() - before, HEAP.max_allocated() - before);
+    println!("index {size} bytes, opened in {opening:?}, holds {held} bytes, peak {peak} bytes");
+    assert!(size < 32 * MIB, "{size}");
+    assert!(held < 48 * MIB, "{held}");
+    assert!(peak < 80 * MIB, "{peak}");
+
+    // 探す。索引は、もう開いてある。
+    let page = |words: &str, after: Option<String>| {
+        let query = Query {
+            words: words.to_owned(),
+            after,
+            ..Query::default()
+        };
+        let started = Instant::now();
+        let page = home.search(&query, &progress).expect("search").0;
+        println!("page of {words:?}: {:?}", started.elapsed());
+        page
+    };
+    let all = page("", None);
+    assert_eq!((all.matched, all.sounds.len()), (ENTRIES, 100));
+    let next = page("", all.next);
+    assert!(next.sounds[0].path.ends_with(place(100)));
+    assert_eq!(page("vendor kick 124 CMIN", None).matched, ENTRIES / 4);
+    assert_eq!(page("no such sound", None).matched, 0);
+    assert!(HEAP.allocated() - before < held + MIB, "探しても、増えない");
+    drop(home);
+
+    // 調べる。
+    let files = std::env::var("AOTO_SOUND_FILES").map_or(2_000, |it| it.parse().expect("a number"));
+    for number in 0..files {
+        let at = folder.join(place(number));
+        std::fs::create_dir_all(at.parent().expect("a folder")).expect("dir");
+        std::fs::write(at, wav(2_000)).expect("wav");
+    }
+    std::fs::remove_file(dir.join("app/sounds.index")).expect("remove");
+    let home = SoundHome::at(&dir.join("app"));
+    let before = HEAP.allocated();
+    for expected in [files as u64, 0] {
+        let progress = Progress::default();
+        let task = Task {
+            files: &Disk,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let started = Instant::now();
+        assert_eq!(home.scan(&task).expect("scan").0, expected);
+        let (read, _) = progress.bytes();
+        println!(
+            "scan that opened {expected}: {:?}, read {read} bytes, peak {} bytes",
+            started.elapsed(),
+            HEAP.max_allocated().saturating_sub(before),
+        );
+        assert!(read <= expected * 128, "音 1 つに {read} バイトを読んだ");
+    }
+    std::fs::remove_dir_all(&dir).expect("clean");
+}

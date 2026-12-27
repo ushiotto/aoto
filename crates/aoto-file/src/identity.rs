@@ -51,6 +51,11 @@ impl Stamp {
         self.file
     }
 
+    /// 更新時刻と、状態の変更時刻 (秒とナノ秒)。
+    pub(crate) fn times(&self) -> [(i64, i64); 2] {
+        [self.modified, self.changed]
+    }
+
     /// 同じファイルで、中身も書き換えられていないか。名前を付け替えただけの違い (状態の変更時刻) は見ない。
     pub(crate) fn is_untouched_since(&self, before: &Self) -> bool {
         (self.file, self.bytes, self.modified) == (before.file, before.bytes, before.modified)

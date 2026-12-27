@@ -514,6 +514,7 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
     let filled = desk.run(&Request::AssetImport {
         path: wav,
         slot: Some(slot),
+        seen: None,
         expected: ANY,
     });
     let view = desk.deliver();
@@ -741,6 +742,7 @@ fn publishing_waits_for_another_job_and_then_goes_on_by_itself() {
     desk.run(&Request::AssetImport {
         path: wav,
         slot: None,
+        seen: None,
         expected: ANY,
     });
     desk.end(TakeEnd::Asked);
@@ -841,6 +843,7 @@ fn a_clip_moved_around_a_recording_is_never_replaced_and_never_costs_the_take() 
                     track: track.into(),
                     scene: 2.into(),
                 }),
+                seen: None,
                 expected: ANY,
             });
             desk.work().expect("the neighbour");
@@ -1152,6 +1155,7 @@ fn nothing_is_started_once_the_app_is_leaving() {
     desk.run(&Request::AssetImport {
         path: wav,
         slot: None,
+        seen: None,
         expected: ANY,
     });
     desk.end(TakeEnd::Asked);

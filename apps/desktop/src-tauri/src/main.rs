@@ -39,7 +39,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, LibraryHome, ProtectionWatch};
+use aoto_app::{App, LibraryHome, ProtectionWatch, SoundHome};
 use aoto_core::Session;
 use aoto_ipc::{
     AudioStatus, ExternalChange, JobChange, Meters, PlayheadChange, Protection, Recording,
@@ -67,7 +67,7 @@ struct AppState {
     /// 設定ファイルに書いているあいだ持つ錠。書く順番を決めるだけのもの (`app` も `audio` も、持ったまま書かない)。
     saving: Mutex<()>,
     /// 進んでいる仕事を、どこからの、どの依頼が始めたか。`app` を持ったまま書くので、仕事が終わるより先に入っている。
-    started: Mutex<Option<jobs::Started>>,
+    started: Mutex<Vec<jobs::Started>>,
 }
 
 impl AppState {
@@ -94,7 +94,7 @@ impl AppState {
             deck,
             hand: deck::Hand::default(),
             saving: Mutex::new(()),
-            started: Mutex::new(None),
+            started: Mutex::new(Vec::new()),
         }
     }
 
@@ -433,9 +433,14 @@ fn keep_ticking(handle: tauri::AppHandle) {
         let mut recordings = jobs::Feed::default();
         loop {
             std::thread::sleep(TICK_INTERVAL);
-            let job = handle.state::<AppState>().app().job();
-            if let Err(e) = feed.tell(job.clone(), job.is_some(), |job| {
-                handle.emit(jobs::JOB_CHANGED, JobChange { job })
+            let now = {
+                let state = handle.state::<AppState>();
+                let app = state.app();
+                (app.job(), app.scan())
+            };
+            let running = now.0.is_some() || now.1.is_some();
+            if let Err(e) = feed.tell(now, running, |(job, scan)| {
+                handle.emit(jobs::JOB_CHANGED, JobChange { job, scan })
             }) {
                 report(format_args!("could not notify the window: {e}"));
             }
@@ -566,6 +571,10 @@ fn main() -> ExitCode {
                 std::env::var_os("AOTO_LIBRARY"),
                 std::env::var_os("HOME"),
             ));
+            let (state, scans) = state.with_sounds(SoundHome::from_env(
+                std::env::var_os("AOTO_SOUNDS"),
+                std::env::var_os("HOME"),
+            ));
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();
@@ -574,6 +583,7 @@ fn main() -> ExitCode {
                 .connect(inputs.map(|inputs| Box::new(inputs) as Box<dyn midi::Backend>));
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
+            jobs::keep_scanning(handle.clone(), scans);
             jobs::keep_loading(handle.clone(), loads);
             recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);

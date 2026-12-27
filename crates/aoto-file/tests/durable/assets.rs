@@ -49,7 +49,7 @@ fn task<F>(files: F, progress: &Progress) -> Task<'_, F> {
 fn import(files: &impl Files, folder: &AssetFolder, path: &Path) -> Result<AssetSource, FileError> {
     let progress = Progress::default();
     let (source, ready) =
-        assets::prepare_import(task(files, &progress), folder, Held::default(), path)?;
+        assets::prepare_import(task(files, &progress), folder, Held::default(), path, None)?;
     ready.commit(folder)?;
     Ok(source)
 }

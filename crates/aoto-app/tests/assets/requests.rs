@@ -62,6 +62,7 @@ fn a_refused_import_changes_neither_the_project_nor_the_disk() {
         Request::AssetImport {
             path: workspace.at("kick.wav"),
             slot: None,
+            seen: None,
             expected: stale,
         },
     ];
