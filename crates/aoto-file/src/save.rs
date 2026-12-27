@@ -229,8 +229,8 @@ pub struct Place {
 /// 保存先にあったファイルの、中身の指紋と、読んだときの見た目。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Seen {
-    identity: Identity,
-    stamp: Stamp,
+    pub(crate) identity: Identity,
+    pub(crate) stamp: Stamp,
 }
 
 impl Place {
@@ -717,6 +717,22 @@ pub(crate) fn replace(
     bytes: &[u8],
     target: Target,
 ) -> Result<Identity, FileError> {
+    replace_when(files, lock, place, bytes, target, || Ok(()))
+}
+
+/// [`replace`] と同じ。書き終えて、名前を付け替える直前に `moment` を呼び、断られたら、書きかけを消してやめる。
+///
+/// # Errors
+///
+/// [`replace`] と同じ。`moment` が断ったとき。
+pub(crate) fn replace_when<E: From<FileError>>(
+    files: &(impl Files + ?Sized),
+    lock: &WriteLock,
+    place: &Place,
+    bytes: &[u8],
+    target: Target,
+    moment: impl FnOnce() -> Result<(), E>,
+) -> Result<Identity, E> {
     let io = || FileError::io(&place.path);
     let writing = Identity::of(bytes);
     let progress = Progress::default();
@@ -757,9 +773,13 @@ pub(crate) fn replace(
         Ok(sealed) => sealed,
         Err(error) => {
             saving.discard(&draft);
-            return Err(io()(error));
+            return Err(io()(error).into());
         }
     };
+    if let Err(refused) = moment() {
+        saving.discard(&sealed);
+        return Err(refused);
+    }
     match seen {
         None => saving.place_new(&sealed)?,
         Some(seen) => saving.exchange(&draft, &sealed, seen, writing)?,

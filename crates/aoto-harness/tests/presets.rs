@@ -215,6 +215,7 @@ fn a_sampler_preset_sounds_the_same_in_another_project() {
         &Request::AssetImport {
             path: path.clone(),
             slot: None,
+            seen: None,
             expected: Expected::NOTHING,
         },
     );

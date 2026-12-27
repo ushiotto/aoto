@@ -6,12 +6,18 @@
 //!
 //! サンプラーの音の読み込み ([`Load`]) も同じ形だが、別のスレッドで進める ([`keep_loading`]): 長い取り込みの後ろに並ばず、
 //! 取り込みを待たせもしない。
+//!
+//! 利用者の音のフォルダを見る仕事 ([`Scan`]) も、別のスレッドで進める ([`keep_scanning`]): 答えないディスクで止まっても、止まるのは
+//! そのスレッドだけで、保存も取り込みも進む。アプリを終えるときも、待たない ([`AppState::jobs_settle`] は数えない)。
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, LibraryHome, Load, SampleLoader, Work, Worker, SAMPLE_BUDGET_BYTES};
+use aoto_app::{
+    App, LibraryHome, Load, Order, SampleLoader, Scan, Scanner, SoundHome, Work, Worker,
+    SAMPLE_BUDGET_BYTES,
+};
 use aoto_ipc::{JobEnd, JobId, Request, View};
 use tauri::{Emitter, Manager};
 
@@ -64,6 +70,14 @@ impl Worker for Channel {
     }
 }
 
+struct Scans(Sender<Scan>);
+
+impl Scanner for Scans {
+    fn start(&mut self, scan: Scan) -> Result<(), String> {
+        self.0.send(scan).map_err(|error| error.to_string())
+    }
+}
+
 struct Loads(Sender<Load>);
 
 impl SampleLoader for Loads {
@@ -94,6 +108,17 @@ impl AppState {
         Self { app, ..self }
     }
 
+    /// 音のフォルダを使えるようにし、それを見る仕事を、このあと [`keep_scanning`] が進めるようにする。
+    pub fn with_sounds(self, home: Result<SoundHome, String>) -> (Self, Receiver<Scan>) {
+        let (scans, received) = std::sync::mpsc::channel();
+        let app: App = self
+            .app
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let app = Mutex::new(app.with_sounds(home).with_scanner(Scans(scans)));
+        (Self { app, ..self }, received)
+    }
+
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
     pub fn load_through(&self, load: Load) -> Result<View, aoto_app::Error> {
         let loaded = load.run();
@@ -114,7 +139,8 @@ impl AppState {
     /// 依頼 `request` が仕事を始めていたら、誰が始めたかを覚える。`app` の錠を持ったまま呼ぶ。
     pub fn job_started(&self, view: &View, request: &Request, from: From) {
         if let Some(job) = view.started {
-            *self.started.lock().unwrap_or_else(PoisonError::into_inner) = Some(Started {
+            let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+            started.push(Started {
                 job,
                 request: request.clone(),
                 from,
@@ -126,6 +152,18 @@ impl AppState {
     pub fn work_through(&self, work: Work) -> Told {
         let id = work.job();
         let finished = work.run();
+        self.conclude(id, finished)
+    }
+
+    /// 音のフォルダを 1 度見て、結果を伝える。
+    pub fn scan_through(&self, scan: Scan) -> Told {
+        let id = scan.job();
+        let scanned = scan.run();
+        self.conclude(id, scanned)
+    }
+
+    /// 終わった仕事 `id` をアプリに渡し、画面に知らせることを決める。
+    fn conclude<'r>(&self, id: JobId, finished: impl Into<Order<'r>>) -> Told {
         // 誰が始めたかは、錠を放す前に取る: 放したとたんに次の仕事が始まって、[`AppState::job_started`] が上書きしうる
         // (この仕事を待っている画面に、終わりが届かなくなる)。
         let (result, started) = {
@@ -139,7 +177,8 @@ impl AppState {
             });
             let result = app.execute(finished);
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
-            (result, started.take_if(|started| started.job == id).or(own))
+            let at = started.iter().position(|started| started.job == id);
+            (result, at.map(|at| started.remove(at)).or(own))
         };
         let Some(Started { request, from, .. }) = started else {
             return Told::Nothing;
@@ -182,17 +221,30 @@ impl AppState {
 pub fn keep_working(handle: tauri::AppHandle, works: Receiver<Work>) {
     std::thread::spawn(move || {
         for work in works {
-            match handle.state::<AppState>().work_through(work) {
-                Told::Ended(end) => {
-                    if let Err(e) = handle.emit(JOB_ENDED, end) {
-                        report(format_args!("could not notify the window: {e}"));
-                    }
-                }
-                Told::External(view, request) => notify_window(&handle, *view, request),
-                Told::Nothing => {}
-            }
+            tell(&handle, handle.state::<AppState>().work_through(work));
         }
     });
+}
+
+/// 音のフォルダを見るスレッドを起こす。アプリが終わるまで、来た仕事を 1 つずつ終わらせ、結果を画面に知らせる。
+pub fn keep_scanning(handle: tauri::AppHandle, scans: Receiver<Scan>) {
+    std::thread::spawn(move || {
+        for scan in scans {
+            tell(&handle, handle.state::<AppState>().scan_through(scan));
+        }
+    });
+}
+
+fn tell(handle: &tauri::AppHandle, told: Told) {
+    match told {
+        Told::Ended(end) => {
+            if let Err(e) = handle.emit(JOB_ENDED, end) {
+                report(format_args!("could not notify the window: {e}"));
+            }
+        }
+        Told::External(view, request) => notify_window(handle, *view, request),
+        Told::Nothing => {}
+    }
 }
 
 /// 音を読むスレッドを起こす。アプリが終わるまで、頼まれた音を 1 つずつ読み、鳴らせるようになった (読めなかった) ことを

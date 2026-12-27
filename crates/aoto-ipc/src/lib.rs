@@ -40,6 +40,7 @@ mod presets;
 mod recorded;
 mod recording;
 mod server;
+mod sounds;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 
@@ -80,6 +81,10 @@ pub use recording::{
     TakeList, TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
+pub use sounds::{
+    SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
+    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip,
+};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -200,11 +205,17 @@ pub enum Request {
     /// `slot` があれば、足した音声ファイルを鳴らすクリップを、その空のスロットに置く (`clip_set_audio`)。参照とクリップは 1 つの
     /// 編集で、Undo 1 回で両方が戻る。スロットがオーディオトラックの空のものでなければ、写す前に断る。写しているあいだに、
     /// ほかのクリップが入った・スロットがなくなったら、そこでやめる (何も足さず、入っているクリップに触らない)。
+    ///
+    /// `seen` があれば、`path` は `sound_search` で見つけた音で、これはそのしるし ([`SoundEntry::seen`]): いまもそのファイルのときだけ
+    /// 取り込む。なくなった・書き換えられたなら、そう言って断る。
     AssetImport {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         slot: Option<SlotRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        seen: Option<SoundSeen>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -438,6 +449,44 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// 音を探すフォルダと、索引の状態を並べる ([`View::sounds`])。フォルダは見ない (最後に調べたときのことを言う)。何も変えない。
+    SoundFolders,
+    /// 音を探すフォルダを足す。フォルダの中は読むだけで、何も変えない。足しただけでは、調べない (`sound_scan`)。
+    /// もうあるもの・ほかのフォルダと入れ子になるものは断る。
+    SoundFolderAdd {
+        path: PathBuf,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 音を探すフォルダから外す。フォルダの中のものには触らない。
+    SoundFolderRemove {
+        path: PathBuf,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 音のフォルダをすべて調べて、索引を作り直す。前と見た目の同じファイルは、開かない。
+    ///
+    /// 長くかかりうるので、起動中のアプリでは、ほかの仕事と並んで進む、それ専用の仕事になる ([`View::scan`])。1 度に 1 つ。
+    /// やめた・失敗したときは、前の索引が残る。文書にも音声ファイルにも触らないので、文書が替わっても続く。
+    SoundScan {
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 索引から音を探す ([`SoundReport::page`])。フォルダは見ないので、答えないディスクがあっても止まらない。何も変えない。
+    ///
+    /// 続きは、前のページの [`SoundPage::next`] を `after` に書いて、同じ探し方で頼む。そのあいだに索引・フォルダ・探し方の
+    /// どれかが変わっていたら断る ([`Failure::Stale`])。飛ばしたりくり返したりしたページは、返さない。
+    SoundSearch {
+        #[serde(flatten)]
+        query: SoundQuery,
+        /// 1 ページの数。省くと 100。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        after: Option<SoundCursor>,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -586,13 +635,19 @@ impl Request {
             | Self::Meters
             | Self::TakeStatus { .. }
             | Self::MidiStatus => RequestClass::Read,
-            Self::AssetVerify | Self::AssetUnused | Self::TakeList | Self::PresetList => {
-                RequestClass::Check
-            }
+            Self::AssetVerify
+            | Self::AssetUnused
+            | Self::TakeList
+            | Self::PresetList
+            | Self::SoundFolders
+            | Self::SoundSearch { .. } => RequestClass::Check,
             Self::PresetSave { .. }
             | Self::PresetRename { .. }
             | Self::PresetDelete { .. }
-            | Self::LibrarySet { .. } => RequestClass::Library,
+            | Self::LibrarySet { .. }
+            | Self::SoundFolderAdd { .. }
+            | Self::SoundFolderRemove { .. }
+            | Self::SoundScan { .. } => RequestClass::Library,
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }
@@ -810,6 +865,12 @@ pub struct AssetAnswer {
     /// プリセットの依頼の答え ([`View::presets`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presets: Option<Box<PresetReport>>,
+    /// 音のフォルダの依頼の答え ([`View::sounds`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<Box<SoundReport>>,
+    /// 進んでいる、音のフォルダの仕事 ([`View::scan`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<Job>,
 }
 
 impl Answer {
@@ -818,6 +879,8 @@ impl Answer {
     #[must_use]
     pub fn of_finished_job(mut self) -> Self {
         self.job = None;
+        // 並んで進んでいるものは、残す。
+        self.files.scan.take_if(|scan| scan.state == JobState::Done);
         let now = ResultOf {
             document: self.document,
             path: self
@@ -846,6 +909,8 @@ impl From<&View> for AssetAnswer {
             take: view.take.clone(),
             takes: view.takes.clone(),
             presets: view.presets.clone(),
+            sounds: view.sounds.clone(),
+            scan: view.scan.clone(),
         }
     }
 }
@@ -1343,7 +1408,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1728,6 +1793,15 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub presets: Option<Box<PresetReport>>,
+    /// 音のフォルダの依頼 (`sound_*`) の答え。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sounds: Option<Box<SoundReport>>,
+    /// 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`)。`job` とは別に、並んで進む: これが進んでいても、
+    /// ほかの仕事は断られない。`job_cancel` には、いつもこの `id` を書く。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scan: Option<Job>,
 }
 
 /// アセット 1 つの、ディスクでの状態。

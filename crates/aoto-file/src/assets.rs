@@ -41,7 +41,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
-use std::io::{BufReader, Read as _};
+use std::io::{BufReader, ErrorKind, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -54,6 +54,7 @@ use crate::progress::{Metered, Part, Progress};
 use crate::quarantine::{self, Entry, Quarantined, Verified};
 use crate::removal::{self, Cleared, Expired};
 use crate::save::{is_temporary_of, lock, Notes, Place, WriteLock};
+use crate::sounds::Token;
 use crate::takes::Sound;
 use crate::temporary::{Draft, Own, Sealed};
 use crate::{moves, Disk, FileError, Files};
@@ -73,6 +74,15 @@ pub enum AssetError {
     /// チャンネル数・レート・長さが範囲の外。
     #[error("{}: {problem}", path.display())]
     OutOfRange { path: PathBuf, problem: String },
+    /// 索引で見つけた音 ([`crate::sounds::Token`]) が、もうそこにない。
+    #[error("{}: this sound is no longer there (it was moved, renamed or deleted after the folder was scanned, or its volume is gone). Nothing was imported. Scan the folders again (`aoto sound-scan`)", path.display())]
+    SoundGone { path: PathBuf },
+    /// 索引で見つけた音の場所に、いまは別のものがある。
+    #[error("{}: this is not the sound that was listed: the file was changed or replaced after the folder was scanned. Nothing was imported. Scan the folders again (`aoto sound-scan`) and look at it before you import it", path.display())]
+    SoundChanged { path: PathBuf },
+    /// 索引で見つけた音の中身が、手元にない (iCloud など)。
+    #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. Nothing was imported. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
+    SoundNotDownloaded { path: PathBuf },
     #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
     /// 探しているアセットの中身ではない。
@@ -608,15 +618,50 @@ impl Drop for Exclusive<'_> {
 }
 
 /// WAV のヘッダーから読んだこと。
-#[derive(PartialEq, Eq)]
-struct Facts {
-    channels: u16,
-    sample_rate: u32,
-    frames: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Facts {
+    pub(crate) channels: u16,
+    pub(crate) sample_rate: u32,
+    pub(crate) frames: u64,
+}
+
+/// 長さ `length` の `input` が、取り込めるファイルか。断る理由は、取り込み ([`prepare_import`]) と同じ。
+pub(crate) fn examine(
+    input: impl Read + Seek,
+    path: &Path,
+    length: u64,
+) -> Result<Facts, FileError> {
+    if length > MAX_ASSET_BYTES {
+        return Err(AssetError::TooLarge {
+            path: path.to_owned(),
+            bytes: length,
+        }
+        .into());
+    }
+    let facts = inspect(input, path)?;
+    source(path, facts, Identity::from_digest(length, [0; 32]))?;
+    Ok(facts)
+}
+
+/// `path` のファイルの、参照に書く中身。範囲の外なら断る。
+fn source(path: &Path, facts: Facts, content: Identity) -> Result<AssetSource, FileError> {
+    let source = AssetSource {
+        name: display_name(path),
+        content,
+        channels: facts.channels,
+        sample_rate: facts.sample_rate,
+        frames: facts.frames,
+    };
+    let out_of_range = |error: aoto_core::CommandError| AssetError::OutOfRange {
+        path: path.to_owned(),
+        problem: error.to_string(),
+    };
+    source.check().map_err(out_of_range)?;
+    Ok(source)
 }
 
 /// ヘッダーを読む。読む量は、ファイルの大きさによらず上限つき ([`WavReader::new`])。
-fn inspect(file: &File, path: &Path) -> Result<Facts, FileError> {
+fn inspect(file: impl Read + Seek, path: &Path) -> Result<Facts, FileError> {
     let broken = || AssetError::Broken {
         path: path.to_owned(),
     };
@@ -663,12 +708,52 @@ struct Original {
 impl Original {
     fn open(path: &Path) -> Result<Self, FileError> {
         let file = crate::dir::open_to_read(path).map_err(FileError::io(path))?;
-        Self::of_file(file, path)
+        let found = file.metadata().map_err(FileError::io(path))?;
+        Self::of_file(file, found, path)
     }
 
-    /// 開いてある `file`。`path` は、断るときに言う場所。
-    fn of_file(file: File, path: &Path) -> Result<Self, FileError> {
-        let found = file.metadata().map_err(FileError::io(path))?;
+    /// 索引で見つけた音。写すのは、開いて、しるしと比べたファイルそのもの。
+    fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
+        let gone = |error: std::io::Error| match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
+                path: path.to_owned(),
+            }
+            .into(),
+            _ => FileError::io(path)(error),
+        };
+        // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
+        let real = std::fs::canonicalize(path).map_err(gone)?;
+        let changed = || AssetError::SoundChanged {
+            path: path.to_owned(),
+        };
+        let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
+            return Err(changed().into());
+        };
+        // たどり終えたあとで途中がリンクに替わっていたら、開かない。
+        let folder = Dir::open_whole(folder).map_err(gone)?;
+        let away = || AssetError::SoundNotDownloaded {
+            path: path.to_owned(),
+        };
+        if folder.is_dataless(name).map_err(FileError::io(path))? {
+            return Err(away().into());
+        }
+        let (file, found) = match folder.find(name, None).map_err(gone)? {
+            Found::File(file, found) => (file, found),
+            Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
+            Found::Other(_) => return Err(changed().into()),
+        };
+        if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
+            return Err(away().into());
+        }
+        if Token::of(&real, &Stamp::of(&found)) != *seen {
+            return Err(changed().into());
+        }
+        Self::of_file(file, found, path)
+    }
+
+    /// 開いてある `file` と、そのとき見た `found`。写し終えたあとで、この `found` のままかを確かめる
+    /// ([`Original::is_untouched`]) ので、ここで見直さない。`path` は、断るときに言う場所。
+    fn of_file(file: File, found: Metadata, path: &Path) -> Result<Self, FileError> {
         if !found.is_file() {
             return Err(AssetError::NotAFile {
                 path: path.to_owned(),
@@ -746,19 +831,7 @@ impl Original {
     }
 
     fn source(&self, content: Identity) -> Result<AssetSource, FileError> {
-        let source = AssetSource {
-            name: display_name(&self.path),
-            content,
-            channels: self.facts.channels,
-            sample_rate: self.facts.sample_rate,
-            frames: self.facts.frames,
-        };
-        let out_of_range = |error: aoto_core::CommandError| AssetError::OutOfRange {
-            path: self.path.clone(),
-            problem: error.to_string(),
-        };
-        source.check().map_err(out_of_range)?;
-        Ok(source)
+        source(&self.path, self.facts, content)
     }
 
     fn changed(&self) -> FileError {
@@ -1279,7 +1352,8 @@ fn belongs(folder: &AssetFolder, dir: &Dir) -> Result<(), FileError> {
 }
 
 /// `path` の WAV を `folder` に取り込む準備をする (モジュールの先頭の手順の 4 まで)。返すのは、参照に書く中身。
-/// `held` は、`folder` を押さえておくもの (写し始める前から、確定するか手放すまで)。
+/// `held` は、`folder` を押さえておくもの (写し始める前から、確定するか手放すまで)。`seen` があれば、索引で見つけた音の
+/// しるし: いまもそのファイルのときだけ、取り込む ([`AssetError::SoundGone`]、[`AssetError::SoundChanged`])。
 ///
 /// # Errors
 ///
@@ -1290,8 +1364,12 @@ pub fn prepare_import<F: Files>(
     folder: &AssetFolder,
     held: Held,
     path: &Path,
+    seen: Option<&Token>,
 ) -> Result<(AssetSource, Ready<F>), FileError> {
-    let original = Original::open(path)?;
+    let original = match seen {
+        Some(seen) => Original::listed(path, seen)?,
+        None => Original::open(path)?,
+    };
     let (content, ready) = copied(task, folder, held, &original, |_| Ok(Wrong::Refuse))?;
     Ok((original.source(content)?, ready))
 }
@@ -1339,12 +1417,12 @@ pub fn prepare_copy<F: Files>(
         Some(dir) => dir.find(&name, None).map_err(FileError::io(&shown))?,
         None => Found::Missing,
     };
-    let file = match found {
-        Found::File(file, _) => file,
+    let (file, found) = match found {
+        Found::File(file, found) => (file, found),
         Found::Missing => return Err(lost("it is not there").into()),
         Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
     };
-    let original = Original::of_file(file, &shown)?;
+    let original = Original::of_file(file, found, &shown)?;
     let accept = |found: &Identity| {
         if *found == wanted.content {
             Ok(Wrong::SetAside)
@@ -2021,5 +2099,28 @@ mod tests {
         let unsupported = why_not_alone(Err(std::io::ErrorKind::Unsupported.into()));
         let unsupported = unsupported.expect("a reason");
         assert!(unsupported.contains("cannot lock"), "{unsupported}");
+    }
+
+    /// 取り込みが最後に見比べるのは、しるしと比べたときの見た目。比べたすぐあとに書き換えられても、気づく。
+    #[test]
+    fn what_was_compared_is_what_the_copy_is_checked_against() {
+        let dir = std::env::temp_dir().join(format!("aoto-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("a.wav");
+        let wav = |frames: u8| {
+            let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
+            wav[4] += frames * 2;
+            wav[40] = frames * 2;
+            wav.resize(wav.len() + usize::from(frames) * 2, 7);
+            wav
+        };
+        std::fs::write(&path, wav(48)).expect("write");
+        let file = File::open(&path).expect("open");
+        let compared = file.metadata().expect("look");
+        std::fs::write(&path, wav(96)).expect("rewrite");
+        let untouched = Original::of_file(file, compared, &path)
+            .is_ok_and(|it| it.is_untouched().expect("look"));
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(!untouched, "書き換えられたあとの見た目を、もとにした");
     }
 }

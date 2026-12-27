@@ -17,6 +17,8 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
 # ファイルの中身の指紋 (保存の競合と、復旧用の記録の照合)。
 sha2 = "0.11"
+# 音を名前で探すときの、文字の合成のしかたの違い (macOS の名前は、どちらでもありうる)。
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # フォルダを開いたまま持ち、その中の名前に対して作る・置き換える・消す (`openat` など)。`F_FULLFSYNC`。安全な API だけを使う。
 rustix = { version = "1.1", features = ["fs", "process"] }
 
@@ -24,6 +26,8 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 # テストは、ランダムなコマンド列の生成器 (`strategies`) を使う。
 aoto-core = { workspace = true, features = ["proptest"] }
 aoto-engine.workspace = true
+# 索引を開く・調べるときの、メモリの量。
+cap = { version = "0.1.2", features = ["stats"] }
 proptest = "1"
 
 [lints]

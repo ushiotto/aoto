@@ -14,4 +14,8 @@ done_bytes: number,
 /**
  * 合計。まだ分からなければ、項目ごと出ない。
  */
-total_bytes?: number, };
+total_bytes?: number, 
+/**
+ * 音のフォルダを調べる仕事が、ここまでに見つけた音の数。ほかの仕事では、項目ごと出ない。
+ */
+found?: number, };

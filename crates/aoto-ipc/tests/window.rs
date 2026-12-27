@@ -50,8 +50,9 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "CompressorSettings",
-    // (`Request` の `audio_set` の項目、`AudioStatus` の状態、`Monitoring` の状態。)
+    // (`Request` の `audio_set` と `sound_search` の項目、`AudioStatus` の状態、`Monitoring` の状態。)
     "AudioChange",
+    "SoundQuery",
     "AudioState",
     "MonitorState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
@@ -61,7 +62,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 20] = [
+const WIRE_ROOTS: [&str; 21] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -82,6 +83,7 @@ const WIRE_ROOTS: [&str; 20] = [
     "TakeList",
     "PresetReport",
     "DroppedEnvelope",
+    "SoundReport",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -268,6 +270,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         take: None,
         takes: None,
         presets: None,
+        sounds: None,
+        scan: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

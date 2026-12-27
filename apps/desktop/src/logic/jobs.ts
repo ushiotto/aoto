@@ -43,10 +43,12 @@ const outcomeOf = ({ view, refusal }: JobEnd): Outcome | null => {
 
 const nothing = () => {};
 
-const isOver = (outcome: Outcome): boolean => !outcome.ok || outcome.view.job?.state === "done";
+/** 仕事 `id` が終わったか。音のフォルダの確認は、ほかの仕事と並んで進む (`scan`)。 */
+const isOver = (outcome: Outcome, id: JobId): boolean =>
+  !outcome.ok || [outcome.view.job, outcome.view.scan].some((job) => job?.id === id && job.state === "done");
 
 export function createJobs({ execute, after }: JobDeps): Jobs {
-  /** 最後に届いた、終わった知らせ。依頼の答えより先に届くことがある。仕事は 1 度に 1 つなので、1 つ覚えれば足りる。 */
+  /** 最後に届いた、終わった知らせ。依頼の答えより先に届くことがある。画面が待つのは 1 度に 1 つなので、1 つ覚えれば足りる。 */
   let last: JobEnd | null = null;
   const waiting = new Map<JobId, (outcome: Outcome) => void>();
 
@@ -66,7 +68,7 @@ export function createJobs({ execute, after }: JobDeps): Jobs {
       const ask = async () => {
         const outcome = await execute(statusRequest(job));
         if (!waiting.has(job)) return;
-        if (isOver(outcome)) settle(outcome);
+        if (isOver(outcome, job)) settle(outcome);
         else later();
       };
       const later = () => {
@@ -105,6 +107,8 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   takes: "録音したテイクの一覧",
   library: "ライブラリの読み書き",
   preset: "プリセットの読み込み",
+  sounds: "音の索引の読み込み",
+  scan: "音のフォルダの確認",
 };
 
 const MIB = 1024 * 1024;
