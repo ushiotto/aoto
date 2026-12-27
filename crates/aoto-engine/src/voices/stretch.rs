@@ -952,3 +952,64 @@ impl Stretcher {
         usize::try_from(count).unwrap_or(0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{
+        AssetSource, AudioClip, Command, Identity, Session, Warp, WarpMarker, WarpMarkers, WarpMode,
+    };
+
+    use super::*;
+    use crate::voices::guide::tests::sample;
+    use crate::voices::map::Lender;
+
+    /// 高く読んで、次の頭までの音が短くても、探す回数は、決まった割合より増えない (仕事の量は、鳴らす音の中身によらない)。
+    #[test]
+    fn a_high_pitch_does_not_search_without_end() {
+        let rate = SampleRate::new(48_000).expect("rate");
+        let mut samples = vec![0.0; 96_000];
+        for (n, x) in samples.iter_mut().enumerate() {
+            *x = (n as f64 * 0.05).sin() * 0.5 * (-((n % 6_000) as f64) / 900.0).exp();
+        }
+        let sample = sample(&samples, None);
+        let source = AssetSource {
+            name: "x.wav".to_owned(),
+            content: Identity::from_digest(1 << 20, [1; 32]),
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 96_000,
+        };
+        let mut session = Session::default();
+        let add = Command::AssetAdd {
+            source: Box::new(source.clone()),
+        };
+        session.dispatch(&add).expect("asset");
+        for (transpose, most) in [(0.0, 18), (12.0, 34), (24.0, 68), (36.0, 124)] {
+            let marker = |frame, beat| WarpMarker { frame, beat };
+            let markers = vec![marker(0, 0.0), marker(96_000, 6.0)];
+            let audio = AudioClip {
+                transpose,
+                warp: Some(Warp {
+                    enabled: true,
+                    mode: WarpMode::Beats,
+                    markers: WarpMarkers::new(markers).expect("markers"),
+                }),
+                ..AudioClip::whole(session.project().assets[0].id, &source)
+            };
+            let mut lender = Lender::default();
+            let mut map = None;
+            let patch = Patch::of_clip(&audio, &sample, rate, |warp| {
+                map = Some(lender.lend(warp));
+                map.clone()
+            });
+            let (patch, map) = (patch.expect("patch"), map.expect("map"));
+            // 120 BPM: 1.5 倍に伸びる。
+            let start = (rate, 1.0 / 24_000.0);
+            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, (0, true));
+            let mut voice = voice.expect("voice");
+            let mut out = vec![[0.0; 2]; 48_000];
+            voice.render(&mut out);
+            assert!(voice.searched <= most, "{transpose}: {}", voice.searched);
+        }
+    }
+}

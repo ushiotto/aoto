@@ -277,7 +277,7 @@ impl<'a> Guide<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use aoto_core::{AssetSource, Identity};
     use aoto_pcm::{Loader, Shelf, SoundKey};
 
@@ -289,7 +289,7 @@ mod tests {
         SampleRate::new(48_000).expect("rate")
     }
 
-    fn sample(left: &[f64], right: Option<&[f64]>) -> Sample {
+    pub(in crate::voices) fn sample(left: &[f64], right: Option<&[f64]>) -> Sample {
         let channels = if right.is_some() { 2 } else { 1 };
         let mut loader = Loader::new(left.len() as u64, channels, rate()).expect("memory");
         let right = right.unwrap_or_default();
