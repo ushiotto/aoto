@@ -88,6 +88,7 @@ export function useMidi(send: SendAside, view: View | null): Midi {
       });
       if (!delivery.sent || !delivery.outcome.ok) return null;
       const answer = delivery.outcome.view.audio?.midi;
+      // 答えと一緒に来た状態は、頼んだ側が続きを始めるより先に伝える (知らせは、もっとあとに届くこともある)。
       hear(answer);
       return answer ?? null;
     },

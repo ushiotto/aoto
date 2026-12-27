@@ -83,7 +83,11 @@ export function createPressOwner(): PressOwner {
   const end = async (whose: "own" | "any", next: LfoId | null) => {
     turnTo({ kind: "ending", next });
     const mine = turn;
-    await stopWaiting(whose);
+    try {
+      await stopWaiting(whose);
+    } catch {
+      // 頼めなかった: やめられたかは、いま知っている待ちで決める (下)。誰にも届かないままにはしない。
+    }
     if (turn !== mine) return;
     if (waited !== null) turnTo({ kind: "midi", number: waited, started: false }, next === null ? null : "lfo");
     else if (next === null) turnTo(EDIT);

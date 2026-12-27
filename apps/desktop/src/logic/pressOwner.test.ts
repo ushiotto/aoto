@@ -3,6 +3,10 @@ import { createPressOwner, endedText, type Picker } from "./pressOwner";
 
 const PAN = "track_mix/id:10/pan";
 const nothing = () => {};
+const nextTurn = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
 /** 待ちのやめ方を、答えるまで待たせる。 */
 function set() {
   const owner = createPressOwner();
@@ -108,6 +112,35 @@ test("a late answer does not undo what was begun after the question", async () =
   owner.startMidi();
   await answered(null);
   expect(goesTo()).toBe("midi");
+});
+
+test("a stop that throws gives the parts back to whoever the state says", async () => {
+  const lost = [
+    () => Promise.reject(new Error("lost")),
+    () => {
+      throw new Error("lost");
+    },
+  ];
+  const after = lost.map(async (stop) => {
+    const owner = createPressOwner();
+    owner.connect(stop);
+    owner.waiting(4);
+    owner.startLfo(30);
+    await nextTurn();
+    // まだ待っている。知らせが来れば、部品に戻る。
+    const { kind } = owner.now().mode;
+    owner.waiting(null);
+    const back = owner.now().mode.kind;
+    // もう待っていないと分かっていれば、頼まれた Map を始める。
+    owner.startMidi();
+    owner.startLfo(30);
+    await nextTurn();
+    return [kind, back, owner.now().mode.kind];
+  });
+  expect(await Promise.all(after)).toEqual([
+    ["midi", "edit", "lfo"],
+    ["midi", "edit", "lfo"],
+  ]);
 });
 
 test("a press belongs to nobody else when its owner went away meanwhile", () => {

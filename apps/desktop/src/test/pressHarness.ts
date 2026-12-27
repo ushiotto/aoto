@@ -28,6 +28,8 @@ export const waitedAlready = () => next(PAN, 1);
 export const cliLearns = () => {
   tellMidi(next(PAN, midi.status.learns + 1));
 };
+/** 同じことが起きたが、知らせは、まだ届いていない。 */
+export const learnedUnheard = () => next(null, midi.status.learns);
 /** つまみが動いて、割り当てが済んだ (CLI がやめた)。 */
 export const learned = () => {
   tellMidi(next(null, midi.status.learns));
@@ -35,6 +37,7 @@ export const learned = () => {
 
 /** `midi_learn` には、本物と同じく、番号の合う待ちだけを替えて答える。 */
 function role(request: Request, current: View) {
+  if (request.op === "midi_set") return { audio: { status: audioStatus(), midi: midi.status } };
   if (request.op !== "midi_learn") return chainApp(request, current);
   const { learning, learns } = midi.status;
   if (request.target === null) {
