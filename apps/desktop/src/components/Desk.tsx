@@ -1,5 +1,6 @@
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
+import { OutputRate } from "../hooks/useOutputRate";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
@@ -41,14 +42,16 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             showChain={showChain}
           />
           <div className="roll-place">
-            <PianoRoll
-              view={view}
-              selected={selected}
-              assets={session.assets}
-              takes={session.takes}
-              grasp={grasp}
-              run={run}
-            />
+            <OutputRate value={session.audio.status?.stream?.sample_rate ?? null}>
+              <PianoRoll
+                view={view}
+                selected={selected}
+                assets={session.assets}
+                takes={session.takes}
+                grasp={grasp}
+                run={run}
+              />
+            </OutputRate>
           </div>
         </div>
         <SidePanel

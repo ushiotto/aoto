@@ -103,7 +103,7 @@ test("a stretched loop shows the overlap that sounds, and its handle stands ther
   ];
   const loop = { looping: true, loop_span: { start: 48_000, end: 96_000 }, loop_fade_ms: 100 };
   const fast = audio({ ...loop, region: { start: 0, end: 96_000 }, warp: { enabled: true, mode: "beats", markers } });
-  const none = { onsets: [], more: false };
+  const none = { onsets: [], more: false, output: null };
   const joined = clipDrawing(fast, source, time, none).fades.find(({ what }) => what === "join");
   // 40 ms のあいだに、ファイルの 80 ms を読む。
   expect(present(joined).from).toBeCloseTo(0.96);
@@ -115,7 +115,7 @@ test("a stretched loop shows the overlap that sounds, and its handle stands ther
   expect(lower.pull(0.01)).toBeCloseTo(-0.005, 4);
   expect(clipNotes(fast, source, time, none)).toEqual([expect.stringContaining("実際は 40 ms")]);
   // 頭の 10 ms 手前の打音のあとから。
-  expect(clipNotes(fast, source, time, { onsets: [47_520], more: false })).toEqual([
+  expect(clipNotes(fast, source, time, { onsets: [47_520], more: false, output: null })).toEqual([
     expect.stringContaining("実際は 6"),
   ]);
   // 区間の頭がすぐ手前にあって足りないのは、伸び縮みさせなくても同じ。

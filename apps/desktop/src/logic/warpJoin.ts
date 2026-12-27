@@ -1,24 +1,28 @@
 // 伸び縮みさせてくり返すクリップの、折り返しに重ねる長さ。DOM に依存しない。
 //
 // 決めるのはエンジン (`voices::stretch` の `lap_anchor`) で、答えの表 (src/bindings/CLIP_REGIONS.ts の `lap`) と clipWave.test.ts が
-// 突き合わせる。ずれたら、こちらを直す。長さを決めるフレームは、ファイルのレートで数える: 出力のレートが違えば、わずかな丸めの違いが出る。
+// 突き合わせる。ずれたら、こちらを直す。エンジンは、鳴る長さを出力のレートで数え、読む速さもそれで決まるので、出力のレートも要る:
+// 同じ音でも、重ねるか下げるかが、レートで分かれることがある。
 import { WARP_JOIN } from "../parameters";
 import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
 import { secondsText } from "./sampler";
 import { markerMap, speedOf } from "./warp";
 import type { Join } from "./waveform";
 
-/** 打音の頭 (ファイルのフレーム、早いものから)。 */
+/** つなぎ方を決めるもののうち、クリップとファイルの大きさからは分からないもの。 */
 export interface Hits {
+  /** 打音の頭 (ファイルのフレーム、早いものから)。 */
   onsets: readonly number[];
   /** `onsets` の後ろに、入りきらなかった打音があるか。 */
   more: boolean;
+  /** 出力のレート。出力が開いていなければ null で、ファイルと同じレートで鳴るものとする。 */
+  output: number | null;
 }
 
-export const NO_HITS: Hits = { onsets: [], more: false };
+export const NO_HITS: Hits = { onsets: [], more: false, output: null };
 
-export const hitsOf = (outline: SampleOutline | null): Hits =>
-  outline ? { onsets: outline.onsets, more: outline.onsets_left_out > 0 } : NO_HITS;
+export const hitsOf = (outline: SampleOutline | null, output: number | null): Hits =>
+  outline ? { onsets: outline.onsets, more: outline.onsets_left_out > 0, output } : { ...NO_HITS, output };
 
 /** 伸び縮みさせるループのつなぎ方。 */
 export interface Lap {
@@ -64,13 +68,16 @@ export function lapOf(
   { sample_rate: rate }: AssetSource,
   tempo: number,
   { from, loop: [start, end], plain }: Looped,
-  { onsets, more }: Hits,
+  { onsets, more, output }: Hits,
 ): Lap | null {
   const markers = audio.warp?.enabled === true ? audio.warp.markers : [];
   const map = markerMap(markers);
-  const speed = speedOf(audio);
-  if (map === null || runsAlong(markers, (speed * rate * 60) / tempo)) return null;
-  const frames = (seconds: number) => Math.max(1, Math.round(seconds * rate));
+  const own = speedOf(audio);
+  if (map === null || runsAlong(markers, (own * rate * 60) / tempo)) return null;
+  const heardAt = output ?? rate;
+  /** 出力の 1 フレームに読む、ファイルのフレーム数。 */
+  const speed = (own * rate) / heardAt;
+  const frames = (seconds: number) => Math.max(1, Math.round(seconds * heardAt));
   // 打音の頭のすぐ後ろは、補間が頭にかからないところまで空ける。
   const clear = frames(WARP_JOIN.away) + halfAt(speed);
   /** `before` より手前の、いちばん近い打音。 */
@@ -83,8 +90,8 @@ export function lapOf(
   const dipped = plain.dipped || (isCrossed && most < frames(WARP_JOIN.shortest));
   const over = isCrossed && !dipped ? most : 0;
   return {
-    over: over / rate,
-    heard: end - map.frameAt(map.beatAt(end) - ((over / rate) * tempo) / 60),
+    over: over / heardAt,
+    heard: end - map.frameAt(map.beatAt(end) - ((over / heardAt) * tempo) / 60),
     dipped,
     // 1 フレームに満たない違いは、丸めただけ。
     shorter: (over + 1) * speed < plain.overlap,

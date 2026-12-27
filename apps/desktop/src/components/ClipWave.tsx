@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { outlineOf, useOutline } from "../hooks/useOutline";
+import { useOutputRate } from "../hooks/useOutputRate";
 import type { Turning } from "../hooks/useTurn";
 import type { SoundClip } from "../logic/clips";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes } from "../logic/clipWave";
@@ -27,7 +28,7 @@ export function ClipWave({ view, clip, asset, turning, prefix, above, notes }: P
   const { source } = asset;
   const time = { length: clip.length_beats, tempo: view.project.tempo };
   const outline = useOutline(outlineOf(view, asset));
-  const hits = hitsOf(outline);
+  const hits = hitsOf(outline, useOutputRate());
   return (
     <WavePlot
       outline={outline}
