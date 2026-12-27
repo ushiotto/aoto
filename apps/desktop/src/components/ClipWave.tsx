@@ -4,6 +4,7 @@ import type { Turning } from "../hooks/useTurn";
 import type { SoundClip } from "../logic/clips";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes } from "../logic/clipWave";
 import { beatLines } from "../logic/warp";
+import { hitsOf } from "../logic/warpJoin";
 import type { Asset, View } from "../types";
 import { WavePlot } from "./WavePlot";
 
@@ -25,15 +26,17 @@ export function ClipWave({ view, clip, asset, turning, prefix, above, notes }: P
   const { audio } = clip;
   const { source } = asset;
   const time = { length: clip.length_beats, tempo: view.project.tempo };
+  const outline = useOutline(outlineOf(view, asset));
+  const hits = hitsOf(outline);
   return (
     <WavePlot
-      outline={useOutline(outlineOf(view, asset))}
-      {...clipDrawing(audio, source, time)}
-      handles={clipHandles(audio, source, time.tempo)}
+      outline={outline}
+      {...clipDrawing(audio, source, time, hits)}
+      handles={clipHandles(audio, source, time.tempo, hits)}
       textOf={(handle) => clipHandleText(handle, source)}
       beats={beatLines(audio, source, view.project.transport.time_signature)}
       above={above}
-      notes={[...clipNotes(audio, source, time), ...notes]}
+      notes={[...clipNotes(audio, source, time, hits), ...notes]}
       turning={turning}
       prefix={prefix}
     />

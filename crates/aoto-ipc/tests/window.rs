@@ -44,6 +44,7 @@ const WINDOW_ONLY: &[&str] = &[
     "CHAIN_PARTS",
     "SCALES",
     "WARP_ROOMS",
+    "WARP_JOIN",
     "WARP_TEMPOS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。

@@ -1,6 +1,7 @@
 // エンジンが作った、オーディオクリップの鳴る区間の答えの表と、画面の式の答えを同じ形にするもの。答え合わせだけに使い、アプリには入れない。
 import { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
 import type { clipDrawing, clipRegions, ClipTime } from "../logic/clipWave";
+import type { Hits, Lap } from "../logic/warpJoin";
 import { joinOf } from "./sampleRegions";
 
 export { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
@@ -9,34 +10,35 @@ type Row = (typeof CLIP_REGIONS)[number];
 
 const EXACT = "where the engine reads";
 
+/** その音の打音の頭。 */
+export const hitsIn = ({ onsets }: Row): Hits => ({ onsets, more: false });
+
+/** 折り返しに重ねるフレーム数と、そのあいだに読む長さ。 */
+const lapped = (over: number, heard: number, dipped: boolean) => ({ over, heard: heard.toFixed(3), dipped });
+const lapIn = ({ lap }: Row) => lap && lapped(typeof lap[0] === "number" ? lap[0] : 0, lap[1], lap[0] === "dip");
+const lapFound = (lap: Lap | null | undefined, rate: number) =>
+  lap ? lapped(Math.round(lap.over * rate), lap.heard, lap.dipped) : null;
+
 /** エンジンが鳴らすもの。 */
-export const played = ({
-  audio,
-  frames,
-  rate,
-  tempo,
-  start,
-  played: region,
-  loop,
-  join,
-  slopes,
-  beats,
-  half,
-}: Row) => ({
-  audio,
-  frames,
-  rate,
-  tempo,
-  start,
-  played: region,
-  loop,
-  // 重ねるものが無いループは、重ねる長さ 0。
-  join: loop === null ? null : { dipped: joinOf(join).dipped, overlap: joinOf(join).overlap ?? 0 },
-  sounds: slopes !== null,
-  fades: "as long as the engine's",
-  beats: beats === null ? null : beats.toFixed(6),
-  half: half === null ? null : EXACT,
-});
+export const played = (row: Row) => {
+  const { audio, frames, rate, tempo, start, played: region, loop, join, slopes, beats, half } = row;
+  return {
+    audio,
+    frames,
+    rate,
+    tempo,
+    start,
+    played: region,
+    loop,
+    // 重ねるものが無いループは、重ねる長さ 0。
+    join: loop === null ? null : { dipped: joinOf(join).dipped, overlap: joinOf(join).overlap ?? 0 },
+    lap: lapIn(row),
+    sounds: slopes !== null,
+    fades: "as long as the engine's",
+    beats: beats === null ? null : beats.toFixed(6),
+    half: half === null ? null : EXACT,
+  };
+};
 
 /** 絵の切れるところ (フレーム) が、エンジンの読んでいるところか。 */
 function placed(cut: number | null, half: number | null): string | number | null {
@@ -77,6 +79,7 @@ export function pictured(
     played: found?.played ?? null,
     loop: found?.loop ?? null,
     join: found?.join ?? null,
+    lap: lapFound(found?.lap, rate),
     sounds: found !== null,
     fades: agree ? "as long as the engine's" : `off by ${off.join(", ")}`,
     beats: beats === null ? null : beats.toFixed(6),

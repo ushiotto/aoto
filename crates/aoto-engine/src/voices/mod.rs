@@ -107,7 +107,7 @@ mod stretch;
 pub(crate) use map::Lender;
 pub use pool::Pool;
 pub(crate) use pool::PLAYED;
-pub use reel::clip_slopes;
+pub use reel::{clip_lap, clip_slopes, Lapped};
 pub(crate) use sampler::Patch;
 pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
 pub(crate) use source::{Bus, Source};
@@ -116,6 +116,7 @@ pub use source::{
     KICK_SWEEP_SECONDS, MAX_HAT_DECAY_SECONDS, MIN_HAT_DECAY_SECONDS, RELEASE_SECONDS, SAW_AMP,
     SILENCE,
 };
+pub use stretch::WarpJoin;
 
 /// 1 トラックで同時に鳴らせる発音の数。これを超えるノートは、横取りで鳴らす。
 pub const VOICES_PER_TRACK: usize = 32;

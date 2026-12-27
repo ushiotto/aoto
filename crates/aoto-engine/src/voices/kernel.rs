@@ -182,6 +182,11 @@ impl Kernels {
         &KERNELS
     }
 
+    /// 表ごとの、読んでよいいちばん速い速さと、タップの数の半分 (遅いものから)。
+    pub(crate) fn reaches(&self) -> impl Iterator<Item = (f64, usize)> + '_ {
+        self.0.iter().map(|kernel| (kernel.fastest, kernel.half()))
+    }
+
     /// 1 フレームに `speed` フレーム進む読み方のための表。
     pub(crate) fn at(&self, speed: f64) -> Option<&Kernel> {
         // ちょうど 2 倍などで、丸めの違いのために 1 つ広い表を選ばないよう、わずかに余裕を見る。
