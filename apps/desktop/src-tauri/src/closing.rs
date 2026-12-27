@@ -165,7 +165,7 @@ fn offer(handle: &tauri::AppHandle) {
     let known = handle
         .state::<AppState>()
         .app_within(LOCK_LIMIT)
-        .map(|app| (app.document().dirty(), app.protection()));
+        .map(|app| (app.dirty(), app.protection()));
     let app = handle.clone();
     handle
         .dialog()

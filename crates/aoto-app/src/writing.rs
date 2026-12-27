@@ -6,42 +6,55 @@
 //!
 //! # いつか
 //!
-//! 動かしたときは、頼む側が UNIX 時刻で言う ([`HandMove::at`])。列や錠で待たされても、ずれない。それを、触り始めに読んだ再生位置
-//! ([`Heard`]) から、テンポで進めて、クリップの中の長さにする。1 度触っているあいだは、同じところから数えるので、動きの間隔は
-//! 揺れない。再生位置は、音声スレッドが次に書くブロックの頭で、動かした値が鳴り始めるのも、次のブロックの頭。だから書いた線は、
-//! 聞こえたものから、多くてもブロック 1 つぶんと 1 ms ずれる (時計が合わなくなったら、[`ADRIFT_MS`] で数え直す)。
-//! スピーカーまでの遅れは、直さない: 手は、遅れて聞こえた音に合わせて動く。
+//! 動かしたときは、頼む側が UNIX 時刻で言う ([`HandMove::at`])。列や錠で待たされても、ずれない。使うのは「届くまでに、どれだけ
+//! 前か」だけで、あとはアプリの、進むだけの時計 ([`Heard::at_ms`]) で数える: 触っているあいだに UNIX 時刻が直されても、書いた
+//! ところは動かない。届くまでの、わずかなあいだに直されたら、その動きだけが、多くても [`OLDEST_MS`] ずれる (順は変わらない)。
+//!
+//! クリップの中の長さは、触り始めに読んだ再生位置から、テンポで進める。1 度触っているあいだは、同じところから数えるので、動きの
+//! 間隔は揺れない。再生位置は、音声スレッドが次に書くブロックの頭で、動かした値が鳴り始めるのも、次のブロックの頭。だから
+//! 書いた線は、鳴ったものから、多くてもブロック 1 つぶんと 1 ms ずれる (音が途切れて [`ADRIFT_MS`] ずれたら、数え直す)。
+//!
+//! スピーカーまでの遅れ (デバイスのバッファと、出力の遅れと、先読みするデバイス) は、直さない: 手は、それだけ遅れて聞こえた音に合わせて
+//! 動くので、書いた線も、そのぶん遅い。画面が動きを知るまでの遅れも同じ。
 //!
 //! # いつ終わるか
 //!
 //! - 放した ([`Grip::Released`])。放すときの分からないもの ([`Grip::Loose`]) は、[`LET_GO_MS`] 動かなければ。
 //! - 同じ値を、別の手 (別の合言葉) が触った。
 //! - そのトラックで次の起動が始まった・止まった、フォローアクションで移った。前のクリップには、そこまでを書く。
-//! - 曲が止まった。頭出し、保存、新規、終了、つまみを動かすのではない編集 (Undo も) の、**すぐ前**。頼んだ側が前提にした revision は、
-//!   書く前のものなので、その依頼のあいだは、それも通す ([`Document::overtake`])。
+//! - 曲が止まった。頭出し、停止、保存、つまみを動かすのではない編集 (Undo も) の、**すぐ前**。
+//!
+//! 依頼が終わらせるのは、**その依頼を、断らずに実行すると分かってから**: 前提を確かめ、編集は写しの上で試す。断られる依頼は、触っている
+//! ものを、触っているままにする。終わらせた線は、依頼とは別の、自分の段と、自分の知らせになる。頼んだ側が前提にした revision は、
+//! 書く前のものでも通る ([`Document::overtake`])。ただし、書いた線そのものを変える依頼には、その線を見ていてもらう。触っている線を
+//! 変える依頼は、触っているものを終わらせない: 放したときに、変わった線の上に書く。
+//!
+//! 触っているものは、保存していない作業に数える ([`App::dirty`])。別の文書に替えて、保存していない作業を捨てたら、一緒に捨てる。
 //!
 //! まだ動いている手があるあいだは、放したことになったほかの手を、まだ書かない: 書くと revision が進み、動かしている途中の手の
 //! 続きが、別の段になる。書く長さは、放したことになったところまで。
 
 use aoto_core::{
     written, Automated, Automation, Beats, ClipId, ClipOrigin, ClipRef, Command, CommandClass,
-    CommandError, EnvelopeTarget, Hand, Host, ParamValue, Ref, ResumeScope, Sounding, Stroke,
-    TrackId, Written, MAX_ENVELOPES_PER_CLIP, TICKS_PER_BEAT,
+    CommandError, EnvelopeTarget, Hand, Host, ParamValue, Project, Ref, ResumeScope, Session,
+    Sounding, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP, TICKS_PER_BEAT,
 };
 use aoto_ipc::{
     DocumentId, Expected, Grip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
     WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 
-use crate::{App, Entry};
+use std::path::Path;
+
+use crate::{App, Entry, Error};
 
 /// 放すときの分からない手が、これだけ動かなければ、放したことになる。
 pub const LET_GO_MS: u64 = 800;
 /// これより近い動きのあいだは、線で書く。画面も MIDI も、動いているあいだは、これよりずっと細かく届く。
 pub const JOINED_MS: u64 = 100;
-/// 動かしたときとして信じる、いちばん前。画面が答えを待つのをやめる長さより前のことは、時計が合っていない。
-const OLDEST_MS: u64 = 10_000;
-/// 数えた長さが、再生位置とこれだけ違ったら、数え直す (音が途切れた、時計が直された)。
+/// 動かしたときとして信じる、いちばん前。それより前のことは、時計が合っていない。
+const OLDEST_MS: u64 = 2_000;
+/// 数えた長さが、再生位置とこれだけ違ったら、数え直す (音が途切れた)。
 const ADRIFT_MS: f64 = 150.0;
 
 /// 触ってから放すまで。
@@ -56,7 +69,7 @@ struct Pass {
     held: bool,
     /// 触る前の、つまみの値。
     before: ParamValue,
-    /// 触り始めに読んだ時刻 (UNIX 時刻のミリ秒) と、そのときの、クリップの頭から進んだ長さ (tick)。
+    /// 触り始めに読んだ時刻 (アプリの時計) と、そのときの、クリップの頭から進んだ長さ (tick)。
     anchor: (u64, u64),
     ticks_per_ms: f64,
     moves: Vec<(Beats, ParamValue)>,
@@ -86,9 +99,9 @@ impl Pass {
     /// 再生位置 `heard` と合わなくなっていたら、そこから数え直す。
     fn follow(&mut self, heard: &Heard) {
         let real = self.origin.elapsed(heard.position).ticks();
-        let off = real.abs_diff(self.elapsed(heard.unix_ms));
+        let off = real.abs_diff(self.elapsed(heard.at_ms));
         if off as f64 > ADRIFT_MS * self.ticks_per_ms {
-            self.anchor = (heard.unix_ms, real);
+            self.anchor = (heard.at_ms, real);
         }
     }
 
@@ -128,6 +141,11 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
+    /// 別の文書になった。保存していない作業と一緒に、触っているものも捨てる。
+    pub(crate) fn drop_passes(&mut self) {
+        self.passes.clear();
+    }
+
     fn refuse(&mut self, reason: WriteRefusalReason, own: Option<(TrackId, Automated)>) {
         self.news = true;
         self.refused = Some(WriteRefusal {
@@ -144,21 +162,7 @@ impl Writer {
     }
 }
 
-/// `request` の前に、触っているものをすべて書くか。つまみを動かす編集と、起動の予約と、文書に触らない依頼は、書かない。
-fn ends_every_pass(request: &Request) -> bool {
-    match request {
-        Request::Dispatch { command, .. } => !goes_with_writing(command),
-        Request::Batch { commands, .. } | Request::Touch { commands, .. } => {
-            !commands.iter().all(goes_with_writing)
-        }
-        _ => matches!(
-            request.class(),
-            RequestClass::Document | RequestClass::Command(_)
-        ),
-    }
-}
-
-/// つまみを動かすだけか、書くところに関わらない再生のコマンド。
+/// つまみを動かすだけか、書くところに関わらない再生のコマンドか、線そのものを変えるコマンド。
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "迷ったら書く: 書いてから実行すれば、どのコマンドでも正しい"
@@ -171,7 +175,12 @@ fn goes_with_writing(command: &Command) -> bool {
         | Command::MasterSetVolume { .. }
         | Command::ClipLaunch { .. }
         | Command::SceneLaunch { .. }
-        | Command::TrackStop { .. } => true,
+        | Command::TrackStop { .. }
+        | Command::EnvelopeSet { .. }
+        | Command::EnvelopeClear { .. }
+        | Command::EnvelopeSetPoint { .. }
+        | Command::EnvelopeMovePoint { .. }
+        | Command::EnvelopeRemovePoint { .. } => true,
         Command::EnvelopeArm { armed } => *armed,
         _ => false,
     }
@@ -271,8 +280,7 @@ impl App {
         told.collect()
     }
 
-    /// `request` を実行する前に、終わったものと、`request` が終わらせるものを書く。返すのは、いまの再生位置 (書くことになって
-    /// いなければ、読まない)。
+    /// 依頼を実行する前に、もう終わっているものを書く。返すのは、いまの再生位置 (書くことになっていなければ、読まない)。
     pub(crate) fn before_request(&mut self, request: &Request) -> Option<Heard> {
         let armed = self.document.session().runtime().is_writing();
         if self.writer.passes.is_empty() && !armed || request.class() == RequestClass::Read {
@@ -285,28 +293,75 @@ impl App {
         }
         let heard = self.sound.playhead(&self.document);
         self.settle_passes(heard.as_ref());
-        if ends_every_pass(request) {
-            self.end_passes(heard.as_ref(), |_| true);
-        } else if let Some((commands, gesture)) = edited(request) {
-            // 同じ値を、別の手が触る。前の手の線は、前の手の段に足すので、編集より先に書く。
-            let touched: Vec<_> = self.document.session().touched_by(commands).collect();
-            self.end_passes(heard.as_ref(), |pass| {
-                pass.gesture.as_deref() != gesture && touched.contains(&(pass.track, pass.target))
-            });
-        }
-        if edits_an_envelope(request) {
-            self.document.forget_overtaken();
-        }
-        if matches!(
-            request,
-            Request::Dispatch {
-                command: Command::EnvelopeArm { .. },
-                ..
-            }
-        ) {
-            self.writer.refused = None;
-        }
         heard
+    }
+
+    /// コマンド `commands` が終わらせるものを書く。写しの上で `run` を試して、断られるなら、何もしない (本物も断られる)。
+    pub(crate) fn before_commands<T, E>(
+        &mut self,
+        commands: &[Command],
+        gesture: Option<&str>,
+        run: impl FnOnce(&mut Session) -> Result<T, E>,
+    ) {
+        if self.writer.passes.is_empty() {
+            return;
+        }
+        let ends_all = !commands.iter().all(goes_with_writing);
+        // 同じ値を、別の手が触る。前の手の線は、前の手の段に足すので、編集より先に書く。
+        let touched: Vec<_> = self.document.session().touched_by(commands).collect();
+        let ends = |pass: &Pass| {
+            ends_all
+                || pass.gesture.as_deref() != gesture
+                    && touched.contains(&(pass.track, pass.target))
+        };
+        if self.writer.passes.iter().any(ends) && run(&mut self.document.session().clone()).is_ok()
+        {
+            self.end_passes(ends);
+        }
+    }
+
+    /// `path` への保存が終わらせるものを書く。ディスクを見なくても断ると分かるなら、何もしない。
+    pub(crate) fn before_saving(&mut self, path: Option<&Path>) {
+        let known = path.or(self.document.path());
+        let refused = known.is_none_or(|known| {
+            aoto_file::save::check_destination(known, self.recovery_area.as_deref()).is_err()
+        });
+        // 音声ファイルも持っていく保存は、ほかの仕事が進んでいるあいだは、始められない。
+        let elsewhere = path.is_some_and(|path| self.document.path() != Some(path));
+        let copies = elsewhere && !self.document.session().asset_contents().is_empty();
+        let busy = copies && self.jobs.running.is_some();
+        if !refused && !busy {
+            self.end_writing();
+        }
+    }
+
+    /// 保存していない変更があるか。触っていて、まだ書いていないものも数える。
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.document.dirty() || !self.writer.passes.is_empty()
+    }
+
+    /// 書いた線を変えるのに、その線を見ていない依頼を断る。
+    pub(crate) fn expect_edits(
+        &self,
+        expected: Expected,
+        commands: &[Command],
+    ) -> Result<(), Error> {
+        self.document.expect(expected)?;
+        let (Some(seen), Some(written)) = (expected.revision, self.document.written_since()) else {
+            return Ok(());
+        };
+        let actual = self.document.session().revision();
+        let project = self.document.session().project();
+        let stale = |command: &Command| {
+            let line = envelope_of(project, command);
+            line.is_some_and(|line| written.contains(&line))
+        };
+        if seen != actual && commands.iter().any(stale) {
+            let expected = seen;
+            return Err(CommandError::StaleRevision { expected, actual }.into());
+        }
+        Ok(())
     }
 
     /// 動きの、指すつまみと値が、通るものか。
@@ -332,24 +387,20 @@ impl App {
         Ok(())
     }
 
-    /// 触っているものを、すべて書く (終えるとき)。
+    /// 触っているものを、すべて書く。
     pub(crate) fn end_writing(&mut self) {
-        if !self.writer.passes.is_empty() {
-            let heard = self.sound.playhead(&self.document);
-            self.settle_passes(heard.as_ref());
-            self.end_passes(heard.as_ref(), |_| true);
-        }
+        self.end_passes(|_| true);
     }
 
     /// 起動か曲が終わったものと、放したことになったものを書く。
     fn settle_passes(&mut self, heard: Option<&Heard>) {
         let Some(heard) = heard else {
-            return self.end_passes(None, |_| true);
+            return self.end_passes(|_| true);
         };
         let runtime = self.document.session().runtime_as_of(&heard.launches);
         let mut ended = Vec::new();
         for mut pass in std::mem::take(&mut self.writer.passes) {
-            let now = pass.elapsed(heard.unix_ms);
+            let now = pass.elapsed(heard.at_ms);
             let sounding = runtime.sounding_on(pass.track);
             let goes_on = |own: &Sounding| (own.launch, own.clip) == (pass.launch, pass.clip);
             match sounding {
@@ -358,7 +409,7 @@ impl App {
                     pass.origin = own.origin;
                     pass.follow(heard);
                     let let_go = pass.touched.saturating_add(LET_GO_MS);
-                    if !pass.held && pass.ended.is_none() && heard.unix_ms >= let_go {
+                    if !pass.held && pass.ended.is_none() && heard.at_ms >= let_go {
                         pass.ended = Some(now);
                     }
                     self.writer.passes.push(pass);
@@ -384,11 +435,15 @@ impl App {
     }
 
     /// `ends` のものを、いままでで書く。
-    fn end_passes(&mut self, heard: Option<&Heard>, ends: impl Fn(&Pass) -> bool) {
+    fn end_passes(&mut self, ends: impl Fn(&Pass) -> bool) {
         let ended = self.writer.take_out(ends);
+        if ended.is_empty() {
+            return;
+        }
+        let heard = self.sound.playhead(&self.document);
         let ended = ended.into_iter().map(|pass| {
             // 音の流れがなくなっていたら、最後に動いたところまで。
-            let now = heard.map_or(pass.touched, |heard| heard.unix_ms);
+            let now = heard.as_ref().map_or(pass.touched, |heard| heard.at_ms);
             let end = pass.ended.unwrap_or_else(|| pass.elapsed(now));
             (pass, end)
         });
@@ -397,11 +452,15 @@ impl App {
 
     fn write_passes(&mut self, ended: Vec<(Pass, u64)>) {
         let before = self.document.session().revision();
+        let lines: Vec<_> = ended
+            .iter()
+            .map(|(pass, _)| (pass.clip, pass.target))
+            .collect();
         for (pass, end) in ended {
             self.write_one(pass, Beats::from_ticks(end));
         }
         if self.document.session().revision() != before {
-            self.document.overtake(before);
+            self.document.overtake(before, lines);
             self.sequence = self.sequence.saturating_add(1);
             self.sound.publish(&self.document);
         }
@@ -520,7 +579,7 @@ impl App {
         heard: Option<&Heard>,
     ) -> Result<(), WriteRefusalReason> {
         let own = touching.moves.iter();
-        let mut own: Vec<&HandMove> = own.filter(|own| own.command == hand.command + 1).collect();
+        let own: Vec<&HandMove> = own.filter(|own| own.command == hand.command + 1).collect();
         let project = self.document.session().project();
         let track = project.tracks.iter().find(|own| own.id == hand.track);
         let track = track.ok_or(WriteRefusalReason::Gone)?;
@@ -561,10 +620,7 @@ impl App {
                 gesture: touching.gesture.map(str::to_owned),
                 held: false,
                 before: hand.before,
-                anchor: (
-                    heard.unix_ms,
-                    sounding.origin.elapsed(heard.position).ticks(),
-                ),
+                anchor: (heard.at_ms, sounding.origin.elapsed(heard.position).ticks()),
                 ticks_per_ms: project.tempo / 60_000.0 * TICKS_PER_BEAT as f64,
                 moves: Vec::new(),
                 touched: 0,
@@ -578,7 +634,6 @@ impl App {
         let pass = pass.ok_or(WriteRefusalReason::Gone)?;
         pass.held = touching.grip == Grip::Held;
         pass.ended = None;
-        own.sort_by_key(|own| own.at);
         for one in &own {
             if let Ok(value) = pass.target.accept(one.value) {
                 pass.push(told(one.at, heard), value);
@@ -586,7 +641,7 @@ impl App {
         }
         // 詳しく言わなかった手は、いま動いた。言ったものも、終わりは、いまの値。
         if own.is_empty() || pass.moves.last().is_none_or(|own| own.1 != now) {
-            pass.push(heard.unix_ms, now);
+            pass.push(heard.at_ms, now);
         }
         pass.forget(length);
         Ok(())
@@ -598,38 +653,46 @@ fn between(from: ClipOrigin, to: ClipOrigin) -> Option<u64> {
     u64::try_from(to.ticks().checked_sub(from.ticks())?).ok()
 }
 
-/// エンベロープを書き換える依頼か。
-fn edits_an_envelope(request: &Request) -> bool {
-    let edits = |own: &Command| {
-        matches!(
-            own,
-            Command::EnvelopeSet { .. }
-                | Command::EnvelopeClear { .. }
-                | Command::EnvelopeSetPoint { .. }
-                | Command::EnvelopeMovePoint { .. }
-                | Command::EnvelopeRemovePoint { .. }
-        )
-    };
-    edited(request).is_some_and(|(commands, _)| commands.iter().any(edits))
-}
-
-/// 頼む側の言う時刻。これからのことも、ずっと前のことも、ない。
-fn told(at: u64, heard: &Heard) -> u64 {
-    at.clamp(heard.unix_ms.saturating_sub(OLDEST_MS), heard.unix_ms)
-}
-
-/// つまみを動かすかもしれない依頼の、編集と合言葉。
-fn edited(request: &Request) -> Option<(&[Command], Option<&str>)> {
-    match request {
-        Request::Dispatch {
-            command, gesture, ..
-        } => Some((std::slice::from_ref(command), gesture.as_deref())),
-        Request::Batch {
-            commands, gesture, ..
-        } => Some((commands, gesture.as_deref())),
-        Request::Touch {
-            commands, gesture, ..
-        } => Some((commands, Some(gesture))),
-        _ => None,
+/// `command` が変える線 (クリップと先)。
+fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automated)> {
+    let (Command::EnvelopeSet {
+        track,
+        scene,
+        target,
+        ..
     }
+    | Command::EnvelopeClear {
+        track,
+        scene,
+        target,
+    }
+    | Command::EnvelopeSetPoint {
+        track,
+        scene,
+        target,
+        ..
+    }
+    | Command::EnvelopeMovePoint {
+        track,
+        scene,
+        target,
+        ..
+    }
+    | Command::EnvelopeRemovePoint {
+        track,
+        scene,
+        target,
+        ..
+    }) = *command
+    else {
+        return None;
+    };
+    let clip = project.clip(track, scene).ok()?.1.id;
+    Some((clip, project.envelope_target(track, target).ok()?))
+}
+
+/// 頼む側の言う時刻 (UNIX 時刻) を、アプリの時計で。これからのことも、ずっと前のことも、ない。
+fn told(at: u64, heard: &Heard) -> u64 {
+    let ago = heard.unix_ms.saturating_sub(at).min(OLDEST_MS);
+    heard.at_ms.saturating_sub(ago)
 }

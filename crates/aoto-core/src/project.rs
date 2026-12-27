@@ -1071,11 +1071,11 @@ impl Project {
     }
 
     /// スロットのクリップと、そのトラック。
-    pub(crate) fn clip(
-        &self,
-        track: TrackRef,
-        scene: ClipRef,
-    ) -> Result<(&Track, &Clip), CommandError> {
+    ///
+    /// # Errors
+    ///
+    /// トラックがない、そこにクリップがないとき。
+    pub fn clip(&self, track: TrackRef, scene: ClipRef) -> Result<(&Track, &Clip), CommandError> {
         let (track_index, scene_index) = self.slot_index(track, scene)?;
         let found = self.tracks.get(track_index);
         found

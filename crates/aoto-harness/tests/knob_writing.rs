@@ -33,6 +33,8 @@ struct Stage {
     /// 最後のブロックを書いてから過ぎた時間。
     late: u64,
     out: Vec<f32>,
+    /// UNIX 時刻が、直されたぶん。
+    skew: i64,
     /// 音声の流れがあるか。
     open: bool,
 }
@@ -69,7 +71,7 @@ impl Sound for Deck {
             rolling: own && stage.engine.is_rolling(),
             count_in_left: None,
             at_ms: stage.now() - EPOCH,
-            unix_ms: stage.now(),
+            unix_ms: stage.now().saturating_add_signed(stage.skew),
             pending: false,
             launches: if own {
                 at.launches.report()
@@ -153,6 +155,7 @@ impl Rig {
             frames: 0,
             late: 0,
             out: Vec::new(),
+            skew: 0,
             open: true,
         })));
         Self {
@@ -161,8 +164,10 @@ impl Rig {
         }
     }
 
+    /// 頼む側の時計。
     fn now(&self) -> u64 {
-        self.deck.0.lock().expect("stage").now()
+        let stage = self.deck.0.lock().expect("stage");
+        stage.now().saturating_add_signed(stage.skew)
     }
 
     /// ブロック 1 つぶん鳴らす。
@@ -456,6 +461,7 @@ fn an_edit_of_envelopes_must_have_seen_the_line() {
     let mut rig = Rig::armed(4.0);
     let view = rig.turn_now("a", 0.5);
     rig.play(300);
+    rig.release("a");
     let clear = Request::Dispatch {
         command: Command::EnvelopeClear {
             track: 1.into(),
@@ -665,6 +671,266 @@ fn a_deleted_clip_takes_nothing_with_it() {
     assert!(close(rig.at(PAN, 0.2), 0.5), "消す前に書いてある");
 }
 
+/// 触っているものを終わらせる依頼も、断られるなら、触っているままにする。
+#[test]
+fn a_refused_request_leaves_the_hand_on_the_knob() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(480);
+    let view = rig.turn_now("a", 0.5);
+    rig.play(200);
+    let elsewhere = Expected {
+        document: Some(aoto_ipc::DocumentId::named(b"another")),
+        revision: None,
+    };
+    let stale = Expected {
+        document: None,
+        revision: Some((view.revision.get() - 1).into()),
+    };
+    let ask = |command: &Command, expected| Request::Dispatch {
+        command: command.clone(),
+        expected,
+        gesture: None,
+    };
+    let refused = [
+        ask(&Command::Undo, elsewhere),
+        ask(&Command::Undo, stale),
+        ask(&Command::TempoSet { bpm: -1.0 }, Expected::NOTHING),
+        ask(&Command::Redo, Expected::NOTHING),
+        ask(
+            &Command::ClipClear {
+                track: 9.into(),
+                scene: 1.into(),
+            },
+            Expected::NOTHING,
+        ),
+        Request::Batch {
+            commands: vec![Command::TempoSet { bpm: 90.0 }, Command::Undo],
+            expected: Expected::NOTHING,
+            gesture: None,
+        },
+        // 保存先がない。
+        Request::Save {
+            path: None,
+            overwrite: None,
+            expected: Expected::NOTHING,
+        },
+        // 触っているものは、保存していない作業。
+        Request::Quit {
+            discard: false,
+            expected: Expected::NOTHING,
+        },
+        Request::Open {
+            path: "/nowhere/at/all.aoto".into(),
+            expected: Expected::NOTHING,
+        },
+        Request::Touch {
+            gesture: "b".into(),
+            grip: Grip::Held,
+            commands: vec![turn(MixParam::Pan, 7.0)],
+            moves: Vec::new(),
+            expected: Expected::NOTHING,
+        },
+    ];
+    let before = rig.app.document().session().clone();
+    for request in &refused {
+        assert!(rig.app.execute(request).is_err(), "{request:?}");
+        assert_eq!(rig.app.document().session(), &before, "{request:?}");
+        let writing = rig.app.playhead().playhead.writing.expect("armed");
+        assert_eq!(writing.hands.len(), 1, "{request:?}");
+    }
+    assert!(rig.app.tend_writing().is_empty());
+    rig.play(200);
+    rig.release("a");
+    assert!(close(rig.at(PAN, 1.7), 0.5), "1 つの線のまま");
+    rig.run(Command::Undo);
+    assert!(rig.app.execute(&dispatch(Command::Undo)).is_ok());
+}
+
+/// 前提が、書く前の revision でも、保存・編集・Undo は通り、線は自分の知らせを持つ。
+#[test]
+fn a_premise_from_before_the_line_holds_for_every_kind_of_request() {
+    let path = std::env::temp_dir().join(format!("aoto-knob-writing-{}.aoto", std::process::id()));
+    drop(std::fs::remove_file(&path));
+    for (at, name) in ["save", "edit", "undo", "later"].into_iter().enumerate() {
+        let mut rig = Rig::armed(4.0);
+        rig.play(480);
+        let view = rig.turn_now("a", 0.5);
+        rig.play(200);
+        let expected = Expected::seen(view.document, view.revision);
+        let rename = Command::TrackRename {
+            track: 1.into(),
+            name: "x".into(),
+        };
+        let request = match at {
+            0 => Request::Save {
+                path: Some(path.clone()),
+                overwrite: None,
+                expected,
+            },
+            2 => Request::Dispatch {
+                command: Command::Undo,
+                expected,
+                gesture: None,
+            },
+            _ => Request::Dispatch {
+                command: rename,
+                expected,
+                gesture: None,
+            },
+        };
+        if name == "later" {
+            // もう書いたあとに届いた。
+            rig.release("a");
+        }
+        rig.app
+            .execute(&request)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let told = rig.app.tend_writing();
+        assert_eq!(told.len(), 1, "{name}: 線の知らせは、依頼とは別");
+        if name == "undo" {
+            assert_eq!(rig.at(PAN, 1.2), None);
+        } else {
+            assert!(close(rig.at(PAN, 1.2), 0.5), "{name}");
+        }
+        if name == "save" {
+            let saved = aoto_file::load(&path).expect("load");
+            assert_eq!(saved.project(), rig.app.document().session().project());
+            assert!(!rig.app.dirty());
+        }
+    }
+    drop(std::fs::remove_file(&path));
+}
+
+/// 触っている線を変える編集は、触っているものを終わらせない。放したら、変わった線の上に書く。
+#[test]
+fn an_edit_of_the_line_under_the_hand_is_kept_around_what_the_hand_did() {
+    let mut rig = Rig::armed(4.0);
+    rig.play(480);
+    let view = rig.turn_now("a", 0.5);
+    rig.play(200);
+    let set = Request::Dispatch {
+        command: Command::EnvelopeSet {
+            track: 1.into(),
+            scene: 1.into(),
+            target: EnvelopeTarget::TrackMix {
+                param: MixParam::Pan,
+            },
+            points: vec!["0:-1".parse().expect("point")],
+        },
+        expected: Expected::seen(view.document, view.revision),
+        gesture: None,
+    };
+    rig.app.execute(&set).expect("nothing was written yet");
+    rig.play(200);
+    rig.release("a");
+    assert!(close(rig.at(PAN, 0.5), -1.0));
+    assert!(close(rig.at(PAN, 1.5), 0.5));
+    assert!(close(rig.at(PAN, 3.0), -1.0));
+}
+
+#[test]
+fn a_hand_on_a_knob_is_unsaved_work() {
+    let path = std::env::temp_dir().join(format!("aoto-knob-quit-{}.aoto", std::process::id()));
+    drop(std::fs::remove_file(&path));
+    let mut rig = Rig::armed(4.0);
+    let save = |rig: &mut Rig| {
+        let path = Some(path.clone());
+        let request = Request::Save {
+            path,
+            overwrite: None,
+            expected: Expected::NOTHING,
+        };
+        rig.app.execute(&request).expect("save")
+    };
+    let quit = |discard| Request::Quit {
+        discard,
+        expected: Expected::NOTHING,
+    };
+    // 掴んだまま保存し、同じ値のまま動かす: 文書は変わらないが、書くものがある。
+    rig.turn_now("a", 0.5);
+    rig.play(100);
+    assert!(!save(&mut rig).dirty);
+    let view = rig.turn_now("a", 0.5);
+    drop(std::fs::remove_file(&path));
+    assert!(view.dirty);
+    assert!(rig.app.execute(&quit(false)).is_err());
+    rig.play(100);
+    let view = rig.release("a");
+    assert!(view.dirty);
+    rig.turn_now("a", 0.6);
+    rig.app.execute(&quit(true)).expect("discarded");
+    rig.app.leave();
+    assert!(!close(rig.at(PAN, 0.4), 0.6), "捨てると言ったもの");
+}
+
+/// 動かしてから届くまでのあいだに、時計が直される。その動きの場所は分からなくなるが、順も、続きも、線も失わない。
+#[test]
+fn a_wall_clock_that_jumps_on_the_way_keeps_the_order_and_the_rest() {
+    for skew in [-3_600_000_i64, -400, -100, 100, 400, 3_600_000] {
+        let mut rig = Rig::armed(4.0);
+        rig.play(480); // 1 拍め
+        rig.turn_now("a", 0.5);
+        rig.play(250); // 1.5 拍
+        let before = rig.now();
+        rig.deck.0.lock().expect("stage").skew = skew;
+        // 直される前と後の動きが、1 つの依頼に入る。
+        let moves = [(before, 0.4), (rig.now(), 0.2)];
+        rig.hand("a", Grip::Held, MixParam::Pan, &moves);
+        rig.play(250); // 2 拍
+        rig.turn_now("a", -0.5);
+        rig.play(250);
+        rig.release("a");
+        assert!(close(rig.at(PAN, 0.9), 0.0), "{skew}");
+        assert!(close(rig.at(PAN, 1.8), 0.2), "{skew}");
+        assert!(close(rig.at(PAN, 2.2), -0.5), "{skew}");
+        assert!(close(rig.at(PAN, 3.0), 0.0), "{skew}");
+    }
+}
+
+/// 触っているあいだに、時計が直される。
+#[test]
+fn a_wall_clock_that_jumps_neither_moves_nor_loses_the_line() {
+    for skew in [-3_600_000_i64, -400, -100, -5, 5, 100, 400, 3_600_000] {
+        for loose in [false, true] {
+            let mut rig = Rig::armed(4.0);
+            rig.play(480); // 1 拍め
+            let grip = if loose { Grip::Loose } else { Grip::Held };
+            let go = |rig: &mut Rig, value: f32| {
+                let now = rig.now();
+                rig.hand("a", grip, MixParam::Pan, &[(now, value)]);
+            };
+            go(&mut rig, 0.5);
+            rig.play(250); // 1.5 拍
+            rig.deck.0.lock().expect("stage").skew = skew;
+            go(&mut rig, 0.2);
+            rig.play(250); // 2 拍
+            go(&mut rig, -0.5);
+            rig.play(250); // 2.5 拍
+            if loose {
+                rig.play(LET_GO_MS);
+            } else {
+                rig.release("a");
+            }
+            let why = format!("{skew} {loose}");
+            assert!(close(rig.at(PAN, 0.9), 0.0), "{why}");
+            assert!(close(rig.at(PAN, 1.2), 0.5), "{why}");
+            assert!(close(rig.at(PAN, 1.8), 0.2), "{why}");
+            assert!(close(rig.at(PAN, 2.2), -0.5), "{why}");
+            let project = rig.project();
+            let clip = project.tracks[0].clips[0].as_ref().expect("clip");
+            let points = &clip.envelope(PAN).expect("line").points;
+            assert!(
+                points.windows(2).all(|own| own[0].beat < own[1].beat),
+                "{why}"
+            );
+            assert!(
+                points.iter().all(|own| (0.0..4.0).contains(&own.beat)),
+                "{why}"
+            );
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Play(u64),
@@ -706,6 +972,10 @@ struct Tape {
     clip: ClipId,
     launch: u64,
     heard: Vec<(f64, f64)>,
+    /// 放すときの分からない手が、最後に動いたとき。
+    loose: Option<u64>,
+    /// 放したことになってからのぶん。また動いたら、続きになる。
+    after: Vec<(f64, f64)>,
     old: Vec<Option<f64>>,
     before: f64,
 }
@@ -846,14 +1116,21 @@ proptest! {
             let runtime = rig.app.document().session().runtime_as_of(&heard.launches);
             let track: TrackId = after.tracks[0].id;
             let own = runtime.sounding_on(track).filter(|_| heard.rolling);
-            if let (Some((knob, target, _)), Some(own)) = (touch, own) {
+            if let (Some((knob, target, held)), Some(own)) = (touch, own) {
                 let goes_on = |tape: &Tape| tape.knob == knob && tape.launch == own.launch;
-                if !tapes.iter().any(goes_on) {
+                let loose = (!held).then(|| rig.now());
+                if let Some(tape) = tapes.iter_mut().find(|tape| goes_on(tape)) {
+                    tape.loose = loose;
+                    let after = std::mem::take(&mut tape.after);
+                    tape.heard.extend(after);
+                } else {
                     tapes.push(Tape {
                         knob,
                         clip: own.clip,
                         launch: own.launch,
                         heard: Vec::new(),
+                        loose,
+                        after: Vec::new(),
                         old: lines(&before, own.clip, target).unwrap_or_default(),
                         before: f64::from(before.tracks[0].strip.get(KNOBS[knob].0)),
                     });
@@ -867,7 +1144,12 @@ proptest! {
                 for tape in tapes.iter_mut().filter(|tape| tape.launch == own.launch) {
                     let value = f64::from(strip.get(KNOBS[tape.knob].0));
                     let gone = own.origin.elapsed(heard.position).to_f64();
-                    tape.heard.push((gone, value));
+                    // 見回りは 50 ms ごとではなく、ブロックごと。
+                    if tape.loose.is_some_and(|last| rig.now() > last + LET_GO_MS) {
+                        tape.after.push((gone, value));
+                    } else {
+                        tape.heard.push((gone, value));
+                    }
                 }
             };
             // 終わったものを、書かれた線と比べる。

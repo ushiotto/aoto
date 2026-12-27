@@ -389,7 +389,8 @@ commands! {
             point: usize,
         },
         /// つまみの動きを、鳴っているクリップのエンベロープに書くかどうか。初めは書かない (true / false)。文書を開くと、また書かなくなる。
-        /// 書いているところと、書かなかった理由は show の playhead.writing
+        /// 書いているところと、書かなかった理由は show の playhead.writing。手は、スピーカーから聞こえた音に合わせて動くので、線は、聞こえるまでの
+        /// 遅れ (音声の設定のバッファと、デバイスの出力の遅れと、先読みするデバイスのぶん) だけ、うしろにずれる。直さない
         EnvelopeArm {
             #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
             armed: bool,

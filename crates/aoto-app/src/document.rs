@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, CommandError, Generation, Position, Revision, Session};
+use aoto_core::{
+    Automated, ClipId, Command, CommandError, Generation, Position, Revision, Session,
+};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{Belief, FileError, Files, Identity, LeftFile, LibraryHome, Target, LOCK_WAIT};
@@ -39,7 +41,16 @@ pub struct Document {
     /// 鳴らす側が、文書と一緒に受け取るためのもの。
     samples: Samples,
     /// アプリが自分で書いた線 (`writing.rs`) だけが変えた revision の範囲。前のものを前提にした依頼も、通す。
-    overtaken: Option<(Revision, Revision)>,
+    overtaken: Option<Overtaken>,
+}
+
+/// 手が書いた線だけが変えた、revision の範囲。
+#[derive(Debug, Clone, PartialEq)]
+struct Overtaken {
+    first: Revision,
+    last: Revision,
+    /// 書いた線。
+    lines: Vec<(ClipId, Automated)>,
 }
 
 impl Document {
@@ -123,8 +134,8 @@ impl Document {
         }
         let actual = self.session.revision();
         let only_written = |seen: Revision| {
-            let own = self.overtaken.filter(|(_, last)| *last == actual);
-            own.is_some_and(|(first, _)| first <= seen && seen <= actual)
+            let own = self.overtaken.as_ref().filter(|own| own.last == actual);
+            own.is_some_and(|own| own.first <= seen && seen <= actual)
         };
         match expected.revision {
             Some(revision) if revision != actual && !only_written(revision) => {
@@ -138,17 +149,25 @@ impl Document {
         }
     }
 
-    /// アプリが、つまみの動きを書いた。その前の revision は `before`。頼む側がまだ `before` を見ていても、そのあと変わったのは、
-    /// 自分の手が書いた線だけなので、断らない。
-    pub(crate) fn overtake(&mut self, before: Revision) {
-        let known = self.overtaken.filter(|(_, last)| *last == before);
-        let first = known.map_or(before, |own| own.0);
-        self.overtaken = Some((first, self.session.revision()));
+    /// アプリが、つまみの動きを `lines` に書いた。その前の revision は `before`。頼む側がまだ `before` を見ていても、そのあと
+    /// 変わったのは、手が書いた線だけなので、断らない。
+    pub(crate) fn overtake(&mut self, before: Revision, lines: Vec<(ClipId, Automated)>) {
+        let last = self.session.revision();
+        let known = self.overtaken.take().filter(|own| own.last == before);
+        let mut own = known.unwrap_or(Overtaken {
+            first: before,
+            last,
+            lines: Vec::new(),
+        });
+        own.last = last;
+        own.lines.extend(lines);
+        self.overtaken = Some(own);
     }
 
-    /// エンベロープそのものを変える依頼には、書いた線も見ていてもらう。
-    pub(crate) fn forget_overtaken(&mut self) {
-        self.overtaken = None;
+    /// そのとき書いた線。そのあとほかの編集があれば、`None`。
+    pub(crate) fn written_since(&self) -> Option<&[(ClipId, Automated)]> {
+        let own = self.overtaken.as_ref()?;
+        (own.last == self.session.revision()).then_some(&own.lines)
     }
 
     /// 開いている (最後に保存した) ファイル。まだ保存していなければ `None`。

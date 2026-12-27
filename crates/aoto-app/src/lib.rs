@@ -913,7 +913,7 @@ impl App {
                 .document
                 .path()
                 .map(|path| path.to_string_lossy().into_owned()),
-            dirty: self.document.dirty(),
+            dirty: self.dirty(),
             recovery: self.recovery.as_ref().map_or_else(
                 |_| Vec::new(),
                 |recovery| recovery.recoverable(self.document.path()),
@@ -1038,6 +1038,8 @@ impl App {
 
     /// 編集を 1 つ実行して、書き留める。
     fn edit(&mut self, command: Command) -> Result<(), Error> {
+        let run = |session: &mut Session| session.dispatch(&command);
+        self.before_commands(std::slice::from_ref(&command), None, run);
         let launches = self.sound.launches(&self.document);
         self.document.dispatch(&command, None, &launches)?;
         self.journal(&Entry::Dispatch {
@@ -1049,6 +1051,8 @@ impl App {
 
     /// 編集 `commands` を、1 つのまとまりとして実行して、記録に書き留める (Undo の 1 段)。
     fn edit_together(&mut self, commands: Vec<Command>) -> Result<(), Error> {
+        let run = |session: &mut Session| session.transact(&commands, None, None);
+        self.before_commands(&commands, None, run);
         let launches = self.sound.launches(&self.document);
         self.document.transact(&commands, None, &launches)?;
         self.journal(&Entry::Batch {
@@ -1955,6 +1959,7 @@ impl App {
         }
         // ここから先は失敗しない。
         self.document.recover(journal, recovered, matches);
+        self.writer.drop_passes();
         recovery.erase(replaced);
         let kept = if left.is_empty() {
             Ok(())
@@ -2212,7 +2217,10 @@ impl App {
                 expected,
                 gesture,
             } => {
-                self.document.expect(*expected)?;
+                let own = std::slice::from_ref(command);
+                self.expect_edits(*expected, own)?;
+                let run = |session: &mut Session| session.dispatch(command);
+                self.before_commands(own, gesture.as_deref(), run);
                 let launches = self.sound.launches(&self.document);
                 match pressed {
                     Some(at) => self.document.press(command, at, &launches)?,
@@ -2226,8 +2234,7 @@ impl App {
                         gesture: gesture.clone(),
                     });
                 }
-                let commands = std::slice::from_ref(command);
-                let touching = Touching::now(gesture.as_deref(), commands);
+                let touching = Touching::now(gesture.as_deref(), own);
                 self.after_touching(touching, heard.as_ref());
             }
             Request::Batch {
@@ -2235,7 +2242,9 @@ impl App {
                 expected,
                 gesture,
             } => {
-                self.document.expect(*expected)?;
+                self.expect_edits(*expected, commands)?;
+                let run = |session: &mut Session| session.transact(commands, None, None);
+                self.before_commands(commands, gesture.as_deref(), run);
                 let launches = self.sound.launches(&self.document);
                 self.document
                     .transact(commands, gesture.as_deref(), &launches)?;
@@ -2253,9 +2262,11 @@ impl App {
                 moves,
                 expected,
             } => {
-                self.document.expect(*expected)?;
+                self.expect_edits(*expected, commands)?;
                 self.check_moves(commands, moves)?;
                 if !commands.is_empty() {
+                    let run = |session: &mut Session| session.transact(commands, None, None);
+                    self.before_commands(commands, Some(gesture), run);
                     let launches = self.sound.launches(&self.document);
                     self.document.transact(commands, Some(gesture), &launches)?;
                     self.journal(&Entry::Batch {
@@ -2275,12 +2286,14 @@ impl App {
                 self.document.expect(*expected)?;
                 let replaced = self.document.id();
                 self.document.reset();
+                self.writer.drop_passes();
                 self.forget_journal(replaced);
             }
             Request::Open { path, expected } => {
                 self.document.expect(*expected)?;
                 let replaced = self.document.id();
                 self.document.open(path)?;
+                self.writer.drop_passes();
                 self.forget_journal(replaced);
             }
             Request::Save {
@@ -2293,6 +2306,7 @@ impl App {
                     .as_ref()
                     .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
                     .transpose()?;
+                self.before_saving(path.as_deref());
                 match self.save(request, path.as_deref(), acknowledged) {
                     Ok(done) => begun = done,
                     Err(error) => return Err(self.applied_but_not_durable(error)),
@@ -2417,9 +2431,10 @@ impl App {
             // 終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
             Request::Quit { discard, expected } => {
                 self.document.expect(*expected)?;
-                if self.document.dirty() && !*discard {
+                if self.dirty() && !*discard {
                     return Err(Error::UnsavedChanges);
                 }
+                self.writer.drop_passes();
                 // 通った依頼は、作業の終わり: 保存してあるか、捨てると決めた。記録を残すと、次の起動が、
                 // 捨てたはずの作業を「前の起動が残した作業」として並べる。
                 self.forget_journal(self.document.id());
