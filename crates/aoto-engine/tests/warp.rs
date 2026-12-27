@@ -1063,7 +1063,7 @@ fn a_hit_is_heard_once_when_one_voice_takes_over_from_another() {
         ("音量", vec![], sound_of(ClipParam::GainDb, -0.1), 8_990),
     ] {
         let mut studio = with_clip(mono(samples.clone()), 64.0);
-        studio.run(&[source.clone()]);
+        studio.run(std::slice::from_ref(&source));
         studio.run(&begin);
         studio.run(&[launch(1)]);
         let mut engine = Engine::new(SR);
@@ -1756,7 +1756,7 @@ proptest! {
     /// 伸びた音 (正弦波) をどこで折り返しても、大きさは変わらない。
     #[test]
     fn a_looped_tone_keeps_its_level(
-        hz in 100.0f64..1_200.0,
+        hz in 100.0f32..1_200.0,
         source in 60.0f64..240.0,
         semitones in prop_oneof![Just(0.0f32), -12.0f32..12.0],
         (start, long) in (3_000u64..12_000, 8_000u64..40_000),
@@ -1764,7 +1764,8 @@ proptest! {
         tempos in prop::collection::vec((1usize..20_000, 60.0f64..240.0), 1..5),
     ) {
         // 重ねる長さには、2 周期は入る。
-        let fade = 2_000.0 / (hz as f32 * (semitones / 12.0).exp2()) + more;
+        let fade = 2_000.0 / (hz * (semitones / 12.0).exp2()) + more;
+        let hz = f64::from(hz);
         let mut studio = with_clip(mono(tone(hz, 0.5, 96_000)), 1_000.0);
         studio.run(&[
             source_tempo(source),
