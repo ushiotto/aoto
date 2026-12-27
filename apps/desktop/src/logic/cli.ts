@@ -1,4 +1,4 @@
-import type { AssetSource, Command, Expected, LfoRate, Request, ResumeScope, SlotRef } from "../types";
+import type { AssetSource, Command, Expected, ImportTarget, LfoRate, Request, ResumeScope, SlotRef } from "../types";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, audioWords, quote, touchWords } from "./cliWords";
@@ -58,9 +58,21 @@ const turnWords = (turn: number | undefined): string[] => (turn === undefined ? 
 /** 録音する、またはテイクを戻すスロットの番号。 */
 const placeWords = (slot: SlotRef): string[] => [argument(slot.track), argument(slot.scene)];
 
-/** 取り込んだ音を置くスロットの書き方。無ければ空。 */
-const slotWords = (slot: SlotRef | undefined): string[] =>
-  slot === undefined ? [] : ["--track", argument(slot.track), "--scene", argument(slot.scene)];
+/** 取り込んだ音の行き先の書き方。無ければ空。 */
+function intoWords(into: ImportTarget | undefined): string[] {
+  switch (into?.type) {
+    case undefined:
+      return [];
+    case "slot":
+      return ["--track", argument(into.track), "--scene", argument(into.scene)];
+    case "sampler":
+      return ["--sampler", argument(into.track)];
+    case "new_audio_track":
+      return ["--new-track", "--scene", argument(into.scene)];
+    default:
+      return into satisfies never;
+  }
+}
 
 /**
  * GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。
@@ -133,7 +145,7 @@ export function requestToCli(request: Request): string {
         "asset-import",
         [request.path],
         [
-          ...slotWords(request.slot),
+          ...intoWords(request.into),
           ...(request.seen === undefined ? [] : ["--seen", quote(request.seen)]),
           ...optionWords(request),
         ],

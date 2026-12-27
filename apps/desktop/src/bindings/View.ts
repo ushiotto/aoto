@@ -183,7 +183,12 @@ presets?: PresetReport,
  */
 sounds?: SoundReport, 
 /**
- * 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`・`sound_outline`)。`job` とは別に、並んで進む: これが進んでいても、
+ * 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`)。`job` とは別に、並んで進む: これが進んでいても、
  * ほかの仕事は断られない。`job_cancel` には、いつもこの `id` を書く。どの答えにも出る。なければ、項目ごと出ない。
  */
-scan?: Job, };
+scan?: Job, 
+/**
+ * 答えを待っている、見つけた音を読む仕事 (`sound_outline`)。`job` とも `scan` とも並んで進む。`job_cancel` には、いつもこの `id` を書く。
+ * どの答えにも出る。なければ、項目ごと出ない。
+ */
+read?: Job, };

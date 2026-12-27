@@ -370,6 +370,40 @@ fn a_sound_that_changes_while_it_is_read_and_a_cancelled_outline_keep_nothing() 
     assert!(listed.is_kept());
 }
 
+/// ヘッダーを読むあいだも、読み終えたことが 1 つずつ伝わり (遅いだけのディスクを、答えないとみなさないように)、やめれば止まる。
+#[test]
+fn reading_the_header_is_heard_and_can_be_cancelled() {
+    const CHUNKS: u16 = 50;
+    let sound = wav(48, 1);
+    let mut long = sound[..36].to_vec();
+    for _ in 0..CHUNKS {
+        long.extend(b"LIST\xc8\0\0\0");
+        long.resize(long.len() + 200, 0);
+    }
+    long.extend(&sound[36..]);
+    let bytes = u32::try_from(long.len() - 8).expect("short");
+    long[4..8].copy_from_slice(&bytes.to_le_bytes());
+    let listed = Listed::of("outline-header", &long);
+    let seen = listed.seen();
+    let ask = |progress: &Progress| {
+        let task = Task {
+            files: Disk,
+            wait: LOCK_WAIT,
+            progress,
+        };
+        listed.shelf.home.outline(&task, &listed.path, &seen)
+    };
+    // `Disk` は伝えないので、伝わったのは、どれもヘッダー。
+    let whole = Progress::default();
+    ask(&whole).expect("outline");
+    assert!(whole.answers() > u64::from(CHUNKS), "{}", whole.answers());
+    let cancelled = Progress::default();
+    assert!(cancelled.cancel());
+    let stopped = ask(&cancelled);
+    assert!(matches!(stopped, Err(SoundError::Cancelled)), "{stopped:?}");
+    assert_eq!(cancelled.answers(), 0);
+}
+
 /// 壊れた控えは、作り直して置き換える。頼みは断らない。
 #[test]
 fn a_damaged_cache_is_made_again_and_never_in_the_way() {

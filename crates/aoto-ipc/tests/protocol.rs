@@ -20,14 +20,15 @@ use aoto_ipc::{
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello, Job, JobId, JobKind,
-    JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus,
-    PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState,
-    Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
-    Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor,
-    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
-    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
-    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    Expected, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId,
+    JobKind, JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState,
+    MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
+    PresetState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
+    RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount,
+    SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
+    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
+    SoundSkip, SoundUse, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
+    UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -58,6 +59,8 @@ fn index(failure: &Failure) -> usize {
         Failure::NotRecording { .. } => 20,
         Failure::TakeInUse { .. } => 21,
         Failure::NoSuchTake { .. } => 22,
+        Failure::Replaced { .. } => 23,
+        Failure::NotAnswering { .. } => 24,
     }
 }
 
@@ -135,6 +138,8 @@ fn failures() -> Vec<Failure> {
         Failure::NotRecording { message: message() },
         Failure::TakeInUse { message: message() },
         Failure::NoSuchTake { message: message() },
+        Failure::Replaced { message: message() },
+        Failure::NotAnswering { message: message() },
     ]
 }
 
@@ -342,6 +347,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
         presets: full.then(|| Box::new(presets())),
         sounds: full.then(|| Box::new(sounds())),
         scan: full.then(|| job(true)),
+        read: full.then(|| job(true)),
         assets: states
             .into_iter()
             .filter(|_| full)
@@ -577,7 +583,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=22).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=24).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
@@ -736,16 +742,28 @@ fn samples() -> Vec<String> {
         },
         Request::AssetImport {
             path: PathBuf::new(),
-            slot: None,
+            into: None,
             seen: None,
             expected,
         },
         Request::AssetImport {
             path: PathBuf::new(),
-            slot: Some(SlotRef {
+            into: Some(ImportTarget::Slot {
                 track: 0.into(),
                 scene: 0.into(),
             }),
+            seen: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            into: Some(ImportTarget::Sampler { track: 0.into() }),
+            seen: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            into: Some(ImportTarget::NewAudioTrack { scene: 0.into() }),
             seen: None,
             expected: Expected::NOTHING,
         },
@@ -850,7 +868,7 @@ fn samples() -> Vec<String> {
         },
         Request::AssetImport {
             path: PathBuf::new(),
-            slot: None,
+            into: None,
             seen: Some(SoundSeen(String::new())),
             expected: Expected::NOTHING,
         },

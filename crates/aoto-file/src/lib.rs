@@ -42,7 +42,7 @@ pub use assets::{
     Verdict,
 };
 pub use dir::Dir;
-pub use files::{Disk, Files, Replace};
+pub use files::{Disk, Files, Heard, Replace};
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
 pub use library::{Library, LibraryError, LibraryHome};

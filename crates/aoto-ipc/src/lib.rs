@@ -105,6 +105,19 @@ pub struct SlotRef {
     pub scene: SceneRef,
 }
 
+/// 取り込んだ音の行き先 ([`Request::AssetImport`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ImportTarget {
+    /// オーディオトラックの空のスロット。鳴らすクリップを置く (`clip_set_audio`)。
+    Slot { track: TrackRef, scene: SceneRef },
+    /// サンプラーの音にする (`track_set_sample`)。トラックの音源はサンプラーに替わり、前の音もこれに替わる。
+    Sampler { track: TrackRef },
+    /// オーディオトラックを、いちばん後ろに足して、そのシーンに鳴らすクリップを置く。名前は、拡張子を除いたファイルの名前。
+    NewAudioTrack { scene: SceneRef },
+}
+
 /// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
 ///
 /// 状態を変える操作を足すときは、プロジェクトの中身か再生なら [`Command`] に、
@@ -222,9 +235,9 @@ pub enum Request {
     /// 音声ファイル (WAV) を取り込む: 確かめて、プロジェクトの隣のフォルダに写し終えてから、参照を足す (`asset_add`。Undo できる)。
     /// どこで失敗しても、プロジェクトは変わらない。まだ保存していないプロジェクトのファイルは、最初の保存が持っていく。
     ///
-    /// `slot` があれば、足した音声ファイルを鳴らすクリップを、その空のスロットに置く (`clip_set_audio`)。参照とクリップは 1 つの
-    /// 編集で、Undo 1 回で両方が戻る。スロットがオーディオトラックの空のものでなければ、写す前に断る。写しているあいだに、
-    /// ほかのクリップが入った・スロットがなくなったら、そこでやめる (何も足さず、入っているクリップに触らない)。
+    /// `into` があれば、足した音声ファイルをそこに入れる ([`ImportTarget`])。参照と行き先は 1 つの編集で、Undo 1 回で
+    /// すべてが戻る。入れられなければ、写す前に断る。写しているあいだに入れられなくなったら (スロットにほかのクリップが入った、
+    /// トラックやシーンがなくなった、など)、そこでやめる (何も足さず、入っているものに触らない)。
     ///
     /// `seen` があれば、`path` は `sound_search` で見つけた音で、これはそのしるし ([`SoundEntry::seen`]): いまもそのファイルのときだけ
     /// 取り込む。なくなった・書き換えられたなら、そう言って断る。
@@ -232,7 +245,7 @@ pub enum Request {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
-        slot: Option<SlotRef>,
+        into: Option<ImportTarget>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         seen: Option<SoundSeen>,
@@ -510,8 +523,10 @@ pub enum Request {
     /// 見つけた音の、波形の絵を返す ([`SoundReport::outline`])。プロジェクトの音の [`Request::SampleOutline`] と、同じ作り方。
     /// 取り込まなくてよく、音のファイルは読むだけ。`path` と `seen` は、`sound_search` の答えのもの: いまもそのファイルのときだけ見せる。
     ///
-    /// 初めての音は終わりまで読むので、`sound_scan` と同じく、ほかの仕事と並んで進む仕事になる ([`View::scan`])。1 度作ったものは、
-    /// アプリの場所に控える。`sound_scan` が進んでいるあいだは、断る。
+    /// 初めての音は終わりまで読むので、ほかのどの仕事とも並んで進む仕事になる ([`View::read`])。1 度作ったものは、アプリの場所に控える。
+    ///
+    /// 答えるのは、いつも最後の頼み: 新しいものが来たら、前のものはすぐに [`Failure::Replaced`] で終わる。ディスクが答えなければ、
+    /// 待たせずに [`Failure::NotAnswering`] で終わる。
     SoundOutline { path: PathBuf, seen: SoundSeen },
 }
 
@@ -902,6 +917,9 @@ pub struct AssetAnswer {
     /// 進んでいる、音のフォルダの仕事 ([`View::scan`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<Job>,
+    /// 進んでいる、見つけた音を読む仕事 ([`View::read`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Job>,
 }
 
 impl Answer {
@@ -909,9 +927,11 @@ impl Answer {
     /// `result_of` を残す (残りの項目は、結果のころの文書のものではない)。
     #[must_use]
     pub fn of_finished_job(mut self) -> Self {
-        self.job = None;
         // 並んで進んでいるものは、残す。
-        self.files.scan.take_if(|scan| scan.state == JobState::Done);
+        self.job.take_if(|job| job.state == JobState::Done);
+        for beside in [&mut self.files.scan, &mut self.files.read] {
+            beside.take_if(|job| job.state == JobState::Done);
+        }
         let now = ResultOf {
             document: self.document,
             path: self
@@ -942,6 +962,7 @@ impl From<&View> for AssetAnswer {
             presets: view.presets.clone(),
             sounds: view.sounds.clone(),
             scan: view.scan.clone(),
+            read: view.read.clone(),
         }
     }
 }
@@ -1081,6 +1102,12 @@ pub enum Failure {
     /// 参照も、書きかけも残っていない。
     #[error("{message}")]
     Cancelled { message: String },
+    /// 見つけた音を読む仕事 (`sound_outline`) に、あとから来た頼みが代わった。音に悪いところはない。何も変わっていない。
+    #[error("{message}")]
+    Replaced { message: String },
+    /// 見つけた音を読もうとしたが、ディスクが答えない。答えるまで、次の `sound_outline` も、すぐにこう断る。何も変わっていない。
+    #[error("{message}")]
+    NotAnswering { message: String },
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
@@ -1158,6 +1185,8 @@ pub enum FailureKind {
     Locked,
     JobRunning,
     Cancelled,
+    Replaced,
+    NotAnswering,
     NoSuchJob,
     NotArmed,
     AlreadyRecording,
@@ -1188,6 +1217,8 @@ impl FailureKind {
             Self::Locked => "locked",
             Self::JobRunning => "job_running",
             Self::Cancelled => "cancelled",
+            Self::Replaced => "replaced",
+            Self::NotAnswering => "not_answering",
             Self::NoSuchJob => "no_such_job",
             Self::NotArmed => "not_armed",
             Self::AlreadyRecording => "already_recording",
@@ -1248,6 +1279,8 @@ impl Failure {
             Self::Locked { .. } => FailureKind::Locked,
             Self::JobRunning { .. } => FailureKind::JobRunning,
             Self::Cancelled { .. } => FailureKind::Cancelled,
+            Self::Replaced { .. } => FailureKind::Replaced,
+            Self::NotAnswering { .. } => FailureKind::NotAnswering,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
             Self::NotArmed { .. } => FailureKind::NotArmed,
             Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
@@ -1280,6 +1313,8 @@ impl Failure {
             | Self::Locked { .. }
             | Self::JobRunning { .. }
             | Self::Cancelled { .. }
+            | Self::Replaced { .. }
+            | Self::NotAnswering { .. }
             | Self::NoSuchJob { .. }
             | Self::NotArmed { .. }
             | Self::AlreadyRecording { .. }
@@ -1439,7 +1474,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 43;
+pub const PROTOCOL_VERSION: u32 = 44;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1828,11 +1863,16 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sounds: Option<Box<SoundReport>>,
-    /// 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`・`sound_outline`)。`job` とは別に、並んで進む: これが進んでいても、
+    /// 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`)。`job` とは別に、並んで進む: これが進んでいても、
     /// ほかの仕事は断られない。`job_cancel` には、いつもこの `id` を書く。どの答えにも出る。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub scan: Option<Job>,
+    /// 答えを待っている、見つけた音を読む仕事 (`sound_outline`)。`job` とも `scan` とも並んで進む。`job_cancel` には、いつもこの `id` を書く。
+    /// どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub read: Option<Job>,
 }
 
 /// アセット 1 つの、ディスクでの状態。
