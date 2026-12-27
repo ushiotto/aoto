@@ -10,8 +10,7 @@ import { deleteNote, moveSelection, nudgeNote } from "./keyActions";
 import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
-import { LANE_KEYS } from "./keymapLane";
-import { WARP_KEYS } from "./keymapWarp";
+import { PART_KEYS } from "./keymapParts";
 import { local } from "./localOps";
 import {
   ARROWS,
@@ -99,8 +98,7 @@ const TABLE = [
     repeat: true,
     produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
   },
-  ...LANE_KEYS,
-  ...WARP_KEYS,
+  ...PART_KEYS,
   {
     id: "param_step",
     label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",

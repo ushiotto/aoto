@@ -1,4 +1,4 @@
-// 機能地図 (docs/feature-map.md) の、録音の行: 空のスロットの録音のボタン、録音の帯、モニターの欄と帯。テイクの一覧は、ほかのダイアログと同じ (visual/mapKeys.ts)。
+// 機能地図 (docs/feature-map.md) の、録音の行: 空のスロットの録音のボタン、録音の帯、モニターの欄と帯、MIDI の割り当てを待つ帯。テイクの一覧は、ほかのダイアログと同じ (visual/mapKeys.ts)。
 import type { Page } from "@playwright/test";
 import { open } from "./app";
 import { controlSurvey, openClip } from "./mapChain";
@@ -21,6 +21,7 @@ export const recordingSurveys = (state: Script): Survey[] => [
     BAR,
     1,
   ),
+  controlSurvey("learn-bar", (page: Page) => open(page, state, { lenient: true, audio: "learning" }), BAR, 1),
   controlSurvey(
     "record-live",
     (page: Page) => open(page, state, { lenient: true, dialogs: "map_record_live" }),

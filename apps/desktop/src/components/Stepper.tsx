@@ -22,7 +22,7 @@ interface Props {
 export function Stepper({ operation, name, label, value, hot = false, map, onStep }: Props) {
   const driven = useDriven(map);
   return (
-    <div className="param" {...mappable(map)}>
+    <div className={`param${driven.pickable}`} {...mappable(map)}>
       {typeof name === "string" ? <span className="dim">{name}</span> : name}
       <OpButton
         operation={operation}

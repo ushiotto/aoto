@@ -36,6 +36,43 @@ export const byteWords = (bytes: readonly number[]): string[] =>
 export const newerMidi = (seen: MidiStatus | null, heard: MidiStatus | undefined): MidiStatus | null =>
   heard === undefined || (seen !== null && heard.serial < seen.serial) ? seen : heard;
 
+/** 画面が知っている状態。まだ読めていなければ null。`error` は、読めなかった理由。 */
+interface Seen {
+  status: MidiStatus | null;
+  error: string | null;
+}
+export interface MidiSeen {
+  now: () => Seen;
+  subscribe: (changed: () => void) => () => void;
+  hear: (heard: MidiStatus | undefined) => void;
+  fail: (error: string) => void;
+}
+/** 状態の置き場。見ている部品だけを描き直す。 */
+export function createMidiSeen(): MidiSeen {
+  let now: Seen = { status: null, error: null };
+  const listeners = new Set<() => void>();
+  const become = (next: Seen) => {
+    now = next;
+    for (const listener of Array.from(listeners)) listener();
+  };
+  return {
+    now: () => now,
+    subscribe(changed) {
+      listeners.add(changed);
+      return () => {
+        listeners.delete(changed);
+      };
+    },
+    hear(heard) {
+      const status = newerMidi(now.status, heard);
+      if (status !== now.status) become({ ...now, status });
+    },
+    fail(error) {
+      become({ ...now, error });
+    },
+  };
+}
+
 /** 画面で選んだこと 1 つ。送る直前に、そのときの状態から、使う入力を作る。 */
 export type MidiChoice = (status: MidiStatus) => MidiInputs;
 

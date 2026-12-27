@@ -24,6 +24,7 @@ export function PresetTop({ title, steps, ready, typed, type }: Props) {
           className="preset-name"
           label="保存するプリセットの名前"
           text=""
+          proposed
           onCommit={steps.commit}
           onCancel={steps.cancel}
           onLeave={steps.leave}

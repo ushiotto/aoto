@@ -10,7 +10,7 @@ import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
 /** 部品を (dx, dy) だけドラッグする。`key` を押したままにもできる。 */
-const drag =
+export const drag =
   (element: Locator, dx: number, dy: number, key?: string): Act =>
   async (page) => {
     await element.scrollIntoViewIfNeeded();
@@ -32,7 +32,9 @@ const dialGestures = (dial: Locator): Gesture[] => [
     gesture: "ダブルクリックか Enter で入力、Enter",
     act: async (page) => {
       await dial.dblclick();
-      await page.getByRole("textbox", { name: /の新しい値$/u }).fill("1");
+      const box = page.getByRole("textbox", { name: /の新しい値$/u });
+      // 書き換えなければ、何も送らない。
+      await box.fill((await box.inputValue()) === "1" ? "0" : "1");
       await page.keyboard.press("Enter");
     },
   },
