@@ -21,6 +21,8 @@ pub mod recovery;
 pub mod removal;
 mod samples;
 pub mod save;
+mod setting;
+pub mod sounds;
 pub mod takes;
 mod temporary;
 mod unique;
@@ -46,6 +48,7 @@ pub use progress::Progress;
 pub use quarantine::Quarantined;
 pub use samples::Unloaded;
 pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
+pub use sounds::{SoundError, SoundHome};
 pub use takes::Takes;
 pub use validation::{InvalidFile, MAX_FILE_BYTES};
 

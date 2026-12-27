@@ -155,10 +155,15 @@ impl State {
             | Request::TakeDiscard { .. } => rejected("no takes in this test".to_owned()),
             Request::PresetSave { .. }
             | Request::PresetList
+            | Request::SoundFolders
+            | Request::SoundSearch { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
-            | Request::LibrarySet { .. } => rejected("no library in this test".to_owned()),
+            | Request::LibrarySet { .. }
+            | Request::SoundFolderAdd { .. }
+            | Request::SoundFolderRemove { .. }
+            | Request::SoundScan { .. } => rejected("no library in this test".to_owned()),
             Request::Quit { .. } => rejected("this test never quits".to_owned()),
             Request::AudioStatus
             | Request::AudioDevices

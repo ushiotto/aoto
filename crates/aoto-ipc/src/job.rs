@@ -94,6 +94,10 @@ pub enum JobKind {
     Library,
     /// プリセットを読んで、プロジェクトに当てる。
     Preset,
+    /// 音の索引を読む・見るフォルダから外す。
+    Sounds,
+    /// 音のフォルダを調べる・足す。ほかの仕事と並んで進む ([`View::scan`])。
+    Scan,
 }
 
 impl JobKind {
@@ -114,6 +118,8 @@ impl JobKind {
             Self::Takes => "takes",
             Self::Library => "library",
             Self::Preset => "preset",
+            Self::Sounds => "sounds",
+            Self::Scan => "scan",
         }
     }
 }
@@ -144,6 +150,10 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "number", optional))]
     pub total_bytes: Option<u64>,
+    /// 音のフォルダを調べる仕事が、ここまでに見つけた音の数。ほかの仕事では、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub found: Option<u64>,
 }
 
 /// いま進んでいる仕事を、画面に知らせるイベント。知らせるのは 1 か所 (アプリの刻み) だけなので、起きた順に届く。
@@ -154,6 +164,10 @@ pub struct JobChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub job: Option<Job>,
+    /// 並んで進んでいる、音のフォルダの仕事。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scan: Option<Job>,
 }
 
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。

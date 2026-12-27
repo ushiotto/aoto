@@ -24,6 +24,8 @@ use aoto_core::{
     Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
     LaunchQuantize, MixParam, ParamId, ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
 };
+use aoto_file::sounds::Query;
+use aoto_file::Progress;
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
 };
@@ -180,12 +182,16 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::AssetImport {
             path,
             slot,
+            seen,
             expected,
         } => {
             let mut line = words(&["asset-import", &path.to_string_lossy()]);
             if let Some(SlotRef { track, scene }) = slot {
                 line.push(format!("--track={track}"));
                 line.push(format!("--scene={scene}"));
+            }
+            if let Some(seen) = seen {
+                line.push(format!("--seen={seen}"));
             }
             with(expected, &None, line)
         }
@@ -217,6 +223,36 @@ fn arguments(request: &Request) -> Vec<String> {
             with(expected, &None, line.map(str::to_owned).collect())
         }
         Request::PresetList => words(&["preset-list"]),
+        Request::SoundFolders => words(&["sound-folders"]),
+        Request::SoundFolderAdd { path, expected } => {
+            let rest = words(&["sound-folder-add", &path.to_string_lossy()]);
+            with(expected, &None, rest)
+        }
+        Request::SoundFolderRemove { path, expected } => {
+            let rest = words(&["sound-folder-remove", &path.to_string_lossy()]);
+            with(expected, &None, rest)
+        }
+        Request::SoundScan { expected } => with(expected, &None, words(&["sound-scan"])),
+        Request::SoundSearch {
+            query,
+            limit,
+            after,
+        } => {
+            let mut line = words(&["sound-search"]);
+            let mut say = |name: &str, value: Option<String>| {
+                line.extend(value.map(|value| format!("--{name}={value}")));
+            };
+            say("min-seconds", query.min_seconds.map(|it| it.to_string()));
+            say("max-seconds", query.max_seconds.map(|it| it.to_string()));
+            say("sample-rate", query.sample_rate.map(|it| it.to_string()));
+            say("channels", query.channels.map(|it| it.to_string()));
+            say("limit", limit.map(|it| it.to_string()));
+            say("after", after.as_ref().map(ToString::to_string));
+            if !query.words.is_empty() {
+                line.extend(["--".to_owned(), query.words.clone()]);
+            }
+            line
+        }
         Request::PresetSave {
             name,
             track,
@@ -941,6 +977,10 @@ fn wav(frames: usize) -> Vec<u8> {
     writer.finish().expect("finish").into_inner()
 }
 
+/// 音のフォルダと、その中の音。
+const SOUNDS: &str = "sounds here";
+const SOUND: &str = "Deep Hat.wav";
+
 /// ライブラリに選ぶフォルダを置くところ。
 const SHELVES: &str = "shelves";
 
@@ -962,6 +1002,13 @@ impl Side {
         std::fs::write(dir.join("garbage.aoto"), "not json").expect("garbage");
         std::fs::create_dir(dir.join(FOUND)).expect("found");
         std::fs::create_dir(dir.join(SHELVES)).expect("shelves");
+        let sounds = dir.join(SOUNDS);
+        std::fs::create_dir(&sounds).expect("sounds");
+        for (name, frames) in [(SOUND, 30), ("Hat.wav", 40)] {
+            std::fs::write(sounds.join(name), wav(frames)).expect("wav");
+        }
+        let settings = dir.with_extension("settings");
+        std::fs::create_dir_all(&settings).expect("settings");
         for (name, frames) in [(KICK, 10), (HAT, 20)] {
             std::fs::write(dir.join(name), wav(frames)).expect("wav");
         }
@@ -978,6 +1025,45 @@ impl Side {
     fn library(&self) -> LibraryHome {
         let setting = self.dir.with_extension("settings").join("library.json");
         LibraryHome::chosen_in(setting, self.dir.join("library"))
+    }
+
+    /// この側の、音のフォルダの設定と索引。外に置くのは、ライブラリの設定と同じ理由。
+    fn sounds(&self) -> SoundHome {
+        SoundHome::at(&self.dir.with_extension("settings").join("sounds"))
+    }
+
+    fn homes(&self) -> Homes {
+        Homes {
+            library: Ok(self.library()),
+            sounds: Ok(self.sounds()),
+        }
+    }
+
+    /// 表の「いま並んでいるもの」([`listed_now`]) を、この側の索引にある音 `path` の、本物のしるしにする。
+    fn sound_seen(&self, path: &Path, seen: &SoundSeen) -> SoundSeen {
+        if seen.0 != listed_now().0 {
+            return seen.clone();
+        }
+        let page = self
+            .sounds()
+            .search(&Query::default(), &Progress::default());
+        let path = std::fs::canonicalize(self.dir.join(path)).expect("a sound");
+        let sounds = page.expect("search").0.sounds;
+        let found = sounds.into_iter().find(|sound| sound.path == path);
+        SoundSeen(found.map_or_else(String::new, |it| it.seen.as_str().to_owned()))
+    }
+
+    /// 表の「1 つめのページの続き」([`listed_now`]) を、この側の本物の印にする。
+    fn sound_next(&self, after: &SoundCursor) -> SoundCursor {
+        if after.0 != listed_now().0 {
+            return after.clone();
+        }
+        let first = Query {
+            limit: Some(1),
+            ..Query::default()
+        };
+        let page = self.sounds().search(&first, &Progress::default());
+        SoundCursor(page.expect("search").0.next.unwrap_or_default())
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -1003,11 +1089,31 @@ impl Side {
             Request::AssetImport {
                 path,
                 slot,
+                seen,
                 expected,
             } => Request::AssetImport {
                 path: self.dir.join(path),
                 slot: *slot,
+                seen: seen.as_ref().map(|seen| self.sound_seen(path, seen)),
                 expected: *expected,
+            },
+            Request::SoundFolderAdd { path, expected } => Request::SoundFolderAdd {
+                path: self.dir.join(path),
+                expected: *expected,
+            },
+            // 外すのは、並んでいる場所 (リンクをたどり終えたもの)。
+            Request::SoundFolderRemove { path, expected } => Request::SoundFolderRemove {
+                path: std::fs::canonicalize(&self.dir).expect("dir").join(path),
+                expected: *expected,
+            },
+            Request::SoundSearch {
+                query,
+                limit,
+                after,
+            } => Request::SoundSearch {
+                query: query.clone(),
+                limit: *limit,
+                after: after.as_ref().map(|after| self.sound_next(after)),
             },
             // どの側にも、まだ何もない場所。
             Request::LibrarySet { folder, expected } => Request::LibrarySet {
@@ -1063,6 +1169,8 @@ impl Side {
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. }
             | Request::PresetList
+            | Request::SoundFolders
+            | Request::SoundScan { .. }
             | Request::PresetLoad { .. } => request.clone(),
             Request::PresetSave { .. }
             | Request::PresetRename { .. }
@@ -1112,14 +1220,17 @@ impl Side {
 
     /// エラーの文や文書の場所と、プリセットのしるし (ファイルの実体から決まる) を、どの側でも同じ書き方にする。
     fn neutral(&self, text: &str) -> String {
-        const SEEN: &str = "\"seen\": \"";
         let text = text.replace(&*self.dir.to_string_lossy(), "<side>");
-        let mut parts = text.split(SEEN);
-        let head = parts.next().unwrap_or_default().to_owned();
-        parts.fold(head, |text, part| {
-            let (_, rest) = part.split_once('"').expect("a closed string");
-            text + SEEN + "<seen>\"" + rest
-        })
+        ["\"seen\": \"", "\"next\": \""]
+            .iter()
+            .fold(text, |text, mark| {
+                let mut parts = text.split(mark);
+                let head = parts.next().unwrap_or_default().to_owned();
+                parts.fold(head, |text, part| {
+                    let (_, rest) = part.split_once('"').expect("a closed string");
+                    text + mark + "<seen>\"" + rest
+                })
+            })
     }
 
     /// この側のフォルダの下にあるファイルすべて (lock ファイルも) と、その中身。
@@ -1319,10 +1430,14 @@ impl Rig {
             }
             dir
         };
-        let app = recovering_app(&recovery("live-recovery")).with_library(Ok(live_side.library()));
+        let app = recovering_app(&recovery("live-recovery"))
+            .with_library(Ok(live_side.library()))
+            .with_sounds(Ok(live_side.sounds()));
         let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
         let direct = recovering_app(&recovery("direct-recovery"));
-        let mut direct = direct.with_library(Ok(direct_side.library()));
+        let mut direct = direct
+            .with_library(Ok(direct_side.library()))
+            .with_sounds(Ok(direct_side.sounds()));
 
         let open = Request::Open {
             path: SEED.into(),
@@ -1505,6 +1620,10 @@ impl Rig {
             Request::AssetImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. } => &self.live_side,
+            // 保存したファイルを、フォルダとして足そうとしたとき。
+            Request::SoundFolderAdd { path, .. } if self.live_side.dir.join(path).is_file() => {
+                &self.live_side
+            }
             _ => &self.file_side,
         };
         let on_file = cli(
@@ -1512,8 +1631,8 @@ impl Rig {
             &self::arguments(&aim(&sources.resolve(request), file_document)),
         );
         let disk = self.file_side.files();
-        let library = Ok(self.file_side.library());
-        let from_file = run_in(&on_file, &self.live.socket, library).map_err(|error| {
+        let homes = self.file_side.homes();
+        let from_file = run_in(&on_file, &self.live.socket, homes).map_err(|error| {
             let error = neutral(&self.file_side, &error.to_string(), file_document);
             let error = neutral(sources, &error, file_document);
             without_document(&error, file_document)
@@ -1655,10 +1774,15 @@ impl Rig {
             | Request::TakeDiscard { .. }
             | Request::PresetSave { .. }
             | Request::PresetList
+            | Request::SoundFolders
+            | Request::SoundSearch { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
-            | Request::LibrarySet { .. } => {}
+            | Request::LibrarySet { .. }
+            | Request::SoundFolderAdd { .. }
+            | Request::SoundFolderRemove { .. }
+            | Request::SoundScan { .. } => {}
         }
         // どの依頼のあとも (編集の直後も、失敗した依頼のあとも)、ファイルモードのファイルは、
         // 起動中のアプリがいま保存したら書く中身と 1 バイトも違わない。
@@ -1699,6 +1823,11 @@ fn variant(request: &Request) -> String {
         Request::TakeDiscard { .. } => "take-discard".to_owned(),
         Request::PresetSave { .. } => "preset-save".to_owned(),
         Request::PresetList => "preset-list".to_owned(),
+        Request::SoundFolders => "sound-folders".to_owned(),
+        Request::SoundFolderAdd { .. } => "sound-folder-add".to_owned(),
+        Request::SoundFolderRemove { .. } => "sound-folder-remove".to_owned(),
+        Request::SoundScan { .. } => "sound-scan".to_owned(),
+        Request::SoundSearch { .. } => "sound-search".to_owned(),
         Request::PresetLoad { .. } => "preset-load".to_owned(),
         Request::PresetRename { .. } => "preset-rename".to_owned(),
         Request::PresetDelete { .. } => "preset-delete".to_owned(),
@@ -2692,6 +2821,29 @@ fn table() -> Vec<(Request, bool)> {
         (library_set(Some("a")), true),
         (library_set(Some("no/where")), false),
         (library_set(None), true),
+        // 音のフォルダ。はじめは何もなく、足しただけでは調べない。
+        (Request::SoundFolders, true),
+        (sound_search("", None), true),
+        (sound_folder(true, SOUNDS), true),
+        (sound_folder(true, SOUNDS), false),
+        (sound_folder(true, "no-such-folder"), false),
+        (sound_folder(true, KICK), false),
+        (sound_search("", None), true),
+        (sound_scan(), true),
+        (expecting(sound_scan(), elsewhere), false),
+        (Request::SoundFolders, true),
+        (sound_search("", None), true),
+        (sound_search("DEEP hat", None), true),
+        (sound_search("", Some("listed-now")), true),
+        (sound_search("hat", Some("listed-now")), false),
+        (sound_search("", Some("0")), false),
+        (sound_import("listed-now"), true),
+        (sound_import("0"), false),
+        ok(Command::Undo),
+        (sound_folder(false, KICK), false),
+        (sound_folder(false, SOUNDS), true),
+        (sound_folder(false, SOUNDS), false),
+        (sound_search("", Some("listed-now")), false),
         // 終える: 保存していない変更があれば、捨てると書いたときだけ。見ていない文書の変更は、書いてあっても捨てない。
         (quit(false), false),
         // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
@@ -2726,6 +2878,41 @@ fn table() -> Vec<(Request, bool)> {
         (discard(spare), true),
         (discard(spare), false),
     ]
+}
+
+fn sound_folder(add: bool, path: &str) -> Request {
+    let (path, expected) = (path.into(), Expected::NOTHING);
+    if add {
+        Request::SoundFolderAdd { path, expected }
+    } else {
+        Request::SoundFolderRemove { path, expected }
+    }
+}
+
+fn sound_scan() -> Request {
+    Request::SoundScan {
+        expected: Expected::NOTHING,
+    }
+}
+
+fn sound_search(words: &str, after: Option<&str>) -> Request {
+    Request::SoundSearch {
+        query: SoundQuery {
+            words: words.to_owned(),
+            ..SoundQuery::default()
+        },
+        limit: Some(1),
+        after: after.map(|after| SoundCursor(after.to_owned())),
+    }
+}
+
+fn sound_import(seen: &str) -> Request {
+    Request::AssetImport {
+        path: Path::new(SOUNDS).join(SOUND),
+        slot: None,
+        seen: Some(SoundSeen(seen.to_owned())),
+        expected: Expected::NOTHING,
+    }
 }
 
 fn some_job() -> aoto_ipc::JobId {
@@ -2820,6 +3007,7 @@ fn import(name: &str) -> Request {
     Request::AssetImport {
         path: name.into(),
         slot: None,
+        seen: None,
         expected: Expected::NOTHING,
     }
 }
@@ -2911,6 +3099,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -2933,6 +3123,9 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::PresetRename { expected: slot, .. }
         | Request::PresetDelete { expected: slot, .. }
         | Request::LibrarySet { expected: slot, .. }
+        | Request::SoundFolderAdd { expected: slot, .. }
+        | Request::SoundFolderRemove { expected: slot, .. }
+        | Request::SoundScan { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }

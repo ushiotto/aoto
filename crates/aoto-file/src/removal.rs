@@ -125,6 +125,20 @@ pub(crate) fn displaced(
     stale_temporary(files, dir, name, seen)
 }
 
+/// 作り直せる写し (音の索引) を消す。aoto のものだと、呼び手が頭を読んで確かめてある (`seen` のとき)。
+pub(crate) fn cache(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    name: &OsStr,
+    seen: &Stamp,
+) -> std::io::Result<()> {
+    if Path::new(name).extension() == Some(OsStr::new("index")) {
+        unchanged(files, dir, name, seen)
+    } else {
+        Err(refused("not an index of sounds"))
+    }
+}
+
 /// 書きかけの書き留め (`.<ファイル名>.aoto-note`) を消す。`seen` のファイル (読んだもの、自分で作ったもの) のときだけ。
 pub(crate) fn note(dir: &Dir, name: &OsStr, seen: &Stamp) -> std::io::Result<()> {
     let ours = matches!(dir.look(name)?, Look::File(now) if now.file() == seen.file());

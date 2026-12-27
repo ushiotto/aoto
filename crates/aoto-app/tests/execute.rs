@@ -480,10 +480,15 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::TakeDiscard { .. }
         | Request::PresetSave { .. }
         | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. }
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
-        | Request::LibrarySet { .. } => None,
+        | Request::LibrarySet { .. }
+        | Request::SoundFolderAdd { .. }
+        | Request::SoundFolderRemove { .. }
+        | Request::SoundScan { .. } => None,
     }
 }
 
@@ -539,6 +544,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. }
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -559,6 +566,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::PresetRename { expected, .. }
         | Request::PresetDelete { expected, .. }
         | Request::LibrarySet { expected, .. }
+        | Request::SoundFolderAdd { expected, .. }
+        | Request::SoundFolderRemove { expected, .. }
+        | Request::SoundScan { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
@@ -588,6 +598,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -610,6 +622,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::PresetRename { expected: slot, .. }
         | Request::PresetDelete { expected: slot, .. }
         | Request::LibrarySet { expected: slot, .. }
+        | Request::SoundFolderAdd { expected: slot, .. }
+        | Request::SoundFolderRemove { expected: slot, .. }
+        | Request::SoundScan { expected: slot, .. }
         | Request::AssetRestore { expected: slot, .. }
         | Request::AssetCollect { expected: slot, .. }
         | Request::RecoveryDiscard { expected: slot, .. }
@@ -1668,7 +1683,8 @@ proptest! {
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
-                | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. } => false,
+                | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
+                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetImport { .. }
@@ -1722,8 +1738,16 @@ proptest! {
                 | Request::PresetLoad { .. }
                 | Request::PresetRename { .. }
                 | Request::PresetDelete { .. }
-                | Request::LibrarySet { .. } => {
+                | Request::LibrarySet { .. }
+                | Request::SoundFolderAdd { .. }
+                | Request::SoundFolderRemove { .. }
+                | Request::SoundScan { .. } => {
                     prop_assert!(false, "ライブラリのないアプリで通りました: {:?}", request);
+                }
+                // このアプリは、音のフォルダを持たない (あるときのことは `tests/sounds.rs`)。
+                Request::SoundFolders
+                | Request::SoundSearch { .. } => {
+                    prop_assert!(false, "音のフォルダのないアプリで通りました: {:?}", request);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
@@ -1966,6 +1990,8 @@ proptest! {
                     | Request::TakeStatus { .. }
                     | Request::TakeList
                     | Request::PresetList
+                    | Request::SoundFolders
+                    | Request::SoundSearch { .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2106,10 +2132,12 @@ impl Workspace {
             Request::AssetImport {
                 path,
                 slot,
+                seen,
                 expected,
             } => Request::AssetImport {
                 path: real(path),
                 slot: *slot,
+                seen: seen.clone(),
                 expected: *expected,
             },
             Request::AssetLocate {
@@ -2160,10 +2188,15 @@ impl Workspace {
             | Request::TakeDiscard { .. }
             | Request::PresetSave { .. }
             | Request::PresetList
+            | Request::SoundFolders
+            | Request::SoundSearch { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
-            | Request::LibrarySet { .. } => request.clone(),
+            | Request::LibrarySet { .. }
+            | Request::SoundFolderAdd { .. }
+            | Request::SoundFolderRemove { .. }
+            | Request::SoundScan { .. } => request.clone(),
         }
     }
 }

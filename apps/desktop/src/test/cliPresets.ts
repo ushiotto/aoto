@@ -1,4 +1,4 @@
-// プリセットの依頼の例 (src/test/cliExamples.ts の続き)。
+// プリセットと、音のフォルダの依頼の例 (src/test/cliExamples.ts の続き)。
 import type { Request } from "../types";
 
 const SEEN = { expected_document: "9f3c2a1b00e4d571.0", expected_revision: 12 } as const;
@@ -20,4 +20,12 @@ export const PRESETS: Request[] = [
   { op: "preset_delete", name: "A  B", seen: "0123456789abcdef0123456789abcdef", ...SEEN },
   { op: "library_set", folder: "/Volumes/Sound disk/aoto", ...SEEN },
   { op: "library_set", folder: null },
+  { op: "sound_folders" },
+  { op: "sound_folder_add", path: "/Volumes/Sound disk/Drums", ...SEEN },
+  { op: "sound_folder_remove", path: "/Volumes/Sound disk/Drums" },
+  { op: "sound_scan", ...SEEN },
+  { op: "sound_search", words: "" },
+  { op: "sound_search", words: "-deep  キック", min_seconds: 0.5, max_seconds: 2, limit: 20 },
+  { op: "sound_search", words: "hat", sample_rate: 44100, channels: 2, after: "20-0123456789abcdef0123456789abcdef" },
+  { op: "asset_import", path: "/Volumes/Sound disk/Drums/Kick 1.wav", seen: "0123456789abcdef0123456789abcdef" },
 ];

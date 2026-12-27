@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 41;
+const VARIANTS: usize = 47;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -60,8 +60,13 @@ fn index(request: &Request) -> usize {
         Request::PresetRename { .. } => 37,
         Request::PresetDelete { .. } => 38,
         Request::LibrarySet { .. } => 39,
-        Request::MonitorListen { .. } => 41,
-        Request::Touch { .. } => 40,
+        Request::MonitorListen { .. } => 40,
+        Request::SoundFolders => 41,
+        Request::SoundFolderAdd { .. } => 42,
+        Request::SoundFolderRemove { .. } => 43,
+        Request::SoundScan { .. } => 44,
+        Request::SoundSearch { .. } => 45,
+        Request::Touch { .. } => 46,
     }
 }
 
@@ -84,6 +89,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::PresetList
+        | Request::SoundFolders
+        | Request::SoundSearch { .. }
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -104,6 +111,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::PresetRename { expected, .. }
         | Request::PresetDelete { expected, .. }
         | Request::LibrarySet { expected, .. }
+        | Request::SoundFolderAdd { expected, .. }
+        | Request::SoundFolderRemove { expected, .. }
+        | Request::SoundScan { expected, .. }
         | Request::MidiLearn { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::AssetRestore { expected, .. }

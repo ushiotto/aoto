@@ -525,6 +525,71 @@
   },
   {
     "request": {
+      "op": "sound_folders"
+    },
+    "line": "aoto --live sound-folders"
+  },
+  {
+    "request": {
+      "op": "sound_folder_add",
+      "path": "/Volumes/Sound disk/Drums",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live sound-folder-add '/Volumes/Sound disk/Drums' --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "sound_folder_remove",
+      "path": "/Volumes/Sound disk/Drums"
+    },
+    "line": "aoto --live sound-folder-remove '/Volumes/Sound disk/Drums'"
+  },
+  {
+    "request": {
+      "op": "sound_scan",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live sound-scan --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "sound_search",
+      "words": ""
+    },
+    "line": "aoto --live sound-search"
+  },
+  {
+    "request": {
+      "op": "sound_search",
+      "words": "-deep  キック",
+      "min_seconds": 0.5,
+      "max_seconds": 2,
+      "limit": 20
+    },
+    "line": "aoto --live sound-search --min-seconds=0.5 --max-seconds=2 --limit=20 -- '-deep  キック'"
+  },
+  {
+    "request": {
+      "op": "sound_search",
+      "words": "hat",
+      "sample_rate": 44100,
+      "channels": 2,
+      "after": "20-0123456789abcdef0123456789abcdef"
+    },
+    "line": "aoto --live sound-search --sample-rate=44100 --channels=2 --after=20-0123456789abcdef0123456789abcdef hat"
+  },
+  {
+    "request": {
+      "op": "asset_import",
+      "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
+      "seen": "0123456789abcdef0123456789abcdef"
+    },
+    "line": "aoto --live asset-import '/Volumes/Sound disk/Drums/Kick 1.wav' --seen 0123456789abcdef0123456789abcdef"
+  },
+  {
+    "request": {
       "op": "midi_status"
     },
     "line": "aoto --live midi-status"

@@ -19,8 +19,6 @@
 //! - 書くのは、プロジェクトの保存と同じ手順 ([`crate::save`])。フォルダは、初めて書くときに作る。
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
-use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
@@ -32,8 +30,8 @@ use crate::identity::{Identify as _, Stamp};
 use crate::presets::{
     self, brief, Preset, PresetError, FACTORY, FACTORY_PRESETS, MAX_PRESET_BYTES,
 };
-use crate::save::{lock, replace, resolve, Belief, Place, Target, WriteLock};
-use crate::unique::Unique;
+use crate::save::{lock, replace, Belief, Place, Target, WriteLock};
+use crate::setting::read_short;
 use crate::{
     moves, removal, AssetCheck, AssetFolder, Depth, FileError, Files, Held, Identity, Progress,
 };
@@ -653,17 +651,6 @@ fn stems(dir: &Dir) -> Result<Vec<OsString>, FileError> {
     Ok(stems.collect())
 }
 
-/// 小さい文字のファイルを読む。[`MAX_PRESET_BYTES`] より長ければ、頭だけを読んだことにせず、失敗する。
-fn read_short(file: File) -> std::io::Result<String> {
-    let mut bytes = Vec::new();
-    file.take(MAX_PRESET_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_PRESET_BYTES {
-        let problem = format!("it is larger than {MAX_PRESET_BYTES} bytes");
-        return Err(std::io::Error::other(problem));
-    }
-    String::from_utf8(bytes).map_err(std::io::Error::other)
-}
-
 /// `stem` のファイルを読む。なければ `None`。中身が使えないことは、失敗ではない (内側の `Err`)。
 fn read_stem(dir: &Dir, stem: &OsStr) -> Result<Option<Result<Stored, PresetError>>, FileError> {
     let mut name = stem.to_owned();
@@ -677,7 +664,7 @@ fn read_stem(dir: &Dir, stem: &OsStr) -> Result<Option<Result<Stored, PresetErro
         Ok(Found::Other(what)) => return broken(format!("it is {what}")),
         Ok(Found::File(file, found)) => (file, found),
     };
-    let text = match read_short(file) {
+    let text = match read_short(&crate::Disk, file, MAX_PRESET_BYTES) {
         Ok(text) => text,
         Err(error) => return broken(error.to_string()),
     };
@@ -849,42 +836,17 @@ impl LibraryHome {
         }
         // 読めない設定は、置き換えない。
         read_setting(setting)?;
-        AssetFolder::at(crate::save::folder(setting))?.open_or_make(&task.files)?;
-        let place = resolve(setting)?;
-        let lock = task.patiently(|wait| lock(&place, wait))?;
-        read_setting(setting)?;
-        let text = match &folder {
-            Some(folder) => {
-                serde_json::json!({ "format": SETTING_FORMAT, "version": 1, "folder": folder.to_string_lossy() })
+        crate::setting::change(task, setting, SETTING_FORMAT, || {
+            read_setting(setting)?;
+            let mut value = serde_json::Map::new();
+            if let Some(folder) = &folder {
+                let folder = folder.to_string_lossy().into_owned();
+                value.insert("folder".to_owned(), folder.into());
             }
-            None => serde_json::json!({ "format": SETTING_FORMAT, "version": 1 }),
-        };
-        let target = Target {
-            belief: Belief::Unchecked,
-            seen: None,
-        };
-        replace(
-            &task.files,
-            &lock,
-            &place,
-            text.to_string().as_bytes(),
-            target,
-        )?;
+            Ok::<_, LibraryError>(value)
+        })?;
         self.library()
     }
-}
-
-/// `path` が、本当にないか。途中か `path` そのものがリンク切れなら、あるはずのものに届かないだけで、ないのではない。
-fn is_absent(path: &Path) -> bool {
-    for part in path.ancestors() {
-        match std::fs::symlink_metadata(part) {
-            // いちばん近い、あるもの。そこまではたどれて、その中に何もない。
-            Ok(_) => return part != path && part.is_dir(),
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => return false,
-        }
-    }
-    false
 }
 
 /// 設定ファイルに書いてあるフォルダ。ファイルがない・既定のままなら `None`。
@@ -893,18 +855,10 @@ fn read_setting(path: &Path) -> Result<Option<PathBuf>, LibraryError> {
         path: path.to_owned(),
         problem: problem.to_owned(),
     };
-    let file = match crate::dir::open_to_read(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound && is_absent(path) => return Ok(None),
-        file => file.map_err(|error| wrong(&error.to_string()))?,
+    let value = crate::setting::read(path, SETTING_FORMAT).map_err(|problem| wrong(&problem))?;
+    let Some(value) = value else {
+        return Ok(None);
     };
-    let text = read_short(file).map_err(|error| wrong(&error.to_string()))?;
-    let Unique(value) = serde_json::from_str(&text).map_err(|error| wrong(&error.to_string()))?;
-    if value.get("format").and_then(|it| it.as_str()) != Some(SETTING_FORMAT) {
-        return Err(wrong("it is not a setting of aoto"));
-    }
-    if value.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
-        return Err(wrong("it was written by a newer aoto"));
-    }
     match value.get("folder") {
         None => Ok(None),
         Some(folder) => {

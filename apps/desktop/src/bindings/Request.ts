@@ -20,6 +20,8 @@ import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
 import type { SceneId } from "./SceneId";
 import type { SlotRef } from "./SlotRef";
+import type { SoundCursor } from "./SoundCursor";
+import type { SoundSeen } from "./SoundSeen";
 import type { TrackId } from "./TrackId";
 
 /**
@@ -105,7 +107,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "asset_import", path: string, slot?: SlotRef, 
+expected_revision?: Revision, } | { "op": "asset_import", path: string, slot?: SlotRef, seen?: SoundSeen, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -233,4 +235,44 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, };
+expected_revision?: Revision, } | { "op": "sound_folders" } | { "op": "sound_folder_add", path: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "sound_folder_remove", path: string, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "sound_scan", 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "sound_search", 
+/**
+ * 1 ページの数。省くと 100。
+ */
+limit?: number, after?: SoundCursor, 
+/**
+ * 空白で分けた言葉。フォルダと名前のどこかに、どれも含むもの。大文字と小文字、文字の合成のしかたは区別しない。
+ */
+words?: string, 
+/**
+ * 長さ (秒)。端を含む。
+ */
+min_seconds?: number, max_seconds?: number, 
+/**
+ * サンプリングレート (Hz)。
+ */
+sample_rate?: number, channels?: number, };

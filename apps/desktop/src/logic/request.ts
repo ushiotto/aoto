@@ -27,6 +27,8 @@ export type OutsideRequest = Extract<
       | "take_status"
       | "take_list"
       | "preset_list"
+      | "sound_folders"
+      | "sound_search"
       | "job_status"
       | "job_cancel"
       | "audio_status"

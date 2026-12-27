@@ -24,7 +24,9 @@ use aoto_ipc::{
     JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus,
     PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState,
     Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
-    Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundUse, StoredTake,
+    Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor,
+    SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundPage, SoundProblem,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake,
     StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
@@ -70,6 +72,7 @@ fn job(full: bool) -> Job {
         state: JobState::Running,
         done_bytes: 0,
         total_bytes: full.then_some(0),
+        found: full.then_some(0),
     }
 }
 
@@ -337,6 +340,8 @@ fn asset_answer(full: bool) -> AssetAnswer {
         take: full.then(|| Box::new(take)),
         takes: full.then(|| Box::new(takes)),
         presets: full.then(|| Box::new(presets())),
+        sounds: full.then(|| Box::new(sounds())),
+        scan: full.then(|| job(true)),
         assets: states
             .into_iter()
             .filter(|_| full)
@@ -412,6 +417,71 @@ fn presets() -> PresetReport {
                 bytes: 0,
                 state: SoundUse::Unknown,
             }),
+        }),
+    }
+}
+
+/// 音のフォルダの依頼の答えの見本。種類は、どれも入れる。
+fn sounds() -> SoundReport {
+    let skips = [
+        SoundSkip::OtherAudio,
+        SoundSkip::Link,
+        SoundSkip::Hidden,
+        SoundSkip::Package,
+        SoundSkip::NotDownloaded,
+        SoundSkip::OtherVolume,
+        SoundSkip::Own,
+        SoundSkip::BadName,
+        SoundSkip::TooDeep,
+        SoundSkip::Unreadable,
+        SoundSkip::OverLimit,
+        SoundSkip::CutShort,
+    ];
+    let states = [
+        SoundFolderState::Unscanned,
+        SoundFolderState::Scanned,
+        SoundFolderState::Missing,
+    ];
+    let problems = [
+        SoundProblem::Broken,
+        SoundProblem::Unsupported,
+        SoundProblem::OutOfRange,
+        SoundProblem::Unreadable,
+        SoundProblem::GaveUp,
+    ];
+    let folder = |state| SoundFolder {
+        path: String::new(),
+        state,
+        problem: Some(String::new()),
+        found: Some(SoundCount {
+            sounds: 0,
+            unusable: 0,
+            gave_up: 0,
+            left_out: skips.map(|why| SoundLeftOut { why, count: 1 }).into(),
+            unreadable: vec![String::new()],
+        }),
+    };
+    let entry = |problem| SoundEntry {
+        path: String::new(),
+        folder: String::new(),
+        seen: SoundSeen(String::new()),
+        bytes: 0,
+        shape: Some(SoundShape {
+            channels: 0,
+            sample_rate: 0,
+            frames: 0,
+        }),
+        problem: Some(problem),
+        missing: true,
+    };
+    SoundReport {
+        folders: states.map(folder).into(),
+        index: SoundIndex::Ready { sounds: 0 },
+        opened: Some(0),
+        page: Some(SoundPage {
+            sounds: problems.map(entry).into(),
+            matched: 0,
+            next: Some(SoundCursor(String::new())),
         }),
     }
 }
@@ -655,6 +725,7 @@ fn samples() -> Vec<String> {
         Request::AssetImport {
             path: PathBuf::new(),
             slot: None,
+            seen: None,
             expected,
         },
         Request::AssetImport {
@@ -663,6 +734,7 @@ fn samples() -> Vec<String> {
                 track: 0.into(),
                 scene: 0.into(),
             }),
+            seen: None,
             expected: Expected::NOTHING,
         },
         Request::AssetLocate {
@@ -764,6 +836,38 @@ fn samples() -> Vec<String> {
             folder: None,
             expected,
         },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            slot: None,
+            seen: Some(SoundSeen(String::new())),
+            expected: Expected::NOTHING,
+        },
+        Request::SoundFolders,
+        Request::SoundFolderAdd {
+            path: PathBuf::new(),
+            expected,
+        },
+        Request::SoundFolderRemove {
+            path: PathBuf::new(),
+            expected,
+        },
+        Request::SoundScan { expected },
+        Request::SoundSearch {
+            query: SoundQuery::default(),
+            limit: None,
+            after: None,
+        },
+        Request::SoundSearch {
+            query: SoundQuery {
+                words: "a".to_owned(),
+                min_seconds: Some(0.5),
+                max_seconds: Some(1.5),
+                sample_rate: Some(0),
+                channels: Some(0),
+            },
+            limit: Some(0),
+            after: Some(SoundCursor(String::new())),
+        },
         Request::JobStatus { job: job_id() },
         Request::JobCancel { job: None },
         Request::JobCancel {
@@ -857,7 +961,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 20] = [
+const WIRE_ROOTS: [&str; 21] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -878,6 +982,7 @@ const WIRE_ROOTS: [&str; 20] = [
     "TakeList",
     "PresetReport",
     "DroppedEnvelope",
+    "SoundReport",
 ];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。

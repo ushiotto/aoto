@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, Work};
+use aoto_app::{LibraryHome, Scan, SoundHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
     AudioChange, Expected, FailureKind, Job, JobKind, JobState, RateChoice, Request, SampleStatus,
-    View,
+    SoundIndex, View,
 };
 
 use super::audio_devices::mock::device;
@@ -23,6 +23,7 @@ struct Bench {
     dir: PathBuf,
     state: AppState,
     works: Receiver<Work>,
+    scans: Receiver<Scan>,
 }
 
 impl Bench {
@@ -34,7 +35,13 @@ impl Bench {
         let (state, _) = state();
         let (state, works) = state.with_jobs();
         let state = state.with_library(Ok(LibraryHome::at(dir.join("library"))));
-        let bench = Self { dir, state, works };
+        let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
+        let bench = Self {
+            dir,
+            state,
+            works,
+            scans,
+        };
         // 音声ファイルの置き場所は、保存したファイルの隣。
         handle(&bench.state, &bench.save("song.aoto")).expect("save");
         bench
@@ -52,6 +59,7 @@ impl Bench {
         Request::AssetImport {
             path: self.dir.join("kick.wav"),
             slot: None,
+            seen: None,
             expected: Expected::NOTHING,
         }
     }
@@ -173,6 +181,51 @@ fn quitting_waits_for_the_job_to_clean_up_but_not_forever() {
     assert_eq!(bench.assets(), 0);
 }
 
+/// 音のフォルダを調べているあいだも、取り込みは始められて、終わる。どちらの終わりも、始めた側に届く。アプリを終えるときは、
+/// 答えないかもしれないフォルダを待たない。
+#[test]
+fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
+    let bench = Bench::new("scan");
+    let next = || bench.scans.try_recv().expect("a scan was started");
+    let expected = Expected::NOTHING;
+    let samples = bench.dir.join("Samples");
+    std::fs::create_dir(&samples).expect("dir");
+    std::fs::write(samples.join("kick.wav"), wav(1000)).expect("wav");
+    let add = Request::SoundFolderAdd {
+        path: samples,
+        expected,
+    };
+    let scan = Request::SoundScan { expected };
+    answer(&bench.state, &add).expect("add");
+    let told = bench.state.scan_through(next());
+    assert!(matches!(told, Told::Ended(end) if end.request == add));
+
+    let scanning = answer(&bench.state, &scan).expect("begin").started;
+    let importing = answer(&bench.state, &bench.import()).expect("begin");
+    assert_ne!(importing.started, scanning);
+    assert_eq!(importing.scan.map(|it| it.id), scanning);
+    let going = next();
+    let Told::Ended(end) = bench.state.work_through(bench.work()) else {
+        panic!("the import was not told");
+    };
+    assert_eq!(
+        (Some(end.id), end.request),
+        (importing.started, bench.import())
+    );
+    assert!(bench.state.jobs_settle(Duration::from_millis(30)));
+    let Told::Ended(end) = bench.state.scan_through(going) else {
+        panic!("the scan was not told");
+    };
+    assert_eq!((Some(end.id), end.request), (scanning, scan.clone()));
+    let sounds = end.view.expect("the view").sounds.expect("the sounds");
+    assert_eq!(sounds.index, SoundIndex::Ready { sounds: 1 });
+
+    // CLI が始めたものは、画面には知らせない (文書は変わらない)。
+    super::handle(&bench.state, &scan, From::Cli).expect("begin");
+    let told = bench.state.scan_through(next());
+    assert!(!matches!(told, Told::Ended(_)), "{told:?}");
+}
+
 /// 進み具合は、変わったときに知らせる。変わらなくても、進んでいるあいだは時々知らせ直す。終わったことは 1 度だけ。
 #[test]
 fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() {
@@ -183,6 +236,7 @@ fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() 
             state: JobState::Running,
             done_bytes,
             total_bytes: Some(10),
+            found: None,
         })
     };
     let mut feed = Feed::default();
@@ -276,7 +330,13 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let (state, output) = state();
     let (state, works) = state.with_jobs();
     let (state, loads) = state.with_loads();
-    let bench = Bench { dir, state, works };
+    let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
+    let bench = Bench {
+        dir,
+        state,
+        works,
+        scans,
+    };
     handle(&bench.state, &bench.save("song.aoto")).expect("save");
     handle(&bench.state, &bench.import()).expect("begin");
     bench.state.work_through(bench.work());
@@ -320,7 +380,9 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
 #[test]
 fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_document() {
     let bench = Bench::new("swapped");
-    let Bench { dir, state, works } = &bench;
+    let Bench {
+        dir, state, works, ..
+    } = &bench;
     handle(state, &bench.import()).expect("begin");
     state.work_through(works.try_recv().expect("a job"));
     let choose = Command::TrackSetSample {

@@ -2,6 +2,9 @@
 
 use super::rig::*;
 
+/// 手を動かすこと。
+type Act = fn(&mut Rig);
+
 fn stop_track() -> Command {
     Command::TrackStop { track: 1.into() }
 }
@@ -267,7 +270,7 @@ fn both_axes_keep_what_they_passed() {
 #[test]
 fn the_values_and_their_line_are_one_step_however_they_were_sent() {
     // 送り方と、手の数。
-    let sent: [(usize, fn(&mut Rig)); 4] = [
+    let sent: [(usize, Act); 4] = [
         (1, |rig| {
             rig.run(turn(MixParam::Pan, 0.5));
         }),

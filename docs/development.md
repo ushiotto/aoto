@@ -81,6 +81,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | ファイルの名前を付け替えるのは `aoto-file/src/moves.rs` だけ | 正式な名前を付けられるのは、書き出し終えた書きかけ (`temporary::Sealed`) だけ (型)。`std::fs::rename` や `Files::rename` を直に呼ぶと、`layering.rs` の `only_the_moves_module_renames_files` が落ちる | 1 / 3 |
 | 何をどの順にしても (取り込む・編集・保存・空きがない・落ちる・取り戻す・終える・片付ける。1 つか 2 つのアプリで)、使われている音声は、フォルダか隔離にある | `aoto-app/tests/assets/reachable.rs` | 3 |
 | プリセットを当てるのは編集 1 つで、断れば何も変わらず、当てたチェーンは元と 1 ビットも違わない音を出す。消す・名前を変える・置き換えるのは、並べたときのしるしのものだけ (替わっていれば断る)。読めないプリセットには触らない。テストは利用者の本物のライブラリに触らない (`App::with_library` を呼ばなければ断る) | `aoto-app/tests/presets.rs`、`aoto-harness/tests/presets.rs`、`aoto-file/tests/durable/library.rs` | 3 |
+| 利用者の音のフォルダは、読むだけ。頼まれないかぎり調べず、調べる仕事が答えないディスクで止まっても、ほかのことは進む。テストは、利用者の本物の音のフォルダ・設定・索引に触らない (`App::with_sounds` を呼ばなければ断る) | `aoto-harness/tests/layering.rs` の `the_folders_of_the_user_are_reached_only_through_a_reader`、`aoto-file/tests/durable/sounds.rs`・`sounds_safety.rs`、`aoto-app/tests/sounds.rs`、`aoto-harness/tests/hung_scan.rs` | 3 |
 | 一覧の言う「当たらない理由」は、本当に当てたときの断りと同じ。画面は、それをそのまま出す | `aoto-app/tests/presets.rs` の `the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load`、`src/logic/presetRows.test.ts` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象。生成器の分け方 (`edit()` / `runtime()`) は `Command::class` と同じ | `aoto-core/tests/properties.rs` の `the_strategies_generate_every_command_in_its_own_class` | 3 |

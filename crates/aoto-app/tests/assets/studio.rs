@@ -110,6 +110,7 @@ pub fn import(path: PathBuf) -> Request {
     Request::AssetImport {
         path,
         slot: None,
+        seen: None,
         expected: ANY,
     }
 }
@@ -122,6 +123,7 @@ pub fn import_to(path: PathBuf, track: usize, scene: usize) -> Request {
             track: track.into(),
             scene: scene.into(),
         }),
+        seen: None,
         expected: ANY,
     }
 }
