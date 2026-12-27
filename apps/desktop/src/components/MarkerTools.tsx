@@ -1,4 +1,5 @@
 import type { MarkerHand } from "../hooks/useMarkers";
+import { dragReading } from "../logic/markerDrag";
 import { beatText } from "../logic/laneDrawing";
 import { beatEdit } from "../logic/warpCommands";
 import { markerReading, type MarkerRow } from "../logic/warpMarkers";
@@ -12,11 +13,14 @@ interface Props {
 
 /** マーカーの帯の読みと、選んだマーカーの拍、足す・消すボタン。 */
 export function MarkerTools({ row, hand }: Props) {
-  const { picked, typing, add, remove } = hand;
+  const { picked, drag, typing, add, remove } = hand;
+  const reading = drag === null ? markerReading(row, picked) : dragReading(drag);
   const least = row.markers.length <= 2;
   return (
     <>
-      <output className="fit">{markerReading(row, picked)}</output>
+      <output className="fit" title={reading}>
+        {reading}
+      </output>
       {picked !== null &&
         (typing.open ? (
           <EditInput

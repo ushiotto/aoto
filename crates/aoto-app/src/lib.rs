@@ -2355,11 +2355,9 @@ impl App {
                     .any(|track| track.sounds().any(|id| id == asset.id));
                 let sound = self.document.samples().get(&asset.source).filter(|_| used);
                 let sound = sound.ok_or(Error::NoOutline(asset.id))?;
-                let outline = SampleOutline {
-                    asset: asset.id,
-                    content: asset.source.content,
-                    points: sound.outline().to_vec(),
-                };
+                let content = asset.source.content;
+                let outline =
+                    SampleOutline::new(asset.id, content, sound.outline(), sound.onsets());
                 return Ok(View {
                     sample_outline: Some(Box::new(outline)),
                     ..self.passed(request, None, &AssetWork::default())

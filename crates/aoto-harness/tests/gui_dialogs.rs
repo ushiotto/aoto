@@ -459,7 +459,7 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
     save(&mut app, Some(song.clone()));
     for (gain, name) in (1..).zip(files.iter().rev()) {
         let path = place.root.join(name);
-        let bytes = beat(gain);
+        let bytes = if *name == DENSE { dense() } else { beat(gain) };
         place.sounds.push(Identity::of(&bytes));
         std::fs::write(&path, bytes).expect("write");
         let expected = expecting(&app.view());
@@ -624,8 +624,66 @@ fn warped(track: &str, clip: &str, files: &[&str], budget: u64) -> Value {
     clips_and(track, clip, files, (Fate::Kept, budget), &more)
 }
 
+/// 打音が、画面に送る上限 (`MAX_OUTLINE_ONSETS`) より多い音のファイル。
+const DENSE: &str = "Hail on a tin roof (one long take).wav";
+/// その音の、打音の数と、間隔 (フレーム)。
+const HAIL: (usize, usize) = (5_000, 420);
+const DENSE_RATE: u32 = 8_000;
+
+/// 8 kHz のモノラルで、52.5 ms ごとに、短い音が鳴る。
+fn dense() -> Vec<u8> {
+    let (hits, gap) = HAIL;
+    let samples: Vec<f32> = (0..hits * gap)
+        .map(|at| match at % gap {
+            step @ 0..32 if step % 2 == 0 => 0.75 - step as f32 / 64.0,
+            step @ 0..32 => step as f32 / 64.0 - 0.75,
+            _ => 0.0,
+        })
+        .collect();
+    let file = std::io::Cursor::new(Vec::new());
+    let mut writer = WavWriter::new(file, 1, DENSE_RATE, Format::F32).expect("a header");
+    writer.write(&samples).expect("samples");
+    writer.finish().expect("a file").into_inner()
+}
+
+/// [`dense`] の音のほとんどに、ワープを入れたオーディオクリップ。
+fn dense_clip() -> Value {
+    let at = Session::demo().project().tracks.len() + 1;
+    let (track, scene) = (at.into(), 1.into());
+    let more = [
+        Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled: false,
+        },
+        Command::ClipSetRegion {
+            track,
+            scene,
+            start: 100_000,
+            end: 2_020_000,
+        },
+        Command::ClipSetStart {
+            track,
+            scene,
+            frame: 180_000,
+        },
+        Command::ClipSetWarpBars {
+            track,
+            scene,
+            bars: 120.0,
+        },
+    ];
+    clips_and(
+        "Loops",
+        "Hail",
+        &[DENSE],
+        (Fate::Kept, SAMPLE_BUDGET_BYTES),
+        &more,
+    )
+}
+
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 14] {
+fn samplers() -> [(&'static str, Value); 15] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -652,6 +710,7 @@ fn samplers() -> [(&'static str, Value); 14] {
             clips("Loops", "Break", &FILES, Fate::Missing, all),
         ),
         ("clips_warped", warped("Loops", "Break", &FILES, all)),
+        ("clips_dense", dense_clip()),
         ("map_clips_warped", warped("<track>", "<clip>", &MAP, all)),
         ("map_clips", clip(kept, all)),
         ("map_clips_missing", clip(Fate::Missing, all)),

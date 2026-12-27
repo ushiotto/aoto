@@ -101,6 +101,18 @@ export async function showMarker(page: Page, marker: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
+/** 選んだワープのマーカーを掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
+export async function dragMarker(page: Page, px: number) {
+  const box = await page.locator(".marker.chosen").boundingBox();
+  if (box === null) throw new Error("選んだマーカーがありません");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + px, y);
+  await expect(page.locator(".marker-strip.dragging")).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
+}
+
 /** 開いているクリップで、先 `target` の欄を開き、`point` 番めの点を選ぶ。何も送らない。 */
 export async function showLane(page: Page, { target, point = 0 }: { target: string; point?: number }) {
   await takeReceived(page);

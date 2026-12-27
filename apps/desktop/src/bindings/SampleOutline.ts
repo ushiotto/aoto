@@ -13,4 +13,12 @@ content: Identity,
 /**
  * 長さを等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。多くても 1024 個。
  */
-points: Array<[number, number]>, };
+points: Array<[number, number]>, 
+/**
+ * 打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
+ */
+onsets: Array<number>, 
+/**
+ * 入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
+ */
+onsets_left_out: number, };

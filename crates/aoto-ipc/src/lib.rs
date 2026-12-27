@@ -1474,7 +1474,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 43;
+pub const PROTOCOL_VERSION: u32 = 45;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1910,6 +1910,27 @@ pub struct SampleOutline {
     pub content: Identity,
     /// 長さを等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。多くても 1024 個。
     pub points: Vec<[i16; 2]>,
+    /// 打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
+    pub onsets: Vec<u32>,
+    /// 入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
+    pub onsets_left_out: usize,
+}
+
+/// 1 つの絵に入れる打音の頭の上限。打音が 1 秒に 20 個ある音の、3 分 24 秒ぶん。
+pub const MAX_OUTLINE_ONSETS: usize = 4_096;
+
+impl SampleOutline {
+    /// 読み込んだ音の絵。打音は、入るところまで。
+    #[must_use]
+    pub fn new(asset: AssetId, content: Identity, points: &[[i16; 2]], onsets: &[u32]) -> Self {
+        Self {
+            asset,
+            content,
+            points: points.to_vec(),
+            onsets: onsets.iter().take(MAX_OUTLINE_ONSETS).copied().collect(),
+            onsets_left_out: onsets.len().saturating_sub(MAX_OUTLINE_ONSETS),
+        }
+    }
 }
 
 /// サンプラーの音が、鳴らせるか。
