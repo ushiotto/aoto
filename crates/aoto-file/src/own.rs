@@ -142,10 +142,14 @@ impl Own {
                 }
                 Err(error) => {
                     let shown = dir.shown(name);
-                    let problem = format!(
-                        "{} cannot be opened as a folder ({error}); aoto follows no link there, so if it is one, put the folder itself in its place",
-                        shown.display()
-                    );
+                    let problem = if shown.is_symlink() {
+                        format!(
+                            "{} is a link, and aoto follows no link there; replace the link with the folder that it leads to",
+                            shown.display()
+                        )
+                    } else {
+                        format!("{} cannot be opened as a folder ({error})", shown.display())
+                    };
                     return Err(std::io::Error::other(problem));
                 }
             };
@@ -166,9 +170,11 @@ impl Own {
         match dir.find(&self.name, None) {
             Ok(Found::Missing) => Ok(None),
             Ok(Found::File(file, found)) => Ok(Some((file, Stamp::of(&found)))),
-            Ok(Found::Other(what)) => Err(format!(
-                "it is {what}, not a file that aoto wrote; aoto follows no link there, so if it is one, put the file itself in its place"
-            )),
+            Ok(Found::Other(_)) if self.path().is_symlink() => Err(
+                "it is a link, and aoto follows no link there; replace the link with the file that it leads to"
+                    .to_owned(),
+            ),
+            Ok(Found::Other(what)) => Err(format!("it is {what}, not a file; move it away")),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -341,15 +347,22 @@ impl Claim<'_> {
 
     /// 中身を `bytes` に置き換える。名前を付け替える直前が、確定の瞬間: それまでにやめると言われていれば、何も変えずに
     /// [`OwnError::Cancelled`]。過ぎたら、もうやめられない。
+    ///
+    /// 長すぎるファイルとは、中身を比べて入れ替えることができない。それを消すのも確定のうちなので、消す前に確定する。
     pub(crate) fn replace<F: Files>(
         self,
         task: &Task<'_, F>,
         bytes: &[u8],
     ) -> Result<(), OwnError> {
+        let commit = || {
+            let going = task.progress.commit();
+            going.then_some(()).ok_or(OwnError::Cancelled)
+        };
         let (belief, seen) = match self.there {
             There::Nothing => (Belief::Absent, None),
             There::Whole(seen) => (Belief::Holds(seen.identity), Some(seen)),
             There::Only(stamp) => {
+                commit()?;
                 let (dir, name) = (self.place.dir(), self.place.name());
                 let removed = removal::cache(&task.files, dir, name, &stamp);
                 removed.map_err(FileError::io(self.place.path()))?;
@@ -358,10 +371,7 @@ impl Claim<'_> {
         };
         let target = Target { belief, seen };
         let (lock, place) = (&self.lock, &self.place);
-        replace_when(&task.files, lock, place, bytes, target, || {
-            let going = task.progress.commit();
-            going.then_some(()).ok_or(OwnError::Cancelled)
-        })?;
+        replace_when(&task.files, lock, place, bytes, target, commit)?;
         Ok(())
     }
 }

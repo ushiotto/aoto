@@ -75,7 +75,7 @@ pub use midi::{
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, SoundUse,
+    PresetState, SoundDepth, SoundUse,
 };
 pub use recording::{
     KeptReason, RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate,

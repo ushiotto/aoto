@@ -13,7 +13,7 @@ use aoto_file::{
 
 use crate::assets::wav;
 use crate::sounds::{put, with, Midway, Shelf};
-use crate::sounds_safety::{everything, midway};
+use crate::sounds_safety::{everything, midway, Before};
 
 const FRAMES: u16 = 30_000;
 
@@ -26,10 +26,14 @@ struct Listed {
 
 impl Listed {
     fn new(name: &str) -> Self {
+        Self::of(name, &wav(FRAMES, 1))
+    }
+
+    fn of(name: &str, sound: &[u8]) -> Self {
         let shelf = Shelf::new(name);
         let root = shelf.root("Samples");
         let path = root.join("a.wav");
-        put(&path, &wav(FRAMES, 1));
+        put(&path, sound);
         shelf.add(&root).expect("add");
         shelf.scan();
         Self { shelf, root, path }
@@ -116,6 +120,115 @@ fn an_outline_is_the_one_of_the_imported_sound_and_is_made_once() {
     assert_eq!(again.expect("kept").0, outline);
     assert_eq!(everything(&listed.root), before);
     assert_eq!(listed.kept_files(), [listed.place()]);
+}
+
+/// 右と左が違う音も、取り込んだときと同じ絵になる。
+#[test]
+fn a_stereo_sound_has_the_outline_of_the_imported_one() {
+    let mut stereo = wav(FRAMES, 0);
+    stereo[22] = 2;
+    stereo[28..32].copy_from_slice(&192_000_u32.to_le_bytes());
+    stereo[32] = 4;
+    let frames = stereo[44..].as_chunks_mut::<4>().0;
+    for (at, [a, b, c, d]) in frames.iter_mut().enumerate() {
+        let left = i16::try_from(at / 2).expect("small");
+        [*a, *b] = left.to_le_bytes();
+        [*c, *d] = (-2 * left).to_le_bytes();
+    }
+    let listed = Listed::of("outline-stereo", &stereo);
+    let outline = listed.draw(Disk).expect("outline");
+    assert_eq!(outline.shape, (2, 48_000, u64::from(FRAMES) / 2));
+    assert_eq!(outline.points, listed.expected());
+    let [low, high] = outline.points[1023];
+    assert!(low < -400 && high > 200, "片方だけを見た: {low} {high}");
+    assert!(listed.is_kept());
+}
+
+/// 絵を返すのは、読み終えたときも、頼まれた場所に、頼まれたファイルがあるときだけ。作るときも、控えを見せるときも同じ。
+#[test]
+fn an_outline_is_never_shown_when_the_sound_went_away_or_changed_meanwhile() {
+    for kept in [false, true] {
+        for moving in [false, true] {
+            // どの読み込みの前に起きても。
+            for at in 0.. {
+                let listed = Listed::new("outline-meanwhile");
+                if kept {
+                    listed.draw(Disk).expect("outline");
+                }
+                let reads = Cell::new(0);
+                let act = Before(|what| {
+                    if what != "read" || reads.replace(reads.get() + 1) != at {
+                        return;
+                    }
+                    if moving {
+                        std::fs::rename(&listed.root, listed.root.with_extension("away"))
+                            .expect("move");
+                    } else {
+                        std::fs::write(&listed.path, wav(48, 9)).expect("write");
+                    }
+                });
+                let seen = listed.seen();
+                let drawn = with(act, |task| {
+                    listed.shelf.home.outline(&task, &listed.path, &seen)
+                });
+                if reads.get() <= at {
+                    drawn.expect("nothing happened");
+                    assert!(at > 1, "読み込みの前に、何も起きていない");
+                    break;
+                }
+                let error = drawn.map(drop);
+                let error = error.expect_err("it is not the listed one any more");
+                let told = match error {
+                    SoundError::File(FileError::Asset(AssetError::SoundGone { .. })) => moving,
+                    SoundError::File(FileError::Asset(AssetError::SoundChanged { .. })) => !moving,
+                    _ => false,
+                };
+                assert!(told, "{kept} {moving} {at}: {error}");
+            }
+        }
+    }
+}
+
+/// 上限より長くなった控えを置き換えるときも、やめると言われたなら、前のものを残す。
+#[test]
+fn a_cancelled_outline_never_takes_the_cache_away() {
+    let listed = Listed::new("outline-cancelled");
+    listed.draw(Disk).expect("outline");
+    let mut long = std::fs::read(listed.place()).expect("read");
+    long.resize(2 * 1024 * 1024, 0);
+    let (mut accepted, mut refused) = (0, 0);
+    for at in 0.. {
+        std::fs::write(listed.place(), &long).expect("write");
+        let progress = Progress::default();
+        let (count, answer) = (Cell::new(0), Cell::new(None));
+        let task = Task {
+            files: Before(|_| {
+                if count.replace(count.get() + 1) == at {
+                    answer.set(Some(progress.cancel()));
+                }
+            }),
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let done = listed
+            .shelf
+            .home
+            .outline(&task, &listed.path, &listed.seen());
+        let now = std::fs::read(listed.place()).expect("the cache is there");
+        if answer.get() == Some(true) {
+            assert!(matches!(done, Err(SoundError::Cancelled)), "{at}: {done:?}");
+            assert_eq!(now, long, "{at}");
+            accepted += 1;
+        } else {
+            done.unwrap_or_else(|error| panic!("{at}: {error}"));
+            assert_ne!(now, long, "{at}");
+            if answer.get().is_none() {
+                break;
+            }
+            refused += 1;
+        }
+    }
+    assert!(accepted > 3 && refused > 0, "{accepted} / {refused}");
 }
 
 /// 控えのファイルは 16 個なので、17 個の音のどれか 2 つは、同じファイルに入る。それでも、どの音にも自分の絵が出る。
@@ -216,6 +329,22 @@ fn a_sound_that_changes_while_it_is_read_and_a_cancelled_outline_keep_nothing() 
         ),
         "{error}"
     );
+    // 開いたファイルはそのままでも、もとの場所からなくなった。
+    put(&listed.path, &wav(FRAMES, 1));
+    listed.shelf.scan();
+    let away = listed.root.with_extension("away");
+    let error = listed
+        .draw(midway(|| {
+            std::fs::rename(&listed.root, &away).expect("move");
+        }))
+        .expect_err("it went away");
+    let gone = matches!(
+        error,
+        SoundError::File(FileError::Asset(AssetError::SoundGone { .. }))
+    );
+    assert!(gone, "{error}");
+    assert_eq!(listed.kept_files(), [] as [PathBuf; 0]);
+    std::fs::rename(&away, &listed.root).expect("back");
     // 1 度には読みきれない長さ: 読んでいる途中で、やめると言われる。
     put(&listed.path, &wav(60_000, 1));
     listed.shelf.scan();

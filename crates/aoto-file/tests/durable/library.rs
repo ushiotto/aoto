@@ -8,12 +8,13 @@ use std::sync::Barrier;
 
 use aoto_core::{AssetSource, DeviceKind, DeviceSettings, ParamId, ParamValue};
 use aoto_file::assets::{self, Task};
-use aoto_file::library::{Deleted, Library, LibraryError, LibraryHome, PresetName, Seen, SoundUse};
+use aoto_file::library::{
+    Deleted, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse,
+};
 use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError};
 use aoto_file::removal::Permit;
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Depth, Dir, Disk, FileError, Files, Held, Progress,
-    Replace, LOCK_WAIT,
+    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, LOCK_WAIT,
 };
 
 use crate::assets::wav;
@@ -546,10 +547,7 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
     no_sound(lend().map(drop).expect_err("missing"));
     let listing = shelf.library.list(&Progress::default()).expect("list");
     let entry = listing.entries.iter().find(|entry| entry.name == "one");
-    assert_eq!(
-        entry.expect("listed").sound,
-        Some((AssetCheck::Missing, Depth::Quick))
-    );
+    assert_eq!(entry.expect("listed").sound, Some(Sighting::Missing));
     // プロジェクト側にもなければ、保存も断る。前のプリセットはそのまま。
     std::fs::remove_dir_all(&assets).expect("remove");
     no_sound(shelf.save("three", &preset).expect_err("no sound to keep"));
@@ -826,22 +824,29 @@ fn a_setting_behind_a_working_link_is_refused_with_the_reason_and_left_alone() {
     std::fs::write(&real, text).expect("write");
     let home = LibraryHome::chosen_in(&setting, folder.dir.join("aoto"));
     let progress = Progress::default();
-    let refused = |what: &str| {
+    let refused = |what: &str, link: &Path| {
         let chosen = home.choose(&task(Disk, &progress), None).map(drop);
         for outcome in [home.library().map(drop), chosen] {
             let Err(LibraryError::Setting { problem, .. }) = &outcome else {
                 panic!("{what}: {outcome:?}");
             };
-            assert!(problem.contains("link"), "{what}: {problem}");
+            // 直すものは、設定ファイルではなく、リンク。
+            assert!(problem.contains("replace the link"), "{what}: {problem}");
+            let told = outcome.expect_err(what).to_string();
+            assert!(
+                told.contains(link.to_str().expect("text")),
+                "{what}: {told}"
+            );
+            assert!(!told.contains("remove"), "{what}: {told}");
         }
         assert_eq!(std::fs::read(&real).expect("read"), text, "{what}");
         assert_eq!(files_in(&kept).len(), 1, "{what}: 排他のファイルも作らない");
     };
     std::os::unix::fs::symlink(&real, &setting).expect("link");
-    refused("the file is a link");
+    refused("the file is a link", &setting);
     std::fs::remove_dir_all(&app).expect("remove");
     std::os::unix::fs::symlink(&kept, &app).expect("link");
-    refused("the folder is a link");
+    refused("the folder is a link", &app);
     // 書いてあるとおりに直せば、前のフォルダに戻る。
     std::fs::remove_file(&app).expect("unlink");
     std::fs::rename(&kept, &app).expect("move");

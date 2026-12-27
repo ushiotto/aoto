@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use aoto_core::{asset_file_name, AssetSource};
 
-use crate::assets::{prepare_copy, Ready, Task};
+use crate::assets::{copy_and_judge, prepare_copy, Judged, Ready, Task, Verdict};
 use crate::dir::{is_exhausted, Dir, Found, Look};
 use crate::identity::{Identify as _, Stamp};
 use crate::own::{Check, Own, OwnError};
@@ -81,7 +81,7 @@ pub enum LibraryError {
     Forced,
     #[error("{}: a library folder must be an absolute path to a folder, not to a link to one", path.display())]
     NotAFolder { path: PathBuf },
-    #[error("{}: the setting of the library folder cannot be read ({problem}). Nothing was changed. Fix or remove that file, or set AOTO_LIBRARY", path.display())]
+    #[error("{}: the setting of the library folder cannot be used: {problem}. Nothing was changed. AOTO_LIBRARY chooses a folder without this setting", path.display())]
     Setting { path: PathBuf, problem: String },
     #[error("it was cancelled")]
     Cancelled,
@@ -230,18 +230,29 @@ pub struct Entry {
     pub seen: Option<Seen>,
     /// 中身。使えなければ、その理由。
     pub preset: Result<Preset, PresetError>,
-    /// 要る音の状態と、それをどこまで見て言っているか。音が要らなければ `None`。
-    ///
-    /// 並べるときに見るのは、あるかと長さ ([`Depth::Quick`]) だけ。[`Depth::Full`] は、当てるときに中身まで読んだ結果で、
-    /// ファイルがそのときのままのあいだだけ ([`Checks`])。
-    pub sound: Option<(AssetCheck, Depth)>,
+    /// 要る音について、見たこと。音が要らなければ `None`。
+    pub sound: Option<Sighting>,
 }
 
-/// 当てるときに中身まで読んだ音の結果。ファイルの見た目 ([`Stamp`]) が変われば、なかったことになる。
+/// ライブラリの音について、見たこと。見たところより多くは言わない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sighting {
+    Missing,
+    /// 調べられない: 開けない・そこにあるのがファイルではない。長さも中身も見ていない。
+    Unreadable,
+    /// 並べるときに見るのは、あるかと長さだけ。
+    Length {
+        right: bool,
+    },
+    /// 当てるときに読んで分かったこと。ファイルがそのときのままのあいだだけ ([`Checks`])。
+    Read(Verdict),
+}
+
+/// 当てるときに読んだ音の結果。ファイルの見た目 ([`Stamp`]) が変われば、なかったことになる。
 ///
 /// 写しても分け合う。プロセスのあいだだけのもので、ファイルには書かない: 新しく始めれば、また「長さだけ」から。
 #[derive(Debug, Clone, Default)]
-struct Checks(Arc<Mutex<BTreeMap<Identity, (Stamp, AssetCheck)>>>);
+struct Checks(Arc<Mutex<BTreeMap<Identity, Judged>>>);
 
 /// 覚えていることは、どのライブラリかには関わらない。
 impl PartialEq for Checks {
@@ -253,29 +264,28 @@ impl PartialEq for Checks {
 impl Eq for Checks {}
 
 impl Checks {
-    fn remember(&self, sound: Identity, stamp: Stamp, check: AssetCheck) {
+    fn remember(&self, sound: Identity, judged: Judged) {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // 並べる数より多くは要らない。忘れても、また「長さだけ」になるだけ。
         if known.len() >= MAX_LISTED {
             known.clear();
         }
-        known.insert(sound, (stamp, check));
+        known.insert(sound, judged);
     }
 
     /// `sounds` にある `sound` の状態。中身は読まない。
-    fn state(&self, sounds: &AssetFolder, sound: &Identity) -> (AssetCheck, Depth) {
-        let (stamp, quick) = match look(sounds, sound) {
-            Err(_) => return (AssetCheck::Unreadable, Depth::Quick),
-            Ok(Look::Missing) => return (AssetCheck::Missing, Depth::Quick),
-            Ok(Look::Other) => return (AssetCheck::Changed, Depth::Quick),
-            Ok(Look::File(stamp)) if stamp.bytes() != sound.bytes() => {
-                return (AssetCheck::Changed, Depth::Quick)
-            }
-            Ok(Look::File(stamp)) => (stamp, (AssetCheck::Ok, Depth::Quick)),
+    fn state(&self, sounds: &AssetFolder, sound: &Identity) -> Sighting {
+        let stamp = match look(sounds, sound) {
+            Err(_) | Ok(Look::Other) => return Sighting::Unreadable,
+            Ok(Look::Missing) => return Sighting::Missing,
+            Ok(Look::File(stamp)) => stamp,
         };
+        if stamp.bytes() != sound.bytes() {
+            return Sighting::Length { right: false };
+        }
         let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = known.get(sound).filter(|(then, _)| *then == stamp);
-        known.map_or(quick, |(_, check)| (*check, Depth::Full))
+        let judged = known.get(sound).and_then(|judged| judged.of(&stamp));
+        judged.map_or(Sighting::Length { right: true }, Sighting::Read)
     }
 }
 
@@ -630,26 +640,10 @@ impl Library {
             // プリセットを読んだあとで、ライブラリごとなくなった。
             None => AssetFolder::at(&self.root)?,
         };
-        let seen = |folder: &AssetFolder| match look(folder, &sound.content) {
-            Ok(Look::File(stamp)) => Some(stamp),
-            _ => None,
-        };
-        let before = seen(&from);
-        let lent = prepare_copy(task, &from, to, Held::default(), sound);
-        let check = match &lent {
-            Ok(_) => Some(AssetCheck::Ok),
-            Err(FileError::Asset(
-                AssetError::NoSound { .. }
-                | AssetError::Broken { .. }
-                | AssetError::Unsupported { .. }
-                | AssetError::OutOfRange { .. },
-            )) => Some(AssetCheck::Changed),
-            Err(_) => None,
-        };
-        // 読む前とあとで同じ見た目なら、読んだのはそのファイル。
-        let read = before.filter(|before| seen(&from) == Some(*before));
-        if let (Some(stamp), Some(check)) = (read, check) {
-            self.checks.remember(sound.content, stamp, check);
+        let mut judged = None;
+        let lent = copy_and_judge(task, &from, to, Held::default(), sound, &mut judged);
+        if let Some(judged) = judged {
+            self.checks.remember(sound.content, judged);
         }
         Ok(lent?)
     }
@@ -966,11 +960,12 @@ impl LibraryHome {
 
 /// 設定ファイルに書いてあるフォルダ。ファイルがない・既定のままなら `None`。
 fn read_setting(own: &Own) -> Result<Option<PathBuf>, LibraryError> {
-    let wrong = |problem: &str| LibraryError::Setting {
+    let unusable = |problem: String| LibraryError::Setting {
         path: own.path(),
-        problem: problem.to_owned(),
+        problem,
     };
-    let Some((file, _)) = own.find().map_err(|problem| wrong(&problem))? else {
+    let wrong = |problem: &str| unusable(setting::to_mend(problem));
+    let Some((file, _)) = own.find().map_err(unusable)? else {
         return Ok(None);
     };
     let text = read_short(&crate::Disk, file, MAX_SETTING_BYTES);
@@ -985,5 +980,54 @@ fn read_setting(own: &Own) -> Result<Option<PathBuf>, LibraryError> {
                 .map(Some)
                 .ok_or_else(|| wrong("the folder is not an absolute path"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LOCK_WAIT;
+
+    /// 覚えるのは 2,000 個まで。次の 1 つで、前のものを忘れる。
+    #[test]
+    fn what_is_remembered_about_sounds_is_bounded() {
+        let dir = std::env::temp_dir().join(format!("aoto-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let from = AssetFolder::at(&dir.join("from")).expect("from");
+        let to = AssetFolder::at(&dir.join("to")).expect("to");
+        std::fs::create_dir_all(from.path()).expect("dir");
+        let content = Identity::from_digest(4, [0; 32]);
+        std::fs::write(from.path().join(asset_file_name(&content)), b"junk").expect("write");
+        let wanted = AssetSource {
+            name: "junk.wav".to_owned(),
+            content,
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 1,
+        };
+        let task = Task {
+            files: crate::Disk,
+            wait: LOCK_WAIT,
+            progress: &Progress::default(),
+        };
+        let mut judged = None;
+        let copied = copy_and_judge(task, &from, &to, Held::default(), &wanted, &mut judged);
+        let refused = copied.map(drop).is_err();
+        let judged = judged.expect("it was read");
+        let checks = Checks::default();
+        let sound = |n: u64| Identity::from_digest(n, [0; 32]);
+        for n in 0..2_000 {
+            checks.remember(sound(n), judged);
+        }
+        let known = || checks.0.lock().expect("lock").len();
+        let full = known();
+        checks.remember(sound(2_000), judged);
+        let after = known();
+        checks.remember(content, judged);
+        let state = checks.state(&from, &content);
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(refused);
+        assert_eq!((full, after), (2_000, 1));
+        assert_eq!(state, Sighting::Read(Verdict::BadHeader));
     }
 }

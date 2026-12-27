@@ -5,8 +5,6 @@
 use aoto_core::{ChainPart, DeviceKind};
 use serde::{Deserialize, Serialize};
 
-use crate::AssetDepth;
-
 /// プリセットの依頼 (`preset_*` と `library_set`) への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -76,11 +74,11 @@ pub struct PresetEntry {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sound: Option<String>,
     /// 音の状態 (`ready`・`sound_damaged`) を、どこまで見て言っているか。並べるときに見るのは長さだけ (`length`) なので、`ready` でも、
-    /// 中身が壊れていて、当てるときに断ることがある。`content` は、このアプリが当てるときに中身まで読んだ結果で、音のファイルが
-    /// そのあと変わっていないあいだだけ。音が要らない・ない・読めないなら、項目ごと出ない。
+    /// 中身が壊れていて、当てるときに断ることがある。`header` と `content` は、このアプリが当てるときに読んだ結果で、音のファイルが
+    /// そのあと変わっていないあいだだけ。音が要らない・ない・調べられないなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub sound_checked: Option<AssetDepth>,
+    pub sound_checked: Option<SoundDepth>,
     /// 使えないなら、その理由。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -115,6 +113,19 @@ pub enum PresetHost {
     Master,
 }
 
+/// プリセットの音を、どこまで見たか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SoundDepth {
+    /// あるかと、長さだけ。
+    Length,
+    /// ヘッダーまで。使えなかったので、その先は読んでいない。
+    Header,
+    /// 終わりまで読んで、中身の指紋を比べた。
+    Content,
+}
+
 /// プリセットを使えるか。使えないものは、読み込みも、置き換えも、名前の変更も、消すのも断る。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -127,9 +138,9 @@ pub enum PresetState {
     Unreadable,
     /// 読めるが、音がライブラリにない。読み込みだけを断る。
     SoundMissing,
-    /// 読めるが、ライブラリにある音が、プリセットの言う音ではない (長さか中身が違う)。読み込みだけを断る。
+    /// 読めるが、ライブラリにある音が、プリセットの言う音ではない (長さか中身が違う、ヘッダーが使えない)。読み込みだけを断る。
     SoundDamaged,
-    /// 読めるが、音のファイルを調べられない (権限がない、など)。読み込みは断るかもしれない。
+    /// 読めるが、音のファイルを調べられない (権限がない、ファイルではない、など)。読み込みは断るかもしれない。
     SoundUnreadable,
 }
 

@@ -25,9 +25,9 @@ use aoto_ipc::{
     PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState,
     Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
     Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor,
-    SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage,
-    SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake,
-    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
+    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
+    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -402,7 +402,7 @@ fn presets() -> PresetReport {
             chain: false,
             devices: vec![aoto_core::DeviceKind::Gain],
             sound: Some(String::new()),
-            sound_checked: Some(AssetDepth::Length),
+            sound_checked: Some(SoundDepth::Length),
             problem: Some(String::new()),
             misfits: vec![PresetMisfit {
                 hosts: vec![PresetHost::Master],

@@ -714,40 +714,7 @@ impl Original {
 
     /// 索引で見つけた音。写す・読むのは、開いて、しるしと比べたファイルそのもの。
     pub(crate) fn listed(path: &Path, seen: &Token) -> Result<Self, FileError> {
-        let gone = |error: std::io::Error| match error.kind() {
-            ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
-                path: path.to_owned(),
-            }
-            .into(),
-            _ => FileError::io(path)(error),
-        };
-        // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
-        let real = std::fs::canonicalize(path).map_err(gone)?;
-        let changed = || AssetError::SoundChanged {
-            path: path.to_owned(),
-        };
-        let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
-            return Err(changed().into());
-        };
-        // たどり終えたあとで途中がリンクに替わっていたら、開かない。
-        let folder = Dir::open_whole(folder).map_err(gone)?;
-        let away = || AssetError::SoundNotDownloaded {
-            path: path.to_owned(),
-        };
-        if folder.is_dataless(name).map_err(FileError::io(path))? {
-            return Err(away().into());
-        }
-        let (file, found) = match folder.find(name, None).map_err(gone)? {
-            Found::File(file, found) => (file, found),
-            Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
-            Found::Other(_) => return Err(changed().into()),
-        };
-        if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
-            return Err(away().into());
-        }
-        if Token::of(&real, &Stamp::of(&found)) != *seen {
-            return Err(changed().into());
-        }
+        let (file, found) = open_listed(path, seen)?;
         Self::of_file(file, found, path)
     }
 
@@ -870,9 +837,57 @@ impl Original {
     }
 
     /// 開いてから、書き換えられていないか (大きさ・更新時刻・状態の変更時刻)。
-    pub(crate) fn is_untouched(&self) -> std::io::Result<bool> {
+    fn is_untouched(&self) -> std::io::Result<bool> {
         Ok(Stamp::of(&self.file.metadata()?) == Stamp::of(&self.found))
     }
+}
+
+/// 索引で見つけた音 `path` を開く。しるし `seen` のファイルでなければ、その理由で断る。
+fn open_listed(path: &Path, seen: &Token) -> Result<(File, Metadata), FileError> {
+    let gone = |error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => AssetError::SoundGone {
+            path: path.to_owned(),
+        }
+        .into(),
+        _ => FileError::io(path)(error),
+    };
+    // 索引にあるのは、リンクをたどり終えた場所。同じファイルを、リンクを通って指していてもよい。
+    let real = std::fs::canonicalize(path).map_err(gone)?;
+    let changed = || AssetError::SoundChanged {
+        path: path.to_owned(),
+    };
+    let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else {
+        return Err(changed().into());
+    };
+    // たどり終えたあとで途中がリンクに替わっていたら、開かない。
+    let folder = Dir::open_whole(folder).map_err(gone)?;
+    let away = || AssetError::SoundNotDownloaded {
+        path: path.to_owned(),
+    };
+    if folder.is_dataless(name).map_err(FileError::io(path))? {
+        return Err(away().into());
+    }
+    let (file, found) = match folder.find(name, None).map_err(gone)? {
+        Found::File(file, found) => (file, found),
+        Found::Missing => return Err(gone(ErrorKind::NotFound.into())),
+        Found::Other(_) => return Err(changed().into()),
+    };
+    if crate::dir::flags(&found) & crate::dir::DATALESS != 0 {
+        return Err(away().into());
+    }
+    if Token::of(&real, &Stamp::of(&found)) != *seen {
+        return Err(changed().into());
+    }
+    Ok((file, found))
+}
+
+/// `path` が、いまも、しるし `seen` のファイルか。読み始めるときと同じように場所からたどり直すので、開いたファイルがよそへ動いたことも分かる。
+///
+/// # Errors
+///
+/// なくなった・替わった・手元にないなら、その理由。
+pub(crate) fn still_listed(path: &Path, seen: &Token) -> Result<(), FileError> {
+    open_listed(path, seen).map(drop)
 }
 
 /// 表示する名前: もとのファイルの名前。長すぎれば、文字の境目で切る。
@@ -1420,6 +1435,31 @@ pub fn prepare_take<F: Files>(
     Ok((original.source(content)?, ready))
 }
 
+/// 音のファイルを読んで分かったこと。読んだところより先のことは、言わない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// ヘッダーが使えないので、そこでやめた。その先は読んでいない。
+    BadHeader,
+    /// 終わりまで読んだ。言われた中身ではなかった。
+    WrongContent,
+    /// 終わりまで読んだ。言われた中身だった。
+    RightContent,
+}
+
+/// 読んだファイルの見た目と、分かったこと。作るのは、読んだところ ([`copy_and_judge`]) だけ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Judged {
+    stamp: Stamp,
+    verdict: Verdict,
+}
+
+impl Judged {
+    /// いまの見た目が `now` のファイルについて、言えること。読んだときのままでなければ、ない。
+    pub(crate) fn of(&self, now: &Stamp) -> Option<Verdict> {
+        (self.stamp == *now).then_some(self.verdict)
+    }
+}
+
 /// アセット `wanted` を `from` から `to` に写す準備をする (プロジェクトとライブラリの間)。返すのは、参照に書く中身。
 /// 中身の指紋が合わなければ写さない: プリセットが、違う音を鳴らすことはない。
 /// 行き先の名前に違うファイルがあれば、確定のときに、消さずによける。
@@ -1433,6 +1473,18 @@ pub fn prepare_copy<F: Files>(
     to: &AssetFolder,
     held: Held,
     wanted: &AssetSource,
+) -> Result<(AssetSource, Ready<F>), FileError> {
+    copy_and_judge(task, from, to, held, wanted, &mut None)
+}
+
+/// [`prepare_copy`] と同じ。`wanted` のファイルを読んで分かったことがあれば、断るときも、`judged` に入れる。
+pub(crate) fn copy_and_judge<F: Files>(
+    task: Task<'_, F>,
+    from: &AssetFolder,
+    to: &AssetFolder,
+    held: Held,
+    wanted: &AssetSource,
+    judged: &mut Option<Judged>,
 ) -> Result<(AssetSource, Ready<F>), FileError> {
     let lost = |reason: &str| AssetError::NoSound {
         name: wanted.name.clone(),
@@ -1450,11 +1502,24 @@ pub fn prepare_copy<F: Files>(
         Found::Missing => return Err(lost("it is not there").into()),
         Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
     };
-    let original = Original::of_file(file, found, &shown)?;
+    let stamp = Stamp::of(&found);
+    let mut judge = |verdict| *judged = Some(Judged { stamp, verdict });
+    let original = Original::of_file(file, found, &shown).inspect_err(|error| {
+        if let FileError::Asset(
+            AssetError::Broken { .. }
+            | AssetError::Unsupported { .. }
+            | AssetError::OutOfRange { .. },
+        ) = error
+        {
+            judge(Verdict::BadHeader);
+        }
+    })?;
     let accept = |found: &Identity| {
         if *found == wanted.content {
+            judge(Verdict::RightContent);
             Ok(Wrong::SetAside)
         } else {
+            judge(Verdict::WrongContent);
             Err(lost("its content was changed").into())
         }
     };

@@ -19,13 +19,13 @@ use aoto_core::{
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
-    Entry, Library, LibraryError, LibraryHome, PresetName, Seen, SoundUse as Use,
+    Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
 use aoto_file::presets::{Preset, PresetDevice, PresetError};
-use aoto_file::{AssetCheck, Depth};
+use aoto_file::Verdict;
 use aoto_ipc::{
-    AssetDepth, LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport,
-    PresetSeen, PresetState, SoundUse,
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
+    PresetState, SoundDepth, SoundUse,
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
@@ -187,28 +187,41 @@ pub(crate) fn key_left_out(preset: &Preset) -> bool {
 fn entry(entry: Entry) -> PresetEntry {
     let (state, problem) = match &entry.preset {
         Ok(_) => match entry.sound {
-            None | Some((AssetCheck::Ok, _)) => (PresetState::Ready, None),
-            Some((AssetCheck::Missing, _)) => (
+            None
+            | Some(Sighting::Length { right: true } | Sighting::Read(Verdict::RightContent)) => {
+                (PresetState::Ready, None)
+            }
+            Some(Sighting::Missing) => (
                 PresetState::SoundMissing,
                 Some("its sound is not in the library".to_owned()),
             ),
-            Some((AssetCheck::Changed, Depth::Quick)) => (
+            Some(Sighting::Unreadable) => (
+                PresetState::SoundUnreadable,
+                Some(
+                    "what the library has in the place of its sound cannot be opened as a file"
+                        .to_owned(),
+                ),
+            ),
+            Some(Sighting::Length { right: false }) => (
                 PresetState::SoundDamaged,
                 Some(
                     "the file of its sound in the library does not have the right length"
                         .to_owned(),
                 ),
             ),
-            Some((AssetCheck::Changed, Depth::Full)) => (
+            Some(Sighting::Read(Verdict::BadHeader)) => (
+                PresetState::SoundDamaged,
+                Some(
+                    "the header of its sound in the library could not be used when it was last loaded (the rest was not read)"
+                        .to_owned(),
+                ),
+            ),
+            Some(Sighting::Read(Verdict::WrongContent)) => (
                 PresetState::SoundDamaged,
                 Some(
                     "the content of its sound in the library was wrong when it was last loaded"
                         .to_owned(),
                 ),
-            ),
-            Some((AssetCheck::Unreadable, _)) => (
-                PresetState::SoundUnreadable,
-                Some("its sound in the library cannot be examined".to_owned()),
             ),
         },
         Err(error @ PresetError::Newer(_)) => (PresetState::Newer, Some(error.to_string())),
@@ -224,11 +237,12 @@ fn entry(entry: Entry) -> PresetEntry {
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
         sound_checked: match entry.sound {
-            Some((AssetCheck::Ok | AssetCheck::Changed, depth)) => Some(match depth {
-                Depth::Quick => AssetDepth::Length,
-                Depth::Full => AssetDepth::Content,
-            }),
-            _ => None,
+            None | Some(Sighting::Missing | Sighting::Unreadable) => None,
+            Some(Sighting::Length { .. }) => Some(SoundDepth::Length),
+            Some(Sighting::Read(Verdict::BadHeader)) => Some(SoundDepth::Header),
+            Some(Sighting::Read(Verdict::RightContent | Verdict::WrongContent)) => {
+                Some(SoundDepth::Content)
+            }
         },
         problem,
         misfits: preset.as_ref().map_or_default(misfits),

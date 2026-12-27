@@ -56,7 +56,7 @@ fn all(shelf: &Shelf) -> Vec<String> {
 }
 
 /// 決めた操作の前に、何かをするディスク。`now` に渡るのは、操作の名前。
-struct Before<A: Fn(&str)>(A);
+pub struct Before<A: Fn(&str)>(pub A);
 
 impl<A: Fn(&str)> Files for Before<A> {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
@@ -267,6 +267,29 @@ fn a_folder_that_is_moved_out_during_a_scan_is_left_at_once() {
         (tally.files, &tally.unreadable_first[..]),
         (0, &["in".to_owned()][..])
     );
+}
+
+/// 根のフォルダごと別のものに替わったら、中のフォルダがもとのパスに戻っていても、続きは読まない: そこはもう、足したフォルダの中ではない。
+#[test]
+fn a_folder_that_comes_back_under_another_root_is_not_read() {
+    let shelf = Shelf::new("sound-root-swapped");
+    let root = shelf.root("Samples");
+    for name in ["1", "2", "3", "4", "5"] {
+        put(
+            &root.join("in").join(name).with_extension("wav"),
+            &wav(48, 1),
+        );
+    }
+    shelf.add(&root).expect("add");
+    let aside = root.with_extension("aside");
+    let files = midway(|| {
+        std::fs::rename(&root, &aside).expect("move");
+        std::fs::create_dir(&root).expect("another root");
+        std::fs::rename(aside.join("in"), root.join("in")).expect("back");
+    });
+    let read = scan_through(&shelf.home, &files).expect("scan");
+    assert_eq!(read, 1, "替わったあとも、ヘッダーを読んだ");
+    assert_eq!(all(&shelf), [""; 0]);
 }
 
 /// 最後の音を読んでいるあいだに動かされたら、次に開くものがなくても気づく。

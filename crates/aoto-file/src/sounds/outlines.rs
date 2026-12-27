@@ -7,7 +7,7 @@
 //!
 //! - 置き場所は、索引と同じフォルダの 16 個のファイル (`outlines-<n>.index`)。決まりは [`Own`] と同じ。どのファイルに入るかは、
 //!   しるしの 1 桁めで決まる。1 つ足すときに書き直すのは、そのファイルだけ。
-//! - 見出しは、しるし ([`Token`])。音のファイルが変われば、しるしが変わるので、古い絵は出てこない。
+//! - 見出しは、中身ではなく、しるし ([`Token`])。音のファイルが変われば、しるしが変わるので、古い絵は出てこない。
 //! - 1 つのファイルに [`KEPT`] 個まで。超えたら、**作ったのがいちばん古いもの**から捨てる (見ただけでは、順は変わらない)。
 //! - 絵ごとに検査の値を付ける。壊れた絵は、ないのと同じ: 作り直して、置き換える。
 //! - 控えられないことは、絵を見せない理由にならない。答えで言うだけ ([`Outline::not_kept`])。
@@ -18,7 +18,7 @@ use aoto_pcm::{Outliner, OUTLINE_POINTS};
 use sha2::{Digest as _, Sha256};
 
 use super::{SoundError, Token};
-use crate::assets::{Original, Task};
+use crate::assets::{still_listed, Original, Task};
 use crate::own::{Check, Own, OwnError};
 use crate::samples::each_block;
 use crate::setting::read_bytes;
@@ -71,7 +71,7 @@ pub(super) fn outline<F: Files>(
             not_kept: None,
         });
     }
-    let points = draw(task, sound)?;
+    let points = draw(task, sound, seen)?;
     let not_kept = match keep(task, &own, folders, seen, &points) {
         Ok(()) | Err(OwnError::File(FileError::NotDurable { .. })) => None,
         Err(OwnError::Cancelled) => return Err(OwnError::Cancelled),
@@ -85,7 +85,11 @@ pub(super) fn outline<F: Files>(
 }
 
 /// 音を頭から 1 度だけ読んで、絵にする。持つのは、ひとかたまりと点だけ。
-fn draw<F: Files>(task: &Task<'_, F>, sound: &Original) -> Result<Vec<[i16; 2]>, OwnError> {
+fn draw<F: Files>(
+    task: &Task<'_, F>,
+    sound: &Original,
+    seen: &Token,
+) -> Result<Vec<[i16; 2]>, OwnError> {
     let path = sound.path();
     let progress = task.progress;
     progress.expect(sound.length());
@@ -108,10 +112,7 @@ fn draw<F: Files>(task: &Task<'_, F>, sound: &Original) -> Result<Vec<[i16; 2]>,
         return Err(OwnError::Cancelled);
     }
     // 途中で変わったための失敗を、音のせいにしない。
-    if !sound.is_untouched().map_err(FileError::io(path))? {
-        let path = path.to_owned();
-        return Err(FileError::from(AssetError::SoundChanged { path }).into());
-    }
+    still_listed(path, seen)?;
     match drawn {
         Ok(points) => Ok(points.ok_or_else(broken).map_err(FileError::from)?),
         Err(aoto_audiofile::Error::Io(error))
@@ -287,6 +288,8 @@ mod tests {
     /// 捨てるのは、作ったのがいちばん古いものから。作り直したものは、新しい。
     #[test]
     fn the_one_made_longest_ago_goes_first() {
+        // docs/architecture.md に書いた数。
+        assert_eq!(KEPT, 256);
         let one = |n: usize| Kept {
             seen: format!("{n:032x}").as_str().into(),
             points: vec![[0, 1]],

@@ -177,6 +177,7 @@ export type { Smoothing } from "./Smoothing";
 export type { SongPosition } from "./SongPosition";
 export type { SoundCount } from "./SoundCount";
 export type { SoundCursor } from "./SoundCursor";
+export type { SoundDepth } from "./SoundDepth";
 export type { SoundEntry } from "./SoundEntry";
 export type { SoundFolder } from "./SoundFolder";
 export type { SoundFolderState } from "./SoundFolderState";

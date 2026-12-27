@@ -79,21 +79,6 @@ impl Source {
         Ok(Seen::of(&rustix::fs::fstat(self.0.as_fd())?))
     }
 
-    /// いまも、開いたときの場所にあるか。OS に、開いてあるもののいまのパスを 1 度だけ尋ねるので、安い。
-    /// `false` は「違う」とは限らない: 尋ねられない・書き方の違うパスが返ったときは、名前をたどって確かめる。
-    #[cfg(target_os = "macos")]
-    pub(super) fn is_where_it_was(&self) -> bool {
-        let now = rustix::fs::getpath(self.0.as_fd());
-        now.is_ok_and(|now| now.to_bytes() == self.0.path().as_os_str().as_bytes())
-    }
-
-    /// ほかの OS では、いつも名前をたどる。
-    #[cfg(not(target_os = "macos"))]
-    #[expect(clippy::unused_self, reason = "macOS と同じ形にする")]
-    pub(super) fn is_where_it_was(&self) -> bool {
-        false
-    }
-
     /// このフォルダと、それが入っているフォルダ。
     pub(super) fn lineage(&self) -> std::io::Result<Vec<(u64, u64)>> {
         self.0.lineage()

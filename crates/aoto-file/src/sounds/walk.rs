@@ -408,8 +408,7 @@ impl<F: Files> Walk<'_, '_, F> {
         path: &str,
         looked: Mark,
     ) -> Result<Option<Examined>, SoundError> {
-        // 音の数だけ確かめるので、まず安いほうで。フォルダを 1 つ終えるときは、いつも名前をたどる。
-        if !level.source.is_where_it_was() && !self.is_in_place(level) {
+        if !self.is_in_place(level) {
             self.strayed = true;
             return Ok(None);
         }

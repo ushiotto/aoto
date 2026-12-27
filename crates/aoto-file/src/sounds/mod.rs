@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::assets::{Original, Task};
+use crate::assets::{still_listed, Original, Task};
 use crate::identity::Stamp;
 use crate::own::{ids_of, Check, Own, OwnError};
 use crate::{Disk, FileError, Files, Progress};
@@ -69,7 +69,7 @@ const SETTING_FORMAT: &str = "aoto-sounds";
 /// 音のフォルダへの頼みが通らなかった理由。どれも、何も変えていない。
 #[derive(Debug, thiserror::Error)]
 pub enum SoundError {
-    #[error("{}: the setting for the sound folders cannot be used ({problem}). Nothing was changed. Repair or remove that file", path.display())]
+    #[error("{}: the setting for the sound folders cannot be used: {problem}. Nothing was changed", path.display())]
     Setting { path: PathBuf, problem: String },
     #[error("{}: not a folder that can be listed ({problem}). Nothing was changed", path.display())]
     NotAFolder { path: PathBuf, problem: String },
@@ -300,11 +300,12 @@ impl SoundHome {
     }
 
     fn listed<F: Files>(&self, files: &F) -> Result<Vec<PathBuf>, SoundError> {
-        let wrong = |problem: String| SoundError::Setting {
+        let unusable = |problem: String| SoundError::Setting {
             path: self.setting.path(),
             problem,
         };
-        let Some((file, _)) = self.setting.find().map_err(wrong)? else {
+        let wrong = |problem: String| unusable(crate::setting::to_mend(&problem));
+        let Some((file, _)) = self.setting.find().map_err(unusable)? else {
             return Ok(Vec::new());
         };
         let text = crate::setting::read_short(files, file, crate::setting::MAX_SETTING_BYTES);
@@ -527,6 +528,8 @@ impl SoundHome {
         let folders = self.listed(&task.files)?;
         let sound = Original::listed(path, seen)?;
         let outline = outlines::outline(task, &sound, seen, &self.index, &folders)?;
+        // 控えから出したときも、控えているあいだに変わったときも: 見せるのは、いまもそのファイルのときだけ。
+        still_listed(path, seen)?;
         if !task.progress.commit() {
             return Err(SoundError::Cancelled);
         }

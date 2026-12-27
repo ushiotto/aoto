@@ -667,8 +667,18 @@ fn the_list_says_how_far_a_sound_was_checked_and_forgets_it_when_the_file_change
     // 長さが違うことは、読まなくても分かる。
     put(&whole[..whole.len() - 2]);
     assert_eq!(told(&mut app), is("sound_damaged", "length"));
+    // ヘッダーが壊れていれば、そこで読むのをやめる。終わりまで読んだとは言わない。
+    let mut headless = whole.clone();
+    headless[0] ^= 1;
+    put(&headless);
+    assert_eq!(told(&mut app), is("ready", "length"));
+    app.execute(&load("sampled", 1)).expect_err("no header");
+    assert_eq!(told(&mut app), is("sound_damaged", "header"));
     std::fs::remove_file(&file).expect("remove");
     assert_eq!(told(&mut app), is("sound_missing", "-"));
+    // ファイルでないものは、長さも中身も見ていない。
+    std::fs::create_dir(&file).expect("a folder");
+    assert_eq!(told(&mut app), is("sound_unreadable", "-"));
 }
 
 #[test]

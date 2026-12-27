@@ -19,6 +19,11 @@ pub(crate) const MAX_SETTING_BYTES: u64 = 1024 * 1024;
 /// いま読み書きできる、設定ファイルの版。
 const VERSION: u64 = 1;
 
+/// 設定ファイルの中身が使えない理由と、直し方。置き場所が使えないとき ([`crate::own`]) は、直すものが違うので、これを通さない。
+pub(crate) fn to_mend(problem: &str) -> String {
+    format!("{problem}; repair or remove this file")
+}
+
 /// 小さい文字のファイルを読む。`limit` より長ければ、失敗する。
 pub(crate) fn read_short(
     files: &(impl Files + ?Sized),

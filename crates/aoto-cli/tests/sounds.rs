@@ -140,3 +140,49 @@ fn a_length_that_is_not_a_number_is_refused_before_it_is_sent() {
         }
     }
 }
+
+/// 2 つのプロセスが、同じ控えのファイルに、同時に別の絵を足しても、どちらも残る。
+#[test]
+fn two_processes_keep_their_outlines_in_one_cache_file() {
+    let home = Home::new("sound-outlines");
+    // 控えのファイルは 16 個なので、17 個あれば、同じファイルに入る 2 つがある。
+    for at in 0..17 {
+        std::fs::write(home.0.join(format!("Samples/{at}.wav")), wav()).expect("wav");
+    }
+    home.run(&["sound-folder-add", "Samples"]);
+    home.run(&["sound-scan"]);
+    let all = home.run(&["sound-search"]);
+    let all = all["sounds"]["page"]["sounds"].as_array().expect("sounds");
+    let text = |sound: &Value, key: &str| sound[key].as_str().expect(key).to_owned();
+    let mut files = std::collections::BTreeMap::<char, Vec<(String, String)>>::new();
+    for sound in all {
+        let seen = text(sound, "seen");
+        let digit = seen.chars().next().expect("a digit");
+        files
+            .entry(digit)
+            .or_default()
+            .push((text(sound, "path"), seen));
+    }
+    let shared = files.iter().find(|(_, sounds)| sounds.len() > 1);
+    let (digit, sounds) = shared.expect("two in one file");
+    let place = format!("Library/Caches/dev.aoto.app/outlines-{digit}.index");
+    let place = home.0.join(place);
+    for round in 0..5 {
+        let _ = std::fs::remove_file(&place);
+        std::thread::scope(|scope| {
+            for (path, seen) in &sounds[..2] {
+                let home = &home;
+                scope.spawn(move || {
+                    let drawn = home.run(&["sound-outline", path, "--seen", seen]);
+                    let outline = &drawn["sounds"]["outline"];
+                    assert!(outline["not_kept"].is_null(), "{outline}");
+                });
+            }
+        });
+        let kept = std::fs::read(&place).expect("read");
+        for (_, seen) in &sounds[..2] {
+            let found = kept.windows(seen.len()).any(|own| own == seen.as_bytes());
+            assert!(found, "{round}: {seen}");
+        }
+    }
+}
