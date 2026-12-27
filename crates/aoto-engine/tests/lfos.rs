@@ -503,8 +503,18 @@ fn depth(track: usize, target: &str, depth: f32) -> Command {
     }
 }
 
+/// `AT` から `edge` フレームめで飛ぶ四角を付ける。
+fn square(on: usize, edge: i32) -> Vec<Command> {
+    let phase = (BEAT as f32 / 2.0 - AT as f32 - edge as f32) / BEAT as f32;
+    let phase = phase.rem_euclid(1.0);
+    let (track, lfo) = (on.into(), 1.into());
+    let (shape, rate) = (LfoShape::Square, "1".parse().unwrap());
+    let add = Command::LfoAdd { track, shape, rate };
+    vec![add, Command::LfoSetPhase { track, lfo, phase }]
+}
+
 /// 音の道が鳴り始める場面と、鳴っている音に手を入れる場面。
-fn scenes() -> Vec<Scene> {
+fn scenes(edge: i32) -> Vec<Scene> {
     use Deed::{Path, Source};
     let (one, scene) = (1.into(), aoto_core::ClipRef::from(1));
     let to_group = |group: Option<usize>| Command::TrackSetOutput {
@@ -542,6 +552,12 @@ fn scenes() -> Vec<Scene> {
         note(0.0, 0.01),
         note(AT as f64 / BEAT as f64, 1.0),
     ];
+    // LFO のあるトラックは休まない。グループの LFO は、挿すときに付ける。
+    let still = |track: usize| Command::LfoRemove {
+        track: track.into(),
+        lfo: 1.into(),
+    };
+    let only_later = vec![silence[0].clone(), silence[2].clone(), still(1), still(3)];
     let stop = || vec![Command::TrackStopNow { track: one }];
     let launch = || vec![Command::ClipLaunch { track: one, scene }];
     let swaying_gain = || vec![insert(3, DeviceKind::Gain), depth(3, GAIN, 0.4)];
@@ -565,6 +581,12 @@ fn scenes() -> Vec<Scene> {
         // クリップは鳴りつづけているが、音は 1 度消えて、また来る。
         ("silence", silence, vec![]),
         ("insert", vec![], vec![Path(AT, swaying_gain())]),
+        // はじめから休んでいたチェーンに、音の来る前に挿す (遅れても、まだ休んでいるうちに)。
+        (
+            "insert into silence",
+            only_later,
+            vec![Path(AT - 300, [square(3, edge), swaying_gain()].concat())],
+        ),
         // 遅れが 288 なら、鳴り始めた 30 フレームあと、まだ音の届かないうちに挿す。
         (
             "insert before the sound",
@@ -606,13 +628,8 @@ fn edged(edge: i32) -> Session {
     let gain = |track| insert(track, DeviceKind::Gain);
     let fourth = Command::TrackAdd { name: "4".into() };
     run(&mut s, &[fourth, gain(2), gain(3)]);
-    let phase = (BEAT as f32 / 2.0 - AT as f32 - edge as f32) / BEAT as f32;
-    let phase = phase.rem_euclid(1.0);
     for on in 1..=3 {
-        let (track, lfo) = (on.into(), 1.into());
-        let (shape, rate) = (LfoShape::Square, "1".parse().unwrap());
-        let add = Command::LfoAdd { track, shape, rate };
-        run(&mut s, &[add, Command::LfoSetPhase { track, lfo, phase }]);
+        run(&mut s, &square(on, edge));
         let targets: &[&str] = if on == 1 {
             &["send_level/2"]
         } else {
@@ -635,8 +652,8 @@ fn edged(edge: i32) -> Session {
 fn a_path_that_begins_reads_the_moment_of_its_sound_whatever_the_latency() {
     const FRAMES: usize = AT + 1_500;
     let mut wrong = Vec::new();
-    for (name, before, deeds) in scenes() {
-        for edge in [-230_i32, -71, -1, 0, 1, 40, 150] {
+    for edge in [-230_i32, -71, -1, 0, 1, 40, 150] {
+        for (name, before, deeds) in scenes(edge) {
             let mut plain = edged(edge);
             run(&mut plain, &before);
             let heard = |s: &Session, shift: usize| {
