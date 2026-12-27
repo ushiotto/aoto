@@ -6,18 +6,18 @@ import { Preferences } from "./Preferences";
 
 /** 音声の設定の欄を、画面の状態と操作につなぐ。割り当てとライブラリの面は、文書を見て依頼を送る。 */
 export function PrefsPane({ view, session }: { view: View; session: Session }) {
-  const { run, sound, takes } = session;
+  const { run, sound, takes, midi } = session;
   return (
     <Preferences
       library={<LibraryFolder view={view} presets={session.presets} />}
-      mappings={<Mappings view={view} send={sound.send} run={run} />}
+      mappings={<Mappings view={view} midi={midi} run={run} />}
       audio={session.audio}
       setAudio={sound.set}
       restartAudio={sound.restart}
       showTakes={() => {
         takes.show(true);
       }}
-      send={sound.send}
+      midi={midi}
       close={() => {
         sound.show(false);
       }}

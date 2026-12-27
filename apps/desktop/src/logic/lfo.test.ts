@@ -53,8 +53,10 @@ test("the whole of an LFO is set by its id", () => {
   expect(clearTarget(AT, PAN)).toEqual({ type: "lfo_clear_target", ...REFS, target: POINTED });
 });
 
-test("a seed is a whole number from 0", () => {
+test("a seed is a whole number from 0 to the largest of 32 bits", () => {
   expect(setSeed(AT, " 12 ")).toEqual({ type: "lfo_set_seed", ...REFS, seed: 12 });
+  expect(setSeed(AT, "4294967295")).toMatchObject({ seed: 4_294_967_295 });
+  expect(setSeed(AT, "4294967296")).toBeNull();
   expect(["", "-1", "1.5", "x"].map((typed) => setSeed(AT, typed))).toEqual([null, null, null, null]);
 });
 

@@ -39,6 +39,14 @@ const LFO_SHOTS: Shot[] = [
 export const PANEL_SHOTS: Shot[] = [
   ...LFO_SHOTS,
   {
+    name: "midi-learning",
+    shows:
+      "CLI が MIDI の割り当てを待っているのに、割り当ての面は開いていない: 下の帯が、部品を押すと先が替わることと、やめ方を言う",
+    script: "demo",
+    hears: "learning",
+    seen: { ".recording-bar button": 1 },
+  },
+  {
     name: "chain",
     shows: "デバイスチェーンの欄: 短いチェーンで、サチュレーターを開いてある。遅れと、0 dB を超えたサンプルの数が出る",
     script: "chain_short",
@@ -152,6 +160,6 @@ export const PANEL_SHOTS: Shot[] = [
     script: "mapped",
     chain: { track: "Bass", device: "4 Filter" },
     preferences: { audio: "running", face: "Map", learning: true, acts: [] },
-    seen: { ".mapping:first-child": 1, ".mappings > button, .mappings > select": 2, ".device.open .dial": 2 },
+    seen: { ".mapping-row:first-child": 1, ".mappings > button, .mappings > select": 2, ".device.open .dial": 2 },
   },
 ];

@@ -1949,7 +1949,7 @@ button:disabled {
   }
 }
 
-.mapping,
+.mapping-row,
 .mapping-range {
   min-width: 0;
   display: flex;

@@ -204,10 +204,11 @@ test("closing the panel never stops what another client started to learn meanwhi
   // CLI が、別の先を待ち始めた。
   tellMidi(midiStatus({ serial: 50, learning: { type: "master_volume" }, learns: 2 }));
   await user.click(screen.getByRole("button", { name: "Audio" }));
+  // 待ちは続いているので、押したものは、その待ちの先になる (やめる依頼は送っていない)。
   // 依頼は 1 列で送るので、あとから送ったものが届いたときには、やめる依頼も (あれば) 届いている。
   await user.click(screen.getByRole("button", { name: "Bass のミュート" }));
   await vi.waitFor(() => {
-    expect(requests().map(({ op }) => op)).toEqual(["midi_learn", "dispatch"]);
+    expect(requests()).toMatchObject([{ op: "midi_learn" }, { op: "midi_learn", target: { type: "track_mute" } }]);
   });
 });
 

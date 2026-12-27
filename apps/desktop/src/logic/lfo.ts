@@ -49,9 +49,12 @@ export const addLfo =
 export const removeLfo = (at: LfoAt): ScreenCommand => ({ type: "lfo_remove", ...refs(at) });
 export const setShape = (at: LfoAt, shape: LfoShape): ScreenCommand => ({ type: "lfo_set_shape", ...refs(at), shape });
 export const setRate = (at: LfoAt, rate: LfoRate): ScreenCommand => ({ type: "lfo_set_rate", ...refs(at), rate });
-/** 打った種。0 以上の整数でなければ null (大きすぎれば、アプリが断る)。 */
+/** 種の、いちばん大きい値 (32 ビット)。これより大きいと、アプリは依頼そのものを読めない。 */
+const MAX_SEED = 4_294_967_295;
+/** 打った種。0 以上、{@link MAX_SEED} 以下の整数でなければ null。 */
 export function setSeed(at: LfoAt, typed: string): ScreenCommand | null {
-  return /^\s*\d{1,15}\s*$/u.test(typed) ? { type: "lfo_set_seed", ...refs(at), seed: Number(typed) } : null;
+  const seed = /^\s*\d+\s*$/u.test(typed) ? Number(typed) : Number.NaN;
+  return seed <= MAX_SEED ? { type: "lfo_set_seed", ...refs(at), seed } : null;
 }
 
 const depthOf = (lfo: Lfo | undefined, key: string) =>

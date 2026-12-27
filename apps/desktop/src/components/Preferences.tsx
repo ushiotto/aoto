@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
-import type { SendAside } from "../hooks/useMidi";
+import type { Midi } from "../hooks/useMidi";
 import type { Ends } from "../logic/action";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
 import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
@@ -19,8 +19,7 @@ interface Props {
   restartAudio: () => void;
   /** 録ったテイクの一覧を開く。 */
   showTakes: () => void;
-  /** MIDI の入力の設定を、ほかの依頼と同じ列で送る。 */
-  send: SendAside;
+  midi: Midi;
   close: () => void;
 }
 
@@ -28,7 +27,7 @@ interface Props {
  * 音声の設定: 出力 ({@link AudioOutput}) と、録音の入力 ({@link AudioInput}) と、MIDI の入力 ({@link MidiInputs}) と MIDI の割り当て (src/components/Mappings.tsx) と、ライブラリのフォルダ (src/components/LibraryFolder.tsx) を、切り替えて見せる (並べると、最小の窓で
  * トラックの列が入りきらない)。その下に、音声のいまの状態。割り当てだけは、プロジェクトに入る。
  */
-export function Preferences({ mappings, library, audio, setAudio, restartAudio, showTakes, send, close }: Props) {
+export function Preferences({ mappings, library, audio, setAudio, restartAudio, showTakes, midi, close }: Props) {
   const [face, setFace] = useState<PrefsFace>("audio");
   // 「やめる」(Escape) で、欄を閉じる。
   const target = useKeyTarget({ cancel: close });
@@ -42,7 +41,7 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
         <PrefsFaces face={face} show={setFace} />
         {face === "audio" && <AudioOutput audio={audio} setAudio={setAudio} restartAudio={restartAudio} />}
         {face === "input" && <AudioInput audio={audio} setAudio={setAudio} showTakes={showTakes} />}
-        {face === "midi" && <MidiInputs send={send} />}
+        {face === "midi" && <MidiInputs midi={midi} />}
         {face === "map" && mappings}
         {face === "library" && library}
         <PrefsClose close={close} />

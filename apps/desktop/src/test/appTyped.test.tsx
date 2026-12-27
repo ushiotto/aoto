@@ -46,7 +46,7 @@ const FIELDS = [
   { file: "AudioInput", open: () => prefs("Input"), name: "録音のずらし (フレーム)", typed: "999999", shown: "0" },
   { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
-  { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "9999999999", shown: "7" },
+  { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
 ] as const;
 const field = (name: string | RegExp) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const refuseAll = () => {

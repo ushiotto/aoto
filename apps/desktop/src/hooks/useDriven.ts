@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import { markOf, type Drive } from "../logic/driven";
 import { targetText } from "../logic/mapWords";
 import type { ScreenTarget } from "../logic/mapTargets";
-import { usePickable } from "./usePick";
+import { usePickable } from "./usePresses";
 
 /** いま、エンベロープが動かしている先と、手で上書きした先の名前 (src/logic/driven.ts の `drives`)。つまみは、どの欄にあっても、これを見て印を付ける。 */
 export const Driven = createContext<ReadonlyMap<string, Drive>>(new Map());

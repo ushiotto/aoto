@@ -660,6 +660,7 @@
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
+| Workspace › Footer › LearnBar › Bar | button | `やめる` | クリック | `midi_learn` `midi_status` |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SessionGrid › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |

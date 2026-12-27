@@ -1,9 +1,9 @@
+import { useEffect } from "react";
 import type { Action } from "../logic/action";
 import { addTarget, addTargetRefusal, lfosOf, targetGroups } from "../logic/lfo";
-import type { DocumentId, LfoId, Track, View } from "../types";
-import { useBound } from "./useBound";
-import { useKeyTarget } from "./useKeyTarget";
-import { usePick } from "./usePick";
+import { endedText, type Mode } from "../logic/pressOwner";
+import type { LfoId, Track, View } from "../types";
+import { PRESSES, useChooser, usePressOwner } from "./usePresses";
 
 export interface LfoMap {
   /** 先を選んでいる LFO。選んでいなければ null。 */
@@ -14,48 +14,44 @@ export interface LfoMap {
   ended: string;
 }
 
+/** 先を選ぶことにした LFO (MIDI の割り当てが終わるのを、待っているあいだも)。 */
+function askedOf(mode: Mode): LfoId | null {
+  if (mode.kind === "ending") return mode.next;
+  return mode.kind === "lfo" ? mode.lfo : null;
+}
+
 /**
  * 「Map」: 押しているあいだ、このトラックのつまみを押すと、その LFO の先になる。もう動かしているつまみなら、何も変えずに終えて、その札へ移る。
- * Escape、LFO が消えた、先が上限まで来た、別の文書になったら終わる (別のトラックを開くと、欄ごと消える)。
+ * 選んでいることは src/logic/pressOwner.ts が持つ。LFO が消えた、先が上限まで来た、別のトラックや文書を開いたら (欄ごと消える) 終わる。
  */
 export function useLfoMap(
-  view: View,
+  { project }: View,
   track: Track,
   run: (action: Action) => void,
   reveal: (lfo: LfoId, key: string) => void,
 ): LfoMap {
-  const { project, document } = view;
-  const find = (id: LfoId) => lfosOf(track).find((lfo) => lfo.id === id);
-  const [held, setHeld] = useBound<{ lfo: LfoId; document: DocumentId }>((begun) => {
-    const lfo = find(begun.lfo);
-    return begun.document === document && lfo !== undefined && addTargetRefusal(lfo) === null ? begun : null;
-  });
-  const lfo = held === null ? undefined : find(held.lfo);
+  const owning = usePressOwner();
+  const { mode } = owning;
+  const asked = askedOf(mode);
+  const found = lfosOf(track).find(({ id }) => id === asked);
+  const lfo = found !== undefined && addTargetRefusal(found) === null ? found : undefined;
   const options = lfo === undefined ? [] : targetGroups(project, track, lfo).flatMap((group) => group.options);
-  const stop = () => {
-    setHeld(null);
-  };
-  const ended = usePick({
-    who: "lfo",
-    active: lfo !== undefined,
-    names: new Set(options.map(({ map }) => map)),
-    pick: (name) => {
-      const option = options.find(({ map }) => map === name);
-      if (option === undefined || lfo === undefined) return;
-      if (option.moved) {
-        stop();
-        reveal(lfo.id, option.key);
-      } else run(addTarget({ track: track.id, lfo: lfo.id }, option.target));
-    },
-    stop,
+  const names = options.map(({ map }) => map).join(" ");
+  const gone = asked !== null && lfo === undefined;
+  useEffect(() => {
+    if (gone) PRESSES.leaveLfo();
+  }, [gone]);
+  useEffect(() => {
+    if (mode.kind === "lfo") PRESSES.offer(new Set(names.split(" ")));
+  }, [mode, names]);
+  useEffect(() => PRESSES.leaveLfo, []);
+  useChooser("lfo", (name) => {
+    const option = options.find(({ map }) => map === name);
+    if (option === undefined || lfo === undefined) return;
+    if (option.moved) {
+      PRESSES.stop();
+      reveal(lfo.id, option.key);
+    } else run(addTarget({ track: track.id, lfo: lfo.id }, option.target));
   });
-  useKeyTarget({ cancel: stop }, { active: lfo !== undefined });
-  return {
-    mapping: lfo?.id ?? null,
-    start: (id) => {
-      setHeld({ lfo: id, document });
-    },
-    stop,
-    ended,
-  };
+  return { mapping: lfo?.id ?? null, start: PRESSES.startLfo, stop: PRESSES.stop, ended: endedText(owning, "lfo") };
 }

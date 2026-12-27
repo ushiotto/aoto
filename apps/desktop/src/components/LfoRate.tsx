@@ -40,6 +40,7 @@ export function LfoRate({ at, label, rate, project, run }: Props) {
           className="lfo-rate-input"
           label={`${label}の速さ (${UNITS[unit]})`}
           text={rateIn(unit, rate, tempo)}
+          proposed={!(unit in rate)}
           onCancel={end}
           onLeave={leave}
           onCommit={(typed) => {

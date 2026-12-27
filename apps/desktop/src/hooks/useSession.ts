@@ -5,6 +5,7 @@ import type { JobId } from "../types";
 import { useAudio, type Audio } from "./useAudio";
 import { useDocumentSession, type DocumentSession } from "./useDocumentSession";
 import { useKeyboard } from "./useKeyboard";
+import { useMidi, type Midi } from "./useMidi";
 import { useModal } from "./useModal";
 import { useStores, type Stores } from "./useStores";
 
@@ -21,6 +22,7 @@ export interface Session
    * (文書が替わって画面の部品が作り直されても、読み直さない)。
    */
   sound: Audio;
+  midi: Midi;
   /** ショートカットの一覧を開く・閉じる。 */
   showShortcuts: (open: boolean) => void;
   /** 進んでいる仕事をやめる。書きかけは、アプリが片づける。 */
@@ -33,6 +35,7 @@ export interface Session
 export function useSession(): Session {
   const { send, notice, read, sendFile, line, after, failed, ...session } = useDocumentSession();
   const sound = useAudio({ send, notice, preferences: session.preferences, audio: session.audio });
+  const midi = useMidi(sound.send, session.view);
   const showShortcuts = useCallback(
     (open: boolean) => {
       notice({ kind: "shortcuts", open });
@@ -61,5 +64,5 @@ export function useSession(): Session {
     },
     [send],
   );
-  return { ...session, sound, ...stores, showShortcuts, modal, cancelJob };
+  return { ...session, sound, midi, ...stores, showShortcuts, modal, cancelJob };
 }

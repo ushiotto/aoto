@@ -32,7 +32,9 @@ const dialGestures = (dial: Locator): Gesture[] => [
     gesture: "ダブルクリックか Enter で入力、Enter",
     act: async (page) => {
       await dial.dblclick();
-      await page.getByRole("textbox", { name: /の新しい値$/u }).fill("1");
+      const box = page.getByRole("textbox", { name: /の新しい値$/u });
+      // 書き換えなければ、何も送らない。
+      await box.fill((await box.inputValue()) === "1" ? "0" : "1");
       await page.keyboard.press("Enter");
     },
   },

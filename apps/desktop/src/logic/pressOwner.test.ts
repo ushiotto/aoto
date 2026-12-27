@@ -1,0 +1,137 @@
+import { expect, test, vi } from "vitest";
+import { createPressOwner, endedText, type Picker } from "./pressOwner";
+
+const PAN = "track_mix/id:10/pan";
+const nothing = () => {};
+/** 待ちのやめ方を、答えるまで待たせる。 */
+function set() {
+  const owner = createPressOwner();
+  const asked: string[] = [];
+  let answer = nothing;
+  owner.connect((whose) => {
+    asked.push(whose);
+    return new Promise((resolve) => {
+      answer = resolve;
+    });
+  });
+  const answered = async (left: number | null) => {
+    owner.waiting(left);
+    answer();
+    await Promise.resolve();
+  };
+  /** 1 度押して放したら、だれに届くか。 */
+  const goesTo = (): Picker | "edit" | "nobody" => {
+    const press = owner.press(PAN);
+    return press.taken ? (owner.choice(press)?.by ?? "nobody") : "edit";
+  };
+  return { owner, asked, answered, goesTo };
+}
+
+test("a press belongs to one: the part, the Map or MIDI", () => {
+  const { owner, goesTo } = set();
+  expect(goesTo()).toBe("edit");
+  owner.startLfo(30);
+  // まだ選べない部品は、いつもどおり動く。
+  expect(goesTo()).toBe("edit");
+  owner.offer(new Set([PAN]));
+  expect(goesTo()).toBe("lfo");
+  owner.startMidi();
+  expect([goesTo(), endedText(owner.now(), "midi"), endedText(owner.now(), "lfo")]).toEqual([
+    "midi",
+    "LFO の Map は終えた。",
+    "",
+  ]);
+  expect(owner.press(null).taken).toBe(false);
+});
+
+test("the Map begins only after MIDI has answered; until then a press goes to nobody", async () => {
+  const { owner, asked, answered, goesTo } = set();
+  owner.waiting(4);
+  expect(goesTo()).toBe("midi");
+  owner.startLfo(30);
+  owner.offer(new Set([PAN]));
+  expect([asked, goesTo()]).toEqual([["any"], "nobody"]);
+  // 遅れて届いた、この画面の待ちの番号では、まだ決めない。
+  owner.waiting(5);
+  expect(goesTo()).toBe("nobody");
+  await answered(null);
+  owner.offer(new Set([PAN]));
+  expect([goesTo(), endedText(owner.now(), "lfo")]).toEqual(["lfo", "MIDI の割り当ては終えた。"]);
+});
+
+test("a refused stop leaves MIDI on", async () => {
+  const { owner, answered, goesTo } = set();
+  owner.waiting(4);
+  owner.startLfo(30);
+  await answered(4);
+  expect([goesTo(), owner.now().mode]).toEqual(["midi", { kind: "midi", number: 4, started: false }]);
+});
+
+test("a wait that the CLI begins takes over the Map, and its end gives the parts back", () => {
+  const { owner, goesTo } = set();
+  owner.startLfo(30);
+  owner.waiting(1);
+  expect([goesTo(), endedText(owner.now(), "midi")]).toEqual(["midi", "LFO の Map は終えた。"]);
+  owner.waiting(null);
+  expect(goesTo()).toBe("edit");
+});
+
+test("what the screen began goes on after each mapping, until its panel closes", async () => {
+  const { owner, asked, answered, goesTo } = set();
+  const close = owner.showPanel();
+  owner.startMidi();
+  owner.waiting(1);
+  owner.waiting(null);
+  expect(goesTo()).toBe("midi");
+  close();
+  expect([asked, goesTo()]).toEqual([["own"], "nobody"]);
+  await answered(null);
+  expect([goesTo(), owner.now().panel]).toEqual(["edit", false]);
+});
+
+test("a stop, or an LFO that is gone, while MIDI still answers takes the Map back", async () => {
+  for (const take of ["stop", "leaveLfo"] as const) {
+    const { owner, answered, goesTo } = set();
+    owner.waiting(1);
+    owner.startLfo(30);
+    owner[take]();
+    // oxlint-disable-next-line no-await-in-loop -- 1 つずつ確かめる
+    await answered(null);
+    expect(goesTo()).toBe("edit");
+  }
+});
+
+test("a late answer does not undo what was begun after the question", async () => {
+  const { owner, answered, goesTo } = set();
+  owner.waiting(1);
+  owner.stop();
+  owner.startMidi();
+  await answered(null);
+  expect(goesTo()).toBe("midi");
+});
+
+test("a press belongs to nobody else when its owner went away meanwhile", () => {
+  const { owner } = set();
+  owner.startLfo(30);
+  owner.offer(new Set([PAN]));
+  const press = owner.press(PAN);
+  owner.stop();
+  expect([press.taken, owner.choice(press), owner.holds(press, PAN)]).toEqual([true, null, false]);
+  const free = owner.press(PAN);
+  expect(owner.holds(free, PAN)).toBe(true);
+  owner.startMidi();
+  expect(owner.holds(free, PAN)).toBe(false);
+});
+
+test("listeners hear every change until they leave, and disconnecting starts over", () => {
+  const owner = createPressOwner();
+  const heard = vi.fn<() => void>();
+  const leave = owner.subscribe(heard);
+  const off = owner.connect(() => Promise.resolve());
+  owner.startMidi();
+  off();
+  expect([heard.mock.calls.length, owner.now().mode]).toEqual([2, { kind: "edit" }]);
+  leave();
+  owner.startMidi();
+  expect(heard).toHaveBeenCalledTimes(2);
+});
