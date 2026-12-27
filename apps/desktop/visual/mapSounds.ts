@@ -3,12 +3,16 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
+import { keyRows } from "./mapKeys";
 import type { Survey } from "./mapParts";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
 
 /** 台本の、見るフォルダ。 */
 const FOLDER = "shared";
+
+/** 見つけた音の一覧の、はじめの行。 */
+const ROW = ".sound-row >> nth=0";
 
 async function surveyed(page: Page, element: Locator): Promise<Row[]> {
   const { name, ...control } = await describeControl(element);
@@ -23,21 +27,58 @@ async function surveyed(page: Page, element: Locator): Promise<Row[]> {
   return [{ ...control, name: name.replace(FOLDER, "<folder>"), gesture: types ? "入力" : "クリック", sends }];
 }
 
-/** 音を探す欄を開いて出る、`selector` の部品を 1 つずつ。 */
-const survey = (id: string, state: Script, dialogs: keyof typeof DIALOG_SCRIPTS, selector: string): Survey => ({
+/** 見つけた音の一覧 1 つ: どの行を押しても同じなので、はじめの行だけを押す。 */
+async function rowSurveyed(page: Page, list: Locator): Promise<Row[]> {
+  const control = await describeControl(list);
+  await takeReceived(page);
+  await list.locator(ROW).click();
+  await page.waitForTimeout(100);
+  return [{ ...control, gesture: "行をクリック", sends: sendsOf(await takeReceived(page)) }];
+}
+
+/** 音を探す欄を開いて出る、`selector` の部品を 1 つずつ。`chosen` なら、はじめに、一覧のはじめの音を選ぶ。 */
+const survey = (
+  id: string,
+  state: Script,
+  dialogs: keyof typeof DIALOG_SCRIPTS,
+  selector: string,
+  { chosen, survey: one = surveyed }: { chosen?: true; survey?: typeof surveyed } = {},
+): Survey => ({
   id,
   size: 1,
   items: async (page) => {
     await open(page, state, { lenient: true, dialogs });
     await page.getByRole("button", { name: "音を探す", exact: true }).click();
+    if (chosen) await page.locator(ROW).click();
     const found = page.locator(selector);
     await expect(found.first()).toBeVisible();
-    return Array.from({ length: await found.count() }, (_, index) => () => surveyed(page, found.nth(index)));
+    return Array.from({ length: await found.count() }, (_, index) => () => one(page, found.nth(index)));
+  },
+});
+
+/** 一覧の中だけで効くキー。はじめの音を選んでから押す。 */
+const keySurvey = (state: Script): Survey => ({
+  id: "sounds-keys",
+  size: 1,
+  items: async (page) => {
+    await open(page, state, { lenient: true, dialogs: "map_sounds" });
+    await page.getByRole("button", { name: "音を探す", exact: true }).click();
+    await page.locator(ROW).click();
+    return keyRows("browser").map(({ act, ...row }) => async () => {
+      await takeReceived(page);
+      await act(page);
+      await page.waitForTimeout(100);
+      return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
+    });
   },
 });
 
 export const soundSurveys = (state: Script): Survey[] => [
-  survey("sounds", state, "map_sounds", `section[aria-label=音を探す] :is(${CONTROLS})`),
+  survey("sounds", state, "map_sounds", `section[aria-label=音を探す] :is(${CONTROLS}):not(.sound-list)`),
+  survey("sounds-row", state, "map_sounds", ".sound-list", { survey: rowSurveyed }),
+  survey("sounds-import", state, "map_sounds", "[data-operation=sound_import]", { chosen: true }),
+  survey("sounds-reread", state, "sounds_no_wave", "[data-operation=sound_reread]", { chosen: true }),
+  keySurvey(state),
   survey("sounds-added", state, "map_sounds_added", "[data-operation=sound_scan]"),
   survey("sounds-unread", state, "sounds_unread", "[data-operation=sound_retry]"),
 ];

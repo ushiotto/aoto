@@ -185,6 +185,9 @@ fn index(failure: &Failure) -> usize {
         Failure::NoSuchTake { .. } => 22,
         Failure::Replaced { .. } => 23,
         Failure::NotAnswering { .. } => 24,
+        Failure::SoundGone { .. } => 25,
+        Failure::SoundChanged { .. } => 26,
+        Failure::SoundNotDownloaded { .. } => 27,
     }
 }
 
@@ -234,6 +237,9 @@ fn failures() -> Vec<Failure> {
         Failure::NoSuchTake { message: message() },
         Failure::Replaced { message: message() },
         Failure::NotAnswering { message: message() },
+        Failure::SoundGone { message: message() },
+        Failure::SoundChanged { message: message() },
+        Failure::SoundNotDownloaded { message: message() },
     ]
 }
 
@@ -242,7 +248,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=24).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=27).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");

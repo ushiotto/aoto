@@ -1,11 +1,19 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
-import { assetRequest, importing, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
+import { assetRequest, importing, importingFound, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
+import { landedAt } from "../logic/foundImport";
+import { foundWhy, type FoundWhy } from "../logic/foundWhy";
 import type { Delivery } from "../logic/outbox";
 import { objection, stated, type Stated } from "../logic/premise";
 import { whyNot } from "../logic/refusal";
-import type { SlotIds } from "../logic/slots";
-import type { Asset, View } from "../types";
+import type { Slot, SlotIds } from "../logic/slots";
+import type { Asset, ImportTarget, SoundEntry, View } from "../types";
+
+/** 送ったあと: 通ったあとの表示か、通らなかった理由 (アプリの答えがあれば、それも)。 */
+type Performed = "given_up" | { view: View } | { why: string; delivery?: Delivery };
+
+/** 見つけた音の取り込みの結果: 入ったスロット (スロットでなければ null) か、通らなかった理由。 */
+export type Imported = { at: Slot | null } | { why: FoundWhy };
 
 /**
  * 音声ファイルの操作。どれも依頼 1 つで、アプリの仕事になる (進み具合とやめるボタンは、下の帯と一覧に出る)。
@@ -17,6 +25,8 @@ export interface AssetActions {
    * 返すのは、取り込めたか。
    */
   importFile: (seen: View, slot?: SlotIds) => Promise<boolean>;
+  /** 見つけた音 `sound` を、`into` へ取り込む (無ければ、取り込むだけ)。返すのは、入ったスロットか、通らなかった理由。 */
+  importFound: (seen: View, sound: SoundEntry, into?: ImportTarget) => Promise<Imported>;
   /** ファイルを選んで、`asset` をそこから持ってくる。`replace` なら、中身が違っても差し替える。 */
   locate: (seen: View, asset: Asset, replace: boolean) => void;
   /** すべて、中身まで読んで確かめる。 */
@@ -53,10 +63,10 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
 
   /**
    * 選ぶ直前の状態を読み、`aim` がまだ押したときのもの (文書と相手) を指しているかを確かめてから、選んでもらい、送る。
-   * 選んでいるあいだに文書が替わったら、アプリが断る。返すのは、通らなかった理由か、`"done"`・`"given_up"` (選ぶのをやめた)。
+   * 選んでいるあいだに文書が替わったら、アプリが断る。`known` があれば、選んでもらわずに、それを使う。返すのは、通ったあとの表示か、通らなかった理由か、`"given_up"` (選ぶのをやめた)。
    */
   const perform = useCallback(
-    async (seen: View, aim: AssetAim): Promise<"done" | "given_up" | { why: string }> => {
+    async (seen: View, aim: AssetAim, known?: string): Promise<Performed> => {
       const current = await read();
       if (current === null) return { why: "アプリの状態を読めませんでした。もう 1 度実行してください" };
       const why = objection(aim, seen, current);
@@ -65,10 +75,12 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
         if (seen.document !== current.document) failed(why);
         return { why };
       }
-      const path = needsFile(aim) ? await pickAudioFile() : "";
+      const path = known ?? (needsFile(aim) ? await pickAudioFile() : "");
       if (path === null) return "given_up";
       const delivery = await send(current, stated(assetRequest(aim, current, path), seen, current));
-      return delivery.sent && delivery.outcome.ok ? "done" : { why: whyNot(delivery) };
+      return delivery.sent && delivery.outcome.ok
+        ? { view: delivery.outcome.view }
+        : { why: whyNot(delivery), delivery };
     },
     [read, send, failed],
   );
@@ -77,13 +89,27 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
       setProblem(null);
       // ファイルを選ぶダイアログが開けない、なども、理由として出す。
       const result = await perform(seen, aim).catch((error: unknown) => ({ why: String(error) }));
-      if (typeof result !== "string") setProblem({ document: seen.document, text: result.why });
-      return result === "done";
+      if (result === "given_up") return false;
+      if ("why" in result) setProblem({ document: seen.document, text: result.why });
+      return "view" in result;
     },
     [perform],
   );
 
   const importFile = useCallback((seen: View, slot?: SlotIds) => start(seen, importing(slot)), [start]);
+  const importFound = useCallback(
+    async (seen: View, sound: SoundEntry, into?: ImportTarget): Promise<Imported> => {
+      const aim = importingFound(sound, into);
+      const result = await perform(seen, aim, sound.path).catch((error: unknown): Performed => ({
+        why: String(error),
+      }));
+      if (result === "given_up") return { at: null };
+      if ("view" in result) return { at: landedAt(seen.project, result.view.project, into) };
+      const { why, delivery } = result;
+      return { why: delivery ? foundWhy(delivery, sound.path) : { text: why, full: why, lost: false } };
+    },
+    [perform],
+  );
   const locate = useCallback(
     (seen: View, asset: Asset, replace: boolean) => {
       void start(seen, locating(asset, replace));
@@ -103,5 +129,5 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
     },
     [open],
   );
-  return { importFile, locate, verify, show, problem };
+  return { importFile, importFound, locate, verify, show, problem };
 }

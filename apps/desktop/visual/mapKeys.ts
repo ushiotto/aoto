@@ -37,21 +37,25 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
+  browser: { selector: ".sound-list", gesture: "見つけた音の一覧で押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
+
+type PartArea = "chain" | "lane" | "warp" | "browser";
+const PART_AREAS: ReadonlySet<Area> = new Set(["chain", "lane", "warp", "browser"]);
+const isPart = (area: Area): area is PartArea => PART_AREAS.has(area);
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
  * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
- * (visual/mapChain.ts、visual/mapLane.ts)。ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts。
+ * (visual/mapChain.ts、visual/mapLane.ts)。ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、見つけた音の一覧のキー (`browser`) は visual/mapSounds.ts。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
-export function keyRows(where: "chain" | "lane" | "warp" | "elsewhere"): (Control & Gesture)[] {
+export function keyRows(where: PartArea | "elsewhere"): (Control & Gesture)[] {
   return OPERATIONS.filter((operation) => operation.chords.length > 0 && operation.id !== "close").flatMap(
     (operation) => {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
-      if (area === undefined || (area === "chain" || area === "lane" || area === "warp" ? area : "elsewhere") !== where)
-        return [];
+      if (area === undefined || (isPart(area) ? area : "elsewhere") !== where) return [];
       const { selector, gesture } = FOCUS[area];
       const first = FIRST[operation.id];
       return [

@@ -8,9 +8,9 @@
 import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
-import type { Area, Field, Focus, LocalOp } from "./keyPress";
+import type { Area, Field, Focus } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
-import { LOCAL_OPS } from "./localOps";
+import { LOCAL_OPS, type LocalOp } from "./localOp";
 import { parseOwner, type Owner } from "./owner";
 import type { SeenMarker } from "./warpCommands";
 
@@ -111,6 +111,7 @@ const isArea = (name: string | null): name is Declarable =>
   name === "clip" ||
   name === "lane" ||
   name === "warp" ||
+  name === "browser" ||
   name === "chain" ||
   name === "dialog";
 

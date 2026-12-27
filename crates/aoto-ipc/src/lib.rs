@@ -1112,6 +1112,15 @@ pub enum Failure {
     /// 見つけた音を読もうとしたが、ディスクが答えない。答えるまで、次の `sound_outline` も、すぐにこう断る。何も変わっていない。
     #[error("{message}")]
     NotAnswering { message: String },
+    /// 索引で見つけた音が、もうその場所にない (動かした、消した、ディスクを外した)。何も変わっていない。`sound_scan` で調べ直す。
+    #[error("{message}")]
+    SoundGone { message: String },
+    /// 索引で見つけた音の場所に、いまは別の中身のファイルがある。使っていない。`sound_scan` で調べ直す。
+    #[error("{message}")]
+    SoundChanged { message: String },
+    /// 索引で見つけた音の中身が、この Mac にない (iCloud など)。aoto は取りに行かない。Finder で取ってきてから、調べ直す。
+    #[error("{message}")]
+    SoundNotDownloaded { message: String },
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
@@ -1191,6 +1200,9 @@ pub enum FailureKind {
     Cancelled,
     Replaced,
     NotAnswering,
+    SoundGone,
+    SoundChanged,
+    SoundNotDownloaded,
     NoSuchJob,
     NotArmed,
     AlreadyRecording,
@@ -1223,6 +1235,9 @@ impl FailureKind {
             Self::Cancelled => "cancelled",
             Self::Replaced => "replaced",
             Self::NotAnswering => "not_answering",
+            Self::SoundGone => "sound_gone",
+            Self::SoundChanged => "sound_changed",
+            Self::SoundNotDownloaded => "sound_not_downloaded",
             Self::NoSuchJob => "no_such_job",
             Self::NotArmed => "not_armed",
             Self::AlreadyRecording => "already_recording",
@@ -1285,6 +1300,9 @@ impl Failure {
             Self::Cancelled { .. } => FailureKind::Cancelled,
             Self::Replaced { .. } => FailureKind::Replaced,
             Self::NotAnswering { .. } => FailureKind::NotAnswering,
+            Self::SoundGone { .. } => FailureKind::SoundGone,
+            Self::SoundChanged { .. } => FailureKind::SoundChanged,
+            Self::SoundNotDownloaded { .. } => FailureKind::SoundNotDownloaded,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
             Self::NotArmed { .. } => FailureKind::NotArmed,
             Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
@@ -1319,6 +1337,9 @@ impl Failure {
             | Self::Cancelled { .. }
             | Self::Replaced { .. }
             | Self::NotAnswering { .. }
+            | Self::SoundGone { .. }
+            | Self::SoundChanged { .. }
+            | Self::SoundNotDownloaded { .. }
             | Self::NoSuchJob { .. }
             | Self::NotArmed { .. }
             | Self::AlreadyRecording { .. }
@@ -1478,7 +1499,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 45;
+pub const PROTOCOL_VERSION: u32 = 46;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

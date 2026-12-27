@@ -291,6 +291,8 @@ fn a_sound_that_is_gone_is_refused_with_its_own_reason() {
         Error::File(FileError::Asset(AssetError::SoundGone { .. }))
     );
     assert!(gone, "{error}");
+    let refusal = aoto_app::refusal(&Error::Job(error));
+    assert_eq!(refusal.kind, FailureKind::SoundGone);
     bench.ask(&snare);
     let view = bench.app.execute(bench.handed().run()).expect("drawn");
     assert_eq!(frames(&view), 60);

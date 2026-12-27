@@ -61,6 +61,9 @@ fn index(failure: &Failure) -> usize {
         Failure::NoSuchTake { .. } => 22,
         Failure::Replaced { .. } => 23,
         Failure::NotAnswering { .. } => 24,
+        Failure::SoundGone { .. } => 25,
+        Failure::SoundChanged { .. } => 26,
+        Failure::SoundNotDownloaded { .. } => 27,
     }
 }
 
@@ -140,6 +143,9 @@ fn failures() -> Vec<Failure> {
         Failure::NoSuchTake { message: message() },
         Failure::Replaced { message: message() },
         Failure::NotAnswering { message: message() },
+        Failure::SoundGone { message: message() },
+        Failure::SoundChanged { message: message() },
+        Failure::SoundNotDownloaded { message: message() },
     ]
 }
 
@@ -585,7 +591,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=24).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=27).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");

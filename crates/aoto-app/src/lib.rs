@@ -3185,6 +3185,12 @@ fn failure(error: &Error) -> Failure {
         Failure::Replaced { message }
     } else if matches!(error, Error::NotAnswering | Error::IndexNotAnswering) {
         Failure::NotAnswering { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundGone { .. })) = error {
+        Failure::SoundGone { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundChanged { .. })) = error {
+        Failure::SoundChanged { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundNotDownloaded { .. })) = error {
+        Failure::SoundNotDownloaded { message }
     } else if matches!(error, Error::NoSuchJob) {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {

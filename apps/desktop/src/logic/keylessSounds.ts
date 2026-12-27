@@ -1,4 +1,5 @@
 // キーの無い操作のうち、音声ファイルを使うもの: サンプラーの音、オーディオクリップ、ファイルの取り込みと一覧。
+import { BROWSER } from "./keymapBrowser";
 import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
 
 /** サンプラーの欄にあるボタンへの行き方。 */
@@ -65,4 +66,5 @@ export const SOUNDS = [
   request("sound_scan", "音のフォルダを調べて、一覧を新しくする", ["sound_scan"], "aoto --live sound-scan"),
   request("sound_retry", "音を、はじめから探し直す", ["sound_search"], "aoto --live sound-search [WORDS]"),
   screenOnly("sample_open", "サンプラーの音を選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  ...BROWSER,
 ] as const;

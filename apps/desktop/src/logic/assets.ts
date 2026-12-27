@@ -1,5 +1,5 @@
 // プロジェクトの音声ファイルの一覧と、取り込む・探す・確かめる依頼。React にも Tauri にも依存しない。
-import type { Asset, AssetId, AssetStatus, View } from "../types";
+import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, View } from "../types";
 import { checkedFor, type Checked } from "./assetCheck";
 import { isNoteClip } from "./clips";
 import type { Aim } from "./premise";
@@ -16,6 +16,12 @@ export type AssetAim = Extract<Aim, { op: "asset_import" | "asset_locate" | "ass
 export const importing = (slot?: SlotIds): AssetAim => ({
   op: "asset_import",
   ...(slot === undefined ? {} : { into: { type: "slot", ...slot } }),
+});
+/** 見つけた音 `sound` を、`into` へ取り込む (無ければ、取り込むだけ)。見ていた中身でなければ、アプリが断る。 */
+export const importingFound = ({ seen }: SoundEntry, into?: ImportTarget): AssetAim => ({
+  op: "asset_import",
+  seen,
+  ...(into === undefined ? {} : { into }),
 });
 /** 音声ファイルを、中身まで読んで確かめる。何も変えない。読めなかった音は、アプリが読み直す。 */
 export const VERIFY: AssetAim = { op: "asset_verify" };

@@ -43,7 +43,7 @@ beforeEach(() => {
 
 /** 行の一覧を `top` まで送る。 */
 const scrollTo = async (top: number) => {
-  const list = screen.getByRole("region", { name: "見つけた音" });
+  const list = screen.getByRole("listbox", { name: "見つけた音" });
   list.scrollTop = top;
   fireEvent.scroll(list);
   await settled();
@@ -56,7 +56,7 @@ test("of a hundred thousand sounds, only the rows in view are drawn, and the res
   expect(panel()?.querySelector("output")?.textContent).toBe("100,000 個");
   expect(soundRequests()).toHaveLength(1);
   expect(document.querySelectorAll(".sound-row").length).toBeLessThan(40);
-  const spacers = Array.from(document.querySelectorAll<HTMLElement>(".sound-list li[aria-hidden]"), (item) =>
+  const spacers = Array.from(document.querySelectorAll<HTMLElement>(".sound-list > [aria-hidden]"), (item) =>
     Number(item.style.height.replace("px", "")),
   );
   // jsdom は、長さを 6 桁に丸めて書く (描かない行の正確な高さは、logic/rowWindow.test.ts)。
@@ -93,7 +93,7 @@ test("other words are shown from their first row", async () => {
   await openSounds();
   await scrollTo(300 * ROW_HEIGHT);
   await typeWords("kick");
-  expect(screen.getByRole("region", { name: "見つけた音" }).scrollTop).toBe(0);
+  expect(screen.getByRole("listbox", { name: "見つけた音" }).scrollTop).toBe(0);
   expect(listed()).toContain("Kick 0.wav");
 });
 

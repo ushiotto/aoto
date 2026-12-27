@@ -81,7 +81,7 @@ test.each<[string, SoundIndex]>([
 test("each row says its place in the whole list", async () => {
   await renderApp();
   await openSounds();
-  const places = Array.from(document.querySelectorAll("li.sound-row"), (row) => row.getAttribute("aria-posinset"));
+  const places = Array.from(document.querySelectorAll(".sound-row"), (row) => row.getAttribute("aria-posinset"));
   expect(places).toEqual(["1", "2"]);
 });
 

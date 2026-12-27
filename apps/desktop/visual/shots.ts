@@ -51,12 +51,14 @@ export interface Shot {
   /**
    * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
    * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、先に、左上から矢印で選ぶスロット (起動しないで開く)。
-   * `types` は、押したあとに、フォーカスのある欄へ 1 度に入れる文字。
+   * `types` は、押したあとに、フォーカスのある欄へ 1 度に入れる文字。`sound` は、最後に、見つけた音の一覧でその名前の行を選び、
+   * その `presses` のボタンを順に押す。
    */
   dialogs?: {
     script: keyof typeof DIALOG_SCRIPTS;
     presses: string[];
     types?: string;
+    sound?: { name: string; presses: string[] };
     slot?: { right: number; down: number };
     shows: string | null;
   };

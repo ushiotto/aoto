@@ -7,6 +7,7 @@ import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { chordOf, isComposing, sameChord, type Chord, type Press } from "./chord";
 import type { Chosen } from "./lanePicked";
+import type { LocalOp } from "./localOp";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
@@ -14,17 +15,10 @@ import type { Lifted, Picked, Slot } from "./picked";
 export type { Chord, Press } from "./chord";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "chain" | "dialog";
+export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "browser" | "chain" | "dialog";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;
-
-/**
- * 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める、並んだものの隣を選ぶ (`extend` は、
- * そこまでを選ぶ)、すべて選ぶ。
- */
-export type LocalOp =
-  "cancel" | "commit" | "edit" | "next" | "previous" | "extend_next" | "extend_previous" | "select_all";
 
 /** キーを押したときの、フォーカスの状況。 */
 export interface Focus extends Chosen {
@@ -185,7 +179,7 @@ const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight"
  * - 入力欄・選択欄 (`input`、`textarea`、`select`、contenteditable): 文字のキー、Space、Delete / Backspace、矢印、
  *   そして欄の中の編集の ⌘ つきのキー (⌘Z は欄の取り消し)。選択欄は、Enter も (選択肢を開く)。
  *   Escape と Enter (入力の確定・やめる) と、ほかの ⌘ つきのキー (⌘S など) は渡すが、効くのは、欄の中でも効くと
- *   表に書いてある操作だけ ({@link Operation.typing})。
+ *   表に書いてある操作だけ ({@link Operation.typing})。1 行の欄では使わない下向きの矢印は、並んだものへ移る部品 (音を探す欄) の中なら渡す。
  * - ボタン: Space と Enter (押す)。ただし、その上で Enter が別の操作を始める部品 (トラック名) では、Enter を渡す。
  */
 export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local">): boolean {
@@ -195,6 +189,7 @@ export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local">):
   if (chord.meta === true) return TEXT_EDITING.has(chord.key);
   if (chord.key === "Escape" || chord.key === "Tab") return false;
   if (chord.key === "Enter") return field === "select";
+  if (chord.key === "ArrowDown" && chord.shift !== true && field === "text") return !focus.local.includes("next");
   return true;
 }
 

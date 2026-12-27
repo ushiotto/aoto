@@ -2762,7 +2762,7 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 写しているあいだに行き先がなくなれば、理由を言ってやめる。サンプラーは、頼まれたときと音か音源が違えば、やめる (`SamplerChanged`): あとから選んだほうが
 残る。つまみの値は、入れても変わらないので、見ない。
 
-**画面。** 下の帯の「Sounds」が、右のトラックの欄と同じところに、音を探す欄を開く (出るのは、どちらか 1 つ)。波形と、取り込むボタンは、まだない。
+**画面。** 下の帯の「Sounds」が、右のトラックの欄と同じところに、音を探す欄を開く (出るのは、どちらか 1 つ)。
 
 - **操作 1 つに、依頼 1 つ。** フォルダを足しても、調べない。足したら、フォーカスを「いま調べる」へ移す。足す・調べる・外すが終わったら、画面が自分で
   探し直す。画面の外 (CLI) がフォルダか索引を変えたときも、同じ。画面がひとりでに読むものは、通っても断られても、下の帯の、利用者の操作の行を変えない
@@ -2779,12 +2779,25 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
 - **文書のものではない。** 一覧と探す言葉は、文書が替わっても、欄を閉じても残る。欄を閉じているあいだの、調べる仕事の進み具合と「やめる」は、下の帯に出る。
 - **見分けられる名前。** 行には、見るフォルダからの場所も出す。入りきらない名前と場所は、真ん中を省き (`src/logic/cutText.ts`)、すべては `title` にある。
   改行や、字の向きを変える字は、しるし (`⟨U+202E⟩`) で見せる (`src/logic/plainText.ts`)。依頼のパスは、そのまま。下の帯の行にも、見える形で書く。
+- **選んだ音は、場所としるし (`path` と `seen`) で持つ** (`src/logic/soundChoice.ts`)。何番めかではないので、探し直しても、ページを読み足しても、別の音に
+  移らない。読み直した一覧で、しるしが変わっていればファイルが変わったと、なくなっていれば一覧にないと言って、波形とボタンを引っ込める。
+- **波形は、取り込まずに読む** (`sound_outline`、`src/logic/foundOutline.ts`)。頼むのは、いつも 1 つ: 矢印で速く移れば、途中の音は飛ばし、いま選んでいる音だけを
+  読む。取り込みの列には入れない。欄を閉じるか、選ぶのをやめたら、名指しでやめる。読めなければ、その場所で理由を言い、「もう 1 度」で読み直す。
+  理由は種類 (`sound_gone`・`sound_changed`・`sound_not_downloaded`・`not_answering`) で見分け、短い言葉ですることを言う (`src/logic/foundWhy.ts`)。
+  もうない・変わった・手元にないと分かった音は、アプリも取り込みを断るので、ボタンを押せなくする。
+- **行き先は、押す前に名前で出ている** (`src/logic/foundImport.ts`)。選んでいる空のオーディオのスロット、そのトラックのサンプラー、新しいトラック、取り込むだけ。
+  取り込みは編集 1 つで、Undo 1 回で戻る。名前を出してから入れるまでに、行き先が埋まった・消えた・別の文書になったら、入れずに、そう言う。
+  入ったスロットが見えていなければ、そこまで送る。フォーカスは一覧に残る。
+- **キー** (`src/logic/keymapBrowser.ts`)。探す欄の ↓ と Enter で、はじめの音へ移る。一覧の ↑↓ と PageUp・PageDown は音を移り、読み終えた行の端で止まる。
+  Enter は、選んでいるのが空のオーディオのスロットのときだけ、そこへ置く。フォーカスは一覧に残る。Space は、ここでも曲の再生と停止。
+- 選んだ音を**聞くこと**と、一覧から**運ぶこと**は、まだない (#42)。
 
 守りは `aoto-file/tests/durable/sounds.rs` (何を入れるか、読むだけのこと、壊れた索引)、`sounds_paging.rs` (音が出入りするあいだのページを、
 素朴な一覧と比べる)、`sounds_safety.rs` (リンクと入れ替えのなかで、外を読まず、中に書かず、確定が 1 度であること)、`sounds_outlines.rs` (波形の絵と控え)、
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
 (ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`・`search_tests.rs` (取り込み・プリセットと、検索が、断り合わない。CLI の接続からも)、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
-`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
+`soundChoice.test.ts`・`foundOutline.test.ts`・`foundImport.test.ts`、
+`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
 

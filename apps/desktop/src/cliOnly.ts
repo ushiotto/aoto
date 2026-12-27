@@ -44,7 +44,6 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_collect: HOUSEKEEPING,
   sound_folders:
     "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
-  sound_outline: "見つけた音の波形と、取り込むボタンは、これから (GitHub の issue 42 の R27-B2)",
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
   midi_send:

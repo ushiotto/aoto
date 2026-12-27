@@ -43,6 +43,10 @@
 | 選んだワープのマーカーを消す | ⌫ / ⌦ | ワープのマーカーの帯 | `aoto --live warp-marker-remove` |
 | 次のワープのマーカーを選ぶ | ⌘→ | ワープのマーカーの帯 | — |
 | 前のワープのマーカーを選ぶ | ⌘← | ワープのマーカーの帯 | — |
+| 次の音を選ぶ (探す欄からは、はじめの音へ移る) | ↓ | 見つけた音 | — |
+| 前の音を選ぶ | ↑ | 見つけた音 | — |
+| 1 ページ先の音を選ぶ | PageDown | 見つけた音 | — |
+| 1 ページ前の音を選ぶ | PageUp | 見つけた音 | — |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -50,7 +54,7 @@
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
 | やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる | Esc | どこでも・ダイアログ | — |
-| 名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める | Enter | どこでも | — |
+| 名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く | Enter | どこでも | — |
 | トラック名の上で名前を、つまみの上で値を書き換える | F2 | どこでも | — |
 | ダイアログの次のボタンへ | Tab | ダイアログ | — |
 | ダイアログの前のボタンへ | ⇧Tab | ダイアログ | — |
@@ -70,6 +74,9 @@
 | 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
 | 音を、はじめから探し直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 見つけた音を選んで、波形を見る | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
+| 選んだ音の波形を、もう 1 度読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
+| 見つけた音を、名前の出ている行き先へ取り込む (音を探す欄で音を選び、Tab でボタンへ移り、Enter か Space) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>]` |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
 | 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { LOCAL_OPS, local } from "./localOps";
+import { LOCAL_OPS } from "./localOp";
+import { local } from "./localOps";
 
 const focus = { area: "lane", field: null, note: null, local: ["next", "cancel"] } as const;
 

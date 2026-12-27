@@ -19,7 +19,7 @@ interface Handling {
  * 断りの種類ごとの反応。Rust の `aoto_ipc::FailureKind` に種類が増えると、ここで選ぶまで型が通らない。
  *
  * どの種類でも、依頼を自動では送り直さない (見ていた状態が違っていたのだから、同じ操作が同じ意味とは限らない)。
- * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`quitting`・`conflict`・`locked`・`not_durable`・`audio` と、仕事の `job_running`・`cancelled`・`no_such_job`、録音の `not_armed` から `no_such_take` まで。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
+ * アプリ本体の `execute` が返すのは `rejected`・`stale`・`unsaved`・`quitting`・`conflict`・`locked`・`not_durable`・`audio` と、仕事の `job_running`・`cancelled`・`no_such_job`、見つけた音の `replaced`・`not_answering` と `sound_` で始まるもの、録音の `not_armed` から `no_such_take` まで。ほかは、アプリと CLI のあいだの通信 (`aoto-ipc`) の種類で、
  * 画面が同じ通信を使うようになったときの反応を、ここで先に決めてある。
  */
 const HANDLING: Readonly<Record<FailureKind, Handling>> = {
@@ -51,6 +51,9 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
   replaced: { reload: false, notice: "あとから頼んだ音に替わりました" },
   not_answering: { reload: false, notice: "ディスクが答えないので、音を読めません" },
+  sound_gone: { reload: false, notice: "音のファイルがありません。調べ直してください" },
+  sound_changed: { reload: false, notice: "音の中身が変わっています。調べ直してください" },
+  sound_not_downloaded: { reload: false, notice: "手元にない音です。Finder で取ってきてください" },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
   // 録音。どれも、何も変わっていない。
   not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },
@@ -68,6 +71,11 @@ export const reloadsAfter = (refusal: Refusal): boolean => HANDLING[refusal.kind
 export function refusalText(refusal: Refusal): string {
   const { notice } = HANDLING[refusal.kind];
   return notice === undefined ? refusal.message : `${notice}: ${refusal.message}`;
+}
+
+/** 断られたことの、短い言い方と、すべて。前置きのある種類なら、アプリの文は `full` にだけ入れる。 */
+export function briefly(refusal: Refusal): { text: string; full: string } {
+  return { text: HANDLING[refusal.kind].notice ?? refusal.message, full: refusalText(refusal) };
 }
 
 /** 依頼が通らなかった理由 (ダイアログに出す)。 */

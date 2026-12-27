@@ -4,7 +4,7 @@ import { plain } from "../logic/plainText";
 import { whyNot } from "../logic/refusal";
 import type { OutsideRequest } from "../logic/request";
 import { cancelJobRequest } from "../logic/jobs";
-import { listOf, SHELF, type SoundList } from "../logic/soundPages";
+import { listOf, SHELF, type Chosen, type SoundList } from "../logic/soundPages";
 import { addFolder, removeFolder, SOUND_SCAN } from "../logic/sounds";
 import { createSoundSearch, type SearchDeps } from "../logic/soundSearch";
 import type { DocumentSession } from "./useDocumentSession";
@@ -28,6 +28,11 @@ export interface SoundActions {
   remove: (path: string) => void;
   /** フォルダを調べて、索引を作り直す。 */
   scan: () => void;
+  /** 一覧で選んだ音。欄を閉じても残る。 */
+  chosen: Chosen | null;
+  choose: (chosen: Chosen) => void;
+  /** 音の仕事を頼む口と、やめる口。 */
+  jobs: Pick<SearchDeps, "send" | "cancel">;
   /** フォルダを足している・調べているか (画面が頼んだもの)。 */
   acting: boolean;
   /** フォルダの操作が通らなかった理由。 */
@@ -41,6 +46,7 @@ interface Wiring extends Pick<DocumentSession, "send"> {
 
 export function useSounds({ send, sounded }: Wiring): SoundActions {
   const [list, setList] = useState(() => listOf(SHELF));
+  const [chosen, choose] = useState<Chosen | null>(null);
   const [acting, setActing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -80,8 +86,8 @@ export function useSounds({ send, sounded }: Wiring): SoundActions {
       add: async () => {
         setActing(true);
         try {
-          const chosen = await pickFolder();
-          return chosen !== null && (await act(addFolder(chosen)));
+          const folder = await pickFolder();
+          return folder !== null && (await act(addFolder(folder)));
         } catch (error) {
           setProblem(String(error));
           return false;
@@ -102,5 +108,5 @@ export function useSounds({ send, sounded }: Wiring): SoundActions {
   }, [pages]);
 
   const { open, close, ask, again, need } = pages;
-  return { list, search: ask, again, need, open, close, ...actions, acting, problem };
+  return { list, search: ask, again, need, open, close, ...actions, chosen, choose, jobs: deps, acting, problem };
 }

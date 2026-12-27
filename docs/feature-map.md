@@ -208,6 +208,14 @@
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `調べ直す` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SearchInput | textbox | `音を名前とフォルダで探す` | 入力 | `sound_search` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行をクリック | `sound_outline` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › Usable › ImportButtons | button | `新しいトラック › シーン 1` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › Usable › ImportButtons | button | `取り込むだけ` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › Usable › FoundWave | button | `もう 1 度` | クリック | `sound_outline` |
+| (ウィンドウ全体) | (キー) | `↓` | 見つけた音の一覧で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↑` | 見つけた音の一覧で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `PageDown` | 見つけた音の一覧で押す | `sound_outline` |
+| (ウィンドウ全体) | (キー) | `PageUp` | 見つけた音の一覧で押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `いま調べる` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults | button | `もう 1 度探す` | クリック | `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |

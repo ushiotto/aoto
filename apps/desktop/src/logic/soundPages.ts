@@ -144,3 +144,10 @@ export function listOf(shelf: Shelf): SoundList {
   const state = halt ?? (settled ? "settled" : "asking");
   return { report, words, sounds: pages?.sounds ?? [], matched: pages?.matched ?? 0, state };
 }
+
+/** 一覧で選んだ音と、選んだときのこと (いまの一覧でのことは src/logic/soundChoice.ts)。`at` は、そのときの並びの番号 (0 始まり)。 */
+export interface Chosen {
+  sound: SoundEntry;
+  at: number;
+  words: string;
+}

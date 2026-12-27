@@ -943,20 +943,23 @@ button:disabled {
   border: var(--bw) solid var(--ink);
 }
 
-.sound-list ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 /* 高さは src/logic/sounds.ts の ROW_HEIGHT と同じ: 見えている行だけを描くので、高さが決まっていないと、並びがずれる。 */
 .sound-row {
+  width: 100%;
   height: 36px;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 0 6px;
+  text-align: left;
+  text-transform: none;
+  background: none;
+  border: 0;
   border-bottom: 1px solid var(--grid-step);
+}
+
+.sound-row[aria-selected="true"] {
+  background: var(--clip);
 }
 
 .sound-name {
@@ -971,6 +974,55 @@ button:disabled {
 
 .sound-detail {
   flex: none;
+}
+
+.found-search {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.found-sound {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.found-sound p {
+  line-height: 16px;
+}
+
+.found-why {
+  flex: 1;
+}
+
+.found-name {
+  font-weight: 700;
+}
+
+.found-unread {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 行き先が多くても 2 段まで。入りきらない名前は省く (すべては、ポインターを重ねると出る)。 */
+.found-targets {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.found-targets button {
+  height: 24px;
+  padding: 0 6px;
+  text-transform: none;
 }
 
 /* 当てられない理由。長ければ 4 行まで (すべては、ポインターを重ねると出る)。 */
@@ -1025,6 +1077,11 @@ button:disabled {
   height: 96px;
   margin: 0 14px;
   background: var(--panel);
+}
+
+.found-wave .wave-plot {
+  height: 40px;
+  margin: 0;
 }
 
 .wave-plot svg {
