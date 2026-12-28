@@ -3,6 +3,7 @@
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
 import type { Believed } from "./request";
+import { WHOLE_STEPS } from "./wholeSteps";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
 export const GESTURE_WINDOW_MS = 800;
@@ -143,11 +144,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   note_set_length: "once",
   note_set_velocity: "once",
   notes_clear: "once",
-  // MIDI の割り当て。つまみを回して動かすほうの合言葉は、アプリが付ける (`midi:<番号>`: 画面の合言葉とは重ならない)。
-  mapping_add: "once",
-  mapping_set_source: "once",
-  mapping_set_range: "once",
-  mapping_remove: "once",
+  ...WHOLE_STEPS,
   undo: "once",
   redo: "once",
 };

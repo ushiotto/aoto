@@ -237,13 +237,17 @@ impl<'a> Playback<'a> {
                 .notes()
                 .get(..MAX_NOTES_PER_CLIP)
                 .unwrap_or(clip.notes()),
-            length: Beats::from_f64(clip.length_beats)
-                .map_or(MIN_LOOP, |length| length.max(MIN_LOOP))
-                .ticks(),
+            length: clip.period().ticks(),
             origin: 0,
             from: 0,
             until: u64::MAX,
         }
+    }
+
+    /// ループ 1 回の長さ。
+    #[must_use]
+    pub const fn length(&self) -> Beats {
+        Beats::from_ticks(self.length)
     }
 
     /// `at` で起動する。クリップの頭が `at` に来る。
