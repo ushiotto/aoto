@@ -468,8 +468,16 @@ impl TrackLanes {
         hands: impl Iterator<Item = &'a Override>,
         lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
     ) -> Self {
-        let by_hand = hands.filter(|own| own.track == track.id);
-        let clips = track.clips.iter().flatten();
+        Self::among(track.clips.iter().flatten(), (track.id, hands), lanes)
+    }
+
+    /// [`of`](Self::of) と同じで、鳴りうるクリップが `clips` のもの。
+    pub(crate) fn among<'a, 'b>(
+        clips: impl Iterator<Item = &'b Clip>,
+        (track, hands): (TrackId, impl Iterator<Item = &'a Override>),
+        lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
+    ) -> Self {
+        let by_hand = hands.filter(|own| own.track == track);
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
         let mut targets: Vec<Automated> = Vec::new();

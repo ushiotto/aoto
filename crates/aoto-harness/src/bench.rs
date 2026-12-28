@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{Command, Generation, ParamId, PointShape, SampleFrame, Session, MAX_TRACKS};
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Export, Offline, Play};
 use serde::{Deserialize, Serialize};
 
 use crate::projects::{self, BuildError};
@@ -73,6 +73,7 @@ const LOOPING: &str = "all_notes_looping";
 const LOOPING_FAST: &str = "all_notes_looping_fast";
 const LAUNCHING: &str = "all_tracks_launched";
 const FOLLOWING: &str = "all_tracks_following";
+const SONG: &str = "all_tracks_in_a_song";
 
 /// [`RESUMED`] が書き出しを始める位置 (174 BPM・48 kHz で 1 拍と少し。4 拍のノートがすべて鳴っている)。
 const RESUMED_START: u64 = 20_000;
@@ -116,6 +117,8 @@ pub struct Plan {
     /// `Some` なら、測る前にこのフレーム数だけ鳴らしてから止め、余韻だけになったトラックを測る。
     /// 余韻が測り終わるまで続かなければ [`MeasureError::Silent`]。
     pub ringing: Option<usize>,
+    /// 起動したクリップではなく、曲を頭から測る。
+    pub song: bool,
 }
 
 /// 計測するプロジェクトが、書き出すあいだに音を出すか。
@@ -136,7 +139,7 @@ pub enum Expect {
     SoundWithinDeadline,
 }
 
-/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいの音の道でつないだもの、すべてがフォローアクションで移り続けるもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
+/// 計測するプロジェクトの名前。音の指紋と同じもの、続けて上限のトラック数のもの (鳴り続ける、それに EQ とサチュレーターを足したもの、その EQ を動かし続けるもの、上限いっぱいの音の道でつないだもの、すべてがフォローアクションで移り続けるもの、同じ音で曲の境が続くもの、上限いっぱいのチェーンの余韻だけが鳴るもの、すべてのノートが同時に
 /// 始まる、ループの折り返しですべてが消音して発音する、すべてのトラックを 1 度に起動し直す、すべてが鳴っている途中から始める)、鳴らないノートだけのもの 2 つ、
 /// 短いノートがフレームの境をまたぐもの。
 ///
@@ -187,6 +190,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             LOOPING_FAST,
             LAUNCHING,
             FOLLOWING,
+            SONG,
             RESUMED,
             WAITING,
             UNHEARD,
@@ -238,6 +242,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         LOOPING_FAST => Some(projects::all_notes_looping_fast()?),
         LAUNCHING => Some(projects::all_tracks_launched()?),
         FOLLOWING => Some(projects::all_tracks_following()?),
+        SONG => Some(projects::all_tracks_in_a_song()?),
         CROSSING => Some(projects::short_notes_crossing()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
@@ -260,7 +265,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
-        (CROSSING | RINGING | FOLLOWING | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
+        (CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
@@ -303,6 +308,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         },
         moving: matches!(name, MOVING | KEYED_MOVING),
         ringing: (name == RINGING).then_some(4_096),
+        song: name == SONG,
     }
 }
 
@@ -610,6 +616,17 @@ fn summarize(times: &mut [f64]) -> Run {
     }
 }
 
+/// `peak` と `out` の、いちばん大きい値。NaN は max で消えるので、無限大に置き換えて残す。
+fn highest(peak: f32, out: &[f32]) -> f32 {
+    out.iter().fold(peak, |peak, sample| {
+        peak.max(if sample.is_finite() {
+            sample.abs()
+        } else {
+            f32::INFINITY
+        })
+    })
+}
+
 /// 1 つのブロックの大きさで `plan.runs` 回書き出す。返すのは要約と、出力のピーク (絶対値)。
 /// `moved` があれば、ブロックごとに、`session` の計画と `moved` の計画を交互に渡す。`stopped` があれば、`plan.ringing` だけ
 /// `session` を鳴らしてから `stopped` にして、そこから測る。
@@ -644,7 +661,29 @@ fn measure_block(
         engine.render(&prepared, &mut out);
     }
     let mut runs = Vec::with_capacity(plan.runs);
-    for _ in 0..plan.runs {
+    let (songs, launched) = if plan.song {
+        (plan.runs, 0)
+    } else {
+        (0, plan.runs)
+    };
+    for _ in 0..songs {
+        // 曲を鳴らせるのは書き出しだけで、巻き戻せない: 回ごとに作る (測らない)。
+        let export = Export {
+            samples: sounds::samples(),
+            play: Play::Song,
+            ..Export::PLAIN
+        };
+        let (project, runtime) = (session.project(), session.runtime());
+        let mut song = Offline::new(project, runtime, SAMPLE_RATE, export);
+        for time in &mut times {
+            let start = Instant::now();
+            song.fill(&mut out);
+            *time = micros(start.elapsed());
+            peak = highest(peak, &out);
+        }
+        runs.push(summarize(&mut times));
+    }
+    for _ in 0..launched {
         engine.reset();
         engine.locate(SampleFrame::new(plan.start));
         // 止めた計画は 1 度しか鳴らせないので、回ごとに写しを作る。
@@ -662,14 +701,7 @@ fn measure_block(
             let start = Instant::now();
             engine.render(fresh.as_ref().unwrap_or(prepared), &mut out);
             *time = micros(start.elapsed());
-            // NaN は max で消えるので、無限大に置き換えて残す。
-            peak = out.iter().fold(peak, |peak, sample| {
-                peak.max(if sample.is_finite() {
-                    sample.abs()
-                } else {
-                    f32::INFINITY
-                })
-            });
+            peak = highest(peak, &out);
         }
         runs.push(summarize(&mut times));
         died |= stopped.is_some() && out.iter().all(|x| *x == 0.0);
@@ -1208,6 +1240,7 @@ mod tests {
         expect: Expect::Sound,
         moving: false,
         ringing: None,
+        song: false,
     };
 
     fn report(cases: Vec<CaseReport>) -> Report {

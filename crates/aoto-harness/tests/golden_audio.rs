@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use aoto_core::Session;
+use aoto_engine::Play;
 use aoto_harness::{projects, sounds};
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -26,6 +27,9 @@ const UPDATE_ENV: &str = "AOTO_UPDATE_GOLDEN";
 fn cases() -> Vec<(&'static str, Session)> {
     projects::golden().expect("build the golden projects")
 }
+
+/// 指紋を取る曲。
+const SONG: &str = "demo_song";
 
 /// ブロックごとの [ピーク, RMS, 平均, 隣り合うサンプルの差の RMS]。左チャンネルで測る。
 fn fingerprint(samples: &[f32]) -> Vec<[f64; 4]> {
@@ -98,8 +102,12 @@ fn rendered_audio_matches_the_committed_fingerprints() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os(UPDATE_ENV).is_some();
     let mut failures = Vec::new();
-    for (name, session) in cases() {
-        let actual = fingerprint(&sounds::render(&session, SAMPLE_RATE, FRAMES));
+    let song = projects::demo_song().expect("build the song");
+    let song = sounds::render_as(Play::Song, &song, SAMPLE_RATE, FRAMES);
+    let clips = cases().into_iter();
+    let clips = clips.map(|(name, session)| (name, sounds::render(&session, SAMPLE_RATE, FRAMES)));
+    for (name, rendered) in clips.chain([(SONG, song)]) {
+        let actual = fingerprint(&rendered);
         assert!(
             actual.iter().any(|row| row[0] > 0.0),
             "{name}: 無音です。指紋を取る意味がありません"
@@ -135,7 +143,9 @@ fn there_is_no_fingerprint_without_a_case() {
     files.sort();
     let mut expected: Vec<String> = cases()
         .iter()
-        .map(|(name, _)| format!("{name}.txt"))
+        .map(|(name, _)| *name)
+        .chain([SONG])
+        .map(|name| format!("{name}.txt"))
         .collect();
     expected.sort();
     assert_eq!(
