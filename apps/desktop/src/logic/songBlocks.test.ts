@@ -39,6 +39,8 @@ test("blocks are cut at the edges, and what is outside is not drawn", () => {
     { x: 40, width: 40 },
   ]);
   expect(drawingOf(song, { start: 8, end: 16 }, 0).blocks).toEqual([]);
+  // 端で触れているだけの配置は、見えていない。
+  expect(drawingOf(song, { start: 4, end: 12 }, 80).blocks).toEqual([{ x: 0, width: 80 }]);
 });
 
 test("neighbours keep a gap in the path", () => {

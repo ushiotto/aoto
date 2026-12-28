@@ -98,6 +98,19 @@ test("a song that has not come yet is told from an empty one, until it is read",
   expect(names()).toContain("C63");
 });
 
+test("a song none of which has come yet is not called empty", async () => {
+  const [bass, longer] = [PLAIN, { ...PAD, song: { at: 2, placements: [placement(63, 0, 4)] } }];
+  await openSong({ project: { ...SONG, tracks: [bass, PAD] } });
+  forWindow(advance({ revision: 1, project: { ...SONG, tracks: [bass, longer] } }));
+  act(() => {
+    external({ revision: 1 }, { op: "audio_restart" });
+  });
+  expect(rowOf("Pad")?.textContent).toContain("曲を読んでいます");
+  expect(screen.queryByText(/^曲はまだ空です/u)).toBeNull();
+  await settled();
+  expect(names()).toEqual(["C63"]);
+});
+
 test("an empty song says how to begin, and a new document opens on the session", async () => {
   await openSong({ project: { ...SONG, tracks: [PLAIN, PAD] } });
   expect(within(page()).getByText(/^曲はまだ空です/u)).toBeDefined();
@@ -121,6 +134,7 @@ test("zooming shows a part, its place is kept through the session, and the whole
   act(() => {
     page().focus();
   });
+  expect(document.activeElement).toBe(page());
   await user.keyboard("0");
   expect(names()).toEqual(["C60", "C61", "C62"]);
 });
