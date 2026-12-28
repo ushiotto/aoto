@@ -17,18 +17,28 @@ function dice(seed: number) {
   };
 }
 
-const picture = () => document.querySelector(".marker-flags, .lane-dots")?.getAttribute("d");
+/** 描いているものの、場所と姿。 */
+const picture = () =>
+  Array.from(document.querySelectorAll(".marker-flags, .lane-dots, .note, .velocity"), (one) =>
+    ["d", "style", "aria-valuenow"].map((name) => one.getAttribute(name)).join(" "),
+  ).join("\n");
 
 interface Stage<Item extends object> {
   world: LineWorld<Item>;
   desk: (view: View, run: (action: Action) => void, seen: (shown: Shown<Item>) => void) => ReactNode;
   /** ものの、画面での位置。 */
   at: (item: Item) => { x: number; y: number };
+  /** 掴むところ。`turn` は、いくつかあるうちのどれか。 */
+  place?: (item: Item | null, turn: number) => Element;
   width: number;
 }
 
 /** 1 回の散歩。返すのは、選んだものに届いた Command の数。 */
-async function walk<Item extends object>({ world, desk, at, width }: Stage<Item>, seed: number, turns: number) {
+async function walk<Item extends object>(
+  { world, desk, at, place: placeOf = deskPlace, width }: Stage<Item>,
+  seed: number,
+  turns: number,
+) {
   const roll = dice(seed);
   /** 選んでいるはずのものの名札。足しているところなら、足したもの。 */
   const state: { chosen: Aim; shown: Shown<Item> } = {
@@ -55,8 +65,9 @@ async function walk<Item extends object>({ world, desk, at, width }: Stage<Item>
       : (world.nameOf(item) ?? carried.findLast((one) => world.same(one.item, item))?.name ?? null);
   const pickedItem = () => state.shown.line[state.shown.picked ?? -1];
 
-  /** `from` を押し、横に `by`、縦に `up` 動かして離す。 */
-  const press = (from: { x: number; y: number }, by = 0, up = 0) => {
+  /** `item` (無ければ、何もないところの `x`) を押し、横に `by`、縦に `up` 動かして離す。 */
+  const press = (item: Item | null, by = 0, up = 0, x = 0) => {
+    const [from, grip] = [item === null ? { x, y: 5 } : at(item), placeOf(item, roll(4))];
     const [asked, before] = [world.asked(), state.shown.line];
     const place = (moved: boolean) => ({
       clientX: from.x + (moved ? by : 0),
@@ -64,23 +75,23 @@ async function walk<Item extends object>({ world, desk, at, width }: Stage<Item>
       button: 0,
       pointerId: 5,
     });
-    fireEvent.pointerDown(deskPlace(), place(false));
+    fireEvent.pointerDown(grip, place(false));
     const isAdding = world.asked() > asked || state.shown.line.length > before.length;
     const taken = nameOf(state.shown.line[state.shown.head ?? -1]);
     state.chosen = isAdding ? "added" : (taken ?? state.chosen);
-    if (by !== 0) fireEvent.pointerMove(deskPlace(), place(true));
+    if (by !== 0 || up !== 0) fireEvent.pointerMove(grip, place(true));
     const [held, line] = [picture(), state.shown.line];
-    fireEvent.pointerUp(deskPlace(), place(true));
+    fireEvent.pointerUp(grip, place(true));
     if (picture() !== held) mistaken.push({ seed, what: "the picture changed at the release", held, now: picture() });
+    fireEvent.click(grip, place(true));
     carried = [
       ...carried,
-      ...line.filter((item) => nameOf(item) === null).map((item) => ({ item, name: state.chosen })),
+      ...line.filter((one) => nameOf(one) === null).map((one) => ({ item: one, name: state.chosen })),
     ];
   };
   const some = () => {
     const { line } = state.shown;
-    const item = line[roll(line.length)];
-    return item === undefined ? { x: 0, y: 0 } : at(item);
+    return line[roll(line.length)] ?? null;
   };
   const key = (index: number) => {
     const action = state.shown.keys()[index];
@@ -95,7 +106,7 @@ async function walk<Item extends object>({ world, desk, at, width }: Stage<Item>
     },
     () => {
       // 足したものは 1 つずつ見分ける。
-      if (!world.isBusy()) press({ x: roll(width), y: 5 });
+      if (!world.isBusy()) press(null, 0, 0, roll(width));
     },
     () => {
       key(roll(2));
@@ -109,8 +120,9 @@ async function walk<Item extends object>({ world, desk, at, width }: Stage<Item>
   ];
   for (let turn = 0; turn < turns; turn += 1) {
     const kind = roll(24);
-    // 自分の矢印は、多めに押す。
-    if (kind < 10) own[kind < 6 ? kind : 3]?.();
+    // 自分の矢印は、多めに押す。選択の無いもの (ノート) は、そのぶん、動かす。
+    const turned = kind < 6 ? kind : 3;
+    if (kind < 10) own[turned > 2 && placeOf !== deskPlace ? 1 : turned]?.();
     act(() => {
       const held = pickedItem() ?? null;
       if (kind >= 10 && kind < 13) world.change(roll, held);

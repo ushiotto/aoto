@@ -2,7 +2,7 @@ import type { LaneHand } from "../hooks/useLane";
 import type { LaneTyping } from "../hooks/useLaneTyping";
 import type { Action, Alone } from "../logic/action";
 import type { Lane } from "../logic/lane";
-import { addPoint, clearLane, deletePoints, shapePoints } from "../logic/laneCommands";
+import { addPoint, deletePoints, shapePoints } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
 import { hoverText, laneNotes, readingOf, SHAPE_NAMES, SHAPES } from "../logic/laneDrawing";
 import { OpButton } from "./OpButton";
@@ -14,10 +14,12 @@ interface Props {
   hand: LaneHand;
   run: (action: Action) => void;
   typing: LaneTyping;
+  /** 線を消す。 */
+  clear: () => void;
 }
 
 /** 絵の下の帯: ポインターの下か選んだ点の読み、その値と形、点を足す・消すボタン。 */
-export function LaneTools({ lane, hand, typing, run }: Props) {
+export function LaneTools({ lane, hand, typing, clear, run }: Props) {
   const { points, span, picked, hovered } = hand;
   const { scale } = lane;
   const own = span && points[span.first];
@@ -76,7 +78,7 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
         disabled={lane.points.length === 0}
         title="エンベロープを消す。値は、つまみのものに戻る"
         onClick={() => {
-          run({ alone: clearLane(lane) });
+          clear();
         }}
       >
         線を消す

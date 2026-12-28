@@ -1,9 +1,9 @@
 // 答えを待っている並びを、アプリの並びに重ねる。
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
-import { laidOver, liveOnWay, toldTo, withoutSent, withSent, type Sent } from "./onWay";
+import { laidOver, liveOnWay, toldTo, withoutSent, withSent, whole, type Parts, type Sent } from "./onWay";
 
-const same = (a: string, b: string) => a === b;
+const same = whole((a: string, b: string) => a === b);
 const sent = (from: string, to: string): Sent<string> => ({ from, to, told: [] });
 const [first, second] = [sent("a", "b"), sent("b", "c")];
 
@@ -41,4 +41,18 @@ test("the end is told to the action and to everyone who waits for it", () => {
   action.passed?.(view());
   action.refused?.(false);
   expect([passed.mock.calls.length, refused.mock.calls]).toEqual([2, [[false], [false]]]);
+});
+
+test("parts are laid over one by one: a change by others takes off only the part it touched", () => {
+  const letters: Parts<string, string> = {
+    own: (line, part) => line.split("").find((one) => one.toLowerCase() === part.toLowerCase()),
+    put: (line, part) => line.replace(new RegExp(part, "iu"), part),
+    same: (a, b) => a === b,
+  };
+  const [a, b] = [sent("a", "A"), sent("b", "B")];
+  expect(laidOver("abc", [a, b], letters)).toBe("ABc");
+  const held = { key: "k", sent: [a, b] };
+  expect(["abc", "Abd", "ABc"].map((line) => liveOnWay(held, "k", line, letters))).toEqual([held, held, held]);
+  expect(liveOnWay(held, "k", "bc", letters)).toEqual({ key: "k", sent: [b] });
+  expect(liveOnWay(held, "k", "c", letters)).toBeNull();
 });

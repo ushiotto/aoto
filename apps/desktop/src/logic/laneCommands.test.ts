@@ -7,7 +7,7 @@ import { adding, choose, pickedBy } from "./laneChoice";
 import type { Lane } from "./lane";
 import {
   addPoint,
-  clearLane,
+  clearDrawn,
   deletePoints,
   liveTyping,
   movePoints,
@@ -61,7 +61,7 @@ test("the last points go with the envelope, and a line to off is mended in the s
   expect(made(deletePoints(pick(1)), now)).toEqual({ type: "envelope_remove_point", ...REFS, point: 2 });
   expect(made(deletePoints(pick(0, 1)), now)).toEqual({ type: "envelope_set", ...REFS, points: POINTS.slice(2) });
   expect(made(deletePoints(pick(0, 2)), now)).toEqual({ type: "envelope_clear", ...REFS });
-  expect(clearLane(lane)).toEqual({ type: "envelope_clear", ...REFS });
+  expect(made(clearDrawn(lane), now)).toEqual({ type: "envelope_clear", ...REFS });
   const off = laneFor(RATE, [at(0, 900), at(1, 500, "hold"), at(2, 0, "hold")]);
   expect(made(deletePoints(pick(1, 1, off)), holding(off))).toMatchObject({
     type: "envelope_set",

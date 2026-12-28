@@ -5,7 +5,7 @@ import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
 import type { EnvelopePoint, Project } from "../types";
 import { commandsOf, isFromNow, type Action } from "./action";
 import { choose, pickedBy } from "./laneChoice";
-import { clearLane, movePoints, putPoint } from "./laneCommands";
+import { clearDrawn, movePoints, putPoint } from "./laneCommands";
 import { checkedRequest } from "./premise";
 
 const POINTS = [at(0, 200), at(1, 800)];
@@ -25,7 +25,7 @@ const goes = (action: Action | null, now: Project) => {
 };
 
 test("moving, removing and clearing need the points that were seen", () => {
-  const commands = [move(1), move(0), clearLane(lane)];
+  const commands = [move(1), move(0), clearDrawn(lane)];
   expect(commands).not.toContain(null);
   for (const command of commands) {
     expect(goes(command, song(POINTS))).toBe(true);
@@ -50,5 +50,5 @@ test("a point is put only on a beat that is as it was seen, whatever the others 
 test("what points into a clip needs the length that was seen; clearing the line does not", () => {
   const shorter = drawn([{ target: CUTOFF, points: POINTS }], { length: 0.5 });
   const add = putPoint(lane, { points: [...POINTS, at(3, 400)], index: 2 });
-  expect([move(1), add, clearLane(lane)].map((command) => goes(command, shorter))).toEqual([false, false, true]);
+  expect([move(1), add, clearDrawn(lane)].map((command) => goes(command, shorter))).toEqual([false, false, true]);
 });

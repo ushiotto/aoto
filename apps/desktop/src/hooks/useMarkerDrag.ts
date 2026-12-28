@@ -1,11 +1,14 @@
 import type { Action } from "../logic/action";
 import { draggedMarkers, dragMarker, dropMarker, liveMarkerDrag, type MarkerDrag } from "../logic/markerDrag";
 import { sameMarkers, type MarkerTrail } from "../logic/markerTrail";
+import { whole } from "../logic/onWay";
 import { followed } from "../logic/warpCommands";
 import type { MarkerRow } from "../logic/warpMarkers";
 import type { WarpMarker } from "../types";
 import { useLineDrag, type LineDrag } from "./useLineDrag";
 import { useOnWay, type Way } from "./useOnWay";
+
+const LINE = whole<Markers>(sameMarkers);
 
 type Markers = readonly WarpMarker[];
 const NONE: Markers = [];
@@ -24,7 +27,7 @@ export function useMarkerDrag(
   run: (action: Action) => void,
   unsent: (row: MarkerRow) => void,
 ): MarkerGrip {
-  const way = useOnWay(row && `${row.at.clip} ${row.at.sound ?? ""}`, row?.markers ?? NONE, sameMarkers, run);
+  const way = useOnWay(row && `${row.at.clip} ${row.at.sound ?? ""}`, row?.markers ?? NONE, LINE, run);
   const shown = row && { ...row, markers: way.line };
   const hold = useLineDrag<Markers, MarkerDrag>({
     way,
@@ -38,7 +41,7 @@ export function useMarkerDrag(
         ends.refused?.(sent);
         if (!sent) unsent(row);
       };
-      return { line: draggedMarkers(last), action: { alone, ...ends, refused } };
+      return { to: draggedMarkers(last), action: { alone, ...ends, refused } };
     },
   });
   const { drag } = hold;

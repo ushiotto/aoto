@@ -22,7 +22,7 @@ interface Props {
  * フォーカスは絵に 1 つだけ置き、⌘ と矢印で点を選んで、矢印で動かす。
  */
 export function EnvelopeLane({ view, track, clip, lane: known, run }: Props) {
-  const { lane, way } = useLaneWay(known, run);
+  const { lane, way, clear } = useLaneWay(known, run);
   const typing = useLaneTyping(lane, run);
   const hand = useLane(lane, typing.begin, way);
   return (
@@ -30,7 +30,7 @@ export function EnvelopeLane({ view, track, clip, lane: known, run }: Props) {
       <LanePlot lane={lane} hand={hand}>
         <ClipPlayhead view={view} track={track} clip={clip} />
       </LanePlot>
-      <LaneTools lane={lane} hand={hand} typing={typing} run={run} />
+      <LaneTools lane={lane} hand={hand} typing={typing} clear={clear} run={run} />
     </section>
   );
 }

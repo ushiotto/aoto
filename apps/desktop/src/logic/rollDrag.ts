@@ -1,6 +1,8 @@
 // ピアノロールのドラッグと、そこから送る Command。DOM に依存しない。
 import type { ClipId, Note, NoteId, Project, TrackId } from "../types";
-import type { Intent, ScreenCommand } from "./action";
+import type { Alone, Intent, ScreenCommand } from "./action";
+import { contentOf, notesOf } from "./clips";
+import type { Parts } from "./onWay";
 import { DRAG_THRESHOLD, dragMove, dragResize, STEP_BEATS, velocityAt } from "./rollMath";
 
 /** 編集しているクリップ。トラックもクリップも ID で指すので、並びが変わっても別のクリップを書き換えない。 */
@@ -80,9 +82,8 @@ export function updateDrag(drag: Drag, pointer: Point, area: DragArea): Drag {
 }
 
 /** ドラッグ中のノートは動かしている途中の姿にして返す。 */
-export function shownNotes(notes: readonly Note[], drag: Drag | null): Note[] {
-  return notes.map((note) => (drag?.note === note.id ? drag.to : note));
-}
+export const shownNotes = (notes: readonly Note[], drag: Drag | null): readonly Note[] =>
+  drag === null ? notes : NOTES.put(notes, drag.to);
 
 /**
  * 離したときに送る Command。動かさずに離したノートは削除、何も変わらなければ null。ノートは ID で指す。
@@ -102,6 +103,24 @@ export function dragCommand(drag: Drag, target: ClipTarget): ScreenCommand | nul
   }
   return null;
 }
+
+const noteIn = (notes: readonly Note[], id: NoteId) => notes.find((note) => note.id === id);
+
+/** ノートは ID で指すので、1 つずつ重ねる: ほかのノートをだれかが変えても、離したノートはそのまま。 */
+export const NOTES: Parts<readonly Note[], Note> = {
+  own: (notes, { id }) => noteIn(notes, id),
+  put: (notes, part) => notes.map((note) => (note.id === part.id ? part : note)),
+  same: sameNote,
+};
+
+/** 離したノートを変える `command` を送る。送るときに、ノートが掴んだときのままでなければ、送らない。 */
+export const dropNote = ({ from }: Drag, { clip }: ClipTarget, command: ScreenCommand): Alone => ({
+  alone: (project) => {
+    const content = contentOf(project, clip);
+    const now = content && noteIn(notesOf(content), from.id);
+    return now && sameNote(now, from) ? command : null;
+  },
+});
 
 /** 空いたマスをクリックして足すノート。長さは 16 分音符。 */
 export const addNote = (target: ClipTarget, cell: Pick<Note, "pitch" | "start">): ScreenCommand => ({

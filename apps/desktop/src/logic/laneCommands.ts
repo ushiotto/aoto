@@ -70,9 +70,17 @@ export const resumeLane = ({ at, target }: Pick<Lane, "at" | "target">): ScreenC
   scope: { type: "value", track: { id: at.track }, target: pointingAt(target) },
 });
 
-export const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => ({
+const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => ({
   type: "envelope_clear",
   ...refs(lane),
+});
+
+/** 描いている線 `lane` を消す。送るときに、点が 1 つでも違っていたら、送らない。 */
+export const clearDrawn = (lane: Lane): Alone => ({
+  alone: (project) => {
+    const now = laneNow(project, lane);
+    return now !== null && samePoints(now.points, lane.points) ? clearLane(lane) : null;
+  },
 });
 
 /** 選んだ点を消す。すべてなら、エンベロープごと (点のないエンベロープはない)。 */

@@ -67,7 +67,7 @@ const gain = () => screen.getByRole("slider", { name: /^Bass 5 Gain/u });
 export const CASES: Unfinished[] = [
   {
     what: "a note being dragged",
-    owner: "hooks/useNoteDrag.ts",
+    owner: "hooks/useLineDrag.ts",
     begin: async () => {
       await press("Bass シーン1 Riff");
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));

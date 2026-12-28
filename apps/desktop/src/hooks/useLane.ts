@@ -60,7 +60,7 @@ export function useLane(
       if (last.picked === null) return add(addedBy(last));
       if (!last.moved && !extended.current) setChoice(choose(lane, last.grip, { from: choice }));
       const action = dropLane(last);
-      return action && { line: last.to, action };
+      return action && { to: last.to, action };
     },
     hover: (e) => {
       setHovered(e && under(lane, at(e), boxOf(e), e.shiftKey));
@@ -103,7 +103,7 @@ export function useLane(
     handlers,
     add: (next) => {
       const added = add(next);
-      if (added !== null) way.send(added.line, added.action);
+      if (added !== null) way.send(added.to, added.action);
     },
     target,
   };

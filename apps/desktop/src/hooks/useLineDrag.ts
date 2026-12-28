@@ -15,14 +15,16 @@ interface Held<Drag> {
   box: DOMRect;
 }
 
-interface Moves<Line, Drag> {
-  way: Pick<Way<Line>, "send">;
+interface Moves<Part, Drag> {
+  way: Pick<Way<unknown, Part>, "send">;
+  /** 位置を測る欄。言わなければ、掴んだ要素。 */
+  area?: (e: Pointer) => DOMRect;
   /** 掴んでいるものが、まだ掴んだときのままか。違えば null。 */
   live: (drag: Drag) => Drag | null;
   /** ポインターのところまで動かした姿。 */
   to: (drag: Drag, e: Pointer, box: DOMRect) => Drag;
-  /** `last` で離した。並びが替わるなら、替わったあとの並びと、送るもの。 */
-  drop: (last: Drag) => { line: Line; action: Alone } | null;
+  /** `last` で離した。替わるなら、替わったあとの姿と、送るもの。 */
+  drop: (last: Drag) => { to: Part; action: Alone } | null;
   hover?: (e: Pointer | null) => void;
 }
 
@@ -35,17 +37,24 @@ export interface LineDrag<Drag> {
 }
 
 /**
- * 並びの中のもの (点、マーカー) のドラッグ: 掴む → 離す → 答えを待つ。途中の姿は画面だけのもので、離したときに 1 つだけ送り、答えが来るまで、
+ * 並びの中のもの (点、マーカー、ノート) と LFO の値のドラッグ: 掴む → 離す → 答えを待つ。途中の姿は画面だけのもので、離したときに 1 つだけ送り、答えが来るまで、
  * 離した姿のまま描く (src/logic/onWay.ts)。並びが変わる・欄の場所か大きさが変わる (同じポインターの位置が、見せていたのとは別の場所になる)・
  * Escape・窓がうしろに回ると、何も送らずに終わる。
  */
-export function useLineDrag<Line, Drag>({ way, live, to, drop, hover }: Moves<Line, Drag>): LineDrag<Drag> {
+export function useLineDrag<Part, Drag>({
+  way,
+  area = boxOf,
+  live,
+  to,
+  drop,
+  hover,
+}: Moves<Part, Drag>): LineDrag<Drag> {
   const [held, setHeld] = useBound<Held<Drag>>((own) => (live(own.drag) === null ? null : own));
   const cancel = () => {
     setHeld(null);
   };
   const moved = (e: Pointer): Held<Drag> | null => {
-    const box = boxOf(e);
+    const box = area(e);
     return held !== null && sameBox(held.box, box) ? { ...held, drag: to(held.drag, e, box) } : null;
   };
   const { take, handlers } = usePointerHold(held !== null, {
@@ -57,7 +66,7 @@ export function useLineDrag<Line, Drag>({ way, live, to, drop, hover }: Moves<Li
       // 離した位置と修飾キーで決める: 最後に動いた知らせのあとで、変わっているかもしれない。
       const last = moved(e);
       const dropped = last && drop(last.drag);
-      if (dropped !== null) way.send(dropped.line, dropped.action);
+      if (dropped !== null) way.send(dropped.to, dropped.action);
     },
     lost: cancel,
     cancel,
@@ -67,7 +76,7 @@ export function useLineDrag<Line, Drag>({ way, live, to, drop, hover }: Moves<Li
     drag: held?.drag ?? null,
     grab: (e, drag) => {
       const taken = take(e);
-      if (taken) setHeld({ drag, box: boxOf(e) });
+      if (taken) setHeld({ drag, box: area(e) });
       return taken;
     },
     handlers,

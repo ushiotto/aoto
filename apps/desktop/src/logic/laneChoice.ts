@@ -31,14 +31,14 @@ export const choose = (
 });
 
 /** 点を足す操作と、足したあとの並びと、そこで選んでいるもの。通らなければ、選んだものは、なくなる。足せなければ null。 */
-export function adding(lane: Lane, next: Added | null): { line: Points; action: Alone; choice: Choice } | null {
+export function adding(lane: Lane, next: Added | null): { to: Points; action: Alone; choice: Choice } | null {
   if (next === null) return null;
   const { index, points } = next;
   const { key, at } = lane;
   const trail = trailFrom();
   const { passed, refused } = trail.send(points);
   return {
-    line: points,
+    to: points,
     action: { alone: putPoint(lane, next), passed, refused },
     choice: { key, clip: at.clip, anchor: index, head: index, trail },
   };

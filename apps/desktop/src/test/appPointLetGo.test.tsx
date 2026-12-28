@@ -1,5 +1,5 @@
 // エンベロープの点のドラッグの、離したあと: 答えが来るまで、離したところに描き、描いたとおりに押せる。通らなかったら、もとの場所に戻る。
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { yOf } from "../logic/laneDrawing";
@@ -101,4 +101,15 @@ test("a point put by others where a move was refused is not the chosen one", asy
   expect(lane().getAllByRole("option", { selected: true })).toHaveLength(1);
   changed(drawn([{ target: CUTOFF, points: POINTS.with(1, at(1.5, 800)) }]), 1);
   expect(lane().queryAllByRole("option", { selected: true })).toEqual([]);
+});
+
+test("the line cleared right after a drag is cleared, and is gone at once", async () => {
+  await openLane();
+  const release = hold();
+  pull(100, 150);
+  fireEvent.click(lane().getByRole("button", { name: "線を消す" }));
+  expect(lane().queryAllByRole("option")).toEqual([]);
+  await release();
+  await settled();
+  expect(commandsSent().map(({ type }) => type)).toEqual(["envelope_move_point", "envelope_clear"]);
 });

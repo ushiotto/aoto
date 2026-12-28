@@ -27,6 +27,10 @@ export interface LineKind<Item extends object> {
   bare: (item: Item) => Item;
   same: (a: Item, b: Item) => boolean;
   place: (item: Item) => number;
+  /** 名札が、ものの中にもあるなら (ノートの ID)、その読み方と、付け方。 */
+  mark?: { of: (item: Item) => number; put: (item: Item, name: number) => Item };
+  /** ほかの誰かが、同じもののまま変えた姿。番号で指すものには無い: 変えたものは、別のもの。 */
+  altered?: (item: Item, roll: Dice) => Item;
   /** アプリが受け取る並びか (並べ直したあと)。 */
   isWhole: (line: readonly Item[]) => boolean;
   /** 並びに Command を当てたあとと、指されたものの名札。足したものの名札は `name`。 */
@@ -41,13 +45,15 @@ export function lineWorld<Item extends object>({
   bare: bareOf,
   same,
   place,
+  mark,
+  altered,
   isWhole,
   applied,
 }: LineKind<Item>) {
   type Row = Line<Item>;
   const bare = (row: Row): Item[] => row.map((item) => bareOf(item));
   const sorted = (row: Row): Row => row.toSorted((a, b) => place(a) - place(b));
-  const twinOf = (item: Item, name: number): Named<Item> => ({ ...bareOf(item), name });
+  const twinOf = (item: Item, name: number): Named<Item> => ({ ...(mark?.put(item, name) ?? bareOf(item)), name });
   const sameLine = (a: readonly Item[], b: readonly Item[]) =>
     a.length === b.length &&
     a.every((item, index) => {
@@ -75,6 +81,8 @@ export function lineWorld<Item extends object>({
   let gone: Item | null = null;
   /** いま作っている依頼が、押したときに選んでいたもの。 */
   let meant: Aim = null;
+  /** そのまま送る Command (ノートを消す) の、押したときに選んでいたもの。 */
+  const plain = new Map<unknown, Aim>();
   let answer: ((way: Way) => void) | null = null;
   let [asked, reached] = [0, 0];
   const astray: { hit: number; meant: Aim }[] = [];
@@ -96,7 +104,8 @@ export function lineWorld<Item extends object>({
   const outbox = createOutbox({
     withClip: (base) => Promise.resolve(base),
     execute: (request) => {
-      const aim = meant;
+      const own = request.op === "dispatch" ? plain.get(request.command) : undefined;
+      const aim = own ?? meant;
       const next = applied(line, request, 0);
       const other = named();
       if (next !== null && next.line.length >= line.length)
@@ -134,7 +143,8 @@ export function lineWorld<Item extends object>({
     drawn: (): View => drawn,
     same,
     /** 描いている並びの中の、同じ姿のものの名札。 */
-    nameOf: (item: Item): number | null => lines.get(drawn.project)?.find((one) => same(one, item))?.name ?? null,
+    nameOf: (item: Item): number | null =>
+      mark?.of(item) ?? lines.get(drawn.project)?.find((one) => same(one, item))?.name ?? null,
     /** `now` が、アプリの並びのとおりか。 */
     isDrawn: (now: readonly Item[]): boolean => sameLine(lines.get(drawn.project) ?? [], now),
     lastAdded: () => added,
@@ -147,6 +157,7 @@ export function lineWorld<Item extends object>({
     run(action: Action, aim: Aim) {
       asked += 1;
       let told = action;
+      if ("type" in action) plain.set(action, aim);
       if ("alone" in action && typeof action.alone === "function")
         told = { ...action, alone: aimed(action.alone, aim) };
       if ("steps" in action) told = { ...action, steps: aimed(action.steps, aim) };
@@ -169,8 +180,9 @@ export function lineWorld<Item extends object>({
       const before = past[roll(past.length)] ?? line;
       const used = before[roll(before.length)] ?? line[0];
       if (used === undefined) return;
-      const own = line.findIndex((one) => held !== null && same(one, held));
-      const at = own >= 0 && roll(2) === 0 ? own : roll(line.length);
+      const chosen = line.findIndex((one) => held !== null && same(one, held));
+      const at = chosen >= 0 && roll(2) === 0 ? chosen : roll(line.length);
+      const own = line[at];
       const without = line.toSpliced(at, 1);
       const ways = [
         without,
@@ -178,6 +190,9 @@ export function lineWorld<Item extends object>({
         [...without, twinOf(used, named())],
         ghost ?? without,
         gone === null ? without : [...without, twinOf(gone, named())],
+        ...(altered === undefined
+          ? []
+          : [0, 1].map(() => line.with(at, { ...altered(own ?? used, roll), name: own?.name ?? 0 }))),
       ];
       const next = ways[roll(ways.length)] ?? without;
       const to = sorted(next);

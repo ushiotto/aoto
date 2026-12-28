@@ -39,7 +39,7 @@ test("a choice goes on through moves of its own, also into the next choice", () 
 test("an added point is chosen as soon as it is let go, and not at all when it was refused", () => {
   const next = { points: here.points.toSpliced(1, 0, at(0.5, 900)), index: 1 };
   const add = present(adding(here, next));
-  expect(add.line).toBe(next.points);
+  expect(add.to).toBe(next.points);
   expect(spanOf(add.choice, on(next.points))).toEqual([1, 1]);
   // 足す前の並びでは、同じ番号は、別の点。
   expect(spanOf(add.choice)).toBeNull();
