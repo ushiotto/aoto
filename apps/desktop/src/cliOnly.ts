@@ -7,9 +7,6 @@ import type { Command, Request } from "./types";
 const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元・収集) の画面は、GitHub の issue 129";
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
-/** 試し聞き。 */
-const PREVIEW =
-  "試し聞きの画面は、これから (GitHub の issue 42)。それまでは aoto --live sound-play で鳴らし、sound-stop で止める";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
@@ -36,9 +33,6 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_collect: HOUSEKEEPING,
   sound_folders:
     "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
-  sound_play: PREVIEW,
-  sound_stop: PREVIEW,
-  sound_play_set: PREVIEW,
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
   midi_send:

@@ -42,12 +42,16 @@ const survey = (
   state: Script,
   dialogs: keyof typeof DIALOG_SCRIPTS,
   selector: string,
-  { chosen, survey: one = surveyed }: { chosen?: true; survey?: typeof surveyed } = {},
+  {
+    chosen,
+    survey: one = surveyed,
+    audio = "running",
+  }: { chosen?: true; survey?: typeof surveyed; audio?: "running" | "heard" } = {},
 ): Survey => ({
   id,
   size: 1,
   items: async (page) => {
-    await open(page, state, { lenient: true, dialogs });
+    await open(page, state, { lenient: true, dialogs, audio });
     await page.getByRole("button", { name: "音を探す", exact: true }).click();
     if (chosen) await page.locator(ROW).click();
     const found = page.locator(selector);
@@ -77,6 +81,8 @@ export const soundSurveys = (state: Script): Survey[] => [
   survey("sounds", state, "map_sounds", `section[aria-label=音を探す] :is(${CONTROLS}):not(.sound-list)`),
   survey("sounds-row", state, "map_sounds", ".sound-list", { survey: rowSurveyed }),
   survey("sounds-import", state, "map_sounds", "[data-operation=sound_import]", { chosen: true }),
+  survey("sounds-hear", state, "map_sounds", ".found-hear button, .found-level button", { chosen: true }),
+  survey("sounds-heard", state, "sounds_imported", "[data-operation=sound_stop]", { chosen: true, audio: "heard" }),
   survey("sounds-reread", state, "sounds_no_wave", "[data-operation=sound_reread]", { chosen: true }),
   keySurvey(state),
   survey("sounds-added", state, "map_sounds_added", "[data-operation=sound_scan]"),

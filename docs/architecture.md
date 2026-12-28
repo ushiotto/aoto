@@ -1926,7 +1926,7 @@ Idle ─────────────────▶ Taping ────�
 ### 試し聞き
 
 取り込む前のファイルを聞く (`sound_play`)。声は `aoto-engine/src/preview.rs`、頼みと読むスレッドは `apps/desktop/src-tauri/src/previews.rs`、
-ファイルを頭から読むのは `aoto-file` の `sounds/hear.rs`。画面は、まだない (#42)。
+ファイルを頭から読むのは `aoto-file` の `sounds/hear.rs`。画面は、音を探す欄 (`apps/desktop/src/hooks/usePreview.ts`)。
 
 ```text
 sound_play ─▶ Previews (番号) ─▶ 読むスレッド: Play::run ─▶ Pourer (レートを合わせ、ピークを見る) ─┐
@@ -1969,6 +1969,14 @@ sound_play ─▶ Previews (番号) ─▶ 読むスレッド: Play::run ─▶ 
 - **大きすぎるファイル。** 0 dBFS を超えるところの手前で止める (+6 dB のファイルは、はじめの大きさ -12 dB なら、そのまま鳴る)。大きさを上げて、
   もう読んだ音が超えることになるなら、上げずに止める。それが及ぶのは、試し聞きしているファイル 1 つだけで、止めたことは
   状態とピークで言い (`too_loud`)、`over` を付けて頼めば、そのまま鳴らす。音を曲げることも、黙って小さくすることもしない。
+
+画面では:
+
+- **鳴るのは、選んでいる音。** ほかの音を選ぶか、欄を閉じたら、鳴っていれば止める。「選んだら鳴らす」が入なら、クリックで選んだ音はすぐに、
+  キーで選んだ音は、選び替えるのが 120 ms 止まってから鳴る (押したままのあいだに、音の頭だけが続けて鳴らない)。
+- **0 dBFS を超えても鳴らす (`over`) のは、大きすぎて止まったと欄に出たあとに、同じ音をもう 1 度頼んだときだけ。** 前の頼みから 600 ms より
+  早い 2 度めは、続けて押しただけと見なし、また手前で止める。許しは、その音を選んでいるあいだ続き、大きさを上げるか、ほかの音を選べば終わる。
+  画面がひとりでに鳴らすときは、いつも手前で止める。
 
 守りは `aoto-engine/tests/preview.rs` と `apps/desktop/src-tauri/src/previews_tests.rs` (どちらも、でたらめな順の性質テストがある)、
 `apps/desktop/src-tauri/src/preview_tests.rs`、本当に別のスレッドから声を使う `aoto-harness/tests/preview_threads.rs`、本当に止まるスレッドは

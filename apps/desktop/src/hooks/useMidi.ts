@@ -16,8 +16,8 @@ import type { AsideRequest } from "../logic/request";
 import type { DocumentId, MidiStatus, View } from "../types";
 import { PRESSES, usePresses } from "./usePresses";
 
-/** 設定の依頼を、ほかの依頼と同じ列で送る。 */
-export type SendAside = (build: (answered: View | null) => AsideRequest | null) => Promise<Delivery>;
+/** 設定の依頼を、ほかの依頼と同じ列で送る。`quiet` は、画面がひとりでに送るもの (`DocumentSession.send`)。 */
+export type SendAside = (build: (answered: View | null) => AsideRequest | null, quiet?: boolean) => Promise<Delivery>;
 
 /** MIDI の入力の操作と、状態の置き場。 */
 export interface Midi {

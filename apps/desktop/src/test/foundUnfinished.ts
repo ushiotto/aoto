@@ -2,7 +2,8 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, external } from "./appHarness";
 import { settled } from "./chainHarness";
-import { FOUND_SONG, foundApp } from "./foundScene";
+import { FOUND_SONG, foundApp, foundBut } from "./foundScene";
+import { choose, openHearing } from "./hearScene";
 import { button } from "./screenSteps";
 import { DRUMS, indexedShelf, openSounds, shelfBecomes, sound } from "./soundScene";
 import type { Unfinished } from "./unfinishedCases";
@@ -31,6 +32,27 @@ export const FOUND_CASES: Unfinished[] = [
       act(() => {
         external({ document: `00000000000000${there ? "a1" : "b2"}.0` }, { op: "show" });
       });
+    },
+  },
+  {
+    what: "the refusal of a found sound that was to be heard",
+    owner: "hooks/usePreview.ts",
+    begin: async () => {
+      await openHearing();
+      await choose(/Kick/u);
+      answering(foundBut("sound_play", { kind: "not_answering", message: "the disk is gone" }));
+      fireEvent.click(await button("Kick.wav を鳴らす"));
+      await settled();
+      return () => {
+        // 離すものも、確かめるものもない。
+      };
+    },
+    trace: ".found-sound p.error",
+    from: FOUND_SONG,
+    gone: FOUND_SONG,
+    // ほかの音を選んで、戻る。
+    outside: (there) => {
+      fireEvent.click(screen.getByRole("option", { name: there ? /Kick/u : /Snare/u }));
     },
   },
 ];
