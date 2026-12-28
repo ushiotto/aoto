@@ -66,7 +66,8 @@ impl Shape {
         let count = self.lanes.len();
         match deed {
             Deed::Insert(place, at, kind) => {
-                if self.effects().len() < 12 {
+                // 1 列に挿すのは、並列の外の決まり: 並べ替えの待ちのあいだに挿すと、`main` でも飛ぶ。
+                if self.effects().len() < 12 && count > 0 {
                     self.put(place, at, idle(*next, kind));
                     *next += 1;
                 }
@@ -184,9 +185,19 @@ fn goes_without_a_step(plans: &[(Vec<Deed>, usize)]) -> Result<(), TestCaseError
     // 音量の和は 4 まで: 音の傾きと、和どうしのつなぎと、道の音量の動きを合わせた大きさ。
     // つなぎは、いくつも重なる (`MAX_LAYERS` と、いまの並び)。
     let steepest = 4.0 * 0.0144 + 5.0 * 4.0 / SWITCH as f64 + 4.0 / SWITCH as f64;
-    for (at, pair) in heard.windows(2).enumerate().skip(1_000) {
-        let step = (pair[1][0] - pair[0][0]).abs();
-        prop_assert!(step < steepest, "{} at {}", step, at);
+    // 傾きは急でも、続いている: 飛びは、その前後の傾きから、1 フレームだけ外れる。
+    let slope = |at: usize| heard[at + 1][0] - heard[at][0];
+    for at in 1_000..heard.len() - 2 {
+        let kink = (slope(at) - slope(at - 1))
+            .abs()
+            .min((slope(at) - slope(at + 1)).abs());
+        prop_assert!(
+            slope(at).abs() < steepest && kink < 0.04,
+            "{} ({}) at {}",
+            slope(at),
+            kink,
+            at
+        );
     }
     let mut plain = sound[sound.len() - 1_500..].to_vec();
     let mut fresh = Rig::new(RATE);
@@ -570,7 +581,7 @@ proptest! {
 
 /// 覚えていられる並びの数より多く、続けて変えても、まだ聞こえている並びを切り落とさない。並列でも、1 列でも。
 #[test]
-fn a_sixth_order_does_not_cut_off_the_first() {
+fn an_order_that_is_heard_is_never_cut_off() {
     let quiet = idle(1, DeviceKind::Gain);
     let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
     let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
@@ -604,8 +615,8 @@ fn a_sixth_order_does_not_cut_off_the_first() {
                 rig.process(&mut after[at * gap..(at + 1) * gap]);
             }
             rig.process(&mut after[12 * gap..]);
-            // 残したずれも、つなぎ終えるころには消えている。
-            let settled = heard[500 + 12 * gap + SWITCH..].windows(2);
+            // 置き場が空くのを待っても、2 度つなぐあいだには終わる。
+            let settled = heard[500 + 12 * gap + 2 * SWITCH + 5..].windows(2);
             assert!(settled.into_iter().all(|pair| pair[0] == pair[1]), "{gap}");
             for (at, pair) in heard.windows(2).enumerate() {
                 let step = (pair[1][0] - pair[0][0]).abs();
@@ -646,9 +657,9 @@ fn devices_that_cancel_come_in_together() {
     }
 }
 
-/// 手放した並びが残したずれも、末尾のリミッターの天井を超えさせない。
+/// いくつ重なっても、末尾のリミッターの天井を超えない。
 #[test]
-fn what_a_dropped_order_leaves_stays_under_the_ceiling() {
+fn many_orders_at_once_stay_under_the_ceiling() {
     let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
     let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
     let last = device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -15.0)]);
@@ -670,26 +681,32 @@ fn what_a_dropped_order_leaves_stays_under_the_ceiling() {
     }
 }
 
-/// 音が止んでも、手放した並びが残したずれを、途中で切らない。
+/// 音と同じ拍子で変え続けても、どの並びの音よりも大きくならない。
 #[test]
-fn what_a_dropped_order_leaves_fades_in_silence() {
-    let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
-    let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
-    let mut rig = Rig::new(RATE);
-    rig.settle(&[loud, soft]);
-    rig.process(&mut [[1.0; 2]; 500]);
-    for at in 0..5 {
-        rig.settle(&[[soft, loud], [loud, soft]][at % 2]);
-        rig.process(&mut [[1.0; 2]; 8]);
+fn changes_in_time_with_the_sound_do_not_add_up() {
+    let own = [idle(1, DeviceKind::Gain)];
+    let open = LayoutPlan::rack(0, &[(1, 1.0), (0, 0.0)]);
+    let shut = LayoutPlan::rack(0, &[(0, 0.0), (1, 0.0)]);
+    for gap in [4, 8, 16] {
+        let mut rig = Rig::new(RATE);
+        rig.arrange(open.clone(), &own);
+        rig.process(&mut [[0.0; 2]; 1_000]);
+        for change in 1..=48 {
+            let next = if change % 2 == 0 { &open } else { &shut };
+            rig.arrange(next.clone(), &own);
+            let wave = |at: usize| (std::f64::consts::PI * at as f64 / gap as f64).cos();
+            let start = (change - 1) * gap;
+            let mut heard: Vec<_> = (0..gap).map(|at| [0.5 * wave(start + at); 2]).collect();
+            rig.process(&mut heard);
+            assert!(
+                heard.iter().all(|heard| heard[0].abs() <= 0.5),
+                "{change}, {gap}"
+            );
+        }
+        let mut tail = [[0.0; 2]; 500];
+        rig.ring(&mut tail);
+        assert!(tail.iter().all(|tail| tail[0] == 0.0));
     }
-    let left = rig.chain.layers[0].residue.1.left();
-    assert!(left > 0 && left as usize <= SWITCH && !rig.chain.is_at_rest());
-    let mut heard = [[0.0; 2]; 1_000];
-    rig.ring(&mut heard);
-    assert!(heard[0][0].abs() > 0.05, "{:?}", heard[0]);
-    assert!(heard
-        .windows(2)
-        .all(|pair| (pair[1][0] - pair[0][0]).abs() < 0.02));
 }
 
 /// 線を写すのは、入口に来る音が前と同じときだけ。写せなければ、溜まるまでは何も知らない。
@@ -726,9 +743,9 @@ fn a_device_that_came_with_an_order_is_not_heard_before_it_is_full() {
     let slower = DevicePlan { delay: 200, ..slow };
     for next in [vec![second, first], vec![second, first, slower]] {
         let mut rig = Rig::new(RATE);
-        rig.settle(&[first, second]);
+        rig.arrange(LayoutPlan::rack(0, &[(1, 1.0), (0, 0.0)]), &[second, first]);
         rig.process(&mut [[0.5; 2]; 500]);
-        rig.settle(&[second, first, slow]);
+        rig.arrange(LayoutPlan::SERIAL, &[second, first, slow]);
         rig.process(&mut [[0.5; 2]; 1]);
         rig.settle(&next);
         let mut heard = [[0.5; 2]; 1_000];
@@ -752,7 +769,8 @@ fn a_new_order_starts_complete() {
     // デバイスごとに入る途中で、並びが変わる。
     rig.settle(&[gain(1), gain(2), slow, last]);
     rig.process(&mut [[0.5; 2]; 100]);
-    rig.settle(&[slow, gain(2), gain(1), last]);
+    let split = LayoutPlan::rack(1, &[(1, 1.0), (1, 0.0)]);
+    rig.arrange(split, &[slow, gain(2), gain(1), last]);
     let late = late(DeviceKind::Limiter);
     for slot in &rig.chain.slots {
         assert_eq!(slot.presence.current(), 1.0);

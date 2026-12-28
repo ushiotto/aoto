@@ -388,6 +388,8 @@ impl Lane {
 }
 
 #[cfg(test)]
+mod serial;
+#[cfg(test)]
 mod shapes;
 #[cfg(test)]
 mod tests {

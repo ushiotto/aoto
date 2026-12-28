@@ -114,9 +114,9 @@ pub(crate) const MAX_EFFECTS: usize = MAX_EFFECTS_PER_TRACK;
 /// 1 つのチェーンの置き場の数の上限。計画にあるデバイスと、抜いている途中のデバイス。
 const MAX_SLOTS: usize = 2 * MAX_EFFECTS;
 
-/// 並べ替えの途中で、つなぎ終えていない前の並びを、いくつまで鳴らしておくか。[`SWITCH`] のあいだにこれより多く並べ替えたら
-/// (64 フレームごとに並べ替えても届かない)、いちばん古い並びから手放す ([`Chain::keep_layers`])。
-const MAX_LAYERS: usize = 4;
+/// 並べ替えの途中で、つなぎ終えていない前の並びを、いくつまで鳴らしておくか。埋まっているあいだは、いまの並びはつなぎ始めずに待つ:
+/// 次に変わったら、まだ聞こえていない、いまの並びが置き換わる。[`SWITCH`] のあいだにこれより多く並べ替えなければ、待たない。
+const MAX_LAYERS: usize = 5;
 
 /// 並べ替えの途中に、1 度に通すフレーム数の上限。
 const PIECE: usize = 32;
@@ -1097,14 +1097,16 @@ impl Pages {
     }
 }
 
-/// 鳴っている途中の計画の取り替えを、どちらでつなぐか。1 度の取り替えで、両方は使わない: 両方でつなぐと、まだ通していない音と、
-/// 通した音と、前の並びの音が混ざり、前にもあとにもない音が出る。
+/// 鳴っている途中の計画の取り替えを、どうつなぐか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Joint {
     /// デバイスごと: 挿したものは少しずつ入り、抜いたものは少しずつ消える。
     Devices,
-    /// 並びごと: 前の並び ([`Layer`]) からいまの並びへ。いまの並びのデバイスは、どれも、はじめから入りきっている。
-    Orders,
+    /// 1 列の並べ替え: 前の並び ([`Layer`]) からいまの並びへつなぐ。一緒に挿したものは、その中でも少しずつ入る。
+    Reorder,
+    /// 並列のところの形が変わった: 並びごとだけでつなぐ。いまの並びのデバイスは、どれも、つなぎが始まる前に入りきっている
+    /// (デバイスごとにもつなぐと、前にもあとにもない大きさの音が出る)。
+    Reshape,
 }
 
 /// エンベロープと LFO の値を、前のフレームからつなぐか。
@@ -1299,7 +1301,7 @@ impl DeviceSlot {
 
     /// 鳴っているチェーンに挿した。通さない音から通した音へ、[`SWITCH`] かけてつなぐ。遅れのあるデバイスは、入れたとたんに音が
     /// 途切れて、遅れて出てくるので、履歴が溜まるまで待ってからつなぐ。ほかのトラックの遅れ ([`crate::route`]) も、同じだけ待って、
-    /// 同じ時間でつなぐ。並びごとつなぐなら、履歴が溜まったところで、いちどに入る: 並びのつなぎが始まるのは、そのあと。
+    /// 同じ時間でつなぐ。形が変わったのなら、履歴が溜まったところで、いちどに入る: 並びのつなぎが始まるのは、そのあと。
     fn enter(&mut self, joint: Joint, heard: u32, rate: SampleRate) {
         self.wait = self.plan.delay;
         #[cfg(debug_assertions)]
@@ -1309,7 +1311,7 @@ impl DeviceSlot {
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
-        if joint == Joint::Orders {
+        if joint == Joint::Reshape {
             self.presence.snap(1.0);
         }
         // 前のデバイスを通ってきた音が、もう鳴っている。
@@ -1338,15 +1340,17 @@ impl DeviceSlot {
     }
 
     /// [`follow`](Self::follow) と同じだが、`old` もそのまま鳴り続けられるように、中身を入れ替えずに写す。
-    fn branch_off(&mut self, old: &Self, rate: SampleRate) {
+    fn branch_off(&mut self, old: &Self, joint: Joint, rate: SampleRate) {
         self.values.copy_from_slice(&old.values);
         self.gate = old.gate;
         self.unit.copy_from(&old.unit);
         self.go_on_from(old, rate);
-        self.presence.snap(1.0);
-        // 前の並びと天井をそろえているリミッターは、値も、聞こえている前の並びのまま動く ([`ceiling::renew`])。
-        if !self.grip.is_kept() {
-            self.place(rate);
+        if joint == Joint::Reshape {
+            self.presence.snap(1.0);
+            // 前の並びと天井をそろえているリミッターは、値も、聞こえている前の並びのまま動く ([`ceiling::renew`])。
+            if !self.grip.is_kept() {
+                self.place(rate);
+            }
         }
     }
 
@@ -1862,10 +1866,6 @@ struct Layer {
     wait: u32,
     /// 次の並び (次の [`Layer`]。最後なら、いまの並び) の割合。
     next: Smoothed,
-    /// いちばん新しいフレームで、もっと古い並びが混ざって、この並びだけの音からどれだけずれたか。
-    over: Frame,
-    /// 手放した並びが残したずれと、その残り具合 (0 へ向かう)。いちばん古い並びだけが持つ ([`Chain::keep_layers`])。
-    residue: (Frame, Smoothed),
 }
 
 impl Layer {
@@ -1880,20 +1880,6 @@ impl Layer {
             self.wait
         } else {
             self.next.left()
-        }
-    }
-
-    /// 手放した並びが残したずれを、この並びの音 `heard` に足す。
-    fn trail(&mut self, heard: &mut [Frame]) {
-        let (residue, fade) = &mut self.residue;
-        for heard in heard {
-            if !fade.ramping() {
-                return;
-            }
-            fade.advance();
-            for (x, residue) in heard.iter_mut().zip(residue.iter()) {
-                *x += fade.current() * *residue;
-            }
         }
     }
 
@@ -1921,13 +1907,6 @@ impl Layer {
             }
         }
     }
-}
-
-/// つないだ音 `mixed` の最後のフレームが、並び 1 つの音 `own` からどれだけずれているか。
-fn over(mixed: &[Frame], own: &[Frame]) -> Frame {
-    let last = |sound: &[Frame]| sound.last().copied().unwrap_or_default();
-    let ([left, right], own) = (last(mixed), last(own));
-    [left - own[0], right - own[1]]
 }
 
 /// 並べ替えで、つなぎ始めるまでに待つ長さの上限。
@@ -1974,8 +1953,6 @@ pub(crate) struct Chain {
     rung: Option<u64>,
     /// 余韻にかける音量。ふだんは 1。上限に着いた余韻を消すときだけ動く。
     fade: Smoothed,
-    /// いまの並びの、[`Layer::over`]。
-    over: Frame,
     /// チェーンを出た音の行き先 ([`crate::route`])。
     pub(crate) route: Route,
 }
@@ -2029,7 +2006,6 @@ impl Chain {
             heard: 0,
             rung: None,
             fade: Smoothed::at(1.0),
-            over: [0.0; 2],
         }
     }
 
@@ -2117,7 +2093,6 @@ impl Chain {
             self.live = false;
             self.rung = None;
             self.fade = Smoothed::at(1.0);
-            self.over = [0.0; 2];
         }
     }
 
@@ -2164,7 +2139,7 @@ impl Chain {
             return;
         }
         let joint = self.joint(old);
-        let pushed = joint == Joint::Orders && old.is_heard();
+        let pushed = joint != Joint::Devices && old.is_heard();
         let own = (&mut *self.slots, self.layout.tail());
         ceiling::follow(own, old, pushed, self.rate);
         // ここまでに、鳴っているデバイスがあるか: なければ、新しく現れたデバイスには無音しか入らないので、つなぐものがない。
@@ -2173,8 +2148,8 @@ impl Chain {
             let same = old.slots.iter_mut().find(|old| slot.is_of(old));
             if let Some(old) = same.filter(|old| !old.is_gone() && !old.resting) {
                 match joint {
-                    Joint::Orders => slot.branch_off(old, self.rate),
                     Joint::Devices => slot.follow(old, self.rate),
+                    Joint::Reorder | Joint::Reshape => slot.branch_off(old, joint, self.rate),
                 }
                 sounding = true;
             } else if sounding {
@@ -2184,7 +2159,7 @@ impl Chain {
             }
         }
         match joint {
-            Joint::Orders => {
+            Joint::Reorder | Joint::Reshape => {
                 let pairs = self.slots.iter().zip(&old.slots);
                 let same = pairs.take_while(|(own, old)| own.is_of(old) && !old.leaving);
                 self.layout.branch_off(&old.layout, same.count());
@@ -2217,13 +2192,11 @@ impl Chain {
 
     /// `old` から、どちらでつなぐか。
     fn joint(&self, old: &Self) -> Joint {
-        let moved = if self.layout.is_serial() && old.layout.is_serial() {
-            self.reorders(old)
-        } else {
-            self.reshapes(old)
-        };
-        if moved {
-            Joint::Orders
+        let serial = self.layout.is_serial() && old.layout.is_serial();
+        if serial && self.reorders(old) {
+            Joint::Reorder
+        } else if !serial && self.reshapes(old) {
+            Joint::Reshape
         } else {
             Joint::Devices
         }
@@ -2248,28 +2221,21 @@ impl Chain {
     }
 
     /// つなぎ終えていない前の並びを引き継ぐ。並びごとつなぐなら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
-    /// つなぎ終えた並びは `old` に残り、制御側へ返る。
-    ///
-    /// 置き場 ([`MAX_LAYERS`]) が足りなければ、いちばん古いものから手放す。まだ聞こえているので、ただ外すと音が飛ぶ: それが混ざって
-    /// できていたずれ ([`Layer::over`]) だけを、すぐ次の並びに残して、つなぎの残りの長さで消す。同じ音の並びなら、ずれは 0。
+    /// つなぎ終えた並びは `old` に残り、制御側へ返る。置き場 ([`MAX_LAYERS`]) が埋まっているあいだは、いまの並びのつなぎを
+    /// 始めない ([`Self::cross`]) ので、まだ聞こえている並びを手放すことはない (まだ聞こえていない並びのリミッターが、もう前の音を
+    /// 収めているとき ([`ceiling::is_holding`]) だけは、置き換えられずに溢れることがあり、いちばん古い並びから手放す)。
     fn keep_layers(&mut self, old: &mut Self, joint: Joint) {
         let heard = old.is_heard();
         let kept = old.layers.iter().filter(|layer| layer.sounds()).count();
-        let pushed = joint == Joint::Orders && heard;
+        let pushed = joint != Joint::Devices && heard;
         let extra = (kept + usize::from(pushed)).saturating_sub(MAX_LAYERS);
-        let mut sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
-        let dropped = sounding.by_ref().take(extra).last().map(|layer| layer.next);
-        for layer in sounding {
+        let sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
+        for layer in sounding.skip(extra) {
             self.layers.push(Layer {
                 slots: std::mem::take(&mut layer.slots),
                 layout: std::mem::take(&mut layer.layout),
                 ..*layer
             });
-        }
-        if let Some((dropped, first)) = dropped.zip(self.layers.first_mut()) {
-            let mut fade = Smoothed::at(1.0);
-            fade.aim(0.0, dropped.left());
-            first.residue = (first.over, fade);
         }
         if joint == Joint::Devices {
             return;
@@ -2285,12 +2251,15 @@ impl Chain {
                 layout: std::mem::take(&mut old.layout),
                 wait: 0,
                 next,
-                over: [0.0; 2],
-                residue: ([0.0; 2], Smoothed::at(0.0)),
             });
         }
         // 鍵を待つぶんがとても長いときは、履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまでしか待たない。
-        let late = self.layout.leaves().min(longest_cross(self.rate));
+        let mut late = self.layout.leaves().min(longest_cross(self.rate));
+        if joint == Joint::Reshape {
+            // 置き直した値 ([`DeviceSlot::place`]) は、向かう途中を飛ばす: それが聞こえないうちに。
+            let wires = self.slots.iter().flat_map(|slot| &slot.wires);
+            late = wires.map(|wire| wire.pace.ramp).fold(late, u32::max);
+        }
         if let Some(last) = self.layers.last_mut() {
             last.wait = late;
             for slot in &mut self.slots {
@@ -2341,9 +2310,7 @@ impl Chain {
             slots.iter().all(DeviceSlot::is_at_rest) && layout.is_drained()
         };
         let mut sounding = self.layers.iter().filter(|layer| layer.sounds());
-        let silent = |layer: &Layer| !layer.residue.1.ramping();
-        sounding.all(|layer| silent(layer) && rests(&layer.slots, &layer.layout))
-            && rests(&self.slots, &self.layout)
+        sounding.all(|layer| rests(&layer.slots, &layer.layout)) && rests(&self.slots, &self.layout)
     }
 
     /// 無音を通しても、音に出ないものも含めて、何も動かないか。`cues` は、このブロックの鍵の音。
@@ -2441,6 +2408,8 @@ impl Chain {
                 return done;
             };
             input.copy_from_slice(now);
+            let sounding = self.layers.iter().filter(|layer| layer.sounds());
+            let full = sounding.count() >= MAX_LAYERS;
             // いちばん古い並びから順に、次の並びへつないでいく。
             let mut before: Option<&mut Layer> = None;
             let mut governed = true;
@@ -2455,19 +2424,20 @@ impl Chain {
                     governed = ceiling::finish(own, governed, heard);
                 } else {
                     heard.copy_from_slice(other);
-                    layer.trail(heard);
                 }
-                layer.over = over(heard, other);
                 before = Some(layer);
             }
             let slots = (&mut *self.slots, &mut self.layout);
             pass(slots, around.later(done), self.rate, now);
             if let Some(before) = before {
                 ceiling::hold(&mut self.slots, heard);
+                if full {
+                    // 置き場が空くまで、つなぎ始めない。
+                    before.wait = before.wait.max(u32::try_from(run).unwrap_or(u32::MAX) + 1);
+                }
                 before.blend(heard, now);
                 let own = (&*self.slots, self.layout.tail());
                 ceiling::finish(own, governed, heard);
-                self.over = over(heard, now);
             }
             now.copy_from_slice(heard);
             done += run;

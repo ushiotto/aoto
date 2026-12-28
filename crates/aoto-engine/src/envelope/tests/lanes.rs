@@ -143,7 +143,8 @@ fn a_value_that_moves_to_a_lane_is_at_its_new_place_from_the_join() {
         sound
     };
     let still = render(9_000);
-    for changes in [0, 250, 2_000] {
+    // 線が動いている最中 (向かう途中の値がある) でも。
+    for changes in [0, 250, 300, 310, 380, 390, 1_220, 2_000, 2_500] {
         for (at, (moved, still)) in render(changes).iter().zip(&still).enumerate() {
             let off = (moved - still).abs();
             assert!(
@@ -152,5 +153,41 @@ fn a_value_that_moves_to_a_lane_is_at_its_new_place_from_the_join() {
                 at / 2
             );
         }
+    }
+}
+
+/// 1 列の並べ替えは、並列ができる前と同じ音のまま。数は、`main` (`1a63780d`) で測った、音の重みつきの和。
+#[test]
+fn a_serial_move_sounds_as_it_did_before_lanes() {
+    let render = |changes: usize| {
+        let mut session = stage();
+        let mut engine = Engine::new(SR);
+        let mut sound = vec![0.0f32; 2 * 9_000];
+        let (before, after) = sound.split_at_mut(2 * changes);
+        engine.render(&plan(&session), before);
+        let forward = Command::DeviceMove {
+            track: 1.into(),
+            device: 3.into(),
+            position: 2,
+        };
+        run(&mut session, &[forward]);
+        engine.render(&plan(&session), after);
+        let weighed = sound.iter().enumerate();
+        weighed
+            .map(|(at, x)| f64::from(*x) * (at % 97 + 1) as f64)
+            .sum::<f64>()
+    };
+    let sums = [1, 250, 310, 390, 1_099, 1_220, 2_500].map(render);
+    let before = [
+        648.062_905_657_691_4,
+        648.062_905_657_691_4,
+        456.017_217_113_535_25,
+        662.254_053_856_690_6,
+        648.062_905_657_691_4,
+        649.363_719_457_648_2,
+        668.720_918_236_377_3,
+    ];
+    for (sum, before) in sums.iter().zip(before) {
+        assert!((sum - before).abs() < 1e-3, "{sums:?}");
     }
 }
