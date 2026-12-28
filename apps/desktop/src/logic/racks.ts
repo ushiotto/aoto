@@ -1,6 +1,6 @@
 // ラック (並列のチェーン) の見せ方と、中のデバイスの動ける範囲。DOM に依存しない。
 //
-// 動ける範囲は aoto-core の決まりと同じ (突き合わせ: src/logic/racks.test.ts)。ラックの境を越える移動は、行き先のチェーンを名指ししないと
+// 動ける範囲は aoto-core の決まりと同じ (突き合わせ: src/logic/rackPlaces.test.ts)。ラックの境を越える移動は、行き先のチェーンを名指ししないと
 // 断られるので、名指ししない画面のドラッグとキーは、はじめから送らない。
 import type { Device, DeviceId, Rack, RackChain, RackChainId } from "../types";
 import type { ChainHost } from "./host";

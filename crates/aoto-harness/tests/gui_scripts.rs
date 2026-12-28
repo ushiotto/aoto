@@ -1417,7 +1417,7 @@ fn driven_cases() -> String {
 }
 
 /// ラックのあるチェーンごとに、デバイス (1 番めから) を、行き先のチェーンを書かずに動かせる位置。画面のドラッグとキーが送ってよいものと、
-/// `src/logic/racks.test.ts` が突き合わせる。
+/// `src/logic/rackPlaces.test.ts` が突き合わせる。
 fn rack_places() -> String {
     let track = Host::Track(1.into());
     // ノートのデバイス 2 つ、音源、エフェクト 7 つ。
