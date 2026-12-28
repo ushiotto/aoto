@@ -1,29 +1,36 @@
 import type { MouseEvent, ReactNode } from "react";
+import type { NoteHand } from "../hooks/useNoteChoice";
 import type { NoteDrag } from "../hooks/useNoteDrag";
-import { keyNote } from "../logic/keyFocus";
-import { shortcutOf } from "../logic/keyHelp";
-import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteBox, noteName, stepCount } from "../logic/rollMath";
+import { useNoteFrame } from "../hooks/useNoteFrame";
+import { isChosen } from "../logic/noteChoice";
+import { frameBox } from "../logic/noteFrame";
+import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteName, stepCount } from "../logic/rollMath";
 import type { Clip, Note } from "../types";
-import { OpButton } from "./OpButton";
+import { NoteButton } from "./NoteButton";
 
 interface Props {
   clip: Clip;
   lowest: number;
   noteDrag: NoteDrag;
+  hand: NoteHand;
   onAddNote: (cell: Pick<Note, "pitch" | "start">) => void;
   /** ノートの上に重ねるもの (再生位置の線)。 */
   children?: ReactNode;
 }
 
-/** フォーカスのあるノートに効くキー (登録簿から)。 */
-const NOTE_KEYS = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
-
-/** ノートを並べるグリッド。空いたマスをクリックで追加、ノートをクリックで削除、ドラッグで移動、右端をドラッグで長さ変更。 */
-export function NoteGrid({ clip, lowest, noteDrag, onAddNote, children }: Props) {
+/**
+ * ノートを並べるグリッド。クリックで選び、空いたところからのドラッグで囲む (Shift で足す・外す)。空いたマスのダブルクリックで追加、ノートのダブルクリックで
+ * 削除、ドラッグで移動、右端をドラッグで長さ変更。
+ */
+export function NoteGrid({ clip, lowest, noteDrag, hand, onAddNote, children }: Props) {
   const steps = stepCount(clip.length_beats);
-  const { drag, shown, begin, handlers } = noteDrag;
+  const { drag, shown } = noteDrag;
+  const area = { clip: clip.id, clipBeats: clip.length_beats, lowest };
+  const moving = new Set(drag?.from.map(({ id }) => id));
+  const framing = useNoteFrame(area, shown, hand);
 
   const addAtPointer = (e: MouseEvent<HTMLDivElement>) => {
+    if (framing.wasPulled()) return;
     const box = e.currentTarget.getBoundingClientRect();
     const cell = cellAt(e.clientX - box.left, e.clientY - box.top, box.width, steps, lowest);
     if (cell) onAddNote(cell);
@@ -35,29 +42,29 @@ export function NoteGrid({ clip, lowest, noteDrag, onAddNote, children }: Props)
         <span>{noteName(highestOf(lowest))}</span>
         <span>{noteName(lowest)}</span>
       </div>
-      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- マスの位置はポインターの座標で決まる。キーボードでのノート入力は CLI (aoto note-add) が受け持つ */}
-      <div className="roll-grid" style={{ height: GRID_HEIGHT, ...gridLines(steps) }} onClick={addAtPointer}>
-        {shown.map((note) => {
-          if (!isVisible(note.pitch, lowest)) return null;
-          return (
-            <OpButton
-              operation="note_drag"
+      {/* マスの位置はポインターの座標で決まる。キーボードでは、⌘A と、ノートの上の Enter で選ぶ。ノート入力は CLI (aoto note-add) が受け持つ */}
+      <div
+        className="roll-grid"
+        style={{ height: GRID_HEIGHT, ...gridLines(steps) }}
+        onDoubleClick={addAtPointer}
+        onPointerDown={framing.begin}
+        {...framing.handlers}
+      >
+        {shown.map((note) =>
+          isVisible(note.pitch, lowest) ? (
+            <NoteButton
               key={note.id}
-              className={`note${drag?.note === note.id ? " dragging" : ""}`}
-              aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。クリックで削除、ドラッグで移動`}
-              title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity} — ${NOTE_KEYS}`}
-              {...keyNote(note.id)}
-              style={noteBox(note, clip.length_beats, lowest)}
-              onClick={(e) => {
-                e.stopPropagation();
-              }}
-              onPointerDown={begin("move", note.id)}
-              {...handlers}
-            >
-              <span className="note-edge" aria-hidden="true" onPointerDown={begin("resize", note.id)} {...handlers} />
-            </OpButton>
-          );
-        })}
+              note={note}
+              clipBeats={clip.length_beats}
+              lowest={lowest}
+              chosen={isChosen(framing.choice, note.id)}
+              moving={moving.has(note.id)}
+              noteDrag={noteDrag}
+              hand={hand}
+            />
+          ) : null,
+        )}
+        {framing.frame && <div className="note-frame" style={frameBox(framing.frame)} />}
         {children}
       </div>
     </div>

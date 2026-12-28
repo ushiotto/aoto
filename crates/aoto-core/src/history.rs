@@ -2085,9 +2085,17 @@ impl Entry {
     /// - どちらも変更がちょうど 1 つで、それが 1 つにできる ([`Change::followed_by`])。
     /// - どちらも、互いに違うつまみ ([`Dial`]) の書き換えだけの並びで、この段のつまみが `changes` にすべて入っていて、
     ///   つまみごとに 1 つにできる。`changes` にだけあるつまみは、そのまま足す。
+    /// - どちらも、同じノートの書き換えが、同じ並び (クリップの並びの順) で続き、1 つずつ 1 つにできる (選んだノートを矢印で動かす)。
     fn followed_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
         if let ([mine], [next]) = (self.changes.as_slice(), changes) {
             return Some(vec![mine.followed_by(next)?]);
+        }
+        if in_note_order(&self.changes)
+            && in_note_order(changes)
+            && self.changes.len() == changes.len()
+        {
+            let pairs = self.changes.iter().zip(changes);
+            return pairs.map(|(mine, next)| mine.followed_by(next)).collect();
         }
         let mut mine = dials(&self.changes)?;
         let merged = dials(changes)?.into_iter().map(|(dial, next)| {
@@ -2169,6 +2177,17 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
         found.push((dial, change));
     }
     Some(found)
+}
+
+/// `changes` が、ノートの書き換えだけで、番号が増えていくか (だから、どれも違うノート)。いくつものノートをまとめて直すコマンドは、
+/// 名指しの順によらず、この順に並べる ([`crate::NotesRef`])。違う順のもの (`batch`) は、まとめない。
+fn in_note_order(changes: &[Change]) -> bool {
+    let number = |change: &Change| match change {
+        Change::Note { note, .. } => Some(*note),
+        _ => None,
+    };
+    changes.iter().all(|own| number(own).is_some())
+        && changes.is_sorted_by(|a, b| number(a) < number(b))
 }
 
 /// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。

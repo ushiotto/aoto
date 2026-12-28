@@ -21,6 +21,8 @@ interface Props {
   target: ClipTarget;
   /** 名前のうしろの、中身の説明。 */
   info: string;
+  /** 選んでいるものの数。変わると読み上げる。選ぶもののある欄だけが渡す。 */
+  chosen?: string;
   run: (action: Action) => void;
   /** 中身の見え方を変えるボタン。 */
   children?: ReactNode;
@@ -29,7 +31,7 @@ interface Props {
 }
 
 /** 開いているクリップの上の帯: 名前、フォローアクションの欄、起動の設定、長さ・消去のボタン。どの中身のクリップにもある。 */
-export function ClipBar({ track, clip, target, info, run, children, erase }: Props) {
+export function ClipBar({ track, clip, target, info, chosen, run, children, erase }: Props) {
   return (
     <div className="roll-bar">
       <strong className="fit" title={`${track.name} › ${clip.name}`}>
@@ -37,6 +39,7 @@ export function ClipBar({ track, clip, target, info, run, children, erase }: Pro
       </strong>
       <span className="dim fit" title={info}>
         {info}
+        {chosen !== undefined && <output>{chosen === "" ? "" : ` · ${chosen}`}</output>}
       </span>
       <div className="spacer" />
       <FollowControls track={track} clip={clip} target={target} run={run}>

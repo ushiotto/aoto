@@ -61,7 +61,7 @@ test.each(CASES)("when $what while $doing a note, it goes back and nothing is se
   const { run, home, held } = dragging(grip);
   end(held);
   expect(shape()).toEqual(home);
-  expect(screen.getByRole("button", { name: HOME }).className).toBe("note");
+  expect(screen.getByRole("button", { name: HOME }).className).toBe("note chosen");
   expect(screen.getByRole("slider", { name: VELOCITY }).className).toBe("velocity");
   expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(POINTER);
 

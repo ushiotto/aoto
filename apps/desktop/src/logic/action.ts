@@ -25,9 +25,18 @@ type TargetField =
   | "to_track"
   | "to_scene";
 
+/** 対象の並び (`notes`)。「すべて」も指せない: 見ていないノート (だれかが足したばかりのもの) まで動く。 */
+type ListedById<L> = L extends readonly (infer R)[] ? ById<R>[] : never;
+
 /** MIDI の割り当ての先と、エンベロープに戻すものは、中に対象の項目を持つ。 */
 type Addressed<C> = {
-  [K in keyof C]: K extends TargetField ? ById<C[K]> : K extends "target" | "scope" ? AddressedEach<C[K]> : C[K];
+  [K in keyof C]: K extends "notes"
+    ? ListedById<C[K]>
+    : K extends TargetField
+      ? ById<C[K]>
+      : K extends "target" | "scope"
+        ? AddressedEach<C[K]>
+        : C[K];
 };
 type AddressedEach<C> = C extends unknown ? Addressed<C> : never;
 

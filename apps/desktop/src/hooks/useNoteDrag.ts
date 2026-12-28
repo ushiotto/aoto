@@ -1,8 +1,11 @@
+import { useRef } from "react";
+import { chosenIn, isChosen } from "../logic/noteChoice";
 import {
   dragCommand,
-  dropNote,
+  dropNotes,
   liveDrag,
   NOTES,
+  removeCommand,
   shownNotes,
   startDrag,
   updateDrag,
@@ -14,6 +17,7 @@ import type { NoteClip } from "../logic/clips";
 import type { Note, NoteId } from "../types";
 import type { Action } from "../logic/action";
 import { boxOf, useLineDrag, type Pointer } from "./useLineDrag";
+import type { NoteHand } from "./useNoteChoice";
 import { useOnWay } from "./useOnWay";
 import type { HoldHandlers } from "./usePointerHold";
 
@@ -30,10 +34,15 @@ export interface NoteDrag {
   begin: (kind: DragKind, note: NoteId) => (e: Pointer) => void;
   /** ドラッグを始められる要素すべてに広げて渡す。 */
   handlers: HoldHandlers;
+  /** ノートのダブルクリック: そのノートだけを消す。ドラッグの終わりは、2 打目と取り違えない。 */
+  remove: (note: NoteId) => void;
 }
 
 /**
  * ピアノロールのノートのドラッグ。動かしている間は画面だけを変え、離したときに 1 コマンドだけ送り、答えが来るまで、離した姿を描く。
+ *
+ * 選んでいるノートを掴むと、選んでいるものすべてが動く。右端と強さの棒は、掴んだノート 1 つを変え、選択もそれ 1 つになる。Shift を押して押すと、
+ * 選択に足す・外すだけで、何も掴まない。
  *
  * つかんでいるのはノートの ID。ドラッグの途中でそのノートがなくなったら・動かされたら (CLI が消した・移した、Undo された)、
  * ドラッグはそこで終わる: 何も送らず、ポインターを放し、つかんでいた状態を捨てる。
@@ -44,23 +53,24 @@ export function useNoteDrag(
   clip: NoteClip,
   target: ClipTarget,
   lowest: number,
+  { choice, only, toggle }: NoteHand,
   run: (action: Action) => void,
 ): NoteDrag {
-  const way = useOnWay(`${clip.id}`, clip.notes, NOTES, run);
+  const dragged = useRef(false);
+  const way = useOnWay<readonly Note[]>(`${clip.id}`, clip.notes, NOTES, run);
   const notes = way.line;
   const follow = (held: Drag, e: Pointer, { top, width }: DOMRect): Drag =>
     updateDrag(held, { x: e.clientX, y: e.clientY }, { top, width, clipBeats: clip.length_beats, lowest });
-  const { drag, grab, handlers } = useLineDrag<Note, Drag>({
+  const { drag, grab, handlers } = useLineDrag<readonly Note[], Drag>({
     way,
     area: gridOf,
     live: (held) => liveDrag(held, notes),
     to: follow,
     drop: (last) => {
+      dragged.current = last.moved;
+      if (!last.moved) only(last.note);
       const command = dragCommand(last, target);
-      if (command === null) return null;
-      if (command.type !== "note_remove") return { to: last.to, action: dropNote(last, target, command) };
-      run(command);
-      return null;
+      return command && { to: last.to, action: dropNotes(last, target, command) };
     },
   });
 
@@ -69,10 +79,22 @@ export function useNoteDrag(
     if (e.button !== 0 || !note) return;
     // 右端は、ノートの中にある: 押したことが外側に伝わると、ノートを動かすドラッグになる。
     e.stopPropagation();
-    const start = startDrag(kind, note, { x: e.clientX, y: e.clientY });
+    if (kind !== "velocity" && e.shiftKey) {
+      toggle(id);
+      return;
+    }
+    const isGroup = kind === "move" && isChosen(choice, id);
+    const start = startDrag(kind, note, { x: e.clientX, y: e.clientY }, isGroup ? chosenIn(notes, choice) : []);
     // 強さの欄は押した瞬間にその高さへ動く。
-    grab(e, kind === "velocity" ? follow(start, e, gridOf(e)) : start);
+    if (!grab(e, kind === "velocity" ? follow(start, e, gridOf(e)) : start)) return;
+    dragged.current = false;
+    if (!isGroup) only(id);
   };
 
-  return { drag, shown: shownNotes(notes, drag), begin, handlers };
+  const remove = (id: NoteId) => {
+    const note = notes.find((candidate) => candidate.id === id);
+    if (note && !dragged.current) run(removeCommand(target, [note]));
+  };
+
+  return { drag, shown: shownNotes(notes, drag), begin, handlers, remove };
 }

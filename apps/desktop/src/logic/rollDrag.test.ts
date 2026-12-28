@@ -1,11 +1,15 @@
 import { expect, test } from "vitest";
-import { clip, note, project, track } from "../test/fixtures";
+import { clip, commandOf, note, project, track } from "../test/fixtures";
+import { present } from "../test/present";
+import type { Note } from "../types";
 import {
   addNote,
   clearClip,
   clearNotes,
   dragCommand,
+  dropNotes,
   liveDrag,
+  NOTES,
   scaleClipLength,
   shownNotes,
   startDrag,
@@ -22,17 +26,17 @@ const ORIGINAL = note({ id: 100, pitch: 48, start: 1, length: 0.25, velocity: 10
 const NOTE = { id: 100 };
 const PRESS = { x: 100, y: 100 };
 
-test("a press that barely moves is still a click, and a click on a note removes it", () => {
+test("a press that barely moves is still a click, which sends nothing", () => {
   const pressed = startDrag("move", ORIGINAL, PRESS);
   const nudged = updateDrag(pressed, { x: 101, y: 101 }, AREA);
   expect(nudged).toBe(pressed);
-  expect(dragCommand(nudged, TARGET)).toEqual({ type: "note_remove", ...AT, note: NOTE });
+  expect(dragCommand(nudged, TARGET)).toBeNull();
 });
 
 test("moving past the threshold moves the note by sixteenths and semitones", () => {
   const moved = updateDrag(startDrag("move", ORIGINAL, PRESS), { x: 142, y: 100 - ROW_HEIGHT * 2 }, AREA);
   expect(moved.moved).toBe(true);
-  expect(moved.to).toEqual({ ...ORIGINAL, pitch: 50, start: 1.5 });
+  expect(moved.to).toEqual([{ ...ORIGINAL, pitch: 50, start: 1.5 }]);
   expect(dragCommand(moved, TARGET)).toEqual({ type: "note_move", ...AT, note: NOTE, pitch: 50, start: 1.5 });
 });
 
@@ -45,14 +49,14 @@ test("a note dragged back to where it started sends nothing", () => {
 
 test("dragging the right edge changes only the length", () => {
   const resized = updateDrag(startDrag("resize", ORIGINAL, PRESS), { x: 140, y: 130 }, AREA);
-  expect(resized.to).toEqual({ ...ORIGINAL, length: 0.75 });
+  expect(resized.to).toEqual([{ ...ORIGINAL, length: 0.75 }]);
   expect(dragCommand(resized, TARGET)).toEqual({ type: "note_set_length", ...AT, note: NOTE, length: 0.75 });
   expect(dragCommand(startDrag("resize", ORIGINAL, PRESS), TARGET)).toBeNull();
 });
 
 test("the velocity lane follows the pointer height from the first press", () => {
   const pressed = updateDrag(startDrag("velocity", ORIGINAL, PRESS), { x: 100, y: AREA.top }, AREA);
-  expect(pressed.to.velocity).toBe(127);
+  expect(pressed.to).toEqual([{ ...ORIGINAL, velocity: 127 }]);
   expect(dragCommand(pressed, TARGET)).toEqual({ type: "note_set_velocity", ...AT, note: NOTE, velocity: 127 });
 
   const same = updateDrag(startDrag("velocity", note({ velocity: 127 }), PRESS), { x: 100, y: AREA.top }, AREA);
@@ -91,6 +95,52 @@ test("a drag ends when its note is no longer as it was grabbed", () => {
   const dragged = updateDrag(drag, { x: 140, y: 100 }, AREA);
   expect(liveDrag(dragged, [ORIGINAL])).toBe(dragged);
   expect(liveDrag(dragged, [{ ...ORIGINAL, start: 2 }])).toBeNull();
+});
+
+// 0.1 拍から始まるノートは、格子から外れている。差を引き算で求めると、0.25 が丸まる。
+const OFF = note({ id: 101, pitch: 60, start: 0.1, length: 0.5 });
+const HIGH = note({ id: 102, pitch: 126, start: 2 });
+
+test("a group moves as one, by the exact amount, and is named by id", () => {
+  const drag = updateDrag(startDrag("move", OFF, PRESS, [ORIGINAL, OFF]), { x: 120, y: 100 + ROW_HEIGHT }, AREA);
+  expect(drag.from).toEqual([OFF, ORIGINAL]);
+  const command = { type: "notes_move", ...AT, notes: [{ id: 101 }, { id: 100 }], beats: 0.25, pitch: -1 };
+  expect(dragCommand(drag, TARGET)).toEqual(command);
+  expect(shownNotes([ORIGINAL, OFF], drag)).toEqual([
+    { ...ORIGINAL, start: 1.25, pitch: 47 },
+    { ...OFF, start: 0.1 + 0.25, pitch: 59 },
+  ]);
+});
+
+test("a group stops as a whole at the ends of the clip, of the pitches and of the rows in view", () => {
+  const pull = (grabbed: Note, x: number, y: number) =>
+    updateDrag(startDrag("move", grabbed, PRESS, [ORIGINAL, OFF, HIGH]), { x, y }, AREA).by;
+  // 左は 0.1 拍のものが、右は 2 拍のものが止める。上は、126 のものが 1 だけ。下は、掴んだものが見えているところまで。
+  expect(pull(ORIGINAL, -900, 100)).toEqual({ beats: 0, pitch: 0 });
+  expect(pull(ORIGINAL, 900, 100)).toEqual({ beats: 1.75, pitch: 0 });
+  expect(pull(ORIGINAL, 100, -900)).toEqual({ beats: 0, pitch: 1 });
+  expect(pull(ORIGINAL, 100, 900)).toEqual({ beats: 0, pitch: -12 });
+});
+
+test("a group drag ends when any of its notes is changed or gone, and what is let go is not sent then", () => {
+  const drag = updateDrag(startDrag("move", ORIGINAL, PRESS, [OFF]), { x: 140, y: 100 }, AREA);
+  const command = present(dragCommand(drag, TARGET));
+  const holding = (notes: Note[]) =>
+    project({ tracks: [track({ id: TARGET.track, clips: [clip({ id: TARGET.clip, notes }), null] })] });
+  const sent = (notes: Note[]) => commandOf(dropNotes(drag, TARGET, command), holding(notes));
+  expect([liveDrag(drag, [HIGH, OFF, ORIGINAL]), sent([HIGH, OFF, ORIGINAL])]).toEqual([drag, command]);
+  for (const notes of [[ORIGINAL], [ORIGINAL, { ...OFF, velocity: 1 }]])
+    expect([liveDrag(drag, notes), sent(notes)]).toEqual([null, null]);
+});
+
+const at = (own: Note, start: number) => ({ ...own, start });
+
+test("what waits for its answer is compared note by note", () => {
+  // 1 つめは 2 つとも、2 つめは 1 つだけを動かした。
+  const seen = [[ORIGINAL, OFF], [at(ORIGINAL, 2), at(OFF, 1.1)], [at(ORIGINAL, 2)], [at(ORIGINAL, 3)]];
+  expect(NOTES.isSeen?.([at(ORIGINAL, 3), at(OFF, 1.1)], seen)).toBe(true);
+  expect(NOTES.isSeen?.([at(ORIGINAL, 3), at(OFF, 3)], seen)).toBe(false);
+  expect(NOTES.own([ORIGINAL], [ORIGINAL, OFF])).toBeUndefined();
 });
 
 test("toolbar and grid commands", () => {

@@ -77,6 +77,19 @@ export const CASES: Unfinished[] = [
     gone: song(bass({ clips: [{ ...RIFF, notes: [] }, null] })),
   },
   {
+    what: "a chosen note",
+    owner: "hooks/useNoteChoice.ts",
+    begin: async () => {
+      await press("Bass シーン1 Riff");
+      fireEvent.click(button(/拍目のノート/u), { detail: 0 });
+      return () => {
+        fireEvent.keyDown(document.querySelector(".roll") ?? document.body, { key: "Delete" });
+      };
+    },
+    trace: ".note.chosen",
+    gone: song(bass({ clips: [{ ...RIFF, notes: [] }, null] })),
+  },
+  {
     what: "a clip being carried",
     owner: "hooks/useSlotDrag.ts",
     begin: () => {

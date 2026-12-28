@@ -13,6 +13,7 @@ import type { PickedPoints } from "./lanePicked";
 import type { LfoPart } from "./lfo";
 import { LOCAL_OPS, type LocalOp } from "./localOp";
 import { parseOwner, type Owner } from "./owner";
+import type { NoteChoice } from "./noteChoice";
 import type { SeenMarker } from "./warpCommands";
 
 export const AREA_ATTRIBUTE = "data-key-area";
@@ -136,6 +137,8 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   picked?: () => PickedPoints | null;
   /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
   marker?: () => SeenMarker | null;
+  /** 選んでいるノート。中にフォーカスがあるあいだ、ノートのキーは、これに効く。 */
+  notes?: () => NoteChoice | null;
   /** 矢印で動かす、LFO の値。 */
   lfo?: () => LfoPart;
 }
@@ -163,6 +166,8 @@ export interface KeyTargets {
   pickedIn: (id: string | null) => PickedPoints | null;
   /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
   markerIn: (id: string | null) => SeenMarker | null;
+  /** `path` の上の部品が選んでいるノート。 */
+  notesIn: (path: readonly string[]) => NoteChoice | null;
   /** 宣言 `id` の部品が動かす、LFO の値。 */
   lfoIn: (id: string | null) => LfoPart | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
@@ -200,6 +205,7 @@ export function createKeyTargets(): KeyTargets {
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
     pickedIn: (id) => declaredAs(id)?.picked?.() ?? null,
     markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
+    notesIn: (path) => path.map((id) => declaredAs(id)?.notes?.() ?? null).find((notes) => notes !== null) ?? null,
     lfoIn: (id) => declaredAs(id)?.lfo?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
@@ -225,7 +231,7 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
 export function focusOf(
   path: readonly Seen[],
   modal: boolean,
-  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn" | "lfoIn">,
+  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn" | "notesIn" | "lfoIn">,
 ): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
@@ -237,6 +243,7 @@ export function focusOf(
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),
     marker: targets.markerIn(path[0]?.target ?? null),
+    notes: targets.notesIn(targetsOn(path)),
     lfo: targets.lfoIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };

@@ -13,7 +13,7 @@ const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の 
 
 /** いくつものノートをまとめて直す。 */
 const SEVERAL_NOTES =
-  "ノートをいくつも選ぶ画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
+  "選んだノートの長さと強さ、写す、そろえる画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
@@ -35,10 +35,8 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
-  notes_move: SEVERAL_NOTES,
   notes_stretch: SEVERAL_NOTES,
   notes_velocity: SEVERAL_NOTES,
-  notes_remove: SEVERAL_NOTES,
   notes_copy: SEVERAL_NOTES,
   notes_add: SEVERAL_NOTES,
   notes_quantize: SEVERAL_NOTES,

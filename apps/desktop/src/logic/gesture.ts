@@ -140,7 +140,9 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_launch: "playback",
   note_add: "once",
   note_remove: "once",
-  note_move: "once",
+  // ノートを矢印で続けて動かすと、同じ選択のあいだはまとまる ({@link gestureTarget})。ドラッグは 1 回が 1 段 (`Alone`)。
+  note_move: "steps",
+  notes_move: "steps",
   note_set_length: "once",
   note_set_velocity: "once",
   notes_clear: "once",
@@ -189,6 +191,8 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
   if (command.type === "lfo_set_depth" || command.type === "lfo_set_phase") return lfoName(command);
   if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
+  if (command.type === "note_move") return `note:${clipName(command.scene)}:${command.note.id}`;
+  if (command.type === "notes_move") return `notes:${clipName(command.scene)}`;
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

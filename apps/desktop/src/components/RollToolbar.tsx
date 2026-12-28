@@ -16,6 +16,8 @@ export interface RollToolbarProps {
   target: ClipTarget;
   lanes: LanePick;
   lowest: number;
+  /** 選んでいるノートの数。なければ空。 */
+  chosen: string;
   onShiftOctave: (octaves: number) => void;
   run: (action: Action) => void;
 }
@@ -24,7 +26,17 @@ export interface RollToolbarProps {
  * ピアノロールの上の帯: どのクリップにもあるもの ({@link ClipBar}) と、ノートの表示範囲・消去のボタン。開いていれば、その下に、
  * エンベロープの欄。
  */
-export function RollToolbar({ view, track, clip, target, lanes, lowest, onShiftOctave, run }: RollToolbarProps) {
+export function RollToolbar({
+  view,
+  track,
+  clip,
+  target,
+  lanes,
+  lowest,
+  chosen,
+  onShiftOctave,
+  run,
+}: RollToolbarProps) {
   const hidden = hiddenCount(clip.notes, lowest);
   const info = `${clip.length_beats} 拍 · ${clip.notes.length} ノート${hidden > 0 ? ` (${hidden} 個は表示範囲外)` : ""}`;
   const lane = laneOf(view.project, track, clip, lanes.shown);
@@ -40,7 +52,7 @@ export function RollToolbar({ view, track, clip, target, lanes, lowest, onShiftO
   );
   return (
     <>
-      <ClipBar track={track} clip={clip} target={target} info={info} run={run} erase={erase}>
+      <ClipBar track={track} clip={clip} target={target} info={info} chosen={chosen} run={run} erase={erase}>
         <EnvelopePick view={view} track={track} clip={clip} shown={lane?.key ?? null} show={lanes.show} />
         <OpButton
           operation="roll_octave"

@@ -3,7 +3,7 @@ import type { ClipId, Note, NoteId, Project, TrackId } from "../types";
 import type { Alone, Intent, ScreenCommand } from "./action";
 import { contentOf, notesOf } from "./clips";
 import type { Parts } from "./onWay";
-import { DRAG_THRESHOLD, dragMove, dragResize, STEP_BEATS, velocityAt } from "./rollMath";
+import { DRAG_THRESHOLD, dragMove, dragResize, shifted, STEP_BEATS, velocityAt, type Shift } from "./rollMath";
 
 /** 編集しているクリップ。トラックもクリップも ID で指すので、並びが変わっても別のクリップを書き換えない。 */
 export interface ClipTarget {
@@ -24,15 +24,17 @@ interface Point {
 /** ドラッグ中の見た目。画面だけの状態で、離したときに 1 コマンドだけ送る (Undo 履歴を汚さない)。 */
 export interface Drag {
   kind: DragKind;
-  /** 動かしているノートの ID */
+  /** 掴んだノートの ID。 */
   note: NoteId;
   /** 押した位置 */
   x: number;
   y: number;
-  /** 動かす前のノート */
-  from: Note;
-  /** いま表示している姿 */
-  to: Note;
+  /** 動かす前のノート。掴んだものと、一緒に動かすもの (選んでいるもの)。 */
+  from: readonly Note[];
+  /** いま表示している姿。`from` と同じ並び。 */
+  to: readonly Note[];
+  /** ずらした量 (`move`)。姿の差から求めると、格子から外れたノートで丸まる。 */
+  by: Shift;
   /** しきい値を超えて動いたか (超えなければクリック扱い) */
   moved: boolean;
 }
@@ -45,80 +47,113 @@ export interface DragArea {
   lowest: number;
 }
 
-export function startDrag(kind: DragKind, note: Note, at: Point): Drag {
-  return { kind, note: note.id, x: at.x, y: at.y, from: note, to: note, moved: false };
+/** `grabbed` を掴む。`others` は、一緒に動かすもの (`grabbed` が入っていてもよい)。 */
+export function startDrag(kind: DragKind, grabbed: Note, at: Point, others: readonly Note[] = []): Drag {
+  const from = [grabbed, ...others.filter(({ id }) => id !== grabbed.id)];
+  return { kind, note: grabbed.id, x: at.x, y: at.y, from, to: from, by: { beats: 0, pitch: 0 }, moved: false };
 }
 
-const sameNote = (a: Note, b: Note): boolean =>
+export const sameNote = (a: Note, b: Note): boolean =>
   a.id === b.id && a.pitch === b.pitch && a.start === b.start && a.length === b.length && a.velocity === b.velocity;
+const sameNotes = (a: readonly Note[], b: readonly Note[]): boolean =>
+  a.length === b.length &&
+  a.every((own, at) => {
+    const other = b[at];
+    return other !== undefined && sameNote(own, other);
+  });
+
+const byId = (notes: readonly Note[]) => new Map(notes.map((note) => [note.id, note]));
 
 /**
- * ドラッグが、まだ続けられるか。続けられるのは、動かしているノートが、つかんだときのまま (`from`) クリップにあるあいだだけ。
- * なくなっていたら (CLI が消した)・動かされていたら (CLI が同じノートを移した、長さや強さを変えた)、null。
+ * ノートは ID で指すので、1 つずつ重ねる: ほかのノートをだれかが変えても、離したノートはそのまま。替わるところは、一緒に動かしたノートの集まりで、
+ * 1 つでも消えていれば、もう無い。
+ */
+export const NOTES: Parts<readonly Note[], readonly Note[]> = {
+  own(notes, part) {
+    const now = byId(notes);
+    const own = part.flatMap(({ id }) => now.get(id) ?? []);
+    return own.length === part.length ? own : undefined;
+  },
+  put(notes, part) {
+    const next = byId(part);
+    return notes.map((note) => next.get(note.id) ?? note);
+  },
+  same: sameNotes,
+  isSeen(now, seen) {
+    const looks = new Map<NoteId, Note[]>();
+    for (const look of seen.flat()) looks.set(look.id, [...(looks.get(look.id) ?? []), look]);
+    return now.every((note) => looks.get(note.id)?.some((look) => sameNote(look, note)) === true);
+  },
+};
+
+/** ノート `from` のすべてが、そのままの姿で `notes` にあるか。 */
+const isThere = (notes: readonly Note[], from: readonly Note[]): boolean => {
+  const own = NOTES.own(notes, from);
+  return own !== undefined && sameNotes(own, from);
+};
+
+/**
+ * ドラッグが、まだ続けられるか。続けられるのは、動かしているノートのどれもが、つかんだときのまま (`from`) クリップにあるあいだだけ。
+ * 1 つでも、なくなっていたら (CLI が消した)・動かされていたら (CLI が同じノートを移した、長さや強さを変えた)、null。
  * そのドラッグは、そこで終わり: ドラッグ中の姿で CLI の変更を隠さず、離しても何も送らない
  * (つかんだときの位置から決めた行き先を、見ていない変更の上に書かない)。
  */
-export function liveDrag(drag: Drag | null, notes: readonly Note[]): Drag | null {
-  return drag !== null && notes.some((note) => sameNote(note, drag.from)) ? drag : null;
-}
+export const liveDrag = (drag: Drag | null, notes: readonly Note[]): Drag | null =>
+  drag !== null && isThere(notes, drag.from) ? drag : null;
 
 /** ポインターの位置から、ドラッグ中のノートの姿を決める。 */
 export function updateDrag(drag: Drag, pointer: Point, area: DragArea): Drag {
-  const dx = pointer.x - drag.x;
-  const dy = pointer.y - drag.y;
-  if (drag.kind === "velocity") {
-    return { ...drag, moved: true, to: { ...drag.from, velocity: velocityAt(pointer.y - area.top) } };
-  }
-  const moved = drag.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD;
-  if (!moved) return drag;
-  if (drag.kind === "resize") {
-    return { ...drag, moved, to: { ...drag.from, length: dragResize(drag.from, dx, area.width, area.clipBeats) } };
-  }
-  return {
-    ...drag,
-    moved,
-    to: { ...drag.from, ...dragMove(drag.from, dx, dy, area.width, area.clipBeats, area.lowest) },
-  };
+  const pull = { x: pointer.x - drag.x, y: pointer.y - drag.y };
+  const moved = drag.moved || drag.kind === "velocity" || Math.hypot(pull.x, pull.y) >= DRAG_THRESHOLD;
+  const [grabbed] = drag.from;
+  if (!moved || grabbed === undefined) return drag;
+  if (drag.kind === "velocity")
+    return { ...drag, moved, to: [{ ...grabbed, velocity: velocityAt(pointer.y - area.top) }] };
+  if (drag.kind === "resize")
+    return { ...drag, moved, to: [{ ...grabbed, length: dragResize(grabbed, pull.x, area.width, area.clipBeats) }] };
+  const by = dragMove(grabbed, drag.from, pull, area);
+  return { ...drag, moved, by, to: drag.from.map((note) => shifted(note, by)) };
 }
 
 /** ドラッグ中のノートは動かしている途中の姿にして返す。 */
 export const shownNotes = (notes: readonly Note[], drag: Drag | null): readonly Note[] =>
   drag === null ? notes : NOTES.put(notes, drag.to);
 
-/**
- * 離したときに送る Command。動かさずに離したノートは削除、何も変わらなければ null。ノートは ID で指す。
- */
-export function dragCommand(drag: Drag, target: ClipTarget): ScreenCommand | null {
-  const { kind, from, to, moved } = drag;
-  const note = { id: drag.note };
-  if (kind === "move" && !moved) return { type: "note_remove", ...refs(target), note };
-  if (kind === "move" && (to.pitch !== from.pitch || to.start !== from.start)) {
-    return { type: "note_move", ...refs(target), note, pitch: to.pitch, start: to.start };
-  }
-  if (kind === "resize" && to.length !== from.length) {
-    return { type: "note_set_length", ...refs(target), note, length: to.length };
-  }
-  if (kind === "velocity" && to.velocity !== from.velocity) {
-    return { type: "note_set_velocity", ...refs(target), note, velocity: to.velocity };
-  }
-  return null;
+/** ノートの並びの、Command の中での書き方。 */
+const named = (notes: readonly Note[]) => notes.map(({ id }) => ({ id }));
+
+/** `notes` を同じだけずらす。1 つなら、行き先を言う 1 つ用の Command。 */
+export function moveCommand(target: ClipTarget, notes: readonly Note[], by: Shift): ScreenCommand {
+  const [note, ...others] = notes;
+  if (note === undefined || others.length > 0)
+    return { type: "notes_move", ...refs(target), notes: named(notes), beats: by.beats, pitch: by.pitch };
+  const { pitch, start } = shifted(note, by);
+  return { type: "note_move", ...refs(target), note: { id: note.id }, pitch, start };
 }
 
-const noteIn = (notes: readonly Note[], id: NoteId) => notes.find((note) => note.id === id);
+/** `notes` を消す。 */
+export function removeCommand(target: ClipTarget, notes: readonly Note[]): ScreenCommand {
+  const [note, ...others] = notes;
+  return note === undefined || others.length > 0
+    ? { type: "notes_remove", ...refs(target), notes: named(notes) }
+    : { type: "note_remove", ...refs(target), note: { id: note.id } };
+}
 
-/** ノートは ID で指すので、1 つずつ重ねる: ほかのノートをだれかが変えても、離したノートはそのまま。 */
-export const NOTES: Parts<readonly Note[], Note> = {
-  own: (notes, { id }) => noteIn(notes, id),
-  put: (notes, part) => notes.map((note) => (note.id === part.id ? part : note)),
-  same: sameNote,
-};
+/** 離したときに送る Command。何も変わらなければ (動かさずに離したものも) null。ノートは ID で指す。 */
+export function dragCommand({ kind, from, to, by }: Drag, target: ClipTarget): ScreenCommand | null {
+  const [old, now] = [from[0], to[0]];
+  if (old === undefined || now === undefined || sameNote(old, now)) return null;
+  const note = { id: old.id };
+  if (kind === "resize") return { type: "note_set_length", ...refs(target), note, length: now.length };
+  if (kind === "velocity") return { type: "note_set_velocity", ...refs(target), note, velocity: now.velocity };
+  return moveCommand(target, from, by);
+}
 
-/** 離したノートを変える `command` を送る。送るときに、ノートが掴んだときのままでなければ、送らない。 */
-export const dropNote = ({ from }: Drag, { clip }: ClipTarget, command: ScreenCommand): Alone => ({
+/** 離したノートを変える `command` を送る。送るときに、ノートのどれかが掴んだときのままでなければ、送らない。 */
+export const dropNotes = ({ from }: Drag, { clip }: ClipTarget, command: ScreenCommand): Alone => ({
   alone: (project) => {
     const content = contentOf(project, clip);
-    const now = content && noteIn(notesOf(content), from.id);
-    return now && sameNote(now, from) ? command : null;
+    return content !== null && isThere(notesOf(content), from) ? command : null;
   },
 });
 

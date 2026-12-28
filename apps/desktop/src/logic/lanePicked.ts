@@ -4,6 +4,7 @@ import type { Project } from "../types";
 import { laneNow, type Lane } from "./lane";
 import { samePoints, shownCount, type Points, type PointSpan } from "./lanePoints";
 import type { LfoPart } from "./lfo";
+import type { NoteChoice } from "./noteChoice";
 import type { SeenMarker } from "./warpCommands";
 
 /**
@@ -106,6 +107,8 @@ export interface Chosen {
   picked?: PickedPoints | null;
   /** ワープの帯のマーカー。 */
   marker?: SeenMarker | null;
+  /** ピアノロールのノート。 */
+  notes?: NoteChoice | null;
   /** LFO の、動かす値。 */
   lfo?: LfoPart | null;
 }

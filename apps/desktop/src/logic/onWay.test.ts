@@ -56,3 +56,31 @@ test("parts are laid over one by one: a change by others takes off only the part
   expect(liveOnWay(held, "k", "bc", letters)).toEqual({ key: "k", sent: [b] });
   expect(liveOnWay(held, "k", "c", letters)).toBeNull();
 });
+
+// いくつものノートを 1 度に動かす。替わるところは、ノートの集まり。
+type Letters = readonly string[];
+const sameEach = (a: Letters, b: Letters) => a.length === b.length && a.every((own, at) => own === b[at]);
+const groups: Parts<string, Letters> = {
+  own(line, part) {
+    const found = part.map((one) => Array.from(line).find((own) => own.toLowerCase() === one.toLowerCase()));
+    return found.every((one) => one !== undefined) ? found : undefined;
+  },
+  put: (line, part) => part.reduce((now, one) => now.replace(new RegExp(one, "iu"), one), line),
+  same: sameEach,
+  isSeen: (now, seen) => now.every((one) => seen.some((part) => part.includes(one))),
+};
+
+test("離して待っているものの、一部だけをまた動かしても、どちらも重ねたまま", () => {
+  const both: Sent<Letters> = { from: ["a", "b"], to: ["A", "B"], told: [] };
+  const alone: Sent<Letters> = { from: ["A"], to: ["a"], told: [] };
+  const held = { key: "k", sent: [both, alone] };
+  // アプリが、まだどちらも・1 つめだけ・どちらも当てたところ。
+  for (const line of ["abc", "ABc", "aBc"]) expect(liveOnWay(held, "k", line, groups)).toBe(held);
+  expect(laidOver("abc", held.sent, groups)).toBe("aBc");
+});
+
+test("集まりの 1 つでも、ほかのだれかが替えたら、もう重ねない", () => {
+  const held = { key: "k", sent: [{ from: ["a", "b"], to: ["A", "b"], told: [] }] };
+  expect(liveOnWay(held, "k", "Bac", groups)).toBeNull();
+  expect(liveOnWay(held, "k", "a", groups)).toBeNull();
+});

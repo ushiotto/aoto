@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { note as noteOf } from "../test/fixtures";
+import type { Note } from "../types";
 import {
   cellAt,
   clampLowest,
@@ -15,6 +17,7 @@ import {
   noteName,
   ROW_HEIGHT,
   ROWS,
+  shifted,
   shiftOctave,
   stepCount,
   VELOCITY_HEIGHT,
@@ -50,21 +53,24 @@ test("clicks outside the grid are ignored", () => {
 });
 
 // 4 拍のクリップを幅 320px で表示 → 16 分音符 1 つが 20px。
-const note = { pitch: 48, start: 1, length: 0.25 };
+const note = noteOf({ pitch: 48, start: 1, length: 0.25 });
 
-test("dragging a note moves it by sixteenths and semitones", () => {
-  expect(dragMove(note, 0, 0, 320, 4, 36)).toEqual({ pitch: 48, start: 1 });
-  expect(dragMove(note, 42, -ROW_HEIGHT * 2, 320, 4, 36)).toEqual({ pitch: 50, start: 1.5 });
-  expect(dragMove(note, -9, ROW_HEIGHT, 320, 4, 36)).toEqual({ pitch: 47, start: 1 });
+/** 1 つだけを (x, y) px 動かした量。320 px が 4 拍。 */
+const pull = (own: Note, x: number, y: number) =>
+  dragMove(own, [own], { x, y }, { width: 320, clipBeats: 4, lowest: 36 });
+
+test("a dragged note moves by sixteenths and semitones", () => {
+  expect(pull(note, 0, 0)).toEqual({ beats: 0, pitch: 0 });
+  expect(pull(note, 42, -ROW_HEIGHT * 2)).toEqual({ beats: 0.5, pitch: 2 });
+  expect(pull(note, -9, ROW_HEIGHT)).toEqual({ beats: 0, pitch: -1 });
 });
 
-test("a dragged note stays inside the clip and the visible range", () => {
-  expect(dragMove(note, -1000, 1000, 320, 4, 36)).toEqual({ pitch: 36, start: 0 });
-  expect(dragMove(note, 1000, -1000, 320, 4, 36)).toEqual({ pitch: 36 + ROWS - 1, start: 3.75 });
-  // グリッドからずれたノートは、ずれたまま動く。
-  const off = { pitch: 48, start: 0.1, length: 0.25 };
-  expect(dragMove(off, -1000, 0, 320, 4, 36).start).toBeCloseTo(0.1);
-  expect(dragMove(off, 1000, 0, 320, 4, 36).start).toBeCloseTo(3.85);
+test("a dragged note stays inside the clip and the visible range, and keeps its place off the grid", () => {
+  expect(shifted(note, pull(note, -1000, 1000))).toMatchObject({ pitch: 36, start: 0 });
+  expect(shifted(note, pull(note, 1000, -1000))).toMatchObject({ pitch: 36 + ROWS - 1, start: 3.75 });
+  const off = { ...note, start: 1.1 };
+  expect(shifted(off, pull(off, -1000, 0)).start).toBeCloseTo(0.1);
+  expect(shifted(off, pull(off, 1000, 0)).start).toBeCloseTo(3.85);
 });
 
 test("dragging the right edge changes the length", () => {

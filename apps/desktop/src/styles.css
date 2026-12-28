@@ -2575,6 +2575,26 @@ body.mapping [data-map],
   cursor: grabbing;
 }
 
+/* 選んでいるノート。強さ (濃さ) は見えたまま、枠で分かる。 */
+.note.chosen {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--warn);
+  z-index: 1;
+}
+
+.note.chosen.dragging {
+  background: var(--warn);
+}
+
+/* 空いたところからの囲み。 */
+.note-frame {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--accent);
+  background: var(--clip);
+  pointer-events: none;
+}
+
 /* ノートの右端: ここをドラッグすると長さが変わる。 */
 .note-edge {
   position: absolute;

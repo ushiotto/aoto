@@ -27,8 +27,10 @@
 | 切り取った・コピーしたクリップを、選んだ空のスロットに置く | ⌘V | セッション | `aoto --live clip-move / aoto --live clip-copy` |
 | 選んだクリップを、下の最初の空のスロットへ複製する | ⌘D | セッション | `aoto --live clip-duplicate` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
-| フォーカスのあるノートを消す | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove` |
-| フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move` |
+| 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
+| 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
+| 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
+| クリップのノートをすべて選ぶ | ⌘A | ピアノロール | — |
 | 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を消す | ⌫ / ⌦ | エンベロープの欄 | `aoto --live envelope-remove-point / aoto --live envelope-set / aoto --live envelope-clear` |
@@ -179,8 +181,8 @@
 | クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live notes-clear` |
 | クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |
 | クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す) | — | クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V | `aoto --live clip-move / aoto --live clip-copy` |
-| ノートを置く | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
-| ノートを動かす・長さと強さを変える・クリックで消す | — | ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
+| ノートを置く (空いたところをダブルクリック) | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
+| ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |

@@ -126,12 +126,12 @@ export const KEYLESS = [
     ["clip_move", "clip_copy"],
     "クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V",
   ),
-  pointer("note_add", "ノートを置く", ["note_add"], POINTER_ONLY),
+  pointer("note_add", "ノートを置く (空いたところをダブルクリック)", ["note_add"], POINTER_ONLY),
   pointer(
     "note_drag",
-    "ノートを動かす・長さと強さを変える・クリックで消す",
-    ["note_move", "note_set_length", "note_set_velocity", "note_remove"],
-    "ノートへ Tab で移り、矢印で動かす・Delete で消す。長さと強さは CLI",
+    "ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す",
+    ["note_move", "notes_move", "note_set_length", "note_set_velocity", "note_remove"],
+    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI",
   ),
   // ---- Command ではない依頼を送るボタン ----
   request("audio_follow", "システムの既定の出力についていく", ["audio_set"], "aoto --live audio-set --device default"),
