@@ -592,7 +592,7 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 
 ### クリップを運ぶ
 
-- **ドラッグ** (`hooks/useClipDrag.ts`、計算は `logic/clipMoves.ts`)。5 px 動くまではクリックのまま (起動して開く)。離したところへ移し、⌥ を押していれば写す。
+- **ドラッグ** (`hooks/useClipDrag.ts`、計算は `logic/clipMoves.ts`。掴んでから離すまでの手つきは `hooks/useSlotDrag.ts` にあり、見つけた音を運ぶときも同じ)。5 px 動くまではクリックのまま (起動して開く)。離したところへ移し、⌥ を押していれば写す。
   置けるスロットは太い枠と名前で、置けないスロットは警告の色の枠と「×」で、離す前に見せる。押したところから離すまでは 1 つの状態 (`Hold`) で、
   印・読み上げ・送る Command は、どれもそこから作る。ポインターを止めたままでも、スクロールと ⌥ の押下・解放で状態を直す。離したところと ⌥ が、
   見せていたものと違えば、何も送らない (見せていないことは、しない)。置けないところ・スロットの外・Escape・窓がうしろに回った
@@ -2916,14 +2916,19 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
   入ったスロット (アプリの答えの `imported`) が見えていなければ、そこまで送る。フォーカスは一覧に残る。
 - **キー** (`src/logic/keymapBrowser.ts`)。探す欄の ↓ と Enter で、はじめの音へ移る。一覧の ↑↓ と PageUp・PageDown は音を移り、読み終えた行の端で止まる。
   Enter は、選んでいるのが空のオーディオのスロットのときだけ、そこへ置く。フォーカスは一覧に残る。Space は、ここでも曲の再生と停止。
-- 選んだ音を**聞くこと**は「試し聞き」の節。一覧から**運ぶこと**は、まだない (#42)。
+- 選んだ音を**聞くこと**は「試し聞き」の節。
+- **運ぶ** (`src/hooks/useFoundDrag.ts`、計算は `src/logic/foundDrag.ts`)。一覧の音を掴んで、スロットへ運べる。手つきと印はクリップと同じ
+  (`src/hooks/useSlotDrag.ts`): 5 px 動くまではクリックのまま、行き先は離す前にスロットと `role="status"` の言葉で見せ、Escape・スロットの外・
+  見せていないところでは何も送らない。入るのは、オーディオトラックの空のスロットか、サンプラー (そのトラックのどのスロットでも同じ)。置けるところは
+  ボタンと同じ `foundTargets` で決め、離すと、その音を選んで、同じ `start` を 1 度だけ通る。使えない音は掴めず、前の取り込みが終わるまでは置けない。
+  運んでも、音は鳴らさない。掴んだ音が一覧からいなくなるか、文書が替わったら、そこで終わる。キーボードでは、スロットを選んでから Enter かボタン。
 
 守りは `aoto-file/tests/durable/sounds.rs` (何を入れるか、読むだけのこと、壊れた索引)、`sounds_paging.rs` (音が出入りするあいだのページを、
 素朴な一覧と比べる)、`sounds_safety.rs` (リンクと入れ替えのなかで、外を読まず、中に書かず、確定が 1 度であること)、`sounds_outlines.rs` (波形の絵と控え)、
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
 (ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`・`search_tests.rs` (取り込み・プリセットと、検索が、断り合わない。CLI の接続からも)、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
 `soundChoice.test.ts`・`foundOutline.test.ts`・`foundImport.test.ts`、
-`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
+`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)・`appFoundDrag.test.tsx` (運ぶ)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
 

@@ -118,9 +118,8 @@ export function hearingOf(preview: Preview, sound: Sound, asked: Asked | null): 
   if (asked !== null && asked.why !== null) return { going: false, said: asked.why };
   if (heard?.state === "failed") return { going: false, said: refusedWhy(heard.refusal, sound.path) };
   if (heard?.state !== "too_loud") return { going: false, said: null };
-  const peak = heard.peak_db === null ? "" : `ピーク ${signed(heard.peak_db)}。`;
-  const next = isNextOver(preview, sound, asked)
-    ? "もう 1 度押すと、このまま鳴らします"
-    : "0 dB を超えるので、手前で止めました";
-  return { going: false, said: { text: `${peak}${next}`, full: `${peak}${next}` } };
+  // ピークは、名前の横に出ている (`peakText`)。
+  const stopped = "0 dB を超えるので止めました";
+  const text = isNextOver(preview, sound, asked) ? `${stopped}。もう 1 度押すと、このまま鳴らします` : stopped;
+  return { going: false, said: { text, full: text } };
 }

@@ -137,7 +137,7 @@ test("a sound over 0 dB is played as it is only after the panel said so, by a la
   await openHearing({ on_choosing: true });
   await choose(/Kick/u);
   await soundBecomes({ state: "too_loud" }, 40);
-  expect(said()).toBe("ピーク +40.0 dB。もう 1 度押すと、このまま鳴らします");
+  expect(said()).toBe("0 dB を超えるので止めました。もう 1 度押すと、このまま鳴らします");
   // 続けて 2 度押しただけなら、まだ、手前で止める。
   vi.setSystemTime(Date.now() + TWICE_MS - 1);
   fireEvent.click(playButton());
