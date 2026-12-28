@@ -109,7 +109,7 @@ pub struct WriteRefusal {
 pub enum WriteRefusalReason {
     /// 曲が動いていない。
     Stopped,
-    /// そのトラックで、クリップが鳴っていない。
+    /// そのトラックで、起動したクリップが鳴っていない (曲の配置には、書かない)。
     NoClip,
     /// 時間で動かせない値。
     NotAutomatable,

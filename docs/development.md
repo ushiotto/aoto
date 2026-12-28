@@ -157,6 +157,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 止めたトラックは、出力を開き直しても、曲に戻らない | 同 `a_stopped_track_stays_stopped_in_a_reopened_stream` | 3 |
 | トラックの音の出所 (曲・起動・停止) は、どんな順に頼んでも、流れを開き直しても (toggle でなければ、報告が古くても)、小さな表のとおりに移る | `aoto-harness/tests/song/table.rs` | 3 |
 | 曲から曲へ戻しても 1 ビットも変わらない。手で上書きした値は、配置をまたいで続き、曲へ戻すと終わる | `aoto-harness/tests/song/hands.rs` | 3 |
+| 曲へ戻すと、つまみの動きは境界まで書かれ、配置には書かれない。録り終えても、トラックは曲のまま。モニターの `auto` は、配置が鳴るあいだ閉じ、すき間で開く | `aoto-harness/tests/knob_writing/cases.rs` の `the_return_to_the_song_ends_the_pass_and_a_placement_is_never_written`、`aoto-app/tests/recording.rs` の `a_finished_take_leaves_the_track_in_the_song`、`aoto-engine/tests/audio_clips.rs` の `auto_gives_way_to_a_placement_and_listens_in_the_gaps` | 3 |
 | 曲の境を越えても確保せず、仕事は配置の数によらない | `aoto-engine/src/song/no_alloc.rs`、`aoto-harness/tests/song.rs` の `the_work_of_a_block_does_not_grow_with_the_song` | 3 |
 | 起動した長さの違うクリップは、1 万周してもずれない | 同 `clips_of_different_lengths_stay_in_phase_after_ten_thousand_loops` | 3 |
 | 起動・停止の依頼は、あいだの計画が飛ばされても失われない。上限を超えたら、何も変えずに断る | `aoto-engine/tests/transport.rs` の `the_last_plan_alone_does_what_every_plan_in_between_would_have_done`、`aoto-core/tests/launch.rs`、`apps/desktop/src-tauri/src/audio_tests.rs` の `too_many_launches_before_a_callback_are_refused_and_the_next_callback_makes_room` | 3 |
