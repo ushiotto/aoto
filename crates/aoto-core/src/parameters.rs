@@ -168,6 +168,16 @@ pub enum ParamId {
     ReverbWidth,
     /// リバーブの、響きの割合 (0 で元の音だけ、1 で響きだけ。リターンでは 1)
     ReverbMix,
+    /// コーラスの揺れの速さ (Hz)。曲の位置にもテンポにも合わせない
+    ChorusRateHz,
+    /// コーラスの揺れの幅 (ms)。12 ms の遅れを中心に、前後へこれだけ揺れる。音の高さの揺れは、速さと幅を掛けたぶん
+    ChorusDepthMs,
+    /// コーラスの声の数。声どうしは、同じ速さで、揺れの別のところにいる
+    ChorusVoices,
+    /// コーラスの左右の広がり (右の揺れを、左からどれだけずらすか。0 で左右が同じに揺れる)
+    ChorusSpread,
+    /// コーラスの、揺れた声の割合 (0 で元の音だけ、1 で揺れた声だけ: ビブラート。リターンでは 1)
+    ChorusMix,
     /// コンプレッサーのしきい値 (dB)。鍵の大きさがこれを超えたぶんを下げる
     CompThresholdDb,
     /// コンプレッサーのレシオ (4 なら、しきい値を 4 dB 超えた音を 1 dB 超えるところまで下げる。1 で下げない、100 でほぼ頭打ち)
@@ -750,6 +760,8 @@ const FADE: Smoothing = Smoothing::Fade { ms: 20 };
 
 /// 音量・カットオフ・レゾナンスと、サチュレーターの値が動く時間。
 const RAMP: Smoothing = Smoothing::Ramp { ms: 5 };
+/// コーラスの、読みどころを動かす値が動く時間。読みどころが動く速さは、そのまま音の高さになる: 5 ms で動かすと、つまみを回すたびに鳴く。
+const SWEEP: Smoothing = Smoothing::Ramp { ms: 50 };
 /// EQ のバンドの値が動く時間。Q の高いベルの周波数を大きく動かしても、うなりが目立たないよう、ほかより長くする。
 const EQ_RAMP: Smoothing = Smoothing::Ramp { ms: 10 };
 
@@ -757,6 +769,10 @@ const EQ_RAMP: Smoothing = Smoothing::Ramp { ms: 10 };
 pub const MAX_DELAY_MS: f32 = 2_000.0;
 /// ディレイの左右のずれの上限 (ms)。
 pub const MAX_DELAY_OFFSET_MS: f32 = 50.0;
+/// コーラスの揺れの幅の上限 (ms)。
+pub const MAX_CHORUS_DEPTH_MS: f32 = 10.0;
+/// コーラスの声の数の上限。
+pub const MAX_CHORUS_VOICES: usize = 4;
 /// リバーブの、響き始めるまでの間の上限 (ms)。
 pub const MAX_PRE_DELAY_MS: f32 = 250.0;
 
@@ -968,7 +984,7 @@ const fn eq_q(label: &'static str, default: f32) -> Row {
     )
 }
 
-/// ディレイ・リバーブ・コンプレッサー・リミッターの、数のパラメータ。
+/// ディレイ・リバーブ・コーラス・コンプレッサー・リミッターの、数のパラメータ。
 const fn dial(
     kind: DeviceKind,
     label: &'static str,
@@ -995,6 +1011,29 @@ const fn logarithmic(row: Row) -> Row {
 /// すぐに切り替わる値: 音量が動く速さだけを変えるので、途中がなくても段にならない。
 const fn stepped(row: Row) -> Row {
     (row.0, row.1, row.2, row.3, row.4, row.5, Smoothing::Step)
+}
+
+const fn swept(row: Row) -> Row {
+    (row.0, row.1, row.2, row.3, row.4, row.5, SWEEP)
+}
+
+/// コーラスの声の数。増える声・減る声は、[`FADE`] と同じ時間をかけて出入りする (あいだの値は、その声の大きさ)。
+const fn chorus_voices() -> Row {
+    let range = Range::Number {
+        min: 1.0,
+        max: MAX_CHORUS_VOICES as f32,
+        off: None,
+        integer: true,
+    };
+    (
+        DeviceKind::Chorus,
+        "Voices",
+        Unit::None,
+        range,
+        ParamValue::Number(2.0),
+        Scaling::Discrete,
+        Smoothing::Ramp { ms: 20 },
+    )
 }
 
 const fn faded(row: Row) -> Row {
@@ -1117,6 +1156,11 @@ impl ParamId {
             Self::ReverbPreDelayMs => "reverb_pre_delay_ms",
             Self::ReverbWidth => "reverb_width",
             Self::ReverbMix => "reverb_mix",
+            Self::ChorusRateHz => "chorus_rate_hz",
+            Self::ChorusDepthMs => "chorus_depth_ms",
+            Self::ChorusVoices => "chorus_voices",
+            Self::ChorusSpread => "chorus_spread",
+            Self::ChorusMix => "chorus_mix",
             Self::CompThresholdDb => "comp_threshold_db",
             Self::CompRatio => "comp_ratio",
             Self::CompKneeDb => "comp_knee_db",
@@ -1171,6 +1215,7 @@ impl ParamId {
     pub const fn descriptor(self) -> ParamDescriptor {
         const DELAY: DeviceKind = DeviceKind::Delay;
         const REVERB: DeviceKind = DeviceKind::Reverb;
+        const CHORUS: DeviceKind = DeviceKind::Chorus;
         const COMP: DeviceKind = DeviceKind::Compressor;
         const LIMIT: DeviceKind = DeviceKind::Limiter;
         const SCALE: DeviceKind = DeviceKind::Scale;
@@ -1232,6 +1277,19 @@ impl ParamId {
             )),
             Self::ReverbWidth => dial(REVERB, "Width", Unit::None, number(0.0, 1.0), 1.0),
             Self::ReverbMix => dial(REVERB, "Mix", Unit::None, number(0.0, 1.0), 0.3),
+            Self::ChorusRateHz => {
+                logarithmic(dial(CHORUS, "Rate", Unit::Hz, number(0.01, 10.0), 0.8))
+            }
+            Self::ChorusDepthMs => swept(dial(
+                CHORUS,
+                "Depth",
+                Unit::Ms,
+                number(0.0, MAX_CHORUS_DEPTH_MS),
+                2.0,
+            )),
+            Self::ChorusVoices => chorus_voices(),
+            Self::ChorusSpread => swept(dial(CHORUS, "Spread", Unit::None, number(0.0, 1.0), 1.0)),
+            Self::ChorusMix => dial(CHORUS, "Mix", Unit::None, number(0.0, 1.0), 0.5),
             Self::CompThresholdDb => dial(COMP, "Threshold", Unit::Db, number(-60.0, 0.0), -18.0),
             Self::CompRatio => {
                 logarithmic(dial(COMP, "Ratio", Unit::None, number(1.0, 100.0), 4.0))

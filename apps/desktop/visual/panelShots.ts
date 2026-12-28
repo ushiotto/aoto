@@ -79,6 +79,12 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Reverb" },
   },
   {
+    name: "chain-chorus",
+    shows: "4 声のコーラス",
+    script: "chain_chorus",
+    chain: { track: "Kick", device: "2 Chorus" },
+  },
+  {
     name: "chain-compressor",
     shows:
       "別のトラックを鍵にして下げているコンプレッサーと、天井に当たっているリミッター。どちらにも、下げている量が出る",

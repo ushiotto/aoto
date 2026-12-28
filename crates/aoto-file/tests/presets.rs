@@ -4,7 +4,9 @@
 #![cfg(test)]
 
 use aoto_core::strategies::param_value;
-use aoto_core::{Automation, ChainPart, DeviceKind, DeviceSettings, LfoRate, LfoShape, ParamId};
+use aoto_core::{
+    Automation, ChainPart, DeviceKind, DeviceSettings, LfoRate, LfoShape, ParamId, ParamValue,
+};
 use aoto_file::presets::{
     decode, encode, Preset, PresetDevice, PresetError, PresetLfo, PresetPull, CURRENT_VERSION,
     FACTORY_PRESETS, MAX_PRESET_BYTES,
@@ -125,12 +127,34 @@ fn the_version_1_sample_of_every_kind_still_opens() {
     let mut kinds: Vec<_> = devices.iter().map(|own| own.settings.kind()).collect();
     kinds.sort_by_key(|kind| kind.name());
     let mut all = DeviceKind::ALL.to_vec();
+    // この見本より、あとにできた種類。
+    all.retain(|kind| *kind != DeviceKind::Chorus);
     all.sort_by_key(|kind| kind.name());
     assert_eq!(kinds, all);
     let written: Value = serde_json::from_str(text).expect("json");
     let again: Value =
         serde_json::from_str(&encode(&Preset::Chain { devices, lfos })).expect("json");
     assert_eq!(written["payload"], again["payload"]);
+}
+
+/// コーラスの見本。出したあとは書き換えない。
+#[test]
+fn the_sample_with_a_chorus_still_opens() {
+    let text = include_str!("fixtures/presets/chorus.v2.aotopreset");
+    let Preset::Chain { devices, lfos } = decode(text).expect("open") else {
+        panic!("a chain");
+    };
+    assert_eq!(lfos, []);
+    let values = |param| devices[0].settings.get(param).and_then(ParamValue::number);
+    assert_eq!(values(ParamId::ChorusRateHz), Some(0.35));
+    assert_eq!(values(ParamId::ChorusDepthMs), Some(3.5));
+    assert_eq!(values(ParamId::ChorusVoices), Some(4.0));
+    assert_eq!(values(ParamId::ChorusSpread), Some(0.75));
+    assert_eq!(values(ParamId::ChorusMix), Some(0.4));
+    assert_eq!(
+        encode(&Preset::Chain { devices, lfos }).trim_end(),
+        text.trim_end()
+    );
 }
 
 /// 版 2 の見本 (LFO のあるチェーン)。出したあとは書き換えない。

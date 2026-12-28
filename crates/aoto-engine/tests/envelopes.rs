@@ -278,6 +278,7 @@ fn deed() -> impl Strategy<Value = Command> {
                 Just(DeviceKind::Limiter),
                 Just(DeviceKind::Compressor),
                 Just(DeviceKind::Reverb),
+                Just(DeviceKind::Chorus),
             ],
         )
             .prop_map(|(track, position, kind)| insert(track, position, kind)),

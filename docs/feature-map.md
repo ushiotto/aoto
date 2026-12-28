@@ -310,6 +310,11 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter を消す` | クリックして No | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus をバイパスする` | クリック | `device_set_bypass` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus を消す` | クリックして Yes | `device_remove` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace | combobox | `デバイスを足す` | 選択 | `device_insert` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | つまみにフォーカスを置いて押す | `device_set_param` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | つまみにフォーカスを置いて押す | `device_set_param` |
@@ -561,6 +566,21 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 14 Limiter Release` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 14 Limiter Release` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 14 Limiter Release` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Rate` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Rate` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Rate` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Depth` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Depth` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Depth` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Voices` | 左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Voices` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Voices` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Spread` | 左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Spread` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Spread` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Mix` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Mix` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 15 Chorus Mix` | ⌥ クリック | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace | button | `<track> のチェーンのプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 2 Chord のプリセット` | クリック | `preset_list` |
@@ -576,6 +596,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 12 Reverb のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter のプリセット` | クリック | `preset_list` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker | button | `プリセットの欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › SearchInput | textbox | `プリセットを名前で探す` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop | button | `保存…` | クリック | — (画面の中だけ) |

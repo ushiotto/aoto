@@ -658,6 +658,15 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     for round in 0..20u8 {
         let level = f32::from(round) / 20.0;
         let cycle = [
+            insert(DeviceKind::Chorus),
+            set(2, ParamId::ChorusVoices, f32::from(round % 4 + 1).into()),
+            set(2, ParamId::ChorusDepthMs, (level * 10.0).into()),
+            bypass(2, true),
+            bypass(2, false),
+            shift(2, 3),
+            remove(3),
+            Command::Undo,
+            remove(3),
             insert(DeviceKind::Delay),
             insert(DeviceKind::Reverb),
             set(2, ParamId::ReverbSize, level.into()),
@@ -917,6 +926,7 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
             device,
             source: Some(1.into()),
         },
+        master(DeviceKind::Chorus),
         master(DeviceKind::Reverb),
         Command::DeviceMove {
             track,

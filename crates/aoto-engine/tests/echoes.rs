@@ -297,12 +297,19 @@ fn moving_the_time_while_sounding_does_not_step() {
         set(1, 3, ParamId::DelaySync, DelaySync::Free),
         set(1, 3, ParamId::DelayTimeMs, 100.0),
     ];
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         if kind == DeviceKind::Reverb {
             commands.extend([
                 remove(1, 3),
                 insert(1, 3, kind),
                 set(1, 3, ParamId::ReverbMix, 1.0),
+            ]);
+        }
+        if kind == DeviceKind::Chorus {
+            commands.extend([
+                remove(1, 3),
+                insert(1, 3, kind),
+                set(1, 3, ParamId::ChorusMix, 1.0),
             ]);
         }
         let base = edited(&echo(0.6), &commands);
@@ -315,6 +322,12 @@ fn moving_the_time_while_sounding_does_not_step() {
                 DeviceKind::Delay => vec![
                     set(1, 3, ParamId::DelayTimeMs, 1.0 + 300.0 * share),
                     set(1, 3, ParamId::DelayOffsetMs, 50.0 - 100.0 * share),
+                ],
+                DeviceKind::Chorus => vec![
+                    set(1, 3, ParamId::ChorusRateHz, 0.01 + 5.0 * share),
+                    set(1, 3, ParamId::ChorusDepthMs, 10.0 * share),
+                    set(1, 3, ParamId::ChorusSpread, 1.0 - share),
+                    set(1, 3, ParamId::ChorusVoices, f32::from(1 + turn % 4)),
                 ],
                 _ => vec![
                     set(1, 3, ParamId::ReverbSize, share),
@@ -335,16 +348,21 @@ fn moving_the_time_while_sounding_does_not_step() {
 /// バイパスし終わったら、履歴を捨てる: 戻しても、前に入れた音は出てこない。バイパスの途中で戻せば、続く。
 #[test]
 fn a_bypass_throws_the_history_away() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    // 音は 2,400 フレームほどで止まる。コーラスの余韻は、そこから 14 ms しかない。
+    for (kind, heard) in [
+        (DeviceKind::Delay, 3_000),
+        (DeviceKind::Reverb, 3_000),
+        (DeviceKind::Chorus, 2_700),
+    ] {
         let on = edited(
             &plucks(),
             &[Command::TrackRemove { track: 2.into() }, insert(1, 2, kind)],
         );
         let off = edited(&on, &[bypass(1, 2, true)]);
-        let back = play(&[(&on, 3_000), (&off, SWITCH + 1), (&on, 40_000)]);
-        assert_eq!(peak(&back[(3_000 + SWITCH) * 2..]), 0.0, "{kind:?}");
-        let short = play(&[(&on, 3_000), (&off, SWITCH / 2), (&on, 40_000)]);
-        assert!(peak(&short[(3_000 + SWITCH) * 2..]) > 1e-2, "{kind:?}");
+        let back = play(&[(&on, heard), (&off, SWITCH + 1), (&on, 40_000)]);
+        assert_eq!(peak(&back[(heard + SWITCH) * 2..]), 0.0, "{kind:?}");
+        let short = play(&[(&on, heard), (&off, SWITCH / 2), (&on, 40_000)]);
+        assert!(peak(&short[(heard + SWITCH) * 2..]) > 1e-2, "{kind:?}");
     }
 }
 
@@ -528,7 +546,7 @@ fn an_equal_plan_sent_again_does_not_reorder_what_is_leaving() {
 /// 消えて戻ったデバイスは、前のものと置き場を分け合わない: 前のものがつなぎ終えるまで、どちらも同じところに書かない。
 #[test]
 fn a_device_that_came_back_has_a_history_of_its_own() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         let base = edited(&plucks(), &[insert(1, 2, kind)]);
         let back = edited(&base, &[remove(1, 2), Command::Undo]);
         let again = edited(&back, &[Command::Redo, Command::Undo]);
@@ -764,7 +782,7 @@ fn the_histories_of_every_plan_still_alive_are_bounded() {
 /// 上限いっぱいの履歴の大きさ (`docs/architecture.md` の表)。
 #[test]
 fn a_full_project_of_histories_fits_the_documented_budget() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         let mut commands = vec![Command::TrackAdd { name: name() }; 10];
         commands.extend((0..MAX_HISTORY_DEVICES).map(|n| insert(n % 10 + 1, 2, kind)));
         // 上限ちょうどまで入り、もう 1 つは入らない。
@@ -787,6 +805,7 @@ fn a_history_takes_the_documented_memory_at_every_rate() {
     let documented = [
         (DeviceKind::Delay, [0.87, 3.49, 13.95]),
         (DeviceKind::Reverb, [1.37, 5.48, 21.9]),
+        (DeviceKind::Chorus, [0.093, 0.372, 1.487]),
     ];
     for (kind, sizes) in documented {
         let commands = [Command::TrackAdd { name: name() }, insert(1, 2, kind)];

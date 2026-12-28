@@ -3,6 +3,7 @@ import type { ArpeggiatorSettings } from "./ArpeggiatorSettings";
 import type { AssetId } from "./AssetId";
 import type { BandSwitch } from "./BandSwitch";
 import type { ChordSettings } from "./ChordSettings";
+import type { ChorusSettings } from "./ChorusSettings";
 import type { DelaySettings } from "./DelaySettings";
 import type { Detector } from "./Detector";
 import type { Distortion } from "./Distortion";
@@ -51,7 +52,7 @@ sat_output_db: number,
 /**
  * 歪ませた音の割合 (0..=1)。
  */
-sat_mix: number, } | { "kind": "delay" } & DelaySettings | { "kind": "reverb" } & ReverbSettings | { "kind": "compressor", 
+sat_mix: number, } | { "kind": "delay" } & DelaySettings | { "kind": "reverb" } & ReverbSettings | { "kind": "chorus" } & ChorusSettings | { "kind": "compressor", 
 /**
  * 大きさを測る音 (鍵) のトラック。なければ、自分に入ってくる音。測るのは、そのトラックのチェーンを出たところ
  * (音量・パン・ミュート・ソロの前)。

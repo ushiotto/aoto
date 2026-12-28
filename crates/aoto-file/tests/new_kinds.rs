@@ -1,5 +1,5 @@
 //! デバイスの種類が増えた版 (8: EQ とサチュレーター、14: ディレイとリバーブ、15: コンプレッサーとリミッター、
-//! 20: スケールとコードとアルペジエーター) と、その前の版のファイルの関係。
+//! 20: スケールとコードとアルペジエーター、26: コーラス) と、その前の版のファイルの関係。
 
 #![cfg(test)]
 
@@ -12,6 +12,7 @@ const V13: &str = include_str!("fixtures/v13-history.aoto");
 const V14: &str = include_str!("fixtures/v14-echoes.aoto");
 const V15: &str = include_str!("fixtures/v15-dynamics.aoto");
 const V20: &str = include_str!("fixtures/v20-notes.aoto");
+const V26: &str = include_str!("fixtures/v26-chorus.aoto");
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
@@ -125,6 +126,39 @@ fn a_version_19_file_is_a_version_20_file_as_it_is() {
     }
 }
 
+/// 版 25 の見本も (LFO やワープを使うものも)、版の番号のほかは何も変わらずに版 26 になる。
+#[test]
+fn a_version_25_file_is_a_version_26_file_as_it_is() {
+    for (old, new) in [
+        (
+            include_str!("fixtures/v25-history.aoto"),
+            include_str!("fixtures/v26-history.aoto"),
+        ),
+        (
+            include_str!("fixtures/v25-lfo.aoto"),
+            include_str!("fixtures/v26-lfo.aoto"),
+        ),
+        (
+            include_str!("fixtures/v25-warp.aoto"),
+            include_str!("fixtures/v26-warp.aoto"),
+        ),
+        (
+            include_str!("fixtures/v25-echoes.aoto"),
+            include_str!("fixtures/v26-echoes.aoto"),
+        ),
+        (
+            include_str!("fixtures/v25-master.aoto"),
+            include_str!("fixtures/v26-master.aoto"),
+        ),
+    ] {
+        assert_eq!(old.replacen("\"version\":25", "\"version\":26", 1), new);
+        assert_eq!(
+            decode(old).expect("version 25"),
+            decode(new).expect("version 26")
+        );
+    }
+}
+
 /// ノートのデバイスが音源のあとにある・音源より前にエフェクトがある・リターンかマスターにあるファイルは、断る。
 #[test]
 fn a_file_whose_chain_is_out_of_order_is_refused() {
@@ -202,6 +236,8 @@ fn a_file_labelled_with_an_older_version_that_holds_a_new_kind_is_refused_wherev
     refused_wherever_it_is(V15, before, 14, ["compressor", "limiter"]);
     let before = include_str!("fixtures/v19-history.aoto");
     refused_wherever_it_is(V20, before, 19, ["scale", "chord", "arpeggiator"]);
+    let before = include_str!("fixtures/v25-history.aoto");
+    refused_wherever_it_is(V26, before, 25, ["chorus"]);
 }
 
 /// `sample` は `kinds` を持つ見本、`before` は版 `version` の見本。

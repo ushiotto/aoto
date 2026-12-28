@@ -1,0 +1,1 @@
+{"format":"aoto-preset","payload":{"devices":[{"bypassed":false,"kind":"chorus","params":{"chorus_depth_ms":3.5,"chorus_mix":0.4000000059604645,"chorus_rate_hz":0.3499999940395355,"chorus_spread":0.75,"chorus_voices":4.0}}],"kind":"chain"},"version":2}

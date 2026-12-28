@@ -18,6 +18,7 @@ export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
   saturator: "Saturator",
   delay: "Delay",
   reverb: "Reverb",
+  chorus: "Chorus",
   compressor: "Compressor",
   limiter: "Limiter",
   scale: "Scale",
