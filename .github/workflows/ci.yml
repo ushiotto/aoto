@@ -138,14 +138,14 @@ jobs:
 
   # Tauri アプリ本体は macOS でしかビルドしない。Apple シリコンの実行機が足りないあいだ、PR では Intel で動かし、
   # Apple シリコンはマージのあとに desktop-arm64.yml が確かめる。戻すときは runs-on を macos-latest にする
-  # (docs/development.md の「Apple シリコンの検査」)。
+  # (docs/development.md の「Apple シリコンの検査」)。macos-26-intel は、試した 9 本中 3 本で実行機との通信が切れた。
   # 省くのは、main への push で desktop-proof が verified と答えたときだけ (それ以外は、失敗でも実行する)。
   desktop:
     needs: desktop-proof
     if: >-
       !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.desktop-proof.result == 'success' && needs.desktop-proof.outputs.decision == 'verified')
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
