@@ -11,6 +11,8 @@ import { GridColumns } from "./GridColumns";
 
 interface Props extends Pick<CarryProps, "selected" | "lifted" | "arrival"> {
   view: View;
+  /** スクロールの位置を、曲の画面を見ているあいだも覚えておく ref (src/hooks/useKeptScroll.ts)。 */
+  keep: (element: HTMLElement) => () => void;
   meters: MeterFeed;
   fold: StripFold;
   /** 右の欄を開いているトラック (かマスター) と、その面。 */
@@ -28,6 +30,7 @@ interface Props extends Pick<CarryProps, "selected" | "lifted" | "arrival"> {
  */
 export function SessionGrid({
   view,
+  keep,
   selected,
   lifted,
   arrival,
@@ -44,7 +47,7 @@ export function SessionGrid({
   const carrying = useCarrying({ project, arrival, selected, lifted, run, lift });
   const steadyRun = useSteady(run);
   return (
-    <main className={`session${routed ? " routed" : ""}`} tabIndex={-1} {...keyArea("grid")}>
+    <main ref={keep} className={`session${routed ? " routed" : ""}`} tabIndex={-1} {...keyArea("grid")}>
       <output className="spoken">{carrying.words}</output>
       <GridColumns
         view={gridView(view)}

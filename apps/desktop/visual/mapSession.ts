@@ -42,6 +42,9 @@ const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
+/** 曲の画面 (visual/mapPanels.ts が調べる)。 */
+export const SONG = "main.song";
+
 /** その部品にできる操作。 */
 export async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   if (role === "combobox") {
@@ -153,12 +156,14 @@ async function restore(page: Page) {
       OFFSET,
       LIBRARY,
       FOLDED,
+      SONG,
     ],
   );
   if (!hidden.includes("[role=alertdialog]")) {
     await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
     await page.keyboard.press("Escape");
   }
+  if (!hidden.includes(SONG)) await page.getByRole("button", { name: "Session", exact: true }).click();
   if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
   // 表示を 1 オクターブ上げたままだと、ノートが見えず、数えたときと並びが違う。
   else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();

@@ -22,6 +22,7 @@ interface Wiring extends KeyState {
   lift: (lifted: Extract<UiOp, { type: "lift" }>["lifted"]) => void;
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
+  showSong: (open: boolean) => void;
 }
 
 /** フォーカスのある部品を変えるものか。部品を押して選ぶあいだは、効かせない (src/logic/pressInput.ts の `guarded`)。 */
@@ -61,6 +62,9 @@ export function useKeyboard(wiring: Wiring): void {
         return;
       case "shortcuts":
         wiring.showShortcuts(true);
+        return;
+      case "page":
+        wiring.showSong(op.song);
         return;
       case "select":
         wiring.select(op.slot);

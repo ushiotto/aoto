@@ -192,6 +192,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | クリップのドラッグが送るのは、離す直前に印と読み上げで見せていたことだけ。5 px 動く前の押しもやめられ、やめた押しは起動しない | `src/test/appClipStill.test.tsx`、`src/logic/clipMoves.test.ts` | 3 |
 | トラックの曲の並びは、変わったときにだけ画面へ渡る。1 つの文書の 1 つのトラックで、同じ番号は、いつも同じ並び。CLI への答えは、渡したことにならない | `aoto-harness/tests/songs_sent.rs` (答えの大きさ、変わったトラックだけ、別の文書、なくなる・入れ替わる知らせのランダムな並び)、`aoto-desktop` の `the_window_is_given_a_song_once_and_the_command_line_does_not_count` | 3 |
 | 画面は、持っていない曲の並びを、空とも、別の番号の並びとも取り違えない。読み直すのは 1 度に 1 つで、読めないときは間を延ばす | 型 (届いたままの `SentView` は `View` に入らない。持っていない並びは `null`)、`src/logic/heldSongs.test.ts` (ランダムな並びを含む)、`src/test/appSongs.test.tsx` | 1 / 3 |
+| 曲の画面は、見えている配置を 1 つも落とさず、無いところに描かない (狭いものは帯にまとめる)。縮めても、長い 1 つと短いものの集まりは違って見える | `src/logic/songBlocks.test.ts` (ランダムな曲・範囲・幅)、`visual/songShots.ts` の `song-long` | 3 |
+| 曲の画面は、まだ届いていない曲を空と言わない。曲から離れたトラックには、いつも言葉が付く。切り替えても、選択もフォーカスも失わず、依頼を送らない | `src/test/appSongWindow.test.tsx` | 3 |
+| 行をスクロールしても、曲の目盛りと再生位置の線は、端から端まで残る。マス目と曲を行き来しても、どちらもスクロールの位置を失わない | `visual/songReach.spec.ts` | 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
@@ -367,7 +370,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
 | 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
-| どの状態・どの窓の大きさでも配置が崩れない: ページがスクロールしない、中身が箱からあふれない (あふれる文字は … で省略し全文を title に)、操作できる部品が重ならず、スクロールすれば全体が見える | `apps/desktop/visual/layoutGuard.ts` (要素の位置と computed style。画像の比較ではない) | 3 |
+| どの状態・どの窓の大きさでも配置が崩れない: ページがスクロールしない、中身が箱からあふれない (あふれる文字は … で省略し全文を title に。名前は 1 文字も読めないほどには縮まない)、操作できる部品が重ならず、スクロールすれば全体が見える | `apps/desktop/visual/layoutGuard.ts` (要素の位置と computed style。画像の比較ではない) | 3 |
 | 欄の主な部品 (波形、つまみ、取り込みのボタンなど) は、最小の窓でも、スクロールなしで全体が見える | `apps/desktop/visual/designGuard.ts` の `hiddenParts` (何が見えるはずかは、状態ごとに `visual/shots.ts` の `seen`) | 3 |
 | 帯のつまみがたたまれても、マス目の行・スクロールの位置・フォーカスは動かず、たたんだつまみは何も送らない | `apps/desktop/visual/fold.spec.ts`、`src/test/appFold.test.tsx` | 3 |
 | スクリーンショットを撮る窓の大きさが、アプリの窓の既定・最小の大きさ (`tauri.conf.json`) と同じ | `apps/desktop/src/test/visual.test.ts` | 3 |

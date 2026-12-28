@@ -26,6 +26,7 @@ export function formatChord(chord: Chord): string {
 export const AREA_NAMES: Readonly<Record<Area, string>> = {
   global: "どこでも",
   grid: "セッション",
+  song: "曲",
   roll: "ピアノロール",
   clip: "オーディオクリップの欄",
   lane: "エンベロープの欄",

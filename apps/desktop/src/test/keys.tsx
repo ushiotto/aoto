@@ -19,6 +19,7 @@ export function Keys({ children }: { children: ReactNode }) {
     lift: nothing,
     showPreferences: nothing,
     showShortcuts: nothing,
+    showSong: nothing,
   });
   return children;
 }
