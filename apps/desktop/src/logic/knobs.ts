@@ -7,7 +7,6 @@ import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs"
 import { clipIn, isNoteClip, soundClipIn } from "./clips";
 import { findDevice, setParam, valueOf } from "./devices";
 import { chainKey, clipKey, clipOwner, sendKey, type Owner } from "./owner";
-
 import { setSend } from "./routing";
 import { assetOf } from "./sampler";
 
