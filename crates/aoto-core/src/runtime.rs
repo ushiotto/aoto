@@ -73,6 +73,8 @@ pub enum LaunchAction {
     Start { clip: ClipId },
     /// 止める。
     Stop,
+    /// 曲に戻す: 曲の配置を、いまの位置から鳴らす。もう曲を鳴らしていれば、鳴っているものは続き、手の上書きだけが終わる。
+    Return,
     /// 世代 `launch` の起動を取り下げる (toggle のクリップを、もう一度押した)。まだ待っていれば、待つのをやめるだけで、
     /// 鳴っているものは続く。もう鳴っていれば、止める。どちらになるかは、当てるエンジンが決める。
     Withdraw {
@@ -130,6 +132,9 @@ pub struct LaneReport {
     pub track: TrackId,
     /// 鳴っている起動。
     pub active: Option<ActiveReport>,
+    /// 曲を鳴らしているなら、その世代: 曲に戻した依頼のもの。開いてから 1 度も離れていなければ 0。`active` があれば `None` で、
+    /// どちらも `None` なら、止めてある。
+    pub song: Option<u64>,
     /// 待っている依頼の世代と、起きる拍。
     pub queued: Option<(u64, Beats)>,
 }
@@ -140,6 +145,15 @@ pub struct LaunchReport {
     /// 当てた依頼の世代の、いちばん大きいもの。
     pub applied: u64,
     pub lanes: Vec<LaneReport>,
+}
+
+impl LaunchReport {
+    /// `track` が曲を鳴らしているなら、その世代 ([`LaneReport::song`])。報告にないトラックは、曲を離れたことがない。
+    #[must_use]
+    pub fn song_on(&self, track: TrackId) -> Option<u64> {
+        let lane = self.lanes.iter().find(|lane| lane.track == track);
+        lane.map_or(Some(0), |lane| lane.song)
+    }
 }
 
 /// スロットの状態。止まっているスロットは、並びに出ない。
@@ -168,6 +182,41 @@ pub struct SlotState {
     pub target: Option<f64>,
     /// クリップの中での再生位置 (拍)。鳴っていなければ `null`。
     pub position: Option<f64>,
+}
+
+/// トラックの音の出所の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// 曲の配置。
+    Song,
+    /// 起動したクリップ。
+    Session,
+    /// 止めてある。
+    Stopped,
+}
+
+/// トラック 1 つの、音の出所と、待っているもの。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TrackSource {
+    pub track: TrackId,
+    pub source: SourceKind,
+    /// 待っている依頼が起きたあとの出所。何も待っていなければ `null`。
+    pub next: Option<SourceKind>,
+    /// それが起きる拍 (曲の上)。エンジンがまだ決めていなければ `null`。
+    pub target: Option<f64>,
+}
+
+/// トラック 1 つの、エンジンの報告に、まだ当たっていない依頼を重ねたもの ([`Runtime::course`])。
+struct Course<'a> {
+    /// 鳴っている起動の、クリップと報告。
+    active: Option<(ClipId, ActiveReport)>,
+    /// 起動が鳴っていないとき、曲を鳴らしているか (でなければ、止めてある)。
+    in_song: bool,
+    /// 待っている依頼と、起きる拍。
+    queued: Option<(&'a LaunchRequest, Option<Beats>)>,
 }
 
 /// 「これを鳴らす」という指定。セッションを変えずに、鳴らしたときの状態を作る ([`Runtime::launching`])。
@@ -260,6 +309,9 @@ pub struct Runtime {
     /// トラックごとに、いま鳴っているもの (最後の報告から)。手が触った値を、どの起動が動かしていたかを決める。
     #[serde(skip)]
     sounding: Vec<Sounding>,
+    /// 最後の報告にあるトラックが、曲を鳴らしているなら、その世代 ([`LaneReport::song`])。ここにないトラックは、曲を離れたことがない。
+    #[serde(skip)]
+    songs: BTreeMap<TrackId, Option<u64>>,
     /// 1 度消えて、いまは戻っているクリップと、戻ったときの世代 (起動の依頼と同じ並びの数)。移りうる起動
     /// ([`LaunchRequest::follows`]) があるトラックの、いまあるクリップだけを、エンジンがその世代に届くまで持つ:
     /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
@@ -348,7 +400,9 @@ impl Runtime {
     /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、エンベロープは何も動かしていない。
     pub(crate) fn take_over(&mut self, project: &Project, hands: &[Hand]) {
         if self.transport.playing() {
-            overrides::take_over(&mut self.overrides, &self.sounding, project, hands);
+            let song = |track| self.songs.get(&track).copied().unwrap_or(Some(0));
+            let sounding = &self.sounding;
+            overrides::take_over(&mut self.overrides, sounding, song, project, hands);
         }
     }
 
@@ -463,6 +517,19 @@ impl Runtime {
                 let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)], pressed)?;
             }
+            RuntimeCommand::ArrangeReturn { track, now } => {
+                let tracks = if let Some(track) = track {
+                    vec![project.clip_track(track)?.id]
+                } else {
+                    let all = project.tracks.iter().filter(|own| own.role.has_clips());
+                    all.map(|own| own.id).collect()
+                };
+                let quantize = if now { LaunchQuantize::None } else { global };
+                let row = tracks
+                    .iter()
+                    .map(|id| (*id, LaunchAction::Return, quantize));
+                self.request(&row.collect::<Vec<_>>(), pressed)?;
+            }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
                 let tracks = project.tracks.iter().filter(|track| track.role.has_clips());
@@ -486,9 +553,7 @@ impl Runtime {
             }
             RuntimeCommand::ClipLaunch { track, scene } => {
                 let (track, clip) = project.slot_clip(track, scene)?;
-                let on = self.launch_of(track.id);
-                let on = on.filter(|_| self.clip_of(track.id) == Some(clip.id));
-                match on {
+                match self.on_top(track.id, clip.id) {
                     // 曲が止まっていれば、鳴っているものはない: 押したクリップが始まる。
                     Some(launch)
                         if clip.launch.mode == LaunchMode::Toggle && self.transport.playing() =>
@@ -603,13 +668,18 @@ impl Runtime {
             let replaces = replaces(*action, *quantize);
             let quantize = when(*quantize);
             let last = self.requests_of(*track).last();
-            // 止まっているか、同じ止まり方を待っているトラックを、もう一度止めない。
-            let idle = last.is_none_or(|last| {
-                last.action == LaunchAction::Cut
-                    || last.action == LaunchAction::Stop
-                        && [LaunchQuantize::None, quantize].contains(&last.quantize)
+            // 同じことを、もう待っているか、済ませているトラックに、もう一度頼まない。1 度も頼まれていないトラックと、消えて戻った
+            // トラックは、曲を鳴らしているので、止めるのも依頼。
+            let same = last.is_some_and(|last| {
+                last.action == *action && [LaunchQuantize::None, quantize].contains(&last.quantize)
             });
-            if *action == LaunchAction::Stop && idle {
+            let idle = match action {
+                LaunchAction::Stop => same,
+                // 曲へ戻すのは、手の上書きを終えることでもある。
+                LaunchAction::Return => same && !self.is_by_hand(*track),
+                _ => false,
+            };
+            if idle {
                 continue;
             }
             if replaces {
@@ -628,6 +698,51 @@ impl Runtime {
             });
         }
         Ok(())
+    }
+
+    /// `track` に、手で上書きした値があるか。
+    fn is_by_hand(&self, track: TrackId) -> bool {
+        self.overrides.iter().any(|own| own.track == track)
+    }
+
+    /// いま `clip` をもう一度押せば取り下げになる起動: `clip` が待っているか、何も待たずに `clip` が鳴っている。
+    ///
+    /// 依頼を、エンジンと同じに、古い順に当てて決める。待っていたものは、あとの依頼に置き換えられたら、そのあとの依頼が
+    /// 取り下げられても戻らない。鳴っているものは、あとの依頼が起きるまで鳴っている。
+    fn on_top(&self, track: TrackId, clip: ClipId) -> Option<u64> {
+        let sounding = self.sounding_on(track);
+        // 鳴っているものと、待っているもの。それぞれ世代とクリップ (止めるか、曲に戻すなら `None`)。
+        let mut playing = sounding.map(|own| (own.launch, Some(own.clip)));
+        let mut waiting = None;
+        for entry in self.requests_of(track) {
+            let on = |own: Option<(u64, _)>, launch| own.is_some_and(|own| own.0 == launch);
+            match entry.action {
+                LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => {
+                    if entry.quantize != LaunchQuantize::None && !on(playing, entry.launch) {
+                        waiting = Some((entry.launch, clip_of(entry)));
+                        continue;
+                    }
+                    let clip = entry.moved.or_else(|| clip_of(entry));
+                    (playing, waiting) = (Some((entry.launch, clip)), None);
+                }
+                LaunchAction::Withdraw { launch } if on(waiting, launch) => waiting = None,
+                LaunchAction::Withdraw { launch } if on(playing, launch) => {
+                    waiting = Some((entry.launch, None));
+                }
+                LaunchAction::Withdraw { .. } => {}
+                // 待たずに始まったものは、クリップが消えていても、その前に鳴っていたものを終わらせている。
+                LaunchAction::Cancelled
+                    if entry.quantize == LaunchQuantize::None || on(playing, entry.launch) =>
+                {
+                    playing = entry.moved.map(|clip| (entry.launch, Some(clip)));
+                    waiting = None;
+                }
+                LaunchAction::Cancelled => waiting = None,
+                LaunchAction::Cut => (playing, waiting) = (None, None),
+            }
+        }
+        let (launch, on) = waiting.or(playing)?;
+        (on == Some(clip)).then_some(launch)
     }
 
     /// `request` を、そのトラックの並びの最後に入れる。
@@ -716,6 +831,8 @@ impl Runtime {
                 .extend(new.into_iter().map(|clip| (clip, launch)));
         }
         self.mark_followers(project);
+        // 消えて戻ったトラックは、はじめから: 曲を鳴らす。
+        self.songs.retain(|track, _| track_of(*track).is_some());
         overrides::reconcile(&mut self.overrides, project);
         overrides::reconcile(&mut self.faded, project);
     }
@@ -820,6 +937,11 @@ impl Runtime {
             })
         });
         self.sounding = sounding.collect();
+        self.songs = report
+            .lanes
+            .iter()
+            .map(|own| (own.track, own.song))
+            .collect();
         for ended in overrides::settle(&mut self.overrides, report) {
             let one = (ended.track, ended.target);
             self.faded.retain(|own| (own.track, own.target) != one);
@@ -840,54 +962,102 @@ impl Runtime {
         });
     }
 
+    /// `track` の、いまの出所と、待っているもの。エンジンの報告に、まだ当たっていない依頼を順に重ねる。
+    fn course(&self, project: &Project, report: &LaunchReport, track: TrackId) -> Course<'_> {
+        let requests = self.requests_of(track);
+        let lane = report.lanes.iter().find(|lane| lane.track == track);
+        let find = |launch: u64| {
+            let entry = requests.iter().find(|entry| entry.launch == launch)?;
+            (entry.action != LaunchAction::Cancelled).then_some(entry)
+        };
+        // 移った先が鳴っているなら、依頼のクリップが消えていても続く。移った先が消えたなら、エンジンが受け取れば止まる。
+        let sounding = |active: ActiveReport| match active.moved {
+            None => clip_of(find(active.launch)?),
+            Some(clip) => self.sounds_at(project, report, track, clip).then_some(clip),
+        };
+        let active = lane.and_then(|lane| lane.active);
+        let mut course = Course {
+            active: active.and_then(|active| Some((sounding(active)?, active))),
+            in_song: report.song_on(track).is_some(),
+            queued: lane
+                .and_then(|lane| lane.queued)
+                .and_then(|(launch, target)| Some((find(launch)?, Some(target)))),
+        };
+        for entry in requests
+            .iter()
+            .filter(|entry| entry.launch > report.applied)
+        {
+            match entry.action {
+                // 待たない依頼も、エンジンが受け取るまでは鳴っていない。
+                LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => {
+                    course.queued = Some((entry, None));
+                }
+                LaunchAction::Withdraw { launch } => {
+                    if course.queued.is_some_and(|own| own.0.launch == launch) {
+                        course.queued = None;
+                    } else if course.active.is_some_and(|own| own.1.launch == launch) {
+                        course.queued = Some((entry, None));
+                    }
+                }
+                LaunchAction::Cancelled => course.queued = None,
+                LaunchAction::Cut => {
+                    course = Course {
+                        active: None,
+                        in_song: true,
+                        queued: None,
+                    };
+                }
+            }
+        }
+        course
+    }
+
+    /// トラックの音の出所。曲を鳴らしていて、何も待っていないトラックは入らない。
+    #[must_use]
+    pub fn sources(&self, project: &Project, report: &LaunchReport) -> Vec<TrackSource> {
+        let tracks = project.tracks.iter().filter(|own| own.role.has_clips());
+        let sources = tracks.map(|own| {
+            let course = self.course(project, report, own.id);
+            let source = match course.active {
+                Some(_) => SourceKind::Session,
+                None if course.in_song => SourceKind::Song,
+                None => SourceKind::Stopped,
+            };
+            let next = course.queued.map(|(entry, target)| {
+                let kind = match entry.action {
+                    LaunchAction::Start { .. } => SourceKind::Session,
+                    LaunchAction::Return => SourceKind::Song,
+                    _ => SourceKind::Stopped,
+                };
+                (kind, target.map(Beats::to_f64))
+            });
+            // 曲から曲へ、止めてあるものを止める: 出所は変わらない。
+            let next = next.filter(|(kind, _)| *kind != source || source == SourceKind::Session);
+            TrackSource {
+                track: own.id,
+                source,
+                next: next.map(|(kind, _)| kind),
+                target: next.and_then(|(_, target)| target),
+            }
+        });
+        sources
+            .filter(|own| own.source != SourceKind::Song || own.next.is_some())
+            .collect()
+    }
+
     /// 止まっていないスロット。エンジンの報告 (何が鳴り、何が待っているか) に、まだ当たっていない依頼を順に重ねたもの。
     /// `song` は、いまの再生位置。
     #[must_use]
     pub fn slots(&self, project: &Project, report: &LaunchReport, song: Beats) -> Vec<SlotState> {
         let mut slots = Vec::new();
         for track in &project.tracks {
-            let requests = self.requests_of(track.id);
-            let lane = report.lanes.iter().find(|lane| lane.track == track.id);
-            let find = |launch: u64| {
-                let entry = requests.iter().find(|entry| entry.launch == launch)?;
-                (entry.action != LaunchAction::Cancelled).then_some(entry)
-            };
-            // 移った先が鳴っているなら、依頼のクリップが消えていても続く。移った先が消えたなら、エンジンが受け取れば止まる。
-            let sounding = |active: ActiveReport| match active.moved {
-                None => clip_of(find(active.launch)?),
-                Some(clip) => self
-                    .sounds_at(project, report, track.id, clip)
-                    .then_some(clip),
-            };
-            let active = lane.and_then(|lane| lane.active);
-            let mut active = active.and_then(|active| Some((sounding(active)?, active)));
-            let queued = lane.and_then(|lane| lane.queued);
-            let mut queued =
-                queued.and_then(|(launch, target)| Some((find(launch)?, Some(target))));
-            for entry in requests
-                .iter()
-                .filter(|entry| entry.launch > report.applied)
-            {
-                match entry.action {
-                    // 待たない依頼も、エンジンが受け取るまでは鳴っていない。
-                    LaunchAction::Start { .. } | LaunchAction::Stop => queued = Some((entry, None)),
-                    LaunchAction::Withdraw { launch } => {
-                        if queued.is_some_and(|(waiting, _)| waiting.launch == launch) {
-                            queued = None;
-                        } else if active.is_some_and(|(_, playing)| playing.launch == launch) {
-                            queued = Some((entry, None));
-                        }
-                    }
-                    LaunchAction::Cancelled => queued = None,
-                    LaunchAction::Cut => (active, queued) = (None, None),
-                }
-            }
+            let Course { active, queued, .. } = self.course(project, report, track.id);
             let shown = |id: ClipId| track.clips.iter().flatten().find(|clip| clip.id == id);
             if let Some((clip, ActiveReport { origin, .. })) = active {
                 let stop = queued.filter(|(entry, _)| {
                     matches!(
                         entry.action,
-                        LaunchAction::Stop | LaunchAction::Withdraw { .. }
+                        LaunchAction::Stop | LaunchAction::Return | LaunchAction::Withdraw { .. }
                     )
                 });
                 slots.extend(shown(clip).map(|clip| SlotState {
@@ -937,6 +1107,7 @@ fn clip_of(request: &LaunchRequest) -> Option<ClipId> {
     match request.action {
         LaunchAction::Start { clip } => Some(clip),
         LaunchAction::Stop
+        | LaunchAction::Return
         | LaunchAction::Withdraw { .. }
         | LaunchAction::Cancelled
         | LaunchAction::Cut => None,
@@ -953,7 +1124,7 @@ fn standing(requests: &[LaunchRequest]) -> Option<&LaunchRequest> {
     };
     requests.iter().rev().find(|entry| match entry.action {
         LaunchAction::Start { .. } => !withdrawn(entry.launch),
-        LaunchAction::Stop | LaunchAction::Cut => true,
+        LaunchAction::Stop | LaunchAction::Return | LaunchAction::Cut => true,
         // 依頼のクリップが消えていても、フォローアクションで移った先は鳴っている。
         LaunchAction::Cancelled => entry.moved.is_some() && !withdrawn(entry.launch),
         LaunchAction::Withdraw { .. } => false,

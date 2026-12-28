@@ -802,6 +802,8 @@ pub(crate) struct PlannedLaunch {
 pub(crate) enum Deed {
     Start(Arc<ClipPlan>),
     Stop,
+    /// 曲に戻す。
+    Return,
     /// この世代の起動を取り下げる。
     Withdraw(u64),
     Cancelled,
@@ -1139,7 +1141,7 @@ impl RenderPlan {
         let launches = self.tracks.iter().flat_map(|track| &track.launches);
         launches.filter_map(|entry| match &entry.deed {
             Deed::Start(clip) => Some(&**clip),
-            Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => None,
+            Deed::Stop | Deed::Return | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => None,
         })
     }
 

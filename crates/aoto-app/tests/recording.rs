@@ -485,6 +485,38 @@ fn a_recording_becomes_a_clip_in_one_edit_and_undo_keeps_the_sound() {
     assert_eq!(again.project.assets.len(), 1);
 }
 
+/// 録り終えたクリップは、空のスロットに入るだけ: 曲を鳴らしているトラックを、曲から離さず、配置も変えない。
+#[test]
+fn a_finished_take_leaves_the_track_in_the_song() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    let record = |desk: &mut Desk| {
+        desk.begin();
+        desk.stop();
+        desk.end(TakeEnd::Asked);
+        let view = desk.deliver();
+        let fate = view.take.expect("a result").fate;
+        assert!(matches!(fate, TakeFate::Placed { .. }), "{fate:?}");
+        assert!(desk.filled());
+    };
+    record(&mut desk);
+    let (track, scene) = (desk.track.into(), SCENE.into());
+    desk.edit(Command::ArrangeAdd {
+        track,
+        scene,
+        start: aoto_core::SongPosition::Beats(0.0),
+        length: Some(16.0),
+    });
+    desk.edit(Command::ClipClear { track, scene });
+    let before = desk.show();
+    let song = before.project.tracks[desk.track - 1].song.clone();
+    assert_eq!(song.len(), 1);
+    record(&mut desk);
+    let after = desk.show();
+    assert_eq!(after.project.tracks[desk.track - 1].song, song);
+    assert_eq!(after.runtime.requests(), before.runtime.requests());
+    assert_eq!(after.playhead.sources, []);
+}
+
 #[test]
 fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
     let mut desk = Desk::new(Jobs::AtOnce);

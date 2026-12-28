@@ -231,8 +231,9 @@ pub(crate) enum Fired {
 /// トラックの音の出所。「止めた」と「曲に任せた」は、どちらも起動が鳴っていないが、別のもの。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// 曲 ([`crate::song`])。いまの拍に配置がなければ、鳴らない。
-    Song,
+    /// 曲 ([`crate::song`])。いまの拍に配置がなければ、鳴らない。`launch` は、曲に戻した依頼の世代 (1 度も離れていなければ 0):
+    /// 手の上書きが、いつのものかを見分ける。鳴っているものに入り直したかは、これでは決まらない ([`Lane::entry`])。
+    Song { launch: u64 },
     /// 起動したクリップ。
     Session(Active),
     /// 止めた。
@@ -240,19 +241,35 @@ pub enum Source {
 }
 
 impl Source {
+    /// 開いてから 1 度も離れていない曲。
+    pub(crate) const SONG: Self = Self::Song { launch: 0 };
+
+    pub(crate) const fn is_song(&self) -> bool {
+        matches!(self, Self::Song { .. })
+    }
+
     /// 鳴っている起動。
     #[must_use]
     pub const fn active(&self) -> Option<Active> {
         match self {
             Self::Session(active) => Some(*active),
-            Self::Song | Self::Stopped => None,
+            Self::Song { .. } | Self::Stopped => None,
+        }
+    }
+
+    /// 鳴らしているものの世代: 起動か、曲に戻した依頼のもの。手の上書きが、いまのものかを決める。止めてあれば 0 で、何も鳴らない。
+    pub(crate) const fn launch(&self) -> u64 {
+        match self {
+            Self::Session(active) => active.launch,
+            Self::Song { launch } => *launch,
+            Self::Stopped => 0,
         }
     }
 
     pub(crate) const fn active_mut(&mut self) -> Option<&mut Active> {
         match self {
             Self::Session(active) => Some(active),
-            Self::Song | Self::Stopped => None,
+            Self::Song { .. } | Self::Stopped => None,
         }
     }
 }
@@ -382,7 +399,9 @@ impl Lane {
             Some(clip) => &track.cells.find(clip)?.clip,
             None => match &track.find(active.launch)?.deed {
                 Deed::Start(clip) => clip,
-                Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => return None,
+                Deed::Stop | Deed::Return | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => {
+                    return None
+                }
             },
         };
         Some((clip, active.origin))
@@ -391,7 +410,7 @@ impl Lane {
     /// 鳴らしている配置。
     pub(crate) fn placed<'a>(&self, track: &'a TrackPlan) -> Option<&'a Placed> {
         match self.source {
-            Source::Song => self.song.of(&track.song),
+            Source::Song { .. } => self.song.of(&track.song),
             Source::Session(_) | Source::Stopped => None,
         }
     }
@@ -399,7 +418,7 @@ impl Lane {
     /// 鳴らしているものに入ったのが、いつか。
     pub(crate) const fn entry(&self) -> Entry {
         match &self.source {
-            Source::Song => self.song.entry(),
+            Source::Song { .. } => self.song.entry(),
             Source::Session(active) => Entry::Launch(active.launch),
             Source::Stopped => Entry::Silent,
         }
@@ -408,7 +427,7 @@ impl Lane {
     /// 計画が替わった。`now` は、次に書くフレームの頭の拍 ([`Spot::follow`])。曲を鳴らしていなければ、曲のどこにもいない。
     pub(crate) fn follow_song(&mut self, track: &TrackPlan, now: Beats) {
         match self.source {
-            Source::Song => self.song.follow(&track.song, now),
+            Source::Song { .. } => self.song.follow(&track.song, now),
             Source::Session(_) | Source::Stopped => self.song.leave(),
         }
     }
@@ -416,7 +435,7 @@ impl Lane {
     /// 位置が飛んだか、曲に替わった。次のフレームの頭の拍が `before` のフレームで鳴るものに入る ([`Spot::enter`])。
     pub(crate) fn enter_song(&mut self, track: &TrackPlan, before: Beats) {
         match self.source {
-            Source::Song => self.song.enter(&track.song, before),
+            Source::Song { .. } => self.song.enter(&track.song, before),
             Source::Session(_) | Source::Stopped => self.song.leave(),
         }
     }
@@ -502,7 +521,8 @@ impl Lane {
     }
 
     /// 依頼 `entry` が、拍 `beat` で起きる。`position` は、いまの曲の拍: それより前のフォローアクションは、済んだことにする。
-    fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats) {
+    /// 曲に戻す依頼は、曲を鳴らさないエンジン (`home` が止めたもの。起動したものだけの書き出し) では、止めるのと同じ。
+    fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats, home: Source) {
         self.queued = None;
         let origin = ClipOrigin::at(beat);
         self.source = match entry.deed {
@@ -513,13 +533,18 @@ impl Lane {
                 step: 0,
                 done: origin.elapsed(position),
             }),
+            Deed::Return if home.is_song() => Source::Song {
+                launch: entry.launch,
+            },
+            Deed::Return => home,
             Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => Source::Stopped,
         };
     }
 
     /// 起動 `launch` の取り下げ `entry` を当てる。まだ待っていれば、待つのをやめるだけ。もう鳴っていれば、止まるのを待つ
     /// (待たない依頼なら、いま止める)。どちらでもなければ、もう用はない。
-    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats, late: bool) {
+    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, now: &Now<'_>, late: bool) {
+        let position = now.position;
         if self.queued.is_some_and(|queued| queued.launch == launch) {
             self.queued = None;
         } else if self
@@ -528,7 +553,7 @@ impl Lane {
             .is_some_and(|active| active.launch == launch)
         {
             if entry.quantize == LaunchQuantize::None || late {
-                self.fire(entry, position, position);
+                self.fire(entry, position, position, now.home);
             } else {
                 self.queued = Some(Mark {
                     launch: entry.launch,
@@ -552,7 +577,7 @@ impl Lane {
         for entry in track.launches.iter().filter(|entry| entry.launch > applied) {
             let late = now.missed(entry);
             if let Deed::Withdraw(launch) = entry.deed {
-                self.withdraw(entry, launch, now.position, late.is_some());
+                self.withdraw(entry, launch, now, late.is_some());
             } else if entry.quantize == LaunchQuantize::None {
                 cut |= matches!(entry.deed, Deed::Cut);
                 // 依頼のあとに頭出しがあれば、頭出しをしたときに鳴っていたことになる。
@@ -561,18 +586,21 @@ impl Lane {
                 } else {
                     now.launch_beat
                 };
-                self.fire(entry, origin, now.position);
+                self.fire(entry, origin, now.position, now.home);
                 if matches!(entry.deed, Deed::Cut) {
                     // 別のトラックとして、はじめから。
                     self.source = now.home;
                 }
-            } else if let (Some(beat), Deed::Start(_) | Deed::Stop) = (late, &entry.deed) {
-                self.fire(entry, beat, now.position);
+            } else if let (Some(beat), Deed::Start(_) | Deed::Stop | Deed::Return) =
+                (late, &entry.deed)
+            {
+                self.fire(entry, beat, now.position, now.home);
             } else {
-                self.queued = matches!(entry.deed, Deed::Start(_) | Deed::Stop).then_some(Mark {
-                    launch: entry.launch,
-                    beat: now.position,
-                });
+                self.queued = matches!(entry.deed, Deed::Start(_) | Deed::Stop | Deed::Return)
+                    .then_some(Mark {
+                        launch: entry.launch,
+                        beat: now.position,
+                    });
             }
         }
         self.aim(track, now.position, now.signature);
@@ -591,7 +619,7 @@ impl Lane {
     pub(crate) fn due(
         &mut self,
         track: &TrackPlan,
-        seed: u32,
+        (seed, home): (u32, Source),
         (position, before): (Beats, Beats),
         wrapped: Option<Beats>,
     ) -> Fired {
@@ -600,15 +628,21 @@ impl Lane {
             Some((queued.launch, beat))
         });
         if let Some((launch, beat)) = queued {
+            let in_song = self.source.is_song();
             match track.find(launch) {
-                Some(entry) => self.fire(entry, beat, position),
+                Some(entry) => self.fire(entry, beat, position, home),
                 None => self.queued = None,
             }
             self.plan_ahead(track, position);
-            self.enter_song(track, before);
+            // 曲から曲へ戻っても、鳴っているものは続く。
+            if in_song && self.source.is_song() && wrapped.is_none() {
+                self.song.go(&track.song, before);
+            } else {
+                self.enter_song(track, before);
+            }
             return Fired::Request;
         }
-        if self.source == Source::Song {
+        if self.source.is_song() {
             if wrapped.is_some() {
                 self.enter_song(track, before);
                 return Fired::Placed;
@@ -704,22 +738,26 @@ impl Launches {
     /// 音声スレッドから制御側へ、原子的な数の並びで渡すための形。確保しない。
     ///
     /// トラックは ID + 1 (0 は空き)、鳴っているもの・待っているものは、世代 (0 は無い。世代は 1 から) と拍。
-    /// 移った先のクリップも ID + 1。最後は、起動が鳴っていないときの出所 (止めたなら 1)。
+    /// 移った先のクリップも ID + 1。最後は、出所 (0 は曲、1 は止めた、2 は起動)。曲なら、鳴っているものの世代は、曲に戻した依頼のもの。
     #[must_use]
     pub fn to_words(&self) -> [u64; LAUNCH_WORDS] {
         let mut words = [0; LAUNCH_WORDS];
         let lanes = self.lanes.iter().map(|held| {
             held.map_or([0; LANE_WORDS], |TrackLane { track, lane }| {
-                let [playing, origin, moved, step, done] =
-                    lane.source.active().map_or([0; 5], |active| {
+                let (kind, [playing, origin, moved, step, done]) = match lane.source {
+                    Source::Song { launch } => (0, [launch, 0, 0, 0, 0]),
+                    Source::Stopped => (1, [0; 5]),
+                    Source::Session(active) => (
+                        2,
                         [
                             active.launch,
                             active.origin.ticks().cast_unsigned(),
                             active.moved.map_or(0, |clip| clip.get().saturating_add(1)),
                             active.step,
                             active.done.ticks(),
-                        ]
-                    });
+                        ],
+                    ),
+                };
                 let [waiting, target] = lane
                     .queued
                     .map_or([0; 2], |queued| [queued.launch, queued.beat.ticks()]);
@@ -732,7 +770,7 @@ impl Launches {
                     done,
                     waiting,
                     target,
-                    u64::from(lane.source == Source::Stopped),
+                    kind,
                 ]
             })
         });
@@ -749,7 +787,7 @@ impl Launches {
         let [applied, rest @ ..] = words;
         let mut lanes = [None; MAX_TRACKS];
         for (place, words) in lanes.iter_mut().zip(rest.as_chunks::<LANE_WORDS>().0) {
-            let [track, playing, origin, moved, step, done, waiting, target, stopped] = *words;
+            let [track, playing, origin, moved, step, done, waiting, target, kind] = *words;
             *place = track.checked_sub(1).map(|track| TrackLane {
                 track: TrackId::from_number(track),
                 lane: Lane {
@@ -757,9 +795,9 @@ impl Launches {
                         launch: waiting,
                         beat: Beats::from_ticks(target),
                     }),
-                    ..Lane::at(match (playing, stopped) {
-                        (0, 0) => Source::Song,
-                        (0, _) => Source::Stopped,
+                    ..Lane::at(match kind {
+                        0 => Source::Song { launch: playing },
+                        1 => Source::Stopped,
                         _ => Source::Session(Active {
                             launch: playing,
                             origin: ClipOrigin::from_ticks(origin.cast_signed()),
@@ -793,6 +831,10 @@ impl Launches {
                         origin: active.origin,
                         moved: active.moved,
                     }),
+                    song: match lane.source {
+                        Source::Song { launch } => Some(launch),
+                        Source::Session(_) | Source::Stopped => None,
+                    },
                     queued: lane.queued.map(|queued| (queued.launch, queued.beat)),
                 })
                 .collect(),
@@ -805,6 +847,7 @@ pub(crate) fn deed(action: LaunchAction, clip: Option<std::sync::Arc<ClipPlan>>)
     match (action, clip) {
         (LaunchAction::Start { .. }, Some(clip)) => Deed::Start(clip),
         (LaunchAction::Stop, _) => Deed::Stop,
+        (LaunchAction::Return, _) => Deed::Return,
         (LaunchAction::Withdraw { launch }, _) => Deed::Withdraw(launch),
         (LaunchAction::Cut, _) => Deed::Cut,
         (LaunchAction::Start { .. } | LaunchAction::Cancelled, _) => Deed::Cancelled,

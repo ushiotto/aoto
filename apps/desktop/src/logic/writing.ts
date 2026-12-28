@@ -8,7 +8,7 @@ export const armWriting = (armed: boolean): ScreenCommand => ({ type: "envelope_
 
 const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
   stopped: "曲が止まっています",
-  no_clip: "このトラックでは、クリップが鳴っていません",
+  no_clip: "このトラックでは、起動したクリップが鳴っていません",
   not_automatable: "時間で動かせない値です",
   master: "マスターの値は、クリップに書けません",
   too_many_envelopes: "このクリップのエンベロープが、上限の数だけあります",
