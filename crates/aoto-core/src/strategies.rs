@@ -8,8 +8,8 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ClipId, ClipParam, ClipRef,
-    Command, CommandError, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint,
+    AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ChainPlace, ClipId, ClipParam,
+    ClipRef, Command, CommandError, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint,
     EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
     LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget,
     MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
@@ -110,6 +110,7 @@ fn insert_added() -> impl Strategy<Value = Command> {
         track,
         position: added_at(kind),
         kind,
+        chain: None,
     })
 }
 
@@ -165,8 +166,7 @@ pub fn routing() -> impl Strategy<Value = Command> {
         2 => (host(), 1usize..3).prop_map(|(track, position)| Command::DeviceInsert {
             track,
             position,
-            kind: DeviceKind::Compressor,
-        }),
+            kind: DeviceKind::Compressor, chain: None }),
         4 => (host(), 1usize..3, prop::option::weighted(0.9, source())).prop_map(
             |(track, device, from)| Command::DeviceSetKey {
                 track,
@@ -275,6 +275,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => lfos().boxed(),
         2 => arrangement().boxed(),
         2 => racking().boxed(),
+        1 => crossing().boxed(),
         2 => several_notes().boxed(),
     ]
 }
@@ -671,6 +672,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 track,
                 position,
                 kind,
+                chain: None,
             }
         }),
         insert_added(),
@@ -680,6 +682,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 track,
                 device,
                 position,
+                chain: None,
             }
         }),
         (host(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
@@ -1044,6 +1047,8 @@ pub const fn needs_racks(command: &Command) -> bool {
             | Command::RackChainRename { .. }
             | Command::RackChainSetGain { .. }
             | Command::RackChainSetMute { .. }
+            | Command::DeviceInsert { chain: Some(_), .. }
+            | Command::DeviceMove { chain: Some(_), .. }
     )
 }
 
@@ -1063,7 +1068,7 @@ pub const fn needs_the_song(command: &Command) -> bool {
     )
 }
 
-/// ラックを 1 つ置く手順。ラックを作るコマンドは、まだない (#40)。
+/// ラックを 1 つ置く手順。コマンドでは作れない形も置ける。
 #[derive(Debug, Clone)]
 pub struct RackSeed {
     /// 何番めの持ち主か (数で割った余り。最後がマスター)。
@@ -1251,11 +1256,11 @@ pub fn chain_edit() -> impl Strategy<Value = Command> {
     let source = prop::option::of((1usize..=2).prop_map(TrackRef::from));
     prop_oneof![
         4 => (host(), 1usize..10, kind).prop_map(|(track, position, kind)| {
-            Command::DeviceInsert { track, position, kind }
+            Command::DeviceInsert { track, position, kind, chain: None }
         }),
         2 => (host(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
         4 => (host(), device(), 1usize..10).prop_map(|(track, device, position)| {
-            Command::DeviceMove { track, device, position }
+            Command::DeviceMove { track, device, position, chain: None }
         }),
         4 => (host(), device(), source).prop_map(|(track, device, source)| {
             Command::DeviceSetKey { track, device, source }
@@ -1263,9 +1268,40 @@ pub fn chain_edit() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// デバイスを置く先のチェーン。ないものと、ラックの外も出る。
+pub fn chain_place() -> impl Strategy<Value = ChainPlace> {
+    let within = (0usize..4, 0usize..4).prop_map(|(rack, chain)| ChainPlace::Within {
+        rack: rack.into(),
+        chain: chain.into(),
+    });
+    prop_oneof![4 => within, 1 => Just(ChainPlace::OUTSIDE)]
+}
+
+/// デバイスを、チェーンへ挿す・入れる・出す・またぐ編集。
+pub fn crossing() -> impl Strategy<Value = Command> {
+    let host =
+        || prop_oneof![5 => (1usize..=2).prop_map(HostRef::from), 1 => Just(Host::Master)].boxed();
+    let kinds = vec![
+        DeviceKind::Gain,
+        DeviceKind::Eq,
+        DeviceKind::Compressor,
+        DeviceKind::Chord,
+    ];
+    let kind = prop::sample::select(kinds);
+    let device = (1usize..10).prop_map(DeviceRef::from);
+    prop_oneof![
+        1 => (host(), 1usize..10, kind, chain_place()).prop_map(|(track, position, kind, chain)| {
+            Command::DeviceInsert { track, position, kind, chain: Some(chain) }
+        }),
+        2 => (host(), device, 1usize..10, chain_place()).prop_map(|(track, device, position, chain)| {
+            Command::DeviceMove { track, device, position, chain: Some(chain) }
+        }),
+    ]
+}
+
 /// ラックのあるプロジェクトへの手: ラックを置く、ラックに当たりやすい編集、ほかの編集、まとめて実行、取り消しとやり直し。
 pub fn rack_turn() -> impl Strategy<Value = RackTurn> {
-    let any = || prop_oneof![5 => chain_edit(), 2 => racking(), 1 => edit()];
+    let any = || prop_oneof![5 => chain_edit(), 3 => crossing(), 2 => racking(), 1 => edit()];
     prop_oneof![
         8 => any().prop_map(RackTurn::Edit),
         2 => prop::collection::vec(any(), 2..6).prop_map(RackTurn::Batch),

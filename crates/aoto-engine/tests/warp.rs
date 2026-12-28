@@ -867,6 +867,7 @@ fn an_lfo_on_the_filter_of_a_warped_clip_follows_the_song() {
                 track: TRACK.into(),
                 position: 1,
                 kind: DeviceKind::Filter,
+                chain: None,
             },
             Command::DeviceSetParam {
                 track: TRACK.into(),

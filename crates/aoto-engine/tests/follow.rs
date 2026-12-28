@@ -934,6 +934,7 @@ fn routed() -> [Command; 5] {
             track: 3.into(),
             position: 1,
             kind: DeviceKind::Saturator,
+            chain: None,
         },
     ]
 }

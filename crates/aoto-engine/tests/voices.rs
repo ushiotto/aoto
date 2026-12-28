@@ -639,7 +639,7 @@ proptest! {
         let mut session = Session::demo();
         for track in 1..=session.project().tracks.len() {
             for kind in &kinds {
-                let insert = Command::DeviceInsert { track: track.into(), position: 1, kind: *kind };
+                let insert = Command::DeviceInsert { track: track.into(), position: 1, kind: *kind, chain: None };
                 session.dispatch(&insert).expect("insert");
                 if *kind == DeviceKind::Chord {
                     let set = |param, value: f32| Command::DeviceSetParam {

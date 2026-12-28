@@ -457,13 +457,15 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         },
     );
     let position = prop::option::of(0_usize..6);
-    let load = (name(), track(), position, device(), expected.clone()).prop_map(
-        |(name, track, position, replaces, expected)| Request::PresetLoad {
+    let chain = prop::option::of(aoto_core::strategies::chain_place());
+    let load = (name(), track(), position, device(), chain, expected.clone()).prop_map(
+        |(name, track, position, replaces, chain, expected)| Request::PresetLoad {
             name,
             track,
             position,
             replaces,
             expected,
+            chain,
         },
     );
     let rename =

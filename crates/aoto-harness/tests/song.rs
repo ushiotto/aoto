@@ -42,6 +42,7 @@ fn materials() -> Vec<(&'static str, Session)> {
                 track: 2.into(),
                 position: 2,
                 kind: DeviceKind::Arpeggiator,
+                chain: None,
             },
             set(2, 2, ParamId::ArpStyle, ArpStyle::UpDown.into()),
             set(2, 2, ParamId::ArpRetrigger, BandSwitch::Enabled.into()),

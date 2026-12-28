@@ -392,6 +392,69 @@ impl FromStr for PlacementRef {
     }
 }
 
+/// デバイスを置く先の、ラックのチェーン。ラックの外 (`none`) か、ラックとそのチェーン。
+///
+/// JSON では `"none"` か `{"rack": 1, "chain": 2}`、CLI では `none` か `1.2` (`id:30.id:31`)。**書かないこと (いまいるチェーンのまま) と
+/// `none` は、違う頼み**: 書かないことは [`Option`] が表し、`null` はどちらとも読まずに断る ([`ChainPlace::given`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "\"none\" for outside the racks, or {\"rack\": <rack>, \"chain\": <chain>}"
+)]
+pub enum ChainPlace {
+    Outside(#[cfg_attr(feature = "ts", ts(type = "\"none\""))] Outside),
+    Within { rack: RackRef, chain: RackChainRef },
+}
+
+/// [`ChainPlace::Outside`] の書き方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outside {
+    #[serde(rename = "none")]
+    None,
+}
+
+impl ChainPlace {
+    /// ラックの外。
+    pub const OUTSIDE: Self = Self::Outside(Outside::None);
+
+    /// 書いてある値を読む。`null` は断る: 「書いていない」と同じに読むと、外へ出す頼みが、黙って別の頼みになる。
+    ///
+    /// # Errors
+    ///
+    /// 行き先として読めないとき。
+    pub fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(from).map(Some)
+    }
+}
+
+impl fmt::Display for ChainPlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Outside(Outside::None) => f.write_str("none"),
+            Self::Within { rack, chain } => write!(f, "{rack}.{chain}"),
+        }
+    }
+}
+
+impl FromStr for ChainPlace {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "none" {
+            return Ok(Self::OUTSIDE);
+        }
+        let forms = "a chain as <rack>.<chain> (1-based numbers or id:<n>), or none";
+        let wrong = || InvalidSelector::expected(forms, text);
+        let (rack, chain) = text.split_once('.').ok_or_else(wrong)?;
+        Ok(Self::Within {
+            rack: rack.parse().map_err(|_| wrong())?,
+            chain: chain.parse().map_err(|_| wrong())?,
+        })
+    }
+}
+
 /// デバイスのチェーンの持ち主: トラック (リターン・グループも) か、マスター。`T` は、トラックの指し方。
 ///
 /// デバイスのコマンドの `track` は、これで指す: マスターのための、もう 1 組のコマンドは要らない。JSON では `"master"` か、

@@ -50,6 +50,17 @@ test("command and an arrow move the focused device by one place", () => {
   expect(sent(nudgeDevice(at("ArrowDown", { owner: crush.id })))).toMatchObject([{ position: 4 }]);
 });
 
+// ラックの中か外かを、画面はまだ描かない。行き先を書かずに送れば、アプリが、いまのチェーンの外への移動を断る
+// (crates/aoto-core/tests/rack_places.rs の a_move_that_names_no_chain_never_crosses_the_edge_of_a_rack)。
+test("the arrows never say which chain a device goes to, so it cannot cross the edge of a rack", () => {
+  for (const key of ["ArrowUp", "ArrowDown"]) {
+    const [command, ...more] = sent(nudgeDevice(at(key, { owner: crush.id })));
+    expect(more).toEqual([]);
+    expect(command).toMatchObject({ type: "device_move" });
+    expect(command).not.toHaveProperty("chain");
+  }
+});
+
 test("without a focused dial or device nothing is sent", () => {
   expect(nudgeParam(false)(at("ArrowUp", { owner: gain.id }))).toEqual([]);
   expect(nudgeParam(false)(at("ArrowUp", { params: ["gain_db"] }))).toEqual([]);

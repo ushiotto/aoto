@@ -17,9 +17,9 @@ use crate::envelope::{
 use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, IdAllocator, LfoId,
-    LfoRef, MappingId, MappingRef, NoteId, NoteRef, RackChainId, RackChainRef, RackId, RackRef,
-    Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef,
+    IdAllocator, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, RackChainId, RackChainRef,
+    RackId, RackRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
@@ -27,7 +27,7 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::racks::{self, check_outside, check_racks, Rack, RackChain};
+use crate::racks::{self, check_outside, check_racks, Rack, RackChain, RackError, Room};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
 use crate::time::{Beats, Bpm, TimeSignature};
@@ -1440,6 +1440,23 @@ impl Project {
         Ok((own, index, at))
     }
 
+    /// `track` のラックのチェーン 1 本と、そこへ新しいデバイスを挿せる位置。
+    ///
+    /// # Errors
+    ///
+    /// 持ち主・ラック・チェーンのどれかがないとき。
+    pub fn room_in_rack(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+        chain: RackChainRef,
+    ) -> Result<Room, CommandError> {
+        let (own, index, at) = self.rack_chain_position(track, rack, chain)?;
+        let room = own.racks.get(index);
+        let room = room.and_then(|rack| racks::room(own.devices, rack, at));
+        room.ok_or(CommandError::NoSuchRackChain { track, rack, chain })
+    }
+
     /// ラック 1 つを `edit` で書き換える変更。デバイスの並びは変えない。
     fn rechain(
         &self,
@@ -1835,6 +1852,7 @@ impl Project {
                 track,
                 position,
                 kind,
+                chain: into,
             } => {
                 let chain = self.chain(*track)?;
                 places(chain.plays, chain.devices, kind.part())?;
@@ -1845,12 +1863,24 @@ impl Project {
                     return Err(ChainError::TooManyHistories.into());
                 }
                 check_place(chain.plays, chain.devices, *kind, *position)?;
-                check_outside(chain.devices, chain.racks, *position)?;
-                Ok(vec![Change::DeviceAdded {
+                let id = ids.allocate()?;
+                let after = match into {
+                    Some(ChainPlace::Within { rack, chain: lane }) => {
+                        let (_, rack, lane) = self.rack_chain_position(*track, *rack, *lane)?;
+                        let new = (id, None);
+                        racks::entered(chain.devices, chain.racks, new, (rack, lane), *position)?
+                    }
+                    Some(ChainPlace::Outside(_)) | None => {
+                        check_outside(chain.devices, chain.racks, *position)?;
+                        chain.racks.to_vec()
+                    }
+                };
+                let added = Change::DeviceAdded {
                     track: chain.place,
                     device: *position,
-                    value: Device::new(ids.allocate()?, *kind),
-                }])
+                    value: Device::new(id, *kind),
+                };
+                Ok([added].into_iter().chain(chain.rerack(after)).collect())
             }
             Command::DeviceRemove { track, device } => {
                 let (chain, _, value) = self.effect_position(*track, *device)?;
@@ -1861,15 +1891,35 @@ impl Project {
                 track,
                 device,
                 position,
+                chain: into,
             } => {
                 let (chain, index, moved) = self.effect_position(*track, *device)?;
                 let mut others = chain.devices.to_vec();
                 others.retain(|own| own.id != moved.id);
                 check_place(chain.plays, &others, moved.kind(), *position)?;
-                let racks = racks::moved(chain.devices, chain.racks, moved.id, *position)?;
-                if racks.is_none() {
-                    check_outside(&others, chain.racks, *position)?;
-                }
+                let racks = match into {
+                    Some(ChainPlace::Within { rack, chain: lane }) => {
+                        let (_, rack, lane) = self.rack_chain_position(*track, *rack, *lane)?;
+                        if moved.settings.key().is_some() {
+                            return Err(RackError::KeyedAlready { device: moved.id }.into());
+                        }
+                        let own = (moved.id, Some(index));
+                        let into = (rack, lane);
+                        Some(racks::entered(&others, chain.racks, own, into, *position)?)
+                    }
+                    Some(ChainPlace::Outside(_)) => {
+                        let after = racks::left(chain.racks, moved.id)?;
+                        check_outside(&others, &after, *position)?;
+                        Some(after)
+                    }
+                    None => {
+                        let after = racks::moved(chain.devices, chain.racks, moved.id, *position)?;
+                        if after.is_none() {
+                            check_outside(&others, chain.racks, *position)?;
+                        }
+                        after
+                    }
+                };
                 let mut changes = vec![Change::DeviceMoved {
                     track: chain.place,
                     from: index + 1,
