@@ -33,20 +33,22 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/check.sh ci fmt clippy types
 
-  # Rust のテスト。nextest が、テストを 1 つずつ順に組へ配る (バイナリの一覧は書かない)。
+  # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは nextest が、1 つずつ順に組へ配る。
   # 組の数を変えるときは、1/n から n/n まで全部を並べる (欠けると test-complete が落ちる)。
   test:
     strategy:
       # 1 つの組が落ちても、ほかの組を最後まで動かす (1 度の実行で、落ちるテストをすべて見せる)。
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/3, 2/3, 3/3]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          # 1 組めだけ、最適化なしでビルドする。混ぜると、先に保存した方しか残らない。
+          key: ${{ strategy.job-index == 0 && 'checked' || 'optimised' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
