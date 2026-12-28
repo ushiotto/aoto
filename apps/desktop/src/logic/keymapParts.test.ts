@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 import { OPERATIONS } from "./keymap";
-import { BROWSER_KEYS } from "./keymapBrowser";
 import { PART_KEYS, PARTS } from "./keymapParts";
 
 test("the keys of a part work in that part only", () => {
@@ -30,7 +29,10 @@ test("every operation that repeats is relative or local, never a file action", (
     "warp_marker_previous",
     "lfo_step",
     "lfo_step_fine",
-    ...BROWSER_KEYS.map(({ id }) => id),
+    "sound_next",
+    "sound_previous",
+    "sound_next_page",
+    "sound_previous_page",
     "param_step",
     "param_step_fine",
     "device_shift",

@@ -1,5 +1,6 @@
 import { useBrowsing } from "../hooks/useBrowsing";
 import { useFound } from "../hooks/useFound";
+import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
 import { FoundSound } from "./FoundSound";
@@ -9,13 +10,14 @@ import { SoundResults } from "./SoundResults";
 import { SearchInput } from "./TextFields";
 
 interface Props {
-  session: Pick<Session, "sounds" | "scan" | "cancelJob" | "imports" | "selected">;
+  session: Pick<Session, "sounds" | "scan" | "cancelJob" | "imports" | "selected" | "sound" | "audio">;
   view: View;
+  meters: MeterFeed;
   close: () => void;
 }
 
 /** 音を探す欄: 見るフォルダ、探す言葉、見つけた音、選んだ音。画面の右の、トラックの欄と同じところに出る。 */
-export function BrowserPanel({ session, view, close }: Props) {
+export function BrowserPanel({ session, view, meters, close }: Props) {
   const { sounds, scan, cancelJob } = session;
   const { root, target, add } = useBrowsing(sounds, close);
   const found = useFound(root, session, view);
@@ -34,7 +36,7 @@ export function BrowserPanel({ session, view, close }: Props) {
           <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />
         </div>
         <SoundResults sounds={sounds} scanning={scan !== null} found={found.list} />
-        {choice !== null && <FoundSound choice={choice} found={found} />}
+        {choice !== null && <FoundSound choice={choice} found={found} meters={meters} />}
       </div>
     </section>
   );

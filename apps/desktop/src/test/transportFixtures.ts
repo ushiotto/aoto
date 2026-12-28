@@ -95,5 +95,9 @@ export const monitoring = (state: MonitorState, numbers: Partial<Omit<Monitoring
   ...state,
 });
 
-/** 音声の状態のうち、いつもは何も言わないところ: 注意は無く、入力の音は聞くよう頼まれていない。 */
-export const CALM = { warnings: [], monitoring: monitoring({ state: "off" }) };
+/** 音声の状態のうち、いつもは何も言わないところ: 注意は無く、入力の音も試し聞きも、頼まれていない。 */
+export const CALM = {
+  warnings: [],
+  monitoring: monitoring({ state: "off" }),
+  preview: { settings: { level_db: -12, on_choosing: false }, sound: null },
+};

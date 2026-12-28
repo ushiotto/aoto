@@ -9,7 +9,7 @@
 //! # 決まり
 //!
 //! - **利用者のフォルダは、読むだけ。** 調べるときに触るのは `source` の `Source` だけで、書く・名前を変える・消す口を持たない。
-//!   見つけた音 1 つを開く (取り込む・波形の絵を作る) のは [`crate::assets`] の、しるしを比べてから読むだけの口。
+//!   見つけた音 1 つを開く (取り込む・波形の絵を作る・試しに聞く) のは [`crate::assets`] の、しるしを比べてから読むだけの口。
 //! - **勝手に調べない。** 調べるのは、頼まれたときだけ ([`SoundHome::scan`])。探すとき・並べるときは、索引と設定しか読まないので、
 //!   答えないボリュームで止まらない。
 //! - **索引は、いつも 1 回の調べ終えた結果。** 途中でやめた・壊れたときは、前のものが残る。読めない索引は、ないのと同じ
@@ -23,6 +23,7 @@
 //! iCloud にあって手元にないもの (開くと、取り寄せが始まって待つ)、中にある別のボリューム、aoto が中身から名前を付けた音
 //! (`<SHA-256>.wav`)、読めないもの。読めなくなった根のフォルダ (外したディスクなど) の音は、前の索引のものを残して、そう言う。
 
+mod hear;
 mod index;
 mod outlines;
 mod search;
@@ -45,6 +46,7 @@ use crate::{Disk, FileError, Files, Progress};
 use index::Root;
 use source::Source;
 
+pub use hear::{hear, Listener};
 pub use index::{IndexState, Problem};
 pub use outlines::Outline;
 pub(crate) use search::folded;

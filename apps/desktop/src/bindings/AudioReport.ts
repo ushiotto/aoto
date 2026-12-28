@@ -13,7 +13,11 @@ export type AudioReport = {
 /**
  * `audio_set` が、どうなったか。ほかの依頼への答えには無い。
  */
-outcome?: AudioOutcome, status: AudioStatus, 
+outcome?: AudioOutcome, 
+/**
+ * `sound_play` への答えにだけ入る: 起動中のアプリが、これから出力で鳴らす。
+ */
+audible?: boolean, status: AudioStatus, 
 /**
  * 出力デバイスの一覧。`audio_devices` への答えにだけ入る。
  */
