@@ -636,23 +636,32 @@ impl Unit {
 
     /// ここまでは無音だった (余韻が終わった): 前に聞き逃した音 ([`Self::miss`]) は、もう読まれない。
     fn follow_silence(&mut self) {
-        if let Self::Chorus(chorus) = self {
-            chorus.follow_silence();
+        match self {
+            Self::Chorus(chorus) => chorus.follow_silence(),
+            Self::Delay(delay) => delay.entrance().open(),
+            Self::Reverb(reverb) => reverb.entrance().open(),
+            _ => {}
         }
     }
 
     /// 音が、このデバイスを通らずに過ぎていく (バイパスしきっている)。
     fn miss(&mut self) {
-        if let Self::Chorus(chorus) = self {
-            chorus.shut();
+        match self {
+            Self::Chorus(chorus) => chorus.shut(),
+            Self::Delay(delay) => delay.entrance().open(),
+            Self::Reverb(reverb) => reverb.entrance().open(),
+            _ => {}
         }
     }
 
-    /// 新しい並びが聞こえ始めるまでの `frames` フレームのあいだ、道の線が溜まっていく途中で、来る音の時刻が飛ぶことがある
-    /// ([`layout`])。その音は、声で聞かせない。
+    /// 鳴っている途中に挿した。並びが聞こえ始めるまでの `frames` フレームのあいだは、動かしたデバイスや道の線に残っている音が
+    /// 出きる途中で、来る音の時刻が飛ぶことがある。覚えるデバイスは、その音を、あとから聞かせない。
     fn miss_for(&mut self, frames: u32) {
-        if let Self::Chorus(chorus) = self {
-            chorus.miss_for(frames);
+        match self {
+            Self::Chorus(chorus) => chorus.miss_for(frames),
+            Self::Delay(delay) => delay.entrance().close_for(frames),
+            Self::Reverb(reverb) => reverb.entrance().close_for(frames),
+            _ => {}
         }
     }
 
@@ -961,15 +970,15 @@ impl Unit {
             }
             Self::Saturator(saturator) => saturator.settle(),
             Self::Chorus(chorus) => chorus.rest(frames),
+            Self::Delay(delay) => delay.entrance().rest(frames),
+            Self::Reverb(reverb) => reverb.entrance().rest(frames),
             // 時計を持たない。
             Self::Idle
             | Self::Drive(_)
             | Self::Crush { .. }
             | Self::Filter { .. }
             | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Delay(_)
-            | Self::Reverb(_) => {}
+            | Self::Eq(_) => {}
         }
     }
 
@@ -1386,6 +1395,7 @@ impl DeviceSlot {
         // 前のデバイスを通ってきた音が、もう鳴っている。
         self.heard = heard;
         self.unit.miss();
+        self.unit.miss_for(0);
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -2357,7 +2367,7 @@ impl Chain {
                 let twin = last.slots.iter().find(|twin| slot.is_of(twin));
                 if let Some(twin) = twin.filter(|twin| !twin.is_shut()) {
                     slot.unit.join(&twin.unit, late, SWITCH.frames(self.rate));
-                } else if joint == Joint::Reshape && !slot.resting {
+                } else if !slot.resting && (twin.is_none() || joint == Joint::Reshape) {
                     slot.unit.miss_for(late);
                 }
             }
@@ -2365,7 +2375,7 @@ impl Chain {
     }
 
     /// いまの並びが、つなぎ始めるのを待っているあいだに、デバイスを挿したか、遅れが延びた。動かす前の音の残りが、そのぶん
-    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待つ。延びたり縮んだりし続けても、延ばすのは、合わせて
+    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待ち、挿したものは、並びが聞こえ始めてから覚える。延びたり縮んだりし続けても、延ばすのは、合わせて
     /// 履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまで: 動かした並びが、いつまでも聞こえないことはない。
     fn postpone(&mut self, old: &Self) {
         let Some(last) = self.layers.last_mut().filter(|last| last.wait > 0) else {
@@ -2382,6 +2392,11 @@ impl Chain {
             last.wait += longer;
             for slot in &mut self.slots {
                 slot.unit.hold(last.wait);
+            }
+        }
+        for slot in &mut self.slots {
+            if !slot.resting && !old.slots.iter().any(|old| slot.is_of(old)) {
+                slot.unit.miss_for(last.wait);
             }
         }
     }

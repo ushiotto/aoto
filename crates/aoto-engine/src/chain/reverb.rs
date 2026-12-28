@@ -28,7 +28,7 @@
 use aoto_core::{ParamId, ReverbSettings, SampleRate, MAX_PRE_DELAY_MS};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
-use super::history::{Glide, History, Tanks};
+use super::history::{Entrance, Glide, History, Tanks};
 use super::{finite, peak, settled, DevicePlan, Frame};
 
 /// 遅延線の数。
@@ -185,6 +185,7 @@ pub(super) struct Reverb {
     /// 拡散の係数 ([`DIFFUSION`] まで)。
     diffusion: f64,
     lines: History<LINES>,
+    entrance: Entrance,
     /// 線 16 本の長さと、最後に間の長さ + 1。
     taps: Glide<TAPS>,
     /// `taps.from` と `taps.to` の係数。
@@ -220,6 +221,7 @@ impl Reverb {
             diffusers,
             diffusion: DIFFUSION,
             lines: History::new(tanks, (plan, 2), lines, sample_rate),
+            entrance: Entrance::new(sample_rate),
             taps: Glide::new(),
             from: Lines::IDLE,
             to: Lines::IDLE,
@@ -326,6 +328,7 @@ impl Reverb {
             diffusers,
             diffusion,
             lines,
+            entrance,
             taps,
             from,
             to,
@@ -342,6 +345,7 @@ impl Reverb {
         before.continue_from(&old.before);
         diffused.continue_from(&old.diffused);
         lines.continue_from(&old.lines);
+        *entrance = old.entrance;
         taps.clone_from(&old.taps);
         from.clone_from(&old.from);
         to.clone_from(&old.to);
@@ -370,6 +374,11 @@ impl Reverb {
         self.before.hold(frames);
         self.diffused.hold(frames);
         self.lines.hold(frames);
+        self.entrance.hold(frames);
+    }
+
+    pub(super) const fn entrance(&mut self) -> &mut Entrance {
+        &mut self.entrance
     }
 
     pub(super) fn gliding(&self) -> bool {
@@ -497,13 +506,15 @@ impl Reverb {
         for frame in buf {
             *frame = finite(*frame);
             if peak(frame) <= 0.0 && self.is_at_rest() && !self.lines.is_paired() {
+                self.entrance.rest(1);
                 continue;
             }
             let (share, begins) = self.taps.advance();
             if begins {
                 self.shape_lines();
             }
-            let entered = self.enter(*frame, share);
+            let entered = self.entrance.admit(*frame);
+            let entered = self.enter(entered, share);
             let mut lines = self.read_lines(&self.taps.from);
             let blended;
             let coefficients = if share > 0.0 {
