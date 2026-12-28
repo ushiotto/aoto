@@ -249,6 +249,16 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         json["note"] = by_id(note.id.get());
         replaced += 1;
     }
+    // まとめて直すノートの並び。1 つでもいまの状態にある番号なら、書き換えたことになる。
+    if let Some(notes) = json["notes"].as_array_mut() {
+        let own = |value: &Value| Some(clip?.notes().get(number(value)?.checked_sub(1)?)?.id.get());
+        for value in notes {
+            if let Some(id) = own(value) {
+                *value = by_id(id);
+                replaced += 1;
+            }
+        }
+    }
     if let Some(index) = scene_index {
         json["scene"] = match clip {
             Some(clip) if clip_ids && addresses_a_slot => json!({ "clip": clip.id.get() }),
@@ -364,7 +374,14 @@ proptest! {
             // クリップを移したときだけ、そのクリップ 1 つと中のノートの、トラックが変わる (ノートは、同じクリップの中に残る)。
             let moving = matches!(c, Command::ClipMove { .. } | Command::ArrangeMove { .. });
             let mut moved = BTreeSet::new();
-            let mut changed = 0;
+            // まとめて直すコマンドが変えるのは、1 つのクリップの中の、いくつかのノート。
+            let several = matches!(
+                c,
+                Command::NotesMove { .. }
+                    | Command::NotesStretch { .. }
+                    | Command::NotesVelocity { .. }
+            );
+            let mut changed = BTreeSet::new();
             for (id, was) in &before {
                 let Some(now) = after.get(id) else { continue };
                 prop_assert_eq!((was.kind, was.clip), (now.kind, now.clip), "{:?}: id {}", c, id);
@@ -372,12 +389,15 @@ proptest! {
                     prop_assert!(moving, "{:?}: id {}", c, id);
                     moved.insert(was.clip.unwrap_or(*id));
                 }
-                changed += usize::from(was.own != now.own);
+                if was.own != now.own {
+                    prop_assert!(!several || was.kind == "note", "{:?}: id {}", c, id);
+                    changed.insert(if several { was.clip } else { Some(*id) });
+                }
             }
             prop_assert!(moved.len() <= 1, "{c:?} が {moved:?} を移しました");
             // リターンを消すと、そこへのセンドも、どのトラックからも消える。
             if !matches!(c, Command::TrackRemove { .. }) {
-                prop_assert!(changed <= 1, "{c:?} が {changed} 個の中身を変えました");
+                prop_assert!(changed.len() <= 1, "{c:?} が {changed:?} の中身を変えました");
             }
 
             // 消すコマンドは、指したものとその中身だけを消す。
@@ -451,7 +471,7 @@ proptest! {
                         prop_assert!(songs.contains(&clip) && gone.contains(&clip), "{:?}: {}", c, id);
                     }
                 }
-                Command::ClipSetLength { .. } | Command::NotesClear { .. } => {
+                Command::ClipSetLength { .. } | Command::NotesClear { .. } | Command::NotesRemove { .. } => {
                     prop_assert!(gone.iter().all(|id| before[id].kind == "note"), "{:?}", c);
                 }
                 _ => prop_assert!(gone.is_empty(), "{c:?} が {gone:?} を消しました"),
@@ -689,6 +709,14 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                     }
                 }
             }
+            let notes = json["notes"].as_array();
+            if notes.is_some_and(|notes| notes.iter().any(|own| own.get("id").is_some())) {
+                kinds.insert((
+                    json["type"].as_str().expect("type").to_owned(),
+                    "notes",
+                    "id",
+                ));
+            }
             if !matches!(same, Command::MappingAdd { .. }) {
                 for (field, nested) in [("target.device", "device"), ("target.to", "to")] {
                     if json["target"][nested].get("id").is_some() {
@@ -702,7 +730,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 69 個のコマンドが track を、37 個が scene を、3 個が to_track を、2 個が to_scene を、4 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
+    // 73 個のコマンドが track を、41 個が scene を、3 個が to_track を、2 個が to_scene を、4 個が placement を、4 個が note を、4 個が notes を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 38 個。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -715,7 +743,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("track", "id"),
             count("scene", "id"),
             count("scene", "clip"),
-            count("note", "id"),
+            (count("note", "id"), count("notes", "id")),
             count("device", "id"),
             count("to", "id"),
             count("group", "id"),
@@ -729,7 +757,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             ),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (69, 37, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 4), 14),
+        (73, 41, 38, (4, 4), 5, 3, 1, 1, 3, 3, (2, 7, 4), 14),
         "{kinds:?}"
     );
 }

@@ -12,9 +12,9 @@ use crate::{
     Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget,
     EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
     LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef,
-    MappingId, MappingRef, MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue, PlacementRef,
-    PointShape, Range, Ref, ResumeScope, SceneId, SceneRef, SongPosition, TrackId, TrackRef,
-    WarpScale, LEGACY_CHAIN,
+    MappingId, MappingRef, MixParam, Monitor, NoteId, NoteRef, NotesRef, ParamId, ParamValue,
+    PlacementRef, PointShape, Range, Ref, ResumeScope, SceneId, SceneRef, SongPosition, TrackId,
+    TrackRef, WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -273,6 +273,45 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => warping().boxed(),
         2 => lfos().boxed(),
         2 => arrangement().boxed(),
+        2 => several_notes().boxed(),
+    ]
+}
+
+/// ノートの差に書く拍: 格子の上のもの、端数のあるもの、0 と -0.0。
+fn note_shift() -> impl Strategy<Value = f64> {
+    prop_oneof![
+        4 => (-16i8..17).prop_map(|step| f64::from(step) / 8.0),
+        2 => -2.0f64..2.0,
+        1 => prop::sample::select(vec![0.0, -0.0, 1.0 / 3.0]),
+    ]
+}
+
+/// いくつものノートの指し方: すべてか、番号と ID の混ざった並び。空の並び、2 度書いたもの、ないものも出る。
+pub fn notes() -> impl Strategy<Value = NotesRef> {
+    prop_oneof![
+        2 => Just(NotesRef::All),
+        4 => prop::collection::vec((1usize..5).prop_map(Ref::Position), 0..3).prop_map(NotesRef::These),
+        1 => prop::collection::vec(note(), 0..4).prop_map(NotesRef::These),
+    ]
+}
+
+/// 1 つのクリップの、いくつものノートをまとめて直す編集。宛先は、デモの、ノートのあるクリップに当たりやすくしてある。
+pub fn several_notes() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![4 => (1usize..7).prop_map(Ref::Position), 1 => track()].boxed();
+    let at = || {
+        let row = (1usize..4).prop_map(|scene| ClipRef::Scene(Ref::Position(scene)));
+        prop_oneof![4 => row, 1 => clip()].boxed()
+    };
+    let which = || (on(), at(), notes());
+    prop_oneof![
+        3 => (which(), note_shift(), -14i16..15).prop_map(|((track, scene, notes), beats, pitch)| {
+            Command::NotesMove { track, scene, notes, beats, pitch }
+        }),
+        2 => (which(), note_shift())
+            .prop_map(|((track, scene, notes), beats)| Command::NotesStretch { track, scene, notes, beats }),
+        2 => (which(), -40i16..40)
+            .prop_map(|((track, scene, notes), by)| Command::NotesVelocity { track, scene, notes, by }),
+        1 => which().prop_map(|(track, scene, notes)| Command::NotesRemove { track, scene, notes }),
     ]
 }
 

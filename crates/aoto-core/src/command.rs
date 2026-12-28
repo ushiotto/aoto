@@ -13,6 +13,7 @@ use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
+use crate::notes::NotesRef;
 use crate::overrides::ResumeScope;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
@@ -504,6 +505,43 @@ commands! {
         },
         /// クリップのノートをすべて消す
         NotesClear { track: TrackRef, scene: ClipRef },
+        /// いくつものノートを、同じだけ動かす。notes は番号か id:<n> をコンマで並べたもの、または all。1 つでもクリップの外か 0-127 の外に出るなら、
+        /// 全体を断る (端で止めると、ノートどうしの間隔が変わる)。例: `notes-move 1 2 1,3,id:17 --beats 0.5 --pitch -12`
+        NotesMove {
+            track: TrackRef,
+            scene: ClipRef,
+            notes: NotesRef,
+            /// 始まりの差 (拍)
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0.0))]
+            beats: f64,
+            /// 高さの差 (半音)
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0))]
+            pitch: i16,
+        },
+        /// いくつものノートの長さを、同じ拍数だけ変える。1 つでも 0 以下になるなら、全体を断る
+        NotesStretch {
+            track: TrackRef,
+            scene: ClipRef,
+            notes: NotesRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            beats: f64,
+        },
+        /// いくつものノートの強さを、同じだけ変える。1 つでも 1-127 の外に出るなら、全体を断る
+        NotesVelocity {
+            track: TrackRef,
+            scene: ClipRef,
+            notes: NotesRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            by: i16,
+        },
+        /// いくつものノートを消す
+        NotesRemove {
+            track: TrackRef,
+            scene: ClipRef,
+            notes: NotesRef,
+        },
     }
     Launching {
         /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
@@ -865,6 +903,10 @@ impl Command {
             | Self::NoteSetLength { .. }
             | Self::NoteSetVelocity { .. }
             | Self::NotesClear { .. }
+            | Self::NotesMove { .. }
+            | Self::NotesStretch { .. }
+            | Self::NotesVelocity { .. }
+            | Self::NotesRemove { .. }
             | Self::TempoSet { .. }
             | Self::AssetAdd { .. }
             | Self::AssetRemove { .. }
@@ -986,6 +1028,15 @@ pub enum CommandError {
     TooManyParts { found: usize },
     #[error("note {0} does not exist")]
     NoSuchNote(NoteRef),
+    /// まとめて直すノートを、1 つも書いていない。何も変えていない。
+    #[error("no notes were named: name at least one")]
+    NoNotesNamed,
+    /// `all` と書いたが、クリップにノートがない。何も変えていない。
+    #[error("the clip at track {track} / scene {scene} has no notes, so there is nothing to edit")]
+    NothingToEdit { track: TrackRef, scene: ClipRef },
+    /// 同じノートを 2 度書いた (番号と ID で 1 度ずつでも)。何も変えていない。
+    #[error("note {0} is named more than once")]
+    NoteNamedTwice(NoteRef),
     #[error("slot track {track} / scene {scene} is empty")]
     EmptySlot { track: TrackRef, scene: ClipRef },
     #[error("{} has no device {device}", .track.named())]
