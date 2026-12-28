@@ -321,10 +321,20 @@ pub enum Build {
     /// テンポを 120 と 180 BPM のあいだで行き来する。ノートの長さは 0.00005 拍で、120 BPM では 1 フレームより長く、
     /// 180 BPM では短い。索引の分かれ方が変わるが、分かれ方ごとの控えがあるので、行き来するだけなら作り直さない。
     TempoAlternating,
+    /// 音量を動かす: 上限の数 (4,096) の配置が、1 本のトラックに並ぶ曲。
+    SongOnOneTrack,
+    /// 同じく、上限の数のトラックに分けて並ぶ曲。
+    SongOnAllTracks,
 }
 
 impl Build {
-    pub const ALL: [Self; 3] = [Self::Fresh, Self::GainEdit, Self::TempoAlternating];
+    pub const ALL: [Self; 5] = [
+        Self::Fresh,
+        Self::GainEdit,
+        Self::TempoAlternating,
+        Self::SongOnOneTrack,
+        Self::SongOnAllTracks,
+    ];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -332,13 +342,17 @@ impl Build {
             Self::Fresh => "plan_scattered_fresh",
             Self::GainEdit => "plan_scattered_gain_edit",
             Self::TempoAlternating => "plan_tempo_alternating",
+            Self::SongOnOneTrack => "plan_song_on_one_track",
+            Self::SongOnAllTracks => "plan_song_on_all_tracks",
         }
     }
 
-    const fn note_length(self) -> f64 {
+    fn session(self) -> Result<Session, BuildError> {
         match self {
-            Self::Fresh | Self::GainEdit => 0.000_8,
-            Self::TempoAlternating => 0.000_05,
+            Self::Fresh | Self::GainEdit => projects::all_notes_scattered(0.000_8),
+            Self::TempoAlternating => projects::all_notes_scattered(0.000_05),
+            Self::SongOnOneTrack => projects::a_full_song(1),
+            Self::SongOnAllTracks => projects::a_full_song(MAX_TRACKS),
         }
     }
 
@@ -347,7 +361,7 @@ impl Build {
         let odd = round % 2 == 1;
         match self {
             Self::Fresh => None,
-            Self::GainEdit => Some(Command::tune(
+            Self::GainEdit | Self::SongOnOneTrack | Self::SongOnAllTracks => Some(Command::tune(
                 1,
                 ParamId::GainDb,
                 if odd { -48.0 } else { -47.0 },
@@ -364,7 +378,7 @@ impl Build {
 pub struct BuildReport {
     pub name: String,
     pub tracks: usize,
-    /// 鳴っているクリップのノート数の合計。
+    /// 鳴っているクリップと、曲の配置の、ノート数の合計。
     pub notes: usize,
     /// 測った回数。
     pub runs: usize,
@@ -391,7 +405,7 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
         Mode::Full => 21,
         Mode::Smoke => 2,
     };
-    let mut session = projects::all_notes_scattered(build.note_length())?;
+    let mut session = build.session()?;
     let mut planner = Planner::new(SAMPLE_RATE);
     // 編集のあとで作る例は、前の計画がある状態から測る。
     let plan = |planner: &mut Planner, session: &Session| {
@@ -425,7 +439,9 @@ pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError
         .tracks
         .iter()
         .filter_map(|track| session.runtime().playing_clip(track));
-    let notes = playing.map(|clip| clip.notes().len()).sum();
+    let placed = project.tracks.iter().flat_map(|track| &track.song);
+    let clips = playing.chain(placed.map(|own| &own.clip));
+    let notes = clips.map(|clip| clip.notes().len()).sum();
     let run = summarize(&mut times);
     Ok(BuildReport {
         name: build.name().to_owned(),
@@ -1378,18 +1394,22 @@ mod tests {
             [
                 "plan_scattered_fresh",
                 "plan_scattered_gain_edit",
-                "plan_tempo_alternating"
+                "plan_tempo_alternating",
+                "plan_song_on_one_track",
+                "plan_song_on_all_tracks"
             ]
         );
         for build in Build::ALL {
             let report = measure_build(build, Mode::Smoke).expect("measure");
             assert_eq!(
                 (report.tracks, report.notes, report.runs),
-                (
-                    aoto_core::MAX_TRACKS,
-                    aoto_core::MAX_TRACKS * aoto_core::MAX_NOTES_PER_CLIP,
-                    2
-                ),
+                match build {
+                    Build::Fresh | Build::GainEdit | Build::TempoAlternating => {
+                        (MAX_TRACKS, MAX_TRACKS * aoto_core::MAX_NOTES_PER_CLIP, 2)
+                    }
+                    Build::SongOnOneTrack => (1, aoto_core::MAX_PLACEMENTS * 64, 2),
+                    Build::SongOnAllTracks => (MAX_TRACKS, aoto_core::MAX_PLACEMENTS * 64, 2),
+                },
                 "{}",
                 report.name
             );
@@ -1397,8 +1417,7 @@ mod tests {
         }
 
         // テンポの行き来は、索引の分かれ方を変える (120 BPM では長いノート、180 BPM では短いノート)。
-        let mut session =
-            projects::all_notes_scattered(Build::TempoAlternating.note_length()).expect("build");
+        let mut session = Build::TempoAlternating.session().expect("build");
         let mut planner = Planner::new(SAMPLE_RATE);
         let mut plan = |session: &Session| {
             planner
