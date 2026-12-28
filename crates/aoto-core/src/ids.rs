@@ -267,6 +267,10 @@ pub type AssetRef = Ref<AssetId>;
 pub type MappingRef = Ref<MappingId>;
 /// LFO の指し方 (トラックの中で)。
 pub type LfoRef = Ref<LfoId>;
+/// ラックの指し方 (持ち主のチェーンの中で。番号は、チェーンの前から)。
+pub type RackRef = Ref<RackId>;
+/// ラックのチェーンの指し方 (ラックの中で)。
+pub type RackChainRef = Ref<RackChainId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
 

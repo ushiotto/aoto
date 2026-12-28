@@ -18,7 +18,8 @@ use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, IdAllocator, LfoId,
-    LfoRef, MappingId, MappingRef, NoteId, NoteRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    LfoRef, MappingId, MappingRef, NoteId, NoteRef, RackChainId, RackChainRef, RackId, RackRef,
+    Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
@@ -26,7 +27,7 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::racks::{self, check_outside, check_racks, Rack};
+use crate::racks::{self, check_outside, check_racks, Rack, RackChain};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
 use crate::time::{Beats, Bpm, TimeSignature};
@@ -1413,6 +1414,93 @@ impl Project {
         Ok((chain, index, found))
     }
 
+    /// `host` のチェーンと、その中のラックの位置 (0 始まり)。
+    fn rack_position(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+    ) -> Result<(Chain<'_>, usize), CommandError> {
+        let chain = self.chain(track)?;
+        let missing = CommandError::NoSuchRack { track, rack };
+        let index = position_of(chain.racks, rack).ok_or(missing)?;
+        Ok((chain, index))
+    }
+
+    /// [`rack_position`](Self::rack_position) と、ラックの中のチェーンの位置 (0 始まり)。
+    fn rack_chain_position(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+        chain: RackChainRef,
+    ) -> Result<(Chain<'_>, usize, usize), CommandError> {
+        let (own, index) = self.rack_position(track, rack)?;
+        let chains = own.racks.get(index).map(|own| own.chains.as_slice());
+        let at = position_of(chains.unwrap_or_default(), chain);
+        let at = at.ok_or(CommandError::NoSuchRackChain { track, rack, chain })?;
+        Ok((own, index, at))
+    }
+
+    /// ラック 1 つを `edit` で書き換える変更。デバイスの並びは変えない。
+    fn rechain(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+        edit: impl FnOnce(&mut Rack) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (chain, index) = self.rack_position(track, rack)?;
+        let mut after = chain.racks.to_vec();
+        after.get_mut(index).map_or(Ok(()), edit)?;
+        check_racks(chain.devices, &after)?;
+        Ok(vec![Change::Racks {
+            track_id: chain.id,
+            before: chain.racks.to_vec(),
+            after,
+        }])
+    }
+
+    /// ラックのチェーン 1 本の、名前・音量・ミュートを `edit` で書き換える変更。
+    fn remix(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+        chain: RackChainRef,
+        edit: impl FnOnce(&mut RackChain),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, _, at) = self.rack_chain_position(track, rack, chain)?;
+        self.rechain(track, rack, |own| {
+            own.chains.get_mut(at).map(edit);
+            Ok(())
+        })
+    }
+
+    /// `chain` から、デバイス `gone` (チェーンの順) を抜き、ラックの表を `after` にする変更。抜けるデバイスを指していた MIDI の割り当て・
+    /// エンベロープ・LFO の先も、同じ段で外す。
+    fn emptied(&self, chain: &Chain<'_>, gone: &[DeviceId], after: Vec<Rack>) -> Vec<Change> {
+        let mut changes = self.unmapped(
+            |mapped| matches!(mapped, MapTarget::DeviceParam { device, .. } if gone.contains(device)),
+        );
+        if let Host::Track(track_id) = chain.id {
+            changes.extend(self.unautomated(
+                track_id,
+                |target| matches!(target, Automated::DeviceParam { device, .. } if gone.contains(&device)),
+            ));
+        }
+        let found = (1..).zip(chain.devices);
+        let found = found.filter(|(_, own)| gone.contains(&own.id));
+        // 1 つ抜くたびに、うしろの番号は 1 つ減る。
+        changes.extend(
+            found
+                .zip(0..)
+                .map(|((device, own), out)| Change::DeviceRemoved {
+                    track: chain.place,
+                    device: device - out,
+                    value: *own,
+                }),
+        );
+        changes.extend(chain.rerack(after));
+        changes
+    }
+
     /// ストリップの切り替え 1 つを `after` にする変更。
     fn switch(
         &self,
@@ -1765,22 +1853,9 @@ impl Project {
                 }])
             }
             Command::DeviceRemove { track, device } => {
-                let (chain, index, value) = self.effect_position(*track, *device)?;
-                let mut changes = self.unmapped(|mapped| {
-                    matches!(mapped, MapTarget::DeviceParam { device, .. } if *device == value.id)
-                });
-                if let Host::Track(track_id) = chain.id {
-                    changes.extend(self.unautomated(track_id, |target| {
-                        matches!(target, Automated::DeviceParam { device, .. } if device == value.id)
-                    }));
-                }
-                changes.push(Change::DeviceRemoved {
-                    track: chain.place,
-                    device: index + 1,
-                    value: *value,
-                });
-                changes.extend(chain.rerack(racks::without(chain.racks, value.id)));
-                Ok(changes)
+                let (chain, _, value) = self.effect_position(*track, *device)?;
+                let after = racks::without(chain.racks, value.id);
+                Ok(self.emptied(&chain, &[value.id], after))
             }
             Command::DeviceMove {
                 track,
@@ -2505,6 +2580,72 @@ impl Project {
                 let length = length.map(beats_in_the_song).transpose()?;
                 self.arrange_scene(scene, (self.beats_of(*start)?, length), *rests, ids)
             }
+            Command::RackGroup { track, first, last } => {
+                let (chain, first, _) = self.device_position(*track, *first)?;
+                let (_, last, _) = self.device_position(*track, *last)?;
+                let after = racks::grouped(chain.devices, chain.racks, (first, last), ids)?;
+                Ok(chain.rerack(after).into_iter().collect())
+            }
+            Command::RackUngroup { track, rack } => {
+                let (chain, index) = self.rack_position(*track, *rack)?;
+                let mut after = chain.racks.to_vec();
+                racks::check_loose(&after.remove(index))?;
+                Ok(chain.rerack(after).into_iter().collect())
+            }
+            Command::RackRemove { track, rack } => {
+                let (chain, index) = self.rack_position(*track, *rack)?;
+                let mut after = chain.racks.to_vec();
+                let gone: Vec<DeviceId> = after.remove(index).devices().collect();
+                Ok(self.emptied(&chain, &gone, after))
+            }
+            Command::RackChainAdd { track, rack, name } => {
+                self.rechain(*track, *rack, |own| {
+                    own.chains.push(RackChain {
+                        id: ids.allocate()?,
+                        name: name.clone().unwrap_or_default(),
+                        gain_db: 0.0,
+                        // 空のチェーンは、入った音をそのまま出す。開いて足すと、元の音が重なる。
+                        muted: true,
+                        devices: Vec::new(),
+                    });
+                    Ok(())
+                })
+            }
+            Command::RackChainRemove { track, rack, chain } => {
+                let (own, index, at) = self.rack_chain_position(*track, *rack, *chain)?;
+                let mut after = own.racks.to_vec();
+                let Some(within) = after.get_mut(index) else {
+                    return Ok(Vec::new());
+                };
+                let gone = within.chains.get(at).cloned();
+                let Some(gone) = gone else {
+                    return Ok(Vec::new());
+                };
+                racks::check_spare(within, &gone)?;
+                within.chains.remove(at);
+                Ok(self.emptied(&own, &gone.devices, after))
+            }
+            Command::RackChainRename {
+                track,
+                rack,
+                chain,
+                name,
+            } => self.remix(*track, *rack, *chain, |own| own.name.clone_from(name)),
+            Command::RackChainSetGain {
+                track,
+                rack,
+                chain,
+                gain_db,
+            } => self.remix(*track, *rack, *chain, |own| {
+                // -0.0 は 0.0 にする (`crate::ParamDescriptor::canonical` と同じ理由)。
+                own.gain_db = gain_db + 0.0;
+            }),
+            Command::RackChainSetMute {
+                track,
+                rack,
+                chain,
+                muted,
+            } => self.remix(*track, *rack, *chain, |own| own.muted = *muted),
             Command::LfoAdd { track, shape, rate } => {
                 let own = self.track(*track)?;
                 let found = own.lfos.len() + 1;
@@ -2854,6 +2995,20 @@ impl Entity for Asset {
 impl Entity for Mapping {
     type Id = MappingId;
     fn id(&self) -> MappingId {
+        self.id
+    }
+}
+
+impl Entity for Rack {
+    type Id = RackId;
+    fn id(&self) -> RackId {
+        self.id
+    }
+}
+
+impl Entity for RackChain {
+    type Id = RackChainId;
+    fn id(&self) -> RackChainId {
         self.id
     }
 }

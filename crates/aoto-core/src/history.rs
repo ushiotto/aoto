@@ -78,7 +78,7 @@ use crate::project::{
     check_clip, check_clip_length, check_devices, check_follows, check_note, check_note_count,
     check_tempo, check_track_count, Clip, ClipContent, Note, Project, SameBits, Scene, Track,
 };
-use crate::racks::{check_racks, Rack, RackChain};
+use crate::racks::{self, check_racks, Rack, RackChain};
 use crate::routing::{TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, put_song, ClipAt, Placement};
 use crate::transport::TransportSettings;
@@ -1602,6 +1602,11 @@ impl Change {
                 Some(bit(!before.same_bits(after), 0))
             }
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
+            // 続けて動かすのは、チェーン 1 本の音量だけ。どのチェーンかは、[`Change::followed_by`] が比べる。
+            Self::Racks { before, after, .. } => {
+                let moved = racks::gain_moved(before, after).is_some();
+                (moved || before == after).then(|| bit(moved, 0))
+            }
             Self::Output { before, after, .. } | Self::Key { before, after, .. } => {
                 Some(bit(before != after, 0))
             }
@@ -1645,8 +1650,6 @@ impl Change {
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
-            // 表のどこが変わったかは、分けていない。続けて動かす値 (チェーンの音量) のコマンドを足すときに、分ける。
-            | Self::Racks { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
@@ -1933,6 +1936,30 @@ impl Change {
                 before: before.clone(),
                 after: newer.clone(),
             }),
+            (
+                Self::Racks {
+                    track_id,
+                    before,
+                    after,
+                },
+                Self::Racks {
+                    track_id: same_host,
+                    before: joint,
+                    after: newer,
+                },
+            ) if track_id == same_host
+                && after == joint
+                // どちらかが何も変えていない (動かして、はじめの値を通ったところも) なら、違うチェーンのものと混ざらない。
+                && (before == after
+                    || joint == newer
+                    || racks::gain_moved(before, after) == racks::gain_moved(joint, newer)) =>
+            {
+                Some(Self::Racks {
+                    track_id: *track_id,
+                    before: before.clone(),
+                    after: newer.clone(),
+                })
+            }
             (
                 Self::MasterVolume { before, after },
                 Self::MasterVolume {

@@ -44,8 +44,8 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
-  // 曲の配置と、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
-  if ("placement" in command || "notes" in command) return true;
+  // 曲の配置、ラック、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
+  if ("placement" in command || "notes" in command || "rack" in command || "first" in command) return true;
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":
@@ -109,7 +109,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "mapping_set_range":
     case "mapping_remove":
       return mappingThere(command, between);
-    // 何も指さない操作。asset_* と arrange_* の Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* と arrange_* と rack_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
