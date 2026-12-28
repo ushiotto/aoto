@@ -5,6 +5,8 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use serde_json::{from_value, json, Value};
 
 use super::*;
+use crate::command::Route;
+use crate::ids::IdAllocator;
 use crate::{strategies, Command, Session};
 
 fn command(value: Value) -> Command {
@@ -39,7 +41,7 @@ fn cc(number: u8) -> Value {
 /// すべてが揃った曲。1・2 は楽器、3 はオーディオ、4・5 はリターン、6・7 はグループ (7 は 6 の中)。
 ///
 /// 1 のチェーンは、音源・歪み・ビット・フィルター・ゲイン・EQ・コンプレッサー (2 が鍵) で、EQ はラックの中。マスターにも、ラックと鍵がある。
-fn stage() -> Session {
+pub(crate) fn stage() -> Session {
     let cutoff = param(1, 4, "cutoff_hz");
     let band = param(1, 6, "eq_low_shelf_db");
     let send = json!({"type": "send_level", "track": 1, "to": 4});
@@ -192,7 +194,7 @@ fn nearby() -> impl Strategy<Value = Command> {
     })
 }
 
-fn commands() -> impl Strategy<Value = Vec<Command>> {
+pub(crate) fn commands() -> impl Strategy<Value = Vec<Command>> {
     let one = prop_oneof![
         8 => nearby().boxed(),
         3 => strategies::edit().boxed(),
@@ -596,6 +598,36 @@ proptest! {
     fn what_came_whole_and_was_cut_down_is_not_kept(commands in cutting()) {
         compare(&large_stage(), commands)?;
     }
+
+    /// 段の途中で違いにしても、途中で失敗しても、同じところに着き、同じところへ戻る。溜める大きさは、残りの 2 倍か境まで
+    /// (最後のコマンドのぶんは、当ててから数える)。
+    #[test]
+    fn a_long_batch_is_joined_on_the_way(commands in commands(), limit in 0usize..20_000) {
+        let start = stage();
+        let mut project = start.project().clone();
+        let mut ids = IdAllocator::after(Some(100_000));
+        let mut pending = Pending::new(limit);
+        for command in &commands {
+            let Route::Edit(edit) = command.route() else { continue };
+            let Ok(planned) = project.plan(edit, &mut ids) else { continue };
+            if apply_all(&planned, &mut project, Direction::Forward).is_err() {
+                continue;
+            }
+            pending.add(planned, &project);
+            let held: usize = pending.changes().iter().map(Change::bytes).sum();
+            prop_assert_eq!(pending.bytes, held);
+            prop_assert!(held <= limit.max(2 * bound(start.project(), &project)), "{} bytes", held);
+            // ここで失敗したら。
+            let mut back = project.clone();
+            apply_all(pending.changes(), &mut back, Direction::Back).expect("back");
+            prop_assert_eq!(&back, start.project());
+        }
+        let (changes, unjoined) = pending.close(&project, true);
+        prop_assert_eq!(unjoined, 0);
+        let mut again = start.project().clone();
+        apply_all(&changes, &mut again, Direction::Forward).expect("forward");
+        prop_assert_eq!(&again, &project);
+    }
 }
 
 /// 違いを作れなければ、もとの並びを残して、数える。ここでは、当てていない変更を渡して起こす。
@@ -604,7 +636,7 @@ fn a_step_that_cannot_be_joined_is_kept_and_counted() {
     let session = stage();
     let tempo = |before: f64, after: f64| Change::Tempo { before, after };
     let wrong = vec![tempo(1.0, 2.0), tempo(2.0, 3.0)];
-    let mut pending = Pending::new();
+    let mut pending = Pending::new(usize::MAX);
     pending.add(wrong.clone(), session.project());
     assert_eq!(pending.close(session.project(), true), (wrong, 1));
 }
@@ -704,4 +736,29 @@ fn a_clip_is_edited_or_replaced_whichever_is_smaller() {
         kinds(json!([{"id": one}])),
         BTreeSet::from(["note".to_owned()])
     );
+}
+
+/// 実行の途中に溜めるのも、境か、残りの 2 倍まで: コマンドの数では増えない。
+#[test]
+fn a_long_batch_never_holds_what_has_already_gone() {
+    let mut project = stage().project().clone();
+    let mut ids = IdAllocator::after(Some(100_000));
+    let limit = 10_000;
+    let mut pending = Pending::new(limit);
+    let copy = json!({"type": "clip_copy", "track": 1, "scene": 1, "to_track": 2, "to_scene": 4});
+    let clear = json!({"type": "clip_clear", "track": 2, "scene": 4});
+    let pair = [copy, clear].map(command);
+    let mut passed = 0;
+    for command in pair.iter().cycle().take(400) {
+        let Route::Edit(edit) = command.route() else {
+            panic!("an edit")
+        };
+        let planned = project.plan(edit, &mut ids).expect("plan");
+        passed += planned.iter().map(Change::bytes).sum::<usize>();
+        apply_all(&planned, &mut project, Direction::Forward).expect("apply");
+        pending.add(planned, &project);
+        assert!(pending.bytes <= limit, "{} bytes", pending.bytes);
+    }
+    assert!(passed > 10 * limit, "{passed} bytes went by");
+    assert_eq!(pending.close(&project, true), (Vec::new(), 0));
 }
