@@ -66,8 +66,7 @@ impl Shape {
         let count = self.lanes.len();
         match deed {
             Deed::Insert(place, at, kind) => {
-                // 1 列に挿すのは、並列の外の決まり: 並べ替えの待ちのあいだに挿すと、`main` でも飛ぶ。
-                if self.effects().len() < 12 && count > 0 {
+                if self.effects().len() < 12 {
                     self.put(place, at, idle(*next, kind));
                     *next += 1;
                 }

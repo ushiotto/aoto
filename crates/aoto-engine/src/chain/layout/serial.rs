@@ -3,12 +3,12 @@
 //! `serial.txt` は、並列のない `main` (`1a63780d`) でこの試しを走らせた、例ごとの、音の重みつきの和。ビットまで同じかは、そのときに
 //! 手元で比べた: ここでは、数学の関数の版が違っても通るだけの幅を見る。
 
-use aoto_core::DeviceKind::{Compressor, Drive, Eq, Filter, Gain, Limiter, Saturator};
+use aoto_core::DeviceKind::{Compressor, Delay, Drive, Eq, Filter, Gain, Limiter, Saturator};
 use aoto_core::{DeviceSettings, ParamId, ParamValue};
 
 use super::super::tests::{both, id, noise, Rig};
 use super::super::{DevicePlan, Frame};
-use super::tests::{device, RATE};
+use super::tests::{device, idle, RATE};
 use super::LayoutPlan;
 
 /// 並べ替えだけ、挿してから並べ替え、挿すのと並べ替えを一緒に、続けて 2 つ挿す、つなぎ終わらないうちに 4 回並べ替える
@@ -128,5 +128,153 @@ fn a_limiter_going_in_and_out_of_the_last_place_cuts_off_an_order() {
                 "{gap}: {fits} {spills}"
             );
         }
+    }
+}
+
+/// 110 Hz の正弦波 (1 フレームに 0.0144 まで動く)。
+fn sine(frames: usize) -> Vec<Frame> {
+    let angle = |at: usize| std::f64::consts::TAU * 110.0 * at as f64 / f64::from(RATE);
+    (0..frames).map(|at| [angle(at).sin(); 2]).collect()
+}
+
+/// 何もしない設定から始まるので、種類も選ぶ。
+fn lowpass(number: u64, hz: f32) -> DevicePlan {
+    let mut low = device(number, Filter, &[(ParamId::CutoffHz, hz)]);
+    let kind = aoto_core::Filter::Lowpass.into();
+    low.settings.set(ParamId::Filter, kind).expect("a filter");
+    low
+}
+
+fn steepest(heard: &[Frame]) -> f64 {
+    let steps = heard.windows(2);
+    let steps = steps.map(|pair| (pair[1][0] - pair[0][0]).abs());
+    steps.fold(0.0, f64::max)
+}
+
+/// 並べ替えを待っているあいだに、遅れのあるデバイスを挿しても、1 つのデバイスの遅れが延びても、飛ばない (#252)。
+#[test]
+fn a_delay_that_comes_while_a_move_waits_makes_the_move_wait_longer() {
+    let play = |gap: usize, added: &[DevicePlan], longer: u32| {
+        let own = [idle(1, Limiter), idle(2, Saturator), idle(3, Compressor)];
+        let mut rig = Rig::new(RATE);
+        let mut heard = sine(6_000);
+        rig.settle(&own);
+        rig.process(&mut heard[..2_000]);
+        let mut moved = vec![own[1], own[2], own[0]];
+        rig.settle(&moved);
+        rig.process(&mut heard[2_000..2_000 + gap]);
+        moved[1].delay = longer;
+        moved.extend(added);
+        rig.settle(&moved);
+        rig.process(&mut heard[2_000 + gap..]);
+        steepest(&heard[1_000..])
+    };
+    let more = [idle(4, Limiter), idle(5, Limiter), idle(6, Saturator)];
+    for gap in [1, 3, 60, 100, 181, 183, 500] {
+        for (added, longer) in [(0, 200), (0, 900), (1, 0), (3, 0), (2, 300)] {
+            let step = play(gap, &more[..added], longer);
+            assert!(step < 0.05, "{step}: {added} added after {gap}, {longer}");
+        }
+    }
+}
+
+/// 挿したばかりのコンプレッサーの遅れが、鍵を待つために延び、同じときか、すぐあとに並べ替えても、挿す前の、通っていないところを
+/// 読まない (#256)。音に触らないゲインの並べ替えなので、つなぎ終えたあとは、うしろのフィルターの覚えまで、並べ替えなかったのと同じ。
+#[test]
+fn a_longer_wait_for_the_key_and_a_move_never_read_what_never_passed() {
+    let gains = [2, 3].map(|number| device(number, Gain, &[]));
+    let low = lowpass(4, 50.0);
+    let play = |delay: u32, passed: usize, gap: Option<usize>| {
+        let mut rig = Rig::new(RATE);
+        let mut heard = sine(6_000);
+        rig.settle(&[gains[0], gains[1], low]);
+        rig.process(&mut heard[..2_000]);
+        let mut own = idle(1, Compressor);
+        rig.settle(&[own, gains[0], gains[1], low]);
+        rig.process(&mut heard[2_000..2_000 + passed]);
+        own.delay = delay;
+        let mut at = 2_000 + passed;
+        if gap != Some(0) {
+            rig.settle(&[own, gains[0], gains[1], low]);
+        }
+        if let Some(gap) = gap {
+            rig.process(&mut heard[at..at + gap]);
+            at += gap;
+            rig.settle(&[own, gains[1], gains[0], low]);
+        }
+        rig.process(&mut heard[at..]);
+        heard
+    };
+    for (delay, passed) in [(144, 100), (144, 40), (216, 200), (216, 320), (900, 600)] {
+        let still = play(delay, passed, None);
+        for gap in [0, 1, 20, 300] {
+            let moved = play(delay, passed, Some(gap));
+            let off = moved[2_000 + passed + gap + delay as usize + 480..]
+                .iter()
+                .zip(&still[2_000 + passed + gap + delay as usize + 480..])
+                .fold(0.0, |most: f64, (a, b)| most.max((a[0] - b[0]).abs()));
+            assert!(
+                off < 1e-9,
+                "{off}: {delay} after {passed}, moved after {gap}"
+            );
+            assert!(steepest(&moved[1_000..]) < 0.05, "{delay} {passed} {gap}");
+        }
+    }
+}
+
+/// 待つのが延びれば、ディレイとリバーブが覚える音も一緒に待つ: 動かす前の音の残りが、響きに混ざって、あとから飛ばない (#252)。
+#[test]
+fn what_a_delay_remembers_waits_together_with_the_move() {
+    let echo = DevicePlan {
+        beat: 4_800.0,
+        ..device(
+            9,
+            Delay,
+            &[(ParamId::DelayMix, 1.0), (ParamId::DelayFeedback, 0.0)],
+        )
+    };
+    for gap in [1, 3, 60, 100] {
+        let own = [idle(1, Limiter), idle(2, Saturator), idle(3, Saturator)];
+        let mut rig = Rig::new(RATE);
+        let mut heard = sine(100_000);
+        rig.settle(&[own[0], own[1], own[2], echo]);
+        rig.process(&mut heard[..50_000]);
+        rig.settle(&[own[1], own[2], own[0], echo]);
+        rig.process(&mut heard[50_000..50_000 + gap]);
+        let more = idle(4, Limiter);
+        rig.settle(&[own[1], own[2], own[0], more, echo]);
+        rig.process(&mut heard[50_000 + gap..]);
+        let step = steepest(&heard[49_000..]);
+        assert!(step < 0.05, "{step}: added after {gap}");
+    }
+}
+
+/// 線にない長さまで遅れが延びたコンプレッサーを、同じ計画で動かす。一定の音は、どれだけ遅らせても一定: 途中で無音を読めば、うしろの
+/// フィルターが覚えていて、つなぎ終えたあとの音がへこむ (#256)。前からいたコンプレッサーでも同じ。
+#[test]
+fn a_steady_sound_stays_steady_behind_a_compressor_that_waits_longer() {
+    let gains = [2, 3].map(|number| device(number, Gain, &[]));
+    let low = lowpass(4, 20.0);
+    for (first, delay, passed) in [
+        (0, 144, 100),
+        (0, 216, 200),
+        (0, 900, 600),
+        (0, 900, 9_000),
+        // 短くなるとき: 新しい線には、前の長さのぶんが残っていない。
+        (900, 0, 9_000),
+    ] {
+        let mut rig = Rig::new(RATE);
+        let mut own = idle(1, Compressor);
+        own.delay = first;
+        rig.settle(&[gains[0], gains[1], low]);
+        rig.process(&mut vec![[1.0; 2]; 20_000]);
+        rig.settle(&[own, gains[0], gains[1], low]);
+        rig.process(&mut vec![[1.0; 2]; passed]);
+        own.delay = delay;
+        rig.settle(&[own, gains[1], gains[0], low]);
+        let mut heard = vec![[1.0; 2]; 4_000];
+        rig.process(&mut heard);
+        let off = heard.iter().map(|x| (x[0] - 1.0).abs()).fold(0.0, f64::max);
+        assert!(off < 1e-6, "{off}: {first} to {delay} after {passed}");
     }
 }

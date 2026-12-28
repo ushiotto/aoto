@@ -2264,6 +2264,7 @@ impl Chain {
             });
         }
         if joint == Joint::Devices {
+            self.postpone(old);
             return;
         }
         if heard {
@@ -2293,6 +2294,26 @@ impl Chain {
                 if let Some(twin) = twin.filter(|twin| !twin.is_shut()) {
                     slot.unit.join(&twin.unit, late, SWITCH.frames(self.rate));
                 }
+            }
+        }
+    }
+
+    /// いまの並びが、つなぎ始めるのを待っているあいだに、デバイスを挿したか、遅れが延びた。動かす前の音の残りが、そのぶん
+    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待つ。
+    fn postpone(&mut self, old: &Self) {
+        let Some(last) = self.layers.last_mut().filter(|last| last.wait > 0) else {
+            return;
+        };
+        let longer = self.slots.iter().map(|slot| {
+            let before = old.slots.iter().find(|old| slot.is_of(old));
+            let before = before.map_or(0, |old| old.plan.delay);
+            slot.plan.delay.saturating_sub(before)
+        });
+        let longer: u32 = longer.sum();
+        if longer > 0 {
+            last.wait += longer;
+            for slot in &mut self.slots {
+                slot.unit.hold(last.wait);
             }
         }
     }
