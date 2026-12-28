@@ -413,3 +413,16 @@ fn a_device_that_crosses_to_the_next_lane_is_a_new_shape() {
         assert!(step < 1.01 * (to - from) / SWITCH as f64, "{step} at {at}");
     }
 }
+
+/// 前の並びがまだ鳴っているあいだは、いまの並びが空でも、休んでいることにしない。
+#[test]
+fn a_chain_is_not_at_rest_while_the_old_shape_still_sounds() {
+    let mut rig = Rig::new(RATE);
+    let own = [idle(1, DeviceKind::Saturator)];
+    rig.arrange(LayoutPlan::rack(0, &[(1, 1.0), (0, 1.0)]), &own);
+    rig.process(&mut [[1.0; 2]; 64]);
+    rig.arrange(LayoutPlan::SERIAL, &[]);
+    assert!(!rig.chain.is_at_rest());
+    rig.process(&mut [[0.0; 2]; 2 * SWITCH]);
+    assert!(rig.chain.is_at_rest());
+}
