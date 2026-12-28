@@ -1040,6 +1040,7 @@ const fn chorus_voices() -> Row {
 }
 
 /// コーラスが揺らさない低音の上の端。既定の 150 Hz は、ベースの基音 (E1 の 41 Hz から) を元の音に残し、2 倍音から上を揺らす。
+/// ゆっくり動かす: オフへ動く終わりに、分けた低音が声のほうへ移るので、速いとプツッと鳴る。
 const fn chorus_dry_below() -> Row {
     let range = Range::Number {
         min: 20.0,
@@ -1054,7 +1055,7 @@ const fn chorus_dry_below() -> Row {
         range,
         ParamValue::Number(150.0),
         Scaling::Logarithmic,
-        Smoothing::Ramp { ms: 20 },
+        SWEEP,
     )
 }
 

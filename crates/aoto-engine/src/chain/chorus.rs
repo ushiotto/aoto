@@ -261,8 +261,9 @@ impl Chorus {
         self.leaving.is_some()
     }
 
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.history.is_empty() && peak(&self.low) <= 0.0
+    /// 分けた低音は、見なくてよい: 残っているあいだは「入力 − 低音」が 0 でなく、履歴は空にならない。
+    pub(super) const fn is_at_rest(&self) -> bool {
+        self.history.is_empty()
     }
 
     /// 揺れを頭から始める。まだ音が残っていれば、前の位置で読んだ音からつなぐ。つないでいる途中なら、始めたばかりなので、そのまま。
@@ -654,6 +655,83 @@ mod tests {
             for (n, (out, input)) in out[576..].iter().zip(&input).enumerate() {
                 assert!((out[0] - input[0]).abs() < 1e-6, "{rest} {n}");
             }
+        }
+    }
+
+    /// 音が止まっているあいだにバイパスを解いて待ち終えていれば、次の音は、頭から声だけになる。1 フレームずつ通しても、まとめて
+    /// 休んでも同じ。並びの変わった計画の、別の部品も、待っているところを引き継ぐ。
+    #[test]
+    fn silence_fills_the_line_as_well_as_sound_does() {
+        let still = chorus(&[(ParamId::ChorusDepthMs, 0.0)]);
+        for rests in [false, true] {
+            let mut rig = Rig::new(RATE);
+            rig.settle(&[still]);
+            unit(&mut rig).shut();
+            assert_eq!(unit(&mut rig).present(), 0.0);
+            let next = |own: &mut super::Chorus| {
+                let rate = SampleRate::clamped(RATE);
+                let mut next = super::Chorus::new(&mut Tanks::default(), &still, rate);
+                next.continue_from(own);
+                next.present()
+            };
+            assert_eq!(next(unit(&mut rig)), 0.0);
+            // 22 ms と 5 ms。
+            let mut wait = vec![[0.0; 2]; 1_300];
+            if rests {
+                unit(&mut rig).rest(wait.len());
+            } else {
+                unit(&mut rig).run(&mut wait);
+            }
+            assert_eq!(next(unit(&mut rig)), 1.0);
+            let mut out = both(&noise(3, 1_000));
+            rig.process(&mut out);
+            assert!(out[..576].iter().all(|frame| *frame == [0.0; 2]), "{rests}");
+        }
+    }
+
+    /// 揺らさない低音の端は、言われた周波数にある: 段の音は、時定数 (1 / 2πf) で 63.2 % まで、待たずに出てくる。
+    #[test]
+    fn the_corner_is_at_the_frequency_asked_for() {
+        for (hz, frames) in [(20.0, 382), (100.0, 76), (500.0, 15)] {
+            let plan = chorus(&[(ParamId::ChorusDryBelowHz, hz)]);
+            let out = heard(plan, &[[1.0; 2]; 400]);
+            let risen = out[frames - 1][0];
+            assert!((risen - 0.632).abs() < 0.03, "{hz}: {risen}");
+        }
+    }
+
+    /// 低音を分けるのをやめて、また始めても、やめる前の低音は出てこない。40 Hz の音が鳴っていても、出し入れで飛ばない。
+    #[test]
+    fn turning_the_split_off_and_on_leaves_nothing_behind() {
+        for (rate, hz) in [(48_000, 150.0), (48_000, 500.0), (192_000, 500.0)] {
+            let on = chorus(&[(ParamId::ChorusDryBelowHz, hz)]);
+            let mut rig = Rig::new(rate);
+            let mut now = 0;
+            let mut out = Vec::new();
+            for plan in [on, chorus(&[]), on, chorus(&[])] {
+                rig.settle(&[plan]);
+                let next = now + rate / 10 + rate / 160;
+                let mut part: Vec<Frame> = (now..next).map(|n| tone(40.0, rate, n)).collect();
+                rig.process(&mut part);
+                now = next;
+                out.extend(part);
+            }
+            // 声が入ってくる段は、除く。
+            let steps = steepest(&out[rate as usize / 25..]) * f64::from(rate) / 48_000.0;
+            assert!(steps < 0.012, "{rate} {hz}: {steps}");
+            rig.process(&mut vec![[0.0; 2]; rate as usize / 10]);
+            assert!(unit(&mut rig).is_at_rest());
+            rig.settle(&[on]);
+            rig.process(&mut vec![[0.0; 2]; rate as usize / 10]);
+            // 揺れの位置だけを、頭にそろえる。
+            unit(&mut rig).restart();
+            let mut again = both(&noise(6, 2_000));
+            let mut fresh = Rig::new(rate);
+            fresh.settle(&[on]);
+            let mut first = again.clone();
+            rig.process(&mut again);
+            fresh.process(&mut first);
+            assert_eq!(again, first);
         }
     }
 
