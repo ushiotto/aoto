@@ -109,6 +109,8 @@ export interface Chosen {
   marker?: SeenMarker | null;
   /** ピアノロールのノート。 */
   notes?: NoteChoice | null;
+  /** ピアノロールの選択を替える口。`"roll"` なら、フォーカスも、ノートから欄へ移す: 続く矢印が、選んだもの全部に効く。 */
+  choose?: ((next: (held: NoteChoice | null) => NoteChoice | null, focus: "roll" | "stay") => void) | undefined;
   /** LFO の、動かす値。 */
   lfo?: LfoPart | null;
 }

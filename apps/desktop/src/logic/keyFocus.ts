@@ -146,6 +146,8 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   marker?: () => SeenMarker | null;
   /** 選んでいるノート。中にフォーカスがあるあいだ、ノートのキーは、これに効く。 */
   notes?: () => NoteChoice | null;
+  /** ノートのキーが、選択を替える口。 */
+  choose?: Focus["choose"];
   /** 矢印で動かす、LFO の値。 */
   lfo?: () => LfoPart;
 }
@@ -174,7 +176,7 @@ export interface KeyTargets {
   /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
   markerIn: (id: string | null) => SeenMarker | null;
   /** `path` の上の部品が選んでいるノート。 */
-  notesIn: (path: readonly string[]) => NoteChoice | null;
+  notesIn: (path: readonly string[]) => Pick<Focus, "notes" | "choose">;
   /** 宣言 `id` の部品が動かす、LFO の値。 */
   lfoIn: (id: string | null) => LfoPart | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
@@ -212,7 +214,10 @@ export function createKeyTargets(): KeyTargets {
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
     pickedIn: (id) => declaredAs(id)?.picked?.() ?? null,
     markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
-    notesIn: (path) => path.map((id) => declaredAs(id)?.notes?.() ?? null).find((notes) => notes !== null) ?? null,
+    notesIn(path) {
+      const own = path.map((id) => declaredAs(id)).find((handlers) => handlers?.notes !== undefined);
+      return { notes: own?.notes?.() ?? null, choose: own?.choose };
+    },
     lfoIn: (id) => declaredAs(id)?.lfo?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
@@ -251,7 +256,7 @@ export function focusOf(
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),
     marker: targets.markerIn(path[0]?.target ?? null),
-    notes: targets.notesIn(targetsOn(path)),
+    ...targets.notesIn(targetsOn(path)),
     lfo: targets.lfoIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };

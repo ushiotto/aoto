@@ -2,7 +2,7 @@
 import { act, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { contentOf, notesOf } from "../logic/clips";
-import type { Command, Note, NotesRef, Request, View } from "../types";
+import type { Command, NewNote, Note, NotesRef, Request, View } from "../types";
 import { answering, external, renderApp, serve } from "./appHarness";
 import { chainApp, down, move, up } from "./chainHarness";
 import { commandsSent as allSent } from "./clipHarness";
@@ -11,7 +11,7 @@ import { noteChanged } from "./noteWorld";
 
 export const OWN = note({ id: 100, pitch: 50 });
 export const OTHER = note({ id: 101, pitch: 45, start: 3 });
-const song = (notes: readonly Note[] = [OWN, OTHER]) =>
+export const song = (notes: readonly Note[] = [OWN, OTHER]) =>
   project({ tracks: [track({ clips: [clip({ notes: [...notes] }), null] })] });
 /** ほかの誰かが、ノートを `notes` にした。 */
 export const changed = (notes: readonly Note[], revision: number) => {
@@ -37,8 +37,27 @@ const isNamed = (refs: NotesRef, id: number) =>
 /** ノートの依頼を当てたあと。ノートの依頼でなければ null。 */
 function changedBy(notes: readonly Note[], command: Command): readonly Note[] | null {
   if (command.type === "notes_remove") return notes.filter(({ id }) => !isNamed(command.notes, id));
+  const add = (more: readonly NewNote[]) => {
+    const last = Math.max(0, ...notes.map(({ id }) => id));
+    return [
+      ...notes,
+      ...more.map(({ pitch, start, length, velocity }, at) => ({ id: last + 1 + at, pitch, start, length, velocity })),
+    ];
+  };
+  if (command.type === "notes_add") return add(command.notes);
+  if (command.type === "notes_copy")
+    return add(
+      notes
+        .filter(({ id }) => isNamed(command.notes, id))
+        .map(({ pitch, start, length, velocity }) => ({
+          pitch: pitch + command.pitch,
+          start: start + command.beats,
+          length,
+          velocity,
+        })),
+    );
   const all = (change: (own: Note) => Note) => notes.map((own) => (isNamed(named, own.id) ? change(own) : own));
-  const named = "notes" in command && command.type !== "notes_add" ? command.notes : [];
+  const named = "notes" in command ? command.notes : [];
   if (command.type === "notes_stretch") return all((own) => ({ ...own, length: own.length + command.beats }));
   if (command.type === "notes_velocity") return all((own) => ({ ...own, velocity: own.velocity + command.by }));
   if (command.type !== "notes_move") return noteChanged(notes, command)?.line ?? null;

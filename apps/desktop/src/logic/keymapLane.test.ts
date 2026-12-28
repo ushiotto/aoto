@@ -78,7 +78,7 @@ const targets = {
   offered: () => [],
   pickedIn: (id: string | null) => PICKS.get(id) ?? null,
   markerIn: () => null,
-  notesIn: () => null,
+  notesIn: () => ({ notes: null }),
   lfoIn: () => null,
 };
 

@@ -1,5 +1,5 @@
 // ピアノロールのドラッグと、そこから送る Command。DOM に依存しない。
-import type { ClipId, Note, NoteId, Project, TrackId } from "../types";
+import type { ClipId, NewNote, Note, NoteId, Project, TrackId } from "../types";
 import type { Alone, Intent, ScreenCommand } from "./action";
 import { contentOf, notesOf } from "./clips";
 import type { Parts } from "./onWay";
@@ -162,6 +162,21 @@ export function moveCommand(target: ClipTarget, notes: readonly Note[], by: Shif
   const { pitch, start } = shifted(note, by);
   return { type: "note_move", ...refs(target), note: { id: note.id }, pitch, start };
 }
+
+/** `notes` の写しを、同じだけずらしたところに足す。 */
+export const copyCommand = (target: ClipTarget, notes: readonly Note[], { beats, pitch }: Shift): ScreenCommand => ({
+  type: "notes_copy",
+  ...refs(target),
+  notes: named(notes),
+  beats,
+  pitch,
+});
+/** `notes` を足す。 */
+export const pasteCommand = (target: ClipTarget, notes: readonly NewNote[]): ScreenCommand => ({
+  type: "notes_add",
+  ...refs(target),
+  notes: [...notes],
+});
 
 /** `notes` を消す。 */
 export function removeCommand(target: ClipTarget, notes: readonly Note[]): ScreenCommand {

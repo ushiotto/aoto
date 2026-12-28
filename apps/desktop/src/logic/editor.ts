@@ -102,12 +102,14 @@ const listening = (
 });
 
 /** 答えを画面に出してから、待っているところ (打った欄、足した点) に、行く末を知らせる。 */
-const answeredTo =
-  (action: Action, show: Show): Show =>
-  (delivery) => {
+const answeredTo = (action: Action, show: Show): Show => {
+  const ends = endsOf(action);
+  ends.asked?.();
+  return (delivery) => {
     show(delivery);
-    told(endsOf(action), delivery);
+    told(ends, delivery);
   };
+};
 
 export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
   let hand = EMPTY_HAND;

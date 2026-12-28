@@ -11,6 +11,9 @@ import type { LocalOp } from "./localOp";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
+import type { NoteClipboard } from "./noteCopies";
+
+export { createNoteClipboard } from "./noteCopies";
 
 export type { Chord, Press } from "./chord";
 
@@ -42,6 +45,8 @@ export interface Focus extends Chosen {
 /** 操作を決めるのに使う、いまの画面の状態。 */
 export interface KeyState extends Pick<Picked, "selected" | "lifted"> {
   view: View | null;
+  /** 写したノートを持つところ。 */
+  clipboard?: NoteClipboard;
 }
 
 /** 画面だけの操作。アプリには何も送らない。 */
@@ -51,6 +56,7 @@ export type UiOp =
   | { type: "select"; slot: Slot }
   | { type: "lift"; lifted: Lifted }
   | { type: "local"; op: LocalOp }
+  | { type: "copy"; copy: () => void }
   | { type: "focus"; step: 1 | -1 };
 
 /** 操作が出すもの。どれも、画面のボタンが出すのと同じ値。 */

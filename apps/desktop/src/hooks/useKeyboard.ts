@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { Action } from "../logic/action";
 import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
-import { inRoll, type Effect, type KeyState, type UiOp } from "../logic/keyPress";
+import { createNoteClipboard, inRoll, type Effect, type KeyState, type UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
@@ -68,6 +68,9 @@ export function useKeyboard(wiring: Wiring): void {
       case "lift":
         wiring.lift(op.lifted);
         return;
+      case "copy":
+        op.copy();
+        return;
       case "local":
         KEY_TARGETS.handlerFor(op.op, path, wiring.modal)?.();
         return;
@@ -80,6 +83,7 @@ export function useKeyboard(wiring: Wiring): void {
   };
 
   const { down, up, taken } = useHeldKey();
+  const [clipboard] = useState(createNoteClipboard);
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const path = seenFrom(event.target instanceof Element ? event.target : null);
@@ -93,7 +97,7 @@ export function useKeyboard(wiring: Wiring): void {
     KEY_TARGETS.pressed(event.key, targetsOn(path));
     const focus = focusOf(path, wiring.modal, KEY_TARGETS);
     const there = inRoll(focus.area) ? wiring.roll : wiring;
-    const resolved = resolve(event, focus, { ...wiring, view: there.view });
+    const resolved = resolve(event, focus, { ...wiring, view: there.view, clipboard });
     if (resolved === null && verdict === "pass") return;
     event.preventDefault();
     if (resolved !== null) taken();

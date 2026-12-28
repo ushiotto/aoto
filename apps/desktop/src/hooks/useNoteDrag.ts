@@ -53,7 +53,7 @@ export function useNoteDrag(
   clip: NoteClip,
   target: ClipTarget,
   lowest: number,
-  { choice, only, toggle }: NoteHand,
+  { choice, only, toggle, grasp }: NoteHand,
   run: (action: Action) => void,
 ): NoteDrag {
   const dragged = useRef(false);
@@ -88,7 +88,8 @@ export function useNoteDrag(
     // 強さの欄は押した瞬間にその高さへ動く。
     if (!grab(e, kind === "velocity" ? follow(start, e, gridOf(e)) : start)) return;
     dragged.current = false;
-    if (!isGroup) only(id);
+    if (isGroup) grasp();
+    else only(id);
   };
 
   const remove = (id: NoteId) => {

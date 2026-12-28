@@ -1,7 +1,7 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
 import { ARROWS, cmd, DELETE, pointer, POINTER_ONLY, shift, type Operation } from "./keyPress";
 import { local } from "./localOps";
-import { deleteNotes, nudgeNotes } from "./noteKeys";
+import { copyNotes, cutNotes, deleteNotes, duplicateNotes, nudgeNotes, pasteNotes } from "./noteKeys";
 
 export const NOTE_KEYS = [
   {
@@ -39,6 +39,42 @@ export const NOTE_KEYS = [
       reason: "選んでいるノートは、画面だけの状態 (CLI は、ノートを番号か ID か all で直に指す)",
       build: local("select_all"),
     },
+  },
+  {
+    id: "note_cut",
+    label: "選んだノートを切り取る",
+    chords: [cmd("x")],
+    areas: ["roll"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["note_remove", "notes_remove"], build: cutNotes },
+  },
+  {
+    id: "note_copy",
+    label: "選んだノートをコピーする",
+    chords: [cmd("c")],
+    areas: ["roll"],
+    repeat: false,
+    produces: {
+      kind: "ui",
+      reason: "写したノートを持つのは、この窓だけ (CLI は、notes-copy で直に写す)",
+      build: copyNotes,
+    },
+  },
+  {
+    id: "note_paste",
+    label: "コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍)",
+    chords: [cmd("v")],
+    areas: ["roll"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["notes_add"], build: pasteNotes },
+  },
+  {
+    id: "note_duplicate",
+    label: "選んだノートを、すぐ後ろに複製する",
+    chords: [cmd("d")],
+    areas: ["roll"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["notes_copy"], build: duplicateNotes },
   },
 ] as const satisfies readonly Operation[];
 
