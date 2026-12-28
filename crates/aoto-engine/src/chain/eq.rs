@@ -997,6 +997,39 @@ mod tests {
         }
     }
 
+    /// 休んだあとで鳴ったバンドは、もう休んでいない: 音を通さないうちにゲインが 0 dB を通れば、積分器の中身はそこで縮む。
+    #[test]
+    fn a_band_that_has_sounded_is_no_longer_at_rest() {
+        let rate = 48_000.0;
+        let mut params = DeviceKind::Eq.params().iter();
+        let db = params
+            .position(|own| *own == ParamId::EqBell1Db)
+            .expect("a gain");
+        let mut values = [Smoothed::IDLE; 22];
+        for (value, param) in values.iter_mut().zip(DeviceKind::Eq.params()) {
+            value.snap(param.descriptor().default.level().expect("a level"));
+        }
+        let (mut eq, mut plain) = (Eq::new(), Eq::new());
+        // 0 dB で通し、上げて通し、通さずに 0 dB を経て、また上げて通す。
+        for (gain, frames) in [(0.0, 8), (6.0, 64), (0.0, 0), (12.0, 64)] {
+            values[db].snap(gain);
+            let sound = |at: i32| [(f64::from(at) * 0.07).sin(); 2];
+            let mut buf: Vec<Frame> = (0..frames).map(sound).collect();
+            let mut one = buf.clone();
+            eq.tune(&values, rate);
+            if !buf.is_empty() {
+                eq.run(&mut buf);
+            }
+            plainly(
+                &mut plain,
+                &values.map(|value| value.current()),
+                rate,
+                &mut one,
+            );
+            assert_eq!(buf, one, "{gain} dB");
+        }
+    }
+
     /// EQ の値 1 つの動かし方: (フレーム, 値の番号, 目盛りの上の場所, 動き続けるか)。端と、0 dB にもよく当たる。
     fn motions() -> impl Strategy<Value = Vec<(usize, usize, f64, bool)>> {
         let at = prop_oneof![Just(0.0), Just(0.5), Just(1.0), 0.0..1.0];
@@ -1068,7 +1101,12 @@ mod tests {
                 }
                 let mut buf: Vec<Frame> = (at..at + len).map(sound).collect();
                 let mut one = buf.clone();
-                swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], rate);
+                // エンジンと同じく、何も動かないところは `run`。
+                if moved == 0 {
+                    swept.run(&mut buf);
+                } else {
+                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], rate);
+                }
                 for (frame, values) in one.iter_mut().zip(&table[at..]) {
                     plainly(&mut plain, values, rate, std::slice::from_mut(frame));
                 }
