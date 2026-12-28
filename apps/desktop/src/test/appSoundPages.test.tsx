@@ -32,6 +32,7 @@ const job = (change: Partial<Job> = {}): Job => ({
   ...change,
 });
 const many = (of: string, count: number) => Array.from({ length: count }, (_, at) => sound(`${of} ${String(at)}.wav`));
+const line = () => document.querySelector(".status .line")?.textContent;
 const panel = () => screen.queryByRole("region", { name: "音を探す" });
 
 beforeEach(() => {
@@ -42,7 +43,7 @@ beforeEach(() => {
 
 /** 行の一覧を `top` まで送る。 */
 const scrollTo = async (top: number) => {
-  const list = screen.getByRole("region", { name: "見つけた音" });
+  const list = screen.getByRole("listbox", { name: "見つけた音" });
   list.scrollTop = top;
   fireEvent.scroll(list);
   await settled();
@@ -55,7 +56,7 @@ test("of a hundred thousand sounds, only the rows in view are drawn, and the res
   expect(panel()?.querySelector("output")?.textContent).toBe("100,000 個");
   expect(soundRequests()).toHaveLength(1);
   expect(document.querySelectorAll(".sound-row").length).toBeLessThan(40);
-  const spacers = Array.from(document.querySelectorAll<HTMLElement>(".sound-list li[aria-hidden]"), (item) =>
+  const spacers = Array.from(document.querySelectorAll<HTMLElement>(".sound-list > [aria-hidden]"), (item) =>
     Number(item.style.height.replace("px", "")),
   );
   // jsdom は、長さを 6 桁に丸めて書く (描かない行の正確な高さは、logic/rowWindow.test.ts)。
@@ -92,7 +93,7 @@ test("other words are shown from their first row", async () => {
   await openSounds();
   await scrollTo(300 * ROW_HEIGHT);
   await typeWords("kick");
-  expect(screen.getByRole("region", { name: "見つけた音" }).scrollTop).toBe(0);
+  expect(screen.getByRole("listbox", { name: "見つけた音" }).scrollTop).toBe(0);
   expect(listed()).toContain("Kick 0.wav");
 });
 
@@ -131,20 +132,29 @@ test("a scan that goes on after the panel was closed can still be stopped from t
   expect(document.querySelector(".status .job")?.textContent).toContain("音のフォルダの確認");
 });
 
-test("while a file is being imported, the search waits and then goes on by itself", async () => {
+test("while a file is being imported, the search goes on", async () => {
   await renderApp();
   await openSounds();
   tellJob(job({ kind: "import" }));
-  const before = soundRequests().length;
   await typeWords("kick");
-  expect(panel()?.textContent).toContain("別の仕事が終わるのを待っています");
-  expect(soundRequests()).toHaveLength(before);
-  tellJob(null);
-  await waitFor(
-    () => {
-      expect(listed()).toEqual(["Kick.wav"]);
-    },
-    { timeout: 5000 },
-  );
-  expect(panel()?.textContent).not.toContain("待っています");
+  expect(listed()).toEqual(["Kick.wav"]);
+  expect(document.querySelector(".status .job")?.textContent).toContain("音声ファイルの取り込み");
+});
+
+test("a search that is no longer wanted is cancelled by its name, and the line below stays with the last words", async () => {
+  await renderApp();
+  await openSounds();
+  const { id } = job({ kind: "sounds" });
+  answering({ started: id });
+  await typeWords("sn");
+  answering(soundApp);
+  await typeWords("kick");
+  expect(vi.mocked(api.execute).mock.calls.at(-1)?.[0]).toEqual({ op: "job_cancel", job: id });
+  const before = line();
+  endJob(id, { op: "sound_search", words: "sn" }, { kind: "cancelled", message: "stopped" });
+  expect(line()).toBe(before);
+  await settled();
+  expect(line()).toContain(" kick");
+  expect(document.querySelector(".status .result")?.textContent).toBe("ok");
+  expect(listed()).toEqual(["Kick.wav"]);
 });

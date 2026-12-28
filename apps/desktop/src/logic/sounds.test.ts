@@ -113,7 +113,6 @@ test("one line says how the search stands, and an empty result whether the words
   expect(foundText(list({ words: "kick" }), false)).toBe("その言葉を含む音はありません");
   expect(foundText(list({ words: " " }), false)).toBe("調べたフォルダに、音はありません");
   expect(foundText(list({}), true), "調べているうちは、無いと言わない").toBe("0 個");
-  expect(foundText(list({ state: "waiting", matched: 3 }), false)).toContain("待っています");
   expect(foundText(list({ state: "asking", report: null }), false)).toBe("読んでいます…");
   expect(foundText(list({ state: { why: "no" }, matched: 3 }), false)).toBeNull();
   const index: SoundIndex = { state: "missing" };

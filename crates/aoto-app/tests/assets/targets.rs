@@ -111,16 +111,38 @@ fn landed(target: ImportTarget, before: &Project, project: &Project) {
 #[test]
 fn every_target_is_filled_as_one_edit() {
     for target in TARGETS {
-        let mut scene = scene(target);
-        let before = scene.app.view();
-        let (_, work) = scene.begin();
-        assert_eq!(scene.app.view().project, before.project, "始めただけ");
-        let view = scene.app.execute(work.run()).expect("landed");
+        let mut stage = scene(target);
+        let before = stage.app.view();
+        let (job, work) = stage.begin();
+        assert_eq!(stage.app.view().project, before.project, "始めただけ");
+        let view = stage.app.execute(work.run()).expect("landed");
         landed(target, &before.project, &view.project);
+        // 入れたところは、あとの編集で似たものが増えても、入れたときのまま。
+        let project = &view.project;
+        let (track, scene) = match target {
+            ImportTarget::Slot { .. } => (&project.tracks[0], Some(project.scenes[1].id)),
+            ImportTarget::Sampler { .. } => (&project.tracks[1], None),
+            ImportTarget::NewAudioTrack { .. } => (
+                project.tracks.last().expect("it"),
+                Some(project.scenes[1].id),
+            ),
+        };
+        let imported = aoto_ipc::Imported {
+            asset: project.assets.last().expect("an asset").id,
+            track: Some(track.id),
+            scene,
+        };
+        assert_eq!(view.imported, Some(imported), "{target:?}");
+        let another = Command::AudioTrackAdd { name: "L".into() };
+        let later = run(&mut stage.app, &dispatch(another));
+        assert_eq!(later.imported, None, "ほかの依頼への答えには、ない");
+        let asked = run(&mut stage.app, &Request::JobStatus { job });
+        assert_eq!(asked.imported, Some(imported), "{target:?}");
+        run(&mut stage.app, &dispatch(Command::Undo));
         assert_eq!(view.revision.get(), before.revision.get() + 1);
-        let undone = run(&mut scene.app, &dispatch(Command::Undo));
+        let undone = run(&mut stage.app, &dispatch(Command::Undo));
         assert_eq!(undone.project, before.project, "{target:?}");
-        let redone = run(&mut scene.app, &dispatch(Command::Redo));
+        let redone = run(&mut stage.app, &dispatch(Command::Redo));
         assert_eq!(redone.project, view.project, "{target:?}");
     }
 }

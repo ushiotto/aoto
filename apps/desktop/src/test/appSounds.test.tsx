@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import type { Request } from "../types";
 import { answering, endJob, external, holdNextAnswer, NEXT_DOC, renderApp, serve } from "./appHarness";
+import { app } from "./appRole";
 import { settled } from "./chainHarness";
 import { button, press } from "./screenSteps";
 import {
@@ -95,17 +96,16 @@ test("the sounds of a removed folder leave the list", async () => {
   expect(panel()?.contains(document.activeElement)).toBe(true);
 });
 
-test("a folder removed while a page is being read waits for that page", async () => {
+test("a folder is removed at once while a page is being read, and its sounds do not come back", async () => {
   await renderApp();
   await openSounds();
+  const old = soundApp({ op: "sound_search", words: "kick" }, app.current);
   const id = "00000000000000a1.7";
   answering({ started: id });
   await typeWords("kick");
   answering(soundApp);
   await press("Drums を、探すフォルダから外す");
-  await settled();
-  expect(soundRequests().at(-1)).toMatchObject({ op: "sound_search", words: "kick" });
-  endJob(id, { op: "sound_search" }, { kind: "cancelled", message: "stopped" });
+  endJob(id, { op: "sound_search", words: "kick" }, old);
   await settled();
   const sent = soundRequests().slice(2);
   expect(sent.map(({ op }) => op)).toEqual(["sound_folder_remove", "sound_search"]);

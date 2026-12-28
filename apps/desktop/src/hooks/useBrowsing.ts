@@ -7,7 +7,10 @@ import type { SoundActions } from "./useSounds";
  * 音を探す欄が出ているあいだの、フォーカスと「やめる」。出たときに探す。Escape は、探す言葉があれば消し、なければ欄を閉じる。
  * `add` は、フォルダを足して、できたら、次にすること (いま調べる) へフォーカスを移す。
  */
-export function useBrowsing({ list: { words }, search, add, ...sounds }: SoundActions, close: () => void) {
+export function useBrowsing(
+  { list: { words }, search, add, ...sounds }: Pick<SoundActions, "list" | "search" | "add" | "open" | "close">,
+  close: () => void,
+) {
   const { open, close: leave } = sounds;
   useEffect(() => {
     open();

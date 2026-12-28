@@ -6,9 +6,10 @@ const at = (
   script: NonNullable<Shot["dialogs"]>["script"],
   presses: string[] = OPEN,
   types?: string,
+  sound?: NonNullable<Shot["dialogs"]>["sound"],
 ): Pick<Shot, "script" | "dialogs"> => ({
   script: "demo",
-  dialogs: { script, presses, shows: null, ...(types !== undefined && { types }) },
+  dialogs: { script, presses, shows: null, ...(types !== undefined && { types }), ...(sound && { sound }) },
 });
 
 export const SOUND_SHOTS: Shot[] = [
@@ -24,6 +25,22 @@ export const SOUND_SHOTS: Shot[] = [
       "調べた音の一覧: 同じ名前はフォルダで、長い名前は終わりの番号で見分けられる。壊れた音は、理由と一緒に淡く出る",
     ...at("sounds"),
     seen: { ".sample-search": 1, ".sound-row": 4 },
+  },
+  {
+    name: "sounds-chosen",
+    shows: "選んだ音: 取り込まずに読んだ波形と、行き先の名前の出ているボタン。一覧は縮むが、行は残る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
+    seen: { ".found-wave": 1, "[data-operation=sound_import]": 2 },
+  },
+  {
+    name: "sounds-imported",
+    shows: "新しいトラックに取り込んだところ: 入ったスロットまで送られ、選んだ音と一覧はそのまま残る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+  },
+  {
+    name: "sounds-no-wave",
+    shows: "選んだ音のファイルがなくなっていた: 波形の場所に、理由と、もう 1 度読むボタン。取り込むボタンは押せない",
+    ...at("sounds_no_wave", OPEN, undefined, { name: "Amen", presses: [] }),
   },
   { name: "sounds-found", shows: "言葉で絞った一覧", ...at("sounds", OPEN, "kick") },
   { name: "sounds-nothing", shows: "その言葉を含む音がない", ...at("sounds_nothing", OPEN, "zzz") },
@@ -44,6 +61,5 @@ export const SOUND_SHOTS: Shot[] = [
     shows: "調べることと取り込みが並んで進む: 下の帯から、どちらもやめられる",
     ...at("sounds_two_jobs", []),
   },
-  { name: "sounds-waiting", shows: "取り込みが終わるのを待ってから、探す", ...at("sounds_waiting") },
   { name: "sounds-unread", shows: "フォルダの一覧を読めない: 理由を言い、空には見せない", ...at("sounds_unread") },
 ];

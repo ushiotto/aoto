@@ -1555,6 +1555,13 @@ proptest! {
                         FailureKind::Unsaved
                     }
                     Error::NoSuchJob => FailureKind::NoSuchJob,
+                    // 見つけた音が、調べたときのままでない。
+                    Error::File(aoto_file::FileError::Asset(asset)) => match asset {
+                        aoto_file::AssetError::SoundGone { .. } => FailureKind::SoundGone,
+                        aoto_file::AssetError::SoundChanged { .. } => FailureKind::SoundChanged,
+                        aoto_file::AssetError::SoundNotDownloaded { .. } => FailureKind::SoundNotDownloaded,
+                        _ => FailureKind::Rejected,
+                    },
                     Error::NotArmed { .. } => FailureKind::NotArmed,
                     Error::NotRecording | Error::OtherRecording { .. } => FailureKind::NotRecording,
                     Error::UnknownTake { .. }

@@ -170,7 +170,7 @@ impl Hung {
         let mut ended = Vec::new();
         while self.now < until {
             self.now += TICK;
-            let told = self.app.tend_reads(self.now).into_iter();
+            let told = self.app.tend_lanes(self.now).into_iter();
             ended.extend(told.map(|(id, error)| (id, aoto_app::refusal(&error).kind)));
         }
         ended

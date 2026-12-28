@@ -10,7 +10,7 @@ use aoto_core::{
     AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Project, SceneId, TrackId,
     TrackRole, MAX_ASSET_NAME_BYTES,
 };
-use aoto_ipc::ImportTarget;
+use aoto_ipc::{ImportTarget, Imported};
 
 use crate::jobs::Stopped;
 
@@ -98,6 +98,22 @@ impl Landing {
                 }
             }
         }
+    }
+
+    /// 入れ終えた `project` での、取り込んだものと、入れたところ。[`commands`](Self::commands) を実行した、すぐあとの曲で呼ぶ。
+    pub(crate) fn landed(&self, project: &Project) -> Option<Imported> {
+        let asset = project.assets.last()?.id;
+        let (track, scene) = match self {
+            Self::Assets => (None, None),
+            Self::Slot(track, scene) => (Some(*track), Some(*scene)),
+            Self::Sampler(track, _) => (Some(*track), None),
+            Self::NewAudioTrack(scene, _) => (Some(project.tracks.last()?.id), Some(*scene)),
+        };
+        Some(Imported {
+            asset,
+            track,
+            scene,
+        })
     }
 
     /// `source` を `project` に足して、行き先に入れる編集。1 つのまとまりとして実行する。

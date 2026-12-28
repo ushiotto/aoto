@@ -4,6 +4,7 @@ import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
+import type { Imported } from "./Imported";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
@@ -129,6 +130,10 @@ asset_help?: string,
  */
 left_behind?: LeftBehind, 
 /**
+ * `asset_import` で取り込んだものと、入れたところ。ほかの答えには無い。
+ */
+imported?: Imported, 
+/**
  * `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
 asset_report?: AssetReport, 
@@ -148,13 +153,13 @@ refused_keys?: Array<RefusedKeys>,
  */
 refused_adds?: Array<RefusedAdd>, 
 /**
- * 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+ * 終わった仕事の結果 (`asset_report`・`left_behind`・`imported`) が、どの文書の、どの状態のものか。あとから尋ねた結果
  * ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
  */
 result_of?: ResultOf, 
 /**
  * いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
- * 進み具合は、通し番号が同じでも変わる。
+ * 進み具合は、通し番号が同じでも変わる。音の索引を探す仕事は、それを名指しで尋ねた答え ([`Request::JobStatus`]) にだけ出る。
  */
 job?: Job, 
 /**
