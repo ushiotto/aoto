@@ -1,6 +1,6 @@
 import type { LaneHand } from "../hooks/useLane";
 import type { LaneTyping } from "../hooks/useLaneTyping";
-import type { Action, Intent } from "../logic/action";
+import type { Action, Alone } from "../logic/action";
 import type { Lane } from "../logic/lane";
 import { addPoint, clearLane, deletePoints, shapePoints } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
@@ -24,8 +24,8 @@ export function LaneTools({ lane, hand, typing, run }: Props) {
   const alone = span !== null && span.first === span.last;
   const notes = laneNotes(lane);
   /** ボタン 1 回は、いつも Undo の 1 段。ドラッグのあいだは、選んだ点には触らない。 */
-  const once = (build: (now: PickedPoints) => Intent) => {
-    if (picked !== null) run({ alone: build(picked) });
+  const once = (build: (now: PickedPoints) => Alone) => {
+    if (picked !== null) run(build(picked));
   };
   return (
     <div className="lane-tools">

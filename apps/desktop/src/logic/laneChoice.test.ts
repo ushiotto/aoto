@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { at, CUTOFF, laneFor } from "../test/laneFixtures";
-import type { Added, Points } from "./lanePoints";
+import { present } from "../test/present";
+import { view } from "../test/fixtures";
+import type { Points } from "./lanePoints";
 import { adding, choose, everything, liveChoice, neighbour, pickedBy, type Choice } from "./laneChoice";
 
 const here = laneFor(CUTOFF, [at(0, 100), at(1, 200), at(2, 300), at(5, 400)]);
@@ -34,27 +36,21 @@ test("a choice goes on through moves of its own, also into the next choice", () 
   expect(spanOf(start(1), on(moved))).toBeNull();
 });
 
-/** 足した点を待っている選択。 */
-function wait(next: Added): Choice {
-  const waiting = adding(null, here, next)?.waiting;
-  if (waiting === undefined) throw new Error("there is room for the point");
-  return waiting;
-}
-
-test("an added point is chosen when it arrives, once and for all", () => {
+test("an added point is chosen as soon as it is let go, and not at all when it was refused", () => {
   const next = { points: here.points.toSpliced(1, 0, at(0.5, 900)), index: 1 };
-  const waiting = wait(next);
-  expect(spanOf(waiting)).toBeNull();
-  expect(liveChoice(waiting, here)).toBe(waiting);
-  // 同じ点を、もう 1 度は足さない。
-  expect(adding(waiting, here, next)).toBeNull();
-  const arrived = liveChoice(waiting, on(next.points));
-  expect(arrived?.awaited).toBeUndefined();
-  expect(spanOf(arrived, on(next.points))).toEqual([1, 1]);
-  expect(liveChoice(waiting, on(next.points.with(1, at(0.75, 900))))).toBeNull();
-  expect(liveChoice(waiting, on([]))).toBeNull();
-  // 待っているあいだに選ぶと、いまある点から選ぶ。
-  expect(spanOf(neighbour(waiting, here, 1, false))).toEqual([0, 0]);
+  const add = present(adding(here, next));
+  expect(add.line).toBe(next.points);
+  expect(spanOf(add.choice, on(next.points))).toEqual([1, 1]);
+  // 足す前の並びでは、同じ番号は、別の点。
+  expect(spanOf(add.choice)).toBeNull();
+  expect(liveChoice(add.choice, here)).toBeNull();
+  add.action.passed?.(view());
+  expect(liveChoice(add.choice, on(next.points))).toBe(add.choice);
+  expect(liveChoice(add.choice, on(next.points.with(1, at(0.75, 900))))).toBeNull();
+  const refused = present(adding(here, next));
+  refused.action.refused?.(true);
+  expect(liveChoice(refused.choice, on(next.points))).toBeNull();
+  expect(adding(here, null)).toBeNull();
 });
 
 test("keys go from point to point, extend from the first one, and stay off the hidden ones", () => {

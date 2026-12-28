@@ -1,5 +1,6 @@
 import { useLane } from "../hooks/useLane";
 import { useLaneTyping } from "../hooks/useLaneTyping";
+import { useLaneWay } from "../hooks/useLaneWay";
 import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import type { Lane } from "../logic/lane";
@@ -20,9 +21,10 @@ interface Props {
  * クリップの時間で動かす値 1 つの線。横はクリップの拍で、ピアノロールと同じ位置に並ぶ。点のないところを押すと足し、点は掴んで動かす。
  * フォーカスは絵に 1 つだけ置き、⌘ と矢印で点を選んで、矢印で動かす。
  */
-export function EnvelopeLane({ view, track, clip, lane, run }: Props) {
+export function EnvelopeLane({ view, track, clip, lane: known, run }: Props) {
+  const { lane, way } = useLaneWay(known, run);
   const typing = useLaneTyping(lane, run);
-  const hand = useLane(lane, typing.begin, run);
+  const hand = useLane(lane, typing.begin, way);
   return (
     <section ref={typing.root} className="lane" aria-label={`${lane.name} のエンベロープ`} {...keyArea("lane")}>
       <LanePlot lane={lane} hand={hand}>

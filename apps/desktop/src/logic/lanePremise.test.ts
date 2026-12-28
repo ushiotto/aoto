@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
 import type { EnvelopePoint, Project } from "../types";
-import type { SentCommand } from "./action";
+import { commandsOf, isFromNow, type Action } from "./action";
 import { choose, pickedBy } from "./laneChoice";
 import { clearLane, movePoints, putPoint } from "./laneCommands";
 import { checkedRequest } from "./premise";
@@ -17,9 +17,12 @@ const move = (first: number) => {
   return picked && movePoints(picked, to);
 };
 const to = POINTS.with(1, at(2, 800));
-const goes = (command: SentCommand | null, now: Project) =>
-  command !== null &&
-  checkedRequest([command], view({ project: song(POINTS) }), view({ project: now, revision: 7 })) !== null;
+const goes = (action: Action | null, now: Project) => {
+  const base = view({ project: now, revision: 7 });
+  const commands = action === null ? [] : commandsOf(action, now);
+  const seen = action !== null && isFromNow(action) ? base : view({ project: song(POINTS) });
+  return commands.length > 0 && checkedRequest(commands, seen, base) !== null;
+};
 
 test("moving, removing and clearing need the points that were seen", () => {
   const commands = [move(1), move(0), clearLane(lane)];

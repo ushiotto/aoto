@@ -1,31 +1,25 @@
-// マーカーの取り違えの性質テスト (src/test/markerWalk.test.tsx) の画面: アプリ役の並びを描く、マーカーの帯 1 つ。
-import { screen } from "@testing-library/react";
-import { vi } from "vitest";
+// マーカーの取り違えの性質テストの画面: アプリ役の並びを描く、マーカーの帯 1 つ。480 px が 1 秒。
 import { MarkerStrip } from "../components/MarkerStrip";
-import { useMarkers, type MarkerHand } from "../hooks/useMarkers";
-import type { Action } from "../logic/action";
+import { KEY_TARGETS } from "../hooks/useKeyTarget";
+import { useMarkers } from "../hooks/useMarkers";
 import { soundClipIn } from "../logic/clips";
+import { removeMarker, setBeat, stepMarker } from "../logic/warpCommands";
 import { markerRow } from "../logic/warpMarkers";
+import type { WarpMarker } from "../types";
 import { BREAK } from "./clipFixtures";
-import type { MarkerWorld } from "./markerWorld";
+import type { DeskProps } from "./lineDesk";
 import { AT } from "./warpFixtures";
 
-interface DeskProps {
-  world: MarkerWorld;
-  run: (action: Action) => void;
-  seen: (hand: MarkerHand) => void;
-}
-export function MarkerDesk({ world, run, seen }: DeskProps) {
-  const found = soundClipIn(world.drawn().project, AT.clip);
+export function MarkerDesk({ view, run, seen }: DeskProps<WarpMarker>) {
+  const found = soundClipIn(view.project, AT.clip);
   const row = found && markerRow(AT, BREAK.source, found.clip.audio, null);
   const hand = useMarkers(row, run);
-  seen(hand);
-  return row && <MarkerStrip row={row} hand={hand} />;
-}
-
-/** 帯。480 px が 1 秒。 */
-export function deskStrip(): HTMLElement {
-  const found = screen.getByRole("listbox");
-  vi.spyOn(found, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 480, 16));
-  return found;
+  const keys = () => {
+    const marker = KEY_TARGETS.markerIn(Object.values(hand.target)[0] ?? null);
+    if (marker === null) return [];
+    const [right, left] = [stepMarker(marker, 1, false), stepMarker(marker, -1, false)];
+    return [right, left, setBeat(marker, marker.marker.beat + 1 / 8), removeMarker(marker)];
+  };
+  seen({ line: hand.row?.markers ?? [], picked: hand.picked?.index ?? null, head: hand.picked?.index ?? null, keys });
+  return hand.row && <MarkerStrip row={hand.row} hand={hand} />;
 }

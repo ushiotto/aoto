@@ -3,8 +3,8 @@
 //
 // ある点を指す Command は、{@link PickedPoints} からしか作らない。番号は、見ていた並びの中でだけ意味がある。
 import type { EnvelopePoint, PointShape } from "../types";
-import type { Intent, ScreenCommand } from "./action";
-import { pointingAt, type Lane } from "./lane";
+import type { Alone, Ends, Intent, ScreenCommand, Steps } from "./action";
+import { laneNow, pointingAt, type Lane } from "./lane";
 import type { PickedPoints } from "./lanePicked";
 import {
   added,
@@ -37,7 +37,7 @@ const rewritten = (lane: Lane, points: Points): ScreenCommand => ({
 });
 
 /** 点を書く: その拍に点がなければ足し、あれば替える。ほかの点の形も一緒に変わる (「オフ」のうしろに足す) なら、並びをまるごと書く。 */
-export function putPoint(lane: Lane, { points, index }: Added): ScreenCommand | null {
+function pointWritten(lane: Lane, { points, index }: Added): ScreenCommand | null {
   const point = points[index];
   if (point === undefined) return null;
   const others = lane.points.filter(({ beat }) => beat !== point.beat);
@@ -46,14 +46,19 @@ export function putPoint(lane: Lane, { points, index }: Added): ScreenCommand | 
     : rewritten(lane, points);
 }
 
+/** 並びの替え方 1 つ。`to` は、替わったあとの並び。点が減って、番号の続かないものなら、無い。 */
+interface Change {
+  command: ScreenCommand;
+  to?: Points;
+}
+
 /** 選んだ点を、`to` の並びにある位置と値へ動かす。動いていなければ null。 */
-export function movePoints(picked: PickedPoints, to: Points): ScreenCommand | null {
-  const { lane, first, last } = picked;
+function movedTo({ lane, first, last }: PickedPoints, to: Points): Change | null {
   const own = to[first];
   if (own === undefined || samePoints(lane.points, to)) return null;
-  picked.becomes(to);
-  if (first !== last) return rewritten(lane, to);
-  return { type: "envelope_move_point", ...refs(lane), point: first + 1, beat: own.beat, value: plain(own.value) };
+  if (first !== last) return { command: rewritten(lane, to), to };
+  const { beat, value } = own;
+  return { command: { type: "envelope_move_point", ...refs(lane), point: first + 1, beat, value: plain(value) }, to };
 }
 
 /** 手で上書きした値を、すべてエンベロープに戻す。 */
@@ -71,32 +76,32 @@ export const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => (
 });
 
 /** 選んだ点を消す。すべてなら、エンベロープごと (点のないエンベロープはない)。 */
-function removed({ lane, first, last }: PickedPoints): ScreenCommand {
+function removed({ lane, first, last }: PickedPoints): Change {
   const { points, scale } = lane;
   const rest = without(points, { first, last }, scale);
-  if (rest.length === 0) return clearLane(lane);
-  return first === last && samePoints(points.toSpliced(first, 1), rest)
-    ? { type: "envelope_remove_point", ...refs(lane), point: first + 1 }
-    : rewritten(lane, rest);
+  if (rest.length === 0) return { command: clearLane(lane) };
+  const isAlone = first === last && samePoints(points.toSpliced(first, 1), rest);
+  return {
+    command: isAlone ? { type: "envelope_remove_point", ...refs(lane), point: first + 1 } : rewritten(lane, rest),
+  };
 }
 
 /** 選んだ点の値を、打ち込まれた値にする。開いたままの文字は、同じ値に読み戻るので (laneScale.test.ts)、何もしない。 */
-function typedInto(picked: PickedPoints, typed: string): ScreenCommand | null {
+function typedInto(picked: PickedPoints, typed: string): Change | null {
   const { points, scale } = picked.lane;
   const own = points[picked.first];
   if (own === undefined || picked.first !== picked.last) return null;
   const value = scale.read(typed);
   if (value === null || sameValue(value, own.value)) return null;
-  return movePoints(picked, points.with(picked.first, { ...own, value }));
+  return movedTo(picked, points.with(picked.first, { ...own, value }));
 }
 
 /** 選んだ点から先を、線か段にする。変わらなければ null。 */
-function reshaped(picked: PickedPoints, shape: PointShape): ScreenCommand | null {
-  const { lane, first, last } = picked;
+function reshaped({ lane, first, last }: PickedPoints, shape: PointShape): Change | null {
   const next = shaped(lane.points, { first, last }, shape, lane.scale);
   if (samePoints(next, lane.points)) return null;
-  picked.becomes(next);
-  return first === last ? putPoint(lane, { points: next, index: first }) : rewritten(lane, next);
+  const command = first === last ? pointWritten(lane, { points: next, index: first }) : rewritten(lane, next);
+  return command && { command, to: next };
 }
 
 /** ボタンで足す点: 選んだ点のうしろの隙間に、いま鳴る値で (足しただけでは、音は変わらない)。隙間がなければ null。 */
@@ -124,30 +129,77 @@ export function liveTyping(typing: Typing, lane: Lane): Typing | null {
   return point !== undefined && samePoints([point], [typing.point]) ? typing : null;
 }
 
-/** 送る直前の並びで作る。見ていた並びから、自分の操作だけで来たのでなければ、番号は別の点を指す: 何も送らない。 */
-const onPicked =
-  (picked: PickedPoints, build: (now: PickedPoints) => ScreenCommand | null): Intent =>
-  (project) => {
-    const now = picked.of(project);
-    return now && build(now);
+/**
+ * 送る直前の並びで作る。見ていた並びから、自分の操作だけで来たのでなければ、番号は別の点を指す: 何も送らない。送ったら、替わったあとの並びも
+ * 自分のもの。通らなければ、忘れる。
+ */
+function onPicked(picked: PickedPoints, build: (now: PickedPoints) => Change | null): Ends & { alone: Intent } {
+  let to: Points | undefined;
+  let attempt: ReturnType<PickedPoints["becomes"]> | undefined;
+  return {
+    alone(project) {
+      const now = picked.of(project);
+      const change = now && build(now);
+      to = change?.to;
+      return change?.command ?? null;
+    },
+    sent() {
+      attempt = to && picked.becomes(to);
+    },
+    passed: () => attempt?.passed(),
+    refused: () => attempt?.refused(),
   };
+}
+/** 続けて押すと、Undo の 1 段にまとまる。 */
+function stepping(picked: PickedPoints, next: (now: PickedPoints) => Points | null): Steps {
+  const { alone: steps, ...ends } = onPicked(picked, (now) => {
+    const to = next(now);
+    return to && movedTo(now, to);
+  });
+  return { steps, within: picked.within, ...ends };
+}
 
 /** 左右に 1 刻み動かす。続けて押せば、前のぶんが通ったあとの位置から進む。 */
-export const stepPoints = (picked: PickedPoints, direction: Direction, fine: boolean): Intent =>
-  onPicked(picked, (now) => {
-    const to = stepped(now.lane.points, now, direction, now.lane.length, fine);
-    return to && movePoints(now, to);
-  });
-
+export const stepPoints = (picked: PickedPoints, direction: Direction, fine: boolean): Steps =>
+  stepping(picked, (now) => stepped(now.lane.points, now, direction, now.lane.length, fine));
 /** 上下に 1 刻み動かす。 */
-export const raisePoints = (picked: PickedPoints, direction: Direction, fine: boolean): Intent =>
-  onPicked(picked, (now) => {
-    const to = raised(now.lane.points, now, direction, fine, now.lane.scale);
-    return to && movePoints(now, to);
-  });
+export const raisePoints = (picked: PickedPoints, direction: Direction, fine: boolean): Steps =>
+  stepping(picked, (now) => raised(now.lane.points, now, direction, fine, now.lane.scale));
 
-export const deletePoints = (picked: PickedPoints): Intent => onPicked(picked, removed);
-export const shapePoints = (picked: PickedPoints, shape: PointShape): Intent =>
+export const deletePoints = (picked: PickedPoints): Alone => onPicked(picked, removed);
+export const shapePoints = (picked: PickedPoints, shape: PointShape): Alone =>
   onPicked(picked, (now) => reshaped(now, shape));
-export const typeValue = (picked: PickedPoints, typed: string): Intent =>
+export const typeValue = (picked: PickedPoints, typed: string): Alone =>
   onPicked(picked, (now) => typedInto(now, typed));
+
+/**
+ * 離したドラッグ: 見ていた並び `picked.lane` を、`to` にする。送るときに、点が 1 つでも変わっていたら、送らない。離したときから、`to` も
+ * 自分の並び。動いていなければ null。
+ */
+export function movePoints(picked: PickedPoints, to: Points): Alone | null {
+  if (movedTo(picked, to) === null) return null;
+  const { passed, refused } = picked.becomes(to);
+  return {
+    alone: (project) => {
+      const now = picked.of(project);
+      return now !== null && samePoints(now.lane.points, picked.lane.points)
+        ? (movedTo(now, to)?.command ?? null)
+        : null;
+    },
+    passed,
+    refused,
+  };
+}
+
+/** 並び `next` の点を足す。送るときに、その拍が見ていたままなら足す。ほかの点の形も変わるなら、並びのすべてが見ていたままのとき。 */
+export const putPoint =
+  (lane: Lane, next: Added): Intent =>
+  (project) => {
+    const now = laneNow(project, lane);
+    const command = pointWritten(lane, next);
+    if (now === null || now.length !== lane.length || command === null) return null;
+    const beat = next.points[next.index]?.beat;
+    const near = ({ points }: Lane) =>
+      command.type === "envelope_set_point" ? points.filter((point) => point.beat === beat) : points;
+    return samePoints(near(now), near(lane)) ? command : null;
+  };

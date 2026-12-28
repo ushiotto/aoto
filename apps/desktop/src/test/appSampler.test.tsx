@@ -1,6 +1,7 @@
 // サンプラーの欄: 音を選ぶ・外す、波形の上のハンドル、読み込みの状態。
 import { act, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { gripLeft } from "../logic/waveform";
 import * as api from "../api";
 import { external, lastRequest, live, requests, seen, sent, tellSamples } from "./appHarness";
 import { down, hold, move, settled, turnsSent, up } from "./chainHarness";
@@ -119,7 +120,7 @@ test("a drag of the start is one gesture of absolute values, shown at once in th
       .getByRole("slider", { name: `${SAMPLER} 始点` })
       .getAttribute("aria-valuetext"),
   ).toBe("0.3 (600 ms)");
-  expect(start.style.left).toBe("30%");
+  expect(start.style.left).toBe(gripLeft(0.3));
 });
 
 test("arrows move a handle, finer with shift, and delete puts the default back", async () => {
@@ -172,7 +173,7 @@ test("a value waiting behind the choice of another sound is not sent to that sou
   move(start, 60);
   await deliver();
   expect(turnsSent()).toEqual([]);
-  expect(start.style.left).toBe("0%");
+  expect(start.style.left).toBe(gripLeft(0));
 });
 
 test.each([

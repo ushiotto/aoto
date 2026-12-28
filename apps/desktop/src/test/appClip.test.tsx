@@ -1,6 +1,7 @@
 // オーディオクリップの欄と、空のスロットの欄: 値の動かし方、音の置き方、状態、キーボードだけの操作。
 import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { gripLeft } from "../logic/waveform";
 import * as api from "../api";
 import { lastRequest, live, requests, seen } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
@@ -59,7 +60,7 @@ test("a drag of the region start is one gesture that sends the whole region in f
   const [first, second] = sentAll();
   expect(first?.gesture).toBeDefined();
   expect(first?.gesture).toBe(second?.gesture);
-  expect(start.style.left).toBe("30%");
+  expect(start.style.left).toBe(gripLeft(0.3));
   expect(start.getAttribute("aria-valuetext")).toBe("300 ms (フレーム 14400)");
 });
 

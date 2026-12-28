@@ -107,8 +107,9 @@ export function followed({ at, trail }: Pick<SeenMarker, "at" | "trail">): Ends 
   return {
     sent(project, command) {
       const markers = markersNow(project, at);
-      if (command.type === "warp_marker_move" && markers !== null)
-        attempt = trail.send(markers, command.marker - 1, command);
+      if (command.type !== "warp_marker_move" || markers === null) return;
+      const { marker, frame, beat } = command;
+      attempt = trail.send(markers, markers.with(marker - 1, { frame, beat }), marker - 1);
     },
     passed(view) {
       attempt?.passed(markersNow(view.project, at) ?? []);

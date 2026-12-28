@@ -34,14 +34,29 @@ test("the same number in another list, clip, target or length points at nothing"
   expect(picked?.now(null)).toBeNull();
 });
 
+test("a move of one's own is known from when it is sent, and forgotten when it did not pass", () => {
+  const picked = pick();
+  const next = POINTS.with(1, at(1.5, 800));
+  const [first, second] = [picked?.becomes(next), picked?.becomes(next)];
+  expect(picked?.of(song(next))).not.toBeNull();
+  first?.refused();
+  expect(picked?.of(song(next))).not.toBeNull();
+  second?.refused();
+  expect(picked?.of(song(next))).toBeNull();
+  expect(picked?.of(song(POINTS))).not.toBeNull();
+  picked?.becomes(next).passed();
+  picked?.becomes(next).refused();
+  expect(picked?.of(song(next))).not.toBeNull();
+});
+
 test("moves of one's own are followed, back and forth, but only so far back", () => {
   const picked = pick();
   const step = (index: number) => POINTS.with(1, at(1 + index / 1000, 800));
-  picked?.becomes(step(1));
+  picked?.becomes(step(1)).passed();
   expect(picked?.of(song(step(1)))?.lane.points[1]?.beat).toBe(1.001);
   expect(picked?.of(song(POINTS))).not.toBeNull();
   expect(picked?.of(song(step(2)))).toBeNull();
-  for (let index = 2; index < 200; index += 1) picked?.becomes(step(index));
+  for (let index = 2; index < 200; index += 1) picked?.becomes(step(index)).passed();
   expect(picked?.of(song(step(199)))).not.toBeNull();
   expect(picked?.of(song(step(3)))).toBeNull();
 });
