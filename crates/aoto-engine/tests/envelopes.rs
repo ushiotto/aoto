@@ -44,6 +44,7 @@ fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Comma
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -262,8 +263,7 @@ fn deed() -> impl Strategy<Value = Command> {
         2 => (device.clone(), 2usize..7).prop_map(|(device, to)| Command::DeviceMove {
             track: 1.into(),
             device: device.into(),
-            position: to,
-        }),
+            position: to, chain: None }),
         2 => (device.clone(), any::<bool>()).prop_map(|(device, bypassed)| Command::DeviceSetBypass {
             track: 1.into(),
             device: device.into(),
@@ -559,6 +559,7 @@ fn a_ceiling_that_starts_to_move_while_the_chain_is_reordered_does_not_depend_on
         track: 1.into(),
         device: 3.into(),
         position: 4,
+        chain: None,
     };
     run(&mut moved, &[reorder]);
     let play = |block: usize| {

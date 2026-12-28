@@ -972,6 +972,7 @@ fn a_step_that_ends_a_track_or_a_device_comes_back_whole() {
             track: 1.into(),
             position: 5,
             kind: aoto_core::DeviceKind::Gain,
+            chain: None,
         },
         line(5),
         add(1, 4.0, 8.0),

@@ -348,6 +348,7 @@ fn rewiring_the_largest_graph_mid_note_costs_the_callback_no_allocation_and_no_f
         track: track.into(),
         position,
         kind: DeviceKind::Saturator,
+        chain: None,
     };
     let mut s = Session::default();
     let mut edits = vec![Command::SceneAdd { name: name() }];
@@ -460,6 +461,7 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
                 track,
                 position: 2,
                 kind: DeviceKind::Filter,
+                chain: None,
             },
             Command::DeviceSetParam {
                 track,
@@ -484,6 +486,7 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
                 track,
                 device: second,
                 position: 4,
+                chain: None,
             },
             Command::DeviceSetBypass {
                 track,
@@ -527,6 +530,7 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
             track,
             position: 2,
             kind,
+            chain: None,
         })
         .expect("insert");
         sender.send(plan(&s));
@@ -536,6 +540,7 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
         track,
         position: 2,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     assert!(s.dispatch(&full).is_err(), "上限を超えては挿せない");
 }
@@ -560,11 +565,13 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
         track,
         position: 2,
         kind,
+        chain: None,
     };
     let shift = |device: usize, position: usize| Command::DeviceMove {
         track,
         device: device.into(),
         position,
+        chain: None,
     };
     let mut heard = 0;
     for round in 0..20u8 {
@@ -656,11 +663,13 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
         track,
         position: 2,
         kind,
+        chain: None,
     };
     let shift = |device: usize, position: usize| Command::DeviceMove {
         track,
         device: device.into(),
         position,
+        chain: None,
     };
     let bypass = |device: usize, bypassed| Command::DeviceSetBypass {
         track,
@@ -740,6 +749,7 @@ fn note_devices_cost_the_callback_no_allocation_and_no_free() {
         track: 2.into(),
         position,
         kind,
+        chain: None,
     };
     let set = |device: usize, param, value: f32| Command::DeviceSetParam {
         track: 2.into(),
@@ -783,6 +793,7 @@ fn note_devices_cost_the_callback_no_allocation_and_no_free() {
             track: 2.into(),
             device: 3.into(),
             position: 1,
+            chain: None,
         },
         Command::TransportSeek {
             position: aoto_core::SongPosition::Beats(1.05),
@@ -884,11 +895,13 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
         track: track.into(),
         position: 2,
         kind,
+        chain: None,
     };
     let master = |kind| Command::DeviceInsert {
         track: Host::Master,
         position: 1,
         kind,
+        chain: None,
     };
     let key = |track: usize, device: usize, source: Option<usize>| Command::DeviceSetKey {
         track: track.into(),
@@ -899,6 +912,7 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
         track: 2.into(),
         device: device.into(),
         position,
+        chain: None,
     };
     let bypass = |bypassed| Command::DeviceSetBypass {
         track: 2.into(),
@@ -948,6 +962,7 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
             track,
             device,
             position: 3,
+            chain: None,
         },
         Command::MasterSetVolume { volume_db: 3.0 },
         Command::DeviceSetBypass {
@@ -983,6 +998,7 @@ fn a_tail_ringing_out_costs_the_callback_no_allocation_and_no_free() {
             track: 1.into(),
             position: 2,
             kind,
+            chain: None,
         })
         .expect("insert");
     }
@@ -1750,6 +1766,7 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
         track: 2.into(),
         position,
         kind,
+        chain: None,
     };
     let mut steps = vec![
         Command::ReturnAdd { name: "r".into() },
@@ -1781,6 +1798,7 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
                 track: 2.into(),
                 device: 3.into(),
                 position: 5,
+                chain: None,
             },
             30 => Command::DeviceRemove {
                 track: 2.into(),
@@ -1860,6 +1878,7 @@ fn moving_values_with_lfos_never_allocates_or_frees() {
                 track: 2.into(),
                 position: 2,
                 kind: DeviceKind::Limiter,
+                chain: None,
             },
             20 => Command::DeviceRemove {
                 track: 2.into(),
@@ -1904,6 +1923,7 @@ fn the_most_envelopes_and_points_cost_the_callback_no_allocation_and_no_free() {
             track: 2.into(),
             position: 2,
             kind,
+            chain: None,
         };
         s.dispatch(&at).unwrap();
     }

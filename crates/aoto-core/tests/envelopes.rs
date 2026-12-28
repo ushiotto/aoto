@@ -258,6 +258,7 @@ fn a_line_never_starts_or_ends_at_off() {
             track,
             position: 2,
             kind,
+            chain: None,
         })
         .unwrap();
     }
@@ -310,6 +311,7 @@ fn the_numbers_of_points_and_envelopes_are_limited() {
             track: own,
             position: 2,
             kind,
+            chain: None,
         })
         .unwrap();
     }

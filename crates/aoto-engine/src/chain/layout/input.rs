@@ -185,6 +185,7 @@ mod tests {
             track: 1.into(),
             position,
             kind,
+            chain: None,
         };
         let name = || "x".to_owned();
         for command in [

@@ -259,6 +259,7 @@ fn a_stop_holds_the_value_for_the_tail() {
             track: 2.into(),
             position: 1,
             kind: DeviceKind::Reverb,
+            chain: None,
         }],
     );
     run(
@@ -402,6 +403,7 @@ fn the_longest_chain_of_delays_still_reads_its_own_time() {
                         track: on.into(),
                         position,
                         kind: DeviceKind::Limiter,
+                        chain: None,
                     },
                     Command::DeviceSetBypass {
                         track: on.into(),
@@ -435,6 +437,7 @@ fn held_back(plain: &Session, count: usize) -> Session {
             track,
             position,
             kind,
+            chain: None,
         };
         let bypass = Command::DeviceSetBypass {
             track,
@@ -490,6 +493,7 @@ fn insert(track: usize, kind: DeviceKind) -> Command {
         track,
         position,
         kind,
+        chain: None,
     }
 }
 

@@ -1276,6 +1276,7 @@ fn insert(position: usize, kind: DeviceKind) -> Command {
         track: 1.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -1608,6 +1609,7 @@ fn a_late_device() -> impl Strategy<Value = Command> {
             track,
             position: at,
             kind,
+            chain: None,
         },
         2 => Command::DeviceSetKey {
             track,
@@ -1630,7 +1632,7 @@ fn an_edit() -> impl Strategy<Value = Command> {
             .prop_map(|(position, kind)| insert(position, kind)),
         2 => device().prop_map(|device| Command::DeviceRemove { track: 1.into(), device }),
         3 => (device(), 1usize..6)
-            .prop_map(|(device, position)| Command::DeviceMove { track: 1.into(), device, position }),
+            .prop_map(|(device, position)| Command::DeviceMove { track: 1.into(), device, position, chain: None }),
         2 => (device(), any::<bool>()).prop_map(|(device, bypassed)| Command::DeviceSetBypass {
             track: 1.into(), device, bypassed,
         }),
@@ -1852,11 +1854,13 @@ fn a_song() -> impl Strategy<Value = Session> {
                     track: 2.into(),
                     position: 1,
                     kind: DeviceKind::Chord,
+                    chain: None,
                 },
                 Command::DeviceInsert {
                     track: 2.into(),
                     position: 2,
                     kind: DeviceKind::Arpeggiator,
+                    chain: None,
                 },
                 Command::ClipSet {
                     track: 2.into(),
@@ -3500,6 +3504,7 @@ fn a_clip_moved_to_another_track_takes_its_held_notes_along() {
             track: 2.into(),
             position: 1,
             kind: DeviceKind::Chord,
+            chain: None,
         },
         Command::DeviceSetParam {
             track: 2.into(),

@@ -640,7 +640,7 @@ impl Session {
 
     /// テスト用: `host` のラックの表を `make` が作るものにする、Undo できる 1 段。
     ///
-    /// ラックを作るコマンドは、まだない (#40)。`proptest` を有効にしたときだけあるので、アプリと CLI からは呼べない
+    /// コマンドでは作れない形と、決まりに合わない表のため。`proptest` を有効にしたときだけあるので、アプリと CLI からは呼べない
     /// (`aoto-harness` の `no_product_crate_turns_on_the_test_generators`)。
     #[cfg(feature = "proptest")]
     pub(crate) fn put_racks(

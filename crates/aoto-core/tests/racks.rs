@@ -19,6 +19,7 @@ fn insert(track: HostRef, position: usize, kind: DeviceKind) -> Command {
         track,
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -34,6 +35,7 @@ fn shift(from: usize, to: usize) -> Command {
         track: TRACK.into(),
         device: from.into(),
         position: to,
+        chain: None,
     }
 }
 

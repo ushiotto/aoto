@@ -39,6 +39,7 @@ fn stage() -> Session {
             track: HOST,
             position: 6,
             kind: DeviceKind::Gain,
+            chain: None,
         };
         run(&mut session, &command);
     }
@@ -178,6 +179,7 @@ fn what_cannot_be_grouped_is_refused_with_the_reason() {
         track: HOST,
         position: 2,
         kind: DeviceKind::Compressor,
+        chain: None,
     };
     run(&mut session, &insert);
     let key = |source: Option<usize>| Command::DeviceSetKey {
@@ -426,6 +428,7 @@ fn the_racks_of_the_master_take_the_same_commands() {
             track,
             position: 1,
             kind: DeviceKind::Gain,
+            chain: None,
         },
     );
     let count = session.project().master.devices.len();

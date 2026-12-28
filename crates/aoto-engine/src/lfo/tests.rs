@@ -105,6 +105,7 @@ fn stage(line: Option<(f64, f64)>) -> Session {
         track: 1.into(),
         position,
         kind,
+        chain: None,
     };
     let track = 1.into();
     let mut steps = vec![
@@ -705,6 +706,7 @@ fn a_depth_changed_while_the_song_stands_still_takes_effect() {
         track: 1.into(),
         position: 9,
         kind: DeviceKind::Reverb,
+        chain: None,
     };
     run(&mut session, &[reverb]);
     let mut engine = Engine::new(SR);
@@ -830,6 +832,7 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
         track: 1.into(),
         position: 2,
         kind,
+        chain: None,
     });
     run(&mut session, insert.as_slice());
     run(&mut session, &each(&|own| knob(own, 0.5)));
