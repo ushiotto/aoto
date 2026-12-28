@@ -425,7 +425,7 @@ enum Unit {
         /// 段の幅 (ビット数がオフなら `None`)。
         step: Option<f64>,
     },
-    /// フィルター。`None` ならフィルターなし (積分器は、そのまま残る)。
+    /// フィルター。`None` ならフィルターなし (積分器は空)。
     Filter {
         ic1: Frame,
         ic2: Frame,
@@ -698,12 +698,16 @@ impl Unit {
                 *per_sample = value(ParamId::CrushRateHz) / rate;
                 *step = levels.map(|levels| 2.0 / f64::from(levels));
             }
-            Self::Filter { svf, .. } => {
+            Self::Filter { ic1, ic2, svf } => {
                 let DeviceSettings::Filter { filter, .. } = settings else {
                     return;
                 };
                 let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
                 *svf = Svf::new(*filter, cutoff, resonance, rate);
+                if svf.is_none() {
+                    // 残しておくと、戻したときに、オフにした瞬間の続きが鳴り出す。
+                    (*ic1, *ic2) = ([0.0; 2], [0.0; 2]);
+                }
             }
             Self::Gain(gain) => *gain = db_to_gain(value(ParamId::GainDb)),
             Self::Eq(eq) => eq.tune(values, rate),

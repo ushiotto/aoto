@@ -1,6 +1,6 @@
 //! 鳴っている途中に挿した、音を覚えるデバイス (ディレイ、リバーブ、コーラス) が、いつから覚えるか。
 
-use aoto_core::{DeviceKind, ParamId};
+use aoto_core::{DeviceKind, Filter, ParamId};
 
 use super::super::{DevicePlan, Frame, LayoutPlan};
 use super::tests::{device, idle, RATE};
@@ -233,5 +233,32 @@ fn the_blocks_do_not_matter_while_an_entrance_opens() {
             };
             assert_eq!(play(1), play(177), "{name}");
         }
+    }
+}
+
+/// フィルターをオフにしているあいだに過ぎた音は、戻したときに鳴り出さない (#110)。
+#[test]
+fn a_filter_switched_back_on_does_not_replay_what_it_held() {
+    let kinds = [Filter::Lowpass, Filter::Bandpass, Filter::Highpass];
+    for kind in kinds {
+        let filter = |kind: Filter| {
+            let values = [(ParamId::CutoffHz, 60.0), (ParamId::Resonance, 0.9)];
+            let mut own = device(1, DeviceKind::Filter, &values);
+            own.settings
+                .set(ParamId::Filter, kind.into())
+                .expect("a filter");
+            own
+        };
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[filter(kind)]);
+        rig.process(&mut sine(5_050));
+        rig.settle(&[filter(Filter::Off)]);
+        rig.process(&mut vec![[0.0; 2]; 1_000]);
+        rig.settle(&[filter(kind)]);
+        let mut heard = vec![[0.0; 2]; 4_000];
+        rig.process(&mut heard);
+        let loudest = heard.iter().map(|x| x[0].abs()).fold(0.0, f64::max);
+
+        assert!(loudest <= 0.0, "{kind:?}: {loudest}");
     }
 }
