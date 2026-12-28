@@ -393,3 +393,23 @@ fn only_a_limiter_after_the_last_join_holds_the_old_sound() {
     let (waits, held) = loudest(&[(0, 0.5), (0, 0.5)]);
     assert!(waits < 0.9 && held <= 0.1 + 1e-12, "{waits} {held}");
 }
+
+/// 並びも、道の遅れも同じまま、デバイスが隣の道へ移っても、つなぐ。
+#[test]
+fn a_device_that_crosses_to_the_next_lane_is_a_new_shape() {
+    let own = [device(1, DeviceKind::Gain, &[(ParamId::GainDb, -20.0)])];
+    let mut rig = Rig::new(RATE);
+    rig.arrange(LayoutPlan::rack(0, &[(1, 1.0), (0, 0.5)]), &own);
+    let mut heard = vec![[1.0; 2]; 1_000];
+    let (before, after) = heard.split_at_mut(500);
+    rig.process(before);
+    rig.arrange(LayoutPlan::rack(0, &[(0, 1.0), (1, 0.5)]), &own);
+    rig.process(after);
+    let (from, to) = (0.1 + 0.5, 1.0 + 0.05);
+    let ends = |frame: Frame, sum: f64| (frame[0] - sum).abs() < 1e-9;
+    assert!(ends(heard[499], from) && ends(heard[999], to));
+    for (at, pair) in heard.windows(2).enumerate() {
+        let step = (pair[1][0] - pair[0][0]).abs();
+        assert!(step < 1.01 * (to - from) / SWITCH as f64, "{step} at {at}");
+    }
+}

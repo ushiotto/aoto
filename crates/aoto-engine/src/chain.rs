@@ -1293,24 +1293,6 @@ impl DeviceSlot {
         self.heard = heard;
     }
 
-    /// 並列のところの形が変わる計画で、はじめて現れた。前の並びとのつなぎ ([`Layer`]) が挿し入れを兼ねるので、待たずに通す。
-    /// 天井だけは、少しずつ効かせ始める ([`ceiling`])。
-    fn appear(&mut self, heard: u32, rate: SampleRate) {
-        self.within.snap(0.0);
-        self.within.aim(1.0, SWITCH.frames(rate));
-        self.heard = heard;
-    }
-
-    /// 挿し入れの途中だったデバイスが、前の並びにも残って、新しい並びでははじめから通す ([`Self::appear`])。
-    fn pass_whole(&mut self) {
-        self.presence.snap(1.0);
-        self.wait = 0;
-        #[cfg(debug_assertions)]
-        {
-            self.passed = u32::MAX;
-        }
-    }
-
     /// 鳴っているチェーンから抜いた。
     fn leave(&mut self, rate: SampleRate) {
         self.leaving = true;
@@ -2102,11 +2084,10 @@ impl Chain {
         if !old.live {
             return;
         }
-        let racked = !self.layout.is_serial() || !old.layout.is_serial();
-        let moved = if racked {
-            self.reshapes(old)
-        } else {
+        let moved = if self.layout.is_serial() && old.layout.is_serial() {
             self.reorders(old)
+        } else {
+            self.reshapes(old)
         };
         let pushed = moved && old.is_heard();
         let own = (&mut *self.slots, self.layout.tail());
@@ -2118,15 +2099,10 @@ impl Chain {
             if let Some(old) = same.filter(|old| !old.is_gone() && !old.resting) {
                 if moved {
                     slot.branch_off(old, self.rate);
-                    if racked {
-                        slot.pass_whole();
-                    }
                 } else {
                     slot.follow(old, self.rate);
                 }
                 sounding = true;
-            } else if racked {
-                slot.appear(old.heard, self.rate);
             } else if sounding {
                 slot.enter(old.heard, self.rate);
             } else {
