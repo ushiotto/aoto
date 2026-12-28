@@ -248,6 +248,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
 | エフェクトの部品を足したら、上の 3 つのテストにも足す | `aoto-harness/tests/dsp_blocks.rs` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
+| 試し聞きは、鳴らしていなければ出力を 1 ビットも変えず、鳴らせば足すだけ。古い番号の音は 1 フレームも鳴らず、確保も解放もせず、ブロックの切り方によらない。許し (`over`) のない音は、鳴らす・止める・大きさ・読むのがどの順でも、同時でも、0 dBFS を超えて出ない | `aoto-engine/tests/preview.rs`、`aoto-harness/tests/preview_threads.rs`、`apps/desktop/src-tauri/src/preview_tests.rs` | 3 |
+| 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |

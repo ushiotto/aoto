@@ -28,8 +28,6 @@ const WINDOW_ONLY: &[&str] = &[
     "PlayheadChange",
     "ProtectionChange",
     "RecordingChange",
-    "Refusal",
-    "FailureKind",
     "Project",
     "ProjectSummary",
     "TrackSummary",
@@ -55,6 +53,7 @@ const WINDOW_ONLY: &[&str] = &[
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",
+    "LFO_SWINGS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
@@ -62,11 +61,13 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "CompressorSettings",
-    // (`Request` の `audio_set` と `sound_search` の項目、`AudioStatus` の状態、`Monitoring` の状態。)
+    // (`Request` の `audio_set`・`sound_search`・`sound_play_set` の項目、`AudioStatus`・`Monitoring`・`PreviewSound` の状態。)
     "AudioChange",
     "SoundQuery",
     "AudioState",
     "MonitorState",
+    "PreviewChange",
+    "PreviewState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
     "Bpm",
     "TempoChange",

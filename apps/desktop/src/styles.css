@@ -433,6 +433,23 @@ button:disabled {
   background: var(--accent);
 }
 
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+.swing-band {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--warn);
+}
+
+.swing-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
 .dial.idle {
   color: var(--dim);
 }
@@ -1093,6 +1110,39 @@ button:disabled {
 
 .found-name {
   font-weight: 700;
+}
+
+.found-head,
+.found-hear,
+.found-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 名前より先に、ピークが縮む。 */
+.found-head .found-name {
+  flex: 0 1 auto;
+}
+
+.found-head output {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+}
+
+.found-play {
+  flex: none;
+  width: 28px;
+  height: 40px;
+  padding: 0;
+}
+
+.found-level > button {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  text-transform: none;
 }
 
 .found-unread {
@@ -2851,11 +2901,27 @@ body.mapping [data-map],
   width: 5ch;
 }
 
+/* 選んだ音を聞く行。 */
+.found-hear .wave {
+  flex: 1;
+  min-width: 0;
+}
+
+.found-level .param {
+  flex: 1;
+  min-width: 0;
+}
+
+.found-level .param strong {
+  width: 48px;
+}
+
 .click-panel .param:first-child strong {
   width: 3ch;
 }
 
 /* クリップのフォローアクションの欄。起動の設定と、そのうしろのボタンと入れ替わって、同じ場所に出る。 */
+.found-sound button.on,
 .roll-bar button.on,
 .warp-bar button.on {
   color: var(--on-accent);

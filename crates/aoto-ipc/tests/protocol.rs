@@ -23,12 +23,12 @@ use aoto_ipc::{
     Expected, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId,
     JobKind, JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState,
     MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
-    RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount,
-    SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
-    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
-    SoundSkip, SoundUse, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
-    UnreadableTake, PROTOCOL_VERSION,
+    PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
+    Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
+    Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor,
+    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
+    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
+    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -251,6 +251,23 @@ fn audio_report(full: bool) -> AudioReport {
             underruns: 0,
             overruns: 0,
         },
+        preview: Preview {
+            settings: PreviewSettings::default(),
+            sound: full.then(|| PreviewSound {
+                turn: 0,
+                path: "a".into(),
+                state: PreviewState::Failed {
+                    refusal: aoto_ipc::Refusal {
+                        kind: aoto_ipc::FailureKind::SoundGone,
+                        message: String::new(),
+                        found: None,
+                    },
+                },
+                peak_db: Some(0.0),
+                samples_over_0db: 0,
+                gaps: 0,
+            }),
+        },
     };
     let device = AudioDevice {
         id: String::new(),
@@ -263,6 +280,7 @@ fn audio_report(full: bool) -> AudioReport {
     };
     AudioReport {
         outcome: full.then_some(aoto_ipc::AudioOutcome::Applied),
+        audible: full.then_some(true),
         status,
         devices: full.then(|| vec![device]),
         inputs: full.then(|| {
@@ -282,6 +300,13 @@ fn audio_report(full: bool) -> AudioReport {
                 master: meter,
                 reductions: Vec::new(),
                 input: Some(meter),
+                preview: Some(PreviewMeter {
+                    turn: 0,
+                    seconds: 0.0,
+                    peak_db: Some(0.0),
+                    samples_over_0db: 0,
+                    gaps: 0,
+                }),
             }
         }),
         midi: full.then(midi_status),
@@ -930,6 +955,23 @@ fn samples() -> Vec<String> {
         Request::SoundOutline {
             path: "a".into(),
             seen: SoundSeen(String::new()),
+        },
+        Request::SoundPlay {
+            path: "a".into(),
+            seen: None,
+            over: false,
+        },
+        Request::SoundPlay {
+            path: "a".into(),
+            seen: Some(SoundSeen(String::new())),
+            over: true,
+        },
+        Request::SoundStop,
+        Request::SoundPlaySet {
+            change: PreviewChange {
+                level_db: Some(0),
+                on_choosing: Some(false),
+            },
         },
         Request::JobStatus { job: job_id() },
         Request::JobCancel { job: None },

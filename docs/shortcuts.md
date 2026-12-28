@@ -53,6 +53,8 @@
 | 前の音を選ぶ | ↑ | 見つけた音 | — |
 | 1 ページ先の音を選ぶ | PageDown | 見つけた音 | — |
 | 1 ページ前の音を選ぶ | PageUp | 見つけた音 | — |
+| 選んだ音を、取り込まずに鳴らす (鳴っているあいだは、頭から) | → | 見つけた音 | `aoto --live sound-play <PATH> --seen <SEEN> [--over]` |
+| 鳴らしている音を止める | ← | 見つけた音 | `aoto --live sound-stop` |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -128,7 +130,9 @@
 | LFO の先を外す | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-clear-target` |
 | LFO の先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
 | LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
-| 見つけた音を選んで、波形を見る | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
+| 取り込む前の音を鳴らす大きさを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --level=<DB>` |
+| 選んだら鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --on-choosing=<true|false>` |
+| 見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN> / aoto --live sound-play <PATH> --seen <SEEN> / aoto --live sound-stop` |
 | 選んだ音の波形を、もう 1 度読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
 | 見つけた音を、名前の出ている行き先へ取り込む (音を探す欄で音を選び、Tab でボタンへ移り、Enter か Space) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>]` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |

@@ -278,4 +278,4 @@ min_seconds?: number, max_seconds?: number,
 /**
  * サンプリングレート (Hz)。
  */
-sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, };
+sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, };

@@ -311,7 +311,8 @@ impl Strip {
             }
             return moved;
         };
-        let mut page = Page::new(&drive, at, now, len);
+        let mut page = Page::blank();
+        page.open(&drive, at, now, len);
         let mut rows: [Trail; 3] = [[0.0; RUN]; 3];
         let [volume, pan, gate] = rows.each_mut().map(|row| row.get_mut(..len));
         let [on_volume, on_pan] = &mut self.faders;

@@ -1213,3 +1213,85 @@ fn the_callback_hands_its_side_of_a_recording_back_instead_of_dropping_it() {
     call();
     desk.reclaim();
 }
+
+/// 録って、保存して、書き出したもの: 録った音、曲のファイル、書き出した音。`with` なら、そのあいだ、試し聞きを鳴らす。
+fn recorded_saved_and_rendered(with: bool) -> (Vec<u32>, String, Vec<u32>) {
+    let mut studio = Studio::new(if with { "heard" } else { "unheard" });
+    let spare = super::tests::state().0;
+    let (state, loads) = std::mem::replace(&mut studio.state, spare).with_loads();
+    studio.state = state;
+    let _rung = studio.state.audio().previews().0.connect();
+    let heard = studio.dir.join("heard.wav");
+    let sound = super::preview_tests::wav(48_000, &[(48_000, 0.5)]);
+    std::fs::write(&heard, sound).expect("wav");
+    let hear = |studio: &mut Studio| {
+        if !with {
+            studio.roll(5);
+            return;
+        }
+        studio.run(&Request::SoundPlay {
+            path: heard.clone(),
+            seen: None,
+            over: false,
+        });
+        let errand = studio.state.audio().previews().0.next();
+        crate::previews::preview_through(&studio.state.audio, errand.expect("an errand"));
+        studio.roll(4);
+        assert!(studio.pump(BLOCK).expect("out").iter().any(|it| *it > 0.1));
+        studio.blocks += 1;
+        studio.state.tick_audio();
+    };
+    hear(&mut studio);
+    // 録音が始まると、下げて終わる。
+    studio.start();
+    studio.roll(3);
+    studio.edit(Command::TransportStart);
+    studio.roll(110);
+    studio.stop();
+    let result = studio.finish();
+    assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
+    let take = result.take;
+    studio.edit(Command::TransportStop);
+    let sound = studio.sound();
+    let load = loads.try_recv().expect("the take is read");
+    studio.state.load_through(load).expect("loaded");
+    hear(&mut studio);
+    let path = studio.dir.join("song.aoto");
+    let view = studio.run(&Request::Save {
+        path: Some(path.clone()),
+        overwrite: None,
+        expected: ANY,
+    });
+    let launch = [aoto_core::Launch::Scene(1.into())];
+    let playing = aoto_core::Runtime::launching(&view.project, &launch).expect("launch");
+    let mut rendered = Vec::new();
+    aoto_engine::render_blocks(
+        &view.project,
+        &playing,
+        48_000,
+        96_000,
+        aoto_engine::Export {
+            click: false,
+            samples: studio.state.app().document().samples(),
+        },
+        |block| {
+            rendered.extend(block.iter().map(|it| it.to_bits()));
+            Ok::<_, std::convert::Infallible>(())
+        },
+    )
+    .expect("rendered");
+    assert!(rendered.iter().any(|it| *it != 0), "録った音が鳴る");
+    let song = std::fs::read_to_string(path).expect("the song");
+    let sound = sound.into_iter().map(f32::to_bits).collect();
+    // テイクの名前は、録った時刻から決まる。
+    (sound, song.replace(&take, "TAKE"), rendered)
+}
+
+/// 試し聞きは、録ったテイクにも、曲のファイルにも、書き出しにも、1 バイトも入らない。
+#[test]
+fn a_preview_changes_no_byte_of_a_take_a_song_or_a_render() {
+    let [(take, song, rendered), heard] = [false, true].map(recorded_saved_and_rendered);
+    assert!(take == heard.0, "録った音");
+    assert_eq!(song, heard.1);
+    assert!(rendered == heard.2, "書き出した音");
+}

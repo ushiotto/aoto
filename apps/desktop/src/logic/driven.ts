@@ -6,12 +6,12 @@ import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
 
 /** 部品の名前 (`data-map` と同じ書き方) での、先。 */
-function nameOf(track: TrackId, target: LaneTarget): string {
+export function nameOf(track: TrackId, target: LaneTarget): string {
   const pointed = pointingAt(target);
   return targetText({ ...pointed, track: { id: track } });
 }
 
-const soundingIn = ({ rolling, slots = [] }: Playhead) =>
+export const soundingIn = ({ rolling, slots = [] }: Playhead) =>
   rolling ? slots.filter(({ phase }) => phase !== "queued") : [];
 
 /** つまみの値と、鳴っている値の関係: エンベロープが動かしているか、手が上書きしているか。 */
@@ -43,9 +43,10 @@ const NOTES: Readonly<Record<Drive, string>> = {
 };
 const CLASSES: Readonly<Record<Drive, string>> = { driven: "driven", by_hand: "by-hand" };
 
-/** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。 */
-export function markOf(drive: Drive | undefined) {
-  const note = drive && NOTES[drive];
+/** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。`swing` は、LFO が揺らしていれば、そのこと。 */
+export function markOf(drive: Drive | undefined, swing?: string) {
+  const notes = [drive && NOTES[drive], swing].filter((text) => text !== undefined);
+  const note = notes.length === 0 ? undefined : notes.join("。");
   return {
     /** 手で上書きしているか。 */
     byHand: drive === "by_hand",
@@ -54,6 +55,8 @@ export function markOf(drive: Drive | undefined) {
     /** 文に、わけを足したもの。 */
     say: (text: string) => (note === undefined ? text : `${text}。${note}`),
     classOf: (...names: readonly string[]) =>
-      [...names, drive ? CLASSES[drive] : ""].filter((name) => name !== "").join(" ") || undefined,
+      [...names, drive ? CLASSES[drive] : "", swing === undefined ? "" : "swung"]
+        .filter((name) => name !== "")
+        .join(" ") || undefined,
   };
 }
