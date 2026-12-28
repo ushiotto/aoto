@@ -30,8 +30,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::command::CommandError;
 use crate::devices::{ChainPart, Device};
-use crate::ids::{DeviceId, Host, RackChainId, RackId};
+use crate::ids::{DeviceId, Host, IdAllocator, RackChainId, RackId};
 use crate::mixer::MixParam;
 use crate::project::{Project, SameBits};
 
@@ -135,6 +136,28 @@ pub enum RackError {
         first: usize,
         last: usize,
     },
+    #[error("rack {rack} is listed after a rack that is behind it in the device chain: racks are listed in the order of the chain")]
+    Disordered { rack: RackId },
+    #[error("the first device to group is behind the last one: give the one nearer to the start of the chain first")]
+    Backwards,
+    #[error("device {device} is already in rack {rack}, and a rack cannot hold a rack")]
+    Grouped { rack: RackId, device: DeviceId },
+    #[error("device {device} is an instrument or a note device: only effects can be in a rack")]
+    NotGrouped { device: DeviceId },
+    #[error("device {device} has a key, and a device in a rack cannot have one: clear it (device-set-key without a source) or leave the device outside")]
+    KeyedAlready { device: DeviceId },
+    #[error("ungrouping rack {rack} would change the sound: it has {chains} chains. Remove all but one first (rack-chain-remove)")]
+    Parallel { rack: RackId, chains: usize },
+    #[error("ungrouping rack {rack} would change the sound: its chain is not at 0 dB. Set it to 0 first (rack-chain-set-gain)")]
+    NotAtUnity { rack: RackId },
+    #[error("ungrouping rack {rack} would change the sound: its chain is muted. Unmute it first (rack-chain-set-mute)")]
+    Silenced { rack: RackId },
+    #[error(
+        "chain {chain} is the only one of rack {rack}: remove the whole rack instead (rack-remove)"
+    )]
+    OnlyChain { rack: RackId, chain: RackChainId },
+    #[error("chain {chain} holds every device of rack {rack}, and a rack holds at least one: remove the whole rack instead (rack-remove)")]
+    LastDevices { rack: RackId, chain: RackChainId },
     /// ラックのあるチェーンを、プリセットに保存するか、プリセットで置き換える。
     #[error("this device chain has rack {rack}, and a chain preset cannot hold or replace a rack yet: remove the devices of the rack first, or save and load its devices one by one")]
     InChainPreset { rack: RackId },
@@ -155,6 +178,8 @@ pub fn check_racks(devices: &[Device], racks: &[Rack]) -> Result<(), RackError> 
         return Err(RackError::TooManyRacks);
     }
     let mut taken = BTreeSet::new();
+    // 前のラックの、うしろの端。
+    let mut end = 0;
     for rack in racks {
         check_chains(rack)?;
         let mut next = None;
@@ -176,11 +201,12 @@ pub fn check_racks(devices: &[Device], racks: &[Rack]) -> Result<(), RackError> 
             if next.is_some_and(|next| next != at) {
                 return Err(RackError::Apart { rack, device });
             }
+            if next.is_none() && at < end {
+                return Err(RackError::Disordered { rack });
+            }
             next = Some(at + 1);
         }
-        if next.is_none() {
-            return Err(RackError::Empty { rack: rack.id });
-        }
+        end = next.ok_or(RackError::Empty { rack: rack.id })?;
     }
     Ok(())
 }
@@ -289,6 +315,109 @@ pub(crate) fn moved(
     Ok(Some(after))
 }
 
+/// `devices` の `first` 番めから `last` 番めまで (0 始まり、両端とも) を、1 本のチェーンのラックにした表。ラックは、チェーンの順に並ぶ。
+///
+/// # Errors
+///
+/// 入れられないデバイスがあるとき。数の上限は [`check_racks`] が見る。
+pub(crate) fn grouped(
+    devices: &[Device],
+    racks: &[Rack],
+    (first, last): (usize, usize),
+    ids: &mut IdAllocator,
+) -> Result<Vec<Rack>, CommandError> {
+    if first > last {
+        return Err(RackError::Backwards.into());
+    }
+    let members = devices.get(first..=last).unwrap_or_default();
+    for own in members {
+        let device = own.id;
+        if own.kind().part() != ChainPart::Audio {
+            return Err(RackError::NotGrouped { device }.into());
+        }
+        if let Some((rack, _)) = rack_with(racks, device) {
+            let rack = rack.id;
+            return Err(RackError::Grouped { rack, device }.into());
+        }
+        if own.settings.key().is_some() {
+            return Err(RackError::KeyedAlready { device }.into());
+        }
+    }
+    let rack = Rack {
+        id: ids.allocate()?,
+        chains: vec![RackChain {
+            id: ids.allocate()?,
+            name: String::new(),
+            gain_db: 0.0,
+            muted: false,
+            devices: members.iter().map(|own| own.id).collect(),
+        }],
+    };
+    let before = devices.get(..first).unwrap_or_default();
+    let ahead = |own: &&Rack| {
+        own.devices()
+            .any(|id| before.iter().any(|own| own.id == id))
+    };
+    let place = racks.iter().filter(ahead).count();
+    let mut after = racks.to_vec();
+    after.insert(place, rack);
+    check_racks(devices, &after)?;
+    Ok(after)
+}
+
+/// ほどいても、音が変わらないか。
+pub(crate) fn check_loose(own: &Rack) -> Result<(), RackError> {
+    let rack = own.id;
+    let [chain] = own.chains.as_slice() else {
+        let chains = own.chains.len();
+        return Err(RackError::Parallel { rack, chains });
+    };
+    if chain.gain_db != 0.0 {
+        return Err(RackError::NotAtUnity { rack });
+    }
+    if chain.muted {
+        return Err(RackError::Silenced { rack });
+    }
+    Ok(())
+}
+
+/// チェーン `chain` を、中のデバイスごと消してよいか。
+pub(crate) fn check_spare(own: &Rack, chain: &RackChain) -> Result<(), RackError> {
+    let (rack, own_id) = (own.id, chain.id);
+    if own.chains.len() == 1 {
+        return Err(RackError::OnlyChain {
+            rack,
+            chain: own_id,
+        });
+    }
+    if own.devices().count() == chain.devices.len() {
+        return Err(RackError::LastDevices {
+            rack,
+            chain: own_id,
+        });
+    }
+    Ok(())
+}
+
+/// `before` から `after` で、チェーン 1 本の音量だけが変わったなら、そのチェーン。
+pub(crate) fn gain_moved<'a>(before: &'a [Rack], after: &'a [Rack]) -> Option<RackChainId> {
+    let same =
+        |(own, new): (&Rack, &Rack)| (own.id, own.chains.len()) == (new.id, new.chains.len());
+    if before.len() != after.len() || !before.iter().zip(after).all(same) {
+        return None;
+    }
+    let chains = |racks: &'a [Rack]| racks.iter().flat_map(|own| &own.chains);
+    let mut changed = chains(before)
+        .zip(chains(after))
+        .filter(|(own, new)| own != new);
+    let (own, new) = changed.next()?;
+    let louder = RackChain {
+        gain_db: new.gain_db,
+        ..own.clone()
+    };
+    (changed.next().is_none() && louder == *new).then_some(own.id)
+}
+
 impl Project {
     /// すべてのラックの表と、その持ち主 ([`Project::chains`] と同じ順)。
     pub fn racks(&self) -> impl Iterator<Item = (Host<usize>, &[Rack])> {
@@ -350,9 +479,21 @@ mod tests {
         assert_eq!(check(&[]), Ok(()));
         assert_eq!(check(&[rack(20, &[&[3, 4, 5, 6, 7]])]), Ok(()));
         assert_eq!(check(&[rack(20, &[&[], &[4], &[], &[5, 6]])]), Ok(()));
-        // 隣り合う 2 つのラック。表の順は、並びの順でなくてよい。
-        let two = [rack(20, &[&[5], &[6]]), rack(21, &[&[3, 4]])];
+        // 隣り合う 2 つのラック。ID の順には、よらない。
+        let two = [rack(21, &[&[3, 4]]), rack(20, &[&[5], &[6]])];
         assert_eq!(check(&two), Ok(()));
+    }
+
+    #[test]
+    fn racks_are_listed_in_the_order_of_the_chain() {
+        let disordered = |id| {
+            let rack = RackId::from_raw(id);
+            Err(RackError::Disordered { rack })
+        };
+        let two = [rack(20, &[&[5], &[6]]), rack(21, &[&[3, 4]])];
+        assert_eq!(check(&two), disordered(21));
+        let three = [rack(20, &[&[3]]), rack(21, &[&[7]]), rack(22, &[&[], &[5]])];
+        assert_eq!(check(&three), disordered(22));
     }
 
     #[test]

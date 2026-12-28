@@ -6,8 +6,8 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, PlacementRef, Ref,
-    Revision, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, PlacementRef,
+    RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -771,6 +771,57 @@ commands! {
             rests: bool,
         },
     }
+    Racks {
+        /// 隣り合うエフェクト first から last までを、1 本のチェーンのラックにする (音は変わらない)。番号は show の devices。ノートのデバイスと音源、
+        /// 鍵のあるコンプレッサー、もうラックの中にあるものは入れられない。1 つのチェーンに 4 つまで
+        RackGroup {
+            track: HostRef,
+            first: DeviceRef,
+            last: DeviceRef,
+        },
+        /// ラックをほどく。デバイスは、同じ場所に残る。音が変わらないとき (チェーンが 1 本で、0 dB で、ミュートしていない) だけできる
+        RackUngroup { track: HostRef, rack: RackRef },
+        /// ラックを、中のデバイスごと消す。rack は前からの番号 (1 始まり) か id:<n>。一覧は show の racks
+        RackRemove { track: HostRef, rack: RackRef },
+        /// ラックの末尾に、空のチェーンを足す。ミュートして足す: 空のチェーンは入った音をそのまま通すので、開いていると元の音が重なって
+        /// 大きくなる。聞くには rack-chain-set-mute で false にする。1 つのラックに 4 本まで
+        RackChainAdd {
+            track: HostRef,
+            rack: RackRef,
+            /// チェーンの名前。省くと、なし
+            name: Option<String>,
+        },
+        /// ラックのチェーンを、中のデバイスごと消す。最後の 1 本と、デバイスのある最後のチェーンは消せない (rack-remove がラックごと消す)
+        RackChainRemove {
+            track: HostRef,
+            rack: RackRef,
+            chain: RackChainRef,
+        },
+        /// ラックのチェーンの名前を変える (255 バイトまで)
+        RackChainRename {
+            track: HostRef,
+            rack: RackRef,
+            chain: RackChainRef,
+            name: String,
+        },
+        /// ラックのチェーンの音量 (dB。-70 から 6)。エンベロープや LFO で動かしたいなら、チェーンに gain のデバイスを入れて、それを動かす
+        RackChainSetGain {
+            track: HostRef,
+            rack: RackRef,
+            chain: RackChainRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            gain_db: f32,
+        },
+        /// ラックのチェーンをミュートする (true) / 戻す (false)。ミュートしても、チェーンの中の先読みの遅れは、ラックに残る (戻したとき、
+        /// 曲の時刻が動かないように)
+        RackChainSetMute {
+            track: HostRef,
+            rack: RackRef,
+            chain: RackChainRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            muted: bool,
+        },
+    }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
         /// rate は、1 周の拍数 (`4`、`0.25`。0.0625 から 256) か、1 秒に回る数 (`0.5hz`。0.01hz から 20hz)。
@@ -1004,6 +1055,14 @@ impl Command {
             | Self::MappingAdd { .. }
             | Self::MappingSetSource { .. }
             | Self::MappingSetRange { .. }
+            | Self::RackGroup { .. }
+            | Self::RackUngroup { .. }
+            | Self::RackRemove { .. }
+            | Self::RackChainAdd { .. }
+            | Self::RackChainRemove { .. }
+            | Self::RackChainRename { .. }
+            | Self::RackChainSetGain { .. }
+            | Self::RackChainSetMute { .. }
             | Self::LfoAdd { .. }
             | Self::LfoRemove { .. }
             | Self::LfoSetShape { .. }
@@ -1182,6 +1241,14 @@ pub enum CommandError {
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),
+    #[error("{track} has no rack {rack}", track = track.named())]
+    NoSuchRack { track: HostRef, rack: RackRef },
+    #[error("rack {rack} of {track} has no chain {chain}", track = track.named())]
+    NoSuchRackChain {
+        track: HostRef,
+        rack: RackRef,
+        chain: RackChainRef,
+    },
     /// ラックを壊すことになる (中へ挿す、中から出す)。何も変えていない。
     #[error("{0}")]
     Rack(#[from] RackError),
