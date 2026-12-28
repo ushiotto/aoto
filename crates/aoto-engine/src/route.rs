@@ -547,6 +547,41 @@ impl Line {
         }
     }
 
+    /// これから書く `now` を、`delay` フレーム遅らせたものを `out` (同じ長さ) へ。
+    pub(crate) fn read(&self, now: &[Frame], delay: u32, out: &mut [Frame]) {
+        let delay = usize::try_from(delay).unwrap_or(usize::MAX);
+        if delay > self.written {
+            for (index, out) in out.iter_mut().enumerate() {
+                *out = self.at(now, index, delay);
+            }
+            return;
+        }
+        // 線に書いてあるところ (輪の終わりで、2 つに分かれる) と、`now` の頭。
+        let (kept, fresh) = out.split_at_mut(delay.min(out.len()));
+        let start = (self.head + self.len() - delay) & self.len().wrapping_sub(1);
+        let (first, wrapped) = kept.split_at_mut(kept.len().min(self.len() - start));
+        let parts = [
+            (first, self.ring.get(start..)),
+            (wrapped, Some(&*self.ring)),
+            (fresh, Some(now)),
+        ];
+        for (out, from) in parts {
+            if let Some(from) = from.and_then(|from| from.get(..out.len())) {
+                out.copy_from_slice(from);
+            }
+        }
+    }
+
+    /// いちばん新しい `frames` フレームの、いちばん大きな値。
+    pub(crate) fn peak(&self, frames: u32) -> f64 {
+        if self.is_quiet_for(frames) {
+            return 0.0;
+        }
+        let frames = usize::try_from(frames).unwrap_or(usize::MAX);
+        let written = (1..=frames.min(self.written)).map(|back| self.back(back));
+        written.flatten().fold(0.0, |most, x| x.abs().max(most))
+    }
+
     pub(crate) fn push(&mut self, now: &[Frame]) {
         let len = self.len();
         if len == 0 {

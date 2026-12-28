@@ -78,6 +78,7 @@ mod delay;
 mod dynamics;
 mod eq;
 mod history;
+mod layout;
 mod reverb;
 mod saturator;
 
@@ -101,6 +102,8 @@ use dynamics::{Compressor, Limiter};
 pub use eq::eq_response_db;
 use eq::Eq;
 pub(crate) use history::{Tanks, MAX_ALIVE};
+use layout::Layout;
+pub(crate) use layout::LayoutPlan;
 use reverb::Reverb;
 use saturator::Saturator;
 pub(crate) use saturator::Tables;
@@ -1803,6 +1806,7 @@ impl DeviceSlot {
 #[derive(Debug)]
 struct Layer {
     slots: Vec<DeviceSlot>,
+    layout: Layout,
     /// 次の並びへつなぎ始めるまでの、残りのフレーム数。遅れのあるデバイスには、動かす前にそこを通った音が残っている:
     /// それが次の並びを出きるまで待つ。
     wait: u32,
@@ -1859,7 +1863,16 @@ fn longest_cross(rate: SampleRate) -> u32 {
 
 /// `buf` を、`slots` に順に通す。先頭から続く休んでいるデバイスには、無音しか入らず、無音しか出ない。並べ替えで、
 /// 鳴っているデバイスのうしろに来たものは、また働く。
-fn pass(slots: &mut [DeviceSlot], around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
+fn pass(
+    (slots, layout): (&mut [DeviceSlot], &mut Layout),
+    around: Around<'_>,
+    rate: SampleRate,
+    buf: &mut [Frame],
+) {
+    if !layout.is_serial() {
+        layout.pass(slots, around, rate, buf);
+        return;
+    }
     for slot in slots.iter_mut().skip_while(|slot| slot.resting) {
         slot.resting = false;
         slot.process(around, rate, buf);
@@ -1872,6 +1885,8 @@ pub(crate) struct Chain {
     host: Host<TrackId>,
     rate: SampleRate,
     slots: Vec<DeviceSlot>,
+    /// `slots` の、並列のところ。
+    layout: Layout,
     /// 並べ替える前の並び (古い順に [`MAX_LAYERS`] 個まで)。
     layers: Vec<Layer>,
     /// 鳴っているトラックのものか (余韻だけが鳴っているものを含む)。偽なら、まっさら。
@@ -1913,25 +1928,24 @@ impl Chain {
     /// `effects` ([`MAX_EFFECTS`] 個まで) の、まっさらな置き場。確保する (制御側で呼ぶ)。
     pub(crate) fn new(
         host: Host<TrackId>,
-        effects: &[DevicePlan],
+        (effects, layout): (&[DevicePlan], &LayoutPlan),
         edges: &[EdgePlan],
         driven: &[Automated],
         tanks: &mut Tanks,
         rate: SampleRate,
     ) -> Self {
-        let effects = effects.iter().take(MAX_EFFECTS);
+        let effects = effects.get(..MAX_EFFECTS).unwrap_or(effects);
+        let delays: Vec<u32> = effects.iter().map(|plan| plan.delay).collect();
         // 抜いている途中のデバイスのぶんも、先に確保しておく。
         let mut slots = Vec::with_capacity(MAX_SLOTS);
-        let mut late = 0;
-        slots.extend(effects.map(|plan| {
-            let slot = DeviceSlot::new(*plan, late, driven, tanks, rate);
-            late += plan.delay;
-            slot
-        }));
+        let arrivals = layout.arrivals(&delays);
+        let effects = effects.iter().zip(arrivals);
+        slots.extend(effects.map(|(plan, late)| DeviceSlot::new(*plan, late, driven, tanks, rate)));
         Self {
             host,
             rate,
             slots,
+            layout: Layout::new(layout, &delays),
             layers: Vec::with_capacity(MAX_LAYERS),
             route: Route::new(edges, rate),
             live: false,
@@ -1955,7 +1969,8 @@ impl Chain {
 
     /// 通しても、何も変わらないか: デバイスがない (抜ききったものだけが残っている)。
     fn is_bare(&self) -> bool {
-        self.slots.iter().all(DeviceSlot::is_gone)
+        self.layout.is_serial()
+            && self.slots.iter().all(DeviceSlot::is_gone)
             && !self.crossing()
             && !self.fade.ramping()
             && self.fade.current() >= 1.0
@@ -2020,6 +2035,7 @@ impl Chain {
             for layer in &mut self.layers {
                 layer.finish();
             }
+            self.layout.clear();
             self.live = false;
             self.rung = None;
             self.fade = Smoothed::at(1.0);
@@ -2088,6 +2104,9 @@ impl Chain {
                 slot.resting = true;
             }
         }
+        if !moved {
+            self.layout.follow(&mut old.layout, self.rate);
+        }
         self.keep_layers(old, moved);
         ceiling::renew(&self.slots, &mut self.layers, self.rate);
         if !moved {
@@ -2130,6 +2149,7 @@ impl Chain {
         for layer in sounding.skip(extra) {
             self.layers.push(Layer {
                 slots: std::mem::take(&mut layer.slots),
+                layout: std::mem::take(&mut layer.layout),
                 ..*layer
             });
         }
@@ -2144,6 +2164,7 @@ impl Chain {
             }
             self.layers.push(Layer {
                 slots: std::mem::take(&mut old.slots),
+                layout: std::mem::take(&mut old.layout),
                 wait: 0,
                 next,
             });
@@ -2199,7 +2220,7 @@ impl Chain {
     pub(crate) fn is_at_rest(&self) -> bool {
         let sounding = self.layers.iter().filter(|layer| layer.sounds());
         let before = sounding.flat_map(|layer| &layer.slots);
-        before.chain(&self.slots).all(DeviceSlot::is_at_rest)
+        before.chain(&self.slots).all(DeviceSlot::is_at_rest) && self.layout.is_drained()
     }
 
     /// 無音を通しても、音に出ないものも含めて、何も動かないか。`cues` は、このブロックの鍵の音。
@@ -2220,7 +2241,10 @@ impl Chain {
 
     /// 向かう途中の値があるか。
     pub(crate) fn ramping(&self) -> bool {
-        self.fade.ramping() || self.crossing() || self.slots.iter().any(DeviceSlot::moving)
+        self.fade.ramping()
+            || self.crossing()
+            || self.layout.ramping()
+            || self.slots.iter().any(DeviceSlot::moving)
     }
 
     /// 鳴っているか (余韻だけのときを含む)。遅らせている音は数えない。
@@ -2260,7 +2284,8 @@ impl Chain {
         let done = self.cross(around, buf);
         let rest = buf.get_mut(done..).unwrap_or_default();
         if !rest.is_empty() {
-            pass(&mut self.slots, around.later(done), self.rate, rest);
+            let slots = (&mut *self.slots, &mut self.layout);
+            pass(slots, around.later(done), self.rate, rest);
         }
         if self.fade.ramping() || self.fade.current() < 1.0 {
             for frame in buf {
@@ -2298,7 +2323,8 @@ impl Chain {
             let mut governed = true;
             for layer in self.layers.iter_mut().filter(|layer| layer.sounds()) {
                 other.copy_from_slice(input);
-                pass(&mut layer.slots, around.later(done), self.rate, other);
+                let slots = (&mut *layer.slots, &mut layer.layout);
+                pass(slots, around.later(done), self.rate, other);
                 match before.take() {
                     Some(before) => {
                         ceiling::hold(&mut layer.slots, heard);
@@ -2309,7 +2335,8 @@ impl Chain {
                 }
                 before = Some(layer);
             }
-            pass(&mut self.slots, around.later(done), self.rate, now);
+            let slots = (&mut *self.slots, &mut self.layout);
+            pass(slots, around.later(done), self.rate, now);
             if let Some(before) = before {
                 ceiling::hold(&mut self.slots, heard);
                 before.blend(heard, now);
@@ -2334,8 +2361,14 @@ impl Chain {
     /// - そこまでのデバイスの余韻が、うしろのデバイスを通って出口に着いても、[`INAUDIBLE`] に届かない。見積もりは、
     ///   値がもう動かないときのものなので、まだ余韻のあるデバイスから先に、動いている途中の値があれば、待つ。
     ///
-    /// 全部を休ませてよければ、チェーンの余韻は終わり。
+    /// 全部を休ませてよければ、チェーンの余韻は終わり。並列のところがあるチェーンは、全部を 1 度に休ませる ([`layout`])。
     fn at_rest(&self) -> usize {
+        if !self.layout.is_serial() {
+            // 並列のところがあれば、全部か、なしか。
+            let still = !self.layout.ramping() && !self.slots.iter().any(DeviceSlot::moving);
+            let quiet = still && self.layout.reach(&self.slots) < INAUDIBLE;
+            return if quiet { self.slots.len() } else { 0 };
+        }
         let exact = self.slots.iter().take_while(|slot| slot.is_at_rest());
         let exact = exact.count();
         if self.slots.iter().skip(exact).any(DeviceSlot::moving) {
@@ -2639,14 +2672,16 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        fold, latency, Around, Chain, DevicePlan, DeviceSlot, Frame, Smoothed, Tables, Tanks,
-        MAX_EFFECTS,
+        fold, latency, Around, Chain, DevicePlan, DeviceSlot, Frame, LayoutPlan, Smoothed, Tables,
+        Tanks, MAX_EFFECTS,
     };
 
     /// エンジンがするように、並びが変わったら置き場を替えながら、音を通すもの。
     pub(super) struct Rig {
         pub(super) chain: Chain,
         effects: Vec<DevicePlan>,
+        /// 次からの計画の、並列のところ。
+        pub(super) layout: LayoutPlan,
         tables: Tables,
         tanks: Tanks,
         rate: SampleRate,
@@ -2673,17 +2708,27 @@ mod tests {
             Self {
                 chain: Chain::new(
                     Host::Track(id::<TrackId>(1)),
-                    &[],
+                    (&[], &LayoutPlan::SERIAL),
                     &[],
                     &[],
                     &mut Tanks::default(),
                     rate,
                 ),
                 effects: Vec::new(),
+                layout: LayoutPlan::SERIAL,
                 tables: Tables::new(),
                 tanks: Tanks::default(),
                 rate,
             }
+        }
+
+        /// 計画が、並列のところ `layout` のある、`effects` のチェーンになった。
+        pub(super) fn arrange(&mut self, layout: LayoutPlan, effects: &[DevicePlan]) {
+            if self.layout != layout {
+                self.layout = layout;
+                self.effects.clear();
+            }
+            self.settle(effects);
         }
 
         /// 計画が `effects` のチェーンになった。
@@ -2703,7 +2748,14 @@ mod tests {
                 })
                 .collect();
             let host = self.chain.host();
-            let mut next = Chain::new(host, &effects, &[], &[], &mut self.tanks, self.rate);
+            let mut next = Chain::new(
+                host,
+                (&effects, &self.layout),
+                &[],
+                &[],
+                &mut self.tanks,
+                self.rate,
+            );
             next.follow(&mut self.chain, |_| None, |_| None);
             next.wake(0);
             self.chain = next;
@@ -2711,6 +2763,12 @@ mod tests {
 
         pub(super) fn process(&mut self, buf: &mut [Frame]) {
             self.chain.process(silent(&self.tables), buf);
+        }
+
+        /// 余韻だけになったところへ、無音 `buf` を通す。返すのは、通したフレーム数 ([`Chain::ring`])。
+        pub(super) fn ring(&mut self, buf: &mut [Frame]) -> usize {
+            let bound = super::TailBound::at(self.rate);
+            self.chain.ring(silent(&self.tables), bound, buf)
         }
 
         /// マスターのチェーンとして、短いブロックで通す ([`Chain::master`])。

@@ -60,7 +60,7 @@ use aoto_core::{
 };
 use aoto_pcm::{Sample, Samples};
 
-use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, LayoutPlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
@@ -872,7 +872,8 @@ fn racks(
     });
     let chains = chains.chain([(Host::Master, (master, &[][..]), Vec::new(), 0)]);
     let chains = chains.map(|(host, (effects, edges), driven, arrived)| {
-        Chain::new(host, effects, edges, &driven, tanks, rate).fed_after(arrived)
+        let sound = (effects, &LayoutPlan::SERIAL);
+        Chain::new(host, sound, edges, &driven, tanks, rate).fed_after(arrived)
     });
     // どこかの値が時計を読む、いちばん遅いところ。
     let late = |track: &TrackPlan| {
