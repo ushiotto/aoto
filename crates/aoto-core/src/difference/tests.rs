@@ -41,7 +41,7 @@ fn cc(number: u8) -> Value {
 /// すべてが揃った曲。1・2 は楽器、3 はオーディオ、4・5 はリターン、6・7 はグループ (7 は 6 の中)。
 ///
 /// 1 のチェーンは、音源・歪み・ビット・フィルター・ゲイン・EQ・コンプレッサー (2 が鍵) で、EQ はラックの中。マスターにも、ラックと鍵がある。
-fn stage() -> Session {
+pub(crate) fn stage() -> Session {
     let cutoff = param(1, 4, "cutoff_hz");
     let band = param(1, 6, "eq_low_shelf_db");
     let send = json!({"type": "send_level", "track": 1, "to": 4});
@@ -194,7 +194,7 @@ fn nearby() -> impl Strategy<Value = Command> {
     })
 }
 
-fn commands() -> impl Strategy<Value = Vec<Command>> {
+pub(crate) fn commands() -> impl Strategy<Value = Vec<Command>> {
     let one = prop_oneof![
         8 => nearby().boxed(),
         3 => strategies::edit().boxed(),
