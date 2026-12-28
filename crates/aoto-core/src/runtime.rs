@@ -434,7 +434,7 @@ impl Runtime {
                     runtime.apply(project, RuntimeCommand::SceneLaunch { scene }, None)?;
                 }
                 Launch::Clip { track, scene } => {
-                    let (track, clip) = project.clip(track, scene)?;
+                    let (track, clip) = project.slot_clip(track, scene)?;
                     let revision = runtime.revision.next()?;
                     runtime.start(project, track, clip, None)?;
                     runtime.mark_followers(project);
@@ -485,7 +485,7 @@ impl Runtime {
                 self.transport.roll(coarsest.unwrap_or(global));
             }
             RuntimeCommand::ClipLaunch { track, scene } => {
-                let (track, clip) = project.clip(track, scene)?;
+                let (track, clip) = project.slot_clip(track, scene)?;
                 let on = self.launch_of(track.id);
                 let on = on.filter(|_| self.clip_of(track.id) == Some(clip.id));
                 match on {

@@ -13,6 +13,7 @@ const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
   master: "マスターの値は、クリップに書けません",
   too_many_envelopes: "このクリップのエンベロープが、上限の数だけあります",
   too_many_points: "点が上限に届いたので、そこまでを書きました",
+  document_full: "曲全体のノートと点が、上限の数に届きます",
   gone: "書く前に、クリップかつまみがなくなりました",
   late: "動かしたときのクリップは、もう終わっていました",
 };

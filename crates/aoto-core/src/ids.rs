@@ -52,7 +52,7 @@
 //! | --- | --- | --- |
 //! | 番号 (1 始まり) | `3` | `3` |
 //! | ID | `id:17` | `{"id":17}` |
-//! | クリップの ID (シーンの代わりに) | `clip:17` | `{"clip":17}` |
+//! | クリップの ID (シーンか、曲の上の番号の代わりに) | `clip:17` | `{"clip":17}` |
 //! | マスター (デバイスのチェーンの持ち主として、トラックの代わりに) | `master` | `"master"` |
 //!
 //! どちらも [`crate::Session::dispatch`] の中で 1 度だけ、そのときの状態に対して解決される。
@@ -324,6 +324,56 @@ impl FromStr for ClipRef {
                 clip: ClipId(parse_number(clip, text, forms)?),
             }),
             _ => Ok(Self::Scene(Ref::Position(parse_number(text, text, forms)?))),
+        }
+    }
+}
+
+/// 曲の上の配置 ([`crate::Placement`]) の指し方 (トラックの中で): 始まりの順の番号 (1 始まり) か、中のクリップの ID。
+///
+/// JSON では `3` か `{"clip": 17}`、CLI では `3` か `clip:17`。番号は、配置が増えたり動いたりすれば別のものを指す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "a 1-based number in the order of the song, or {\"clip\": <n>} for a clip id"
+)]
+pub enum PlacementRef {
+    Position(usize),
+    Clip { clip: ClipId },
+}
+
+impl From<usize> for PlacementRef {
+    fn from(position: usize) -> Self {
+        Self::Position(position)
+    }
+}
+
+impl From<ClipId> for PlacementRef {
+    fn from(clip: ClipId) -> Self {
+        Self::Clip { clip }
+    }
+}
+
+impl fmt::Display for PlacementRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Position(position) => write!(f, "{position}"),
+            Self::Clip { clip } => write!(f, "clip:{}", clip.0),
+        }
+    }
+}
+
+impl FromStr for PlacementRef {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let forms = "a placement as a 1-based number, or as clip:<n>";
+        match text.strip_prefix("clip:") {
+            Some(clip) => Ok(Self::Clip {
+                clip: ClipId(parse_number(clip, text, forms)?),
+            }),
+            None => Ok(Self::Position(parse_number(text, text, forms)?)),
         }
     }
 }

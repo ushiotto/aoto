@@ -86,7 +86,9 @@ export function assetRows(view: View, checked: Checked | null): AssetRow[] {
     const users = tracks.filter(
       (track) =>
         track.devices.some((device) => device.kind === "instrument" && device.sample === asset.id) ||
-        track.clips.some((clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset.id),
+        [...track.clips, ...(track.song ?? []).map(({ clip }) => clip)].some(
+          (clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset.id,
+        ),
     );
     const used =
       users.length === 0 ? "どのサンプラーもクリップも使っていない" : users.map(({ name }) => name).join("、");

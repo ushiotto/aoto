@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use aoto_core::{
     AssetId, AssetSource, Automated, ChainError, ChainPart, Command, CommandError, Device,
     DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef, Instrument, Lfo, LfoRef,
-    ParamId, ParamValue, Project, TrackId, TrackRef, TrackRole,
+    ParamId, ParamValue, Project, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -332,8 +332,8 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
 
 /// クリップのエンベロープの数。
 pub(crate) fn envelopes(project: &Project) -> usize {
-    let clips = project.tracks.iter().flat_map(|track| &track.clips);
-    clips.flatten().map(|clip| clip.envelopes.len()).sum()
+    let clips = project.tracks.iter().flat_map(Track::every_clip);
+    clips.map(|clip| clip.envelopes.len()).sum()
 }
 
 /// LFO が動かす先の数。
