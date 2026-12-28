@@ -9,8 +9,8 @@
 mod sampler_support;
 
 use aoto_core::{
-    ClipParam, ClipRef, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Monitor,
-    ParamId, SongPosition,
+    ClipParam, ClipRef, Command, DeviceKind, FollowDeed, FollowUnit, Generation, LaunchQuantize,
+    Monitor, ParamId, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
@@ -1612,5 +1612,84 @@ fn auto_changes_exactly_on_the_boundaries_of_the_clip() {
                 assert!(heard[edge] != heard[edge - 1], "{count_in} {block}: {edge}");
             }
         }
+    }
+}
+
+/// 入力を聞いているトラックでクリップを起動して、デバイスの時計が頭に戻っても、聞いている音は飛ばない。
+#[test]
+fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
+    let input =
+        |n: usize| [(n as f64 * 220.0 / f64::from(SR) * std::f64::consts::TAU).sin() * 0.5; 2];
+    // 入力が `frames` フレームに動く、いちばん大きな差。
+    let moves = |frames: f64| {
+        let turn = 220.0 * frames / f64::from(SR) * std::f64::consts::PI;
+        turn.min(std::f64::consts::FRAC_PI_2).sin() as f32
+    };
+    let chorus = vec![
+        (ParamId::ChorusMix, 1.0),
+        (ParamId::ChorusDepthMs, 10.0),
+        (ParamId::ChorusVoices, 1.0),
+    ];
+    // コーラスは、読みどころの速さ (1.63 倍まで) と、つなぐぶん。クラッシャーは、取り込みの間隔 (44 フレームまで) に動くぶん。
+    for (kind, values, most) in [
+        (DeviceKind::Chorus, chorus, moves(1.0) * 2.0),
+        (
+            DeviceKind::Crush,
+            vec![(ParamId::CrushRateHz, 1_100.0)],
+            moves(44.0),
+        ),
+    ] {
+        let mut studio = with_clip(sound(SR, &[vec![0.0; SR as usize * 9]]), 16.0);
+        studio.run(&[
+            Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::None,
+            },
+            Command::TrackSetMonitor {
+                track: TRACK.into(),
+                monitor: Monitor::In,
+            },
+            Command::DeviceInsert {
+                track: TRACK.into(),
+                position: 1,
+                kind,
+            },
+        ]);
+        for (param, value) in values {
+            studio.run(&[Command::DeviceSetParam {
+                track: TRACK.into(),
+                device: 1.into(),
+                param,
+                value: value.into(),
+            }]);
+        }
+        // 計画は、鳴らしたエンジンが中身を使うので、鳴らすたびに 1 つ。
+        let befores: Vec<usize> = (9_000..15_000).step_by(377).collect();
+        let still = befores.iter().map(|_| [(); 3].map(|()| studio.plan()));
+        let still: Vec<_> = still.collect();
+        studio.run(&[launch(1)]);
+        let mut changed = 0;
+        for (before, [one, other, kept]) in befores.into_iter().zip(still) {
+            let play = |first: &RenderPlan, then: &RenderPlan| {
+                let mut engine = Engine::new(SR);
+                let mut out = Vec::new();
+                for (plan, frames) in [(first, 0..before), (then, before..before + 4_000)] {
+                    let heard: Vec<_> = frames.map(input).collect();
+                    let mut part = vec![0.0; heard.len() * STEREO];
+                    engine.render_heard(plan, &[], &heard, &mut part);
+                    out.extend(part);
+                }
+                out.split_off((before - 1) * STEREO)
+            };
+            let steepest = |sound: &[f32]| {
+                let pairs = sound.iter().zip(&sound[STEREO..]);
+                pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+            };
+            let (held, moved) = (play(&one, &kept), play(&other, &studio.plan()));
+            assert!(steepest(&held) > 0.0, "{kind:?} {before}");
+            changed += usize::from(held != moved);
+            let step = steepest(&moved);
+            assert!(step <= most * 1.001, "{kind:?} {before}: {step} / {most}");
+        }
+        assert!(changed > 0, "{kind:?}: 時計が戻っていません");
     }
 }

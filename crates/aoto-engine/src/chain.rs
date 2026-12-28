@@ -611,7 +611,7 @@ impl Unit {
         }
     }
 
-    /// まっさらにした状態の前は、無音だった。挿したばかりなら、聞いていない音が鳴っていたので、呼ばない。
+    /// ここまでは無音だった (余韻が終わった): 前に聞き逃した音 ([`Self::miss`]) は、もう読まれない。
     fn follow_silence(&mut self) {
         if let Self::Chorus(chorus) = self {
             chorus.follow_silence();

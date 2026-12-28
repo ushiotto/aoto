@@ -4,8 +4,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, ParamId, ParamValue,
-    Session, SongPosition, MAX_HISTORY_DEVICES,
+    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, LfoRate, LfoShape,
+    ParamId, ParamValue, Session, SongPosition, MAX_HISTORY_DEVICES,
 };
 use aoto_engine::plan::{Crowded, Planner, RenderPlan};
 use aoto_engine::{render_offline, Engine};
@@ -823,6 +823,80 @@ fn a_chorus_put_into_a_sounding_track_waits_for_something_to_read() {
             assert!(moved < own * 1.5, "{moved} / {own}");
         }
     }
+}
+
+/// 値を動かしているのがつまみでも、線や LFO でも、起動の頭から同じ音: 値の決まり方は、聞き逃した音があるかどうかと関わらない。
+#[test]
+fn a_driven_chorus_starts_like_one_set_by_hand() {
+    let square = |target: &str| {
+        let (track, lfo) = (1.into(), 1.into());
+        [
+            Command::LfoAdd {
+                track,
+                shape: LfoShape::Square,
+                rate: LfoRate::Beats(8.0),
+            },
+            Command::LfoSetDepth {
+                track,
+                lfo,
+                target: target.parse().expect("target"),
+                depth: 0.5,
+            },
+        ]
+    };
+    for (param, name, knob, value) in [
+        (ParamId::ChorusRateHz, "chorus_rate_hz", 0.8, 3.0),
+        (ParamId::ChorusDepthMs, "chorus_depth_ms", 1.0, 6.0),
+        (ParamId::ChorusMix, "chorus_mix", 0.5, 1.0),
+        (
+            ParamId::ChorusDryBelowHz,
+            "chorus_dry_below_hz",
+            150.0,
+            60.0,
+        ),
+    ] {
+        let mix = set(1, 2, ParamId::ChorusMix, 1.0);
+        let base = edited(&drone(), &[insert(1, 2, DeviceKind::Chorus), mix]);
+        let hand = edited(&base, &[set(1, 2, param, value)]);
+        let line = [
+            set(1, 2, param, knob),
+            envelope(name, &format!("0:{value}:hold")),
+        ];
+        let driven = edited(&base, &line);
+        assert!(
+            play(&[(&hand, 6_000)]) == play(&[(&driven, 6_000)]),
+            "{name}"
+        );
+    }
+    // 四角の LFO は、はじめの半周、つまみを深さのぶん上げたところにいる。
+    let base = edited(
+        &drone(),
+        &[
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+            set(1, 2, ParamId::ChorusDepthMs, 1.0),
+        ],
+    );
+    let hand = edited(&base, &[set(1, 2, ParamId::ChorusDepthMs, 6.0)]);
+    let driven = edited(&base, &square("device_param/2/chorus_depth_ms"));
+    assert!(play(&[(&hand, 6_000)]) == play(&[(&driven, 6_000)]));
+}
+
+/// 鳴っている途中でバイパスして止め、余韻が終わってからバイパスを解いたコーラスは、次の起動で待たない: 聞き逃した音は、もう過ぎた。
+#[test]
+fn a_chorus_bypassed_before_the_silence_does_not_wait_after_it() {
+    let insert = [
+        insert(1, 2, DeviceKind::Chorus),
+        set(1, 2, ParamId::ChorusMix, 1.0),
+    ];
+    let on = edited(&drone(), &insert);
+    let off = edited(&on, &[bypass(1, 2, true)]);
+    let stop = edited(&off, &[Command::TrackStopNow { track: 1.into() }]);
+    let ready = edited(&stop, &[bypass(1, 2, false)]);
+    let again = edited(&ready, &[Command::SceneLaunch { scene: 1.into() }]);
+    let steps = [(&on, 6_000), (&off, 3_000), (&stop, 9_000), (&again, 6_000)];
+    let second = play(&steps).split_off(18_000 * 2);
+    assert!(second == play(&[(&on, 6_000)]));
 }
 
 /// 声の数は、エンベロープで段に動かしても、つまみで動かしたのと同じ速さ (20 ms) で出入りする。値は整数のまま。

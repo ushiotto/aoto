@@ -45,6 +45,7 @@
 //! 鳴っている途中に挿した・バイパスを解いたとき、履歴には、それまでに通りすぎた音がない。0 として読むと、音が途切れてから飛び出すので、
 //! いちばん古い読みどころまで溜まるのを待つあいだは元の音のまま出し、溜まってから [`SWITCH`] かけて声を入れる ([`Chorus::filled`])。
 //! 無音のあとの音では待たない: 履歴の 0 は、ほんとうに鳴っていなかった音で、待てば頭が 2 度 (元の音と声で) 鳴る。
+//! バイパスしているあいだは、無音でも溜まったと数えない。
 //!
 //! # 大きさ
 //!
@@ -203,17 +204,22 @@ impl Chorus {
         }
     }
 
-    /// 履歴を捨てて、揺れを頭に戻す。
-    pub(super) fn clear(&mut self) {
-        self.shut();
-        self.phase = 0;
-    }
-
-    /// 音が、通らずに過ぎていく。履歴を捨てる。揺れの位置は、そのまま。
-    pub(super) fn shut(&mut self) {
+    /// 持っている音を捨てる。
+    fn forget(&mut self) {
         self.history.clear();
         self.leaving = None;
         self.low = [0.0; 2];
+    }
+
+    /// 持っている音を捨てて、揺れを頭に戻す。聞き逃した音があるかどうかは、これでは変わらない。
+    pub(super) fn clear(&mut self) {
+        self.forget();
+        self.phase = 0;
+    }
+
+    /// 音が、通らずに過ぎていく。持っている音を捨てる。揺れの位置は、そのまま。
+    pub(super) fn shut(&mut self) {
+        self.forget();
         self.filled = 0;
     }
 
