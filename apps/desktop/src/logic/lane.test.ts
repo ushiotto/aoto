@@ -7,7 +7,7 @@ import { laneGroups, laneKey, laneNow, laneOf, laneTitle, pointingAt, pointsAt }
 
 const song = drawn([{ target: CUTOFF, points: [at(0, 200), at(6, 800)] }]);
 const [own] = song.tracks;
-const open = own?.clips[0];
+const { open } = song;
 if (!own || !open) throw new Error("the fixture has a clip");
 
 const DRAWN = PARAMETERS.filter(({ automation }) => automation !== "never");

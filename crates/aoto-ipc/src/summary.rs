@@ -1,0 +1,268 @@
+//! 画面に渡すプロジェクト: どのクリップも要約 ([`ClipSummary`]) で、中身 (ノート、エンベロープの点、ワープのマーカー) が入るのは、
+//! 画面が開いている 1 つ ([`ProjectSummary::open`]) だけ。
+//!
+//! 表示 ([`crate::View`]) は依頼のたびに作るので、全部の中身を入れると、ノートの多い曲では、つまみを 1 つ動かすたびに何 MB も
+//! 書いて読むことになる。中身を同じ表示の中に入れるのは、いつも同じ revision のものだと言い切れるようにするため。
+//!
+//! CLI の答え ([`crate::ProjectView`]) とプロジェクトファイルは、いつも全部を持つ。
+
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
+use aoto_core::{
+    Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
+    Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Project, Revision,
+    Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
+};
+use serde::Serialize;
+
+use crate::Changes;
+
+/// 表示が持つ、プロジェクトの全体。画面に渡すときは [`ProjectSummary`] になる ([`crate::Windowed`])。
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnScreen(Arc<Project>);
+
+impl OnScreen {
+    /// プロジェクトの全体を取り出す。
+    #[must_use]
+    pub fn into_project(self) -> Project {
+        Arc::unwrap_or_clone(self.0)
+    }
+
+    /// プロジェクトの全体。写さずに分け合う。
+    #[must_use]
+    pub fn shared(&self) -> Arc<Project> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl From<Project> for OnScreen {
+    fn from(project: Project) -> Self {
+        Self(Arc::new(project))
+    }
+}
+
+impl Deref for OnScreen {
+    type Target = Project;
+
+    fn deref(&self) -> &Project {
+        &self.0
+    }
+}
+
+impl DerefMut for OnScreen {
+    fn deref_mut(&mut self) -> &mut Project {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// [`Project`] の、クリップを要約にしたもの。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ProjectSummary {
+    pub tempo: f64,
+    pub transport: TransportSettings,
+    pub launch: LaunchSettings,
+    pub master: Master,
+    pub tracks: Vec<TrackSummary>,
+    pub scenes: Vec<Scene>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Asset>>", optional))]
+    pub assets: Vec<Asset>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Mapping>>", optional))]
+    pub mappings: Vec<Mapping>,
+    /// 画面が開いているクリップの、中身の全部。要約と同じ revision のもの。画面にもう渡した中身から変わっていなければ、
+    /// 項目ごと出ない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub open: Option<Clip>,
+}
+
+/// [`Track`] の、クリップを要約にしたもの。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TrackSummary {
+    pub id: TrackId,
+    pub name: String,
+    pub role: TrackRole,
+    pub output: Option<TrackId>,
+    pub sends: Vec<TrackSend>,
+    pub devices: Vec<Device>,
+    pub strip: Strip,
+    pub clips: Vec<Option<ClipSummary>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
+    pub lfos: Vec<Lfo>,
+}
+
+/// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ClipSummary {
+    pub id: ClipId,
+    /// 最後に変わった revision。同じ文書の同じクリップで、これが同じなら、中身も同じ。
+    pub changed_at: Revision,
+    pub name: String,
+    pub length_beats: f64,
+    pub launch: ClipLaunchSettings,
+    #[serde(flatten)]
+    pub content: ContentSummary,
+    /// なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<EnvelopeSummary>>", optional))]
+    pub envelopes: Vec<EnvelopeSummary>,
+}
+
+/// 何を鳴らすか。項目の名前は [`ClipContent`] と同じで、中身の代わりに、その要約が入る。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ContentSummary {
+    /// ノートの数。
+    Notes(usize),
+    Audio(AudioSummary),
+}
+
+/// オーディオクリップの、どの音のどこか。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct AudioSummary {
+    pub asset: AssetId,
+    /// 鳴らす区間。
+    pub region: FrameSpan,
+}
+
+/// エンベロープ 1 本の先と、それが何かを動かすか。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct EnvelopeSummary {
+    pub target: Automated,
+    /// 鳴る範囲に点があるか ([`Envelope::sounds_in`])。
+    pub sounds: bool,
+    /// 点の並び。同じトラックの LFO も動かしている先にだけ付く: つまみの帯は、開いていないクリップが鳴っていても、線の上の値の
+    /// まわりに描く。[`SWUNG_POINTS`] を超えるなら付かない (`sounds` だけが分かる)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<EnvelopePoint>>", optional))]
+    pub points: Option<Arc<Vec<EnvelopePoint>>>,
+}
+
+/// 要約に付ける、線 1 本の点の数の上限。
+pub const SWUNG_POINTS: usize = 256;
+
+impl ProjectSummary {
+    /// `project` の要約に、クリップ `open` の中身を添えたもの。
+    #[must_use]
+    pub fn of(project: &Project, open: Option<ClipId>, changes: &Changes) -> Self {
+        // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
+        let Project {
+            tempo,
+            transport,
+            launch,
+            master,
+            tracks,
+            scenes,
+            assets,
+            mappings,
+        } = project;
+        Self {
+            tempo: *tempo,
+            transport: *transport,
+            launch: *launch,
+            master: master.clone(),
+            tracks: tracks
+                .iter()
+                .map(|track| TrackSummary::of(track, changes))
+                .collect(),
+            scenes: scenes.clone(),
+            assets: assets.clone(),
+            mappings: mappings.clone(),
+            open: open.and_then(|id| clip_of(project, id).cloned()),
+        }
+    }
+}
+
+/// クリップ `id`。もう無ければ `None`。
+fn clip_of(project: &Project, id: ClipId) -> Option<&Clip> {
+    let mut clips = project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter().flatten());
+    clips.find(|clip| clip.id == id)
+}
+
+impl TrackSummary {
+    fn of(track: &Track, changes: &Changes) -> Self {
+        let Track {
+            id,
+            name,
+            role,
+            output,
+            sends,
+            devices,
+            strip,
+            clips,
+            lfos,
+        } = track;
+        Self {
+            id: *id,
+            name: name.clone(),
+            role: *role,
+            output: *output,
+            sends: sends.clone(),
+            devices: devices.clone(),
+            strip: *strip,
+            clips: clips
+                .iter()
+                .map(|clip| {
+                    clip.as_ref()
+                        .map(|clip| ClipSummary::of(clip, lfos, changes.of(clip.id)))
+                })
+                .collect(),
+            lfos: lfos.clone(),
+        }
+    }
+}
+
+impl ClipSummary {
+    fn of(clip: &Clip, lfos: &[Lfo], changed_at: Revision) -> Self {
+        let Clip {
+            id,
+            name,
+            length_beats,
+            launch,
+            content,
+            envelopes,
+        } = clip;
+        let swung = |target: Automated| {
+            let mut pulls = lfos.iter().flat_map(|lfo| &lfo.targets);
+            pulls.any(|pull| pull.target == target && pull.depth.abs() > 0.0)
+        };
+        let of_envelope = |envelope: &Envelope| {
+            let sounds = envelope.sounds_in(*length_beats);
+            let drawn = sounds && envelope.points.len() <= SWUNG_POINTS && swung(envelope.target);
+            EnvelopeSummary {
+                target: envelope.target,
+                sounds,
+                points: drawn.then(|| Arc::clone(&envelope.points)),
+            }
+        };
+        Self {
+            id: *id,
+            changed_at,
+            name: name.clone(),
+            length_beats: *length_beats,
+            launch: *launch,
+            content: match content {
+                ClipContent::Notes(notes) => ContentSummary::Notes(notes.len()),
+                ClipContent::Audio(AudioClip { asset, region, .. }) => {
+                    ContentSummary::Audio(AudioSummary {
+                        asset: *asset,
+                        region: *region,
+                    })
+                }
+            },
+            envelopes: envelopes.iter().map(of_envelope).collect(),
+        }
+    }
+}

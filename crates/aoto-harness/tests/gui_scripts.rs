@@ -14,13 +14,13 @@ use aoto_core::{
     driven_values, ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion,
     Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, LfoShape,
     MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue,
-    Project, SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
+    Project, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
     MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Heard, Playhead, Writing};
+use aoto_ipc::{Changes, Heard, Playhead, ProjectSummary, Writing};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_GUI_SCRIPTS";
@@ -892,12 +892,18 @@ fn scripts() -> Vec<Script> {
                 denominator: 4,
             }])
             .steps(vec![numerator_up()]),
-        // 2 つの LFO が揺らしている Bass の、クリップの途中。
+        // 起動した Bass のクリップの途中。LFO が揺らしているつまみに、帯と印が出る。
         script("lfo", Session::demo())
             .setup(swinging())
             .steps(vec![click_clip(2, 2)])
             .heard(TAKEN),
+        // エンベロープの線の上で揺れる。
+        script("lfo_envelope", Session::demo())
+            .setup(swinging().into_iter().chain(enveloped()).collect())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
         script("lfo_full", Session::demo()).setup(swinging_full()),
+        // 秒の速さは、いまの位置が分からないので、帯だけ。
         script("lfo_return", Session::demo()).setup(
             [return_add("Room"), insert(7, 1, DeviceKind::Reverb)]
                 .into_iter()
@@ -1171,8 +1177,8 @@ fn mapped_commands() -> String {
         })
         .collect();
     format!(
-        "{GENERATED}\nimport type {{ Command, Mapping, Project }} from \"../../src/types\";\n\n\
-         export const MAPPED_PROJECT: Project = {project};\n\n\
+        "{GENERATED}\nimport type {{ Command, Mapping, WholeProject }} from \"../../src/types\";\n\n\
+         export const MAPPED_PROJECT: WholeProject = {project};\n\n\
          /** 鳴っているクリップ (何か鳴っているトラックでは、空のスロットを押すと止まる)。 */\n\
          export const MAPPED_PLAYING = {playing};\n\n\
          export const MAPPED_COMMANDS: readonly {{ name: string; target: Mapping[\"target\"]; command: Command }}[] = [\n{}];\n",
@@ -1240,10 +1246,17 @@ fn driven_cases() -> String {
         })
         .collect();
     format!(
-        "{GENERATED}\nimport type {{ Envelope, Playhead, Project, TrackId }} from \"../../src/types\";\n\n\
-         export const DRIVEN_PROJECT: Project = {};\n\n\
+        "{GENERATED}\nimport type {{ Envelope, Playhead, Project, TrackId, WholeProject }} from \"../../src/types\";\n\n\
+         export const DRIVEN_PROJECT: WholeProject = {};\n\n\
+         /** 同じものを、アプリが画面に渡す形にしたもの (どのクリップも開いていない)。 */\n\
+         export const DRIVEN_SUMMARY: Project = {};\n\n\
          export const DRIVEN_CASES: readonly {{\n  playhead: Playhead;\n  driven: readonly {{ track: TrackId; target: Envelope[\"target\"] }}[];\n}}[] = [\n{}];\n",
         json!(project),
+        json!(ProjectSummary::of(
+            project,
+            None,
+            &Changes::since(Revision::default())
+        )),
         rows.concat()
     )
 }

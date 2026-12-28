@@ -103,6 +103,8 @@ run() {
         echo "error: 生成された型がコミット済みのものと違います。scripts/gen-types.sh の結果 (apps/desktop/src/bindings) をコミットしてください。" >&2
         exit 1
       fi
+      # どの型も、ソケットを渡るか、画面だけのものとして載っている。
+      cargo test -q --locked -p aoto-ipc --test window
       ;;
     deny)
       step "deny"

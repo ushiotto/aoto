@@ -14,6 +14,7 @@ const plot = () => screen.getByRole("listbox", { name: "エンベロープの点
 /** パンの線を開いた画面。1 拍 = 100 px。 */
 async function openLane() {
   await press("Bass シーン1 Clip 1");
+  await settled();
   fireEvent.change(screen.getByRole("combobox", { name: "エンベロープ" }), { target: { value: laneKey(PAN) } });
 }
 const laidOut = () => vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 80));

@@ -1,0 +1,105 @@
+import { expect, test } from "vitest";
+import { playhead, slotState } from "../test/fixtures";
+import { at, drawn } from "../test/laneFixtures";
+import { CUTOFF, HOLD, lfo, lfoSong, PAN } from "../test/lfoFixtures";
+import { summarize } from "../test/summary";
+import type { Lfo, Playhead } from "../types";
+import { bandAt, bandStyles, bandText, swingMoves, swingsOf, swingText, type Swing } from "./swing";
+
+const PAN_NAME = "track_mix/id:10/pan";
+const pan = (depth: number, change: Partial<Lfo> = {}) => lfo({ targets: [{ target: PAN, depth }], ...change });
+const moment = (beats: number) => ({ beats, unwrapped: beats, countingIn: false });
+const none = playhead();
+
+function swingOf(lfos: Lfo[], now: Playhead = none, points: Parameters<typeof at>[] = []): Swing {
+  const lines = points.length === 0 ? [] : [{ target: PAN, points: points.map((point) => at(...point)) }];
+  // 鳴っているクリップは、開いていない: 線は、要約に付いた点から読む。
+  const song = drawn(lines);
+  const tracks = song.tracks.map((track) => Object.assign({}, track, { lfos }));
+  const found = swingsOf({ project: summarize({ ...song, tracks }, null), playhead: now }).get(PAN_NAME);
+  if (found === undefined) throw new Error("nothing swings");
+  return found;
+}
+
+test("every LFO on a value is said together, by its number", () => {
+  const swings = swingsOf({ project: lfoSong(), playhead: none });
+  expect(Array.from(swings.keys())).toEqual(["device_param/id:10/id:1004/cutoff_hz", PAN_NAME]);
+  expect(Array.from(swings.values(), swingText)).toEqual([
+    "LFO 1、2 が ±35 % 揺らしています",
+    "LFO 1 が ±50 % 揺らしています",
+  ]);
+  expect(swingsOf({ project: lfoSong([pan(0)]), playhead: none }).size).toBe(0);
+});
+
+test("the band lies around the knob and is cut at the end; the mark is where the wave is", () => {
+  const swing = swingOf([pan(0.5)]);
+  // パン 0.5 は高さ 0.75。±0.5 の上は、端で切れる。
+  expect(bandAt(swing, 0.5, moment(0))).toMatchObject({ low: 0.25, high: 1, mark: 0.75 });
+  expect(bandAt(swing, 0.5, moment(3))?.mark).toBeCloseTo(0.25);
+  expect(bandAt(swing, 0.5, moment(1))?.mark).toBe(1);
+});
+
+test("under an envelope the band follows the line, not the knob", () => {
+  const now = playhead({ rolling: true, slots: [slotState(10, 50)] });
+  const swing = swingOf([pan(0.1)], now, [
+    [0, -1],
+    [4, 1],
+  ]);
+  expect(swing.line).not.toBeNull();
+  expect(bandAt(swing, 1, moment(2))?.low).toBeCloseTo(0.4);
+  expect(bandAt(swing, 1, moment(3))?.low).toBeCloseTo(0.65);
+});
+
+test("a hand that took the value over is the base again", () => {
+  const overrides = [{ track: 10, target: PAN, launch: 1 }];
+  const now = playhead({ rolling: true, slots: [slotState(10, 50)], overrides });
+  const swing = swingOf([pan(0.1)], now, [[0, -1]]);
+  expect(swing.line).toBeNull();
+  expect(bandAt(swing, 0, moment(0))?.low).toBeCloseTo(0.4);
+});
+
+test("where the line stands is not known yet, so nothing is drawn, only said", () => {
+  const slots = [{ ...slotState(10, 50), origin: null }];
+  const swing = swingOf([pan(0.1)], playhead({ rolling: true, slots }), [[0, -1]]);
+  expect(bandAt(swing, 0, moment(0))).toBeNull();
+  expect([bandText(null), bandStyles("")]).toEqual(["", null]);
+  expect(swingText(swing)).toContain("LFO 1");
+});
+
+test("a line too long for the summary has no band, not one around the knob", () => {
+  const now = playhead({ rolling: true, slots: [slotState(10, 50)] });
+  const long = Array.from({ length: 257 }, (_, index): Parameters<typeof at> => [index / 64, -1]);
+  expect(bandAt(swingOf([pan(0.1)], now, long.slice(1)), 1, moment(1))?.low).toBe(0);
+  const swing = swingOf([pan(0.1)], now, long);
+  expect(bandAt(swing, 1, moment(1))).toBeNull();
+  expect(swingText(swing)).toContain("LFO 1");
+});
+
+test("a rate in Hz has a band and no mark, and asks for no frames", () => {
+  const hz = swingOf([pan(0.1, { rate: { hz: 2 } })]);
+  expect(bandAt(hz, 0, moment(1))?.mark).toBeNull();
+  expect([swingMoves(hz), swingMoves(swingOf([pan(0.1)])), swingMoves(swingOf([pan(0.1), HOLD]))]).toEqual([
+    false,
+    true,
+    true,
+  ]);
+});
+
+test("the text of a band becomes its styles", () => {
+  expect(bandStyles(bandText({ low: 0.25, high: 0.75, mark: 0.5 }))).toEqual({
+    band: { left: "25.0%", width: "50.0%" },
+    mark: { left: "50.0%" },
+  });
+  expect(bandStyles(bandText({ low: 0, high: 1, mark: null }))?.mark).toBeNull();
+});
+
+test("a frequency swings in octaves, as the engine does", () => {
+  const seen = { project: lfoSong([lfo({ targets: [{ target: CUTOFF, depth: 0.1 }] })]), playhead: none };
+  const bands = Array.from(swingsOf(seen).values(), (swing) => bandAt(swing, 1000, moment(0)));
+  expect(bands).toHaveLength(1);
+  // 1000 Hz の高さは log(1000 / 20) / log(20000 / 20)。そこから、上下に 0.1。
+  const middle = Math.log(50) / Math.log(1000);
+  expect(bands.map((band) => bandText(band))).toEqual([
+    bandText({ low: middle - 0.1, high: middle + 0.1, mark: middle }),
+  ]);
+});

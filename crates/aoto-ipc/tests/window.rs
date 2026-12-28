@@ -14,7 +14,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{FrameSpan, Session};
-use aoto_ipc::{DocumentId, Failure, Refusal, SampleOutline, View};
+use aoto_ipc::{
+    DocumentId, Failure, Numbers, Opened, PlayheadChange, Refusal, SampleOutline, View,
+};
 
 /// ソケットを渡る型から届かない、生成された型。版の指紋 (`tests/protocol.rs`) には入らない。
 const WINDOW_ONLY: &[&str] = &[
@@ -27,6 +29,12 @@ const WINDOW_ONLY: &[&str] = &[
     "ProtectionChange",
     "RecordingChange",
     "Project",
+    "ProjectSummary",
+    "TrackSummary",
+    "ClipSummary",
+    "AudioSummary",
+    "EnvelopeSummary",
+    "ReadAnswer",
     "RefusedAdd",
     "RefusedKeys",
     "RefusedRoutes",
@@ -45,6 +53,7 @@ const WINDOW_ONLY: &[&str] = &[
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",
+    "LFO_SWINGS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
@@ -271,7 +280,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         playhead: aoto_ipc::Playhead::AT_START,
         document: DocumentId::named(b""),
         sequence,
-        project: Session::default().project().clone(),
+        project: Session::default().project().clone().into(),
         revision: 0.into(),
         runtime: Session::default().runtime().clone(),
         path: None,
@@ -292,6 +301,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_folder: None,
         samples: Vec::new(),
         sample_outline: None,
+        clip_detail: None,
         asset_help: None,
         left_behind: None,
         imported: None,
@@ -305,10 +315,23 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         started: None,
         result_of: None,
     };
+    let windowed = |view| Opened::default().show(Numbers::default().number(view));
+    let moved = |sequence: serde_json::Value| {
+        let change = PlayheadChange {
+            document: DocumentId::named(b""),
+            sequence: 7,
+            playhead: aoto_ipc::Playhead::AT_START,
+        };
+        let mut json = serde_json::to_value(change).expect("json");
+        json["sequence"] = sequence;
+        json
+    };
     for sequence in [0, 1, 9_007_199_254_740_992, 9_007_199_254_740_993, u64::MAX] {
-        let json = serde_json::to_value(view(sequence)).expect("json");
+        let json = serde_json::to_value(windowed(view(sequence))).expect("json");
         assert_eq!(json["sequence"], sequence.to_string());
-        let back: View = serde_json::from_value(json).expect("view");
+        // 読むほうは、同じ書き方の番号を持つ、位置の知らせで確かめる (表示は、画面だけが読む)。
+        let back: PlayheadChange =
+            serde_json::from_value(moved(json["sequence"].clone())).expect("a change");
         assert_eq!(back.sequence, sequence);
     }
     // 同じ番号は、同じ文字列だけ (画面は文字列を比べる)。数や、別の書き方は読まない。
@@ -320,9 +343,10 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         serde_json::json!("18446744073709551616"),
         serde_json::json!(""),
     ] {
-        let mut json = serde_json::to_value(view(7)).expect("json");
-        json["sequence"] = other.clone();
-        assert!(serde_json::from_value::<View>(json).is_err(), "{other}");
+        assert!(
+            serde_json::from_value::<PlayheadChange>(moved(other.clone())).is_err(),
+            "{other}"
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
 import { PARAMETERS } from "../parameters";
 import type { Automation, Clip, ParamValue, Project, Track, TrackId } from "../types";
-import { isNoteClip } from "./clips";
+import { clipIn, contentOf, isNoteClip } from "./clips";
 import { KIND_NAMES, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { Points } from "./lanePoints";
@@ -134,11 +134,11 @@ export function laneOf(project: Project, track: Track, clip: Clip, key: string |
   return null;
 }
 
-/** いまの中身での、同じレーン。クリップか先が、もう無ければ null。 */
+/** いまの中身での、同じレーン。クリップか先が、もう無い・クリップの中身を持っていないなら null。 */
 export function laneNow(project: Project, { at, key }: Pick<Lane, "at" | "key">): Lane | null {
-  const track = project.tracks.find(({ id }) => id === at.track);
-  const clip = track?.clips.find((one) => one?.id === at.clip);
-  return track && clip ? laneOf(project, track, clip, key) : null;
+  const track = clipIn(project, at.clip)?.track;
+  const clip = contentOf(project, at.clip);
+  return track?.id === at.track && clip ? laneOf(project, track, clip, key) : null;
 }
 
 /** 選ぶ欄の、閉じているときの文字。エンベロープがあれば、その数。 */

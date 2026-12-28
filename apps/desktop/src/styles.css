@@ -433,6 +433,23 @@ button:disabled {
   background: var(--accent);
 }
 
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+.swing-band {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--warn);
+}
+
+.swing-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
 .dial.idle {
   color: var(--dim);
 }
@@ -2345,6 +2362,7 @@ body.mapping [data-map],
   outline-offset: -3px;
 }
 
+.sound-row.carrying,
 .clip.carrying {
   cursor: grabbing;
 }
@@ -2395,6 +2413,16 @@ body.mapping [data-map],
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 19px;
+}
+
+/* 中身を待つあいだの、グリッドと強さの欄の場所。枠は、描かないが、届いたときと同じだけ取る (太さは、画面の画素に合わせて丸まる)。 */
+.roll-room {
+  box-sizing: content-box;
+  border-block: var(--bw) solid transparent;
+}
+
+.roll-room + .roll-room {
+  margin-top: 8px;
 }
 
 .roll-bar {

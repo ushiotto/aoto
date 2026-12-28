@@ -188,6 +188,15 @@ test("a value set while the same dial is held wins, and ends the drag; another d
   expect(state.sent.at(-1)?.grip).toBeNull();
 });
 
+test("an answer to a read that is newer than what is known counts as a change from elsewhere, an older one does not", () => {
+  const { on, press, state, shown } = stage();
+  press("a", DRIVE);
+  on({ kind: "opened", view: at(0, drive(9)) });
+  expect([state.hand.drag?.grip, shown(1007, "sat_drive_db")]).toEqual(["a", 0]);
+  on({ kind: "opened", view: at(5, drive(9)) });
+  expect([state.hand.drag, shown(1007, "sat_drive_db")]).toEqual([null, 9]);
+});
+
 test("without a view, or for a device that is not there, nothing happens", () => {
   expect(
     step(EMPTY_HAND, {

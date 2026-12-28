@@ -42,7 +42,7 @@ export const SOUND_SHOTS: Shot[] = [
   },
   {
     name: "sounds-too-loud",
-    shows: "選んだ音が 0 dB を超えるので、手前で止めた: ピークと、わけが出る",
+    shows: "選んだ音が 0 dB を超えるので、手前で止めた: 名前の横にピーク、大きさの下にわけが出る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
     hears: "too_loud",
     seen: { "[data-operation=sound_play]": 1, ".found-sound p.error": 1 },
@@ -51,6 +51,12 @@ export const SOUND_SHOTS: Shot[] = [
     name: "sounds-imported",
     shows: "新しいトラックに取り込んだところ: 入ったスロットまで送られ、選んだ音と一覧はそのまま残る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+  },
+  {
+    name: "sounds-carried",
+    shows: "見つけた音を、オーディオトラックの空のスロットの上まで運んでいる: 行き先に名前が出る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+    carries: { from: { sound: "Snare" }, to: "Amen シーン2 空" },
   },
   {
     name: "sounds-no-wave",

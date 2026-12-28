@@ -9,6 +9,8 @@ import { audioStatus, view } from "./fixtures";
 import { lfoSong } from "./lfoFixtures";
 import { midiStatus } from "./midiFixtures";
 
+export { dice } from "./dice";
+
 /** アプリが、MIDI の状態を知らせてきた。 */
 export function tellMidi(status: MidiStatus) {
   act(() => vi.mocked(api.onMidiChanged).mock.lastCall?.[0](status));

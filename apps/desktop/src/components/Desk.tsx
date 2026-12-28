@@ -1,18 +1,16 @@
-import type { MeterFeed } from "../hooks/useMeters";
+import type { ComponentProps } from "react";
+import { useFoundDrag } from "../hooks/useFoundDrag";
 import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
-import type { View } from "../types";
 import { DrivenBy } from "./DrivenBy";
 import { PianoRoll } from "./PianoRoll";
 import { SessionGrid } from "./SessionGrid";
 import { SidePanel } from "./SidePanel";
 
-interface Props {
-  view: View;
+interface Props extends Pick<ComponentProps<typeof SessionGrid>, "view" | "meters"> {
   session: Session;
-  meters: MeterFeed;
   /** 音を探す欄を閉じる。 */
   closeBrowser: () => void;
 }
@@ -21,6 +19,7 @@ interface Props {
 export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
+  const { arrival, grip } = useFoundDrag(session, view);
   const fold = useStripFold(opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
@@ -32,6 +31,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             view={view}
             selected={selected}
             lifted={lifted}
+            arrival={arrival}
             meters={meters}
             fold={fold}
             panel={chained ? { host: chained.id, face: session.face } : null}
@@ -42,12 +42,14 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
           />
           <div className="roll-place">
             <PianoRoll
-              view={view}
+              view={session.roll.view ?? view}
+              busy={session.roll.busy}
+              unopened={session.unopened}
               selected={selected}
               assets={session.assets}
               takes={session.takes}
               grasp={grasp}
-              run={run}
+              run={session.roll.run}
             />
           </div>
         </div>
@@ -56,6 +58,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
           view={view}
           host={chained}
           meters={meters}
+          grip={grip}
           run={run}
           grasp={grasp}
           closeBrowser={closeBrowser}

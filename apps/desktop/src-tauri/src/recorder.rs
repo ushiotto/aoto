@@ -7,9 +7,9 @@ use std::sync::mpsc::{Receiver, SendError, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, Scribe, Scribing};
+use aoto_app::{Scribe, Scribing};
 
-use super::AppState;
+use super::{AppState, Held};
 
 /// 書く間隔。入力の列は 4 秒ぶんあるので、書き込みが多少止まっても、あふれない。
 const STEP: Duration = Duration::from_millis(10);
@@ -28,11 +28,10 @@ impl AppState {
     /// 録音を、このあと [`keep_recording`] が書くようにする。
     pub fn with_recorder(self) -> (Self, Receiver<Scribing>) {
         let (scribings, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_scribe(Channel(scribings)));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_scribe(Channel(scribings));
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 

@@ -75,5 +75,4 @@ export function grip(name: string) {
 }
 
 /** 画面が、波形の絵を尋ねた回数。 */
-export const outlinesAsked = () =>
-  vi.mocked(api.execute).mock.calls.filter(([request]) => request.op === "sample_outline").length;
+export const outlinesAsked = () => vi.mocked(api.read).mock.calls.length;

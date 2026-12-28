@@ -172,7 +172,7 @@ fn a_sampler_keeps_its_values_and_gets_its_former_sound_back() {
     assert_eq!(own, old);
     run(&mut scene.app, &dispatch(Command::Undo));
     let undone = run(&mut scene.app, &dispatch(Command::Undo));
-    assert_eq!(undone.project, before);
+    assert_eq!(*undone.project, before);
 }
 
 /// 入れられない行き先は、ファイルを読む前に断る。

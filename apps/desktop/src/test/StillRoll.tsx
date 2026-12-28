@@ -30,13 +30,13 @@ const takes: TakeActions = {
 const grasp: Grasp = { drag: null, turn: nothing };
 
 /** 選んだスロットの欄だけを描く。音声ファイルと録音の操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
-export const StillRoll = (props: Omit<ComponentProps<typeof PianoRoll>, "assets" | "takes" | "grasp">) => (
-  <PianoRoll {...props} assets={assets} takes={takes} grasp={grasp} />
-);
+export const StillRoll = (
+  props: Omit<ComponentProps<typeof PianoRoll>, "assets" | "takes" | "grasp" | "busy" | "unopened">,
+) => <PianoRoll {...props} busy={false} unopened={null} assets={assets} takes={takes} grasp={grasp} />;
 
 /** 1 本のトラックのスロットだけを描く。クリップを運ぶのは、画面全体のテストで見る。 */
 export function StillSlots(props: Omit<ComponentProps<typeof Slots>, "carrying">) {
   const { view, selected, run } = props;
-  const carrying = useCarrying({ project: view.project, selected, lifted: null, run, lift: nothing });
+  const carrying = useCarrying({ project: view.project, selected, lifted: null, arrival: null, run, lift: nothing });
   return <Slots {...props} carrying={carrying} />;
 }

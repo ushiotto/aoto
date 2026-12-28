@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use aoto_app::surface::{Due, Input, Operator, Surface};
 use aoto_core::MidiMessage;
-use aoto_ipc::{Request, View};
+use aoto_ipc::{Numbered, Request};
 use tauri::Manager;
 
 use crate::AppState;
@@ -35,7 +35,7 @@ const REST: Duration = Duration::from_micros(200);
 struct Inside {
     surface: Surface,
     /// 当てた依頼のうち、まだ画面に知らせていないもの。
-    done: Vec<(View, Request)>,
+    done: Vec<(Numbered, Request)>,
 }
 
 /// 届いたものの置き場 ([`Surface`]) と、当てるスレッドを起こす合図。
@@ -106,7 +106,7 @@ impl Deck {
     }
 
     /// まだ画面に知らせていない、当てた依頼。
-    pub fn take_done(&self) -> Vec<(View, Request)> {
+    pub fn take_done(&self) -> Vec<(Numbered, Request)> {
         std::mem::take(&mut self.inside().done)
     }
 }
@@ -140,10 +140,12 @@ impl AppState {
         let now = self.deck.now();
         let portion = self.deck.with(|surface| surface.take(&mut app, steps, now));
         let ran = operator.run(portion);
+        // `app` を放す前に、当てた順に番号を付ける。
+        let done = app.number(ran.done);
         let room = {
             let mut inside = self.deck.inside();
             inside.surface.settle(&operator);
-            inside.done.extend(ran.done);
+            inside.done.extend(done);
             inside.done.len() < MAX_NOTICES
         };
         self.deck.wake.notify_one();
@@ -157,7 +159,7 @@ impl AppState {
 }
 
 /// 当てるものができるまで待って、当てて、画面に知らせるものを返す。`last` は、前に当てたとき。
-pub fn next(state: &AppState, last: &mut Instant) -> Vec<(View, Request)> {
+pub fn next(state: &AppState, last: &mut Instant) -> Vec<(Numbered, Request)> {
     state.deck.wait(*last);
     *last = Instant::now();
     if state.deck.with(|surface| surface.due()) != Due::Nothing {

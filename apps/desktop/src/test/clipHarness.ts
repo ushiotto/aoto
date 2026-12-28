@@ -18,7 +18,7 @@ import type {
 } from "../types";
 import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { chainApp, settled } from "./chainHarness";
-import { audioClip, BREAK, loops } from "./clipFixtures";
+import { audioClip, BREAK, loops, opening, withClips } from "./clipFixtures";
 import { project, view } from "./fixtures";
 
 export const COPY: Asset = { ...BREAK, id: 71, source: { ...BREAK.source, name: "copy.wav" } };
@@ -53,12 +53,8 @@ export const song = (change: Partial<AudioClip> = {}, first: Clip | null = audio
     assets: [BREAK, COPY, PAD],
   });
 
-const inClips = (current: Project, change: (clip: Clip | null, index: number) => Clip | null): Project => ({
-  ...current,
-  tracks: current.tracks.map((one) => ({ ...one, clips: one.clips.map((clip, index) => change(clip, index)) })),
-});
 const inSound = (current: Project, id: number, change: Partial<SoundClip["audio"]>) =>
-  inClips(current, (clip) =>
+  withClips(current, (clip) =>
     clip?.id === id && !isNoteClip(clip) ? { ...clip, audio: { ...clip.audio, ...change } } : clip,
   );
 
@@ -96,14 +92,14 @@ function apply(current: Project, command: Command): Project {
   const id = scene !== null && "clip" in scene ? scene.clip : -1;
   const change = soundChange(command);
   if (change !== null) return inSound(current, id, change);
-  const own = soundClipIn(current, id)?.clip.audio.warp;
+  const own = soundClipIn(opening(current, id), id)?.clip.audio.warp;
   const warp = own ? warpChange(own, command) : null;
   if (warp !== null) return inSound(current, id, { warp });
-  if (command.type === "clip_clear") return inClips(current, (clip) => (clip?.id === id ? null : clip));
+  if (command.type === "clip_clear") return withClips(current, (clip) => (clip?.id === id ? null : clip));
   if (command.type !== "clip_set_audio") return current;
   const row = current.scenes.findIndex((one) => scene !== null && "id" in scene && one.id === scene.id);
   const asset = typeof command.asset === "number" ? 0 : command.asset.id;
-  return inClips(current, (clip, index) => (index === row ? audioClip({ id: 60, asset }) : clip));
+  return withClips(current, (clip, index) => (index === row ? audioClip({ id: 60, asset }) : clip));
 }
 
 /** 前提が違えば断り、クリップの依頼は中身に当てる。Undo は `undone` に戻す。 */
@@ -127,6 +123,7 @@ export async function openClip(change: Partial<View> = {}) {
   await user.click(slot(1));
   await settled();
   vi.mocked(api.execute).mockClear();
+  vi.mocked(api.read).mockClear();
   return user;
 }
 /** 空のスロット (2 行め) を開いた画面。 */
@@ -137,6 +134,7 @@ export async function openEmpty(change: Partial<View> = {}) {
   await user.dblClick(slot(2));
   await settled();
   vi.mocked(api.execute).mockClear();
+  vi.mocked(api.read).mockClear();
   return user;
 }
 
