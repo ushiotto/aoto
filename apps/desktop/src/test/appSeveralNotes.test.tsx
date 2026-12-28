@@ -159,7 +159,7 @@ test("⌘A chooses the notes out of view too and says how many; Enter on a note 
   await open([A, B, C, note({ id: 103, pitch: 90, start: 0 })]);
   key("a", { metaKey: true });
   expect(chosen()).toEqual([true, true, true]);
-  expect(count()).toBe(" · 4 個を選択");
+  expect(count()).toBe("4 個を選択");
   fireEvent.click(theNote(1), { detail: 0 });
   expect(chosen()).toEqual([false, true, false]);
   fireEvent.click(theNote(2), { detail: 0, shiftKey: true });
@@ -179,5 +179,5 @@ test("a double click on a note removes that note alone, whatever else is chosen,
   fireEvent.doubleClick(theNote(0));
   await settled();
   expect(commandsSent()).toEqual([{ type: "note_remove", ...AT, note: { id: 100 } }]);
-  expect([chosen(), count()]).toEqual([[true, false], " · 1 個を選択"]);
+  expect([chosen(), count()]).toEqual([[true, false], "1 個を選択"]);
 });

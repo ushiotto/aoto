@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { DocumentScript, Script, Stage } from "./stage";
+import type { DocumentScript, NoteAct, Place, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -132,3 +132,33 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
   typeof from === "string"
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
+
+export async function actOnNotes(page: Page, { all, frame, pull, higher }: NoteAct): Promise<void> {
+  await takeReceived(page);
+  const grid = page.locator(".roll-grid");
+  const box = await grid.boundingBox();
+  if (box === null) throw new Error("ピアノロールが画面に出ていません");
+  if (all) {
+    await page.locator(".roll").focus();
+    await page.keyboard.press("Meta+a");
+    await expect(page.locator(".note.chosen").first()).toBeVisible();
+  }
+  if (frame) {
+    const at = ([x, y]: Place) => [box.x + box.width * x, box.y + box.height * y] as const;
+    await page.mouse.move(...at(frame.from));
+    await page.mouse.down();
+    await page.mouse.move(...at(frame.to), { steps: 2 });
+    await expect(page.locator(".note-frame")).toHaveCount(1);
+  }
+  if (pull) {
+    const note = await page.locator(".note").first().boundingBox();
+    if (note === null) throw new Error("ノートが画面に出ていません");
+    const [x, y] = [note.x + 3, note.y + note.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + pull.x, y + pull.y, { steps: 2 });
+    await expect(page.locator(".note.dragging").nth(1)).toBeVisible();
+  }
+  if (higher) await page.getByRole("button", { name: "表示を 1 オクターブ上げる" }).click();
+  expect(await takeReceived(page)).toEqual([]);
+}

@@ -99,10 +99,12 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `長さ ×2` | クリック | `clip_set_length` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `全消去` | クリック | `notes_clear` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `クリップ削除` | クリック | `clip_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | クリック | `note_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ダブルクリック | `note_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `C6 2 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Audio` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Input` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `MIDI` | クリック | `midi_status` |
@@ -118,7 +120,11 @@
 | Workspace › Footer › StatusBar › StatusButtons | button | `音を探す` | クリック | `sound_search` |
 | Workspace › Footer › StatusBar › StatusButtons | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › StatusButtons | button | `音声の設定` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | `note_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ダブルクリック | `note_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
 | (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |
@@ -135,6 +141,8 @@
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⌘A` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘,` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘/` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |

@@ -1,4 +1,5 @@
 // クリップの欄の、開いたときだけ出るもの (フォローアクションとエンベロープ) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
+import { NOTE_SHOTS } from "./noteShots";
 import type { Shot } from "./shots";
 
 const FOLLOW_SHOT: Shot = {
@@ -14,6 +15,7 @@ const FOLLOW_SHOT: Shot = {
 const LANE = { ".lane-plot": 1, ".lane-tools": 1, ".lane-pick": 1 };
 
 export const CLIP_SHOTS: Shot[] = [
+  ...NOTE_SHOTS,
   FOLLOW_SHOT,
   {
     name: "envelope",

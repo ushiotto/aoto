@@ -2,10 +2,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { noteName } from "../src/logic/rollMath";
 import { open, sendsOf, takeReceived } from "./app";
-import { componentOf, CONTROLS, describeControl, type Control } from "./controls";
+import { CONTROLS, describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
 import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { carryGestures } from "./mapCarry";
+import { centerOf, drag, gridRows, NOTE } from "./mapNotes";
 import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
 
@@ -24,8 +25,6 @@ export const FOLLOW_PANEL = ".follow-panel";
 /** ピアノロールの、エンベロープの先を選ぶ欄と、開いた欄 (visual/mapLane.ts が調べる)。 */
 export const ENVELOPE = "エンベロープ";
 const LANE = "section.lane";
-/** ピアノロールのノート (機能地図用の台本のクリップは、はじめの表示で見えるところに 1 つ持つ)。 */
-const NOTE = ".roll-grid .note";
 /** 音声の設定の欄の、MIDI の入力の面。 */
 export const MIDI_PANEL = ".midi-inputs";
 /** 帯の音作りのつまみを、たたんでいる画面と、たたむボタン。 */
@@ -39,21 +38,6 @@ const OFFSET = ".prefs-value";
 const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
-
-async function centerOf(element: Locator) {
-  const box = await element.boundingBox();
-  if (!box) throw new Error("部品が画面に出ていません");
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2, right: box.x + box.width };
-}
-
-const drag =
-  (from: { x: number; y: number }, dx: number, dy: number): Act =>
-  async (page) => {
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down();
-    await page.mouse.move(from.x + dx, from.y + dy, { steps: 2 });
-    await page.mouse.up();
-  };
 
 /** その部品にできる操作。 */
 export async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
@@ -90,6 +74,7 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
   if (!classes.includes("note")) return [click];
   return [
     click,
+    { gesture: "ダブルクリック", act: () => element.dblclick() },
     { gesture: "ドラッグ", act: drag(center, 100, 0) },
     { gesture: "右端をドラッグ", act: drag({ x: center.right - 2, y: center.y }, 100, 0) },
   ];
@@ -129,17 +114,7 @@ function removeGestures(remove: Locator): Gesture[] {
 
 /** 部品ではない操作 (役割を持たない場所のクリックと、キー)。 */
 async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
-  const grid = page.locator(".roll-grid");
-  return [
-    {
-      component: await componentOf(grid),
-      role: "(マス目)",
-      name: "ノートのグリッドの空いたマス",
-      gesture: "クリック",
-      act: () => grid.click({ position: { x: 8, y: 8 } }),
-    },
-    ...keyRows("elsewhere"),
-  ];
+  return [...(await gridRows(page)), ...keyRows("elsewhere")];
 }
 
 /** 画面を開き、ピアノロールと音声の設定の欄を出す。 */

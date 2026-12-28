@@ -2463,6 +2463,16 @@ body.mapping [data-map],
   flex: 0 4 auto;
 }
 
+/* 選んでいる数は、狭い窓でも縮めない: 選んだものが見えていないとき、知る手立てはこれだけ。 */
+.roll-bar > output {
+  flex: none;
+}
+
+/* 選んでいなくても、読み上げのために置いておく。隙間のぶんだけ戻し、場所を取らない。 */
+.roll-bar > output:empty {
+  margin-left: -8px;
+}
+
 .roll-bar button {
   flex: none;
 }

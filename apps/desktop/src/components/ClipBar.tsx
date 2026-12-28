@@ -39,8 +39,8 @@ export function ClipBar({ track, clip, target, info, chosen, run, children, eras
       </strong>
       <span className="dim fit" title={info}>
         {info}
-        {chosen !== undefined && <output>{chosen === "" ? "" : ` · ${chosen}`}</output>}
       </span>
+      {chosen !== undefined && <output>{chosen}</output>}
       <div className="spacer" />
       <FollowControls track={track} clip={clip} target={target} run={run}>
         <div className="launch">
