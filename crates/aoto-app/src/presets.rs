@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use aoto_core::{
     rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
     CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
-    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan,
-    Track, TrackId, TrackRef, TrackRole,
+    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackError, RackId,
+    RackPlan, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -452,7 +452,12 @@ pub(crate) fn snapshot(
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
     }
-    let racks = RackPlan::of(devices, racks(project, owner));
+    let racks = racks(project, owner);
+    // 黙って落とすと、プリセットを当てたときに、つまみがなくなったことに気づけない。
+    if let Some(own) = racks.iter().find(|own| !own.macros.is_empty()) {
+        return Err(RackError::MacrosInChainPreset { rack: own.id }.into());
+    }
+    let racks = RackPlan::of(devices, racks);
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
     let kept: usize = carried.iter().map(|lfo| lfo.targets.len()).sum();

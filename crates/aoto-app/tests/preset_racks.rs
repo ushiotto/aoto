@@ -8,8 +8,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Error, LibraryHome, Misfit, Work, Worker};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    ChainPlace, Command, Device, DeviceKind, DeviceSettings, HostRef, Project, Rack, RackPlan,
-    Session,
+    ChainPlace, Command, CommandError, Device, DeviceKind, DeviceSettings, HostRef, Project, Rack,
+    RackError, RackPlan, Session,
 };
 use aoto_ipc::{Expected, FailureKind, Request, View};
 
@@ -251,4 +251,47 @@ fn a_load_does_not_overwrite_the_mix_of_a_rack_that_changed_while_it_was_read() 
             }
         }
     }
+}
+
+/// マクロのあるラックは、チェーンのプリセットにならない: 黙ってマクロを落とさず、わけと、代わりにできることを言う。デバイス 1 つの保存と、
+/// マクロのあるチェーンを置き換えるのは、できる。Undo は、マクロも ID まで戻す。
+#[test]
+fn macros_are_never_dropped_silently_when_a_chain_is_saved() {
+    let work = Workspace::new("macros");
+    let mut own = session(1, 4);
+    // マクロは 2 つめのラックにだけある。
+    for seed in [
+        RackSeed::of(1, 0, &[1]),
+        RackSeed::of(1, 1, &[2]).turned(&[2, 0]),
+    ] {
+        seed.place(&mut own).expect("rack");
+    }
+    let mut app = work.app(own);
+    let before = app.document().clone();
+    let rack = project(&app).tracks[1].racks[1].id;
+    let error = app.execute(&save("turned", 2)).expect_err("refused");
+    let why = RackError::MacrosInChainPreset { rack };
+    assert!(
+        matches!(&error, Error::Command(CommandError::Rack(own)) if *own == why),
+        "{error}"
+    );
+    assert!(error.to_string().contains("save the devices"), "{error}");
+    assert_eq!(app.document(), &before);
+
+    let mut one = save("one", 2);
+    let Request::PresetSave { device, .. } = &mut one else {
+        panic!("a save")
+    };
+    *device = Some(3.into());
+    run(&mut app, &one);
+    let listed = run(&mut app, &Request::PresetList).presets.expect("report");
+    let listed = listed.presets.expect("a list");
+    assert!(listed.iter().any(|own| own.name == "one"));
+    assert!(!listed.iter().any(|own| own.name == "turned"));
+
+    let before = project(&app);
+    run(&mut app, &load("factory:Acid Saw", 2));
+    assert_eq!(project(&app).tracks[1].racks, []);
+    run(&mut app, &Request::dispatch(Command::Undo));
+    assert_eq!(project(&app), before);
 }

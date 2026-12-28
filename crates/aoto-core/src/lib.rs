@@ -18,6 +18,7 @@ mod identity;
 mod ids;
 mod launch;
 mod lfo;
+mod macros;
 mod mapping;
 mod midi;
 mod mixer;
@@ -68,7 +69,7 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
+    InvalidSelector, LfoId, LfoRef, MacroId, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
     RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef, TrackId,
     TrackRef, MAX_COUNTER,
 };
@@ -78,6 +79,9 @@ pub use launch::{
 pub use lfo::{
     Lfo, LfoError, LfoRate, LfoShape, LfoTarget, LFO_BEATS, LFO_HZ, MAX_LFOS_PER_TRACK,
     MAX_LFO_TARGETS,
+};
+pub use macros::{
+    Macro, MacroTarget, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 pub use mapping::{
     control_of, share_of, MapControl, MapRange, MapSource, MapTarget, MapTargetRef, MappedTo,

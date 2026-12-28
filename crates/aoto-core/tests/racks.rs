@@ -67,11 +67,13 @@ fn racked() -> Session {
     session
 }
 
-/// [`racked`] の 7 と 8 (コンプレッサー) も、2 つめのラック。
+/// [`racked`] と同じラックと、7 と 8 (コンプレッサー) のラック。どちらにもマクロがある。
 fn crowded() -> Session {
-    let mut session = racked();
-    let seed = RackSeed::of(0, 5, &[1, 1]);
-    seed.place(&mut session).expect("rack");
+    let mut session = stage();
+    for (first, devices) in [(1, &[2, 0, 2][..]), (5, &[1, 1])] {
+        let seed = RackSeed::of(0, first, devices).turned(&[3, 2, 0]);
+        seed.place(&mut session).expect("rack");
+    }
     session
 }
 

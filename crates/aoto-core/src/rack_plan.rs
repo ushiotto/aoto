@@ -7,7 +7,7 @@ use crate::devices::{Device, DeviceSettings};
 use crate::ids::{DeviceId, RackChainId, RackId, Raw};
 use crate::racks::{check_racks, Rack, RackChain, RackError};
 
-/// ラック 1 つ。
+/// ラック 1 つ。マクロは持てないので、マクロのあるラックを書き出すところは、先に断る ([`RackError::MacrosInChainPreset`])。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RackPlan {
     pub chains: Vec<RackLane>,
@@ -66,6 +66,7 @@ pub fn check_plan(devices: &[DeviceSettings], plans: &[RackPlan]) -> Result<(), 
     let own: Vec<Device> = own.collect();
     let mut chains = 1..;
     let racks = (1..).zip(plans).map(|(rack, plan)| Rack {
+        macros: Vec::new(),
         id: numbered::<RackId>(rack),
         chains: (plan.chains.iter().zip(chains.by_ref()))
             .map(|(lane, chain)| RackChain {
