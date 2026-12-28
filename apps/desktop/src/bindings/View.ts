@@ -2,6 +2,7 @@
 import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
+import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { Imported } from "./Imported";
@@ -10,7 +11,7 @@ import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
 import type { Playhead } from "./Playhead";
 import type { PresetReport } from "./PresetReport";
-import type { Project } from "./Project";
+import type { ProjectSummary } from "./ProjectSummary";
 import type { Protection } from "./Protection";
 import type { Recording } from "./Recording";
 import type { Recoverable } from "./Recoverable";
@@ -29,7 +30,9 @@ import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
 
 /**
- * 画面が描くのに必要なものすべて。
+ * 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
+ *
+ * `Serialize` ではない (`remote`): クリップに番号を付けずに画面へ送る道は、コンパイルできない。送るのは [`Windowed`]。
  */
 export type View = { 
 /**
@@ -45,7 +48,12 @@ document: DocumentId,
  * JSON では 10 進の文字列 (`"12"`)。画面 (JavaScript) の数は 2⁵³ を超えると 1 つずつ数えられないので、
  * 数としては渡さない。画面は、文字列を桁のまま比べる (`apps/desktop/src/logic/viewOrder.ts`)。
  */
-sequence: string, project: Project, 
+sequence: string, 
+/**
+ * プロジェクト。Rust の側では全体で、JSON では、クリップは要約になり、画面が開いている 1 つだけに中身が付く。
+ * 書くのは [`Windowed`]: ここからは書かない。
+ */
+project: ProjectSummary, 
 /**
  * `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
  * 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。
@@ -121,6 +129,10 @@ samples?: Array<SampleState>,
  * `sample_outline` の答え: 波形の絵。ほかの依頼への答えには無い (どの答えにも添えるには、大きい)。
  */
 sample_outline?: SampleOutline, 
+/**
+ * `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
+ */
+clip_detail?: Clip, 
 /**
  * 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
  */

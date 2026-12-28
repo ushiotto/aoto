@@ -20,6 +20,7 @@ function strip() {
 /** クリップを開き、真ん中のマーカーを選ぶ。 */
 async function choose() {
   await press("Loops シーン1 Break");
+  await settled();
   strip().focus();
   for (const _ of [1, 2]) fireEvent.keyDown(strip(), { key: "ArrowRight", metaKey: true });
 }
@@ -50,6 +51,7 @@ export const WARP_CASES: Unfinished[] = [
     owner: "hooks/useMarkerDrag.ts",
     begin: async () => {
       await press("Loops シーン1 Break");
+      await settled();
       down(strip(), 240);
       move(strip(), 280);
       return () => {
@@ -80,6 +82,7 @@ export const WARP_CASES: Unfinished[] = [
     owner: "hooks/useDrafts.ts",
     begin: async () => {
       await press("Loops シーン1 Break");
+      await settled();
       const field = screen.getByRole("textbox", { name: "鳴らす区間の小節の数" });
       field.focus();
       fireEvent.change(field, { target: { value: "1" } });

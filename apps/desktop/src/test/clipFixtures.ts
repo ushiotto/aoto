@@ -3,6 +3,8 @@ import type { SoundClip } from "../logic/clips";
 import type { Asset, Clip, Track } from "../types";
 import { clip, track } from "./fixtures";
 
+export { opening, withClips } from "./summary";
+
 export const BREAK: Asset = {
   id: 70,
   source: {

@@ -1,11 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import type { Action } from "../logic/action";
-import { createEditor, type Editor } from "../logic/editor";
-import { EMPTY_HAND, withHand, type Hand, type TurnEvent } from "../logic/hand";
-import type { After } from "../logic/closeWait";
-import { createOutbox, type Courier, type Delivery, type Outbox } from "../logic/outbox";
+import type { Editor } from "../logic/editor";
+import { withHand, type Hand, type TurnEvent } from "../logic/hand";
+import type { Delivery } from "../logic/outbox";
 import type { View } from "../types";
-import { useAfter } from "./useAfter";
 import type { Grasp } from "./useTurn";
 
 export interface Edits {
@@ -17,45 +15,48 @@ export interface Edits {
   shown: View | null;
 }
 
+/** クリップの欄に出すものと、そこでの操作の口: 欄の操作の前提は、欄に出ているもので決める。 */
+export interface Roll extends Pick<Edits, "run"> {
+  view: View | null;
+  /** 新しい中身を待っていて、出しているのは前の中身。 */
+  busy: boolean;
+}
+
 interface Wiring {
   /** アプリの表示。依頼の前提は、これで決める。 */
   view: View | null;
+  /** クリップの欄に出す表示 (`SessionState.drawn`)。 */
+  drawn: View | null;
   hand: Hand;
   editor: Editor;
   show: (delivery: Delivery) => void;
 }
 
-interface Desk {
-  /** 画面が消えたら、待っているものをすべてやめる時計。 */
-  after: After;
-  outbox: Outbox;
-  editor: Editor;
-  hand: Hand;
-}
+const useRun = ({ view, editor, show }: Pick<Wiring, "view" | "editor" | "show">, kept = false) =>
+  useCallback(
+    (action: Action) => {
+      if (view !== null) editor.run(view, action, show, kept);
+    },
+    [view, editor, show, kept],
+  );
 
-/** 依頼の列と、操作の入口を 1 つずつ作り、つまみの値の状態を、画面に出すために写しておく。`waiting` は、答えを待っている依頼を伝える口。 */
-export function useEditor(execute: Courier["execute"], waiting: Courier["waiting"]): Desk {
-  const after = useAfter();
-  const [outbox] = useState(() => createOutbox({ execute, after, waiting }));
-  const [hand, setHand] = useState(EMPTY_HAND);
-  const [editor] = useState(() => createEditor({ outbox, now: Date.now, changed: setHand }));
-  return { after, outbox, editor, hand };
-}
+const useShown = (view: View | null, hand: Hand) =>
+  useMemo(() => view && { ...view, project: withHand(hand, view.project) }, [view, hand]);
 
 /** 文書の中身を変える 2 つの口 (1 回ずつの操作と、つまみのドラッグ) を、src/logic/editor.ts につなぐ。 */
-export function useEdits({ view, hand, editor, show }: Wiring): Edits {
-  const run = useCallback(
-    (action: Action) => {
-      if (view !== null) editor.run(view, action, show);
-    },
-    [view, editor, show],
-  );
+export function useEdits({ view, drawn, hand, editor, show }: Wiring): Edits & { roll: Roll } {
+  const run = useRun({ view, editor, show });
+  const busy = drawn !== null && drawn !== view;
+  const seen = busy ? drawn : view;
+  const runSeen = useRun({ view: seen, editor, show }, busy);
   const turn = useCallback(
     (event: TurnEvent) => {
       if (view !== null) editor.turn(view, event, show);
     },
     [view, editor, show],
   );
-  const shown = useMemo(() => view && { ...view, project: withHand(hand, view.project) }, [view, hand]);
-  return { run, grasp: { drag: hand.drag, turn }, shown };
+  const shown = useShown(view, hand);
+  const shownThere = useShown(seen, hand);
+  const roll = { view: busy ? shownThere : shown, run: runSeen, busy };
+  return { run, grasp: { drag: hand.drag, turn }, shown, roll };
 }

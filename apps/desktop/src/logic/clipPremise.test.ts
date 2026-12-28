@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { clip, note, project, track, transport, view } from "../test/fixtures";
+import type { Clips } from "../test/summary";
 import type { Asset, Project } from "../types";
 import type { SentCommand } from "./action";
 import { checkedRequest } from "./premise";
@@ -87,8 +88,7 @@ test("a note clip has no sound to edit", () => {
 /** Bass (10) の Clip (50) を、Drums (11) の 2 つめのスロットへ。 */
 const TO = { track: { id: 10 }, scene: { clip: 50 }, to_track: { id: 11 }, to_scene: { id: 2 } };
 const bass = track({ clips: [clip({ id: 50 }), null] });
-const drums = (clips: Project["tracks"][number]["clips"] = [null, null]) =>
-  project({ tracks: [bass, track({ id: 11, name: "Drums", clips })] });
+const drums = (clips: Clips = [null, null]) => project({ tracks: [bass, track({ id: 11, name: "Drums", clips })] });
 const goes = (now: Project, command: SentCommand) =>
   checkedRequest([command], view({ project: drums() }), view({ project: now, revision: 7 })) !== null;
 

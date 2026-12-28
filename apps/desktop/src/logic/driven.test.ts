@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { slotState, playhead } from "../test/fixtures";
 import { at, CUTOFF, drawn, PAN, SEND } from "../test/laneFixtures";
-import { DRIVEN_CASES, DRIVEN_PROJECT } from "../../visual/scripts/driven";
+import { DRIVEN_CASES, DRIVEN_SUMMARY } from "../../visual/scripts/driven";
 import type { SlotPhase } from "../types";
 import { drives, markOf, type Drive } from "./driven";
 import { pointingAt } from "./lane";
@@ -33,7 +33,7 @@ test("the screen and the core name the same targets, in every phase", () => {
   expect(new Set(DRIVEN_CASES.map(({ driven }) => driven.length)).size).toBeGreaterThan(2);
   for (const { playhead: now, driven } of DRIVEN_CASES) {
     const expected = driven.map(({ track, target }) => targetText({ ...pointingAt(target), track: { id: track } }));
-    const shown = Array.from(drives({ project: DRIVEN_PROJECT, playhead: now })).filter(([, own]) => own === "driven");
+    const shown = Array.from(drives({ project: DRIVEN_SUMMARY, playhead: now })).filter(([, own]) => own === "driven");
     expect(new Set(shown.map(([name]) => name))).toEqual(new Set(expected));
   }
 });

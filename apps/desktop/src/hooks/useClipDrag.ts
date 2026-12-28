@@ -1,7 +1,7 @@
 import type { Action } from "../logic/action";
 import { dragOf, dragOver, dropClip, gripClip, liveHold, type ClipDrag, type Hold } from "../logic/clipMoves";
 import type { Slot } from "../logic/slots";
-import type { Clip, Project } from "../types";
+import type { ClipSummary, Project } from "../types";
 import type { Pointer } from "./usePointerHold";
 import { useSlotDrag, type SlotDrag } from "./useSlotDrag";
 
@@ -9,7 +9,7 @@ export interface ClipDragging extends Pick<SlotDrag<Hold>, "handlers" | "wasDrag
   /** ドラッグ中のクリップ。していなければ null。 */
   drag: ClipDrag | null;
   /** スロットの `onPointerDown` から呼ぶ。空のスロットなら、何も始まらない。 */
-  begin: (e: Pointer, clip: Clip | null, at: Slot) => void;
+  begin: (e: Pointer, clip: ClipSummary | null, at: Slot) => void;
 }
 
 /**

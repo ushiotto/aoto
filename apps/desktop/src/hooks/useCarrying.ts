@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { Action } from "../logic/action";
 import { carryOf, carryWords, landingName, markOf, type Carry, type SlotMark } from "../logic/clipMoves";
 import { arrivalMark, type Arrival } from "../logic/foundDrag";
@@ -5,6 +6,7 @@ import type { Picked } from "../logic/picked";
 import type { Project, Scene, Track } from "../types";
 import { useClipDrag, type ClipDragging } from "./useClipDrag";
 import { useKeyTarget } from "./useKeyTarget";
+import { useSteady } from "./useSteady";
 
 export interface Carrying extends Omit<ClipDragging, "drag"> {
   /** 運んでいるクリップと、いまの行き先。運んでいなければ null。 */
@@ -25,9 +27,14 @@ export interface CarryProps extends Pick<Picked, "selected" | "lifted"> {
   lift: (lifted: null) => void;
 }
 
-/** クリップを運ぶ 2 つの道 (ドラッグと、⌘X / ⌘C で持つ) と、一覧から運んでいる音を、1 つの「運んでいるもの」にする。持っているあいだの Escape は、放す。 */
+/**
+ * クリップを運ぶ 2 つの道 (ドラッグと、⌘X / ⌘C で持つ) と、一覧から運んでいる音を、1 つの「運んでいるもの」にする。持っているあいだの Escape は、放す。
+ * スロットに見えることが変わらなければ、いつも同じものを返す: 押しただけ・離しただけでは、マス目を描き直さない。
+ */
 export function useCarrying({ project, arrival, selected, lifted, run, lift }: CarryProps): Carrying {
-  const { drag, ...dragging } = useClipDrag(project, run);
+  const { drag, handlers, ...dragging } = useClipDrag(project, run);
+  const begin = useSteady(dragging.begin);
+  const wasDragged = useSteady(dragging.wasDragged);
   useKeyTarget(
     {
       cancel: () => {
@@ -36,14 +43,18 @@ export function useCarrying({ project, arrival, selected, lifted, run, lift }: C
     },
     { active: lifted !== null },
   );
-  const carry = carryOf(project, drag, lifted, selected);
-  const label = arrival?.label ?? (carry === null ? "" : landingName(carry));
-  return {
-    ...dragging,
-    carry,
-    // 一覧から音を運んでいるあいだは、そのことだけを見せる。
-    markAt: (track, scene) => (arrival === null ? markOf(carry, track, scene) : arrivalMark(arrival, track, scene)),
-    label,
-    words: arrival?.words ?? carryWords(carry),
-  };
+  const carry = useMemo(() => carryOf(project, drag, lifted, selected), [project, drag, lifted, selected]);
+  return useMemo(
+    () => ({
+      begin,
+      wasDragged,
+      handlers,
+      carry,
+      // 一覧から音を運んでいるあいだは、そのことだけを見せる。
+      markAt: (track, scene) => (arrival === null ? markOf(carry, track, scene) : arrivalMark(arrival, track, scene)),
+      label: arrival?.label ?? (carry === null ? "" : landingName(carry)),
+      words: arrival?.words ?? carryWords(carry),
+    }),
+    [begin, wasDragged, handlers, carry, arrival],
+  );
 }

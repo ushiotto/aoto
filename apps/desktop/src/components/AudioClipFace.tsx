@@ -8,12 +8,18 @@ import { EnvelopePick } from "./EnvelopePick";
 import { OpButton } from "./OpButton";
 
 /** 開いているオーディオクリップ: 起動の設定とループの入り切りの帯、その下に音の状態・波形・つまみ。 */
-export function AudioClipFace({ lanes, ...props }: ClipSoundProps & { lanes: LanePick }) {
+export function AudioClipFace({ lanes, busy, ...props }: ClipSoundProps & { lanes: LanePick; busy: boolean }) {
   const { view, track, clip, run } = props;
   const { looping } = clip.audio;
   const lane = laneOf(view.project, track, clip, lanes.shown);
   return (
-    <section className="roll" tabIndex={-1} aria-label={`${track.name} ${clip.name} の音`} {...keyArea("clip")}>
+    <section
+      className="roll"
+      tabIndex={-1}
+      aria-busy={busy}
+      aria-label={`${track.name} ${clip.name} の音`}
+      {...keyArea("clip")}
+    >
       <ClipBar
         track={track}
         clip={clip}

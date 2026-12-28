@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
 import { bus, clip, project, slotState, track } from "../test/fixtures";
 import { clipClick, creatable, createClip, isSelected, openClip, openEmpty, opensBelow, slotsOf } from "./slots";
+import { summaryOf } from "../test/summary";
 
 const INTRO = { id: 1, name: "Intro" };
 const DROP = { id: 2, name: "Drop" };
 const BASS = track({ id: 10, clips: [clip({ id: 50 }), null] });
-const RIFF = { scene: INTRO, clip: clip({ id: 50 }), number: 1 };
+const RIFF = { scene: INTRO, clip: summaryOf(clip({ id: 50 })), number: 1 };
 const EMPTY = { scene: DROP, clip: null, number: 2 };
 
 test("a track's slots follow the scenes, each with its scene, its clip and the number to show", () => {
@@ -77,10 +78,10 @@ test("a slot is selected by the ids of its track and scene", () => {
 test("the open clip is found by id wherever its track and scene now stand", () => {
   const selected = { track: 10, scene: 1 };
   const before = project({ tracks: [BASS, track({ id: 11 })], scenes: [INTRO, DROP] });
-  expect(openClip(before, selected)).toEqual({ track: BASS, clip: clip({ id: 50 }) });
+  expect(openClip(before, selected)).toEqual({ track: BASS, clip: summaryOf(clip({ id: 50 })) });
   // CLI が前にトラックを足した: 番号は 1 つずれるが、開いているのは同じクリップ。
   const shifted = project({ tracks: [track({ id: 12 }), BASS], scenes: [INTRO, DROP] });
-  expect(openClip(shifted, selected)).toEqual({ track: BASS, clip: clip({ id: 50 }) });
+  expect(openClip(shifted, selected)).toEqual({ track: BASS, clip: summaryOf(clip({ id: 50 })) });
   expect(openClip(before, null)).toBeNull();
 });
 

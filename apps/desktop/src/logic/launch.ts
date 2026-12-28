@@ -1,6 +1,6 @@
 // クリップの起動 (クオンタイズ、モード、空きスロット) を画面から変えるときの Command と、スロットの状態の読み方。DOM に依存しない。
 import type {
-  Clip,
+  ClipSummary,
   ClipId,
   ClipLaunchSettings,
   EmptySlots,
@@ -74,17 +74,17 @@ export const activeSlots = (view: View, track: Track): SlotState[] =>
   (view.playhead.slots ?? []).filter((slot) => slot.track === track.id);
 
 /** クリップの状態。止まっていれば null。鳴っているクリップを起動し直して待っているあいだは、待っているほうを見せる。 */
-export function phaseOf(slots: readonly SlotState[], clip: Clip | null): SlotPhase | null {
+export function phaseOf(slots: readonly SlotState[], clip: ClipSummary | null): SlotPhase | null {
   const own = slots.filter((slot) => slot.clip === clip?.id);
   return (own.find((slot) => slot.phase === "queued") ?? own[0])?.phase ?? null;
 }
 
 /** クリップの入ったスロットの説明。`state` は、鳴っている・待っていることの言葉 (止まっていれば空)。 */
-export const clipTitle = (track: Track, clip: Clip, state: string): string =>
+export const clipTitle = (track: Track, clip: ClipSummary, state: string): string =>
   [clip.name, state, followWords(track, clip), "クリックで起動して開く"].filter((words) => words !== "").join(" — ");
 
 /** スロットの見た目 (CSS のクラス)。起動し直しを待っているクリップは、待っているあいだも鳴っている (`sounding`)。 */
-export function slotClasses(slots: readonly SlotState[], clip: Clip | null): string {
+export function slotClasses(slots: readonly SlotState[], clip: ClipSummary | null): string {
   const phase = phaseOf(slots, clip);
   if (phase === null) return "";
   const sounding = phase === "queued" && slots.some((slot) => slot.clip === clip?.id && slot.phase !== "queued");

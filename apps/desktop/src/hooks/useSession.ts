@@ -15,7 +15,16 @@ export interface Session
     Stores,
     Pick<
       DocumentSession,
-      "run" | "grasp" | "showChain" | "runFile" | "chooseClose" | "chooseConflict" | "recoveries" | "select" | "lift"
+      | "run"
+      | "grasp"
+      | "roll"
+      | "showChain"
+      | "runFile"
+      | "chooseClose"
+      | "chooseConflict"
+      | "recoveries"
+      | "select"
+      | "lift"
     > {
   /**
    * 音声の設定の操作。音声は文書の外にあるので、知らせを受け取りはじめるのも、状態を読むのも、ここで 1 度だけ
@@ -60,6 +69,7 @@ export function useSession(): Session {
     modal,
     preferences: session.preferences,
     run: session.run,
+    roll: session.roll,
     runFile: session.runFile,
     select: session.select,
     lift: session.lift,

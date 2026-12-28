@@ -10,10 +10,7 @@ import { press, reading, REFS, strip, WARPED } from "./warpHarness";
 
 vi.mock(import("../api"));
 
-const asked = () =>
-  vi
-    .mocked(api.execute)
-    .mock.calls.flatMap(([request]) => (request.op === "sample_outline" && request.part ? [request.part] : []));
+const asked = () => vi.mocked(api.read).mock.calls.flatMap(([request]) => (request.part ? [request.part] : []));
 const beyondOf = (side: string) => document.querySelector<HTMLElement>(`.wave-beyond.${side}`);
 const shape = () => document.querySelector(".wave-shape")?.getAttribute("d");
 test("a pinch zooms around the pointer, asks for the part once, and sends no command", async () => {

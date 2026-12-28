@@ -1,7 +1,8 @@
 // 画面だけの「選んでいるもの」: 開いているスロット、持っているクリップ、右の欄の持ち主。DOM に依存しない。
-import type { Project } from "../types";
+import type { Project, View } from "../types";
+import { lacks } from "./clipContent";
 import { stillLifted, type Lifted } from "./clipMoves";
-import { slotAt, slotOf, type HostId, type Slot } from "./slots";
+import { openClip, openContent, slotAt, slotOf, type HostId, type Slot } from "./slots";
 
 /** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
 export interface StripFold {
@@ -51,11 +52,28 @@ export function pickedIn(picked: Picked, project: Project, before: Project | nul
   return { selected, lifted: stillLifted(picked.lifted, project), chain, face };
 }
 
-export function pick({ selected, lifted, chain, face }: Picked, event: PickEvent): Picked {
+/**
+ * クリップの欄に出す表示。`view` に、選んだクリップの中身があれば `view`。無ければ、前に出していた `before` のまま: 同じクリップの、
+ * 新しい中身が届くまで。何も開いていないか、別のクリップなら null。
+ */
+export function drawnIn(view: View | null, selected: Slot | null, before: View | null): View | null {
+  const clip = view && openClip(view.project, selected)?.clip.id;
+  if (!view || clip === null || clip === undefined) return null;
+  if (!lacks(view, clip)) return view;
+  const isSameClip = before?.document === view.document && openContent(before.project, selected)?.clip.id === clip;
+  return isSameClip ? before : null;
+}
+
+/** 選ぶ・持つ・開く。もう選んでいるスロットを選んでも、何も変わらなければ、同じ `picked` を返す (描き直さない)。 */
+export function pick(picked: Picked, event: PickEvent): Picked {
+  const { selected, lifted, chain, face } = picked;
   switch (event.kind) {
-    case "selected":
+    case "selected": {
       // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
-      return { selected: event.at, lifted, chain: typeof chain === "number" ? event.at.track : chain, face };
+      const follows = typeof chain === "number" ? event.at.track : chain;
+      const isSame = selected?.track === event.at.track && selected.scene === event.at.scene && follows === chain;
+      return isSame ? picked : { selected: event.at, lifted, chain: follows, face };
+    }
     case "lifted":
       return { selected, lifted: event.lifted, chain, face };
     case "chain":
@@ -63,4 +81,10 @@ export function pick({ selected, lifted, chain, face }: Picked, event: PickEvent
     default:
       return event satisfies never;
   }
+}
+
+/** `state` の、選んでいるものを {@link pick} したもの。何も変わらなければ、同じ `state`。 */
+export function repicked<State extends Picked>(state: State, event: PickEvent): State {
+  const picked = pick(state, event);
+  return picked === state ? state : { ...state, ...picked };
 }

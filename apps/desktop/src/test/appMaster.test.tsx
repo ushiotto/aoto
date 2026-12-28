@@ -6,6 +6,7 @@ import { answering, renderApp, sent, serve, tellMeters } from "./appHarness";
 import { chainApp, order, panel } from "./chainHarness";
 import { compressorDevice, limiterDevice } from "./deviceFixtures";
 import { clip, project, track, view } from "./fixtures";
+import { summariesOf } from "./summary";
 
 vi.mock(import("../api"));
 
@@ -57,7 +58,7 @@ test("the limiter on the master shows its reduction, and a compressor there take
 });
 
 test("choosing a clip leaves the panel of the master open", async () => {
-  const user = await openMaster([limiterDevice()], [clip({ name: "Riff" }), null]);
+  const user = await openMaster([limiterDevice()], summariesOf([clip({ name: "Riff" }), null]));
   await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
   expect(screen.getByRole("button", { name: "長さ ×2" })).toBeTruthy();
   expect(panel().getByText("Master")).toBeTruthy();

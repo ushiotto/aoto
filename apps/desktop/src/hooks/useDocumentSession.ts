@@ -1,5 +1,4 @@
 import { useCallback, useReducer, useState } from "react";
-import { execute } from "../api";
 import { reportOf, type Delivery } from "../logic/report";
 import { SHOW, type AsideRequest } from "../logic/request";
 import {
@@ -16,7 +15,8 @@ import {
   type Slot,
 } from "../logic/session";
 import type { JobId, View } from "../types";
-import { useEditor, useEdits, type Edits } from "./useEdits";
+import { useEditor, useOpenClip } from "./useEditor";
+import { useEdits, type Edits, type Roll } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
 import { useViewSync } from "./useViewSync";
@@ -34,6 +34,7 @@ interface Picking {
 /** 文書についての操作と、文書の外の依頼を送る口。 */
 export interface DocumentSession
   extends SessionState, Picking, FileActions, Omit<Edits, "shown">, Pick<SendFile, "sendFile" | "line" | "after"> {
+  roll: Roll;
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /**
@@ -75,9 +76,8 @@ export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
   // 依頼は 1 つずつ順に送り、どれにも「見ていた文書と revision」を添える (src/logic/outbox.ts)。
   // つまみの値の状態は、送るところと一緒に src/logic/editor.ts が持つ。ここにあるのは、画面に出すための写し。
-  const { after, outbox, editor, hand } = useEditor(execute, (request) => {
-    emit({ kind: "waiting", request });
-  });
+  const { execute, after, outbox, editor, hand, openClip } = useEditor(emit);
+  useOpenClip(openClip, state.view, state.selected);
 
   /** アプリのいまの状態を読む。届いた表示は、いま出ているものより新しいときだけ描かれる。 */
   const read = useCallback(async (): Promise<View | null> => {
@@ -86,7 +86,7 @@ export function useDocumentSession(): DocumentSession {
     if (outcome.ok) editor.heard(outcome.view);
     if (report) emit(report.event);
     return outcome.ok ? outcome.view : null;
-  }, [editor]);
+  }, [execute, editor]);
 
   /** 送った依頼の結果を画面に出す。前提が違って断られたら、読み直すだけで、送り直さない。 */
   const show = useCallback(
@@ -102,17 +102,18 @@ export function useDocumentSession(): DocumentSession {
     [read, editor],
   );
 
-  const { view } = state;
+  const { view, drawn } = state;
 
-  const { run, grasp, shown } = useEdits({ view, hand, editor, show });
+  const { run, grasp, shown, roll } = useEdits({ view, drawn, hand, editor, show });
 
   const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
   useViewSync(state.job ?? state.scan, {
     load: start(read),
-    onExternal: (change) => {
-      editor.heard(change.view, change.request);
-      emit({ kind: "external", ...change });
+    onExternal: ({ request, ...change }) => {
+      const seen = openClip.seen(change.view);
+      editor.heard(seen, request);
+      emit({ kind: "external", request, view: seen });
     },
     onMoved: (change) => {
       emit({ kind: "moved", change });
@@ -126,10 +127,13 @@ export function useDocumentSession(): DocumentSession {
     onRecording: (change) => {
       emit({ kind: "recording", change });
     },
-    onJobEnd: jobEnded,
+    onJobEnd: (end) => {
+      jobEnded(end.view ? { ...end, view: openClip.seen(end.view) } : end);
+    },
     onSamples: (changed) => {
-      editor.heard(changed);
-      emit({ kind: "samples", view: changed });
+      const seen = openClip.seen(changed);
+      editor.heard(seen);
+      emit({ kind: "samples", view: seen });
     },
   });
 
@@ -174,6 +178,7 @@ export function useDocumentSession(): DocumentSession {
     ...files,
     run,
     grasp,
+    roll,
     ...picks,
     read,
     sendFile,

@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent } from "react";
 import type { Action } from "../logic/action";
 import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
 import { resolve } from "../logic/keymap";
-import type { Effect, KeyState, UiOp } from "../logic/keyPress";
+import { inRoll, type Effect, type KeyState, type UiOp } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
@@ -15,6 +15,8 @@ interface Wiring extends KeyState {
   modal: boolean;
   preferences: boolean;
   run: (action: Action) => void;
+  /** クリップの欄でのキーは、欄に出ているものと、その口で決める。 */
+  roll: Pick<Wiring, "view" | "run">;
   runFile: (action: FileAction) => void;
   select: (at: Slot) => void;
   lift: (lifted: Extract<UiOp, { type: "lift" }>["lifted"]) => void;
@@ -89,14 +91,16 @@ export function useKeyboard(wiring: Wiring): void {
     if (event.key === "Alt") KEY_TARGETS.option(true);
     showKeptFocus();
     KEY_TARGETS.pressed(event.key, targetsOn(path));
-    const resolved = resolve(event, focusOf(path, wiring.modal, KEY_TARGETS), wiring);
+    const focus = focusOf(path, wiring.modal, KEY_TARGETS);
+    const there = inRoll(focus.area) ? wiring.roll : wiring;
+    const resolved = resolve(event, focus, { ...wiring, view: there.view });
     if (resolved === null && verdict === "pass") return;
     event.preventDefault();
     const effect = resolved?.effect ?? null;
     if (effect === null || (verdict === "guarded" && changesPart(effect))) return;
     if (effect.kind === "file") wiring.runFile(effect.action);
     else if (effect.kind === "ui") perform(effect.op, targetsOn(path));
-    else for (const action of effect.actions) wiring.run(action);
+    else for (const action of effect.actions) there.run(action);
   });
 
   useEffect(() => {
