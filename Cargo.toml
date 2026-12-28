@@ -63,6 +63,14 @@ allow_attributes_without_reason = "deny"
 [profile.dev.package.proptest]
 debug-assertions = false
 
+# coremidi 0.9.2 は、1 度に届いた 2 つめからのパケットを、4 の倍数でない番地のまま参照にする (packets.rs の
+# PacketListIterator)。Intel の CoreMIDI はパケットを詰めて並べるので、デバッグビルドの検査で落ちる (#245)。Rust の決まりでは
+# 未定義動作で、ここで切ると、coremidi のほかの未定義動作も知らされなくなる。リリースビルドは、もとから検査がなく、
+# Intel は揃っていない番地も読めるので動く。aoto のコードの assertion はそのまま効く。
+# 上流が直ったら消す。coremidi の版が変わると scripts/tests/ci_test.py が落ちるので、そのときに見直す。
+[profile.dev.package.coremidi]
+debug-assertions = false
+
 # 確保を見張らないテストを速く動かすビルド。桁あふれの検査と debug_assert は dev のまま。
 # 手元 (scripts/check.sh fast): 全部を最適化する。少し直したときのビルドは短く、テストがいちばん速い。
 [profile.fast]
