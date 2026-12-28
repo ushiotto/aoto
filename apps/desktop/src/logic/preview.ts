@@ -70,7 +70,10 @@ const isNextOver = (preview: Preview, sound: Sound, asked: Asked | null): boolea
   return asked.over || (heard?.state === "too_loud" && heard.turn !== asked.after);
 };
 
-/** 続けて 2 度押しただけのものを、「聞いたうえで、もう 1 度」と取り違えない間 (ミリ秒)。 */
+/**
+ * 続けて 2 度押しただけのものを、「聞いたうえで、もう 1 度」と取り違えない間 (ミリ秒)。もう 1 度押すと、大きすぎて断られた音も
+ * そのまま鳴る。ダブルクリックでそうなると、+40 dB のファイルが、断られたことを読む前に鳴ってしまう。
+ */
 export const TWICE_MS = 600;
 
 /** `sound` を、いま (`at`) 鳴らすと頼む。 */
