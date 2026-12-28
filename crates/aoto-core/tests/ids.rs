@@ -86,7 +86,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
     }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips", "devices", "lfos"] {
+        for child in ["id", "clips", "devices", "lfos", "song"] {
             own.as_object_mut().expect("object").remove(child);
         }
         add(
@@ -114,7 +114,7 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 },
             );
         }
-        for clip in track.clips.iter().flatten() {
+        for clip in track.every_clip() {
             let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
             add(
                 clip.id.get(),
@@ -180,6 +180,9 @@ fn busy_session() -> Session {
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 64, "start": 2.0, "length": 1.0}),
         json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"beats": 4.0}}),
         json!({"type": "lfo_add", "track": 2, "shape": "square", "rate": {"hz": 2.0}}),
+        json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 0.0, "length": 6.0}),
+        json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 7.0, "length": 3.0}),
+        json!({"type": "arrange_add", "track": 2, "scene": 3, "start": 1.0, "length": 9.0}),
     ] {
         s.dispatch(&command(c)).expect("build");
     }
@@ -284,6 +287,13 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         json["lfo"] = by_id(lfo.id.get());
         replaced += 1;
     }
+    let placement = number(&json["placement"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| track?.song.get(i));
+    if let Some(placement) = placement {
+        json["placement"] = json!({ "clip": placement.clip.id.get() });
+        replaced += 1;
+    }
     if let Some(track) = track {
         json["track"] = by_id(track.id.get());
         replaced += 1;
@@ -308,7 +318,7 @@ proptest! {
         remember(&mut ever, s.project());
         for c in &cmds {
             let before = ids(s.project());
-            let notes = s.project().tracks.iter().flat_map(|track| track.clips.iter().flatten());
+            let notes = s.project().tracks.iter().flat_map(aoto_core::Track::every_clip);
             let notes = notes.map(|clip| clip.notes().len()).max().unwrap_or(0);
             let newest = ever.keys().next_back().copied().unwrap_or(0);
             if s.dispatch(c).is_err() {
@@ -323,7 +333,13 @@ proptest! {
                 // トラックは、チェーンのデバイス 5 つと一緒に現れる。写したクリップは、ノートと一緒に現れる。ほかは 1 つずつ。
                 let most = match c {
                     Command::TrackAdd { .. } => 6,
-                    Command::ClipCopy { .. } | Command::ClipDuplicate { .. } => 1 + notes,
+                    // 曲では、下にあったものが割れれば、その右も新しい写しになる。
+                    Command::ArrangeAdd { .. } => 2 * (1 + notes),
+                    Command::ClipCopy { .. }
+                    | Command::ClipDuplicate { .. }
+                    | Command::ArrangeMove { .. }
+                    | Command::ArrangeTrim { .. }
+                    | Command::ArrangeSplit { .. } => 1 + notes,
                     _ => 1,
                 };
                 prop_assert!(created.len() <= most, "{c:?}: {created:?}");
@@ -346,7 +362,7 @@ proptest! {
             let after = entities(s.project());
             // 残ったものは、同じ ID・同じ種類・同じ親のまま。中身が変わるのは、コマンドが指した 1 つまで。
             // クリップを移したときだけ、そのクリップ 1 つと中のノートの、トラックが変わる (ノートは、同じクリップの中に残る)。
-            let moving = matches!(c, Command::ClipMove { .. });
+            let moving = matches!(c, Command::ClipMove { .. } | Command::ArrangeMove { .. });
             let mut moved = BTreeSet::new();
             let mut changed = 0;
             for (id, was) in &before {
@@ -422,6 +438,18 @@ proptest! {
                     let clips: Vec<u64> = gone.iter().filter(|id| before[id].kind == "clip").copied().collect();
                     prop_assert!(clips.len() <= 1, "{:?}", c);
                     prop_assert!(gone.iter().all(|id| clips.contains(id) || before[id].clip == clips.first().copied()));
+                }
+                Command::ArrangeAdd { .. }
+                | Command::ArrangeRemove { .. }
+                | Command::ArrangeMove { .. }
+                | Command::ArrangeTrim { .. } => {
+                    // 曲のクリップ (下にあって覆われたものなら、いくつでも) と、そのノートだけ。スロットのものは消えない。
+                    let songs = project.tracks.iter().flat_map(|track| &track.song);
+                    let songs: BTreeSet<u64> = songs.map(|own| own.clip.id.get()).collect();
+                    for id in &gone {
+                        let clip = before[id].clip.unwrap_or(*id);
+                        prop_assert!(songs.contains(&clip) && gone.contains(&clip), "{:?}: {}", c, id);
+                    }
                 }
                 Command::ClipSetLength { .. } | Command::NotesClear { .. } => {
                     prop_assert!(gone.iter().all(|id| before[id].kind == "note"), "{:?}", c);
@@ -642,8 +670,18 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             assert_ne!(same, c);
             let json = serde_json::to_value(&same).expect("serialize");
             for field in [
-                "track", "scene", "note", "device", "to", "group", "source", "mapping", "to_track",
-                "to_scene", "lfo",
+                "track",
+                "scene",
+                "note",
+                "device",
+                "to",
+                "group",
+                "source",
+                "mapping",
+                "to_track",
+                "to_scene",
+                "lfo",
+                "placement",
             ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
@@ -664,7 +702,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 64 個のコマンドが track を、36 個が scene を、2 個が to_track と to_scene を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 33 個。
+    // 69 個のコマンドが track を、37 個が scene を、3 個が to_track を、2 個が to_scene を、4 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -684,10 +722,14 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("source", "id"),
             count("mapping", "id"),
             count("to_track", "id"),
-            (count("to_scene", "id"), count("lfo", "id")),
+            (
+                count("to_scene", "id"),
+                count("lfo", "id"),
+                count("placement", "clip")
+            ),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (64, 36, 33, 4, 5, 3, 1, 1, 3, 2, (2, 7), 14),
+        (69, 37, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 4), 14),
         "{kinds:?}"
     );
 }

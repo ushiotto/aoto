@@ -40,7 +40,9 @@ export const summariesOf = (clips: Clips) => clips.map((clip) => clip && summary
 export const wholeOf = (clip: ClipSummary | null | undefined): Clip | null =>
   clip && isKept(clip) ? clip[CONTENT] : null;
 const wholesIn = ({ tracks }: Project): Clip[] =>
-  tracks.flatMap(({ clips }) => clips.map((clip) => wholeOf(clip)).filter((clip) => clip !== null));
+  tracks.flatMap(({ clips, song = [] }) =>
+    [...clips, ...song.map(({ clip }) => clip)].map((clip) => wholeOf(clip)).filter((clip) => clip !== null),
+  );
 export const contentIn = (project: Project, id: ClipId): Clip | undefined =>
   wholesIn(project).find((clip) => clip.id === id);
 
@@ -66,11 +68,20 @@ function swungIn(track: Pick<Track, "lfos">, clip: ClipSummary | null): ClipSumm
   return { ...clip, envelopes };
 }
 
+/** 曲の配置のクリップの要約。 */
+function placedIn(track: Pick<Track, "lfos">, clip: Clip | ClipSummary): ClipSummary {
+  const summary = summaryOf(clip);
+  return swungIn(track, summary) ?? summary;
+}
+
 /** プロジェクトの全体を、画面に渡す形にする。開いているのは、書かなければ、はじめのクリップ。 */
 export function summarize(whole: WholeProject | Project, open?: ClipId | null): Project {
-  const tracks = whole.tracks.map((track): Track => ({
+  const tracks = whole.tracks.map(({ song, ...track }): Track => ({
     ...track,
     clips: summariesOf(track.clips).map((clip) => swungIn(track, clip)),
+    ...(song && {
+      song: song.map(({ start, end, offset, clip }) => ({ start, end, offset, clip: placedIn(track, clip) })),
+    }),
   }));
   const { open: _, ...rest } = { open: undefined, ...whole };
   const project = { ...rest, tracks };
@@ -111,6 +122,7 @@ export function createOpened() {
     const tracks = view.project.tracks.map((track) => ({
       ...track,
       clips: track.clips.map((clip) => clip && mark(clip)),
+      ...(track.song && { song: track.song.map((own) => ({ ...own, clip: mark(own.clip) })) }),
     }));
     seen = { document: view.document, clips };
     return { ...view, project: { ...view.project, tracks } };

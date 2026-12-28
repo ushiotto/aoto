@@ -76,12 +76,13 @@ interface Step {
 
 const touchesOf = (owner: Held["owner"], params: readonly KnobParam[]) =>
   params.map((param) => `${owner}:${sharedName(param)}`);
-const heldBy = (drag: Turn) => ({
-  touches: touchesOf(
+/** 掴んで動かしている値の名前。 */
+export const touchedBy = (drag: Turn): string[] =>
+  touchesOf(
     drag.held.owner,
     drag.axes.map((axis) => axis.param),
-  ),
-});
+  );
+const heldBy = (drag: Turn) => ({ touches: touchedBy(drag) });
 const quiet = (hand: Hand): Step => ({ hand, send: null });
 
 /** 画面に出すプロジェクト: `project` に、未確定の値と、掴んでいる値を重ねたもの。 */
