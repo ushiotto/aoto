@@ -141,14 +141,44 @@ fn split(placement: usize, at: f64) -> Command {
     }
 }
 
+fn again(placement: usize, at: impl Into<Option<f64>>) -> Command {
+    Command::ArrangeDuplicate {
+        track: 1.into(),
+        placement: placement.into(),
+        at: at.into().map(Into::into),
+    }
+}
+
+fn offset(placement: usize, beats: f64) -> Command {
+    Command::ArrangeOffset {
+        track: 1.into(),
+        placement: placement.into(),
+        beats,
+    }
+}
+
+fn scene(row: usize, start: f64, length: impl Into<Option<f64>>, rests: bool) -> Command {
+    Command::ArrangeScene {
+        scene: row.into(),
+        start: start.into(),
+        length: length.into(),
+        rests,
+    }
+}
+
 fn song(session: &Session) -> &[Placement] {
     &session.project().tracks[0].song
 }
 
 /// 始まり・終わり・`offset` (拍)。
 fn spans(session: &Session) -> Vec<(f64, f64, f64)> {
+    spans_of(session, 1)
+}
+
+fn spans_of(session: &Session, track: usize) -> Vec<(f64, f64, f64)> {
     let beats = |own: &Placement| (own.start.to_f64(), own.end.to_f64(), own.offset.to_f64());
-    song(session).iter().map(beats).collect()
+    let track = &session.project().tracks[track - 1];
+    track.song.iter().map(beats).collect()
 }
 
 fn refused(session: &mut Session, command: &Command) -> CommandError {
@@ -591,6 +621,209 @@ fn length_of_audio(session: &Session, beats: f64) -> Command {
     }
 }
 
+/// 写しは、長さと `offset` を受け継ぎ、ID は新しく、株は継がない。もとの中に置けば、もとも切る。
+#[test]
+fn a_duplicate_goes_right_behind_or_where_it_is_told() {
+    let mut session = stage();
+    run(&mut session, &[add(1, 0.0, 8.0), split(1, 3.0)]);
+    run(&mut session, &[again(2, None)]);
+    assert_eq!(
+        spans(&session),
+        [(0.0, 3.0, 0.0), (3.0, 8.0, 3.0), (8.0, 13.0, 3.0)]
+    );
+    let [_, from, copy] = song(&session) else {
+        panic!("3 つ");
+    };
+    assert!(from.stem.is_some());
+    assert_eq!(copy.stem, None);
+    assert!(ids(&copy.clip).is_disjoint(&ids(&from.clip)));
+    assert_eq!(copy.clip.envelopes, from.clip.envelopes);
+    assert_eq!(copy.clip.notes().len(), from.clip.notes().len());
+    // もとの真ん中へ: もとは、そこで終わる。隣も切られる。
+    run(&mut session, &[again(2, 5.0)]);
+    assert_eq!(
+        spans(&session),
+        [
+            (0.0, 3.0, 0.0),
+            (3.0, 5.0, 3.0),
+            (5.0, 10.0, 3.0),
+            (10.0, 13.0, 5.0)
+        ]
+    );
+    refused(&mut session, &again(9, None));
+    refused(&mut session, &again(1, 999_998.0));
+    run(&mut session, &[add(1, 999_990.0, 10.0)]);
+    refused(&mut session, &again(5, None));
+    there_and_back(&mut session);
+}
+
+/// `offset` は、足すのではなく、その値になる。ほかは何も変わらない。
+#[test]
+fn an_offset_is_set_not_added() {
+    let mut session = stage();
+    run(&mut session, &[add(1, 2.0, 8.0), split(1, 5.0)]);
+    let before = song(&session).to_vec();
+    run(&mut session, &[offset(2, 1.5), offset(2, 1.5)]);
+    assert_eq!(spans(&session), [(2.0, 5.0, 0.0), (5.0, 10.0, 1.5)]);
+    assert_eq!(song(&session)[0], before[0]);
+    let own = &song(&session)[1];
+    assert_eq!((&own.clip, own.stem), (&before[1].clip, before[1].stem));
+    run(&mut session, &[offset(2, 0.0), offset(2, 1e8)]);
+    let far = refused(&mut session, &offset(2, 1e8 + 1.0)).to_string();
+    assert!(
+        far.starts_with("invalid value: a placement can start at most"),
+        "{far}"
+    );
+    for bad in [offset(2, -0.5), offset(2, f64::NAN), offset(3, 0.0)] {
+        refused(&mut session, &bad);
+    }
+    there_and_back(&mut session);
+}
+
+/// 行の全部が、同じ長さで並ぶ。長さを省くと、いちばん長いクリップを、いまの拍子の小節に切り上げる。
+#[test]
+fn a_scene_is_laid_with_one_length_for_every_track() {
+    let mut session = stage();
+    // 1 の 4 拍と、3 の 2 拍 (1 秒の音)。4/4 の 1 小節に、ちょうど収まる。
+    run(
+        &mut session,
+        &[length_in(3, 1.5), scene(1, 0.0, None, false)],
+    );
+    assert_eq!(spans_of(&session, 1), [(0.0, 4.0, 0.0)]);
+    assert_eq!(spans_of(&session, 3), [(0.0, 4.0, 0.0)]);
+    let empty = [2, 4].map(|track| spans_of(&session, track).len());
+    assert_eq!(empty, [0, 0]);
+    assert_eq!(
+        song(&session)[0].clip.launch,
+        aoto_core::ClipLaunchSettings::default()
+    );
+    // 7/8 は 3.5 拍: 4 拍には 2 小節いる。
+    run(
+        &mut session,
+        &[
+            Command::TimeSignatureSet {
+                numerator: 7,
+                denominator: 8,
+            },
+            scene(1, 4.0, None, false),
+        ],
+    );
+    assert_eq!(spans_of(&session, 1)[1], (4.0, 11.0, 0.0));
+    assert_eq!(spans_of(&session, 3)[1], (4.0, 11.0, 0.0));
+    // 長さを書けば、そのまま。長いクリップは途中まで。
+    run(&mut session, &[scene(1, 11.0, 2.25, false)]);
+    assert_eq!(spans_of(&session, 1)[2], (11.0, 13.25, 0.0));
+    let depth = session.undo_depth();
+    run(&mut session, &[scene(1, 1.0, 1.0, false)]);
+    assert_eq!(session.undo_depth(), depth + 1);
+    assert_eq!(spans_of(&session, 3).len(), 5);
+    for bad in [
+        scene(1, 0.0, 0.05, false),
+        scene(1, 0.0, -1.0, true),
+        scene(1, 999_999.0, None, true),
+        scene(9, 0.0, 4.0, true),
+    ] {
+        refused(&mut session, &bad);
+    }
+    there_and_back(&mut session);
+}
+
+fn length_in(track: usize, beats: f64) -> Command {
+    Command::ClipSetLength {
+        track: track.into(),
+        scene: 1.into(),
+        beats,
+    }
+}
+
+/// 空のスロットのトラックは、`rests` のときだけ空ける。クリップのない行は、長さと `rests` の両方で、休みとして置ける。
+#[test]
+fn rests_clear_the_tracks_without_a_clip() {
+    let mut session = stage();
+    let other = Command::ClipSet {
+        track: 2.into(),
+        scene: 2.into(),
+        name: name("other"),
+    };
+    let long = Command::ArrangeAdd {
+        track: 2.into(),
+        scene: 2.into(),
+        start: 0.0.into(),
+        length: Some(16.0),
+    };
+    run(&mut session, &[other, long, add(3, 0.0, 16.0)]);
+    run(&mut session, &[scene(1, 4.0, None, false)]);
+    assert_eq!(spans_of(&session, 2), [(0.0, 16.0, 0.0)]);
+    run(&mut session, &[Command::Undo, scene(1, 4.0, None, true)]);
+    assert_eq!(spans_of(&session, 2), [(0.0, 4.0, 0.0), (8.0, 16.0, 8.0)]);
+    let parts = &session.project().tracks[1].song;
+    assert!(parts[0].stem.is_some() && parts[0].stem == parts[1].stem);
+    assert_eq!(spans_of(&session, 1), [(4.0, 8.0, 0.0)]);
+    // 3 行めを足して、空のまま使う。
+    run(
+        &mut session,
+        &[Command::SceneAdd {
+            name: name("break"),
+        }],
+    );
+    for bad in [
+        scene(3, 6.0, None, false),
+        scene(3, 6.0, 4.0, false),
+        scene(3, 6.0, None, true),
+    ] {
+        let error = refused(&mut session, &bad).to_string();
+        assert!(
+            error.contains("--length") && error.contains("--rests"),
+            "{error}"
+        );
+    }
+    refused(&mut session, &scene(3, 6.0, 0.05, true));
+    refused(&mut session, &scene(3, 999_999.0, 2.0, true));
+    run(&mut session, &[scene(3, 6.0, 4.0, true)]);
+    assert_eq!(spans_of(&session, 1), [(4.0, 6.0, 0.0)]);
+    assert_eq!(spans_of(&session, 2), [(0.0, 4.0, 0.0), (10.0, 16.0, 10.0)]);
+    // 何もないところの休みも、1 段。
+    let depth = session.undo_depth();
+    run(&mut session, &[scene(3, 100.0, 4.0, true)]);
+    assert_eq!(session.undo_depth(), depth + 1);
+    there_and_back(&mut session);
+}
+
+/// 上限ちょうどの曲で、前のトラックが増え、後ろのトラックが減る行。途中の数も上限を超えず、取り消しもやり直しも通る。
+#[test]
+fn a_scene_fits_when_what_it_leaves_fits() {
+    let mut session = stage();
+    let other = Command::ClipSet {
+        track: 2.into(),
+        scene: 1.into(),
+        name: name("other"),
+    };
+    let row = [
+        other,
+        Command::ClipClear {
+            track: 3.into(),
+            scene: 1.into(),
+        },
+    ];
+    run(&mut session, &row);
+    let far = (0..MAX_PLACEMENTS - 4).map(|index| add(2, 1_000.0 + index as f64, 1.0));
+    let near = (10..13).map(|index| add(2, f64::from(index), 1.0));
+    let many: Vec<Command> = far.chain(near).chain([add(1, 0.0, 100.0)]).collect();
+    session.transact(&many, None, None).expect("many");
+    assert_eq!(session.project().placements(), MAX_PLACEMENTS);
+    let before = session.project().clone();
+    run(&mut session, &[scene(1, 10.0, 4.0, false)]);
+    assert_eq!(session.project().placements(), MAX_PLACEMENTS);
+    assert_eq!(song(&session).len(), 3);
+    let after = session.project().clone();
+    run(&mut session, &[Command::Undo]);
+    assert_eq!(session.project(), &before);
+    run(&mut session, &[Command::Redo]);
+    assert_eq!(session.project(), &after);
+    // 2 本とも増えるなら、1 つめのトラックだけが変わったまま残ることもない。
+    refused(&mut session, &scene(1, 5_100.0, 4.0, false));
+}
+
 /// 数の上限は、最後の姿で決まる。上書きが真ん中を割って増えるぶんも数え、覆って減るぶんも数える。
 #[test]
 fn the_number_of_placements_is_capped_by_what_would_be_there() {
@@ -872,6 +1105,10 @@ enum Step {
     Move(usize, usize, u64, usize),
     Trim(usize, usize, u64, u64),
     Split(usize, usize, u64),
+    Again(usize, usize, Option<u64>),
+    Offset(usize, usize, u64),
+    /// 行、始まり、長さ、休みも置くか。
+    Scene(usize, u64, Option<u64>, bool),
 }
 
 /// 1/16 拍の格子の上か、そこから数 tick ずれた位置。
@@ -899,6 +1136,10 @@ fn step() -> impl Strategy<Value = Step> {
         3 => (on(), which(), tick(), on()).prop_map(|(t, n, at, to)| Step::Move(t, n, at, to)),
         3 => (on(), which(), tick(), span()).prop_map(|(t, n, at, long)| Step::Trim(t, n, at, at + long)),
         3 => (on(), which(), tick()).prop_map(|(t, n, at)| Step::Split(t, n, at)),
+        2 => (on(), which(), prop::option::of(tick())).prop_map(|(t, n, at)| Step::Again(t, n, at)),
+        1 => (on(), which(), tick()).prop_map(|(t, n, by)| Step::Offset(t, n, by)),
+        3 => (0usize..4, tick(), prop::option::of(span()), any::<bool>())
+            .prop_map(|(row, at, long, rests)| Step::Scene(row, at, long, rests)),
     ]
 }
 
@@ -943,6 +1184,28 @@ impl Step {
                     at: at(cut),
                 }
             }
+            Self::Again(track, index, to) => {
+                let (track, placement) = own(track, index);
+                Command::ArrangeDuplicate {
+                    track,
+                    placement,
+                    at: to.map(at),
+                }
+            }
+            Self::Offset(track, index, by) => {
+                let (track, placement) = own(track, index);
+                Command::ArrangeOffset {
+                    track,
+                    placement,
+                    beats: by as f64 / TICKS_PER_BEAT as f64,
+                }
+            }
+            Self::Scene(row, start, long, rests) => Command::ArrangeScene {
+                scene: (row + 1).into(),
+                start: at(start),
+                length: long.map(|long| long as f64 / TICKS_PER_BEAT as f64),
+                rests,
+            },
         }
     }
 
@@ -983,15 +1246,59 @@ impl Step {
                 rows.push(rows[name]);
                 worlds[track].paint(cut, end, Some((rows.len() - 1, head)));
             }
+            Self::Again(track, index, to) => {
+                let (name, start, end, head) = *worlds[track].runs().get(index)?;
+                let to = to.unwrap_or(end);
+                rows.push(rows[name]);
+                let copy = rows.len() - 1;
+                let head = head + to.cast_signed() - start.cast_signed();
+                worlds[track].paint(to, to + end - start, Some((copy, head)));
+                worlds[track].settle(copy, rows);
+            }
+            Self::Offset(track, index, by) => {
+                let (name, start, end, _) = *worlds[track].runs().get(index)?;
+                let head = start.cast_signed() - by.cast_signed();
+                worlds[track].paint(start, end, Some((name, head)));
+            }
+            Self::Scene(row, start, long, rests) => {
+                let filled = [0, 1].map(|track| FILLED[track].contains(&row));
+                let long = match (filled, long) {
+                    ([false, false], None) => return None,
+                    ([false, false], Some(_)) if !rests => return None,
+                    (_, Some(long)) => long,
+                    // 4/4 の小節を、行の周期を覆うまで足す。
+                    (_, None) => (1..=2_u64)
+                        .map(|bars| bars * 4 * TICKS_PER_BEAT)
+                        .find(|long| *long >= PERIODS[row])?,
+                };
+                (long >= MIN).then_some(())?;
+                for (world, filled) in worlds.iter_mut().zip(filled) {
+                    if filled {
+                        rows.push(row);
+                        let name = rows.len() - 1;
+                        world.paint(start, start + long, Some((name, start.cast_signed())));
+                        world.settle(name, rows);
+                    } else if rests {
+                        world.paint(start, start + long, None);
+                        world.settle(usize::MAX, rows);
+                    }
+                }
+            }
         }
         Some(())
     }
 }
 
-/// 2 つの行のクリップの周期。2 つめは、格子に乗らない。
-const PERIODS: [u64; 2] = [4 * TICKS_PER_BEAT, TICKS_PER_BEAT * 3 / 4 + 1];
+/// 行のクリップの周期。2 つめと 3 つめは、格子に乗らない。
+const PERIODS: [u64; 3] = [
+    4 * TICKS_PER_BEAT,
+    TICKS_PER_BEAT * 3 / 4 + 1,
+    4 * TICKS_PER_BEAT + 1,
+];
+/// トラックごとの、クリップのある行。3 行めは 1 本だけにあり、4 行めはどちらにもない。
+const FILLED: [&[usize]; 2] = [&[0, 1, 2], &[0, 1]];
 
-/// 2 つのトラックの 2 行に、ノート 1 つと、[`PERIODS`] の長さのクリップ。
+/// 2 つのトラックの [`FILLED`] の行に、ノート 1 つと、[`PERIODS`] の長さのクリップ。
 fn two_tracks() -> Session {
     let mut session = Session::default();
     let mut commands = vec![
@@ -999,8 +1306,11 @@ fn two_tracks() -> Session {
         Command::TrackAdd { name: name("B") },
         Command::SceneAdd { name: name("S") },
         Command::SceneAdd { name: name("S") },
+        Command::SceneAdd { name: name("S") },
+        Command::SceneAdd { name: name("S") },
     ];
-    for (track, row) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+    let filled = (1..).zip(FILLED);
+    for (track, row) in filled.flat_map(|(track, rows)| rows.iter().map(move |row| (track, *row))) {
         let (track, scene) = (Ref::Position(track), ClipRef::from(row + 1));
         commands.extend([
             Command::ClipSet {

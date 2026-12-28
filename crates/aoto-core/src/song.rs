@@ -129,15 +129,27 @@ const fn between(from: Beats, to: Beats) -> Beats {
     Beats::from_ticks(to.ticks().saturating_sub(from.ticks()))
 }
 
+/// 曲に置ける範囲か。
+fn check_range(start: Beats, end: Beats) -> Result<(), CommandError> {
+    if end.to_f64() > MAX_SONG_BEATS {
+        return Err(CommandError::InvalidValue(format!(
+            "a placement must lie between 0 and {MAX_SONG_BEATS} beats"
+        )));
+    }
+    if between(start, end) < MIN_PLACEMENT {
+        return Err(CommandError::InvalidValue(format!(
+            "a placement must be at least {} beats long",
+            MIN_PLACEMENT.to_f64()
+        )));
+    }
+    Ok(())
+}
+
 impl Placement {
     /// 長さ。
     #[must_use]
     pub const fn length(&self) -> Beats {
         between(self.start, self.end)
-    }
-
-    fn is_long_enough(&self) -> bool {
-        self.length() >= MIN_PLACEMENT
     }
 
     /// 始まりを `start` に動かしたもの。中身は、曲の上で動かない。左へ延ばして `offset` が足りなければ、足りるまで周を足す。
@@ -159,22 +171,11 @@ impl Placement {
 
     /// 位置と長さと `offset` が、範囲に収まっているか。
     fn check_times(&self) -> Result<(), CommandError> {
-        let invalid = |problem: String| Err(CommandError::InvalidValue(problem));
-        if self.end.to_f64() > MAX_SONG_BEATS {
-            return invalid(format!(
-                "a placement must lie between 0 and {MAX_SONG_BEATS} beats"
-            ));
-        }
-        if !self.is_long_enough() {
-            return invalid(format!(
-                "a placement must be at least {} beats long",
-                MIN_PLACEMENT.to_f64()
-            ));
-        }
+        check_range(self.start, self.end)?;
         if self.offset > Beats::whole(MAX_OFFSET_BEATS) {
-            return invalid(format!(
+            return Err(CommandError::InvalidValue(format!(
                 "a placement can start at most {MAX_OFFSET_BEATS} beats into its clip"
-            ));
+            )));
         }
         Ok(())
     }
@@ -290,22 +291,21 @@ struct Laid {
 /// 下にあって切られる配置 1 つの、残るところ: 新しい始まりと終わり。
 type Rest = (Beats, Beats);
 
-/// `song` の上に `new` を置く。`own` は、`new` のもと (動かす・縮める配置) で、`new` に替わる。
+/// `song` の `from` から `to` までを空ける。`own` があれば、その配置は丸ごと消す。
 ///
-/// 下のものは、`new` の範囲だけなくなる。残りが 1 つなら、クリップもノートも、もとの ID のまま。2 つに分かれるなら、左が ID を受け継ぎ、
-/// 右には新しい ID を振る。数の上限は、当てるとき ([`put_song`]) に、置いたあとの姿で見る。
-fn lay(
+/// 残りが 1 つなら、クリップもノートも、もとの ID のまま。2 つに分かれるなら、左が ID を受け継ぎ、右には新しい ID を振る。
+fn clear(
     song: &[Placement],
     own: Option<ClipId>,
-    new: Placement,
+    (from, to): (Beats, Beats),
     ids: &mut IdAllocator,
 ) -> Result<Laid, CommandError> {
     let mut cut: Vec<(&Placement, Vec<Rest>)> = Vec::new();
     for under in song {
         if Some(under.clip.id) == own {
             cut.push((under, Vec::new()));
-        } else if under.start < new.end && new.start < under.end {
-            let rests = [(under.start, new.start), (new.end, under.end)];
+        } else if under.start < to && from < under.end {
+            let rests = [(under.start, from), (to, under.end)];
             let long = |(from, to): &Rest| *from < *to && between(*from, *to) >= MIN_PLACEMENT;
             cut.push((under, rests.into_iter().filter(long).collect()));
         }
@@ -322,13 +322,46 @@ fn lay(
         });
         laid.removed.push(under.clone());
     }
-    let at = laid.added.partition_point(|other| other.start < new.start);
-    laid.added.insert(at, new);
     laid.added.iter().try_for_each(Placement::check_times)?;
     Ok(laid)
 }
 
+/// `song` の上に `new` を置く。`own` は、`new` のもと (動かす・縮める配置) で、`new` に替わる。
+///
+/// 下のものは、`new` の範囲だけなくなる ([`clear`])。数の上限は、当てるとき ([`put_song`]) に、置いたあとの姿で見る。
+fn lay(
+    song: &[Placement],
+    own: Option<ClipId>,
+    new: Placement,
+    ids: &mut IdAllocator,
+) -> Result<Laid, CommandError> {
+    new.check_times()?;
+    let mut laid = clear(song, own, (new.start, new.end), ids)?;
+    let at = laid.added.partition_point(|other| other.start < new.start);
+    laid.added.insert(at, new);
+    Ok(laid)
+}
+
 impl Placement {
+    /// `clip` の写しを、`start` から `end` まで、頭から鳴らすもの。起動の設定は写さない。
+    fn of(
+        clip: &Clip,
+        start: Beats,
+        end: Beats,
+        ids: &mut IdAllocator,
+    ) -> Result<Self, CommandError> {
+        Ok(Self {
+            start,
+            end,
+            offset: Beats::ZERO,
+            stem: None,
+            clip: Clip {
+                launch: ClipLaunchSettings::default(),
+                ..clip.replica(ids)?
+            },
+        })
+    }
+
     /// `end` までの左と、`start` からの右。同じ株を持ち、右のクリップとノートは新しい ID になる。
     fn divided(
         &self,
@@ -533,6 +566,101 @@ impl Project {
         })
     }
 
+    /// 行 `scene` (0 始まり) のクリップすべての写しを、`start` から同じ長さで置く変更。`length` を省くと、いちばん長いクリップの 1 周を、
+    /// 小節に切り上げた長さ。`rests` なら、行にクリップがないトラックの、同じ範囲を空ける。
+    ///
+    /// クリップのない行は、`length` と `rests` がそろったときだけ、休みとして置ける。
+    pub(crate) fn arrange_scene(
+        &self,
+        scene: usize,
+        (start, length): (Beats, Option<Beats>),
+        rests: bool,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let row = || {
+            let tracks = self.tracks.iter();
+            tracks.map(|track| (track, track.clips.get(scene).and_then(Option::as_ref)))
+        };
+        let longest = row().filter_map(|(_, clip)| clip).map(Clip::period).max();
+        if longest.is_none() && !(rests && length.is_some()) {
+            return Err(CommandError::InvalidValue(
+                "the scene has no clips: give both --length and --rests to put it into the song as a rest".to_owned(),
+            ));
+        }
+        let length = length.unwrap_or_else(|| {
+            let bar = self.transport.time_signature.bar().ticks();
+            let bars = longest.unwrap_or(Beats::ZERO).ticks().div_ceil(bar);
+            Beats::from_ticks(bars.saturating_mul(bar))
+        });
+        let end = start.saturating_add(length);
+        check_range(start, end)?;
+        let mut changes: Vec<(TrackId, Laid)> = Vec::new();
+        for (track, clip) in row() {
+            let laid = match clip {
+                Some(clip) => lay(
+                    &track.song,
+                    None,
+                    Placement::of(clip, start, end, ids)?,
+                    ids,
+                )?,
+                None if rests => clear(&track.song, None, (start, end), ids)?,
+                None => continue,
+            };
+            if !(laid.removed.is_empty() && laid.added.is_empty()) {
+                changes.push((track.id, laid));
+            }
+        }
+        // 数の上限は、変更を 1 つ当てるたびに見る。減るトラックから当てれば、途中の数は、前と後の多いほうを超えない (取り消すときも)。
+        changes.sort_by_key(|(_, laid)| laid.added.len() > laid.removed.len());
+        let changes = changes.into_iter().map(|(track_id, laid)| Change::Song {
+            track_id,
+            removed: laid.removed,
+            added: laid.added,
+        });
+        Ok(changes.collect())
+    }
+
+    /// 配置の写しを `at` (省くと、もとのすぐ後ろ) に置く変更。分けた片方ではないので、株は継がない。
+    pub(crate) fn arrange_duplicate(
+        &self,
+        (track, placement): (TrackRef, PlacementRef),
+        at: Option<Beats>,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (own, found) = self.placed(track, placement)?;
+        let start = at.unwrap_or(found.end);
+        let new = Placement {
+            offset: found.offset,
+            ..Placement::of(
+                &found.clip,
+                start,
+                start.saturating_add(found.length()),
+                ids,
+            )?
+        };
+        Ok(vec![Self::laying(own, None, new, ids)?])
+    }
+
+    /// 配置の `offset` を替える変更。
+    pub(crate) fn arrange_offset(
+        &self,
+        track: TrackRef,
+        placement: PlacementRef,
+        offset: Beats,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (own, found) = self.placed(track, placement)?;
+        let new = Placement {
+            offset,
+            ..found.clone()
+        };
+        new.check_times()?;
+        Ok(vec![Change::Song {
+            track_id: own.id,
+            removed: vec![found.clone()],
+            added: vec![new],
+        }])
+    }
+
     /// スロットのクリップ `clip` の写しを、同じトラックの曲の `start` に置く変更。`length` を省くと、クリップ 1 周ぶん。
     pub(crate) fn arrange_add(
         track: &Track,
@@ -541,16 +669,7 @@ impl Project {
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let length = length.unwrap_or_else(|| clip.period());
-        let new = Placement {
-            start,
-            end: start.saturating_add(length),
-            offset: Beats::ZERO,
-            stem: None,
-            clip: Clip {
-                launch: ClipLaunchSettings::default(),
-                ..clip.replica(ids)?
-            },
-        };
+        let new = Placement::of(clip, start, start.saturating_add(length), ids)?;
         Ok(vec![Self::laying(track, None, new, ids)?])
     }
 
