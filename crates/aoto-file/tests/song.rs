@@ -287,6 +287,48 @@ fn the_largest_step_can_be_saved_and_taken_back() {
     }
 }
 
+/// 行を丸ごと置く・写す・ずらす編集も、何も空けなかった休みも、履歴ごと書いて、同じに読める。
+#[test]
+fn what_a_scene_leaves_in_the_history_is_read_back() {
+    let mut session = sample();
+    let scene = |start: f64, rests: bool| Command::ArrangeScene {
+        scene: 1.into(),
+        start: start.into(),
+        length: Some(3.0),
+        rests,
+    };
+    let commands = [
+        scene(1.0, true),
+        Command::ArrangeDuplicate {
+            track: 1.into(),
+            placement: 1.into(),
+            at: None,
+        },
+        Command::ArrangeOffset {
+            track: 1.into(),
+            placement: 1.into(),
+            beats: 1.0 / 3.0,
+        },
+        Command::SceneAdd {
+            name: "break".to_owned(),
+        },
+        Command::ArrangeScene {
+            scene: 2.into(),
+            start: 9_000.0.into(),
+            length: Some(4.0),
+            rests: true,
+        },
+        scene(2.0, false),
+        Command::Undo,
+        Command::Undo,
+    ];
+    for command in &commands {
+        session.dispatch(command).expect("edit");
+        let read = decode(&encode(&session).expect("save")).expect("open");
+        assert_eq!(read, session, "{command:?}");
+    }
+}
+
 /// 前の版のファイルは、番号のほかは変わらず、空の曲として開く。
 #[test]
 fn a_version_26_file_only_changes_its_number_and_has_no_song() {

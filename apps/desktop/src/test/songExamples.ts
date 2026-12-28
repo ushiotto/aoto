@@ -12,4 +12,9 @@ export const SONG_EXAMPLES: Command[] = [
   { type: "arrange_move", track: 1, placement: 2, start: 8, to_track: { id: 7 } },
   { type: "arrange_trim", track: 1, placement: 2, start: 7, end: { bar: 9, beat: 1, tick: 0 } },
   { type: "arrange_split", track: 1, placement: 2, at: 12 },
+  { type: "arrange_duplicate", track: 1, placement: 2, at: null },
+  { type: "arrange_duplicate", track: { id: 7 }, placement: { clip: 40 }, at: { bar: 9, beat: 1, tick: 0 } },
+  { type: "arrange_offset", track: 1, placement: 2, beats: 1.5 },
+  { type: "arrange_scene", scene: 1, start: 0, length: null, rests: false },
+  { type: "arrange_scene", scene: { id: 9 }, start: { bar: 5, beat: 1, tick: 0 }, length: 6.5, rests: true },
 ];
