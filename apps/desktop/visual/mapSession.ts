@@ -22,6 +22,9 @@ export const PUNCH_PANEL = ".punch-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
 export const FOLLOW_PANEL = ".follow-panel";
+/** ピアノロールの、ノートをそろえる欄を開くボタンと、開いた欄。 */
+export const QUANTIZE = "ノートをそろえる";
+export const QUANTIZE_PANEL = ".quantize-panel";
 /** ピアノロールの、エンベロープの先を選ぶ欄と、開いた欄 (visual/mapLane.ts が調べる)。 */
 export const ENVELOPE = "エンベロープ";
 const LANE = "section.lane";
@@ -127,7 +130,7 @@ export async function openSession(page: Page, state: Script) {
 /**
  * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
  * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。
- * メトロノームの設定とフォローアクションの欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
+ * メトロノームの設定とフォローアクションとノートをそろえる欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
  * 音作りのつまみをたたんでいたら、出す (たたんだままだと、数えたときより部品が少ない)。
  * 何が出ているかは 1 往復で読む (操作のたびに通るので)。
  */
@@ -144,6 +147,7 @@ async function restore(page: Page) {
       CLICK_PANEL,
       PUNCH_PANEL,
       FOLLOW_PANEL,
+      QUANTIZE_PANEL,
       MIDI_PANEL,
       MAP_PANEL,
       OFFSET,
@@ -164,6 +168,7 @@ async function restore(page: Page) {
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
   else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
+  if (!hidden.includes(QUANTIZE_PANEL)) await page.getByRole("button", { name: QUANTIZE, exact: true }).click();
   if ([MIDI_PANEL, MAP_PANEL, OFFSET, LIBRARY].some((face) => !hidden.includes(face)))
     await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (!hidden.includes(FOLDED)) await page.getByRole("button", { name: FOLD, exact: true }).click();

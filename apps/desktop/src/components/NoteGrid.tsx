@@ -4,7 +4,8 @@ import type { NoteDrag } from "../hooks/useNoteDrag";
 import { useNoteFrame } from "../hooks/useNoteFrame";
 import { isChosen } from "../logic/noteChoice";
 import { frameBox } from "../logic/noteFrame";
-import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteName, stepCount } from "../logic/rollMath";
+import { movingIn } from "../logic/rollDrag";
+import { cellAt, GRID_HEIGHT, gridLines, highestOf, isVisible, noteBox, noteName, stepCount } from "../logic/rollMath";
 import type { Clip, Note } from "../types";
 import { NoteButton } from "./NoteButton";
 
@@ -20,13 +21,13 @@ interface Props {
 
 /**
  * ノートを並べるグリッド。クリックで選び、空いたところからのドラッグで囲む (Shift で足す・外す)。空いたマスのダブルクリックで追加、ノートのダブルクリックで
- * 削除、ドラッグで移動、右端をドラッグで長さ変更。
+ * 削除、ドラッグで移動 (Option なら写す)、右端をドラッグで長さ変更。
  */
 export function NoteGrid({ clip, lowest, noteDrag, hand, onAddNote, children }: Props) {
   const steps = stepCount(clip.length_beats);
-  const { drag, shown } = noteDrag;
+  const { drag, shown, copies } = noteDrag;
   const area = { clip: clip.id, clipBeats: clip.length_beats, lowest };
-  const moving = new Set(drag?.from.map(({ id }) => id));
+  const moving = movingIn(drag);
   const framing = useNoteFrame(area, shown, hand);
 
   const addAtPointer = (e: MouseEvent<HTMLDivElement>) => {
@@ -62,6 +63,11 @@ export function NoteGrid({ clip, lowest, noteDrag, hand, onAddNote, children }: 
               noteDrag={noteDrag}
               hand={hand}
             />
+          ) : null,
+        )}
+        {copies.map(({ name, note }) =>
+          isVisible(note.pitch, lowest) ? (
+            <div key={name} className="note copying" style={noteBox(note, clip.length_beats, lowest)} />
           ) : null,
         )}
         {framing.frame && <div className="note-frame" style={frameBox(framing.frame)} />}

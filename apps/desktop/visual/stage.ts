@@ -122,6 +122,8 @@ export interface NoteAct {
   frame?: { from: Place; to: Place };
   /** そのあと、1 つめのノートを掴み、これだけ (px) 運んだところで止める (離さない)。 */
   pull?: { x: number; y: number };
+  /** `pull` と同じで、Option を押している。 */
+  copy?: { x: number; y: number };
   /** そのあと、1 つめのノートの強さの棒を掴み、これだけ (px) 上へ運んだところで止める (離さない)。 */
   louder?: number;
   /** そのあと、表示を 1 オクターブ上げる。 */

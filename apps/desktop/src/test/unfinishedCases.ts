@@ -1,10 +1,10 @@
 // 途中のもの (ドラッグ、打ちかけ、確認) の始め方と終わり方。確かめるのは src/test/unfinished.test.tsx。
 import { fireEvent, screen } from "@testing-library/react";
-import { vi } from "vitest";
 import type { Mapping, Project } from "../types";
 import { CHAIN, down, move, settled, up } from "./chainHarness";
 import { chordDevice } from "./deviceFixtures";
 import { clip, note, project, track, transport } from "./fixtures";
+import { NOTE_CASES } from "./noteUnfinished";
 import { PRESET_CASES } from "./presetUnfinished";
 import { LANE_CASES } from "./laneScreens";
 import { RECORDING_CASES } from "./recordingUnfinished";
@@ -65,30 +65,7 @@ const openChain = () => press("Bass のデバイスチェーン");
 const gain = () => screen.getByRole("slider", { name: /^Bass 5 Gain/u });
 
 export const CASES: Unfinished[] = [
-  {
-    what: "a note being dragged",
-    owner: "hooks/useLineDrag.ts",
-    begin: async () => {
-      await press("Bass シーン1 Riff");
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));
-      return carry(() => button(/拍目のノート/u));
-    },
-    trace: ".note.dragging",
-    gone: song(bass({ clips: [{ ...RIFF, notes: [] }, null] })),
-  },
-  {
-    what: "a chosen note",
-    owner: "hooks/useNoteChoice.ts",
-    begin: async () => {
-      await press("Bass シーン1 Riff");
-      fireEvent.click(button(/拍目のノート/u), { detail: 0 });
-      return () => {
-        fireEvent.keyDown(document.querySelector(".roll") ?? document.body, { key: "Delete" });
-      };
-    },
-    trace: ".note.chosen",
-    gone: song(bass({ clips: [{ ...RIFF, notes: [] }, null] })),
-  },
+  ...NOTE_CASES,
   {
     what: "a clip being carried",
     owner: "hooks/useSlotDrag.ts",

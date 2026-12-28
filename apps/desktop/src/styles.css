@@ -2596,6 +2596,13 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
+/* 写しの絵。まだノートではないので、押せない。 */
+.note.copying {
+  background: var(--warn);
+  z-index: 2;
+  pointer-events: none;
+}
+
 /* 空いたところからの囲み。 */
 .note-frame {
   position: absolute;
@@ -3011,11 +3018,13 @@ body.mapping [data-map],
 
 /* 狭い窓では、間を詰める: 設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts)。 */
 @media (width < 1100px) {
-  .transport {
+  .transport,
+  .roll-bar {
     gap: 6px;
   }
 
-  .transport button {
+  .transport button,
+  .roll-bar button {
     padding: 0 8px;
   }
 

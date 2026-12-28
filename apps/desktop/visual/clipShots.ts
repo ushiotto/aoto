@@ -23,7 +23,7 @@ export const CLIP_SHOTS: Shot[] = [
     script: "envelope",
     clicks: ["Bass シーン2 Reese A"],
     lane: { target: "4 Filter Cutoff", point: 4 },
-    seen: { ...LANE, ".roll-bar button": 7, ".lane-tools button": 5 },
+    seen: { ...LANE, ".roll-bar button": 8, ".lane-tools button": 5 },
   },
   {
     name: "envelope-driven",

@@ -12,7 +12,7 @@ export const NOTE_SHOTS: Shot[] = [
     shows: "クリップを選び、ピアノロールにノートが出ている",
     script: "demo_clip_launch",
     clicks: ["Bass シーン2 Reese A"],
-    seen: { ".roll-bar button": 7, ".roll-bar select": 3, ".roll-grid .note": 8 },
+    seen: { ".roll-bar button": 8, ".roll-bar select": 3, ".roll-grid .note": 8 },
   },
   { name: "notes-chosen", shows: "ノートをすべて選んだ。帯に数が出ている", ...bass, notes: { all: true }, seen: COUNT },
   {
@@ -26,6 +26,20 @@ export const NOTE_SHOTS: Shot[] = [
     shows: "選んだノートを、まとめて動かしているところ",
     ...bass,
     notes: { all: true, pull: { x: 24, y: -16 } },
+  },
+  {
+    name: "notes-copied",
+    shows: "Option を押して、選んだノートの写しを動かしているところ。もとのノートは動かない",
+    ...bass,
+    notes: { all: true, copy: { x: 24, y: -16 } },
+  },
+  {
+    name: "notes-quantize",
+    shows: "選んだノートを格子にそろえる欄。帯の、うしろのボタンの場所を使う",
+    ...bass,
+    last: "ノートをそろえる",
+    notes: { all: true },
+    seen: { ...COUNT, ".quantize-panel": 1 },
   },
   {
     name: "notes-louder",

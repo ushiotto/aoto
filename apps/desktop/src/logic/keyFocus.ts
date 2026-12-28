@@ -146,6 +146,8 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   marker?: () => SeenMarker | null;
   /** 選んでいるノート。中にフォーカスがあるあいだ、ノートのキーは、これに効く。 */
   notes?: () => NoteChoice | null;
+  /** いまのそろえ方。 */
+  quantizing?: () => Focus["quantizing"];
   /** ノートのキーが、選択を替える口。 */
   choose?: Focus["choose"];
   /** 矢印で動かす、LFO の値。 */
@@ -176,7 +178,7 @@ export interface KeyTargets {
   /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
   markerIn: (id: string | null) => SeenMarker | null;
   /** `path` の上の部品が選んでいるノート。 */
-  notesIn: (path: readonly string[]) => Pick<Focus, "notes" | "choose">;
+  notesIn: (path: readonly string[]) => Pick<Focus, "notes" | "choose" | "quantizing">;
   /** 宣言 `id` の部品が動かす、LFO の値。 */
   lfoIn: (id: string | null) => LfoPart | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
@@ -216,7 +218,7 @@ export function createKeyTargets(): KeyTargets {
     markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
     notesIn(path) {
       const own = path.map((id) => declaredAs(id)).find((handlers) => handlers?.notes !== undefined);
-      return { notes: own?.notes?.() ?? null, choose: own?.choose };
+      return { notes: own?.notes?.() ?? null, choose: own?.choose, quantizing: own?.quantizing?.() };
     },
     lfoIn: (id) => declaredAs(id)?.lfo?.() ?? null,
     interrupt() {

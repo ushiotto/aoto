@@ -22,7 +22,7 @@ export interface ClipTarget {
 }
 
 /** Command の `track` / `scene` の書き方 (`id:7` / `clip:17`)。 */
-const refs = (target: ClipTarget) => ({ track: { id: target.track }, scene: { clip: target.clip } });
+export const refs = (target: ClipTarget) => ({ track: { id: target.track }, scene: { clip: target.clip } });
 
 export type DragKind = "move" | "resize" | "velocity";
 
@@ -57,6 +57,8 @@ export interface Drag {
   to: readonly Note[];
   /** 変えた量。姿の差から求めると、格子から外れたノートで丸まる。 */
   by: Amount;
+  /** Option を押している: 動かさずに、写しを置く。 */
+  copying: boolean;
   /** しきい値を超えて動いたか (超えなければクリック扱い) */
   moved: boolean;
 }
@@ -72,7 +74,7 @@ export interface DragArea {
 /** `grabbed` を掴む。`others` は、一緒に動かすもの (`grabbed` が入っていてもよい)。 */
 export function startDrag(kind: DragKind, grabbed: Note, at: Point, others: readonly Note[] = []): Drag {
   const from = [grabbed, ...others.filter(({ id }) => id !== grabbed.id)];
-  return { kind, note: grabbed.id, x: at.x, y: at.y, from, to: from, by: NOTHING, moved: false };
+  return { kind, note: grabbed.id, x: at.x, y: at.y, from, to: from, by: NOTHING, copying: false, moved: false };
 }
 
 export const sameNote = (a: Note, b: Note): boolean =>
@@ -147,12 +149,23 @@ function amountOf(
   return kind === "resize" ? { length: dragStretch(from, pull.x, area) } : dragMove(grabbed, from, pull, area);
 }
 
+/** Option を押した・放した。写せるのは、ノートそのものを掴んだときだけ。 */
+export const withOption = (drag: Drag, held: boolean): Drag =>
+  drag.kind !== "move" || drag.copying === held ? drag : { ...drag, copying: held };
+
+/** 離したら足される写し。写していなければ空。もとのノートは動かない。 */
+export const copiesOf = (drag: Drag | null): readonly Note[] => (drag?.copying === true && drag.moved ? drag.to : []);
+
+/** 動かしているノート。写しているあいだは、どれも動かない。 */
+export const movingIn = (drag: Drag | null): ReadonlySet<NoteId> =>
+  new Set(drag === null || drag.copying ? [] : drag.from.map(({ id }) => id));
+
 /** ドラッグ中のノートは動かしている途中の姿にして返す。 */
 export const shownNotes = (notes: readonly Note[], drag: Drag | null): readonly Note[] =>
-  drag === null ? notes : NOTES.put(notes, drag.to);
+  drag === null || drag.copying ? notes : NOTES.put(notes, drag.to);
 
 /** ノートの並びの、Command の中での書き方。 */
-const named = (notes: readonly Note[]) => notes.map(({ id }) => ({ id }));
+export const named = (notes: readonly Note[]) => notes.map(({ id }) => ({ id }));
 
 /** `notes` を同じだけずらす。1 つなら、行き先を言う 1 つ用の Command。 */
 export function moveCommand(target: ClipTarget, notes: readonly Note[], by: Shift): ScreenCommand {
@@ -187,9 +200,10 @@ export function removeCommand(target: ClipTarget, notes: readonly Note[]): Scree
 }
 
 /** 離したときに送る Command。何も変わらなければ (動かさずに離したものも) null。ノートは ID で指す。 */
-export function dragCommand({ kind, from, to, by }: Drag, target: ClipTarget): ScreenCommand | null {
+export function dragCommand({ kind, from, to, by, copying }: Drag, target: ClipTarget): ScreenCommand | null {
   const [old, now] = [from[0], to[0]];
   if (old === undefined || now === undefined || sameNote(old, now)) return null;
+  if (copying) return copyCommand(target, from, by);
   const note = { id: old.id };
   if (from.length > 1 && kind !== "move") {
     const several = { ...refs(target), notes: named(from) };

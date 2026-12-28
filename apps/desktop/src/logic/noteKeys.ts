@@ -1,9 +1,10 @@
 // ピアノロールのキーが出す操作 (src/logic/keymapNotes.ts の表から)。効くのは、選んでいるノート。フォーカスのあるノートを選んでいなければ、それ 1 つ。
-import type { ClipId, Note, Project } from "../types";
-import type { Action, Alone, Intent, IntentCommand } from "./action";
+import type { Note, Project } from "../types";
+import type { Action, Intent, IntentCommand } from "./action";
 import { isNoteClip, notesOf } from "./clips";
 import type { Context, UiOp } from "./keyPress";
-import { actingOn, asMarked, awaiting, type NoteChoice, chosenIn, isChosen, settledChoice } from "./noteChoice";
+import { actingOn, asMarked, type NoteChoice, chosenIn, isChosen } from "./noteChoice";
+import { addingNotes } from "./noteAdding";
 import { copiedFrom, createComing, placeOf, spanOf } from "./noteCopies";
 import { type ClipTarget, copyCommand, moveCommand, pasteCommand, removeCommand } from "./rollDrag";
 import { shifted, STEP_BEATS, type Shift } from "./rollMath";
@@ -36,7 +37,7 @@ function acting(project: Project, context: Context): Acting | null {
 }
 
 /** いまの中身から作る操作。効くノートが、押したときにもう無ければ、null。 */
-function onNotes(context: Context, make: (at: Acting) => IntentCommand | null): Intent | null {
+export function onNotes(context: Context, make: (at: Acting) => IntentCommand | null): Intent | null {
   const { view } = context.state;
   if (view === null) return null;
   // 写したものを待っているあいだは、どれに効くかは、送るときに決まる。
@@ -119,34 +120,6 @@ export function cutNotes(context: Context): readonly Action[] {
   ];
 }
 
-/** ノートを足す操作。足されたものを、答えが届いたら選ぶ。続けて押したものは、待たずに、足されるものに効く。 */
-function adding(
-  { focus: { notes = null, choose } }: Context,
-  clip: ClipId,
-  alone: Intent,
-  made = createComing(clip),
-): Alone {
-  const settle = () => {
-    // 待つあいだに選び直していたら、そのまま。
-    choose?.(settledChoice, "stay");
-  };
-  return {
-    alone,
-    asked: () => {
-      choose?.(() => awaiting(notes, clip, made), "roll");
-    },
-    sent: made.sent,
-    passed: (view) => {
-      made.passed(view);
-      settle();
-    },
-    refused: () => {
-      made.refused();
-      settle();
-    },
-  };
-}
-
 const openOf = ({ state: { view, selected } }: Context) => view && openContent(view.project, selected);
 
 /** ⌘D: ノートを、その広がりのすぐ後ろに複製する。続けて押すと、その後ろへ増える。 */
@@ -155,7 +128,7 @@ export function duplicateNotes(context: Context): readonly Action[] {
   const intent = onNotes(context, ({ target, notes }) =>
     copyCommand(target, notes, { beats: spanOf(notes), pitch: 0 }),
   );
-  return open === null || intent === null ? [] : [adding(context, open.clip.id, intent)];
+  return open === null || intent === null ? [] : [addingNotes(context.focus, open.clip.id, intent)];
 }
 
 /** ⌘V: 持っているノートを、開いているクリップに貼る。写したクリップなら、そのすぐ後ろ、別のクリップなら、同じ拍。続けて貼ると、その後ろ。 */
@@ -173,7 +146,7 @@ export function pasteNotes(context: Context): readonly Action[] {
   };
   return [
     {
-      ...adding(context, clip.id, paste, made),
+      ...addingNotes(context.focus, clip.id, paste, made),
       sent: (project, command) => {
         clipboard.pasted(place, clip.id, project, made);
         made.sent(project, command);

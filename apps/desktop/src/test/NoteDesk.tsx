@@ -4,6 +4,7 @@ import { VelocityLane } from "../components/VelocityLane";
 import { useNoteChoice } from "../hooks/useNoteChoice";
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { contentOf, isNoteClip } from "../logic/clips";
+import { QUANTIZING } from "../logic/quantize";
 import { addNote } from "../logic/rollDrag";
 import type { Note } from "../types";
 import type { DeskProps } from "./lineDesk";
@@ -15,7 +16,7 @@ const LOWEST = 36;
 export function NoteDesk({ view, run, seen }: DeskProps<Note>) {
   const content = contentOf(view.project, TARGET.clip);
   const held = present(content !== null && isNoteClip(content) ? content : null);
-  const hand = useNoteChoice(held);
+  const hand = useNoteChoice(held, QUANTIZING);
   const noteDrag = useNoteDrag(held, TARGET, LOWEST, hand, run);
   const { drag, shown } = noteDrag;
   seen({

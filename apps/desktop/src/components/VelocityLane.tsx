@@ -1,3 +1,4 @@
+import { movingIn } from "../logic/rollDrag";
 import type { NoteDrag } from "../hooks/useNoteDrag";
 import { isChosen, type NoteChoice } from "../logic/noteChoice";
 import { noteLeft, noteName, VELOCITY_HEIGHT, velocityBarHeight } from "../logic/rollMath";
@@ -13,7 +14,7 @@ interface Props {
 /** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグで強さを変える。 */
 export function VelocityLane({ clip, noteDrag, choice }: Props) {
   const { drag, shown, begin, handlers } = noteDrag;
-  const moving = new Set(drag?.from.map(({ id }) => id));
+  const moving = movingIn(drag);
   return (
     <div className="roll-body">
       <div className="roll-keys dim" style={{ height: VELOCITY_HEIGHT }} aria-hidden="true">

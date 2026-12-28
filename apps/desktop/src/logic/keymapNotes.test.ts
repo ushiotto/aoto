@@ -9,6 +9,7 @@ test("the keys of the notes work in the piano roll only, and only moving repeats
     "note_copy",
     "note_paste",
     "note_duplicate",
+    "note_quantize",
     "note_all",
   ]);
 });

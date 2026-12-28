@@ -1,7 +1,8 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
-import { ARROWS, cmd, DELETE, pointer, POINTER_ONLY, shift, type Operation } from "./keyPress";
+import { ARROWS, cmd, DELETE, pointer, POINTER_ONLY, screenOnly, shift, type Operation } from "./keyPress";
 import { local } from "./localOps";
 import { copyNotes, cutNotes, deleteNotes, duplicateNotes, nudgeNotes, pasteNotes } from "./noteKeys";
+import { quantizeNotes } from "./quantizeNotes";
 
 export const NOTE_KEYS = [
   {
@@ -65,6 +66,14 @@ export const NOTE_KEYS = [
     produces: { kind: "actions", commands: ["notes_copy"], build: duplicateNotes },
   },
   {
+    id: "note_quantize",
+    label: "選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの)",
+    chords: [cmd("u")],
+    areas: ["roll"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["notes_quantize"], build: quantizeNotes },
+  },
+  {
     id: "note_all",
     label: "クリップのノートをすべて選ぶ",
     chords: [cmd("a")],
@@ -80,19 +89,26 @@ export const NOTE_KEYS = [
 
 /** キーの無い、ポインターだけのもの (src/logic/keyless.ts の表に並ぶ)。 */
 export const NOTE_POINTERS = [
+  screenOnly("quantize_open", "ノートをそろえる欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly(
+    "quantize_values",
+    "そろえる量と、終わりもそろえるかを選ぶ",
+    "そろえ方は、この窓が覚えているだけ (CLI は、notes-quantize に直に書く)",
+  ),
   pointer("note_add", "ノートを置く (空いたところをダブルクリック)", ["note_add"], POINTER_ONLY),
   pointer(
     "note_drag",
-    "ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す",
+    "ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す",
     [
       "note_move",
       "notes_move",
+      "notes_copy",
       "note_set_length",
       "notes_stretch",
       "note_set_velocity",
       "notes_velocity",
       "note_remove",
     ],
-    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI",
+    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。長さと強さは CLI",
   ),
 ] as const satisfies readonly Operation[];

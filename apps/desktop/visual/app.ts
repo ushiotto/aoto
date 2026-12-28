@@ -133,7 +133,17 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
 
-export async function actOnNotes(page: Page, { all, frame, pull, louder, higher }: NoteAct): Promise<void> {
+/** はじめのノートを掴んで、離さずに動かす。 */
+async function pullNote(page: Page, by: { x: number; y: number }): Promise<void> {
+  const note = await page.locator(".note").first().boundingBox();
+  if (note === null) throw new Error("ノートが画面に出ていません");
+  const [x, y] = [note.x + 3, note.y + note.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+}
+
+export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, higher }: NoteAct): Promise<void> {
   await takeReceived(page);
   const grid = page.locator(".roll-grid");
   const box = await grid.boundingBox();
@@ -151,13 +161,13 @@ export async function actOnNotes(page: Page, { all, frame, pull, louder, higher 
     await expect(page.locator(".note-frame")).toHaveCount(1);
   }
   if (pull) {
-    const note = await page.locator(".note").first().boundingBox();
-    if (note === null) throw new Error("ノートが画面に出ていません");
-    const [x, y] = [note.x + 3, note.y + note.height / 2];
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + pull.x, y + pull.y, { steps: 2 });
+    await pullNote(page, pull);
     await expect(page.locator(".note.dragging").nth(1)).toBeVisible();
+  }
+  if (copy) {
+    await page.keyboard.down("Alt");
+    await pullNote(page, copy);
+    await expect(page.locator(".note.copying").nth(1)).toBeVisible();
   }
   if (louder !== undefined) {
     const first = page.locator(".velocity > div").first();

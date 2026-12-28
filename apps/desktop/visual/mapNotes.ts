@@ -40,6 +40,26 @@ const pullEvery =
     await drag({ x: part === NOTE ? right - 2 : x, y }, dx, dy)(page);
   };
 
+/** そろえる欄で、ノートをすべて選び、次の格子 (`1/4t`) にノートが乗っていないところまで進める。 */
+export const beforeQuantize: Act = async (page) => {
+  await page.getByRole("combobox", { name: /そろえる格子/u }).selectOption("1/2t");
+  await page.locator(NOTE).first().focus();
+  await page.keyboard.press("Meta+a");
+};
+/** 欄で格子を選んでから、⌘U でそろえる。 */
+const quantizeByKey: Act = async (page) => {
+  await page.getByRole("button", { name: "ノートをそろえる", exact: true }).click();
+  await beforeQuantize(page);
+  await page.keyboard.press("Meta+u");
+};
+/** 掴んだノートの写しを、Option を押したまま離す。 */
+const copyDrag: Act = async (page) => {
+  const from = await centerOf(page.locator(NOTE).first());
+  await page.keyboard.down("Alt");
+  await drag(from, 100, 0)(page);
+  await page.keyboard.up("Alt");
+};
+
 /** 空いたマスでの操作と、すべて選んでからのキー。 */
 export async function gridRows(page: Page): Promise<(Control & Gesture)[]> {
   const grid = page.locator(".roll-grid");
@@ -58,5 +78,7 @@ export async function gridRows(page: Page): Promise<(Control & Gesture)[]> {
     { ...empty, gesture: "⌘A を押し、選んだノートを ⌘X で切り取る", act: onEveryNote("Meta+x") },
     { ...empty, gesture: "⌘A を押し、選んだノートの右端をドラッグ", act: pullEvery(NOTE, 100, 0) },
     { ...empty, gesture: "⌘A を押し、選んだノートの強さの棒をドラッグ", act: pullEvery(".velocity", 0, -4) },
+    { ...empty, gesture: "ノートを Option を押しながらドラッグ", act: copyDrag },
+    { ...empty, gesture: "格子を選び、⌘A を押し、選んだノートを ⌘U でそろえる", act: quantizeByKey },
   ];
 }
