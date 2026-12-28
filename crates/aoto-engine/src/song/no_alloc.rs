@@ -1,20 +1,24 @@
 //! 曲を書き出すあいだ、エンジンは確保も解放もしないか。
 
-use aoto_core::{Command, DeviceKind, Session, SongPosition};
+use aoto_core::{Command, DeviceKind, Generation, Session, SongPosition};
 use assert_no_alloc::assert_no_alloc;
 
 use super::Play;
-use crate::{Export, Offline};
+use crate::plan::Planner;
+use crate::{Engine, Export, Offline};
 
 fn run(session: &mut Session, command: &Command) {
     let done = session.dispatch(command);
     assert!(done.is_ok(), "{command:?}: {done:?}");
 }
 
-/// 入場、途中からの入場、終わり、空白、声の続く境、線だけが替わる境を、エフェクトとアルペジエーターのあるトラックで、トラックごとに
-/// ずらして通る。
-#[test]
-fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
+/// エフェクトとアルペジエーターのあるトラックに、続くもの・線の替わるもの・空白のあとのものを、トラックごとにずらして置いた曲。
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "テストの材料を作るだけ"
+)]
+fn crossing() -> Session {
     let mut song = Session::demo();
     let insert = |track: usize, position, kind| Command::DeviceInsert {
         track: track.into(),
@@ -72,6 +76,14 @@ fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
             },
         );
     }
+    song
+}
+
+/// 入場、途中からの入場、終わり、空白、声の続く境、線だけが替わる境を、エフェクトとアルペジエーターのあるトラックで、トラックごとに
+/// ずらして通る。
+#[test]
+fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
+    let song = crossing();
     let export = Export {
         play: Play::Song,
         ..Export::PLAIN
@@ -85,4 +97,60 @@ fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
         crossed += own.engine().work().placements;
     }
     assert!(heard > 500 && crossed > 20, "{heard} {crossed}");
+}
+
+/// 鳴らしながら、折り返し、頭出しをし、分け方の違う計画に替え、起動して、止める。
+#[test]
+fn a_song_is_edited_and_wrapped_without_allocating_or_freeing() {
+    let mut song = crossing();
+    let track = song
+        .project()
+        .tracks
+        .iter()
+        .position(|own| !own.song.is_empty());
+    let track = track.expect("a track with a song") + 1;
+    let at = SongPosition::Beats;
+    let (start, end) = (at(0.4), at(3.6));
+    let cut = Command::ArrangeSplit {
+        track: track.into(),
+        placement: 5.into(),
+        at: at(4.0),
+    };
+    let first = Command::ArrangeRemove {
+        track: track.into(),
+        placement: 1.into(),
+    };
+    run(&mut song, &Command::LoopSet { start, end });
+    run(&mut song, &Command::LoopSetEnabled { enabled: true });
+    run(&mut song, &Command::TransportStart);
+    let edits = [
+        cut,
+        Command::Undo,
+        first,
+        Command::Undo,
+        Command::TransportSeek { position: at(1.0) },
+        Command::SceneLaunch { scene: 3.into() },
+        Command::TrackStop {
+            track: track.into(),
+        },
+    ];
+    let mut planner = Planner::new(48_000);
+    let mut plans = Vec::new();
+    for edit in std::iter::once(None).chain(edits.iter().map(Some)) {
+        if let Some(edit) = edit {
+            run(&mut song, edit);
+        }
+        let made = planner.plan(Generation::FIRST, song.project(), song.runtime());
+        plans.push(made.expect("a plan"));
+    }
+    let mut engine = Engine::playing(48_000, Play::Song);
+    let mut out = vec![0.0f32; 2 * 128];
+    let mut crossed = 0;
+    for plan in &plans {
+        for _ in 0..700 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            crossed += engine.work().placements;
+        }
+    }
+    assert!(crossed > 20, "{crossed}");
 }

@@ -10,8 +10,8 @@ use aoto_core::{
     Filter, FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate,
     LfoShape, MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot,
     ScaleType, Scaling, Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK,
-    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RACKS_PER_HOST, MAX_RETURNS,
-    MAX_TRACKS,
+    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
+    MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -1891,6 +1891,40 @@ pub fn all_tracks_in_a_song() -> Result<Session, BuildError> {
         tones.collect()
     });
     session(own?, &commands)
+}
+
+/// 上限の数の配置が、`tracks` 本のトラックに、同じ数ずつ並ぶ曲。1 つのクリップは 64 ノート。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn a_full_song(tracks: usize) -> Result<Session, BuildError> {
+    let named = |name: &str| name.to_owned();
+    let mut commands = vec![Command::SceneAdd { name: named("A") }];
+    for track in 1..=tracks {
+        commands.push(Command::TrackAdd { name: named("T") });
+        commands.push(Command::ClipSet {
+            track: track.into(),
+            scene: 1.into(),
+            name: named("C"),
+        });
+        commands.extend((0..64u8).map(|note| Command::NoteAdd {
+            track: track.into(),
+            scene: 1.into(),
+            pitch: 32 + note,
+            start: f64::from(note) / 16.0,
+            length: 0.05,
+            velocity: 100,
+        }));
+        let each = u32::try_from(MAX_PLACEMENTS / tracks.max(1)).unwrap_or(0);
+        commands.extend((0..each).map(|nth| Command::ArrangeAdd {
+            track: track.into(),
+            scene: 1.into(),
+            start: SongPosition::Beats(f64::from(nth) * 4.0),
+            length: Some(4.0),
+        }));
+    }
+    session(Session::default(), &commands)
 }
 
 /// 書き出す 8,192 フレーム (999 BPM で 2.8 拍) を覆う数。
