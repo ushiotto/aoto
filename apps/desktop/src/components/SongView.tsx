@@ -12,15 +12,17 @@ interface Props {
   view: View;
   selected: Slot | null;
   sight: HeldSight;
+  /** 行のスクロールの位置を、マス目を見ているあいだも覚えておく。 */
+  keep: (element: HTMLElement) => () => void;
 }
 
 /**
  * 曲の画面: トラックごとの行に、並べてある配置。見るだけで、依頼は送らない。キーの効く場所「曲」(+ − 0 で拡大・縮小・全体)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
-export function SongView({ view, selected, sight }: Props) {
+export function SongView({ view, selected, sight, keep }: Props) {
   const { project } = view;
-  const { box, hand, rows, shown, isEmpty } = useSongWindow(view, sight);
+  const { box, hand, rows, shown, isEmpty } = useSongWindow(view, sight, keep);
   const { seen, width } = hand;
   return (
     <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...hand.target}>
