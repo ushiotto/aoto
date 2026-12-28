@@ -121,6 +121,11 @@ fn racks_that_break_a_rule_are_refused_when_read() {
             first("gain_db", json!(6.1)),
             "the gain of rack chain 2 is out of range",
         ),
+        // ラックのチェーンは、ラックをまたいで数える。
+        (
+            reason(|file| file["payload"]["racks"][1]["chains"][0]["gain_db"] = json!(-70.5)),
+            "the gain of rack chain 3 is out of range",
+        ),
         (
             first("name", json!("x".repeat(MAX_CHAIN_NAME_BYTES + 1))),
             "the name of rack chain 2 is too long",
