@@ -58,8 +58,8 @@ impl Deck {
     /// 左が 0.5、右が -0.25 の音を、0 dB で鳴らす。
     fn play(&mut self, frames: usize) -> Dial {
         let booth = self.returned.booth().expect("a booth");
-        booth.set_level(Level::new(0.0).expect("a level"));
-        let (mut feeder, reel, dial) = booth.reel();
+        let level = Level::new(0.0).expect("a level");
+        let (mut feeder, reel, dial) = booth.reel(level, false);
         feeder.pour(&vec![[0.5, -0.25]; frames]);
         feeder.finish();
         booth.play(Generation::FIRST, reel).expect("played");
