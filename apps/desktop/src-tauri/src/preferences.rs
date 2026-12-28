@@ -1,4 +1,4 @@
-//! アプリの設定ファイル。音声の設定 ([`AudioSettings`]) と、使う MIDI の入力 ([`MidiInputs`])。
+//! アプリの設定ファイル。音声の設定 ([`AudioSettings`])、使う MIDI の入力 ([`MidiInputs`])、試し聞きの設定 ([`PreviewSettings`])。
 //!
 //! 置き場所は、利用者の設定フォルダの `preferences.json` (macOS では
 //! `~/Library/Application Support/dev.aoto.app/preferences.json`。`AOTO_PREFERENCES` で別のファイルを指せる)。
@@ -12,7 +12,7 @@
 //!   既定の設定で始め、理由を返す ([`Loaded::warning`]。呼ぶ側が、状態の出来事として知らせる)。読めなかったファイルは、
 //!   次に設定を書くまで、そのまま残す。
 //! - **`pair` (左右を出す組) が無いファイルは、`1/2` と読む** (組を選べる前の aoto が書いたもの)。
-//! - **`midi` が無いファイルは、「すべて」と読む。** 既定のままなら書かない: 選ばないうちは、前の aoto も読める。
+//! - **`midi` が無いファイルは「すべて」、`preview` が無いファイルは既定と読む。** 既定のままなら書かない: 選ばないうちは、前の aoto も読める。
 //! - **書くときは、途中で切れても前の中身が残るようにする。** 隣に新しく作ったファイルに書き、ディスクまで届けて
 //!   (`sync_all`) から置き換え、フォルダもディスクまで届ける。
 //! - **設定ファイルは、利用者だけが読み書きできる (0600)。** 書きかけのファイルは、作るときから 0600 で、必ず新しく作る
@@ -22,7 +22,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use aoto_ipc::{AudioSettings, MidiInputs};
+use aoto_ipc::{AudioSettings, MidiInputs, PreviewSettings};
 use serde::{Deserialize, Serialize};
 
 /// ファイルの種類の名前。
@@ -42,10 +42,12 @@ struct Stored {
     audio: AudioSettings,
     #[serde(default, skip_serializing_if = "is_default")]
     midi: MidiInputs,
+    #[serde(default, skip_serializing_if = "is_default")]
+    preview: PreviewSettings,
 }
 
-fn is_default(inputs: &MidiInputs) -> bool {
-    *inputs == MidiInputs::default()
+fn is_default<T: Default + PartialEq>(setting: &T) -> bool {
+    *setting == T::default()
 }
 
 /// ファイルに残す設定。
@@ -53,6 +55,7 @@ fn is_default(inputs: &MidiInputs) -> bool {
 pub struct Settings {
     pub audio: AudioSettings,
     pub midi: MidiInputs,
+    pub preview: PreviewSettings,
 }
 
 /// 読んだ設定。
@@ -125,6 +128,7 @@ impl Preferences {
             version: VERSION,
             audio: settings.audio.clone(),
             midi: settings.midi.clone(),
+            preview: settings.preview,
         };
         let mut text = serde_json::to_vec(&stored)?;
         text.push(b'\n');
@@ -198,9 +202,17 @@ fn parse(text: &[u8]) -> Result<Settings, String> {
     }
     let stored: Stored = serde_json::from_slice(text)
         .map_err(|error| format!("cannot read the preferences ({error})"))?;
+    let preview = stored.preview;
+    if !PreviewSettings::LEVELS.contains(&preview.level_db) {
+        return Err(format!(
+            "the level of a preview cannot be {} dB",
+            preview.level_db
+        ));
+    }
     Ok(Settings {
         audio: stored.audio,
         midi: stored.midi,
+        preview,
     })
 }
 
@@ -226,7 +238,15 @@ mod tests {
             pair: "3/4".parse().expect("pair"),
             input: aoto_ipc::InputSettings::default(),
         };
-        Settings { audio, midi }
+        let preview = PreviewSettings {
+            level_db: -20,
+            on_choosing: true,
+        };
+        Settings {
+            audio,
+            midi,
+            preview,
+        }
     }
 
     #[test]
@@ -262,12 +282,14 @@ mod tests {
         assert_eq!(
             text,
             "{\"format\":\"aoto-preferences\",\"version\":1,\"audio\":{\"device\":{\"id\":\"coreaudio:some device\"},\
-             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"},\"midi\":{\"only\":[\"-7\"]}}\n"
+             \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"},\"midi\":{\"only\":[\"-7\"]},\
+             \"preview\":{\"level_db\":-20,\"on_choosing\":true}}\n"
         );
         // 選んでいなければ、書かない (前の aoto も読める)。
         preferences.save(&Settings::default()).expect("save");
         let text = fs::read_to_string(dir.join("nested/preferences.json")).expect("read");
         assert!(!text.contains("midi"), "{text}");
+        assert!(!text.contains("preview"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -309,6 +331,15 @@ mod tests {
                 "cannot read the preferences",
             ),
         ];
+        let preview = |level: &str| {
+            let preview = format!("\"preview\":{{\"level_db\":{level},\"on_choosing\":false}}");
+            good.replace("\"version\":1,", &format!("\"version\":1,{preview},"))
+        };
+        let (loud, half) = (preview("1"), preview("-1.5"));
+        let cases = cases.into_iter().chain([
+            (loud.as_str(), "cannot be 1 dB"),
+            (half.as_str(), "cannot read the preferences"),
+        ]);
         // 出力チャンネルの組として読めないもの。
         let pairs = [
             "\"2/3\"",
@@ -330,7 +361,7 @@ mod tests {
                 &format!("\"buffer\":\"default\",\"pair\":{pair}"),
             )
         });
-        let cases = cases.into_iter().chain(
+        let cases = cases.chain(
             pairs
                 .iter()
                 .map(|text| (text.as_str(), "cannot read the preferences")),

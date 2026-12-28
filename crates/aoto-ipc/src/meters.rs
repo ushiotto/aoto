@@ -3,6 +3,8 @@
 use aoto_core::{DeviceId, DeviceKind, Project, TrackId};
 use serde::{Deserialize, Serialize};
 
+use crate::PreviewMeter;
+
 /// 測っている場所 1 つの、直近 0.4 秒 (長くて 0.45 秒) の音の大きさ (`[左, 右]`)。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -86,6 +88,10 @@ pub struct Meters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub input: Option<Meter>,
+    /// 鳴っている試し聞き。マスターには入らない。鳴っていなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub preview: Option<PreviewMeter>,
 }
 
 impl Meter {
@@ -126,6 +132,7 @@ impl Meters {
             master,
             reductions: Reduction::all(project, reduction),
             input,
+            preview: None,
         }
     }
 }

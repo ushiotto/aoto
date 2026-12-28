@@ -28,9 +28,24 @@ export const SOUND_SHOTS: Shot[] = [
   },
   {
     name: "sounds-chosen",
-    shows: "選んだ音: 取り込まずに読んだ波形と、行き先の名前の出ているボタン。一覧は縮むが、行は残る",
+    shows:
+      "選んだ音: 取り込まずに読んだ波形と、鳴らすボタンと大きさ、行き先の名前の出ているボタン。一覧は縮むが、行は残る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
     seen: { ".found-wave": 1, "[data-operation=sound_import]": 2 },
+  },
+  {
+    name: "sounds-heard",
+    shows: "選んだ音を、取り込まずに鳴らしている: ボタンは止めるものに替わり、名前の横にピークが出る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
+    hears: "heard",
+    seen: { "[data-operation=sound_stop]": 1, ".found-head output": 1 },
+  },
+  {
+    name: "sounds-too-loud",
+    shows: "選んだ音が 0 dB を超えるので、手前で止めた: ピークと、わけが出る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
+    hears: "too_loud",
+    seen: { "[data-operation=sound_play]": 1, ".found-sound p.error": 1 },
   },
   {
     name: "sounds-imported",

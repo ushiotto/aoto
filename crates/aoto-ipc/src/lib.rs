@@ -37,6 +37,7 @@ mod meters;
 mod midi;
 mod playhead;
 mod presets;
+mod preview;
 mod recorded;
 mod recording;
 mod server;
@@ -76,6 +77,9 @@ pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
     PresetState, SoundDepth, SoundUse,
+};
+pub use preview::{
+    Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
 };
 pub use recording::{
     KeptReason, RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate,
@@ -540,6 +544,30 @@ pub enum Request {
     /// 答えるのは、いつも最後の頼み: 新しいものが来たら、前のものはすぐに [`Failure::Replaced`] で終わる。ディスクが答えなければ、
     /// 待たせずに [`Failure::NotAnswering`] で終わる。
     SoundOutline { path: PathBuf, seen: SoundSeen },
+    /// 取り込んでいない音を、起動中のアプリの出力で鳴らす (試し聞き)。**スピーカーから音が出る**。答えは待たせずに返り、どうなったかは
+    /// [`AudioStatus::preview`] に出る。音のファイルは読むだけで、文書も、書き出しも、録音も、マスターのメーターも変わらない。
+    ///
+    /// `seen` は `sound_search` の答えのもの: 書けば、いまもそのファイルのときだけ鳴らす。鳴るのは、いつも最後の頼みだけ。
+    /// 大きさ ([`PreviewSettings::level_db`]) を掛けても 0 dBFS を超えるところがあれば、その手前で止める
+    /// ([`PreviewState::TooLoud`])。`over` なら、止めずに、そのままの大きさで鳴らす。
+    ///
+    /// 出力が動いていないとき ([`AudioRefusalReason::NotPlaying`])、録音しているとき ([`AudioRefusalReason::Recording`])、
+    /// 前の音のディスクがまだ答えないとき ([`AudioRefusalReason::SoundNotAnswering`]) は断る。
+    SoundPlay {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        seen: Option<SoundSeen>,
+        #[serde(default)]
+        over: bool,
+    },
+    /// 試し聞きを止める。鳴っていなくても、いつでも通る。
+    SoundStop,
+    /// 試し聞きの設定 ([`PreviewSettings`]) を変える。鳴っている音にも、すぐに効く。
+    SoundPlaySet {
+        #[serde(flatten)]
+        change: PreviewChange,
+    },
 }
 
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
@@ -707,7 +735,10 @@ impl Request {
             | Self::MidiSet { .. }
             | Self::MidiSend { .. }
             | Self::MidiLearn { .. }
-            | Self::MonitorListen { .. } => RequestClass::Settings,
+            | Self::MonitorListen { .. }
+            | Self::SoundPlay { .. }
+            | Self::SoundStop
+            | Self::SoundPlaySet { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             Self::Touch { commands, .. } if commands.is_empty() => {
                 RequestClass::Command(CommandClass::Runtime)
@@ -1511,7 +1542,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 47;
+pub const PROTOCOL_VERSION: u32 = 48;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

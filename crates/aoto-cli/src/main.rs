@@ -19,8 +19,8 @@ use aoto_engine::{render_blocks, Export, Stats};
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, RateChoice, RecordState, Request,
-    Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
+    Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -297,6 +297,35 @@ enum SoundAction {
         /// その音のしるし (sound-search の "seen")。いまのファイルが違えば、断る
         #[arg(long, value_name = "SEEN")]
         seen: SoundSeen,
+    },
+    /// (--live のみ) 取り込んでいない音を鳴らす (試し聞き)。**起動中のアプリが、スピーカーから音を出す**。聞かずに確かめるなら sound-outline。
+    /// 答えは待たせずに返る ("audible":true と、大きさ "status" の "preview" の "settings")。どうなったかは audio-status の "preview" の
+    /// "sound" ("state" が reading・playing・ended・`too_loud`・failed、ピーク "`peak_db`"、0 dBFS を超えた値の数 "`samples_over_0db`"、途切れた回数 "gaps")。プロジェクトは変わらず、
+    /// 書き出しにも録音にも入らない。前の音は止まり、鳴るのは最後に頼んだものだけ。sound-stop・transport-stop・録音の開始・別の
+    /// プロジェクトを開くことでも止まる。録音しているあいだと、出力が動いていないときは、断る
+    #[command(name = "sound-play")]
+    Play {
+        /// 音 (.wav)
+        path: PathBuf,
+        /// その音のしるし (sound-search の "seen")。いまのファイルが違えば、鳴らさない
+        #[arg(long, value_name = "SEEN")]
+        seen: Option<SoundSeen>,
+        /// 0 dBFS を超えて出るところがあっても、止めずに、そのままの大きさで鳴らす。省くと、超える手前で止める (`too_loud`)
+        #[arg(long)]
+        over: bool,
+    },
+    /// (--live のみ) 試し聞きを止める。鳴っていなくても通る
+    #[command(name = "sound-stop")]
+    Stop,
+    /// (--live のみ) 試し聞きの設定を変える。鳴っている音にも、すぐに効く。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
+    #[command(name = "sound-play-set")]
+    PlaySet {
+        /// 大きさ (dB。-70〜0。はじめは -12)。ファイルの大きさはそろえず、これを掛けるだけ
+        #[arg(long, value_name = "DB", allow_negative_numbers = true)]
+        level: Option<i32>,
+        /// 画面で音を選んだら鳴らす (true)・鳴らさない (false。はじめはこちら)
+        #[arg(long, value_name = "BOOL")]
+        on_choosing: Option<bool>,
     },
 }
 
@@ -1025,6 +1054,18 @@ impl SoundAction {
                 path: absolute(path)?,
                 seen: seen.clone(),
             },
+            Self::Play { path, seen, over } => Request::SoundPlay {
+                path: absolute(path)?,
+                seen: seen.clone(),
+                over: *over,
+            },
+            Self::Stop => Request::SoundStop,
+            Self::PlaySet { level, on_choosing } => Request::SoundPlaySet {
+                change: PreviewChange {
+                    level_db: *level,
+                    on_choosing: *on_choosing,
+                },
+            },
         })
     }
 }
@@ -1364,6 +1405,11 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             replace,
             expected,
         },
+        Request::SoundPlay { path, seen, over } => Request::SoundPlay {
+            path: absolute(&path)?,
+            seen,
+            over,
+        },
         Request::Show
         | Request::JobStatus { .. }
         | Request::JobCancel { .. }
@@ -1406,7 +1452,9 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. } => request,
+        | Request::SoundOutline { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. } => request,
     })
 }
 
@@ -1826,7 +1874,8 @@ mod tests {
                 "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
                 "stream": null, "xruns": 0, "retry": null,
                 "events": [{ "serial": 2, "kind": "reverted" }], "warnings": [],
-                "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0, "turn": 0 }
+                "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0, "turn": 0 },
+                "preview": { "settings": { "level_db": -12, "on_choosing": false }, "sound": null }
             }
         }))
         .expect("a report");

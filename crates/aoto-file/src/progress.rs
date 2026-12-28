@@ -76,6 +76,11 @@ impl Progress {
         self.answers.load(Ordering::SeqCst)
     }
 
+    /// 読むのを、読む側の都合で休んでいる。そのあいだも、ディスクが答えないとはみなされないように、答えたことにする。
+    pub fn rest(&self) {
+        self.answer();
+    }
+
     /// 読み書きが 1 つ終わった。
     pub(crate) fn answer(&self) {
         self.answers.fetch_add(1, Ordering::SeqCst);

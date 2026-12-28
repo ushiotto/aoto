@@ -29,7 +29,7 @@ use aoto_file::Progress;
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
 };
-use aoto_ipc::{AudioSettings, HandMove, RequestClass};
+use aoto_ipc::{AudioSettings, HandMove, PreviewChange, RequestClass};
 use clap::{CommandFactory, ValueEnum};
 use proptest::prelude::*;
 
@@ -242,6 +242,21 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::SoundOutline { path, seen } => {
             let path = path.to_str().expect("a path");
             words(&["sound-outline", path, "--seen", &seen.0])
+        }
+        Request::SoundPlay { path, seen, over } => {
+            let mut rest = words(&["sound-play", path.to_str().expect("a path")]);
+            rest.extend(seen.iter().map(|seen| format!("--seen={}", seen.0)));
+            rest.extend(over.then(|| "--over".to_owned()));
+            rest
+        }
+        Request::SoundStop => words(&["sound-stop"]),
+        Request::SoundPlaySet { change } => {
+            let level = change.level_db.map(|level| format!("--level={level}"));
+            let choosing = change.on_choosing.map(|on| format!("--on-choosing={on}"));
+            let rest = level.into_iter().chain(choosing);
+            std::iter::once("sound-play-set".to_owned())
+                .chain(rest)
+                .collect()
         }
         Request::SoundSearch {
             query,
@@ -839,6 +854,7 @@ struct FakeAudio {
     /// 設定を変えた・開き直した回数。
     serial: u32,
     listening: bool,
+    preview: aoto_ipc::PreviewSettings,
 }
 
 impl aoto_app::Sound for FakeAudio {
@@ -858,6 +874,7 @@ impl aoto_app::Sound for FakeAudio {
         };
         match ask {
             aoto_app::AudioAsk::Status
+            | aoto_app::AudioAsk::Hush
             | aoto_app::AudioAsk::Devices
             | aoto_app::AudioAsk::Meters
             | aoto_app::AudioAsk::Midi(
@@ -876,6 +893,9 @@ impl aoto_app::Sound for FakeAudio {
             aoto_app::AudioAsk::Restart => self.serial += 1,
             aoto_app::AudioAsk::Listen { .. } => self.listening = true,
             aoto_app::AudioAsk::Quiet => self.listening = false,
+            aoto_app::AudioAsk::Preview(change) => {
+                self.preview = change.applied_to(self.preview);
+            }
             aoto_app::AudioAsk::Set(change) => {
                 let wanted = change.applied_to(&self.settings);
                 if change.is_empty() {
@@ -935,7 +955,12 @@ impl aoto_app::Sound for FakeAudio {
                     },
                     ..aoto_ipc::Monitoring::default()
                 },
+                preview: aoto_ipc::Preview {
+                    settings: self.preview,
+                    sound: None,
+                },
             },
+            audible: None,
             devices: matches!(ask, aoto_app::AudioAsk::Devices)
                 .then(|| AUDIO_DEVICES[..2].iter().map(|id| device(id)).collect()),
             inputs: None,
@@ -946,6 +971,25 @@ impl aoto_app::Sound for FakeAudio {
                 ..aoto_ipc::MidiStatus::default()
             }),
         })
+    }
+
+    fn play(
+        &mut self,
+        play: aoto_app::Play,
+        _over: bool,
+        document: &Document,
+    ) -> Result<aoto_ipc::AudioReport, aoto_ipc::AudioRefusal> {
+        let mut report = self.audio(aoto_app::AudioAsk::Status, document)?;
+        report.audible = Some(true);
+        report.status.preview.sound = Some(aoto_ipc::PreviewSound {
+            turn: 1,
+            path: play.path().to_owned(),
+            state: aoto_ipc::PreviewState::Reading,
+            peak_db: None,
+            samples_over_0db: 0,
+            gaps: 0,
+        });
+        Ok(report)
     }
 }
 
@@ -1203,6 +1247,11 @@ impl Side {
                 path: self.dir.join(path),
                 seen: self.sound_seen(path, seen),
             },
+            Request::SoundPlay { path, seen, over } => Request::SoundPlay {
+                path: self.dir.join(path),
+                seen: seen.clone(),
+                over: *over,
+            },
             // どの側にも、まだ何もない場所。
             Request::LibrarySet { folder, expected } => Request::LibrarySet {
                 folder: folder
@@ -1250,6 +1299,8 @@ impl Side {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::MonitorListen { .. }
+            | Request::SoundStop
+            | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }
@@ -1616,7 +1667,8 @@ impl Rig {
         let expected = match aoto_app::response(&self.direct.execute(&on_direct)) {
             // 音声の依頼には、音声の答えだけを書き出す。
             Response::Ok(answer) if answer.audio.is_some() => {
-                Ok(serde_json::to_string_pretty(&answer.audio).expect("json"))
+                let output = serde_json::to_string_pretty(&answer.audio).expect("json");
+                Ok(neutral(&self.direct_side, &output, direct_document))
             }
             Response::Ok(answer) => {
                 let shown = Answered::of(Shown::from(*answer));
@@ -1659,6 +1711,9 @@ impl Rig {
                 | Request::MidiSend { .. }
                 | Request::MidiLearn { .. }
                 | Request::MonitorListen { .. }
+                | Request::SoundPlay { .. }
+                | Request::SoundStop
+                | Request::SoundPlaySet { .. }
         );
         if is_audio {
             // 音声の依頼は、通っても通らなくても、文書もディスクも変えない (設定は、プロジェクトにも履歴にも入らない)。
@@ -1854,6 +1909,9 @@ impl Rig {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::MonitorListen { .. }
+            | Request::SoundPlay { .. }
+            | Request::SoundStop
+            | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }
@@ -1941,6 +1999,9 @@ fn variant(request: &Request) -> String {
         Request::MidiSend { .. } => "midi-send".to_owned(),
         Request::MidiLearn { .. } => "midi-learn".to_owned(),
         Request::MonitorListen { .. } => "monitor-listen".to_owned(),
+        Request::SoundPlay { .. } => "sound-play".to_owned(),
+        Request::SoundStop => "sound-stop".to_owned(),
+        Request::SoundPlaySet { .. } => "sound-play-set".to_owned(),
     }
 }
 
@@ -2099,6 +2160,24 @@ fn table() -> Vec<(Request, bool)> {
                 listening: false,
                 turn: None,
                 expected: Expected::NOTHING,
+            },
+            true,
+        ),
+        (
+            Request::SoundPlay {
+                path: KICK.into(),
+                seen: None,
+                over: true,
+            },
+            true,
+        ),
+        (Request::SoundStop, true),
+        (
+            Request::SoundPlaySet {
+                change: PreviewChange {
+                    level_db: Some(-20),
+                    on_choosing: Some(true),
+                },
             },
             true,
         ),
@@ -3340,6 +3419,9 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }

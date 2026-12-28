@@ -67,8 +67,9 @@ function cliOf(produces: Produces): string {
 }
 
 function whereOf(operation: Operation): string {
-  if (operation.produces.kind === "pointer" || operation.produces.kind === "request") return operation.produces.how;
-  if (operation.chords.length === 0) return TAB_THEN_ENTER;
+  if (operation.produces.kind === "pointer") return operation.produces.how;
+  if (operation.chords.length === 0)
+    return operation.produces.kind === "request" ? operation.produces.how : TAB_THEN_ENTER;
   return operation.areas.map((area) => AREA_NAMES[area]).join("・");
 }
 

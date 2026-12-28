@@ -312,6 +312,15 @@ impl Sound for FakeAudio {
         let _ = self.settings_seen.send(self.settings.clone());
         result
     }
+
+    fn play(
+        &mut self,
+        _: aoto_app::Play,
+        _: bool,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        self.audio(AudioAsk::Status, document)
+    }
 }
 
 impl FakeAudio {
@@ -333,6 +342,8 @@ impl FakeAudio {
             | AudioAsk::Meters
             | AudioAsk::Listen { .. }
             | AudioAsk::Quiet
+            | AudioAsk::Hush
+            | AudioAsk::Preview(_)
             | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn { .. }) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
                 if let MidiInputs::Only(ids) = inputs {
@@ -377,6 +388,7 @@ impl FakeAudio {
         }
         Ok(AudioReport {
             outcome: matches!(ask, AudioAsk::Set(_)).then_some(aoto_ipc::AudioOutcome::Applied),
+            audible: None,
             status: AudioStatus {
                 serial: 0,
                 state: AudioState::Stopped,
@@ -387,6 +399,7 @@ impl FakeAudio {
                 events: Vec::new(),
                 warnings: Vec::new(),
                 monitoring: aoto_ipc::Monitoring::default(),
+                preview: aoto_ipc::Preview::default(),
             },
             devices: matches!(ask, AudioAsk::Devices).then(Vec::new),
             inputs: None,
@@ -472,6 +485,9 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
         | Request::MonitorListen { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }
@@ -548,6 +564,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. }
         | Request::MidiSend { .. } => Expected::NOTHING,
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -603,6 +622,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }
         | Request::Batch { expected: slot, .. }
@@ -1693,7 +1715,7 @@ proptest! {
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
-                | Request::MonitorListen { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
+                | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
@@ -1717,6 +1739,7 @@ proptest! {
                     | Request::Meters
                     | Request::AudioSet { .. }
                     | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::MonitorListen { .. }
+                    | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
             if !is_audio {
@@ -1819,7 +1842,8 @@ proptest! {
                     }
                 }
                 // 聞くと頼んでも、文書にも、設定にも、ファイルにも残らない。
-                Request::MonitorListen { .. } => {
+                // 試し聞きも、文書にもファイルにも残らない (設定は、答えの状態にだけ出る)。
+                Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert_eq!(&audio_now, &audio_before);
@@ -2192,6 +2216,9 @@ impl Workspace {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::MonitorListen { .. }
+            | Request::SoundPlay { .. }
+            | Request::SoundStop
+            | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
             | Request::TakeStatus { .. }

@@ -11,6 +11,8 @@ export const LOCAL_OPS = [
   "extend_next",
   "extend_previous",
   "select_all",
+  "play",
+  "stop",
   "zoom_in",
   "zoom_out",
   "zoom_whole",
@@ -18,6 +20,6 @@ export const LOCAL_OPS = [
 
 /**
  * 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める、並んだものの隣か、1 ページ先・前を選ぶ (`extend` は、
- * そこまでを選ぶ)、すべて選ぶ、波形を拡大・縮小する・全体に戻す。
+ * そこまでを選ぶ)、すべて選ぶ、選んでいるものを鳴らす・止める、波形を拡大・縮小する・全体に戻す。
  */
 export type LocalOp = (typeof LOCAL_OPS)[number];
