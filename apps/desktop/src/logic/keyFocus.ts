@@ -116,6 +116,7 @@ export function fieldOf(path: readonly Seen[]): Field {
 
 const isArea = (name: string | null): name is Declarable =>
   name === "grid" ||
+  name === "song" ||
   name === "roll" ||
   name === "clip" ||
   name === "lane" ||

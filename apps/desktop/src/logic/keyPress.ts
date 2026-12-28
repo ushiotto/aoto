@@ -18,7 +18,8 @@ export { createNoteClipboard } from "./noteCopies";
 export type { Chord, Press } from "./chord";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "roll" | "clip" | "lane" | "warp" | "lfo" | "browser" | "chain" | "dialog";
+export type Area =
+  "global" | "grid" | "song" | "roll" | "clip" | "lane" | "warp" | "lfo" | "browser" | "chain" | "dialog";
 
 /** 開いているクリップの欄の中か。 */
 export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";
@@ -53,6 +54,7 @@ export interface KeyState extends Pick<Picked, "selected" | "lifted"> {
 export type UiOp =
   | { type: "preferences" }
   | { type: "shortcuts" }
+  | { type: "page"; song: boolean }
   | { type: "select"; slot: Slot }
   | { type: "lift"; lifted: Lifted }
   | { type: "local"; op: LocalOp }

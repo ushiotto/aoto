@@ -1,14 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type {
-  AudioReport,
-  AudioStatus,
-  Job,
-  PlayheadChange,
-  ProtectionChange,
-  RecordingChange,
-  Request,
-  View,
-} from "../types";
+import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside } from "./aside";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
@@ -17,8 +8,9 @@ import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
+export type { RecordingNotice } from "./recording";
 export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
-import { recordingAfter, type Heard } from "./recording";
+import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
@@ -96,9 +88,6 @@ export type AudioNotice =
   | { kind: "unheard"; error: string }
   | { kind: "listed"; listing: Listing }
   | { kind: "preferences"; open: boolean };
-
-/** 録音が進んだ・終わったという知らせと、読んだ結果の片づけ。 */
-export type RecordingNotice = { kind: "recording"; change: RecordingChange } | { kind: "put_away"; take: string };
 
 /** 一覧の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄。 */
 export interface ListNotice {
@@ -230,6 +219,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, moved: event.change, view: state.view && corrected(state.view, event.change) };
     case "selected":
     case "lifted":
+    case "song":
       return repicked(state, event);
     case "chain":
       return { ...state, ...pick(state, event), browser: event.host === null && state.browser };

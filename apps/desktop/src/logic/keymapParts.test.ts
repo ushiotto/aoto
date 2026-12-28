@@ -13,6 +13,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "undo",
     "redo",
     "slot_select",
+    "song_zoom_in",
+    "song_zoom_out",
     "note_nudge",
     "note_octave",
     "envelope_step",

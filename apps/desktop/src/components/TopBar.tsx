@@ -7,22 +7,27 @@ import type { View } from "../types";
 import type { Action } from "../logic/action";
 import { AddButton } from "./AddButton";
 import { OpButton } from "./OpButton";
+import { PageButtons } from "./PageButtons";
 
 interface Props {
   view: View;
   run: (action: Action) => void;
   runFile: (action: FileAction) => void;
+  /** 曲の画面を開いているかと、切り替え。 */
+  song: boolean;
+  showSong: (open: boolean) => void;
 }
 
 /**
- * 上の帯: テンポ、開いているファイル、新規・開く・保存、Undo/Redo、トラックとシーンの追加。
+ * 上の帯: 画面の切り替え、テンポ、開いているファイル、新規・開く・保存、Undo/Redo、トラックとシーンの追加。
  * ツールチップ (操作の名前とキー) は、キーの登録簿 (src/logic/keymap.ts) から作る。
  */
-export function TopBar({ view, run, runFile }: Props) {
+export function TopBar({ view, run, runFile, song, showSong }: Props) {
   const { project } = view;
   return (
     <header className="bar">
       <h1>aoto</h1>
+      <PageButtons song={song} show={showSong} />
       <div className="tempo">
         <OpButton
           operation="tempo_down"

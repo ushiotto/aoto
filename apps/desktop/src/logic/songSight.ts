@@ -1,0 +1,86 @@
+// 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
+import type { Project, TimeSignature, Track } from "../types";
+import { shareAt, type Sight } from "./window";
+
+/** いちばん拡大したときの、1 拍の幅 (px)。 */
+export const CLOSEST_BEAT = 200;
+/** 目盛りの線どうしの、いちばん狭い間 (px)。小節の番号が重ならない幅。 */
+export const NARROWEST = 48;
+/** 短い曲でも、これだけの小節は見せる。 */
+const FEWEST_BARS = 8;
+
+/** 行の高さ (px)。src/styles.css の --song-row-h と同じ。 */
+export const SONG_ROW = 28;
+
+/** 曲に配置を置けるトラックと、その番号 (1 始まり)。リターンとグループには、置けない。 */
+export const songTracks = ({ tracks }: Project): { track: Track; number: number }[] =>
+  tracks
+    .map((track, at) => ({ track, number: at + 1 }))
+    .filter(({ track: { role } }) => role === "track" || role === "audio");
+
+/** 1 小節の長さ (拍)。 */
+export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;
+
+/** 曲の全体 (拍): いちばんうしろの配置か、入っているループの終わりまでを、小節に切り上げたもの。 */
+export function songEnd({ tracks, transport: { loop, time_signature } }: Project): number {
+  const bar = barOf(time_signature);
+  let end = loop.enabled ? loop.end : 0;
+  // 配置は始まりの順で、重ならない: 終わりは、最後のものだけを見ればよい。
+  for (const { song } of tracks) end = Math.max(end, song?.placements?.at(-1)?.end ?? 0);
+  return Math.max(FEWEST_BARS, Math.ceil(end / bar)) * bar;
+}
+
+/** `seen` を、いまの曲の長さ `whole` に合わせる。null (動かしていない) なら、曲の全体。 */
+export function sightIn(seen: Sight | null, whole: number): Sight {
+  if (seen === null) return { start: 0, end: whole };
+  const width = Math.min(whole, seen.end - seen.start);
+  const start = Math.max(0, Math.min(whole - width, seen.start));
+  return start === seen.start && width === seen.end - seen.start ? seen : { start, end: start + width };
+}
+
+/** 目盛りの線 1 本。小節の頭なら、その番号 (1 始まり)。 */
+export interface Mark {
+  beat: number;
+  bar: number | null;
+  /** 番号を書く幅が、右の端までにあるか。 */
+  fits: boolean;
+}
+
+/** 線の間 (拍)。拡大すれば拍ごと、縮めれば 2・4・8… 小節ごと: 幅 `width` に、{@link NARROWEST} より狭くは並べない。 */
+export function markStep(seen: Sight, width: number, signature: TimeSignature): number {
+  const bar = barOf(signature);
+  const least = ((seen.end - seen.start) / Math.max(1, width)) * NARROWEST;
+  const unit = 4 / signature.denominator;
+  if (unit >= least) return unit;
+  return bar * 2 ** Math.max(0, Math.ceil(Math.log2(least / bar)));
+}
+
+/** 見えている目盛り。 */
+export function marksIn(seen: Sight, width: number, signature: TimeSignature): Mark[] {
+  if (width <= 0) return [];
+  const bar = barOf(signature);
+  const step = markStep(seen, width, signature);
+  const marks: Mark[] = [];
+  for (let at = Math.ceil(seen.start / step); ; at += 1) {
+    const beat = at * step;
+    const room = (1 - shareAt(seen, beat)) * width;
+    // 右の端の線は、枠と重なる。
+    if (room < 1) return marks;
+    marks.push({ beat, bar: Number.isInteger(beat / bar) ? beat / bar + 1 : null, fits: room >= NARROWEST });
+  }
+}
+
+/** 区間 `from` から `to` の、見えているところ (px)。まったく見えなければ null。 */
+export function spanIn(seen: Sight, width: number, from: number, to: number): { left: number; width: number } | null {
+  const [left, right] = [Math.max(0, shareAt(seen, from)), Math.min(1, shareAt(seen, to))];
+  return right > left ? { left: left * width, width: (right - left) * width } : null;
+}
+
+/** 再生位置の線の、左の端。見ている範囲の外なら、空。 */
+export function headLeft(seen: Sight, width: number, beats: number): string {
+  const share = shareAt(seen, beats);
+  return share < 0 || share > 1 ? "" : `${(share * width).toFixed(1)}px`;
+}
+
+/** 再生位置を、1 拍ごとの粗さで。 */
+export const roughBeat = (beats: number): string => beats.toFixed(0);

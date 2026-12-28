@@ -1,9 +1,10 @@
-import { useEffect, useEffectEvent, useMemo, useRef, type RefObject } from "react";
+import { useMemo, useRef, type RefObject } from "react";
 import { wheelChange } from "../logic/waveWheel";
 import { revealing, wholeOf, zoomed, type WaveWindow } from "../logic/waveWindow";
 import { useBound } from "./useBound";
 import { useFollowedChoice } from "./useFollowed";
 import { useKeyTarget } from "./useKeyTarget";
+import { useZoomGestures } from "./useZoomGestures";
 
 type Change = (seen: WaveWindow) => WaveWindow;
 
@@ -43,10 +44,6 @@ export interface WaveHand {
   target: ReturnType<typeof useKeyTarget>;
 }
 
-/** WebKit は、ピンチを、広げた倍率 (始めを 1 とする) の付いた知らせで届ける。 */
-const spreadOf = (e: Event): number => ("scale" in e && typeof e.scale === "number" && e.scale > 0 ? e.scale : 1);
-const xOf = (e: Event): number => ("clientX" in e && typeof e.clientX === "number" ? e.clientX : 0);
-
 /** 左右の余白 (両端のハンドルの場所) を除いた、波形の場所と幅。 */
 export function insideOf(element: Element): { left: number; width: number } {
   const { left, width } = element.getBoundingClientRect();
@@ -67,51 +64,16 @@ export function useWaveHand(
   chosen: number | null,
 ): WaveHand {
   const stage = useRef<HTMLDivElement>(null);
-  /** ピンチの途中なら、いまの倍率。 */
-  const spread = useRef<number | null>(null);
   const change = (next: Change) => {
     if (!frozen) move(next);
   };
-  const boxAt = (x: number) => {
-    const { left, width } = stage.current ? insideOf(stage.current) : { left: 0, width: 0 };
-    return { width, share: width > 0 ? Math.max(0, Math.min(1, (x - left) / width)) : 0.5 };
-  };
-  const turn = useEffectEvent((e: WheelEvent) => {
-    const { width, share } = boxAt(e.clientX);
-    const next = wheelChange(e, share, width);
-    if (next === null) return;
-    // 欄もページも、動かさず、拡大しない。
-    e.preventDefault();
-    // 1 回のピンチが、Ctrl を押したホイールとしても届くことがある。2 度は拡大しない。
-    if (e.ctrlKey && spread.current !== null) return;
-    change(next);
+  useZoomGestures<WaveWindow>({
+    stage,
+    inside: () => stage.current && insideOf(stage.current),
+    wheel: wheelChange,
+    zoom: (factor, share) => (now) => zoomed(now, factor, share),
+    change,
   });
-  const pinch = useEffectEvent((e: Event) => {
-    e.preventDefault();
-    const before = e.type === "gesturestart" ? 1 : (spread.current ?? spreadOf(e));
-    spread.current = spreadOf(e);
-    const { share } = boxAt(xOf(e));
-    change((now) => zoomed(now, before / spreadOf(e), share));
-  });
-  const settle = useEffectEvent(() => {
-    spread.current = null;
-  });
-  useEffect(() => {
-    const element = stage.current;
-    element?.addEventListener("wheel", turn, { passive: false });
-    element?.addEventListener("gesturestart", pinch);
-    element?.addEventListener("gesturechange", pinch);
-    // 指が波形の外で離れても、終わりを聞く。窓を離れると、終わりは届かないことがある。
-    window.addEventListener("gestureend", settle);
-    window.addEventListener("blur", settle);
-    return () => {
-      element?.removeEventListener("wheel", turn);
-      element?.removeEventListener("gesturestart", pinch);
-      element?.removeEventListener("gesturechange", pinch);
-      window.removeEventListener("gestureend", settle);
-      window.removeEventListener("blur", settle);
-    };
-  }, []);
   const zoomIn = () => {
     change((now) => zoomed(now, 0.5, 0.5));
   };

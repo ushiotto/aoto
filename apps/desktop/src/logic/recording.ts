@@ -5,6 +5,9 @@ import type { Recording, RecordingChange, RecordState, View } from "../types";
 import type { StopRequest } from "./request";
 import { compareSeen } from "./viewOrder";
 
+/** 録音が進んだ・終わったという知らせと、読んだ結果の片づけ。 */
+export type RecordingNotice = { kind: "recording"; change: RecordingChange } | { kind: "put_away"; take: string };
+
 /** ある時点の録音の状態: 表示か、アプリからの知らせに入っている。 */
 export type Heard = Pick<View, keyof RecordingChange>;
 
