@@ -5,12 +5,19 @@ import type { Action } from "../logic/action";
 import type { View } from "../types";
 import type { KeepScroll } from "./useKeptScroll";
 import { useEvenWindow } from "./useRowWindow";
-import { useSongKeys } from "./useSongKeys";
+import { useSongKeys, type Choosing } from "./useSongKeys";
 import { useSongRuler } from "./useSongRuler";
 import { useSongHand, type HeldSight } from "./useSongHand";
 
 /** 曲の画面に描くもの: 見えている行と、見ている範囲。 */
-export function useSongWindow(view: View, sight: HeldSight, keep: KeepScroll, run: (action: Action) => void) {
+export interface SongDesk extends Choosing {
+  view: View;
+  sight: HeldSight;
+  keep: KeepScroll;
+  run: (action: Action) => void;
+}
+
+export function useSongWindow({ view, sight, keep, run, ...choice }: SongDesk) {
   const { project } = view;
   const tracks = songTracks(project);
   const { box, rows } = useEvenWindow<HTMLDivElement>(tracks.length, SONG_ROW);
@@ -21,7 +28,7 @@ export function useSongWindow(view: View, sight: HeldSight, keep: KeepScroll, ru
     box,
     hand,
     ruler: useSongRuler(project.transport, hand, run),
-    target: useSongKeys(view, hand, run),
+    ...useSongKeys(view, choice, hand, ref, run),
     rows,
     shown: tracks.slice(rows.from, rows.to).map(({ track }) => ({
       track,

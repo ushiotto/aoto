@@ -3685,8 +3685,21 @@ body.mapping [data-map],
   background: var(--panel2);
 }
 
+.song-cell {
+  position: relative;
+  min-width: 0;
+}
+
 .song-lane {
   padding: 4px 0;
+}
+
+/* 選んでいる配置。離れている行の破線の上でも、見分けが付く。 */
+.song-chosen {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  border: 2px solid var(--accent);
+  pointer-events: none;
 }
 
 .song-lane.dim {

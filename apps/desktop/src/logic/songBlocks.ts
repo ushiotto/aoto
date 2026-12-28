@@ -30,7 +30,7 @@ export interface RowDrawing {
 }
 
 /** 終わりが `beat` よりうしろの、はじめの配置の番号。 */
-function firstAfter(song: readonly PlacementSummary[], beat: number): number {
+export function firstAfter(song: readonly PlacementSummary[], beat: number): number {
   let [low, high] = [0, song.length];
   while (low < high) {
     const middle = Math.floor((low + high) / 2);

@@ -93,8 +93,8 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › EnvelopePick | combobox | `エンベロープ` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
@@ -268,6 +268,7 @@
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
