@@ -49,6 +49,7 @@ binary_id(aoto-ipc::server) | binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::
 | (package(aoto-ipc) & kind(lib) & test(deadline))
 | (binary_id(aoto-file::routing) & test(at_once))
 | (binary_id(aoto-file::song) & test(quickly))
+| (binary_id(aoto-file::racks) & test(quickly))
 | (binary_id(aoto-file::durable) & test(sounds_safety))
 | binary_id(aoto-file::sounds_size)
 | binary_id(aoto-harness::plan_exchange) | binary_id(aoto-harness::hung_read) | binary_id(aoto-harness::hung_scan)

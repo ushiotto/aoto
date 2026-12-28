@@ -94,7 +94,7 @@ pub use project::{
     MAX_TRACKS, MIN_BPM,
 };
 pub use racks::{
-    check_racks, Rack, RackChain, RackError, MAX_CHAINS_PER_RACK, MAX_CHAIN_NAME_BYTES,
+    check_racks, rack_with, Rack, RackChain, RackError, MAX_CHAINS_PER_RACK, MAX_CHAIN_NAME_BYTES,
     MAX_RACKS_PER_HOST,
 };
 pub use routing::{

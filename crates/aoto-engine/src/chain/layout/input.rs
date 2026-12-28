@@ -11,7 +11,7 @@ use aoto_core::{ChainPart, Device, DeviceId, Project};
 use super::super::MAX_EFFECTS;
 use super::{LanePlan, LayoutPlan, RackPlan};
 
-/// プロジェクトの、ラックの道 1 本。まだ、プロジェクトにはない (#40)。
+/// プロジェクトの、ラックの道 1 本 (`aoto_core::RackChain`)。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LaneInput {
     /// 入っているデバイス (チェーンの順)。
@@ -20,7 +20,7 @@ pub(crate) struct LaneInput {
     pub(crate) muted: bool,
 }
 
-/// プロジェクトの、ラック 1 つ。
+/// プロジェクトの、ラック 1 つ (`aoto_core::Rack`)。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RackInput {
     pub(crate) lanes: Vec<LaneInput>,
@@ -112,7 +112,7 @@ pub(crate) struct Layouts {
 }
 
 impl Layouts {
-    /// `project` のもの。プロジェクトには、まだラックがないので、どれも 1 列 (#40)。確保する (制御側で呼ぶ)。
+    /// `project` のもの。プロジェクトの表 (`Track::racks`) は、まだ読まない (#40): ラックを作るコマンドはなく、どれも 1 列で鳴らす。確保する (制御側で呼ぶ)。
     pub(crate) fn of(project: &Project) -> Self {
         let tracks = project.tracks.iter();
         Self {
@@ -132,9 +132,46 @@ impl Layouts {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Command, DeviceKind, Session};
+    use aoto_core::strategies::{rack_turn, RackSeed};
+    use aoto_core::{Command, DeviceKind, Rack, Session};
+    use proptest::prelude::*;
+    use serde_json::{json, Value};
 
     use super::*;
+
+    /// プロジェクトのラックを、エンジンの入力の形にする。
+    fn input(rack: &Rack) -> RackInput {
+        let lanes = rack.chains.iter().map(|own| LaneInput {
+            devices: own.devices.clone(),
+            gain_db: own.gain_db,
+            muted: own.muted,
+        });
+        RackInput {
+            lanes: lanes.collect(),
+        }
+    }
+
+    proptest! {
+        /// 見張り: プロジェクトの検査が認めたラックを、エンジンは 1 つも外さない。どちらかの決まりだけが変わると、落ちる。
+        #[test]
+        fn every_rack_that_a_project_can_hold_has_a_place(
+            turns in prop::collection::vec(rack_turn(), 1..40),
+        ) {
+            let mut session = Session::demo();
+            RackSeed::of(0, 0, &[1, 0, 2]).place(&mut session).expect("a rack");
+            for turn in &turns {
+                let _ = turn.take(&mut session);
+                let project = session.project();
+                prop_assert!(project.validate().is_ok());
+                for ((_, devices), (_, racks)) in project.chains().zip(project.racks()) {
+                    let racks: Vec<RackInput> = racks.iter().map(input).collect();
+                    let (plan, refused) = LayoutPlan::fitting(devices, &racks);
+                    prop_assert_eq!(refused, 0, "{:?}", racks);
+                    prop_assert_eq!(plan.racks.len(), racks.len());
+                }
+            }
+        }
+    }
 
     /// アルペジエーター、音源、エフェクト 4 つ (はじめの並び)、いちばん後ろに鍵つきのコンプレッサー。
     fn chain() -> Vec<Device> {
@@ -194,6 +231,50 @@ mod tests {
             },
         ];
         assert_eq!(plan, LayoutPlan::new(wanted.to_vec()));
+    }
+
+    /// 見張りのもう半分: 小さい表を、合わないものも含めてすべて作る。プロジェクトの検査が認めるなら、エンジンも外さない。
+    /// コマンドの列だけでは、検査がゆるんでも、合わない表は現れない。
+    #[test]
+    fn whatever_the_project_check_accepts_has_a_place() {
+        let devices = chain();
+        let stranger = Session::demo().project().tracks[1].devices[0].id;
+        let mut ids: Vec<DeviceId> = devices.iter().map(|own| own.id).collect();
+        assert!(!ids.contains(&stranger));
+        ids.push(stranger);
+        let mut members = vec![Vec::new()];
+        let mut longest = members.clone();
+        for _ in 0..3 {
+            let longer = longest.iter().flat_map(|own: &Vec<DeviceId>| {
+                let more = |id: &DeviceId| own.iter().copied().chain([*id]).collect();
+                ids.iter().map(more)
+            });
+            longest = longer.collect::<Vec<Vec<DeviceId>>>();
+            members.extend(longest.iter().cloned());
+        }
+        // ID は、この検査の中では見ない。
+        let table = |lanes: &[&[DeviceId]]| -> Rack {
+            let lane = |own: &&[DeviceId]| json!({ "id": 1, "name": "", "gain_db": 0.0, "muted": false, "devices": own });
+            let chains: Vec<Value> = lanes.iter().map(lane).collect();
+            serde_json::from_value(json!({ "id": 1, "chains": chains })).expect("a rack")
+        };
+        let first = table(&[&ids[3..4]]);
+        let mut accepted = 0;
+        for own in &members {
+            for split in 0..=own.len() {
+                let rack = table(&[&own[..split], &own[split..]]);
+                for racks in [vec![rack.clone()], vec![first.clone(), rack.clone()]] {
+                    if aoto_core::check_racks(&devices, &racks).is_err() {
+                        continue;
+                    }
+                    accepted += 1;
+                    let racks: Vec<RackInput> = racks.iter().map(input).collect();
+                    let (_, refused) = LayoutPlan::fitting(&devices, &racks);
+                    assert_eq!(refused, 0, "{racks:?}");
+                }
+            }
+        }
+        assert!(accepted > 20, "{accepted}");
     }
 
     /// 合わないラックだけが外れ、合うものは残る。

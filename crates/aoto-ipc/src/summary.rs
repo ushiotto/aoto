@@ -12,7 +12,7 @@ use std::sync::Arc;
 use aoto_core::{
     Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
     Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Placement, Project,
-    Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
+    Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
 };
 use serde::Serialize;
 
@@ -89,6 +89,9 @@ pub struct TrackSummary {
     pub output: Option<TrackId>,
     pub sends: Vec<TrackSend>,
     pub devices: Vec<Device>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
+    pub racks: Vec<Rack>,
     pub strip: Strip,
     pub clips: Vec<Option<ClipSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -211,6 +214,7 @@ impl TrackSummary {
             output,
             sends,
             devices,
+            racks,
             strip,
             clips,
             lfos,
@@ -223,6 +227,7 @@ impl TrackSummary {
             output: *output,
             sends: sends.clone(),
             devices: devices.clone(),
+            racks: racks.clone(),
             strip: *strip,
             clips: clips
                 .iter()

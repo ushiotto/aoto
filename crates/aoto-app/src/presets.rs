@@ -9,14 +9,16 @@
 //! 位置・数の上限・役割の決まりはどれもそのまま効き、1 つでも通らなければ何も変わらず、Undo 1 回で ID まで戻る。
 //! 抜けたデバイスを指していた MIDI の割り当ては `device_remove` が一緒に外し、Undo が一緒に戻す。
 //! 抜けたデバイスを指していた LFO の先も同じ。チェーンごと当てるときは、それで先のなくなった LFO も消し、プリセットの LFO を足す。
+//! ラックは、まだプリセットに入らない (#40): ラックのあるチェーンは、チェーンごとは保存も置き換えもせず、中のデバイスは置き換えない。
+//! 黙って並列を 1 列にするより、断る。
 //! 音源は抜き挿しできない (トラックにいつも 1 つある) ので、設定だけを変える。だから、音源への割り当ては残る。
 
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetId, AssetSource, Automated, ChainError, ChainPart, Command, CommandError, Device,
-    DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef, Instrument, Lfo, LfoRef,
-    ParamId, ParamValue, Project, Track, TrackId, TrackRef, TrackRole,
+    rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, Command, CommandError,
+    Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef, Instrument, Lfo,
+    LfoRef, ParamId, ParamValue, Project, Rack, RackError, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -398,6 +400,23 @@ pub(crate) fn chain(
     Ok((Host::Track(found.id), &found.devices))
 }
 
+/// 持ち主 `host` のラック。
+fn racks(project: &Project, host: Host<TrackId>) -> &[Rack] {
+    let Host::Track(id) = host else {
+        return &project.master.racks;
+    };
+    let found = project.tracks.iter().find(|own| own.id == id);
+    found.map_or(&[], |own| &own.racks)
+}
+
+/// `host` のチェーンごとの、保存と置き換えを断るか。
+fn check_rackless(project: &Project, host: Host<TrackId>) -> Result<(), CommandError> {
+    let rack = racks(project, host).first();
+    rack.map_or(Ok(()), |own| {
+        Err(RackError::InChainPreset { rack: own.id }.into())
+    })
+}
+
 fn device_in(
     host: HostRef,
     devices: &[Device],
@@ -434,6 +453,7 @@ pub(crate) fn snapshot(
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
     }
+    check_rackless(project, owner)?;
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
     let kept: usize = carried.iter().map(|lfo| lfo.targets.len()).sum();
@@ -542,6 +562,7 @@ pub(crate) fn edits(
             if spot.position.is_some() {
                 return Err(Misfit::WholeChain);
             }
+            check_rackless(project, spot.host).map_err(Misfit::Refused)?;
             for (index, own) in devices.iter().enumerate() {
                 if Some(index) != instrument {
                     edits.push(remove(host, own.id));
@@ -577,6 +598,13 @@ pub(crate) fn edits(
                 (Some(_), Some(_)) => return Err(Misfit::TwoPlaces),
                 (Some(position), None) => position,
                 (None, Some(id)) => {
+                    if let Some((rack, _)) = rack_with(racks(project, spot.host), id) {
+                        let error = RackError::Replaced {
+                            rack: rack.id,
+                            device: id,
+                        };
+                        return Err(Misfit::Refused(error.into()));
+                    }
                     edits.push(remove(host, id));
                     let at = devices.iter().position(|own| own.id == id);
                     at.map_or(0, |index| index + 1)

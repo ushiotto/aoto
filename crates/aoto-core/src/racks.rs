@@ -17,15 +17,23 @@
 //! 6. 持ち主に [`MAX_RACKS_PER_HOST`] 個、ラックに [`MAX_CHAINS_PER_RACK`] 本、チェーンの名前は [`MAX_CHAIN_NAME_BYTES`] バイトまで。
 //!
 //! 1 から 4 に合わない表が来ると、エンジンはそのラックを 1 列で鳴らす。5 と 6 は、エンジンは見ない。
+//!
+//! # デバイスのコマンドと
+//!
+//! 並びを変えるコマンドは、表も同じ段で合わせる: 抜いたデバイスは表からも出て、最後の 1 つならラックも消える ([`without`])。チェーンの中の
+//! 移動は、表の順も変える ([`moved`])。挿したもの・外から動かしたものは、いつもラックの外に入る ([`check_outside`])。ラックを出入りする
+//! 移動と、中のデバイスに鍵を付けることは、断る。
+//!
+//! 並びの変更と表の変更は、履歴では別の変更なので、段の途中では食い違う。[`check_racks`] は、段の終わりにだけ見る。
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::devices::{ChainPart, Device};
-use crate::ids::{DeviceId, RackChainId, RackId};
+use crate::ids::{DeviceId, Host, RackChainId, RackId};
 use crate::mixer::MixParam;
-use crate::project::SameBits;
+use crate::project::{Project, SameBits};
 
 /// チェーンの持ち主 1 つに置けるラックの数の上限。
 ///
@@ -89,7 +97,7 @@ impl Rack {
 /// ラックの表が、決まりに合わない理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RackError {
-    #[error("device {device} is in rack {rack}, where a compressor listens only to its own input: a device in a rack has no key")]
+    #[error("device {device} is in rack {rack}, and a device in a rack cannot have a key: put the compressor outside the rack to give it one")]
     Keyed { rack: RackId, device: DeviceId },
     #[error("device {device} is in rack {rack}, but only an effect can be in a rack, not an instrument or a note device")]
     NotAnEffect { rack: RackId, device: DeviceId },
@@ -111,6 +119,28 @@ pub enum RackError {
     TooManyChains { rack: RackId },
     #[error("the name of rack chain {chain} is too long: it can be at most {MAX_CHAIN_NAME_BYTES} bytes")]
     LongName { chain: RackChainId },
+    /// 挿す・動かす先が、ラックの中。`before` と `after` は、いちばん近い外の位置。
+    #[error("position {position} is inside rack {rack}, and devices go next to a rack, not into it: use position {before} or {after}")]
+    Inside {
+        rack: RackId,
+        position: usize,
+        before: usize,
+        after: usize,
+    },
+    /// ラックの中のデバイスを、自分のチェーンの外へ動かす。`first` から `last` までが、いるチェーン。
+    #[error("device {device} is in a chain of rack {rack} and moves only within it, from position {first} to {last}: to have it elsewhere, remove it and insert it there")]
+    Leaves {
+        rack: RackId,
+        device: DeviceId,
+        first: usize,
+        last: usize,
+    },
+    /// ラックのあるチェーンを、プリセットに保存するか、プリセットで置き換える。
+    #[error("this device chain has rack {rack}, and a chain preset cannot hold or replace a rack yet: remove the devices of the rack first, or save and load its devices one by one")]
+    InChainPreset { rack: RackId },
+    /// ラックの中のデバイスを、プリセットで置き換える。
+    #[error("device {device} is in rack {rack}, and a preset cannot take the place of a device in a rack yet: load it at a position outside the rack")]
+    Replaced { rack: RackId, device: DeviceId },
 }
 
 /// チェーン `devices` の横の表 `racks` が、決まり (モジュールの先頭) どおりか。**決まりを書くのは、ここだけ。**
@@ -170,6 +200,102 @@ fn check_chains(rack: &Rack) -> Result<(), RackError> {
         }
     }
     Ok(())
+}
+
+/// `device` のいるラックと、その中のチェーン。
+#[must_use]
+pub fn rack_with(racks: &[Rack], device: DeviceId) -> Option<(&Rack, &RackChain)> {
+    racks.iter().find_map(|rack| {
+        let mut chains = rack.chains.iter();
+        let chain = chains.find(|own| own.devices.contains(&device))?;
+        Some((rack, chain))
+    })
+}
+
+/// `device` を抜いたあとの表。デバイスのいなくなったラックは消え、空になっただけのチェーンは残る。
+pub(crate) fn without(racks: &[Rack], device: DeviceId) -> Vec<Rack> {
+    let mut left = racks.to_vec();
+    for chain in left.iter_mut().flat_map(|rack| &mut rack.chains) {
+        chain.devices.retain(|own| *own != device);
+    }
+    left.retain(|rack| rack.devices().next().is_some());
+    left
+}
+
+/// ラックの外のデバイスを、位置 `position` (1 始まり) に入れてよいか。`devices` は、入れるデバイスを除いた並び。
+///
+/// # Errors
+///
+/// 両隣が、同じラックのとき。
+pub(crate) fn check_outside(
+    devices: &[Device],
+    racks: &[Rack],
+    position: usize,
+) -> Result<(), RackError> {
+    let rack_at = |position: usize| {
+        let own = position.checked_sub(1).and_then(|at| devices.get(at))?;
+        rack_with(racks, own.id).map(|(rack, _)| rack)
+    };
+    let left = position.checked_sub(1).and_then(rack_at);
+    let Some(rack) = left.filter(|left| rack_at(position).is_some_and(|own| own.id == left.id))
+    else {
+        return Ok(());
+    };
+    let first = rack.devices().next();
+    let first = devices.iter().position(|own| Some(own.id) == first);
+    let before = first.map_or(position, |first| first + 1);
+    Err(RackError::Inside {
+        rack: rack.id,
+        position,
+        before,
+        after: before + rack.devices().count(),
+    })
+}
+
+/// `device` を位置 `to` (1 始まり) へ動かしたあとの表。ラックの外のデバイスなら `None`。
+///
+/// # Errors
+///
+/// `device` のいるチェーンの外へ動かすとき。
+pub(crate) fn moved(
+    devices: &[Device],
+    racks: &[Rack],
+    device: DeviceId,
+    to: usize,
+) -> Result<Option<Vec<Rack>>, RackError> {
+    let Some((rack, chain)) = rack_with(racks, device) else {
+        return Ok(None);
+    };
+    let first = chain.devices.first();
+    let first = devices.iter().position(|own| Some(&own.id) == first);
+    let first = first.map_or(to, |first| first + 1);
+    let last = first + chain.devices.len() - 1;
+    if !(first..=last).contains(&to) {
+        return Err(RackError::Leaves {
+            rack: rack.id,
+            device,
+            first,
+            last,
+        });
+    }
+    let mut order = chain.devices.clone();
+    order.retain(|own| *own != device);
+    order.insert(to - first, device);
+    let mut after = racks.to_vec();
+    let mut chains = after.iter_mut().flat_map(|rack| &mut rack.chains);
+    if let Some(own) = chains.find(|own| own.id == chain.id) {
+        own.devices = order;
+    }
+    Ok(Some(after))
+}
+
+impl Project {
+    /// すべてのラックの表と、その持ち主 ([`Project::chains`] と同じ順)。
+    pub fn racks(&self) -> impl Iterator<Item = (Host<usize>, &[Rack])> {
+        let tracks = (1..).zip(&self.tracks);
+        let tracks = tracks.map(|(track, own)| (Host::Track(track), own.racks.as_slice()));
+        tracks.chain([(Host::Master, self.master.racks.as_slice())])
+    }
 }
 
 #[cfg(test)]
