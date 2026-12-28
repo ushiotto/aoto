@@ -740,8 +740,9 @@ fn a_press_taken_before_the_newest_one_never_begins() {
     let old = rig.errand().expect("an errand");
     rig.play(&sound);
     preview_through(&rig.state.audio, old);
-    assert_eq!(rig.sound_now().state, PreviewState::Reading);
     assert!(rig.pump(BLOCK).iter().all(|value| *value == 0.0));
+    rig.tick(50);
+    assert_eq!(rig.sound_now().state, PreviewState::Reading);
     rig.read();
     assert!(rig.pump(BLOCK)[400] > 0.1);
 }
@@ -767,10 +768,11 @@ fn waiting_at_a_full_queue_loses_no_frame() {
     rig.play(&sound);
     let mut heard = Vec::new();
     while heard.len() < 150_000 {
-        // 音はだんだん大きくなるので、どこまで読んだかはピークで分かる。鳴らすところより先を読んでから、鳴らす。
-        let ahead = parts[(heard.len() / 10 + 2_000).min(parts.len() - 1)].1;
+        // 音はだんだん大きくなるので、どこまで読んだかはピークで分かる。列 (2 秒) がほぼいっぱいになってから、鳴らす。
+        let ahead = parts[(heard.len() / 10 + 9_500).min(parts.len() - 1)].1;
         let ahead = 20.0 * ahead.log10() - 0.001;
         rig.wait(|rig| rig.sound_now().peak_db.is_some_and(|peak| peak >= ahead));
+        std::thread::sleep(4 * REST);
         heard.extend(rig.pump(4_800));
     }
     assert_eq!(rig.sound_now().gaps, 0);
