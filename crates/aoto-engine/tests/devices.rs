@@ -577,6 +577,74 @@ fn chain_edit() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// 段ごとに、そのまま 1 ブロックで鳴らしたのと、`cuts` で切って鳴らしたのを比べる。
+///
+/// 片方は、アプリと同じに、続けて作った計画 (長い履歴の置き場は、デバイスに 1 つ)。もう片方は、毎回べつの置き場。
+fn sounds_the_same_when_cut(
+    steps: &[(Command, usize)],
+    cuts: &[usize],
+) -> Result<(), TestCaseError> {
+    // EQ (2 番め) とサチュレーター (3 番め)、ディレイとリバーブも、最初から鳴っている。
+    let insert = |position, kind| Command::DeviceInsert {
+        track: 1.into(),
+        position,
+        kind,
+    };
+    let mut session = with_added(
+        &playing(),
+        &[
+            insert(4, DeviceKind::Delay),
+            set(4, ParamId::DelaySync, DelaySync::Free),
+            set(4, ParamId::DelayTimeMs, 3.0),
+            insert(5, DeviceKind::Reverb),
+            set(5, ParamId::ReverbSize, 0.0),
+        ],
+    );
+    let mut planner = Planner::new(RATE);
+    let mut whole = Engine::new(RATE);
+    let mut pieces = Engine::new(RATE);
+    for (command, frames) in steps {
+        let _ = session.dispatch(command);
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        let plan = plan.expect("room");
+        // 1 つの計画の置き場を受け取れるのは、1 つのエンジンだけ。
+        let same = plan.clone();
+        let mut expected = vec![0.0f32; frames * 2];
+        whole.render(&plan, &mut expected);
+
+        let mut actual = Vec::with_capacity(expected.len());
+        let mut cut = cuts.iter().cycle();
+        while actual.len() < expected.len() {
+            let left = (expected.len() - actual.len()) / 2;
+            let size = left.min(*cut.next().expect("cycle"));
+            let mut block = vec![0.0f32; size * 2];
+            pieces.render(&same, &mut block);
+            actual.extend(block);
+        }
+        prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
+        prop_assert!(actual.iter().all(|sample| sample.is_finite()));
+    }
+    Ok(())
+}
+
+/// 余韻のあいだの編集。前のほうのデバイスから順に休んでいくところで、並びを変える。
+fn tail_edit() -> impl Strategy<Value = Command> {
+    let device = 2usize..11;
+    prop_oneof![
+        6 => (device.clone(), device.clone()).prop_map(|(device, position)| Command::DeviceMove {
+            track: 1.into(),
+            device: device.into(),
+            position,
+        }),
+        2 => (device, any::<bool>()).prop_map(|(device, bypassed)| Command::DeviceSetBypass {
+            track: 1.into(),
+            device: device.into(),
+            bypassed,
+        }),
+        1 => Just(Command::Undo),
+    ]
+}
+
 proptest! {
     /// チェーンを編集しながら鳴らした音は、ブロックをどう切っても同じ
     /// (パラメータが向かっている途中に切れ目が来ても、デバイスが出入りしても、曲を止めて始めても、頭出しやループで折り返しても)。
@@ -585,40 +653,60 @@ proptest! {
         steps in prop::collection::vec((chain_edit(), 1usize..900), 1..24),
         cuts in prop::collection::vec(1usize..300, 1..8),
     ) {
-        // EQ (2 番め) とサチュレーター (3 番め)、ディレイとリバーブも、最初から鳴っている。
-        let insert = |position, kind| Command::DeviceInsert { track: 1.into(), position, kind };
-        let mut session = with_added(&playing(), &[
-            insert(4, DeviceKind::Delay),
-            set(4, ParamId::DelaySync, DelaySync::Free),
-            set(4, ParamId::DelayTimeMs, 3.0),
-            insert(5, DeviceKind::Reverb),
-            set(5, ParamId::ReverbSize, 0.0),
-        ]);
-        // 片方は、アプリと同じに、続けて作った計画 (長い履歴の置き場は、デバイスに 1 つ)。もう片方は、毎回べつの置き場。
-        let mut planner = Planner::new(RATE);
-        let mut whole = Engine::new(RATE);
-        let mut pieces = Engine::new(RATE);
-        for (command, frames) in steps {
-            let _ = session.dispatch(&command);
-            let plan = planner.plan(Generation::FIRST, session.project(), session.runtime()).expect("room");
-            // 1 つの計画の置き場を受け取れるのは、1 つのエンジンだけ。
-            let same = plan.clone();
-            let mut expected = vec![0.0f32; frames * 2];
-            whole.render(&plan, &mut expected);
-
-            let mut actual = Vec::with_capacity(expected.len());
-            let mut cut = cuts.iter().cycle();
-            while actual.len() < expected.len() {
-                let left = (expected.len() - actual.len()) / 2;
-                let size = left.min(*cut.next().expect("cycle"));
-                let mut block = vec![0.0f32; size * 2];
-                pieces.render(&same, &mut block);
-                actual.extend(block);
-            }
-            prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
-            prop_assert!(actual.iter().all(|sample| sample.is_finite()));
-        }
+        sounds_the_same_when_cut(&steps, &cuts)?;
     }
+
+    /// 止めたあとの、余韻が消えきるまでの編集でも。鳴り終わる間際は、いつ休んだかの違いが、音の違いになる。
+    #[test]
+    fn edits_during_a_tail_sound_the_same_however_the_blocks_are_cut(
+        (played, position) in (1usize..1_500, 2usize..5),
+        steps in prop::collection::vec((tail_edit(), 1usize..1_500), 6..18),
+        cuts in prop::collection::vec(1usize..300, 1..8),
+    ) {
+        let kind = DeviceKind::Chorus;
+        let first = [
+            (Command::TransportStart, played),
+            (Command::TrackStopNow { track: 1.into() }, 1),
+            (Command::DeviceInsert { track: 1.into(), position, kind }, 1),
+        ];
+        let steps: Vec<_> = first.into_iter().chain(steps).collect();
+        sounds_the_same_when_cut(&steps, &cuts)?;
+    }
+}
+
+/// 余韻の途中で休んだコーラスを動かしても、起こさない (#264): 前の並びで休んでいるものは、つなぐ音をもう書かない。
+#[test]
+fn a_device_asleep_in_a_tail_sleeps_on_when_it_is_moved() {
+    let track = || 1.into();
+    let steps = [
+        (Command::TransportStart, 864),
+        (Command::TrackStopNow { track: 1.into() }, 1),
+        (
+            Command::DeviceInsert {
+                track: track(),
+                position: 3,
+                kind: DeviceKind::Chorus,
+            },
+            2_007,
+        ),
+        (
+            Command::DeviceSetBypass {
+                track: track(),
+                device: 6.into(),
+                bypassed: true,
+            },
+            6_092,
+        ),
+        (
+            Command::DeviceMove {
+                track: track(),
+                device: 7.into(),
+                position: 2,
+            },
+            4_000,
+        ),
+    ];
+    sounds_the_same_when_cut(&steps, &[1]).expect("the same bits");
 }
 
 /// 音源のすぐあとに、EQ (2 番め) とサチュレーター (3 番め) を挿したもの。どちらも、はっきり音を変える。
