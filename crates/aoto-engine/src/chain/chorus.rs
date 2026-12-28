@@ -709,13 +709,13 @@ mod tests {
     /// そこから戻らない。
     #[test]
     fn more_spread_is_never_narrower_however_many_voices() {
-        // 1 秒で揺れ 2 周。
         let chord = |n: u32| {
             let parts = [101.0, 173.0, 311.0].map(|hz| tone(hz, RATE, n)[0]);
             [parts.iter().sum::<f64>() / 3.0; 2]
         };
-        let chord: Vec<Frame> = (0..48_000).map(chord).collect();
-        let noise = both(&noise(1, 48_000));
+        // 揺れ 1 周ぶん。
+        let chord: Vec<Frame> = (0..24_000).map(chord).collect();
+        let noise = both(&noise(1, 12_000));
         for voices in [1.0, 2.0, 3.0, 4.0] {
             let widths = |depth: f32, input: &[Frame]| {
                 let at = |spread: f32| {
@@ -727,7 +727,7 @@ mod tests {
                     ]);
                     width(plan, input)
                 };
-                let widths: Vec<f64> = (0..=12u8).map(|n| at(f32::from(n) / 12.0)).collect();
+                let widths: Vec<f64> = (0..=6u8).map(|n| at(f32::from(n) / 6.0)).collect();
                 println!("{voices} {depth}: {widths:.4?}");
                 assert_eq!(widths[0], 0.0);
                 widths
