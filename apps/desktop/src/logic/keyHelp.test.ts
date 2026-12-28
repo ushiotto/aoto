@@ -76,3 +76,12 @@ test("the Markdown table has a row per operation and marks what is missing with 
     "| 音声の設定を開く・閉じる | ⌘, | どこでも | — |",
   );
 });
+
+/** GitHub の表のマスの数: 逃がしていない `|` の数で決まる (`\`` の中のものも、マスを終わらせる)。 */
+const cellsOf = (line: string) => line.split(/(?<!\\)\|/u).length;
+
+test("every row has the cells of the head, also where a command has a bar in it", () => {
+  const [head = "", ...rows] = shortcutMarkdown().split("\n");
+  expect(rows.filter((row) => cellsOf(row) !== cellsOf(head))).toEqual([]);
+  expect(shortcutMarkdown()).toContain("[--replaces <DEVICE> \\| --chain <RACK.CHAIN>]");
+});

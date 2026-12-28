@@ -109,10 +109,11 @@ const MARKDOWN_HEAD = [
   "| --- | --- | --- | --- |",
 ];
 
-/** docs/shortcuts.md の表 (Markdown)。手で書かない: この表から作り、テストが比べる (src/test/shortcutsDoc.test.ts)。 */
+/** 表の 1 マス。`|` は、`\`` の中でもマスを終わらせるので、どこでも逃がす。 */
 const cell = (text: string) => (text === "" ? "—" : text.replaceAll("|", "\\|"));
-const code = (text: string) => (text === "" ? "—" : `\`${text}\``);
+const code = (text: string) => (text === "" ? "—" : `\`${cell(text)}\``);
 
+/** docs/shortcuts.md の表 (Markdown)。手で書かない: この表から作り、テストが比べる (src/test/shortcutsDoc.test.ts)。 */
 export function shortcutMarkdown(operations: readonly Operation[] = OPERATIONS): string {
   const rows = shortcutRows(operations).map(
     (row) => `| ${cell(row.label)} | ${cell(row.keys)} | ${cell(row.where)} | ${code(row.cli)} |`,

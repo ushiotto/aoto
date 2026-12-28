@@ -93,7 +93,7 @@
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
 | 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |
-| 入力の音を、スピーカーで聞き始める・やめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live monitor-listen <true|false> [--turn N]` |
+| 入力の音を、スピーカーで聞き始める・やめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live monitor-listen <true\|false> [--turn N]` |
 | 録ったテイクの一覧を読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-list` |
 | テイクを、選んだ空のスロットに入れる | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-recover <TAKE> <TRACK> <SCENE>` |
 | テイクを捨てる (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-discard <TAKE>` |
@@ -103,7 +103,7 @@
 | パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
 | パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
 | チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
-| プリセットを、チェーンかデバイスに当てる・ラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE> | --chain <RACK.CHAIN>] <NAME> <TRACK>` |
+| プリセットを、チェーンかデバイスに当てる・ラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE> \| --chain <RACK.CHAIN>] <NAME> <TRACK>` |
 | いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-save [--device <DEVICE>] [--overwrite <SEEN>] <NAME> <TRACK>` |
 | プリセットの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-rename --seen <SEEN> <FROM> <TO>` |
 | プリセットを消す (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-delete --seen <SEEN> <NAME>` |
@@ -147,7 +147,7 @@
 | LFO の先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
 | LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 取り込む前の音を鳴らす大きさを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --level=<DB>` |
-| 選んだら鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --on-choosing=<true|false>` |
+| 選んだら鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --on-choosing=<true\|false>` |
 | 見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN> / aoto --live sound-play <PATH> --seen <SEEN> / aoto --live sound-stop` |
 | 選んだ音の波形を、もう 1 度読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
 | 見つけた音を、名前の出ている行き先へ取り込む (音を探す欄で音を選び、Tab でボタンへ移り、Enter か Space) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>]` |
