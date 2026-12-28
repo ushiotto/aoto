@@ -33,7 +33,7 @@ use aoto_ipc::{
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
-use crate::preset_racks::seat;
+use crate::preset_racks::{seat, Seat};
 use crate::Error;
 
 /// プリセットを当てられない理由。何も変えていない。
@@ -613,7 +613,7 @@ pub(crate) fn edits(
                     edits.extend(own.map_or_default(|own| tune(project, host, own, device, sound)));
                 } else {
                     let seat = seat(wanted_racks, position);
-                    let into = seat.and_then(|own| own.into());
+                    let into = seat.and_then(Seat::into);
                     insert(&mut edits, host, (position, into), device);
                     if let Some(own) = seat {
                         own.raise(&mut edits, host, position);

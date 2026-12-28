@@ -179,7 +179,7 @@ fn a_chain_with_racks_replaces_everything_but_the_instrument_in_one_step() {
     assert_eq!(project(&app), after);
     // ラックのないものを当てれば、ラックもなくなる。
     run(&mut app, &load("factory:Acid Saw", 1));
-    assert!(project(&app).tracks[0].racks.is_empty());
+    assert_eq!(project(&app).tracks[0].racks, []);
 }
 
 /// チェーンのプリセットは、ラックのチェーンには入らない。そのわけは、チェーンのことも言う。
