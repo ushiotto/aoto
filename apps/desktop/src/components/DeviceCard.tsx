@@ -3,6 +3,7 @@ import type { ChainDragging } from "../hooks/useChainDrag";
 import type { Removal } from "../hooks/useRemoval";
 import { nameOf } from "../logic/devices";
 import { keyOwner } from "../logic/keyFocus";
+import { homeOf, takesRack } from "../logic/racks";
 import { DeviceBody } from "./DeviceBody";
 import { DeviceHead } from "./DeviceHead";
 
@@ -25,12 +26,13 @@ export function DeviceCard(props: Props) {
   const { host, device, number, open, readings, dragging, run, removal, onOpen, onPresets } = props;
   const { drag } = dragging;
   const prefix = nameOf(host, device);
+  const home = homeOf(host, device.id)?.chain.id ?? null;
   const states = [
     "device",
     open ? "open" : "",
     device.bypassed ? "bypassed" : "",
     drag?.device === device.id ? "dragging" : "",
-    drag?.before === device.id ? "drop-before" : "",
+    drag?.before === device.id && drag.home === home ? "drop-before" : "",
   ];
   return (
     <li className={states.filter(Boolean).join(" ")} {...keyOwner(device.id)}>
@@ -39,6 +41,7 @@ export function DeviceCard(props: Props) {
         prefix={prefix}
         number={number}
         open={open}
+        withRack={takesRack(host, device.id)}
         dragging={dragging}
         run={run}
         onOpen={onOpen}

@@ -626,6 +626,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › LibraryUnread | button | `読み直す` | クリック | `preset_list` |
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `フォルダを選ぶ…` | クリック | `library_set` `preset_list` |
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `既定に戻す` | クリック | `library_set` `preset_list` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › ChainButton | button | `<track> ラック 1 チェーン 1 <chain>` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace | button | `音を選ぶ…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › WaveGrip | slider | `<track> 1 Source 始点` | 左右にドラッグ | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › Waveform › WavePlot › WaveGrip | slider | `<track> 1 Source 終点` | 左右にドラッグ | `device_set_param` |

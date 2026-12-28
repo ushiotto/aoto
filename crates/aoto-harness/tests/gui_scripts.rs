@@ -11,11 +11,12 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    driven_values, ArpStyle, BandSwitch, Command, DelayMode, DelaySync, DeviceKind, Distortion,
-    Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize, LfoShape,
-    MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue,
-    Project, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceKind,
+    Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize,
+    LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId,
+    ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot,
+    ScaleType, Session, SlotPhase, SlotState, TrackRef, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
+    MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -399,6 +400,135 @@ fn chain_short() -> Vec<Command> {
         set(1, 7, ParamId::SatOutputDb, 6.0),
         set(1, 7, ParamId::SatMix, 0.75),
     ]
+}
+
+/// `track` の `first` から `last` 番めを、`chains` 本のチェーンのあるラックにする。デバイスは、はじめのチェーンに 1 つずつ (余りは最後の
+/// チェーンに) 入り、足りないチェーンは空のまま。どのチェーンも、ミュートしない。
+fn racked(
+    track: Host<TrackRef>,
+    rack: usize,
+    (first, last): (usize, usize),
+    chains: usize,
+) -> Vec<Command> {
+    let rack = RackRef::from(rack);
+    let mut commands = vec![Command::RackGroup {
+        track,
+        first: first.into(),
+        last: last.into(),
+    }];
+    for chain in 2..=chains {
+        commands.push(Command::RackChainAdd {
+            track,
+            rack,
+            name: None,
+        });
+        commands.push(Command::RackChainSetMute {
+            track,
+            rack,
+            chain: chain.into(),
+            muted: false,
+        });
+    }
+    // うしろのデバイスから、場所はそのままで移す。
+    commands.extend((first + 1..=last).rev().map(|position| {
+        let chain = (position - first + 1).min(chains).into();
+        Command::DeviceMove {
+            track,
+            device: position.into(),
+            position,
+            chain: Some(ChainPlace::Within { rack, chain }),
+        }
+    }));
+    commands
+}
+
+fn rack_chain(
+    track: Host<TrackRef>,
+    chain: usize,
+    name: &str,
+    gain_db: f32,
+    muted: bool,
+) -> [Command; 3] {
+    let (rack, chain) = (RackRef::from(1), RackChainRef::from(chain));
+    let name = name.to_owned();
+    [
+        Command::RackChainRename {
+            track,
+            rack,
+            chain,
+            name,
+        },
+        Command::RackChainSetGain {
+            track,
+            rack,
+            chain,
+            gain_db,
+        },
+        Command::RackChainSetMute {
+            track,
+            rack,
+            chain,
+            muted,
+        },
+    ]
+}
+
+/// ラックが 2 つ: 開いているチェーン、ミュート中、長い名前、空 (音がそのまま出る) の 4 本のものと、1 本だけのもの。
+fn chain_racks() -> Vec<Command> {
+    let track = Host::Track(1.into());
+    let mut commands = vec![
+        insert(1, 2, DeviceKind::Eq),
+        insert(1, 7, DeviceKind::Saturator),
+        set(1, 3, ParamId::DriveDb, 12.0),
+    ];
+    commands.extend(racked(track, 1, (3, 5), 4));
+    commands.extend(rack_chain(track, 1, "Clean", 0.0, false));
+    commands.extend(rack_chain(track, 2, "Dirt", -12.5, true));
+    commands.extend(rack_chain(
+        track,
+        3,
+        "Dark filter for the second half of the drop",
+        -6.0,
+        false,
+    ));
+    commands.extend(racked(track, 2, (6, 7), 1));
+    commands
+}
+
+/// 上限の数 (4 つ) のラックに、上限の数 (4 本) のチェーン。
+fn chain_racks_full() -> Vec<Command> {
+    let track = Host::Track(1.into());
+    let mut commands = chain_full();
+    for (rack, ends) in [(1, (2, 5)), (2, (6, 9)), (3, (10, 13)), (4, (14, 16))] {
+        commands.extend(racked(track, rack, ends, 4));
+    }
+    commands
+}
+
+/// マスターの、並列のコンプレッサーのラックと、うしろのリミッター。
+fn chain_racks_master() -> Vec<Command> {
+    let track = Host::Master;
+    let insert = |position, kind| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+        chain: None,
+    };
+    let mut commands = vec![
+        insert(1, DeviceKind::Eq),
+        insert(2, DeviceKind::Compressor),
+        insert(3, DeviceKind::Limiter),
+        Command::DeviceSetParam {
+            track,
+            device: 2.into(),
+            param: ParamId::CompThresholdDb,
+            value: (-40.0).into(),
+        },
+    ];
+    commands.extend(racked(track, 1, (1, 2), 2));
+    commands.extend(rack_chain(track, 1, "Dry", 0.0, false));
+    commands.extend(rack_chain(track, 2, "Crushed", -9.0, false));
+    commands
 }
 
 /// 上限 (16 個) までデバイスを挿したチェーン。
@@ -945,6 +1075,9 @@ fn scripts() -> Vec<Script> {
             // 鳴らす: トラックの出力が 0 dB を超えたサンプルの数が出る。
             .steps(vec![click_scene(3)]),
         script("chain_full", Session::demo()).setup(chain_full()),
+        script("chain_racks", Session::demo()).setup(chain_racks()),
+        script("chain_racks_full", Session::demo()).setup(chain_racks_full()),
+        script("chain_racks_master", Session::demo()).setup(chain_racks_master()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
@@ -960,6 +1093,14 @@ fn scripts() -> Vec<Script> {
         script("routing_full", Session::demo()).setup(routing_full()),
         script("map_routing", Session::default()).setup(map_routing()),
         script("map_stopped", Session::default()).setup(map_names()),
+        // ラックのチェーンの行。
+        script("map_racks", Session::default()).setup({
+            let mut commands = map_names();
+            // ノートのデバイスと音源のうしろ。
+            commands.extend(racked(Host::Track(1.into()), 1, (5, 5), 1));
+            commands.extend(rack_chain(Host::Track(1.into()), 1, "<chain>", 0.0, false));
+            commands
+        }),
         // エンベロープの欄の部品: 線の引ける値と、選ぶ値。
         script("map_envelope", Session::default()).setup({
             let mut commands = map_names();
@@ -1275,6 +1416,70 @@ fn driven_cases() -> String {
     )
 }
 
+/// ラックのあるチェーンごとに、デバイス (1 番めから) を、行き先のチェーンを書かずに動かせる位置。画面のドラッグとキーが送ってよいものと、
+/// `src/logic/racks.test.ts` が突き合わせる。
+fn rack_places() -> String {
+    let track = Host::Track(1.into());
+    // ノートのデバイス 2 つ、音源、エフェクト 7 つ。
+    let mut plain = vec![
+        Command::TrackAdd {
+            name: "A".to_owned(),
+        },
+        insert(1, 1, DeviceKind::Chord),
+        insert(1, 1, DeviceKind::Scale),
+    ];
+    plain.extend([8, 9, 10].map(|position| insert(1, position, DeviceKind::Gain)));
+    // (はじめ, 終わり, チェーンの数)。前から順に。
+    let shapes: [&[(usize, usize, usize)]; 7] = [
+        &[],
+        &[(4, 6, 2)],
+        &[(4, 4, 1), (5, 7, 3)],
+        &[(6, 8, 4)],
+        &[(5, 6, 4), (8, 10, 2)],
+        &[(9, 10, 1)],
+        &[(4, 10, 3)],
+    ];
+    let rows: Vec<String> = shapes
+        .iter()
+        .map(|racks| {
+            let mut session = Session::default();
+            let grouped = (1..).zip(*racks);
+            let grouped = grouped.flat_map(|(rack, (first, last, chains))| {
+                racked(track, rack, (*first, *last), *chains)
+            });
+            for command in plain.iter().cloned().chain(grouped) {
+                session.dispatch(&command).expect("command");
+            }
+            let own = &session.project().tracks[0];
+            let count = own.devices.len();
+            let accepted: Vec<Vec<usize>> = (1..=count)
+                .map(|device| {
+                    let takes = |position: &usize| {
+                        let command = Command::DeviceMove {
+                            track,
+                            device: device.into(),
+                            position: *position,
+                            chain: None,
+                        };
+                        *position != device && session.clone().dispatch(&command).is_ok()
+                    };
+                    (0..=count + 1).filter(takes).collect()
+                })
+                .collect();
+            format!(
+                "  {},\n",
+                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted })
+            )
+        })
+        .collect();
+    format!(
+        "{GENERATED}\nimport type {{ Device, Rack }} from \"../../src/types\";\n\n\
+         export const RACK_PLACES: readonly {{\n  devices: Device[];\n  racks: Rack[];\n  \
+         /** デバイスごとの、動かせる位置 (1 始まり。いまの位置は除く)。 */\n  accepted: readonly (readonly number[])[];\n}}[] = [\n{}];\n",
+        rows.concat()
+    )
+}
+
 /// すべての台本を名前で引けるようにする `index.ts`。
 fn index_text(scripts: &[Script]) -> String {
     let imports: Vec<String> = scripts
@@ -1303,6 +1508,7 @@ fn files() -> Vec<(String, String)> {
     files.push(("index.ts".to_owned(), index_text(&scripts)));
     files.push(("mapped_commands.ts".to_owned(), mapped_commands()));
     files.push(("driven.ts".to_owned(), driven_cases()));
+    files.push(("rack_places.ts".to_owned(), rack_places()));
     files
 }
 

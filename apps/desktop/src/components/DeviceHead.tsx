@@ -14,6 +14,8 @@ interface Props {
   /** 表示する番号 (1 始まり)。 */
   number: number;
   open: boolean;
+  /** 消すと、ラックごと消えるか (その最後の 1 つか)。 */
+  withRack: boolean;
   dragging: ChainDragging;
   run: (action: Action) => void;
   onOpen: () => void;
@@ -23,12 +25,13 @@ interface Props {
 }
 
 /** デバイスの見出し: 並べ替えのつまみ、開くボタン、バイパス、消すボタン (その場で確かめる)。音源は、開くだけ。 */
-export function DeviceHead({ device, prefix, number, open, dragging, run, onOpen, onPresets, removal }: Props) {
+export function DeviceHead(props: Props) {
+  const { device, prefix, number, open, withRack, dragging, run, onOpen, onPresets, removal } = props;
   if (removal.asking === device.id) {
     return (
       <RemoveConfirm
         prefix={prefix}
-        name={`${number} ${KIND_NAMES[device.kind]}`}
+        name={`${number} ${KIND_NAMES[device.kind]}${withRack ? " + rack" : ""}`}
         onCancel={() => {
           removal.dismiss(device);
         }}

@@ -1,5 +1,5 @@
 import type { MeterFeed } from "../hooks/useMeters";
-import { stepMaster } from "../logic/mixer";
+import { rackCount, stepMaster } from "../logic/mixer";
 import { formatDb } from "../logic/trackCommands";
 import { Busses, type BussesProps } from "./Busses";
 import { LevelMeter } from "./LevelMeter";
@@ -44,11 +44,11 @@ export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: P
             className="switch"
             aria-label="Master のデバイスチェーン"
             aria-pressed={chained}
-            title={
+            title={`${
               chained
                 ? "デバイスチェーンを閉じる"
                 : "デバイスチェーンを開く (音量のあと。リミッターは、いちばんうしろに)"
-            }
+            }${rackCount(master.racks)}`}
             onClick={toggleChain}
           >
             FX

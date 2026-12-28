@@ -73,7 +73,7 @@ export function mappedControls(): Pick<Control, "role" | "name">[] {
     });
 }
 
-/** 表の名前を、実際の名前に当てはまるかを見る型にする。`<track>` などは任意の文字、数字は任意の数。 */
+/** 表の名前を、実際の名前に当てはまるかを見る型にする。`<track>` や `<chain>` などは任意の文字、数字は任意の数。 */
 function pattern(name: string): RegExp {
   const source = name
     .split(/(<[a-z]+>|\d+(?:\.\d+)?)/u)

@@ -1,6 +1,6 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Locator } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -132,3 +132,11 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
   typeof from === "string"
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
+
+/** デバイスチェーンの欄の、開いているラックのチェーンを、すべてたたむ。 */
+export async function foldRacks(panel: Locator) {
+  await panel.locator(".rack-chain[aria-expanded=true]").evaluateAll((rows) => {
+    for (const row of rows) if (row instanceof HTMLElement) row.click();
+  });
+  await expect(panel.locator(".rack-chain[aria-expanded=true]")).toHaveCount(0);
+}

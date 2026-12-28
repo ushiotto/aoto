@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived, grippable } from "./app";
+import { DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived, grippable, foldRacks } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -64,6 +64,7 @@ for (const shot of SHOTS) {
       const panel = page.getByRole("region", { name: "デバイスチェーン" });
       await panel.getByRole("button", { name: `${track} ${device}`, exact: true }).click();
       await expect(panel.locator(".device.open")).toHaveCount(1);
+      if (shot.chain.folded) await foldRacks(panel);
       // 欄を開くのも、つまみを出すのも、画面だけのこと。
       expect(await takeReceived(page)).toEqual([]);
     }

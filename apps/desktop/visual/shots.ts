@@ -26,8 +26,8 @@ export interface Shot {
   clicks?: string[];
   /** `clicks` のあとに押す、画面だけの欄を開くボタン。何も送らない。 */
   last?: string;
-  /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す。何も送らない。 */
-  chain?: { track: string; device: string };
+  /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す (`folded` なら、ラックはたたむ)。何も送らない。 */
+  chain?: { track: string; device: string; folded?: true };
   /** そのあと、欄の中の、画面だけのボタンを押す。何も送らない。 */
   maps?: string;
   /** そのあと、開いているクリップのエンベロープの欄を開く。`target` は先の名前、`point` は選ぶ点 (1 始まり)。何も送らない。 */
