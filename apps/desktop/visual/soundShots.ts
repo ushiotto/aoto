@@ -53,6 +53,12 @@ export const SOUND_SHOTS: Shot[] = [
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
   },
   {
+    name: "sounds-carried",
+    shows: "見つけた音を、オーディオトラックの空のスロットの上まで運んでいる: 行き先に名前が出る",
+    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+    carries: { from: { sound: "Snare" }, to: "Amen シーン2 空" },
+  },
+  {
     name: "sounds-no-wave",
     shows: "選んだ音のファイルがなくなっていた: 波形の場所に、理由と、もう 1 度読むボタン。取り込むボタンは押せない",
     ...at("sounds_no_wave", OPEN, undefined, { name: "Amen", presses: [] }),

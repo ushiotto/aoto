@@ -2345,6 +2345,7 @@ body.mapping [data-map],
   outline-offset: -3px;
 }
 
+.sound-row.carrying,
 .clip.carrying {
   cursor: grabbing;
 }
