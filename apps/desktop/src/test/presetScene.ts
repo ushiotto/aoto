@@ -2,10 +2,10 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
-import type { Device, Job, PresetEntry, PresetMisfit, PresetReport, Refusal, Request, View } from "../types";
+import type { Job, PresetEntry, PresetMisfit, PresetReport, Refusal, Request, View } from "../types";
 import { answering, renderApp, serve } from "./appHarness";
 import { app, type Answering } from "./appRole";
-import { CHAIN, chainApp, settled } from "./chainHarness";
+import { CHAIN, chainApp, loadedInto, settled } from "./chainHarness";
 import { bus, project, track, view } from "./fixtures";
 import { present } from "./present";
 import { button, press } from "./screenSteps";
@@ -72,31 +72,14 @@ const freshly = (name: string): PresetEntry => {
 };
 const listed = (): PresetEntry[] => ("kind" in app.library ? [] : (app.library.presets ?? []));
 
-let nextId = 3000;
 /** Undo で戻る状態。 */
 let history: View["project"][] = [];
 
-/** 当てたあとの並び: 入れ替えたものだけ (チェーンなら、音源のほかすべて) が、新しい ID になる。 */
-const loaded = (devices: readonly Device[], replaces: number | null): Device[] =>
-  devices.map((device) => {
-    if (replaces === null ? device.kind === "instrument" : device.id !== replaces) return device;
-    nextId += 1;
-    return { ...device, id: nextId };
-  });
-
 function applied(request: Extract<Request, { op: "preset_load" }>, current: View): Partial<View> {
-  const { track: at, replaces } = request;
-  const target = typeof at === "object" ? at.id : null;
-  const id = typeof replaces === "object" ? replaces.id : null;
   history = [...history, current.project];
   return {
     revision: current.revision + 1,
-    project: {
-      ...current.project,
-      tracks: current.project.tracks.map((one) =>
-        one.id === target ? { ...one, devices: loaded(one.devices, id) } : one,
-      ),
-    },
+    project: loadedInto(current.project, request),
     presets: { folder: FOLDER, done: { did: "loaded", name: request.name, key_left_out: false } },
   };
 }

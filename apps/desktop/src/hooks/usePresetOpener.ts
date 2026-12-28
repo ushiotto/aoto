@@ -1,0 +1,20 @@
+import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
+import type { DeviceId, RackChainId } from "../types";
+import { LANE_ATTRIBUTE } from "./useChainDrag";
+import { useLanding, type Landing } from "./useLanding";
+
+/** プリセットの欄を開いたところ: デバイスの見出しか、ラックのチェーンの「＋」。 */
+type Opener = { device: DeviceId | null } | { lane: RackChainId };
+
+const selectorOf = (at: Opener): string =>
+  "lane" in at
+    ? `[${LANE_ATTRIBUTE}="${at.lane}"] .effect-add`
+    : `li[${OWNER_ATTRIBUTE}="${at.device}"] .device-presets`;
+
+function findOpener(face: HTMLElement, at: Opener | null): HTMLElement | null {
+  const own = at === null ? null : face.querySelector<HTMLElement>(selectorOf(at));
+  return own ?? face.querySelector<HTMLElement>(".chain-presets");
+}
+
+/** プリセットの欄を閉じたあとに、フォーカスを、開いたところへ戻す。もう無ければ、チェーン全体の「プリセット…」へ。 */
+export const usePresetOpener = (): Landing<HTMLDivElement, Opener> => useLanding<HTMLDivElement, Opener>(findOpener);

@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { eqDevice } from "../test/deviceFixtures";
 import { project, track, view } from "../test/fixtures";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
+import { present } from "../test/present";
 import type { DocumentRequest } from "./request";
 import { deleteRequest, folderRequest, loadRequest, renameRequest, saveRequest, shelvedBy } from "./presets";
 import type { Heirs } from "./presetTrail";
@@ -72,4 +74,27 @@ test("a request from outside that may have changed the library is counted", () =
   expect(changes.map((request) => shelvedBy(state, request).shelved)).toEqual([5, 5, 5, 5]);
   expect(shelvedBy(state, { op: "preset_load", name: "A", track: 1 })).toBe(state);
   expect(shelvedBy(state, { op: "preset_list" })).toBe(state);
+});
+
+test("a chain of a rack is named by its rack and chain, and has to be there still", () => {
+  const effect = present(track().devices[1]);
+  const racked = (...lanes: number[]) =>
+    view({
+      project: project({
+        tracks: [
+          track({ racks: [rackOf(70, chainOfRack(71, [effect.id]), ...lanes.map((id) => chainOfRack(id, [])))] }),
+        ],
+      }),
+      revision: 3,
+    });
+  const aim = { host: 10, device: null, into: { rack: 70, chain: 72 } };
+  expect(loadRequest("Warm", aim, racked(72), NONE)).toEqual({
+    op: "preset_load",
+    name: "Warm",
+    track: { id: 10 },
+    chain: { rack: { id: 70 }, chain: { id: 72 } },
+    ...SEEN,
+  });
+  expect(loadRequest("Warm", aim, racked(), NONE)).toContain("チェーンが、もうありません");
+  expect(loadRequest("Warm", { ...aim, host: 99 }, racked(72), NONE)).toContain("もうありません");
 });

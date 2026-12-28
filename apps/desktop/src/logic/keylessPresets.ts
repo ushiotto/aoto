@@ -10,9 +10,9 @@ export const PRESETS = [
   ),
   request(
     "preset_load",
-    "プリセットを、チェーンかデバイスに当てる (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない)",
+    "プリセットを、チェーンかデバイスに当てる・ラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない)",
     ["preset_load"],
-    "aoto --live preset-load [--replaces <DEVICE>] <NAME> <TRACK>",
+    "aoto --live preset-load [--replaces <DEVICE> | --chain <RACK.CHAIN>] <NAME> <TRACK>",
   ),
   request(
     "preset_save",
