@@ -34,6 +34,7 @@ pub const MAX_BUILD_RATIO: f64 = 1.5;
 
 const BUSY: &str = "all_tracks_busy";
 const DEVICES: &str = "all_tracks_eq_saturator";
+const RACKED: &str = "all_tracks_racked";
 const MOVING: &str = "all_tracks_eq_moving";
 const ENVELOPED: &str = "all_tracks_eq_enveloped";
 const JUMPING: &str = "all_tracks_eq_jumping";
@@ -151,6 +152,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         [
             BUSY,
             DEVICES,
+            RACKED,
             MOVING,
             ENVELOPED,
             JUMPING,
@@ -204,6 +206,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
+        RACKED => Some(projects::all_tracks_racked()?),
         ENVELOPED => Some(projects::all_tracks_enveloped(64, PointShape::Linear, 4.0)?),
         // 16 フレームに 1 点: 上限の数の点を、4 拍のクリップに置いたのと同じ詰まり方。
         JUMPING => Some(projects::all_tracks_enveloped(256, PointShape::Hold, 0.25)?),
@@ -262,9 +265,9 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
         (
-            BUSY | DEVICES | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING | SWAYING_CUTOFF
-            | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE | KEYED_MOVING
-            | MASTERED,
+            BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
+            | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
+            | KEYED_MOVING | MASTERED,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -1024,7 +1027,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `render` の中ではメモリを確保しない (`aoto-engine/tests/realtime.rs`) ので、ほぼ `Project` と計画とエンジンの大きさ。\n\
          - `all_` で始まらないものは、音の指紋 (`aoto-harness/tests/golden_audio.rs`) と同じプロジェクト。`all_tracks_busy` は上限の数の\n  \
          トラックがすべて 4 和音を鳴らし続けるもの、`all_tracks_eq_saturator` はその全トラックに EQ (6 バンド) と\n  \
-         サチュレーターを足したもの、`all_tracks_eq_moving` はさらに、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
+         サチュレーターを足したもの、`all_tracks_racked` はそのエフェクトを、上限の数のラックとチェーンに分けたもの (差が並列の値段)、\n  \
+         `all_tracks_eq_moving` は `all_tracks_eq_saturator` に加えて、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
          動かし続けるもの (いつも値が向かう途中)、`all_tracks_eq_enveloped` は、同じ値を、計画を取り替えずに、クリップの\n  \
          エンベロープ (1 本に 64 点) で動かすもの、`all_tracks_eq_jumping` は、16 フレームごとに飛ぶ段で動かすもの、\n  \
          `all_tracks_five_eqs_enveloped` は、`all_tracks_busy` の全トラックに EQ を 5 つずつ挿し、周波数と Q を、クリップの\n  \

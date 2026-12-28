@@ -1019,6 +1019,15 @@ impl RackSeed {
         }
     }
 
+    /// チェーンごとの音量とミュートを、前から順に決めたもの。
+    #[must_use]
+    pub fn mixed(mut self, levels: &[(f32, bool)]) -> Self {
+        for (own, (gain_db, muted)) in self.chains.iter_mut().zip(levels) {
+            (own.1, own.2) = (*gain_db, *muted);
+        }
+        self
+    }
+
     /// どのチェーンにも、この名前を付けたもの。
     #[must_use]
     pub fn named(mut self, name: &str) -> Self {

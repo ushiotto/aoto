@@ -45,6 +45,7 @@ macos-aarch64 demo_compressor_limiter b66b91eb3d8724d1
 macos-aarch64 demo_note_devices 44606e00f05e01ed
 macos-aarch64 demo_master_chain b8e867d836409734
 macos-aarch64 demo_envelopes 1923c7bc18d9034a
+macos-aarch64 demo_racks fa881e128d759b1b
 macos-aarch64 sampler_riff 86ca4f4d7f432057
 macos-aarch64 audio_loops ada8e4ffe4e54980
 macos-aarch64 audio_warped 9d44328dd9b79081

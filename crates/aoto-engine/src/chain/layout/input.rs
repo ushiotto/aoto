@@ -6,7 +6,7 @@
 //! 正しい表かどうかを決めるのは、プロジェクトの側。ここに来てはいけない表は、そのラックだけを外して 1 列で鳴らす:
 //! 音声スレッドの手前で落ちるより、よい。
 
-use aoto_core::{ChainPart, Device, DeviceId, Project};
+use aoto_core::{ChainPart, Device, DeviceId, Project, Rack};
 
 use super::super::MAX_EFFECTS;
 use super::{LanePlan, LayoutPlan, RackPlan};
@@ -24,6 +24,19 @@ pub(crate) struct LaneInput {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RackInput {
     pub(crate) lanes: Vec<LaneInput>,
+}
+
+impl From<&Rack> for RackInput {
+    fn from(rack: &Rack) -> Self {
+        let lanes = rack.chains.iter().map(|own| LaneInput {
+            devices: own.devices.clone(),
+            gain_db: own.gain_db,
+            muted: own.muted,
+        });
+        Self {
+            lanes: lanes.collect(),
+        }
+    }
 }
 
 /// チェーン `devices` のうち、エンジンの置き場に入るもの: 音の加工。
@@ -112,14 +125,18 @@ pub(crate) struct Layouts {
 }
 
 impl Layouts {
-    /// `project` のもの。プロジェクトの表 (`Track::racks`) は、まだ読まない (#40): ラックを作るコマンドはなく、どれも 1 列で鳴らす。確保する (制御側で呼ぶ)。
+    /// `project` のもの。プロジェクトのラックの表 (`Track::racks`・`Master::racks`) を読むのは、ここだけ。確保する (制御側で呼ぶ)。
     pub(crate) fn of(project: &Project) -> Self {
+        let layout = |devices: &[Device], racks: &[Rack]| {
+            let racks: Vec<RackInput> = racks.iter().map(RackInput::from).collect();
+            LayoutPlan::of(devices, &racks)
+        };
         let tracks = project.tracks.iter();
         Self {
             tracks: tracks
-                .map(|track| LayoutPlan::of(&track.devices, &[]))
+                .map(|track| layout(&track.devices, &track.racks))
                 .collect(),
-            master: LayoutPlan::of(&project.master.devices, &[]),
+            master: layout(&project.master.devices, &project.master.racks),
         }
     }
 
@@ -133,23 +150,11 @@ impl Layouts {
 #[cfg(test)]
 mod tests {
     use aoto_core::strategies::{rack_turn, RackSeed};
-    use aoto_core::{Command, DeviceKind, Rack, Session};
+    use aoto_core::{Command, DeviceKind, Session};
     use proptest::prelude::*;
     use serde_json::{json, Value};
 
     use super::*;
-
-    /// プロジェクトのラックを、エンジンの入力の形にする。
-    fn input(rack: &Rack) -> RackInput {
-        let lanes = rack.chains.iter().map(|own| LaneInput {
-            devices: own.devices.clone(),
-            gain_db: own.gain_db,
-            muted: own.muted,
-        });
-        RackInput {
-            lanes: lanes.collect(),
-        }
-    }
 
     proptest! {
         /// 見張り: プロジェクトの検査が認めたラックを、エンジンは 1 つも外さない。どちらかの決まりだけが変わると、落ちる。
@@ -164,7 +169,7 @@ mod tests {
                 let project = session.project();
                 prop_assert!(project.validate().is_ok());
                 for ((_, devices), (_, racks)) in project.chains().zip(project.racks()) {
-                    let racks: Vec<RackInput> = racks.iter().map(input).collect();
+                    let racks: Vec<RackInput> = racks.iter().map(RackInput::from).collect();
                     let (plan, refused) = LayoutPlan::fitting(devices, &racks);
                     prop_assert_eq!(refused, 0, "{:?}", racks);
                     prop_assert_eq!(plan.racks.len(), racks.len());
@@ -268,7 +273,7 @@ mod tests {
                         continue;
                     }
                     accepted += 1;
-                    let racks: Vec<RackInput> = racks.iter().map(input).collect();
+                    let racks: Vec<RackInput> = racks.iter().map(RackInput::from).collect();
                     let (_, refused) = LayoutPlan::fitting(&devices, &racks);
                     assert_eq!(refused, 0, "{racks:?}");
                 }
