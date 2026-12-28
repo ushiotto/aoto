@@ -36,7 +36,7 @@ export function SongView({ view, selected, sight, keep, run }: Props) {
         {isEmpty && (
           <p className="song-empty">
             曲はまだ空です。CLI の aoto arrange-scene か arrange-add
-            で、シーンやクリップを並べます。この画面は、いまは見るだけです。
+            で、シーンやクリップを並べます。置いたものを直すのも、いまは CLI です。
           </p>
         )}
         <div style={{ height: rows.before }} />
