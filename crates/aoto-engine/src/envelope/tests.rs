@@ -5,6 +5,9 @@
 
 mod lanes;
 mod runs;
+// 確保を数える道具 (`assert_no_alloc`) は、デバッグの検査つきのビルドにしかない。
+#[cfg(debug_assertions)]
+mod shapes;
 
 use std::collections::BTreeMap;
 

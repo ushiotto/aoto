@@ -34,6 +34,11 @@ impl Grip {
         }
     }
 
+    /// 前の並びの音が、もう収まっているか。
+    pub(super) const fn is_kept(&self) -> bool {
+        self.kept
+    }
+
     /// 前の計画の `old` の続き。`last` は、いま末尾か。
     fn go_on(old: Self, last: bool, rate: SampleRate) -> Self {
         if old.kept && last {
@@ -81,12 +86,7 @@ pub(super) fn follow(
     pushed: bool,
     rate: SampleRate,
 ) {
-    let sounding = old.layers.iter().filter(|layer| layer.sounds());
-    // いちばん古い並びには、その前がない ([`Chain::cross`] と同じ)。
-    let below = sounding
-        .skip(1)
-        .map(|layer| (&*layer.slots, layer.layout.tail()))
-        .fold(true, |below, row| governor(row, below).is_some());
+    let below = is_governed(&old.layers, usize::MAX);
     let row = (&*old.slots, old.layout.tail());
     let governed = governor(row, below).is_some();
     let old = old.slots.as_slice();
@@ -107,6 +107,24 @@ pub(super) fn follow(
             }
             Some((_, old)) => Grip::go_on(old.grip, is_last, rate),
         };
+    }
+}
+
+/// 鳴っている並びの、古いほうから `count` 個までをつないだ音が、収まりきっているか。
+pub(super) fn is_governed(layers: &[Layer], count: usize) -> bool {
+    let sounding = layers.iter().filter(|layer| layer.sounds());
+    // いちばん古い並びには、その前がない ([`Chain::cross`] と同じ)。
+    let above = sounding.take(count).skip(1);
+    let rows = above.map(|layer| (&*layer.slots, layer.layout.tail()));
+    rows.fold(true, |below, row| governor(row, below).is_some())
+}
+
+/// すぐ前の並びの音に、手放した並びのずれが足される ([`Layer::residue`]): 前の並びのリミッターのあとで足すので、`slots` のリミッターが
+/// 自分で収める。`governed` なら、その音は、いままで収まりきっていた。
+pub(super) fn take_hold(slots: &mut [DeviceSlot], governed: bool, rate: SampleRate) {
+    for slot in slots.iter_mut().filter(|slot| slot.grip.kept) {
+        let share = Smoothed::at(if governed { 1.0 } else { 0.0 });
+        slot.grip = Grip::go_on(Grip { kept: false, share }, true, rate);
     }
 }
 

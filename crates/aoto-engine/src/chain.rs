@@ -115,7 +115,7 @@ pub(crate) const MAX_EFFECTS: usize = MAX_EFFECTS_PER_TRACK;
 const MAX_SLOTS: usize = 2 * MAX_EFFECTS;
 
 /// 並べ替えの途中で、つなぎ終えていない前の並びを、いくつまで鳴らしておくか。[`SWITCH`] のあいだにこれより多く並べ替えたら
-/// (64 フレームごとに並べ替えても届かない)、いちばん古い、もうほとんど聞こえない並びから手放す。
+/// (64 フレームごとに並べ替えても届かない)、いちばん古い並びから手放す ([`Chain::keep_layers`])。
 const MAX_LAYERS: usize = 4;
 
 /// 並べ替えの途中に、1 度に通すフレーム数の上限。
@@ -1097,6 +1097,27 @@ impl Pages {
     }
 }
 
+/// 鳴っている途中の計画の取り替えを、どちらでつなぐか。1 度の取り替えで、両方は使わない: 両方でつなぐと、まだ通していない音と、
+/// 通した音と、前の並びの音が混ざり、前にもあとにもない音が出る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Joint {
+    /// デバイスごと: 挿したものは少しずつ入り、抜いたものは少しずつ消える。
+    Devices,
+    /// 並びごと: 前の並び ([`Layer`]) からいまの並びへ。いまの並びのデバイスは、どれも、はじめから入りきっている。
+    Orders,
+}
+
+/// エンベロープと LFO の値を、前のフレームからつなぐか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Footing {
+    /// まだ何も通していない。最初の値は、つながずに効く。
+    Fresh,
+    /// 時計を読むところを、置き直したばかり ([`DeviceSlot::place`])。次に読む値は、つながずに効く。
+    Placed,
+    /// 続けて通している。
+    Running,
+}
+
 /// デバイス 1 つぶんの置き場。
 #[derive(Debug)]
 struct DeviceSlot {
@@ -1113,8 +1134,7 @@ struct DeviceSlot {
     readings: [Reading; 3],
     /// 入ってくる音が、何フレーム前から鳴っているか ([`Chain::heard`])。
     heard: u32,
-    /// まだ何も通していないか。最初の値は、つながずに効く。
-    fresh: bool,
+    footing: Footing,
     /// パラメータの値 ([`DeviceKind::params`] の順)。途中の値がないパラメータ (選択肢) のところは使わない。
     values: Box<[Smoothed]>,
     /// 効いている割合。1 で効ききっている、0 でバイパスしきっている。
@@ -1170,7 +1190,7 @@ impl DeviceSlot {
             wires: wires.collect(),
             readings: [Reading::at(0); 3],
             heard: 0,
-            fresh: true,
+            footing: Footing::Fresh,
             values: vec![Smoothed::IDLE; kind.params().len()].into_boxed_slice(),
             gate: Smoothed::IDLE,
             unit: Unit::new(&plan, tanks, rate),
@@ -1202,7 +1222,7 @@ impl DeviceSlot {
             wire.cursor.reset();
         }
         self.plan.settings = self.stored;
-        (self.heard, self.fresh) = (0, true);
+        (self.heard, self.footing) = (0, Footing::Fresh);
         self.arrive();
         self.tune(rate);
     }
@@ -1279,8 +1299,8 @@ impl DeviceSlot {
 
     /// 鳴っているチェーンに挿した。通さない音から通した音へ、[`SWITCH`] かけてつなぐ。遅れのあるデバイスは、入れたとたんに音が
     /// 途切れて、遅れて出てくるので、履歴が溜まるまで待ってからつなぐ。ほかのトラックの遅れ ([`crate::route`]) も、同じだけ待って、
-    /// 同じ時間でつなぐ。
-    fn enter(&mut self, heard: u32, rate: SampleRate) {
+    /// 同じ時間でつなぐ。並びごとつなぐなら、履歴が溜まったところで、いちどに入る: 並びのつなぎが始まるのは、そのあと。
+    fn enter(&mut self, joint: Joint, heard: u32, rate: SampleRate) {
         self.wait = self.plan.delay;
         #[cfg(debug_assertions)]
         {
@@ -1289,6 +1309,9 @@ impl DeviceSlot {
         self.presence.snap(0.0);
         self.presence.aim(1.0, SWITCH.frames(rate));
         self.within = self.presence;
+        if joint == Joint::Orders {
+            self.presence.snap(1.0);
+        }
         // 前のデバイスを通ってきた音が、もう鳴っている。
         self.heard = heard;
     }
@@ -1296,6 +1319,10 @@ impl DeviceSlot {
     /// 鳴っているチェーンから抜いた。
     fn leave(&mut self, rate: SampleRate) {
         self.leaving = true;
+        if self.wait > 0 {
+            // まだ、通した音は出ていない。
+            self.presence.snap(0.0);
+        }
         self.wait = 0;
         self.presence.aim(0.0, SWITCH.frames(rate));
         self.within.aim(0.0, SWITCH.frames(rate));
@@ -1316,6 +1343,26 @@ impl DeviceSlot {
         self.gate = old.gate;
         self.unit.copy_from(&old.unit);
         self.go_on_from(old, rate);
+        self.presence.snap(1.0);
+        // 前の並びと天井をそろえているリミッターは、値も、聞こえている前の並びのまま動く ([`ceiling::renew`])。
+        if !self.grip.is_kept() {
+            self.place(rate);
+        }
+    }
+
+    /// 前の並びとは遅れの違うところで通り始める: 時計を読むところを、はじめから新しい遅れに置く。古い遅れから移っていくのでは、
+    /// 音はもう新しい遅れで来ているのに、値だけがずれる。
+    fn place(&mut self, rate: SampleRate) {
+        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
+            let late = self.late + acts.late(kind, delay, rate);
+            if !reading.is_settled() || reading.now() != late {
+                *reading = Reading::at(late);
+                if self.footing == Footing::Running {
+                    self.footing = Footing::Placed;
+                }
+            }
+        }
     }
 
     /// `old` の中身を受け取った。いまの値から、この計画の目標値へ向かう。
@@ -1335,6 +1382,11 @@ impl DeviceSlot {
             // (前の遅れで待って開くと、挿す前の、通っていない音を読む)。
             let waited = old.plan.delay.saturating_sub(old.wait);
             self.wait = self.plan.delay.saturating_sub(waited);
+            if self.wait > old.wait {
+                // 並びのつなぎが、先に始まるかもしれない。
+                self.presence.snap(0.0);
+                self.presence.aim(1.0, SWITCH.frames(rate));
+            }
             self.unit.settle_delay();
         }
     }
@@ -1357,7 +1409,7 @@ impl DeviceSlot {
 
     /// `old` のエンベロープの続きを読む。動かしている値は、そのまま。
     fn keep_driving(&mut self, old: &Self) {
-        (self.heard, self.fresh, self.readings) = (old.heard, old.fresh, old.readings);
+        (self.heard, self.footing, self.readings) = (old.heard, old.footing, old.readings);
         for wire in &mut self.wires {
             let mut same = old.wires.iter();
             let Some(before) = same.find(|before| before.param == wire.param) else {
@@ -1378,7 +1430,7 @@ impl DeviceSlot {
         let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
             let late = self.late + acts.late(kind, delay, rate);
-            if self.fresh {
+            if self.footing == Footing::Fresh {
                 *reading = Reading::at(late);
             } else {
                 reading.aim(late);
@@ -1397,7 +1449,7 @@ impl DeviceSlot {
         }
         let frames = u32::try_from(frames).unwrap_or(u32::MAX);
         self.heard = self.heard.saturating_add(frames);
-        self.fresh = false;
+        self.footing = Footing::Running;
     }
 
     /// 1 フレームぶん、エンベロープの値を読み、向かう途中の値を進める。`at` は、いま書いている音の何フレームめか。
@@ -1446,7 +1498,7 @@ impl DeviceSlot {
             }
             driven |= 1 << wire.index;
             let before = value.current();
-            if shut || self.fresh {
+            if shut || self.footing != Footing::Running {
                 value.snap(level);
             } else {
                 if jumps {
@@ -1463,7 +1515,7 @@ impl DeviceSlot {
             }
         }
         self.heard = self.heard.saturating_add(1);
-        if std::mem::take(&mut self.fresh) && changed {
+        if std::mem::replace(&mut self.footing, Footing::Running) == Footing::Fresh && changed {
             self.unit.clear();
         }
         changed
@@ -1677,7 +1729,7 @@ impl DeviceSlot {
         let Some(drive) = around.drive.filter(|_| len >= SHORTEST) else {
             return Together::Apart(1);
         };
-        if self.fresh || self.gate.ramping() {
+        if self.footing != Footing::Running || self.gate.ramping() {
             return Together::Apart(1);
         }
         self.aim_readings(rate);
@@ -1812,6 +1864,10 @@ struct Layer {
     wait: u32,
     /// 次の並び (次の [`Layer`]。最後なら、いまの並び) の割合。
     next: Smoothed,
+    /// いちばん新しいフレームで、もっと古い並びが混ざって、この並びだけの音からどれだけずれたか。
+    over: Frame,
+    /// 手放した並びが残したずれと、その残り具合 (0 へ向かう)。いちばん古い並びだけが持つ ([`Chain::keep_layers`])。
+    residue: (Frame, Smoothed),
 }
 
 impl Layer {
@@ -1826,6 +1882,20 @@ impl Layer {
             self.wait
         } else {
             self.next.left()
+        }
+    }
+
+    /// 手放した並びが残したずれを、この並びの音 `heard` に足す。
+    fn trail(&mut self, heard: &mut [Frame]) {
+        let (residue, fade) = &mut self.residue;
+        for heard in heard {
+            if !fade.ramping() {
+                return;
+            }
+            fade.advance();
+            for (x, residue) in heard.iter_mut().zip(residue.iter()) {
+                *x += fade.current() * *residue;
+            }
         }
     }
 
@@ -1853,6 +1923,13 @@ impl Layer {
             }
         }
     }
+}
+
+/// つないだ音 `mixed` の最後のフレームが、並び 1 つの音 `own` からどれだけずれているか。
+fn over(mixed: &[Frame], own: &[Frame]) -> Frame {
+    let last = |sound: &[Frame]| sound.last().copied().unwrap_or_default();
+    let ([left, right], own) = (last(mixed), last(own));
+    [left - own[0], right - own[1]]
 }
 
 /// 並べ替えで、つなぎ始めるまでに待つ長さの上限。
@@ -1899,6 +1976,8 @@ pub(crate) struct Chain {
     rung: Option<u64>,
     /// 余韻にかける音量。ふだんは 1。上限に着いた余韻を消すときだけ動く。
     fade: Smoothed,
+    /// いまの並びの、[`Layer::over`]。
+    over: Frame,
     /// チェーンを出た音の行き先 ([`crate::route`])。
     pub(crate) route: Route,
 }
@@ -1952,6 +2031,7 @@ impl Chain {
             heard: 0,
             rung: None,
             fade: Smoothed::at(1.0),
+            over: [0.0; 2],
         }
     }
 
@@ -2039,6 +2119,7 @@ impl Chain {
             self.live = false;
             self.rung = None;
             self.fade = Smoothed::at(1.0);
+            self.over = [0.0; 2];
         }
     }
 
@@ -2056,7 +2137,7 @@ impl Chain {
             let before = self.layers.iter_mut().flat_map(|layer| &mut layer.slots);
             for slot in before.chain(&mut self.slots) {
                 slot.resting = false;
-                if slot.fresh {
+                if slot.footing == Footing::Fresh {
                     // 余韻の途中に挿してから、はじめて音が来る。
                     slot.heard = heard;
                 }
@@ -2084,12 +2165,8 @@ impl Chain {
         if !old.live {
             return;
         }
-        let moved = if self.layout.is_serial() && old.layout.is_serial() {
-            self.reorders(old)
-        } else {
-            self.reshapes(old)
-        };
-        let pushed = moved && old.is_heard();
+        let joint = self.joint(old);
+        let pushed = joint == Joint::Orders && old.is_heard();
         let own = (&mut *self.slots, self.layout.tail());
         ceiling::follow(own, old, pushed, self.rate);
         // ここまでに、鳴っているデバイスがあるか: なければ、新しく現れたデバイスには無音しか入らないので、つなぐものがない。
@@ -2097,26 +2174,30 @@ impl Chain {
         for slot in &mut self.slots {
             let same = old.slots.iter_mut().find(|old| slot.is_of(old));
             if let Some(old) = same.filter(|old| !old.is_gone() && !old.resting) {
-                if moved {
-                    slot.branch_off(old, self.rate);
-                } else {
-                    slot.follow(old, self.rate);
+                match joint {
+                    Joint::Orders => slot.branch_off(old, self.rate),
+                    Joint::Devices => slot.follow(old, self.rate),
                 }
                 sounding = true;
             } else if sounding {
-                slot.enter(old.heard, self.rate);
+                slot.enter(joint, old.heard, self.rate);
             } else {
                 slot.resting = true;
             }
         }
-        if !moved {
-            self.layout.follow(&mut old.layout, self.rate);
+        match joint {
+            Joint::Orders => {
+                let pairs = self.slots.iter().zip(&old.slots);
+                let same = pairs.take_while(|(own, old)| own.is_of(old) && !old.leaving);
+                self.layout.branch_off(&old.layout, same.count());
+            }
+            Joint::Devices => self.layout.follow(&mut old.layout, self.rate),
         }
-        self.keep_layers(old, moved);
+        self.keep_layers(old, joint);
         let own = (&*self.slots, self.layout.tail());
         ceiling::renew(own, &mut self.layers, self.rate);
-        if !moved {
-            // 並べ替えたときと、並列のところの形が変わったときは、抜いたデバイスの音は、前の並びの中でつながる。
+        if joint == Joint::Devices {
+            // 並びごとつなぐときは、抜いたデバイスの音は、前の並びの中でつながる。
             self.keep_leaving(old);
         }
         // 前の並びと、抜いている途中のデバイスは、前の計画の番号を持っている。
@@ -2126,6 +2207,7 @@ impl Chain {
         }
         self.live = true;
         self.heard = old.heard;
+        self.over = old.over;
         self.rung = old.rung;
         self.fade = old.fade;
     }
@@ -2134,6 +2216,20 @@ impl Chain {
     fn is_heard(&self) -> bool {
         let last = self.layers.iter().rfind(|layer| layer.sounds());
         last.is_none_or(|last| last.wait == 0) || ceiling::is_holding(&self.slots)
+    }
+
+    /// `old` から、どちらでつなぐか。
+    fn joint(&self, old: &Self) -> Joint {
+        let moved = if self.layout.is_serial() && old.layout.is_serial() {
+            self.reorders(old)
+        } else {
+            self.reshapes(old)
+        };
+        if moved {
+            Joint::Orders
+        } else {
+            Joint::Devices
+        }
     }
 
     /// 続けているデバイスの順が、`old` と違うか。
@@ -2154,21 +2250,35 @@ impl Chain {
             || !self.layout.is_like(&old.layout)
     }
 
-    /// つなぎ終えていない前の並びを引き継ぐ。`moved` なら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
+    /// つなぎ終えていない前の並びを引き継ぐ。並びごとつなぐなら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
     /// つなぎ終えた並びは `old` に残り、制御側へ返る。
-    fn keep_layers(&mut self, old: &mut Self, moved: bool) {
+    ///
+    /// 置き場 ([`MAX_LAYERS`]) が足りなければ、いちばん古いものから手放す。まだ聞こえているので、ただ外すと音が飛ぶ: それが混ざって
+    /// できていたずれ ([`Layer::over`]) だけを、すぐ次の並びに残して、つなぎの残りの長さで消す。同じ音の並びなら、ずれは 0。
+    fn keep_layers(&mut self, old: &mut Self, joint: Joint) {
         let heard = old.is_heard();
         let kept = old.layers.iter().filter(|layer| layer.sounds()).count();
-        let extra = (kept + usize::from(moved && heard)).saturating_sub(MAX_LAYERS);
-        let sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
-        for layer in sounding.skip(extra) {
+        let pushed = joint == Joint::Orders && heard;
+        let extra = (kept + usize::from(pushed)).saturating_sub(MAX_LAYERS);
+        let governed = ceiling::is_governed(&old.layers, extra + 1);
+        let mut sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
+        let dropped = sounding.by_ref().take(extra).last().map(|layer| layer.next);
+        for layer in sounding {
             self.layers.push(Layer {
                 slots: std::mem::take(&mut layer.slots),
                 layout: std::mem::take(&mut layer.layout),
                 ..*layer
             });
         }
-        if !moved {
+        if let Some((dropped, first)) = dropped.zip(self.layers.first_mut()) {
+            let mut fade = Smoothed::at(1.0);
+            fade.aim(0.0, dropped.left());
+            first.residue = (first.over, fade);
+        }
+        if let Some(above) = self.layers.get_mut(1).filter(|_| extra > 0) {
+            ceiling::take_hold(&mut above.slots, governed, self.rate);
+        }
+        if joint == Joint::Devices {
             return;
         }
         if heard {
@@ -2182,6 +2292,8 @@ impl Chain {
                 layout: std::mem::take(&mut old.layout),
                 wait: 0,
                 next,
+                over: old.over,
+                residue: ([0.0; 2], Smoothed::at(0.0)),
             });
         }
         // 鍵を待つぶんがとても長いときは、履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまでしか待たない。
@@ -2236,7 +2348,9 @@ impl Chain {
             slots.iter().all(DeviceSlot::is_at_rest) && layout.is_drained()
         };
         let mut sounding = self.layers.iter().filter(|layer| layer.sounds());
-        sounding.all(|layer| rests(&layer.slots, &layer.layout)) && rests(&self.slots, &self.layout)
+        let silent = |layer: &Layer| !layer.residue.1.ramping();
+        sounding.all(|layer| silent(layer) && rests(&layer.slots, &layer.layout))
+            && rests(&self.slots, &self.layout)
     }
 
     /// 無音を通しても、音に出ないものも含めて、何も動かないか。`cues` は、このブロックの鍵の音。
@@ -2341,15 +2455,16 @@ impl Chain {
                 other.copy_from_slice(input);
                 let slots = (&mut *layer.slots, &mut layer.layout);
                 pass(slots, around.later(done), self.rate, other);
-                match before.take() {
-                    Some(before) => {
-                        ceiling::hold(&mut layer.slots, heard);
-                        before.blend(heard, other);
-                        let own = (&*layer.slots, layer.layout.tail());
-                        governed = ceiling::finish(own, governed, heard);
-                    }
-                    None => heard.copy_from_slice(other),
+                if let Some(before) = before.take() {
+                    ceiling::hold(&mut layer.slots, heard);
+                    before.blend(heard, other);
+                    let own = (&*layer.slots, layer.layout.tail());
+                    governed = ceiling::finish(own, governed, heard);
+                } else {
+                    heard.copy_from_slice(other);
+                    layer.trail(heard);
                 }
+                layer.over = over(heard, other);
                 before = Some(layer);
             }
             let slots = (&mut *self.slots, &mut self.layout);
@@ -2359,6 +2474,7 @@ impl Chain {
                 before.blend(heard, now);
                 let own = (&*self.slots, self.layout.tail());
                 ceiling::finish(own, governed, heard);
+                self.over = over(heard, now);
             }
             now.copy_from_slice(heard);
             done += run;

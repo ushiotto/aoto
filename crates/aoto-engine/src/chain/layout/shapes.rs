@@ -182,7 +182,8 @@ fn goes_without_a_step(plans: &[(Vec<Deed>, usize)]) -> Result<(), TestCaseError
         rest = later;
     }
     // 音量の和は 4 まで: 音の傾きと、和どうしのつなぎと、道の音量の動きを合わせた大きさ。
-    let steepest = 4.0 * 0.0144 + 2.0 * 4.0 / SWITCH as f64 + 4.0 / SWITCH as f64;
+    // つなぎは、いくつも重なる (`MAX_LAYERS` と、いまの並び)。
+    let steepest = 4.0 * 0.0144 + 5.0 * 4.0 / SWITCH as f64 + 4.0 / SWITCH as f64;
     for (at, pair) in heard.windows(2).enumerate().skip(1_000) {
         let step = (pair[1][0] - pair[0][0]).abs();
         prop_assert!(step < steepest, "{} at {}", step, at);
@@ -235,7 +236,7 @@ proptest! {
     #[test]
     fn no_change_of_the_shape_steps(
         plans in prop::collection::vec(
-            (prop::collection::vec(deed(), 1..4), 64usize..500), 1..7),
+            (prop::collection::vec(deed(), 1..4), prop_oneof![1usize..64, 64usize..500]), 1..12),
     ) {
         goes_without_a_step(&plans)?;
     }
@@ -273,8 +274,13 @@ proptest! {
             rig.process(after);
             heard
         };
-        let delays: Vec<_> = new.iter().map(|own| late(own.settings.kind())).collect();
-        let leaves = *second.0.arrivals(&delays).last().expect("the end") as usize;
+        // 本体の足し算 (`arrivals`) は使わない。
+        let mut own = new.iter().map(|own| late(own.settings.kind()) as usize);
+        let rack = &second.0.racks[0];
+        let before: usize = own.by_ref().take(rack.at).sum();
+        let lanes = rack.lanes.iter().map(|lane| own.by_ref().take(lane.devices).sum::<usize>());
+        let slowest = lanes.max().expect("a lane");
+        let leaves = before + slowest + own.sum::<usize>();
         // 新しい末尾にいるリミッターは、前の並びの音にも、天井を効かせ始める。
         let tail = second.0.racks[0].end();
         let holds = new[tail..].iter().any(|own| own.settings.kind() == DeviceKind::Limiter);
@@ -425,4 +431,215 @@ fn a_chain_is_not_at_rest_while_the_old_shape_still_sounds() {
     assert!(!rig.chain.is_at_rest());
     rig.process(&mut [[0.0; 2]; 2 * SWITCH]);
     assert!(rig.chain.is_at_rest());
+}
+
+/// 音の大きさも遅れも変えない変更。相手は、いちばん遅い道 (触らない) のほかの道。
+#[derive(Debug, Clone, Copy)]
+enum Quiet {
+    Insert(usize, usize, DeviceKind),
+    Remove(usize, usize),
+    Move(usize, usize, usize, usize),
+    /// ミュートした空の道を足す・ミュートした道を中身ごと消す。
+    AddLane(usize),
+    RemoveLane(usize),
+}
+
+fn quiet() -> impl Strategy<Value = Quiet> {
+    let kinds = [DeviceKind::Saturator, DeviceKind::Limiter, DeviceKind::Gain];
+    prop_oneof![
+        3 => (0usize..3, 0usize..4, prop::sample::select(kinds.to_vec()))
+            .prop_map(|(lane, at, kind)| Quiet::Insert(lane, at, kind)),
+        1 => (0usize..3, 0usize..4).prop_map(|(lane, at)| Quiet::Remove(lane, at)),
+        2 => (0usize..3, 0usize..4, 0usize..3, 0usize..4)
+            .prop_map(|(from, at, to, place)| Quiet::Move(from, at, to, place)),
+        2 => (0usize..4).prop_map(Quiet::AddLane),
+        1 => (0usize..3).prop_map(Quiet::RemoveLane),
+    ]
+}
+
+/// 遅れの違う道が 1 つあれば、ほかの道に何を出し入れしても、`sound` は、変えなかったときと同じに出る。`own` は、触らない道の次の道に
+/// 初めからいるデバイス。
+fn stays_the_same(
+    sound: &[Frame],
+    own: &[DevicePlan],
+    after: DevicePlan,
+    plans: &[(Vec<Quiet>, usize)],
+) -> Result<(), TestCaseError> {
+    let slowest = (1..4).map(|number| idle(number, DeviceKind::Limiter));
+    let mut shape = Shape {
+        before: Vec::new(),
+        lanes: vec![(slowest.collect(), 0.25), (own.to_vec(), 0.75)],
+        after: vec![after],
+    };
+    let mut next = 100;
+    let (mut rig, mut still) = (Rig::new(RATE), Rig::new(RATE));
+    let (mut heard, mut expected) = (sound.to_vec(), sound.to_vec());
+    shape.arrange(&mut still);
+    still.process(&mut expected);
+    shape.arrange(&mut rig);
+    let (now, mut rest) = heard.split_at_mut(4_000);
+    rig.process(now);
+    for (deeds, frames) in plans {
+        for deed in deeds {
+            // いちばん遅い道 (3 × 72) を、追い越さない。
+            let count = shape.lanes.len();
+            let free = |shape: &Shape, lane: usize| shape.lanes[lane].0.len() < 3;
+            let lane = |lane: usize| 1 + lane % (count - 1);
+            match *deed {
+                Quiet::Insert(to, at, kind) if free(&shape, lane(to)) => {
+                    let place = &mut shape.lanes[lane(to)].0;
+                    place.insert(at % (place.len() + 1), idle(next, kind));
+                    next += 1;
+                }
+                Quiet::Remove(from, at) => {
+                    let place = &mut shape.lanes[lane(from)].0;
+                    let at = at % place.len().max(1);
+                    if place.get(at).is_some_and(|own| own.bypassed) {
+                        place.remove(at);
+                    }
+                }
+                Quiet::Move(from, at, to, place) if free(&shape, lane(to)) => {
+                    let own = &mut shape.lanes[lane(from)].0;
+                    let at = at % own.len().max(1);
+                    if at < own.len() {
+                        let own = own.remove(at);
+                        let to = &mut shape.lanes[lane(to)].0;
+                        to.insert(place % (to.len() + 1), own);
+                    }
+                }
+                Quiet::AddLane(at) if count < 4 => {
+                    shape.lanes.insert(2 + at % (count - 1), (Vec::new(), 0.0));
+                }
+                Quiet::RemoveLane(at) if count > 2 => {
+                    let at = 2 + at % (count - 2);
+                    if shape.lanes[at].0.iter().all(|own| own.bypassed) {
+                        shape.lanes.remove(at);
+                    }
+                }
+                _ => {}
+            }
+        }
+        shape.arrange(&mut rig);
+        let (now, later) = rest.split_at_mut((*frames).min(rest.len()));
+        rig.process(now);
+        rest = later;
+    }
+    rig.process(rest);
+    for (at, (heard, expected)) in heard.iter().zip(&expected).enumerate() {
+        prop_assert!(
+            (heard[0] - expected[0]).abs() < 1e-9,
+            "{}: {:?} / {:?}",
+            at,
+            heard,
+            expected
+        );
+    }
+    Ok(())
+}
+
+fn lowpass(number: u64) -> DevicePlan {
+    let mut own = device(number, DeviceKind::Filter, &[(ParamId::CutoffHz, 50.0)]);
+    let kind = aoto_core::Filter::Lowpass.into();
+    own.settings.set(ParamId::Filter, kind).expect("a filter");
+    own
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// 遅れも大きさも変えない変更は、聞こえない: どのサンプルも、もとの場所に 1 度だけ、もとの大きさで着く。
+    #[test]
+    fn a_change_that_adds_nothing_is_not_heard(
+        plans in prop::collection::vec((prop::collection::vec(quiet(), 1..4), 64usize..500), 1..7),
+        seed in any::<u64>(),
+    ) {
+        stays_the_same(&both(&noise(seed, 8_000)), &[], idle(50, DeviceKind::Gain), &plans)?;
+    }
+
+    /// 覚えのあるデバイスが道から道へ移っても、鳴っている音の途中で、なかった無音を聞かない。どれだけ続けて変えても。
+    #[test]
+    fn a_device_that_remembers_hears_no_gap(
+        plans in prop::collection::vec(
+            (prop::collection::vec(quiet(), 1..4), prop_oneof![1usize..64, 64usize..500]), 1..12),
+    ) {
+        let own = [lowpass(51), idle(52, DeviceKind::Saturator)];
+        let sound = vec![[0.5; 2]; 8_000];
+        stays_the_same(&sound, &own, lowpass(50), &plans)?;
+    }
+}
+
+/// 覚えていられる並びの数より多く、続けて変えても、まだ聞こえている並びを切り落とさない。並列でも、1 列でも。
+#[test]
+fn a_sixth_order_does_not_cut_off_the_first() {
+    let quiet = idle(1, DeviceKind::Gain);
+    let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
+    let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
+    let lanes = |lanes| LayoutPlan::rack(0, lanes);
+    let serial = LayoutPlan::SERIAL;
+    for gap in [1, 8, 32, 63] {
+        for (first, others) in [
+            (
+                (lanes(&[(1, 1.0), (0, 0.0)]), vec![quiet]),
+                [
+                    (lanes(&[(0, 0.0), (1, 0.0)]), vec![quiet]),
+                    (lanes(&[(1, 0.0), (0, 0.0)]), vec![quiet]),
+                ],
+            ),
+            (
+                (serial.clone(), vec![loud, soft]),
+                [
+                    (serial.clone(), vec![soft, loud]),
+                    (serial.clone(), vec![loud, soft]),
+                ],
+            ),
+        ] {
+            let mut rig = Rig::new(RATE);
+            let mut heard = vec![[1.0; 2]; 3_000];
+            let (before, after) = heard.split_at_mut(500);
+            rig.arrange(first.0, &first.1);
+            rig.process(before);
+            let (changing, rest) = after.split_at_mut(12 * gap);
+            for (at, part) in changing.chunks_mut(gap).enumerate() {
+                let (layout, effects) = &others[at % 2];
+                rig.arrange(layout.clone(), effects);
+                rig.process(part);
+            }
+            rig.process(rest);
+            for (at, pair) in heard.windows(2).enumerate() {
+                let step = (pair[1][0] - pair[0][0]).abs();
+                assert!(step < 0.03, "{step} at {at}, every {gap} frames");
+            }
+        }
+    }
+}
+
+/// 道の音量は、1 本だけの道が 1 倍から離れるときも、待たずに動く。
+#[test]
+fn a_single_lane_at_unity_closes_like_any_other() {
+    let mut rig = Rig::new(RATE);
+    let own = [idle(1, DeviceKind::Limiter)];
+    rig.arrange(LayoutPlan::rack(0, &[(1, 1.0)]), &own);
+    rig.process(&mut [[1.0; 2]; 500]);
+    rig.arrange(LayoutPlan::rack(0, &[(1, 0.0)]), &own);
+    let mut heard = [[1.0; 2]; SWITCH];
+    rig.process(&mut heard);
+    assert!(heard[SWITCH / 2][0] > 0.4);
+    assert_eq!(heard[SWITCH - 1], [0.0; 2]);
+}
+
+/// 前にもあとにもない大きさを、途中で出さない: 打ち消し合う 2 つのデバイスを、いちどに挿す。
+#[test]
+fn devices_that_cancel_come_in_together() {
+    let gain = |number, db| device(number, DeviceKind::Gain, &[(ParamId::GainDb, db)]);
+    let own = idle(1, DeviceKind::Gain);
+    let mut rig = Rig::new(RATE);
+    rig.arrange(LayoutPlan::rack(0, &[(1, 1.0), (0, 0.0)]), &[own]);
+    rig.process(&mut [[0.5; 2]; 500]);
+    let both = [own, gain(2, 20.0), gain(3, -20.0)];
+    rig.arrange(LayoutPlan::rack(0, &[(3, 1.0), (0, 0.0)]), &both);
+    let mut heard = [[0.5; 2]; 500];
+    rig.process(&mut heard);
+    for (at, heard) in heard.iter().enumerate() {
+        assert!((heard[0] - 0.5).abs() < 1e-6, "{heard:?} at {at}");
+    }
 }

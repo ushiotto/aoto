@@ -3,7 +3,8 @@
 //! # 平らな並びの、横に置く表
 //!
 //! デバイスの置き場は、並列があっても 1 列のまま ([`super::Chain`])。どこからどこまでがどの道かだけを、この表が持つ。
-//! 表が空なら (並列がないか、道が 1 本で音量も 1 倍なら)、チェーンは今までと同じ 1 列で、この中は何も通らない。
+//! 表が空なら、チェーンは今までと同じ 1 列で、この中は何も通らない。道が 1 本だけのラックも表に載る: 音は 1 列と同じでも、音量で
+//! 形が変わってはいけない。
 //!
 //! # 時刻
 //!
@@ -19,8 +20,11 @@
 //! # 形が変わったら、並びごとつなぐ
 //!
 //! 鳴らしながら形を変えると ([`Layout::is_like`])、道の遅れも、デバイスに入る音も、いちどに変わる。挿したところ・抜いたところだけでは
-//! つなげないので、並べ替えと同じに、前の並びを線ごと残して ([`super::Layer`])、音が新しい並びを出きってからつなぐ。新しい線は空から
-//! 始まるが、つなぎ始めるまでに溜まる: いちばん深い読みどころも、チェーンを通り抜ける長さより短い。
+//! つなげないので、並べ替えと同じに、前の並びを線ごと残して ([`super::Layer`])、音が新しい並びを出きってからつなぐ。
+//!
+//! 待つあいだも、道の中のデバイスは、入ってくる音を覚えていく。だから、線を空から始めてはいけない: 覚えのあるデバイスが、鳴っている
+//! 音の途中で、なかった無音を聞く。入口に来る音が前の並びと同じなら、線の中身を写して始める ([`Layout::branch_off`])。同じ入口が
+//! なければ、読むところまで線に溜まるまでは、その道は遅らせずに読む。どちらも、つなぎ始めるまでに、正しい遅れになる。
 
 use std::ops::Range;
 
@@ -67,11 +71,6 @@ impl RackPlan {
         let lanes = self.ranges().map(|range| sum(delays, range));
         lanes.max().unwrap_or(0)
     }
-
-    /// 道が 1 本で、音量も 1 倍か: 1 列のまま通すのと同じ。
-    fn is_plain(&self) -> bool {
-        matches!(*self.lanes, [lane] if lane.gain.to_bits() == 1.0_f32.to_bits())
-    }
 }
 
 fn sum(delays: &[u32], range: Range<usize>) -> u32 {
@@ -95,8 +94,7 @@ impl LayoutPlan {
             reason = "ラックをプロジェクトに置けるようになったら、計画が作る (#40)"
         )
     )]
-    pub(crate) fn new(mut racks: Vec<RackPlan>) -> Self {
-        racks.retain(|rack| !rack.is_plain());
+    pub(crate) const fn new(racks: Vec<RackPlan>) -> Self {
         Self { racks }
     }
 
@@ -222,10 +220,29 @@ impl Layout {
     /// 空の道の入れ替わりは、見分けなくてよい: 同じ音を通すので、音量だけが動いたのと変わらない。
     pub(super) fn is_like(&self, old: &Self) -> bool {
         self.racks.len() == old.racks.len()
-            && self.racks.iter().zip(&old.racks).all(|(own, old)| {
-                let shape = |lane: &Lane| (lane.devices.clone(), lane.head);
-                own.lanes.iter().map(shape).eq(old.lanes.iter().map(shape))
-            })
+            && self
+                .racks
+                .iter()
+                .zip(&old.racks)
+                .all(|(own, old)| own.is_like(old))
+    }
+
+    /// 形の違う前の計画の置き場 `old` が、まだ鳴り続ける。`same` は、はじめのいくつのデバイスが前と同じか。入口に来る音が前と
+    /// 同じ線は、前のものを写す。確保も解放もしない。
+    pub(super) fn branch_off(&mut self, old: &Self, same: usize) {
+        let mut alike = true;
+        for (at, rack) in self.racks.iter_mut().enumerate() {
+            let start = rack.devices.start;
+            let twin = old.racks.get(at);
+            let twin = twin.filter(|old| alike && old.devices.start == start && start <= same);
+            if let Some(old) = twin {
+                rack.line.branch_off(&old.line, old.deepest);
+            } else {
+                rack.line.start_unknown();
+            }
+            // ここから出る音も同じなら、次の入口に来る音も同じ。
+            alike = twin.is_some_and(|old| rack.is_like(old)) && rack.devices.end <= same;
+        }
     }
 
     /// 並列のところがないか。
@@ -299,9 +316,11 @@ impl Layout {
             run(slots, at..rack.devices.start, around, rate, buf);
             at = rack.devices.end;
             let mut done = 0;
-            for now in buf.chunks_mut(PIECE) {
+            while let Some(rest) = buf.get_mut(done..).filter(|rest| !rest.is_empty()) {
+                let run = rack.unknown().unwrap_or(PIECE).min(PIECE).min(rest.len());
+                let (now, _) = rest.split_at_mut(run);
                 rack.pass(slots, around.later(done), rate, now);
-                done += now.len();
+                done += run;
             }
         }
         run(slots, at..slots.len(), around, rate, buf);
@@ -309,7 +328,20 @@ impl Layout {
 }
 
 impl Rack {
-    /// `now` ([`PIECE`] フレームまで) を、道に分けて通し、足したものに替える。
+    /// `old` と同じ形か ([`Layout::is_like`])。
+    fn is_like(&self, old: &Self) -> bool {
+        let shape = |lane: &Lane| (lane.devices.clone(), lane.head);
+        self.lanes.iter().map(shape).eq(old.lanes.iter().map(shape))
+    }
+
+    /// 鳴っている途中で作った線に、どれかの道のぶんが溜まるまでの、残りのフレーム数。
+    fn unknown(&self) -> Option<usize> {
+        let missing = self.lanes.iter().map(|lane| self.line.missing(lane.head));
+        let next = missing.filter(|missing| *missing > 0).min()?;
+        usize::try_from(next).ok()
+    }
+
+    /// `now` ([`PIECE`] フレームまで。[`Self::unknown`] の境をまたがない) を、道に分けて通し、足したものに替える。
     fn pass(
         &mut self,
         slots: &mut [DeviceSlot],
@@ -323,7 +355,10 @@ impl Rack {
             return;
         };
         for lane in &mut self.lanes {
-            self.line.read(now, lane.head, wet);
+            // 知らないところは読まない: 無音ではない。
+            let known = self.line.missing(lane.head) == 0;
+            let head = if known { lane.head } else { 0 };
+            self.line.read(now, head, wet);
             run(slots, lane.devices.clone(), around, rate, wet);
             lane.add(wet, mixed);
         }
@@ -414,13 +449,29 @@ mod tests {
     }
 
     #[test]
-    fn a_rack_of_one_lane_at_unity_is_no_rack() {
-        assert_eq!(layout(&[rack(0, &[(3, 1.0)])]), LayoutPlan::SERIAL);
-        assert_ne!(layout(&[rack(0, &[(3, 0.5)])]), LayoutPlan::SERIAL);
-        assert_ne!(
-            layout(&[rack(0, &[(3, 1.0), (0, 0.0)])]),
-            LayoutPlan::SERIAL
-        );
+    fn a_rack_of_one_lane_at_unity_sounds_like_no_rack() {
+        let effects = [
+            device(1, DeviceKind::Filter, &[(ParamId::CutoffHz, 900.0)]),
+            device(2, DeviceKind::Saturator, &[(ParamId::SatDriveDb, 12.0)]),
+            device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -6.0)]),
+        ];
+        let render = |changes: bool| {
+            let mut rig = Rig::new(RATE);
+            let mut sound = both(&noise(7, 3_000));
+            for (at, part) in sound.chunks_mut(1_000).enumerate() {
+                let racked = layout(&[rack(0, &[(3, 1.0)])]);
+                let plan = if changes && at == 1 {
+                    racked
+                } else {
+                    LayoutPlan::SERIAL
+                };
+                rig.arrange(plan, &effects);
+                rig.process(part);
+            }
+            sound
+        };
+        // くくって、ほどいても。
+        assert_eq!(render(true), render(false));
     }
 
     #[test]

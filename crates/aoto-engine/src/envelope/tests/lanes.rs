@@ -4,8 +4,6 @@
 
 use aoto_core::{Command, DeviceKind, LaunchQuantize, LfoRate, LfoShape, Session};
 
-use assert_no_alloc::{assert_no_alloc, AllocDisabler};
-
 use super::{first, plan, run, set, target, SR};
 use crate::chain::LayoutPlan;
 use crate::Engine;
@@ -122,64 +120,37 @@ fn a_value_in_a_lane_moves_with_the_sound_that_waited_at_the_door() {
     }
 }
 
-#[global_allocator]
-static ALLOCATOR: AllocDisabler = AllocDisabler;
-
-/// 鳴らしながら道を作り、形を変え、ほどいても (つなぎ終える前に続けて変えても)、音声スレッドは確保も解放もしない。
+/// 鳴っている途中に、音の遅れの違うところへ移っても、値は、初めからそこにいたのと同じ拍に効く。
 #[test]
-fn changing_the_shape_while_it_sounds_costs_no_allocation_and_no_free() {
-    let mut session = super::stage();
-    let launch = Command::ClipLaunch {
+fn a_value_that_moves_to_a_lane_is_at_its_new_place_from_the_join() {
+    let mut session = stage();
+    let forward = Command::DeviceMove {
         track: 1.into(),
-        scene: 1.into(),
+        device: 3.into(),
+        position: 2,
     };
-    let line = set(1, "device_param/8/eq_bell2_db", "0:-6 0.5:12 1:0");
-    run(&mut session, &[line, launch.clone()]);
-    let insert = |position, kind| Command::DeviceInsert {
-        track: 1.into(),
-        position,
-        kind,
+    run(&mut session, &[forward]);
+    // ゲイン → サチュレーター (遅れるだけ) を、ゲインの道と、ミュートしたサチュレーターの道に。どちらも 38 フレーム遅れる。
+    let render = |changes: usize| {
+        let (serial, racked) = (plan(&session), plan(&session));
+        let track = first(&racked);
+        let racked = racked.laid_out(track, LayoutPlan::rack(0, &[(1, 1.0), (1, 0.0)]));
+        let mut engine = Engine::new(SR);
+        let mut sound = vec![0.0f32; 2 * 9_000];
+        let (before, after) = sound.split_at_mut(2 * changes);
+        engine.render(&serial, before);
+        engine.render(&racked, after);
+        sound
     };
-    let remove = |device: usize| Command::DeviceRemove {
-        track: 1.into(),
-        device: device.into(),
-    };
-    // コンプレッサー、歪み、クラッシュ、フィルター、ゲイン、サチュレーター、EQ、リミッター。
-    let layouts = [
-        LayoutPlan::rack(0, &[(1, 1.0), (4, 0.5)]),
-        LayoutPlan::rack(0, &[(1, 1.0), (4, 0.2)]),
-        LayoutPlan::rack(1, &[(4, 1.0), (1, 0.5), (0, 1.0)]),
-        LayoutPlan::rack(1, &[(4, 1.0), (0, 1.0)]),
-        LayoutPlan::SERIAL,
-        LayoutPlan::rack(0, &[(0, 1.0), (8, 1.0)]),
-    ];
-    let edits = [
-        insert(3, DeviceKind::Reverb),
-        insert(3, DeviceKind::Delay),
-        remove(3),
-        remove(3),
-        Command::Undo,
-        Command::Undo,
-        Command::TrackStop { track: 1.into() },
-    ];
-    let mut engine = Engine::new(SR);
-    let mut out = vec![0.0f32; 2 * 128];
-    let mut heard = 0;
-    for blocks in [1, 12] {
-        for edit in &edits {
-            for layout in &layouts {
-                let serial = plan(&session);
-                let track = first(&serial);
-                let racked = serial.laid_out(track, layout.clone());
-                for _ in 0..blocks {
-                    assert_no_alloc(|| engine.render(&racked, &mut out));
-                    heard += usize::from(out.iter().any(|x| *x != 0.0));
-                }
-            }
-            run(&mut session, std::slice::from_ref(edit));
+    let still = render(9_000);
+    for changes in [0, 250, 2_000] {
+        for (at, (moved, still)) in render(changes).iter().zip(&still).enumerate() {
+            let off = (moved - still).abs();
+            assert!(
+                off < 1e-6,
+                "{off} at frame {}, changed at {changes}",
+                at / 2
+            );
         }
-        // 最後に止めたので、鳴らし直す。
-        run(&mut session, std::slice::from_ref(&launch));
     }
-    assert!(heard > 200, "{heard}");
 }
