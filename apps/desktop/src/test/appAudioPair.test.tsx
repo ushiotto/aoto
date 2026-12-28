@@ -11,6 +11,7 @@ import {
   serve,
   tellAudio,
 } from "./appHarness";
+import { settled } from "./chainHarness";
 import { audioDevice, audioReport, audioStatus, view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -107,6 +108,8 @@ test("an answer that arrives after newer news does not bring its pair back", asy
     expect(selector().value).toBe("7/8");
   });
   deliver();
+  // 画面が答えを採り終えるまで (同じ行は、答えを待つあいだにも出る)。
+  await settled();
   expect(await screen.findByText(/--channels 3\/4$/u)).toBeDefined();
   expect(selector().value).toBe("7/8");
   expect(panel.getByRole("status").textContent).toContain("出力 7/8");
