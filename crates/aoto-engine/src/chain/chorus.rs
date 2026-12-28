@@ -305,8 +305,9 @@ impl Chorus {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue};
+    use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue, SampleRate};
 
+    use super::super::history::Tanks;
     use super::super::tests::{both, id, noise, Rig};
     use super::super::{peak, DevicePlan, Frame, Unit};
     use super::OVERSHOOT;
@@ -514,6 +515,11 @@ mod tests {
         assert_eq!(unit(&mut rig).phase, phase);
         assert!(unit(&mut rig).gliding());
         rig.settle(&[plan]);
+        // 並びの変わった計画では、別の部品が続きになる。
+        let rate = SampleRate::clamped(RATE);
+        let mut next = super::Chorus::new(&mut Tanks::default(), &plan, rate);
+        next.continue_from(unit(&mut rig));
+        assert_eq!((next.phase, next.leaving), (phase, unit(&mut rig).leaving));
         rig.chain.slots[0].unit.restart_clock();
         assert_eq!(unit(&mut rig).phase, phase);
         rig.process(&mut after[100..]);
