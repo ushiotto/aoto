@@ -14,7 +14,7 @@ import { liveLine, optionWords } from "./cliLine";
 import { argument, audioWords, quote, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
-import { POSITIONALS } from "./cliOrder";
+import { flagWords, POSITIONALS } from "./cliOrder";
 import type { FileAction } from "./fileRequests";
 
 /**
@@ -100,6 +100,7 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
     // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
     order.flatMap((field) => words[field] ?? (fields[field] === null ? [] : [argument(fields[field])])),
     optionWords(expected, gesture),
+    flagWords(command),
   );
 }
 

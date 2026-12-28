@@ -27,6 +27,7 @@ mod project;
 mod routing;
 mod runtime;
 mod session;
+mod song;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod stroke;
@@ -45,8 +46,8 @@ pub use audio_clip::{
 };
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
-    ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, CompressorSettings, DelaySettings,
-    Device, DeviceKind, DeviceSettings, EqSettings, LimiterSettings, ReverbSettings,
+    ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings, CompressorSettings,
+    DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, LimiterSettings, ReverbSettings,
     SamplerSettings, ScaleSettings, LEGACY_CHAIN, MAX_CHORD_NOTES, MAX_DEVICES_PER_TRACK,
     MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
@@ -63,8 +64,8 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId,
-    SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef, Ref,
+    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
@@ -83,8 +84,8 @@ pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue,
-    Range, Scaling, Smoothing, Unit, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS,
-    MIN_ARP_GATE,
+    Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES, MAX_DELAY_MS,
+    MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
 };
 pub use project::{
     BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
@@ -100,6 +101,7 @@ pub use runtime::{
     SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use session::{Drawn, ProjectView, Session};
+pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 pub use stroke::{merged, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{

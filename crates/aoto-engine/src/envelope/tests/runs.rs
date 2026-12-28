@@ -10,9 +10,9 @@ use aoto_core::{
 use proptest::prelude::*;
 
 use super::super::{RUN, SHORTEST};
-use super::{at, commands, deed, first, heard, lane, plan, points, run, stage, target};
+use super::{at, commands, deed, first, heard, lane, plan, points, racked, run, stage, target};
 use super::{Deed, Drawn, SR, TARGETS};
-use crate::chain::MAX_VALUES;
+use crate::chain::{LayoutPlan, MAX_VALUES};
 use crate::Engine;
 
 /// 途中のない値と、書ける 2 つの値。
@@ -131,9 +131,21 @@ const _: () = assert!(SHORTEST > 1);
 fn agree(
     lanes: &[Drawn],
     shapes: &[(LfoShape, LfoRate)],
+    acts: Vec<(usize, Act)>,
+    cuts: &[usize],
+) -> Result<(), TestCaseError> {
+    agree_laid_out(&LayoutPlan::SERIAL, lanes, shapes, acts, cuts)
+}
+
+/// [`agree`] の、トラック 1 のエフェクトに、並列のところ `layout` があるとき。
+fn agree_laid_out(
+    layout: &LayoutPlan,
+    lanes: &[Drawn],
+    shapes: &[(LfoShape, LfoRate)],
     mut acts: Vec<(usize, Act)>,
     cuts: &[usize],
 ) -> Result<(), TestCaseError> {
+    let plan = |session: &Session| racked(session, layout);
     let mut session = stage();
     let track = 1.into();
     for (scene, to, lane) in lanes {
@@ -215,6 +227,29 @@ proptest! {
         cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(RUN), Just(128)], 1..6),
     ) {
         agree(&lanes, &shapes, acts, &cuts)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..ProptestConfig::with_cases(32) })]
+
+    /// 並列の道に分かれていても同じ。鍵を待つデバイスが道の中にあれば、鍵の付け外しで、鳴っている途中に道の遅れも変わる。
+    #[test]
+    fn reading_together_in_lanes_is_reading_a_frame_at_a_time(
+        layout in (0usize..4, prop::collection::vec((0usize..4, 0.1f32..1.0), 2..5)),
+        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 1..9),
+        shapes in prop::collection::vec(shape(), 0..=2),
+        acts in prop::collection::vec((0usize..5_500, act()), 0..16),
+        cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(128)], 1..6),
+    ) {
+        // トラック 1 のエフェクトは 8 つ。
+        let (at, mut own) = layout;
+        let mut left = 8 - at;
+        for (devices, _) in &mut own {
+            *devices = left.min(*devices);
+            left -= *devices;
+        }
+        agree_laid_out(&LayoutPlan::rack(at, &own), &lanes, &shapes, acts, &cuts)?;
     }
 }
 

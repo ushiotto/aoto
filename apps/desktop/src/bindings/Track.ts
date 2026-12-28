@@ -2,6 +2,7 @@
 import type { Clip } from "./Clip";
 import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
+import type { Placement } from "./Placement";
 import type { Strip } from "./Strip";
 import type { TrackId } from "./TrackId";
 import type { TrackRole } from "./TrackRole";
@@ -35,4 +36,8 @@ clips: Array<Clip | null>,
 /**
  * このトラックの値を揺らす LFO ([`crate::Lfo`])。1 つもなければ、JSON には現れない。
  */
-lfos?: Array<Lfo>, };
+lfos?: Array<Lfo>, 
+/**
+ * 曲の上の配置 ([`Placement`])。始まりの順に並び、重ならない。1 つもなければ、JSON には現れない。
+ */
+song?: Array<Placement>, };

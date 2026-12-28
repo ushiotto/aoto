@@ -20,6 +20,8 @@ test("why nothing was written is told with the name of the knob", () => {
   expect(refusalNote(refusing({ reason: "master", track: null, target: null }))).toMatch(
     /^線に書いていません: マスター/u,
   );
+  // クリップがなくなったのではなく、文書がいっぱい。
+  expect(refusalNote(refusing({ reason: "document_full", track: id, target }))).toMatch(/曲全体.*上限/u);
   const late: WriteRefusal = { reason: "late", track: id, target };
   const two = refusing(
     { reason: "too_many_envelopes", track: id, target: { type: "track_mix", param: "volume_db" } },

@@ -434,6 +434,22 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
     ]
 }
 
+/// 省ける引数のうち、名前で渡すもの (`--length=4`)。
+fn command_flags(command: &Command) -> Vec<String> {
+    let flag = |name: &str, value: Option<String>| value.map(|value| format!("--{name}={value}"));
+    let flags = match command {
+        Command::ArrangeAdd { length, .. } => [flag("length", length.as_ref().map(s)), None],
+        Command::ArrangeMove { to_track, .. } => [flag("to-track", to_track.as_ref().map(s)), None],
+        Command::ArrangeDuplicate { at, .. } => [flag("at", at.as_ref().map(s)), None],
+        Command::ArrangeScene { length, rests, .. } => [
+            flag("length", length.as_ref().map(s)),
+            rests.then(|| "--rests".to_owned()),
+        ],
+        _ => [None, None],
+    };
+    flags.into_iter().flatten().collect()
+}
+
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
 fn command_arguments(command: &Command) -> Vec<String> {
     let (name, values): (&str, Vec<String>) = match command {
@@ -653,6 +669,46 @@ fn command_arguments(command: &Command) -> Vec<String> {
                 ResumeScope::Value { track, target } => vec![s(track), s(target)],
             },
         ),
+        Command::ArrangeAdd {
+            track,
+            scene,
+            start,
+            length: _,
+        } => ("arrange-add", vec![s(track), s(scene), s(start)]),
+        Command::ArrangeRemove { track, placement } => {
+            ("arrange-remove", vec![s(track), s(placement)])
+        }
+        Command::ArrangeMove {
+            track,
+            placement,
+            start,
+            to_track: _,
+        } => ("arrange-move", vec![s(track), s(placement), s(start)]),
+        Command::ArrangeTrim {
+            track,
+            placement,
+            start,
+            end,
+        } => (
+            "arrange-trim",
+            vec![s(track), s(placement), s(start), s(end)],
+        ),
+        Command::ArrangeSplit {
+            track,
+            placement,
+            at,
+        } => ("arrange-split", vec![s(track), s(placement), s(at)]),
+        Command::ArrangeDuplicate {
+            track,
+            placement,
+            at: _,
+        } => ("arrange-duplicate", vec![s(track), s(placement)]),
+        Command::ArrangeOffset {
+            track,
+            placement,
+            beats,
+        } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
+        Command::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -834,6 +890,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
     // `-` で始まる引数 (負の数) がオプションと読まれないよう、その前に `--` を置く (画面の下に出る行と同じ)。
     let separator = values.iter().any(|value| value.starts_with('-'));
     std::iter::once(name.to_owned())
+        .chain(command_flags(command))
         .chain(separator.then(|| "--".to_owned()))
         .chain(values)
         .collect()
@@ -2921,6 +2978,118 @@ fn table() -> Vec<(Request, bool)> {
             to_track: track,
             to_scene: 1.into(),
         }),
+        // 曲に置き、上書きで分け、動かし、縮め、分け、消す。
+        ok(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: 0.0.into(),
+            length: Some(16.0),
+        }),
+        ok(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: aoto_core::SongPosition::Bar {
+                bar: 2,
+                beat: 1,
+                tick: 0,
+            },
+            length: None,
+        }),
+        no(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: 0.0.into(),
+            length: Some(0.01),
+        }),
+        ok(Command::ArrangeMove {
+            track,
+            placement: 3.into(),
+            start: 20.0.into(),
+            to_track: None,
+        }),
+        no(Command::ArrangeMove {
+            track,
+            placement: 3.into(),
+            start: 20.0.into(),
+            to_track: Some(99.into()),
+        }),
+        ok(Command::ArrangeTrim {
+            track,
+            placement: 3.into(),
+            start: 18.5.into(),
+            end: 24.0.into(),
+        }),
+        no(Command::ArrangeTrim {
+            track,
+            placement: 9.into(),
+            start: 0.0.into(),
+            end: 1.0.into(),
+        }),
+        ok(Command::ArrangeSplit {
+            track,
+            placement: 3.into(),
+            at: 20.0.into(),
+        }),
+        no(Command::ArrangeSplit {
+            track,
+            placement: 1.into(),
+            at: 9.0.into(),
+        }),
+        ok(Command::ArrangeDuplicate {
+            track,
+            placement: 1.into(),
+            at: None,
+        }),
+        ok(Command::ArrangeDuplicate {
+            track,
+            placement: 1.into(),
+            at: Some(aoto_core::SongPosition::Bar {
+                bar: 20,
+                beat: 1,
+                tick: 0,
+            }),
+        }),
+        no(Command::ArrangeDuplicate {
+            track,
+            placement: 99.into(),
+            at: None,
+        }),
+        ok(Command::ArrangeOffset {
+            track,
+            placement: 1.into(),
+            beats: 1.5,
+        }),
+        no(Command::ArrangeOffset {
+            track,
+            placement: 1.into(),
+            beats: -1.0,
+        }),
+        ok(Command::ArrangeScene {
+            scene: 1.into(),
+            start: 100.0.into(),
+            length: None,
+            rests: false,
+        }),
+        ok(Command::ArrangeScene {
+            scene: 1.into(),
+            start: 104.0.into(),
+            length: Some(2.5),
+            rests: true,
+        }),
+        no(Command::ArrangeScene {
+            scene: 99.into(),
+            start: 0.0.into(),
+            length: Some(4.0),
+            rests: true,
+        }),
+        ok(Command::ArrangeRemove {
+            track,
+            placement: 1.into(),
+        }),
+        no(Command::ArrangeRemove {
+            track,
+            placement: 99.into(),
+        }),
         ok(Command::FollowSetSeed { seed: 7 }),
         ok(Command::EnvelopeArm { armed: true }),
         ok(Command::EnvelopeArm { armed: false }),
@@ -4362,6 +4531,8 @@ struct Studio {
     closed: Arc<std::sync::atomic::AtomicBool>,
     /// 呼ばれた録音の回数 (前提で断られた依頼が、入力を開いていないこと)。
     opened: Arc<std::sync::atomic::AtomicUsize>,
+    /// 始まる境が、いつまでも来ない。
+    held: bool,
 }
 
 impl aoto_app::Sound for Studio {
@@ -4392,6 +4563,7 @@ impl aoto_app::Sound for Studio {
         self.stopping = Arc::default();
         self.closed = Arc::default();
         let (stopping, closed) = (Arc::clone(&self.stopping), Arc::clone(&self.closed));
+        let held = self.held;
         std::thread::spawn(move || {
             let mut ended = false;
             for block in 0.. {
@@ -4401,7 +4573,7 @@ impl aoto_app::Sound for Studio {
                 let at = 1_000_000_000 + block * 10_000_000;
                 output.clock(block * 480, Speaker::leaves_at(at), Beats::ZERO);
                 let end = !ended && block > 5 && stopping.load(Ordering::SeqCst);
-                if block == 5 || end {
+                if !held && (block == 5 || end) {
                     output.edge(RecordEdge {
                         frame: SampleFrame::new(block * 480),
                         latency: 0,
@@ -4440,17 +4612,10 @@ impl aoto_app::Scribe for Pen {
     }
 }
 
-/// CLI だけで: アームして、録って、クリップにし、取り消し、テイクから戻し、捨てる。どの行も、結果が出てから返る。
-#[test]
-fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
-    let workspace = Workspace::new();
-    let studio = Studio::default();
-    let opened = Arc::clone(&studio.opened);
-    let app = App::with_sound_and_recovery(
-        Session::default(),
-        studio,
-        Ok(&workspace.dir.join("recovery")),
-    );
+/// `studio` で録音できる、起動中のアプリ。書くスレッドも、本物と同じに回る。
+fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
+    let recovery = workspace.dir.join("recovery");
+    let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
     let live = LiveApp::serving(
         workspace.dir.join("app.sock"),
@@ -4470,25 +4635,78 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
             }
         }
     });
-    let run = |line: &[&str]| -> Result<serde_json::Value, String> {
-        let output = run_with(&cli(&["--live"], &words(line)), &live.socket);
-        let output = output.map_err(|error| error.to_string())?;
-        Ok(serde_json::from_str(&output).expect("json"))
+    live
+}
+
+/// 起動中のアプリに `asked` を送った答え。
+fn say(live: &LiveApp, asked: &[&str]) -> Result<serde_json::Value, String> {
+    let output = run_with(&cli(&["--live"], &words(asked)), &live.socket);
+    let output = output.map_err(|error| error.to_string())?;
+    Ok(serde_json::from_str(&output).expect("json"))
+}
+
+/// スロット (1, `scene`) に録り始め、音が録れているところまで待って、テイクの名前を返す。
+///
+/// `record-start` は、始まる境を待っているところで返る。そこで止めれば、何も録れずに終わるのが正しい
+/// ([`a_recording_stopped_before_it_begins_leaves_nothing`]) ので、テイクの要るテストは、時間ではなく、いまの段階を見て待つ。
+fn start_a_take(live: &LiveApp, scene: &str) -> String {
+    let ok = |line: &[&str]| say(live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    let mut shown = ok(&["record-start", "1", scene]);
+    let take = shown["recording"]["take"].as_str().expect("a take");
+    let take = take.to_owned();
+    while shown["recording"]["state"] != "recording" {
+        assert_eq!(shown["recording"]["take"], take.as_str(), "{shown}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        shown = ok(&["take-status", &take]);
+    }
+    take
+}
+
+/// 始まる境の前に止めた録音は、何も残さずに終わる: 答えは `nothing` で、クリップもテイクも Undo の段も増えない。次の録音は始められる。
+#[test]
+fn a_recording_stopped_before_it_begins_leaves_nothing() {
+    let workspace = Workspace::new();
+    let studio = Studio {
+        held: true,
+        ..Studio::default()
     };
+    let live = recording_app(&workspace, studio);
+    let ok = |line: &[&str]| say(&live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    ok(&["audio-track-add", "Voice"]);
+    ok(&["scene-add", "A"]);
+    let before = ok(&["track-set-arm", "1", "true"]);
+    for _ in 0..2 {
+        let started = ok(&["record-start", "1", "1"]);
+        assert_eq!(started["recording"]["state"], "waiting");
+        let stopped = ok(&["record-stop"]);
+        assert_eq!(stopped["take"]["take"], started["recording"]["take"]);
+        assert_eq!(stopped["take"]["fate"]["state"], "nothing");
+        assert_eq!(stopped["take"]["frames"], 0);
+        assert_eq!(stopped["recording"], serde_json::Value::Null);
+        for same in ["tracks", "revision", "undo_depth"] {
+            assert_eq!(stopped[same], before[same], "{same}");
+        }
+        let listed = ok(&["take-list"]);
+        assert_eq!(listed["takes"]["takes"], serde_json::json!([]));
+    }
+}
+
+/// CLI だけで: アームして、録って、クリップにし、取り消し、テイクから戻し、捨てる。どの行も、結果が出てから返る。
+#[test]
+fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
+    let workspace = Workspace::new();
+    let studio = Studio::default();
+    let opened = Arc::clone(&studio.opened);
+    let live = recording_app(&workspace, studio);
+    let run = |line: &[&str]| say(&live, line);
     let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
     ok(&["scene-add", "A"]);
     let refused = run(&["record-start", "1", "1"]).expect_err("not armed");
     assert!(refused.contains("track-set-arm 1 true"), "{refused}");
     ok(&["track-set-arm", "1", "true"]);
-    let started = ok(&["record-start", "1", "1"]);
-    let take = started["recording"]["take"]
-        .as_str()
-        .expect("a take")
-        .to_owned();
-    assert_ne!(started["recording"]["state"], "opening");
+    let take = start_a_take(&live, "1");
     assert!(run(&["record-start", "1", "1"]).is_err(), "2 度めは断る");
-    std::thread::sleep(std::time::Duration::from_millis(50));
     let stopped = ok(&["record-stop"]);
     assert_eq!(
         stopped["take"]["fate"]["state"], "placed",
@@ -4501,16 +4719,22 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
 
     // 次の録音が始まっても、名前で尋ねれば、前の録音の結果。
     ok(&["scene-add", "B"]);
-    ok(&["record-start", "1", "2"]);
+    let second = start_a_take(&live, "2");
     let known = ok(&["take-status", &take]);
     assert_eq!(known["take"], stopped["take"]);
     // 前の録音の名前では、いまの録音は止まらない。
     let refused = run(&["record-stop", &take]).expect_err("another take");
     assert!(refused.contains("no longer being recorded"), "{refused}");
-    ok(&["record-stop"]);
+    let stopped = ok(&["record-stop"]);
+    assert_eq!(
+        stopped["take"]["fate"]["state"], "placed",
+        "{}",
+        stopped["take"]
+    );
     ok(&["undo"]);
-    let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();
-    ok(&["take-discard", second.as_str().expect("a take")]);
+    let listed = ok(&["take-list"]);
+    assert_eq!(listed["takes"]["takes"][1]["take"], second.as_str());
+    ok(&["take-discard", &second]);
 
     ok(&["undo"]);
     ok(&["undo"]);

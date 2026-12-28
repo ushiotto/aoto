@@ -24,6 +24,7 @@ import type { Monitor } from "./Monitor";
 import type { NoteId } from "./NoteId";
 import type { ParamId } from "./ParamId";
 import type { ParamValue } from "./ParamValue";
+import type { PlacementRef } from "./PlacementRef";
 import type { Ref } from "./Ref";
 import type { ResumeScope } from "./ResumeScope";
 import type { SceneId } from "./SceneId";
@@ -55,4 +56,24 @@ b: FollowDeed<ClipRef>,
 /**
  * B を選ぶ重み (0〜100)
  */
-chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };
+chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "arrange_add", track: Ref<TrackId>, scene: ClipRef, start: SongPosition, 
+/**
+ * 長さ (拍)。省くと、クリップ 1 周ぶん
+ */
+length: number | null, } | { "type": "arrange_remove", track: Ref<TrackId>, placement: PlacementRef, } | { "type": "arrange_move", track: Ref<TrackId>, placement: PlacementRef, start: SongPosition, 
+/**
+ * 先のトラック。省くと、同じトラック
+ */
+to_track: Ref<TrackId> | null, } | { "type": "arrange_trim", track: Ref<TrackId>, placement: PlacementRef, start: SongPosition, end: SongPosition, } | { "type": "arrange_split", track: Ref<TrackId>, placement: PlacementRef, at: SongPosition, } | { "type": "arrange_duplicate", track: Ref<TrackId>, placement: PlacementRef, 
+/**
+ * 置くところ。省くと、もとのすぐ後ろ
+ */
+at: SongPosition | null, } | { "type": "arrange_offset", track: Ref<TrackId>, placement: PlacementRef, beats: number, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
+/**
+ * 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
+ */
+length: number | null, 
+/**
+ * 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
+ */
+rests: boolean, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };

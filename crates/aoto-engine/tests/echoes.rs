@@ -4,8 +4,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, ParamId, ParamValue,
-    Session, SongPosition, MAX_HISTORY_DEVICES,
+    Command, DelayMode, DelaySync, DeviceKind, Generation, LaunchQuantize, LfoRate, LfoShape,
+    ParamId, ParamValue, Session, SongPosition, MAX_HISTORY_DEVICES,
 };
 use aoto_engine::plan::{Crowded, Planner, RenderPlan};
 use aoto_engine::{render_offline, Engine};
@@ -297,12 +297,19 @@ fn moving_the_time_while_sounding_does_not_step() {
         set(1, 3, ParamId::DelaySync, DelaySync::Free),
         set(1, 3, ParamId::DelayTimeMs, 100.0),
     ];
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         if kind == DeviceKind::Reverb {
             commands.extend([
                 remove(1, 3),
                 insert(1, 3, kind),
                 set(1, 3, ParamId::ReverbMix, 1.0),
+            ]);
+        }
+        if kind == DeviceKind::Chorus {
+            commands.extend([
+                remove(1, 3),
+                insert(1, 3, kind),
+                set(1, 3, ParamId::ChorusMix, 1.0),
             ]);
         }
         let base = edited(&echo(0.6), &commands);
@@ -315,6 +322,12 @@ fn moving_the_time_while_sounding_does_not_step() {
                 DeviceKind::Delay => vec![
                     set(1, 3, ParamId::DelayTimeMs, 1.0 + 300.0 * share),
                     set(1, 3, ParamId::DelayOffsetMs, 50.0 - 100.0 * share),
+                ],
+                DeviceKind::Chorus => vec![
+                    set(1, 3, ParamId::ChorusRateHz, 0.01 + 5.0 * share),
+                    set(1, 3, ParamId::ChorusDepthMs, 10.0 * share),
+                    set(1, 3, ParamId::ChorusSpread, 1.0 - share),
+                    set(1, 3, ParamId::ChorusVoices, f32::from(1 + turn % 4)),
                 ],
                 _ => vec![
                     set(1, 3, ParamId::ReverbSize, share),
@@ -335,16 +348,21 @@ fn moving_the_time_while_sounding_does_not_step() {
 /// バイパスし終わったら、履歴を捨てる: 戻しても、前に入れた音は出てこない。バイパスの途中で戻せば、続く。
 #[test]
 fn a_bypass_throws_the_history_away() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    // 音は 2,400 フレームほどで止まる。コーラスの余韻は、そこから 14 ms しかない。
+    for (kind, heard) in [
+        (DeviceKind::Delay, 3_000),
+        (DeviceKind::Reverb, 3_000),
+        (DeviceKind::Chorus, 2_700),
+    ] {
         let on = edited(
             &plucks(),
             &[Command::TrackRemove { track: 2.into() }, insert(1, 2, kind)],
         );
         let off = edited(&on, &[bypass(1, 2, true)]);
-        let back = play(&[(&on, 3_000), (&off, SWITCH + 1), (&on, 40_000)]);
-        assert_eq!(peak(&back[(3_000 + SWITCH) * 2..]), 0.0, "{kind:?}");
-        let short = play(&[(&on, 3_000), (&off, SWITCH / 2), (&on, 40_000)]);
-        assert!(peak(&short[(3_000 + SWITCH) * 2..]) > 1e-2, "{kind:?}");
+        let back = play(&[(&on, heard), (&off, SWITCH + 1), (&on, 40_000)]);
+        assert_eq!(peak(&back[(heard + SWITCH) * 2..]), 0.0, "{kind:?}");
+        let short = play(&[(&on, heard), (&off, SWITCH / 2), (&on, 40_000)]);
+        assert!(peak(&short[(heard + SWITCH) * 2..]) > 1e-2, "{kind:?}");
     }
 }
 
@@ -528,7 +546,7 @@ fn an_equal_plan_sent_again_does_not_reorder_what_is_leaving() {
 /// 消えて戻ったデバイスは、前のものと置き場を分け合わない: 前のものがつなぎ終えるまで、どちらも同じところに書かない。
 #[test]
 fn a_device_that_came_back_has_a_history_of_its_own() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         let base = edited(&plucks(), &[insert(1, 2, kind)]);
         let back = edited(&base, &[remove(1, 2), Command::Undo]);
         let again = edited(&back, &[Command::Redo, Command::Undo]);
@@ -655,20 +673,33 @@ fn moving_past_a_neutral_device_changes_nothing() {
             insert(1, 4, DeviceKind::Gain),
         ],
     );
+    neutral_moves_change_nothing(&base);
+    let sways = [
+        remove(1, 3),
+        insert(1, 3, DeviceKind::Chorus),
+        set(1, 3, ParamId::ChorusRateHz, 5.0),
+        set(1, 3, ParamId::ChorusDepthMs, 10.0),
+        set(1, 3, ParamId::ChorusVoices, 4.0),
+        set(1, 3, ParamId::ChorusMix, 1.0),
+    ];
+    neutral_moves_change_nothing(&edited(&base, &sways));
+}
+
+fn neutral_moves_change_nothing(base: &Session) {
     let shift = |device: usize, position: usize| Command::DeviceMove {
         track: 1.into(),
         device: device.into(),
         position,
     };
-    let front = edited(&base, &[shift(4, 2)]);
-    let middle = edited(&base, &[shift(4, 3)]);
+    let front = edited(base, &[shift(4, 2)]);
+    let middle = edited(base, &[shift(4, 3)]);
     for gaps in [[3_000, 5, 5, 5, 5], [900, 100, 64, 239, 1], [30; 5]] {
-        let orders = [&front, &middle, &base, &front, &base];
-        let mut steps = vec![(&base, 9_000)];
+        let orders = [&front, &middle, base, &front, base];
+        let mut steps = vec![(base, 9_000)];
         steps.extend(orders.into_iter().zip(gaps));
         steps.push((&middle, 20_000));
         let heard = play(&steps);
-        let still = play(&[(&base, heard.len() / 2)]);
+        let still = play(&[(base, heard.len() / 2)]);
         // 同じ音どうしをつなぐ計算の丸めだけが残る。
         let most = heard.iter().zip(&still).map(|(a, b)| (a - b).abs());
         let most = most.fold(0.0, f32::max);
@@ -691,6 +722,209 @@ fn moving_past_a_neutral_device_changes_nothing() {
     }
 }
 
+/// 止めて、余韻まで消えてから鳴らし直したコーラスは、1 度も鳴らしていないのと 1 ビットも違わない。前の音が残っているうちに
+/// (止めて 1 フレームでも) 鳴らし直しても、揺れは頭から始まり、前の音がどれだけ続いていたかは、残っている音のほかには出ない。
+#[test]
+fn a_chorus_sways_from_the_same_place_every_time_it_is_launched() {
+    let base = edited(
+        &plucks(),
+        &[
+            Command::TrackRemove { track: 2.into() },
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 45,
+                start: 0.1,
+                length: 7.0,
+                velocity: 90,
+            },
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusRateHz, 3.0),
+            set(1, 2, ParamId::ChorusDepthMs, 8.0),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+        ],
+    );
+    let stopped = edited(&base, &[Command::TrackStopNow { track: 1.into() }]);
+    let again = edited(&stopped, &[Command::SceneLaunch { scene: 1.into() }]);
+    let first = play(&[(&base, 20_000)]);
+    for heard in [7_001usize, 10_000] {
+        // 発音の余韻 (240 フレーム) の途中で鳴らし直しても、チェーンの余韻だけになってからでも。
+        let soon = [1usize, 100, 239, 240, 241, 400].map(|rest| (rest, 2_000usize));
+        for (rest, from) in soon.into_iter().chain([(30_000, 0)]) {
+            let steps = [(&base, heard), (&stopped, rest), (&again, 20_000)];
+            let second = play(&steps).split_off((heard + rest) * 2);
+            let apart = second[from * 2..].iter().zip(&first[from * 2..]);
+            let most = apart.map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+            // 発音の余韻が通っていたフィルターには、丸めの違いだけが残る (-140 dB)。
+            let rounding = if rest < 240 { 1e-7 } else { 0.0 };
+            assert!(most <= rounding, "{heard} {rest}: {most}");
+        }
+    }
+}
+
+/// 鳴りっぱなしの音 1 つの曲 (45 番、8 拍)。
+fn drone() -> Session {
+    let note = Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 45,
+        start: 0.1,
+        length: 7.0,
+        velocity: 90,
+    };
+    edited(&plucks(), &[Command::TrackRemove { track: 2.into() }, note])
+}
+
+fn envelope(param: &str, points: &str) -> Command {
+    let points = points.split_whitespace();
+    Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: format!("device_param/2/{param}").parse().expect("target"),
+        points: points.map(|x| x.parse().expect("point")).collect(),
+    }
+}
+
+/// 鳴っているトラックに挿したコーラスも、消してから取り消しで戻したものも、読むところまで音が溜まるまでは、元の音のまま:
+/// 途切れず、あとから飛び出さない。挿したときから値がエンベロープで動いていても同じ。
+#[test]
+fn a_chorus_put_into_a_sounding_track_waits_for_something_to_read() {
+    let filled = 22 * RATE as usize / 1_000;
+    for steps in [
+        &[][..],
+        &[envelope("chorus_depth_ms", "0:1:linear 4:6:linear")],
+    ] {
+        let dry = drone();
+        let mut on = edited(
+            &dry,
+            &[
+                insert(1, 2, DeviceKind::Chorus),
+                set(1, 2, ParamId::ChorusMix, 1.0),
+                set(1, 2, ParamId::ChorusDryBelowHz, 0.0),
+            ],
+        );
+        on = edited(&on, steps);
+        let off = edited(&on, &[remove(1, 2)]);
+        let back = edited(&off, &[Command::Undo]);
+        for (heard, from) in [
+            (play(&[(&dry, 9_000), (&on, 9_000)]), 9_000),
+            (play(&[(&on, 6_000), (&off, 3_000), (&back, 9_000)]), 9_000),
+        ] {
+            let plain = play(&[(&dry, 18_000)]);
+            assert_eq!(
+                heard[from * 2..][..filled * 2],
+                plain[from * 2..][..filled * 2]
+            );
+            assert_ne!(
+                heard[from * 2 + filled * 4..],
+                plain[from * 2 + filled * 4..]
+            );
+            let (moved, own) = (step(&heard[from * 2..]), step(&plain[from * 2..]));
+            assert!(moved < own * 1.5, "{moved} / {own}");
+        }
+    }
+}
+
+/// 値を動かしているのがつまみでも、線や LFO でも、起動の頭から同じ音: 値の決まり方は、聞き逃した音があるかどうかと関わらない。
+#[test]
+fn a_driven_chorus_starts_like_one_set_by_hand() {
+    let square = |target: &str| {
+        let (track, lfo) = (1.into(), 1.into());
+        [
+            Command::LfoAdd {
+                track,
+                shape: LfoShape::Square,
+                rate: LfoRate::Beats(8.0),
+            },
+            Command::LfoSetDepth {
+                track,
+                lfo,
+                target: target.parse().expect("target"),
+                depth: 0.5,
+            },
+        ]
+    };
+    for (param, name, knob, value) in [
+        (ParamId::ChorusRateHz, "chorus_rate_hz", 0.8, 3.0),
+        (ParamId::ChorusDepthMs, "chorus_depth_ms", 1.0, 6.0),
+        (ParamId::ChorusMix, "chorus_mix", 0.5, 1.0),
+        (
+            ParamId::ChorusDryBelowHz,
+            "chorus_dry_below_hz",
+            150.0,
+            60.0,
+        ),
+    ] {
+        let mix = set(1, 2, ParamId::ChorusMix, 1.0);
+        let base = edited(&drone(), &[insert(1, 2, DeviceKind::Chorus), mix]);
+        let hand = edited(&base, &[set(1, 2, param, value)]);
+        let line = [
+            set(1, 2, param, knob),
+            envelope(name, &format!("0:{value}:hold")),
+        ];
+        let driven = edited(&base, &line);
+        assert!(
+            play(&[(&hand, 6_000)]) == play(&[(&driven, 6_000)]),
+            "{name}"
+        );
+    }
+    // 四角の LFO は、はじめの半周、つまみを深さのぶん上げたところにいる。
+    let base = edited(
+        &drone(),
+        &[
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+            set(1, 2, ParamId::ChorusDepthMs, 1.0),
+        ],
+    );
+    let hand = edited(&base, &[set(1, 2, ParamId::ChorusDepthMs, 6.0)]);
+    let driven = edited(&base, &square("device_param/2/chorus_depth_ms"));
+    let (hand, driven) = (play(&[(&hand, 6_000)]), play(&[(&driven, 6_000)]));
+    assert!(hand == driven, "LFO で動かすと、起動の音が変わります");
+}
+
+/// 鳴っている途中でバイパスして止め、余韻が終わってからバイパスを解いたコーラスは、次の起動で待たない: 聞き逃した音は、もう過ぎた。
+#[test]
+fn a_chorus_bypassed_before_the_silence_does_not_wait_after_it() {
+    let insert = [
+        insert(1, 2, DeviceKind::Chorus),
+        set(1, 2, ParamId::ChorusMix, 1.0),
+    ];
+    let on = edited(&drone(), &insert);
+    let off = edited(&on, &[bypass(1, 2, true)]);
+    let stop = edited(&off, &[Command::TrackStopNow { track: 1.into() }]);
+    let ready = edited(&stop, &[bypass(1, 2, false)]);
+    let again = edited(&ready, &[Command::SceneLaunch { scene: 1.into() }]);
+    let steps = [(&on, 6_000), (&off, 3_000), (&stop, 9_000), (&again, 6_000)];
+    let second = play(&steps).split_off(18_000 * 2);
+    let first = play(&[(&on, 6_000)]);
+    assert!(second == first, "無音のあとの起動で、待っています");
+}
+
+/// 声の数は、エンベロープで段に動かしても、つまみで動かしたのと同じ速さ (20 ms) で出入りする。値は整数のまま。
+#[test]
+fn a_voice_comes_in_as_slowly_by_an_envelope_as_by_hand() {
+    let base = edited(
+        &drone(),
+        &[
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+            set(1, 2, ParamId::ChorusVoices, 1.0),
+        ],
+    );
+    // 0.5 拍 = 12,000 フレーム。
+    let from = 12_000;
+    let by_hand = edited(&base, &[set(1, 2, ParamId::ChorusVoices, 4.0)]);
+    let by_hand = play(&[(&base, from), (&by_hand, 6_000)]);
+    let driven = edited(&base, &[envelope("chorus_voices", "0:1:hold 0.5:4:hold")]);
+    let driven = play(&[(&driven, from + 6_000)]);
+    let apart = by_hand.iter().zip(&driven);
+    let apart = apart.map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+    assert!(apart < 1e-3, "{apart}");
+    let kept = play(&[(&base, from + 6_000)]);
+    assert_ne!(kept[from * 2 + 200..], driven[from * 2 + 200..]);
+}
+
 /// 長い履歴は、デバイスに 1 つだけ: 計画をいくつ作っても、生きているかぎり増えず、最後の計画と一緒に解放される。
 #[test]
 fn a_history_is_allocated_once_per_device_however_many_plans_are_alive() {
@@ -701,7 +935,7 @@ fn a_history_is_allocated_once_per_device_however_many_plans_are_alive() {
             insert(2, 2, DeviceKind::Reverb),
         ],
     );
-    for (rate, most) in [(48_000, 2_300_000), (192_000, 9_100_000)] {
+    for (rate, most) in [(48_000, 2_600_000), (192_000, 10_100_000)] {
         let mut planner = Planner::new(rate);
         let mut plan = |session: &Session| {
             let plan = planner
@@ -764,7 +998,7 @@ fn the_histories_of_every_plan_still_alive_are_bounded() {
 /// 上限いっぱいの履歴の大きさ (`docs/architecture.md` の表)。
 #[test]
 fn a_full_project_of_histories_fits_the_documented_budget() {
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         let mut commands = vec![Command::TrackAdd { name: name() }; 10];
         commands.extend((0..MAX_HISTORY_DEVICES).map(|n| insert(n % 10 + 1, 2, kind)));
         // 上限ちょうどまで入り、もう 1 つは入らない。
@@ -776,7 +1010,7 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
             .expect("room");
         let bytes = planner.history_bytes();
         println!("{kind:?} {MAX_HISTORY_DEVICES} 個: {bytes} バイト (48 kHz)");
-        assert!(bytes < 135_000_000, "{bytes}");
+        assert!(bytes < 155_000_000, "{bytes}");
         drop(plan);
     }
 }
@@ -785,8 +1019,9 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
 #[test]
 fn a_history_takes_the_documented_memory_at_every_rate() {
     let documented = [
-        (DeviceKind::Delay, [0.87, 3.49, 13.95]),
-        (DeviceKind::Reverb, [1.37, 5.48, 21.9]),
+        (DeviceKind::Delay, [0.893, 3.571, 14.28]),
+        (DeviceKind::Reverb, [1.602, 6.41, 25.64]),
+        (DeviceKind::Chorus, [0.114, 0.456, 1.825]),
     ];
     for (kind, sizes) in documented {
         let commands = [Command::TrackAdd { name: name() }, insert(1, 2, kind)];

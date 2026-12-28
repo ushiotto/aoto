@@ -71,6 +71,20 @@ debug-assertions = false
 [profile.dev.package.coremidi]
 debug-assertions = false
 
+# 確保を見張らないテストを速く動かすビルド。桁あふれの検査と debug_assert は dev のまま。
+# 手元 (scripts/check.sh fast): 全部を最適化する。少し直したときのビルドは短く、テストがいちばん速い。
+[profile.fast]
+inherits = "dev"
+opt-level = 1
+
+# CI の組 (scripts/check.sh test:2/4 など): 毎回すべてをビルドするので、音の計算をするクレートだけ。
+# ほかも (aoto-core だけでも) 最適化すると、テストが縮むより多く、ビルドが延びる (#247)。
+[profile.shard]
+inherits = "dev"
+[profile.shard.package]
+aoto-engine.opt-level = 1
+aoto-pcm.opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

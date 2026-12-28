@@ -33,7 +33,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/check.sh ci fmt clippy types
 
-  # Rust のテスト。nextest が、テストを 1 つずつ順に組へ配る (バイナリの一覧は書かない)。
+  # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは nextest が、1 つずつ順に組へ配る。
   # 組の数を変えるときは、1/n から n/n まで全部を並べる (欠けると test-complete が落ちる)。
   test:
     strategy:
@@ -47,6 +47,8 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          # 1 組めだけ、ビルドの仕方が違う。鍵を分けないと、先に保存した方しか残らない。
+          key: ${{ strategy.job-index == 0 && 'checked' || 'optimised' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:

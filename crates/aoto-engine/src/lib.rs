@@ -22,9 +22,14 @@ pub mod live;
 pub mod meters;
 mod metronome;
 pub mod monitor;
+// 見張り役は、デバッグの検査つきのビルドにしかない。
+#[cfg(all(test, debug_assertions))]
+mod no_alloc;
 mod notes;
 pub mod plan;
 pub mod preview;
+#[cfg(test)]
+mod racks_tests;
 pub mod record;
 pub mod route;
 pub mod scheduler;
@@ -364,6 +369,7 @@ impl Slots {
                 played.release_all(tuning);
             }
             let again = flow.forget_waiting();
+            let begins = clip.is_some() && pool.clip().is_none();
             let entered = pool.reconcile(clip, position, tuning) || again;
             if flow.is_stepped() && live.is_some() {
                 let clip = clip.filter(|_| same).map(|clip| (clip, position));
@@ -374,6 +380,9 @@ impl Slots {
             // 1 フレームも進まないうちに止めて始めたら、続けて鳴らしていたのと同じになる。
             if clip.is_some() || !pool.is_idle() || !played.is_idle() || !flow.is_idle() {
                 chain.wake(0);
+            }
+            if begins {
+                chain.restart_clocks();
             }
             if chain.is_active() {
                 strip.settle(&track.strip, plan.sample_rate());

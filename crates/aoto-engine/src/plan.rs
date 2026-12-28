@@ -60,7 +60,7 @@ use aoto_core::{
 };
 use aoto_pcm::{Sample, Samples};
 
-use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::chain::{effects_of, Chain, DevicePlan, LayoutPlan, Layouts, Racks, Tanks, MAX_ALIVE};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
@@ -661,8 +661,10 @@ pub(crate) struct TrackPlan {
     pub(crate) monitor: Monitor,
     /// 最後に録音の対象から外れたときの世代 (`aoto_core::Runtime::disarmed_at`)。当てた世代がこれより小さければ、弾いた音を離す。
     pub(crate) disarmed: u64,
-    /// 音源の後ろ: 音の加工 (チェーンの順。[`MAX_EFFECTS`] 個まで)。
+    /// 音源の後ろ: 音の加工 (チェーンの順。[`crate::chain::MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
+    /// `effects` の、並列のところ。
+    pub(crate) layout: LayoutPlan,
     pub(crate) strip: StripPlan,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
     pub(crate) edges: Vec<EdgePlan>,
@@ -754,6 +756,14 @@ impl Cells {
 }
 
 impl TrackPlan {
+    /// 音源から、どこかの値が時計を読む、いちばん遅いところまでの遅れ: チェーンの出口か、道の先。
+    pub(crate) fn latest(&self) -> u32 {
+        let delays: Vec<u32> = self.effects.iter().map(|device| device.delay).collect();
+        let chain = self.arrived + self.layout.leaves(&delays);
+        let ends = self.edges.iter().map(|edge| edge.late);
+        ends.fold(chain, u32::max)
+    }
+
     /// 世代が `launch` の依頼。
     pub(crate) fn find(&self, launch: u64) -> Option<&PlannedLaunch> {
         self.launches.iter().find(|entry| entry.launch == launch)
@@ -799,6 +809,8 @@ pub struct RenderPlan {
     master_db: f32,
     /// マスターの、音量のあとのエフェクト。
     master: Vec<DevicePlan>,
+    /// `master` の、並列のところ。
+    master_layout: LayoutPlan,
     /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
     launches: u64,
     /// フォローアクションの選び方の種。
@@ -856,7 +868,7 @@ impl Index {
 /// トラックごとの、まっさらな置き場。最後が、マスターのもの。
 fn racks(
     tracks: &[TrackPlan],
-    master: &[DevicePlan],
+    (master, layout): (&[DevicePlan], &LayoutPlan),
     tanks: &mut Tanks,
     rate: SampleRate,
 ) -> Racks {
@@ -865,31 +877,41 @@ fn racks(
     let keyed = devices.filter_map(|device| device.cue).max();
     let cues = keyed.map_or(0, |last| last + 1);
     let chains = tracks.iter().map(|track| {
-        let sound = (track.effects.as_slice(), track.edges.as_slice());
+        let sound = (&*track.effects, &track.layout, &*track.edges);
         let lanes = track.lanes.targets().iter().copied();
         let driven: Vec<aoto_core::Automated> = lanes.chain(track.mods.targets()).collect();
         (Host::Track(track.id), sound, driven, track.arrived)
     });
-    let chains = chains.chain([(Host::Master, (master, &[][..]), Vec::new(), 0)]);
-    let chains = chains.map(|(host, (effects, edges), driven, arrived)| {
-        Chain::new(host, effects, edges, &driven, tanks, rate).fed_after(arrived)
+    let chains = chains.chain([(Host::Master, (master, layout, &[][..]), Vec::new(), 0)]);
+    let chains = chains.map(|(host, (effects, layout, edges), driven, arrived)| {
+        Chain::new(host, (effects, layout), edges, &driven, tanks, rate).fed_after(arrived)
     });
-    // どこかの値が時計を読む、いちばん遅いところ。
-    let late = |track: &TrackPlan| {
-        let chain: u32 = track.effects.iter().map(|device| device.delay).sum();
-        let chain = chain + track.arrived;
-        let ends = track.edges.iter().map(|edge| edge.late);
-        ends.fold(chain, u32::max)
-    };
-    let scores = tracks.iter();
-    let scores = scores.map(|track| Score::new(&track.lanes, late(track)));
+    let latest: Vec<u32> = tracks.iter().map(TrackPlan::latest).collect();
+    let scores = tracks.iter().zip(&latest);
+    let scores = scores.map(|(track, late)| Score::new(&track.lanes, *late));
     Racks::new((
         chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
         scores.collect(),
-        SongClock::new(tracks.iter().map(late).max().unwrap_or(0)),
+        SongClock::new(latest.iter().copied().max().unwrap_or(0)),
     ))
+}
+
+#[cfg(test)]
+impl RenderPlan {
+    /// [`new`](Self::new) と同じだが、並列のところは `layouts`。
+    pub(crate) fn laid_out(
+        project: &Project,
+        runtime: &Runtime,
+        layouts: &Layouts,
+        sample_rate: u32,
+    ) -> Self {
+        let mut planner = Planner::new(sample_rate);
+        let samples = (runtime, &Samples::NONE);
+        planner.tanks.begin(Generation::FIRST);
+        planner.compile(Generation::FIRST, project, samples, layouts)
+    }
 }
 
 /// 中身も印も同じ計画に、まだ誰も受け取っていない置き場をつける: 1 つの計画を 2 つのエンジンで鳴らすときは、写しを渡す。
@@ -903,13 +925,19 @@ impl Clone for RenderPlan {
             transport: self.transport,
             master_db: self.master_db,
             master: self.master.clone(),
+            master_layout: self.master_layout.clone(),
             launches: self.launches,
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
             index: self.index.clone(),
             latency: self.latency,
             // 長い履歴も、別に確保する: 2 つのエンジンが、同じ置き場に書かない。
-            racks: racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate),
+            racks: racks(
+                &self.tracks,
+                (&self.master, &self.master_layout),
+                &mut Tanks::default(),
+                self.rate,
+            ),
             lender: self.lender.clone(),
         }
     }
@@ -955,6 +983,7 @@ impl PartialEq for RenderPlan {
             transport,
             master_db,
             master,
+            master_layout,
             launches,
             follow_seed,
             tracks,
@@ -969,7 +998,7 @@ impl PartialEq for RenderPlan {
             rate,
             bpm,
             transport,
-            master,
+            (master, master_layout),
             launches,
             follow_seed,
             tracks,
@@ -979,7 +1008,7 @@ impl PartialEq for RenderPlan {
             &other.rate,
             &other.bpm,
             &other.transport,
-            &other.master,
+            (&other.master, &other.master_layout),
             &other.launches,
             &other.follow_seed,
             &other.tracks,
@@ -1253,7 +1282,7 @@ impl std::fmt::Display for Crowded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays and reverbs: \
+            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays, reverbs and choruses: \
              release the old plans, then plan again"
         )
     }
@@ -1274,7 +1303,7 @@ impl Planner {
         }
     }
 
-    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイとリバーブ) の大きさの合計 (バイト)。
+    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイ・リバーブ・コーラス) の大きさの合計 (バイト)。
     #[must_use]
     pub fn history_bytes(&self) -> usize {
         self.tanks.bytes()
@@ -1315,6 +1344,18 @@ impl Planner {
         runtime: &Runtime,
         samples: &Samples,
     ) -> Result<RenderPlan, Crowded> {
+        let layouts = Layouts::of(project);
+        self.plan_laid_out(generation, project, (runtime, samples), &layouts)
+    }
+
+    /// [`plan_with`](Self::plan_with) の、並列のところが `layouts` のもの。
+    pub(crate) fn plan_laid_out(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        (runtime, samples): (&Runtime, &Samples),
+        layouts: &Layouts,
+    ) -> Result<RenderPlan, Crowded> {
         self.tanks.begin(generation);
         let devices = project.chains().flat_map(|(_, chain)| chain);
         let keeping = devices.filter(|device| device.kind().keeps_history());
@@ -1322,7 +1363,7 @@ impl Planner {
         if !self.tanks.has_room(keeping) {
             return Err(Crowded);
         }
-        Ok(self.compile(generation, project, runtime, samples))
+        Ok(self.compile(generation, project, (runtime, samples), layouts))
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
@@ -1337,7 +1378,8 @@ impl Planner {
     ) -> (Self, RenderPlan) {
         let mut planner = Self::new(sample_rate);
         planner.tanks.begin(generation);
-        let plan = planner.compile(generation, project, runtime, samples);
+        let layouts = Layouts::of(project);
+        let plan = planner.compile(generation, project, (runtime, samples), &layouts);
         (planner, plan)
     }
 
@@ -1345,8 +1387,8 @@ impl Planner {
         &mut self,
         generation: Generation,
         project: &Project,
-        runtime: &Runtime,
-        samples: &Samples,
+        (runtime, samples): (&Runtime, &Samples),
+        layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
         let bpm = Bpm::clamped(project.tempo);
@@ -1358,27 +1400,28 @@ impl Planner {
             samples.get(&asset.source)
         };
         let heard = project.heard();
-        let compiled = route::compile(project, &heard, self.rate);
+        let compiled = route::compile(project, &heard, layouts, self.rate);
         let (keyed, latency) = (compiled.keyed, compiled.latency);
         let effect = |(device, delay): (&Device, u32)| {
             let cue = keyed.iter().position(|id| *id == device.id);
             let arrived = runtime.arrived_at(device.id);
             DevicePlan::of(device, arrived, beat, delay, cue)
         };
-        let master = project.master.devices.iter().zip(compiled.master);
-        let master: Vec<DevicePlan> = master.take(MAX_EFFECTS).map(effect).collect();
+        let master = effects_of(&project.master.devices).zip(compiled.master);
+        let master: Vec<DevicePlan> = master.map(effect).collect();
         let order = compiled.order.iter().zip(compiled.edges);
         let order = order.zip(compiled.delays).zip(compiled.arrivals);
         let tracks: Vec<TrackPlan> = order
             .filter_map(|(((at, edges), delays), arrived)| {
+                let chain = (delays, layouts.track(*at));
                 let edges = (edges, arrived);
-                Some((project.tracks.get(*at)?, heard.get(*at)?, edges, delays))
+                Some((project.tracks.get(*at)?, heard.get(*at)?, edges, chain))
             })
             .take(MAX_TRACKS)
             .map(|own| (NoteChain::of(own.0.part(ChainPart::Notes)), own))
             .map(|(notes, own)| (notes.heard(), notes, own))
             .map(
-                |(pitches, notes, (track, heard, (edges, arrived), delays))| TrackPlan {
+                |(pitches, notes, (track, heard, (edges, arrived), (delays, layout)))| TrackPlan {
                     edges,
                     arrived,
                     id: track.id,
@@ -1391,14 +1434,8 @@ impl Planner {
                         Monitor::Off
                     },
                     disarmed: runtime.disarmed_at(track.id),
-                    effects: track
-                        .devices
-                        .iter()
-                        .zip(delays)
-                        .filter(|(device, _)| device.kind().part() == ChainPart::Audio)
-                        .take(MAX_EFFECTS)
-                        .map(effect)
-                        .collect(),
+                    effects: effects_of(&track.devices).zip(delays).map(effect).collect(),
+                    layout: layout.clone(),
                     strip: StripPlan {
                         volume_db: track.strip.volume_db,
                         pan: track.strip.pan,
@@ -1472,8 +1509,14 @@ impl Planner {
             launches: runtime.launches(),
             follow_seed: runtime.follow_seed(),
             index: Index::of(&tracks, &master),
-            racks: racks(&tracks, &master, &mut self.tanks, self.rate),
+            racks: racks(
+                &tracks,
+                (&master, &layouts.master),
+                &mut self.tanks,
+                self.rate,
+            ),
             master,
+            master_layout: layouts.master.clone(),
             tracks,
             latency,
             lender: None,

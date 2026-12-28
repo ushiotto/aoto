@@ -1,0 +1,18 @@
+// 続けて動かすことのない操作の、ジェスチャーでの扱い (src/logic/gesture.ts の `STEPPED` の一部)。
+/** どれも、1 回が 1 段。 */
+export const WHOLE_STEPS = {
+  // MIDI の割り当て。つまみを回して動かすほうの合言葉は、アプリが付ける (`midi:<番号>`: 画面の合言葉とは重ならない)。
+  mapping_add: "once",
+  mapping_set_source: "once",
+  mapping_set_range: "once",
+  mapping_remove: "once",
+  // 曲の配置。画面はまだ送らない (src/cliOnly.ts)。
+  arrange_add: "once",
+  arrange_remove: "once",
+  arrange_move: "once",
+  arrange_trim: "once",
+  arrange_split: "once",
+  arrange_duplicate: "once",
+  arrange_offset: "once",
+  arrange_scene: "once",
+} as const;

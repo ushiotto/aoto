@@ -8,6 +8,9 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 
+/** 曲の編集。 */
+const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
@@ -20,6 +23,14 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
   asset_replace: BY_FILE,
+  arrange_add: ARRANGEMENT,
+  arrange_remove: ARRANGEMENT,
+  arrange_move: ARRANGEMENT,
+  arrange_trim: ARRANGEMENT,
+  arrange_split: ARRANGEMENT,
+  arrange_duplicate: ARRANGEMENT,
+  arrange_offset: ARRANGEMENT,
+  arrange_scene: ARRANGEMENT,
 };
 
 /**

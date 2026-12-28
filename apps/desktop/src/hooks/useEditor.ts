@@ -47,7 +47,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       emit({ kind: "waiting", request });
     };
     const outbox = createOutbox({ execute: ask, withClip: opened.forSending, after, waiting });
-    const editor = createEditor({ outbox, now: Date.now, changed: setHand });
+    const editor = createEditor({ outbox, after, now: Date.now, changed: setHand });
     return { execute: ask, openClip: opened, outbox, editor };
   });
   return { ...desk, after, hand };

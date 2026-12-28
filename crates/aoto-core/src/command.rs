@@ -6,8 +6,8 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, Ref, Revision,
-    SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, PlacementRef, Ref,
+    Revision, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -17,6 +17,7 @@ use crate::overrides::ResumeScope;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::routing::{RoutingError, TrackRole};
+use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
 use crate::warp::{WarpError, WarpScale};
 
@@ -624,6 +625,73 @@ commands! {
         /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
         TransportSeek { position: SongPosition },
     }
+    Song {
+        /// スロットのクリップの写しを、同じトラックの曲 (SONG) の start に置く。クリップとノートの ID は新しくなり、起動の設定は写さない。
+        /// 長さを省くとクリップ 1 周ぶん。長ければ、クリップがくり返す。下にある配置は切られる (真ん中なら 2 つに分かれ、覆われれば消える)
+        ArrangeAdd {
+            track: TrackRef,
+            scene: ClipRef,
+            start: SongPosition,
+            /// 長さ (拍)。省くと、クリップ 1 周ぶん
+            #[cfg_attr(feature = "cli", arg(long))]
+            length: Option<f64>,
+        },
+        /// 曲の配置を消す。placement は、始まりの順の番号 (1 始まり) か clip:<n>。一覧は show の tracks の song
+        ArrangeRemove {
+            track: TrackRef,
+            placement: PlacementRef,
+        },
+        /// 曲の配置を start へ動かす (中身と長さは同じ)。先のトラックは、同じ種類のクリップを置けるもの。下にある配置は切られる
+        ArrangeMove {
+            track: TrackRef,
+            placement: PlacementRef,
+            start: SongPosition,
+            /// 先のトラック。省くと、同じトラック
+            #[cfg_attr(feature = "cli", arg(long))]
+            to_track: Option<TrackRef>,
+        },
+        /// 曲の配置の両端を動かす。中身は、曲の上で動かない (左へ延ばせば、前の周が鳴る)。延ばした下にある配置は切られる
+        ArrangeTrim {
+            track: TrackRef,
+            placement: PlacementRef,
+            start: SongPosition,
+            end: SongPosition,
+        },
+        /// 曲の配置を at で 2 つに分ける。左はもとの ID のまま、右は新しい ID になる。どちらも、分ける前と同じところを鳴らす
+        ArrangeSplit {
+            track: TrackRef,
+            placement: PlacementRef,
+            at: SongPosition,
+        },
+        /// 曲の配置の写しを at に置く (省くと、もとのすぐ後ろ)。クリップとノートの ID は新しくなり、長さと offset は同じ。
+        /// 下にある配置は切られる (at がもとの中なら、もとも)
+        ArrangeDuplicate {
+            track: TrackRef,
+            placement: PlacementRef,
+            /// 置くところ。省くと、もとのすぐ後ろ
+            #[cfg_attr(feature = "cli", arg(long))]
+            at: Option<SongPosition>,
+        },
+        /// 曲の配置の中身をずらす: 始まりで、クリップの頭から何拍進んでいるか (show の song の offset)。足すのではなく、その値にする。
+        /// 始まりと終わりは動かない
+        ArrangeOffset {
+            track: TrackRef,
+            placement: PlacementRef,
+            beats: f64,
+        },
+        /// シーンの行のクリップすべての写しを、曲の start に同じ長さで置く。短いクリップはくり返し、長いクリップは途中まで。
+        /// 下にある配置は切られる。行にクリップがないトラックの曲は、--rests を付けなければそのまま
+        ArrangeScene {
+            scene: SceneRef,
+            start: SongPosition,
+            /// 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
+            #[cfg_attr(feature = "cli", arg(long))]
+            length: Option<f64>,
+            /// 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
+            #[cfg_attr(feature = "cli", arg(long))]
+            rests: bool,
+        },
+    }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
         /// rate は、1 周の拍数 (`4`、`0.25`。0.0625 から 256) か、1 秒に回る数 (`0.5hz`。0.01hz から 20hz)。
@@ -854,6 +922,14 @@ impl Command {
             | Self::LfoSetSeed { .. }
             | Self::LfoSetDepth { .. }
             | Self::LfoClearTarget { .. }
+            | Self::ArrangeAdd { .. }
+            | Self::ArrangeRemove { .. }
+            | Self::ArrangeMove { .. }
+            | Self::ArrangeTrim { .. }
+            | Self::ArrangeSplit { .. }
+            | Self::ArrangeDuplicate { .. }
+            | Self::ArrangeOffset { .. }
+            | Self::ArrangeScene { .. }
             | Self::EnvelopeSet { .. }
             | Self::EnvelopeClear { .. }
             | Self::EnvelopeSetPoint { .. }
@@ -923,6 +999,22 @@ pub enum CommandError {
     NoSuchScene(SceneRef),
     #[error("track {track} has no clip {clip}")]
     NoSuchClip { track: TrackRef, clip: ClipRef },
+    #[error("track {track} has no placement {placement} in the song")]
+    NoSuchPlacement {
+        track: TrackRef,
+        placement: PlacementRef,
+    },
+    /// スロットのクリップにしかできない操作 (起動、起動の設定、スロットの間の移動) を、曲の上のクリップにした。何も変えていない。
+    #[error(
+        "{clip} of track {track} is in the song, not in a slot: it cannot be launched or moved between slots \
+         (use arrange-move, arrange-remove)"
+    )]
+    InTheSong { track: TrackRef, clip: ClipRef },
+    /// ノート・線の点・ワープのマーカーが、文書の全体で多すぎる。何も変えていない。
+    #[error(
+        "a project holds at most {MAX_PARTS} notes, envelope points and warp markers, and this would make {found}"
+    )]
+    TooManyParts { found: usize },
     #[error("note {0} does not exist")]
     NoSuchNote(NoteRef),
     #[error("slot track {track} / scene {scene} is empty")]

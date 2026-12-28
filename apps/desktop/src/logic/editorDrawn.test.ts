@@ -21,7 +21,12 @@ const removeFirst = ({ tracks: [first] }: Project): IntentCommand | null =>
 function pressing() {
   const send = vi.fn<Outbox["send"]>(() => Promise.resolve({ sent: false }));
   const replace = vi.fn<Outbox["replace"]>(() => Promise.resolve({ sent: false }));
-  const editor = createEditor({ outbox: { send, replace }, now: () => 0, changed: vi.fn<() => void>() });
+  const editor = createEditor({
+    outbox: { send, replace },
+    after: () => () => {},
+    now: () => 0,
+    changed: vi.fn<() => void>(),
+  });
   return { editor, send, replace };
 }
 
