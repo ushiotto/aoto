@@ -28,7 +28,8 @@ use std::path::PathBuf;
 use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
-    SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, WARP_TEMPOS,
+    SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
+    MAX_RACKS_PER_HOST, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -707,6 +708,15 @@ fn chain_parts() -> String {
     )
 }
 
+/// ラックとチェーンの数の上限。
+fn rack_limits() -> String {
+    format!(
+        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数 (ラック 1 つに) の上限。Rust の `MAX_RACKS_PER_HOST` と `MAX_CHAINS_PER_RACK` の写し。 */\n\
+         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK} }} as const;\n",
+        header(),
+    )
+}
+
 /// スケールの種類ごとの、主音から数えた半音 (`ScaleType::degrees`)。
 fn scales() -> String {
     let rows: Vec<String> = ScaleType::ALL
@@ -1115,6 +1125,7 @@ fn export_bindings_engine_tables() {
         ("LFO_SWINGS.ts", lfo_swings()),
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
+        ("RACK_LIMITS.ts", rack_limits()),
         ("SCALES.ts", scales()),
         ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),

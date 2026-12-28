@@ -3,6 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
+import { removeGestures, renameChain } from "./mapActs";
 import { keyRows, type Act, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
 import { presetSurveys } from "./mapPresets";
@@ -56,22 +57,17 @@ const handleGestures = (handle: Locator): Gesture[] => [
   },
 ];
 
-/** 消すボタン: 見出しがその場で確認 (Yes / No) に替わる。 */
-const removeGestures = (remove: Locator): Gesture[] =>
-  ["Yes", "No"].map((choice) => ({
-    gesture: `クリックして ${choice}`,
-    act: async (page) => {
-      await remove.click();
-      await page.getByRole("alertdialog").getByRole("button", { name: choice, exact: true }).click();
-    },
-  }));
-
 async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   const classes = await element.evaluate((node) => Array.from(node.classList));
   if (classes.includes("dial")) return dialGestures(element);
   if (classes.includes("eq-handle")) return handleGestures(element);
   if (classes.includes("wave-handle")) return [{ gesture: "左右にドラッグ", act: drag(element, 12, 0) }];
-  if (classes.includes("device-remove")) return removeGestures(element);
+  // 押せないときは、わけを言うだけ。
+  if ((await element.getAttribute("aria-disabled")) === "true")
+    return [{ gesture: "クリック (いまは押せない)", act: () => element.click({ force: true }) }];
+  if (["device-remove", "rack-remove", "chain-remove"].some((name) => classes.includes(name)))
+    return removeGestures(element);
+  if (classes.includes("chain-name")) return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
   if (role === "combobox") {
     const other = await element.evaluate((node) =>
@@ -82,7 +78,7 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
   return [{ gesture: "クリック", act: () => element.click() }];
 }
 
-const PANEL = "section.chain";
+export const PANEL = "section.chain";
 
 /** 欄を開き、`index` 番めのデバイスのつまみを出す。 */
 async function openDevice(page: Page, state: Script, index: number) {
@@ -183,19 +179,6 @@ export function clipSurveys(state: Script): Survey[] {
   ];
 }
 
-/** ラックの調査: チェーンの行。中のデバイスの部品は、ラックの外のものと同じ。 */
-export const rackSurveys = (state: Script): Survey[] => [
-  controlSurvey(
-    "chain-racks",
-    async (page) => {
-      await open(page, state, { lenient: true });
-      await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
-    },
-    `${PANEL} .rack-chain`,
-    1,
-  ),
-];
-
 /** 欄の中だけで効くキー。 */
 const keySurvey = (state: Script): Survey => ({
   id: "chain-keys",
@@ -218,7 +201,11 @@ export function chainSurveys(state: Script): Survey[] {
   const at = (device: number) => (page: Page) => openDevice(page, state, device);
   const devices = state.project.tracks[0]?.devices ?? [];
   return [
-    controlSurvey("chain-devices", at(0), `${PANEL} :is(.device-head button:not(.device-presets), .chain-add)`),
+    controlSurvey(
+      "chain-devices",
+      at(0),
+      `${PANEL} :is(.device-head button:not(.device-presets, .device-group), .chain-add)`,
+    ),
     keySurvey(state),
     controlSurvey("chain-head", at(1), `${PANEL} .chain-head button`),
     controlSurvey(
@@ -231,7 +218,11 @@ export function chainSurveys(state: Script): Survey[] {
       1,
     ),
     ...devices.map((_device, index) =>
-      controlSurvey(`chain-device${index + 1}`, at(index), `${PANEL} .device-body :is(${CONTROLS})`),
+      controlSurvey(
+        `chain-device${index + 1}`,
+        at(index),
+        `${PANEL} :is(.device-group, .device-body :is(${CONTROLS}))`,
+      ),
     ),
     ...presetSurveys(state),
   ];

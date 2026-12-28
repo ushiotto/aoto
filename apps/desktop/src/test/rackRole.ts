@@ -1,0 +1,57 @@
+// ラックの Command を、本物と同じく中身に当てるアプリ役 (src/test/chainHarness.ts の一部)。
+import type { Command, Device, Rack, RackChain } from "../types";
+import { chainOfRack, rackOf } from "./rackFixtures";
+
+export type RackCommand = Extract<Command, { type: `rack_${string}` }>;
+export const isRackCommand = (command: Command): command is RackCommand => command.type.startsWith("rack_");
+
+interface Chained {
+  devices: Device[];
+  racks?: Rack[];
+}
+const idOf = (target: number | { id: number }): number => (typeof target === "number" ? target : target.id);
+
+/** 足すラックの ID と、足すチェーンの ID。 */
+export const NEW_RACK = 80;
+export const NEW_CHAIN = 90;
+
+function mixed(chain: RackChain, command: RackCommand): RackChain {
+  if (command.type === "rack_chain_rename") return { ...chain, name: command.name };
+  if (command.type === "rack_chain_set_gain") return { ...chain, gain_db: command.gain_db };
+  return command.type === "rack_chain_set_mute" ? { ...chain, muted: command.muted } : chain;
+}
+
+export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
+  const { devices, racks = [] } = own;
+  if (command.type === "rack_group") {
+    const added = rackOf(NEW_RACK, chainOfRack(NEW_CHAIN, [idOf(command.first)]));
+    const at = (rack: Rack) => devices.findIndex(({ id }) => rack.chains.some((chain) => chain.devices.includes(id)));
+    return { ...own, racks: [...racks, added].toSorted((a, b) => at(a) - at(b)) };
+  }
+  const aimed = idOf(command.rack);
+  const rack = racks.find(({ id }) => id === aimed);
+  if (rack === undefined) return own;
+  const chain = "chain" in command ? idOf(command.chain) : null;
+  const gone = command.type === "rack_remove" ? rack.chains : rack.chains.filter(({ id }) => id === chain);
+  const without = devices.filter(({ id }) => gone.every((one) => !one.devices.includes(id)));
+  const becomes = (chains: RackChain[]) => racks.map((one) => (one.id === aimed ? { ...one, chains } : one));
+  switch (command.type) {
+    case "rack_ungroup":
+      return { ...own, racks: racks.filter(({ id }) => id !== aimed) };
+    case "rack_remove":
+      return { ...own, devices: without, racks: racks.filter(({ id }) => id !== aimed) };
+    case "rack_chain_remove":
+      return { ...own, devices: without, racks: becomes(rack.chains.filter(({ id }) => id !== chain)) };
+    case "rack_chain_add":
+      return {
+        ...own,
+        racks: becomes([...rack.chains, chainOfRack(NEW_CHAIN + rack.chains.length, [], { muted: true })]),
+      };
+    case "rack_chain_rename":
+    case "rack_chain_set_gain":
+    case "rack_chain_set_mute":
+      return { ...own, racks: becomes(rack.chains.map((one) => (one.id === chain ? mixed(one, command) : one))) };
+    default:
+      return command satisfies never;
+  }
+}

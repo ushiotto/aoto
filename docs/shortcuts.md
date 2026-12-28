@@ -67,9 +67,9 @@
 | 1 ページ前の音を選ぶ | PageUp | 見つけた音 | — |
 | 選んだ音を、取り込まずに鳴らす (鳴っているあいだは、頭から) | → | 見つけた音 | `aoto --live sound-play <PATH> --seen <SEEN> [--over]` |
 | 鳴らしている音を止める | ← | 見つけた音 | `aoto --live sound-stop` |
-| フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
-| フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
-| フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
+| フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
+| フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
+| フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move` |
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
@@ -115,6 +115,14 @@
 | ライブラリのフォルダを見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
 | ライブラリのフォルダを選ぶ | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set <FOLDER>` |
 | ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
+| エフェクトをラック (並列のチェーン) にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-group` |
+| ラックをほどく | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-ungroup` |
+| ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-remove` |
+| ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-add` |
+| ラックのチェーンを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-remove` |
+| ラックのチェーンの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-rename` |
+| ラックのチェーンをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-set-mute` |
+| ラックのチェーンを開く・たたむ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの欄を開く・閉じる・先を選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの点を足す・動かす (⇧ で細かく) | — | エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす | `aoto --live envelope-set-point / aoto --live envelope-move-point / aoto --live envelope-set` |
 | エンベロープの点を、選んだ点のうしろに足す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point` |
@@ -223,6 +231,5 @@
 | トラックの行き先 (出力とセンド) の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックかマスターの欄 (デバイスチェーンか行き先) を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
-| ラックのチェーンを開く・たたむ | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |

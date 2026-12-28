@@ -2,6 +2,7 @@
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
+import { clipName, lfoName, lineName } from "./gestureNames";
 import type { Believed } from "./request";
 import { WHOLE_STEPS } from "./wholeSteps";
 
@@ -63,6 +64,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   track_set_mix: "steps",
   master_set_volume: "steps",
   send_set: "steps",
+  rack_chain_set_gain: "steps",
   send_set_pre: "once",
   send_remove: "once",
   track_set_output: "once",
@@ -151,30 +153,6 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   redo: "once",
 };
 
-/** スロットのクリップの、合言葉での名前。画面は、いつもクリップを ID で指す。 */
-const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
-  "clip" in scene ? scene.clip : `scene-${scene.id}`;
-
-/** 線か LFO の先の、合言葉での名前。 */
-function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_set_depth" }>["target"]): string {
-  if (target.type === "device_param") return `${target.device.id}:${target.param}`;
-  return target.type === "send_level" ? `s${target.to.id}` : target.param;
-}
-
-/**
- * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
- * まとめるのは、同じクリップの同じ先が続いたときだけ。
- */
-function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
-  const point = command.type === "envelope_move_point" ? command.point : "";
-  const clip = command.target.type === "device_param" ? "" : `${clipName(command.scene)}:`;
-  return `line:${clip}${targetName(command.target)}:${point}`;
-}
-
-/** LFO の値の、合言葉での名前。LFO の ID は文書の中で 1 つなので、トラックは書かない。 */
-const lfoName = (command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>) =>
-  `lfo:${command.lfo.id}${command.type === "lfo_set_phase" ? "" : `:${targetName(command.target)}`}`;
-
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。アプリが
  * まとめるのも、同じ対象の書き換えだけ。デバイスの ID は文書の中で 1 つなので、トラックは書かない (合言葉は 64 文字まで)。
@@ -183,6 +161,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
+  if (command.type === "rack_chain_set_gain") return `chain:${command.chain.id}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
   if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")

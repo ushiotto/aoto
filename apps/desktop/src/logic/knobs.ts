@@ -1,11 +1,12 @@
-// つまみの値を持つもの: デバイスと、センドと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
-import type { Clip, ClipId, ClipSummary, Project, TrackSend } from "../types";
+// つまみの値を持つもの: デバイスと、センドと、ラックのチェーンと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
+import type { Clip, ClipId, ClipSummary, Project, RackChain, TrackSend } from "../types";
 import type { SentCommand } from "./action";
 import { isClipKnob, isDeviceParam, type KnobParam } from "./chain";
+import { chainKnobs, levelKnobs, withGains } from "./chainGain";
 import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs";
 import { clipIn, isNoteClip, soundClipIn } from "./clips";
 import { findDevice, setParam, valueOf } from "./devices";
-import { clipKey, clipOwner, sendKey, type Owner } from "./owner";
+import { chainKey, clipKey, clipOwner, sendKey, type Owner } from "./owner";
 import { setSend } from "./routing";
 import { assetOf } from "./sampler";
 
@@ -37,21 +38,19 @@ function clipKnobs(project: Project, id: ClipId): Knobs | null {
   };
 }
 
+function sendKnobs(project: Project, owner: Owner): Knobs | null {
+  for (const track of project.tracks) {
+    const send = track.sends.find(({ to }) => sendKey(track.id, to) === owner);
+    if (send !== undefined) return levelKnobs(send.level_db, (value) => setSend(track.id, send.to, value));
+  }
+  return null;
+}
+
 /** `project` の中の、いまのその持ち主。もう無ければ null。 */
 export function findKnobs(project: Project, owner: Owner): Knobs | null {
   const clip = clipOwner(owner);
   if (clip !== null) return clipKnobs(project, clip);
-  if (typeof owner === "string") {
-    for (const track of project.tracks) {
-      const send = track.sends.find(({ to }) => sendKey(track.id, to) === owner);
-      if (send !== undefined)
-        return {
-          read: (param) => (param === "level_db" ? send.level_db : undefined),
-          set: (_param, value) => setSend(track.id, send.to, value),
-        };
-    }
-    return null;
-  }
+  if (typeof owner === "string") return sendKnobs(project, owner) ?? chainKnobs(project, owner);
   const found = findDevice(project, owner);
   return (
     found && {
@@ -90,7 +89,9 @@ export function valuesIn(commands: readonly SentCommand[], project: Project): Va
       const owner = sendKey(command.track.id, command.to.id);
       if (findKnobs(project, owner) === null) return null;
       found.push({ owner, param: "level_db", value: command.level_db });
-    } else if (command.type === "device_set_param" && typeof command.value === "number")
+    } else if (command.type === "rack_chain_set_gain")
+      found.push({ owner: chainKey(command.chain.id), param: "level_db", value: command.gain_db });
+    else if (command.type === "device_set_param" && typeof command.value === "number")
       found.push({ owner: command.device.id, param: command.param, value: command.value });
     else return null;
   }
@@ -132,22 +133,27 @@ export function withValues(project: Project, all: readonly Values[]): Project {
     if (clip === null || clip.id !== open?.id || isNoteClip(clip) || isNoteClip(open)) return clip;
     return { ...clip, audio: { ...clip.audio, region: open.audio.region } };
   };
+  const gainOf = (chain: RackChain) => over(chainKey(chain.id), { level_db: chain.gain_db }).level_db;
   const tracks = project.tracks.map((track) => {
     const ownerOf = ({ to }: TrackSend) => sendKey(track.id, to);
     const devices = track.devices.some(({ id }) => touched(id));
     const sends = track.sends.some((send) => touched(ownerOf(send)));
     const clips = track.clips.some((clip) => clip !== null && touched(clipKey(clip.id)));
-    if (!devices && !sends && !clips) return track;
+    const racks = withGains(track.racks, gainOf);
+    if (!devices && !sends && !clips && !racks) return track;
     return {
       ...track,
+      ...(racks && { racks }),
       clips: clips ? track.clips.map((clip) => overClip(clip)) : track.clips,
       devices: devices ? track.devices.map((device) => over(device.id, device)) : track.devices,
       sends: sends ? track.sends.map((send) => over(ownerOf(send), send)) : track.sends,
     };
   });
   const { devices } = project.master;
-  const master = devices.some(({ id }) => touched(id))
-    ? { ...project.master, devices: devices.map((device) => over(device.id, device)) }
-    : project.master;
+  const racks = withGains(project.master.racks, gainOf);
+  const master =
+    racks !== null || devices.some(({ id }) => touched(id))
+      ? { ...project.master, devices: devices.map((device) => over(device.id, device)), ...(racks && { racks }) }
+      : project.master;
   return { ...project, tracks, master, ...(open && { open }) };
 }

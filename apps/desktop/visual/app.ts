@@ -141,8 +141,8 @@ export async function openRouting(page: Page, track: string) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
-/** `track` のデバイスチェーンの欄を開き、`device` のつまみを出す (`folded` なら、ラックのチェーンを、すべてたたむ)。何も送らない。 */
-export async function openChain(page: Page, chain: { track: string; device: string; folded?: true }) {
+/** `track` のデバイスチェーンの欄を開き、`device` のつまみを出す (`folded` なら、ラックのチェーンを、すべてたたむ。`press` は、そのあと押すボタン)。何も送らない。 */
+export async function openChain(page: Page, chain: { track: string; device: string; folded?: true; press?: string }) {
   await takeReceived(page);
   await page.getByRole("button", { name: `${chain.track} のデバイスチェーン`, exact: true }).click();
   const panel = page.getByRole("region", { name: "デバイスチェーン" });
@@ -155,6 +155,7 @@ export async function openChain(page: Page, chain: { track: string; device: stri
     });
     await expect(unfolded).toHaveCount(0);
   }
+  if (chain.press !== undefined) await panel.getByRole("button", { name: chain.press, exact: true }).click();
   expect(await takeReceived(page)).toEqual([]);
 }
 

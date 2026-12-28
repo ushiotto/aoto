@@ -115,7 +115,8 @@ button:active {
 }
 
 /* いまは押せないボタン (理由はツールチップ)。 */
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   color: var(--dim);
   background: none;
   border-style: dashed;
@@ -300,12 +301,12 @@ button:disabled {
   height: 22px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 8px;
+  padding-left: 8px;
   font-size: 11px;
 }
 
 .rack-head strong {
+  flex: 1;
   text-transform: uppercase;
 }
 
@@ -328,20 +329,47 @@ button:disabled {
   border-right: 0;
 }
 
-.rack-chain {
-  width: 100%;
+.rack-head button {
+  height: 100%;
+  flex: none;
+  padding: 0 6px;
+  background: none;
+  border: 0;
+}
+
+/* 枠のないボタンでは、押せないしるしの破線を、下に引く。 */
+.rack-head button[aria-disabled="true"] {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
+/* チェーンの行。開くボタンとミュートは、押し間違えないように、離して置く。 */
+.rack-row {
   height: 24px;
+  display: flex;
+  gap: 8px;
+  border: solid var(--ink);
+  border-width: var(--bw) 0;
+}
+
+.rack-row > button {
+  height: 100%;
+  border: 0;
+}
+
+/* いちばん下の行の線は、ラックの枠と重なる。 */
+.rack-chains > :last-child > .rack-row:last-child {
+  border-bottom: 0;
+}
+
+.rack-chain {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 0 8px;
   background: var(--panel2);
-  border-width: var(--bw) 0;
-}
-
-/* いちばん下の行の線は、ラックの枠と重なる。 */
-.rack-chains > :last-child > .rack-chain:last-child {
-  border-bottom: 0;
 }
 
 .rack-chain .rack-name {
@@ -351,15 +379,24 @@ button:disabled {
 }
 
 /* ミュートしたチェーンは、字を薄くするだけで、読めるままにする。 */
-.rack-chain.muted {
+.rack-row.muted .rack-chain {
   color: var(--dim);
   background: var(--panel);
 }
 
 .rack-mute {
-  padding: 0 4px;
+  width: 28px;
+  flex: none;
+  padding: 0;
+}
+
+.rack-row > .rack-mute {
+  border-left: var(--bw) solid var(--ink);
+}
+
+.rack-mute[aria-pressed="true"] {
   color: var(--bg);
-  background: var(--dim);
+  background: var(--ink);
 }
 
 .rack-gain {
@@ -369,6 +406,40 @@ button:disabled {
 .rack-count {
   width: 2ch;
   text-align: right;
+}
+
+.chain-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 0;
+  border-radius: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.chain-tools {
+  display: flex;
+  gap: var(--gap);
+  padding: var(--gap) 8px 0;
+}
+
+.chain-tools > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.chain-tools > button {
+  height: 24px;
+  flex: none;
+  padding: 0 8px;
 }
 
 .device-head {
