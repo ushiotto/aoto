@@ -268,6 +268,7 @@ fn goes_with_writing(command: &Command) -> bool {
         | Command::SendSet { .. }
         | Command::MasterSetVolume { .. }
         | Command::ClipLaunch { .. }
+        | Command::ArrangeReturn { now: false, .. }
         | Command::SceneLaunch { .. }
         | Command::TrackStop { .. }
         | Command::EnvelopeSet { .. }

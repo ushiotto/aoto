@@ -1,8 +1,9 @@
 import type { RefObject } from "react";
 import type { Action } from "../logic/action";
-import { neighbourOf, removeDevice } from "../logic/devices";
+import { removeDevice } from "../logic/devices";
 import type { ChainHost } from "../logic/host";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
+import { spotBeside, type Spot } from "../logic/racks";
 import type { Device, DeviceId } from "../types";
 import { useBound } from "./useBound";
 import { useLanding } from "./useLanding";
@@ -14,7 +15,7 @@ export interface Removal {
   /** 確認しているデバイス。していなければ null。 */
   asking: DeviceId | null;
   ask: (device: Device) => void;
-  /** 消す。フォーカスは、隣のデバイスの見出しへ移る。 */
+  /** 消す。フォーカスは、隣のデバイスの見出し (チェーンが空になるなら、その行) へ移る。 */
   confirm: (device: Device) => void;
   /** 消さない。フォーカスは、そのデバイスの見出しへ戻る。 */
   dismiss: (device: Device) => void;
@@ -23,14 +24,17 @@ export interface Removal {
 /** 消す前の確認の状態。別のデバイスで確認を始めると、前の確認は閉じる。閉じたら、フォーカスを見出しに置く。 */
 export function useRemoval(host: ChainHost, run: (action: Action) => void): Removal {
   const [asking, setAsking] = useBound<DeviceId>((id) => (host.devices.some((device) => device.id === id) ? id : null));
-  // デバイスの見出しのボタン。
-  const landing = useLanding<HTMLOListElement, DeviceId>((list, id) =>
-    id === null ? null : list.querySelector<HTMLElement>(`li[${OWNER_ATTRIBUTE}="${id}"] .device-name`),
-  );
+  // デバイスの見出しのボタンか、ラックのチェーンの行。
+  const landing = useLanding<HTMLOListElement, Spot>((list, at) => {
+    if (at === null) return null;
+    const row =
+      "chain" in at ? `[data-rack-chain="${at.chain}"]` : `li[${OWNER_ATTRIBUTE}="${at.device}"] .device-name`;
+    return list.querySelector<HTMLElement>(row);
+  });
 
-  const close = (device: DeviceId | null) => {
+  const close = (at: Spot | null) => {
     setAsking(null);
-    landing.land(device);
+    landing.land(at);
   };
   return {
     list: landing.root,
@@ -39,11 +43,11 @@ export function useRemoval(host: ChainHost, run: (action: Action) => void): Remo
       setAsking(device.id);
     },
     confirm: (device) => {
-      close(neighbourOf(host.devices, device.id));
+      close(spotBeside(host, device.id));
       run(removeDevice(host, device));
     },
     dismiss: (device) => {
-      close(device.id);
+      close({ device: device.id });
     },
   };
 }

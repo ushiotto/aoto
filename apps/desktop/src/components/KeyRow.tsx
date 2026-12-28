@@ -1,5 +1,6 @@
 import type { Action } from "../logic/action";
 import type { ChainHost } from "../logic/host";
+import { homeOf } from "../logic/racks";
 import { keyTargets, setKey } from "../logic/routing";
 import type { DeviceId, TrackId, View } from "../types";
 import { RouteSelect } from "./RouteSelect";
@@ -15,8 +16,10 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** コンプレッサーの鍵 (大きさを測る音) を選ぶ欄。 */
+/** コンプレッサーの鍵 (大きさを測る音) を選ぶ欄。ラックの中では鍵を付けられないので、欄の代わりに、そのわけを出す。 */
 export function KeyRow({ view, host, device, source, prefix, run }: Props) {
+  if (homeOf(host, device) !== null)
+    return <p className="device-note">Key: ラックの中では、ほかのトラックの音で下げられません</p>;
   return (
     <div
       className="route-output"

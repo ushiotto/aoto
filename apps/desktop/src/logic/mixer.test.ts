@@ -2,7 +2,17 @@ import { expect, test } from "vitest";
 import { project, track } from "../test/fixtures";
 import type { Strip } from "../types";
 import type { Intent } from "./action";
-import { formatPan, setMonitor, stepMaster, stepMix, stepped, toggleArm, toggleMute, toggleSolo } from "./mixer";
+import {
+  formatPan,
+  rackCount,
+  setMonitor,
+  stepMaster,
+  stepMix,
+  stepped,
+  toggleArm,
+  toggleMute,
+  toggleSolo,
+} from "./mixer";
 
 const strip = (overrides: Partial<Strip> = {}): Strip => ({ ...track().strip, ...overrides });
 const on = (overrides: Partial<Strip>, intent: Intent) =>
@@ -54,4 +64,8 @@ test("the master steps its own volume", () => {
 
 test("pan reads as a side and an amount", () => {
   expect([-1, -0.5, 0, 0.3, 1].map((pan) => formatPan(pan))).toEqual(["L100", "L50", "C", "R30", "R100"]);
+});
+
+test("the button that opens the chain says how many racks there are", () => {
+  expect([rackCount(), rackCount([]), rackCount([{ id: 1, chains: [] }])]).toEqual(["", "", " ラック 1"]);
 });

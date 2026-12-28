@@ -17,6 +17,7 @@ export const WHOLE_STEPS = {
   mapping_set_source: "once",
   // いくつものノートをまとめて。続けて動かすもの (notes_move) は、gesture.ts。
   notes_add: "once",
+  notes_clear: "once",
   notes_copy: "once",
   notes_quantize: "once",
   notes_remove: "once",

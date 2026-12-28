@@ -13,7 +13,7 @@ const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の 
 
 /** ラックの編集。 */
 const RACKS =
-  "ラックの画面は、まだない (GitHub の issue 40)。できるまでは、CLI から作って混ぜる。音と保存は、画面のプロジェクトでも同じ";
+  "画面は、まだラックを見せるだけ (GitHub の issue 40)。直せるようになるまでは、CLI から作って混ぜる。音と保存は、画面のプロジェクトでも同じ";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_add: ARRANGEMENT,
@@ -21,6 +21,7 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_move: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_remove: ARRANGEMENT,
+  arrange_return: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
   arrange_split: ARRANGEMENT,
   arrange_trim: ARRANGEMENT,

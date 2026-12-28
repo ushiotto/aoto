@@ -922,6 +922,8 @@ pub fn runtime() -> impl Strategy<Value = Command> {
     prop_oneof![
         (track()).prop_map(|track| Command::TrackStop { track }),
         (track()).prop_map(|track| Command::TrackStopNow { track }),
+        (proptest::option::of(track()), any::<bool>())
+            .prop_map(|(track, now)| Command::ArrangeReturn { track, now }),
         scene().prop_map(|scene| Command::SceneLaunch { scene }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         prop_oneof![
