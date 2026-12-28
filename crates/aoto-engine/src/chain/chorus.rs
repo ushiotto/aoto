@@ -444,6 +444,14 @@ mod tests {
         let out = heard(chorus(&[(ParamId::ChorusDepthMs, 10.0)]), &held);
         assert!(out[4_800..5_000].iter().any(|frame| peak(frame) > 0.0));
         assert!(out[4_800 + 1_060..].iter().all(|frame| *frame == [0.0; 2]));
+        // 3 つめの声は、揺れのいちばん深いところ (22 ms) から始まる。ゆっくり揺らせば、そこの音も、終わりまで出る。
+        let deep = chorus(&[
+            (ParamId::ChorusRateHz, 0.01),
+            (ParamId::ChorusDepthMs, 10.0),
+            (ParamId::ChorusVoices, 3.0),
+        ]);
+        let out = heard(deep, &held);
+        assert!(out[4_800 + 1_040..].iter().any(|frame| peak(frame) > 1e-3));
     }
 
     /// どの値を大きく動かしても、音は飛ばない: 値は少しずつ動き、出入りする声は、大きさで出入りする。
@@ -494,14 +502,19 @@ mod tests {
         let mut out: Vec<Frame> = (0..15_000).map(tone).collect();
         rig.process(&mut out);
         assert_ne!(unit(&mut rig).phase, 0);
-        unit(&mut rig).restart();
+        rig.chain.slots[0].unit.restart_clock();
         assert_eq!(unit(&mut rig).phase, 0);
         assert!(unit(&mut rig).gliding());
         let mut after: Vec<Frame> = (15_000..16_000).map(tone).collect();
         rig.process(&mut after[..100]);
         // つないでいる途中にもう 1 度頼まれても、また飛ばさない。
+        // 値の違う計画が届いても、揺れとつなぎは、そのまま続く。
         let phase = unit(&mut rig).phase;
-        unit(&mut rig).restart();
+        rig.settle(&[chorus(&[(ParamId::ChorusMix, 0.9)])]);
+        assert_eq!(unit(&mut rig).phase, phase);
+        assert!(unit(&mut rig).gliding());
+        rig.settle(&[plan]);
+        rig.chain.slots[0].unit.restart_clock();
         assert_eq!(unit(&mut rig).phase, phase);
         rig.process(&mut after[100..]);
         assert!(!unit(&mut rig).gliding());
@@ -526,9 +539,12 @@ mod tests {
         let [mut run, mut rest] = rigs;
         assert!(unit(&mut run).is_at_rest());
         unit(&mut run).run(&mut vec![[0.0; 2]; 123_457]);
-        unit(&mut rest).rest(123_457);
+        rest.chain.slots[0].unit.rest(123_457, false);
         assert_eq!(unit(&mut run).phase, unit(&mut rest).phase);
         assert_ne!(unit(&mut run).phase, 0);
+        // まっさらに戻せば、揺れも頭から。
+        run.chain.slots[0].unit.clear();
+        assert_eq!(unit(&mut run).phase, 0);
     }
 
     /// 出てくる音は、そのたびに言った上界を超えない: いちばん大きくなる、1 フレームおきに向きの変わる音でも。

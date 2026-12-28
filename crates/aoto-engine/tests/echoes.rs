@@ -673,20 +673,33 @@ fn moving_past_a_neutral_device_changes_nothing() {
             insert(1, 4, DeviceKind::Gain),
         ],
     );
+    neutral_moves_change_nothing(&base);
+    let sways = [
+        remove(1, 3),
+        insert(1, 3, DeviceKind::Chorus),
+        set(1, 3, ParamId::ChorusRateHz, 5.0),
+        set(1, 3, ParamId::ChorusDepthMs, 10.0),
+        set(1, 3, ParamId::ChorusVoices, 4.0),
+        set(1, 3, ParamId::ChorusMix, 1.0),
+    ];
+    neutral_moves_change_nothing(&edited(&base, &sways));
+}
+
+fn neutral_moves_change_nothing(base: &Session) {
     let shift = |device: usize, position: usize| Command::DeviceMove {
         track: 1.into(),
         device: device.into(),
         position,
     };
-    let front = edited(&base, &[shift(4, 2)]);
-    let middle = edited(&base, &[shift(4, 3)]);
+    let front = edited(base, &[shift(4, 2)]);
+    let middle = edited(base, &[shift(4, 3)]);
     for gaps in [[3_000, 5, 5, 5, 5], [900, 100, 64, 239, 1], [30; 5]] {
-        let orders = [&front, &middle, &base, &front, &base];
-        let mut steps = vec![(&base, 9_000)];
+        let orders = [&front, &middle, base, &front, base];
+        let mut steps = vec![(base, 9_000)];
         steps.extend(orders.into_iter().zip(gaps));
         steps.push((&middle, 20_000));
         let heard = play(&steps);
-        let still = play(&[(&base, heard.len() / 2)]);
+        let still = play(&[(base, heard.len() / 2)]);
         // 同じ音どうしをつなぐ計算の丸めだけが残る。
         let most = heard.iter().zip(&still).map(|(a, b)| (a - b).abs());
         let most = most.fold(0.0, f32::max);
@@ -706,6 +719,40 @@ fn moving_past_a_neutral_device_changes_nothing() {
             apart.extend(out);
         }
         assert!(apart == heard, "置き場が違うと、音が変わりました");
+    }
+}
+
+/// 止めて、余韻まで消えてから鳴らし直したコーラスは、1 度も鳴らしていないのと 1 ビットも違わない。余韻のあるうちに鳴らし直しても、
+/// 前の音がどれだけ続いていたかは、残っている音のほかには出ない。
+#[test]
+fn a_chorus_sways_from_the_same_place_every_time_it_is_launched() {
+    let base = edited(
+        &plucks(),
+        &[
+            Command::TrackRemove { track: 2.into() },
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 45,
+                start: 0.1,
+                length: 7.0,
+                velocity: 90,
+            },
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusRateHz, 3.0),
+            set(1, 2, ParamId::ChorusDepthMs, 8.0),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+        ],
+    );
+    let stopped = edited(&base, &[Command::TrackStopNow { track: 1.into() }]);
+    let again = edited(&stopped, &[Command::SceneLaunch { scene: 1.into() }]);
+    let first = play(&[(&base, 20_000)]);
+    for heard in [7_001usize, 10_000] {
+        for (rest, from) in [(30_000usize, 0usize), (400, 2_000)] {
+            let steps = [(&base, heard), (&stopped, rest), (&again, 20_000)];
+            let second = play(&steps).split_off((heard + rest) * 2);
+            assert_eq!(second[from * 2..], first[from * 2..], "{heard} {rest}");
+        }
     }
 }
 
