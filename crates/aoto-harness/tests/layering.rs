@@ -236,6 +236,28 @@ fn tests_do_not_reach_up_the_layers() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// テスト用の生成器 (`strategies`) は、コマンドを通らずにプロジェクトを変えられる (`RackSeed::place`)。あるのは feature `proptest` の
+/// ときだけなので、どのクレートも、製品になる依存では有効にしない。だから、アプリと CLI のビルドでは、名前もない。
+#[test]
+fn no_product_crate_turns_on_the_test_generators() {
+    let metadata = metadata();
+    for package in packages(&metadata) {
+        let name = text(package, "name");
+        let defaults = package["features"]["default"].as_array();
+        let defaults = defaults.into_iter().flatten();
+        let asked = normal_dependencies(package).flat_map(|dependency| {
+            let features = dependency["features"].as_array().expect("features");
+            features.iter()
+        });
+        let on = defaults.chain(asked).filter_map(Value::as_str);
+        let on: Vec<&str> = on.filter(|own| own.contains("proptest")).collect();
+        assert!(
+            on.is_empty(),
+            "{name}: {on:?} は、テスト用の生成器を製品に入れます。[dev-dependencies] でだけ有効にしてください"
+        );
+    }
+}
+
 #[test]
 fn the_core_needs_no_cli_or_ui_crate_unless_a_feature_asks_for_it() {
     let metadata = metadata();

@@ -4,7 +4,7 @@ use aoto_core::{Command, DeviceKind, Generation, Host};
 use aoto_pcm::Samples;
 use assert_no_alloc::assert_no_alloc;
 
-use super::{bits, insert, key, layouts, number, position, run, stage, LaneShape, B, HOSTS, SR};
+use super::{bits, insert, key, number, position, racked, run, stage, LaneShape, B, HOSTS, SR};
 use crate::exchange::{exchange, Capacity};
 use crate::plan::{Planner, RenderPlan};
 use crate::Engine;
@@ -53,16 +53,14 @@ fn a_storm_of_shapes_costs_no_allocation_and_only_the_plans_that_arrive_are_hear
                 .filter(|(at, _)| (turn + at) % 5 != 0)
                 .map(|(at, host)| (*host, 0, shapes[(turn + at) % shapes.len()]))
                 .collect();
-            let session = &sessions[turn / 11 % 2];
-            let layouts = layouts(session, &racks);
+            let session = racked(&sessions[turn / 11 % 2], &racks);
             let (project, runtime) = (session.project(), session.runtime());
-            let samples = (runtime, &Samples::NONE);
-            let made = planner.plan_laid_out(Generation::FIRST, project, samples, &layouts);
+            let made = planner.plan_with(Generation::FIRST, project, runtime, &Samples::NONE);
             let Ok(made) = made else {
                 sender.reclaim();
                 continue;
             };
-            sent.push((turn, layouts));
+            sent.push(session);
             sender.send(made);
         }
         let mut out = [0.0f32; 2 * 128];
@@ -74,10 +72,9 @@ fn a_storm_of_shapes_costs_no_allocation_and_only_the_plans_that_arrive_are_hear
             continue;
         }
         let last = usize::try_from(sender.acknowledged().expect("a plan")).expect("few");
-        let (turn, layouts) = &sent[last - 1];
-        let session = &sessions[turn / 11 % 2];
+        let session = &sent[last - 1];
         let (project, runtime) = (session.project(), session.runtime());
-        let same = RenderPlan::laid_out(project, runtime, layouts, SR);
+        let same = RenderPlan::new(Generation::FIRST, project, runtime, SR);
         let mut wanted = [0.0f32; 2 * 128];
         twin.render(&same, &mut wanted);
         assert!(bits(&out) == bits(&wanted), "block {block}");

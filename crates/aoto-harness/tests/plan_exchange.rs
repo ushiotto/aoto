@@ -254,3 +254,88 @@ fn sending_while_the_receiver_goes_away_frees_everything_on_the_control_thread()
         ledger.assert_each_dropped_once_at_home(sent);
     }
 }
+
+/// ラックのあるプロジェクトを編集し続け、その計画を、鳴らしている別のスレッドへ送る。道の遅れをそろえる線も、つなぎのあいだの前の並びも、
+/// 計画と一緒にスレッドをまたぐ。最後の編集まで届き、どのサンプルも有限で、鳴り続ける。
+#[test]
+fn plans_with_racks_cross_the_threads_while_they_sound() {
+    use aoto_core::strategies::RackSeed;
+    use aoto_core::{Command, DeviceKind, Generation, Host, HostRef, Session};
+    use aoto_engine::plan::{Planner, RenderPlan};
+    use aoto_engine::Engine;
+    use aoto_pcm::Samples;
+
+    const EDITS: usize = if cfg!(miri) { 4 } else { 400 };
+    let insert = |track: HostRef, position, kind| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+    };
+    let mut session = Session::demo();
+    for command in [
+        insert(1.into(), 2, DeviceKind::Limiter),
+        insert(1.into(), 3, DeviceKind::Reverb),
+        insert(Host::Master, 1, DeviceKind::Saturator),
+        insert(Host::Master, 2, DeviceKind::Delay),
+        Command::SceneLaunch { scene: 3.into() },
+    ] {
+        session.dispatch(&command).expect("edit");
+    }
+    let master = session.project().tracks.len();
+    // 置く、外に挿す、中を抜く、また置く: Undo と Redo で、その間を行き来する。
+    RackSeed::of(0, 0, &[1, 2, 0])
+        .place(&mut session)
+        .expect("a rack");
+    RackSeed::of(master, 0, &[1, 1])
+        .place(&mut session)
+        .expect("a rack");
+    let removed = Command::DeviceRemove {
+        track: 1.into(),
+        device: 2.into(),
+    };
+    session.dispatch(&removed).expect("remove");
+    let steps = 3;
+
+    let (mut sender, mut receiver) = exchange::<RenderPlan>(Capacity::of::<CAPACITY>());
+    let stop = Arc::new(AtomicBool::new(false));
+    let audio = std::thread::spawn({
+        let stop = Arc::clone(&stop);
+        move || {
+            let mut engine = Engine::new(48_000);
+            let mut out = [0.0f32; 256];
+            let (mut loud, mut plans) = (0usize, 0usize);
+            while !stop.load(Ordering::SeqCst) {
+                let Some(plan) = receiver.latest() else {
+                    std::thread::yield_now();
+                    continue;
+                };
+                engine.render(plan, &mut out);
+                assert!(out.iter().all(|x| x.is_finite()));
+                loud += usize::from(out.iter().any(|x| x.abs() > 1e-3));
+                plans += 1;
+            }
+            (loud, plans)
+        }
+    });
+    let mut planner = Planner::new(48_000);
+    let mut sent = 0;
+    for edit in 0..EDITS {
+        let back = edit / steps % 2 == 0;
+        let command = if back { Command::Undo } else { Command::Redo };
+        session.dispatch(&command).expect("undo and redo");
+        // 長い履歴の置き場が、返ってくるのを待つ。
+        wait_until("計画を作れる", || {
+            sender.reclaim();
+            let (project, runtime) = (session.project(), session.runtime());
+            let made = planner.plan_with(Generation::FIRST, project, runtime, &Samples::NONE);
+            made.map(|plan| sent = sender.send(plan)).is_ok()
+        });
+    }
+    wait_until("最後の計画に切り替わる", || {
+        sender.reclaim();
+        sender.acknowledged() == Some(sent)
+    });
+    stop.store(true, Ordering::SeqCst);
+    let (loud, blocks) = audio.join().expect("audio thread");
+    assert!(loud * 2 > blocks && blocks > 0, "{loud} of {blocks}");
+}
