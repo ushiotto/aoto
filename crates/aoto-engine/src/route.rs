@@ -458,6 +458,11 @@ impl Line {
         usize::try_from(frames).is_ok_and(|frames| self.quiet >= frames)
     }
 
+    /// `delay` フレーム前まで、書いたものが残っているか。
+    pub(crate) fn holds(&self, delay: u32) -> bool {
+        usize::try_from(delay).is_ok_and(|delay| delay <= self.written)
+    }
+
     /// `delay` フレーム前が、本当に出た音になるまでの、あと何フレームか。
     pub(crate) fn missing(&self, delay: u32) -> u32 {
         delay.saturating_sub(u32::try_from(self.known).unwrap_or(u32::MAX))
@@ -679,7 +684,12 @@ impl Tap {
 
     /// いま読んでいるか、これから読む、いちばん前。
     pub(crate) fn longest(&self) -> u32 {
-        self.now.max(self.next).max(self.target)
+        self.reads().max(self.target)
+    }
+
+    /// いま読んでいる、いちばん前。
+    pub(crate) fn reads(&self) -> u32 {
+        self.now.max(self.next)
     }
 
     /// つなぎ替えの途中か、これから始めるか。
@@ -724,7 +734,7 @@ impl Tap {
     /// これから読むところが、どれも、最後の `heard` フレームの中か (線が溜まり続けるとして)。
     #[cfg(debug_assertions)]
     pub(crate) fn reads_within(&self, heard: u32) -> bool {
-        self.now.max(self.next) <= heard && self.target <= heard.saturating_add(self.ahead())
+        self.reads() <= heard && self.target <= heard.saturating_add(self.ahead())
     }
 
     /// つなぎ替えを終えたことにする。
