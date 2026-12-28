@@ -4,7 +4,10 @@
 ネットワークは使わない。gh は、用意した答えを返す偽物に置き換え、git は一時的なリポジトリを使う。
 答えの形は、GitHub が PR #97 の実行に返したものから、判定が読む項目を抜き出したもの。
 """
+import contextlib
 import copy
+import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "ushiotto/aoto"
@@ -494,6 +498,196 @@ class Shards(unittest.TestCase):
                 f"{path.relative_to(ROOT)} は時間を見ています。並べて動くほかのテストに遅らされないように、"
                 f".config/nextest.toml の overrides に {name} を足してください。",
             )
+
+
+class Arm64(unittest.TestCase):
+    """main の Apple シリコンの検査が本当に落ちたら、マージが止まる。実行機が取れないだけなら、上限までは止まらない。"""
+
+    HEAD_TREE = "head-tree"
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("ci_arm64", ROOT / "scripts/ci-arm64.py")
+        cls.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.script)
+
+    def setUp(self):
+        self.runs, self.jobs, self.notes = [], {}, {}
+        self.commits = [f"tree{n}" for n in range(20)]  # 新しいほうから
+
+    def run_of(self, tree, *attempts):
+        """`tree` の実行を足す。`attempts` は古い試行から順の結果。"""
+        number = 1000 + len(self.runs)
+        self.jobs[number] = []
+        for attempt, name in enumerate(attempts, 1):
+            conclusion, steps, note = {
+                "success": ("success", [1], None), "failure": ("failure", [1], None),
+                "timed_out": ("timed_out", [1], None), "stopped": ("cancelled", [], "The run was canceled by @x."),
+                "no runner": ("cancelled", [], "The job was not acquired by Runner of type hosted even after multiple attempts"),
+                "running": (None, [1], None),
+            }[name]
+            job_id = number * 10 + attempt
+            self.jobs[number].append({
+                "id": job_id, "name": "desktop-arm64", "run_attempt": attempt, "steps": steps, "conclusion": conclusion,
+                "status": "in_progress" if name == "running" else "completed",
+            })
+            self.notes[job_id] = [{"message": note}] if note else []
+        self.runs.append({
+            "id": number, "html_url": f"https://run/{number}", "head_commit": {"tree_id": tree},
+            "status": "in_progress" if attempts[-1] == "running" else "completed", "conclusion": self.jobs[number][-1]["conclusion"],
+        })
+        return number
+
+    def api(self, path):
+        if path.startswith("actions/workflows/desktop-arm64.yml/runs"):
+            return {"workflow_runs": list(self.runs)}
+        if path == "git/commits/HEAD":
+            return {"tree": {"sha": self.HEAD_TREE}}
+        if found := re.fullmatch(r"commits\?sha=main&per_page=(\d+)", path):
+            return [{"sha": f"{tree}-sha", "commit": {"tree": {"sha": tree}}} for tree in self.commits[:int(found[1])]]
+        if found := re.match(r"actions/runs/(\d+)/jobs", path):
+            return {"jobs": self.jobs[int(found[1])]}
+        if found := re.fullmatch(r"actions/runs/(\d+)", path):
+            return next(run for run in self.runs if run["id"] == int(found[1]))
+        return self.notes[int(re.fullmatch(r"check-runs/(\d+)/annotations", path)[1])]
+
+    def call(self, function, *arguments):
+        out = io.StringIO()
+        with mock.patch.object(self.script, "api", self.api), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = function(*arguments)
+        return code, out.getvalue()
+
+    def gate(self):
+        return self.call(self.script.gate, "HEAD")
+
+    def test_a_success_on_the_newest_commit_lets_merges_through(self):
+        self.run_of("tree0", "success")
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_a_real_failure_stops_merges_and_names_the_run(self):
+        for name in ("failure", "timed_out"):
+            with self.subTest(name):
+                self.setUp()
+                self.run_of("tree3", "success")
+                number = self.run_of("tree2", name)
+                self.run_of("tree1", "no runner")
+                code, message = self.gate()
+                self.assertEqual(code, 1)
+                self.assertIn(f"https://run/{number}", message)
+
+    def test_running_a_failure_again_does_not_open_the_gate_before_it_succeeds(self):
+        self.run_of("tree1", "success")
+        for later in (["running"], ["no runner"], ["stopped"]):
+            with self.subTest(later):
+                self.run_of("tree0", "failure", *later)
+                self.assertEqual(self.gate()[0], 1)
+                self.runs.pop()
+        self.run_of("tree0", "failure", "success")
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_the_pull_request_that_fixes_it_passes_with_its_own_success(self):
+        self.run_of("tree0", "failure")
+        self.run_of(self.HEAD_TREE, "success")
+        self.assertEqual(self.gate()[0], 0)
+        # マージすると、その tree が main の先頭になる。結果は tree につくので、ほかの PR もすぐ通る。
+        self.commits.insert(0, self.HEAD_TREE)
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_a_pull_request_that_is_known_to_fail_is_refused(self):
+        self.run_of("tree0", "success")
+        self.run_of(self.HEAD_TREE, "failure")
+        self.assertEqual(self.gate()[0], 1)
+
+    def test_missing_results_are_reported_and_stop_merges_only_at_the_limit(self):
+        limit = self.script.LIMIT
+        for missing, code in ((1, 0), (limit - 1, 0), (limit, 1)):
+            with self.subTest(missing):
+                self.setUp()
+                for number in range(missing):
+                    self.run_of(f"tree{number}", ["no runner", "stopped", "running"][number % 3])
+                self.run_of(f"tree{missing}", "success")
+                answer, message = self.gate()
+                self.assertEqual(answer, code, message)
+                self.assertIn("実行機なし", message)
+                self.assertIn("rerun" if code else f": {missing} 個", message)
+
+    def test_commits_without_any_run_count_as_missing(self):
+        self.assertEqual(self.gate()[0], 1)
+
+    def test_only_jobs_that_never_got_a_runner_are_run_again(self):
+        for attempts, code, times in [
+            (["no runner", "success"], 0, 1), (["success"], 0, 0), (["failure"], 1, 0), (["stopped"], 1, 0),
+            (["no runner", "failure"], 1, 1), (["no runner"] * 20, 1, self.script.RERUNS),
+        ]:
+            with self.subTest(attempts[:2]):
+                self.setUp()
+                number = self.run_of("tree0", *attempts)
+                every, shown = self.jobs[number], [1]
+                every_conclusion = [job["conclusion"] for job in every]
+
+                def show():
+                    self.jobs[number] = [every[shown[0] - 1], {"name": "ci-ok", "conclusion": "failure", "status": "completed",
+                                                               "steps": [1], "id": 1, "run_attempt": 1}]
+                    self.runs[0]["conclusion"] = "success" if every_conclusion[shown[0] - 1] == "success" else "failure"
+
+                def again(command, check):
+                    self.assertEqual(command, ["gh", "run", "rerun", str(number), "--failed"])
+                    shown[0] += 1
+                    show()
+
+                show()
+                with mock.patch.object(self.script.subprocess, "run", again), mock.patch.object(self.script.time, "sleep") as sleep:
+                    self.assertEqual(self.call(self.script.rerun, number)[0], code)
+                self.assertEqual(shown[0] - 1, times)
+                self.assertEqual(sleep.call_args_list.count(mock.call(self.script.PAUSE_SECONDS)), times)
+
+    def test_an_answer_that_cannot_be_read_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "gh").write_text("#!/bin/sh\nexit 1\n")
+            Path(directory, "gh").chmod(0o755)
+            answer = subprocess.run(
+                [ROOT / "scripts/ci-arm64.py", "gate", "HEAD"], env={**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"},
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(answer.returncode, 1)
+        self.assertIn("確かめられません", answer.stderr)
+
+    def test_the_merge_script_asks_before_it_merges(self):
+        text = (ROOT / "scripts/merge-pr.sh").read_text(encoding="utf-8")
+        ask, merge = text.index('/ci-arm64.py" gate "$head"\n'), text.index("\ngh pr merge ")
+        self.assertLess(ask, merge)
+        self.assertIn("\nset -eu\n", text[:ask])
+
+    def test_the_job_checks_the_same_as_desktop_and_always_runs_after_a_merge(self):
+        text = (ROOT / ".github/workflows/desktop-arm64.yml").read_text(encoding="utf-8")
+        workflow = json.loads(subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+            input=text, capture_output=True, text=True, check=True,
+        ).stdout)
+        desktop = json.loads(subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs']['desktop'])"],
+            input=(ROOT / CI).read_text(encoding="utf-8"), capture_output=True, text=True, check=True,
+        ).stdout)
+        self.assertEqual(
+            workflow["jobs"], {self.script.JOB: {"runs-on": "macos-latest", "steps": desktop["steps"]}},
+            "desktop-arm64.yml の手順は、ci.yml の desktop と同じにしてください。",
+        )
+        # YAML の `on` は、読むと true になる。
+        self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})
+        self.assertIs(workflow["concurrency"]["cancel-in-progress"], False, "次のマージで打ち切ると、結果が出なくなります。")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+
+
+class Workarounds(unittest.TestCase):
+    def test_the_silenced_assertions_of_coremidi_are_looked_at_again_when_it_changes(self):
+        lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
+        version = re.search(r'name = "coremidi"\nversion = "([^"]+)"', lock)[1]
+        self.assertEqual(
+            version, "0.9.2",
+            "coremidi の版が変わりました。Cargo.toml の [profile.dev.package.coremidi] を消して、Intel の desktop ジョブ "
+            "(midi_devices::tests::each_packet_keeps_its_own_time) が通るなら、消したままにして、このテストも消してください (#245)。"
+            "まだ落ちるなら、戻して、ここの版を上げてください。",
+        )
 
 
 class ConflictMarks(unittest.TestCase):

@@ -1,5 +1,6 @@
 #!/bin/sh
-# main への push で、macOS の desktop ジョブを省いてよいか (同じ tree がもう通っているか) を決める。
+# main への push で、ci.yml の desktop ジョブ (Intel) を省いてよいか (同じ tree がもう通っているか) を決める。
+# Apple シリコンの検査 (desktop-arm64.yml) は PR で動かないので、ここでは扱わない: main でいつも動かす。
 # CI の desktop-proof ジョブが呼ぶ。読むだけなので、手元でも過去の commit に対して試せる:
 #
 #   GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main GITHUB_REPOSITORY=ushiotto/aoto \

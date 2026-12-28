@@ -136,14 +136,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-desktop-proof.sh
 
-  # Tauri アプリ本体は macOS でしかビルドしない。
+  # Tauri アプリ本体は macOS でしかビルドしない。Apple シリコンの実行機が足りないあいだ、PR では Intel で動かし、
+  # Apple シリコンはマージのあとに desktop-arm64.yml が確かめる。戻すときは runs-on を macos-latest にする
+  # (docs/development.md の「Apple シリコンの検査」)。
   # 省くのは、main への push で desktop-proof が verified と答えたときだけ (それ以外は、失敗でも実行する)。
   desktop:
     needs: desktop-proof
     if: >-
       !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.desktop-proof.result == 'success' && needs.desktop-proof.outputs.decision == 'verified')
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install

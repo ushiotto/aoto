@@ -3,9 +3,11 @@
 #
 #   scripts/merge-pr.sh <番号>
 #
-# 次の両方が成り立つときだけマージする:
+# 次のすべてが成り立つときだけマージする:
 #   1. PR の先頭の commit が、いまの main の先頭を含んでいる
 #   2. その commit そのものに対して、CI の ci-ok が成功している
+#   3. main が、Apple シリコンの検査 (マージのあとに動く) で落ちたままになっていない。落ちていたら、
+#      自分の先頭の commit でその検査が通っている PR (直す PR) だけを通す (scripts/ci-arm64.py)
 # 古い main に対して通った CI を根拠にマージすると、別々には通る 2 つの PR が合わさって main が壊れる。
 set -eu
 
@@ -46,6 +48,8 @@ ci-ok が成功してから、もう一度 scripts/merge-pr.sh $pr を実行し�
 MESSAGE
   exit 1
 }
+
+"$(dirname "$0")/ci-arm64.py" gate "$head"
 
 # 検査したあとに push されていたら、gh がマージを断る。
 gh pr merge "$pr" --squash --match-head-commit "$head"

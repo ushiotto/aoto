@@ -51,7 +51,32 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
 - Rust のキャッシュを保存するのは `main` だけ。PR のものは、その PR でしか使えないのに、上限 (10 GB) を使って
   `main` のキャッシュを追い出す。
 
+### Apple シリコンの検査 (マージのあと)
+
+GitHub の Apple シリコンの実行機が足りず、3 回に 1 回は、15 分待って取れないまま終わる (2026 年 12 月)。そこで、どこで何を確かめるかを分けている:
+
+| いつ | どこで | 何を | 落ちたら |
+| --- | --- | --- | --- |
+| PR | Intel の macOS (`ci.yml` の `desktop`) | アプリ本体の clippy とテスト、音のビット、計測が動くこと | マージできない |
+| マージのあと (`main`) | Apple シリコンの macOS (`desktop-arm64.yml`) | 同じ手順のすべて | 直るまで、次のマージができない |
+
+- **引き換えに失うもの**: Apple シリコンでだけ壊れる変更は、マージのあとに見つかる。そのあいだ `main` は壊れている。
+- **本当に落ちたら**、`scripts/merge-pr.sh` がマージを断り、落ちた実行を示す。直す PR は、いまの `main` を含めてから
+  `gh workflow run desktop-arm64.yml --ref <ブランチ>` で先に確かめる。先頭の commit で通っていれば、マージできる。
+  同じ中身 (tree) の結果は `main` でも使うので、マージすれば、ほかの PR もすぐ通る。
+- **実行機が取れなかっただけなら**、マージのときにそう表示して、止めない。ただし、結果のない commit が 10 個続いたら断る。
+  3 回に 1 回取れないとしても、10 回続けて取れないことはまずないので、届いたら、確かめられない状態が続いている。
+  10 個までなら、壊れていても、二分探索の 4 回で、どの commit かが分かる。
+- **取り直す**: `scripts/ci-arm64.py rerun` (番号を渡せば、`ci.yml` の実行も)。実行機が取れなかったジョブだけを、5 分ずつ空けて 5 回まで
+  走らせ直す。本当に落ちたものと、人が止めたものは、走らせ直さない。
+- Intel の音のビットは `migrated/bits.txt` に別の行で持つ。値は、いまはすべて Apple シリコンと同じ。
+- **Apple シリコンに戻すとき** (実行機が足りるようになったら): `ci.yml` の `desktop` の `runs-on` を `macos-latest` にする (1 行)。
+  マージのあとの検査は、残しても害はない。
+
 ### main で macOS のジョブを省くとき
+
+ここの `desktop` は、`ci.yml` の Intel のもの。Apple シリコンの検査は PR で動かないので、`main` で省かない。
+
 
 PR を squash マージした commit の中身 (git の tree) は、PR の `desktop` が検査したものと同じになる。
 そこで `main` への push では、`desktop-proof` ジョブ (`scripts/ci-desktop-proof.sh`) が
@@ -303,6 +328,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 割り当てるあいだ、部品を押しても、その操作は送られない。割り当てられる部品は、どれも、あるものを指し、その部品の操作と同じ種類で、パッドは、その部品を押したときと同じコマンドを送る | `apps/desktop/src/test/appMapping.test.tsx`・`mappedCommands.test.tsx` (`visual/scripts/mapped_commands.ts` は Rust が作る)、`src/logic/mapTargets.ts` の型 | 1・3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
 | CI で組に分けたテストを合わせると、全部になる (文書のテストも)。時間を見るテストは、ほかのテストと重ならない | CI の `test-complete` (`scripts/ci-tests.py`)、`scripts/tests/ci_test.py` | 3 |
+| Apple シリコンの検査が `main` で落ちたら、直るまでマージできない。結果のない commit は 10 個まで。検査の手順は `desktop` と同じ | `scripts/merge-pr.sh` (`scripts/ci-arm64.py`)、`scripts/tests/ci_test.py` | 3 |
 | マージの衝突の印が、文書にもコードにも残らない | `scripts/check.sh ci` と `.githooks/pre-commit` (`scripts/check-conflict-marks.sh`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |
