@@ -69,7 +69,7 @@ test("a note that the CLI moves in the middle of a drag is not overwritten: the 
 
   // CLI が動かした先が見える (ドラッグ中の姿で隠さない)。ポインターも放す。
   const shown = await screen.findByRole("button", { name: /^G2 2 拍目のノート/u });
-  expect(shown.className).toBe("note");
+  expect(shown.className).toBe("note chosen");
   expect(screen.queryByRole("button", { name: /^D2 /u })).toBeNull();
   // 放すのは effect で、描かれたあとに走る。ノートが見えた時点では、まだのことがある。
   await vi.waitFor(() => {
@@ -85,7 +85,7 @@ test("once the capture is lost the drag is over: a pointerup from another pointe
   const held = await grab();
   fireEvent.lostPointerCapture(held, { pointerId: 3 });
   const back = await screen.findByRole("button", { name: /^D2 1 拍目のノート/u });
-  expect(back.className).toBe("note");
+  expect(back.className).toBe("note chosen");
   fireEvent.pointerUp(back, { pointerId: 7, clientX: 65, clientY: 100 });
   expect(requests()).toHaveLength(1);
 });
@@ -96,7 +96,7 @@ test("only the pointer that started the drag moves and ends it", async () => {
   fireEvent.pointerMove(held, { pointerId: 7, clientX: 305, clientY: 100 });
   fireEvent.pointerUp(held, { pointerId: 7, clientX: 305, clientY: 100 });
   expect(requests()).toHaveLength(1);
-  expect(held.className).toBe("note dragging");
+  expect(held.className).toBe("note chosen dragging");
 
   fireEvent.pointerUp(held, { pointerId: 3, clientX: 65, clientY: 100 });
   expect(requests()).toHaveLength(2);

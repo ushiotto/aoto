@@ -28,7 +28,7 @@ export function PianoRoll({ view, busy, unopened, selected, assets, takes, grasp
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
   // 中身は、画面で 1 つだけが持っている (src/logic/openClip.ts)。届くまでは、前のクリップの絵も見せず、空のままにする。
   const open = openContent(view.project, selected);
-  const { key, lowest, shiftOctaves } = useOpened(selected, open);
+  const { key, lowest, shiftOctaves, quantize } = useOpened(selected, open);
 
   const empty = openEmpty(view.project, selected);
   if (empty) {
@@ -86,6 +86,7 @@ export function PianoRoll({ view, busy, unopened, selected, assets, takes, grasp
       clip={clip}
       lanes={lanes}
       lowest={lowest}
+      quantize={quantize}
       onShiftOctave={shiftOctaves}
       run={run}
     />

@@ -194,6 +194,12 @@ macro_rules! quantize_grids {
                 }
             }
 
+            /// 格子の間隔 (拍)。画面の表 (`QUANTIZE_GRIDS.ts`) が読む。
+            #[must_use]
+            pub fn beats(self) -> f64 {
+                Beats::from_ticks(self.step()).to_f64()
+            }
+
             /// 刻み (tick)。端数はない。
             const fn step(self) -> u64 {
                 match self {
