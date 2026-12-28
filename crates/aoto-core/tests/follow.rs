@@ -102,6 +102,7 @@ fn moved_to(s: &Session, applied: u64, launch: u64, moved: Option<ClipId>) -> La
     LaunchReport {
         applied,
         lanes: vec![LaneReport {
+            song: None,
             track: track(s),
             active: Some(ActiveReport {
                 launch,

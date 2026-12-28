@@ -3140,6 +3140,41 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "arrange_return",
+        "track": null,
+        "now": false
+      }
+    },
+    "line": "aoto --live arrange-return"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_return",
+        "track": null,
+        "now": true
+      }
+    },
+    "line": "aoto --live arrange-return --now"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_return",
+        "track": {
+          "id": 7
+        },
+        "now": true
+      }
+    },
+    "line": "aoto --live arrange-return --now id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "arrange_scene",
         "scene": {
           "id": 9
@@ -6382,6 +6417,47 @@
       "expected_revision": 12
     },
     "line": "aoto --live arrange-scene 1 0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_return",
+        "track": null,
+        "now": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-return --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_return",
+        "track": null,
+        "now": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-return --now --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_return",
+        "track": {
+          "id": 7
+        },
+        "now": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-return --now id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

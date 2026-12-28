@@ -145,8 +145,11 @@ fn the_empty_slots_of_a_scene_stop_their_tracks_or_leave_them() {
         let actions: Vec<_> = of(&s, 2).iter().map(|entry| entry.action).collect();
         let expected: Vec<_> = [Some(started), last].into_iter().flatten().collect();
         assert_eq!(actions, expected, "{empty_slots:?}");
-        // 何も鳴っていないトラックには、止める依頼を足さない。
-        assert_eq!(of(&s, 3), []);
+        // 1 度も頼まれていないトラックは、曲を鳴らしているので、同じに止める。止めてあれば、もう足さない。
+        let never = |s: &Session| -> Vec<_> { of(s, 3).iter().map(|entry| entry.action).collect() };
+        assert_eq!(never(&s), last.as_slice(), "{empty_slots:?}");
+        run(&mut s, Command::SceneLaunch { scene: 1.into() });
+        assert_eq!(never(&s), last.as_slice(), "{empty_slots:?}");
     }
 }
 
@@ -205,6 +208,7 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
     let report = |applied, active: Option<usize>, queued: Option<usize>| LaunchReport {
         applied,
         lanes: vec![LaneReport {
+            song: None,
             track: all[0].track,
             active: active.map(|index| playing(all[index].launch, ClipOrigin::SONG_START)),
             queued: queued.map(|index| (all[index].launch, Beats::ZERO)),
@@ -312,6 +316,7 @@ fn slots_tell_queued_playing_and_stopping_apart() {
     let playing = LaunchReport {
         applied: 1,
         lanes: vec![LaneReport {
+            song: None,
             track: id,
             active: Some(playing(
                 1,
@@ -336,6 +341,7 @@ fn slots_tell_queued_playing_and_stopping_apart() {
     let stopping = LaunchReport {
         applied: 3,
         lanes: vec![LaneReport {
+            song: None,
             queued: Some((3, Beats::from_f64(12.0).expect("beats"))),
             ..playing.lanes[0]
         }],
@@ -344,6 +350,76 @@ fn slots_tell_queued_playing_and_stopping_apart() {
         rows(&s, &stopping),
         [(one, SlotPhase::Stopping, Some(8.0), Some(12.0), Some(1.0))]
     );
+}
+
+/// 音の出所: 曲のままのトラックは出ない。エンジンが受け取る前の依頼も、受け取ったあとの報告も、同じに見える。
+#[test]
+fn the_sources_show_the_tracks_that_have_left_the_song() {
+    use aoto_core::SourceKind::{Session as Launched, Song, Stopped};
+    let mut s = rolling();
+    let id = track(&s, 1);
+    let of = |s: &Session, report: &LaunchReport| -> Vec<_> {
+        let sources = s.runtime().sources(s.project(), report);
+        let own = sources
+            .iter()
+            .map(|own| (own.track, own.source, own.next, own.target));
+        own.collect()
+    };
+    let at = |applied, active, song, queued| LaunchReport {
+        applied,
+        lanes: vec![LaneReport {
+            track: id,
+            active,
+            song,
+            queued,
+        }],
+    };
+    let new = LaunchReport::default();
+    assert_eq!(of(&s, &new), []);
+    let bar = Beats::from_f64(4.0).expect("beats");
+    let back = |now| Command::ArrangeReturn {
+        track: Some(1.into()),
+        now,
+    };
+    launch(&mut s, 1, 1);
+    assert_eq!(of(&s, &new), [(id, Song, Some(Launched), None)]);
+    let waiting = at(1, None, Some(0), Some((1, bar)));
+    assert_eq!(of(&s, &waiting), [(id, Song, Some(Launched), Some(4.0))]);
+    let playing = at(1, Some(playing(1, ClipOrigin::SONG_START)), None, None);
+    assert_eq!(of(&s, &playing), [(id, Launched, None, None)]);
+    run(&mut s, back(false));
+    assert_eq!(of(&s, &playing), [(id, Launched, Some(Song), None)]);
+    assert_eq!(of(&s, &at(2, None, Some(2), None)), []);
+    run(&mut s, Command::TrackStopNow { track: 1.into() });
+    let stopped = at(3, None, None, None);
+    assert_eq!(of(&s, &stopped), [(id, Stopped, None, None)]);
+    // 消えて戻ったトラックは、はじめから。
+    run(&mut s, Command::TrackRemove { track: 1.into() });
+    run(&mut s, Command::Undo);
+    assert_eq!(of(&s, &stopped), []);
+}
+
+/// 曲へ戻す依頼は、すべてのトラックで 1 つの世代、revision 1 つ。再生は始めず、プロジェクトは変わらない。
+#[test]
+fn returning_every_track_is_one_request() {
+    let mut s = Session::demo();
+    let (project, revision) = (s.project().clone(), s.runtime().revision());
+    let all = Command::ArrangeReturn {
+        track: None,
+        now: false,
+    };
+    run(&mut s, all);
+    let requests = s.runtime().requests();
+    let tracks = s.project().tracks.iter().filter(|own| own.role.has_clips());
+    assert_eq!(requests.len(), tracks.count());
+    // 曲が止まっているので、待たない。
+    assert!(requests
+        .iter()
+        .all(|own| (own.launch, own.action, own.quantize)
+            == (1, LaunchAction::Return, LaunchQuantize::None)));
+    assert_eq!(s.runtime().revision().get(), revision.get() + 1);
+    assert!(!s.runtime().transport().playing());
+    assert_eq!(*s.project(), project);
 }
 
 fn toggle(track: usize, scene: usize) -> Command {
@@ -366,6 +442,7 @@ fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
     let report = LaunchReport {
         applied: 1,
         lanes: vec![LaneReport {
+            song: None,
             track: id,
             active: Some(playing(1, ClipOrigin::SONG_START)),
             queued: None,
@@ -384,6 +461,8 @@ fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
     assert_eq!(phases(&s), [(one, SlotPhase::Playing)]);
     assert_eq!(s.runtime().clip_of(id), Some(one));
     assert_eq!(of(&s, 1).len(), 3, "鳴っている起動の依頼を消さない");
+    // 鳴っているのか、置き換えられるまで待っていただけなのかは、報告で分かる。
+    s.settle_launches(&report, false);
     launch(&mut s, 1, 1);
     assert_eq!(phases(&s), [(one, SlotPhase::Stopping)]);
 }

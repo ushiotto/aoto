@@ -10,7 +10,7 @@ pub use aoto_core::{
     Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
     PointShape, Project, Ref, Runtime, Session,
 };
-pub use aoto_engine::Engine;
+pub use aoto_engine::{Engine, Play};
 pub use aoto_ipc::{
     AudioRefusal, AudioReport, Expected, HandGrip, HandMove, Heard, Request, View,
     WriteRefusalReason,
@@ -172,7 +172,7 @@ impl Rig {
             session.runtime().clone(),
         );
         let deck = Deck(Arc::new(Mutex::new(Stage {
-            engine: Engine::new(RATE),
+            engine: Engine::playing(RATE, Play::Song),
             playing,
             frames: 0,
             late: 0,

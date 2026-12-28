@@ -455,7 +455,7 @@ fn asked(runtime: &Runtime, own: &Sounding, last: &Last, project: &Project) -> O
     let entry = requests.rfind(|entry| entry.launch > own.launch.max(last.applied))?;
     let signature = project.transport.time_signature;
     let quantize = match entry.action {
-        LaunchAction::Start { .. } | LaunchAction::Stop => entry.quantize,
+        LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => entry.quantize,
         // 取り下げは、待っている依頼を消すだけのこともある。エンジンの報告を待つ。
         LaunchAction::Withdraw { .. } | LaunchAction::Cancelled => return None,
         LaunchAction::Cut => LaunchQuantize::None,

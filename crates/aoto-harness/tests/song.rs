@@ -889,3 +889,11 @@ fn a_launch_is_never_taken_for_the_placement_it_replaces() {
 /// 鳴らしながら直す。
 #[path = "song/edits.rs"]
 mod edits;
+
+/// 曲・起動・停止の行き来。
+#[path = "song/table.rs"]
+mod table;
+
+/// 曲へ戻すことと、手で上書きした値。
+#[path = "song/hands.rs"]
+mod hands;

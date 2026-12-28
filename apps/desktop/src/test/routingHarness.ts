@@ -38,7 +38,8 @@ function apply(song: Project, command: Command): Project {
     const role = command.type === "return_add" ? "return" : "group";
     return { ...song, tracks: [...song.tracks, bus(role, { id: 40, name: command.name })] };
   }
-  if (!("track" in command)) return song;
+  // 曲へ戻す (arrange_return) は、つなぎ方を変えない。
+  if (!("track" in command) || command.type === "arrange_return") return song;
   if (command.type === "track_remove") {
     const gone = new Set([idOf(command.track), ...flowIds(song, idOf(command.track))]);
     const left = song.tracks.filter(({ id }) => !gone.has(id));
