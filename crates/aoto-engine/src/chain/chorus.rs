@@ -666,7 +666,9 @@ mod tests {
         for rests in [false, true] {
             let mut rig = Rig::new(RATE);
             rig.settle(&[still]);
+            rig.process(&mut both(&noise(8, 2_000)));
             unit(&mut rig).shut();
+            assert!(unit(&mut rig).is_at_rest());
             assert_eq!(unit(&mut rig).present(), 0.0);
             let next = |own: &mut super::Chorus| {
                 let rate = SampleRate::clamped(RATE);
