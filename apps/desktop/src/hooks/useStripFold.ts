@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import type { StripFold } from "../logic/session";
 
 /** 帯のつまみを出したままでは、下の欄に、クリップの波形とつまみの入る高さが残らない窓。 */
@@ -21,10 +21,14 @@ export function useStripFold(crowded: boolean): StripFold {
   const low = useSyncExternalStore(watch, isLow);
   const [chosen, choose] = useState<boolean | null>(null);
   const folded = chosen ?? (low && crowded);
-  return {
-    folded,
-    toggle: () => {
-      choose(!folded);
-    },
-  };
+  // 変わらなければ同じもの: マス目を描き直さない。
+  return useMemo(
+    () => ({
+      folded,
+      toggle: () => {
+        choose(!folded);
+      },
+    }),
+    [folded],
+  );
 }

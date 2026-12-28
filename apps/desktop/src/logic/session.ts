@@ -15,7 +15,7 @@ import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type Audi
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import { corrected } from "./playhead";
-import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
+import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
 export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard } from "./recording";
@@ -230,7 +230,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, moved: event.change, view: state.view && corrected(state.view, event.change) };
     case "selected":
     case "lifted":
-      return { ...state, ...pick(state, event) };
+      return repicked(state, event);
     case "chain":
       return { ...state, ...pick(state, event), browser: event.host === null && state.browser };
     case "browser":

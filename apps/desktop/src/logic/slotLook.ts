@@ -3,6 +3,7 @@
 import type { Scene, SceneId, SlotPhase, SlotState, Track, View } from "../types";
 import { pointerOf, type Carry, type SlotMark } from "./clipMoves";
 import { soundPart } from "./clips";
+import { isEven } from "./even";
 import { clipTitle, emptyTitle, phaseOf, slotClasses } from "./launch";
 import { outlineOf, type OutlineOf } from "./sampleState";
 import { isRecordedInto, isSelected, type Slot, type SlotView } from "./slots";
@@ -100,14 +101,6 @@ export function slotLook({ view, track, active, moving, selected, carrying }: Sl
     landing: mark === "landing" ? carrying.label : null,
     sound: soundOf(view, clip),
   };
-}
-
-/** 2 つの、値だけでできたものが同じか (`but` は比べない)。スロットの数だけ呼ばれるので、何も作らずに比べる。 */
-function isEven<T extends object>(one: T, other: T, but?: keyof T): boolean {
-  for (const key in one) {
-    if (key !== but && !Object.is(one[key], other[key])) return false;
-  }
-  return true;
 }
 
 /** 同じ見た目か。同じなら、描き直さない。 */
