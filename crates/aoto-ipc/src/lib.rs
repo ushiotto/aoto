@@ -95,8 +95,8 @@ pub use sounds::{
     SoundSkip,
 };
 pub use summary::{
-    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, OnScreen, ProjectSummary,
-    TrackSummary, SWUNG_POINTS,
+    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, OnScreen, PlacedClipSummary,
+    ProjectSummary, SongSummary, TrackSummary, SWUNG_POINTS,
 };
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,

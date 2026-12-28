@@ -1,5 +1,5 @@
 // クリップの中身 (ノートか、オーディオか) と、それを置けるトラック。DOM に依存しない。
-import type { Asset, Clip, ClipId, ClipSummary, Note, Project, Track } from "../types";
+import type { Asset, Clip, ClipId, ClipSummary, Note, PlacedClipSummary, Project, Track } from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 
@@ -9,7 +9,7 @@ export type NoteClip = Extract<Clip, { notes: Note[] }>;
 export type SoundClip = Exclude<Clip, NoteClip>;
 
 /** 中身の全部か、要約の、どちらか。 */
-type AnyClip = Clip | ClipSummary;
+type AnyClip = Clip | ClipSummary | PlacedClipSummary;
 
 export const isNoteClip = <T extends AnyClip>(clip: T): clip is Extract<T, { notes: unknown }> => "notes" in clip;
 
