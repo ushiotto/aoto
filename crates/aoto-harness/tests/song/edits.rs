@@ -262,7 +262,7 @@ fn the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening() {
     assert!(reopened.iter().all(|id| right.contains(id)));
 }
 
-fn seek(beats: f64) -> Command {
+pub(super) fn seek(beats: f64) -> Command {
     Command::TransportSeek {
         position: SongPosition::Beats(beats),
     }
@@ -297,7 +297,7 @@ fn a_seek_in_the_song_is_a_seek_beside_a_launched_clip() {
     }
 }
 
-fn loop_over(start: f64, end: f64) -> [Command; 2] {
+pub(super) fn loop_over(start: f64, end: f64) -> [Command; 2] {
     let (start, end) = (SongPosition::Beats(start), SongPosition::Beats(end));
     let enabled = true;
     [

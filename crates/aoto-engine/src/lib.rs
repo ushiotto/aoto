@@ -585,7 +585,7 @@ impl Engine {
         let rate = SampleRate::clamped(sample_rate);
         let home = match play {
             Play::Launched => launch::Source::Stopped,
-            Play::Song => launch::Source::Song,
+            Play::Song => launch::Source::SONG,
         };
         Self {
             frame: SampleFrame::ZERO,

@@ -53,6 +53,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   arrange_duplicate: ["track", "placement"],
   arrange_offset: ["track", "placement", "beats"],
   arrange_scene: ["scene", "start"],
+  arrange_return: ["track"],
   lfo_add: ["track", "shape", "rate"],
   lfo_remove: ["track", "lfo"],
   lfo_set_shape: ["track", "lfo", "shape"],
@@ -128,6 +129,7 @@ export function flagWords(command: Command): string[] {
   if (command.type === "arrange_add") return flag("length", command.length);
   if (command.type === "arrange_move") return flag("to-track", command.to_track);
   if (command.type === "arrange_duplicate") return flag("at", command.at);
+  if (command.type === "arrange_return") return command.now ? ["--now"] : [];
   if (command.type !== "arrange_scene") return [];
   return [...flag("length", command.length), ...(command.rests ? ["--rests"] : [])];
 }

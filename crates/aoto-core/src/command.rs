@@ -691,6 +691,15 @@ commands! {
             #[cfg_attr(feature = "cli", arg(long))]
             rests: bool,
         },
+        /// トラックを曲に戻す: 起動したクリップや「止めた」をやめて、曲の配置を、いまの位置から鳴らす。トラックを省くと、すべて。
+        /// 次の境界で (境界は launch-set-quantize。止まっていれば、すぐ。再生は始めない)。手で上書きした値も、エンベロープに戻る
+        /// (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        ArrangeReturn {
+            track: Option<TrackRef>,
+            /// 境界を待たない。待っている起動も取り消す
+            #[cfg_attr(feature = "cli", arg(long))]
+            now: bool,
+        },
     }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
@@ -798,6 +807,7 @@ pub enum CommandClass {
 pub(crate) enum RuntimeCommand {
     TrackStop { track: TrackRef },
     TrackStopNow { track: TrackRef },
+    ArrangeReturn { track: Option<TrackRef>, now: bool },
     SceneLaunch { scene: SceneRef },
     ClipLaunch { track: TrackRef, scene: ClipRef },
     TransportStart,
@@ -956,6 +966,10 @@ impl Command {
             Self::TrackStop { track } => {
                 Route::Runtime(RuntimeCommand::TrackStop { track: *track })
             }
+            Self::ArrangeReturn { track, now } => Route::Runtime(RuntimeCommand::ArrangeReturn {
+                track: *track,
+                now: *now,
+            }),
             Self::TrackStopNow { track } => {
                 Route::Runtime(RuntimeCommand::TrackStopNow { track: *track })
             }

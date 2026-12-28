@@ -139,6 +139,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "asset_replace":
     case "arrange_add":
     case "arrange_scene":
+    case "arrange_return":
       return true;
     default:
       // 書いていない種類があると、ここで型が通らない。

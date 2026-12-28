@@ -84,6 +84,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   track_rename: "once",
   track_stop: "playback",
   track_stop_now: "playback",
+  arrange_return: "playback",
   asset_add: "once",
   asset_remove: "once",
   asset_replace: "once",

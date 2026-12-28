@@ -73,6 +73,8 @@ pub enum LaunchAction {
     Start { clip: ClipId },
     /// 止める。
     Stop,
+    /// 曲に戻す: 曲の配置を、いまの位置から鳴らす。もう曲を鳴らしていれば、鳴っているものは続き、手の上書きだけが終わる。
+    Return,
     /// 世代 `launch` の起動を取り下げる (toggle のクリップを、もう一度押した)。まだ待っていれば、待つのをやめるだけで、
     /// 鳴っているものは続く。もう鳴っていれば、止める。どちらになるかは、当てるエンジンが決める。
     Withdraw {
@@ -130,6 +132,8 @@ pub struct LaneReport {
     pub track: TrackId,
     /// 鳴っている起動。
     pub active: Option<ActiveReport>,
+    /// 曲を鳴らしているなら、その世代: 曲に戻した依頼のもの。開いてから 1 度も離れていなければ 0。`active` があれば `None`。
+    pub song: Option<u64>,
     /// 待っている依頼の世代と、起きる拍。
     pub queued: Option<(u64, Beats)>,
 }
@@ -463,6 +467,20 @@ impl Runtime {
                 let id = project.clip_track(track)?.id;
                 self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)], pressed)?;
             }
+            RuntimeCommand::ArrangeReturn { track, now } => {
+                let tracks = match track {
+                    Some(track) => vec![project.clip_track(track)?.id],
+                    None => {
+                        let all = project.tracks.iter().filter(|own| own.role.has_clips());
+                        all.map(|own| own.id).collect()
+                    }
+                };
+                let quantize = if now { LaunchQuantize::None } else { global };
+                let row = tracks
+                    .iter()
+                    .map(|id| (*id, LaunchAction::Return, quantize));
+                self.request(&row.collect::<Vec<_>>(), pressed)?;
+            }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;
                 let tracks = project.tracks.iter().filter(|track| track.role.has_clips());
@@ -488,6 +506,7 @@ impl Runtime {
                 let (track, clip) = project.slot_clip(track, scene)?;
                 let on = self.launch_of(track.id);
                 let on = on.filter(|_| self.clip_of(track.id) == Some(clip.id));
+                let on = on.filter(|launch| !self.is_replaced(track.id, *launch));
                 match on {
                     // 曲が止まっていれば、鳴っているものはない: 押したクリップが始まる。
                     Some(launch)
@@ -603,13 +622,18 @@ impl Runtime {
             let replaces = replaces(*action, *quantize);
             let quantize = when(*quantize);
             let last = self.requests_of(*track).last();
-            // 止まっているか、同じ止まり方を待っているトラックを、もう一度止めない。
-            let idle = last.is_none_or(|last| {
-                last.action == LaunchAction::Cut
-                    || last.action == LaunchAction::Stop
-                        && [LaunchQuantize::None, quantize].contains(&last.quantize)
+            // 同じことを、もう待っているか、済ませているトラックに、もう一度頼まない。1 度も頼まれていないトラックと、消えて戻った
+            // トラックは、曲を鳴らしているので、止めるのも依頼。
+            let same = last.is_some_and(|last| {
+                last.action == *action && [LaunchQuantize::None, quantize].contains(&last.quantize)
             });
-            if *action == LaunchAction::Stop && idle {
+            let idle = match action {
+                LaunchAction::Stop => same,
+                // 曲へ戻すのは、手の上書きを終えることでもある。
+                LaunchAction::Return => same && !self.is_by_hand(*track),
+                _ => false,
+            };
+            if idle {
                 continue;
             }
             if replaces {
@@ -628,6 +652,29 @@ impl Runtime {
             });
         }
         Ok(())
+    }
+
+    /// `track` に、手で上書きした値があるか。
+    fn is_by_hand(&self, track: TrackId) -> bool {
+        self.overrides.iter().any(|own| own.track == track)
+    }
+
+    /// 待っているあいだに、あとの依頼に置き換えられた起動か。あとの依頼が取り下げられても、待っていたものは戻らない。
+    /// もう鳴っている起動は、置き換えられても、あとの依頼が起きるまで鳴っている。
+    fn is_replaced(&self, track: TrackId, launch: u64) -> bool {
+        let requests = self.requests_of(track);
+        let own = requests.iter().find(|entry| entry.launch == launch);
+        let later = requests.iter().filter(|entry| entry.launch > launch);
+        own.is_some_and(|own| own.quantize != LaunchQuantize::None)
+            && self
+                .sounding_on(track)
+                .is_none_or(|own| own.launch != launch)
+            && later.into_iter().any(|entry| {
+                !matches!(
+                    entry.action,
+                    LaunchAction::Withdraw { .. } | LaunchAction::Cut
+                )
+            })
     }
 
     /// `request` を、そのトラックの並びの最後に入れる。
@@ -870,7 +917,9 @@ impl Runtime {
             {
                 match entry.action {
                     // 待たない依頼も、エンジンが受け取るまでは鳴っていない。
-                    LaunchAction::Start { .. } | LaunchAction::Stop => queued = Some((entry, None)),
+                    LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => {
+                        queued = Some((entry, None));
+                    }
                     LaunchAction::Withdraw { launch } => {
                         if queued.is_some_and(|(waiting, _)| waiting.launch == launch) {
                             queued = None;
@@ -887,7 +936,7 @@ impl Runtime {
                 let stop = queued.filter(|(entry, _)| {
                     matches!(
                         entry.action,
-                        LaunchAction::Stop | LaunchAction::Withdraw { .. }
+                        LaunchAction::Stop | LaunchAction::Return | LaunchAction::Withdraw { .. }
                     )
                 });
                 slots.extend(shown(clip).map(|clip| SlotState {
@@ -937,6 +986,7 @@ fn clip_of(request: &LaunchRequest) -> Option<ClipId> {
     match request.action {
         LaunchAction::Start { clip } => Some(clip),
         LaunchAction::Stop
+        | LaunchAction::Return
         | LaunchAction::Withdraw { .. }
         | LaunchAction::Cancelled
         | LaunchAction::Cut => None,
@@ -953,7 +1003,7 @@ fn standing(requests: &[LaunchRequest]) -> Option<&LaunchRequest> {
     };
     requests.iter().rev().find(|entry| match entry.action {
         LaunchAction::Start { .. } => !withdrawn(entry.launch),
-        LaunchAction::Stop | LaunchAction::Cut => true,
+        LaunchAction::Stop | LaunchAction::Return | LaunchAction::Cut => true,
         // 依頼のクリップが消えていても、フォローアクションで移った先は鳴っている。
         LaunchAction::Cancelled => entry.moved.is_some() && !withdrawn(entry.launch),
         LaunchAction::Withdraw { .. } => false,
