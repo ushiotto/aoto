@@ -97,9 +97,22 @@ pub struct TrackSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
     pub lfos: Vec<Lfo>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlacementSummary>>", optional))]
-    pub song: Vec<PlacementSummary>,
+    /// 曲に配置があるときだけ。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub song: Option<SongSummary>,
+}
+
+/// トラック 1 本の曲。配置は何千にもなるので、並びは、変わったときにだけ渡す ([`crate::Opened`])。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SongSummary {
+    /// 最後に変わった revision。同じ文書の同じトラックで、これが同じなら、並びも同じ。
+    pub at: Revision,
+    /// 始まりの順。この番号の並びを画面にもう渡してあれば、項目ごと出ない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub placements: Option<Vec<PlacementSummary>>,
 }
 
 /// [`Placement`] の、クリップを要約にしたもの。位置は、どれも拍。
@@ -110,7 +123,20 @@ pub struct PlacementSummary {
     pub end: f64,
     /// 始まりで、クリップの頭からどれだけ進んでいるか。
     pub offset: f64,
-    pub clip: ClipSummary,
+    pub clip: PlacedClipSummary,
+}
+
+/// 配置のクリップの要約。曲の画面に描くものだけ: 起動の設定は配置では使わず、線は、クリップを開けば中身ごと届く。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PlacedClipSummary {
+    pub id: ClipId,
+    /// [`ClipSummary::changed_at`] と同じ。
+    pub changed_at: Revision,
+    pub name: String,
+    pub length_beats: f64,
+    #[serde(flatten)]
+    pub content: ContentSummary,
 }
 
 /// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
@@ -168,9 +194,19 @@ pub struct EnvelopeSummary {
 pub const SWUNG_POINTS: usize = 256;
 
 impl ProjectSummary {
-    /// `project` の要約に、クリップ `open` の中身を添えたもの。
+    /// `project` の要約に、クリップ `open` の中身を添えたもの。どのトラックの曲も入れる。
     #[must_use]
     pub fn of(project: &Project, open: Option<ClipId>, changes: &Changes) -> Self {
+        Self::with_songs(project, open, changes, |_| true)
+    }
+
+    /// [`ProjectSummary::of`] と同じ。ただし、曲の並びは、`sends` が選んだトラックのものだけ。
+    pub(crate) fn with_songs(
+        project: &Project,
+        open: Option<ClipId>,
+        changes: &Changes,
+        sends: impl Fn(TrackId) -> bool,
+    ) -> Self {
         // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
         let Project {
             tempo,
@@ -189,7 +225,7 @@ impl ProjectSummary {
             master: master.clone(),
             tracks: tracks
                 .iter()
-                .map(|track| TrackSummary::of(track, changes))
+                .map(|track| TrackSummary::of(track, changes, sends(track.id)))
                 .collect(),
             scenes: scenes.clone(),
             assets: assets.clone(),
@@ -206,7 +242,7 @@ fn clip_of(project: &Project, id: ClipId) -> Option<&Clip> {
 }
 
 impl TrackSummary {
-    fn of(track: &Track, changes: &Changes) -> Self {
+    fn of(track: &Track, changes: &Changes, sends_song: bool) -> Self {
         let Track {
             id,
             name,
@@ -237,10 +273,15 @@ impl TrackSummary {
                 })
                 .collect(),
             lfos: lfos.clone(),
-            song: song
-                .iter()
-                .map(|own| PlacementSummary::of(own, changes))
-                .collect(),
+            song: (!song.is_empty()).then(|| SongSummary {
+                at: changes.of_song(*id),
+                placements: sends_song.then(|| {
+                    let placed = song.iter();
+                    placed
+                        .map(|own| PlacementSummary::of(own, changes))
+                        .collect()
+                }),
+            }),
         }
     }
 }
@@ -259,8 +300,39 @@ impl PlacementSummary {
             start: start.to_f64(),
             end: end.to_f64(),
             offset: offset.to_f64(),
-            // 線の点は付けない: つまみの振れ幅を描くのは、スロットのクリップの線だけ。配置は何千もある。
-            clip: ClipSummary::of(clip, &[], changes.of(clip.id)),
+            clip: PlacedClipSummary::of(clip, changes.of(clip.id)),
+        }
+    }
+}
+
+impl PlacedClipSummary {
+    fn of(clip: &Clip, changed_at: Revision) -> Self {
+        let Clip {
+            id,
+            name,
+            length_beats,
+            launch: _,
+            content,
+            envelopes: _,
+        } = clip;
+        Self {
+            id: *id,
+            changed_at,
+            name: name.clone(),
+            length_beats: *length_beats,
+            content: ContentSummary::of(content),
+        }
+    }
+}
+
+impl ContentSummary {
+    fn of(content: &ClipContent) -> Self {
+        match content {
+            ClipContent::Notes(notes) => Self::Notes(notes.len()),
+            ClipContent::Audio(AudioClip { asset, region, .. }) => Self::Audio(AudioSummary {
+                asset: *asset,
+                region: *region,
+            }),
         }
     }
 }
@@ -294,15 +366,7 @@ impl ClipSummary {
             name: name.clone(),
             length_beats: *length_beats,
             launch: *launch,
-            content: match content {
-                ClipContent::Notes(notes) => ContentSummary::Notes(notes.len()),
-                ClipContent::Audio(AudioClip { asset, region, .. }) => {
-                    ContentSummary::Audio(AudioSummary {
-                        asset: *asset,
-                        region: *region,
-                    })
-                }
-            },
+            content: ContentSummary::of(content),
             envelopes: envelopes.iter().map(of_envelope).collect(),
         }
     }

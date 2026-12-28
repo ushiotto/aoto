@@ -6,7 +6,7 @@ import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
 import type { ClipRequest, ReadRequest } from "../src/logic/request";
-import { createOpened, summarize } from "../src/test/summary";
+import { createOpened, createSentSongs, summarize } from "../src/test/summary";
 import type { FailureKind, Meter, Meters, ReadAnswer, Request, View } from "../src/types";
 import type { Stage, WholeView } from "./stage";
 
@@ -42,6 +42,7 @@ const tellJob = ({ view: { job, scan } }: Stage) => {
 
 /** 画面に渡した中身の覚え。 */
 const opened = createOpened();
+const songs = createSentSongs();
 const summarized = ({ view }: Stage): View => ({ ...view, project: summarize(view.project, null) });
 
 /** 画面に渡す表示: アプリ本体と同じく、クリップは要約で、中身は、開いているクリップが変わったときだけ。 */
@@ -165,6 +166,25 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
   });
 }
 
+/** 依頼への答え。曲の並びは、どれにも付いている。 */
+function performed(request: Request): Promise<Outcome> {
+  const current = stage();
+  if (request.op === "show") return Promise.resolve({ ok: true, view: given(current) });
+  if (request.op === "clip_detail" || request.op === "sample_outline")
+    return refuse("rejected", `${request.op} は、read で送ってください。`);
+  current.received.push(request);
+  if (isJob(request)) {
+    return (
+      answerScripted(current, request) ??
+      refuse(
+        "rejected",
+        `文書の台本に無い依頼です: ${request.op}。crates/aoto-harness/tests/gui_dialogs.rs の台本に足して scripts/update-visual.sh を実行してください。`,
+      )
+    );
+  }
+  return isAudio(request) ? answerAudio(current, request) : answer(current, request);
+}
+
 const fake: typeof Api = {
   onExternalChange: () => Promise.resolve(() => {}),
   onAudioChanged: () => Promise.resolve(() => {}),
@@ -187,26 +207,11 @@ const fake: typeof Api = {
   // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
   onCloseRequested: () => Promise.resolve(() => {}),
 
-  execute(request) {
-    const current = stage();
-    if (request.op === "show") return Promise.resolve({ ok: true, view: given(current) });
-    if (request.op === "clip_detail" || request.op === "sample_outline")
-      return refuse("rejected", `${request.op} は、read で送ってください。`);
-    current.received.push(request);
-    if (isJob(request)) {
-      return (
-        answerScripted(current, request) ??
-        refuse(
-          "rejected",
-          `文書の台本に無い依頼です: ${request.op}。crates/aoto-harness/tests/gui_dialogs.rs の台本に足して scripts/update-visual.sh を実行してください。`,
-        )
-      );
-    }
-    return isAudio(request) ? answerAudio(current, request) : answer(current, request);
-  },
+  // 曲の並びは、アプリ本体と同じく、変わったときと、読み直したときにだけ付く。
+  execute: async (request) => songs.answer(await performed(request), request.op === "show"),
 
   async readClip(request) {
-    const kept = clipBy(stage(), request);
+    const kept = songs.answer(clipBy(stage(), request));
     await window.aotoHoldRead?.();
     return kept;
   },

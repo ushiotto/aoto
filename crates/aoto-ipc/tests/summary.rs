@@ -103,12 +103,15 @@ fn a_clip_in_the_song_is_summed_up_like_one_in_a_slot() {
     );
     let project = session.project();
     let closed = shown(project, None);
-    let song = &closed["tracks"][0]["song"];
+    assert_eq!(closed["tracks"][0]["song"]["at"], 0);
+    let song = &closed["tracks"][0]["song"]["placements"];
     assert_eq!(song.as_array().expect("song").len(), 2);
     let mut expected = closed["tracks"][0]["clips"][0].clone();
     let own = &project.tracks[0].song[1].clip;
     expected["id"] = json!(own.id);
-    expected["launch"] = song[1]["clip"]["launch"].clone();
+    // 起動の設定と線は、曲の画面には描かない。
+    let fields = expected.as_object_mut().expect("a clip");
+    assert!(fields.remove("launch").is_some() && fields.remove("envelopes").is_some());
     assert_eq!(
         song[1],
         json!({ "start": 7.0, "end": 13.0, "offset": 3.0, "clip": expected })
@@ -150,9 +153,11 @@ fn the_summary_of_a_long_song_stays_small() {
     session.transact(&adds, None, None).expect("a long song");
     let summary = shown(session.project(), None);
     let track = &summary["tracks"][0];
-    let line = |clip: &Value| clip["envelopes"][0]["points"].as_array().map(Vec::len);
-    assert_eq!(line(&track["clips"][0]), Some(150));
-    assert_eq!(line(&track["song"][0]["clip"]), None);
+    let points = track["clips"][0]["envelopes"][0]["points"].as_array();
+    assert_eq!(points.map(Vec::len), Some(150));
+    assert!(track["song"]["placements"][0]["clip"]
+        .get("envelopes")
+        .is_none());
     let swung = summary.to_string().len();
     assert!(swung < 1024 * 1024, "{swung}");
 }
