@@ -334,7 +334,10 @@ proptest! {
                 let most = match c {
                     Command::TrackAdd { .. } => 6,
                     // 曲では、下にあったものが割れれば、その右も新しい写しになる。
-                    Command::ArrangeAdd { .. } => 2 * (1 + notes),
+                    Command::ArrangeAdd { .. } | Command::ArrangeDuplicate { .. } => {
+                        2 * (1 + notes)
+                    }
+                    Command::ArrangeScene { .. } => 2 * (1 + notes) * s.project().tracks.len(),
                     Command::ClipCopy { .. }
                     | Command::ClipDuplicate { .. }
                     | Command::ArrangeMove { .. }
@@ -442,7 +445,9 @@ proptest! {
                 Command::ArrangeAdd { .. }
                 | Command::ArrangeRemove { .. }
                 | Command::ArrangeMove { .. }
-                | Command::ArrangeTrim { .. } => {
+                | Command::ArrangeTrim { .. }
+                | Command::ArrangeDuplicate { .. }
+                | Command::ArrangeScene { .. } => {
                     // 曲のクリップ (下にあって覆われたものなら、いくつでも) と、そのノートだけ。スロットのものは消えない。
                     let songs = project.tracks.iter().flat_map(|track| &track.song);
                     let songs: BTreeSet<u64> = songs.map(|own| own.clip.id.get()).collect();
@@ -702,7 +707,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 69 個のコマンドが track を、37 個が scene を、3 個が to_track を、2 個が to_scene を、4 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
+    // 71 個のコマンドが track を、38 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -729,7 +734,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             ),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (69, 37, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 4), 14),
+        (71, 38, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
         "{kinds:?}"
     );
 }
