@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2096882205a26507da3ca8fb2fac98e8e1bb91565e172822d9819a757465eaa3 # shrinks to louds = [Play(0.0), Pour(2910, 1.0), Pour(1, 1.0), Call(292), Call(1480), Level(0.0), Call(900), Level(-40.0), Pour(1, 10.0)]
