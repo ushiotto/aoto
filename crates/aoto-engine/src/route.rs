@@ -996,7 +996,8 @@ impl Edge {
         let drive = mix.drive.filter(|_| steady && len >= SHORTEST);
         if let Some(drive) = drive {
             if send {
-                let mut page = Page::new(&drive, at, now, len);
+                let mut page = Page::blank();
+                page.open(&drive, at, now, len);
                 let page = (&drive, &mut page);
                 let (stored, speed) = (self.plan.level_db, Some(mix.paces.level_db()));
                 let fader = &mut self.fader;

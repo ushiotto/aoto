@@ -1063,26 +1063,34 @@ enum Together {
 /// 値の効くところ ([`Acts::ALL`] の順) ごとの、時計。使うものだけを作り、同じ遅れなら同じものを使う。
 struct Pages {
     late: [u32; 3],
-    pages: [Option<Page>; 3],
+    /// `opened` のもののほかは、まだ何も読んでいない。
+    own: [Page; 3],
+    opened: [bool; 3],
 }
 
 impl Pages {
+    #[inline]
     const fn new(late: [u32; 3]) -> Self {
         Self {
             late,
-            pages: [const { None }; 3],
+            own: [Page::blank(), Page::blank(), Page::blank()],
+            opened: [false; 3],
         }
     }
 
     fn of(&mut self, acts: Acts, drive: &Drive<'_>, at: usize, len: usize) -> &mut Page {
         let [inside, between, outside] = self.late;
-        let [first, second, third] = &mut self.pages;
-        let (late, page) = match acts {
-            Acts::Between if between != inside => (between, second),
-            Acts::Outside if outside != inside => (outside, third),
-            _ => (inside, first),
+        let [first, second, third] = &mut self.own;
+        let [one, two, three] = &mut self.opened;
+        let (late, page, opened) = match acts {
+            Acts::Between if between != inside => (between, second, two),
+            Acts::Outside if outside != inside => (outside, third, three),
+            _ => (inside, first, one),
         };
-        page.get_or_insert_with(|| Page::new(drive, at, late, len))
+        if !std::mem::replace(opened, true) {
+            page.open(drive, at, late, len);
+        }
+        page
     }
 }
 
@@ -1747,6 +1755,22 @@ impl DeviceSlot {
                 if let Some((course, place)) = course.as_ref().zip(trail.get_mut(frame)) {
                     moved |= course.step(frame, value, place) << frame;
                 }
+            }
+        }
+        if let Unit::Eq(eq) = &mut self.unit {
+            // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
+            if moved != 0 && self.gate.current() >= 1.0 {
+                if let Some(part) = buf.get_mut(done..at).filter(|part| !part.is_empty()) {
+                    eq.run(part);
+                }
+                let now = |index: usize, frame: usize| {
+                    let trail = trails.get(index);
+                    trail.and_then(|own| own.get(frame)).map_or(0.0, |own| *own)
+                };
+                if let Some(part) = buf.get_mut(at..at + len) {
+                    eq.sweep(part, moved, now, f64::from(rate.hz()));
+                }
+                return at + len;
             }
         }
         for frame in 0..len {
