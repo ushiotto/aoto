@@ -42,7 +42,7 @@ export const SOUND_SHOTS: Shot[] = [
   },
   {
     name: "sounds-too-loud",
-    shows: "選んだ音が 0 dB を超えるので、手前で止めた: ピークと、わけが出る",
+    shows: "選んだ音が 0 dB を超えるので、手前で止めた: 名前の横にピーク、大きさの下にわけが出る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
     hears: "too_loud",
     seen: { "[data-operation=sound_play]": 1, ".found-sound p.error": 1 },
