@@ -3466,6 +3466,7 @@ body.mapping [data-map],
 
 /* 曲の画面。目盛りの行は上に残り、行だけが縦にスクロールする。横は、見ている範囲を動かす (スクロールしない)。 */
 .song {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   min-height: 160px;
@@ -3635,7 +3636,7 @@ body.mapping [data-map],
   padding: 12px 12px 12px calc(var(--song-head-w) + 12px);
 }
 
-/* 行の上に重ねる、再生位置の線。 */
+/* 行の上に重ねる、再生位置の線。スクロールする要素の外に置く: 行と一緒に流れない。 */
 .song-over {
   position: absolute;
   inset: 0 0 0 var(--song-head-w);

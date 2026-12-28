@@ -125,6 +125,18 @@ test("zooming shows a part, its place is kept through the session, and the whole
   expect(names()).toEqual(["C60", "C61", "C62"]);
 });
 
+test("a part of one song is not looked at in the next document", async () => {
+  const user = await openSong();
+  await user.click(screen.getByRole("button", { name: "曲を拡大" }));
+  expect(names()).toEqual(["C61", "C62"]);
+  act(() => {
+    external({ document: "00000000000000a1.1", revision: 0 }, { op: "audio_restart" });
+  });
+  await settled();
+  await user.click(screen.getByRole("button", { name: "Song" }));
+  expect(names()).toEqual(["C60", "C61", "C62"]);
+});
+
 test("the wheel moves the sight across and with Command zooms it; up and down is left to the rows", async () => {
   await openSong();
   expect(turned({ deltaY: 40 })).toBe(false);

@@ -47,9 +47,9 @@ export function SongView({ view, selected, sight }: Props) {
           />
         ))}
         <div style={{ height: rows.after }} />
-        <div className="song-over">
-          <SongPlayhead view={view} seen={seen} width={width} />
-        </div>
+      </div>
+      <div className="song-over">
+        <SongPlayhead view={view} seen={seen} width={width} />
       </div>
     </main>
   );
