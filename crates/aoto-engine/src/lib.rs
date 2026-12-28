@@ -24,6 +24,7 @@ mod metronome;
 pub mod monitor;
 mod notes;
 pub mod plan;
+pub mod preview;
 pub mod record;
 pub mod route;
 pub mod scheduler;

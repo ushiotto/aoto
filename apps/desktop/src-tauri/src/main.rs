@@ -26,6 +26,8 @@ mod midi_devices;
 #[cfg(test)]
 mod midi_tests;
 mod preferences;
+#[cfg(test)]
+mod preview_tests;
 mod recorder;
 #[cfg(test)]
 mod recorder_tests;
