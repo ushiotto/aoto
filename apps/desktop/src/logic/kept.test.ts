@@ -14,7 +14,7 @@ test("whatever is sent refers only to notes that were drawn at the press, and no
     const world = keptWorld();
     world.select(0);
     // oxlint-disable-next-line no-await-in-loop -- 出来事は順に起こす
-    for (let step = 0; step < 60; step += 1) await world.happen(pick);
+    for (let step = 0; step < 60; step += 1) await world.happen(pick, seed % 2 === 0);
     broken.push(...world.problems.map((problem) => `seed ${seed}: ${problem}`));
     for (const name of ["sent", "kept", "stale", "unsent", "cleared"] as const) total[name] += world.counts[name];
   }

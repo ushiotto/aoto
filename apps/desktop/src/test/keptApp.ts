@@ -16,6 +16,8 @@ type Dispatched = Extract<Request, { op: "dispatch" }>["command"];
 export interface Press {
   clip: ClipId;
   notes: ReadonlySet<NoteId>;
+  /** 見ていた表示の revision。 */
+  revision: number;
   kept: boolean;
 }
 

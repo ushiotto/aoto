@@ -1,10 +1,13 @@
 // つまみの動きを、鳴っているクリップのエンベロープに書く: 書くボタン、値と一緒に送る動き、放したこと、書かなかった理由。
-import { act, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import * as api from "../api";
 import type { Request, View } from "../types";
-import { external, requests } from "./appHarness";
-import { dial, down, hold, move, openChain, press, settled, spoken, up } from "./chainHarness";
+import { answering, external, requests } from "./appHarness";
+import { chainApp, dial, down, hold, move, openChain, press, settled, spoken, up } from "./chainHarness";
+import { tick } from "./closeHarness";
 import { playhead } from "./fixtures";
+import { leftovers } from "./leaks";
 import { ARMED } from "./touchDesk";
 
 vi.mock(import("../api"));
@@ -56,6 +59,34 @@ test("a drag tells every move it made, also those that were merged, and that it 
   expect(sent.map((request) => request.moves.map((one) => one.value))).toEqual([[2.4], [4.8, 7.2, 12], []]);
   expect(new Set(sent.map((request) => request.gesture)).size).toBe(1);
   expect(spoken(DRIVE)).toBe("12 dB");
+});
+
+/** 放したことにだけ、確かな答えをしないアプリ役。 */
+const refusingReleases = (request: Request, current: View) =>
+  request.op === "touch" && request.grip.type === "released"
+    ? { kind: "outcome_unknown" as const, message: "?" }
+    : chainApp(request, current);
+/** 読み直しの答えが、断りが片づいたあとで届くようにする。 */
+function lateReads() {
+  const answer = vi.mocked(api.execute).getMockImplementation() ?? api.execute;
+  vi.mocked(api.execute).mockImplementation(async (request) => {
+    const outcome = await answer(request);
+    if (request.op === "show") await tick();
+    return outcome;
+  });
+}
+
+test("a refused release waits before it is told again, and the wait ends with the window", async () => {
+  const target = await grabWriting();
+  answering(refusingReleases);
+  lateReads();
+  move(target, 110);
+  up(target, 110);
+  await act(() => tick(1000));
+  expect(touches().map(({ grip }) => grip.type)).toEqual(["held", "released"]);
+  expect(leftovers().join("\n")).toContain("useAfter.ts");
+  cleanup();
+  expect(leftovers().join("\n")).not.toContain("useAfter.ts");
 });
 
 test("why nothing was written is shown at the bottom", async () => {

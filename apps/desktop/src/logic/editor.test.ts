@@ -173,6 +173,7 @@ test("what is waited for alone hears that nothing was sent, also when there was 
   const send = vi.fn<Outbox["send"]>(() => Promise.resolve({ sent: false }));
   const editor = createEditor({
     outbox: { send, replace: vi.fn<Outbox["replace"]>() },
+    after: () => () => {},
     now: () => 0,
     changed: vi.fn<() => void>(),
   });
@@ -190,6 +191,7 @@ test("what is waited for hears of a send only when a request really goes out", a
       send: (_, build) => (build(base), Promise.resolve({ sent: false })),
       replace: vi.fn<Outbox["replace"]>(),
     },
+    after: () => () => {},
     now: () => 0,
     changed: vi.fn<() => void>(),
   });

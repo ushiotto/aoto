@@ -63,6 +63,7 @@ export function editorWorld() {
   });
 
   const editor = createEditor({
+    after: () => () => {},
     now: () => clock.ms,
     changed: (hand) => {
       const newest = hand.edits.at(-1);
