@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, type PointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { useKeyTarget } from "./useKeyTarget";
 
 export type Pointer = PointerEvent<HTMLElement>;
@@ -37,6 +37,7 @@ export interface PointerHold {
    * false を返す: 使う側は、true のときだけドラッグを始める (2 本めの指が、1 本めのドラッグを置き換えない)。
    */
   take: (e: Pointer) => boolean;
+  /** 描き直しても、いつも同じもの。 */
   handlers: HoldHandlers;
 }
 
@@ -108,6 +109,44 @@ export function usePointerHold(
   useLayoutEffect(() => (dragging ? release : undefined), [dragging, release]);
   useEffect(() => release, [release]);
 
+  const now: HoldHandlers = {
+    onPointerMove: (e) => {
+      if (ours(e)) (isLetGo(e) ? dropAt : move)(e);
+      else if (held.current === null) hover?.(e);
+    },
+    onPointerUp: (e) => {
+      if (ours(e)) dropAt(e);
+    },
+    onPointerCancel: taken,
+    onLostPointerCapture: taken,
+    onPointerLeave: () => {
+      if (held.current === null) hover?.(null);
+    },
+  };
+  const latest = useRef(now);
+  useLayoutEffect(() => {
+    latest.current = now;
+  });
+
+  // いつも同じもの。呼ばれたら、最後に描いた画面のものを呼ぶ。渡した部品を、描き直さずに済ませられる。
+  const [handlers] = useState((): HoldHandlers => ({
+    onPointerMove: (e) => {
+      latest.current.onPointerMove(e);
+    },
+    onPointerUp: (e) => {
+      latest.current.onPointerUp(e);
+    },
+    onPointerCancel: (e) => {
+      latest.current.onPointerCancel(e);
+    },
+    onLostPointerCapture: (e) => {
+      latest.current.onLostPointerCapture(e);
+    },
+    onPointerLeave: (e) => {
+      latest.current.onPointerLeave(e);
+    },
+  }));
+
   return {
     take: (e) => {
       const other = held.current;
@@ -118,19 +157,6 @@ export function usePointerHold(
       held.current = { element: e.currentTarget, pointerId: e.pointerId };
       return true;
     },
-    handlers: {
-      onPointerMove: (e) => {
-        if (ours(e)) (isLetGo(e) ? dropAt : move)(e);
-        else if (held.current === null) hover?.(e);
-      },
-      onPointerUp: (e) => {
-        if (ours(e)) dropAt(e);
-      },
-      onPointerCancel: taken,
-      onLostPointerCapture: taken,
-      onPointerLeave: () => {
-        if (held.current === null) hover?.(null);
-      },
-    },
+    handlers,
   };
 }
