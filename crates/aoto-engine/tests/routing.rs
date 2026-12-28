@@ -73,6 +73,7 @@ fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Comma
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -387,6 +388,7 @@ fn colouring_of(hosts: Vec<HostRef>) -> impl Strategy<Value = Vec<Command>> {
                 track,
                 device: at.into(),
                 position: at + 1,
+                chain: None,
             }],
             // 止めたあと、また鳴る: 間隔は 10 ms。
             4 => vec![
@@ -1495,6 +1497,7 @@ fn moving_a_device_while_sounding_does_not_step() {
         track: track.into(),
         device: device.into(),
         position,
+        chain: None,
     };
     // 声: 音源・歪み・クラッシャー・フィルター・音量 (-9 dB)・遅れるだけのもの。グループ: 遅れ・+12 dB。
     let base = edited(
@@ -1576,6 +1579,7 @@ fn an_order_left_behind_is_not_heard_later() {
         track: 1.into(),
         device: 2.into(),
         position: 5,
+        chain: None,
     };
     let moved = |session: &Session| edited(session, std::slice::from_ref(&to_the_end));
 

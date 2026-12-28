@@ -550,6 +550,7 @@ fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() 
         position: None,
         replaces: None,
         expected: Expected::NOTHING,
+        chain: None,
     };
     for request in [save, load] {
         let begun = handle(&bench.state, &request).expect("begin");

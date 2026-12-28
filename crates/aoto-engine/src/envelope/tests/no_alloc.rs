@@ -23,6 +23,7 @@ fn changing_the_shape_while_it_sounds_costs_no_allocation_and_no_free() {
         track: 1.into(),
         position,
         kind,
+        chain: None,
     };
     let remove = |device: usize| Command::DeviceRemove {
         track: 1.into(),

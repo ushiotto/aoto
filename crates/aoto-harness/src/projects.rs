@@ -5,19 +5,17 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
-    Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget,
-    Filter, FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate,
-    LfoShape, MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot,
-    ScaleType, Scaling, Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK,
-    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
-    MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
+    ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command, CommandError, DelayMode,
+    DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint,
+    EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
+    LaunchQuantize, LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, RackChainRef,
+    RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session, SongPosition,
+    Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP,
+    MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
 use aoto_engine::voices::VOICES_PER_TRACK;
-
-use serde_json::{json, Value};
 
 use crate::sounds::Sound;
 
@@ -159,44 +157,62 @@ type RackShape<'a> = (usize, usize, &'a [(usize, f32, bool)]);
 
 /// `session` のプロジェクトに `racks` を置いたもの。起動は残らないので、置いてから起動する。
 ///
-/// ラックを作るコマンドは、まだない (#40) ので、プロジェクトファイルと同じ入口 (JSON) から入れて、同じ検査を通す。
-fn with_racks(session: &Session, racks: &[RackShape<'_>]) -> Result<Session, BuildError> {
-    let bad = |error: serde_json::Error| BuildError::Json(error.to_string());
-    let missing = || BuildError::Json("the project has no place for a rack".to_owned());
-    let mut file = serde_json::to_value(session).map_err(bad)?;
-    let next_id = file.get("next_id").and_then(Value::as_u64);
-    let next_id = Cell::new(next_id.ok_or_else(missing)?);
-    let take_id = || next_id.replace(next_id.get() + 1);
-    for (host, first, chains) in racks {
-        let track = format!("/project/tracks/{host}");
-        let place = if *host < session.project().tracks.len() {
-            &track
+/// デバイスの並びは、変わらない。
+///
+/// # Errors
+///
+/// コマンドが断ったとき。
+fn with_racks(session: Session, racks: &[RackShape<'_>]) -> Result<Session, BuildError> {
+    let tracks = session.project().tracks.len();
+    let mut commands = Vec::new();
+    for (at, (host, first, chains)) in racks.iter().enumerate() {
+        let track: HostRef = if *host < tracks {
+            (host + 1).into()
         } else {
-            "/project/master"
+            Host::Master
         };
-        let own = file.pointer_mut(place).and_then(Value::as_object_mut);
-        let own = own.ok_or_else(missing)?;
-        let devices = own.get("devices").and_then(Value::as_array);
-        let ids = devices.into_iter().flatten().skip(*first);
-        let mut ids = ids.filter_map(|device| device.get("id").cloned());
-        let id = take_id();
-        let chains: Vec<Value> = chains
-            .iter()
-            .map(|(count, gain_db, muted)| {
-                let devices: Vec<Value> = ids.by_ref().take(*count).collect();
-                json!({ "id": take_id(), "name": "", "gain_db": gain_db, "muted": muted, "devices": devices })
-            })
-            .collect();
-        let racks = own.entry("racks").or_insert_with(|| json!([]));
-        let racks = racks.as_array_mut().ok_or_else(missing)?;
-        racks.push(json!({ "id": id, "chains": chains }));
+        let before = racks.iter().take(at).filter(|(own, ..)| own == host);
+        let rack = RackRef::from(before.count() + 1);
+        let count: usize = chains.iter().map(|(count, ..)| count).sum();
+        // ぜんぶを 1 本に入れてから、うしろのチェーンのものから順に、場所はそのままで移す。
+        let mut last = first + count;
+        commands.push(Command::RackGroup {
+            track,
+            first: (first + 1).into(),
+            last: last.into(),
+        });
+        commands.extend(chains.iter().skip(1).map(|_| Command::RackChainAdd {
+            track,
+            rack,
+            name: None,
+        }));
+        for (chain, (count, gain_db, muted)) in chains.iter().enumerate().rev() {
+            let chain = RackChainRef::from(chain + 1);
+            for position in (last - count + 1..=last).rev() {
+                commands.push(Command::DeviceMove {
+                    track,
+                    device: position.into(),
+                    position,
+                    chain: Some(ChainPlace::Within { rack, chain }),
+                });
+            }
+            last -= count;
+            let (gain_db, muted) = (*gain_db, *muted);
+            commands.push(Command::RackChainSetGain {
+                track,
+                rack,
+                chain,
+                gain_db,
+            });
+            commands.push(Command::RackChainSetMute {
+                track,
+                rack,
+                chain,
+                muted,
+            });
+        }
     }
-    if let Some(next) = file.get_mut("next_id") {
-        *next = json!(next_id.get());
-    }
-    let racked: Session = serde_json::from_value(file).map_err(bad)?;
-    racked.project().validate().map_err(BuildError::Invalid)?;
-    Ok(racked)
+    self::session(session, &commands)
 }
 
 /// 並列の道のあるデモのドロップ: 遅れの違う道 (サチュレーター・歪み・素通し) のラックのうしろに、もう 1 つのラック。マスターにも、
@@ -212,6 +228,7 @@ fn racked() -> Result<Session, BuildError> {
             track: 2.into(),
             position: 2,
             kind: DeviceKind::Saturator,
+            chain: None,
         },
         Command::DeviceSetParam {
             track: 2.into(),
@@ -236,6 +253,7 @@ fn racked() -> Result<Session, BuildError> {
         track: Host::Master,
         position: 4,
         kind: DeviceKind::Limiter,
+        chain: None,
     });
     let demo = session(Session::demo(), &commands)?;
     let master = demo.project().tracks.len();
@@ -252,7 +270,7 @@ fn racked() -> Result<Session, BuildError> {
             &[(1, -12.0, false), (1, 0.0, false), (1, 0.0, true)],
         ),
     ];
-    let racked = with_racks(&demo, &racks)?;
+    let racked = with_racks(demo, &racks)?;
     session(racked, &[Command::SceneLaunch { scene: 3.into() }])
 }
 
@@ -282,6 +300,7 @@ fn enveloped() -> Result<Session, BuildError> {
         track,
         position,
         kind,
+        chain: None,
     };
     let demo = Session::demo();
     let space = demo.project().tracks.len() + 1;
@@ -340,6 +359,7 @@ fn equalized_and_saturated() -> Result<Session, BuildError> {
                 track: track.into(),
                 position: 2,
                 kind,
+                chain: None,
             });
         }
         let values: [(usize, ParamId, ParamValue); 16] = [
@@ -386,6 +406,7 @@ fn arpeggiated() -> Result<Session, BuildError> {
         track: track.into(),
         position,
         kind,
+        chain: None,
     };
     let set = |track: usize, device: usize, param, value: ParamValue| Command::DeviceSetParam {
         track: track.into(),
@@ -430,6 +451,7 @@ fn ducked() -> Result<Session, BuildError> {
         track: track.into(),
         position: 2,
         kind,
+        chain: None,
     };
     let mut commands = vec![
         Command::SceneLaunch { scene: 3.into() },
@@ -472,6 +494,7 @@ fn on_master(kinds: [DeviceKind; 3], values: &[(usize, ParamId, f32)]) -> Vec<Co
             track: Host::Master,
             position,
             kind,
+            chain: None,
         });
     let values = values
         .iter()
@@ -531,6 +554,7 @@ fn swaying() -> Result<Session, BuildError> {
             track: track.into(),
             position,
             kind: DeviceKind::Chorus,
+            chain: None,
         });
         for (param, value) in [
             (ParamId::ChorusRateHz, rate),
@@ -575,6 +599,7 @@ fn echoing() -> Result<Session, BuildError> {
             track: room.into(),
             position: 1,
             kind: DeviceKind::Reverb,
+            chain: None,
         },
         set(room, 1, ParamId::ReverbMix, 1.0.into()),
         set(room, 1, ParamId::ReverbDecayS, 4.0.into()),
@@ -591,6 +616,7 @@ fn echoing() -> Result<Session, BuildError> {
                 track: track.into(),
                 position: 2,
                 kind: DeviceKind::Delay,
+                chain: None,
             },
             set(track, 2, ParamId::DelaySync, sync.into()),
             set(track, 2, ParamId::DelayTimeMs, 87.0.into()),
@@ -1209,6 +1235,7 @@ pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
                 track: track.into(),
                 position: 2,
                 kind,
+                chain: None,
             });
         }
         let values: [(usize, ParamId, ParamValue); 7] = [
@@ -1253,7 +1280,7 @@ pub fn all_tracks_racked() -> Result<Session, BuildError> {
         ]
     });
     let racks: Vec<_> = each.collect();
-    let racked = with_racks(&serial, &racks)?;
+    let racked = with_racks(serial, &racks)?;
     session(racked, &[Command::SceneLaunch { scene: 1.into() }])
 }
 
@@ -1293,6 +1320,7 @@ pub fn all_strips_routed() -> Result<Session, BuildError> {
                 track: own.into(),
                 position,
                 kind,
+                chain: None,
             });
         }
         for param in [ParamId::EqBell1Db, ParamId::EqBell2Db] {
@@ -1338,6 +1366,7 @@ pub fn all_strips_echoing() -> Result<Session, BuildError> {
                 track,
                 position,
                 kind: DeviceKind::Reverb,
+                chain: None,
             });
             commands.push(set(ParamId::ReverbSize, 1.0.into()));
         } else {
@@ -1351,6 +1380,7 @@ pub fn all_strips_echoing() -> Result<Session, BuildError> {
             track,
             position,
             kind: DeviceKind::Delay,
+            chain: None,
         });
         commands.push(set(ParamId::DelayMode, DelayMode::PingPong.into()));
         commands.push(set(ParamId::DelayOffsetMs, 7.0.into()));
@@ -1396,6 +1426,7 @@ pub fn all_strips_keyed(per_strip: usize) -> Result<Session, BuildError> {
                 track: own.into(),
                 position: 2,
                 kind: DeviceKind::Compressor,
+                chain: None,
             });
             commands.extend((own > 1).then(|| Command::DeviceSetKey {
                 track: own.into(),
@@ -1449,6 +1480,7 @@ pub fn all_tracks_full_of_resonance() -> Result<Session, BuildError> {
                 track: track.into(),
                 position: device,
                 kind,
+                chain: None,
             });
             if kind == DeviceKind::Eq {
                 commands.extend([
@@ -1576,6 +1608,7 @@ pub fn all_tracks_with_the_most_eq_lines() -> Result<Session, BuildError> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Eq,
+            chain: None,
         })
     });
     busy = session(busy, &inserts.collect::<Vec<_>>())?;
@@ -1697,6 +1730,7 @@ fn arpeggiated_everywhere(busy: Session) -> Result<Session, BuildError> {
             track: track.into(),
             position,
             kind,
+            chain: None,
         };
         let set = |device: usize, param, value: ParamValue| Command::DeviceSetParam {
             track: track.into(),

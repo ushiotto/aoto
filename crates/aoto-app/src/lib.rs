@@ -2773,11 +2773,12 @@ impl App {
                 track,
                 position,
                 replaces,
+                chain,
                 expected,
             } => {
                 self.may_begin(*expected)?;
                 let project = self.document.session().project();
-                let spot = Spot::find(project, *track, *position, *replaces)?;
+                let spot = Spot::find(project, *track, *position, *replaces, *chain)?;
                 begun = self.load_preset(request, name, spot)?;
             }
             Request::PresetRename {

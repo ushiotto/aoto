@@ -43,6 +43,7 @@ fn insert(position: usize, kind: DeviceKind) -> Command {
         track: 1.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -905,6 +906,7 @@ fn a_resting_device_moved_behind_a_ringing_one_works_again() {
             track: 1.into(),
             device: 2.into(),
             position: 3,
+            chain: None,
         }],
     );
     // 続けて 0 dB にすると、鳴っている音に効くので、飛ばずに (5 ms かけて) 動く。

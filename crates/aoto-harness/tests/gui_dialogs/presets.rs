@@ -73,6 +73,7 @@ impl Shelf {
             track,
             position,
             kind: DeviceKind::Compressor,
+            chain: None,
         });
         self.edit(Command::DeviceSetKey {
             track,
@@ -121,6 +122,7 @@ impl Shelf {
             position: None,
             replaces: device.map(|at| track.devices[at - 1].id.into()),
             expected: expecting(&view),
+            chain: None,
         }
     }
 

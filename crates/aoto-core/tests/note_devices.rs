@@ -37,6 +37,7 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -104,6 +105,7 @@ fn note_devices_live_before_the_instrument_and_effects_after_it() {
         track: 1.into(),
         device: device.into(),
         position,
+        chain: None,
     };
     for (command, error) in [
         (insert(1, 5, DeviceKind::Chord), notes(5, 4)),
@@ -144,6 +146,7 @@ fn note_devices_live_before_the_instrument_and_effects_after_it() {
         track: Host::Master,
         position,
         kind,
+        chain: None,
     };
     run(&mut session, &on_master(1, DeviceKind::Limiter));
     for position in 0..=3 {
@@ -309,7 +312,7 @@ proptest! {
                     } else {
                         after.clear();
                     }
-                    Command::DeviceMove { track: 1.into(), device: from.into(), position: to }
+                    Command::DeviceMove { track: 1.into(), device: from.into(), position: to, chain: None }
                 }
                 Edit::Remove(at) => {
                     if (1..=after.len()).contains(&at) && before[at - 1] != DeviceKind::Instrument {

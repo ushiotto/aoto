@@ -501,7 +501,7 @@ proptest! {
         }
         s.dispatch(&Command::TrackAdd { name: "EQ".to_owned() }).expect("track");
         let track = s.project().tracks.len();
-        s.dispatch(&Command::DeviceInsert { track: track.into(), position: 2, kind: DeviceKind::Eq }).expect("eq");
+        s.dispatch(&Command::DeviceInsert { track: track.into(), position: 2, kind: DeviceKind::Eq, chain: None }).expect("eq");
         let set = |param, value: f32| Command::DeviceSetParam {
             track: track.into(), device: 2.into(), param, value: value.into(),
         };
@@ -809,6 +809,7 @@ fn different_parameters_under_one_key_are_separate_undo_steps() {
         track: 1.into(),
         position: 6,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     s.dispatch(&insert).expect("a second gain");
     let gain_of = |device: usize, db: f32| Command::DeviceSetParam {

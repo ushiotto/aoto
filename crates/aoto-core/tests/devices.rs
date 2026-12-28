@@ -40,6 +40,7 @@ fn one_track_with(kind: DeviceKind) -> (Session, usize) {
                     _ => LEGACY_CHAIN.len() + 1,
                 },
                 kind,
+                chain: None,
             })
             .expect("insert");
     }
@@ -396,6 +397,7 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
         track,
         position,
         kind,
+        chain: None,
     };
     let fixed = CommandError::Chain(ChainError::InstrumentIsFixed);
     for command in [
@@ -408,6 +410,7 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
             track,
             device: 1.into(),
             position: 3,
+            chain: None,
         },
         Command::DeviceSetBypass {
             track,
@@ -434,6 +437,7 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
                 track,
                 device: 3.into(),
                 position: 1,
+                chain: None,
             },
             position(1, 5),
         ),
@@ -442,6 +446,7 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
                 track,
                 device: 3.into(),
                 position: 6,
+                chain: None,
             },
             position(6, 5),
         ),
@@ -467,6 +472,7 @@ fn the_instrument_stays_first_and_a_chain_holds_a_bounded_number_of_devices() {
             track: 2.into(),
             position: 2,
             kind: DeviceKind::Gain,
+            chain: None,
         },
     ] {
         refused(&mut session, &command);
@@ -497,6 +503,7 @@ fn a_project_holds_a_limited_number_of_devices_with_a_long_history() {
         track: track.into(),
         position: 2,
         kind,
+        chain: None,
     };
     let mut session = Session::default();
     let tracks = 1 + MAX_HISTORY_DEVICES / 8;
@@ -578,6 +585,7 @@ fn device_edits_do_what_they_say_and_undo_and_redo_restore_the_same_ids() {
             track,
             position: 3,
             kind: DeviceKind::Gain,
+            chain: None,
         },
     );
     let inserted = devices(&session)[2];
@@ -607,6 +615,7 @@ fn device_edits_do_what_they_say_and_undo_and_redo_restore_the_same_ids() {
                 .parse()
                 .expect("selector"),
             position: 6,
+            chain: None,
         },
     );
     assert_eq!(
@@ -662,6 +671,7 @@ fn device_edits_do_what_they_say_and_undo_and_redo_restore_the_same_ids() {
             track,
             position: 2,
             kind: DeviceKind::Drive,
+            chain: None,
         })
         .expect("insert");
     let fresh = devices(&session)[1].id;
@@ -707,7 +717,7 @@ proptest::proptest! {
         let track = 1.into();
         for position in [6, 7] {
             let kind = DeviceKind::Gain;
-            session.dispatch(&Command::DeviceInsert { track, position, kind }).expect("insert");
+            session.dispatch(&Command::DeviceInsert { track, position, kind, chain: None }).expect("insert");
         }
         let mut model = gains(&session);
         prop_assert_eq!(model.len(), 3);
@@ -728,7 +738,7 @@ proptest::proptest! {
                     last_set = Some(id);
                 }
                 GainEdit::Move { from, to } => {
-                    let command = Command::DeviceMove { track, device: from.into(), position: to };
+                    let command = Command::DeviceMove { track, device: from.into(), position: to, chain: None };
                     session.dispatch_with(&command, None, Some("knob")).expect("move");
                     prop_assert_eq!(session.undo_depth(), depth + 1);
                     last_set = None;

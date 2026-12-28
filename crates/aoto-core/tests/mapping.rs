@@ -113,7 +113,7 @@ proptest! {
         let place = if kind.part() == ChainPart::Notes { 1 } else { 2 };
         let home = found.map_or(place, |index| index + 1);
         if found.is_none() {
-            session.dispatch(&Command::DeviceInsert { track: 1.into(), position: place, kind }).expect("insert");
+            session.dispatch(&Command::DeviceInsert { track: 1.into(), position: place, kind, chain: None }).expect("insert");
         }
         map(&mut session, "1/cc/7", &format!("device_param/1/{home}/{param}")).expect("map");
         if let (true, (ParamValue::Number(from), ParamValue::Number(to))) = (narrow, ends) {
@@ -173,6 +173,7 @@ fn every_parameter_in_the_table_can_be_mapped_and_nothing_else_of_a_device() {
             track: 1.into(),
             position,
             kind,
+            chain: None,
         };
         let home = match session.dispatch(&insert) {
             Ok(()) => position,

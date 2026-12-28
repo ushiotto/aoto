@@ -365,6 +365,7 @@ impl Rig {
                 track: aoto_core::Host::Track(1.into()),
                 position,
                 kind: aoto_core::DeviceKind::Eq,
+                chain: None,
             });
             let device = self.project().tracks[0].devices[position - 1];
             for param in device.kind().params() {

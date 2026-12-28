@@ -532,6 +532,30 @@
   },
   {
     "request": {
+      "op": "preset_load",
+      "name": "Bass",
+      "track": 1,
+      "chain": {
+        "rack": 1,
+        "chain": {
+          "id": 31
+        }
+      }
+    },
+    "line": "aoto --live preset-load --chain 1.id:31 Bass 1"
+  },
+  {
+    "request": {
+      "op": "preset_load",
+      "name": "Bass",
+      "track": 1,
+      "position": 2,
+      "chain": "none"
+    },
+    "line": "aoto --live preset-load --position 2 --chain none Bass 1"
+  },
+  {
+    "request": {
       "op": "preset_rename",
       "from": "Bass",
       "seen": "0123456789abcdef0123456789abcdef",
@@ -3263,6 +3287,82 @@
       }
     },
     "line": "aoto --live rack-chain-set-mute 1 1 2 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 4,
+        "kind": "eq",
+        "chain": {
+          "rack": 1,
+          "chain": 2
+        }
+      }
+    },
+    "line": "aoto --live device-insert --chain 1.2 1 4 eq"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 4,
+        "kind": "eq",
+        "chain": "none"
+      }
+    },
+    "line": "aoto --live device-insert --chain none 1 4 eq"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 3,
+        "position": 4
+      }
+    },
+    "line": "aoto --live device-move 1 3 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 3,
+        "position": 4,
+        "chain": "none"
+      }
+    },
+    "line": "aoto --live device-move --chain none 1 3 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": "master",
+        "device": {
+          "id": 8
+        },
+        "position": 2,
+        "chain": {
+          "rack": {
+            "id": 30
+          },
+          "chain": {
+            "id": 31
+          }
+        }
+      }
+    },
+    "line": "aoto --live device-move --chain id:30.id:31 master id:8 2"
   },
   {
     "request": {
@@ -6456,6 +6556,92 @@
       "expected_revision": 12
     },
     "line": "aoto --live rack-chain-set-mute 1 1 2 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 4,
+        "kind": "eq",
+        "chain": {
+          "rack": 1,
+          "chain": 2
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert --chain 1.2 1 4 eq --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_insert",
+        "track": 1,
+        "position": 4,
+        "kind": "eq",
+        "chain": "none"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-insert --chain none 1 4 eq --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 3,
+        "position": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-move 1 3 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": 1,
+        "device": 3,
+        "position": 4,
+        "chain": "none"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-move --chain none 1 3 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_move",
+        "track": "master",
+        "device": {
+          "id": 8
+        },
+        "position": 2,
+        "chain": {
+          "rack": {
+            "id": 30
+          },
+          "chain": {
+            "id": 31
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-move --chain id:30.id:31 master id:8 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

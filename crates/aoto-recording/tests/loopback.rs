@@ -478,6 +478,7 @@ fn the_latency_of_the_devices_in_the_song_moves_the_take() {
             track: 1.into(),
             position: 2,
             kind: aoto_core::DeviceKind::Limiter,
+            chain: None,
         },
     ];
     let mut session = Session::default();

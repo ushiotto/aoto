@@ -1,6 +1,7 @@
 // 文書の外にあるもの (利用者のライブラリと、音のフォルダ) の依頼の、CLI の行。
 import type { Request, SoundCursor, SoundQuery } from "../types";
 import { liveLine, optionWords } from "./cliLine";
+import { chainWords } from "./cliOrder";
 import { argument } from "./cliWords";
 
 /** 音の探し方のうち、書いたものだけ。`=` でつなぐのは、負の数をオプションと読ませないため。 */
@@ -34,6 +35,7 @@ export function libraryLine(request: LibraryRequest): string {
       return liveLine("preset-load", [request.name, argument(request.track)], optionWords(request), [
         ...(request.position === undefined ? [] : ["--position", String(request.position)]),
         ...(request.replaces === undefined ? [] : ["--replaces", argument(request.replaces)]),
+        ...chainWords(request.chain),
       ]);
     case "preset_rename":
       return liveLine("preset-rename", [request.from, request.to], optionWords(request), ["--seen", request.seen]);

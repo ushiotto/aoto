@@ -58,6 +58,7 @@ fn others(bench: &Bench) -> [Request; 3] {
             position: None,
             replaces: None,
             expected: ANY,
+            chain: None,
         },
     ]
 }

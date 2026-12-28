@@ -355,6 +355,7 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -494,6 +495,7 @@ fn chain_master() -> Vec<Command> {
         track,
         position,
         kind,
+        chain: None,
     };
     let set = |device: usize, param, value: f32| Command::DeviceSetParam {
         track,

@@ -1443,8 +1443,7 @@ mod tests {
             let insert = |(track, position, _): &(usize, usize, bool)| Command::DeviceInsert {
                 track: if *track == 0 { Host::Master } else { (*track).into() },
                 position: *position,
-                kind: DeviceKind::Limiter,
-            };
+                kind: DeviceKind::Limiter, chain: None };
             let (after, before): (Vec<_>, Vec<_>) = slow.iter().partition(|own| own.2);
             let edits = before.into_iter().map(insert).chain(edits);
             for command in edits.chain(after.into_iter().map(insert)) {

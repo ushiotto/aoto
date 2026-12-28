@@ -193,6 +193,7 @@ fn what_an_lfo_may_move_is_what_a_line_may_move() {
                     track: Host::Track(1.into()),
                     position: place,
                     kind,
+                    chain: None,
                 })
                 .unwrap();
         }
@@ -301,6 +302,7 @@ fn there_is_a_limit_for_a_track_and_for_an_lfo() {
             track: Host::Track(1.into()),
             position: 2,
             kind: DeviceKind::Eq,
+            chain: None,
         })
         .unwrap();
     let linear = DeviceKind::Eq.params().iter();
@@ -341,6 +343,7 @@ fn a_target_goes_with_its_device_and_comes_back() {
             track: Host::Track(1.into()),
             device: FILTER.into(),
             position: 2,
+            chain: None,
         })
         .unwrap();
     assert_eq!(aimed(&session, 0)[0].0, cutoff);
@@ -522,6 +525,7 @@ fn a_batch_that_meets_a_limit_changes_nothing() {
         track: Host::Track(1.into()),
         position: 2,
         kind: DeviceKind::Eq,
+        chain: None,
     }];
     let aims = linear.map(|own| depth(1, 1, &format!("device_param/2/{own}"), 0.5));
     wide.extend(aims.take(MAX_LFO_TARGETS + 1));

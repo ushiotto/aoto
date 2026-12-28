@@ -52,6 +52,7 @@ fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Comma
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -531,8 +532,7 @@ fn motion() -> impl Strategy<Value = Command> {
         2 => (host(), device(), 1usize..4).prop_map(|(track, device, position)| Command::DeviceMove {
             track,
             device: device.into(),
-            position,
-        }),
+            position, chain: None }),
         2 => (host(), device(), any::<bool>()).prop_map(|(track, device, bypassed)| {
             Command::DeviceSetBypass { track, device: device.into(), bypassed }
         }),

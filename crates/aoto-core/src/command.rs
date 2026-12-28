@@ -6,8 +6,8 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef, PlacementRef,
-    RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef,
+    PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -184,6 +184,15 @@ commands! {
             track: HostRef,
             position: usize,
             kind: DeviceKind,
+            /// 置く先のラックのチェーン (RACK.CHAIN。`1.2`、`id:30.id:31`)。position は、そのチェーンの範囲の中。省くと、ラックの外
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "ChainPlace::given"
+            )]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long, value_name = "RACK.CHAIN"))]
+            chain: Option<ChainPlace>,
         },
         /// チェーンからデバイスを抜く。device はチェーンの中の番号 (1 始まり) か id:<n>。音源は抜けない
         DeviceRemove { track: HostRef, device: DeviceRef },
@@ -192,6 +201,16 @@ commands! {
             track: HostRef,
             device: DeviceRef,
             position: usize,
+            /// 置く先のラックのチェーン (RACK.CHAIN。`1.2`、`id:30.id:31`) か、ラックの外へ出す `none`。position は、その先の範囲の中。省くと、
+            /// いまいるチェーンのまま (その外の位置は断る)
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "ChainPlace::given"
+            )]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long, value_name = "RACK.CHAIN"))]
+            chain: Option<ChainPlace>,
         },
         /// デバイスをバイパスする (true) / 戻す (false)。音は、5 ms かけてつなぐ (デバイスの遅れは、バイパスしても変わらない)
         DeviceSetBypass {

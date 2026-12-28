@@ -95,6 +95,15 @@ impl Rack {
     }
 }
 
+/// 打てる位置の言い方。
+fn span(first: usize, last: usize) -> String {
+    if first == last {
+        format!("position {first}")
+    } else {
+        format!("a position from {first} to {last}")
+    }
+}
+
 /// ラックの表が、決まりに合わない理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RackError {
@@ -121,7 +130,7 @@ pub enum RackError {
     #[error("the name of rack chain {chain} is too long: it can be at most {MAX_CHAIN_NAME_BYTES} bytes")]
     LongName { chain: RackChainId },
     /// 挿す・動かす先が、ラックの中。`before` と `after` は、いちばん近い外の位置。
-    #[error("position {position} is inside rack {rack}, and devices go next to a rack, not into it: use position {before} or {after}")]
+    #[error("position {position} is inside rack {rack}, so say which chain it goes to (--chain <rack>.<chain>), or use position {before} or {after} to have it next to the rack")]
     Inside {
         rack: RackId,
         position: usize,
@@ -129,7 +138,7 @@ pub enum RackError {
         after: usize,
     },
     /// ラックの中のデバイスを、自分のチェーンの外へ動かす。`first` から `last` までが、いるチェーン。
-    #[error("device {device} is in a chain of rack {rack} and moves only within it, from position {first} to {last}: to have it elsewhere, remove it and insert it there")]
+    #[error("device {device} is in a chain of rack {rack} and stays in it unless told otherwise: use a position from {first} to {last}, or say where it goes (--chain <rack>.<chain>, or --chain none for outside the rack)")]
     Leaves {
         rack: RackId,
         device: DeviceId,
@@ -158,12 +167,18 @@ pub enum RackError {
     OnlyChain { rack: RackId, chain: RackChainId },
     #[error("chain {chain} holds every device of rack {rack}, and a rack holds at least one: remove the whole rack instead (rack-remove)")]
     LastDevices { rack: RackId, chain: RackChainId },
+    #[error("position {position} is not in chain {chain}: use {}", span(*.first, *.last))]
+    Beyond {
+        chain: RackChainId,
+        position: usize,
+        first: usize,
+        last: usize,
+    },
+    #[error("device {device} is the only one of rack {rack}, and a rack holds at least one: dissolve the rack (rack-ungroup) or remove it (rack-remove) instead")]
+    LastOut { rack: RackId, device: DeviceId },
     /// ラックのあるチェーンを、プリセットに保存するか、プリセットで置き換える。
     #[error("this device chain has rack {rack}, and a chain preset cannot hold or replace a rack yet: remove the devices of the rack first, or save and load its devices one by one")]
     InChainPreset { rack: RackId },
-    /// ラックの中のデバイスを、プリセットで置き換える。
-    #[error("device {device} is in rack {rack}, and a preset cannot take the place of a device in a rack yet: load it at a position outside the rack")]
-    Replaced { rack: RackId, device: DeviceId },
 }
 
 /// チェーン `devices` の横の表 `racks` が、決まり (モジュールの先頭) どおりか。**決まりを書くのは、ここだけ。**
@@ -313,6 +328,101 @@ pub(crate) fn moved(
         own.devices = order;
     }
     Ok(Some(after))
+}
+
+/// `racks` から `device` を抜いた表。空になったラックも残す: [`entered`] が、そこへ入れるかもしれない。
+fn lifted(racks: &[Rack], device: DeviceId) -> Vec<Rack> {
+    let mut left = racks.to_vec();
+    for chain in left.iter_mut().flat_map(|rack| &mut rack.chains) {
+        chain.devices.retain(|own| *own != device);
+    }
+    left
+}
+
+/// ラック `own` の、チェーン `chain` (0 始まり) より前のデバイスの数。
+fn ahead_of(own: &Rack, chain: usize) -> usize {
+    let ahead = own.chains.iter().take(chain);
+    ahead.map(|own| own.devices.len()).sum()
+}
+
+/// ラックのチェーン 1 本と、そこへ新しいデバイスを挿せる位置 (1 始まり、両端とも)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub rack: RackId,
+    pub chain: RackChainId,
+    pub first: usize,
+    pub last: usize,
+}
+
+/// `own` のチェーン `chain` (0 始まり) の [`Room`]。
+pub(crate) fn room(devices: &[Device], own: &Rack, chain: usize) -> Option<Room> {
+    let begins = own.devices().next()?;
+    let begins = devices.iter().position(|own| own.id == begins)?;
+    let first = begins + 1 + ahead_of(own, chain);
+    let lane = own.chains.get(chain)?;
+    Some(Room {
+        rack: own.id,
+        chain: lane.id,
+        first,
+        last: first + lane.devices.len(),
+    })
+}
+
+/// `device` を、ラック `rack` のチェーン `chain` (0 始まり) の、位置 `to` (1 始まり。入れたあとの番号) に入れた表。`others` は、`device` の
+/// ほかのデバイス。`from` は、`device` のいた場所 (0 始まり。新しいものなら `None`)。
+///
+/// # Errors
+///
+/// `to` がそのチェーンの範囲にないとき。別のラックの、最後の 1 つだったとき。
+pub(crate) fn entered(
+    others: &[Device],
+    racks: &[Rack],
+    device: (DeviceId, Option<usize>),
+    (rack, chain): (usize, usize),
+    to: usize,
+) -> Result<Vec<Rack>, RackError> {
+    let (device, from) = device;
+    let mut after = lifted(racks, device);
+    let place = |id: DeviceId| others.iter().position(|own| own.id == id);
+    if let Some(own) = after.get_mut(rack) {
+        // 空になったラックは、デバイスのいた場所から始まる。
+        let begins = own.devices().next().and_then(place).or(from);
+        let first = begins.unwrap_or(0) + 1 + ahead_of(own, chain);
+        if let Some(own) = own.chains.get_mut(chain) {
+            let last = first + own.devices.len();
+            if !(first..=last).contains(&to) {
+                let (chain, position) = (own.id, to);
+                return Err(RackError::Beyond {
+                    chain,
+                    position,
+                    first,
+                    last,
+                });
+            }
+            own.devices.insert(to - first, device);
+        }
+    }
+    check_none_emptied(&after, device)?;
+    Ok(after)
+}
+
+/// `device` を、どのラックからも出した表。
+///
+/// # Errors
+///
+/// ラックの、最後の 1 つだったとき。
+pub(crate) fn left(racks: &[Rack], device: DeviceId) -> Result<Vec<Rack>, RackError> {
+    let after = lifted(racks, device);
+    check_none_emptied(&after, device)?;
+    Ok(after)
+}
+
+fn check_none_emptied(racks: &[Rack], device: DeviceId) -> Result<(), RackError> {
+    let empty = racks.iter().find(|own| own.devices().next().is_none());
+    empty.map_or(Ok(()), |own| {
+        let rack = own.id;
+        Err(RackError::LastOut { rack, device })
+    })
 }
 
 /// `devices` の `first` 番めから `last` 番めまで (0 始まり、両端とも) を、1 本のチェーンのラックにした表。ラックは、チェーンの順に並ぶ。

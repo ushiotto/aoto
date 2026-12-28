@@ -58,6 +58,7 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
                         _ => 3,
                     },
                     kind: param.device(),
+                    chain: None,
                 })
                 .expect("insert");
         }

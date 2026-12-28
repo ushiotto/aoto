@@ -145,6 +145,7 @@ fn replaced(session: &Session, device: usize) -> Session {
             track: 1.into(),
             position: device,
             kind: now.kind(),
+            chain: None,
         },
     ];
     for param in now.kind().params() {
@@ -171,6 +172,7 @@ fn moving_a_device_does_not_reset_any_state() {
             track: 1.into(),
             device: GAIN.into(),
             position: 2,
+            chain: None,
         }],
     );
     let ids = |session: &Session| -> Vec<_> {
@@ -215,6 +217,7 @@ fn a_device_that_left_the_chain_leaves_no_state_behind() {
                 track: 1.into(),
                 device: device.into(),
                 position: 5,
+                chain: None,
             };
             (edited(&playing(), &[to_the_end]), 5)
         } else {
@@ -434,6 +437,7 @@ fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
         track: 1.into(),
         position: 6,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     let base = playing();
     let mut full = base.clone();
@@ -546,6 +550,7 @@ fn chain_edit() -> impl Strategy<Value = Command> {
                 track: track.into(),
                 position,
                 kind,
+                chain: None,
             }
         }),
         device
@@ -558,6 +563,7 @@ fn chain_edit() -> impl Strategy<Value = Command> {
             track: track.into(),
             device: device.into(),
             position,
+            chain: None
         }),
         (device, any::<bool>()).prop_map(move |(device, bypassed)| Command::DeviceSetBypass {
             track: track.into(),
@@ -589,6 +595,7 @@ fn sounds_the_same_when_cut(
         track: 1.into(),
         position,
         kind,
+        chain: None,
     };
     let mut session = with_added(
         &playing(),
@@ -634,8 +641,7 @@ fn tail_edit() -> impl Strategy<Value = Command> {
         6 => (device.clone(), device.clone()).prop_map(|(device, position)| Command::DeviceMove {
             track: 1.into(),
             device: device.into(),
-            position,
-        }),
+            position, chain: None }),
         2 => (device, any::<bool>()).prop_map(|(device, bypassed)| Command::DeviceSetBypass {
             track: 1.into(),
             device: device.into(),
@@ -667,7 +673,7 @@ proptest! {
         let first = [
             (Command::TransportStart, played),
             (Command::TrackStopNow { track: 1.into() }, 1),
-            (Command::DeviceInsert { track: 1.into(), position, kind }, 1),
+            (Command::DeviceInsert { track: 1.into(), position, kind, chain: None }, 1),
         ];
         let steps: Vec<_> = first.into_iter().chain(steps).collect();
         sounds_the_same_when_cut(&steps, &cuts)?;
@@ -686,6 +692,7 @@ fn a_device_asleep_in_a_tail_sleeps_on_when_it_is_moved() {
                 track: track(),
                 position: 3,
                 kind: DeviceKind::Chorus,
+                chain: None,
             },
             2_007,
         ),
@@ -702,6 +709,7 @@ fn a_device_asleep_in_a_tail_sleeps_on_when_it_is_moved() {
                 track: track(),
                 device: 7.into(),
                 position: 2,
+                chain: None,
             },
             4_000,
         ),
@@ -715,6 +723,7 @@ fn with_added(session: &Session, more: &[Command]) -> Session {
         track: 1.into(),
         position,
         kind,
+        chain: None,
     };
     let mut commands = vec![
         insert(2, DeviceKind::Eq),
@@ -755,6 +764,7 @@ fn the_state_of_the_new_devices_survives_a_plan_switch_by_id() {
             track: 1.into(),
             device: 7.into(),
             position: 2,
+            chain: None,
         }],
     );
     assert_ne!(before.project(), moved.project());
@@ -789,6 +799,7 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
             track: 1.into(),
             position: 2,
             kind,
+            chain: None,
         });
         commands.extend(match kind {
             DeviceKind::Drive => vec![set(2, ParamId::DriveDb, 12.0)],
@@ -1013,6 +1024,7 @@ fn a_late_track_is_the_same_track_38_frames_later_through_every_move_of_the_tran
                 track: 1.into(),
                 position: last,
                 kind: DeviceKind::Saturator,
+                chain: None,
             };
             run(&mut session, &[insert, bypass(last, true)]);
         }
@@ -1071,6 +1083,7 @@ fn a_full_chain_of_equalizers_at_maximum_gain_stays_finite() {
             track: 1.into(),
             position: 2,
             kind: DeviceKind::Eq,
+            chain: None,
         };
         run(&mut session, &[insert]);
         for (param, value) in [
@@ -1112,6 +1125,7 @@ fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
         track: 1.into(),
         position: 6,
         kind: DeviceKind::Saturator,
+        chain: None,
     };
     let dry = edited(&plain, &[insert.clone(), set(6, ParamId::SatMix, 0.0)]);
     let bypassed = edited(&plain, &[insert, bypass(6, true)]);
@@ -1193,7 +1207,7 @@ proptest! {
     ) {
         let mut session = playing();
         for kind in kinds {
-            let insert = Command::DeviceInsert { track: 1.into(), position: 2, kind };
+            let insert = Command::DeviceInsert { track: 1.into(), position: 2, kind, chain: None };
             run(&mut session, &[insert]);
         }
         let (mut engine, mut planner) = (Engine::new(rate), Planner::new(rate));
@@ -1235,6 +1249,7 @@ fn only(kind: DeviceKind, values: &[(ParamId, ParamValue)]) -> Session {
         track: 1.into(),
         position: 2,
         kind,
+        chain: None,
     });
     commands.extend(values.iter().map(|(param, value)| set(2, *param, *value)));
     edited(&playing(), &commands)
@@ -1312,7 +1327,7 @@ proptest! {
         for kind in DeviceKind::ALL.into_iter().filter(|kind| kind.part() == ChainPart::Audio) {
             let mut session = playing();
             let last = session.project().tracks[0].devices.len() + 1;
-            run(&mut session, &[Command::DeviceInsert { track: 1.into(), kind, position: last }]);
+            run(&mut session, &[Command::DeviceInsert { track: 1.into(), kind, position: last, chain: None }]);
             run(&mut session, &anywhere(last, kind, &picks));
             let mut engine = Engine::new(RATE);
             advance(&mut engine, &session, heard);

@@ -897,6 +897,7 @@ fn samples() -> Vec<String> {
             position: None,
             replaces: None,
             expected: Expected::NOTHING,
+            chain: None,
         },
         Request::PresetLoad {
             name: String::new(),
@@ -904,6 +905,7 @@ fn samples() -> Vec<String> {
             position: Some(0),
             replaces: Some(0.into()),
             expected,
+            chain: None,
         },
         Request::PresetRename {
             from: String::new(),

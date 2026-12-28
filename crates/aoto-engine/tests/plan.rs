@@ -539,6 +539,7 @@ fn a_plan_equals_itself_whatever_an_lfo_or_a_line_moves() {
                     track,
                     position,
                     kind,
+                    chain: None,
                 };
                 own.dispatch(&command).is_ok()
             };

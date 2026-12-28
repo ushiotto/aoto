@@ -12,4 +12,16 @@ export const RACK_EXAMPLES: Command[] = [
   { type: "rack_chain_rename", track: 1, rack: 1, chain: { id: 31 }, name: "-6 dB Dry" },
   { type: "rack_chain_set_gain", track: 1, rack: 1, chain: 2, gain_db: -6.5 },
   { type: "rack_chain_set_mute", track: 1, rack: 1, chain: 2, muted: false },
+  // 置く先のチェーン。書かないこと (いまのチェーンのまま) と、外へ出す "none" は、違う行になる。
+  { type: "device_insert", track: 1, position: 4, kind: "eq", chain: { rack: 1, chain: 2 } },
+  { type: "device_insert", track: 1, position: 4, kind: "eq", chain: "none" },
+  { type: "device_move", track: 1, device: 3, position: 4 },
+  { type: "device_move", track: 1, device: 3, position: 4, chain: "none" },
+  {
+    type: "device_move",
+    track: "master",
+    device: { id: 8 },
+    position: 2,
+    chain: { rack: { id: 30 }, chain: { id: 31 } },
+  },
 ];
