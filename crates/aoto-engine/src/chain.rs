@@ -2350,7 +2350,8 @@ impl Chain {
             last.wait = late;
             for slot in &mut self.slots {
                 let twin = last.slots.iter().find(|twin| slot.is_of(twin));
-                if let Some(twin) = twin.filter(|twin| !twin.is_shut()) {
+                // 余韻の途中で休んだものは、もう何も書かない。つなぐと、いまの並びのものを、無音のために起こしてしまう。
+                if let Some(twin) = twin.filter(|twin| !twin.is_shut() && !twin.resting) {
                     slot.unit.join(&twin.unit, late, SWITCH.frames(self.rate));
                 } else if joint == Joint::Reshape && !slot.resting {
                     slot.unit.miss_for(late);
