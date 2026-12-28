@@ -13,6 +13,7 @@ import {
   grippable,
   openChain,
   openRouting,
+  pressAll,
 } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
@@ -129,7 +130,7 @@ for (const shot of SHOTS) {
         for (const arrow of arrows) await page.keyboard.press(arrow);
         await expect(page.locator(".clip.selected")).toBeVisible();
       }
-      for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
+      await pressAll(page, presses);
       if (types !== undefined) await page.keyboard.insertText(types);
       if (sound) {
         await page.getByRole("option", { name: sound.name }).click();

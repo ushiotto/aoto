@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { LANE_ATTRIBUTE } from "../hooks/useChainDrag";
 import { chainRemoveRefusal } from "../logic/rackEdit";
+import type { Lane } from "../logic/presetTrail";
 import { emptyText } from "../logic/racks";
 import type { DeviceId } from "../types";
 import { ChainRowHead } from "./ChainRowHead";
@@ -12,12 +13,14 @@ interface Props extends ComponentProps<typeof ChainRowHead>, Pick<ComponentProps
   dropLast: boolean;
   /** 足したデバイスが、画面に出た。 */
   onAdded: (device: DeviceId) => void;
+  /** このチェーンに足す、プリセットの欄を開く。 */
+  onPresets: (into: Lane) => void;
   /** デバイス 1 つの行。 */
   card: (device: DeviceId) => ReactNode;
 }
 
 /** ラックのチェーン 1 本: 行と、開いていれば、道具と中のデバイス。 */
-export function RackLane({ dropLast, card, grasp, onAdded, ...head }: Props) {
+export function RackLane({ dropLast, card, grasp, onAdded, onPresets, ...head }: Props) {
   const { host, rack, row, open, work, run } = head;
   const { chain } = row;
   return (
@@ -25,7 +28,16 @@ export function RackLane({ dropLast, card, grasp, onAdded, ...head }: Props) {
       <ChainRowHead {...head} />
       {open && (
         <ChainTools row={row} whyKept={chainRemoveRefusal(rack, chain)} work={work} run={run} grasp={grasp}>
-          <EffectAdd host={host} chain={chain} label={row.label} run={run} onAdded={onAdded} />
+          <EffectAdd
+            host={host}
+            chain={chain}
+            label={row.label}
+            run={run}
+            onAdded={onAdded}
+            onPresets={() => {
+              onPresets({ rack: rack.id, chain: chain.id });
+            }}
+          />
         </ChainTools>
       )}
       {open && chain.devices.length === 0 && <p className="device-note">{emptyText(chain)}</p>}

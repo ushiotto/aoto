@@ -11,10 +11,15 @@ interface Props {
   label: string;
   run: (action: Action) => void;
   onAdded: (device: DeviceId) => void;
+  /** このチェーンに足す、プリセットの欄を開く。 */
+  onPresets: () => void;
 }
 
-/** ラックのチェーンのうしろに、エフェクトを足す欄。 */
-export function EffectAdd({ host, chain, label, run, onAdded }: Props) {
+/** 一覧のうち、エフェクトの種類ではないもの。 */
+const PRESETS = "presets";
+
+/** ラックのチェーンのうしろに、エフェクトを足す欄。種類を選ぶか、いちばん下の「プリセット…」から、プリセットの欄を開く。 */
+export function EffectAdd({ host, chain, label, run, onAdded, onPresets }: Props) {
   return (
     <select
       className="effect-add"
@@ -22,6 +27,10 @@ export function EffectAdd({ host, chain, label, run, onAdded }: Props) {
       title="このチェーンのうしろに、エフェクトを足す"
       value=""
       onChange={(e) => {
+        if (e.target.value === PRESETS) {
+          onPresets();
+          return;
+        }
         const kind = EFFECT_KINDS.find((candidate) => candidate === e.target.value);
         if (kind === undefined) return;
         const before = host.devices.map(({ id }) => id);
@@ -40,6 +49,7 @@ export function EffectAdd({ host, chain, label, run, onAdded }: Props) {
           {KIND_NAMES[kind]}
         </option>
       ))}
+      <option value={PRESETS}>プリセット…</option>
     </select>
   );
 }

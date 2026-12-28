@@ -38,6 +38,7 @@ export function PresetPicker({ view, browsing, presets, close }: Props) {
       {refused !== null && <p className="dim">{refused}</p>}
       <PresetTop
         title={title}
+        saves={aim.into === undefined}
         steps={steps}
         ready={presets.list !== null && refused === null}
         typed={typed}
