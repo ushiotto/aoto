@@ -24,6 +24,7 @@ mod note_devices;
 mod overrides;
 mod parameters;
 mod project;
+mod racks;
 mod routing;
 mod runtime;
 mod session;
@@ -64,8 +65,8 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef, Ref,
-    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
+    RackChainId, RackId, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
@@ -91,6 +92,10 @@ pub use project::{
     BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
     Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
     MAX_TRACKS, MIN_BPM,
+};
+pub use racks::{
+    check_racks, Rack, RackChain, RackError, MAX_CHAINS_PER_RACK, MAX_CHAIN_NAME_BYTES,
+    MAX_RACKS_PER_HOST,
 };
 pub use routing::{
     Heard, RefusedAdd, RefusedKeys, RefusedRoutes, RefusedTargets, RoutingError, TrackRole,
