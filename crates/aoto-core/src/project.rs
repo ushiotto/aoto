@@ -2401,8 +2401,7 @@ impl Project {
                 length,
             } => {
                 let (own, clip) = self.slot_clip(*track, *scene)?;
-                let length = length.map(Beats::from_f64).transpose();
-                let length = length.map_err(|e| CommandError::InvalidValue(e.to_string()))?;
+                let length = length.map(beats_in_the_song).transpose()?;
                 Self::arrange_add(own, clip, (self.beats_of(*start)?, length), ids)
             }
             Command::ArrangeRemove { track, placement } => self.arrange_remove(*track, *placement),
@@ -2426,6 +2425,29 @@ impl Project {
                 placement,
                 at,
             } => self.arrange_split((*track, *placement), self.beats_of(*at)?, ids),
+            Command::ArrangeDuplicate {
+                track,
+                placement,
+                at,
+            } => {
+                let at = at.map(|at| self.beats_of(at)).transpose()?;
+                self.arrange_duplicate((*track, *placement), at, ids)
+            }
+            Command::ArrangeOffset {
+                track,
+                placement,
+                beats,
+            } => self.arrange_offset(*track, *placement, beats_in_the_song(*beats)?),
+            Command::ArrangeScene {
+                scene,
+                start,
+                length,
+                rests,
+            } => {
+                let scene = self.scene_index(*scene)?;
+                let length = length.map(beats_in_the_song).transpose()?;
+                self.arrange_scene(scene, (self.beats_of(*start)?, length), *rests, ids)
+            }
             Command::LfoAdd { track, shape, rate } => {
                 let own = self.track(*track)?;
                 let found = own.lfos.len() + 1;
@@ -2942,6 +2964,11 @@ pub(crate) fn check_note(note: &Note, clip_beats: f64) -> Result<(), CommandErro
     check_velocity(note.velocity)?;
     check_start(note.start, clip_beats)?;
     check_length(note.length)
+}
+
+/// 曲の長さと `offset` に書かれた拍を、時計の tick に直す。
+fn beats_in_the_song(beats: f64) -> Result<Beats, CommandError> {
+    Beats::from_f64(beats).map_err(|error| CommandError::InvalidValue(error.to_string()))
 }
 
 /// クリップ 1 つ (長さ、ノートの数、ノートの値、音の区間と値) が、コマンドの範囲に収まっているか。

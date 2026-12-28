@@ -109,7 +109,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "mapping_set_range":
     case "mapping_remove":
       return mappingThere(command, between);
-    // 何も指さない操作。asset_* と arrange_add の Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* と arrange_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
@@ -138,6 +138,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "asset_remove":
     case "asset_replace":
     case "arrange_add":
+    case "arrange_scene":
       return true;
     default:
       // 書いていない種類があると、ここで型が通らない。

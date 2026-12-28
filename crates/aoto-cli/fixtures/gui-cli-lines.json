@@ -2745,6 +2745,82 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "arrange_duplicate",
+        "track": 1,
+        "placement": 2,
+        "at": null
+      }
+    },
+    "line": "aoto --live arrange-duplicate 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_duplicate",
+        "track": {
+          "id": 7
+        },
+        "placement": {
+          "clip": 40
+        },
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live arrange-duplicate --at=9:1:0 id:7 clip:40"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_offset",
+        "track": 1,
+        "placement": 2,
+        "beats": 1.5
+      }
+    },
+    "line": "aoto --live arrange-offset 1 2 1.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_scene",
+        "scene": 1,
+        "start": 0,
+        "length": null,
+        "rests": false
+      }
+    },
+    "line": "aoto --live arrange-scene 1 0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_scene",
+        "scene": {
+          "id": 9
+        },
+        "start": {
+          "bar": 5,
+          "beat": 1,
+          "tick": 0
+        },
+        "length": 6.5,
+        "rests": true
+      }
+    },
+    "line": "aoto --live arrange-scene --length=6.5 --rests id:9 5:1:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -5342,6 +5418,92 @@
       "expected_revision": 12
     },
     "line": "aoto --live arrange-split 1 2 12 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_duplicate",
+        "track": 1,
+        "placement": 2,
+        "at": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-duplicate 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_duplicate",
+        "track": {
+          "id": 7
+        },
+        "placement": {
+          "clip": 40
+        },
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-duplicate --at=9:1:0 id:7 clip:40 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_offset",
+        "track": 1,
+        "placement": 2,
+        "beats": 1.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-offset 1 2 1.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_scene",
+        "scene": 1,
+        "start": 0,
+        "length": null,
+        "rests": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-scene 1 0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_scene",
+        "scene": {
+          "id": 9
+        },
+        "start": {
+          "bar": 5,
+          "beat": 1,
+          "tick": 0
+        },
+        "length": 6.5,
+        "rests": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-scene --length=6.5 --rests id:9 5:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

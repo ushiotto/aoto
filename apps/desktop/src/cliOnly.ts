@@ -28,6 +28,9 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_move: ARRANGEMENT,
   arrange_trim: ARRANGEMENT,
   arrange_split: ARRANGEMENT,
+  arrange_duplicate: ARRANGEMENT,
+  arrange_offset: ARRANGEMENT,
+  arrange_scene: ARRANGEMENT,
 };
 
 /**
