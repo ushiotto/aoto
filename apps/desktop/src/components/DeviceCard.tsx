@@ -6,6 +6,7 @@ import { keyOwner } from "../logic/keyFocus";
 import { homeOf, takesRack } from "../logic/racks";
 import { DeviceBody } from "./DeviceBody";
 import { DeviceHead } from "./DeviceHead";
+import { GroupButton } from "./GroupButton";
 
 interface Props extends Omit<ComponentProps<typeof DeviceBody>, "prefix"> {
   /** 表示する番号 (1 始まり。CLI の `device` と同じ)。対象を指すのには使わない (ID で指す)。 */
@@ -47,7 +48,9 @@ export function DeviceCard(props: Props) {
         onOpen={onOpen}
         onPresets={onPresets}
         removal={removal}
-      />
+      >
+        <GroupButton host={host} device={device} run={run} removal={removal} />
+      </DeviceHead>
       {readings}
       {open && <DeviceBody {...props} prefix={prefix} />}
     </li>

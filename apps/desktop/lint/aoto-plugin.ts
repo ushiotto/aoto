@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
+import { noHandTable } from "./handTable.ts";
 import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
 import { noRawDrag } from "./rawDrag.ts";
@@ -164,6 +165,7 @@ export default definePlugin({
 
     "no-position-identity": noPositionIdentity,
     "no-key-listener": noKeyListener,
+    "no-hand-table": noHandTable(bindingTypes),
     "no-raw-drag": noRawDrag,
     "no-raw-input": noRawInput,
     "button-needs-operation": buttonNeedsOperation,

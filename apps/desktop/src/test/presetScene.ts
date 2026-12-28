@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import * as api from "../api";
 import type { Device, Job, PresetEntry, PresetMisfit, PresetReport, Refusal, Request, View } from "../types";
 import { answering, renderApp, serve } from "./appHarness";
-import { app, type Answering } from "./appRole";
+import { app, forWindow, type Answering } from "./appRole";
 import { CHAIN, chainApp, settled } from "./chainHarness";
 import { bus, project, track, view } from "./fixtures";
 import { present } from "./present";
@@ -239,7 +239,7 @@ export function listSlowly(job: Job) {
   const original = present(vi.mocked(api.execute).getMockImplementation());
   vi.mocked(api.execute).mockImplementation((request) =>
     request.op === "preset_list"
-      ? Promise.resolve({ ok: true, view: { ...app.current, started: job.id, job } })
+      ? Promise.resolve({ ok: true, view: forWindow({ ...app.current, started: job.id, job }) })
       : original(request),
   );
 }

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useState } from "react";
 import { execute, readClip } from "../api";
+import { createArrival, type Arrival } from "../logic/arrival";
 import type { Courier } from "../logic/courier";
 import { createEditor, type Editor } from "../logic/editor";
 import { EMPTY_HAND, type Hand } from "../logic/hand";
-import { createOpenClip, type OpenClip } from "../logic/openClip";
 import { createOutbox, type Outbox } from "../logic/outbox";
 import type { SessionEvent, Slot } from "../logic/session";
 import type { Request, View } from "../types";
@@ -14,7 +14,9 @@ interface Desk {
   after: Courier["after"];
   /** アプリに依頼する。答えには、開いているクリップの中身が、手元にあれば付いている。 */
   execute: Courier["execute"];
-  openClip: OpenClip;
+  openClip: Arrival["openClip"];
+  /** アプリから届いた表示に、曲の並びと、開いているクリップの中身を入れる。届いたものは、どれもここを通る。 */
+  arrived: Arrival["seen"];
   outbox: Outbox;
   editor: Editor;
   hand: Hand;
@@ -28,8 +30,9 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
   const after = useAfter();
   const [hand, setHand] = useState(EMPTY_HAND);
   const [desk] = useState(() => {
-    const opened = createOpenClip({
-      read: readClip,
+    const arrival = createArrival({
+      execute,
+      readClip,
       after,
       opened: (view) => {
         editor.opened(view);
@@ -39,22 +42,19 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
         emit({ kind: "unopened", why });
       },
     });
-    const ask: Courier["execute"] = async (request) => {
-      const outcome = await execute(request);
-      return outcome.ok ? { ok: true, view: opened.seen(outcome.view) } : outcome;
-    };
+    const { execute: ask, seen: arrived, openClip } = arrival;
     const waiting = (request: Request) => {
       emit({ kind: "waiting", request });
     };
-    const outbox = createOutbox({ execute: ask, withClip: opened.forSending, after, waiting });
+    const outbox = createOutbox({ execute: ask, withClip: openClip.forSending, after, waiting });
     const editor = createEditor({ outbox, after, now: Date.now, changed: setHand });
-    return { execute: ask, openClip: opened, outbox, editor };
+    return { execute: ask, openClip, arrived, outbox, editor };
   });
   return { ...desk, after, hand };
 }
 
 /** 選んでいるスロットのクリップを、`owner` に開かせる。手元に中身があれば、描く前に入る (欄が空になる瞬間を見せない)。 */
-export function useOpenClip(owner: OpenClip, view: View | null, selected: Slot | null): void {
+export function useOpenClip(owner: Arrival["openClip"], view: View | null, selected: Slot | null): void {
   useLayoutEffect(() => {
     owner.want(view, selected);
   }, [owner, view, selected]);

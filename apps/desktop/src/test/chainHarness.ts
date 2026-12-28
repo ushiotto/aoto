@@ -6,6 +6,7 @@ import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarn
 import { tick } from "./closeHarness";
 import { chordDevice, eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
+import { applyRack, isRackCommand } from "./rackRole";
 
 /** 音源、歪み、クラッシャー、フィルター、音量、EQ (1006)、サチュレーター (1007)。 */
 export const CHAIN: readonly Device[] = [...track().devices, eqDevice(), saturatorDevice()];
@@ -38,6 +39,11 @@ const idOf = (target: unknown): number =>
   typeof target === "object" && target !== null && "id" in target && typeof target.id === "number" ? target.id : -1;
 
 function apply(current: Project, command: Command): Project {
+  if (isRackCommand(command)) {
+    if (command.track === "master") return { ...current, master: applyRack(current.master, command) };
+    const on = idOf(command.track);
+    return { ...current, tracks: current.tracks.map((one) => (one.id === on ? applyRack(one, command) : one)) };
+  }
   if (!("device" in command) && command.type !== "device_insert") return current;
   const at = "device" in command ? idOf(command.device) : -1;
   const change = (devices: Device[]): Device[] => {

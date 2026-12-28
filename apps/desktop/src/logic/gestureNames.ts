@@ -1,0 +1,26 @@
+// ジェスチャーの合言葉 (src/logic/gesture.ts) の中での、クリップ・線・LFO の名前。
+import type { SentCommand } from "./action";
+
+/** スロットのクリップの、合言葉での名前。画面は、いつもクリップを ID で指す。 */
+export const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>["scene"]) =>
+  "clip" in scene ? scene.clip : `scene-${scene.id}`;
+
+/** 線か LFO の先の、合言葉での名前。 */
+function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_set_depth" }>["target"]): string {
+  if (target.type === "device_param") return `${target.device.id}:${target.param}`;
+  return target.type === "send_level" ? `s${target.to.id}` : target.param;
+}
+
+/**
+ * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
+ * まとめるのは、同じクリップの同じ先が続いたときだけ。
+ */
+export function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
+  const point = command.type === "envelope_move_point" ? command.point : "";
+  const clip = command.target.type === "device_param" ? "" : `${clipName(command.scene)}:`;
+  return `line:${clip}${targetName(command.target)}:${point}`;
+}
+
+/** LFO の値の、合言葉での名前。LFO の ID は文書の中で 1 つなので、トラックは書かない。 */
+export const lfoName = (command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>) =>
+  `lfo:${command.lfo.id}${command.type === "lfo_set_phase" ? "" : `:${targetName(command.target)}`}`;

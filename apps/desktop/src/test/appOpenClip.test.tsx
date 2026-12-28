@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
-import type { Outcome } from "../logic/refusal";
+import type { SentOutcome } from "../logic/refusal";
 import { external } from "./appHarness";
 import { clipBy } from "./appRole";
 import { settled } from "./chainHarness";
@@ -96,7 +96,7 @@ test("choosing the same clip again reads nothing", async () => {
 });
 
 test("an answer for a clip that is not open any more is not shown", async () => {
-  const held: ((outcome: Outcome) => void)[] = [];
+  const held: ((outcome: SentOutcome) => void)[] = [];
   vi.mocked(api.readClip).mockImplementationOnce(
     () =>
       new Promise((resolve) => {

@@ -153,7 +153,9 @@ test("src/types.ts only re-exports the generated types", () => {
   ).toEqual([
     'export type * from "./bindings/index";',
     // 画面で「プロジェクト」と言えば、クリップが要約のもの。
-    'export type { ProjectSummary as Project, TrackSummary as Track } from "./bindings/index";',
+    // どちらも、生成された型の、曲の並びのところだけを「まだ持っていない」と書けるようにしたもの。
+    'export type { DrawnProject as Project, DrawnTrack as Track, DrawnView as View } from "./logic/songContent";',
+    'export type { View as SentView } from "./bindings/index";',
     'export type { Project as WholeProject, Track as WholeTrack } from "./bindings/index";',
   ]);
 });
@@ -161,13 +163,14 @@ test("src/types.ts only re-exports the generated types", () => {
 test("src/parameters.ts only re-exports the generated parameter table", () => {
   expect(
     parametersEntry,
-    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
+    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
   ).toEqual([
     'export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";',
     'export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";',
     'export { CHOICES, CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
     'export { OUTLINE_LIMIT } from "./bindings/OUTLINE_LIMIT";',
     'export { QUANTIZE_GRIDS } from "./bindings/QUANTIZE_GRIDS";',
+    'export { RACK_LIMITS } from "./bindings/RACK_LIMITS";',
     'export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";',
     'export { SCALES } from "./bindings/SCALES";',
     'export { WARP_JOIN } from "./bindings/WARP_JOIN";',

@@ -179,6 +179,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
+| Rust の型 (列挙やその項目) を引く数の表は、画面に手で書かず、Rust から生成する。画面だけの数なら、理由を書く | lint `aoto/no-hand-table` (`apps/desktop/lint/handTable.ts`)、生成した表は `check.sh types` | 2 |
 | 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
 | 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
@@ -188,6 +189,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面のドラッグは、どれも、離したときだけ確定する。窓がうしろに回った・ポインターを失った・Escape・ダイアログの終わり方は、掴むフック 1 つが受け持つ | lint `aoto/no-raw-drag` (`src/hooks/usePointerHold.ts` のほかで、ポインターの動きを聞くと落ちる)、フックの引数 (`HoldEvents` の `lost` と `cancel` を書かないと型が通らない)、`src/test/noteHold.test.tsx`、`appHeld.test.tsx`、`appChain.test.tsx` | 2 |
 | 並びの中のもの (マーカー、点、ノート) と LFO のつまみのドラッグは、離してから答えが来るまで、離した姿を描く。描いたものが、押せるもの | `src/test/lineWalk.test.tsx` (でたらめな操作の列)、`appMarkerLetGo.test.tsx`、`appPointLetGo.test.tsx`、`appNoteLetGo.test.tsx`、`appLfoLetGo.test.tsx`、`src/test/structure.test.ts` (新しいドラッグは `useLineDrag.ts` を通る。まだのものの一覧は、減らすだけ) | 3 |
 | クリップのドラッグが送るのは、離す直前に印と読み上げで見せていたことだけ。5 px 動く前の押しもやめられ、やめた押しは起動しない | `src/test/appClipStill.test.tsx`、`src/logic/clipMoves.test.ts` | 3 |
+| トラックの曲の並びは、変わったときにだけ画面へ渡る。1 つの文書の 1 つのトラックで、同じ番号は、いつも同じ並び。CLI への答えは、渡したことにならない | `aoto-harness/tests/songs_sent.rs` (答えの大きさ、変わったトラックだけ、別の文書、なくなる・入れ替わる知らせのランダムな並び)、`aoto-desktop` の `the_window_is_given_a_song_once_and_the_command_line_does_not_count` | 3 |
+| 画面は、持っていない曲の並びを、空とも、別の番号の並びとも取り違えない。読み直すのは 1 度に 1 つで、読めないときは間を延ばす | 型 (届いたままの `SentView` は `View` に入らない。持っていない並びは `null`)、`src/logic/heldSongs.test.ts` (ランダムな並びを含む)、`src/test/appSongs.test.tsx` | 1 / 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
@@ -534,6 +537,7 @@ aoto --live render out.wav                        # 起動中のアプリで、�
 ## 画面を確かめる
 
 アプリを起動しなくても、画面は画像で見られる。レビューでは差分より先に画像を見る。
+画面が何かを覚えておく変更では、「Undo か CLI で、これが古くならないか」を必ず問う (覚えておかずに、いまのプロジェクトから求められるなら、そうする)。
 
 ```sh
 scripts/check.sh visual        # 画像を作り、検査する。画像は apps/desktop/visual/out/<窓の大きさ>/<状態>.png
