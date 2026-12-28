@@ -131,9 +131,13 @@ pub enum PresetError {
     Rack(#[from] RackError),
 }
 
-/// [`check_plan`] の理由。ファイルに ID はないので、ID の印を外して、番号として見せる。
+/// [`check_plan`] の理由。ファイルに ID はないので、ID の印を外して、番号として見せる (理由は、名前を引かない)。
 fn counted(error: &RackError) -> String {
-    error.to_string().replace("id:", "")
+    let text = error.to_string().replace("id:", "");
+    if matches!(error, RackError::Gain { .. } | RackError::LongName { .. }) {
+        return format!("{text} (chains are counted across all racks)");
+    }
+    text
 }
 
 fn broken(problem: impl Into<String>) -> PresetError {
