@@ -623,8 +623,24 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
 #[test]
 fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     let mut s = Session::demo();
-    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
-        .expect("launch");
+    // 鳴りっぱなしの音: 曲の休みに当たって黙ったのと、操作で音が消えたのを、取り違えない。
+    let length = s.project().tracks[0].clips[2]
+        .as_ref()
+        .expect("clip")
+        .length_beats;
+    for command in [
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 3.into(),
+            pitch: 40,
+            start: 0.0,
+            length,
+            velocity: 100,
+        },
+        Command::SceneLaunch { scene: 3.into() },
+    ] {
+        s.dispatch(&command).expect("launch");
+    }
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut planner = Planner::new(48_000);
@@ -658,6 +674,15 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     for round in 0..20u8 {
         let level = f32::from(round) / 20.0;
         let cycle = [
+            insert(DeviceKind::Chorus),
+            set(2, ParamId::ChorusVoices, f32::from(round % 4 + 1).into()),
+            set(2, ParamId::ChorusDepthMs, (level * 10.0).into()),
+            bypass(2, true),
+            bypass(2, false),
+            shift(2, 3),
+            remove(3),
+            Command::Undo,
+            remove(3),
             insert(DeviceKind::Delay),
             insert(DeviceKind::Reverb),
             set(2, ParamId::ReverbSize, level.into()),
@@ -917,6 +942,7 @@ fn keyed_compressors_cost_the_callback_no_allocation_and_no_free() {
             device,
             source: Some(1.into()),
         },
+        master(DeviceKind::Chorus),
         master(DeviceKind::Reverb),
         Command::DeviceMove {
             track,

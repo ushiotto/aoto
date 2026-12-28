@@ -43,8 +43,11 @@ fn changing_the_shape_while_it_sounds_costs_no_allocation_and_no_free() {
     let edits = [
         insert(3, DeviceKind::Reverb),
         insert(3, DeviceKind::Delay),
+        insert(3, DeviceKind::Chorus),
         remove(3),
         remove(3),
+        remove(3),
+        Command::Undo,
         Command::Undo,
         Command::Undo,
         Command::TrackStop { track: 1.into() },

@@ -15,6 +15,7 @@ export const LATENCY_FRAMES: { readonly [kind in DeviceKind]: { readonly frames:
   saturator: { frames: 38, ms: 0 },
   delay: { frames: 0, ms: 0 },
   reverb: { frames: 0, ms: 0 },
+  chorus: { frames: 0, ms: 0 },
   compressor: { frames: 0, ms: 1.5 },
   limiter: { frames: 0, ms: 1.5 },
   scale: { frames: 0, ms: 0 },
