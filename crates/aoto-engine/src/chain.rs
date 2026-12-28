@@ -2399,9 +2399,8 @@ impl Chain {
             let moves = around.drive.is_some() || self.ceiling_moves();
             let piece = if moves { 1 } else { PIECE };
             let full = self.is_full();
-            // 置き場が空くのを待っている、最後の並びは、ほかがつなぎ終えるまで、何も変わらない。
-            let sounding = self.layers.iter().rev().filter(|layer| layer.sounds());
-            let left = sounding.skip(full.into()).map(Layer::left).min();
+            let sounding = self.layers.iter().filter(|layer| layer.sounds());
+            let left = sounding.map(Layer::left).min();
             let left = left.and_then(|left| usize::try_from(left).ok());
             let rest = buf.get_mut(done..).unwrap_or_default();
             let run = left.unwrap_or(0).min(piece).min(rest.len());
