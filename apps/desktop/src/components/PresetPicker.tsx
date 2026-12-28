@@ -21,7 +21,7 @@ interface Props {
  * 当てられないものは、理由と一緒に、うしろに並ぶ。
  */
 export function PresetPicker({ view, browsing, presets, close }: Props) {
-  const { aim, place, title, refused } = browsing;
+  const { aim, place, title } = browsing;
   const [typed, setTyped] = useState("");
   const steps = usePresetSteps(view, aim, presets);
   const target = useKeyTarget({ cancel: close });
@@ -35,12 +35,11 @@ export function PresetPicker({ view, browsing, presets, close }: Props) {
           ×
         </OpButton>
       </div>
-      {refused !== null && <p className="dim">{refused}</p>}
       <PresetTop
         title={title}
         saves={aim.into === undefined}
         steps={steps}
-        ready={presets.list !== null && refused === null}
+        ready={presets.list !== null}
         typed={typed}
         type={setTyped}
       />
@@ -48,7 +47,7 @@ export function PresetPicker({ view, browsing, presets, close }: Props) {
         presets={presets}
         at={newsPlace(view.document, aim)}
         typed={typed}
-        place={{ ...place, refused }}
+        place={place}
         steps={steps}
         load={(name) => {
           presets.load(view, name, aim);

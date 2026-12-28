@@ -13,8 +13,6 @@ import { laneRow } from "./racks";
 export interface Place {
   host: ChainHost["role"];
   part: (typeof CHAIN_PARTS)[keyof typeof CHAIN_PARTS] | null;
-  /** どのプリセットも当てられないわけ (ラックのあるチェーンの全体)。 */
-  refused?: string | null;
 }
 
 export function placeOf(host: ChainHost, { device, into }: Omit<PresetAim, "host">): Place {
@@ -32,10 +30,7 @@ export function titleOf(host: ChainHost, { device: asked, into }: PresetAim, dev
 }
 
 /** `entry` を `place` に当てられない理由。当てられるなら null。 */
-function whyNotAt(
-  { state, problem = "", misfits = [] }: PresetEntry,
-  { host, part, refused = null }: Place,
-): string | null {
+function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, part }: Place): string | null {
   switch (state) {
     case "newer":
       return `aoto を更新すると使えます: ${problem}`;
@@ -48,7 +43,6 @@ function whyNotAt(
     case "sound_unreadable":
       return `音のファイルを調べられないので、当てられません: ${problem}`;
     case "ready": {
-      if (refused !== null) return refused;
       const misfit =
         misfits.find(({ hosts }) => hosts.includes(host)) ??
         (part === null ? undefined : misfits.find(({ parts }) => parts.includes(part)));
@@ -80,11 +74,12 @@ export interface PresetRow {
 /** 行の高さ (px)。当てられない行は、理由のぶんだけ高い。 */
 const HEIGHTS = { fits: 38, refused: 82 } as const;
 
-/** 何が入っているか。読めないものは、分からない。 */
-export function contentsOf({ chain, devices, sound }: PresetEntry): string {
+/** 何が入っているか。読めないものは、分からない。ラックは、チェーンのプリセットにだけ入る。 */
+export function contentsOf({ chain, devices, racks, sound }: PresetEntry): string {
   if (devices.length === 0) return chain ? "チェーン · デバイスなし" : "";
   const names = devices.map((kind) => KIND_NAMES[kind]).join(", ");
-  return [chain ? "チェーン" : "デバイス", names, ...(sound === undefined ? [] : [sound])].join(" · ");
+  const parts = [chain ? "チェーン" : "デバイス", racks === undefined ? "" : `ラック ${racks}`, names, sound ?? ""];
+  return parts.filter((part) => part !== "").join(" · ");
 }
 
 function rowOf(entry: PresetEntry, place: Place): PresetRow {
