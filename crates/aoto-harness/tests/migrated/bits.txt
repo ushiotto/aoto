@@ -62,6 +62,7 @@ macos-x86_64 audio_loops ada8e4ffe4e54980
 macos-x86_64 audio_warped 9d44328dd9b79081
 macos-x86_64 demo_compressor_limiter b66b91eb3d8724d1
 macos-x86_64 demo_delay_reverb 7ef01e8d3eebc7f9
+macos-x86_64 demo_chorus 0bf2b68930b734db
 macos-x86_64 demo_drop 7a584cd065f89911
 macos-x86_64 demo_envelopes 1923c7bc18d9034a
 macos-x86_64 demo_eq_saturator c40bc013fcffc31d
