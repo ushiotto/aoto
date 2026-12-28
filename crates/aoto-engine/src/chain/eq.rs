@@ -66,6 +66,25 @@ impl Shape {
         matches!(self, Self::LowShelf | Self::Bell | Self::HighShelf)
     }
 
+    /// 値の数: 入切、周波数、(あれば) ゲイン、Q。
+    const fn count(self) -> usize {
+        if self.has_gain() {
+            4
+        } else {
+            3
+        }
+    }
+
+    /// `first` 番めから並ぶ、このバンドの値。
+    fn knobs(self, first: usize, now: impl Fn(usize) -> f64) -> Knobs {
+        Knobs {
+            level: now(first),
+            hz: now(first + 1),
+            db: if self.has_gain() { now(first + 2) } else { 0.0 },
+            q: now(first + self.count() - 1),
+        }
+    }
+
     /// 伝達関数の大きさ。`w` は、中心周波数を 1 としたアナログの周波数、`a` は `10^(dB / 40)`。
     ///
     /// | 形 | `H(s)` |
@@ -112,9 +131,8 @@ impl Coefficients {
         m2: 0.0,
     };
 
-    fn new(shape: Shape, hz: f64, db: f64, q: f64, rate: f64) -> Self {
-        let a = 10f64.powf(db / 40.0);
-        let g = warp(hz, rate);
+    /// `g` は中心周波数の [`warp`]、`a` は `10^(dB / 40)`。
+    fn new(shape: Shape, g: f64, a: f64, q: f64) -> Self {
         let (g, k, [m0, m1, m2]) = match shape {
             Shape::LowCut => (g, 1.0 / q, [1.0, -1.0 / q, -1.0]),
             Shape::HighCut => (g, 1.0 / q, [0.0, 0.0, 1.0]),
@@ -165,9 +183,40 @@ struct Knobs {
     q: f64,
 }
 
+/// 値から 1 度だけ計算して、値が変わるまで使い回すもの。
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    from: f64,
+    made: f64,
+}
+
+impl Kept {
+    /// まだ何からも計算していない (NaN は、どの値とも等しくない)。
+    const NONE: Self = Self {
+        from: f64::NAN,
+        made: 0.0,
+    };
+
+    #[expect(
+        clippy::float_cmp,
+        reason = "同じ値から計算し直さないためなので、ちょうど同じかを見る"
+    )]
+    fn of(&mut self, from: f64, make: impl FnOnce() -> f64) -> f64 {
+        if self.from != from {
+            *self = Self { from, made: make() };
+        }
+        self.made
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Band {
     shape: Shape,
+    /// 周波数の [`warp`] と、ゲインの `10^(dB / 40)`: 係数の計算の、大半を占める。レートは、エンジンを作ってから変わらない。
+    warped: Kept,
+    gained: Kept,
+    /// 最後に音を通したとき、音を変えなかった。積分器は、どの係数にとっても効き始めるときの状態 ([`Self::run`])。
+    rested: bool,
     /// `coefficients` を作った値。
     knobs: Knobs,
     coefficients: Coefficients,
@@ -181,6 +230,9 @@ impl Band {
     const fn new(shape: Shape) -> Self {
         Self {
             shape,
+            warped: Kept::NONE,
+            gained: Kept::NONE,
+            rested: false,
             knobs: Knobs {
                 level: 0.0,
                 hz: 0.0,
@@ -196,12 +248,19 @@ impl Band {
 
     /// 値を `knobs` にする。変わらなければ、係数を作り直さない。
     fn tune(&mut self, knobs: Knobs, rate: f64) {
-        if knobs != self.knobs {
-            self.knobs = knobs;
-            let next = Coefficients::new(self.shape, knobs.hz, knobs.db, knobs.q, rate);
-            self.rescale(&next);
-            self.coefficients = next;
+        if knobs == self.knobs {
+            return;
         }
+        self.knobs = knobs;
+        if self.rested && self.is_flat() {
+            // 効き始めるまで、係数は使わない。`rescale` しても、積分器は `-0.0` が `0.0` になるだけで、音には出ない。
+            return;
+        }
+        let g = self.warped.of(knobs.hz, || warp(knobs.hz, rate));
+        let a = self.gained.of(knobs.db, || 10f64.powf(knobs.db / 40.0));
+        let next = Coefficients::new(self.shape, g, a, knobs.q);
+        self.rescale(&next);
+        self.coefficients = next;
     }
 
     /// 係数が `next` になる前に、出力に効く重みが増えるぶんだけ、積分器の中身を縮める (増やすことはない)。
@@ -264,16 +323,22 @@ impl Band {
         };
     }
 
+    /// 音を変えないまま、`last` で終わる音を通した。積分器は、効き始めるときの状態にしておく。
+    fn rest(&mut self, last: Frame) {
+        self.last = last;
+        self.ic1 = [0.0; 2];
+        self.ic2 = self.floor();
+        self.rested = true;
+    }
+
+    /// 値の変わらない、続いたフレームを通す。
     fn run(&mut self, buf: &mut [Frame]) {
-        if let Some(last) = buf.last() {
-            self.last = *last;
-        }
+        let last = buf.last().map_or(self.last, |last| *last);
         if self.is_flat() {
-            // 効き始めるときの状態にしておく。
-            self.ic1 = [0.0; 2];
-            self.ic2 = self.floor();
+            self.rest(last);
             return;
         }
+        (self.last, self.rested) = (last, false);
         let (c, level) = (self.coefficients, self.knobs.level);
         let ([mut left_1, mut right_1], [mut left_2, mut right_2]) = (self.ic1, self.ic2);
         for [left, right] in buf {
@@ -282,6 +347,24 @@ impl Band {
         }
         self.ic1 = [left_1, right_1];
         self.ic2 = [left_2, right_2];
+    }
+
+    /// 1 フレームだけの [`Self::run`]。値が毎フレーム動くときのもので、係数も状態も写さない。音を変えないバンドの状態は、`shown` の
+    /// ときだけ残す: 次に値が替わるか、呼ぶ側が通し終える前のフレーム。
+    #[inline]
+    fn pass(&mut self, frame: &mut Frame, shown: bool) {
+        if self.is_flat() {
+            if shown {
+                self.rest(*frame);
+            }
+            return;
+        }
+        (self.last, self.rested) = (*frame, false);
+        let (c, level) = (&self.coefficients, self.knobs.level);
+        let [left, right] = frame;
+        let ([left_1, right_1], [left_2, right_2]) = (&mut self.ic1, &mut self.ic2);
+        Self::tick(c, level, left, left_1, left_2);
+        Self::tick(c, level, right, right_1, right_2);
     }
 }
 
@@ -300,24 +383,45 @@ impl Eq {
 
     /// いまの値 ([`EqSettings`] の項目の順) から係数を作る。値の変わらないバンドは作り直さない。
     pub(super) fn tune(&mut self, values: &[Smoothed], rate: f64) {
-        let mut values = values.iter().map(Smoothed::current);
-        let mut next = || values.next().unwrap_or(0.0);
+        let mut first = 0;
         for band in &mut self.bands {
-            let (level, hz) = (next(), next());
-            let db = if band.shape.has_gain() { next() } else { 0.0 };
-            let knobs = Knobs {
-                level,
-                hz,
-                db,
-                q: next(),
-            };
-            band.tune(knobs, rate);
+            let now = |index| values.get(index).map_or(0.0, Smoothed::current);
+            band.tune(band.shape.knobs(first, now), rate);
+            first += band.shape.count();
         }
     }
 
+    /// 値の動かないあいだは、バンドごとに終わりまで通す: 音を変えないバンド (多くは、これ) を、1 度で済ませられる。
     pub(super) fn run(&mut self, buf: &mut [Frame]) {
         for band in &mut self.bands {
             band.run(buf);
+        }
+    }
+
+    /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
+    /// (番号は [`Self::tune`] と同じ並び)。フレームごとに [`Self::tune`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
+    ///
+    /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
+    /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
+    pub(super) fn sweep(
+        &mut self,
+        buf: &mut [Frame],
+        moved: u32,
+        now: impl Fn(usize, usize) -> f64,
+        rate: f64,
+    ) {
+        let last = buf.len().wrapping_sub(1);
+        for (index, frame) in buf.iter_mut().enumerate() {
+            let turned = moved >> index & 1 == 1;
+            let shown = index == last || moved >> index >> 1 & 1 == 1;
+            let mut first = 0;
+            for band in &mut self.bands {
+                if turned {
+                    band.tune(band.shape.knobs(first, |value| now(value, index)), rate);
+                }
+                band.pass(frame, shown);
+                first += band.shape.count();
+            }
         }
     }
 
@@ -841,7 +945,7 @@ mod tests {
             rate in prop_oneof![prop::sample::select(&RATES[..]), 8_000u32..=768_000],
         ) {
             let rate = f64::from(rate);
-            let c = Coefficients::new(shape, hz, db, q, rate);
+            let c = made(shape, hz, db, q, rate);
             for x in [c.a1, c.a2, c.a3, c.m0, c.m1, c.m2] {
                 prop_assert!(x.is_finite(), "{c:?}");
                 prop_assert!(x == 0.0 || x.is_normal(), "{c:?}");
@@ -860,10 +964,184 @@ mod tests {
         ) {
             let (mut ic1, mut ic2) = start;
             for (shape, hz, db, q) in steps {
-                let c = Coefficients::new(shape, hz, db, q, f64::from(rate));
+                let c = made(shape, hz, db, q, f64::from(rate));
                 let before = ic1.hypot(ic2);
                 Band::tick(&c, 1.0, &mut 0.0, &mut ic1, &mut ic2);
                 prop_assert!(ic1.hypot(ic2) <= before * (1.0 + 1e-12), "{before} → {ic1} {ic2}");
+            }
+        }
+    }
+
+    /// 値からいちから作った係数。
+    fn made(shape: Shape, hz: f64, db: f64, q: f64, rate: f64) -> Coefficients {
+        Coefficients::new(shape, warp(hz, rate), 10f64.powf(db / 40.0), q)
+    }
+
+    /// 値が変わるたびに、いちから係数を作って、1 フレームずつ通す EQ ([`Eq::sweep`] と、使い回しの見本)。
+    fn plainly(eq: &mut Eq, values: &[f64], rate: f64, frame: &mut [Frame]) {
+        let mut first = 0;
+        for band in &mut eq.bands {
+            let knobs = band.shape.knobs(first, |index| values[index]);
+            first += band.shape.count();
+            if knobs != band.knobs {
+                band.knobs = knobs;
+                let next = made(band.shape, knobs.hz, knobs.db, knobs.q, rate);
+                band.rescale(&next);
+                band.coefficients = next;
+            }
+            // 見本は、休んでいたことを覚えない。
+            band.rested = false;
+            if !frame.is_empty() {
+                band.run(frame);
+            }
+        }
+    }
+
+    /// 休んだあとで鳴ったバンドは、もう休んでいない: 音を通さないうちにゲインが 0 dB を通れば、積分器の中身はそこで縮む。
+    #[test]
+    fn a_band_that_has_sounded_is_no_longer_at_rest() {
+        let rate = 48_000.0;
+        let mut params = DeviceKind::Eq.params().iter();
+        let db = params
+            .position(|own| *own == ParamId::EqBell1Db)
+            .expect("a gain");
+        let mut values = [Smoothed::IDLE; 22];
+        for (value, param) in values.iter_mut().zip(DeviceKind::Eq.params()) {
+            value.snap(param.descriptor().default.level().expect("a level"));
+        }
+        let (mut eq, mut plain) = (Eq::new(), Eq::new());
+        // 0 dB で通し、上げて通し、通さずに 0 dB を経て、また上げて通す。
+        for (gain, frames) in [(0.0, 8), (6.0, 64), (0.0, 0), (12.0, 64)] {
+            values[db].snap(gain);
+            let sound = |at: i32| [(f64::from(at) * 0.07).sin(); 2];
+            let mut buf: Vec<Frame> = (0..frames).map(sound).collect();
+            let mut one = buf.clone();
+            eq.tune(&values, rate);
+            if !buf.is_empty() {
+                eq.run(&mut buf);
+            }
+            plainly(
+                &mut plain,
+                &values.map(|value| value.current()),
+                rate,
+                &mut one,
+            );
+            assert_eq!(buf, one, "{gain} dB");
+        }
+    }
+
+    /// EQ の値 1 つの動かし方: (フレーム, 値の番号, 目盛りの上の場所, 動き続けるか)。端と、0 dB にもよく当たる。
+    fn motions() -> impl Strategy<Value = Vec<(usize, usize, f64, bool)>> {
+        let at = prop_oneof![Just(0.0), Just(0.5), Just(1.0), 0.0..1.0];
+        prop::collection::vec((0usize..600, 0usize..22, at, any::<bool>()), 1..60)
+    }
+
+    proptest! {
+        /// 何フレームかまとめて通しても、係数の半ばを使い回しても、効いていないバンドの係数を作らなくても、1 フレームずつ、
+        /// いちから作るのと 1 ビットも違わない (音も、積分器も)。
+        #[test]
+        fn a_sweep_equals_one_fresh_frame_at_a_time(
+            motions in motions(),
+            // まとめて通す長さと、そのあとで音を通さずに値を替えるか。替えなければ、値の変わらない区切りもまたぐ。
+            sizes in prop::collection::vec((1usize..=32, prop::bool::weighted(0.3)), 1..20),
+            silent in prop::collection::vec(any::<bool>(), 1..8),
+            rate in prop::sample::select(&RATES),
+        ) {
+            let rate = f64::from(rate);
+            let params = DeviceKind::Eq.params();
+            prop_assert_eq!(params.len(), SHAPES.iter().map(|shape| shape.count()).sum::<usize>());
+            let ranges: Vec<(f64, f64)> = params
+                .iter()
+                .map(|param| match param.descriptor().range {
+                    Range::Number { min, max, .. } => (min.into(), max.into()),
+                    Range::Choice { .. } => (0.0, 1.0),
+                })
+                .collect();
+            let of = |index: usize, place: f64| {
+                let (min, max) = ranges[index];
+                min + (max - min) * place
+            };
+            let mut now: Vec<f64> = (0..params.len()).map(|index| of(index, 0.5)).collect();
+            let mut steps = vec![0.0; params.len()];
+            // フレームごとの値。
+            let table: Vec<Vec<f64>> = (0..600)
+                .map(|frame| {
+                    for (_, index, place, on) in motions.iter().filter(|own| own.0 == frame) {
+                        let to = of(*index, *place);
+                        steps[*index] = if *on { (to - now[*index]) / 100.0 } else { 0.0 };
+                        if !on {
+                            now[*index] = to;
+                        }
+                    }
+                    for (index, value) in now.iter_mut().enumerate() {
+                        let (min, max) = ranges[index];
+                        *value = (*value + steps[index]).clamp(min, max);
+                    }
+                    now.clone()
+                })
+                .collect();
+            let sound = |frame: usize| {
+                // 無音 (-0.0 も) と音を、かわるがわる。
+                if silent[frame / 40 % silent.len()] {
+                    return [0.0, -0.0];
+                }
+                let t = frame as f64;
+                [(t * 0.7).sin(), (t * 2.9).cos() * 3.0]
+            };
+            let (mut swept, mut plain) = (Eq::new(), Eq::new());
+            let mut before: Option<&Vec<f64>> = None;
+            let (mut at, mut sizes) = (0, sizes.iter().cycle());
+            while at < table.len() {
+                let (size, turns) = *sizes.next().expect("a size");
+                let len = size.min(table.len() - at);
+                let mut moved = 0u32;
+                for (frame, values) in table[at..at + len].iter().enumerate() {
+                    moved |= u32::from(before != Some(values)) << frame;
+                    before = Some(values);
+                }
+                let mut buf: Vec<Frame> = (at..at + len).map(sound).collect();
+                let mut one = buf.clone();
+                // エンジンと同じく、何も動かないところは `run`。
+                if moved == 0 {
+                    swept.run(&mut buf);
+                } else {
+                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], rate);
+                }
+                for (frame, values) in one.iter_mut().zip(&table[at..]) {
+                    plainly(&mut plain, values, rate, std::slice::from_mut(frame));
+                }
+                let bits = |frames: &[Frame]| -> Vec<u64> {
+                    frames.as_flattened().iter().map(|x| x.to_bits()).collect()
+                };
+                prop_assert!(buf.as_flattened().iter().all(|x| x.is_finite()));
+                prop_assert_eq!(bits(&buf), bits(&one), "from {}", at);
+                for (band, own) in swept.bands.iter().zip(&plain.bands) {
+                    let state = |band: &Band| bits(&[band.ic1, band.ic2, band.last]);
+                    prop_assert_eq!(state(band), state(own), "{:?} after {}", band.shape, at + len);
+                }
+                prop_assert_eq!(swept.reach(1.0).to_bits(), plain.reach(1.0).to_bits());
+                prop_assert_eq!(swept.gain().to_bits(), plain.gain().to_bits());
+                at += len;
+                if !turns {
+                    continue;
+                }
+                // 音を通さないあいだにも、値は替わる: 切って、ほかの値も端まで動かし、また入れるまで、積分器の中身は残っている。
+                for off in [true, false] {
+                    let turned: Vec<f64> = (0..params.len())
+                        .map(|index| match params[index].descriptor().range {
+                            Range::Number { .. } if off => ranges[index].1,
+                            Range::Number { .. } => table[at - 1][index],
+                            Range::Choice { .. } => f64::from(u8::from(!off)),
+                        })
+                        .collect();
+                    let mut values = [Smoothed::IDLE; 22];
+                    for (value, now) in values.iter_mut().zip(&turned) {
+                        value.show(*now);
+                    }
+                    swept.tune(&values, rate);
+                    plainly(&mut plain, &turned, rate, &mut []);
+                    before = None;
+                }
             }
         }
     }
