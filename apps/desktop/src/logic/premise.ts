@@ -34,18 +34,19 @@ import {
   members,
   sameSend,
 } from "./premiseParts";
+import { holdsRack, isRack, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): boolean {
+function holds(command: Exclude<SentCommand, ApartCommand | RackCommand>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
-  // 曲の配置、ラック、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
-  if ("placement" in command || "notes" in command || "rack" in command || "first" in command) return true;
+  // 曲の配置と、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
+  if ("placement" in command || "notes" in command) return true;
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":
@@ -109,7 +110,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "mapping_set_range":
     case "mapping_remove":
       return mappingThere(command, between);
-    // 何も指さない操作。asset_* と arrange_* と rack_* の Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* と arrange_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
@@ -158,6 +159,7 @@ export const checkedRequest = (
 ): Request | null =>
   commands.every((command) => {
     const between = { seen: seen.project, now: base.project };
+    if (isRack(command)) return holdsRack(command, between);
     return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })
     ? commandsRequest(commands, believedOf(base), gesture)

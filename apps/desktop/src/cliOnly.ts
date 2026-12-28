@@ -11,10 +11,6 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 曲の編集。 */
 const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
 
-/** ラックの編集。 */
-const RACKS =
-  "画面は、まだラックを見せるだけ (GitHub の issue 40)。直せるようになるまでは、CLI から作って混ぜる。音と保存は、画面のプロジェクトでも同じ";
-
 /** いくつものノートをまとめて直す。 */
 const SEVERAL_NOTES =
   "ノートをいくつも選ぶ画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
@@ -39,14 +35,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
-  rack_group: RACKS,
-  rack_ungroup: RACKS,
-  rack_remove: RACKS,
-  rack_chain_add: RACKS,
-  rack_chain_remove: RACKS,
-  rack_chain_rename: RACKS,
-  rack_chain_set_gain: RACKS,
-  rack_chain_set_mute: RACKS,
   notes_move: SEVERAL_NOTES,
   notes_stretch: SEVERAL_NOTES,
   notes_velocity: SEVERAL_NOTES,

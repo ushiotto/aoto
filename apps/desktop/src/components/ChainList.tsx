@@ -60,6 +60,9 @@ export function ChainList({ view, host, opened, audio, meters, assets, run, gras
             line={line}
             opened={opened?.id}
             drag={drag}
+            run={run}
+            grasp={grasp}
+            land={removal.land}
             card={(id) => {
               const own = devices.find((device) => device.id === id);
               return own === undefined ? null : card(own);

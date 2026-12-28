@@ -1,13 +1,13 @@
 // 機能地図 (docs/feature-map.md) の調査のすべてと、その 1 組の調べ方。
 import type { Page } from "@playwright/test";
 import type { Row } from "./featureMap";
-import { chainSurveys, clipSurveys, rackSurveys, routingSurveys, samplerSurveys } from "./mapChain";
 import { overlaySurveys } from "./mapKeys";
 import { markSurveys } from "./mapMarks";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
 import { panelSurveys } from "./mapPanels";
 import { recordingSurveys } from "./mapRecording";
 import { sessionSurveys } from "./mapSession";
+import { chainSurveys, clipSurveys, routingSurveys, samplerSurveys, rackSurveys } from "./mapRacks";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本 (`map_*`) は、名前が `<track>` などになっていて、そのまま表に出る。表は、この順に並ぶ。 */

@@ -14,6 +14,8 @@ export interface Removal {
   list: RefObject<HTMLOListElement | null>;
   /** 確認しているデバイス。していなければ null。 */
   asking: DeviceId | null;
+  /** フォーカスを、一覧の中のデバイスの見出しか、チェーンの行に置く。 */
+  land: (at: Spot | null) => void;
   ask: (device: Device) => void;
   /** 消す。フォーカスは、隣のデバイスの見出し (チェーンが空になるなら、その行) へ移る。 */
   confirm: (device: Device) => void;
@@ -39,6 +41,7 @@ export function useRemoval(host: ChainHost, run: (action: Action) => void): Remo
   return {
     list: landing.root,
     asking,
+    land: landing.land,
     ask: (device) => {
       setAsking(device.id);
     },

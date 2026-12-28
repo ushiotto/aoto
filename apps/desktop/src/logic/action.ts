@@ -22,6 +22,10 @@ type TargetField =
   | "mapping"
   | "lfo"
   | "source"
+  | "rack"
+  | "chain"
+  | "first"
+  | "last"
   | "to_track"
   | "to_scene";
 
@@ -68,6 +72,7 @@ type FromNow =
   | "track_set_arm"
   | "track_set_monitor"
   | "send_set_pre"
+  | "rack_chain_set_mute"
   | "device_set_bypass"
   | "device_move"
   | "device_insert"

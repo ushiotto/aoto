@@ -63,6 +63,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   track_set_mix: "steps",
   master_set_volume: "steps",
   send_set: "steps",
+  rack_chain_set_gain: "steps",
   send_set_pre: "once",
   send_remove: "once",
   track_set_output: "once",
@@ -181,6 +182,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (STEPPED[command.type] !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
+  if (command.type === "rack_chain_set_gain") return `chain:${command.chain.id}`;
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
   if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")

@@ -12,6 +12,7 @@ import {
 } from "./presetScene";
 import { button } from "./screenSteps";
 import { SOUND_SCREENS } from "./soundScreens";
+import { RACK_SCREENS } from "./rackScreens";
 
 async function library(open: () => Promise<void>) {
   libraryBecomes(ENTRIES);
@@ -20,6 +21,7 @@ async function library(open: () => Promise<void>) {
 }
 
 export const PRESET_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...RACK_SCREENS,
   ...SOUND_SCREENS,
   "the presets of a chain": async () => {
     await library(openChainPresets);

@@ -133,10 +133,14 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
 
-/** デバイスチェーンの欄の、開いているラックのチェーンを、すべてたたむ。 */
-export async function foldRacks(panel: Locator) {
-  await panel.locator(".rack-chain[aria-expanded=true]").evaluateAll((rows) => {
-    for (const row of rows) if (row instanceof HTMLElement) row.click();
-  });
-  await expect(panel.locator(".rack-chain[aria-expanded=true]")).toHaveCount(0);
+/** デバイスチェーンの欄の、開いているラックのチェーンをすべてたたみ (`folded`)、`press` のボタンを押す。 */
+export async function arrangeRacks(panel: Locator, { folded, press }: { folded?: true; press?: string }) {
+  if (folded) {
+    const unfolded = panel.locator(".rack-chain[aria-expanded=true]");
+    await unfolded.evaluateAll((rows) => {
+      for (const row of rows) if (row instanceof HTMLElement) row.click();
+    });
+    await expect(unfolded).toHaveCount(0);
+  }
+  if (press !== undefined) await panel.getByRole("button", { name: press, exact: true }).click();
 }

@@ -1,10 +1,10 @@
+import type { ReactNode } from "react";
 import type { ChainDragging } from "../hooks/useChainDrag";
-import { useFocusOnMount } from "../hooks/useFocusOnMount";
-import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Removal } from "../hooks/useRemoval";
 import type { Action } from "../logic/action";
 import { isSource, KIND_NAMES, toggleBypass } from "../logic/devices";
 import type { Device } from "../types";
+import { HeadConfirm } from "./HeadConfirm";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -22,16 +22,19 @@ interface Props {
   /** このデバイスのプリセットの欄を開く。 */
   onPresets: () => void;
   removal: Removal;
+  /** 開いているときに、プリセットの隣に出すもの。 */
+  children?: ReactNode;
 }
 
 /** デバイスの見出し: 並べ替えのつまみ、開くボタン、バイパス、消すボタン (その場で確かめる)。音源は、開くだけ。 */
 export function DeviceHead(props: Props) {
-  const { device, prefix, number, open, withRack, dragging, run, onOpen, onPresets, removal } = props;
+  const { device, prefix, number, open, withRack, dragging, run, onOpen, onPresets, removal, children } = props;
   if (removal.asking === device.id) {
     return (
-      <RemoveConfirm
-        prefix={prefix}
-        name={`${number} ${KIND_NAMES[device.kind]}${withRack ? " + rack" : ""}`}
+      <HeadConfirm
+        operation="device_remove"
+        text={`Remove ${number} ${KIND_NAMES[device.kind]}${withRack ? " + rack" : ""}?`}
+        label={`${prefix} を消しますか`}
         onCancel={() => {
           removal.dismiss(device);
         }}
@@ -79,6 +82,7 @@ export function DeviceHead(props: Props) {
           Pre
         </OpButton>
       )}
+      {open && children}
       {!source && (
         <OpButton
           operation="device_bypass"
@@ -106,39 +110,6 @@ export function DeviceHead(props: Props) {
           ×
         </OpButton>
       )}
-    </div>
-  );
-}
-
-/** 消す前の確認。見出しの場所にそのまま出て、どれを消すかを名前で言う。フォーカスは「No」に置く。「やめる」(Escape) を引き受ける。 */
-function RemoveConfirm({
-  prefix,
-  name,
-  onConfirm,
-  onCancel,
-}: {
-  prefix: string;
-  /** 見出しに出ている名前 (番号と種類)。 */
-  name: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  const no = useFocusOnMount<HTMLButtonElement>();
-  const target = useKeyTarget({ cancel: onCancel });
-  return (
-    <div className="device-head confirm" role="alertdialog" aria-label={`${prefix} を消しますか`} {...target}>
-      <span className="fit">Remove {name}?</span>
-      <OpButton
-        operation="device_remove"
-        className="confirm-choice"
-        title="このデバイスを消す (Undo で戻せる)"
-        onClick={onConfirm}
-      >
-        Yes
-      </OpButton>
-      <OpButton operation="cancel" ref={no} className="confirm-choice" title="消さない (Esc)" onClick={onCancel}>
-        No
-      </OpButton>
     </div>
   );
 }
