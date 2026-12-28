@@ -33,6 +33,7 @@ mod racks_tests;
 pub mod record;
 pub mod route;
 pub mod scheduler;
+mod song;
 mod stream;
 pub mod strip;
 pub mod synth;
@@ -61,6 +62,7 @@ use record::{At, RecordOrder, Recorder};
 use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
+pub use song::{song_frames, Play};
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use strip::{Master, Mix, Paces, Strip};
 use timeline::Timeline;
@@ -273,13 +275,13 @@ impl Slots {
     }
 
     /// 待っている依頼とフォローアクションのうち、頭の拍が `now.0`、次のフレームの頭の拍が `now.1` のフレームのものを起こす
-    /// ([`Lane::due`])。鳴らすものが 1 つでも変わったら真。起きたフォローアクションの数を `follows` に足す。
+    /// ([`Lane::due`])。鳴らすものが 1 つでも変わったら真。起きたフォローアクションと、越えた配置の境の数を `work` に足す。
     fn due(
         &mut self,
         plan: &RenderPlan,
         now: (Beats, Beats),
         wrapped: Option<Beats>,
-        follows: &mut u64,
+        work: &mut Work,
     ) -> bool {
         let mut changed = false;
         for (track, route) in plan.tracks().iter().zip(&self.route) {
@@ -289,8 +291,9 @@ impl Slots {
                 continue;
             };
             let fired = lane.due(track, plan.follow_seed(), now, wrapped);
-            changed |= matches!(fired, Fired::Request | Fired::Moved);
-            *follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
+            changed |= matches!(fired, Fired::Request | Fired::Moved | Fired::Placed);
+            work.follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
+            work.placements += u64::from(matches!(fired, Fired::Placed));
             if fired == Fired::Moved {
                 // 起動の世代は同じでも、別のクリップか、頭からやり直したクリップ: 起動し直したのと同じに、押さえている発音を離す。
                 *sounded = MOVED;
@@ -337,15 +340,18 @@ impl Slots {
             ) else {
                 continue;
             };
-            if whose == Whose::Changed && *sounded == lane.active.map_or(0, |own| own.launch) {
+            if whose == Whose::Changed && *sounded == lane.entry() {
                 continue;
             }
             if let Some(at) = clock {
                 let next = at.timeline.beats_at(at.frame.saturating_add(1));
                 lane.rewind(track, song, next);
+                if whose != Whose::Changed && !track.song.is_empty() {
+                    lane.song.go(&track.song, next);
+                }
             }
             let sounding = lane.sounding(track);
-            let launch = lane.active.map_or(0, |active| active.launch);
+            let launch = lane.entry();
             // 起動し直した (か、フォローアクションで移った) トラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
             if *sounded != launch {
                 pool.release_all(tuning);
@@ -356,6 +362,8 @@ impl Slots {
             // ループを折り返したフレームは、折り返す前の拍から始まっている。続けて書く範囲 (`ClipPlan::schedule_from`) と同じところから
             // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
             let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
+            // 配置の始まりを含むフレームは、始まりより手前から始まっている。
+            let position = position.max(lane.placed(track).map_or(0, |own| own.floor));
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
@@ -466,6 +474,8 @@ pub struct Work {
     pub jumps: u64,
     /// 起きたフォローアクションの数 (何もしなかったものも数える)。1 つのフレームに、トラックごとに 1 つまで。
     pub follows: u64,
+    /// 越えた、曲の配置の境の数 ([`song`])。1 つにつき、二分探索 1 回。1 つのフレームに、トラックごとに 1 つまで。
+    pub placements: u64,
     /// チェーンとストリップを通し、測って、足したフレームの数 (トラックごとに数える)。無音と決まっている区間は通さない。
     pub mixed_frames: u64,
     /// センドと、つなぎ替えている途中の出力に、流したフレームの数 (道ごとに数える)。
@@ -1196,7 +1206,7 @@ impl Engine {
         };
         let next = self.frame.saturating_add(1);
         let now = (timeline.beats_at(self.frame), timeline.beats_at(next));
-        self.slots.due(plan, now, wrapped, &mut self.work.follows)
+        self.slots.due(plan, now, wrapped, &mut self.work)
     }
 
     /// 録音を頼む ([`record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
@@ -1393,7 +1403,8 @@ impl Engine {
                     let playing = sounding.zip(timeline);
                     let launch = lane.active.map_or(0, |active| active.launch);
                     let playing = playing.map(|((clip, origin), timeline)| {
-                        (launch, clip.id(), clip.loop_length(), origin, timeline)
+                        let drawn = lane.placed(track).map_or(clip.id(), |own| own.line);
+                        (launch, drawn, clip.loop_length(), origin, timeline)
                     });
                     score.record(playing, block.start(), len);
                     Drive {
@@ -1457,7 +1468,9 @@ impl Engine {
                         // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                         // ここで断られることはない。
                         let reads = &mut self.work.index_reads;
-                        clip.schedule_from(timeline, origin, lead, block, reads, &mut stage);
+                        let floor = lane.placed(track).map_or(0, |own| own.floor);
+                        let from = (lead, floor);
+                        clip.schedule_from(timeline, origin, from, block, reads, &mut stage);
                     }
                     stage.advance(block.end());
                     self.work.events += stage.events;
@@ -1599,7 +1612,7 @@ impl Engine {
             self.work.voice_visits += pool.take_work();
         }
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
-        let playing = timeline.is_some() && lanes.iter().any(|lane| lane.active.is_some());
+        let playing = timeline.is_some() && lanes.iter().any(|lane| lane.entry() != 0);
         let mut sounding = pools.iter().chain(played.iter());
         let listening = gates.iter().any(|gate| !gate.is_shut());
         if !playing
@@ -2106,6 +2119,8 @@ pub struct Export<'a> {
     pub click: bool,
     /// サンプラーが鳴らす音。ここにない音は、無音で書き出す。
     pub samples: &'a Samples,
+    /// 何を鳴らすか。
+    pub play: Play,
 }
 
 impl Export<'static> {
@@ -2115,8 +2130,49 @@ impl Export<'static> {
         Self {
             click: false,
             samples: &NONE,
+            play: Play::Launched,
         }
     };
+}
+
+/// 書き出しのエンジンと、その計画 1 つ。曲を鳴らせるのは、ここだけ。
+///
+/// 音の遅れをそろえたぶん ([`RenderPlan::latency_frames`]) は、作るときに鳴らして捨ててある: 最初に書くのは、曲の頭の音。
+pub struct Offline {
+    engine: Engine,
+    // エンジンより後に捨てる: エンジンが借りたもの (ワープの写し) も残らない。
+    plan: RenderPlan,
+}
+
+impl Offline {
+    /// `runtime` は、鳴らすものが [`Play::Launched`] のときに、どのクリップか。
+    #[must_use]
+    pub fn new(project: &Project, runtime: &Runtime, sample_rate: u32, export: Export<'_>) -> Self {
+        let playing = (project, runtime, export.play);
+        let plan = RenderPlan::playing(Generation::FIRST, playing, export.samples, sample_rate);
+        let mut own = Self {
+            engine: Engine::new(sample_rate),
+            plan: plan.for_export(export.click),
+        };
+        let mut early = usize::try_from(own.plan.latency_frames()).unwrap_or(0);
+        let mut block = [0.; 4096];
+        while early > 0 {
+            let n = early.min(block.len() / 2);
+            own.fill(block.split_at_mut(n * 2).0);
+            early -= n;
+        }
+        own
+    }
+
+    /// 続きを `out` (ステレオ interleaved) に書く。確保しない。どう切って呼んでも、同じ音。
+    pub fn fill(&mut self, out: &mut [f32]) {
+        self.engine.render(&self.plan, out);
+    }
+
+    #[must_use]
+    pub const fn engine(&self) -> &Engine {
+        &self.engine
+    }
 }
 
 /// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
@@ -2134,31 +2190,14 @@ pub fn render_blocks<E>(
     export: Export<'_>,
     mut emit: impl FnMut(&[f32]) -> Result<(), E>,
 ) -> Result<Stats, E> {
-    // エンジンより先に作る: 後に捨てるので、エンジンが借りたもの (ワープの写し) も残らない。
-    let plan = RenderPlan::with_samples(
-        Generation::FIRST,
-        project,
-        runtime,
-        export.samples,
-        sample_rate,
-    )
-    .for_export(export.click);
-    let mut engine = Engine::new(sample_rate);
+    let mut own = Offline::new(project, runtime, sample_rate, export);
     let mut levels = Levels::default();
     let mut block = [0.; 4096];
-    let mut early = usize::try_from(plan.latency_frames()).unwrap_or(0);
     let mut remaining = frames;
     while remaining > 0 {
-        let n = (early + remaining).min(block.len() / 2);
+        let n = remaining.min(block.len() / 2);
         let (samples, _) = block.split_at_mut(n * 2);
-        engine.render(&plan, samples);
-        let dropped = early.min(n);
-        early -= dropped;
-        let samples = samples.get(dropped * 2..).unwrap_or_default();
-        let n = n - dropped;
-        if n == 0 {
-            continue;
-        }
+        own.fill(samples);
         levels.add(samples);
         emit(samples)?;
         remaining -= n;

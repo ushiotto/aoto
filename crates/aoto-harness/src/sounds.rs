@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use aoto_core::{AssetSource, Identity, SampleRate, Session};
-use aoto_engine::{render_blocks, Export};
+use aoto_engine::{render_blocks, Export, Play};
 use aoto_pcm::{Loader, Samples, Shelf, SoundKey};
 
 /// 作るサンプル。
@@ -106,9 +106,16 @@ pub fn samples() -> &'static Samples {
 /// `session` が鳴らしているものを、サンプルつきで、曲の頭から `frames` フレーム書き出す。
 #[must_use]
 pub fn render(session: &Session, sample_rate: u32, frames: usize) -> Vec<f32> {
+    render_as(Play::Launched, session, sample_rate, frames)
+}
+
+/// [`render`] と同じだが、鳴らすもの (起動したクリップか、曲か) を選べる。
+#[must_use]
+pub fn render_as(play: Play, session: &Session, sample_rate: u32, frames: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(frames * 2);
     let export = Export {
         samples: samples(),
+        play,
         ..Export::PLAIN
     };
     let (project, runtime) = (session.project(), session.runtime());

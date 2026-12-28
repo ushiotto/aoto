@@ -242,7 +242,7 @@ impl ClipPlan {
         self.schedule_from(
             timeline,
             ClipOrigin::SONG_START,
-            Beats::ZERO,
+            (Beats::ZERO, 0),
             range,
             visited,
             sink,
@@ -253,11 +253,12 @@ impl ClipPlan {
     ///
     /// `lead` は、範囲の最初のフレームが、その頭の拍より前に受け持つ長さ: ループを折り返したフレームの頭は、ループの始まり
     /// ちょうどになるが、クリップの時計では、折り返す前の拍から始まっている。そのあいだのイベントも、このフレームで起きる。
+    /// `floor` は、クリップの頭から、もう済んだことにする長さ (tick): それより前のイベントは渡さない ([`crate::song`])。
     pub fn schedule_from(
         &self,
         timeline: &Timeline,
         origin: ClipOrigin,
-        lead: Beats,
+        (lead, floor): (Beats, u64),
         range: FrameRange,
         visited: &mut u64,
         sink: &mut impl Sink,
@@ -270,7 +271,7 @@ impl ClipPlan {
             return true;
         }
         let start = origin.elapsed(timeline.beats_at(head)).ticks();
-        let start = start.saturating_sub(lead.ticks());
+        let start = start.saturating_sub(lead.ticks()).max(floor);
         let end = origin.elapsed(timeline.beats_at(range.end())).ticks();
         // 短いノートがあれば、フレームを 1 つずつ進んで、境ごとに木を引く。なければ、イベントのあるフレームだけを見る。
         let mut frames = (!self.short.is_empty()).then(|| {
