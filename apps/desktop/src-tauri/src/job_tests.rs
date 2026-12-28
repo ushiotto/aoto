@@ -209,7 +209,7 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
     let scanning = answer(&bench.state, &scan).expect("begin").started;
     let importing = answer(&bench.state, &bench.import()).expect("begin");
     assert_ne!(importing.started, scanning);
-    assert_eq!(importing.scan.map(|it| it.id), scanning);
+    assert_eq!(importing.scan.as_ref().map(|it| it.id), scanning);
     let going = next();
     let Told::Ended(end) = bench.state.work_through(bench.work()) else {
         panic!("the import was not told");
@@ -223,7 +223,12 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
         panic!("the scan was not told");
     };
     assert_eq!((Some(end.id), end.request), (scanning, scan.clone()));
-    let sounds = end.view.expect("the view").sounds.expect("the sounds");
+    let sounds = end
+        .view
+        .expect("the view")
+        .into_view()
+        .sounds
+        .expect("the sounds");
     assert_eq!(sounds.index, SoundIndex::Ready { sounds: 1 });
 
     // CLI が始めたものは、画面には知らせない (文書は変わらない)。
@@ -261,7 +266,10 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
     let Told::Ended(end) = bench.state.search_through(begun) else {
         panic!("the search was not told");
     };
-    let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
+    let sounds = end
+        .view
+        .and_then(|view| view.into_view().sounds)
+        .expect("sounds");
     let sound = sounds.page.expect("a page").sounds[0].clone();
     let outline = Request::SoundOutline {
         path: sound.path.into(),
@@ -300,7 +308,10 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         panic!("the outline was not told");
     };
     assert_eq!(Some(end.id), last);
-    let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
+    let sounds = end
+        .view
+        .and_then(|view| view.into_view().sounds)
+        .expect("sounds");
     assert!(sounds.outline.is_some());
     assert_eq!(bench.state.tend_lanes(Duration::ZERO), []);
 }

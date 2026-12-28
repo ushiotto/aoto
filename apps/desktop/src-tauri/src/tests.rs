@@ -16,16 +16,21 @@ use aoto_core::{
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use aoto_ipc::{Expected, FailureKind, Meter, Meters, Protection, Request, View};
+use aoto_ipc::{Expected, FailureKind, Meter, Meters, Numbered, Protection, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
 use super::preferences::Preferences;
-use super::{answer, audio, AppState, MeterFeed};
+use super::{answer, audio, give, AppState, MeterFeed};
 
 /// CLI からの依頼。
 pub(super) fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
+    numbered(state, request).map(Numbered::into_view)
+}
+
+/// [`handle`] の、画面に渡せる答え。
+fn numbered(state: &AppState, request: &Request) -> Result<Numbered, aoto_app::Error> {
     super::handle(state, request, super::jobs::From::Cli)
 }
 
@@ -133,6 +138,156 @@ fn a_dispatched_command_reaches_the_view_and_the_audio_thread() {
     assert_eq!(handle(&state, &Request::Show).expect("show"), view);
 }
 
+/// 画面が読んだクリップの中身は、変わったときだけ、変わった番号と一緒に、答えにも知らせにも付く。
+#[test]
+fn the_window_is_given_the_content_of_the_clip_it_has_open_when_it_changed() {
+    let (state, _output) = state();
+    let told = |request: &Request| {
+        serde_json::to_value(give(&state, request).expect("told")).expect("json")
+    };
+    let detail = Request::ClipDetail {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let number =
+        |view: &serde_json::Value| view["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    // CLI が読んでも、画面が開いたことにはならない。
+    let clip = handle(&state, &detail).expect("read").clip_detail;
+    let clip = serde_json::to_value(clip).expect("json");
+    let before = told(&Request::Show);
+    assert!(before["project"].get("open").is_none());
+    // 読んだ答えは、読んだのと同じ状態の表示。
+    let mut reading = told(&detail);
+    assert_eq!(reading["project"]["open"], clip);
+    reading["project"]
+        .as_object_mut()
+        .expect("project")
+        .remove("open");
+    assert_eq!(reading, before);
+    // 関係のない編集では、番号も変わらず、中身も付かない。
+    let tempo = told(&dispatch(Command::TempoSet { bpm: 99.0 }));
+    assert_eq!(number(&tempo), number(&before));
+    assert!(tempo["project"].get("open").is_none());
+    let edited = told(&dispatch(Command::NotesClear {
+        track: 1.into(),
+        scene: 1.into(),
+    }));
+    assert_eq!(number(&edited), edited["revision"]);
+    assert_eq!(edited["project"]["open"]["notes"], serde_json::json!([]));
+    // CLI の編集の知らせにも付く。
+    let undone = numbered(&state, &dispatch(Command::Undo)).expect("undo");
+    let undone = serde_json::to_value(state.for_window(undone)).expect("json");
+    assert_eq!(undone["project"]["open"], clip);
+    // 別の文書では、同じ ID のクリップを開いていたことにしない。
+    let expected = aoto_ipc::Expected {
+        document: Some(state.app().view().document),
+        ..aoto_ipc::Expected::NOTHING
+    };
+    let new = told(&Request::New { expected });
+    assert!(new["project"].get("open").is_none());
+}
+
+/// 遅れて画面へ向かう知らせがあっても、同じ状態から作ったものは、どれも同じ番号を付ける。
+#[test]
+fn a_notice_that_is_late_does_not_turn_the_numbers_back() {
+    let (state, _output) = state();
+    let late =
+        numbered(&state, &dispatch(Command::SceneLaunch { scene: 1.into() })).expect("launch");
+    let clear = dispatch(Command::NotesClear {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    for request in [clear, dispatch(Command::TempoSet { bpm: 99.0 })] {
+        let view = numbered(&state, &request).expect("edit");
+        drop(state.for_window(view));
+    }
+    let number =
+        |view: &serde_json::Value| view["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    let told = |request: &Request| {
+        serde_json::to_value(give(&state, request).expect("told")).expect("json")
+    };
+    let before = number(&told(&Request::Show));
+    drop(state.for_window(late));
+    assert_eq!(number(&told(&Request::Show)), before);
+}
+
+/// いくつものところから同時に変え、読み、画面へ渡しても、同じ状態のものには同じ番号が付き、番号が同じなら中身も同じ。
+#[test]
+fn whatever_runs_at_once_a_number_means_one_content() {
+    let (state, _output) = state();
+    let clear = |row: usize| {
+        dispatch(Command::NotesClear {
+            track: 1.into(),
+            scene: row.into(),
+        })
+    };
+    let requests = |worker: usize| {
+        (0..40_usize).map(move |step| match (step + worker) % 5 {
+            0 => dispatch(Command::ClipSetLength {
+                track: 1.into(),
+                scene: (worker % 2 + 1).into(),
+                beats: f64::from(u32::try_from(step % 7 + 1).expect("small")),
+            }),
+            1 => clear(worker % 2 + 1),
+            2 => dispatch(Command::Undo),
+            3 => dispatch(Command::TempoSet { bpm: 100.0 }),
+            _ => Request::ClipDetail {
+                track: 1.into(),
+                scene: 2.into(),
+            },
+        })
+    };
+    let views: Vec<Numbered> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|worker| {
+                let state = &state;
+                scope.spawn(move || {
+                    // 答えをいくつかためて、逆の順に渡す: 画面へ向かう順は、実行した順とは限らない。
+                    let requests: Vec<_> = requests(worker).collect();
+                    let answers = requests.chunks(4).flat_map(|some| {
+                        let answered = some
+                            .iter()
+                            .filter_map(|request| numbered(state, request).ok());
+                        let late: Vec<Numbered> = answered.collect();
+                        late.into_iter().rev().inspect(|view| {
+                            drop(state.for_window(view.clone()));
+                        })
+                    });
+                    answers.collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("worker"))
+            .collect()
+    });
+    let (mut contents, mut numbers) = (
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+    );
+    let mut again = 0;
+    for view in &views {
+        for clip in view
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| track.clips.iter().flatten())
+        {
+            let number = view.changed_at(clip.id);
+            assert_eq!(*contents.entry((clip.id, number)).or_insert(clip), clip);
+            let known = numbers.insert((clip.id, view.revision), number);
+            assert!(
+                known.is_none_or(|known| known == number),
+                "{:?}",
+                view.revision
+            );
+            again += usize::from(number != view.revision);
+        }
+    }
+    assert!(views.len() > 100 && again > 100);
+}
+
 #[test]
 fn a_refused_command_changes_neither_the_document_nor_the_sound() {
     let (state, mut output) = state();
@@ -150,7 +305,7 @@ fn undo_goes_through_the_same_door_and_restores_the_sound() {
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("tempo");
     assert_eq!(live(&mut output).bpm(), Bpm::clamped(99.0));
     let view = handle(&state, &dispatch(Command::Undo)).expect("undo");
-    assert_eq!(view.project, Project::demo());
+    assert_eq!(*view.project, Project::demo());
     assert_sounds_like(&mut output, &view);
 }
 
@@ -183,7 +338,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
         },
     )
     .expect("new");
-    assert_eq!((&empty.project, &empty.path), (&Project::default(), &None));
+    assert_eq!((&*empty.project, &empty.path), (&Project::default(), &None));
     // 別のプロジェクトに替わったことが、音声スレッドにも届く (エンジンがトラックごとの状態を捨てる)。
     let emptied = assert_sounds_like(&mut output, &empty);
     assert_ne!(emptied, first);
@@ -593,7 +748,10 @@ fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing(
         assert_eq!(json["kind"], "stale");
         assert_eq!(json["message"], refusal.message);
         // 何も変わっていない: 表示は通し番号まで同じで、鳴らすものも同じ。
-        assert_eq!(answer(&state, &Request::Show).expect("show"), after);
+        assert_eq!(
+            answer(&state, &Request::Show).expect("show").into_view(),
+            after
+        );
         assert_eq!(live(&mut output), plan);
     }
 
@@ -613,14 +771,14 @@ fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing(
     // 見ていたとおりの文書と revision を添えた依頼は通り、通し番号が 1 進む。画面に渡す通し番号は 10 進の文字列。
     let view = answer(&state, &edit(current)).expect("edit");
     assert_eq!(view.sequence, after.sequence + 1);
-    let json = serde_json::to_value(&view).expect("json");
+    let json = serde_json::to_value(state.for_window(view.clone())).expect("json");
     assert_eq!(json["sequence"], view.sequence.to_string());
 }
 
 /// 画面からアプリへの入口は 1 つ。`src/api.ts` が呼ぶ名前と引数は、`main` が登録した `execute` と同じ。
 #[test]
 fn the_frontend_has_one_door_and_it_is_the_registered_command() {
-    const FIX: &str = "画面からの依頼は、apps/desktop/src/api.ts の execute (invoke<View>(\"execute\", { request })) だけを通します。\
+    const FIX: &str = "画面からの依頼は、apps/desktop/src/api.ts の execute と read (どちらも invoke(\"execute\", { request })) だけを通します。\
         Tauri のコマンドを足さずに、aoto_ipc::Request に variant を足してください (docs/development.md「操作を足す」)。";
     let api = include_str!("../../src/api.ts");
     let invoked: Vec<&str> = api
@@ -628,11 +786,13 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
         .skip(1)
         .filter_map(|rest| rest.split('"').nth(1))
         .collect();
-    assert_eq!(invoked, ["execute"], "{FIX}");
-    assert!(
-        api.contains(r#"invoke<View>("execute", { request })"#),
-        "{FIX}"
-    );
+    assert_eq!(invoked, ["execute", "execute"], "{FIX}");
+    for answer in ["View", "ReadAnswer"] {
+        assert!(
+            api.contains(&format!(r#"invoke<{answer}>("execute", {{ request }})"#)),
+            "{FIX}"
+        );
+    }
     assert!(
         include_str!("main.rs").contains("tauri::generate_handler![execute]"),
         "{FIX}"

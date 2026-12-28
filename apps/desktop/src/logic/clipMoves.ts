@@ -1,8 +1,8 @@
 // クリップを別のスロットへ移す・写す・下へ複製する操作: ドラッグの途中、切り取り・コピーで持っているもの、置けるかどうか、送る Command。
 // DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ。
-import type { Clip, ClipId, Project, Request, Scene, Track, View } from "../types";
+import type { ClipId, ClipSummary, Project, Request, Scene, Track, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { isNoteClip } from "./clips";
+import { clipIn, isNoteClip } from "./clips";
 import { isSelected, slotAt, type Slot } from "./slots";
 
 /** 置き方: 移す (元は空になる) か、写す (元も残る)。 */
@@ -51,7 +51,7 @@ export const DRAG_THRESHOLD = 5;
 const sameSlot = (a: Slot, b: Slot | null) => a.track === b?.track && a.scene === b.scene;
 
 /** スロット `from` のクリップを押した。空なら null (空のスロットは、掴めない)。 */
-export function gripClip(clip: Clip | null, from: Slot, start: Point): Grip | null {
+export function gripClip(clip: ClipSummary | null, from: Slot, start: Point): Grip | null {
   return clip && { clip: clip.id, from, start };
 }
 
@@ -87,21 +87,12 @@ export function liveHold(hold: Hold | null, project: Project): Hold | null {
 /** 持っているクリップのうち、`project` でもまだ使えるもの。切り取ったものは、同じスロットにあるあいだだけ (貼ったら、終わる)。 */
 export function stillLifted(lifted: Lifted | null, project: Project): Lifted | null {
   if (lifted === null) return null;
-  const there = lifted.way === "move" ? isAt(project, lifted) : clipOf(project, lifted.clip) !== null;
+  const there = lifted.way === "move" ? isAt(project, lifted) : clipIn(project, lifted.clip) !== null;
   return there ? lifted : null;
 }
 
-/** クリップ `id` と、いまあるトラック。なければ null。 */
-function clipOf(project: Project, id: ClipId): { track: Track; clip: Clip } | null {
-  for (const track of project.tracks) {
-    const clip = track.clips.find((one) => one?.id === id);
-    if (clip) return { track, clip };
-  }
-  return null;
-}
-
 /** `clip` を、そのスロットに置けない理由。置けるなら null。 */
-function refusal(clip: Clip, track: Track, there: Clip | null): string | null {
+function refusal(clip: ClipSummary, track: Track, there: ClipSummary | null): string | null {
   if (isNoteClip(clip) && track.role === "audio") return "ノートのクリップは、オーディオトラックに置けません";
   if (!isNoteClip(clip) && track.role !== "audio") return "オーディオクリップは、オーディオトラックにだけ置けます";
   return there === null ? null : "もうクリップがあります (先に消すと置けます)";
@@ -117,7 +108,7 @@ export interface Carry extends Held {
   landing: { at: Slot; track: Track; scene: Scene; number: number; refusal: string | null } | null;
 }
 
-function landingAt(project: Project, clip: Clip, at: Slot): Carry["landing"] {
+function landingAt(project: Project, clip: ClipSummary, at: Slot): Carry["landing"] {
   const found = slotAt(project, at);
   if (found === null) return null;
   const { track, slot } = found;
@@ -132,7 +123,7 @@ export function carryOf(
   selected: Slot | null,
 ): Carry | null {
   const held = drag ?? lifted;
-  const found = held && clipOf(project, held.clip);
+  const found = held && clipIn(project, held.clip);
   if (held === null || found === null) return null;
   const at = drag === null ? selected : drag.over;
   const landing = at === null || sameSlot(at, held.from) ? null : landingAt(project, found.clip, at);
@@ -196,7 +187,7 @@ export function dropClip(project: Project, drag: ClipDrag, seen: Pointing): Scre
  * 切り取ったクリップを、もとのスロットに置くなら、することがない。
  */
 export function pasteClip(project: Project, lifted: Lifted | null, selected: Slot | null): ScreenCommand | null {
-  const found = lifted && clipOf(project, lifted.clip);
+  const found = lifted && clipIn(project, lifted.clip);
   if (lifted === null || found === null || selected === null) return null;
   if (lifted.way === "move" && sameSlot(selected, lifted.from)) return null;
   // コピーしたクリップは、そのあと別のトラックへ動いているかもしれない。
@@ -211,7 +202,7 @@ export function pasteClip(project: Project, lifted: Lifted | null, selected: Slo
 export const duplicateClip =
   (id: ClipId): Intent =>
   (project) => {
-    const found = clipOf(project, id);
+    const found = clipIn(project, id);
     return found && { type: "clip_duplicate", track: { id: found.track.id }, scene: { clip: id } };
   };
 

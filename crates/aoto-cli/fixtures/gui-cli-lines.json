@@ -274,6 +274,18 @@
   },
   {
     "request": {
+      "op": "clip_detail",
+      "track": {
+        "id": 10
+      },
+      "scene": {
+        "clip": 50
+      }
+    },
+    "line": "aoto --live clip-detail id:10 clip:50"
+  },
+  {
+    "request": {
       "op": "sample_outline",
       "asset": 2
     },

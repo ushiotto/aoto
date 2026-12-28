@@ -350,6 +350,9 @@ fn arguments(request: &Request) -> Vec<String> {
             }
             line
         }
+        Request::ClipDetail { track, scene } => {
+            words(&["clip-detail", &track.to_string(), &scene.to_string()])
+        }
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
         Request::AssetRestore { folder, expected } => {
             let words = ["asset-restore"].into_iter().chain(folder.as_deref());
@@ -1231,6 +1234,7 @@ impl Side {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::ClipDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -1833,6 +1837,7 @@ impl Rig {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::ClipDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -1925,6 +1930,7 @@ fn variant(request: &Request) -> String {
         Request::AssetVerify => "asset-verify".to_owned(),
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::SampleOutline { .. } => "sample-outline".to_owned(),
+        Request::ClipDetail { .. } => "clip-detail".to_owned(),
         Request::AssetPurge { .. } => "asset-purge".to_owned(),
         Request::AssetRestore { .. } => "asset-restore".to_owned(),
         Request::AssetCollect { .. } => "asset-collect".to_owned(),
@@ -2155,6 +2161,13 @@ fn table() -> Vec<(Request, bool)> {
             Request::SampleOutline {
                 asset: 1.into(),
                 part: None,
+            },
+            false,
+        ),
+        (
+            Request::ClipDetail {
+                track: 1.into(),
+                scene: 99.into(),
             },
             false,
         ),
@@ -2477,6 +2490,13 @@ fn table() -> Vec<(Request, bool)> {
             scene,
             name: "A".to_owned(),
         }),
+        (
+            Request::ClipDetail {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+            true,
+        ),
         ok(Command::ClipSetLength {
             track,
             scene: clip,
@@ -3327,6 +3347,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters

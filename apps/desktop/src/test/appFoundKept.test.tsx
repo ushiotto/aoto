@@ -101,6 +101,8 @@ test("the end of an import in the document before says nothing about the one in 
   const next = "00000000000000b2.1";
   answering(foundBut("asset_import", { started: JOB }));
   await press("取り込むだけ");
+  // 仕事になったという答えが、先に届いている。
+  await settled();
   external({ document: other }, { op: "show" });
   await settled();
   expect(told(), "前の文書のこと").toBeUndefined();

@@ -86,7 +86,9 @@ impl Rig {
     }
 
     fn ask(&self, request: &Request) -> aoto_ipc::View {
-        super::handle(&self.state, request, jobs::From::Cli).expect("request")
+        super::handle(&self.state, request, jobs::From::Cli)
+            .expect("request")
+            .into_view()
     }
 
     fn edit(&self, command: Command) {
@@ -530,4 +532,64 @@ fn a_hand_that_writes_the_stored_value_is_heard_and_so_is_the_way_back() {
     }));
     assert_eq!(back.playhead.overrides, []);
     assert!(peak() < 1e-3);
+}
+
+/// 画面に届いた JSON の、はじめのクリップの番号。
+fn number_in(told: &impl serde::Serialize) -> serde_json::Value {
+    let told = serde_json::to_value(told).expect("json");
+    let number = told["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    assert!(number.is_number(), "{told}");
+    number
+}
+
+/// 画面が、はじめのクリップを開く。
+fn open_first(rig: &Rig) -> super::Given {
+    let request = Request::ClipDetail {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    super::give(&rig.state, &request).expect("read")
+}
+
+/// 割り当てたつまみの知らせの番号も、続けて読む表示と同じ。つまみは、クリップを変えない。
+#[test]
+fn the_notice_of_a_mapped_dial_numbers_the_clips_like_the_answer_to_a_read() {
+    let rig = Rig::new();
+    let opened = number_in(&open_first(&rig));
+    for value in [0, 127] {
+        rig.midi.play("pads", 1, &cc(7, value));
+        for (view, _) in deck::next(&rig.state, &mut Instant::now()) {
+            assert_eq!(number_in(&rig.state.for_window(view)), opened);
+        }
+        assert_eq!(number_in(&open_first(&rig)), opened);
+    }
+}
+
+/// つまみの動きを書いた線の知らせには、変わったクリップの新しい番号と中身が付く。
+#[test]
+fn the_notice_of_a_written_line_carries_the_new_content() {
+    let rig = Rig::new();
+    let opened = number_in(&open_first(&rig));
+    rig.edit(Command::EnvelopeArm { armed: true });
+    rig.ask(&Request::midi_send(PAD.to_vec()));
+    let pump = |turns: usize| {
+        for _ in 0..turns {
+            rig.devices.pump(480).expect("a stream");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    pump(10);
+    for value in [20, 60, 100] {
+        rig.ask(&Request::midi_send(cc(10, value).to_vec()));
+        pump(5);
+    }
+    rig.edit(Command::TransportStop);
+    drop(rig.state.deck.take_done());
+    let (written, _) = rig.state.tend_writing();
+    let (view, _) = written.into_iter().last().expect("a written line");
+    let told = serde_json::to_value(rig.state.for_window(view)).expect("json");
+    assert!(number_in(&told).as_u64() > opened.as_u64());
+    assert!(told["project"]["open"]["envelopes"][0]["points"].is_array());
+    // 続けて読んでも、同じ番号。
+    assert_eq!(number_in(&open_first(&rig)), number_in(&told));
 }

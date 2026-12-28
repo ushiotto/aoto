@@ -153,7 +153,8 @@ test("an action that has nothing to send any more is skipped, and the next one g
   await answer(ok(5));
   await answer(ok(6));
   await expect(first).resolves.toMatchObject({ dropped: 0 });
-  await expect(gone).resolves.toEqual({ sent: false });
+  // 前の依頼の結果は、これを知らせない。
+  await expect(gone).resolves.toEqual({ sent: false, why: "gone" });
   await expect(third).resolves.toMatchObject({ sent: true });
   expect(execute).toHaveBeenCalledTimes(2);
 });

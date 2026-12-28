@@ -6,7 +6,7 @@ import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { STEP_BEATS } from "./rollMath";
 import { duplicateClip, pasteClip, type Way } from "./clipMoves";
-import { createClip, openClip, slotsOf, type Slot } from "./slots";
+import { createClip, openClip, openContent, slotsOf, type Slot } from "./slots";
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
 export function deleteClip({ state }: Context): readonly Action[] {
@@ -42,7 +42,7 @@ export function duplicateSelected({ state }: Context): readonly Action[] {
 
 /** フォーカスのあるノートと、それが入っているクリップ (開いているクリップ)。 */
 function focusedNote(project: Project, selected: Slot | null, note: NoteId | null) {
-  const open = openClip(project, selected);
+  const open = openContent(project, selected);
   const found = open && notesOf(open.clip).find((candidate) => candidate.id === note);
   return open !== null && found ? { ...open, note: found } : null;
 }

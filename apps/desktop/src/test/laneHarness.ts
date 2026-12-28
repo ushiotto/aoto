@@ -8,7 +8,7 @@ import type { Command, Envelope, EnvelopePoint, Project, Request, View } from ".
 import { answering, external, renderApp, serve } from "./appHarness";
 import { chainApp, down, move, settled, up } from "./chainHarness";
 import { view } from "./fixtures";
-import { at, CUTOFF, drawn } from "./laneFixtures";
+import { at, CUTOFF, drawn, wholeOf, withClips } from "./laneFixtures";
 
 export const POINTS = [at(0, 200), at(1, 800), at(2, 400, "hold")];
 export const SONG = drawn([{ target: CUTOFF, points: POINTS }]);
@@ -29,16 +29,12 @@ function drawnBy(points: EnvelopePoint[], command: Command): EnvelopePoint[] | n
 }
 
 function applied(current: Project, command: Command, target: LaneTarget): Project | null {
-  const clip = current.tracks[0]?.clips[0];
+  const clip = wholeOf(current.tracks[0]?.clips[0]);
   const points = drawnBy([...pointsAt(clip, laneKey(target))], command);
   if (!clip || points === null) return null;
   const others = (clip.envelopes ?? []).filter((one) => laneKey(one.target) !== laneKey(target));
   const envelopes: Envelope[] = points.length === 0 ? others : [...others, { target, points }];
-  const tracks = current.tracks.map((one) => ({
-    ...one,
-    clips: one.clips.map((slot) => (slot?.id === clip.id ? { ...clip, envelopes } : slot)),
-  }));
-  return { ...current, tracks };
+  return withClips(current, (slot) => (slot?.id === clip.id ? { ...clip, envelopes } : slot));
 }
 
 /** 開いている先 `target` の点の依頼を、中身に当てるアプリ役。Undo は、`undone` に戻す。 */

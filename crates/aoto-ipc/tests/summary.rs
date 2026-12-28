@@ -1,0 +1,160 @@
+//! 画面に渡すプロジェクト ([`aoto_ipc::ProjectSummary`]): クリップの中身は、開いている 1 つだけに付く。
+
+#![cfg(test)]
+
+use aoto_core::{ClipId, Command, Project, Revision, Session};
+use aoto_ipc::{Changes, ProjectSummary, SWUNG_POINTS};
+use serde_json::{json, Value};
+
+fn run(session: &mut Session, command: Value) {
+    let command: Command = serde_json::from_value(command).expect("command");
+    session.dispatch(&command).expect("run");
+}
+
+/// 見本: ノートのクリップ 2 つ (片方に、鳴る線と、クリップの終わりより後ろにしか点のない線) と、空のスロット。
+fn sample() -> Session {
+    let mut session = Session::demo();
+    let line = |target: &str, beat: f64| json!({ "type": "envelope_set", "track": 1, "scene": 1, "target": { "type": "track_mix", "param": target }, "points": [{ "beat": beat, "value": 0.0, "shape": "linear" }] });
+    run(&mut session, line("volume_db", 0.0));
+    run(&mut session, line("pan", 3.0));
+    run(
+        &mut session,
+        json!({ "type": "clip_set_length", "track": 1, "scene": 1, "beats": 2.0 }),
+    );
+    session
+}
+
+fn whole(project: &Project) -> Value {
+    serde_json::to_value(project).expect("json")
+}
+
+fn shown(project: &Project, open: Option<ClipId>) -> Value {
+    let changes = Changes::since(Revision::default());
+    serde_json::to_value(ProjectSummary::of(project, open, &changes)).expect("json")
+}
+
+/// クリップのほかは、プロジェクトの JSON と 1 つも違わない。
+#[test]
+fn everything_but_the_clips_is_the_project_itself() {
+    let session = sample();
+    let project = session.project();
+    let strip = |mut json: Value| {
+        for track in json["tracks"].as_array_mut().expect("tracks") {
+            let clips = track["clips"].as_array_mut().expect("clips");
+            for clip in clips.iter_mut() {
+                *clip = json!(clip.is_null());
+            }
+        }
+        json
+    };
+    assert_eq!(strip(shown(project, None)), strip(whole(project)));
+}
+
+#[test]
+fn a_clip_is_counted_and_only_the_open_one_is_handed_over() {
+    let session = sample();
+    let project = session.project();
+    let clip = project.tracks[0].clips[0].as_ref().expect("a clip");
+    let full = whole(project)["tracks"][0]["clips"][0].clone();
+    let closed = shown(project, None);
+    assert_eq!(
+        closed["tracks"][0]["clips"][0],
+        json!({
+            "id": full["id"],
+            "changed_at": 0,
+            "name": full["name"],
+            "length_beats": 2.0,
+            "launch": full["launch"],
+            "notes": full["notes"].as_array().expect("notes").len(),
+            "envelopes": [
+                { "target": { "type": "track_mix", "param": "pan" }, "sounds": false },
+                { "target": { "type": "track_mix", "param": "volume_db" }, "sounds": true },
+            ],
+        })
+    );
+    assert!(closed.get("open").is_none());
+    let open = shown(project, Some(clip.id));
+    assert_eq!(open["open"], full);
+    assert_eq!(
+        open["tracks"], closed["tracks"],
+        "開いても、並びは要約のまま"
+    );
+}
+
+/// もう無いクリップを開いていれば、中身は付かない (画面が、消えたクリップを描き続けない)。
+#[test]
+fn a_clip_that_is_gone_has_no_content() {
+    let mut session = sample();
+    let clip = session.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("a clip")
+        .id;
+    run(
+        &mut session,
+        json!({ "type": "clip_clear", "track": 1, "scene": 1 }),
+    );
+    assert!(ProjectSummary::of(
+        session.project(),
+        Some(clip),
+        &Changes::since(Revision::default())
+    )
+    .open
+    .is_none());
+}
+
+/// 要約の大きさは、ノートの数によらない。
+#[test]
+fn the_summary_does_not_grow_with_the_notes() {
+    let mut session = Session::demo();
+    run(
+        &mut session,
+        json!({ "type": "clip_set_length", "track": 1, "scene": 1, "beats": 64.0 }),
+    );
+    let size = |session: &Session| shown(session.project(), None).to_string().len();
+    let before = size(&session);
+    for note in 0..500 {
+        let start = f64::from(note) * 0.125;
+        run(
+            &mut session,
+            json!({ "type": "note_add", "track": 1, "scene": 1, "pitch": 40, "start": start, "length": 0.1, "velocity": 100 }),
+        );
+    }
+    assert!(whole(session.project()).to_string().len() > before * 2);
+    // 数の桁だけ。
+    assert!(size(&session) <= before + 3);
+}
+
+/// 線の点は、同じトラックの LFO も動かしている先で、短いものにだけ付く: 帯は、開いていないクリップの線の上にも描く。
+#[test]
+fn only_the_lines_that_an_lfo_moves_too_carry_their_points() {
+    let mut session = sample();
+    let points_of = |session: &Session, index: usize| {
+        let project = session.project();
+        shown(project, None)["tracks"][0]["clips"][0]["envelopes"][index].clone()
+    };
+    let depth = |target: &str, depth: f64| json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": { "type": "track_mix", "param": target }, "depth": depth });
+    run(
+        &mut session,
+        json!({ "type": "lfo_add", "track": 1, "shape": "sine", "rate": { "beats": 4.0 } }),
+    );
+    assert!(points_of(&session, 1).get("points").is_none());
+    // 量が 0 なら、動かしていない。
+    run(&mut session, depth("volume_db", 0.0));
+    assert!(points_of(&session, 1).get("points").is_none());
+    run(&mut session, depth("volume_db", -0.2));
+    run(&mut session, depth("pan", 0.2));
+    let line = &whole(session.project())["tracks"][0]["clips"][0]["envelopes"][1]["points"];
+    assert_eq!(&points_of(&session, 1)["points"], line);
+    // 鳴らない線は、何も動かさない。
+    assert!(points_of(&session, 0).get("points").is_none());
+    // 長すぎる線の点は、渡さない。鳴ることは分かる。
+    let long: Vec<Value> = (0..=SWUNG_POINTS)
+        .map(|at| json!({ "beat": f64::from(u32::try_from(at).expect("small")) / 256.0, "value": 0.0, "shape": "linear" }))
+        .collect();
+    run(
+        &mut session,
+        json!({ "type": "envelope_set", "track": 1, "scene": 1, "target": { "type": "track_mix", "param": "volume_db" }, "points": long }),
+    );
+    let told = points_of(&session, 1);
+    assert!(told.get("points").is_none() && told["sounds"] == true);
+}

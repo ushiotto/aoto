@@ -1,4 +1,14 @@
-import type { AssetSource, Command, Expected, ImportTarget, LfoRate, Request, ResumeScope, SlotRef } from "../types";
+import type {
+  AssetSource,
+  Command,
+  Expected,
+  ImportTarget,
+  LfoRate,
+  OutlinePart,
+  Request,
+  ResumeScope,
+  SlotRef,
+} from "../types";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, audioWords, quote, touchWords } from "./cliWords";
@@ -56,6 +66,9 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
 const turnWords = (turn: number | undefined): string[] => (turn === undefined ? [] : [`--turn ${turn}`]);
 
 /** 録音する、またはテイクを戻すスロットの番号。 */
+/** 波形の絵の、尋ねる範囲。書かなければ、全体。 */
+const partWords = (part: OutlinePart | undefined): string[] =>
+  part === undefined ? [] : [`--start=${part.start}`, `--end=${part.end}`, `--points=${part.points}`];
 const placeWords = (slot: SlotRef): string[] => [argument(slot.track), argument(slot.scene)];
 
 /** 取り込んだ音の行き先の書き方。無ければ空。 */
@@ -159,14 +172,10 @@ export function requestToCli(request: Request): string {
       );
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "clip_detail":
+      return liveLine("clip-detail", [argument(request.track), argument(request.scene)]);
     case "sample_outline":
-      return liveLine(
-        "sample-outline",
-        [argument(request.asset)],
-        request.part === undefined
-          ? []
-          : [`--start=${request.part.start}`, `--end=${request.part.end}`, `--points=${request.part.points}`],
-      );
+      return liveLine("sample-outline", [argument(request.asset)], partWords(request.part));
     case "asset_restore":
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":

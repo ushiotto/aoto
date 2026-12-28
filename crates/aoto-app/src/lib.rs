@@ -1058,7 +1058,7 @@ impl App {
         View {
             document: self.document.id(),
             sequence: self.sequence,
-            project: session.project().clone(),
+            project: session.project().clone().into(),
             revision: session.revision(),
             playhead: Playhead {
                 writing: self.writing(),
@@ -1081,6 +1081,7 @@ impl App {
             recovered: self.document.recovered().cloned(),
             audio: None,
             sample_outline: None,
+            clip_detail: None,
             asset_help: self.asset_help(&assets),
             asset_folder: self.shown_asset_folder(&assets),
             assets,
@@ -2377,6 +2378,7 @@ impl App {
             started: view.started,
             job: view.job,
             sample_outline: view.sample_outline,
+            clip_detail: view.clip_detail,
             takes: view.takes,
             presets: view.presets,
             sounds: view.sounds,
@@ -2462,6 +2464,14 @@ impl App {
                 let outline = pictured(named, sound, *part)?;
                 return Ok(View {
                     sample_outline: Some(Box::new(outline)),
+                    ..self.passed(request, None, &AssetWork::default())
+                });
+            }
+            Request::ClipDetail { track, scene } => {
+                let (_, clip) = self.document.session().project().clip(*track, *scene)?;
+                let detail = Box::new(clip.clone());
+                return Ok(View {
+                    clip_detail: Some(detail),
                     ..self.passed(request, None, &AssetWork::default())
                 });
             }
@@ -2992,6 +3002,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -3155,7 +3166,7 @@ fn without_precondition(expected: &aoto_ipc::Expected) -> Result<(), Error> {
 fn project_view(view: &View) -> ProjectView {
     ProjectView {
         revision: view.revision,
-        project: view.project.clone(),
+        project: aoto_core::Project::clone(&view.project),
         runtime: view.runtime.clone(),
         parameters: aoto_core::Catalog,
         mix_parameters: aoto_core::MixCatalog,
@@ -3166,6 +3177,12 @@ fn project_view(view: &View) -> ProjectView {
 /// [`App::execute`] の結果を、CLI に返す応答にする。
 #[must_use]
 pub fn response(result: &Result<View, Error>) -> Response {
+    answer(result.as_ref())
+}
+
+/// [`response`] と同じ。表示を別の形で持っているもの (アプリ本体) が使う。
+#[must_use]
+pub fn answer(result: Result<&View, &Error>) -> Response {
     match result {
         Ok(view) => Response::ok(Answer {
             view: project_view(view),

@@ -1,6 +1,7 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
 import { PRESETS } from "./cliPresets";
+import { READS } from "./cliReads";
 import { RECORDING } from "./cliRecording";
 import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
@@ -85,9 +86,7 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_locate", asset: { id: 40 }, path: "/tmp/kick.wav", replace: true, ...SEEN },
   { op: "asset_verify" },
   { op: "asset_unused" },
-  { op: "sample_outline", asset: 2 },
-  { op: "sample_outline", asset: { id: 40 }, part: { start: 48_000, end: 96_000, points: 2048 } },
-  // 仕事 (音声ファイルの取り込みなど) の様子と、やめること。
+  ...READS,
   { op: "job_status", job: "9f3c2a1b00e4d571.2" },
   { op: "job_cancel" },
   { op: "job_cancel", job: "9f3c2a1b00e4d571.2" },

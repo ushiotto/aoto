@@ -5,7 +5,6 @@ import type {
   Meter,
   Meters,
   Playhead,
-  Project,
   Refusal,
   RefusedAdd,
   RefusedKeys,
@@ -14,13 +13,17 @@ import type {
   Runtime,
   SampleOutline,
   View,
+  WholeProject,
 } from "../src/types";
+
+/** アプリの答えのもと: 中身の全部を持つ。画面に渡す形にするのは、偽の API ({@link Stage.open} を見る)。 */
+export type WholeView = Omit<View, "project"> & { project: WholeProject };
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
   | {
       command: Command;
-      project: Project;
+      project: WholeProject;
       revision: number;
       runtime: Runtime;
       playhead: Playhead;
@@ -32,7 +35,7 @@ export type Step =
 
 /** 台本 (visual/scripts/<名前>.ts)。 */
 export interface Script {
-  project: Project;
+  project: WholeProject;
   /** `project` の revision (成功した編集の数。再生では増えない)。 */
   revision: number;
   /** 何が鳴っているか。 */
@@ -63,14 +66,14 @@ export interface AudioScript {
 }
 
 /** 文書の台本の 1 手: この依頼を送ると、こう答える。 */
-export type DocumentStep = { request: Request; view: View } | { request: Request; refusal: Refusal };
+export type DocumentStep = { request: Request; view: WholeView } | { request: Request; refusal: Refusal };
 
 /**
  * 文書の台本 (visual/scripts/dialogs.ts): ファイルを扱うアプリの答えで決まる画面 (保存の競合、前の起動が残した作業)。
  * crates/aoto-harness/tests/gui_dialogs.rs が、本物のアプリの答えから作る。
  */
 export interface DocumentScript {
-  start: View;
+  start: WholeView;
   steps: DocumentStep[];
   /** 読み込んである音の、波形の絵。書かなければ、1 つも無い。 */
   outlines?: SampleOutline[];
@@ -80,7 +83,7 @@ export interface DocumentScript {
 
 export interface Stage {
   /** いまの状態。 */
-  view: View;
+  view: WholeView;
   /** 何かが鳴っているあいだの、メーターの読み。 */
   meters: Meters;
   /** 録音の入力のメーター。無ければ、入力は開いていない。 */

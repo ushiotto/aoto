@@ -2,7 +2,6 @@
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
 import type { Playhead, TrackId, View } from "../types";
 import { pointingAt } from "./lane";
-import { soundsIn } from "./lanePoints";
 import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
 
@@ -33,8 +32,8 @@ function linesOf({ project, playhead }: Pick<View, "project" | "playhead">): rea
     const track = project.tracks.find((one) => one.id === id);
     const playing = track?.clips.find((one) => one?.id === clip);
     if (!playing) return [];
-    const { envelopes = [], length_beats: length } = playing;
-    return envelopes.filter(({ points }) => soundsIn(points, length)).map(({ target }) => nameOf(id, target));
+    const { envelopes = [] } = playing;
+    return envelopes.filter(({ sounds }) => sounds).map(({ target }) => nameOf(id, target));
   });
 }
 

@@ -4,6 +4,7 @@ import type {
   Asset,
   Clip,
   ClipId,
+  ClipSummary,
   Host,
   Project,
   Scene,
@@ -15,7 +16,7 @@ import type {
   View,
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { hasClips, takesNotes } from "./clips";
+import { contentOf, hasClips, takesNotes } from "./clips";
 
 /** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
 export type HostId = Host<TrackId>;
@@ -37,7 +38,7 @@ export const slotIds = ({ track, scene }: Slot): SlotIds => ({ track: { id: trac
 export interface SlotView {
   scene: Scene;
   /** 入っているクリップ。空なら null。 */
-  clip: Clip | null;
+  clip: ClipSummary | null;
   /** 表示するシーンの番号 (1 始まり)。対象を指すのには使わない。 */
   number: number;
 }
@@ -92,9 +93,16 @@ export function parseSlot(name: string | null | undefined): Slot | null {
  * 選ばれているスロットのトラックとクリップ。トラックかシーンがなくなっていたら、またはスロットが空なら null
  * (CLI が消したあと、消えたものを編集しない)。
  */
-export function openClip(project: Project, selected: Slot | null): { track: Track; clip: Clip } | null {
+export function openClip(project: Project, selected: Slot | null): { track: Track; clip: ClipSummary } | null {
   const at = selected && slotAt(project, selected);
   return at?.slot.clip ? { track: at.track, clip: at.slot.clip } : null;
+}
+
+/** {@link openClip} の、中身の全部。まだ中身を読んでいなければ null。 */
+export function openContent(project: Project, selected: Slot | null): { track: Track; clip: Clip } | null {
+  const open = openClip(project, selected);
+  const clip = open && contentOf(project, open.clip.id);
+  return open && clip && { track: open.track, clip };
 }
 
 /**

@@ -4,6 +4,7 @@ import { isNoteClip } from "../logic/clips";
 import { checkedRequest } from "../logic/premise";
 import type { Clip, Command, Project, Request } from "../types";
 import { view } from "./fixtures";
+import { withClips } from "./summary";
 
 function halfRegion(clip: Clip | null): Clip | null {
   if (clip === null || isNoteClip(clip)) return clip;
@@ -17,10 +18,7 @@ export const OUTSIDE: Readonly<Record<string, (now: Project) => Project>> = {
     ...now,
     transport: { ...now.transport, time_signature: { numerator: 3, denominator: 4 } },
   }),
-  "the region of every audio clip": (now) => ({
-    ...now,
-    tracks: now.tracks.map((track) => Object.assign({}, track, { clips: track.clips.map(halfRegion) })),
-  }),
+  "the region of every audio clip": (now) => withClips(now, halfRegion),
 };
 
 /** 対象を ID で指しているか (画面が送るのは、これだけ)。 */

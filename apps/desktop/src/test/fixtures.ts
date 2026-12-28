@@ -2,10 +2,7 @@
 import type { NoteClip } from "../logic/clips";
 import { type Chain, chainOf } from "../logic/chain";
 import type {
-  AudioDevice,
-  AudioReport,
-  AudioStatus,
-  AudioStream,
+  ClipId,
   Command,
   Device,
   Distortion,
@@ -20,8 +17,10 @@ import type {
   View,
 } from "../types";
 import { SAMPLER } from "./samplerFixture";
-import { CALM, playhead, runtime, transport } from "./transportFixtures";
+import { summariesOf, summarize, type Clips } from "./summary";
+import { playhead, runtime, transport } from "./transportFixtures";
 
+export { audioDevice, audioLost, audioReport, audioStatus, stream } from "./audioFixtures";
 export { commandOf } from "./onlyCommand";
 export { FOLLOW, monitoring, playhead, playing, runtime, slotState, transport } from "./transportFixtures";
 
@@ -61,7 +60,8 @@ const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed:
  * デバイスの ID はトラックの ID の続き。音作りの値は、名前で上書きできる (`track({ gain_db: 3 })`)。
  * チェーンそのものを変えるときは `devices` を渡す。
  */
-export function track(overrides: Partial<Track & Sound> = {}): Track {
+type TrackParts = Partial<Omit<Track, "clips"> & Sound> & { clips?: Clips };
+export function track(overrides: TrackParts = {}): Track {
   const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...rest } = overrides;
   const { role = "track", output = null, sends = [], ...values } = rest;
   const sound: Sound = {
@@ -96,15 +96,24 @@ export function track(overrides: Partial<Track & Sound> = {}): Track {
     },
     { id: id * 100 + 5, bypassed: false, kind: "gain", gain_db: sound.gain_db },
   ];
-  return { id, name, role, output, sends, devices: devices ?? chain, strip: strip ?? STRIP, clips };
+  return {
+    id,
+    name,
+    role,
+    output,
+    sends,
+    devices: devices ?? chain,
+    strip: strip ?? STRIP,
+    clips: summariesOf(clips),
+  };
 }
 
 /** リターンかグループ (スロットも音源もない)。 */
-export const bus = (role: "return" | "group", overrides: Partial<Track> = {}): Track =>
+export const bus = (role: "return" | "group", overrides: TrackParts = {}): Track =>
   track({ id: 20, name: "Room", role, clips: [], devices: [], ...overrides });
 
 /** `track(overrides)` のチェーンの 5 つのデバイス。 */
-export function fullChain(overrides: Partial<Track & Sound> = {}): Required<Chain> {
+export function fullChain(overrides: TrackParts = {}): Required<Chain> {
   const { instrument, drive, crush, filter, gain } = chainOf(track(overrides));
   if (!instrument || !drive || !crush || !filter || !gain) throw new Error("a new track has all five devices");
   return { instrument, drive, crush, filter, gain };
@@ -125,19 +134,24 @@ export function numberSent(command: Command | null): { param: ParamId; value: nu
   return { param: command.param, value: command.value };
 }
 
-export function project(overrides: Partial<Project> = {}): Project {
-  return {
+/** 画面に届いた形のプロジェクト。中身を持っているのは、`opened` のクリップ (書かなければ、はじめのクリップ) だけ。 */
+export function project({ tracks, ...overrides }: Partial<Project> = {}, opened?: ClipId | null): Project {
+  const whole: Project = {
     tempo: 120,
     transport: transport(),
     launch: { quantize: "bar", empty_slots: "stop" },
     master: { volume_db: 0, devices: [] },
-    tracks: [track({ clips: [clip({ name: "Riff" }), null] }), track({ id: 11, name: "Drums", instrument: "kick" })],
+    tracks: tracks ?? [
+      track({ clips: [clip({ name: "Riff" }), null] }),
+      track({ id: 11, name: "Drums", instrument: "kick" }),
+    ],
     scenes: [
       { id: 1, name: "Intro" },
       { id: 2, name: "Drop" },
     ],
     ...overrides,
   };
+  return summarize(whole, opened);
 }
 
 export function view(overrides: Partial<View> = {}): View {
@@ -158,79 +172,4 @@ export function view(overrides: Partial<View> = {}): View {
 /** 前の起動が残した、保存していない作業。 */
 export function recoverable(overrides: Partial<Recoverable> = {}): Recoverable {
   return { journal: "00000000000000b1.0", path: "/music/song.aoto", current: false, bytes: 100, ...overrides };
-}
-
-/** 出力デバイス。44.1 / 48 / 96 kHz、バッファは 64 から 2048 フレーム。 */
-export function audioDevice(overrides: Partial<AudioDevice> = {}): AudioDevice {
-  return {
-    id: "mock:a",
-    name: "Speakers",
-    is_default: false,
-    channels: 2,
-    sample_rate: 48_000,
-    sample_rates: [44_100, 48_000, 96_000],
-    buffer_frames: { min: 64, max: 2048 },
-    ...overrides,
-  };
-}
-
-type Running = Extract<AudioStatus, { state: "running" }>;
-
-/** 開いている音声の流れ。 */
-export const stream = (sample_rate = 48_000): AudioStream => ({
-  device: "mock:a",
-  name: "Speakers",
-  follows_default: true,
-  sample_rate,
-  channels: 2,
-  pair: "1/2",
-  buffer_frames: 512,
-});
-
-/** 音声の状態。既定の出力 (`mock:a`) についていって、48 kHz で動いている。 */
-export function audioStatus(overrides: Partial<Running> = {}): AudioStatus {
-  return {
-    serial: 1,
-    state: "running",
-    settings: { device: "default", sample_rate: "default", buffer: "default", pair: "1/2" },
-    stream: stream(),
-    xruns: 0,
-    retry: null,
-    events: [{ serial: 1, kind: "started" }],
-    ...CALM,
-    ...overrides,
-  };
-}
-
-/** デバイスがいなくなって、止まっている状態 (`mock:b` に固定してあった)。 */
-export function audioLost(serial = 2): AudioStatus {
-  return {
-    serial,
-    state: "failed",
-    reason: "device_lost",
-    settings: { device: { id: "mock:b" }, sample_rate: "default", buffer: "default", pair: "1/2" },
-    stream: null,
-    xruns: 3,
-    retry: { attempt: 2, attempts: 6 },
-    events: [
-      { serial: 1, kind: "started" },
-      { serial, kind: "device_lost" },
-    ],
-    ...CALM,
-  };
-}
-
-/** 音声の報告: 状態と、デバイスの一覧 (`mock:a` が既定、`mock:b` は 44.1 kHz)。 */
-export function audioReport(status: AudioStatus = audioStatus(), devices?: AudioDevice[]): AudioReport {
-  return {
-    status,
-    inputs: [
-      { id: "mock:mic", name: "Mic", is_default: true, channels: 1, sample_rate: 48_000 },
-      { id: "mock:line", name: "Interface", is_default: false, channels: 4, sample_rate: 44_100 },
-    ],
-    devices: devices ?? [
-      audioDevice({ is_default: true }),
-      audioDevice({ id: "mock:b", name: "Interface", sample_rate: 44_100 }),
-    ],
-  };
 }

@@ -441,6 +441,13 @@ enum Action {
         #[arg(long, requires = "start")]
         points: Option<u16>,
     },
+    /// クリップ 1 つの中身 (ノートか音、エンベロープ、起動の設定) を、`clip_detail` に表示する。何も変えない
+    ClipDetail {
+        /// トラックの番号 (1 始まり) か id:<n>
+        track: TrackRef,
+        /// シーンの番号 (1 始まり) か id:<n>、または clip:<n>
+        scene: ClipRef,
+    },
     /// (--live のみ) 進んでいる仕事 (音声ファイルの取り込みなど) か、最近終わった仕事の結果を見る。何も変えない。
     /// 終わっていれば、その仕事を始めたコマンドと同じ結果と終了コードになる。その結果がどの文書の、どの状態のものかは
     /// `result_of` (ほかの項目は、いま開いている文書のもの)
@@ -839,7 +846,7 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
             dropped_envelopes: answer.dropped_envelopes,
             view: ProjectView {
                 revision: answer.revision,
-                project: answer.project,
+                project: answer.project.into_project(),
                 runtime: answer.runtime,
                 parameters: Catalog,
                 mix_parameters: aoto_core::MixCatalog,
@@ -1075,6 +1082,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::AssetVerify
             | Action::AssetUnused
             | Action::SampleOutline { .. }
+            | Action::ClipDetail { .. }
             | Action::JobStatus { .. }
             | Action::JobCancel { .. }
             | Action::AudioStatus
@@ -1167,6 +1175,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 end,
                 points: points.unwrap_or(1024),
             }),
+        },
+        Action::ClipDetail { track, scene } => Request::ClipDetail {
+            track: *track,
+            scene: *scene,
         },
         Action::AssetPurge => Request::AssetPurge { expected },
         Action::AssetRestore { folder } => Request::AssetRestore {
@@ -1370,6 +1382,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::Dispatch { .. }

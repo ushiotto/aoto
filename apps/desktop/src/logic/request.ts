@@ -16,13 +16,17 @@ export const expecting = (believed: Believed): Required<Expected> => ({
   expected_revision: believed.revision,
 });
 
+/** 波形の絵を読む依頼。答えに、表示の全体は付かない (`ReadAnswer`)。列に並べず、src/api.ts の `read` で送る。 */
+export type ReadRequest = Extract<Request, { op: "sample_outline" }>;
+/** 開くクリップを読む依頼。答えは、中身の付いた表示。列に並べず、src/api.ts の `readClip` で送る。 */
+export type ClipRequest = Extract<Request, { op: "clip_detail" }>;
+
 /** 文書の外の依頼 (アプリの設定、音のフォルダ、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
 export type OutsideRequest = Extract<
   Request,
   {
     op:
       | "show"
-      | "sample_outline"
       | "meters"
       | "take_status"
       | "take_list"
@@ -72,7 +76,10 @@ export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenR
  */
 export type DocumentRequest = Exclude<
   Request,
-  AsideRequest | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" | "touch" }
+  | AsideRequest
+  | ReadRequest
+  | ClipRequest
+  | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" | "touch" }
 >;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */

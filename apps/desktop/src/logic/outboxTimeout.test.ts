@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
 import { outboxApp as app } from "../test/outboxHarness";
 import type { View } from "../types";
-import { ANSWER_TIMEOUT_MS, WAITING_NOTICE_MS } from "./outbox";
+import { ANSWER_TIMEOUT_MS, WAITING_NOTICE_MS } from "./courier";
 import type { Outcome } from "./refusal";
 import { believedOf, commandsRequest } from "./request";
 

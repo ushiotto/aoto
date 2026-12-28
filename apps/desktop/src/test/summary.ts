@@ -1,0 +1,138 @@
+// テストのアプリ役が、本物のアプリと同じ形の表示を画面に渡すためのもの: クリップは要約にし、中身は、開いている 1 つだけに付ける
+// (Rust の `aoto_ipc::ProjectSummary`。同じになることは summary.test.ts が確かめる)。
+//
+// 要約にしたクリップは、もとの中身を、画面のコードからは見えないところに持ち続ける。テストは、中身の全部を書いた `clip()` から
+// プロジェクトを作り、どれが開いているかだけを選べる。
+import { isNoteClip } from "../logic/clips";
+import { soundsIn } from "../logic/lanePoints";
+import type { Outcome } from "../logic/refusal";
+import type { Clip, ClipId, ClipSummary, Project, Track, View, WholeProject } from "../types";
+
+const CONTENT: unique symbol = Symbol("content");
+type Kept = ClipSummary & { [CONTENT]: Clip };
+const isKept = (clip: Clip | ClipSummary): clip is Kept => CONTENT in clip;
+const isSummary = (clip: Clip | ClipSummary): clip is ClipSummary =>
+  "notes" in clip ? typeof clip.notes === "number" : !("gain_db" in clip.audio);
+
+export function summaryOf(clip: Clip | ClipSummary): ClipSummary {
+  if (isSummary(clip)) return clip;
+  const { id, name, launch, length_beats, envelopes } = clip;
+  const lines = envelopes?.map(({ target, points }) => ({ target, sounds: soundsIn(points, length_beats) }));
+  const common = {
+    id,
+    changed_at: 0,
+    name,
+    length_beats,
+    launch,
+    ...(lines && lines.length > 0 && { envelopes: lines }),
+  };
+  const kept: Kept = isNoteClip(clip)
+    ? { ...common, notes: clip.notes.length, [CONTENT]: clip }
+    : { ...common, audio: { asset: clip.audio.asset, region: clip.audio.region }, [CONTENT]: clip };
+  return kept;
+}
+
+/** 中身の全部か、もう要約にしたクリップの並び。 */
+export type Clips = readonly (Clip | ClipSummary | null)[];
+export const summariesOf = (clips: Clips) => clips.map((clip) => clip && summaryOf(clip));
+
+/** 要約 `clip` の、もとの中身 (アプリだけが持っている)。 */
+export const wholeOf = (clip: ClipSummary | null | undefined): Clip | null =>
+  clip && isKept(clip) ? clip[CONTENT] : null;
+const wholesIn = ({ tracks }: Project): Clip[] =>
+  tracks.flatMap(({ clips }) => clips.map((clip) => wholeOf(clip)).filter((clip) => clip !== null));
+export const contentIn = (project: Project, id: ClipId): Clip | undefined =>
+  wholesIn(project).find((clip) => clip.id === id);
+
+/** 開いているクリップだけを替えたもの。null なら、何も開いていない。 */
+export function opening(project: Project, id: ClipId | null): Project {
+  const { open: _, ...rest } = project;
+  const open = id === null ? undefined : contentIn(project, id);
+  return open === undefined ? rest : { ...rest, open };
+}
+
+/** LFO も動かしている線には、点を付ける (Rust の `SWUNG_POINTS` 個まで)。 */
+const SWUNG_POINTS = 256;
+function swungIn(track: Pick<Track, "lfos">, clip: ClipSummary | null): ClipSummary | null {
+  const whole = wholeOf(clip);
+  if (clip?.envelopes === undefined || whole === null) return clip;
+  const pulls = (track.lfos ?? []).flatMap(({ targets }) => targets).filter(({ depth }) => depth !== 0);
+  const names = new Set(pulls.map(({ target }) => JSON.stringify(target)));
+  const envelopes = clip.envelopes.map(({ target, sounds }, at) => {
+    const points = whole.envelopes?.[at]?.points ?? [];
+    const drawn = sounds && points.length <= SWUNG_POINTS && names.has(JSON.stringify(target));
+    return { target, sounds, ...(drawn && { points }) };
+  });
+  return { ...clip, envelopes };
+}
+
+/** プロジェクトの全体を、画面に渡す形にする。開いているのは、書かなければ、はじめのクリップ。 */
+export function summarize(whole: WholeProject | Project, open?: ClipId | null): Project {
+  const tracks = whole.tracks.map((track): Track => ({
+    ...track,
+    clips: summariesOf(track.clips).map((clip) => swungIn(track, clip)),
+  }));
+  const { open: _, ...rest } = { open: undefined, ...whole };
+  const project = { ...rest, tracks };
+  return opening(project, open === undefined ? (wholesIn(project)[0]?.id ?? null) : open);
+}
+
+/** アプリが、どれかのクリップの中身を変える。 */
+export const withClips = (project: Project, change: (clip: Clip | null, row: number) => Clip | null): Project =>
+  summarize(
+    {
+      ...project,
+      tracks: project.tracks.map((track) => ({
+        ...track,
+        clips: summariesOf(track.clips.map((clip, row) => change(wholeOf(clip), row))),
+      })),
+    },
+    project.open?.id ?? null,
+  );
+
+/** 画面が `open` を開いているときに、画面に出る表示。 */
+export const windowed = (view: View, open: ClipId | null): View => ({ ...view, project: opening(view.project, open) });
+
+/** アプリ役が、画面に渡した中身の覚え (Rust の `aoto_ipc::Opened` と同じ決まり)。 */
+export function createOpened() {
+  let seen: { document: string; clips: ReadonlyMap<ClipId, { text: string; changed_at: number }> } | null = null;
+  let given: { id: ClipId; changed_at: number } | null = null;
+  const numbered = (view: View): View => {
+    const before = seen?.document === view.document ? seen.clips : null;
+    if (before === null) given = null;
+    const clips = new Map<ClipId, { text: string; changed_at: number }>();
+    const mark = (clip: ClipSummary): ClipSummary => {
+      const text = JSON.stringify(wholeOf(clip) ?? { ...clip, changed_at: 0 });
+      const old = before?.get(clip.id);
+      const changed_at = old?.text === text ? old.changed_at : view.revision;
+      clips.set(clip.id, { text, changed_at });
+      return { ...clip, changed_at };
+    };
+    const tracks = view.project.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => clip && mark(clip)),
+    }));
+    seen = { document: view.document, clips };
+    return { ...view, project: { ...view.project, tracks } };
+  };
+  const numberOf = (id: ClipId) => seen?.clips.get(id)?.changed_at;
+  return {
+    /** 画面に渡す表示: 中身は、最後に読まれたクリップが、渡したあとに変わったときだけ付く。 */
+    show(view: View): View {
+      const shown = numbered(view);
+      const now = given === null ? undefined : numberOf(given.id);
+      if (given === null || now === undefined || now === given.changed_at) return windowed(shown, null);
+      given = { id: given.id, changed_at: now };
+      return windowed(shown, given.id);
+    },
+    /** 画面がクリップ `id` を読んだ答え: その中身を付けた表示。無ければ断る。 */
+    read(view: View, id: ClipId | null): Outcome {
+      const shown = numbered(view);
+      const changed_at = id === null ? undefined : numberOf(id);
+      if (id === null || changed_at === undefined)
+        return { ok: false, refusal: { kind: "rejected", message: `there is no clip ${id}` } };
+      given = { id, changed_at };
+      return { ok: true, view: windowed(shown, id) };
+    },
+  };
+}

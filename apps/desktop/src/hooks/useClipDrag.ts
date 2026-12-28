@@ -12,7 +12,7 @@ import {
   type Pointing,
 } from "../logic/clipMoves";
 import { parseSlot, SLOT_ATTRIBUTE, type Slot } from "../logic/slots";
-import type { Clip, Project } from "../types";
+import type { ClipSummary, Project } from "../types";
 import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 import { useKeyTarget } from "./useKeyTarget";
@@ -22,7 +22,7 @@ export interface ClipDragging {
   /** ドラッグ中のクリップ。していなければ null。 */
   drag: ClipDrag | null;
   /** スロットの `onPointerDown` から呼ぶ。空のスロットなら、何も始まらない。 */
-  begin: (e: Pointer, clip: Clip | null, at: Slot) => void;
+  begin: (e: Pointer, clip: ClipSummary | null, at: Slot) => void;
   handlers: HoldHandlers;
   /** このクリックは、ドラッグか、やめた押しを離したものか (`detail` が 0 なら、キーボードで押したもの)。1 度だけ答える。 */
   wasDragged: (detail: number) => boolean;

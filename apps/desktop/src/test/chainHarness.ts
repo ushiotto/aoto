@@ -70,8 +70,9 @@ function commandsIn(request: Request): readonly Command[] {
   return request.op === "batch" || request.op === "touch" ? request.commands : [];
 }
 
-/** 依頼を中身に当てる。前提が違えば、`stale` で断る。 */
+/** 依頼を中身に当てる。前提が違えば、`stale` で断る。放したことだけの `touch` は、本物と同じく、revision を前提にしない。 */
 export function chainApp(request: Request, current: View) {
+  if (request.op === "touch" && request.grip.type === "released") return {};
   if (!("expected_revision" in request) || request.expected_revision !== current.revision)
     return { kind: "stale" as const, message: `revision is ${current.revision}` };
   const revision = current.revision + 1;

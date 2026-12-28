@@ -370,6 +370,10 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 broken_samples: 1,
             })
             .collect(),
+        clip_detail: full.then(|| {
+            let project = Session::demo().project().clone();
+            Box::new(project.tracks[0].clips[0].clone().expect("a clip"))
+        }),
         sample_outline: full.then(|| {
             Box::new(aoto_ipc::SampleOutline {
                 asset,
@@ -802,6 +806,10 @@ fn samples() -> Vec<String> {
                 end: 1,
                 points: 1,
             }),
+        },
+        Request::ClipDetail {
+            track: 1.into(),
+            scene: 1.into(),
         },
         Request::AssetPurge { expected },
         Request::AssetRestore {

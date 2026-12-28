@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { Request, View } from "../types";
-import type { Outcome } from "./refusal";
+import { UNREAD, type Outcome } from "./refusal";
 import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
 import { reportOf, statusLine, statusText } from "./report";
 
@@ -91,6 +91,13 @@ test("what the screen read by itself leaves the line below, but says which opera
   expect(refused("outcome_unknown", 2)).toMatchObject({ event: { line: null, dropped: 2 }, reload: true });
   expect(sessionReducer(open, unread(0)).last).toEqual(open.last);
   expect(sessionReducer(open, unread(2)).last).toEqual({ ...open.last, dropped: 2 });
+});
+
+test("an operation that was not sent because its clip could not be read says so", () => {
+  const last = { line: "aoto --live", error: UNREAD, dropped: 0 };
+  expect(reportOf({ sent: false, why: "unread" })).toEqual({ event: { kind: "failed", ...last }, reload: true });
+  expect(statusText({ last: { line: last.line, error: UNREAD }, waiting: null })).toBe(UNREAD);
+  expect(reportOf({ sent: false })).toBeNull();
 });
 
 test("a search that was cancelled leaves the line below, and another cancelled job tells it", () => {
