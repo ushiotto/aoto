@@ -413,8 +413,8 @@ proptest! {
     }
 }
 
-/// どの持ち主も、上限までのデバイスを、上限までのラックとチェーンに、いちばん長い名前で入れたもの。
-fn fullest() -> Session {
+/// どの持ち主も、上限までのデバイスを持ち、はじめの `racked` 個の持ち主は、それを上限までのラックとチェーンに、いちばん長い名前で入れたもの。
+fn fullest(racked: usize) -> Session {
     let mut session = Session::default();
     let hosts = (1..=MAX_TRACKS).map(HostRef::from).chain([Host::Master]);
     let mut edits = Vec::new();
@@ -435,7 +435,7 @@ fn fullest() -> Session {
     }
     session.transact(&edits, None, None).expect("devices");
     let name = "\u{1}".repeat(MAX_CHAIN_NAME_BYTES);
-    for host in 0..=MAX_TRACKS {
+    for host in 0..racked {
         for (first, devices) in [(0, 4), (4, 4), (8, 4), (12, 3)] {
             let each: Vec<usize> = (0..4).map(|own| usize::from(own < devices)).collect();
             let seed = RackSeed::of(host, first, &each).named(&name);
@@ -448,7 +448,7 @@ fn fullest() -> Session {
 /// ラックのいちばん多いファイルを開くのに、長くはかからない。
 #[test]
 fn the_most_racks_open_quickly() {
-    let session = fullest();
+    let session = fullest(MAX_TRACKS + 1);
     assert_eq!(count(session.project()), (MAX_TRACKS + 1) * 4);
     let text = encode(&session).expect("save");
     let start = Instant::now();
@@ -464,19 +464,13 @@ fn the_most_racks_open_quickly() {
     assert!(all < Duration::from_secs(1), "{all:?}");
 }
 
-/// 履歴の検査は、段が触った持ち主だけを見る: ラックだらけのプロジェクトでも、10 万段を 1 秒より早く見終える。
+/// 履歴の検査は、段が触った持ち主だけを見る: 10 万段を見る時間は、ほかの持ち主にいくつラックがあっても変わらない。
+/// 同じ並びのプロジェクトどうしを比べるので、マシンの速さにも、最適化にもよらない。
 #[test]
 fn a_long_history_of_a_racked_track_is_checked_quickly() {
-    let measure = |racks: bool| {
-        let mut session = if racks { fullest() } else { Session::default() };
-        if !racks {
-            let track = Command::TrackAdd {
-                name: "T".to_owned(),
-            };
-            session.dispatch(&track).expect("track");
-        }
+    let measure = |racked: usize| {
+        let mut file = without_history(&json_of(&fullest(racked)));
         // 同じ場所へ動かす段。並びは変わらないが、段ごとに、その持ち主の表を見る。
-        let mut file = without_history(&json_of(&session));
         let step = json!([{ "type": "device_moved", "track": 1, "from": 2, "to": 2 }]);
         let entries: Vec<Value> = (1..=100_000)
             .map(|position| json!({ "position": position, "changes": step }))
@@ -488,10 +482,7 @@ fn a_long_history_of_a_racked_track_is_checked_quickly() {
         validate(&session).expect("valid");
         start.elapsed()
     };
-    let (without, with) = (measure(false), measure(true));
-    println!("100,000 steps: {without:?} without racks, {with:?} with");
-    assert!(
-        with < without + Duration::from_secs(1),
-        "{without:?} {with:?}"
-    );
+    let (one, all) = (measure(1), measure(MAX_TRACKS + 1));
+    println!("100,000 steps: {one:?} with one racked host, {all:?} with every host racked");
+    assert!(all < one * 3, "{one:?} {all:?}");
 }
