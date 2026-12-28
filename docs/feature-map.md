@@ -125,6 +125,8 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの右端をドラッグ | `notes_stretch` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの強さの棒をドラッグ | `notes_velocity` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
 | (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |

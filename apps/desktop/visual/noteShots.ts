@@ -28,6 +28,12 @@ export const NOTE_SHOTS: Shot[] = [
     notes: { all: true, pull: { x: 24, y: -16 } },
   },
   {
+    name: "notes-louder",
+    shows: "選んだノートの強さを、まとめて下げているところ",
+    ...bass,
+    notes: { all: true, louder: -10 },
+  },
+  {
     name: "notes-out-of-view",
     shows: "選んだノートの一部が、表示範囲の外にある",
     ...bass,

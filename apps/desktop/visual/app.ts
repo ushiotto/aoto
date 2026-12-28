@@ -133,7 +133,7 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
 
-export async function actOnNotes(page: Page, { all, frame, pull, higher }: NoteAct): Promise<void> {
+export async function actOnNotes(page: Page, { all, frame, pull, louder, higher }: NoteAct): Promise<void> {
   await takeReceived(page);
   const grid = page.locator(".roll-grid");
   const box = await grid.boundingBox();
@@ -158,6 +158,18 @@ export async function actOnNotes(page: Page, { all, frame, pull, higher }: NoteA
     await page.mouse.down();
     await page.mouse.move(x + pull.x, y + pull.y, { steps: 2 });
     await expect(page.locator(".note.dragging").nth(1)).toBeVisible();
+  }
+  if (louder !== undefined) {
+    const first = page.locator(".velocity > div").first();
+    // 最小の窓では、強さの欄は下に隠れている。
+    await first.scrollIntoViewIfNeeded();
+    const bar = await first.boundingBox();
+    if (bar === null) throw new Error("強さの棒が画面に出ていません");
+    const [x, y] = [bar.x + 2, bar.y + 1];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - louder, { steps: 2 });
+    await expect(page.locator(".velocity.dragging").nth(1)).toBeVisible();
   }
   if (higher) await page.getByRole("button", { name: "表示を 1 オクターブ上げる" }).click();
   expect(await takeReceived(page)).toEqual([]);

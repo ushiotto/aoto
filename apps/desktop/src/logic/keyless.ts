@@ -1,10 +1,11 @@
 // キーボードの操作の登録簿 (src/logic/keymap.ts) のうち、キーの無い行: 画面のボタン・つまみ・ノート。
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
-import { button, pointer, POINTER_ONLY, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { button, pointer, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
 import { PRESETS } from "./keylessPresets";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
+import { NOTE_POINTERS } from "./keymapNotes";
 import { PARTS } from "./keymapParts";
 import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
 import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
@@ -126,21 +127,7 @@ export const KEYLESS = [
     ["clip_move", "clip_copy"],
     "クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V",
   ),
-  pointer("note_add", "ノートを置く (空いたところをダブルクリック)", ["note_add"], POINTER_ONLY),
-  pointer(
-    "note_drag",
-    "ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す",
-    [
-      "note_move",
-      "notes_move",
-      "note_set_length",
-      "notes_stretch",
-      "note_set_velocity",
-      "notes_velocity",
-      "note_remove",
-    ],
-    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI",
-  ),
+  ...NOTE_POINTERS,
   // ---- Command ではない依頼を送るボタン ----
   request("audio_follow", "システムの既定の出力についていく", ["audio_set"], "aoto --live audio-set --device default"),
   request("audio_restart", "音声の流れを開き直す", ["audio_restart"], "aoto --live audio-restart"),

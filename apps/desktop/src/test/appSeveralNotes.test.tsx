@@ -107,6 +107,7 @@ test("a drag of several ends when others change one of them, and the end of a dr
   down(theNote(), 100, 100);
   move(theNote(), 140, 100);
   expect(document.querySelectorAll(".note.dragging")).toHaveLength(2);
+  expect(document.querySelectorAll(".velocity.dragging")).toHaveLength(2);
   changed([A, { ...B, velocity: 1 }, C], 1);
   expect(document.querySelector(".note.dragging")).toBeNull();
   up(theNote(), 140, 100);
@@ -120,7 +121,7 @@ test("a drag of several ends when others change one of them, and the end of a dr
 
 test.each([
   ["edge", theEdge, { type: "notes_stretch", beats: 0.5 }, "note_set_length"],
-  ["velocity bar", theBar, { type: "notes_velocity", by: -95 }, "note_set_velocity"],
+  ["velocity bar", theBar, { type: "notes_velocity", by: -96 }, "note_set_velocity"],
 ] as const)(
   "the %s of a chosen note changes them all with one command, and stays drawn until the answer",
   async (_, grip, sent, alone) => {

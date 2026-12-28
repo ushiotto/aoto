@@ -62,7 +62,7 @@ test.each(CASES)("when $what while $doing a note, it goes back and nothing is se
   end(held);
   expect(shape()).toEqual(home);
   expect(screen.getByRole("button", { name: HOME }).className).toBe("note chosen");
-  expect(screen.getByRole("slider", { name: VELOCITY }).className).toBe("velocity");
+  expect(screen.getByRole("slider", { name: VELOCITY }).className).toBe("velocity chosen");
   expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(POINTER);
 
   // 戻ってきたあとに動かしても・離しても、終わったドラッグは続かない。

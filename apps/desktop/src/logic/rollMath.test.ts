@@ -128,10 +128,10 @@ test("notes are placed by start, pitch and velocity, and clipped at the end of t
 
 test("a group is stretched until the shortest is a step or the first reaches the end; velocities stop at 1 and 127", () => {
   const area = { width: 320, clipBeats: 4 };
-  const notes = [note({ start: 0, length: 1, velocity: 20 }), note({ start: 3, length: 0.5, velocity: 100 })];
+  const notes = [noteOf({ start: 0, length: 1, velocity: 20 }), noteOf({ start: 3, length: 0.5, velocity: 100 })];
   expect([-900, -20, 0, 20, 900].map((dx) => dragStretch(notes, dx, area))).toEqual([-0.25, -0.25, 0, 0.25, 0.5]);
   // もうクリップの終わりを越えているものがあれば、伸びない。
-  const over = [...notes, note({ start: 3, length: 2 })];
+  const over = [...notes, noteOf({ start: 3, length: 2 })];
   expect([-20, 900].map((dx) => dragStretch(over, dx, area))).toEqual([-0.25, 0]);
   const by = (velocity: number) => notes.map((grabbed) => dragLouder(grabbed, notes, velocity));
   expect([by(1), by(30), by(127)]).toEqual([
