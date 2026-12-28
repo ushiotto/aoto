@@ -8,7 +8,8 @@ use aoto_file::Identify as _;
 use aoto_ipc::{Expected, ImportTarget, SoundQuery};
 
 use super::{
-    expecting, json, run, step, whole, App, Holding, Identity, Place, Request, Value, JOBS, NOW,
+    expecting, json, run, step, whole, App, Command, Holding, Identity, Place, Request, Value,
+    JOBS, NOW,
 };
 
 /// 画面が 1 度に読む音の数 (src/logic/sounds.ts の `PAGE`)。
@@ -126,6 +127,19 @@ impl Shelf {
     fn scanned(mut self, names: &[&str]) -> Self {
         self = self.added(names);
         run(&mut self.app, &SCAN);
+        self
+    }
+
+    /// オーディオトラックが 1 本ある曲。
+    fn with_audio(mut self) -> Self {
+        let add = Request::Dispatch {
+            command: Command::AudioTrackAdd {
+                name: "<audio>".to_owned(),
+            },
+            expected: expecting(&self.app.view()),
+            gesture: None,
+        };
+        run(&mut self.app, &add);
         self
     }
 
@@ -276,6 +290,13 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         (
             "map_sounds",
             Shelf::new("sounds-map").scanned(&["shared"]).script(&[]),
+        ),
+        (
+            "map_sounds_audio",
+            Shelf::new("sounds-map-audio")
+                .scanned(&["shared"])
+                .with_audio()
+                .script(&[]),
         ),
         (
             "map_sounds_added",

@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived } from "./app";
+import { DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived, grippable } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -170,10 +170,10 @@ for (const shot of SHOTS) {
     }
     if (shot.carries) {
       await takeReceived(page);
-      await page.getByRole("button", { name: shot.carries.from, exact: true }).hover();
+      await grippable(page, shot.carries.from).hover();
       await page.mouse.down();
       await page.getByRole("button", { name: shot.carries.to, exact: true }).hover({ force: true });
-      await expect(page.locator(".clip.lifted")).toHaveCount(1);
+      await expect(page.locator(".clip.lifted, .sound-row.carrying")).toHaveCount(1);
       await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.drags === undefined) await page.mouse.move(0, 0);
