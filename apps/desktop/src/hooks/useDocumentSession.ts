@@ -25,6 +25,8 @@ import { useViewSync } from "./useViewSync";
 interface Picking {
   /** トラックかマスターの欄の、その面を開く (null なら閉じる)。 */
   showChain: (host: HostId | null, face?: PanelFace) => void;
+  /** 曲の画面か、セッションの画面を開く。 */
+  showSong: (open: boolean) => void;
   /** ピアノロールで開くスロットを選ぶ。 */
   select: (at: Slot) => void;
   /** クリップを持つ (⌘X / ⌘C)。null なら、放す。 */
@@ -68,6 +70,9 @@ const picking = (emit: (event: SessionEvent) => void): Picking => ({
   },
   showChain: (host, face = "devices") => {
     emit({ kind: "chain", host, face });
+  },
+  showSong: (open) => {
+    emit({ kind: "song", open });
   },
 });
 

@@ -16,12 +16,17 @@ interface Props extends Pick<Session, "run" | "assets" | "takes" | "grasp"> {
   /** 開いているクリップを読めない理由。 */
   unopened: string | null;
   selected: Slot | null;
+  /** 上に開いている画面 (案内の文が違う)。 */
+  page?: keyof typeof HINTS;
 }
 
-const HINT = "クリップをクリックすると開きます。空のスロットは、止まっているときにダブルクリックで作れます。";
+const HINTS = {
+  session: "クリップをクリックすると開きます。空のスロットは、止まっているときにダブルクリックで作れます。",
+  song: "クリップの中身は、Session の画面でクリップを選ぶと開きます。",
+};
 
 /** 選択中のクリップの中身の欄 (ノートなら編集し、オーディオなら音声ファイルを見せる)。クリップを開いていなければ案内を出す。 */
-export function PianoRoll({ view, busy, unopened, selected, assets, takes, grasp, run }: Props) {
+export function PianoRoll({ view, busy, unopened, selected, assets, takes, page = "session", grasp, run }: Props) {
   // 見せているエンベロープの先。クリップを替えても、同じ先がそのトラックにあれば、続けて見せる。
   const [shown, show] = useState<string | null>(null);
   const lanes = { shown, show };
@@ -51,8 +56,8 @@ export function PianoRoll({ view, busy, unopened, selected, assets, takes, grasp
   if (!open) {
     return (
       <div className="roll">
-        <div className="roll-empty dim" title={HINT}>
-          {HINT}
+        <div className="roll-empty dim" title={HINTS[page]}>
+          {HINTS[page]}
         </div>
       </div>
     );

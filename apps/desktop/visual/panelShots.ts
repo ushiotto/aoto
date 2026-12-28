@@ -1,5 +1,6 @@
 // トラックの欄 (デバイスチェーンと、音の行き先) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
 import type { Shot } from "./shots";
+import { SONG_SHOTS } from "./songShots";
 
 const BASS = { track: "Bass", device: "4 Filter" };
 const LFO_SHOTS: Shot[] = [
@@ -46,6 +47,7 @@ const LFO_SHOTS: Shot[] = [
 ];
 
 export const PANEL_SHOTS: Shot[] = [
+  ...SONG_SHOTS,
   ...LFO_SHOTS,
   {
     name: "midi-learning",

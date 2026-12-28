@@ -8,6 +8,7 @@ import { appliesIn, type Area, type Chord, type Operation } from "./keyPress";
 const CONCRETE_AREAS: readonly Area[] = [
   "global",
   "grid",
+  "song",
   "roll",
   "clip",
   "lane",
