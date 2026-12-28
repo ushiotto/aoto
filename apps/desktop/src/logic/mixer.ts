@@ -1,6 +1,6 @@
 // ミキサー (トラックのストリップとマスター) を画面から動かすときの Command と、値の表示。DOM に依存しない。
 import { MIX_PARAMETERS } from "../parameters";
-import type { MixParam, Monitor, Project, Strip, Track } from "../types";
+import type { MixParam, Monitor, Project, Strip, Track, Rack } from "../types";
 import type { Intent } from "./action";
 import type { Direction } from "./trackCommands";
 
@@ -73,3 +73,6 @@ export function formatPan(pan: number): string {
   if (amount === 0) return "C";
   return `${pan < 0 ? "L" : "R"}${amount}`;
 }
+
+/** 欄を開くボタンの説明に足す、ラックの数。なければ空。 */
+export const rackCount = (racks: readonly Rack[] = []): string => (racks.length === 0 ? "" : ` ラック ${racks.length}`);

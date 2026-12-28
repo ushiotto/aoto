@@ -10,7 +10,7 @@ const { instrument, drive, crush, filter, gain } = devicesOf();
 const BOXES = bass.devices.map((device, at) => ({ device: device.id, top: at * 20, bottom: at * 20 + 20 }));
 
 function lifted(): ChainDrag {
-  const drag = lift(gain, bass.devices);
+  const drag = lift(gain, bass);
   if (drag === null) throw new Error("not lifted");
   return drag;
 }
@@ -27,7 +27,7 @@ const SCALE = scaleDevice();
 const NOTED = track({ devices: [SCALE, chordDevice(), ...bass.devices] });
 
 test("the source cannot be lifted", () => {
-  expect(lift(instrument, bass.devices)).toBeNull();
+  expect(lift(instrument, bass)).toBeNull();
 });
 
 test("the place is before the first device whose middle is below the pointer, never before the source", () => {
@@ -40,7 +40,7 @@ test("the place is before the first device whose middle is below the pointer, ne
 /** スケールとコードが音源の前にあるチェーンで、`device` を掴んで高さ `y` まで動かす。 */
 function draggedAmongNotes(device: Device, y: number): ChainDrag {
   const boxes = NOTED.devices.map(({ id }, at) => ({ device: id, top: at * 20, bottom: at * 20 + 20 }));
-  const drag = lift(device, NOTED.devices);
+  const drag = lift(device, NOTED);
   if (drag === null) throw new Error("not lifted");
   return hover(drag, y, boxes);
 }
@@ -61,9 +61,9 @@ test("dropping sends one move by id; without a move, or onto itself, nothing", (
 
 test("the drag ends when the order of the chain changes, not when a value does", () => {
   const drag = lifted();
-  expect(liveChainDrag(drag, track({ gain_db: 5 }).devices)).toBe(drag);
-  expect(liveChainDrag(drag, [instrument, crush, drive, filter, gain])).toBeNull();
-  expect(liveChainDrag(drag, [instrument, drive, crush, filter])).toBeNull();
-  expect(liveChainDrag(drag, [...bass.devices, { ...gain, id: 77 }])).toBeNull();
-  expect(liveChainDrag(null, bass.devices)).toBeNull();
+  expect(liveChainDrag(drag, track({ gain_db: 5 }))).toBe(drag);
+  expect(liveChainDrag(drag, { ...bass, devices: [instrument, crush, drive, filter, gain] })).toBeNull();
+  expect(liveChainDrag(drag, { ...bass, devices: [instrument, drive, crush, filter] })).toBeNull();
+  expect(liveChainDrag(drag, { ...bass, devices: [...bass.devices, { ...gain, id: 77 }] })).toBeNull();
+  expect(liveChainDrag(null, bass)).toBeNull();
 });

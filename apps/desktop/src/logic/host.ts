@@ -1,5 +1,5 @@
 // デバイスのチェーンの持ち主: トラック (リターン・グループも) か、マスター。欄・つまみ・Command は、どちらかを区別しない。
-import type { Device, Host, Project, TrackId, TrackRole } from "../types";
+import type { Device, Host, Project, Rack, TrackId, TrackRole } from "../types";
 import type { HostId } from "./slots";
 
 /** チェーンの持ち主。`Track` は、そのままこれになる。 */
@@ -8,6 +8,8 @@ export interface ChainHost {
   name: string;
   role: TrackRole | "master";
   devices: readonly Device[];
+  /** 並列のチェーンの表。なければ、ラックはない。 */
+  racks?: readonly Rack[];
 }
 
 export const masterOf = (project: Project): ChainHost => ({
@@ -15,6 +17,7 @@ export const masterOf = (project: Project): ChainHost => ({
   name: "Master",
   role: "master",
   devices: project.master.devices,
+  racks: project.master.racks ?? [],
 });
 
 /** すべてのチェーンの持ち主。マスターが最後。 */

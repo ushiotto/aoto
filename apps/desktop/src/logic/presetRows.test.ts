@@ -43,6 +43,12 @@ test("what cannot be used says why, wherever it is", () => {
   expect(why({ state: "sound_unreadable", problem: "denied" })).toMatch(/調べられない.*denied/u);
 });
 
+test("nothing fits a place that refuses every preset, and what cannot be used still says its own reason", () => {
+  const refusing: Place = { ...CHAIN, refused: "it has a rack" };
+  expect(why({}, refusing)).toBe("it has a rack");
+  expect(why({ state: "newer", problem: "v9" }, refusing)).toMatch(/v9/u);
+});
+
 test("what fits comes first, in the order of the app, and only the user's own readable ones can be edited", () => {
   const rows = presetRows(
     [
