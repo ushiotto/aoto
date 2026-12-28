@@ -357,6 +357,7 @@ fn a_device_goes_on_sounding_in_and_out_of_a_lane() {
         (DeviceKind::Saturator, ParamId::SatDriveDb, 12.0),
         (DeviceKind::Delay, ParamId::DelayMix, 0.5),
         (DeviceKind::Reverb, ParamId::ReverbMix, 0.5),
+        (DeviceKind::Chorus, ParamId::ChorusMix, 0.5),
         (DeviceKind::Compressor, ParamId::CompThresholdDb, -30.0),
         (DeviceKind::Limiter, ParamId::LimCeilingDb, -12.0),
     ] {
@@ -806,7 +807,8 @@ fn the_blocks_do_not_matter_while_a_line_fills() {
     assert!(render(1) == render(500) && render(7) == render(500));
 }
 
-/// 置き場が埋まって待たされている並びを置き換えても、覚える音は飛ばない: やまびこにも響きにも、あとから段が出ない。
+/// 置き場が埋まって待たされている並びを置き換えても、覚える音は飛ばない: やまびこにも、響きにも、揺れる声にも、あとから
+/// 段が出ない。
 #[test]
 fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
     let delay = |feedback| {
@@ -843,7 +845,12 @@ fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
         steps.fold(0.0, f64::max)
     };
     let often: Vec<_> = (0..41).map(|at| at * 50).collect();
-    for (echo, most) in [(delay(0.0), 0.005), (delay(0.6), 0.005), (reverb, 0.002)] {
+    for (echo, most) in [
+        (delay(0.0), 0.005),
+        (delay(0.6), 0.005),
+        (reverb, 0.002),
+        (chorus(9), 0.005),
+    ] {
         let found = [
             worst(echo, &[0, 4, 8, 12, 16], false),
             worst(echo, &[0, 4, 8, 12, 16, 235], false),
@@ -851,5 +858,126 @@ fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
             worst(echo, &often, false),
         ];
         assert!(found.iter().all(|found| *found < most), "{found:?}");
+    }
+}
+
+/// 声だけを出すコーラス。
+fn chorus(number: u64) -> DevicePlan {
+    let wet = [(ParamId::ChorusMix, 1.0), (ParamId::ChorusDryBelowHz, 0.0)];
+    device(number, DeviceKind::Chorus, &wet)
+}
+
+/// `sound` を、`changes` (フレームと、そこからの形) のとおりに鳴らす。
+fn play(sound: &[Frame], changes: &[(usize, LayoutPlan, Vec<DevicePlan>)]) -> Vec<Frame> {
+    let mut rig = Rig::new(RATE);
+    let mut heard = sound.to_vec();
+    let ends = changes.iter().skip(1).map(|(at, ..)| *at);
+    for ((at, layout, own), end) in changes.iter().zip(ends.chain([sound.len()])) {
+        rig.arrange(layout.clone(), own);
+        rig.process(&mut heard[*at..end]);
+    }
+    heard
+}
+
+/// コーラスは、聞こえないところ (ミュートした道、待たされている並び) でも音を聞いている: 元の音に戻って溜め直したりせず、ずっと聞こえていた
+/// ときと同じ声になる。
+#[test]
+fn a_chorus_has_heard_what_passed_while_it_was_not_heard() {
+    let sound = both(&noise(5, 20_000));
+    let lanes = |lanes: &[(usize, f32)]| LayoutPlan::rack(0, lanes);
+    let same = |a: &[Frame], b: &[Frame]| {
+        let far = a.iter().zip(b).map(|(a, b)| (a[0] - b[0]).abs());
+        far.fold(0.0, f64::max) < 1e-9
+    };
+    let own = vec![chorus(9)];
+    let still = play(&sound, &[(0, LayoutPlan::SERIAL, own.clone())]);
+
+    // ミュートした道から。
+    let shapes = [[(1, 0.0), (0, 1.0)], [(1, 1.0), (0, 0.0)]].map(|own| lanes(&own));
+    let opened = [
+        (0, shapes[0].clone(), own.clone()),
+        (5_000, shapes[1].clone(), own.clone()),
+    ];
+    let opened = play(&sound, &opened);
+    assert!(same(&opened[..5_000], &sound[..5_000]));
+    assert!(same(&opened[5_000 + SWITCH..], &still[5_000 + SWITCH..]));
+
+    // 道の中とラックの後ろで、形だけを続けて変える。置き場が埋まっても、いつも同じ声。
+    let quiet = idle(2, DeviceKind::Gain);
+    let inside = [lanes(&[(1, 1.0), (0, 0.0)]), lanes(&[(0, 0.0), (1, 1.0)])];
+    let behind = inside.clone();
+    for gap in [1, 4, 50, 500] {
+        for (shapes, own) in [
+            (&inside, vec![chorus(9)]),
+            (&behind, vec![quiet, chorus(9)]),
+        ] {
+            let mut changes = vec![(0, LayoutPlan::SERIAL, own.clone())];
+            changes.extend((0..20).map(|at| {
+                let layout = shapes[at % 2].clone();
+                (5_000 + at * gap, layout, own.clone())
+            }));
+            assert!(same(&play(&sound, &changes), &still), "every {gap} frames");
+        }
+    }
+
+    // 並びと一緒に挿したものは、聞こえる前に並びが置き換わっても、挿したときから聞いている。
+    let slow = idle(3, DeviceKind::Limiter);
+    let once = [
+        (0, lanes(&[(1, 1.0), (0, 0.0)]), vec![slow]),
+        (5_000, lanes(&[(1, 1.0), (0, 0.0)]), vec![slow, chorus(9)]),
+    ];
+    let twice = [
+        once[0].clone(),
+        once[1].clone(),
+        (5_040, lanes(&[(0, 0.0), (1, 1.0)]), vec![slow, chorus(9)]),
+    ];
+    let (once, twice) = (play(&sound, &once), play(&sound, &twice));
+    // 溜まるまでは元の音で、溜まったら声。
+    assert!(same(&once[5_600..6_000], &sound[5_600 - 72..6_000 - 72]));
+    assert!(same(&once[7_000..], &twice[7_000..]));
+    assert!(!same(&once[7_000..8_000], &sound[7_000 - 72..8_000 - 72]));
+}
+
+/// 道の線が溜まるまでは、来る音の時刻が違う。溜まって時刻が合うところの飛びを、並びと一緒に挿したコーラスの声は聞かせない。
+#[test]
+fn a_new_chorus_does_not_repeat_the_jump_of_a_filling_line() {
+    let sound = hum(12_000);
+    for count in [1, 4, 8] {
+        let slow = (20..20 + count as u64).map(|number| idle(number, DeviceKind::Limiter));
+        let own = slow.chain([chorus(9)]).collect();
+        let racked = LayoutPlan::rack(0, &[(count, 0.0), (1, 1.0)]);
+        let changes = [(0, LayoutPlan::SERIAL, vec![]), (8_000, racked, own)];
+        let heard = play(&sound, &changes);
+        let steps = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+        let most = steps.fold(0.0, f64::max);
+        assert!(most < 0.03, "{count}: {most}");
+    }
+}
+
+/// 余韻の途中に、並びと一緒に挿したコーラスには、無音しか来ていない: 次の音の頭を、元の音のまま出さない。1 列に挿したときと同じ。
+#[test]
+fn a_chorus_that_came_in_during_a_tail_does_not_start_dry() {
+    let echo = DevicePlan {
+        beat: 4_800.0,
+        ..device(1, DeviceKind::Delay, &[(ParamId::DelayMix, 1.0)])
+    };
+    let render = |layout: LayoutPlan| {
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[echo]);
+        rig.process(&mut both(&noise(8, 2_000)));
+        assert_eq!(rig.ring(&mut [[0.0; 2]; 500]), 500);
+        rig.arrange(layout, &[chorus(9), echo]);
+        assert_eq!(rig.ring(&mut [[0.0; 2]; 500]), 500);
+        rig.chain.wake(0);
+        let mut heard = both(&noise(9, 8_000));
+        rig.process(&mut heard);
+        heard
+    };
+    let racked = render(LayoutPlan::rack(0, &[(1, 1.0), (0, 0.0)]));
+    for (at, (racked, serial)) in racked.iter().zip(render(LayoutPlan::SERIAL)).enumerate() {
+        assert!(
+            (racked[0] - serial[0]).abs() < 1e-9,
+            "{at}: {racked:?} / {serial:?}"
+        );
     }
 }

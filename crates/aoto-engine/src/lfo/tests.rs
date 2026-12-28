@@ -787,7 +787,8 @@ fn every_value_an_lfo_may_move_takes_its_time_over_a_jump() {
 }
 
 fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
-    const STAGE: usize = 3_000;
+    // いちばん遅い値 (50 ms) が、段の列のあと、落ち着くまで。
+    const STAGE: usize = 6_000;
     let (track, lfo, scene) = (1.into(), 1.into(), 1.into());
     let each = |make: &dyn Fn(&Aim) -> Command| {
         let own = group.iter().map(|(_, own)| make(own));

@@ -469,11 +469,12 @@ fn a_full_chain_processes_every_effect_and_one_more_device_is_refused() {
 }
 
 /// あとから足した種類。
-const ADDED: [DeviceKind; 6] = [
+const ADDED: [DeviceKind; 7] = [
     DeviceKind::Eq,
     DeviceKind::Saturator,
     DeviceKind::Delay,
     DeviceKind::Reverb,
+    DeviceKind::Chorus,
     DeviceKind::Compressor,
     DeviceKind::Limiter,
 ];
@@ -726,6 +727,7 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 set(2, ParamId::ReverbPreDelayMs, 0.0),
                 set(2, ParamId::ReverbMix, 1.0),
             ],
+            DeviceKind::Chorus => vec![set(2, ParamId::ChorusMix, 1.0)],
             DeviceKind::Instrument
             | DeviceKind::Scale
             | DeviceKind::Chord
@@ -784,6 +786,7 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
                 | DeviceKind::Eq
                 | DeviceKind::Delay
                 | DeviceKind::Reverb
+                | DeviceKind::Chorus
                 | DeviceKind::Compressor
                 | DeviceKind::Limiter => false,
             };

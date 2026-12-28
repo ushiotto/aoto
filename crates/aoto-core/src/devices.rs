@@ -46,6 +46,9 @@ pub const MAX_EFFECTS_PER_TRACK: usize = MAX_DEVICES_PER_TRACK - 1;
 /// エンジンは、この種類のデバイス 1 つにつき、2 秒あまりの音の置き場を確保する (`aoto-engine` の `chain::history`)。上限がなければ、
 /// 64 トラック × 15 個で数 GB になる。64 本すべてにディレイを 1 つずつと、12 本のリターンすべてに残響を 2 つずつ置いて、まだ余る数。
 /// 数だけで決め、サンプルレートを見ない: 同じファイルが、どの出力デバイスでも開ける。
+///
+/// コーラスの履歴は 22 ms と短いが、同じ置き場の仕組み (計画をまたいで 1 つ、並べ替えの枝) を使うので、同じ数に入れる。別の上限を
+/// 作ると、断られたときに、何を減らせばよいのかが分かりにくい。
 pub const MAX_HISTORY_DEVICES: usize = 96;
 
 /// コードのデバイスが足せる音の数。
@@ -97,6 +100,8 @@ pub enum DeviceKind {
     Delay,
     /// リバーブ (部屋の響き)
     Reverb,
+    /// コーラス (ゆっくり揺れる短い遅れの声を、4 つまで重ねる)
+    Chorus,
     /// コンプレッサー (大きい音を下げる。鍵は自分の入力か、device-set-key で選んだトラック)。音が 1.5 ms 遅れる (バイパス中も)
     Compressor,
     /// リミッター (どのサンプルも天井を超えない)。音が 1.5 ms 遅れる (バイパス中も)。はじめから挿してあることはない
@@ -111,7 +116,7 @@ pub enum DeviceKind {
 
 impl DeviceKind {
     /// すべての種類。
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Instrument,
         Self::Drive,
         Self::Crush,
@@ -121,6 +126,7 @@ impl DeviceKind {
         Self::Saturator,
         Self::Delay,
         Self::Reverb,
+        Self::Chorus,
         Self::Compressor,
         Self::Limiter,
         Self::Scale,
@@ -141,6 +147,7 @@ impl DeviceKind {
             Self::Saturator => "saturator",
             Self::Delay => "delay",
             Self::Reverb => "reverb",
+            Self::Chorus => "chorus",
             Self::Compressor => "compressor",
             Self::Limiter => "limiter",
             Self::Scale => "scale",
@@ -167,6 +174,7 @@ impl DeviceKind {
             ],
             Self::Delay => DelaySettings::PARAMS,
             Self::Reverb => ReverbSettings::PARAMS,
+            Self::Chorus => ChorusSettings::PARAMS,
             Self::Compressor => CompressorSettings::PARAMS,
             Self::Limiter => LimiterSettings::PARAMS,
             Self::Scale => ScaleSettings::PARAMS,
@@ -189,6 +197,7 @@ impl DeviceKind {
             | Self::Saturator
             | Self::Delay
             | Self::Reverb
+            | Self::Chorus
             | Self::Compressor
             | Self::Limiter => ChainPart::Audio,
         }
@@ -198,7 +207,7 @@ impl DeviceKind {
     #[must_use]
     pub const fn keeps_history(self) -> bool {
         match self {
-            Self::Delay | Self::Reverb => true,
+            Self::Delay | Self::Reverb | Self::Chorus => true,
             Self::Instrument
             | Self::Drive
             | Self::Crush
@@ -265,6 +274,7 @@ pub enum DeviceSettings {
     },
     Delay(DelaySettings),
     Reverb(ReverbSettings),
+    Chorus(ChorusSettings),
     Compressor {
         /// 大きさを測る音 (鍵) のトラック。なければ、自分に入ってくる音。測るのは、そのトラックのチェーンを出たところ
         /// (音量・パン・ミュート・ソロの前)。
@@ -398,6 +408,17 @@ settings! {
 }
 
 settings! {
+    /// コーラスの設定値。
+    ChorusSettings;
+    ChorusRateHz chorus_rate_hz: f32 Number,
+    ChorusDepthMs chorus_depth_ms: f32 Number,
+    ChorusVoices chorus_voices: f32 Number,
+    ChorusSpread chorus_spread: f32 Number,
+    ChorusDryBelowHz chorus_dry_below_hz: f32 Number,
+    ChorusMix chorus_mix: f32 Number,
+}
+
+settings! {
     /// コンプレッサーの設定値 (鍵のほか)。
     CompressorSettings;
     CompThresholdDb comp_threshold_db: f32 Number,
@@ -495,6 +516,7 @@ impl DeviceSettings {
             Self::Saturator { .. } => DeviceKind::Saturator,
             Self::Delay(_) => DeviceKind::Delay,
             Self::Reverb(_) => DeviceKind::Reverb,
+            Self::Chorus(_) => DeviceKind::Chorus,
             Self::Compressor { .. } => DeviceKind::Compressor,
             Self::Limiter(_) => DeviceKind::Limiter,
             Self::Scale(_) => DeviceKind::Scale,
@@ -535,6 +557,7 @@ impl DeviceSettings {
             },
             DeviceKind::Delay => Self::Delay(DelaySettings::BLANK),
             DeviceKind::Reverb => Self::Reverb(ReverbSettings::BLANK),
+            DeviceKind::Chorus => Self::Chorus(ChorusSettings::BLANK),
             DeviceKind::Compressor => Self::Compressor {
                 key: None,
                 compressor: CompressorSettings::BLANK,
@@ -562,6 +585,7 @@ impl DeviceSettings {
             | Self::Eq(_)
             | Self::Delay(_)
             | Self::Reverb(_)
+            | Self::Chorus(_)
             | Self::Compressor { .. }
             | Self::Limiter(_)
             | Self::Scale(_)
@@ -584,6 +608,7 @@ impl DeviceSettings {
             | Self::Eq(_)
             | Self::Delay(_)
             | Self::Reverb(_)
+            | Self::Chorus(_)
             | Self::Limiter(_)
             | Self::Scale(_)
             | Self::Chord(_)
@@ -613,6 +638,7 @@ impl DeviceSettings {
             (Self::Eq(eq), param) => eq.get(param),
             (Self::Delay(delay), param) => delay.get(param),
             (Self::Reverb(reverb), param) => reverb.get(param),
+            (Self::Chorus(chorus), param) => chorus.get(param),
             (Self::Compressor { compressor, .. }, param) => compressor.get(param),
             (Self::Limiter(limiter), param) => limiter.get(param),
             (Self::Scale(scale), param) => scale.get(param),
@@ -668,6 +694,7 @@ impl DeviceSettings {
             (Self::Eq(eq), param, value) => return eq.write(param, value),
             (Self::Delay(delay), param, value) => return delay.write(param, value),
             (Self::Reverb(reverb), param, value) => return reverb.write(param, value),
+            (Self::Chorus(chorus), param, value) => return chorus.write(param, value),
             (Self::Compressor { compressor, .. }, param, value) => {
                 return compressor.write(param, value);
             }
@@ -781,7 +808,7 @@ pub enum ChainError {
     Full,
     /// 長い履歴を持つデバイスが、プロジェクト全体で多すぎる ([`MAX_HISTORY_DEVICES`])。
     #[error(
-        "a project holds at most {MAX_HISTORY_DEVICES} delays and reverbs, because each keeps seconds of sound in memory: \
+        "a project holds at most {MAX_HISTORY_DEVICES} delays, reverbs and choruses, because each keeps past sound in memory: \
          remove one before inserting another, or share one on a return (return-add, send-set)"
     )]
     TooManyHistories,

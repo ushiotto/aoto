@@ -507,13 +507,13 @@ fn a_project_holds_a_limited_number_of_devices_with_a_long_history() {
         session.dispatch(&add).expect("a track");
     }
     for n in 0..MAX_HISTORY_DEVICES {
-        let kind = [DeviceKind::Delay, DeviceKind::Reverb][n % 2];
+        let kind = [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus][n % 3];
         session
             .dispatch(&insert(1 + n % tracks, kind))
             .expect("insert");
     }
     assert_eq!(session.project().validate(), Ok(()));
-    for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+    for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
         let full = refused(&mut session, &insert(tracks, kind));
         assert_eq!(full, CommandError::Chain(ChainError::TooManyHistories));
     }
@@ -533,7 +533,10 @@ fn a_project_holds_a_limited_number_of_devices_with_a_long_history() {
         .validate()
         .expect_err("too many")
         .to_string();
-    assert!(error.contains("at most 96 delays and reverbs"), "{error}");
+    assert!(
+        error.contains("at most 96 delays, reverbs and choruses"),
+        "{error}"
+    );
 
     // 抜いて、代わりに 1 つ挿したあとで、履歴だけが「もう 1 つ足す」ことになっていても、断って何も変えない。
     let remove = Command::DeviceRemove {
