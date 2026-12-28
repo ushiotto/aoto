@@ -8,8 +8,10 @@ use aoto_core::{ClipId, LaunchMode, LaunchReport};
 use aoto_engine::launch::{Launches, Source};
 use aoto_engine::plan::RenderPlan;
 
-/// 240 BPM・48 kHz の 1 拍。
-const BEAT: usize = 12_000;
+/// 出所だけを見るので、レートは低くてよい。
+const RATE: u32 = 8_000;
+/// 240 BPM の 1 拍。
+const BEAT: usize = 2_000;
 const BAR: u64 = 4;
 const LOOP: u64 = 16;
 
@@ -98,12 +100,12 @@ struct Real {
 
 impl Real {
     fn new(song: Session) -> Self {
-        let mut planner = Planner::new(SR);
+        let mut planner = Planner::new(RATE);
         let made = planner.plan(Generation::FIRST, song.project(), song.runtime());
         Self {
             plan: made.expect("a plan"),
             planner,
-            engine: Engine::playing(SR, Play::Song),
+            engine: Engine::playing(RATE, Play::Song),
             song,
             report: LaunchReport::default(),
         }
@@ -124,7 +126,7 @@ impl Real {
     fn reopen(&mut self) {
         if let Some(mut point) = self.engine.resume_point() {
             point.launches = Launches::from_words(&point.launches.to_words());
-            self.engine = Engine::playing(SR, Play::Song);
+            self.engine = Engine::playing(RATE, Play::Song);
             self.engine.resume(&point);
             // 計画の置き場は、前のエンジンのもの。
             self.run(&[]);
@@ -159,8 +161,8 @@ impl Real {
     }
 }
 
-/// トラック 1 本、toggle のクリップ 2 つ、曲には配置が 2 つ (拍 1〜3 と 4〜10)。
-fn stage() -> Session {
+/// トラック 1 本、押したときの動きが `mode` のクリップ 2 つ、曲には配置が 2 つ (拍 1〜3 と 4〜10)。
+fn stage(mode: LaunchMode) -> Session {
     let mut song = Session::default();
     let named = |name: &str| name.to_owned();
     let track = 1.into();
@@ -179,7 +181,7 @@ fn stage() -> Session {
             Command::ClipSetLaunchMode {
                 track,
                 scene: scene.into(),
-                mode: LaunchMode::Toggle,
+                mode,
             },
         ]);
     }
@@ -198,9 +200,10 @@ fn stage() -> Session {
 }
 
 /// `seed` の台本を最後まで動かす。1 つのブロックのあいだに頼むのは `most` 回まで。食い違ったら、頼んだことを返す。
-fn played(seed: u64, most: u64, always_fresh: bool) -> Result<(), String> {
+/// 報告は、toggle なら、いつも新しいもの。
+fn played(seed: u64, most: u64, mode: LaunchMode) -> Result<(), String> {
     let mut dice = Dice(seed);
-    let song = stage();
+    let song = stage(mode);
     let slots = &song.project().tracks[0].clips;
     let clips = [0, 1].map(|at| slots[at].as_ref().expect("a clip").id);
     let mut real = Real::new(song);
@@ -213,7 +216,7 @@ fn played(seed: u64, most: u64, always_fresh: bool) -> Result<(), String> {
     let mut log = Vec::new();
     let track = 1.into();
     for block in 0..24 {
-        if always_fresh || dice.below(3) > 0 {
+        if mode == LaunchMode::Toggle || dice.below(3) > 0 {
             real.report = real.engine.launches().report();
         }
         for _ in 0..=dice.below(most + 1) {
@@ -229,7 +232,10 @@ fn played(seed: u64, most: u64, always_fresh: bool) -> Result<(), String> {
             let op = dice.below(8);
             let (commands, name) = match op {
                 0 | 1 if here[which] => {
-                    table.press(clips[which], waits);
+                    match mode {
+                        LaunchMode::Toggle => table.press(clips[which], waits),
+                        LaunchMode::Trigger => table.ask(Out::Clip(clips[which]), waits),
+                    }
                     (vec![set, Command::ClipLaunch { track, scene }], "press")
                 }
                 2 => {
@@ -299,18 +305,31 @@ fn played(seed: u64, most: u64, always_fresh: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// 1 度に 1 つずつ頼めば、いつも表のとおり。
+/// ブロックごとに 1 つずつでも、続けていくつ頼んでも、表のとおり。
+///
+/// toggle は、押したときに何が鳴っているかで意味が変わるので、報告が新しいときだけを比べる: 待っていた起動が報告のあとで始まっていれば、
+/// 制御側は、押したものが止めるためなのか、始めるためなのかを知りようがない。ほかの依頼は、報告がどれだけ古くても同じ。
 #[test]
 fn the_sources_of_a_track_follow_the_table() {
-    for seed in 1..=400 {
-        played(seed * 7_919, 1, true).unwrap_or_else(|error| panic!("{error}"));
+    for mode in [LaunchMode::Toggle, LaunchMode::Trigger] {
+        for most in [1, 3] {
+            let played = (1..=250).filter_map(|seed| played(seed * 7_919, most, mode).err());
+            let failed: Vec<String> = played.collect();
+            let shortest = failed.iter().min_by_key(|error| error.len());
+            assert_eq!(
+                shortest,
+                None,
+                "{mode:?}、{most} 個まで: {} 件",
+                failed.len()
+            );
+        }
     }
 }
 
 /// 境界の前に、toggle の A、B、B、A と押せば、A が待つ (#273)。
 #[test]
 fn a_replaced_launch_does_not_come_back_when_its_successor_is_withdrawn() {
-    let song = stage();
+    let song = stage(LaunchMode::Toggle);
     let slots = &song.project().tracks[0].clips;
     let first = slots[0].as_ref().expect("a clip").id;
     let mut real = Real::new(song);

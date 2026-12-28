@@ -504,10 +504,7 @@ impl Runtime {
             }
             RuntimeCommand::ClipLaunch { track, scene } => {
                 let (track, clip) = project.slot_clip(track, scene)?;
-                let on = self.launch_of(track.id);
-                let on = on.filter(|_| self.clip_of(track.id) == Some(clip.id));
-                let on = on.filter(|launch| !self.is_replaced(track.id, *launch));
-                match on {
+                match self.on_top(track.id, clip.id) {
                     // 曲が止まっていれば、鳴っているものはない: 押したクリップが始まる。
                     Some(launch)
                         if clip.launch.mode == LaunchMode::Toggle && self.transport.playing() =>
@@ -659,22 +656,44 @@ impl Runtime {
         self.overrides.iter().any(|own| own.track == track)
     }
 
-    /// 待っているあいだに、あとの依頼に置き換えられた起動か。あとの依頼が取り下げられても、待っていたものは戻らない。
-    /// もう鳴っている起動は、置き換えられても、あとの依頼が起きるまで鳴っている。
-    fn is_replaced(&self, track: TrackId, launch: u64) -> bool {
-        let requests = self.requests_of(track);
-        let own = requests.iter().find(|entry| entry.launch == launch);
-        let later = requests.iter().filter(|entry| entry.launch > launch);
-        own.is_some_and(|own| own.quantize != LaunchQuantize::None)
-            && self
-                .sounding_on(track)
-                .is_none_or(|own| own.launch != launch)
-            && later.into_iter().any(|entry| {
-                !matches!(
-                    entry.action,
-                    LaunchAction::Withdraw { .. } | LaunchAction::Cut
-                )
-            })
+    /// いま `clip` をもう一度押せば取り下げになる起動: `clip` が待っているか、何も待たずに `clip` が鳴っている。
+    ///
+    /// 依頼を、エンジンと同じに、古い順に当てて決める。待っていたものは、あとの依頼に置き換えられたら、そのあとの依頼が
+    /// 取り下げられても戻らない。鳴っているものは、あとの依頼が起きるまで鳴っている。
+    fn on_top(&self, track: TrackId, clip: ClipId) -> Option<u64> {
+        let sounding = self.sounding_on(track);
+        // 鳴っているものと、待っているもの。それぞれ世代とクリップ (止めるか、曲に戻すなら `None`)。
+        let mut playing = sounding.map(|own| (own.launch, Some(own.clip)));
+        let mut waiting = None;
+        for entry in self.requests_of(track) {
+            let on = |own: Option<(u64, _)>, launch| own.is_some_and(|own| own.0 == launch);
+            match entry.action {
+                LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => {
+                    if entry.quantize != LaunchQuantize::None && !on(playing, entry.launch) {
+                        waiting = Some((entry.launch, clip_of(entry)));
+                        continue;
+                    }
+                    let clip = entry.moved.or_else(|| clip_of(entry));
+                    (playing, waiting) = (Some((entry.launch, clip)), None);
+                }
+                LaunchAction::Withdraw { launch } if on(waiting, launch) => waiting = None,
+                LaunchAction::Withdraw { launch } if on(playing, launch) => {
+                    waiting = Some((entry.launch, None));
+                }
+                LaunchAction::Withdraw { .. } => {}
+                // 待たずに始まったものは、クリップが消えていても、その前に鳴っていたものを終わらせている。
+                LaunchAction::Cancelled
+                    if entry.quantize == LaunchQuantize::None || on(playing, entry.launch) =>
+                {
+                    playing = entry.moved.map(|clip| (entry.launch, Some(clip)));
+                    waiting = None;
+                }
+                LaunchAction::Cancelled => waiting = None,
+                LaunchAction::Cut => (playing, waiting) = (None, None),
+            }
+        }
+        let (launch, on) = waiting.or(playing)?;
+        (on == Some(clip)).then_some(launch)
     }
 
     /// `request` を、そのトラックの並びの最後に入れる。
