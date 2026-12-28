@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use aoto_core::{Clip, ClipContent, ClipId, Envelope, Project, Revision};
+use aoto_core::{Clip, ClipContent, ClipId, Envelope, Project, Revision, Track};
 
 use serde::{Serialize, Serializer};
 
@@ -71,7 +71,7 @@ impl Changes {
 
 fn clips(project: &Project) -> impl Iterator<Item = &Clip> {
     let tracks = project.tracks.iter();
-    tracks.flat_map(|track| track.clips.iter().flatten())
+    tracks.flat_map(Track::every_clip)
 }
 
 /// 同じ中身か。ノートと線の点は、分け合っているもの (同じ `Arc`) なら、1 つずつ見ない。

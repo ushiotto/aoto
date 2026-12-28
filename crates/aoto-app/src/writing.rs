@@ -657,9 +657,12 @@ impl App {
         };
         let hand = first.hand.clone();
         let lines: Vec<Drawn> = own.iter().map(|own| own.line.clone()).collect();
-        if self.document.draw(&lines, &launches).is_err() {
+        if let Err(error) = self.document.draw(&lines, &launches) {
+            let reason = match error {
+                CommandError::TooManyParts { .. } => WriteRefusalReason::DocumentFull,
+                _ => WriteRefusalReason::Gone,
+            };
             for own in &own {
-                let reason = WriteRefusalReason::Gone;
                 self.writer.refuse((reason, Some((own.track, own.target))));
             }
             return None;

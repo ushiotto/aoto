@@ -23,7 +23,7 @@ use crate::assets::MAX_ASSET_BYTES;
 use crate::command::CommandError;
 use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
-use crate::project::{ClipContent, Project, SameBits, MAX_CLIP_BEATS};
+use crate::project::{ClipContent, Project, SameBits, Track, MAX_CLIP_BEATS};
 use crate::warp::Warp;
 use crate::AssetSource;
 
@@ -306,11 +306,11 @@ pub struct CutClip {
     pub sound_beats: f64,
 }
 
-/// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順)。
+/// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順、続いて曲の順)。
 #[must_use]
 pub fn cut_clips(project: &Project) -> Vec<CutClip> {
-    let clips = project.tracks.iter().flat_map(|track| &track.clips);
-    let cut = clips.flatten().filter_map(|clip| {
+    let clips = project.tracks.iter().flat_map(Track::every_clip);
+    let cut = clips.filter_map(|clip| {
         let ClipContent::Audio(audio) = &clip.content else {
             return None;
         };
