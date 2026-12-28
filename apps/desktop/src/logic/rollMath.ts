@@ -95,6 +95,27 @@ export function dragResize(note: NoteShape, dx: number, gridWidth: number, clipB
   return Math.min(room, note.length + k * STEP_BEATS);
 }
 
+/**
+ * ノートの右端を `dx` px ドラッグしたときに、一緒に変える `notes` のすべての長さに足す拍数。16 分音符単位。どれも 0 より長く残り、
+ * クリップの終わりを越えて伸びない: 1 つでも届いたら、全体が止まる。もう越えているもの (CLI で置いたもの) があれば、縮めるだけ。
+ */
+export function dragStretch(
+  notes: readonly NoteShape[],
+  dx: number,
+  { width, clipBeats }: { width: number; clipBeats: number },
+): number {
+  const least = Math.floor(-Math.min(...notes.map(({ length }) => length)) / STEP_BEATS) + 1;
+  const room = Math.min(...notes.map(({ start, length }) => clipBeats - start - length));
+  const most = Math.max(0, Math.floor(room / STEP_BEATS));
+  return Math.max(least, Math.min(most, stepsMoved(dx, width, clipBeats))) * STEP_BEATS + 0;
+}
+
+/** `grabbed` の強さを `velocity` にするとき、`notes` (`grabbed` も入っている) のすべてに足す量。どれも 1〜127 に残る。 */
+export function dragLouder(grabbed: Note, notes: readonly Note[], velocity: number): number {
+  const now = notes.map((note) => note.velocity);
+  return Math.max(1 - Math.min(...now), Math.min(127 - Math.max(...now), velocity - grabbed.velocity)) + 0;
+}
+
 /** 強さの欄の中の縦位置 (px、上が 0) を velocity (1〜127) にする。 */
 export function velocityAt(y: number): number {
   return Math.max(1, Math.min(127, Math.round((1 - y / VELOCITY_HEIGHT) * 127)));

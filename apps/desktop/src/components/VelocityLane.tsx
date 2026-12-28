@@ -1,15 +1,19 @@
 import type { NoteDrag } from "../hooks/useNoteDrag";
+import { isChosen, type NoteChoice } from "../logic/noteChoice";
 import { noteLeft, noteName, VELOCITY_HEIGHT, velocityBarHeight } from "../logic/rollMath";
 import type { Clip } from "../types";
 
 interface Props {
   clip: Clip;
   noteDrag: NoteDrag;
+  /** 選んでいるノート。どれかの棒を掴むと、すべてが同じだけ変わる。 */
+  choice: NoteChoice | null;
 }
 
 /** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグで強さを変える。 */
-export function VelocityLane({ clip, noteDrag }: Props) {
+export function VelocityLane({ clip, noteDrag, choice }: Props) {
   const { drag, shown, begin, handlers } = noteDrag;
+  const moving = new Set(drag?.from.map(({ id }) => id));
   return (
     <div className="roll-body">
       <div className="roll-keys dim" style={{ height: VELOCITY_HEIGHT }} aria-hidden="true">
@@ -20,7 +24,7 @@ export function VelocityLane({ clip, noteDrag }: Props) {
         {shown.map((note) => (
           <div
             key={note.id}
-            className={`velocity${drag?.note === note.id ? " dragging" : ""}`}
+            className={`velocity${isChosen(choice, note.id) ? " chosen" : ""}${moving.has(note.id) ? " dragging" : ""}`}
             // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は横向きで、ノートの位置に立つ縦の棒にならない
             role="slider"
             aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノートの強さ`}

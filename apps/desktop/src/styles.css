@@ -2646,6 +2646,10 @@ body.mapping [data-map],
   border: 1px solid var(--ink);
 }
 
+.velocity.chosen div {
+  background: var(--ink);
+}
+
 .velocity.dragging div {
   background: var(--warn);
 }

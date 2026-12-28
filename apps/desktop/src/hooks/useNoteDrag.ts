@@ -41,8 +41,8 @@ export interface NoteDrag {
 /**
  * ピアノロールのノートのドラッグ。動かしている間は画面だけを変え、離したときに 1 コマンドだけ送り、答えが来るまで、離した姿を描く。
  *
- * 選んでいるノートを掴むと、選んでいるものすべてが動く。右端と強さの棒は、掴んだノート 1 つを変え、選択もそれ 1 つになる。Shift を押して押すと、
- * 選択に足す・外すだけで、何も掴まない。
+ * 選んでいるノート (か、その右端・強さの棒) を掴むと、選んでいるものすべてが、同じだけ変わる。選んでいないものを掴むと、選択はそれ 1 つになる。
+ * Shift を押してノートを押すと、選択に足す・外すだけで、何も掴まない。
  *
  * つかんでいるのはノートの ID。ドラッグの途中でそのノートがなくなったら・動かされたら (CLI が消した・移した、Undo された)、
  * ドラッグはそこで終わる: 何も送らず、ポインターを放し、つかんでいた状態を捨てる。
@@ -83,7 +83,7 @@ export function useNoteDrag(
       toggle(id);
       return;
     }
-    const isGroup = kind === "move" && isChosen(choice, id);
+    const isGroup = isChosen(choice, id);
     const start = startDrag(kind, note, { x: e.clientX, y: e.clientY }, isGroup ? chosenIn(notes, choice) : []);
     // 強さの欄は押した瞬間にその高さへ動く。
     if (!grab(e, kind === "velocity" ? follow(start, e, gridOf(e)) : start)) return;

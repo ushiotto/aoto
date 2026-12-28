@@ -182,7 +182,7 @@
 | クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |
 | クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す) | — | クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V | `aoto --live clip-move / aoto --live clip-copy` |
 | ノートを置く (空いたところをダブルクリック) | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
-| ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live note-set-length / aoto --live note-set-velocity / aoto --live note-remove` |
+| ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |

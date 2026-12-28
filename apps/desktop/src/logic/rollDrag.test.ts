@@ -14,6 +14,7 @@ import {
   shownNotes,
   startDrag,
   updateDrag,
+  type Drag,
 } from "./rollDrag";
 import { ROW_HEIGHT } from "./rollMath";
 
@@ -97,6 +98,8 @@ test("a drag ends when its note is no longer as it was grabbed", () => {
   expect(liveDrag(dragged, [{ ...ORIGINAL, start: 2 }])).toBeNull();
 });
 
+const shiftOf = ({ by: { beats, pitch } }: Drag) => ({ beats, pitch });
+
 // 0.1 拍から始まるノートは、格子から外れている。差を引き算で求めると、0.25 が丸まる。
 const OFF = note({ id: 101, pitch: 60, start: 0.1, length: 0.5 });
 const HIGH = note({ id: 102, pitch: 126, start: 2 });
@@ -114,12 +117,33 @@ test("a group moves as one, by the exact amount, and is named by id", () => {
 
 test("a group stops as a whole at the ends of the clip, of the pitches and of the rows in view", () => {
   const pull = (grabbed: Note, x: number, y: number) =>
-    updateDrag(startDrag("move", grabbed, PRESS, [ORIGINAL, OFF, HIGH]), { x, y }, AREA).by;
+    shiftOf(updateDrag(startDrag("move", grabbed, PRESS, [ORIGINAL, OFF, HIGH]), { x, y }, AREA));
   // 左は 0.1 拍のものが、右は 2 拍のものが止める。上は、126 のものが 1 だけ。下は、掴んだものが見えているところまで。
   expect(pull(ORIGINAL, -900, 100)).toEqual({ beats: 0, pitch: 0 });
   expect(pull(ORIGINAL, 900, 100)).toEqual({ beats: 1.75, pitch: 0 });
   expect(pull(ORIGINAL, 100, -900)).toEqual({ beats: 0, pitch: 1 });
   expect(pull(ORIGINAL, 100, 900)).toEqual({ beats: 0, pitch: -12 });
+});
+
+test("the edge and the velocity bar of a group change all of them by the same amount", () => {
+  const long = updateDrag(startDrag("resize", OFF, PRESS, [ORIGINAL]), { x: 140, y: 100 }, AREA);
+  const notes = [{ id: 101 }, { id: 100 }];
+  expect(long.to).toEqual([
+    { ...OFF, length: 1 },
+    { ...ORIGINAL, length: 0.75 },
+  ]);
+  expect(dragCommand(long, TARGET)).toEqual({ type: "notes_stretch", ...AT, notes, beats: 0.5 });
+  const quiet = { ...OFF, velocity: 40 };
+  const loud = updateDrag(startDrag("velocity", quiet, PRESS, [ORIGINAL]), { x: 100, y: AREA.top }, AREA);
+  // 100 のものが 127 で止める。
+  expect(loud.to).toEqual([
+    { ...quiet, velocity: 67 },
+    { ...ORIGINAL, velocity: 127 },
+  ]);
+  expect(dragCommand(loud, TARGET)).toEqual({ type: "notes_velocity", ...AT, notes, by: 27 });
+  // もう端にいるものがあれば、何も変わらず、何も送らない。
+  const full = startDrag("velocity", quiet, PRESS, [{ ...ORIGINAL, velocity: 127 }]);
+  expect(dragCommand(updateDrag(full, { x: 100, y: AREA.top }, AREA), TARGET)).toBeNull();
 });
 
 test("a group drag ends when any of its notes is changed or gone, and what is let go is not sent then", () => {

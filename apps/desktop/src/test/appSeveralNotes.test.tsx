@@ -119,17 +119,29 @@ test("a drag of several ends when others change one of them, and the end of a dr
 });
 
 test.each([
-  ["edge", theEdge, "note_set_length", 40],
-  ["velocity bar", theBar, "note_set_velocity", 0],
-])("the %s of a chosen note changes that note alone, and the choice becomes that note", async (_, grip, type, by) => {
-  await choosing();
-  down(grip(), 100, 5);
-  expect(chosen()).toEqual([true, false, false]);
-  move(grip(), 100 + by, 5);
-  up(grip(), 100 + by, 5);
-  await settled();
-  expect(commandsSent()).toMatchObject([{ type, note: { id: 100 } }]);
-});
+  ["edge", theEdge, { type: "notes_stretch", beats: 0.5 }, "note_set_length"],
+  ["velocity bar", theBar, { type: "notes_velocity", by: -95 }, "note_set_velocity"],
+] as const)(
+  "the %s of a chosen note changes them all with one command, and stays drawn until the answer",
+  async (_, grip, sent, alone) => {
+    await choosing();
+    const home = picture();
+    const release = hold();
+    // 強さの棒は、押したところの高さになる: 欄の下のほうなので、小さく。
+    const held = pull(grip, 40, 33);
+    expect(held).not.toEqual(home);
+    expect(picture()).toEqual(held);
+    await release();
+    expect(commandsSent()).toEqual([{ ...sent, ...AT, notes: BOTH }]);
+    expect([picture(), chosen()]).toEqual([held, [true, true, false]]);
+    // 選んでいないものを掴むと、それ 1 つ。
+    tap(theNote(2));
+    pull(grip, 20, 10);
+    await settled();
+    expect(commandsSent().slice(1)).toMatchObject([{ type: alone, note: { id: 100 } }]);
+    expect(chosen()).toEqual([true, false, false]);
+  },
+);
 
 test("the arrows move the chosen notes in one gesture until the choice changes, and Delete removes them at once", async () => {
   await choosing();

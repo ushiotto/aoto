@@ -30,6 +30,16 @@ const onEveryNote =
     await page.keyboard.press(key);
   };
 
+/** すべて選んで、見えているノートの `part` (右端か、強さの棒) を掴んで動かす。 */
+const pullEvery =
+  (part: string, dx: number, dy: number): Act =>
+  async (page) => {
+    await page.locator(NOTE).first().focus();
+    await page.keyboard.press("Meta+a");
+    const { x, y, right } = await centerOf(page.locator(part).first());
+    await drag({ x: part === NOTE ? right - 2 : x, y }, dx, dy)(page);
+  };
+
 /** 空いたマスでの操作と、すべて選んでからのキー。 */
 export async function gridRows(page: Page): Promise<(Control & Gesture)[]> {
   const grid = page.locator(".roll-grid");
@@ -45,5 +55,7 @@ export async function gridRows(page: Page): Promise<(Control & Gesture)[]> {
     { ...empty, gesture: "ドラッグ", act: framing },
     { ...empty, gesture: "⌘A を押し、選んだノートを ← で動かす", act: onEveryNote("ArrowLeft") },
     { ...empty, gesture: "⌘A を押し、選んだノートを ⌫ で消す", act: onEveryNote("Backspace") },
+    { ...empty, gesture: "⌘A を押し、選んだノートの右端をドラッグ", act: pullEvery(NOTE, 100, 0) },
+    { ...empty, gesture: "⌘A を押し、選んだノートの強さの棒をドラッグ", act: pullEvery(".velocity", 0, -4) },
   ];
 }

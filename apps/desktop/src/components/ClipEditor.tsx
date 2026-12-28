@@ -45,7 +45,7 @@ export function ClipEditor({ busy, view, track, clip, lanes, lowest, onShiftOcta
       >
         <ClipPlayhead view={view} track={track} clip={clip} />
       </NoteGrid>
-      <VelocityLane clip={clip} noteDrag={noteDrag} />
+      <VelocityLane clip={clip} noteDrag={noteDrag} choice={hand.choice} />
     </section>
   );
 }

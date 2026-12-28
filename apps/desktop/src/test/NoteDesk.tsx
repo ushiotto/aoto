@@ -35,7 +35,7 @@ export function NoteDesk({ view, run, seen }: DeskProps<Note>) {
           run(addNote(TARGET, cell));
         }}
       />
-      <VelocityLane clip={held} noteDrag={noteDrag} />
+      <VelocityLane clip={held} noteDrag={noteDrag} choice={hand.choice} />
     </>
   );
 }

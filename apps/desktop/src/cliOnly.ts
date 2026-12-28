@@ -11,9 +11,9 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 曲の編集。 */
 const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
 
-/** いくつものノートをまとめて直す。 */
+/** いくつものノートの写しと、そろえること。 */
 const SEVERAL_NOTES =
-  "選んだノートの長さと強さ、写す、そろえる画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
+  "選んだノートを写す、そろえる画面は、まだない (GitHub の issue 267 の 3 番め)。できるまでは、CLI から";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
@@ -35,8 +35,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
-  notes_stretch: SEVERAL_NOTES,
-  notes_velocity: SEVERAL_NOTES,
   notes_copy: SEVERAL_NOTES,
   notes_add: SEVERAL_NOTES,
   notes_quantize: SEVERAL_NOTES,

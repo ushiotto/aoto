@@ -37,11 +37,12 @@ const isNamed = (refs: NotesRef, id: number) =>
 /** ノートの依頼を当てたあと。ノートの依頼でなければ null。 */
 function changedBy(notes: readonly Note[], command: Command): readonly Note[] | null {
   if (command.type === "notes_remove") return notes.filter(({ id }) => !isNamed(command.notes, id));
+  const all = (change: (own: Note) => Note) => notes.map((own) => (isNamed(named, own.id) ? change(own) : own));
+  const named = "notes" in command && command.type !== "notes_add" ? command.notes : [];
+  if (command.type === "notes_stretch") return all((own) => ({ ...own, length: own.length + command.beats }));
+  if (command.type === "notes_velocity") return all((own) => ({ ...own, velocity: own.velocity + command.by }));
   if (command.type !== "notes_move") return noteChanged(notes, command)?.line ?? null;
-  const { beats, pitch } = command;
-  return notes.map((own) =>
-    isNamed(command.notes, own.id) ? { ...own, start: own.start + beats, pitch: own.pitch + pitch } : own,
-  );
+  return all((own) => ({ ...own, start: own.start + command.beats, pitch: own.pitch + command.pitch }));
 }
 /** ノートの依頼を、中身に当てるアプリ役。 */
 const app = (request: Request, current: View) => {

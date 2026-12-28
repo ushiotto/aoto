@@ -130,7 +130,15 @@ export const KEYLESS = [
   pointer(
     "note_drag",
     "ノートを選ぶ・動かす・長さと強さを変える・ダブルクリックで消す",
-    ["note_move", "notes_move", "note_set_length", "note_set_velocity", "note_remove"],
+    [
+      "note_move",
+      "notes_move",
+      "note_set_length",
+      "notes_stretch",
+      "note_set_velocity",
+      "notes_velocity",
+      "note_remove",
+    ],
     "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、Delete で消す。長さと強さは CLI",
   ),
   // ---- Command ではない依頼を送るボタン ----

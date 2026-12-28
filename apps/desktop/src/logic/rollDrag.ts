@@ -3,7 +3,17 @@ import type { ClipId, Note, NoteId, Project, TrackId } from "../types";
 import type { Alone, Intent, ScreenCommand } from "./action";
 import { contentOf, notesOf } from "./clips";
 import type { Parts } from "./onWay";
-import { DRAG_THRESHOLD, dragMove, dragResize, shifted, STEP_BEATS, velocityAt, type Shift } from "./rollMath";
+import {
+  DRAG_THRESHOLD,
+  dragLouder,
+  dragMove,
+  dragResize,
+  dragStretch,
+  shifted,
+  STEP_BEATS,
+  velocityAt,
+  type Shift,
+} from "./rollMath";
 
 /** 編集しているクリップ。トラックもクリップも ID で指すので、並びが変わっても別のクリップを書き換えない。 */
 export interface ClipTarget {
@@ -21,6 +31,18 @@ interface Point {
   y: number;
 }
 
+/** 掴んだノートすべてに足す量。ドラッグの種類ごとに、使うところだけが 0 でない。 */
+interface Amount extends Shift {
+  length: number;
+  velocity: number;
+}
+const NOTHING: Amount = { beats: 0, pitch: 0, length: 0, velocity: 0 };
+const changed = (note: Note, by: Amount): Note => ({
+  ...shifted(note, by),
+  length: note.length + by.length,
+  velocity: note.velocity + by.velocity,
+});
+
 /** ドラッグ中の見た目。画面だけの状態で、離したときに 1 コマンドだけ送る (Undo 履歴を汚さない)。 */
 export interface Drag {
   kind: DragKind;
@@ -33,8 +55,8 @@ export interface Drag {
   from: readonly Note[];
   /** いま表示している姿。`from` と同じ並び。 */
   to: readonly Note[];
-  /** ずらした量 (`move`)。姿の差から求めると、格子から外れたノートで丸まる。 */
-  by: Shift;
+  /** 変えた量。姿の差から求めると、格子から外れたノートで丸まる。 */
+  by: Amount;
   /** しきい値を超えて動いたか (超えなければクリック扱い) */
   moved: boolean;
 }
@@ -50,7 +72,7 @@ export interface DragArea {
 /** `grabbed` を掴む。`others` は、一緒に動かすもの (`grabbed` が入っていてもよい)。 */
 export function startDrag(kind: DragKind, grabbed: Note, at: Point, others: readonly Note[] = []): Drag {
   const from = [grabbed, ...others.filter(({ id }) => id !== grabbed.id)];
-  return { kind, note: grabbed.id, x: at.x, y: at.y, from, to: from, by: { beats: 0, pitch: 0 }, moved: false };
+  return { kind, note: grabbed.id, x: at.x, y: at.y, from, to: from, by: NOTHING, moved: false };
 }
 
 export const sameNote = (a: Note, b: Note): boolean =>
@@ -107,12 +129,22 @@ export function updateDrag(drag: Drag, pointer: Point, area: DragArea): Drag {
   const moved = drag.moved || drag.kind === "velocity" || Math.hypot(pull.x, pull.y) >= DRAG_THRESHOLD;
   const [grabbed] = drag.from;
   if (!moved || grabbed === undefined) return drag;
-  if (drag.kind === "velocity")
-    return { ...drag, moved, to: [{ ...grabbed, velocity: velocityAt(pointer.y - area.top) }] };
-  if (drag.kind === "resize")
+  // 1 つの右端は、格子から外れていても、クリップの終わりにぴったり合う。
+  if (drag.kind === "resize" && drag.from.length === 1)
     return { ...drag, moved, to: [{ ...grabbed, length: dragResize(grabbed, pull.x, area.width, area.clipBeats) }] };
-  const by = dragMove(grabbed, drag.from, pull, area);
-  return { ...drag, moved, by, to: drag.from.map((note) => shifted(note, by)) };
+  const by = { ...NOTHING, ...amountOf(drag, grabbed, pull, { pointer, area }) };
+  return { ...drag, moved, by, to: drag.from.map((note) => changed(note, by)) };
+}
+
+/** ポインターの位置から、まとまりのすべてに足す量。どれか 1 つでも範囲の端に届けば、全体が止まる。 */
+function amountOf(
+  { kind, from }: Drag,
+  grabbed: Note,
+  pull: Point,
+  { pointer, area }: { pointer: Point; area: DragArea },
+): Partial<Amount> {
+  if (kind === "velocity") return { velocity: dragLouder(grabbed, from, velocityAt(pointer.y - area.top)) };
+  return kind === "resize" ? { length: dragStretch(from, pull.x, area) } : dragMove(grabbed, from, pull, area);
 }
 
 /** ドラッグ中のノートは動かしている途中の姿にして返す。 */
@@ -144,6 +176,12 @@ export function dragCommand({ kind, from, to, by }: Drag, target: ClipTarget): S
   const [old, now] = [from[0], to[0]];
   if (old === undefined || now === undefined || sameNote(old, now)) return null;
   const note = { id: old.id };
+  if (from.length > 1 && kind !== "move") {
+    const several = { ...refs(target), notes: named(from) };
+    return kind === "resize"
+      ? { type: "notes_stretch", ...several, beats: by.length }
+      : { type: "notes_velocity", ...several, by: by.velocity };
+  }
   if (kind === "resize") return { type: "note_set_length", ...refs(target), note, length: now.length };
   if (kind === "velocity") return { type: "note_set_velocity", ...refs(target), note, velocity: now.velocity };
   return moveCommand(target, from, by);
