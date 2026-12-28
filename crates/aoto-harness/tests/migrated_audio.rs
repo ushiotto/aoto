@@ -20,7 +20,7 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use aoto_core::{Command, Project, Session};
@@ -193,6 +193,29 @@ fn recorded_cases() -> Vec<(String, u64, bool)> {
             (name, hash(&samples), sounding)
         })
         .collect()
+}
+
+/// どの環境の記録にも、同じ名前が並ぶ。1 つの環境だけに足した記録は、その環境の CI を待たずに、ここで見つかる。
+#[test]
+fn every_platform_has_a_record_of_the_same_cases() {
+    let text = std::fs::read_to_string(here("tests/migrated/bits.txt")).expect("read the record");
+    let mut names: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for line in text.lines().filter(|line| !line.starts_with('#')) {
+        let mut words = line.split(' ');
+        let (on, name) = (words.next(), words.next());
+        let (on, name) = on.zip(name).expect("platform, name and hash");
+        names.entry(on).or_default().insert(name);
+    }
+    assert!(names.len() > 1, "{names:?}");
+    let all: BTreeSet<&str> = names.values().flatten().copied().collect();
+    for (platform, own) in &names {
+        let missing: Vec<_> = all.difference(own).collect();
+        assert!(
+            missing.is_empty(),
+            "bits.txt の {platform} に、ほかの環境にはある記録がありません: {missing:?}\n\
+             その環境の CI で落ちた the_rendered_bits_match_the_record_for_this_platform のログに出る行を足してください。"
+        );
+    }
 }
 
 /// 音の指紋のプロジェクトと、版 5 の見本の音は、この環境の記録と同じビット。
