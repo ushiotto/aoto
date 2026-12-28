@@ -443,7 +443,7 @@ impl Line {
     }
 
     /// `delay` フレーム前が、本当に出た音になるまでの、あと何フレームか。
-    fn missing(&self, delay: u32) -> u32 {
+    pub(crate) fn missing(&self, delay: u32) -> u32 {
         delay.saturating_sub(u32::try_from(self.known).unwrap_or(u32::MAX))
     }
 
@@ -455,21 +455,39 @@ impl Line {
         if old.len() >= self.len() {
             std::mem::swap(self, old);
         } else {
-            let kept = old.written.min(needed);
-            let start = (old.head + old.len()).saturating_sub(kept);
-            let (from, wrapped) = if start >= old.len() {
-                (start - old.len(), 0)
-            } else {
-                (start, (start + kept).saturating_sub(old.len()))
-            };
-            let early = old.ring.get(from..from + kept - wrapped);
-            let late = old.ring.get(..wrapped);
-            self.clear();
-            for part in [early, late].into_iter().flatten() {
-                self.push(part);
-            }
+            self.push_last(old, needed);
         }
         (self.known, self.quiet) = (known, quiet);
+    }
+
+    /// [`Self::follow`] と同じだが、`old` もそのまま使い続けられるように、いつも写す。
+    pub(crate) fn branch_off(&mut self, old: &Self, needed: u32) {
+        let needed = usize::try_from(needed).unwrap_or(usize::MAX);
+        self.push_last(old, needed);
+        (self.known, self.quiet) = (old.known.min(needed), old.quiet.min(needed));
+    }
+
+    /// 鳴っている音の途中から使い始める: これより前のことは、何も知らない。
+    pub(crate) const fn start_unknown(&mut self) {
+        self.clear();
+        self.known = 0;
+    }
+
+    /// まっさらにして、`old` のいちばん新しい `frames` フレームを書く。
+    fn push_last(&mut self, old: &Self, frames: usize) {
+        let kept = old.written.min(frames);
+        let start = (old.head + old.len()).saturating_sub(kept);
+        let (from, wrapped) = if start >= old.len() {
+            (start - old.len(), 0)
+        } else {
+            (start, (start + kept).saturating_sub(old.len()))
+        };
+        let early = old.ring.get(from..from + kept - wrapped);
+        let late = old.ring.get(..wrapped);
+        self.clear();
+        for part in [early, late].into_iter().flatten() {
+            self.push(part);
+        }
     }
 
     /// `back` フレーム前に書いたもの (1 が、いちばん新しい)。
@@ -545,6 +563,41 @@ impl Line {
             Some(index) => now.get(index).copied().unwrap_or_default(),
             None => self.back(delay - index),
         }
+    }
+
+    /// これから書く `now` を、`delay` フレーム遅らせたものを `out` (同じ長さ) へ。
+    pub(crate) fn read(&self, now: &[Frame], delay: u32, out: &mut [Frame]) {
+        let delay = usize::try_from(delay).unwrap_or(usize::MAX);
+        if delay > self.written {
+            for (index, out) in out.iter_mut().enumerate() {
+                *out = self.at(now, index, delay);
+            }
+            return;
+        }
+        // 線に書いてあるところ (輪の終わりで、2 つに分かれる) と、`now` の頭。
+        let (kept, fresh) = out.split_at_mut(delay.min(out.len()));
+        let start = (self.head + self.len() - delay) & self.len().wrapping_sub(1);
+        let (first, wrapped) = kept.split_at_mut(kept.len().min(self.len() - start));
+        let parts = [
+            (first, self.ring.get(start..)),
+            (wrapped, Some(&*self.ring)),
+            (fresh, Some(now)),
+        ];
+        for (out, from) in parts {
+            if let Some(from) = from.and_then(|from| from.get(..out.len())) {
+                out.copy_from_slice(from);
+            }
+        }
+    }
+
+    /// いちばん新しい `frames` フレームの、いちばん大きな値。
+    pub(crate) fn peak(&self, frames: u32) -> f64 {
+        if self.is_quiet_for(frames) {
+            return 0.0;
+        }
+        let frames = usize::try_from(frames).unwrap_or(usize::MAX);
+        let written = (1..=frames.min(self.written)).map(|back| self.back(back));
+        written.flatten().fold(0.0, |most, x| x.abs().max(most))
     }
 
     pub(crate) fn push(&mut self, now: &[Frame]) {

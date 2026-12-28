@@ -22,6 +22,9 @@ pub mod live;
 pub mod meters;
 mod metronome;
 pub mod monitor;
+// 見張り役は、デバッグの検査つきのビルドにしかない。
+#[cfg(all(test, debug_assertions))]
+mod no_alloc;
 mod notes;
 pub mod plan;
 pub mod preview;
