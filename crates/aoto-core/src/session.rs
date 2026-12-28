@@ -70,6 +70,9 @@ pub struct Session {
     unjoined: u64,
 }
 
+/// 実行の途中の段が、これより大きくなったら、途中でも前と後の違いにする (バイト)。
+const PENDING_BYTES: usize = 64 * 1024 * 1024;
+
 /// 最後の編集で手が触った値。いま起きたことの知らせで、セッションの中身ではないので、比べるときは見ない: 保存して開いたものは、
 /// 保存する前と同じ。
 #[derive(Debug, Clone, Default)]
@@ -590,7 +593,7 @@ impl Session {
         let before = Before::of(&self.project, self.next_id.next());
         let parts = self.project.parts();
         let mut next_id = self.next_id;
-        let mut pending = Pending::new();
+        let mut pending = Pending::new(PENDING_BYTES);
         let mut dropped = Vec::new();
         let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
