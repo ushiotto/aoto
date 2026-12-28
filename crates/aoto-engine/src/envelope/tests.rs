@@ -18,6 +18,7 @@ use proptest::prelude::*;
 
 use super::{ClipLanes, TrackLanes};
 use crate::chain::{LayoutPlan, Layouts};
+use crate::names::Names;
 use crate::plan::RenderPlan;
 use crate::Engine;
 
@@ -1205,10 +1206,10 @@ fn points_on_one_tick_are_the_later_one() {
     );
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
-    let lanes = TrackLanes::of(track, std::iter::empty(), |clip| {
+    let lanes = TrackLanes::of(track, &Names::default(), std::iter::empty(), |clip| {
         ClipLanes::new(clip, 403.2, rate).into()
     });
-    let lane = &lanes.clips[0].lanes[0];
+    let lane = &lanes.clips[0].1.lanes[0];
     assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
     assert_eq!(lane.segments[0].value.number(), Some(1.0));
 }
@@ -1230,7 +1231,7 @@ fn a_hand_belongs_to_its_own_track() {
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
         let rate = aoto_core::SampleRate::new(SR).expect("rate");
         let lanes = |clip: &aoto_core::Clip| ClipLanes::new(clip, 403.2, rate).into();
-        TrackLanes::of(&tracks[track], by_hand.iter(), lanes).hands_on(target)
+        TrackLanes::of(&tracks[track], &Names::default(), by_hand.iter(), lanes).hands_on(target)
     };
     assert_eq!(of(0, &by_hand), [Some(7), None]);
     assert_eq!(of(1, &by_hand), [Some(8), None]);

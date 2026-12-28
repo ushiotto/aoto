@@ -22,6 +22,7 @@ pub mod live;
 pub mod meters;
 mod metronome;
 pub mod monitor;
+mod names;
 // 見張り役は、デバッグの検査つきのビルドにしかない。
 #[cfg(all(test, debug_assertions))]
 mod no_alloc;
@@ -345,8 +346,10 @@ impl Slots {
             if let Some(at) = clock {
                 let next = at.timeline.beats_at(at.frame.saturating_add(1));
                 lane.rewind(track, song, next);
-                if whose != Whose::Changed {
-                    lane.find_place(track, next);
+                match whose {
+                    Whose::Retriggered => lane.enter_song(track, next, None),
+                    Whose::All => lane.follow_song(track, song),
+                    Whose::Changed => {}
                 }
             }
             let sounding = lane.sounding(track);
@@ -362,7 +365,7 @@ impl Slots {
             // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
             let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
             // 配置の始まりを含むフレームは、始まりより手前から始まっている。
-            let position = position.max(lane.placed(track).map_or(0, |own| own.floor));
+            let position = position.max(lane.floor(track));
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
@@ -778,8 +781,10 @@ impl Engine {
                 .filter(|_| lane.source != self.slots.home || lane.queued.is_some())
                 .map(|track| TrackLane {
                     track,
+                    // 次のフォローアクションと、曲のどこにいるかは、計画と位置から決め直せる。
                     lane: Lane {
                         next: None,
+                        song: song::Spot::NOWHERE,
                         ..*lane
                     },
                 });
@@ -846,7 +851,7 @@ impl Engine {
         pools.fold(Census::default(), Census::plus)
     }
 
-    /// いま押さえている発音の、トラック・クリップ・ノート。
+    /// いま押さえている発音の、トラック・クリップ・ノート。分けた配置のものは、もとの名前 ([`names`])。
     pub fn held(&self) -> impl Iterator<Item = (TrackId, ClipId, NoteId)> + '_ {
         let pools = self.slots.owners.iter().zip(&self.slots.pools);
         pools.flat_map(|(owner, pool)| {
@@ -1208,7 +1213,7 @@ impl Engine {
 
     /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
     fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
-        if !self.slots.waiting() {
+        if wrapped.is_none() && !self.slots.waiting() {
             return false;
         }
         let Some(timeline) = self.transport.timeline() else {
@@ -1479,7 +1484,7 @@ impl Engine {
                         // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                         // ここで断られることはない。
                         let reads = &mut self.work.index_reads;
-                        let floor = lane.placed(track).map_or(0, |own| own.floor);
+                        let floor = lane.floor(track);
                         let from = (lead, floor);
                         clip.schedule_from(timeline, origin, from, block, reads, &mut stage);
                     }

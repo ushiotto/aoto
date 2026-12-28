@@ -63,6 +63,7 @@ use aoto_pcm::{Sample, Samples};
 use crate::chain::{effects_of, Chain, DevicePlan, LayoutPlan, Layouts, Racks, Tanks, MAX_ALIVE};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
+use crate::names::{name, named, Names, NoteNames};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
 use crate::song::Row;
@@ -474,19 +475,28 @@ impl ClipPlan {
     /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
-        Self::indexed(clip, frame_ticks, None, u128::MAX)
+        Self::indexed(clip, (clip.id, None), frame_ticks, (None, u128::MAX))
     }
 
     /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らし、発音するのは `heard` に旗のある高さだけ。
     ///
     /// オーディオクリップは、クリップの頭から終わりまで鳴るノート 1 つとして引く: 起動・折り返し・頭出し・停止がどのフレームで
     /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
-    fn indexed(clip: &Clip, frame_ticks: u64, patch: Option<Patch>, heard: u128) -> Self {
+    fn indexed(
+        clip: &Clip,
+        (name, notes): Named<'_>,
+        frame_ticks: u64,
+        (patch, heard): (Option<Patch>, u128),
+    ) -> Self {
         let playback = Playback::looping(clip);
         let entries: Vec<Entry> = match &clip.content {
             ClipContent::Notes(_) => {
-                let notes = playback.notes().iter();
-                notes.map(|note| Entry::of(&playback, note)).collect()
+                let own = playback.notes().iter();
+                let own = own.map(|note| Entry {
+                    id: named(notes, note.id),
+                    ..Entry::of(&playback, note)
+                });
+                own.collect()
             }
             ClipContent::Audio(_) => vec![Entry::lap(playback.loop_length().ticks())],
         };
@@ -514,7 +524,7 @@ impl ClipPlan {
             entry.is_some_and(|entry| heard >> (entry.pitch & 127) & 1 == 1)
         });
         Self {
-            id: clip.id,
+            id: name,
             length: playback.loop_length().ticks(),
             long_latest: Latest::new(&long_by_start, |id| {
                 entries.get(usize::from(id)).map_or(0, |entry| entry.end)
@@ -544,7 +554,7 @@ impl ClipPlan {
         }
     }
 
-    /// どのクリップか。
+    /// どのクリップか。分けた配置では、もとの名前 (`crate::names`)。
     #[must_use]
     pub const fn id(&self) -> ClipId {
         self.id
@@ -1179,6 +1189,9 @@ struct Kept {
     indexes: Vec<Arc<ClipPlan>>,
 }
 
+/// クリップの名前と、ノートの名前 ([`crate::names`])。
+type Named<'a> = (ClipId, Option<&'a NoteNames>);
+
 impl Kept {
     fn is_of(&self, clip: &Clip, sample: Option<&Sample>) -> bool {
         let same = match (&self.content, &clip.content) {
@@ -1195,7 +1208,7 @@ impl Kept {
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
     fn index(
         &mut self,
-        clip: &Clip,
+        (clip, named): (&Clip, Named<'_>),
         (frame_ticks, heard): (u64, u128),
         (rate, lender): (SampleRate, &mut Lender),
     ) -> Arc<ClipPlan> {
@@ -1208,7 +1221,7 @@ impl Kept {
             let patch = sound.and_then(|(audio, sample)| {
                 Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))
             });
-            Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, heard))
+            Arc::new(ClipPlan::indexed(clip, named, frame_ticks, (patch, heard)))
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1276,6 +1289,8 @@ pub struct Planner {
     kept: BTreeMap<ClipId, Kept>,
     /// 前の計画のために作った、クリップのエンベロープの線。
     lanes: KeptLanes,
+    /// 前の計画での、分けた配置の名前。
+    names: Names,
     /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
     tanks: Tanks,
     /// ワープの写し。貸したものは、発音が持っているあいだ、ここにも残る ([`Lender`])。
@@ -1307,6 +1322,7 @@ impl Planner {
             rate: SampleRate::clamped(sample_rate),
             kept: BTreeMap::new(),
             lanes: KeptLanes::default(),
+            names: Names::default(),
             tanks: Tanks::default(),
             lender: Lender::default(),
         }
@@ -1404,6 +1420,20 @@ impl Planner {
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
+        let names = self.names.next(
+            project,
+            |id| {
+                self.kept
+                    .get(&id)
+                    .map(|own| (&own.content, own.length_bits))
+            },
+            |id| {
+                self.lanes
+                    .before
+                    .get(&id)
+                    .map(|own| own.envelopes.as_slice())
+            },
+        );
         let sample_of = |clip: &Clip| {
             let asset = project.asset(clip.audio()?.asset.into()).ok()?;
             samples.get(&asset.source)
@@ -1462,7 +1492,12 @@ impl Planner {
                                 _ => None,
                             };
                             let index = clip.map(|clip| {
-                                self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                                self.index(
+                                    (clip, (clip.id, None)),
+                                    sample_of(clip),
+                                    (frame_ticks, pitches),
+                                    &mut kept,
+                                )
                             });
                             PlannedLaunch {
                                 launch: request.launch,
@@ -1477,15 +1512,23 @@ impl Planner {
                     cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                         let signature = project.transport.time_signature;
                         Cells::of(track, runtime, signature, |clip| {
-                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                            self.index(
+                                (clip, (clip.id, None)),
+                                sample_of(clip),
+                                (frame_ticks, pitches),
+                                &mut kept,
+                            )
                         })
                     } else {
                         Cells::default()
                     },
-                    song: Row::of(track, |clip| {
-                        self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                    song: Row::of(track, &names, |own| {
+                        let clip = &own.clip;
+                        let labels = (name(own), names.notes(clip.id));
+                        let index = (frame_ticks, pitches);
+                        self.index((clip, labels), sample_of(clip), index, &mut kept)
                     }),
-                    lanes: TrackLanes::of(track, runtime.hands(), |clip| {
+                    lanes: TrackLanes::of(track, &names, runtime.hands(), |clip| {
                         self.lanes.of(clip, bpm, self.rate)
                     }),
                     mods: TrackMods::of(track, self.rate),
@@ -1510,6 +1553,7 @@ impl Planner {
             count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
         };
         self.kept = kept;
+        self.names = names;
         self.lanes.turn();
         RenderPlan {
             stamp: Stamp::next(),
@@ -1539,7 +1583,7 @@ impl Planner {
     /// 2 つ以上ある) `used` から、そうでなければ前の計画のものから取り、`used` に移す。なければ作る。
     fn index(
         &mut self,
-        clip: &Clip,
+        (clip, named): (&Clip, Named<'_>),
         sample: Option<&Sample>,
         (frame_ticks, heard): (u64, u128),
         used: &mut BTreeMap<ClipId, Kept>,
@@ -1554,7 +1598,11 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, (frame_ticks, heard), (self.rate, &mut self.lender));
+        let index = kept.index(
+            (clip, named),
+            (frame_ticks, heard),
+            (self.rate, &mut self.lender),
+        );
         used.insert(clip.id, kept);
         index
     }

@@ -405,11 +405,27 @@ impl Lane {
         }
     }
 
-    /// 曲のどこにいるかを、次のフレームの頭の拍が `before` のフレームに合わせる。曲を鳴らしていなければ、どこにもいない。
-    pub(crate) fn find_place(&mut self, track: &TrackPlan, before: Beats) {
+    /// 計画が替わった。`now` は、次に書くフレームの頭の拍 ([`Spot::follow`])。曲を鳴らしていなければ、曲のどこにもいない。
+    pub(crate) fn follow_song(&mut self, track: &TrackPlan, now: Beats) {
         match self.source {
-            Source::Song => self.song.go(&track.song, before),
+            Source::Song => self.song.follow(&track.song, now),
             Source::Session(_) | Source::Stopped => self.song.leave(),
+        }
+    }
+
+    /// 位置が飛んだか、曲に替わった。次のフレームの頭の拍が `before` のフレームで鳴るものに入る ([`Spot::enter`])。
+    pub(crate) fn enter_song(&mut self, track: &TrackPlan, before: Beats, from: Option<Beats>) {
+        match self.source {
+            Source::Song => self.song.enter(&track.song, before, from),
+            Source::Session(_) | Source::Stopped => self.song.leave(),
+        }
+    }
+
+    /// 鳴らしているクリップの頭からここまでは、鳴らさない (tick)。
+    pub(crate) fn floor(&self, track: &TrackPlan) -> u64 {
+        match self.source {
+            Source::Song => self.song.floor(&track.song),
+            Source::Session(_) | Source::Stopped => 0,
         }
     }
 
@@ -578,7 +594,8 @@ impl Lane {
     }
 
     /// `frame` (頭の拍 `position`、次のフレームの頭の拍 `before`) のあいだに起きるものを起こす: 待っている依頼か、それがなければ
-    /// フォローアクション。`wrapped` は、このフレームで折り返したときの、ループの頭: 待っている依頼は、境界によらず、そこで起きる。
+    /// 曲の配置の境 (折り返したフレームでは、同じ配置でも入り直す)、フォローアクション。依頼と境が同じフレームなら、依頼を当ててから、
+    /// 何を鳴らすかを 1 度だけ決める。`wrapped` は、このフレームで折り返したときの、ループの頭: 待っている依頼は、境界によらず、そこで起きる。
     pub(crate) fn due(
         &mut self,
         track: &TrackPlan,
@@ -596,12 +613,18 @@ impl Lane {
                 None => self.queued = None,
             }
             self.plan_ahead(track, position);
-            self.find_place(track, before);
+            self.enter_song(track, before, wrapped);
             return Fired::Request;
         }
-        if self.song.next().is_some_and(|next| next < before) {
-            self.find_place(track, before);
-            return Fired::Placed;
+        if self.source == Source::Song {
+            if wrapped.is_some() {
+                self.enter_song(track, before, wrapped);
+                return Fired::Placed;
+            }
+            if self.song.next().is_some_and(|next| next < before) {
+                self.song.go(&track.song, before);
+                return Fired::Placed;
+            }
         }
         match self.next_beat() {
             Some(beat) if beat < ClipOrigin::at(before).ticks() => self.step(track, seed, position),
