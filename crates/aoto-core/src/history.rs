@@ -74,6 +74,7 @@ use crate::envelope::{check_envelopes, check_targets, Automated, Envelope, Envel
 use crate::ids::{AssetId, ClipId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
+use crate::macros::{Macro, MacroTarget};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Monitor, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
@@ -2204,7 +2205,11 @@ fn racks_bytes(racks: &[Rack]) -> usize {
     let chains = racks.iter().flat_map(|rack| &rack.chains);
     let chains = chains
         .map(|own| size_of::<RackChain>() + own.name.len() + size_of_val(own.devices.as_slice()));
-    size_of_val(racks) + chains.sum::<usize>()
+    let macros = racks.iter().flat_map(|rack| &rack.macros);
+    let macros = macros.map(|own| {
+        size_of::<Macro>() + own.name.len() + own.targets.len() * size_of::<MacroTarget>()
+    });
+    size_of_val(racks) + chains.sum::<usize>() + macros.sum::<usize>()
 }
 
 fn track_bytes(track: &Track) -> usize {
@@ -2811,6 +2816,7 @@ enum Kind {
     Lfo,
     Rack,
     RackChain,
+    Macro,
 }
 
 impl std::fmt::Display for Kind {
@@ -2827,6 +2833,7 @@ impl std::fmt::Display for Kind {
             Self::Lfo => f.write_str("LFO"),
             Self::Rack => f.write_str("rack"),
             Self::RackChain => f.write_str("rack chain"),
+            Self::Macro => f.write_str("macro"),
         }
     }
 }
@@ -2869,6 +2876,8 @@ fn rack_ids(racks: &[Rack], track: Option<u64>, out: &mut Vec<(u64, Named)>) {
         let chains = rack.chains.iter();
         let named = (Kind::RackChain, Some(rack.id.raw()));
         out.extend(chains.map(|own| (own.id.raw(), named)));
+        let named = (Kind::Macro, Some(rack.id.raw()));
+        out.extend(rack.macros.iter().map(|own| (own.id.raw(), named)));
     }
 }
 

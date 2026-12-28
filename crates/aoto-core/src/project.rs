@@ -23,6 +23,7 @@ use crate::ids::{
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
+use crate::macros;
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
@@ -820,6 +821,9 @@ impl Project {
                 visit(rack.id.raw(), Location::of(host))?;
                 for chain in &rack.chains {
                     visit(chain.id.raw(), Location::of(host))?;
+                }
+                for own in &rack.macros {
+                    visit(own.id.raw(), Location::of(host))?;
                 }
             }
         }
@@ -2830,8 +2834,10 @@ pub(crate) struct Chain<'a> {
 }
 
 impl Chain<'_> {
-    /// ラックの表を `after` にする変更。変わらなければ `None`。
-    fn rerack(&self, after: Vec<Rack>) -> Option<Change> {
+    /// ラックの表を `after` にする変更。変わらなければ `None`。ラックを出入りするものは、どれもここを通るので、いなくなったデバイスを
+    /// 指すマクロの先も、ここで外す。
+    fn rerack(&self, mut after: Vec<Rack>) -> Option<Change> {
+        macros::release(&mut after);
         (after != self.racks).then(|| Change::Racks {
             track_id: self.id,
             before: self.racks.to_vec(),
