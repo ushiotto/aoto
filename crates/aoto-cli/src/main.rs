@@ -15,7 +15,7 @@ use aoto_core::{
     AssetRef, Catalog, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch, MapTargetRef,
     MixParam, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
-use aoto_engine::{render_blocks, Export, Stats};
+use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
@@ -333,9 +333,9 @@ enum SoundAction {
 enum Action {
     /// 現在のプロジェクトを JSON で表示する (状態は変えない)
     Show,
-    /// クリップを、曲の頭 (拍 0) から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// クリップか曲を、頭 (拍 0) から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
     /// 起動中のアプリの再生位置 (頭出し・停止) は、書き出しに影響しない。
-    /// 何を鳴らすかは --scene / --clip で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
+    /// 何を鳴らすかは --scene / --clip か --song で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
     /// --live で --scene も --clip も付けなければ、起動中のアプリでいま鳴っているものを書き出す
     Render {
         /// 出力先の .wav
@@ -346,6 +346,16 @@ enum Action {
         /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
         #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
         clip: Vec<String>,
+        /// 曲 (すべてのトラックの、arrange-add で置いた配置) を、頭から最後の配置の終わりまで鳴らす。
+        /// スロットのクリップと、トランスポートのループは入らない
+        #[arg(long, conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        song: bool,
+        /// (--song のみ) 最後の配置が終わったあとに、余韻のために足す秒数。
+        /// 足りずに音の途中で切れたら、JSON の `cut_off_db` に、終わりの 10 ミリ秒のピーク (dBFS) が出る (-60 dBFS を超えるときだけ)
+        // `requires` だけでは足りない: clap は、`--song` と両立しないものがあると、`--song` がなくても通す。
+        #[arg(long, value_name = "SECONDS", default_value_t = 0.0, requires = "song",
+              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        tail: f64,
         /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける。
         /// この長さちょうどで、1 拍めから始まる: 遅れるデバイスがあっても頭に無音は入らず、終わりも欠けない。
         /// 終わりで鳴っている音や、フィルターなどの余韻のために、長くはならない
@@ -626,13 +636,25 @@ enum CliError {
     },
     #[error("render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds")]
     RenderLength,
+    #[error(
+        "the song is empty: no track has a placement. \
+         Put a clip into the song with `aoto arrange-add <TRACK> <SCENE> <START>`"
+    )]
+    EmptySong,
+    #[error("the tail must be at least 0 and at most {MAX_RENDER_SECONDS} seconds")]
+    TailLength,
+    #[error(
+        "the song and its tail are {seconds:.1} seconds long: a render is at most {MAX_RENDER_SECONDS} seconds"
+    )]
+    SongLength { seconds: f64 },
     #[error(transparent)]
     Wav(#[from] aoto_audiofile::Error),
     #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
     SampleRate,
     #[error(
         "nothing to play: a project file does not store what is playing. \
-         Say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE> (e.g. `aoto render out.wav --scene 1`)"
+         Say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE> (e.g. `aoto render out.wav --scene 1`), \
+         or render the song with --song"
     )]
     NothingToPlay,
     #[error("--clip {track} {scene}: {source}")]
@@ -773,11 +795,85 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// 何を、どれだけ書き出すか。
+#[derive(Clone, Copy)]
+enum Take {
+    /// 起動したクリップを、この長さ (プロジェクトの拍子の小節)。
+    Launched { bars: f64 },
+    /// 曲を、最後の配置の終わりまでと、そのあと `tail` 秒。
+    Song { tail: f64 },
+}
+
+impl Take {
+    /// 書き出すフレーム数。曲の終わりが半端なら、それを含むフレームまで。
+    fn frames(self, project: &Project, sample_rate: u32) -> Result<usize, CliError> {
+        let rate = f64::from(sample_rate);
+        match self {
+            Self::Launched { bars } => {
+                let bar = project.transport.time_signature.bar().to_f64();
+                let seconds = bars * bar * 60.0 / project.tempo;
+                if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
+                    return Err(CliError::RenderLength);
+                }
+                Ok(frame_count(seconds, sample_rate))
+            }
+            Self::Song { tail } => {
+                if !(0.0..=MAX_RENDER_SECONDS).contains(&tail) {
+                    return Err(CliError::TailLength);
+                }
+                let song = song_frames(project, sample_rate).ok_or(CliError::EmptySong)?;
+                let tail = frame_count(tail, sample_rate);
+                let frames = usize::try_from(song)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(tail);
+                if frames > frame_count(MAX_RENDER_SECONDS, sample_rate) {
+                    #[expect(clippy::cast_precision_loss, reason = "エラーの文に書く秒数")]
+                    let seconds = frames as f64 / rate;
+                    return Err(CliError::SongLength { seconds });
+                }
+                Ok(frames)
+            }
+        }
+    }
+}
+
+/// 終わりのこの長さ (秒) に [`QUIET`] を超える音があれば、音の途中で切れたとみなす。
+const ENDING_SECONDS: f64 = 0.01;
+/// -60 dBFS。
+const QUIET: f32 = 0.001;
+
+/// 書き出しの終わり ([`ENDING_SECONDS`]) のピーク。
+struct Ending {
+    /// 終わりが始まるまでの、残りのサンプル数。
+    before: usize,
+    peak: f32,
+}
+
+impl Ending {
+    fn of(frames: usize, sample_rate: u32) -> Self {
+        let own = frame_count(ENDING_SECONDS, sample_rate);
+        Self {
+            before: frames.saturating_sub(own) * 2,
+            peak: 0.0,
+        }
+    }
+
+    fn add(&mut self, samples: &[f32]) {
+        let own = samples.iter().skip(self.before);
+        self.peak = own.fold(self.peak, |peak, sample| peak.max(sample.abs()));
+        self.before = self.before.saturating_sub(samples.len());
+    }
+
+    /// 音の途中で切れたときの、終わりのピーク (dBFS)。
+    fn cut_off_db(&self) -> Option<f64> {
+        (self.peak > QUIET).then(|| 20.0 * f64::from(self.peak).log10())
+    }
+}
+
 /// 書き出しの注文 (`aoto render` の引数)。
 struct Rendering<'a> {
     out: &'a Path,
-    /// 長さ (プロジェクトの拍子の小節)。
-    bars: f64,
+    take: Take,
     /// メトロノームを入れるか。
     click: bool,
     sample_rate: u32,
@@ -791,22 +887,22 @@ fn render(
     runtime: &Runtime,
     order: &Rendering,
     samples: &Samples,
-) -> Result<Stats, CliError> {
+) -> Result<(Stats, Ending), CliError> {
     let Rendering {
         out,
-        bars,
+        take,
         click,
         sample_rate,
         format,
     } = *order;
-    let bar = project.transport.time_signature.bar().to_f64();
-    let seconds = bars * bar * 60.0 / project.tempo;
-    if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
-        return Err(CliError::RenderLength);
-    }
     if !SAMPLE_RATES.contains(&sample_rate) {
         return Err(CliError::SampleRate);
     }
+    let frames = take.frames(project, sample_rate)?;
+    let play = match take {
+        Take::Launched { .. } => Play::Launched,
+        Take::Song { .. } => Play::Song,
+    };
     let format = match format {
         Encoding::F32 => Format::F32,
         Encoding::I24 => Format::I24,
@@ -820,16 +916,24 @@ fn render(
     }
     let file = std::fs::File::create(out).map_err(CliError::io(out))?;
     let mut writer = WavWriter::new(file, 2, sample_rate, format)?;
+    let mut ending = Ending::of(frames, sample_rate);
     let stats = render_blocks(
         project,
         runtime,
         sample_rate,
-        frame_count(seconds, sample_rate),
-        Export { click, samples },
-        |samples| writer.write(samples),
+        frames,
+        Export {
+            click,
+            samples,
+            play,
+        },
+        |samples| {
+            ending.add(samples);
+            writer.write(samples)
+        },
     )?;
     writer.finish()?;
-    Ok(stats)
+    Ok((stats, ending))
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
@@ -898,6 +1002,8 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
         out,
         scene,
         clip,
+        song,
+        tail,
         bars,
         click,
         seed,
@@ -907,6 +1013,8 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
     {
         let launches = launches(*scene, clip)?;
         let runtime = match (launches.is_empty(), cli.live) {
+            // 曲は、起動したものを見ない。
+            _ if *song => Runtime::default(),
             // 起動中のアプリで、いま鳴っているもの。
             (true, true) => view.runtime.clone(),
             (true, false) => return Err(CliError::NothingToPlay),
@@ -918,7 +1026,11 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
         };
         let order = Rendering {
             out,
-            bars: *bars,
+            take: if *song {
+                Take::Song { tail: *tail }
+            } else {
+                Take::Launched { bars: *bars }
+            },
             click: *click,
             sample_rate: *sample_rate,
             format: *format,
@@ -927,9 +1039,11 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
         let folder = shown.files.asset_folder.as_deref().map(Path::new);
         let sounds = aoto_app::gather(&view.project, folder, SAMPLE_BUDGET_BYTES);
         let samples = sounds.samples();
-        let stats = render(&view.project, source.as_deref(), &runtime, &order, samples)?;
+        let (stats, ending) = render(&view.project, source.as_deref(), &runtime, &order, samples)?;
         return Ok(serde_json::to_string_pretty(&Rendered {
             stats,
+            // 起動したクリップの書き出しは、いつも小節の長さで切る (並べて回すため) ので、知らせない。
+            cut_off_db: ending.cut_off_db().filter(|_| *song),
             samples: sounds.states(),
         })?);
     }
@@ -971,6 +1085,9 @@ impl Answered {
 struct Rendered<'a> {
     #[serde(flatten)]
     stats: Stats,
+    /// 曲が音の途中で切れているとき: 終わりのピーク (dBFS)。`--tail` を足すと、余韻まで入る。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_off_db: Option<f64>,
     /// サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     samples: &'a [aoto_ipc::SampleState],
@@ -3086,6 +3203,82 @@ mod tests {
         }
     }
 
+    /// 曲の書き出しは、同じクリップを場面で起動した書き出しと、同じファイルになる。長さは最後の配置の終わりまでと `--tail`。
+    #[test]
+    fn render_song_plays_the_placements_to_their_end_and_the_tail() {
+        let dir = std::env::temp_dir().join(format!("aoto-render-song-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("song.aoto");
+        let wav = dir.join("song.wav").to_string_lossy().into_owned();
+        let cli = |args: &[&str]| Cli {
+            project: project.clone(),
+            live: false,
+            expected_revision: None,
+            expected_document: None,
+            gesture: None,
+            action: parse(args),
+        };
+        // 120 BPM: 1 拍は 24,000 フレーム。
+        for args in [
+            &["track-add", "Bass"][..],
+            &["scene-add", "A"],
+            &["clip-set", "1", "1", "Riff"],
+            &["note-add", "1", "1", "41", "0", "3.5"],
+        ] {
+            run(&cli(args)).expect("setup");
+        }
+        let render = |more: &[&str]| {
+            let args = [&["render", &wav][..], more].concat();
+            let said = run(&cli(&args))?;
+            let said: serde_json::Value = serde_json::from_str(&said).expect("json");
+            Ok::<_, CliError>((said, std::fs::read(&wav).expect("wav")))
+        };
+        let refused = |more: &[&str]| render(more).expect_err("refused").to_string();
+        assert!(refused(&["--song"]).contains("arrange-add"));
+        assert!(!Path::new(&wav).exists());
+
+        run(&cli(&["arrange-add", "1", "1", "0", "--length", "8"])).expect("place");
+        let (scene, launched) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
+        let (song, placed) = render(&["--song"]).expect("song");
+        assert_eq!(song["frames"], 8 * 24_000);
+        assert!(placed == launched, "場面の書き出しと違います");
+        assert!(scene.get("cut_off_db").is_none() && song.get("cut_off_db").is_none());
+
+        // ノートの途中で終わる曲: 終わりが半端なら、それを含むフレームまで。切れたことを知らせ、`--tail` で消える。
+        run(&cli(&["arrange-trim", "1", "1", "0", "2.00001"])).expect("trim");
+        let (cut, _) = render(&["--song"]).expect("song");
+        assert_eq!(cut["frames"], 2 * 24_000 + 1);
+        assert!(
+            cut["cut_off_db"].as_f64().is_some_and(|db| db > -60.0),
+            "{cut}"
+        );
+        let (whole, _) = render(&["--song", "--tail", "2"]).expect("tail");
+        assert_eq!(whole["frames"], 2 * 24_000 + 1 + 96_000);
+        assert!(whole.get("cut_off_db").is_none(), "{whole}");
+
+        let before = std::fs::read(&wav).expect("wav");
+        for tail in ["-1", "nan", "inf", "601"] {
+            assert!(
+                refused(&["--song", &format!("--tail={tail}")]).contains("tail"),
+                "{tail}"
+            );
+        }
+        assert!(refused(&["--song", "--tail", "599.5"]).contains("600.5 seconds"));
+        assert_eq!(std::fs::read(&wav).expect("wav"), before);
+        // 曲と、起動するものは、一緒には頼めない。
+        for more in [
+            &["--song", "--scene", "1"][..],
+            &["--song", "--clip", "1", "1"],
+            &["--song", "--bars", "1"],
+            &["--song", "--seed", "1"],
+            &["--scene", "1", "--tail", "1"],
+        ] {
+            let args = [&["aoto", "render", "out.wav"][..], more].concat();
+            assert!(Cli::try_parse_from(args).is_err(), "{more:?}");
+        }
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
     /// 行に書かれた `aoto ... render ...` の例。`` `...` `` で囲んだものと、コードの行そのもの。
     /// `aoto render` とだけ書いたものは、名前を挙げただけなので除く。
     fn render_examples(line: &str) -> Vec<String> {
@@ -3132,11 +3325,14 @@ mod tests {
                         .replace("<out.wav>", "out.wav");
                     let cli = Cli::try_parse_from(words.split_whitespace())
                         .unwrap_or_else(|error| panic!("{at} を CLI が読めません: {error}\n{FIX}"));
-                    let Action::Render { scene, clip, .. } = &cli.action else {
+                    let Action::Render {
+                        scene, clip, song, ..
+                    } = &cli.action
+                    else {
                         panic!("{at} は render ではありません");
                     };
                     assert!(
-                        cli.live || scene.is_some() || !clip.is_empty(),
+                        cli.live || *song || scene.is_some() || !clip.is_empty(),
                         "{at} は、何を鳴らすかを言っていません。\n{FIX}"
                     );
                     with_examples.insert(name.clone());

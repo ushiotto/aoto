@@ -1273,6 +1273,7 @@ fn recorded_saved_and_rendered(with: bool) -> (Vec<u32>, String, Vec<u32>) {
         aoto_engine::Export {
             click: false,
             samples: studio.state.app().document().samples(),
+            ..aoto_engine::Export::PLAIN
         },
         |block| {
             rendered.extend(block.iter().map(|it| it.to_bits()));

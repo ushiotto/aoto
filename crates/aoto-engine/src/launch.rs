@@ -54,6 +54,7 @@ use aoto_core::{
 };
 
 use crate::plan::{Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan};
+use crate::song::{Placed, Spot};
 use crate::timeline::Timeline;
 
 /// 境界を過ぎて押したパッドを、その境界に数える幅 (ナノ秒)。50 ms: 拍に合わせて叩いたときのずれは、ふつうこれより小さい。
@@ -223,6 +224,8 @@ pub(crate) enum Fired {
     Moved,
     /// フォローアクションが起きて、鳴り続けている。
     Stayed,
+    /// 曲の配置の境を越えた。声が替わるかは、[`Lane::entry`] で分かる。
+    Placed,
 }
 
 /// トラック 1 つの、起動の状態。
@@ -234,6 +237,8 @@ pub struct Lane {
     pub queued: Option<Mark>,
     /// 次のフォローアクションが起きるところ (クリップの頭から)。計画とほかの項目から決まるので、報告には入れない。
     pub next: Option<Beats>,
+    /// 曲のどこを鳴らしているか ([`crate::song`])。計画と位置から決まるので、報告には入れない。
+    pub(crate) song: Spot,
 }
 
 impl Lane {
@@ -241,6 +246,7 @@ impl Lane {
         active: None,
         queued: None,
         next: None,
+        song: Spot::NOWHERE,
     };
 
     /// 次のフォローアクションを、曲の拍 `position` から決める: もう済んだところより後ろで、いまの位置と同じか後ろの、最初の倍数。
@@ -315,6 +321,9 @@ impl Lane {
 
     /// 鳴らしているクリップと、その頭。
     pub(crate) fn sounding<'a>(&self, track: &'a TrackPlan) -> Option<(&'a ClipPlan, ClipOrigin)> {
+        if let Some(own) = self.placed(track) {
+            return Some((&own.clip, own.origin));
+        }
         let active = self.active?;
         let clip = match active.moved {
             Some(clip) => &track.cells.find(clip)?.clip,
@@ -324,6 +333,19 @@ impl Lane {
             },
         };
         Some((clip, active.origin))
+    }
+
+    /// 鳴らしている配置。
+    pub(crate) fn placed<'a>(&self, track: &'a TrackPlan) -> Option<&'a Placed> {
+        self.song.of(&track.song)
+    }
+
+    /// 鳴らしているものに入ったのが、いつか。入り直すたびに違う数で、鳴らしていなければ 0。
+    pub(crate) const fn entry(&self) -> u64 {
+        match &self.active {
+            Some(active) => active.launch,
+            None => self.song.entry(),
+        }
     }
 
     /// 曲がクリップの頭より前に戻っていたら (頭出し、直前の境界へ戻っての開始)、クリップの中の位置を変えずに、頭を前の周へ移す。
@@ -469,7 +491,7 @@ impl Lane {
 
     /// 待っているもの (依頼か、フォローアクション) があるか。
     pub(crate) const fn is_waiting(&self) -> bool {
-        self.queued.is_some() || self.next.is_some()
+        self.queued.is_some() || self.next.is_some() || self.song.next().is_some()
     }
 
     /// `frame` (頭の拍 `position`、次のフレームの頭の拍 `before`) のあいだに起きるものを起こす: 待っている依頼か、それがなければ
@@ -481,6 +503,10 @@ impl Lane {
         (position, before): (Beats, Beats),
         wrapped: Option<Beats>,
     ) -> Fired {
+        if self.song.next().is_some_and(|next| next < before) {
+            self.song.go(&track.song, before);
+            return Fired::Placed;
+        }
         let queued = self.queued.and_then(|queued| {
             let beat = wrapped.or((queued.beat < before).then_some(queued.beat))?;
             Some((queued.launch, beat))
@@ -509,7 +535,8 @@ impl Lane {
         let follow = self.next_beat();
         let follow = follow.map(|tick| Beats::from_ticks(u64::try_from(tick).unwrap_or(0)));
         let queued = self.queued.map(|queued| queued.beat);
-        let beat = queued.into_iter().chain(follow).min()?;
+        let waiting = queued.into_iter().chain(follow);
+        let beat = waiting.chain(self.song.next()).min()?;
         Some(timeline.frame_at(beat))
     }
 }
@@ -634,7 +661,7 @@ impl Launches {
                         launch: waiting,
                         beat: Beats::from_ticks(target),
                     }),
-                    next: None,
+                    ..Lane::EMPTY
                 },
             });
         }
