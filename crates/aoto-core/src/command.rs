@@ -505,6 +505,8 @@ commands! {
         },
         /// クリップのノートをすべて消す
         NotesClear { track: TrackRef, scene: ClipRef },
+    }
+    SeveralNotes {
         /// いくつものノートを、同じだけ動かす。notes は番号か id:<n> をコンマで並べたもの、または all。1 つでもクリップの外か 0-127 の外に出るなら、
         /// 全体を断る (端で止めると、ノートどうしの間隔が変わる)。例: `notes-move 1 2 1,3,id:17 --beats 0.5 --pitch -12`
         NotesMove {
