@@ -4,10 +4,8 @@
 //! ノートと同じ時計だけ: どのクリップがどこから鳴っているかと、フレームの受け持つ拍 ([`crate::timeline`] のテストが守る)。
 
 mod lanes;
+mod no_alloc;
 mod runs;
-// 確保を数える道具 (`assert_no_alloc`) は、デバッグの検査つきのビルドにしかない。
-#[cfg(debug_assertions)]
-mod shapes;
 
 use std::collections::BTreeMap;
 

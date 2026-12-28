@@ -496,6 +496,104 @@ class Shards(unittest.TestCase):
             )
 
 
+class Unoptimised(unittest.TestCase):
+    """確保を見張るテストと、それが見張るクレートは、どの動かし方でも最適化しない (#247)。"""
+
+    WHY = "最適化は使わない Box の確保を消すので、音声の経路の違反を見逃します (#247 で測りました)。"
+
+    def test_every_test_that_watches_allocations_is_listed(self):
+        config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+        watch, rest = re.findall(r"default-filter = '''\n(.*?)\n'''", config, re.S)
+        self.assertEqual(rest, f"not (\n{watch}\n)", "profile.fast は、profile.watch の残り全部にしてください。")
+        self.assertIn(self.UNIT, watch, f"profile.watch に {self.UNIT} が要ります (見張る単体テスト)。{self.WHY}")
+        binaries, problems = self.watching(ROOT / "crates")
+        self.assertFalse(problems, "\n" + "\n".join(problems))
+        self.assertEqual(set(re.findall(r"binary_id\(.*?\)", watch)), binaries, f"profile.watch と合いません。{self.WHY}")
+
+    # 見張る単体テストは、モジュールの名前で選ぶ。
+    UNIT = "test(/(^|::)no_alloc::/)"
+
+    def watching(self, crates):
+        """見張るテストのバイナリ (`tests/`) と、置き場所か見張り役を直すべきファイル。"""
+        allocator, problems, used, armed = "#[global_allocator]", [], {}, set()
+        for path in sorted(crates.glob("**/*.rs")):
+            text, (crate, *inner) = path.read_text(encoding="utf-8"), path.relative_to(crates).parts
+            if allocator not in text and not re.search(r"\bassert_no_alloc::|\bGlobalAlloc\b", text):
+                continue
+            unit = inner[0] == "src"
+            binary = f"{crate}/src" if unit else f"binary_id({crate}::{inner[1].removesuffix('.rs')})"
+            used.setdefault(binary, f"crates/{path.relative_to(crates)}")
+            if allocator in text:
+                armed.add(binary)
+            if unit and "no_alloc" not in path.with_suffix("").parts:
+                problems.append(
+                    f"crates/{path.relative_to(crates)} は確保を見張っています。見張るテストを子のモジュール"
+                    f" {path.with_suffix('').name}/no_alloc.rs に移し、`mod no_alloc;` を書いてください"
+                    f" (.config/nextest.toml は変えなくてよい)。{self.WHY}"
+                )
+        for binary in sorted(used.keys() - armed):
+            problems.append(
+                f"{used[binary]} の assert_no_alloc は、何も見張っていません。{binary} に"
+                f" `{allocator} static ALLOCATOR: AllocDisabler = AllocDisabler;` を 1 つ置いてください。"
+            )
+        return {binary for binary in armed if not binary.endswith("/src")}, problems
+
+    def test_a_watching_test_is_found_wherever_it_is(self):
+        guard, use = "#[global_allocator]\nstatic A: AllocDisabler = AllocDisabler;\n", "use assert_no_alloc::assert_no_alloc;\n"
+        for files, binaries, problems in [
+            ({"x/tests/a.rs": guard + use, "x/tests/b.rs": "// assert_no_alloc\n"}, {"binary_id(x::a)"}, []),
+            ({"x/tests/a.rs": use}, set(), ["何も見張っていません"]),
+            ({"x/tests/a/main.rs": guard, "x/tests/a/b.rs": use}, {"binary_id(x::a)"}, []),
+            ({"x/src/no_alloc.rs": guard, "x/src/a/no_alloc.rs": use, "x/src/no_alloc/b.rs": use}, set(), []),
+            ({"x/src/a/no_alloc.rs": use}, set(), ["何も見張っていません"]),
+            ({"x/src/no_alloc.rs": guard, "x/src/a_tests.rs": use}, set(), ["a_tests/no_alloc.rs に移し"]),
+            ({"x/src/a.rs": "unsafe impl GlobalAlloc for A {}\n" + guard}, set(), ["a/no_alloc.rs に移し"]),
+            ({"x/src/no_alloc.rs": guard, "y/src/no_alloc.rs": use}, set(), ["y/src に"]),
+        ]:
+            with self.subTest(files), tempfile.TemporaryDirectory() as directory:
+                for name, text in files.items():
+                    Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
+                    Path(directory, name).write_text(text, encoding="utf-8")
+                found = self.watching(Path(directory))
+                self.assertEqual((found[0], len(found[1])), (binaries, len(problems)), found[1])
+                for message, part in zip(found[1], problems):
+                    self.assertIn(part, message)
+
+    def test_no_setting_optimises_the_checked_build(self):
+        manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        for name, body in re.findall(r"^\[(profile\.[^\]]+)\]\n(.*?)(?=^\[|\Z)", manifest, re.S | re.M):
+            kind = name.split(".")[1]
+            if kind in ("dev", "test"):
+                self.assertNotIn("opt-level", body, f"Cargo.toml の [{name}]: {self.WHY}")
+            self.assertTrue(
+                name == "profile.dev.package.proptest" or not re.search("debug-assertions|overflow-checks", body),
+                f"Cargo.toml の [{name}]: debug_assert と桁あふれの検査は、aoto のコードで切らないでください。",
+            )
+        self.assertNotIn("CARGO_PROFILE", (ROOT / CI).read_text(encoding="utf-8"), self.WHY)
+        self.assertFalse([*ROOT.glob(".cargo/config*")], f"最適化の段を変えていないことを確かめてください。{self.WHY}")
+
+    def test_only_the_rest_is_run_optimised(self):
+        # 本物の代わりに、呼ばれ方を書き留める cargo を置いて、scripts/check.sh を動かす。
+        for name in (["test"], ["test:1/3"], ["test:2/3"], ["fast", "-p", "aoto-engine"]):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                log = Path(directory, "log")
+                for tool, answer in {"cargo": 'echo "$CARGO_PROFILE_DEV_OPT_LEVEL cargo $*" >>"$LOG"; echo one', "python3": ":"}.items():
+                    Path(directory, tool).write_text(f"#!/bin/sh\n{answer}\n")
+                    Path(directory, tool).chmod(0o755)
+                env = {key: value for key, value in os.environ.items() if not key.startswith("CARGO_PROFILE")}
+                subprocess.run(
+                    [ROOT / "scripts/check.sh", *name], check=True, capture_output=True,
+                    env={**env, "LOG": str(log), "PATH": f"{directory}:{os.environ['PATH']}"},
+                )
+                runs = [line for line in log.read_text().splitlines() if " nextest run " in line]
+                self.assertTrue(runs)
+                for line in runs:
+                    self.assertEqual(line[:7], " cargo ", f"最適化の段を環境変数で変えないでください。{self.WHY}")
+                    self.assertEqual("--cargo-profile" in line, "--profile fast" in line, f"{line}\n{self.WHY}")
+                if name[0] == "fast":
+                    self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
+
+
 class ConflictMarks(unittest.TestCase):
     """マージの衝突の印が残ったファイルは、文書でも、コミットする前でも見つかる。"""
 

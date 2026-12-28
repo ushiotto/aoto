@@ -560,5 +560,4 @@ impl Gate {
 }
 
 #[cfg(test)]
-#[path = "monitor_tests.rs"]
-mod tests;
+mod no_alloc;
