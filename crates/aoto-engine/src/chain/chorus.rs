@@ -714,6 +714,22 @@ mod tests {
         assert_eq!(out, heard(plan, &input));
     }
 
+    /// チェーンをまっさらに戻したら、溜まりきっていなくても、はじめて鳴らしたときと同じ。
+    #[test]
+    fn a_cleared_chain_does_not_wait() {
+        let plan = chorus(&[]);
+        let input = both(&noise(9, 3_000));
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[plan]);
+        unit(&mut rig).shut();
+        rig.process(&mut input[..100].to_vec());
+        assert_eq!(unit(&mut rig).present(), 0.0);
+        rig.chain.clear();
+        let mut out = input.clone();
+        rig.process(&mut out);
+        assert_eq!(out, heard(plan, &input));
+    }
+
     /// 揺らさない低音の端は、言われた周波数にある: 段の音は、時定数 (1 / 2πf) で 63.2 % まで、待たずに出てくる。
     #[test]
     fn the_corner_is_at_the_frequency_asked_for() {
