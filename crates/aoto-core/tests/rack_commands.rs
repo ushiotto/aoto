@@ -361,8 +361,8 @@ fn a_drag_of_one_chain_gain_is_one_step_and_nothing_else_joins_it() {
     let turn = |session: &mut Session, commands: &[Command], key: &str| {
         session.transact(commands, None, Some(key)).expect("turn");
     };
-    // はじめの値を通って、反対側へ抜ける。
-    for db in [-1.0, -2.0, 0.0, 1.0, 2.0] {
+    // はじめの値を通って、反対側へ抜ける。同じ値が続くこともある。
+    for db in [-1.0, -2.0, -2.0, 0.0, 1.0, 2.0, 2.0] {
         turn(&mut session, &[gain(1, 1, db)], "drag");
     }
     assert_eq!(session.undo_depth(), depth + 1);
@@ -382,6 +382,26 @@ fn a_drag_of_one_chain_gain_is_one_step_and_nothing_else_joins_it() {
     ]) {
         turn(&mut session, std::slice::from_ref(&command), "again");
         assert_eq!(session.undo_depth(), depth + 1 + steps, "{command:?}");
+    }
+}
+
+/// 2 本の音量を一緒に動かすと、どちらを動かしているのかを言えない: まとめて実行した 1 回ごとに 1 段。どの段も、Undo で戻る。
+#[test]
+fn two_chains_moved_together_are_a_step_each_time() {
+    let mut session = stage();
+    run(&mut session, &group(2, 3));
+    run(&mut session, &add(1, None));
+    let depth = session.undo_depth();
+    let mut states = Vec::new();
+    for db in [-1.0, -2.0, -3.0] {
+        states.push(session.project().clone());
+        let both = [gain(1, 1, db), gain(1, 2, db)];
+        session.transact(&both, None, Some("both")).expect("both");
+    }
+    assert_eq!(session.undo_depth(), depth + 3);
+    for state in states.iter().rev() {
+        run(&mut session, &Command::Undo);
+        assert_eq!(session.project(), state);
     }
 }
 
