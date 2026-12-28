@@ -731,6 +731,58 @@ fn values_over_full_scale_are_counted_as_they_are_played() {
     assert_eq!(rig.sound_now().samples_over_0db, 9_600);
 }
 
+/// 読むスレッドが引き受けてから読み始めるまでに、次を頼まれたら、前の頼みは開きもせず、次が鳴る。
+#[test]
+fn a_press_taken_before_the_newest_one_never_begins() {
+    let rig = Rig::new();
+    let sound = rig.sound("a.wav", RATE, &[(9_600, 0.5)]);
+    rig.play(&sound);
+    let old = rig.errand().expect("an errand");
+    rig.play(&sound);
+    preview_through(&rig.state.audio, old);
+    assert_eq!(rig.sound_now().state, PreviewState::Reading);
+    assert!(rig.pump(BLOCK).iter().all(|value| *value == 0.0));
+    rig.read();
+    assert!(rig.pump(BLOCK)[400] > 0.1);
+}
+
+/// 尋ねずに終わるとき (OS の終了など) も、鳴らしたままにしない。
+#[test]
+fn leaving_without_asking_ends_the_preview() {
+    let rig = Rig::new();
+    rig.play_and_read(&rig.sound("long.wav", RATE, &[(48_000, 0.5)]));
+    assert!(rig.pump(BLOCK)[400] > 0.1);
+    rig.state.app().leave();
+    assert_eq!(rig.sound_now().state, PreviewState::Ended);
+    assert!(rig.pump(BLOCK)[FALL..].iter().all(|value| *value == 0.0));
+}
+
+/// 列がいっぱいになって待っても、1 フレームも抜けず、重ならない。
+#[test]
+fn waiting_at_a_full_queue_loses_no_frame() {
+    let mut rig = Rig::new();
+    let parts: Vec<_> = (1..=15_000).map(|n| (10, n as f32 / 15_000.0)).collect();
+    let sound = rig.sound("steps.wav", RATE, &parts);
+    rig.with_thread();
+    rig.play(&sound);
+    let mut heard = Vec::new();
+    while heard.len() < 150_000 {
+        // 音はだんだん大きくなるので、どこまで読んだかはピークで分かる。鳴らすところより先を読んでから、鳴らす。
+        let ahead = parts[(heard.len() / 10 + 2_000).min(parts.len() - 1)].1;
+        let ahead = 20.0 * ahead.log10() - 0.001;
+        rig.wait(|rig| rig.sound_now().peak_db.is_some_and(|peak| peak >= ahead));
+        heard.extend(rig.pump(4_800));
+    }
+    assert_eq!(rig.sound_now().gaps, 0);
+    for (frame, value) in heard.into_iter().enumerate().skip(FALL) {
+        let wanted = parts.get(frame / 10).map_or(0.0, |(_, value)| *value);
+        assert!(
+            near(value, at_level(f64::from(wanted), -12.0)),
+            "{frame}: {value} {wanted}"
+        );
+    }
+}
+
 /// 設定は、アプリの設定ファイルに残る。範囲の外と、変えるもののない依頼は、何も変えない。
 #[test]
 fn the_settings_are_kept_and_bad_ones_are_refused() {
