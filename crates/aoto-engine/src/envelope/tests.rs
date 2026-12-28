@@ -3,6 +3,7 @@
 //! 目盛り・デバイスの遅れ・つなぐ速さは、本体のもの (`Scale`・`Acts`・`Pace`・`Reading`) を借りず、ここに数で書く。本体から借りるのは、
 //! ノートと同じ時計だけ: どのクリップがどこから鳴っているかと、フレームの受け持つ拍 ([`crate::timeline`] のテストが守る)。
 
+mod lanes;
 mod runs;
 
 use std::collections::BTreeMap;

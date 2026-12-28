@@ -94,6 +94,17 @@ impl LayoutPlan {
         Self { racks }
     }
 
+    /// `at` から始まる、`(デバイスの数, 音量)` の道のラック 1 つ。
+    #[cfg(test)]
+    pub(crate) fn rack(at: usize, lanes: &[(usize, f32)]) -> Self {
+        let lanes = lanes.iter();
+        let lanes = lanes.map(|&(devices, gain)| LanePlan { devices, gain });
+        Self::new(vec![RackPlan {
+            at,
+            lanes: lanes.collect(),
+        }])
+    }
+
     /// `delays` (デバイスごとの遅れ) のチェーンに入った音が、それぞれのデバイスに着くまでの遅れ。最後の 1 つは、チェーンを出るまで。
     pub(super) fn arrivals(&self, delays: &[u32]) -> Vec<u32> {
         let mut arrivals = Vec::with_capacity(delays.len() + 1);
