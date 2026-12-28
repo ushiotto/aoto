@@ -13,27 +13,46 @@ import type { SeenMarker } from "./warpCommands";
 export interface Trail {
   /** 見ていた並びか、そこから自分の操作だけで行ける並びか。 */
   knows: (points: Points) => boolean;
-  /** 自分の操作が、これから並びを `points` にする。 */
-  add: (points: Points) => void;
+  /** 並びを `points` にする操作を、いま送った。通ったと分かるまでも、自分のもの。通らなかったら、忘れる。 */
+  send: (points: Points) => Attempt;
+}
+/** 送った操作 1 つ。行く末は、どちらかを 1 度だけ伝える。 */
+interface Attempt {
+  passed: () => void;
+  /** 通らなかった (断られた・行く末が分からない)。同じ並びを、だれかがあとから作っても、自分のものではない。 */
+  refused: () => void;
 }
 /** 覚えておく姿の数。古いものは忘れる (そこまで Undo で戻ると、選んでいないことになる)。 */
 const REMEMBERED = 128;
 
-export function trailFrom(points: Points): Trail {
-  const seen: Points[] = [points];
-  // 同じ表示を何度も描くので、1 度くらべた並びは覚える。
-  const known = new WeakSet<Points>([points]);
+/** 並び `seen` を見て始める跡。足した点なら、それがある並びをまだ見ていないので、何も知らないところから始める。 */
+export function trailFrom(...seen: readonly Points[]): Trail {
+  let known = seen;
+  let sent: readonly Points[] = [];
+  const has = (points: Points) => known.some((one) => samePoints(one, points));
+  // 同じ表示を何度も描くので、1 度くらべた並びは、そのとき同じだったものを覚える。
+  const found = new WeakMap<Points, Points>();
   return {
     knows(now) {
-      if (known.has(now)) return true;
-      if (!seen.some((one) => samePoints(one, now))) return false;
-      known.add(now);
-      return true;
+      const before = found.get(now);
+      if (before !== undefined && (known.includes(before) || sent.includes(before))) return true;
+      const own = [...known, ...sent].find((one) => samePoints(one, now));
+      if (own !== undefined) found.set(now, own);
+      return own !== undefined;
     },
-    add(next) {
-      if (seen.some((one) => samePoints(one, next))) return;
-      seen.push(next);
-      if (seen.length > REMEMBERED) seen.shift();
+    send(points) {
+      const trying = [...points];
+      sent = [...sent, trying];
+      const settle = () => {
+        sent = sent.filter((one) => one !== trying);
+      };
+      return {
+        passed() {
+          settle();
+          if (!has(trying)) known = [...known, trying].slice(-REMEMBERED);
+        },
+        refused: settle,
+      };
     },
   };
 }
@@ -76,8 +95,8 @@ export class PickedPoints implements PointSpan {
   }
 
   /** 自分の操作が、これから並びを `points` にする (点は、同じ順のまま)。 */
-  becomes(points: Points): void {
-    this.#trail.add(points);
+  becomes(points: Points): Attempt {
+    return this.#trail.send(points);
   }
 }
 

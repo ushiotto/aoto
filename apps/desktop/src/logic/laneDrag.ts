@@ -1,7 +1,7 @@
 // レーンをポインターで動かす: どの点を掴んだか、どこへ動かしたか、離したら何を送るか。動かしているあいだは画面だけを変え、離したときに
 // Command を 1 つだけ送る (はじめの 1 点でエンベロープができるときも、Undo の 1 段)。
 import type { ParamValue } from "../types";
-import type { ScreenCommand } from "./action";
+import type { Alone } from "./action";
 import type { Lane } from "./lane";
 import { choose, pickedBy, type Choice } from "./laneChoice";
 import { movePoints } from "./laneCommands";
@@ -140,5 +140,5 @@ export function dragLane(drag: LaneDrag, pointer: At, box: Box, fine: boolean): 
 /** 点を足していたなら、足した並び。 */
 export const addedBy = ({ picked, to, first }: LaneDrag): Added | null =>
   picked === null ? { points: to, index: first } : null;
-/** 離したときに送る、点を動かす Command。押しただけ・何も変わらない・足していたなら null。 */
-export const dropLane = ({ picked, to }: LaneDrag): ScreenCommand | null => picked && movePoints(picked, to);
+/** 離したときに送る、点を動かす操作。押しただけ・何も変わらない・足していたなら null。 */
+export const dropLane = ({ picked, to }: LaneDrag): Alone | null => picked && movePoints(picked, to);

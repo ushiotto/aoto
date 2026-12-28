@@ -26,20 +26,25 @@ const ROW: MarkerRow = {
 };
 /** 480 px が 48,000 フレーム: 1 px が 100 フレーム。 */
 const STRIP = { x: 100, width: 480 };
-const GRAB = present(grabMarker(ROW, M[1], 343, STRIP));
-const to = (x: number, free = false, row = ROW, drag = GRAB) => present(dragMarker(drag, row, x, STRIP, free));
+const GRAB = present(grabMarker(ROW, M[1], 343));
+const to = (x: number, free = false, row = ROW, drag = GRAB) => dragMarker(drag, row, x, STRIP, free);
 
 test("a marker that is not in the row cannot be taken", () => {
-  expect(grabMarker(ROW, { frame: 24_000, beat: 1.5 }, 0, STRIP)).toBeNull();
-  expect(GRAB).toMatchObject({ index: 1, moved: false, to: M[1], onHit: false });
+  expect(grabMarker(ROW, { frame: 24_000, beat: 1.5 }, 0)).toBeNull();
+  expect(GRAB).toMatchObject({ index: 1, to: M[1], onHit: false });
 });
 
-test("a press that moves less than 3 px moves nothing, and one that came back is still a drag", () => {
-  expect(to(345)).toBe(GRAB);
+test("less than 3 px from where it was taken is where it was, also on the way back and with ⌘", () => {
+  expect(to(345).to).toBe(M[1]);
   expect(to(346).to).toEqual({ frame: 24_300, beat: 1 });
   expect(to(341).to).toBe(M[1]);
-  const back = to(344, false, ROW, to(360));
-  expect(back.to).toEqual({ frame: 24_100, beat: 1 });
+  for (const free of [false, true]) {
+    const back = to(341, free, ROW, to(397));
+    expect(back).toMatchObject({ to: M[1], onHit: false });
+    expect(dropMarker(back)).toBeNull();
+  }
+  // 近くに打音の頭があっても、戻したほうが勝つ。
+  expect(to(344, false, { ...ROW, hits: [24_200] }, to(360)).to).toBe(M[1]);
 });
 
 test("a marker follows the pointer from where it was taken, and stops before its neighbours", () => {
@@ -51,15 +56,8 @@ test("a marker follows the pointer from where it was taken, and stops before its
   expect([low, high]).toEqual([2883, 45_117]);
 });
 
-test("a strip that is not where it was when the marker was taken ends the drag", () => {
-  for (const strip of [
-    { x: 101, width: 480 },
-    { x: 100, width: 960 },
-  ])
-    expect(dragMarker(GRAB, ROW, 363, strip, false)).toBeNull();
-  const flat = { x: 100, width: 0 };
-  const held = present(grabMarker(ROW, M[1], 100, flat));
-  expect(dragMarker(held, ROW, 400, flat, false)).toBe(held);
+test("a strip without a width moves nothing", () => {
+  expect(dragMarker(GRAB, ROW, 400, { x: 100, width: 0 }, false)).toBe(GRAB);
 });
 
 test("a release moves the marker only while every marker is as it was taken, and warp is on", () => {
@@ -114,7 +112,7 @@ test("a hit that is found under a resting pointer takes the marker only when the
 
 test("in a window of a quarter of the sound, a pixel is a quarter of the frames, and so is the reach of a hit", () => {
   const near = { ...ROW, seen: { start: 18_000, end: 30_000, frames: 48_000 } };
-  const held = present(grabMarker(near, M[1], 340, STRIP));
+  const held = present(grabMarker(near, M[1], 340));
   expect(to(400, false, near, held).to.frame).toBe(25_500);
   const hits = { ...near, hits: [25_650] };
   expect([to(400, false, hits, held).to.frame, to(399, false, hits, held).to.frame]).toEqual([25_650, 25_475]);

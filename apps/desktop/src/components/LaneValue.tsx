@@ -1,5 +1,5 @@
 import type { LaneTyping } from "../hooks/useLaneTyping";
-import type { Intent } from "../logic/action";
+import type { Alone } from "../logic/action";
 import { typeValue } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
 import type { Scale } from "../logic/laneScale";
@@ -13,7 +13,7 @@ interface Props {
   scale: Scale;
   picked: PickedPoints | null;
   typing: LaneTyping;
-  once: (build: (now: PickedPoints) => Intent) => void;
+  once: (build: (now: PickedPoints) => Alone) => void;
 }
 
 /** 選んだ点 1 つの値: 選択肢なら選び、数なら押して打ち込む。 */

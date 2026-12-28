@@ -75,13 +75,13 @@ test("a drag that the app refused does not claim that it was not sent", async ()
   expect(screen.queryByText(DROPPED)).toBeNull();
 });
 
-test("the same drag done twice while the first is on its way is sent once", async () => {
+test("a drag done twice while the first is on its way moves the marker once: its old place is empty, and a press there adds", async () => {
   await choose();
   const release = hold();
   drag(240, 280);
   drag(240, 280);
   await release();
-  expect(commandsSent()).toEqual([moved(28_000)]);
+  expect(commandsSent()).toEqual([moved(28_000), added(24_000)]);
 });
 
 test("a beat typed behind a step keeps the place the step went to", async () => {

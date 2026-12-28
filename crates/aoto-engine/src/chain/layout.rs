@@ -392,6 +392,8 @@ impl Lane {
 }
 
 #[cfg(test)]
+mod memory;
+#[cfg(test)]
 mod serial;
 #[cfg(test)]
 mod shapes;
@@ -457,7 +459,7 @@ mod tests {
     #[test]
     fn a_rack_of_one_lane_at_unity_sounds_like_no_rack() {
         let effects = [
-            device(1, DeviceKind::Filter, &[(ParamId::CutoffHz, 900.0)]),
+            lowpass(1, 900.0),
             device(2, DeviceKind::Saturator, &[(ParamId::SatDriveDb, 12.0)]),
             device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -6.0)]),
         ];
@@ -504,6 +506,14 @@ mod tests {
         prop::collection::vec(lane, 2..5)
     }
 
+    /// 何もしない設定から始まるので、種類も選ぶ。
+    pub(super) fn lowpass(number: u64, hz: f32) -> DevicePlan {
+        let mut low = device(number, DeviceKind::Filter, &[(ParamId::CutoffHz, hz)]);
+        let kind = aoto_core::Filter::Lowpass.into();
+        low.settings.set(ParamId::Filter, kind).expect("a filter");
+        low
+    }
+
     /// 音の出るデバイスの並び。遅れも、履歴も、余韻もある。
     pub(super) fn effects() -> impl Strategy<Value = Vec<DevicePlan>> {
         let made = [
@@ -520,8 +530,11 @@ mod tests {
         let one = prop::sample::select(made.to_vec());
         prop::collection::vec(one, 1..7).prop_map(|own| {
             let own = own.into_iter().zip(1..);
-            own.map(|((kind, param, value), number)| device(number, kind, &[(param, value)]))
-                .collect()
+            let own = own.map(|((kind, param, value), number)| match kind {
+                DeviceKind::Filter => lowpass(number, value),
+                _ => device(number, kind, &[(param, value)]),
+            });
+            own.collect()
         })
     }
 

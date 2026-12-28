@@ -61,6 +61,9 @@
   font-size: 12px;
   color: var(--ink);
   background: var(--bg);
+
+  /* 波形の左右の余白: 両端のハンドルの幅。 */
+  --wave-gutter: 14px;
 }
 
 * {
@@ -1216,19 +1219,25 @@ button:disabled {
   margin: 0;
 }
 
-/* 波形と、その上の帯。ポインターの場所を、見ている範囲の中の位置にするので、幅はどれも同じ。 */
+/*
+ * 波形と、その上の帯。ポインターの場所を、見ている範囲の中の位置にするので、中身の幅はどれも同じ。左右の余白は、両端のハンドルの場所:
+ * 外に余らせるのではなく、枠の中に持つ。
+ */
 .wave-stage {
-  margin: 0 14px;
+  padding: 0 var(--wave-gutter);
 }
 
 .wave-plot {
   position: relative;
   height: 96px;
-  background: var(--panel);
+  padding: 0 var(--wave-gutter);
+  margin: 0 calc(-1 * var(--wave-gutter));
+  background: var(--panel) content-box;
 }
 
 .found-wave .wave-plot {
   height: 40px;
+  padding: 0;
   margin: 0;
 }
 

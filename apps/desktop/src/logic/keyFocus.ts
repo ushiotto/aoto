@@ -16,7 +16,7 @@ import { parseOwner, type Owner } from "./owner";
 import type { SeenMarker } from "./warpCommands";
 
 export const AREA_ATTRIBUTE = "data-key-area";
-const NOTE_ATTRIBUTE = "data-key-note";
+export const NOTE_ATTRIBUTE = "data-key-note";
 export const OWNER_ATTRIBUTE = "data-key-owner";
 const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";

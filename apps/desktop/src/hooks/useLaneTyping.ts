@@ -39,7 +39,7 @@ export function useLaneTyping(lane: Lane, run: (action: Action) => void): LaneTy
     cancel,
     commit: (typed) => {
       cancel();
-      if (typing !== null) run({ alone: typeValue(typing.picked, typed) });
+      if (typing !== null) run(typeValue(typing.picked, typed));
     },
   };
 }

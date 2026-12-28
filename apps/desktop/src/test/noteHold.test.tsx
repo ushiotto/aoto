@@ -1,8 +1,8 @@
 // ノートのドラッグが、離す以外の終わり方をしたとき: ノートは元に戻り、何も送らず、ポインターも放す。
 // どの終わり方も、掴むフック (src/hooks/usePointerHold.ts) 1 つが受け持つ。
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
-import type { Action } from "../logic/action";
+import { beforeEach, expect, test, vi, type Mock } from "vitest";
+import { commandsOf, type Action } from "../logic/action";
 import { clip, note, project, track, view } from "./fixtures";
 import { releasePointerCapture } from "./pointerCapture";
 import { StillRoll } from "./StillRoll";
@@ -36,6 +36,10 @@ const CASES = GRIPS.flatMap(([doing, grip]) => ENDINGS.map(([what, end]) => ({ d
 
 /** ノートの置き場所・長さ・強さ (画面に出ている姿)。 */
 const shape = () => [theNote().getAttribute("style"), theBar().getAttribute("aria-valuenow")];
+
+/** 送ったもの。 */
+const sentBy = (run: Mock<(action: Action) => void>) =>
+  run.mock.calls.flatMap(([action]) => commandsOf(action, ROLL.project));
 
 /** ノートを掴んで動かしたところ。 */
 function dragging(grip: () => Element) {
@@ -74,13 +78,13 @@ test("another pointer being cancelled does not end the drag", () => {
   fireEvent.lostPointerCapture(held, { pointerId: 9 });
   expect(shape()).not.toEqual(home);
   fireEvent.pointerUp(held, { pointerId: POINTER, clientX: 105, clientY: 20 });
-  expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "note_move" }));
+  expect(sentBy(run)).toMatchObject([{ type: "note_move" }]);
 });
 
 test("the right edge of a note, which lies inside the note, sends one command when it is let go", () => {
   const { run, held } = dragging(theEdge);
   fireEvent.pointerUp(held, { pointerId: POINTER, clientX: 105, clientY: 20 });
-  expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "note_set_length" }));
+  expect(sentBy(run)).toMatchObject([{ type: "note_set_length" }]);
 });
 
 test("the window going to the back without a drag changes nothing", () => {
