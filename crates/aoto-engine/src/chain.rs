@@ -103,7 +103,9 @@ pub use eq::eq_response_db;
 use eq::Eq;
 pub(crate) use history::{Tanks, MAX_ALIVE};
 use layout::Layout;
-pub(crate) use layout::LayoutPlan;
+pub(crate) use layout::{effects_of, LayoutPlan, Layouts};
+#[cfg(test)]
+pub(crate) use layout::{LaneInput, RackInput};
 use reverb::Reverb;
 use saturator::Saturator;
 pub(crate) use saturator::Tables;

@@ -26,9 +26,15 @@
 //! 音の途中で、なかった無音を聞く。入口に来る音が前の並びと同じなら、線の中身を写して始める ([`Layout::branch_off`])。同じ入口が
 //! なければ、読むところまで線に溜まるまでは、その道は遅らせずに読む。どちらも、つなぎ始めるまでに、正しい遅れになる。
 
+mod input;
+
 use std::ops::Range;
 
 use aoto_core::SampleRate;
+
+pub(crate) use input::{effects_of, Layouts};
+#[cfg(test)]
+pub(crate) use input::{LaneInput, RackInput};
 
 use super::{Around, DeviceSlot, Frame, Smoothed, PIECE};
 use crate::route::{Line, SWITCH};
@@ -87,13 +93,6 @@ impl LayoutPlan {
     /// 並列のところのないチェーン。
     pub(crate) const SERIAL: Self = Self { racks: Vec::new() };
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ラックをプロジェクトに置けるようになったら、計画が作る (#40)"
-        )
-    )]
     pub(crate) const fn new(racks: Vec<RackPlan>) -> Self {
         Self { racks }
     }
@@ -110,7 +109,7 @@ impl LayoutPlan {
     }
 
     /// `delays` (デバイスごとの遅れ) のチェーンに入った音が、それぞれのデバイスに着くまでの遅れ。最後の 1 つは、チェーンを出るまで。
-    pub(super) fn arrivals(&self, delays: &[u32]) -> Vec<u32> {
+    pub(crate) fn arrivals(&self, delays: &[u32]) -> Vec<u32> {
         let mut arrivals = Vec::with_capacity(delays.len() + 1);
         let mut walk = |range: Range<usize>, mut now: u32| {
             for delay in delays.get(range).unwrap_or_default() {
@@ -133,6 +132,11 @@ impl LayoutPlan {
         let leaves = walk(at..delays.len(), now);
         arrivals.push(leaves);
         arrivals
+    }
+
+    /// `delays` のチェーンに入った音が、出るまでの遅れ ([`Self::arrivals`] の最後)。
+    pub(crate) fn leaves(&self, delays: &[u32]) -> u32 {
+        self.arrivals(delays).last().copied().unwrap_or(0)
     }
 }
 
@@ -201,7 +205,7 @@ impl Layout {
         });
         Self {
             racks: racks.collect(),
-            leaves: plan.arrivals(delays).last().copied().unwrap_or(0),
+            leaves: plan.leaves(delays),
         }
     }
 

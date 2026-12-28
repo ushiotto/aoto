@@ -1,10 +1,10 @@
 //! 並列の道 ([`crate::chain`] の `layout`) の中のデバイスの値も、音と一緒に動くか。
 //!
-//! プロジェクトからはまだ作れないので、できた計画に並列のところを作って鳴らす。
+//! プロジェクトからはまだ作れないので、計画を作るときに、並列のところを渡す。
 
 use aoto_core::{Command, DeviceKind, LaunchQuantize, LfoRate, LfoShape, Session};
 
-use super::{first, plan, run, set, target, SR};
+use super::{plan, racked, run, set, target, SR};
 use crate::chain::LayoutPlan;
 use crate::Engine;
 
@@ -90,9 +90,7 @@ fn a_value_in_a_lane_moves_with_the_sound_that_waited_at_the_door() {
     };
     run(&mut dry, &[gain]);
     let render = |session: &Session, layout: &LayoutPlan, size: usize| {
-        let plan = plan(session);
-        let track = first(&plan);
-        let plan = plan.laid_out(track, layout.clone());
+        let plan = racked(session, layout);
         let mut engine = Engine::new(SR);
         let mut sound = vec![0.0f32; 2 * 9_000];
         for block in sound.chunks_mut(2 * size) {
@@ -101,13 +99,13 @@ fn a_value_in_a_lane_moves_with_the_sound_that_waited_at_the_door() {
         sound
     };
     let split = LayoutPlan::rack(0, &[(1, 1.0), (1, 1.0)]);
-    let racked = render(&session, &split, 128);
+    let parted = render(&session, &split, 128);
     let (moved, still) = (
         render(&session, &LayoutPlan::SERIAL, 128),
         render(&dry, &LayoutPlan::SERIAL, 128),
     );
     assert!(moved.iter().zip(&still).any(|(a, b)| (a - b).abs() > 0.05));
-    for (at, (racked, (moved, still))) in racked.iter().zip(moved.iter().zip(&still)).enumerate() {
+    for (at, (racked, (moved, still))) in parted.iter().zip(moved.iter().zip(&still)).enumerate() {
         let sum = moved + still;
         assert!(
             (racked - sum).abs() < 1e-5,
@@ -116,7 +114,7 @@ fn a_value_in_a_lane_moves_with_the_sound_that_waited_at_the_door() {
         );
     }
     for size in [1, 32, 500] {
-        assert_eq!(racked, render(&session, &split, size), "blocks of {size}");
+        assert_eq!(parted, render(&session, &split, size), "blocks of {size}");
     }
 }
 
@@ -132,9 +130,8 @@ fn a_value_that_moves_to_a_lane_is_at_its_new_place_from_the_join() {
     run(&mut session, &[forward]);
     // ゲイン → サチュレーター (遅れるだけ) を、ゲインの道と、ミュートしたサチュレーターの道に。どちらも 38 フレーム遅れる。
     let render = |changes: usize| {
-        let (serial, racked) = (plan(&session), plan(&session));
-        let track = first(&racked);
-        let racked = racked.laid_out(track, LayoutPlan::rack(0, &[(1, 1.0), (1, 0.0)]));
+        let muted = LayoutPlan::rack(0, &[(1, 1.0), (1, 0.0)]);
+        let (serial, racked) = (plan(&session), racked(&session, &muted));
         let mut engine = Engine::new(SR);
         let mut sound = vec![0.0f32; 2 * 9_000];
         let (before, after) = sound.split_at_mut(2 * changes);

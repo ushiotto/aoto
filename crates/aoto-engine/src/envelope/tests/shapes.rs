@@ -5,7 +5,7 @@
 use aoto_core::{Command, DeviceKind};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
-use super::{first, plan, run, set, stage, SR};
+use super::{racked, run, set, stage, SR};
 use crate::chain::LayoutPlan;
 use crate::Engine;
 
@@ -55,9 +55,7 @@ fn changing_the_shape_while_it_sounds_costs_no_allocation_and_no_free() {
     for blocks in [1, 12] {
         for edit in &edits {
             for layout in &layouts {
-                let serial = plan(&session);
-                let track = first(&serial);
-                let racked = serial.laid_out(track, layout.clone());
+                let racked = racked(&session, layout);
                 for _ in 0..blocks {
                     assert_no_alloc(|| engine.render(&racked, &mut out));
                     heard += usize::from(out.iter().any(|x| *x != 0.0));
