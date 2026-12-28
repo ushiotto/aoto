@@ -30,6 +30,10 @@
 | 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
 | 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
 | 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
+| 選んだノートを切り取る | ⌘X | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
+| 選んだノートをコピーする | ⌘C | ピアノロール | — |
+| コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍) | ⌘V | ピアノロール | `aoto --live notes-add` |
+| 選んだノートを、すぐ後ろに複製する | ⌘D | ピアノロール | `aoto --live notes-copy` |
 | クリップのノートをすべて選ぶ | ⌘A | ピアノロール | — |
 | 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |

@@ -29,18 +29,6 @@ export const NOTE_KEYS = [
     produces: { kind: "actions", commands: ["note_move", "notes_move"], build: nudgeNotes(true) },
   },
   {
-    id: "note_all",
-    label: "クリップのノートをすべて選ぶ",
-    chords: [cmd("a")],
-    areas: ["roll"],
-    repeat: false,
-    produces: {
-      kind: "ui",
-      reason: "選んでいるノートは、画面だけの状態 (CLI は、ノートを番号か ID か all で直に指す)",
-      build: local("select_all"),
-    },
-  },
-  {
     id: "note_cut",
     label: "選んだノートを切り取る",
     chords: [cmd("x")],
@@ -75,6 +63,18 @@ export const NOTE_KEYS = [
     areas: ["roll"],
     repeat: false,
     produces: { kind: "actions", commands: ["notes_copy"], build: duplicateNotes },
+  },
+  {
+    id: "note_all",
+    label: "クリップのノートをすべて選ぶ",
+    chords: [cmd("a")],
+    areas: ["roll"],
+    repeat: false,
+    produces: {
+      kind: "ui",
+      reason: "選んでいるノートは、画面だけの状態 (CLI は、ノートを番号か ID か all で直に指す)",
+      build: local("select_all"),
+    },
   },
 ] as const satisfies readonly Operation[];
 

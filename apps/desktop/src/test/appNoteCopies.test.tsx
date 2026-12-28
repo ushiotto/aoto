@@ -1,27 +1,15 @@
-// ノートを写す・切り取る・貼る・複製する: 足されたものを選ぶ、続けて押す、答えを待つあいだ、CLI が割り込む。
+// ノートを複製する: 足されたものを選ぶ、続けて押す、答えを待つあいだ、CLI が割り込む。
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { answering } from "./appHarness";
+import { answering, requests } from "./appHarness";
 import { down, hold, settled, up } from "./chainHarness";
 import { note } from "./fixtures";
-import { changed, commandsSent, open, theNote } from "./noteHarness";
-import { present } from "./present";
+import { A, AT, B, choosing, chosen, ids, press, roll, tap } from "./noteCopyHarness";
+import { changed, commandsSent, theNote } from "./noteHarness";
 
 vi.mock(import("../api"));
 
-const A = note({ id: 100, pitch: 45, start: 0, length: 0.5 });
-const B = note({ id: 101, pitch: 47, start: 0.5, length: 0.25 });
-const AT = { track: { id: 10 }, scene: { clip: 50 } };
-const ids = (...named: number[]) => named.map((id) => ({ id }));
-const roll = () => present(document.querySelector(".roll"));
-const press = (name: string, target: Element = roll()) => fireEvent.keyDown(target, { key: name, metaKey: true });
 const arrow = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowRight" });
-const chosen = () =>
-  screen.getAllByRole("button", { name: /拍目のノート。/u }).map((own) => own.getAttribute("aria-pressed") === "true");
-const tap = (target: Element, more: object = {}) => {
-  down(target, 100, 100, more);
-  up(target, 100, 100);
-};
 const copy = (beats: number, ...named: number[]) => ({
   type: "notes_copy",
   ...AT,
@@ -29,16 +17,6 @@ const copy = (beats: number, ...named: number[]) => ({
   beats,
   pitch: 0,
 });
-const values = (...notes: { pitch: number; start: number; length: number; velocity: number }[]) =>
-  notes.map(({ pitch, start, length, velocity }) => ({ pitch, start, length, velocity }));
-
-const after = (by: number) => values({ ...A, start: A.start + by }, { ...B, start: B.start + by });
-
-async function choosing() {
-  await open([A, B]);
-  tap(theNote(0));
-  tap(theNote(1), { shiftKey: true });
-}
 
 test("a second ⌘D waits for the first and copies the copies; the last copies are chosen", async () => {
   await choosing();
@@ -112,40 +90,37 @@ test("a choice made while ⌘D waits is not replaced by the copies", async () =>
   expect(chosen()).toEqual([false, true, false, false]);
 });
 
-test("⌘C and ⌘V put the copies right after, again and again, and choose them; nothing is sent by ⌘C", async () => {
+test("each copy is an undo step of its own", async () => {
   await choosing();
+  press("d");
+  press("d");
   press("c");
-  await settled();
-  expect(commandsSent()).toEqual([]);
   press("v");
   press("v");
   await settled();
-  expect(commandsSent()).toEqual([
-    { type: "notes_add", ...AT, notes: after(1) },
-    { type: "notes_add", ...AT, notes: after(2) },
-  ]);
-  expect(chosen()).toEqual([false, false, false, false, true, true]);
+  expect(commandsSent()).toHaveLength(4);
+  expect(requests().filter((request) => "gesture" in request)).toEqual([]);
 });
 
-test("⌘X removes in one command, and ⌘V puts them back where they were, even before the answer", async () => {
+test("the answer to ⌘D takes no focus from where the user went meanwhile", async () => {
   await choosing();
   const release = hold();
-  press("x");
-  press("v");
-  await settled();
+  press("d");
+  expect(document.activeElement).toBe(roll());
+  const elsewhere = screen.getByRole("button", { name: "Undo" });
+  elsewhere.focus();
   await release();
-  expect(commandsSent()).toEqual([
-    { type: "notes_remove", ...AT, notes: ids(100, 101) },
-    { type: "notes_add", ...AT, notes: values(A, B) },
-  ]);
-  expect(chosen()).toEqual([true, true]);
+  expect(document.activeElement).toBe(elsewhere);
+  expect(chosen()).toEqual([false, false, true, true]);
 });
 
-test("⌘C on a focused note that is not chosen copies that one", async () => {
-  await open([A, B]);
-  tap(theNote(0));
-  press("c", theNote(1));
-  press("v");
+test("grabbing the old notes before the answer keeps them chosen", async () => {
+  await choosing();
+  const release = hold();
+  press("d");
   await settled();
-  expect(commandsSent()).toEqual([{ type: "notes_add", ...AT, notes: values({ ...B, start: 1.5 }) }]);
+  down(theNote(0), 100, 100);
+  await release();
+  expect(chosen()).toEqual([true, true, false, false]);
+  up(theNote(0), 100, 100);
 });

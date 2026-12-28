@@ -2,9 +2,10 @@ import { expect, test } from "vitest";
 import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Note, Project } from "../types";
 import { type Action, withinOf } from "./action";
-import type { Context } from "./keyPress";
+import type { Context, UiOp } from "./keyPress";
 import { choiceOf, type NoteChoice } from "./noteChoice";
-import { deleteNotes, nudgeNotes } from "./noteKeys";
+import { createNoteClipboard } from "./noteCopies";
+import { copyNotes, cutNotes, deleteNotes, duplicateNotes, nudgeNotes, pasteNotes } from "./noteKeys";
 
 const LOW = note({ id: 100, pitch: 48, start: 1 });
 const HIGH = note({ id: 101, pitch: 60, start: 2 });
@@ -85,4 +86,30 @@ test("steps of one choice go together, and those of another choice do not", () =
   expect(within(BOTH, 100)).toBe(BOTH);
   expect(within(BOTH, null)).toBe(BOTH);
   expect(within(BOTH, 102)).toBeNull();
+});
+
+/** 写す操作を、行う。 */
+function carryOut(op: UiOp | null) {
+  if (op?.type !== "copy") throw new Error("expected a copy");
+  op.copy();
+}
+
+test("with nothing chosen, nothing copied or no clip, the keys of copying do nothing", () => {
+  const clipboard = createNoteClipboard();
+  const at = (now: Context): Context => ({ ...now, state: { ...now.state, clipboard } });
+  const idle = at(context("x", null));
+  expect([copyNotes(idle), cutNotes(idle), duplicateNotes(idle), pasteNotes(idle)]).toEqual([null, [], [], []]);
+  const chosen = at(context("c", null, BOTH));
+  const op = copyNotes(chosen);
+  // 押しただけの試しでは、まだ持たない。
+  expect(pasteNotes(idle)).toEqual([]);
+  carryOut(op);
+  expect(commandOf(only(pasteNotes(idle)), ALL)).toMatchObject({
+    type: "notes_add",
+    notes: [{ start: 3 }, { start: 4 }],
+  });
+  const closed: Context = { ...idle, state: { ...idle.state, selected: { track: 10, scene: 2 } } };
+  expect(pasteNotes(closed)).toEqual([]);
+  const unread: Context = { ...idle, state: { ...idle.state, view: null } };
+  expect([copyNotes(unread), cutNotes(unread), duplicateNotes(unread), pasteNotes(unread)]).toEqual([null, [], [], []]);
 });

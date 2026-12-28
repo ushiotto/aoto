@@ -131,7 +131,7 @@ function adding({ focus: { notes = null, choose } }: Context, clip: ClipId, alon
   const made = createComing(clip);
   const settle = () => {
     // 待つあいだに選び直していたら、そのまま。
-    choose?.((held) => (held?.coming?.made === made ? settledChoice(held) : held), "stay");
+    choose?.(settledChoice, "stay");
   };
   return {
     alone,

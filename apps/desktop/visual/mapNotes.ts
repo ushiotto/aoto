@@ -55,6 +55,7 @@ export async function gridRows(page: Page): Promise<(Control & Gesture)[]> {
     { ...empty, gesture: "ドラッグ", act: framing },
     { ...empty, gesture: "⌘A を押し、選んだノートを ← で動かす", act: onEveryNote("ArrowLeft") },
     { ...empty, gesture: "⌘A を押し、選んだノートを ⌫ で消す", act: onEveryNote("Backspace") },
+    { ...empty, gesture: "⌘A を押し、選んだノートを ⌘X で切り取る", act: onEveryNote("Meta+x") },
     { ...empty, gesture: "⌘A を押し、選んだノートの右端をドラッグ", act: pullEvery(NOTE, 100, 0) },
     { ...empty, gesture: "⌘A を押し、選んだノートの強さの棒をドラッグ", act: pullEvery(".velocity", 0, -4) },
   ];

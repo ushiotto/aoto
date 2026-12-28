@@ -32,13 +32,8 @@ const seen = (tag: string, overrides: Partial<Seen> = {}): Seen => ({
   target: null,
   ...overrides,
 });
-const NONE = {
-  offered: () => [],
-  pickedIn: () => null,
-  markerIn: () => null,
-  notesIn: () => ({ notes: null }),
-  lfoIn: () => null,
-};
+const NO = () => null;
+const NONE = { offered: () => [], pickedIn: NO, markerIn: NO, notesIn: () => ({ notes: null }), lfoIn: NO };
 const fieldIn = (focused: Readable) => focusOf(seenFrom(focused), false, NONE).field;
 
 test("the attributes a part declares are read back from the focused element outwards", () => {

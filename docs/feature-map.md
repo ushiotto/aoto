@@ -125,6 +125,7 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌘X で切り取る | `notes_remove` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの右端をドラッグ | `notes_stretch` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの強さの棒をドラッグ | `notes_velocity` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
@@ -144,6 +145,10 @@
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
 | (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⌘X` | ノートにフォーカスを置いて押す | `note_remove` |
+| (ウィンドウ全体) | (キー) | `⌘C` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあとに押す | `notes_add` |
+| (ウィンドウ全体) | (キー) | `⌘D` | ノートにフォーカスを置いて押す | `notes_copy` |
 | (ウィンドウ全体) | (キー) | `⌘A` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘,` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘/` | 押す | — (画面の中だけ) |
