@@ -29,6 +29,7 @@ use aoto_core::{
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
+use crate::names::Names;
 use crate::timeline::Timeline;
 
 pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
@@ -453,8 +454,8 @@ impl ClipLanes {
 /// トラック 1 つの、クリップの線。止めたばかりのクリップも、遅れて読まれるので、鳴っていないクリップのものも入っている。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TrackLanes {
-    /// クリップの ID の順。
-    clips: Vec<Arc<ClipLanes>>,
+    /// クリップの ID (分けた配置の線は、もとの名前でも引ける: [`crate::names`]) の順。
+    clips: Vec<(ClipId, Arc<ClipLanes>)>,
     /// どれかのクリップが動かす先。
     targets: Vec<Automated>,
     /// 手で上書きした先と、どの起動のあいだか ([`aoto_core::Runtime::hands`]): そのあいだ、その先の線はないのと同じ。
@@ -465,18 +466,13 @@ impl TrackLanes {
     /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。確保する (制御側で呼ぶ)。
     pub(crate) fn of<'a>(
         track: &Track,
+        names: &Names,
         hands: impl Iterator<Item = &'a Override>,
-        lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
+        mut lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
     ) -> Self {
-        Self::among(track.clips.iter().flatten(), (track.id, hands), lanes)
-    }
-
-    /// [`of`](Self::of) と同じで、鳴りうるクリップが `clips` のもの。
-    pub(crate) fn among<'a, 'b>(
-        clips: impl Iterator<Item = &'b Clip>,
-        (track, hands): (TrackId, impl Iterator<Item = &'a Override>),
-        lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
-    ) -> Self {
+        // 曲の配置のものも: どちらを読むかは、鳴っているクリップの名前で決まる。
+        let clips = track.every_clip();
+        let track = track.id;
         let by_hand = hands.filter(|own| own.track == track);
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
@@ -486,8 +482,25 @@ impl TrackLanes {
                 targets.push(envelope.target);
             }
         }
+        let mut clips: Vec<(ClipId, Arc<ClipLanes>)> = clips
+            .into_iter()
+            .map(|clip| (clip.id, lanes(clip)))
+            .collect();
+        let owned = clips.len();
+        for at in 0..owned {
+            let Some((id, own)) = clips.get(at) else {
+                continue;
+            };
+            let alias = (names.line(*id), Arc::clone(own));
+            if alias.0 != *id {
+                clips.push(alias);
+            }
+        }
+        // 株そのものが残っていれば、名前で引いても、株の線 (先にあるほう)。
+        clips.sort_by_key(|own| own.0);
+        clips.dedup_by_key(|own| own.0);
         Self {
-            clips: clips.into_iter().map(lanes).collect(),
+            clips,
             targets,
             by_hand: by_hand.map(|own| (own.target, own.launch)).collect(),
         }
@@ -514,9 +527,9 @@ impl TrackLanes {
 
     /// `clip` に、線が 1 つでもあるか。
     fn moves_in(&self, clip: ClipId) -> bool {
-        let at = self.clips.binary_search_by_key(&clip, |own| own.clip);
+        let at = self.clips.binary_search_by_key(&clip, |own| own.0);
         let own = at.ok().and_then(|at| self.clips.get(at));
-        own.is_some_and(|own| !own.lanes.is_empty())
+        own.is_some_and(|own| !own.1.lanes.is_empty())
     }
 
     /// `target` が手のものなら、どの起動のあいだか。先 1 つに、続いているものと終わったものが、1 つずつまで。
@@ -527,16 +540,13 @@ impl TrackLanes {
 
     /// `clip` の、`target` を動かす線の場所。
     fn find(&self, clip: ClipId, target: Automated) -> Option<(usize, usize)> {
-        let at = self
-            .clips
-            .binary_search_by_key(&clip, |own| own.clip)
-            .ok()?;
-        let mut lanes = self.clips.get(at)?.lanes.iter();
+        let at = self.clips.binary_search_by_key(&clip, |own| own.0).ok()?;
+        let mut lanes = self.clips.get(at)?.1.lanes.iter();
         Some((at, lanes.position(|lane| lane.target == target)?))
     }
 
     fn lane(&self, (clip, lane): (usize, usize)) -> Option<&Lane> {
-        self.clips.get(clip)?.lanes.get(lane)
+        self.clips.get(clip)?.1.lanes.get(lane)
     }
 }
 

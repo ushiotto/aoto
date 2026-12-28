@@ -1,9 +1,7 @@
 //! 書き出しでは起きない (頭から順に進むので、境を越えたときにしか聞かない) ところまでの、[`Row::at`](super::Row) の決まり。
 
 use aoto_core::{Beats, Command, Session, SongPosition};
-use aoto_pcm::Samples;
 
-use super::Play;
 use crate::{Generation, RenderPlan};
 
 #[test]
@@ -18,8 +16,7 @@ fn a_frame_belongs_to_the_placement_that_starts_before_its_end_and_ends_at_or_af
         };
         song.dispatch(&add).expect("a placement");
     }
-    let playing = (song.project(), song.runtime(), Play::Song);
-    let plan = RenderPlan::playing(Generation::FIRST, playing, &Samples::NONE, 48_000);
+    let plan = RenderPlan::new(Generation::FIRST, song.project(), song.runtime(), 48_000);
     let row = &plan.tracks()[0].song;
     let tick = Beats::from_ticks(1).ticks();
     let near = |beat: u32, late: bool| {

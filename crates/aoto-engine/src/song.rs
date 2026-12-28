@@ -15,23 +15,28 @@
 //!   計画を作るときに 1 つへ戻す。エンベロープだけが違うなら、別の 1 つのまま、同じ索引と同じ組 ([`Placed::run`]) を持つ: 声は続き、
 //!   線だけが替わる。
 //!
-//! 曲を鳴らすのは書き出し ([`crate::Offline`]) だけで、1 つの計画を頭から終わりまで鳴らす。ループの折り返しと、分け方の違う計画への
-//! 取り替えは、まだない (#49)。
+//! - **計画が替わっても、分け方が替わっただけなら続く。** 声は、名前 ([`crate::names`]) と頭が同じものへ引き継ぐ ([`Spot::follow`])。
+//! - **折り返しと頭出しは、いつも入り直す。** 同じ配置の中へ戻るときも。起動したクリップは自分の時計で続くが、曲には、曲の位置しかない。
+//! - **1 つのフレームで決めるのは 1 度。** 待っていた起動や停止が、配置の境や折り返しと同じフレームなら、依頼を先に当てる。
+//!
+//! 曲を鳴らすのは、[`Play::Song`] で作ったエンジンだけ: 書き出し ([`crate::Offline`]) と試験。アプリのトラックは「止めた」から始まる (#49)。
 
 use std::sync::Arc;
 
 use aoto_core::{Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Placement, Project, Track};
 
+use crate::launch::Entry;
+use crate::names::{name, Names, Sound};
 use crate::plan::ClipPlan;
 use crate::timeline::Timeline;
 
 /// 何を鳴らすか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Play {
-    /// 起動しているクリップ。曲は鳴らない。
+    /// 起動しているクリップ。頼んでいないトラックは「止めた」から始まり、曲は鳴らない。
     #[default]
     Launched,
-    /// 曲。起動しているクリップは鳴らず、保存されたループも使わない。
+    /// 曲。どのトラックも「曲」から始まり、起動の依頼も、保存されたループも使わない。
     Song,
 }
 
@@ -44,7 +49,9 @@ pub(crate) struct Placed {
     pub(crate) origin: ClipOrigin,
     /// クリップの頭からここまでは、鳴らさない (tick)。
     pub(crate) floor: u64,
-    /// 声が続くものどうしで同じ番号。
+    /// 声を見分ける名前 ([`crate::names`])。頭も同じなら、分けただけの仲間。
+    pub(crate) name: ClipId,
+    /// 1 つの計画の中で、声が続くものどうしで同じ番号。
     pub(crate) run: usize,
     pub(crate) clip: Arc<ClipPlan>,
     /// どのクリップの線で動くか。
@@ -57,7 +64,11 @@ pub(crate) struct Row(Vec<Placed>);
 
 impl Row {
     /// `track` の曲。`index` は、クリップの索引を作るか、控えから出す。
-    pub(crate) fn of(track: &Track, mut index: impl FnMut(&Clip) -> Arc<ClipPlan>) -> Self {
+    pub(crate) fn of(
+        track: &Track,
+        names: &Names,
+        mut index: impl FnMut(&Placement) -> Arc<ClipPlan>,
+    ) -> Self {
         let mut all: Vec<Placed> = Vec::with_capacity(track.song.len());
         // 1 つ前の配置と、`all` の最後に入っているものの線のもと。
         let mut before: Option<(&Placement, &Clip)> = None;
@@ -78,9 +89,10 @@ impl Row {
                         end: own.end,
                         origin: origin(own),
                         floor: own.offset.ticks(),
+                        name: name(own),
                         run,
-                        clip: index(&own.clip),
-                        line: own.clip.id,
+                        clip: index(own),
+                        line: names.line(own.clip.id),
                     };
                     (placed, &own.clip)
                 }
@@ -88,16 +100,12 @@ impl Row {
             all.push(Placed {
                 start: own.start,
                 end: own.end,
-                line: line.id,
+                line: names.line(line.id),
                 ..placed
             });
             before = Some((own, line));
         }
         Self(all)
-    }
-
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 
     pub(crate) fn get(&self, place: usize) -> Option<&Placed> {
@@ -118,7 +126,7 @@ impl Row {
 }
 
 /// クリップの頭が来る、曲の上の位置。
-fn origin(own: &Placement) -> ClipOrigin {
+pub(crate) fn origin(own: &Placement) -> ClipOrigin {
     ClipOrigin::at(own.start).moved_back(own.offset)
 }
 
@@ -128,13 +136,17 @@ fn goes_on(last: &Placement, own: &Placement) -> bool {
         && last.stem == own.stem
         && last.end == own.start
         && origin(last) == origin(own)
-        && sounds_the_same(&last.clip, &own.clip)
+        && sounds_the_same(sound(&last.clip), sound(&own.clip))
+}
+
+const fn sound(clip: &Clip) -> Sound<'_> {
+    (&clip.content, clip.length_beats.to_bits())
 }
 
 /// ノートの ID のほかは同じ中身か (エンベロープは見ない)。
-fn sounds_the_same(a: &Clip, b: &Clip) -> bool {
-    a.length_beats.to_bits() == b.length_beats.to_bits()
-        && match (&a.content, &b.content) {
+pub(crate) fn sounds_the_same(a: Sound<'_>, b: Sound<'_>) -> bool {
+    a.1 == b.1
+        && match (a.0, b.0) {
             (ClipContent::Notes(a), ClipContent::Notes(b)) => {
                 let mut pairs = a.iter().zip(b.iter());
                 a.len() == b.len()
@@ -157,7 +169,9 @@ pub(crate) struct Spot {
     at: Option<usize>,
     /// 鳴らしている組 ([`Placed::run`])。
     run: Option<usize>,
-    /// 組に入った回数。
+    /// 鳴らしているものの名前と頭: 計画が替わっても、同じものか。
+    whose: Option<(ClipId, ClipOrigin)>,
+    /// 入った回数。
     entries: u64,
     /// 次に見直す拍。
     next: Option<Beats>,
@@ -167,6 +181,7 @@ impl Spot {
     pub(crate) const NOWHERE: Self = Self {
         at: None,
         run: None,
+        whose: None,
         entries: 0,
         next: None,
     };
@@ -179,21 +194,52 @@ impl Spot {
         self.next
     }
 
-    /// いま鳴らしているものに入ったのが、何度めか。鳴らしていなければ 0。
-    pub(crate) const fn entry(&self) -> u64 {
+    /// いま鳴らしているものに入ったのが、何度めか。
+    pub(crate) const fn entry(&self) -> Entry {
         if self.at.is_some() {
-            self.entries
+            Entry::Song(self.entries)
         } else {
-            0
+            Entry::Silent
         }
+    }
+
+    /// 曲を離れた。入った回数は覚えておく: 戻ってきたときに、前と同じ数にならない。
+    pub(crate) const fn leave(&mut self) {
+        *self = Self {
+            entries: self.entries,
+            ..Self::NOWHERE
+        };
     }
 
     /// 次のフレームの頭の拍が `before` のフレームに来た。
     pub(crate) fn go(&mut self, row: &Row, before: Beats) {
         let (at, next) = row.at(before);
-        let run = at.and_then(|place| Some(row.get(place)?.run));
+        let own = at.and_then(|place| row.get(place));
+        let run = own.map(|own| own.run);
         self.entries += u64::from(run != self.run && run.is_some());
+        self.whose = own.map(|own| (own.name, own.origin));
         (self.at, self.run, self.next) = (at, run, next);
+    }
+
+    /// 位置が飛んだ (動き出した・頭出し・ループの折り返し)。前と同じものでも、入り直す。
+    pub(crate) fn enter(&mut self, row: &Row, before: Beats) {
+        self.run = None;
+        self.go(row, before);
+    }
+
+    /// 計画が替わった。`now` は、次に書くフレームの頭の拍。1 つ前のフレームで鳴っていたものが、新しい計画でも同じ名前と頭なら、
+    /// 続いている: 中身の違いは、起動したクリップを直したときと同じに合わせる。
+    ///
+    /// 見るのは 1 つ前のフレームまでで、次のフレームで越える境には触らない。越えるのは、計画が替わらなかったときと同じところ
+    /// ([`crate::launch::Lane::due`])。
+    pub(crate) fn follow(&mut self, row: &Row, now: Beats) {
+        let before = self.whose;
+        let (at, _) = row.at(now);
+        let own = at.and_then(|place| row.get(place));
+        self.run = own
+            .filter(|own| Some((own.name, own.origin)) == before)
+            .map(|own| own.run);
+        self.go(row, now);
     }
 }
 

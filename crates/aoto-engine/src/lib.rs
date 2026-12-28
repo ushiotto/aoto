@@ -22,6 +22,7 @@ pub mod live;
 pub mod meters;
 mod metronome;
 pub mod monitor;
+mod names;
 // 見張り役は、デバッグの検査つきのビルドにしかない。
 #[cfg(all(test, debug_assertions))]
 mod no_alloc;
@@ -49,7 +50,7 @@ use aoto_core::{
 use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
-use launch::{Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
+use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::SongClock;
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
@@ -106,18 +107,16 @@ struct Slots {
     fingers: Fingers,
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
     lanes: Vec<Lane>,
-    /// 置き場ごとの、発音を最後に合わせた起動の世代 (鳴っていなければ 0)。違う世代が鳴っていたら、起動し直されている。
-    /// フォローアクションで移ったばかりなら [`MOVED`] (世代は同じでも、合わせ直す)。
-    sounded: Vec<u64>,
+    /// 置き場ごとの、発音を最後に合わせたもの ([`Lane::entry`])。違うものが鳴っていたら、入り直している。
+    sounded: Vec<Entry>,
+    /// まだ何も頼まれていないトラックの出所。
+    home: launch::Source,
     /// 最後に合わせた計画のトラック (並び順) ごとの、置き場の番号。
     route: Vec<usize>,
 }
 
 /// 入力の音の門を開け閉めする長さ (1 秒の、これ分の 1)。
 const GATE_PER_SECOND: u32 = 200;
-
-/// 起動の世代ではない数: フォローアクションで移ったばかりの置き場の印 ([`Slots::sounded`])。
-const MOVED: u64 = u64::MAX;
 
 /// 動いている曲の、いまのところ ([`Slots::adopt`])。
 #[derive(Clone, Copy)]
@@ -141,7 +140,7 @@ enum Whose {
 }
 
 impl Slots {
-    fn new() -> Self {
+    fn new(home: launch::Source) -> Self {
         Self {
             owners: vec![None; MAX_TRACKS],
             strips: vec![Strip::FREE; MAX_TRACKS],
@@ -151,8 +150,9 @@ impl Slots {
             hands: vec![Hand::default(); MAX_TRACKS],
             gates: vec![Gate::SHUT; MAX_TRACKS],
             fingers: Fingers::NONE,
-            lanes: vec![Lane::EMPTY; MAX_TRACKS],
-            sounded: vec![0; MAX_TRACKS],
+            lanes: vec![Lane::at(home); MAX_TRACKS],
+            sounded: vec![Entry::Silent; MAX_TRACKS],
+            home,
             route: vec![NO_SLOT; MAX_TRACKS],
         }
     }
@@ -163,7 +163,7 @@ impl Slots {
         for (owner, lane) in self.owners.iter_mut().zip(&mut self.lanes) {
             if owner.is_some_and(&leaves) {
                 *owner = None;
-                *lane = Lane::EMPTY;
+                *lane = Lane::at(self.home);
             }
         }
     }
@@ -184,7 +184,7 @@ impl Slots {
                 strip.clear();
                 *window = Window::CLEAR;
                 pool.clear();
-                *sounded = 0;
+                *sounded = Entry::Silent;
             }
         }
     }
@@ -296,7 +296,7 @@ impl Slots {
             work.placements += u64::from(matches!(fired, Fired::Placed));
             if fired == Fired::Moved {
                 // 起動の世代は同じでも、別のクリップか、頭からやり直したクリップ: 起動し直したのと同じに、押さえている発音を離す。
-                *sounded = MOVED;
+                *sounded = Entry::Moved;
             }
         }
         changed
@@ -346,8 +346,10 @@ impl Slots {
             if let Some(at) = clock {
                 let next = at.timeline.beats_at(at.frame.saturating_add(1));
                 lane.rewind(track, song, next);
-                if whose != Whose::Changed && !track.song.is_empty() {
-                    lane.song.go(&track.song, next);
+                match whose {
+                    Whose::Retriggered => lane.enter_song(track, next),
+                    Whose::All => lane.follow_song(track, song),
+                    Whose::Changed => {}
                 }
             }
             let sounding = lane.sounding(track);
@@ -574,7 +576,17 @@ impl Engine {
     /// 近いほうの端として扱う。
     #[must_use]
     pub fn new(sample_rate: u32) -> Self {
+        Self::playing(sample_rate, Play::Launched)
+    }
+
+    /// [`new`](Self::new) と同じだが、まだ何も頼まれていないトラックが何を鳴らすかを選べる。
+    #[must_use]
+    pub fn playing(sample_rate: u32, play: Play) -> Self {
         let rate = SampleRate::clamped(sample_rate);
+        let home = match play {
+            Play::Launched => launch::Source::Stopped,
+            Play::Song => launch::Source::Song,
+        };
         Self {
             frame: SampleFrame::ZERO,
             rate,
@@ -587,7 +599,7 @@ impl Engine {
             recorder: Recorder::new(),
             output: None,
             adopted: None,
-            slots: Slots::new(),
+            slots: Slots::new(home),
             chains: Vec::new(),
             cues: Vec::new(),
             flows: Vec::new(),
@@ -766,11 +778,13 @@ impl Engine {
         let seated = self.slots.owners.iter().zip(&self.slots.lanes);
         for (place, (owner, lane)) in launches.lanes.iter_mut().zip(seated) {
             *place = owner
-                .filter(|_| *lane != Lane::EMPTY)
+                .filter(|_| lane.source != self.slots.home || lane.queued.is_some())
                 .map(|track| TrackLane {
                     track,
+                    // 次のフォローアクションと、曲のどこにいるかは、計画と位置から決め直せる。
                     lane: Lane {
                         next: None,
+                        song: song::Spot::NOWHERE,
                         ..*lane
                     },
                 });
@@ -797,7 +811,7 @@ impl Engine {
         self.flows.iter_mut().for_each(Flow::renumber);
         // 移った先では、そこから先の最初のフォローアクションから。
         let lanes = self.slots.lanes.iter_mut();
-        for active in lanes.filter_map(|lane| lane.active.as_mut()) {
+        for active in lanes.filter_map(|lane| lane.source.active_mut()) {
             active.done = Beats::ZERO;
         }
     }
@@ -814,7 +828,7 @@ impl Engine {
         self.transport.resume(resume);
         self.generation = Some(resume.document);
         self.launched = resume.launches.applied;
-        self.slots.lanes.fill(Lane::EMPTY);
+        self.slots.lanes.fill(Lane::at(self.slots.home));
         for TrackLane { track, lane } in resume.launches.lanes.iter().flatten() {
             let Some(index) = self.slots.place_of(*track) else {
                 continue;
@@ -837,7 +851,7 @@ impl Engine {
         pools.fold(Census::default(), Census::plus)
     }
 
-    /// いま押さえている発音の、トラック・クリップ・ノート。
+    /// いま押さえている発音の、トラック・クリップ・ノート。分けた配置のものは、もとの名前 ([`names`])。
     pub fn held(&self) -> impl Iterator<Item = (TrackId, ClipId, NoteId)> + '_ {
         let pools = self.slots.owners.iter().zip(&self.slots.pools);
         pools.flat_map(|(owner, pool)| {
@@ -1007,6 +1021,7 @@ impl Engine {
                 signature: transport.signature,
                 seeks: transport.seeks,
                 sought,
+                home: self.slots.home,
             };
             self.slots.disarm(
                 plan,
@@ -1198,7 +1213,7 @@ impl Engine {
 
     /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
     fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
-        if !self.slots.waiting() {
+        if wrapped.is_none() && !self.slots.waiting() {
             return false;
         }
         let Some(timeline) = self.transport.timeline() else {
@@ -1337,6 +1352,7 @@ impl Engine {
             fingers,
             owners: _,
             sounded: _,
+            home: _,
         } = &mut self.slots;
         let (mut start, mut offset, mut lead) = (self.frame, 0, lead);
         for chunk in out.chunks_mut(CHUNK_FRAMES * 2) {
@@ -1401,7 +1417,7 @@ impl Engine {
                 let drive = !(track.lanes.is_empty() && track.mods.is_empty());
                 let drive = drive.then(|| {
                     let playing = sounding.zip(timeline);
-                    let launch = lane.active.map_or(0, |active| active.launch);
+                    let launch = lane.source.active().map_or(0, |active| active.launch);
                     let playing = playing.map(|((clip, origin), timeline)| {
                         let drawn = lane.placed(track).map_or(clip.id(), |own| own.line);
                         (launch, drawn, clip.loop_length(), origin, timeline)
@@ -1612,7 +1628,7 @@ impl Engine {
             self.work.voice_visits += pool.take_work();
         }
         // 曲が止まっているあいだは、どのトラックも鳴らしていない (上と同じ)。
-        let playing = timeline.is_some() && lanes.iter().any(|lane| lane.entry() != 0);
+        let playing = timeline.is_some() && lanes.iter().any(|lane| lane.entry() != Entry::Silent);
         let mut sounding = pools.iter().chain(played.iter());
         let listening = gates.iter().any(|gate| !gate.is_shut());
         if !playing
@@ -2148,11 +2164,20 @@ impl Offline {
     /// `runtime` は、鳴らすものが [`Play::Launched`] のときに、どのクリップか。
     #[must_use]
     pub fn new(project: &Project, runtime: &Runtime, sample_rate: u32, export: Export<'_>) -> Self {
-        let playing = (project, runtime, export.play);
-        let plan = RenderPlan::playing(Generation::FIRST, playing, export.samples, sample_rate);
+        let nothing = Runtime::default();
+        let runtime = match export.play {
+            Play::Launched => runtime,
+            Play::Song => &nothing,
+        };
+        let (first, samples) = (Generation::FIRST, export.samples);
+        let plan = RenderPlan::with_samples(first, project, runtime, samples, sample_rate);
         let mut own = Self {
-            engine: Engine::new(sample_rate),
-            plan: plan.for_export(export.click),
+            engine: Engine::playing(sample_rate, export.play),
+            plan: match export.play {
+                Play::Launched => plan,
+                Play::Song => plan.without_loop(),
+            }
+            .for_export(export.click),
         };
         let mut early = usize::try_from(own.plan.latency_frames()).unwrap_or(0);
         let mut block = [0.; 4096];

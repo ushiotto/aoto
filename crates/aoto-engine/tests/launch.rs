@@ -195,7 +195,7 @@ fn a_launch_starts_on_the_first_boundary_at_or_after_the_request_for_every_parti
         for cut in [total, BEAT, 512, 480, 77, 1] {
             let (heard, engine) = play(&[(0, &rolling), (asked, &queued)], total, cut);
             assert!(heard == expected, "依頼 {asked}、{cut} フレームずつ");
-            let active = lane(&engine, &queued, 1).active.expect("active");
+            let active = lane(&engine, &queued, 1).source.active().expect("active");
             assert_eq!(active.origin.to_f64(), (boundary / BEAT) as f64);
             assert_eq!(engine.census(), reference.census());
         }
@@ -213,7 +213,10 @@ fn a_boundary_inside_a_frame_is_the_head_of_the_clip() {
     // 1 拍は 21,021.9 フレーム。
     let (_, engine) = play(&[(0, &slow), (100, &queued)], 21_022, 512);
     assert_eq!(
-        lane(&engine, &queued, 1).active.map(|active| active.origin),
+        lane(&engine, &queued, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(1.0))
     );
     assert_eq!(engine.census().started, 1);
@@ -359,7 +362,7 @@ fn a_launch_and_a_stop_between_two_blocks_resolve_to_the_later_one() {
     ] {
         let last = with(&rolling, &orders);
         let (_, engine) = play(&[(0, &rolling), (100, &last)], BEAT + 1, 256);
-        let active = lane(&engine, &last, 1).active;
+        let active = lane(&engine, &last, 1).source.active();
         assert_eq!(
             active.map(|active| active.origin.to_f64()),
             playing,
@@ -389,7 +392,10 @@ fn a_tempo_change_moves_the_frame_and_a_signature_change_moves_the_beat() {
     );
     let (_, engine) = play(&script, start + 1, 512);
     assert_eq!(
-        lane(&engine, &slow, 1).active.map(|active| active.origin),
+        lane(&engine, &slow, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(4.0))
     );
 
@@ -406,7 +412,10 @@ fn a_tempo_change_moves_the_frame_and_a_signature_change_moves_the_beat() {
         512,
     );
     assert_eq!(
-        lane(&engine, &waltz, 1).active.map(|active| active.origin),
+        lane(&engine, &waltz, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(3.0))
     );
 }
@@ -416,14 +425,14 @@ fn a_tempo_change_moves_the_frame_and_a_signature_change_moves_the_beat() {
 fn a_seek_moves_a_queued_launch_to_the_next_boundary_there_and_realigns_a_running_clip() {
     let playing = with(&grid(1), &[Command::TransportStart, launch(1, 2)]);
     let (_, engine) = play(&[(0, &playing)], 10, 10);
-    assert!(lane(&engine, &playing, 1).active.is_some());
+    assert!(lane(&engine, &playing, 1).source.active().is_some());
     let moved = with(&playing, &[launch(1, 1), seek(6.5)]);
     let mut engine = Engine::new(SR);
     render(&mut engine, &playing, 100);
     render(&mut engine, &moved, 0);
     let there = lane(&engine, &moved, 1);
     assert_eq!(
-        there.active.map(|active| active.origin),
+        there.source.active().map(|active| active.origin),
         Some(ClipOrigin::SONG_START)
     );
     assert_eq!(there.queued.map(|mark| mark.beat), Some(beats(7.0)));
@@ -431,7 +440,10 @@ fn a_seek_moves_a_queued_launch_to_the_next_boundary_there_and_realigns_a_runnin
     assert!(lane(&engine, &moved, 1).queued.is_some());
     render(&mut engine, &moved, 1);
     let there = lane(&engine, &moved, 1);
-    assert_eq!(there.active.map(|active| active.origin), Some(origin(7.0)));
+    assert_eq!(
+        there.source.active().map(|active| active.origin),
+        Some(origin(7.0))
+    );
     assert_eq!(there.queued, None);
 }
 
@@ -445,7 +457,10 @@ fn a_queued_launch_in_a_loop_starts_on_the_boundary_or_on_the_wrap() {
     let inside = with(&rolling, &[launch(1, 1)]);
     let (_, engine) = play(&[(0, &rolling), (100, &inside)], BEAT + 1, 300);
     assert_eq!(
-        lane(&engine, &inside, 1).active.map(|active| active.origin),
+        lane(&engine, &inside, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(1.0))
     );
     let wrap = BEAT * 9 / 4;
@@ -456,7 +471,8 @@ fn a_queued_launch_in_a_loop_starts_on_the_boundary_or_on_the_wrap() {
         let (heard, engine) = play(&[(0, &rolling), (100, &outside)], wrap + 500, cut);
         assert_eq!(
             lane(&engine, &outside, 1)
-                .active
+                .source
+                .active()
                 .map(|active| active.origin),
             Some(origin(0.5))
         );
@@ -484,7 +500,10 @@ fn stopping_the_transport_keeps_a_queued_launch_waiting() {
     assert!(lane(&engine, &again, 1).queued.is_some());
     let (_, engine) = play(&script, 3 * BEAT + half + 1, 512);
     assert_eq!(
-        lane(&engine, &again, 1).active.map(|active| active.origin),
+        lane(&engine, &again, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(1.0))
     );
 }
@@ -506,7 +525,7 @@ fn a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid() {
         let fresh = with(&base, &[quantize(quantum), seek(stopped), launch(1, 1)]);
         for cut in [1usize, 77, 512] {
             let (heard, engine) = play(&[(0, &fresh)], 600, cut);
-            let active = lane(&engine, &fresh, 1).active.expect("active");
+            let active = lane(&engine, &fresh, 1).source.active().expect("active");
             assert_eq!(active.origin, origin(from), "{stopped} {quantum:?}");
             let position = engine.beat_position().expect("position").beats();
             assert!((position.to_f64() - (from + 0.05)).abs() < 1e-3);
@@ -517,7 +536,7 @@ fn a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid() {
         if quantum == LaunchQuantize::Bar {
             let next = with(&fresh, &[launch(2, 1)]);
             let (_, engine) = play(&[(0, &fresh), (600, &next)], 4 * BEAT + 1, 512);
-            let second = lane(&engine, &next, 2).active.expect("active");
+            let second = lane(&engine, &next, 2).source.active().expect("active");
             assert_eq!(second.origin, origin(8.0));
         }
     }
@@ -552,16 +571,22 @@ fn launches_made_while_stopped_start_together_and_leave_older_clips_alone() {
                 render(&mut engine, session, cut.min(until - from));
             }
         }
-        let before = lane(&engine, &stopped, 3).active.expect("the older clip");
+        let before = lane(&engine, &stopped, 3)
+            .source
+            .active()
+            .expect("the older clip");
         if apart {
             render(&mut engine, &one, 0);
         }
         render(&mut engine, &two, 100);
         for track in [1, 2] {
-            let active = lane(&engine, &two, track).active.expect("active");
+            let active = lane(&engine, &two, track).source.active().expect("active");
             assert_eq!(active.origin, origin(0.0));
         }
-        let after = lane(&engine, &two, 3).active.expect("the older clip");
+        let after = lane(&engine, &two, 3)
+            .source
+            .active()
+            .expect("the older clip");
         let length = beats(0.75).ticks().cast_signed();
         let moved = before.origin.ticks() - after.origin.ticks();
         assert_eq!(moved % length, 0, "クリップの中の位置は変わらない");
@@ -588,7 +613,10 @@ fn a_launch_still_waiting_when_the_song_stopped_joins_the_next_launch() {
     ];
     let (_, engine) = play(&script, 700, 64);
     for track in [1, 2] {
-        let active = lane(&engine, &again, track).active.expect("active");
+        let active = lane(&engine, &again, track)
+            .source
+            .active()
+            .expect("active");
         assert_eq!(active.origin, origin(4.0));
     }
 }
@@ -610,7 +638,8 @@ fn a_launch_from_a_stopped_song_skips_the_count_in_and_a_counted_start_does_not_
     assert!(engine.is_rolling() && !engine.is_counting_in());
     assert_eq!(
         lane(&engine, &launched, 1)
-            .active
+            .source
+            .active()
             .map(|active| active.origin),
         Some(origin(4.0))
     );
@@ -643,7 +672,7 @@ fn an_immediate_launch_on_the_wrap_starts_at_the_head_of_the_clip() {
     for quantum in [LaunchQuantize::None, LaunchQuantize::Bar] {
         let sought = with(&base, &[quantize(quantum), seek(4.0), launch(1, 1)]);
         let (heard, engine) = play(&[(0, &sought)], 200, 64);
-        let active = lane(&engine, &sought, 1).active.expect("active");
+        let active = lane(&engine, &sought, 1).source.active().expect("active");
         assert_eq!(active.origin, origin(0.0));
         assert_eq!(engine.census().started, 1);
         assert!(heard.iter().any(|x| *x != 0));
@@ -675,7 +704,10 @@ fn a_launch_waits_through_the_count_in() {
     assert!(engine.is_counting_in() && lane(&engine, &queued, 1).queued.is_some());
     let (_, engine) = play(&script, bar + 1, 512);
     assert_eq!(
-        lane(&engine, &queued, 1).active.map(|active| active.origin),
+        lane(&engine, &queued, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(ClipOrigin::SONG_START)
     );
 }
@@ -763,7 +795,10 @@ fn a_reopened_stream_goes_on_with_the_same_clip_clock_and_queue() {
     assert_eq!(new.launches(), old.launches());
     assert_eq!(new.position(), SampleFrame::new((2 * BEAT + 800) as u64));
     assert_eq!(
-        lane(&new, &queued, 1).active.map(|active| active.origin),
+        lane(&new, &queued, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(origin(2.0))
     );
 }
@@ -779,7 +814,10 @@ fn a_reopened_stream_does_not_restart_an_immediate_launch() {
     render(&mut old, &playing, 1);
     assert_eq!(new.launches(), old.launches());
     assert_eq!(
-        lane(&new, &playing, 1).active.map(|active| active.origin),
+        lane(&new, &playing, 1)
+            .source
+            .active()
+            .map(|active| active.origin),
         Some(ClipOrigin::SONG_START)
     );
 }
@@ -866,7 +904,7 @@ fn the_launch_state_survives_the_trip_through_words() {
     let wrapping = with(&grid(1), &[&looped(0.0, 1.5)[..], &[launch(1, 2)]].concat());
     let (_, engine) = play(&[(0, &wrapping)], 2 * BEAT, 512);
     let launches = engine.launches();
-    let active = lane(&engine, &wrapping, 1).active.expect("active");
+    let active = lane(&engine, &wrapping, 1).source.active().expect("active");
     assert_eq!(active.origin.to_f64(), -1.5);
     assert_eq!(Launches::from_words(&launches.to_words()), launches);
     let empty = Launches::default();
