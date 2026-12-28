@@ -4,6 +4,7 @@
 //
 // - 場所: `<main {...keyArea("grid")}>`。その中にフォーカスがあるあいだ、その場所のキーが効く。
 // - ノート: `<button {...keyNote(note.id)}>`。フォーカスのあるノートを、矢印と Delete の対象にする。
+// - Space を渡す: `<button {...keyPlays}>`。その上の Space は、ボタンを押さず、曲の再生と停止になる (Enter は、押すまま)。
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
 import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
@@ -13,11 +14,13 @@ import type { PickedPoints } from "./lanePicked";
 import type { LfoPart } from "./lfo";
 import { LOCAL_OPS, type LocalOp } from "./localOp";
 import { parseOwner, type Owner } from "./owner";
+import type { NoteChoice } from "./noteChoice";
 import type { SeenMarker } from "./warpCommands";
 
 export const AREA_ATTRIBUTE = "data-key-area";
 export const NOTE_ATTRIBUTE = "data-key-note";
 export const OWNER_ATTRIBUTE = "data-key-owner";
+const PLAYS_ATTRIBUTE = "data-key-plays";
 const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";
 
@@ -28,6 +31,9 @@ export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => (
 
 /** その要素が、ノート `note` であることを宣言する属性。 */
 export const keyNote = (note: NoteId): { [NOTE_ATTRIBUTE]: string } => ({ [NOTE_ATTRIBUTE]: String(note) });
+
+/** 選んで聞くもの (ノート) を表すボタンだと宣言する属性: 選んだまま、Space で曲を鳴らせる。 */
+export const keyPlays: Readonly<Record<string, string>> = { [PLAYS_ATTRIBUTE]: "" };
 
 /** その要素の中が、つまみの持ち主 (デバイスかセンド) `owner` であることを宣言する属性。 */
 export const keyOwner = (owner: Owner): { [OWNER_ATTRIBUTE]: string } => ({ [OWNER_ATTRIBUTE]: String(owner) });
@@ -52,6 +58,7 @@ export interface Seen {
   note: string | null;
   owner?: string | null;
   params?: string | null;
+  plays?: string | null;
   target: string | null;
 }
 
@@ -83,6 +90,7 @@ export function seenFrom(element: Readable | null): Seen[] {
       note: at.getAttribute(NOTE_ATTRIBUTE),
       owner: at.getAttribute(OWNER_ATTRIBUTE),
       params: at.getAttribute(PARAMS_ATTRIBUTE),
+      plays: at.getAttribute(PLAYS_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
     });
   }
@@ -136,6 +144,12 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   picked?: () => PickedPoints | null;
   /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
   marker?: () => SeenMarker | null;
+  /** 選んでいるノート。中にフォーカスがあるあいだ、ノートのキーは、これに効く。 */
+  notes?: () => NoteChoice | null;
+  /** いまのそろえ方。 */
+  quantizing?: () => Focus["quantizing"];
+  /** ノートのキーが、選択を替える口。 */
+  choose?: Focus["choose"];
   /** 矢印で動かす、LFO の値。 */
   lfo?: () => LfoPart;
 }
@@ -163,6 +177,8 @@ export interface KeyTargets {
   pickedIn: (id: string | null) => PickedPoints | null;
   /** 宣言 `id` の部品が選んでいる、ワープのマーカー。 */
   markerIn: (id: string | null) => SeenMarker | null;
+  /** `path` の上の部品が選んでいるノート。 */
+  notesIn: (path: readonly string[]) => Pick<Focus, "notes" | "choose" | "quantizing">;
   /** 宣言 `id` の部品が動かす、LFO の値。 */
   lfoIn: (id: string | null) => LfoPart | null;
   /** ダイアログが出た。途中のもの (ドラッグ) に、やめさせる。 */
@@ -200,6 +216,10 @@ export function createKeyTargets(): KeyTargets {
     offered: (path, modal) => LOCAL_OPS.filter((op) => handlerFor(op, path, modal) !== null),
     pickedIn: (id) => declaredAs(id)?.picked?.() ?? null,
     markerIn: (id) => declaredAs(id)?.marker?.() ?? null,
+    notesIn(path) {
+      const own = path.map((id) => declaredAs(id)).find((handlers) => handlers?.notes !== undefined);
+      return { notes: own?.notes?.() ?? null, choose: own?.choose, quantizing: own?.quantizing?.() };
+    },
     lfoIn: (id) => declaredAs(id)?.lfo?.() ?? null,
     interrupt() {
       for (const { handlers } of declared.slice()) handlers().interrupted?.();
@@ -225,7 +245,7 @@ export const targetsOn = (path: readonly Seen[]): string[] =>
 export function focusOf(
   path: readonly Seen[],
   modal: boolean,
-  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn" | "lfoIn">,
+  targets: Pick<KeyTargets, "offered" | "pickedIn" | "markerIn" | "notesIn" | "lfoIn">,
 ): Focus {
   const area = path.map((seen) => seen.area).find((name) => isArea(name));
   const params = (path[0]?.params ?? "").split(" ");
@@ -233,10 +253,12 @@ export function focusOf(
     area: modal ? "dialog" : (area ?? "global"),
     field: fieldOf(path),
     note: idIn(path.map((seen) => seen.note)),
+    plays: typeof path[0]?.plays === "string",
     owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),
     marker: targets.markerIn(path[0]?.target ?? null),
+    ...targets.notesIn(targetsOn(path)),
     lfo: targets.lfoIn(path[0]?.target ?? null),
     local: targets.offered(targetsOn(path), modal),
   };

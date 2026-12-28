@@ -2617,6 +2617,16 @@ body.mapping [data-map],
   flex: 0 4 auto;
 }
 
+/* 選んでいる数は、狭い窓でも縮めない: 選んだものが見えていないとき、知る手立てはこれだけ。 */
+.roll-bar > output {
+  flex: none;
+}
+
+/* 選んでいなくても、読み上げのために置いておく。隙間のぶんだけ戻し、場所を取らない。 */
+.roll-bar > output:empty {
+  margin-left: -8px;
+}
+
 .roll-bar button {
   flex: none;
 }
@@ -2729,6 +2739,33 @@ body.mapping [data-map],
   cursor: grabbing;
 }
 
+/* 選んでいるノート。強さ (濃さ) は見えたまま、枠で分かる。 */
+.note.chosen {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--warn);
+  z-index: 1;
+}
+
+.note.chosen.dragging {
+  background: var(--warn);
+}
+
+/* 写しの絵。まだノートではないので、押せない。 */
+.note.copying {
+  background: var(--warn);
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 空いたところからの囲み。 */
+.note-frame {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--accent);
+  background: var(--clip);
+  pointer-events: none;
+}
+
 /* ノートの右端: ここをドラッグすると長さが変わる。 */
 .note-edge {
   position: absolute;
@@ -2768,6 +2805,10 @@ body.mapping [data-map],
   min-height: 2px;
   background: var(--accent);
   border: 1px solid var(--ink);
+}
+
+.velocity.chosen div {
+  background: var(--ink);
 }
 
 .velocity.dragging div {
@@ -3131,11 +3172,13 @@ body.mapping [data-map],
 
 /* 狭い窓では、間を詰める: 設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts)。 */
 @media (width < 1100px) {
-  .transport {
+  .transport,
+  .roll-bar {
     gap: 6px;
   }
 
-  .transport button {
+  .transport button,
+  .roll-bar button {
     padding: 0 8px;
   }
 

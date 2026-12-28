@@ -15,6 +15,7 @@
 //! - `OUTLINE_LIMIT.ts` — 波形の絵 1 枚の、点の数の上限 (画面が、細かい絵を尋ねるとき)。
 //! - `WARP_JOIN.ts` — 伸び縮みさせるループのつなぎ方を決める長さ (画面の式が読む)。
 //! - `WARP_TEMPOS.ts` — ワープのマーカーのあいだの、もとのテンポの範囲 (画面の式が読む)。
+//! - `QUANTIZE_GRIDS.ts` — ノートをそろえる格子と、その間隔 (画面の欄が並べ、そろえることがあるかを見る)。
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -26,8 +27,8 @@ use std::path::PathBuf;
 
 use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
-    DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, SampleMode,
-    SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
+    DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
+    SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
     MAX_RACKS_PER_HOST, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
@@ -741,6 +742,27 @@ fn warp_tempos() -> String {
     )
 }
 
+/// ノートをそろえる格子 (`QuantizeGrid::ALL` の並び) と、その間隔。
+fn quantize_grids() -> String {
+    let rows: Vec<String> = QuantizeGrid::ALL
+        .iter()
+        .map(|grid| {
+            format!(
+                "  {{ grid: \"{}\", beats: {} }},\n",
+                json_name(grid),
+                json!(grid.beats())
+            )
+        })
+        .collect();
+    format!(
+        "{}import type {{ QuantizeGrid }} from \"./QuantizeGrid\";\n\n\
+         /** ノートをそろえる格子と、その間隔 (拍)。Rust の `QuantizeGrid` の並びのまま。 */\n\
+         export const QUANTIZE_GRIDS: readonly {{ readonly grid: QuantizeGrid; readonly beats: number }}[] = [\n{}];\n",
+        header(),
+        rows.concat()
+    )
+}
+
 /// 波形の絵 1 枚の、点の数の上限。
 fn outline_limit() -> String {
     format!(
@@ -1108,6 +1130,7 @@ fn export_bindings_engine_tables() {
         ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),
         ("WARP_TEMPOS.ts", warp_tempos()),
+        ("QUANTIZE_GRIDS.ts", quantize_grids()),
         ("WARP_ROOMS.ts", warp_rooms()),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {

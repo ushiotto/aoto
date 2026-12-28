@@ -14,6 +14,7 @@ test("every operation that repeats is relative or local, never a file action", (
     "redo",
     "slot_select",
     "note_nudge",
+    "note_octave",
     "envelope_step",
     "envelope_step_fine",
     "envelope_next",

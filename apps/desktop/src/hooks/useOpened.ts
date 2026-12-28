@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { notesOf } from "../logic/clips";
+import { QUANTIZING, type QuantizeHand } from "../logic/quantize";
 import { initialLowest, shiftOctave } from "../logic/rollMath";
 import { SLOT_ATTRIBUTE, slotAttribute, type Slot } from "../logic/slots";
 import type { Clip, Track } from "../types";
@@ -10,6 +11,8 @@ interface Opened {
   /** ピアノロールの、下の端の音。 */
   lowest: number;
   shiftOctaves: (octaves: number) => void;
+  /** ノートのそろえ方。クリップを替えても、同じ。 */
+  quantize: QuantizeHand;
 }
 
 /**
@@ -19,6 +22,7 @@ interface Opened {
  * 見えていたスロットが、下に隠れることがある。
  */
 export function useOpened(selected: Slot | null, open: { track: Track; clip: Clip } | null): Opened {
+  const [quantizing, setQuantizing] = useState(QUANTIZING);
   const [range, setRange] = useState({ key: "", lowest: 36 });
   const key = open ? `${open.track.id}:${open.clip.id}` : "";
   if (open && range.key !== key) {
@@ -32,6 +36,7 @@ export function useOpened(selected: Slot | null, open: { track: Track; clip: Cli
   return {
     key,
     lowest: range.lowest,
+    quantize: { values: quantizing, change: setQuantizing },
     shiftOctaves: (octaves) => {
       setRange((v) => ({ ...v, lowest: shiftOctave(v.lowest, octaves) }));
     },

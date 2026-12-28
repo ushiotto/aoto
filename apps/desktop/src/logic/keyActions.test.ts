@@ -1,27 +1,10 @@
 import { expect, test } from "vitest";
-import { bus, commandOf, clip, note, project, track, view } from "../test/fixtures";
-import type { Project } from "../types";
-import {
-  createSelected,
-  deleteClip,
-  deleteNote,
-  duplicateSelected,
-  liftSelected,
-  moveSelection,
-  nudgeNote,
-  pasteLifted,
-} from "./keyActions";
+import { bus, commandOf, clip, project, track, view } from "../test/fixtures";
+import { createSelected, deleteClip, duplicateSelected, liftSelected, moveSelection, pasteLifted } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
 import type { Slot } from "./slots";
 
 const RIFF: Slot = { track: 10, scene: 1 };
-const withNote = (overrides = {}): Project =>
-  project({
-    tracks: [
-      track({ clips: [clip({ notes: [note({ id: 100, pitch: 48, start: 1, ...overrides })] }), null] }),
-      track({ id: 11, name: "Drums" }),
-    ],
-  });
 const focus = (overrides: Partial<Focus> = {}): Focus => ({
   area: "global",
   field: null,
@@ -100,45 +83,6 @@ test("the arrows step over returns and groups, which have no slots", () => {
   expect(moveSelection(context(state, "ArrowRight"))).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
   const last = { ...state, selected: { track: 11, scene: 1 } };
   expect(moveSelection(context(last, "ArrowRight"))).toBeNull();
-});
-
-test("Delete in the piano roll removes the focused note of the open clip", () => {
-  const state = { view: view({ project: withNote() }), selected: RIFF };
-  expect(deleteNote(context(state, "Delete", focus({ area: "roll", note: 100 })))).toEqual([
-    { type: "note_remove", track: { id: 10 }, scene: { clip: 50 }, note: { id: 100 } },
-  ]);
-  expect(deleteNote(context(state, "Delete", focus({ area: "roll" })))).toEqual([]);
-  expect(deleteNote(context(state, "Delete", focus({ area: "roll", note: 999 })))).toEqual([]);
-});
-
-test("an arrow nudges the focused note by a sixteenth or a semitone, from where the note is when it is sent", () => {
-  const state = { view: view({ project: withNote() }), selected: RIFF };
-  const at = focus({ area: "roll", note: 100 });
-  const right = only(nudgeNote(context(state, "ArrowRight", at)));
-  const up = only(nudgeNote(context(state, "ArrowUp", at)));
-  const moved = { type: "note_move", track: { id: 10 }, scene: { clip: 50 }, note: { id: 100 } };
-  expect(commandOf(right, withNote())).toEqual({ ...moved, pitch: 48, start: 1.25 });
-  expect(commandOf(up, withNote())).toEqual({ ...moved, pitch: 49, start: 1 });
-  // 押しっぱなし: 前の 1 つが通ったあとの位置から、もう 1 つ進む (同じ値を 2 度送らない)。
-  expect(commandOf(right, withNote({ start: 1.25 }))).toEqual({ ...moved, pitch: 48, start: 1.5 });
-  const left = only(nudgeNote(context(state, "ArrowLeft", at)));
-  const down = only(nudgeNote(context(state, "ArrowDown", at)));
-  expect(commandOf(left, withNote())).toEqual({ ...moved, pitch: 48, start: 0.75 });
-  expect(commandOf(down, withNote())).toEqual({ ...moved, pitch: 47, start: 1 });
-});
-
-test("a nudge never leaves the clip or the pitch range, and sends nothing once the note is gone", () => {
-  const state = { view: view({ project: withNote() }), selected: RIFF };
-  const at = focus({ area: "roll", note: 100 });
-  const nudge = (key: string) => only(nudgeNote(context(state, key, at)));
-  expect(commandOf(nudge("ArrowLeft"), withNote({ start: 0 }))).toBeNull();
-  expect(commandOf(nudge("ArrowRight"), withNote({ start: 3.75 }))).toBeNull();
-  expect(commandOf(nudge("ArrowUp"), withNote({ pitch: 127 }))).toBeNull();
-  expect(commandOf(nudge("ArrowDown"), withNote({ pitch: 0 }))).toBeNull();
-  expect(commandOf(nudge("ArrowRight"), project())).toBeNull();
-  // フォーカスがノートに無ければ、何も出さない。
-  expect(nudgeNote(context(state, "ArrowRight", focus({ area: "roll" })))).toEqual([]);
-  expect(nudgeNote(context(state, "a", at))).toEqual([]);
 });
 
 test("an arrow in the session moves the selection to the neighbouring slot and stops at the edges", () => {

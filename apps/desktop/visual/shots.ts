@@ -9,7 +9,7 @@ import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
-import type { AudioStep, Script } from "./stage";
+import type { AudioStep, NoteAct, Script } from "./stage";
 
 export interface Shot {
   /** 画像の名前 (visual/baseline/<窓の大きさ>/<名前>.png)。 */
@@ -36,6 +36,8 @@ export interface Shot {
   marker?: number;
   /** そのあと、選んだマーカーを掴み、これだけ (px) 右へ運んだところを撮る (離さない)。何も送らない。 */
   drags?: number;
+  /** そのあと、開いているクリップのノートを選ぶ。何も送らない。 */
+  notes?: NoteAct;
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
@@ -90,13 +92,6 @@ const LONG_PATH =
 
 export const SHOTS: Shot[] = [
   { name: "demo-idle", shows: "デモプロジェクト。何も再生していない", script: "demo" },
-  {
-    name: "piano-roll",
-    shows: "クリップを選び、ピアノロールにノートが出ている",
-    script: "demo_clip_launch",
-    clicks: ["Bass シーン2 Reese A"],
-    seen: { ".roll-bar button": 7, ".roll-bar select": 3, ".roll-grid .note": 8 },
-  },
   {
     name: "tracks-playing",
     shows: "シーンを再生し、トラックが鳴っている",

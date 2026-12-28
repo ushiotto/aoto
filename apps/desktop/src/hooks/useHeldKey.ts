@@ -13,7 +13,8 @@ function pressedOn({ key, target }: KeyboardEvent): PressedOn<HTMLElement> | nul
 /**
  * 押したままのキーに、押し下げたときのボタンの、そのときの操作だけを押させる (決まりは src/logic/heldKey.ts)。割り当ての
  * 先の部品の上なら、だれのものかも、押し下げたときに決まる (src/logic/pressInput.ts)。返す関数は、キーが下がるたび (`path` は、フォーカスの
- * あるところ)・上がるたびに呼ぶ。`swallow` か false なら、ブラウザにもボタンを押させない。
+ * あるところ)・上がるたびに呼ぶ。`swallow` か false なら、ブラウザにもボタンを押させない。`taken` は、キーを登録簿の操作が使ったときに呼ぶ:
+ * 押したままでも、放しても、ボタンは押さない。
  */
 export function useHeldKey() {
   const held = useRef<PressedOn<HTMLElement> | null>(null);
@@ -35,5 +36,8 @@ export function useHeldKey() {
     held.current = null;
     return same;
   }, []);
-  return { down, up };
+  const taken = useCallback(() => {
+    held.current = null;
+  }, []);
+  return { down, up, taken };
 }

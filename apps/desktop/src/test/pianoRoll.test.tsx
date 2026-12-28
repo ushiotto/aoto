@@ -15,7 +15,7 @@ const SELECTED = { track: 10, scene: 1 };
 /** Command の中での書き方: トラックもクリップ (50) もノート (100) も ID。 */
 const AT = { track: { id: 10 }, scene: { clip: 50 } };
 const NOTE = { id: 100 };
-const NOTE_LABEL = "D2 1 拍目のノート。クリックで削除、ドラッグで移動";
+const NOTE_LABEL = "D2 1 拍目のノート。ダブルクリックで削除、ドラッグで移動";
 const VELOCITY_LABEL = "D2 1 拍目のノートの強さ";
 
 /** D2 (50) が 1 つあるクリップを開く。表示範囲は C2 (48) から 2 オクターブ。 */
@@ -48,6 +48,12 @@ function find(container: HTMLElement, selector: string): Element {
   return found;
 }
 
+/** 動かさずに押して離す。 */
+function tap(target: Element, clientX: number, clientY: number) {
+  fireEvent.pointerDown(target, { button: 0, clientX, clientY });
+  fireEvent.pointerUp(target, { clientX, clientY });
+}
+
 beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 192));
 });
@@ -68,9 +74,13 @@ test("shows the clip, its length, its notes and the visible range", () => {
   expect(screen.getByRole("slider", { name: VELOCITY_LABEL }).getAttribute("aria-valuenow")).toBe("100");
 });
 
-test("clicking an empty cell adds a sixteenth note there", () => {
+test("a double click on an empty cell adds a sixteenth note there", () => {
   const { run, container } = renderRoll();
-  fireEvent.click(find(container, ".roll-grid"), { clientX: 45, clientY: 1 });
+  const grid = find(container, ".roll-grid");
+  tap(grid, 45, 1);
+  tap(grid, 45, 1);
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.doubleClick(grid, { clientX: 45, clientY: 1 });
   expect(run).toHaveBeenCalledExactlyOnceWith({
     type: "note_add",
     ...AT,
@@ -81,14 +91,6 @@ test("clicking an empty cell adds a sixteenth note there", () => {
   });
 });
 
-test("clicking a note without moving removes it", () => {
-  const { run } = renderRoll();
-  const target = screen.getByRole("button", { name: NOTE_LABEL });
-  fireEvent.pointerDown(target, { button: 0, clientX: 25, clientY: 100 });
-  fireEvent.pointerUp(target, { clientX: 26, clientY: 100 });
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "note_remove", ...AT, note: NOTE });
-});
-
 test("dragging a note moves it and sends one command on release", () => {
   const { run } = renderRoll();
   const target = screen.getByRole("button", { name: NOTE_LABEL });
@@ -96,8 +98,8 @@ test("dragging a note moves it and sends one command on release", () => {
   fireEvent.pointerMove(target, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
 
   expect(run).not.toHaveBeenCalled();
-  const moving = screen.getByRole("button", { name: "E2 1.5 拍目のノート。クリックで削除、ドラッグで移動" });
-  expect(moving.className).toBe("note dragging");
+  const moving = screen.getByRole("button", { name: "E2 1.5 拍目のノート。ダブルクリックで削除、ドラッグで移動" });
+  expect(moving.className).toBe("note chosen dragging");
 
   fireEvent.pointerUp(moving, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
   expect(sentOnce(run)).toEqual({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
@@ -142,10 +144,10 @@ test("Escape in the middle of a drag puts the note back and sends nothing, where
   const target = screen.getByRole("button", { name: NOTE_LABEL });
   fireEvent.pointerDown(target, { button: 0, clientX: 25, clientY: 100 });
   fireEvent.pointerMove(target, { clientX: 65, clientY: 100 });
-  expect(screen.getByRole("button", { name: /^D2 1.5 拍目のノート/u }).className).toBe("note dragging");
+  expect(screen.getByRole("button", { name: /^D2 1.5 拍目のノート/u }).className).toBe("note chosen dragging");
 
   fireEvent.keyDown(document.body, { key: "Escape" });
-  expect(screen.getByRole("button", { name: NOTE_LABEL }).className).toBe("note");
+  expect(screen.getByRole("button", { name: NOTE_LABEL }).className).toBe("note chosen");
   fireEvent.pointerUp(screen.getByRole("button", { name: NOTE_LABEL }), { clientX: 65, clientY: 100 });
   expect(run).not.toHaveBeenCalled();
   // ドラッグしていないあいだの Escape は、何もしない。
@@ -231,8 +233,8 @@ test("notes added in front from outside do not change which note a drag moves", 
   const now = opened([note({ id: 101, pitch: 60, start: 3 }), note({ pitch: 50 })]);
   change(now);
 
-  const moving = screen.getByRole("button", { name: "E2 1.5 拍目のノート。クリックで削除、ドラッグで移動" });
-  expect(moving.className).toBe("note dragging");
+  const moving = screen.getByRole("button", { name: "E2 1.5 拍目のノート。ダブルクリックで削除、ドラッグで移動" });
+  expect(moving.className).toBe("note chosen dragging");
   fireEvent.pointerUp(moving, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
   expect(sentOnce(run, now)).toEqual({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
 });

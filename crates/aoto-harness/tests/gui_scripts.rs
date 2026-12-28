@@ -767,6 +767,8 @@ fn map_names() -> Vec<Command> {
         scene_add("<scene>"),
         clip_set(1, 1, "<clip>"),
         note_add(1, 1, 48, 1.0, 1.0),
+        // すべて選ぶと 2 つになる。表示範囲の外なので、部品としては並ばない。
+        note_add(1, 1, 96, 2.0, 1.0),
         Command::tune(1, ParamId::Filter, Filter::Lowpass),
         Command::tune(1, ParamId::Distortion, Distortion::Fold),
         // どの種類のデバイスの部品も、地図に出す。

@@ -11,10 +11,6 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 曲の編集。 */
 const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
 
-/** いくつものノートをまとめて直す。 */
-const SEVERAL_NOTES =
-  "ノートをいくつも選ぶ画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
@@ -35,13 +31,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
-  notes_move: SEVERAL_NOTES,
-  notes_stretch: SEVERAL_NOTES,
-  notes_velocity: SEVERAL_NOTES,
-  notes_remove: SEVERAL_NOTES,
-  notes_copy: SEVERAL_NOTES,
-  notes_add: SEVERAL_NOTES,
-  notes_quantize: SEVERAL_NOTES,
 };
 
 /**
