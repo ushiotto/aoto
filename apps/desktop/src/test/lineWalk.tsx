@@ -84,6 +84,8 @@ async function walk<Item extends object>(
     fireEvent.pointerUp(grip, place(true));
     if (picture() !== held) mistaken.push({ seed, what: "the picture changed at the release", held, now: picture() });
     fireEvent.click(grip, place(true));
+    // 何もないところの 2 度押しは、ノートを足す。
+    if (item === null) fireEvent.doubleClick(grip, place(true));
     carried = [
       ...carried,
       ...line.filter((one) => nameOf(one) === null).map((one) => ({ item: one, name: state.chosen })),

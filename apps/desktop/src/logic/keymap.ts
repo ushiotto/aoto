@@ -6,10 +6,11 @@
 //
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
-import { deleteNote, moveSelection, nudgeNote } from "./keyActions";
+import { moveSelection } from "./keyActions";
 import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
+import { NOTE_KEYS } from "./keymapNotes";
 import { PART_KEYS } from "./keymapParts";
 import { local } from "./localOps";
 import {
@@ -82,22 +83,7 @@ const TABLE = [
     repeat: true,
     produces: { kind: "ui", reason: "選択は画面だけの状態 (CLI は、対象を番号か ID で直に指す)", build: moveSelection },
   },
-  {
-    id: "note_delete",
-    label: "フォーカスのあるノートを消す",
-    chords: DELETE,
-    areas: ["roll"],
-    repeat: false,
-    produces: { kind: "actions", commands: ["note_remove"], build: deleteNote },
-  },
-  {
-    id: "note_nudge",
-    label: "フォーカスのあるノートを動かす (←→ 16 分音符、↑↓ 半音)",
-    chords: ARROWS,
-    areas: ["roll"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["note_move"], build: nudgeNote },
-  },
+  ...NOTE_KEYS,
   ...PART_KEYS,
   {
     id: "param_step",

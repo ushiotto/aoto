@@ -3,6 +3,8 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { moveSurveys } from "./mapMoves";
+import type { Act } from "./mapKeys";
+import { beforeQuantize } from "./mapNotes";
 import { SLICE, type Survey } from "./mapParts";
 import {
   CLICK_PANEL,
@@ -17,6 +19,8 @@ import {
   PREFERENCES,
   PUNCH,
   PUNCH_PANEL,
+  QUANTIZE,
+  QUANTIZE_PANEL,
 } from "./mapSession";
 import { soundSurveys } from "./mapSounds";
 import type { Script } from "./stage";
@@ -31,13 +35,14 @@ const panelSurvey = (
   state: Script,
   panel: string,
   buttons: readonly string[],
-  options: Parameters<typeof open>[2] = {},
+  { before, ...options }: Parameters<typeof open>[2] & { before?: Act } = {},
 ): Survey => ({
   id,
   size: SLICE,
   items: async (page) => {
     await open(page, state, { lenient: true, ...options });
     for (const name of buttons) await page.getByRole("button", { name, exact: true }).click();
+    await before?.(page);
     const controls = page.locator(panel).locator(CONTROLS);
     return Array.from({ length: await controls.count() }, (_, index) => async () => {
       // 「割り当てる」を押したままだと、部品が 1 つ増え、ほかの部品を押しても選ぶだけになる。数えたときの状態に戻す。
@@ -66,6 +71,7 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("punch-panel", state, PUNCH_PANEL, [PUNCH]),
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
+  panelSurvey("quantize-panel", state, QUANTIZE_PANEL, [CLIP, QUANTIZE], { before: beforeQuantize }),
   ...moveSurveys(),
   ...soundSurveys(state),
 ];

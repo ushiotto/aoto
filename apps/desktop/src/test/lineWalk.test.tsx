@@ -10,8 +10,8 @@ import { CUTOFF, laneFor } from "./laneFixtures";
 import { walks } from "./lineWalk";
 import { MarkerDesk } from "./MarkerDesk";
 import { markerWorld } from "./markerWorld";
-import { NoteDesk, notePlace } from "./NoteDesk";
-import { noteWorld } from "./noteWorld";
+import { NoteDesk } from "./NoteDesk";
+import { notePlace, noteWorld } from "./noteWorld";
 import { PointDesk } from "./PointDesk";
 import { pointWorld } from "./pointWorld";
 
