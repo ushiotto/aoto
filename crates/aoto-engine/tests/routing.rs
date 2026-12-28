@@ -457,6 +457,45 @@ proptest! {
     }
 }
 
+/// 上の性質の、めったに引かれない例 (#288): 抜いたフィルターが消えきったあとのマスターで、2 つの余韻が
+/// 打ち消し合って、和が 32-bit float の非正規化数になる。
+#[test]
+fn tails_that_cancel_on_the_master_after_its_device_left_do_not_depend_on_the_blocks() {
+    let master = HostRef::Master;
+    let position = SongPosition::Beats(2.590_560_385_855_71);
+    let steps = [
+        (vec![Command::TransportSeek { position }], 1_546),
+        (vec![output(1, None)], 927),
+        (vec![Command::ReturnAdd { name: name() }], 1_324),
+        (
+            vec![
+                insert(master, 1, DeviceKind::Filter),
+                set(master, 1, ParamId::Filter, Filter::Bandpass),
+                set(master, 1, ParamId::Resonance, 0.97),
+            ],
+            2_361,
+        ),
+        (vec![output(1, None)], 2_189),
+        (vec![Command::MetronomeSetEnabled { enabled: false }], 1_024),
+        (vec![send(2, 5, 0.0)], 1_249),
+        (vec![remove(master, 1)], 1_024),
+    ];
+    for size in [1, 64, 512] {
+        let (mut whole, mut cut) = (Engine::new(RATE), Engine::new(RATE));
+        let mut session = desk();
+        for (commands, frames) in &steps {
+            session = edited(&session, commands);
+            let expected = play(&mut whole, &session, *frames);
+            let same = plan(&session);
+            let mut heard = vec![0.0; frames * 2];
+            for block in heard.chunks_mut(size * 2) {
+                cut.render(&same, block);
+            }
+            assert!(bits(&heard) == bits(&expected), "{size}: {commands:?}");
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
 

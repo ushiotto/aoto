@@ -2139,7 +2139,9 @@ impl Chain {
     /// マスターのチェーン: すべてのトラックの和 `mixed` を通す。`fed` フレームめまで、どれかのトラックが鳴っていて、`steady` なら
     /// そのあとも続く。余韻の決まりは、ほかのチェーンと同じ ([`Self::ring`])。`wet` は、作業するところ (`mixed` と同じ長さ)。
     ///
-    /// デバイスがなければ、和に触らない: 1 ビットも変わらない。
+    /// 出口はいつも [`crate::to_sample`]。デバイスがなくても通す: 抜いたデバイスが消えきるのはブロックの途中なので、通すかどうかを
+    /// [`Self::is_bare`] で決めると、丸めるフレームがブロックの切り方で変わる (#288)。32-bit float の和をそのまま通すので、
+    /// 変わるのは、非正規化数と、上限を超えた値だけ。
     pub(crate) fn master(
         &mut self,
         around: Around<'_>,
@@ -2169,7 +2171,11 @@ impl Chain {
         if !steady {
             lived += self.ring(around.later(fed), tail, silent);
         }
-        if !bare {
+        if bare {
+            for frame in mixed.iter_mut().take(lived) {
+                *frame = frame.map(|x| crate::to_sample(f64::from(x)));
+            }
+        } else {
             for (mixed, wet) in mixed.iter_mut().zip(wet).take(lived) {
                 *mixed = wet.map(crate::to_sample);
             }
@@ -3035,8 +3041,18 @@ mod tests {
 
         /// マスターのチェーンとして、短いブロックで通す ([`Chain::master`])。
         pub(super) fn master(&mut self, sound: &mut [[f32; 2]]) {
+            self.master_cut(sound, &[16]);
+        }
+
+        /// `sizes` を繰り返して切ったブロックで通す。
+        fn master_cut(&mut self, mut sound: &mut [[f32; 2]], sizes: &[usize]) {
             let bound = super::TailBound::at(self.rate);
-            for block in sound.chunks_mut(16) {
+            for size in sizes.iter().cycle() {
+                if sound.is_empty() {
+                    return;
+                }
+                let (block, rest) = sound.split_at_mut((*size).min(sound.len()));
+                sound = rest;
                 let (fed, mut wet) = ((block.len(), true), vec![[0.0; 2]; block.len()]);
                 self.chain
                     .master(silent(&self.tables), bound, fed, block, &mut wet);
@@ -3935,6 +3951,50 @@ mod tests {
                 let limit = super::INAUDIBLE + 1e-9 * b.abs();
                 prop_assert!((a - b).abs() <= limit, "{a:e} / {b:e}: {effects:?}");
             }
+        }
+    }
+
+    /// 32-bit float の端に多く当たる値: 非正規化数、いちばん小さい正規化数、上限 (1e36) のあたり、-0.0。
+    fn edge() -> impl Strategy<Value = f32> {
+        let size = prop_oneof![
+            3 => (1u32..0x0080_0000).prop_map(f32::from_bits),
+            2 => (0x0080_0000u32..0x0080_0010).prop_map(f32::from_bits),
+            2 => 9e35f32..1.1e38,
+            1 => Just(0.0f32),
+            2 => 0.0f32..2.0,
+        ];
+        (size, any::<bool>()).prop_map(|(size, minus)| if minus { -size } else { size })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        /// マスターからデバイスを抜いたあとの音は、消えきるところがブロックのどこに来ても同じ。空になったあとも、丸め方は同じ (#288)。
+        #[test]
+        fn the_sum_leaves_the_master_the_same_however_the_blocks_are_cut(
+            kinds in prop::collection::vec(
+                prop::sample::select(vec![DeviceKind::Gain, DeviceKind::Filter, DeviceKind::Eq]), 1..3,
+            ),
+            sound in prop::collection::vec([edge(), edge()], 600..1_200),
+            removed in 1usize..500,
+            sizes in prop::collection::vec(1usize..700, 1..6),
+        ) {
+            let effects: Vec<_> = (1u64..).zip(&kinds)
+                .map(|(n, kind)| device(n, *kind, &[0.5]))
+                .collect();
+            let heard = |sizes: &[usize]| {
+                let mut rig = Rig::new(48_000);
+                let mut sound = sound.clone();
+                let (before, after) = sound.split_at_mut(removed);
+                rig.settle(&effects);
+                rig.master_cut(before, sizes);
+                rig.settle(&[]);
+                rig.master_cut(after, sizes);
+                sound.as_flattened().iter().map(|x| x.to_bits()).collect::<Vec<u32>>()
+            };
+            let whole = heard(&[usize::MAX]);
+            prop_assert!(whole.iter().all(|x| !f32::from_bits(*x).is_subnormal()));
+            prop_assert!(whole == heard(&sizes));
         }
     }
 }
