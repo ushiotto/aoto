@@ -200,7 +200,7 @@ impl Pace {
 
 /// 時計を何フレーム前で読むか。音の遅れが変わるときは、音をつなぐところ ([`crate::route::Tap`]) と同じだけ待って、同じ長さで移る:
 /// 値だけが先に新しい位置へ飛ばない。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reading {
     now: u32,
     target: u32,

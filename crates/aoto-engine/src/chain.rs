@@ -1356,11 +1356,9 @@ impl DeviceSlot {
         let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
             let late = self.late + acts.late(kind, delay, rate);
-            if !reading.is_settled() || reading.now() != late {
-                *reading = Reading::at(late);
-                if self.footing == Footing::Running {
-                    self.footing = Footing::Placed;
-                }
+            let placed = Reading::at(late);
+            if std::mem::replace(reading, placed) != placed && self.footing == Footing::Running {
+                self.footing = Footing::Placed;
             }
         }
     }
@@ -2207,7 +2205,6 @@ impl Chain {
         }
         self.live = true;
         self.heard = old.heard;
-        self.over = old.over;
         self.rung = old.rung;
         self.fade = old.fade;
     }
@@ -2292,7 +2289,7 @@ impl Chain {
                 layout: std::mem::take(&mut old.layout),
                 wait: 0,
                 next,
-                over: old.over,
+                over: [0.0; 2],
                 residue: ([0.0; 2], Smoothed::at(0.0)),
             });
         }

@@ -4,8 +4,8 @@ use aoto_core::{DeviceKind, ParamId};
 use proptest::prelude::*;
 
 use super::super::tests::{both, noise, Rig};
-use super::super::{DevicePlan, Frame, INAUDIBLE};
-use super::tests::{bits, device, effects, idle, late, split, RATE};
+use super::super::{DevicePlan, Footing, Frame, Reading, INAUDIBLE};
+use super::tests::{bits, device, effects, idle, late, rack, split, RATE};
 use super::LayoutPlan;
 
 /// つなぐ長さ (5 ms)。
@@ -598,13 +598,15 @@ fn a_sixth_order_does_not_cut_off_the_first() {
             let (before, after) = heard.split_at_mut(500);
             rig.arrange(first.0, &first.1);
             rig.process(before);
-            let (changing, rest) = after.split_at_mut(12 * gap);
-            for (at, part) in changing.chunks_mut(gap).enumerate() {
+            for at in 0..12 {
                 let (layout, effects) = &others[at % 2];
                 rig.arrange(layout.clone(), effects);
-                rig.process(part);
+                rig.process(&mut after[at * gap..(at + 1) * gap]);
             }
-            rig.process(rest);
+            rig.process(&mut after[12 * gap..]);
+            // 残したずれも、つなぎ終えるころには消えている。
+            let settled = heard[500 + 12 * gap + SWITCH..].windows(2);
+            assert!(settled.into_iter().all(|pair| pair[0] == pair[1]), "{gap}");
             for (at, pair) in heard.windows(2).enumerate() {
                 let step = (pair[1][0] - pair[0][0]).abs();
                 assert!(step < 0.03, "{step} at {at}, every {gap} frames");
@@ -642,4 +644,126 @@ fn devices_that_cancel_come_in_together() {
     for (at, heard) in heard.iter().enumerate() {
         assert!((heard[0] - 0.5).abs() < 1e-6, "{heard:?} at {at}");
     }
+}
+
+/// 手放した並びが残したずれも、末尾のリミッターの天井を超えさせない。音が止んでも、途中で切れない。
+#[test]
+fn what_a_dropped_order_leaves_stays_under_the_ceiling_and_fades_in_silence() {
+    let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
+    let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
+    let last = device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -10.0)]);
+    let most = 10f64.powf(-10.0 / 20.0) + 1e-9;
+    for (gap, tail) in [
+        (1, vec![last]),
+        (8, vec![last]),
+        (32, vec![last]),
+        (8, vec![]),
+    ] {
+        let mut rig = Rig::new(RATE);
+        let order = |first, second| [vec![first, second], tail.clone()].concat();
+        rig.settle(&order(loud, soft));
+        rig.process(&mut [[1.0; 2]; 1_000]);
+        for at in 0..12 {
+            let swapped = at % 2 == 0;
+            rig.settle(&if swapped {
+                order(soft, loud)
+            } else {
+                order(loud, soft)
+            });
+            let mut heard = vec![[1.0; 2]; gap];
+            rig.process(&mut heard);
+            assert!(tail.is_empty() || heard.iter().all(|heard| heard[0] <= most));
+        }
+        let mut heard = [[0.0; 2]; 1_000];
+        rig.process(&mut heard);
+        for pair in heard.windows(2) {
+            let step = (pair[1][0] - pair[0][0]).abs();
+            assert!(!tail.is_empty() || step < 0.01, "{step}");
+            assert!(tail.is_empty() || pair[0][0].abs() <= most);
+        }
+    }
+}
+
+/// 線を写すのは、入口に来る音が前と同じときだけ。写せなければ、溜まるまでは何も知らない。
+#[test]
+fn a_line_is_copied_only_behind_the_same_sound() {
+    let [front, slow, other] = [1, 2, 3].map(|number| idle(number, DeviceKind::Limiter));
+    let two = |at, gain| {
+        LayoutPlan::new(vec![
+            rack(at, &[(1, gain), (0, 1.0)]),
+            rack(at + 1, &[(1, 1.0), (0, 1.0)]),
+        ])
+    };
+    let muted = |at| {
+        LayoutPlan::new(vec![
+            rack(at, &[(1, 1.0), (0, 1.0), (0, 0.0)]),
+            rack(at + 1, &[(1, 1.0), (0, 1.0)]),
+        ])
+    };
+    let before = [slow, other];
+    for (layout, effects, copied) in [
+        (muted(0), vec![slow, other], [true, false]),
+        (two(1, 1.0), vec![front, slow, other], [false, false]),
+        (two(0, 1.0), vec![other, slow], [true, false]),
+        (two(0, 1.0), vec![slow, front], [true, true]),
+    ] {
+        let mut rig = Rig::new(RATE);
+        rig.arrange(two(0, 1.0), &before);
+        rig.process(&mut [[1.0; 2]; 500]);
+        rig.arrange(layout, &effects);
+        let known = rig
+            .chain
+            .layout
+            .racks
+            .iter()
+            .map(|rack| rack.unknown().is_none());
+        assert_eq!(known.collect::<Vec<_>>(), copied, "{effects:?}");
+    }
+}
+
+/// 並びごとつなぐとき、新しい並びのデバイスは、入りきって、値も新しい遅れのところで読み始める。天井をそろえているリミッターだけは、
+/// 聞こえている前の並びのまま動く。
+#[test]
+fn a_new_order_starts_complete() {
+    let gain = |number| idle(number, DeviceKind::Gain);
+    let slow = idle(3, DeviceKind::Limiter);
+    let last = device(4, DeviceKind::Limiter, &[]);
+    let mut rig = Rig::new(RATE);
+    rig.settle(&[gain(1), gain(2), last]);
+    rig.process(&mut [[0.5; 2]; 1_000]);
+    // デバイスごとに入る途中で、並びが変わる。
+    rig.settle(&[gain(1), gain(2), slow, last]);
+    rig.process(&mut [[0.5; 2]; 100]);
+    rig.settle(&[slow, gain(2), gain(1), last]);
+    let late = late(DeviceKind::Limiter);
+    for slot in &rig.chain.slots {
+        assert_eq!(slot.presence.current(), 1.0);
+        let placed = slot.readings[0] == Reading::at(slot.late);
+        assert_eq!(placed, !slot.grip.is_kept());
+    }
+    for slot in &rig.chain.slots[1..3] {
+        assert_eq!(
+            (slot.readings[0].now(), slot.footing),
+            (late, Footing::Placed)
+        );
+    }
+    assert!(rig.chain.slots[3].grip.is_kept());
+}
+
+/// ブロックの切り方で、変えているあいだの音も変わらない。
+#[test]
+fn the_blocks_do_not_matter_while_a_line_fills() {
+    let own = [lowpass(1), idle(2, DeviceKind::Limiter)];
+    let render = |block: usize| {
+        let mut rig = Rig::new(RATE);
+        let mut heard = both(&noise(3, 1_000));
+        rig.arrange(LayoutPlan::SERIAL, &own);
+        rig.process(&mut heard[..500]);
+        rig.arrange(LayoutPlan::rack(0, &[(1, 1.0), (1, 0.5)]), &own);
+        for part in heard[500..].chunks_mut(block) {
+            rig.process(part);
+        }
+        bits(&heard)
+    };
+    assert!(render(1) == render(500) && render(7) == render(500));
 }
