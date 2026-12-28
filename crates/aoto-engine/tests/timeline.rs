@@ -1266,3 +1266,26 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
         }
     }
 }
+
+proptest! {
+    /// 曲の位相を決めるクリップの周期 (`Clip::period`) は、エンジンがループさせる長さと同じ: 長さそのもので、[`MIN_LOOP`] より短くない。
+    #[test]
+    fn the_period_of_a_clip_is_the_length_that_the_engine_loops(
+        beats in prop_oneof![
+            0.0f64..0.01,
+            0.0f64..512.0,
+            Just(f64::NAN),
+            Just(-1.0),
+            Just(MIN_LOOP.to_f64()),
+        ],
+    ) {
+        let mut session = Session::demo();
+        let command = Command::ClipSetLength { track: 1.into(), scene: 1.into(), beats };
+        let _ = session.dispatch(&command);
+        let mut clip = session.project().tracks[0].clips[0].clone().expect("clip");
+        clip.length_beats = beats;
+        let expected = Beats::from_f64(beats).map_or(MIN_LOOP, |length| length.max(MIN_LOOP));
+        prop_assert_eq!(clip.period(), expected);
+        prop_assert_eq!(Playback::looping(&clip).length(), expected);
+    }
+}

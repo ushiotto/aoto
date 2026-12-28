@@ -27,6 +27,7 @@ mod project;
 mod routing;
 mod runtime;
 mod session;
+mod song;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod stroke;
@@ -63,8 +64,8 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, Ref, Revision, SceneId,
-    SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef, Ref,
+    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
@@ -100,6 +101,7 @@ pub use runtime::{
     SlotPhase, SlotState, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use session::{Drawn, ProjectView, Session};
+pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 pub use stroke::{merged, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{

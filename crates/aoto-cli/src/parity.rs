@@ -434,6 +434,15 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
     ]
 }
 
+/// 省ける引数のうち、名前で渡すもの (`--length=4`)。
+fn command_flags(command: &Command) -> Option<String> {
+    match command {
+        Command::ArrangeAdd { length, .. } => Some(format!("--length={}", (*length)?)),
+        Command::ArrangeMove { to_track, .. } => Some(format!("--to-track={}", (*to_track)?)),
+        _ => None,
+    }
+}
+
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
 fn command_arguments(command: &Command) -> Vec<String> {
     let (name, values): (&str, Vec<String>) = match command {
@@ -653,6 +662,35 @@ fn command_arguments(command: &Command) -> Vec<String> {
                 ResumeScope::Value { track, target } => vec![s(track), s(target)],
             },
         ),
+        Command::ArrangeAdd {
+            track,
+            scene,
+            start,
+            length: _,
+        } => ("arrange-add", vec![s(track), s(scene), s(start)]),
+        Command::ArrangeRemove { track, placement } => {
+            ("arrange-remove", vec![s(track), s(placement)])
+        }
+        Command::ArrangeMove {
+            track,
+            placement,
+            start,
+            to_track: _,
+        } => ("arrange-move", vec![s(track), s(placement), s(start)]),
+        Command::ArrangeTrim {
+            track,
+            placement,
+            start,
+            end,
+        } => (
+            "arrange-trim",
+            vec![s(track), s(placement), s(start), s(end)],
+        ),
+        Command::ArrangeSplit {
+            track,
+            placement,
+            at,
+        } => ("arrange-split", vec![s(track), s(placement), s(at)]),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -834,6 +872,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
     // `-` で始まる引数 (負の数) がオプションと読まれないよう、その前に `--` を置く (画面の下に出る行と同じ)。
     let separator = values.iter().any(|value| value.starts_with('-'));
     std::iter::once(name.to_owned())
+        .chain(command_flags(command))
         .chain(separator.then(|| "--".to_owned()))
         .chain(values)
         .collect()
@@ -2920,6 +2959,71 @@ fn table() -> Vec<(Request, bool)> {
             scene: 2.into(),
             to_track: track,
             to_scene: 1.into(),
+        }),
+        // 曲に置き、上書きで分け、動かし、縮め、分け、消す。
+        ok(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: 0.0.into(),
+            length: Some(16.0),
+        }),
+        ok(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: aoto_core::SongPosition::Bar {
+                bar: 2,
+                beat: 1,
+                tick: 0,
+            },
+            length: None,
+        }),
+        no(Command::ArrangeAdd {
+            track,
+            scene: clip,
+            start: 0.0.into(),
+            length: Some(0.01),
+        }),
+        ok(Command::ArrangeMove {
+            track,
+            placement: 3.into(),
+            start: 20.0.into(),
+            to_track: None,
+        }),
+        no(Command::ArrangeMove {
+            track,
+            placement: 3.into(),
+            start: 20.0.into(),
+            to_track: Some(99.into()),
+        }),
+        ok(Command::ArrangeTrim {
+            track,
+            placement: 3.into(),
+            start: 18.5.into(),
+            end: 24.0.into(),
+        }),
+        no(Command::ArrangeTrim {
+            track,
+            placement: 9.into(),
+            start: 0.0.into(),
+            end: 1.0.into(),
+        }),
+        ok(Command::ArrangeSplit {
+            track,
+            placement: 3.into(),
+            at: 20.0.into(),
+        }),
+        no(Command::ArrangeSplit {
+            track,
+            placement: 1.into(),
+            at: 9.0.into(),
+        }),
+        ok(Command::ArrangeRemove {
+            track,
+            placement: 1.into(),
+        }),
+        no(Command::ArrangeRemove {
+            track,
+            placement: 4.into(),
         }),
         ok(Command::FollowSetSeed { seed: 7 }),
         ok(Command::EnvelopeArm { armed: true }),

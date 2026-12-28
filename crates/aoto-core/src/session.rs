@@ -13,6 +13,7 @@ use crate::overrides::{hand_of, Hand};
 use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
+use crate::song::MAX_PARTS;
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -568,26 +569,13 @@ impl Session {
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
         let before = Before::of(&self.project, self.next_id.next());
+        let parts = self.project.parts();
         let mut next_id = self.next_id;
         let mut changes: Vec<Change> = Vec::new();
         let mut dropped = Vec::new();
         let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
-            if let Command::ClipMove {
-                track,
-                scene,
-                to_track,
-                ..
-            }
-            | Command::ClipCopy {
-                track,
-                scene,
-                to_track,
-                ..
-            } = command
-            {
-                dropped.extend(self.project.left_behind((*track, *scene), *to_track));
-            }
+            dropped.extend(self.project.left_behind(command));
             let hand = hand_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
@@ -616,6 +604,12 @@ impl Session {
                     });
                 }
             }
+        }
+        // 中身の数は、まとまりの最後の姿で見る。前から超えている文書でも、増やさない編集は通す。
+        let now = self.project.parts();
+        if now > MAX_PARTS && now > parts {
+            apply_all(&changes, &mut self.project, Direction::Back)?;
+            return Err(CommandError::TooManyParts { found: now });
         }
         self.next_id = next_id;
         self.history

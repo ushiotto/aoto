@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use aoto_core::{
     Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
-    Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Project, Revision,
-    Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
+    Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Placement, Project,
+    Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
 };
 use serde::Serialize;
 
@@ -94,6 +94,20 @@ pub struct TrackSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
     pub lfos: Vec<Lfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PlacementSummary>>", optional))]
+    pub song: Vec<PlacementSummary>,
+}
+
+/// [`Placement`] の、クリップを要約にしたもの。位置は、どれも拍。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PlacementSummary {
+    pub start: f64,
+    pub end: f64,
+    /// 始まりで、クリップの頭からどれだけ進んでいるか。
+    pub offset: f64,
+    pub clip: ClipSummary,
 }
 
 /// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
@@ -184,10 +198,7 @@ impl ProjectSummary {
 
 /// クリップ `id`。もう無ければ `None`。
 fn clip_of(project: &Project, id: ClipId) -> Option<&Clip> {
-    let mut clips = project
-        .tracks
-        .iter()
-        .flat_map(|track| track.clips.iter().flatten());
+    let mut clips = project.tracks.iter().flat_map(Track::every_clip);
     clips.find(|clip| clip.id == id)
 }
 
@@ -203,6 +214,7 @@ impl TrackSummary {
             strip,
             clips,
             lfos,
+            song,
         } = track;
         Self {
             id: *id,
@@ -220,6 +232,29 @@ impl TrackSummary {
                 })
                 .collect(),
             lfos: lfos.clone(),
+            song: song
+                .iter()
+                .map(|own| PlacementSummary::of(own, lfos, changes))
+                .collect(),
+        }
+    }
+}
+
+impl PlacementSummary {
+    fn of(placement: &Placement, lfos: &[Lfo], changes: &Changes) -> Self {
+        // 株は渡さない: 隣とつながって鳴るかは、画面では使わない。
+        let Placement {
+            start,
+            end,
+            offset,
+            stem: _,
+            clip,
+        } = placement;
+        Self {
+            start: start.to_f64(),
+            end: end.to_f64(),
+            offset: offset.to_f64(),
+            clip: ClipSummary::of(clip, lfos, changes.of(clip.id)),
         }
     }
 }

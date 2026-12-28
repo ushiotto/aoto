@@ -2,6 +2,7 @@
 import type { ClipSummary } from "./ClipSummary";
 import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
+import type { PlacementSummary } from "./PlacementSummary";
 import type { Strip } from "./Strip";
 import type { TrackId } from "./TrackId";
 import type { TrackRole } from "./TrackRole";
@@ -10,4 +11,4 @@ import type { TrackSend } from "./TrackSend";
 /**
  * [`Track`] の、クリップを要約にしたもの。
  */
-export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, strip: Strip, clips: Array<ClipSummary | null>, lfos?: Array<Lfo>, };
+export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, strip: Strip, clips: Array<ClipSummary | null>, lfos?: Array<Lfo>, song?: Array<PlacementSummary>, };

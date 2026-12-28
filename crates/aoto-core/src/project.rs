@@ -26,7 +26,8 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
-use crate::time::{Bpm, TimeSignature};
+use crate::song::{check_placement_count, check_song, ClipAt, Placement};
+use crate::time::{Beats, Bpm, TimeSignature};
 use crate::transport::{
     check_count_in, check_metronome_level, check_span, SongPosition, TransportSettings,
 };
@@ -361,6 +362,33 @@ impl Clip {
         }
     }
 
+    /// 同じクリップの写し。クリップとノートに、新しい ID を振る。ほかは同じ。
+    pub(crate) fn replica(&self, ids: &mut IdAllocator) -> Result<Self, CommandError> {
+        let id = ids.allocate()?;
+        let content = match &self.content {
+            ClipContent::Notes(notes) => {
+                // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
+                let mut own = Vec::with_capacity(notes.len());
+                for note in notes.iter() {
+                    own.push(Note {
+                        id: ids.allocate()?,
+                        ..note.clone()
+                    });
+                }
+                ClipContent::Notes(Arc::new(own))
+            }
+            ClipContent::Audio(audio) => ClipContent::Audio(audio.clone()),
+        };
+        Ok(Self {
+            id,
+            name: self.name.clone(),
+            length_beats: self.length_beats,
+            launch: self.launch,
+            content,
+            envelopes: self.envelopes.clone(),
+        })
+    }
+
     /// 書き換えるノートの並び (分け合っていれば、ここで写す)。オーディオのクリップなら `None`。
     pub fn notes_mut(&mut self) -> Option<&mut Vec<Note>> {
         match &mut self.content {
@@ -392,6 +420,10 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
     pub lfos: Vec<Lfo>,
+    /// 曲の上の配置 ([`Placement`])。始まりの順に並び、重ならない。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Placement>>", optional))]
+    pub song: Vec<Placement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -437,6 +469,7 @@ impl PartialEq for Track {
             strip,
             clips,
             lfos,
+            song,
         } = self;
         *id == other.id
             && *name == other.name
@@ -446,6 +479,7 @@ impl PartialEq for Track {
             && *strip == other.strip
             && *clips == other.clips
             && *lfos == other.lfos
+            && *song == other.song
     }
 }
 
@@ -490,6 +524,7 @@ impl Track {
             output: None,
             sends: Vec::new(),
             lfos: Vec::new(),
+            song: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             strip: Strip::default(),
             clips: vec![None; scenes],
@@ -506,6 +541,7 @@ impl Track {
             output: None,
             sends: Vec::new(),
             lfos: Vec::new(),
+            song: Vec::new(),
             devices: Vec::new(),
             strip: Strip::default(),
             clips: Vec::new(),
@@ -581,10 +617,10 @@ impl Track {
         }
     }
 
-    /// 鳴らすのに要るアセット: サンプラーの音 ([`Track::sample`])、続いてオーディオクリップの音 (シーンの順)。
+    /// 鳴らすのに要るアセット: サンプラーの音 ([`Track::sample`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
     /// 同じものが、何度も出ることがある。
     pub fn sounds(&self) -> impl Iterator<Item = AssetId> + '_ {
-        let clips = self.clips.iter().flatten();
+        let clips = self.every_clip();
         let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
         self.sample().into_iter().chain(clips)
     }
@@ -600,6 +636,26 @@ impl Track {
             }) => sample,
             _ => None,
         }
+    }
+}
+
+impl Track {
+    /// `clip` のエンベロープのうち、先がこのトラックにあるもの。
+    pub(crate) fn fitting(&self, clip: &Clip) -> Vec<Envelope> {
+        let own = clip.envelopes.iter();
+        let kept = own.filter(|own| self.stored(own.target).is_some());
+        let mut kept: Vec<Envelope> = kept.cloned().collect();
+        // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
+        kept.shrink_to_fit();
+        kept
+    }
+
+    /// このトラックのクリップと、その場所: スロットのもの (シーンの順)、続いて曲のもの (始まりの順)。
+    pub(crate) fn spots(&self) -> impl Iterator<Item = (Spot, &Clip)> {
+        let slots = (1..).zip(&self.clips);
+        let slots = slots.filter_map(|(scene, clip)| Some((Spot::Scene(scene), clip.as_ref()?)));
+        let song = (1..).zip(&self.song);
+        slots.chain(song.map(|(number, own)| (Spot::Placement(number), &own.clip)))
     }
 }
 
@@ -715,7 +771,9 @@ impl Project {
 
     /// このプロジェクトで使われている最大の ID。
     pub(crate) fn max_id(&self) -> Option<u64> {
-        let mut max = None;
+        // 株は、もう消えたクリップの ID のことがある。それも、配り済みの ID。
+        let song = self.tracks.iter().flat_map(|track| &track.song);
+        let mut max = song.filter_map(|own| Some(own.stem?.raw())).max();
         self.for_each_id(|raw, _| {
             max = max.max(Some(raw));
             Ok(())
@@ -748,20 +806,10 @@ impl Project {
         }
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
-            for (scene_index, clip) in track.clips.iter().enumerate() {
-                let Some(clip) = clip else { continue };
-                let slot = Location::Slot {
-                    track: track_number,
-                    scene: scene_index + 1,
-                };
-                visit(clip.id.raw(), slot)?;
-                for (note_index, note) in clip.notes().iter().enumerate() {
-                    let here = Location::Note {
-                        track: track_number,
-                        scene: scene_index + 1,
-                        note: note_index + 1,
-                    };
-                    visit(note.id.raw(), here)?;
+            for (spot, clip) in track.spots() {
+                visit(clip.id.raw(), spot.on(track_number))?;
+                for (note, found) in (1..).zip(clip.notes()) {
+                    visit(found.id.raw(), spot.note(track_number, note))?;
                 }
             }
         }
@@ -800,6 +848,8 @@ impl Project {
         })?;
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
+        let count = self.placements();
+        located(whole, &count, check_placement_count(count))?;
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
@@ -869,11 +919,16 @@ impl Project {
                 location: here,
                 problem,
             })?;
-        for (index, clip) in track.clips.iter().enumerate() {
-            if let Some(clip) = clip {
-                validate_clip(number, index + 1, clip)?;
-            }
+        for (spot, clip) in track.spots() {
+            validate_clip(number, spot, clip)?;
         }
+        check_song(track).map_err(|(placement, problem)| InvalidProject {
+            location: Location::Placement {
+                track: number,
+                placement,
+            },
+            problem,
+        })?;
         check_follows(track).map_err(|(scene, problem)| InvalidProject {
             location: Location::Slot {
                 track: number,
@@ -881,11 +936,8 @@ impl Project {
             },
             problem,
         })?;
-        check_targets(track).map_err(|(scene, error)| InvalidProject {
-            location: Location::Slot {
-                track: number,
-                scene,
-            },
+        check_targets(track).map_err(|(spot, error)| InvalidProject {
+            location: spot.on(number),
             problem: error.to_string(),
         })?;
         check_lfos(track).map_err(|(lfo, error)| InvalidProject {
@@ -1105,12 +1157,42 @@ impl Project {
         Ok(changes)
     }
 
-    /// スロットのクリップと、そのトラック。
+    /// クリップと、そのトラック。クリップの ID でなら、曲の上のものも指せる。
     ///
     /// # Errors
     ///
     /// トラックがない、そこにクリップがないとき。
     pub fn clip(&self, track: TrackRef, scene: ClipRef) -> Result<(&Track, &Clip), CommandError> {
+        if let Some((track_index, id)) = self.in_the_song(track, scene)? {
+            let own = self.tracks.get(track_index);
+            let found = own.and_then(|own| Some((own, &own.placement(id)?.clip)));
+            return found.ok_or(CommandError::NoSuchClip { track, clip: scene });
+        }
+        self.slot_clip(track, scene)
+    }
+
+    /// `clip` が、曲の上のクリップを指しているなら、トラックの位置 (0 始まり) とクリップの ID。
+    fn in_the_song(
+        &self,
+        track: TrackRef,
+        clip: ClipRef,
+    ) -> Result<Option<(usize, ClipId)>, CommandError> {
+        let index = self.track_index(track)?;
+        let own = self.tracks.get(index);
+        Ok(match clip {
+            ClipRef::Clip { clip: id } if own.is_some_and(|own| own.placement(id).is_some()) => {
+                Some((index, id))
+            }
+            ClipRef::Clip { .. } | ClipRef::Scene(_) => None,
+        })
+    }
+
+    /// スロットのクリップと、そのトラック。起動するものは、これで探す: 曲の上のクリップは起動しない。
+    pub(crate) fn slot_clip(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<(&Track, &Clip), CommandError> {
         let (track_index, scene_index) = self.slot_index(track, scene)?;
         let found = self.tracks.get(track_index);
         found
@@ -1118,7 +1200,7 @@ impl Project {
             .ok_or(CommandError::EmptySlot { track, scene })
     }
 
-    /// トラックと、その中のスロットの位置 (0 始まりのシーン位置)。
+    /// トラックと、その中のスロットの位置 (0 始まりのシーン位置)。曲の上のクリップは断る。
     fn slot_index(&self, track: TrackRef, clip: ClipRef) -> Result<(usize, usize), CommandError> {
         let track_index = self.track_index(track)?;
         self.clip_track(track)?;
@@ -1132,7 +1214,10 @@ impl Project {
                         .iter()
                         .position(|slot| slot.as_ref().is_some_and(|c| c.id == id))
                 })
-                .ok_or(CommandError::NoSuchClip { track, clip })?,
+                .ok_or_else(|| match self.in_the_song(track, clip) {
+                    Ok(Some(_)) => CommandError::InTheSong { track, clip },
+                    _ => CommandError::NoSuchClip { track, clip },
+                })?,
         };
         Ok((track_index, scene_index))
     }
@@ -1157,6 +1242,24 @@ impl Project {
         Ok((target.id, row.id))
     }
 
+    /// `track` が、役割 `role` のトラックなら、それ。
+    pub(crate) fn track_holding(
+        &self,
+        role: TrackRole,
+        track: TrackRef,
+    ) -> Result<&Track, CommandError> {
+        let target = self.clip_track(track)?;
+        if target.role == role {
+            return Ok(target);
+        }
+        Err(match role {
+            TrackRole::Audio => CommandError::NeedsAudioTrack { track },
+            TrackRole::Track | TrackRole::Return | TrackRole::Group => {
+                CommandError::NeedsInstrumentTrack { track }
+            }
+        })
+    }
+
     /// 役割 `role` のトラックの、空いているスロットの位置 (0 始まりのトラック位置・シーン位置)。
     fn vacant(
         &self,
@@ -1165,23 +1268,28 @@ impl Project {
         scene: SceneRef,
     ) -> Result<(usize, usize), CommandError> {
         let (track_index, scene_index) = self.slot_index(track, ClipRef::Scene(scene))?;
-        let target = self.track(track)?;
-        if target.role != role {
-            return Err(match role {
-                TrackRole::Audio => CommandError::NeedsAudioTrack { track },
-                TrackRole::Track | TrackRole::Return | TrackRole::Group => {
-                    CommandError::NeedsInstrumentTrack { track }
-                }
-            });
-        }
+        let target = self.track_holding(role, track)?;
         if target.clips.get(scene_index).is_some_and(Option::is_some) {
             return Err(CommandError::SlotTaken { track, scene });
         }
         Ok((track_index, scene_index))
     }
 
-    /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
+    /// 中身を直すクリップと、その場所 (トラックは 0 始まりの位置)。クリップの ID でなら、曲の上のものも指せる。
     fn clip_position(
+        &self,
+        track: TrackRef,
+        clip: ClipRef,
+    ) -> Result<(usize, ClipAt, &Clip), CommandError> {
+        if let Some((index, id)) = self.in_the_song(track, clip)? {
+            return Ok((index, ClipAt::Clip(id), self.clip(track, clip)?.1));
+        }
+        let (track, scene, found) = self.slot_position(track, clip)?;
+        Ok((track, ClipAt::Scene(scene + 1), found))
+    }
+
+    /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
+    fn slot_position(
         &self,
         track: TrackRef,
         scene: ClipRef,
@@ -1200,10 +1308,10 @@ impl Project {
         &self,
         track: TrackRef,
         scene: ClipRef,
-    ) -> Result<(usize, usize, &Clip, &[Note]), CommandError> {
-        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+    ) -> Result<(usize, ClipAt, &Clip, &[Note]), CommandError> {
+        let (track_index, at, clip) = self.clip_position(track, scene)?;
         match &clip.content {
-            ClipContent::Notes(notes) => Ok((track_index, scene_index, clip, notes)),
+            ClipContent::Notes(notes) => Ok((track_index, at, clip, notes)),
             ClipContent::Audio(_) => Err(CommandError::NotANoteClip { track, scene }),
         }
     }
@@ -1215,7 +1323,7 @@ impl Project {
         scene: ClipRef,
         edit: impl FnOnce(&mut AudioClip, &AssetSource) -> Result<(), CommandError>,
     ) -> Result<Vec<Change>, CommandError> {
-        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let (track_index, at, clip) = self.clip_position(track, scene)?;
         let before = clip
             .audio()
             .ok_or(CommandError::NotAnAudioClip { track, scene })?;
@@ -1223,7 +1331,7 @@ impl Project {
         edit(&mut after, &self.asset(before.asset.into())?.source)?;
         Ok(vec![Change::ClipAudio {
             track: track_index + 1,
-            scene: scene_index + 1,
+            at,
             before: Box::new(before.clone()),
             after: Box::new(after),
         }])
@@ -1315,7 +1423,7 @@ impl Project {
         check: impl FnOnce(&Clip) -> Result<(), CommandError>,
         set: impl FnOnce(&mut Note),
     ) -> Result<Vec<Change>, CommandError> {
-        let (track_index, scene_index, clip, notes) = self.notes_position(track, scene)?;
+        let (track_index, at, clip, notes) = self.notes_position(track, scene)?;
         let index = note_index(notes, note)?;
         let before = notes.get(index).ok_or(CommandError::NoSuchNote(note))?;
         check(clip)?;
@@ -1323,7 +1431,7 @@ impl Project {
         set(&mut after);
         Ok(vec![Change::Note {
             track: track_index + 1,
-            scene: scene_index + 1,
+            at,
             note: index + 1,
             before: before.clone(),
             after,
@@ -1347,7 +1455,7 @@ impl Project {
         scene: ClipRef,
         set: impl FnOnce(&mut ClipLaunchSettings),
     ) -> Result<Vec<Change>, CommandError> {
-        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let (track_index, scene_index, clip) = self.slot_position(track, scene)?;
         let mut after = clip.launch;
         set(&mut after);
         Ok(vec![Change::ClipLaunch {
@@ -1398,7 +1506,7 @@ impl Project {
         (track, scene): (TrackRef, ClipRef),
         (to_track, to_scene): (TrackRef, SceneRef),
     ) -> Result<Vec<Change>, CommandError> {
-        let (track_index, scene_index, clip) = self.clip_position(track, scene)?;
+        let (track_index, scene_index, clip) = self.slot_position(track, scene)?;
         let (new_track, new_scene) = self.vacant(clip.content.role(), to_track, to_scene)?;
         let same_track = track_index == new_track;
         let mut changes = self.reslot(track_index, scene_index, None);
@@ -1434,22 +1542,13 @@ impl Project {
     /// `clip` のエンベロープのうち、トラック `to` (0 始まり) に先のあるもの。
     fn fitting(&self, clip: &Clip, to: usize) -> Vec<Envelope> {
         let to = self.tracks.get(to);
-        let own = clip.envelopes.iter();
-        // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
-        let mut kept: Vec<Envelope> = own
-            .filter(|own| to.is_some_and(|to| to.stored(own.target).is_some()))
-            .cloned()
-            .collect();
-        kept.shrink_to_fit();
-        kept
+        to.map_or_else(Vec::new, |to| to.fitting(clip))
     }
 
     /// トラック `track_id` の、`gone` を動かすエンベロープを消し、LFO が `gone` を動かすのをやめる変更。先を消す変更より前に並べる。
     fn unautomated(&self, track_id: TrackId, gone: impl Fn(Automated) -> bool) -> Vec<Change> {
         let track = self.tracks.iter().find(|track| track.id == track_id);
-        let clips = track
-            .into_iter()
-            .flat_map(|track| track.clips.iter().flatten());
+        let clips = track.into_iter().flat_map(Track::every_clip);
         let lfos = track.into_iter().flat_map(|track| (1..).zip(&track.lfos));
         let lfos = lfos.filter_map(|(number, lfo)| {
             let mut after = lfo.clone();
@@ -1527,29 +1626,9 @@ impl Project {
         (to_track, to_scene): (usize, usize),
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
-        let id = ids.allocate()?;
-        let content = match &clip.content {
-            ClipContent::Notes(notes) => {
-                // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
-                let mut own = Vec::with_capacity(notes.len());
-                for note in notes.iter() {
-                    own.push(Note {
-                        id: ids.allocate()?,
-                        ..note.clone()
-                    });
-                }
-                ClipContent::Notes(Arc::new(own))
-            }
-            ClipContent::Audio(audio) => ClipContent::Audio(audio.clone()),
-        };
-        let copy = Clip {
-            id,
-            name: clip.name.clone(),
-            length_beats: clip.length_beats,
-            launch: clip.launch.renamed(clip.id, id, same_track),
-            content,
-            envelopes: self.fitting(clip, to_track),
-        };
+        let mut copy = clip.replica(ids)?;
+        copy.launch = clip.launch.renamed(clip.id, copy.id, same_track);
+        copy.envelopes = self.fitting(clip, to_track);
         Ok(self.reslot(to_track, to_scene, Some(copy)))
     }
 
@@ -1963,12 +2042,12 @@ impl Project {
                 to_track,
                 to_scene,
             } => {
-                let (track_index, _, clip) = self.clip_position(*track, *scene)?;
+                let (track_index, _, clip) = self.slot_position(*track, *scene)?;
                 let to = self.vacant(clip.content.role(), *to_track, *to_scene)?;
                 self.replicate(clip, track_index == to.0, to, ids)
             }
             Command::ClipDuplicate { track, scene } => {
-                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
+                let (track_index, scene_index, clip) = self.slot_position(*track, *scene)?;
                 let slots = self.track(*track)?.clips.iter().enumerate();
                 let mut below = slots.skip(scene_index + 1);
                 let empty = below.find(|(_, slot)| slot.is_none());
@@ -1984,22 +2063,22 @@ impl Project {
                 beats,
             } => {
                 check_clip_length(*beats)?;
-                let (track_index, scene_index, clip) = self.clip_position(*track, *scene)?;
-                let (track, scene) = (track_index + 1, scene_index + 1);
+                let (track_index, at, clip) = self.clip_position(*track, *scene)?;
+                let track = track_index + 1;
                 // はみ出すノートを、後ろから順に消してから、長さを変える。
                 let dropped = clip.notes().iter().enumerate().rev();
                 let mut changes: Vec<Change> = dropped
                     .filter(|(_, note)| note.start >= *beats)
                     .map(|(index, note)| Change::NoteRemoved {
                         track,
-                        scene,
+                        at,
                         note: index + 1,
                         value: note.clone(),
                     })
                     .collect();
                 changes.push(Change::ClipLength {
                     track,
-                    scene,
+                    at,
                     before: clip.length_beats,
                     after: *beats,
                 });
@@ -2013,8 +2092,7 @@ impl Project {
                 length,
                 velocity,
             } => {
-                let (track_index, scene_index, clip, notes) =
-                    self.notes_position(*track, *scene)?;
+                let (track_index, at, clip, notes) = self.notes_position(*track, *scene)?;
                 check_pitch(*pitch)?;
                 check_velocity(*velocity)?;
                 check_start(*start, clip.length_beats)?;
@@ -2022,7 +2100,7 @@ impl Project {
                 check_note_count(notes.len() + 1)?;
                 Ok(vec![Change::NoteAdded {
                     track: track_index + 1,
-                    scene: scene_index + 1,
+                    at,
                     note: notes.len() + 1,
                     value: Note {
                         id: ids.allocate()?,
@@ -2034,12 +2112,12 @@ impl Project {
                 }])
             }
             Command::NoteRemove { track, scene, note } => {
-                let (track_index, scene_index, _, notes) = self.notes_position(*track, *scene)?;
+                let (track_index, at, _, notes) = self.notes_position(*track, *scene)?;
                 let index = note_index(notes, *note)?;
                 let value = notes.get(index).ok_or(CommandError::NoSuchNote(*note))?;
                 Ok(vec![Change::NoteRemoved {
                     track: track_index + 1,
-                    scene: scene_index + 1,
+                    at,
                     note: index + 1,
                     value: value.clone(),
                 }])
@@ -2082,7 +2160,7 @@ impl Project {
                 |target| target.velocity = *velocity,
             ),
             Command::NotesClear { track, scene } => {
-                let (track_index, scene_index, clip, _) = self.notes_position(*track, *scene)?;
+                let (track_index, at, clip, _) = self.notes_position(*track, *scene)?;
                 // ノートの並びを写してから空にすると、写した容量が残る (履歴の大きさに数えられないメモリになる)。
                 let cleared = Clip {
                     id: clip.id,
@@ -2092,11 +2170,14 @@ impl Project {
                     content: ClipContent::Notes(Arc::default()),
                     envelopes: clip.envelopes.clone(),
                 };
-                Ok(vec![Change::Slot {
-                    track: track_index + 1,
-                    scene: scene_index + 1,
-                    before: Some(Box::new(clip.clone())),
-                    after: Some(Box::new(cleared)),
+                Ok(vec![match at {
+                    ClipAt::Scene(scene) => Change::Slot {
+                        track: track_index + 1,
+                        scene,
+                        before: Some(Box::new(clip.clone())),
+                        after: Some(Box::new(cleared)),
+                    },
+                    ClipAt::Clip(id) => self.arrange_replace(*track, id, cleared)?,
                 }])
             }
             Command::EnvelopeSet {
@@ -2265,7 +2346,7 @@ impl Project {
                 b,
                 chance_b,
             } => {
-                let find = |clip| self.clip_position(*track, clip).map(|(_, _, clip)| clip.id);
+                let find = |clip| self.slot_position(*track, clip).map(|(_, _, clip)| clip.id);
                 let follow = FollowAction {
                     count: *count,
                     unit: *unit,
@@ -2280,6 +2361,38 @@ impl Project {
             Command::ClipClearFollow { track, scene } => {
                 self.reclip(*track, *scene, |launch| launch.follow = None)
             }
+            Command::ArrangeAdd {
+                track,
+                scene,
+                start,
+                length,
+            } => {
+                let (own, clip) = self.slot_clip(*track, *scene)?;
+                let length = length.map(Beats::from_f64).transpose();
+                let length = length.map_err(|e| CommandError::InvalidValue(e.to_string()))?;
+                Self::arrange_add(own, clip, (self.beats_of(*start)?, length), ids)
+            }
+            Command::ArrangeRemove { track, placement } => self.arrange_remove(*track, *placement),
+            Command::ArrangeMove {
+                track,
+                placement,
+                start,
+                to_track,
+            } => self.arrange_move((*track, *placement), self.beats_of(*start)?, *to_track, ids),
+            Command::ArrangeTrim {
+                track,
+                placement,
+                start,
+                end,
+            } => {
+                let span = (self.beats_of(*start)?, self.beats_of(*end)?);
+                self.arrange_trim((*track, *placement), span, ids)
+            }
+            Command::ArrangeSplit {
+                track,
+                placement,
+                at,
+            } => self.arrange_split((*track, *placement), self.beats_of(*at)?, ids),
             Command::LfoAdd { track, shape, rate } => {
                 let own = self.track(*track)?;
                 let found = own.lfos.len() + 1;
@@ -2433,6 +2546,52 @@ pub enum Location {
         scene: usize,
         note: usize,
     },
+    /// 曲の上の配置 (始まりの順の番号)。
+    Placement {
+        track: usize,
+        placement: usize,
+    },
+    PlacedNote {
+        track: usize,
+        placement: usize,
+        note: usize,
+    },
+}
+
+/// トラックの中のクリップの場所。番号は 1 始まり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Scene(usize),
+    Placement(usize),
+}
+
+impl Spot {
+    const fn on(self, track: usize) -> Location {
+        match self {
+            Self::Scene(scene) => Location::Slot { track, scene },
+            Self::Placement(placement) => Location::Placement { track, placement },
+        }
+    }
+
+    const fn note(self, track: usize, note: usize) -> Location {
+        match self {
+            Self::Scene(scene) => Location::Note { track, scene, note },
+            Self::Placement(placement) => Location::PlacedNote {
+                track,
+                placement,
+                note,
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for Spot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Scene(scene) => write!(f, "scene {scene}"),
+            Self::Placement(placement) => write!(f, "placement {placement}"),
+        }
+    }
 }
 
 impl Location {
@@ -2464,6 +2623,14 @@ impl std::fmt::Display for Location {
             Self::Note { track, scene, note } => {
                 write!(f, "track {track} / scene {scene} / note {note}")
             }
+            Self::Placement { track, placement } => {
+                write!(f, "track {track} / placement {placement}")
+            }
+            Self::PlacedNote {
+                track,
+                placement,
+                note,
+            } => write!(f, "track {track} / placement {placement} / note {note}"),
         }
     }
 }
@@ -2498,8 +2665,8 @@ fn located(
     })
 }
 
-fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidProject> {
-    let here = Location::Slot { track, scene };
+fn validate_clip(track: usize, spot: Spot, clip: &Clip) -> Result<(), InvalidProject> {
+    let here = spot.on(track);
     located(
         here,
         &clip.length_beats,
@@ -2514,11 +2681,7 @@ fn validate_clip(track: usize, scene: usize, clip: &Clip) -> Result<(), InvalidP
     let count = clip.notes().len();
     located(here, &count, check_note_count(count))?;
     for (index, n) in clip.notes().iter().enumerate() {
-        let here = Location::Note {
-            track,
-            scene,
-            note: index + 1,
-        };
+        let here = spot.note(track, index + 1);
         located(here, &n.pitch, check_pitch(n.pitch))?;
         located(here, &n.velocity, check_velocity(n.velocity))?;
         located(here, &n.start, check_start(n.start, clip.length_beats))?;
@@ -2617,11 +2780,15 @@ impl Project {
         }]
     }
 
+    /// 曲の上の位置を、いまの拍子で tick に直す。
+    fn beats_of(&self, position: SongPosition) -> Result<Beats, CommandError> {
+        position.resolve(self.transport.time_signature)
+    }
+
     /// 2 つの位置を、いまの拍子で拍に直し、範囲として通るかを確かめる。
     fn span(&self, start: SongPosition, end: SongPosition) -> Result<(f64, f64), CommandError> {
-        let signature = self.transport.time_signature;
-        let start = start.resolve(signature)?.to_f64();
-        let end = end.resolve(signature)?.to_f64();
+        let start = self.beats_of(start)?.to_f64();
+        let end = self.beats_of(end)?.to_f64();
         check_span(start, end)?;
         Ok((start, end))
     }

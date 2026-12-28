@@ -199,6 +199,44 @@ fn place(track: usize, scene: usize, asset: usize) -> Command {
     }
 }
 
+/// 曲に置いたクリップの音も読む。ただし、上限は、スロットの音が先に使う: 前のトラックの曲が使う音でも、後ろのトラックのスロットの音を
+/// 押し出さない。同じ音なら、1 度だけ。
+#[test]
+fn the_song_never_pushes_the_sound_of_a_slot_out_of_the_budget() {
+    let budget = 2 * aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("song", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    desk.edit(place(1, 1, 1));
+    desk.edit(Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: 0.0.into(),
+        length: None,
+    });
+    desk.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    assert_eq!(status(&desk.settle()), [ready], "曲だけが使う音も読む");
+    desk.edit(place(1, 2, 2));
+    desk.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    desk.choose(2, 3);
+    let view = desk.settle();
+    let states = view.samples.iter().map(|own| (own.asset, own.state));
+    let of = |index: usize| view.project.assets[index].id;
+    let mut found: Vec<_> = states.collect();
+    found.sort_by_key(|(id, _)| *id);
+    assert_eq!(found, [(of(0), over), (of(1), ready), (of(2), ready)]);
+    let folder = view.asset_folder.as_deref().map(std::path::Path::new);
+    let offline = aoto_app::gather(&view.project, folder, budget);
+    assert_eq!(offline.states(), view.samples.as_slice());
+}
+
 /// オーディオクリップの音も、置いたときに読む (起動するまで待たない)。1 つの音は、いくつのクリップが使っても 1 度だけ読み、
 /// 最後のクリップが消えたら、使っている音ではなくなる。上限は、トラックの順、その中はシーンの順に使う。
 #[test]

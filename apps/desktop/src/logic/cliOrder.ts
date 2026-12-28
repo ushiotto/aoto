@@ -1,5 +1,6 @@
 // 各 Command の引数を、CLI に渡す順に並べた表。
 import type { Command } from "../types";
+import { argument } from "./cliWords";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -44,6 +45,11 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   envelope_remove_point: ["track", "scene", "target", "point"],
   envelope_arm: ["armed"],
   envelope_resume: ["scope"],
+  arrange_add: ["track", "scene", "start"],
+  arrange_remove: ["track", "placement"],
+  arrange_move: ["track", "placement", "start"],
+  arrange_trim: ["track", "placement", "start", "end"],
+  arrange_split: ["track", "placement", "at"],
   lfo_add: ["track", "shape", "rate"],
   lfo_remove: ["track", "lfo"],
   lfo_set_shape: ["track", "lfo", "shape"],
@@ -110,3 +116,10 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
 
 /** その名前の Command に、CLI の行があるか (ある = 上の表にある)。 */
 export const hasCliLine = (command: string): boolean => Object.hasOwn(POSITIONALS, command);
+
+/** 名前で渡す引数 (`--length=4`)。書かなければ、省いたことになる。 */
+export function flagWords(command: Command): string[] {
+  if (command.type === "arrange_add") return command.length === null ? [] : [`--length=${command.length}`];
+  if (command.type !== "arrange_move" || command.to_track === null) return [];
+  return [`--to-track=${argument(command.to_track)}`];
+}

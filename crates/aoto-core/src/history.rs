@@ -79,6 +79,7 @@ use crate::project::{
     check_tempo, check_track_count, Clip, ClipContent, Note, Project, SameBits, Scene, Track,
 };
 use crate::routing::{TrackRole, TrackSend};
+use crate::song::{check_placement_count, check_song, put_song, ClipAt, Placement};
 use crate::transport::TransportSettings;
 
 /// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
@@ -256,17 +257,26 @@ pub(crate) enum Change {
         before: Option<Box<Clip>>,
         after: Option<Box<Clip>>,
     },
+    /// 曲の配置の入れ替え: 消えるものと、現れるもの (どちらも始まりの順)。変わらない配置は入れない。並びの中の位置は、始まりで決まる。
+    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。
+    Song {
+        track_id: TrackId,
+        removed: Vec<Placement>,
+        added: Vec<Placement>,
+    },
     /// クリップの長さ。短くするときは、はみ出すノートを先に `NoteRemoved` で消しておく。
     ClipLength {
         track: usize,
-        scene: usize,
+        #[serde(flatten)]
+        at: ClipAt,
         before: f64,
         after: f64,
     },
     /// オーディオクリップの、アセットのほかの中身の書き換え。中身を丸ごと、前とあとで持つ。
     ClipAudio {
         track: usize,
-        scene: usize,
+        #[serde(flatten)]
+        at: ClipAt,
         before: Box<AudioClip>,
         after: Box<AudioClip>,
     },
@@ -286,20 +296,23 @@ pub(crate) enum Change {
     },
     NoteAdded {
         track: usize,
-        scene: usize,
+        #[serde(flatten)]
+        at: ClipAt,
         note: usize,
         value: Note,
     },
     NoteRemoved {
         track: usize,
-        scene: usize,
+        #[serde(flatten)]
+        at: ClipAt,
         note: usize,
         value: Note,
     },
     /// ノートの値 (高さ・位置・長さ・強さ) の書き換え。ID は変わらない。
     Note {
         track: usize,
-        scene: usize,
+        #[serde(flatten)]
+        at: ClipAt,
         note: usize,
         before: Note,
         after: Note,
@@ -345,7 +358,7 @@ pub(crate) enum Change {
     },
 }
 
-fn broken(what: impl Into<String>) -> CommandError {
+pub(crate) fn broken(what: impl Into<String>) -> CommandError {
     CommandError::BrokenHistory(what.into())
 }
 
@@ -377,7 +390,10 @@ fn track_at(project: &mut Project, track: usize) -> Result<&mut Track, CommandEr
         .ok_or_else(|| broken(format!("there is no track {track}")))
 }
 
-fn track_by_id(project: &mut Project, track_id: TrackId) -> Result<&mut Track, CommandError> {
+pub(crate) fn track_by_id(
+    project: &mut Project,
+    track_id: TrackId,
+) -> Result<&mut Track, CommandError> {
     let mut tracks = project.tracks.iter_mut();
     tracks
         .find(|track| track.id == track_id)
@@ -396,10 +412,16 @@ fn slot_at(
         .ok_or_else(|| broken(format!("track {track} has no slot {scene}")))
 }
 
-fn clip_at(project: &mut Project, track: usize, scene: usize) -> Result<&mut Clip, CommandError> {
-    slot_at(project, track, scene)?
-        .as_mut()
-        .ok_or_else(|| broken(format!("slot track {track} / scene {scene} is empty")))
+fn clip_at(project: &mut Project, track: usize, at: ClipAt) -> Result<&mut Clip, CommandError> {
+    let missing = || broken(format!("there is no clip at track {track} / {at}"));
+    let found = match at {
+        ClipAt::Scene(scene) => slot_at(project, track, scene)?.as_mut(),
+        ClipAt::Clip(id) => {
+            let mut song = track_at(project, track)?.song.iter_mut();
+            song.find(|own| own.clip.id == id).map(|own| &mut own.clip)
+        }
+    };
+    found.ok_or_else(missing)
 }
 
 fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<(), CommandError> {
@@ -411,13 +433,16 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
     }
+    check_song(value)
+        .map_err(|(number, problem)| broken(format!("placement {number}: {problem}")))?;
+    check_placement_count(project.placements() + value.song.len())?;
     check_track_follows(value)?;
     check_track_targets(value)?;
     let samples = value.devices.iter().filter_map(|own| own.settings.sample());
     for sample in samples {
         check_asset_exists(project, sample)?;
     }
-    for clip in value.clips.iter().flatten() {
+    for clip in value.every_clip() {
         check_clip_asset(project, clip)?;
     }
     project.tracks.insert(index, value.clone());
@@ -429,7 +454,7 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
 }
 
 /// `clip` が鳴らすアセットが、表にあるか。
-fn check_clip_asset(project: &Project, clip: &Clip) -> Result<(), CommandError> {
+pub(crate) fn check_clip_asset(project: &Project, clip: &Clip) -> Result<(), CommandError> {
     let audio = clip.audio();
     audio.map_or(Ok(()), |audio| check_asset_exists(project, audio.asset))
 }
@@ -444,7 +469,7 @@ fn check_asset_exists(project: &Project, asset: AssetId) -> Result<(), CommandEr
 
 /// 変更を当てたあとの (か、これから入れる) `track` のエンベロープと LFO の先が、どれもそのトラックにあるか。
 fn check_track_targets(track: &Track) -> Result<(), CommandError> {
-    check_targets(track).map_err(|(scene, problem)| broken(format!("scene {scene}: {problem}")))?;
+    check_targets(track).map_err(|(spot, problem)| broken(format!("{spot}: {problem}")))?;
     check_lfos(track).map_err(|(lfo, problem)| broken(format!("LFO {lfo}: {problem}")))
 }
 
@@ -479,7 +504,8 @@ fn put_lfo(
 /// ID が `clip_id` のクリップと、そのトラックの位置 (0 始まり)。
 fn clip_by_id(project: &mut Project, clip_id: ClipId) -> Result<(usize, &mut Clip), CommandError> {
     for (index, track) in project.tracks.iter_mut().enumerate() {
-        let mut clips = track.clips.iter_mut().flatten();
+        let song = track.song.iter_mut().map(|own| &mut own.clip);
+        let mut clips = track.clips.iter_mut().flatten().chain(song);
         if let Some(clip) = clips.find(|clip| clip.id == clip_id) {
             return Ok((index, clip));
         }
@@ -775,10 +801,10 @@ fn no_notes() -> CommandError {
 
 fn insert_note(
     project: &mut Project,
-    (track, scene, note): (usize, usize, usize),
+    (track, at, note): (usize, ClipAt, usize),
     value: &Note,
 ) -> Result<(), CommandError> {
-    let clip = clip_at(project, track, scene)?;
+    let clip = clip_at(project, track, at)?;
     let length_beats = clip.length_beats;
     let notes = clip.notes_mut().ok_or_else(no_notes)?;
     let index = insertion(note, notes.len(), "note")?;
@@ -790,15 +816,15 @@ fn insert_note(
 
 fn remove_note(
     project: &mut Project,
-    (track, scene, note): (usize, usize, usize),
+    (track, at, note): (usize, ClipAt, usize),
     value: &Note,
 ) -> Result<(), CommandError> {
-    let clip = clip_at(project, track, scene)?;
+    let clip = clip_at(project, track, at)?;
     let notes = clip.notes_mut().ok_or_else(no_notes)?;
     let index = position(note, notes.len(), "note")?;
     if notes.get(index) != Some(value) {
         return Err(broken(format!(
-            "note {note} of track {track} / scene {scene} is not the one that was recorded"
+            "note {note} of track {track} / {at} is not the one that was recorded"
         )));
     }
     notes.remove(index);
@@ -855,7 +881,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *scene)?;
+                let clip = clip_at(project, *track, ClipAt::Scene(*scene))?;
                 if clip.launch != *from {
                     return Err(broken(format!(
                         "the launch settings of the clip at track {track} / scene {scene} differ"
@@ -864,7 +890,7 @@ impl Change {
                 clip.launch = *to;
                 let checked = check_track_follows(track_at(project, *track)?);
                 if checked.is_err() {
-                    clip_at(project, *track, *scene)?.launch = *from;
+                    clip_at(project, *track, ClipAt::Scene(*scene))?.launch = *from;
                 }
                 checked
             }
@@ -1252,25 +1278,36 @@ impl Change {
                 checked
             }
             (
+                Self::Song {
+                    track_id,
+                    removed,
+                    added,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(removed, added);
+                put_song(project, *track_id, from, to)
+            }
+            (
                 Self::ClipLength {
                     track,
-                    scene,
+                    at,
                     before,
                     after,
                 },
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *scene)?;
+                let clip = clip_at(project, *track, *at)?;
                 if !clip.length_beats.same_bits(from) {
                     return Err(broken(format!(
-                        "the clip at track {track} / scene {scene} is not {from} beats long"
+                        "the clip at track {track} / {at} is not {from} beats long"
                     )));
                 }
                 check_clip_length(*to)?;
                 if clip.notes().iter().any(|note| note.start >= *to) {
                     return Err(broken(format!(
-                        "the clip at track {track} / scene {scene} has notes beyond {to} beats"
+                        "the clip at track {track} / {at} has notes beyond {to} beats"
                     )));
                 }
                 clip.length_beats = *to;
@@ -1279,18 +1316,18 @@ impl Change {
             (
                 Self::ClipAudio {
                     track,
-                    scene,
+                    at,
                     before,
                     after,
                 },
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *scene)?;
+                let clip = clip_at(project, *track, *at)?;
                 let recorded = from.asset == to.asset && clip.audio() == Some(&**from);
                 if !recorded {
                     return Err(broken(format!(
-                        "the clip at track {track} / scene {scene} does not play what was recorded"
+                        "the clip at track {track} / {at} does not play what was recorded"
                     )));
                 }
                 to.check()?;
@@ -1324,7 +1361,7 @@ impl Change {
             (
                 Self::NoteAdded {
                     track,
-                    scene,
+                    at,
                     note,
                     value,
                 },
@@ -1333,16 +1370,16 @@ impl Change {
             | (
                 Self::NoteRemoved {
                     track,
-                    scene,
+                    at,
                     note,
                     value,
                 },
                 Back,
-            ) => insert_note(project, (*track, *scene, *note), value),
+            ) => insert_note(project, (*track, *at, *note), value),
             (
                 Self::NoteAdded {
                     track,
-                    scene,
+                    at,
                     note,
                     value,
                 },
@@ -1351,16 +1388,16 @@ impl Change {
             | (
                 Self::NoteRemoved {
                     track,
-                    scene,
+                    at,
                     note,
                     value,
                 },
                 Forward,
-            ) => remove_note(project, (*track, *scene, *note), value),
+            ) => remove_note(project, (*track, *at, *note), value),
             (
                 Self::Note {
                     track,
-                    scene,
+                    at,
                     note,
                     before,
                     after,
@@ -1368,14 +1405,14 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *scene)?;
+                let clip = clip_at(project, *track, *at)?;
                 let length_beats = clip.length_beats;
                 let notes = clip.notes_mut().ok_or_else(no_notes)?;
                 let index = position(*note, notes.len(), "note")?;
                 let recorded = |target: &Note| target == from && from.id == to.id;
                 if !notes.get(index).is_some_and(recorded) {
                     return Err(broken(format!(
-                        "note {note} of track {track} / scene {scene} is not the one that was recorded"
+                        "note {note} of track {track} / {at} is not the one that was recorded"
                     )));
                 }
                 check_note(to, length_beats)?;
@@ -1459,6 +1496,7 @@ impl Change {
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
+            | Self::Song { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. } => None,
         }
@@ -1527,24 +1565,22 @@ impl Change {
             (
                 Self::ClipAudio {
                     track,
-                    scene,
+                    at,
                     before,
                     after,
                 },
                 Self::ClipAudio {
                     track: same_track,
-                    scene: same_scene,
+                    at: same_at,
                     before: joint,
                     after: newer,
                 },
-            ) if (track, scene) == (same_track, same_scene) && after == joint => {
-                Some(Self::ClipAudio {
-                    track: *track,
-                    scene: *scene,
-                    before: before.clone(),
-                    after: newer.clone(),
-                })
-            }
+            ) if (track, at) == (same_track, same_at) && after == joint => Some(Self::ClipAudio {
+                track: *track,
+                at: *at,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
             (
                 Self::TrackName {
                     track,
@@ -1756,20 +1792,20 @@ impl Change {
             (
                 Self::ClipLength {
                     track,
-                    scene,
+                    at,
                     before,
                     after,
                 },
                 Self::ClipLength {
                     track: same_track,
-                    scene: same_scene,
+                    at: same_at,
                     before: joint,
                     after: newer,
                 },
-            ) if (track, scene) == (same_track, same_scene) && after.same_bits(joint) => {
+            ) if (track, at) == (same_track, same_at) && after.same_bits(joint) => {
                 Some(Self::ClipLength {
                     track: *track,
-                    scene: *scene,
+                    at: *at,
                     before: *before,
                     after: *newer,
                 })
@@ -1777,22 +1813,22 @@ impl Change {
             (
                 Self::Note {
                     track,
-                    scene,
+                    at,
                     note,
                     before,
                     after,
                 },
                 Self::Note {
                     track: same_track,
-                    scene: same_scene,
+                    at: same_at,
                     note: same_note,
                     before: joint,
                     after: newer,
                 },
-            ) if (track, scene, note) == (same_track, same_scene, same_note) && after == joint => {
+            ) if (track, at, note) == (same_track, same_at, same_note) && after == joint => {
                 Some(Self::Note {
                     track: *track,
-                    scene: *scene,
+                    at: *at,
                     note: *note,
                     before: before.clone(),
                     after: newer.clone(),
@@ -1858,6 +1894,9 @@ impl Change {
             Self::AssetReplaced { before, after, .. } => {
                 2 * size_of::<AssetSource>() + before.name.len() + after.name.len()
             }
+            Self::Song { removed, added, .. } => {
+                removed.iter().chain(added).map(placement_bytes).sum()
+            }
             Self::Slot { before, after, .. } => [before, after]
                 .into_iter()
                 .flatten()
@@ -1897,6 +1936,7 @@ impl Change {
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
+            | Self::Song { .. }
             | Self::ClipLength { .. }
             | Self::ClipLaunch { .. }
             | Self::ClipAudio { .. }
@@ -1920,6 +1960,10 @@ fn clip_heap_bytes(clip: &Clip) -> usize {
         + envelopes.sum::<usize>()
 }
 
+fn placement_bytes(placement: &Placement) -> usize {
+    size_of::<Placement>() + clip_heap_bytes(&placement.clip)
+}
+
 fn lfo_bytes(lfo: &Lfo) -> usize {
     size_of::<Lfo>() + size_of_val(lfo.targets.as_slice())
 }
@@ -1933,6 +1977,7 @@ fn track_bytes(track: &Track) -> usize {
         + track.lfos.iter().map(lfo_bytes).sum::<usize>()
         + track.clips.len() * size_of::<Option<Clip>>()
         + clips
+        + track.song.iter().map(placement_bytes).sum::<usize>()
 }
 
 /// `changes` を順に適用する (`Back` なら、逆順に逆向きで)。途中で失敗したら、適用したぶんを戻す。
@@ -2474,6 +2519,8 @@ enum Kind {
     /// (エンジンは、デバイスの状態を ID に結びつけて持つ)。
     Device(DeviceKind),
     Clip,
+    /// 曲の上のクリップ。スロットのものとは、行き来しない (置くときは、新しい ID の写しになる)。
+    Placed,
     Note,
     Lfo,
 }
@@ -2487,6 +2534,7 @@ impl std::fmt::Display for Kind {
             Self::Track(role) => write!(f, "{role}"),
             Self::Device(kind) => write!(f, "{kind} device"),
             Self::Clip => f.write_str("clip"),
+            Self::Placed => f.write_str("clip in the song"),
             Self::Note => f.write_str("note"),
             Self::Lfo => f.write_str("LFO"),
         }
@@ -2500,7 +2548,7 @@ impl Kind {
     /// 同じ段の中で消えて現れるときに、入っているものが変わってよいか。別のトラックへ移せるのは、クリップだけ
     /// (中のノートは、クリップごと移るので、入っているクリップは変わらない)。
     const fn can_change_parent(self) -> bool {
-        matches!(self, Self::Clip)
+        matches!(self, Self::Clip | Self::Placed)
     }
 }
 
@@ -2515,8 +2563,8 @@ struct Ids {
     removed_here: BTreeMap<u64, Named>,
 }
 
-fn clip_ids(clip: &Clip, track: u64, out: &mut Vec<(u64, Named)>) {
-    out.push((clip.id.raw(), (Kind::Clip, Some(track))));
+fn clip_ids(clip: &Clip, kind: Kind, track: u64, out: &mut Vec<(u64, Named)>) {
+    out.push((clip.id.raw(), (kind, Some(track))));
     let notes = clip.notes().iter();
     out.extend(notes.map(|note| (note.id.raw(), (Kind::Note, Some(clip.id.raw())))));
 }
@@ -2532,7 +2580,10 @@ fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     let lfos = track.lfos.iter();
     out.extend(lfos.map(|lfo| (lfo.id.raw(), (Kind::Lfo, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
-        clip_ids(clip, track.id.raw(), out);
+        clip_ids(clip, Kind::Clip, track.id.raw(), out);
+    }
+    for own in &track.song {
+        clip_ids(&own.clip, Kind::Placed, track.id.raw(), out);
     }
 }
 
@@ -2561,6 +2612,7 @@ impl Ids {
             removed_here: BTreeMap::new(),
         };
         ids.add(&all)?;
+        ids.check_stems(project.tracks.iter().flat_map(|track| &track.song))?;
         Ok(ids)
     }
 
@@ -2610,6 +2662,28 @@ impl Ids {
         Ok(())
     }
 
+    /// 株が、曲の上のクリップに配ったことのある ID か。もう消えていてもよい (履歴から落ちたぶんは、番号の範囲だけを見る)。
+    fn check_stems<'a>(
+        &self,
+        placements: impl IntoIterator<Item = &'a Placement>,
+    ) -> Result<(), String> {
+        for stem in placements.into_iter().filter_map(|own| own.stem) {
+            let known = self.known.get(&stem.raw());
+            let other = known.filter(|(kind, _)| *kind != Kind::Placed);
+            if stem.raw() >= self.next_id {
+                return Err(format!(
+                    "a placement was split from {stem}, which is not in use yet"
+                ));
+            }
+            if let Some((kind, _)) = other {
+                return Err(format!(
+                    "a placement was split from {stem}, but that is a {kind}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn remove(&mut self, removed: &[(u64, Named)]) {
         for (id, _) in removed {
             if let Some(named) = self.alive.remove(id) {
@@ -2625,10 +2699,15 @@ impl Ids {
             found.map(|track| track.id.raw())
         };
         let host_id = |host: Host<usize>| host.track().and_then(track_id);
-        let clip_id = |track: usize, scene: usize| {
+        let clip_id = |track: usize, at: ClipAt| {
             let track = track.checked_sub(1).and_then(|i| project.tracks.get(i))?;
-            let slot = scene.checked_sub(1).and_then(|i| track.clips.get(i))?;
-            slot.as_ref().map(|clip| clip.id.raw())
+            match at {
+                ClipAt::Scene(scene) => {
+                    let slot = scene.checked_sub(1).and_then(|i| track.clips.get(i))?;
+                    slot.as_ref().map(|clip| clip.id.raw())
+                }
+                ClipAt::Clip(clip) => Some(clip.raw()),
+            }
         };
         let (mut removed, mut added) = (Vec::new(), Vec::new());
         match change {
@@ -2706,28 +2785,40 @@ impl Ids {
             } => {
                 if let Some(track) = track_id(*track) {
                     if let Some(clip) = before {
-                        clip_ids(clip, track, &mut removed);
+                        clip_ids(clip, Kind::Clip, track, &mut removed);
                     }
                     if let Some(clip) = after {
-                        clip_ids(clip, track, &mut added);
+                        clip_ids(clip, Kind::Clip, track, &mut added);
                     }
                 }
             }
+            Change::Song {
+                track_id,
+                removed: gone,
+                added: new,
+            } => {
+                let track = track_id.raw();
+                for own in gone {
+                    clip_ids(&own.clip, Kind::Placed, track, &mut removed);
+                }
+                for own in new {
+                    clip_ids(&own.clip, Kind::Placed, track, &mut added);
+                }
+            }
             Change::NoteAdded {
-                track,
-                scene,
-                value,
-                ..
-            } => added.push((value.id.raw(), (Kind::Note, clip_id(*track, *scene)))),
+                track, at, value, ..
+            } => added.push((value.id.raw(), (Kind::Note, clip_id(*track, *at)))),
             Change::NoteRemoved {
-                track,
-                scene,
-                value,
-                ..
-            } => removed.push((value.id.raw(), (Kind::Note, clip_id(*track, *scene)))),
+                track, at, value, ..
+            } => removed.push((value.id.raw(), (Kind::Note, clip_id(*track, *at)))),
         }
         self.remove(&removed);
-        self.add(&added)
+        self.add(&added)?;
+        match change {
+            Change::Song { added, .. } => self.check_stems(added),
+            Change::TrackAdded { value, .. } => self.check_stems(&value.song),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -2923,7 +3014,7 @@ mod tests {
         );
         let length = |scene: usize, before: f64, after: f64| Change::ClipLength {
             track: 1,
-            scene,
+            at: ClipAt::Scene(scene),
             before,
             after,
         };

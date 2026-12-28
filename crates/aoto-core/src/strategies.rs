@@ -8,12 +8,13 @@ use proptest::prelude::*;
 
 use crate::ids::Raw;
 use crate::{
-    AssetId, AssetRef, AssetSource, Automation, ChainPart, ClipId, ClipParam, ClipRef, Command,
-    DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
-    FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode, LaunchQuantize, LfoId,
-    LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
-    MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue, PointShape, Range, Ref, ResumeScope,
-    SceneId, SceneRef, SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ClipId, ClipParam, ClipRef,
+    Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget,
+    EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
+    LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef,
+    MappingId, MappingRef, MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue, PlacementRef,
+    PointShape, Range, Ref, ResumeScope, SceneId, SceneRef, SongPosition, TrackId, TrackRef,
+    WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -271,6 +272,67 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => envelopes().boxed(),
         2 => warping().boxed(),
         2 => lfos().boxed(),
+        2 => arrangement().boxed(),
+    ]
+}
+
+/// 曲の配置を置く・消す・動かす・縮める・分ける編集。よく重なるように、狭い範囲から選ぶ。1/16 拍の格子に乗らない位置と、1 tick だけ
+/// 違う位置、下限より短い長さ、役割の合わないトラック、ないものも出る。
+pub fn arrangement() -> impl Strategy<Value = Command> {
+    // [`routing`] と同じわけで、ヒープに置く。
+    let on = || prop_oneof![6 => (1usize..4).prop_map(Ref::Position), 1 => track()].boxed();
+    let at = || {
+        prop_oneof![
+            6 => (1usize..4).prop_map(|scene| ClipRef::Scene(Ref::Position(scene))),
+            1 => clip(),
+        ]
+        .boxed()
+    };
+    let which = || {
+        prop_oneof![
+            6 => (0usize..6).prop_map(PlacementRef::Position),
+            1 => IDS.prop_map(|raw| PlacementRef::Clip { clip: ClipId::from_raw(raw) }),
+        ]
+        .boxed()
+    };
+    let beat = || {
+        prop_oneof![
+            6 => (0u8..48).prop_map(|step| SongPosition::Beats(f64::from(step) / 4.0)),
+            3 => (0u32..24, 0u64..3).prop_map(|(step, ticks)| {
+                let near = Beats::from_ticks(Beats::whole(step).ticks() / 2 + ticks);
+                SongPosition::Beats(near.to_f64())
+            }),
+            2 => (0.0f64..12.0).prop_map(SongPosition::Beats),
+            1 => position(),
+        ]
+        .boxed()
+    };
+    let length = prop_oneof![
+        3 => Just(None),
+        5 => (0u8..32).prop_map(|step| Some(f64::from(step) / 4.0)),
+        2 => (-0.1f64..3.0).prop_map(Some),
+    ];
+    let add = (on(), at(), beat(), length).prop_map(|(track, scene, start, length)| {
+        Command::ArrangeAdd {
+            track,
+            scene,
+            start,
+            length,
+        }
+    });
+    let to = prop::option::weighted(0.4, on());
+    prop_oneof![
+        6 => add.boxed(),
+        1 => (on(), which())
+            .prop_map(|(track, placement)| Command::ArrangeRemove { track, placement }),
+        4 => (on(), which(), beat(), to).prop_map(|(track, placement, start, to_track)| {
+            Command::ArrangeMove { track, placement, start, to_track }
+        }),
+        4 => (on(), which(), beat(), beat()).prop_map(|(track, placement, start, end)| {
+            Command::ArrangeTrim { track, placement, start, end }
+        }),
+        4 => (on(), which(), beat())
+            .prop_map(|(track, placement, at)| Command::ArrangeSplit { track, placement, at }),
     ]
 }
 
@@ -883,6 +945,19 @@ pub const fn needs_lfos(command: &Command) -> bool {
             | Command::LfoSetSeed { .. }
             | Command::LfoSetDepth { .. }
             | Command::LfoClearTarget { .. }
+    )
+}
+
+/// 曲 (ファイルの版 26 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_the_song(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::ArrangeAdd { .. }
+            | Command::ArrangeRemove { .. }
+            | Command::ArrangeMove { .. }
+            | Command::ArrangeTrim { .. }
+            | Command::ArrangeSplit { .. }
     )
 }
 

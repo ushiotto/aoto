@@ -81,6 +81,55 @@ fn a_clip_is_counted_and_only_the_open_one_is_handed_over() {
     );
 }
 
+/// 曲の上のクリップも、要約になる: 位置と、クリップの要約だけ (株は渡さない)。開いていれば、中身が付く。
+#[test]
+fn a_clip_in_the_song_is_summed_up_like_one_in_a_slot() {
+    let mut session = sample();
+    assert!(shown(session.project(), None)["tracks"][0]
+        .get("song")
+        .is_none());
+    run(
+        &mut session,
+        json!({ "type": "arrange_add", "track": 1, "scene": 1, "start": 4.0, "length": 9.0 }),
+    );
+    run(
+        &mut session,
+        json!({ "type": "arrange_split", "track": 1, "placement": 1, "at": 7.0 }),
+    );
+    let project = session.project();
+    let closed = shown(project, None);
+    let song = &closed["tracks"][0]["song"];
+    assert_eq!(song.as_array().expect("song").len(), 2);
+    let mut expected = closed["tracks"][0]["clips"][0].clone();
+    let own = &project.tracks[0].song[1].clip;
+    expected["id"] = json!(own.id);
+    expected["launch"] = song[1]["clip"]["launch"].clone();
+    assert_eq!(
+        song[1],
+        json!({ "start": 7.0, "end": 13.0, "offset": 3.0, "clip": expected })
+    );
+    let open = shown(project, Some(own.id));
+    assert_eq!(open["open"], serde_json::to_value(own).expect("json"));
+    assert_eq!(open["tracks"], closed["tracks"]);
+}
+
+/// 配置を 2,000 個並べても、画面に渡す要約は 1 MiB より小さい。
+#[test]
+fn the_summary_of_a_long_song_stays_small() {
+    let mut session = Session::demo();
+    let adds: Vec<Command> = (0..2_000)
+        .map(|index| {
+            serde_json::from_value(json!({
+                "type": "arrange_add", "track": 1, "scene": 1, "start": index * 4, "length": 4.0,
+            }))
+            .expect("command")
+        })
+        .collect();
+    session.transact(&adds, None, None).expect("a long song");
+    assert_eq!(session.project().placements(), 2_000);
+    assert!(shown(session.project(), None).to_string().len() < 1024 * 1024);
+}
+
 /// もう無いクリップを開いていれば、中身は付かない (画面が、消えたクリップを描き続けない)。
 #[test]
 fn a_clip_that_is_gone_has_no_content() {
