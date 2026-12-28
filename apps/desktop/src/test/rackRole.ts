@@ -21,6 +21,26 @@ function mixed(chain: RackChain, command: RackCommand): RackChain {
   return command.type === "rack_chain_set_mute" ? { ...chain, muted: command.muted } : chain;
 }
 
+/** 動かした・足したデバイス `device` を、ラックの表に入れる: 名指ししたチェーンの、いまの並び `devices` のとおりの場所へ。 */
+export function placedIn(
+  racks: readonly Rack[],
+  devices: readonly Device[],
+  device: number,
+  into: Extract<Command, { type: "device_move" }>["chain"],
+): Rack[] {
+  if (into === undefined) return [...racks];
+  const aimed = into === "none" ? null : idOf(into.chain);
+  const order = devices.map(({ id }) => id);
+  return racks.map((rack) => ({
+    ...rack,
+    chains: rack.chains.map((chain) => {
+      const without = chain.devices.filter((id) => id !== device);
+      const own = chain.id === aimed ? [...without, device] : without;
+      return { ...chain, devices: own.toSorted((a, b) => order.indexOf(a) - order.indexOf(b)) };
+    }),
+  }));
+}
+
 export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
   const { devices, racks = [] } = own;
   if (command.type === "rack_group") {

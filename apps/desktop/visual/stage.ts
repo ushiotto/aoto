@@ -111,3 +111,19 @@ declare global {
     aotoHoldRead?: () => Promise<void>;
   }
 }
+
+/** 掴んで、離さずにおくデバイスと、その上に重ねるチェーンの行。どちらも、トラックの名前を除いた読み上げの名前。 */
+export interface HeldDevice {
+  device: string;
+  over: string;
+}
+
+/** チェーンの欄を開いて、撮る前に整えること。 */
+export interface Arranged {
+  /** ラックは、どれもたたむ。 */
+  folded?: true;
+  /** そのあと、押すボタン。 */
+  press?: string;
+  /** そのあと、掴んだままにするデバイス。 */
+  holds?: HeldDevice;
+}

@@ -79,6 +79,8 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
 }
 
 export const PANEL = "section.chain";
+/** ラックの境を越えるキー。ラックのある台本で調べる (visual/mapRacks.ts)。 */
+export const CROSS = "⇧⌘↑ / ⇧⌘↓";
 
 /** 欄を開き、`index` 番めのデバイスのつまみを出す。 */
 async function openDevice(page: Page, state: Script, index: number) {
@@ -185,11 +187,13 @@ const keySurvey = (state: Script): Survey => ({
   size: SLICE,
   items: async (page) => {
     await openDevice(page, state, 1);
-    return keyRows("chain").map(({ act, ...row }) => async () => {
-      await takeReceived(page);
-      await act(page);
-      return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
-    });
+    return keyRows("chain")
+      .filter(({ name }) => name !== CROSS)
+      .map(({ act, ...row }) => async () => {
+        await takeReceived(page);
+        await act(page);
+        return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
+      });
   },
 });
 

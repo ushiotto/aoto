@@ -9,7 +9,7 @@ import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
-import type { AudioStep, Script } from "./stage";
+import type { Arranged, AudioStep, Script } from "./stage";
 
 export interface Shot {
   /** 画像の名前 (visual/baseline/<窓の大きさ>/<名前>.png)。 */
@@ -26,8 +26,8 @@ export interface Shot {
   clicks?: string[];
   /** `clicks` のあとに押す、画面だけの欄を開くボタン。何も送らない。 */
   last?: string;
-  /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出す (`folded` なら、ラックはたたむ。そのあと `press` のボタンを押す)。何も送らない。 */
-  chain?: { track: string; device: string; folded?: true; press?: string };
+  /** そのあと、このトラックのデバイスチェーンの欄を開き、このデバイス (`<番号> <種類>`) のつまみを出し、{@link Arranged} のとおりに整える。何も送らない。 */
+  chain?: { track: string; device: string } & Arranged;
   /** そのあと、欄の中の、画面だけのボタンを押す。何も送らない。 */
   maps?: string;
   /** そのあと、開いているクリップのエンベロープの欄を開く。`target` は先の名前、`point` は選ぶ点 (1 始まり)。何も送らない。 */

@@ -34,7 +34,7 @@ import {
   members,
   sameSend,
 } from "./premiseParts";
-import { holdsRack, isRack, type RackCommand } from "./premiseRacks";
+import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
@@ -160,6 +160,7 @@ export const checkedRequest = (
   commands.every((command) => {
     const between = { seen: seen.project, now: base.project };
     if (isRack(command)) return holdsRack(command, between);
+    if (!laneThere(command, base.project)) return false;
     return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })
     ? commandsRequest(commands, believedOf(base), gesture)

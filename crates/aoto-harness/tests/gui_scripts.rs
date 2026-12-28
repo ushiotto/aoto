@@ -11,12 +11,12 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceKind,
-    Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument, LaunchQuantize,
-    LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId,
-    ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot,
-    ScaleType, Session, SlotPhase, SlotState, TrackRef, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
-    MAX_RETURNS, MAX_TRACKS,
+    driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceId,
+    DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
+    LaunchQuantize, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override,
+    ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot,
+    ScaleType, Session, SlotPhase, SlotState, Track, TrackRef, MAX_DEVICES_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -492,6 +492,18 @@ fn chain_racks() -> Vec<Command> {
         false,
     ));
     commands.extend(racked(track, 2, (6, 7), 1));
+    commands
+}
+
+/// [`chain_racks`] のうしろに、ほかのトラックを鍵にしたコンプレッサー (ラックに入れられない)。
+fn chain_racks_refusing() -> Vec<Command> {
+    let mut commands = chain_racks();
+    commands.push(insert(1, 8, DeviceKind::Compressor));
+    commands.push(Command::DeviceSetKey {
+        track: Host::Track(1.into()),
+        device: 8.into(),
+        source: Some(2.into()),
+    });
     commands
 }
 
@@ -1076,6 +1088,7 @@ fn scripts() -> Vec<Script> {
             .steps(vec![click_scene(3)]),
         script("chain_full", Session::demo()).setup(chain_full()),
         script("chain_racks", Session::demo()).setup(chain_racks()),
+        script("chain_racks_refusing", Session::demo()).setup(chain_racks_refusing()),
         script("chain_racks_full", Session::demo()).setup(chain_racks_full()),
         script("chain_racks_master", Session::demo()).setup(chain_racks_master()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
@@ -1418,7 +1431,8 @@ fn driven_cases() -> String {
     )
 }
 
-/// ラックのあるチェーンごとに、デバイス (1 番めから) を、行き先のチェーンを書かずに動かせる位置。画面のドラッグとキーが送ってよいものと、
+/// ラックのあるチェーンごとに、デバイス (1 番めから) を動かせる位置。行き先のチェーンを書かないもの (`accepted`) と、いまいるのとは
+/// 違うチェーン (か、ラックの外) を名指しするもの (`across`)。画面のドラッグとキーが送ってよいものと、
 /// `src/logic/rackPlaces.test.ts` が突き合わせる。
 fn rack_places() -> String {
     let track = Host::Track(1.into());
@@ -1432,7 +1446,7 @@ fn rack_places() -> String {
     ];
     plain.extend([8, 9, 10].map(|position| insert(1, position, DeviceKind::Gain)));
     // (はじめ, 終わり, チェーンの数)。前から順に。
-    let shapes: [&[(usize, usize, usize)]; 7] = [
+    let shapes: [&[(usize, usize, usize)]; 9] = [
         &[],
         &[(4, 6, 2)],
         &[(4, 4, 1), (5, 7, 3)],
@@ -1440,10 +1454,15 @@ fn rack_places() -> String {
         &[(5, 6, 4), (8, 10, 2)],
         &[(9, 10, 1)],
         &[(4, 10, 3)],
+        // 1 つだけの中身が、ほかのチェーンへ移ると、ラックは一度、空になる。
+        &[(6, 6, 3)],
+        // 最後のものだけは、いちばんうしろに、ほかのトラックを鍵にしたコンプレッサーを足す。
+        &[(4, 6, 2), (7, 7, 1)],
     ];
     let rows: Vec<String> = shapes
         .iter()
-        .map(|racks| {
+        .enumerate()
+        .map(|(row, racks)| {
             let mut session = Session::default();
             let grouped = (1..).zip(*racks);
             let grouped = grouped.flat_map(|(rack, (first, last, chains))| {
@@ -1452,8 +1471,25 @@ fn rack_places() -> String {
             for command in plain.iter().cloned().chain(grouped) {
                 session.dispatch(&command).expect("command");
             }
+            if row + 1 == shapes.len() {
+                let device = 11;
+                for command in [
+                    Command::TrackAdd {
+                        name: "B".to_owned(),
+                    },
+                    insert(1, device, DeviceKind::Compressor),
+                    Command::DeviceSetKey {
+                        track,
+                        device: device.into(),
+                        source: Some(2.into()),
+                    },
+                ] {
+                    session.dispatch(&command).expect("command");
+                }
+            }
             let own = &session.project().tracks[0];
             let count = own.devices.len();
+            let across = places_across(&session, own);
             let accepted: Vec<Vec<usize>> = (1..=count)
                 .map(|device| {
                     let takes = |position: &usize| {
@@ -1470,16 +1506,63 @@ fn rack_places() -> String {
                 .collect();
             format!(
                 "  {},\n",
-                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted })
+                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted, "across": across })
             )
         })
         .collect();
     format!(
-        "{GENERATED}\nimport type {{ Device, Rack }} from \"../../src/types\";\n\n\
+        "{GENERATED}\nimport type {{ Device, Rack, RackChainId }} from \"../../src/types\";\n\n\
          export const RACK_PLACES: readonly {{\n  devices: Device[];\n  racks: Rack[];\n  \
-         /** デバイスごとの、動かせる位置 (1 始まり。いまの位置は除く)。 */\n  accepted: readonly (readonly number[])[];\n}}[] = [\n{}];\n",
+         /** デバイスごとの、動かせる位置 (1 始まり。いまの位置は除く)。 */\n  accepted: readonly (readonly number[])[];\n  \
+         /** デバイスごとの、いまとは違う行き先 (ラックの外なら null) と、そこで動かせる位置。1 つもない行き先は、載せない。 */\n  \
+         across: readonly (readonly {{ chain: RackChainId | null; places: readonly number[] }}[])[];\n}}[] = [\n{}];\n",
         rows.concat()
     )
+}
+
+/// 1 つめのトラック `own` のデバイスごとに、いまとは違う行き先と、そこで受け付ける位置。
+fn places_across(session: &Session, own: &Track) -> Vec<Vec<Value>> {
+    let count = own.devices.len();
+    let chains = own
+        .racks
+        .iter()
+        .flat_map(|rack| rack.chains.iter().map(move |chain| (rack.id, chain)));
+    let lanes: Vec<_> = chains
+        .map(|(rack, chain)| {
+            let into = ChainPlace::Within {
+                rack: rack.into(),
+                chain: chain.id.into(),
+            };
+            (Some(chain.id), chain.devices.clone(), into)
+        })
+        .collect();
+    let racked: Vec<DeviceId> = lanes.iter().flat_map(|(_, own, _)| own.clone()).collect();
+    let free = own.devices.iter().map(|device| device.id);
+    let free: Vec<DeviceId> = free.filter(|id| !racked.contains(id)).collect();
+    let outside = ChainPlace::OUTSIDE;
+    let lanes: Vec<_> = lanes.into_iter().chain([(None, free, outside)]).collect();
+    own.devices
+        .iter()
+        .map(|device| {
+            let others = lanes.iter().filter(|(_, own, _)| !own.contains(&device.id));
+            let places = others.map(|(chain, _, into)| {
+                let takes = |position: &usize| {
+                    let command = Command::DeviceMove {
+                        track: Host::Track(1.into()),
+                        device: device.id.into(),
+                        position: *position,
+                        chain: Some(*into),
+                    };
+                    session.clone().dispatch(&command).is_ok()
+                };
+                (chain, (0..=count + 1).filter(takes).collect::<Vec<usize>>())
+            });
+            places
+                .filter(|(_, places)| !places.is_empty())
+                .map(|(chain, places)| json!({ "chain": chain, "places": places }))
+                .collect()
+        })
+        .collect()
 }
 
 /// すべての台本を名前で引けるようにする `index.ts`。

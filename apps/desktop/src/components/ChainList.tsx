@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
-import { useChainDrag } from "../hooks/useChainDrag";
+import { useChainList } from "../hooks/useChainList";
 import type { MeterFeed } from "../hooks/useMeters";
-import { useRemoval } from "../hooks/useRemoval";
+import { landsAt } from "../logic/chainDrag";
 import { nameOf } from "../logic/devices";
 import { linesOf } from "../logic/racks";
 import type { Device, DeviceId } from "../types";
@@ -22,8 +22,7 @@ interface Props extends Pick<ComponentProps<typeof DeviceCard>, Shared> {
 /** チェーンに並ぶデバイスとラック。並べ替えのドラッグと、消す前の確認は、この一覧に 1 つずつ。 */
 export function ChainList({ view, host, opened, audio, meters, assets, run, grasp, open, presets }: Props) {
   const { devices } = host;
-  const dragging = useChainDrag(host, run);
-  const removal = useRemoval(host, run);
+  const { removal, guest, welcome, following, dragging } = useChainList(host, run);
   const { drag } = dragging;
   const card = (device: Device) => (
     <DeviceCard
@@ -49,7 +48,7 @@ export function ChainList({ view, host, opened, audio, meters, assets, run, gras
     />
   );
   return (
-    <ol ref={removal.list} className={`chain-list${drag?.home === null && drag.before === null ? " drop-last" : ""}`}>
+    <ol ref={removal.list} className={`chain-list${landsAt(drag, null, null) ? " drop-last" : ""}`} {...following}>
       {linesOf(host).map((line) =>
         line.rack === null ? (
           card(line.device)
@@ -60,6 +59,11 @@ export function ChainList({ view, host, opened, audio, meters, assets, run, gras
             line={line}
             opened={opened?.id}
             drag={drag}
+            guest={guest}
+            onAdded={(id) => {
+              open(id);
+              welcome(id);
+            }}
             run={run}
             grasp={grasp}
             land={removal.land}

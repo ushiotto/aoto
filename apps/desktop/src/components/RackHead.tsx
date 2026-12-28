@@ -10,10 +10,12 @@ interface Props {
   host: ChainHost;
   line: RackLine;
   work: RackWork;
+  /** ドラッグしているデバイスを、入れられない・外へ出せないわけ。なければ null。 */
+  refusal: string | null;
 }
 
-/** ラックの見出し: 番号、チェーンを足す、ほどく、消す (その場で確かめる)。 */
-export function RackHead({ host, line, work }: Props) {
+/** ラックの見出し: 番号、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
+export function RackHead({ host, line, work, refusal }: Props) {
   const { rack, number } = line;
   if (work.askingRack)
     return (
@@ -23,6 +25,13 @@ export function RackHead({ host, line, work }: Props) {
         onConfirm={work.confirmRack}
         onCancel={work.dismiss}
       />
+    );
+  if (refusal !== null)
+    return (
+      <div className="rack-head refusing">
+        <strong>Rack {number}</strong>
+        <output>{refusal}</output>
+      </div>
     );
   const name = `${host.name} ラック ${number}`;
   return (

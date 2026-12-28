@@ -59,6 +59,7 @@
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move` |
+| フォーカスのあるデバイスを、ラックのチェーンへ入れる・次のチェーンへ移す・外へ出す | ⇧⌘↑ / ⇧⌘↓ | デバイスチェーン | `aoto --live device-move` |
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
 | やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる | Esc | どこでも・ダイアログ | — |
@@ -161,10 +162,10 @@
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
-| デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ | `aoto --live device-move` |
+| デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ (ラックの境を越えるなら ⇧⌘↑ / ⇧⌘↓) | `aoto --live device-move` |
 | デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |
 | デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-bypass` |
-| デバイスをチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
+| デバイスをチェーンか、ラックの開いているチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
 | コンプレッサーの鍵 (大きさを測る音) を選ぶ | — | コンプレッサーを開き、「鍵」へ Tab で移り、矢印で選ぶ | `aoto --live device-set-key` |
 | 起動が待つ境界と、シーンの空きスロットの扱いを選ぶ | — | 帯の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live launch-set-quantize / aoto --live launch-set-empty-slots` |
 | クリップごとの境界と、鳴っているときの起動の動きを選ぶ | — | ピアノロールの選択欄へ Tab で移り、矢印で選ぶ | `aoto --live clip-set-launch-quantize / aoto --live clip-set-launch-mode` |

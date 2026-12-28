@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived, grippable, arrangeRacks } from "./app";
+import { DOCUMENT, holdStill, open, showLane, showMarker, takeReceived, grippable, arrangeRacks } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -177,8 +177,7 @@ for (const shot of SHOTS) {
       await expect(page.locator(".clip.lifted, .sound-row.carrying")).toHaveCount(1);
       await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
-    } else if (shot.drags === undefined) await page.mouse.move(0, 0);
-    else await dragMarker(page, shot.drags);
+    } else await holdStill(page, shot.drags, shot.chain?.holds);
 
     const image = `${shot.name}.png`;
     await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });

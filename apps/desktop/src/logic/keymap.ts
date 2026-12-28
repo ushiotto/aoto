@@ -7,7 +7,7 @@
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { deleteNote, moveSelection, nudgeNote } from "./keyActions";
-import { KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
+import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { PART_KEYS } from "./keymapParts";
@@ -130,6 +130,14 @@ const TABLE = [
     areas: ["chain"],
     repeat: true,
     produces: { kind: "actions", commands: ["device_move"], build: nudgeDevice },
+  },
+  {
+    id: "device_cross",
+    label: "フォーカスのあるデバイスを、ラックのチェーンへ入れる・次のチェーンへ移す・外へ出す",
+    chords: [shiftCmd("ArrowUp"), shiftCmd("ArrowDown")],
+    areas: ["chain"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["device_move"], build: crossBorder },
   },
   {
     id: "preferences",

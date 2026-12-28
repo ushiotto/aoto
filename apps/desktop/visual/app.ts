@@ -4,7 +4,7 @@ import { expect, type Page, type Locator } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { DocumentScript, Script, Stage } from "./stage";
+import type { Arranged, DocumentScript, HeldDevice, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -134,7 +134,7 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     : page.getByRole("option", { name: from.sound });
 
 /** デバイスチェーンの欄の、開いているラックのチェーンをすべてたたみ (`folded`)、`press` のボタンを押す。 */
-export async function arrangeRacks(panel: Locator, { folded, press }: { folded?: true; press?: string }) {
+export async function arrangeRacks(panel: Locator, { folded, press }: Arranged) {
   if (folded) {
     const unfolded = panel.locator(".rack-chain[aria-expanded=true]");
     await unfolded.evaluateAll((rows) => {
@@ -143,4 +143,21 @@ export async function arrangeRacks(panel: Locator, { folded, press }: { folded?:
     await expect(unfolded).toHaveCount(0);
   }
   if (press !== undefined) await panel.getByRole("button", { name: press, exact: true }).click();
+}
+
+/** 撮る前の、ポインターの置き場所: マーカーかデバイスを掴んだままにするか、何の上にもない隅。 */
+export async function holdStill(page: Page, marker?: Parameters<typeof dragMarker>[1], held?: HeldDevice) {
+  if (marker !== undefined) await dragMarker(page, marker);
+  else if (held === undefined) await page.mouse.move(0, 0);
+  else await holdDevice(page, held);
+}
+
+async function holdDevice(page: Page, held: HeldDevice) {
+  const panel = page.locator("section.chain");
+  await takeReceived(page);
+  await panel.getByRole("button", { name: `${held.device} を並べ替える`, exact: true }).hover();
+  await page.mouse.down();
+  await panel.getByRole("button", { name: held.over, exact: true }).hover({ force: true });
+  await expect(panel.locator(".device.dragging")).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
 }
