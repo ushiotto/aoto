@@ -15,4 +15,12 @@ export const WHOLE_STEPS = {
   arrange_duplicate: "once",
   arrange_offset: "once",
   arrange_scene: "once",
+  // いくつものノートをまとめて。画面はまだ送らない (src/cliOnly.ts)。
+  notes_move: "once",
+  notes_stretch: "once",
+  notes_velocity: "once",
+  notes_remove: "once",
+  notes_copy: "once",
+  notes_add: "once",
+  notes_quantize: "once",
 } as const;
