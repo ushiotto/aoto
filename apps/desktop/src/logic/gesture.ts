@@ -146,7 +146,6 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   notes_move: "steps",
   note_set_length: "once",
   note_set_velocity: "once",
-  notes_clear: "once",
   ...WHOLE_STEPS,
   undo: "once",
   redo: "once",
