@@ -44,8 +44,8 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
-  // 曲の配置は、まだ画面から送らない (src/cliOnly.ts)。
-  if ("placement" in command) return true;
+  // 曲の配置と、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
+  if ("placement" in command || "notes" in command) return true;
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":

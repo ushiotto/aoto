@@ -700,12 +700,29 @@ class Unoptimised(unittest.TestCase):
         watch, rest = re.findall(r"default-filter = '''\n(.*?)\n'''", config, re.S)
         self.assertEqual(rest, f"not (\n{watch}\n)", "profile.fast は、profile.watch の残り全部にしてください。")
         self.assertIn(self.UNIT, watch, f"profile.watch に {self.UNIT} が要ります (見張る単体テスト)。{self.WHY}")
+        self.assertIn(self.STACK, watch, "profile.watch に、スタックを決めて動かすテストが要ります。最適化すると、あふれるのが見えません。")
         binaries, problems = self.watching(ROOT / "crates")
         self.assertFalse(problems, "\n" + "\n".join(problems))
         self.assertEqual(set(re.findall(r"binary_id\(.*?\)", watch)), binaries, f"profile.watch と合いません。{self.WHY}")
 
     # 見張る単体テストは、モジュールの名前で選ぶ。
     UNIT = "test(/(^|::)no_alloc::/)"
+
+    # スタックの大きさを決めて動かすテストは、名前の終わりで選ぶ。
+    STACK = "test(/_in_a_small_stack$/)"
+
+    def test_every_test_with_its_own_stack_is_run_without_optimising(self):
+        found = 0
+        for path in sorted((ROOT / "crates").glob("**/*.rs")):
+            functions = re.split(r"\bfn (?=\w+)", path.read_text(encoding="utf-8"))[1:]
+            for name in (re.match(r"\w+", body)[0] for body in functions if ".stack_size(" in body):
+                found += 1
+                self.assertRegex(
+                    name, r"_in_a_small_stack$",
+                    f"{path.relative_to(ROOT)} の {name} は、スタックの大きさを決めて動かします。名前を _in_a_small_stack で終えてください: "
+                    "最適化しないで動くのは、その名前のテストだけです (.config/nextest.toml)。",
+                )
+        self.assertGreater(found, 1)
 
     def watching(self, crates):
         """見張るテストのバイナリ (`tests/`) と、置き場所か見張り役を直すべきファイル。"""

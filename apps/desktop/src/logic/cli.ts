@@ -4,6 +4,7 @@ import type {
   Expected,
   ImportTarget,
   LfoRate,
+  NewNote,
   OutlinePart,
   Request,
   ResumeScope,
@@ -45,6 +46,9 @@ const scopeWords = (scope: ResumeScope): string[] => [
 /** LFO の速さ: 1 周の拍数か、1 秒に回る数 (`0.5hz`)。 */
 const rateText = (rate: LfoRate): string => ("hz" in rate ? `${rate.hz}hz` : String(rate.beats));
 
+/** 足すノート 1 つ (`60:0:0.5:100`)。 */
+const noteText = ({ pitch, start, length, velocity }: NewNote): string => [pitch, start, length, velocity].join(":");
+
 /** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身、エンベロープの先と点、MIDI の割り当ての出どころ・先)。 */
 function compound(command: Command): Readonly<Record<string, readonly string[]>> {
   if (command.type === "envelope_resume") return { scope: scopeWords(command.scope) };
@@ -53,6 +57,7 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
     if (command.type === "envelope_set") return { target, points: command.points.map((point) => pointText(point)) };
     return command.type === "envelope_set_point" ? { target, point: [pointText(command.point)] } : { target };
   }
+  if (command.type === "notes_add") return { notes: command.notes.map((note) => noteText(note)) };
   if (command.type === "lfo_set_depth" || command.type === "lfo_clear_target")
     return { target: [envelopeText(command.target)] };
   if (command.type === "lfo_add" || command.type === "lfo_set_rate") return { rate: [rateText(command.rate)] };
