@@ -37,6 +37,6 @@ export const StillRoll = (props: Omit<ComponentProps<typeof PianoRoll>, "assets"
 /** 1 本のトラックのスロットだけを描く。クリップを運ぶのは、画面全体のテストで見る。 */
 export function StillSlots(props: Omit<ComponentProps<typeof Slots>, "carrying">) {
   const { view, selected, run } = props;
-  const carrying = useCarrying({ project: view.project, selected, lifted: null, run, lift: nothing });
+  const carrying = useCarrying({ project: view.project, selected, lifted: null, arrival: null, run, lift: nothing });
   return <Slots {...props} carrying={carrying} />;
 }

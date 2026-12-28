@@ -1,4 +1,4 @@
-import { useCarrying } from "../hooks/useCarrying";
+import { useCarrying, type CarryProps } from "../hooks/useCarrying";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
@@ -9,11 +9,8 @@ import type { View } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
 
-interface Props {
+interface Props extends Pick<CarryProps, "selected" | "lifted" | "arrival"> {
   view: View;
-  selected: Slot | null;
-  /** ⌘X か ⌘C で持っているクリップ。 */
-  lifted: Lifted | null;
   meters: MeterFeed;
   fold: StripFold;
   /** 右の欄を開いているトラック (かマスター) と、その面。 */
@@ -29,10 +26,22 @@ interface Props {
  * クリップのドラッグは、トラックをまたぐので、ここが持つ。
  * マス目の中を押したら、フォーカスはここに来る (WebKit は、押したボタンにフォーカスを移さない)。
  */
-export function SessionGrid({ view, selected, lifted, meters, fold, panel, run, select, lift, showChain }: Props) {
+export function SessionGrid({
+  view,
+  selected,
+  lifted,
+  arrival,
+  meters,
+  fold,
+  panel,
+  run,
+  select,
+  lift,
+  showChain,
+}: Props) {
   const { project } = view;
   const routed = isRouted(project.tracks);
-  const carrying = useCarrying({ project, selected, lifted, run, lift });
+  const carrying = useCarrying({ project, arrival, selected, lifted, run, lift });
   return (
     <main className={`session${routed ? " routed" : ""}`} tabIndex={-1} {...keyArea("grid")}>
       <output className="spoken">{carrying.words}</output>

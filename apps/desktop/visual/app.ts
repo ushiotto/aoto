@@ -126,3 +126,9 @@ export async function showLane(page: Page, { target, point = 0 }: { target: stri
   await expect(page.locator(".lane-point.active")).toHaveCount(point > 0 ? 1 : 0);
   expect(await takeReceived(page)).toEqual([]);
 }
+
+/** 運べるもの: スロットのクリップか、一覧の見つけた音。 */
+export const grippable = (page: Page, from: string | { sound: string }) =>
+  typeof from === "string"
+    ? page.getByRole("button", { name: from, exact: true })
+    : page.getByRole("option", { name: from.sound });

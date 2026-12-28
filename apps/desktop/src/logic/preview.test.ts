@@ -75,8 +75,10 @@ test("the panel says what became of the chosen sound", () => {
   expect(hearingOf(heard({ state: "playing" }), KICK, asked)).toEqual({ going: true, said: null });
   expect(hearingOf(ENDED, KICK, asked)).toEqual({ going: false, said: null });
   const loud = heard({ state: "too_loud", peak_db: 40 });
-  expect(hearingOf(loud, KICK, asked).said?.text).toBe("ピーク +40.0 dB。もう 1 度押すと、このまま鳴らします");
-  expect(hearingOf(loud, KICK, null).said?.text).toBe("ピーク +40.0 dB。0 dB を超えるので、手前で止めました");
+  expect(hearingOf(loud, KICK, asked).said?.text).toBe(
+    "0 dB を超えるので止めました。もう 1 度押すと、このまま鳴らします",
+  );
+  expect(hearingOf(loud, KICK, null).said?.text).toBe("0 dB を超えるので止めました");
   expect(hearingOf(loud, { ...KICK, path: "/s/other.wav" }, null).said).toBeNull();
   const refusal = { kind: "sound_changed", message: "changed" } as const;
   expect(hearingOf(heard({ state: "failed", refusal }), KICK, asked).said).toMatchObject({ lost: true });

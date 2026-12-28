@@ -44,8 +44,8 @@ export interface Shot {
   hears?: keyof typeof AUDIO_SCRIPTS;
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
-  /** 最後に、このスロットのクリップを掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
-  carries?: { from: string; to: string };
+  /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
+  carries?: { from: string | { sound: string }; to: string };
   /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
   seen?: Readonly<Record<string, number>>;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */

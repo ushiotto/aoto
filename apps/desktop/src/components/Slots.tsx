@@ -1,7 +1,6 @@
 import { useRef } from "react";
 import type { Carrying } from "../hooks/useCarrying";
 import type { Action } from "../logic/action";
-import { markOf } from "../logic/clipMoves";
 import { hasClips } from "../logic/clips";
 import type { Feed } from "../logic/routing";
 import { creatable, isSelected, slotsOf, type Slot } from "../logic/slots";
@@ -42,7 +41,7 @@ export function Slots({ view, track, scenes, feeds, active, moving, selected, ca
           moving={moving}
           selected={isSelected(selected, track, slot.scene)}
           carrying={carrying}
-          mark={markOf(carrying.carry, track, slot.scene)}
+          mark={carrying.markAt(track, slot.scene)}
           pressed={(detail) => {
             idle.current = creatable(idle.current, slot, active, detail);
           }}
