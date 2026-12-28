@@ -69,6 +69,7 @@ fn load(name: &str, track: HostRef) -> Request {
         position: None,
         replaces: None,
         expected: Expected::NOTHING,
+        chain: None,
     }
 }
 
@@ -161,7 +162,7 @@ proptest! {
                 }
             };
             if kind != DeviceKind::Instrument {
-                dispatch(&mut app, Command::DeviceInsert { track, position, kind });
+                dispatch(&mut app, Command::DeviceInsert { track, position, kind, chain: None });
             }
             for (param, value) in kind.params().iter().zip(values) {
                 // 範囲の外の値は断られる。

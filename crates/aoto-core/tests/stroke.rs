@@ -27,6 +27,7 @@ fn device(kind: DeviceKind, param: ParamId) -> Automated {
             track: aoto_core::Host::Track(1.into()),
             position: 2,
             kind,
+            chain: None,
         },
     ] {
         session.dispatch(&command).expect("command");

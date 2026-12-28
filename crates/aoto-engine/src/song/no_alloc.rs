@@ -24,6 +24,7 @@ fn crossing() -> Session {
         track: track.into(),
         position,
         kind,
+        chain: None,
     };
     run(&mut song, &insert(2, 1, DeviceKind::Arpeggiator));
     run(&mut song, &insert(3, 4, DeviceKind::Delay));

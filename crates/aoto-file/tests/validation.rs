@@ -740,6 +740,7 @@ fn a_device_id_is_never_inserted_again_and_never_changes_its_kind() {
                 track,
                 position: 3,
                 kind,
+                chain: None,
             },
         ];
         session.transact(&batch, None, None).expect("batch");

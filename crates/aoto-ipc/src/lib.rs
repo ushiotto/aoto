@@ -54,9 +54,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Clip, ClipRef, Command, CommandClass, DeviceRef, DroppedEnvelope, FrameSpan,
-    HostRef, Identity, MapTargetRef, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision,
-    Runtime, SceneId, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
+    DroppedEnvelope, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView, RefusedAdd,
+    RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -466,7 +466,8 @@ pub enum Request {
     ///
     /// - チェーンのプリセットは、チェーンを置き換える。音源のあるものは音源のあるトラックに、ないものは音源のないチェーン
     ///   (オーディオトラック・リターン・グループ・マスター) にだけ当てられる。
-    /// - デバイスのプリセットは、`position` に挿す (省くと、そのデバイスを置ける部分の末尾)。`replaces` があれば、そのデバイスと入れ替える。
+    /// - デバイスのプリセットは、`position` に挿す (省くと、そのデバイスを置ける部分の末尾)。`replaces` があれば、そのデバイスと入れ替える
+    ///   (ラックの中のものなら、同じチェーンの同じ場所に入る)。`chain` があれば、そのラックのチェーンに挿す (`position` を省くと、末尾)。
     /// - 音源は、入れ替えずに設定だけを変える (ID も、割り当ても残る)。ほかのデバイスは新しい ID になり、抜けたデバイスへの
     ///   MIDI の割り当ては、`device_remove` と同じく一緒に外れる。
     PresetLoad {
@@ -478,6 +479,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         replaces: Option<DeviceRef>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "ChainPlace::given"
+        )]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        chain: Option<ChainPlace>,
         #[serde(flatten)]
         expected: Expected,
     },

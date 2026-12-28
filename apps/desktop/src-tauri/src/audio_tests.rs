@@ -1434,6 +1434,7 @@ fn plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_on
                 track: track.into(),
                 position: 2,
                 kind: DeviceKind::Delay,
+                chain: None,
             };
             session.dispatch(&insert).expect("a delay");
         }

@@ -423,6 +423,7 @@ fn a_track_that_is_added_or_a_device_that_moves_changes_nothing() {
             track: Host::Track(1.into()),
             position: 2,
             kind: DeviceKind::Saturator,
+            chain: None,
         },
     );
     assert_eq!(shown(&s), [(1, own)]);

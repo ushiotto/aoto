@@ -301,6 +301,7 @@ fn a_step_that_leaves_the_table_behind_is_refused() {
                 track: 1.into(),
                 device: 3.into(),
                 position: 4,
+                chain: None,
             },
             &[0, 1],
         ),
@@ -337,6 +338,7 @@ fn a_step_that_gives_a_key_to_a_device_in_a_rack_is_refused() {
         track: 1.into(),
         position: 6,
         kind: DeviceKind::Compressor,
+        chain: None,
     };
     session.dispatch(&insert).expect("insert");
     let seed = RackSeed::of(0, 4, &[1]);
@@ -430,6 +432,7 @@ fn fullest(racked: usize) -> Session {
                 track: host,
                 position: own + 1 + usize::from(host != Host::Master),
                 kind: DeviceKind::Eq,
+                chain: None,
             });
         }
     }

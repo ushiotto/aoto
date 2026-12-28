@@ -33,6 +33,7 @@ fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Comma
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -280,8 +281,7 @@ fn motion() -> impl Strategy<Value = Command> {
         1 => (0.0f32..36.0).prop_map(|db| set(3, ParamId::LimInputDb, db)),
         1 => (1.0f32..500.0).prop_map(|ms| set(3, ParamId::LimReleaseMs, ms)),
         4 => (1usize..=4, 1usize..=4).prop_map(|(from, to)| Command::DeviceMove {
-            track: MASTER, device: from.into(), position: to,
-        }),
+            track: MASTER, device: from.into(), position: to, chain: None }),
         2 => (1usize..=3, prop::sample::select(&[DeviceKind::Gain, DeviceKind::Saturator, DeviceKind::Limiter][..]))
             .prop_map(|(at, kind)| insert(MASTER, at, kind)),
         1 => (1usize..=4).prop_map(remove),
@@ -301,6 +301,7 @@ fn fitted(session: &Session, command: &Command) -> Option<Command> {
             track: Host::Master,
             device,
             position,
+            ..
         } => *device != last && *position < count,
         Command::DeviceInsert {
             track: Host::Master,
@@ -686,6 +687,7 @@ fn moving_devices_on_the_master_keeps_the_key_of_each() {
             track: MASTER,
             device: 1.into(),
             position: 2,
+            chain: None,
         }],
     );
     let mut player = Player::new();
@@ -757,6 +759,7 @@ fn a_reorder_together_with_other_changes_stays_under_the_ceiling() {
         track: MASTER,
         device: 1.into(),
         position: 2,
+        chain: None,
     };
     let bypass = |bypassed| Command::DeviceSetBypass {
         track: MASTER,
@@ -831,6 +834,7 @@ fn a_reorder_followed_by_removing_everything_ends_at_the_bare_sound() {
         track: MASTER,
         device: 3.into(),
         position: 1,
+        chain: None,
     };
     let moved = edited(&full, &[shift]);
     let bare = edited(&moved, &[remove(1), remove(1), remove(1)]);

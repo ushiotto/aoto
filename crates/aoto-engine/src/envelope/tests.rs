@@ -66,6 +66,7 @@ fn stage() -> Session {
         track: track.into(),
         position,
         kind,
+        chain: None,
     };
     let mut steps = vec![
         Command::TrackAdd { name: "a".into() },
@@ -1048,6 +1049,7 @@ fn delay_the_rest(own: &mut Played) {
         track: 3.into(),
         position: 1,
         kind: DeviceKind::Limiter,
+        chain: None,
     };
     run(&mut own.session, &vec![insert; 14]);
     own.plan = plan(&own.session);
@@ -1076,6 +1078,7 @@ fn a_reading_moves_with_the_sound_before_there_is_a_line() {
         track: track.into(),
         position,
         kind: DeviceKind::Limiter,
+        chain: None,
     };
     // リターンが遅れると、ほかのトラックの出力がそれを待つ。トラック 2 が遅れると、同じリターンへ送るセンドがそれを待つ
     // (トラック 2 には、もうリミッターが 1 つある)。
@@ -1134,6 +1137,7 @@ fn a_device_put_in_while_sounding_reads_the_beat_of_the_sound_that_is_there() {
         track: 1.into(),
         position: 10,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     let to = "device_param/10/gain_db";
     run(&mut own.session, &[insert, set(1, to, "0:-24 1:0")]);
@@ -1300,6 +1304,7 @@ fn a_switch_moved_by_a_line_sounds_like_one_moved_by_hand() {
                     track: 1.into(),
                     position: 2,
                     kind,
+                    chain: None,
                 },
                 by_hand(off),
                 Command::DeviceSetParam {

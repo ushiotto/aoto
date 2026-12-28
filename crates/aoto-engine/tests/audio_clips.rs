@@ -918,6 +918,7 @@ fn the_first_device_of_the_chain_shapes_the_sound() {
             track: TRACK.into(),
             position: 1,
             kind: aoto_core::DeviceKind::Gain,
+            chain: None,
         },
         Command::DeviceSetParam {
             track: TRACK.into(),
@@ -943,6 +944,7 @@ fn the_sound_waits_for_a_slower_track() {
             track: 1.into(),
             position: 2,
             kind: aoto_core::DeviceKind::Limiter,
+            chain: None,
         },
     ]);
     let plan = studio.plan();
@@ -1694,6 +1696,7 @@ fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
                 track: TRACK.into(),
                 position: 1,
                 kind,
+                chain: None,
             },
         ]);
         for (param, value) in values {

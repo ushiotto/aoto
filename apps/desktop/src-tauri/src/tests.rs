@@ -581,6 +581,7 @@ fn the_device_callback_body_never_allocates_while_equalizers_and_saturators_come
                     track,
                     position: 2,
                     kind,
+                    chain: None,
                 },
                 Command::DeviceSetParam {
                     track,

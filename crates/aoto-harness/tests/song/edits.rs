@@ -582,6 +582,7 @@ fn a_wrap_plays_nothing_from_before_the_head_of_the_loop() {
                     track: 1.into(),
                     position,
                     kind,
+                    chain: None,
                 }],
             );
             let set = |param, value| Command::DeviceSetParam {

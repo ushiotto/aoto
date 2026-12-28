@@ -16,6 +16,8 @@ export const PRESETS: Request[] = [
   { op: "preset_list" },
   { op: "preset_load", name: "factory:Wide Room", track: { id: 90 }, position: 2, ...SEEN },
   { op: "preset_load", name: "Bass", track: 1, replaces: 3 },
+  { op: "preset_load", name: "Bass", track: 1, chain: { rack: 1, chain: { id: 31 } } },
+  { op: "preset_load", name: "Bass", track: 1, position: 2, chain: "none" },
   { op: "preset_rename", from: "Bass", seen: "0123456789abcdef0123456789abcdef", to: "低音 1", ...SEEN },
   { op: "preset_delete", name: "A  B", seen: "0123456789abcdef0123456789abcdef", ...SEEN },
   { op: "library_set", folder: "/Volumes/Sound disk/aoto", ...SEEN },

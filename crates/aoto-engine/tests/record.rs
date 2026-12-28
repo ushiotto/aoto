@@ -543,6 +543,7 @@ fn an_edge_carries_the_latency_of_the_devices() {
             track: 1.into(),
             position: 2,
             kind: aoto_core::DeviceKind::Limiter,
+            chain: None,
         },
     ];
     let mut session = Session::default();
@@ -779,6 +780,7 @@ fn a_take_is_closed_with_the_latency_it_was_opened_with() {
         track: 1.into(),
         position: 2,
         kind: aoto_core::DeviceKind::Limiter,
+        chain: None,
     };
     let mut session = Session::default();
     let plan = |session: &Session| {

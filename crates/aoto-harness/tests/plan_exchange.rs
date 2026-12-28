@@ -270,6 +270,7 @@ fn plans_with_racks_cross_the_threads_while_they_sound() {
         track,
         position,
         kind,
+        chain: None,
     };
     let mut session = Session::demo();
     for command in [

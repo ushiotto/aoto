@@ -12,8 +12,8 @@ use std::time::Duration;
 use aoto_app::{LibraryHome, SoundHome, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{
-    AssetRef, Catalog, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch, MapTargetRef,
-    MixParam, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch,
+    MapTargetRef, MixParam, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
 use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
 use aoto_ipc::{
@@ -206,6 +206,9 @@ enum PresetAction {
         /// デバイスのプリセットと入れ替えるデバイス (番号か id:<n>)
         #[arg(long, value_name = "DEVICE")]
         replaces: Option<DeviceRef>,
+        /// デバイスのプリセットを挿す、ラックのチェーン (`1.2`、`id:30.id:31`)。--position を省くと、そのチェーンの末尾。`none` は、ラックの外
+        #[arg(long, value_name = "RACK.CHAIN")]
+        chain: Option<ChainPlace>,
     },
     /// プリセットの名前を変える。先に preset-list で見て、その "seen" を --seen に書く: 名前の指すものが、そのあとで替わっていれば
     /// (ほかのプログラムが書き換えた、ライブラリのフォルダが替わった)、断る
@@ -1115,11 +1118,13 @@ impl PresetAction {
                 track,
                 position,
                 replaces,
+                chain,
             } => Request::PresetLoad {
                 name: name.clone(),
                 track: *track,
                 position: *position,
                 replaces: *replaces,
+                chain: *chain,
                 expected,
             },
             Self::PresetRename { from, seen, to } => Request::PresetRename {
@@ -2078,6 +2083,7 @@ mod tests {
                         _ => 3,
                     },
                     kind,
+                    chain: None,
                 };
                 session.dispatch(&insert).expect("insert");
             }

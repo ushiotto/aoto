@@ -693,6 +693,7 @@ fn latency_compensation_delays_what_is_played_like_the_clips() {
             track: 2.into(),
             position: 2,
             kind: DeviceKind::Saturator,
+            chain: None,
         }],
     );
     let played = fresh(&still, &[(0, on(45)), (12_000, off(45))], 14_000);
@@ -713,6 +714,7 @@ fn a_track_removed_while_its_effects_ring_leaves_nothing() {
             track: 1.into(),
             position: 2,
             kind,
+            chain: None,
         };
         run(&mut session, &[insert]);
         let mut engine = Engine::new(RATE);
@@ -1126,6 +1128,7 @@ fn launching_a_clip_under_a_held_key_does_not_make_its_sound_jump() {
                 track: 1.into(),
                 position: 6,
                 kind: first.descriptor().device,
+                chain: None,
             },
             Command::SceneAdd {
                 name: "x".to_owned(),

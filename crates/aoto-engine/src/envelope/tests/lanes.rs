@@ -29,6 +29,7 @@ fn stage() -> Session {
                 track: 1.into(),
                 position: 2,
                 kind: DeviceKind::Saturator,
+                chain: None,
             },
             Command::DeviceSetBypass {
                 track: 1.into(),
@@ -126,6 +127,7 @@ fn a_value_that_moves_to_a_lane_is_at_its_new_place_from_the_join() {
         track: 1.into(),
         device: 3.into(),
         position: 2,
+        chain: None,
     };
     run(&mut session, &[forward]);
     // ゲイン → サチュレーター (遅れるだけ) を、ゲインの道と、ミュートしたサチュレーターの道に。どちらも 38 フレーム遅れる。
@@ -166,6 +168,7 @@ fn a_serial_move_sounds_as_it_did_before_lanes() {
             track: 1.into(),
             device: 3.into(),
             position: 2,
+            chain: None,
         };
         run(&mut session, &[forward]);
         engine.render(&plan(&session), after);

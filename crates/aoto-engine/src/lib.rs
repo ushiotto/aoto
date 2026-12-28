@@ -2305,6 +2305,7 @@ mod tests {
             track: 1.into(),
             position,
             kind,
+            chain: None,
         };
         let track = 2.into();
         let commands = [
