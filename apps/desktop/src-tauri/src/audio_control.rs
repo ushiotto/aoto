@@ -1034,6 +1034,9 @@ impl Controller {
             return;
         };
         live.wire.sender.reclaim();
+        if let Some(booth) = live.wire.returned.booth() {
+            booth.reclaim();
+        }
         if self.unsent.is_some() {
             self.publish(document);
         }

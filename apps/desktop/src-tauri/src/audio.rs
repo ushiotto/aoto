@@ -17,6 +17,8 @@
 //!  Desk::begin / stop / release (録音) ─────────▶ 次のコールバックの頭で受け取る
 //!  Desk::reclaim ◀──────────────────────────────  使い終わった録音の側を返す
 //!  Desk::listen (入力を聞く) ───────────────────▶ 次のコールバックの頭で受け取る。通らなくなったら (Watch)、下げきってから返す (Desk::returned)
+//!  Booth::play / stop (試し聞き) ───────────────▶ エンジンの出力のあとで足す (Stage::mix。曲のメーターには入らない)
+//!  Booth::reclaim ◀─────────────────────────────  終わった試し聞きを返す
 //!  Link::meters (読みたいときに) ◀────────────────  Engine::publish_meters (直近 0.4 秒の大きさ)
 //!                              ◀──────────────────  Faults::refuse (鳴らせなかったノートを数えるだけ。Renderer::fill から)
 //! ```
@@ -46,13 +48,14 @@
 use std::sync::atomic::{fence, AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{BeatPosition, Beats, Generation, SampleFrame};
+use aoto_core::{BeatPosition, Beats, Generation, SampleFrame, SampleRate};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::monitor::Ear;
 use aoto_engine::plan::{RenderPlan, Stamp};
+use aoto_engine::preview::{preview, Booth, Stage};
 use aoto_engine::record::RecordOrder;
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::Engine;
@@ -453,6 +456,8 @@ struct Core {
     tap: Tap,
     /// 聞いている入力の音の、作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
     heard: Vec<[f64; 2]>,
+    /// 取り込む前に聞く音。
+    stage: Stage,
     sample_rate: u32,
 }
 
@@ -461,6 +466,8 @@ pub struct Returned {
     taker: Taker<Core>,
     /// 録音の口。コールバックが止まって、持っていたものを引き取ったら `None`。
     desk: Option<Desk>,
+    /// 試し聞きの口。同じく、引き取ったら `None`。
+    booth: Option<Booth>,
 }
 
 impl Returned {
@@ -474,13 +481,18 @@ impl Returned {
         let left = self.desk.as_mut().and_then(Desk::returned);
         let held = core.tap.into_ear();
         // 受け取られなかった頼みは、列と一緒に、ここで解放する。
-        self.desk = None;
+        (self.desk, self.booth) = (None, None);
         held.or(left)
     }
 
     /// 録音の口。
     pub const fn desk(&mut self) -> Option<&mut Desk> {
         self.desk.as_mut()
+    }
+
+    /// 試し聞きの口。
+    pub const fn booth(&mut self) -> Option<&mut Booth> {
+        self.booth.as_mut()
     }
 
     /// コールバックが、もう壊されたか。真なら、これを捨てるスレッドが、返す口の枠を解放する
@@ -522,6 +534,7 @@ impl Renderer {
         }
         let (back, taker) = handback();
         let (tap, desk) = Tap::new(watch);
+        let (booth, stage) = preview(SampleRate::clamped(sample_rate));
         let renderer = Self {
             core: Some(Core {
                 receiver,
@@ -531,6 +544,7 @@ impl Renderer {
                 events: Vec::with_capacity(CAPACITY + 1),
                 tap,
                 heard: vec![[0.0; 2]; MAX_BLOCK_FRAMES],
+                stage,
                 sample_rate,
             }),
             back,
@@ -541,6 +555,7 @@ impl Renderer {
         let returned = Returned {
             taker,
             desk: Some(desk),
+            booth: Some(booth),
         };
         (renderer, returned)
     }
@@ -583,6 +598,8 @@ impl Renderer {
     /// 残りは無音 (0.0)。組は、呼ばれるたびに頭で 1 度だけ読む: 1 度の呼び出しの途中では替わらない。
     ///
     /// 弾いた音は、`moment` (いまのホストの時計) から、届いた間隔のまま並べる ([`crate::live`])。`None` なら、すべて頭で鳴らす。
+    ///
+    /// 試し聞き ([`Stage`]) は、エンジンの出力のあとで足す: 曲の音も、曲のメーターも、変えない。鳴らしていなければ、1 ビットも触らない。
     ///
     /// `speaker` は、`data` の頭がスピーカーから出る時刻。録音しているときだけ使う: 録った音が曲のどこかを、これで決める。
     /// 録音していなければ、録音のためにすることは、頼みの列を 1 度のぞくことだけ。
@@ -645,6 +662,7 @@ impl Renderer {
                 _ => None,
             };
             (core.engine).render_heard(plan, events, heard.unwrap_or_default(), buf);
+            core.stage.mix(plan.generation(), buf);
             if let Some(side) = &mut core.tap.side {
                 for edge in core.engine.record_edges() {
                     side.edge(edge);
