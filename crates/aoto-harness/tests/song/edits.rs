@@ -5,14 +5,14 @@ use aoto_core::{ClipId, NoteId};
 use aoto_engine::plan::RenderPlan;
 
 /// 曲を鳴らしているエンジンと、続けて計画を作るもの。
-struct Stage {
-    planner: Planner,
-    engine: Engine,
-    plan: RenderPlan,
+pub(super) struct Stage {
+    pub(super) planner: Planner,
+    pub(super) engine: Engine,
+    pub(super) plan: RenderPlan,
 }
 
 impl Stage {
-    fn new(song: &Session, from: Play) -> Self {
+    pub(super) fn new(song: &Session, from: Play) -> Self {
         let mut planner = Planner::new(SR);
         let plan = Self::made(&mut planner, song);
         Self {
@@ -29,21 +29,21 @@ impl Stage {
     }
 
     /// `song` の計画を作る。`arrives` でなければ、音声側には届かない (次の計画に追い越された)。
-    fn edit(&mut self, song: &Session, arrives: bool) {
+    pub(super) fn edit(&mut self, song: &Session, arrives: bool) {
         let made = Self::made(&mut self.planner, song);
         if arrives {
             self.plan = made;
         }
     }
 
-    fn render(&mut self, frames: usize) -> Vec<f32> {
+    pub(super) fn render(&mut self, frames: usize) -> Vec<f32> {
         let mut out = vec![0.0; frames * 2];
         self.engine.render(&self.plan, &mut out);
         out
     }
 
     /// 押さえているクリップとノートの名前。
-    fn held(&self) -> Vec<(ClipId, NoteId)> {
+    pub(super) fn held(&self) -> Vec<(ClipId, NoteId)> {
         let mut all: Vec<_> = self.engine.held().map(|own| (own.1, own.2)).collect();
         all.sort_unstable();
         all
@@ -73,7 +73,7 @@ fn remove(song: &Session, placement: usize) -> Vec<Command> {
 }
 
 /// 曲だけが鳴るもの: 起動はなく、保存されたループも切ってある。
-fn only_the_song(song: &Session) -> Session {
+pub(super) fn only_the_song(song: &Session) -> Session {
     let json = serde_json::to_value(song).expect("a session");
     let mut song: Session = serde_json::from_value(json).expect("a session again");
     assert_eq!(launched(&song), []);
@@ -82,7 +82,7 @@ fn only_the_song(song: &Session) -> Session {
 }
 
 /// 素材を曲に置いて、動かしたもの。
-fn rolling() -> Vec<(&'static str, Session)> {
+pub(super) fn rolling() -> Vec<(&'static str, Session)> {
     let mut all = materials();
     for (_, song) in &mut all {
         place(song, 0.0, 64.0);
@@ -262,7 +262,7 @@ fn the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening() {
     assert!(reopened.iter().all(|id| right.contains(id)));
 }
 
-fn seek(beats: f64) -> Command {
+pub(super) fn seek(beats: f64) -> Command {
     Command::TransportSeek {
         position: SongPosition::Beats(beats),
     }
@@ -297,7 +297,7 @@ fn a_seek_in_the_song_is_a_seek_beside_a_launched_clip() {
     }
 }
 
-fn loop_over(start: f64, end: f64) -> [Command; 2] {
+pub(super) fn loop_over(start: f64, end: f64) -> [Command; 2] {
     let (start, end) = (SongPosition::Beats(start), SongPosition::Beats(end));
     let enabled = true;
     [

@@ -58,7 +58,7 @@ use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::preview::{preview, Booth, Stage};
 use aoto_engine::record::RecordOrder;
 use aoto_engine::transport::{Applied, Resume};
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Play};
 use aoto_ipc::ChannelPair;
 use aoto_recording::{OutputSide, Speaker};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -528,7 +528,7 @@ impl Renderer {
         link: Arc<Link>,
         watch: Watch,
     ) -> (Self, Returned) {
-        let mut engine = Engine::new(sample_rate);
+        let mut engine = Engine::playing(sample_rate, Play::Song);
         if let Some(start) = &link.start {
             engine.resume(start);
         }

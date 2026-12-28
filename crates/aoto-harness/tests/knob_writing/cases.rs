@@ -209,6 +209,48 @@ fn the_next_launch_ends_the_pass_at_the_boundary() {
     assert_eq!(next.envelopes.len(), 1);
 }
 
+/// 書くのは、起動したクリップにだけ。曲へ戻すと、その境界で書き終え、そのあと鳴る曲の配置には書かない。
+#[test]
+fn the_return_to_the_song_ends_the_pass_and_a_placement_is_never_written() {
+    let mut rig = Rig::new(4.0);
+    rig.run(Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: aoto_core::SongPosition::Beats(0.0),
+        length: Some(16.0),
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    rig.play(1_000); // 2 拍め
+    rig.turn_now("a", 0.5);
+    rig.run(Command::ArrangeReturn {
+        track: Some(1.into()),
+        now: false,
+    });
+    rig.play(100);
+    assert!(rig.at(PAN, 2.1).is_none(), "戻す予約では、終わらない");
+    rig.play(1_000 + LATE_MS); // 小節の頭で戻る
+    assert_eq!(rig.app.playhead().playhead.sources, []);
+    assert!(close(rig.at(PAN, 1.5), 0.0));
+    assert!(close(rig.at(PAN, 3.95), 0.5));
+    let written = rig.clip(0);
+    rig.release("a");
+    rig.turn_now("b", -0.5);
+    assert_eq!(rig.refused(), Some(WriteRefusalReason::NoClip));
+    rig.play(300);
+    rig.release("b");
+    rig.play(300);
+    assert_eq!(rig.clip(0), written);
+    let song = &rig.project().tracks[0].song;
+    assert_eq!(song.len(), 1);
+    assert_eq!(song[0].clip.envelopes, []);
+    let pan = rig.project().tracks[0].strip.get(MixParam::Pan);
+    assert!(close(Some(f64::from(pan)), -0.5), "つまみは動く");
+}
+
 #[test]
 fn refusals_say_why_and_the_knob_still_moves() {
     let mut rig = Rig::new(4.0);

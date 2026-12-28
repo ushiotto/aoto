@@ -119,7 +119,11 @@ length: number | null,
 /**
  * 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
  */
-rests: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<DeviceId>, last: Ref<DeviceId>, } | { "type": "rack_ungroup", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_chain_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
+rests: boolean, } | { "type": "arrange_return", track: Ref<TrackId> | null, 
+/**
+ * 境界を待たない。待っている起動も取り消す
+ */
+now: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<DeviceId>, last: Ref<DeviceId>, } | { "type": "rack_ungroup", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_chain_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
 /**
  * チェーンの名前。省くと、なし
  */
