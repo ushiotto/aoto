@@ -1,25 +1,16 @@
-//! いくつものノートをまとめて直すコマンド (#267): 1 つずつのコマンドとの一致、断り方、間隔。
+//! いくつものノートをまとめて直すコマンド (#267): 1 つずつのコマンドとの一致、断り方、間隔、格子、上限。
 //!
 //! どの性質も、スロットのクリップと、曲の上のクリップの両方で見る。
 
 #![cfg(test)]
 
 use aoto_core::{
-    Clip, ClipRef, Command, CommandError, Note, NoteRef, NotesRef, Ref, Session, TrackRef,
-    MAX_CLIP_BEATS,
+    Clip, ClipRef, Command, CommandError, NewNote, Note, NoteRef, NotesRef, QuantizeGrid, Ref,
+    Session, TrackRef, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_PARTS, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
 const TRACK: TrackRef = Ref::Position(1);
-
-/// 置くノート 1 つ。
-#[derive(Debug, Clone, Copy)]
-struct NewNote {
-    pitch: u8,
-    start: f64,
-    length: f64,
-    velocity: u8,
-}
 
 /// 拍の刻み (2 の 20 乗分の 1)。この格子の上の数は、足しても引いても丸まらない。
 const FINE: f64 = 1.0 / (1u32 << 20) as f64;
@@ -100,6 +91,25 @@ impl Stage {
         assert_eq!(project(&self.session), before);
         self.run(&Command::Redo);
         assert_eq!(project(&self.session), after);
+    }
+
+    fn add(&self, notes: Vec<NewNote>) -> Command {
+        Command::NotesAdd {
+            track: TRACK,
+            scene: self.scene,
+            notes,
+        }
+    }
+
+    fn quantize(&self, grid: QuantizeGrid, amount: f64, ends: bool) -> Command {
+        Command::NotesQuantize {
+            track: TRACK,
+            scene: self.scene,
+            notes: NotesRef::All,
+            grid,
+            amount,
+            ends,
+        }
     }
 
     fn shift(&self, beats: f64, pitch: i16) -> Command {
@@ -206,13 +216,14 @@ fn chosen() -> impl Strategy<Value = (Stage, NotesRef, Vec<usize>)> {
         })
 }
 
-/// まとめて直す編集 1 つを、どのノートに当てるかだけ残して選んだもの。
+/// まとめて直す編集 1 つ (足す・寄せるのほか) を、どのノートに当てるかだけ残して選んだもの。
 #[derive(Debug, Clone, Copy)]
 enum Edit {
     Move(f64, i16),
     Stretch(f64),
     Velocity(i16),
     Remove,
+    Copy(f64, i16),
 }
 
 fn any_edit() -> impl Strategy<Value = Edit> {
@@ -222,6 +233,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
         shift().prop_map(Edit::Stretch),
         prop_oneof![4 => -9i16..10, 1 => any::<i16>()].prop_map(Edit::Velocity),
         Just(Edit::Remove),
+        (shift(), pitch()).prop_map(|(beats, pitch)| Edit::Copy(beats, pitch)),
     ]
 }
 
@@ -253,6 +265,13 @@ impl Edit {
                 scene,
                 notes,
             },
+            Self::Copy(beats, pitch) => Command::NotesCopy {
+                track,
+                scene,
+                notes,
+                beats,
+                pitch,
+            },
         }
     }
 
@@ -281,6 +300,15 @@ impl Edit {
                 velocity: sum(own.velocity, by)?,
             },
             Self::Remove => Command::NoteRemove { track, scene, note },
+            Self::Copy(beats, pitch) => single_add(
+                scene,
+                new(
+                    sum(own.pitch, pitch)?,
+                    own.start + beats,
+                    own.length,
+                    own.velocity,
+                ),
+            ),
         })
     }
 }
@@ -313,11 +341,32 @@ proptest! {
         }
     }
 
+    /// 足すのも同じ。書いた順に、末尾に並ぶ。
+    #[test]
+    fn adding_several_notes_is_the_batch_of_adding_each(
+        (mut stage, _, _) in chosen(),
+        notes in prop::collection::vec(
+            prop_oneof![9 => note(), 1 => Just(new(60, 8.0, 1.0, 100)), 1 => Just(new(128, 0.0, 1.0, 100))],
+            1..6,
+        ),
+    ) {
+        let singles: Vec<Command> = notes.iter().map(|own| single_add(stage.scene, *own)).collect();
+        let mut other = stage.session.clone();
+        let passed = other.transact(&singles, None, None).is_ok();
+        let command = Command::NotesAdd { track: TRACK, scene: stage.scene, notes };
+        if passed {
+            stage.run(&command);
+            prop_assert_eq!(json(&stage.session), json(&other));
+        } else {
+            stage.refused(&command);
+        }
+    }
+
     /// 並びのどこに 1 つ、ないノートか 2 度めのノートがあっても、何も変わらない。
     #[test]
     fn one_bad_name_anywhere_changes_nothing(
         (mut stage, notes, order) in chosen(),
-        edit in any_edit(),
+        edit in prop_oneof![any_edit().prop_map(Some), Just(None)],
         bad in 0usize..5,
         at in any::<prop::sample::Index>(),
     ) {
@@ -333,7 +382,18 @@ proptest! {
             stage.notes()[twice].id.into(),
         ][bad];
         named.insert(at.index(named.len() + 1), bad);
-        let command = edit.on(stage.scene, NotesRef::These(named));
+        let notes = NotesRef::These(named);
+        let command = match edit {
+            Some(edit) => edit.on(stage.scene, notes),
+            None => Command::NotesQuantize {
+                track: TRACK,
+                scene: stage.scene,
+                notes,
+                grid: QuantizeGrid::Eighth,
+                amount: 1.0,
+                ends: false,
+            },
+        };
         // 名指しの誤りか、値が先に範囲の外に出たか。どちらでも、何も変えない。
         stage.refused(&command);
     }
@@ -382,6 +442,149 @@ proptest! {
     }
 }
 
+/// 格子の、拍での分数。
+const GRIDS: [(&str, u64, u64); 11] = [
+    ("1/1", 4, 1),
+    ("1/2", 2, 1),
+    ("1/4", 1, 1),
+    ("1/8", 1, 2),
+    ("1/16", 1, 4),
+    ("1/32", 1, 8),
+    ("1/2t", 4, 3),
+    ("1/4t", 2, 3),
+    ("1/8t", 1, 3),
+    ("1/16t", 1, 6),
+    ("1/32t", 1, 12),
+];
+
+fn grid() -> impl Strategy<Value = (QuantizeGrid, u64, u64)> {
+    prop::sample::select(GRIDS.to_vec()).prop_map(|(name, beats, parts)| {
+        let found = QuantizeGrid::ALL.iter().find(|own| own.name() == name);
+        (*found.expect("grid"), beats, parts)
+    })
+}
+
+fn beats(ticks: u64) -> f64 {
+    ticks as f64 / TICKS_PER_BEAT as f64
+}
+
+/// 刻みに対していろいろな長さのクリップ (刻みより短いもの、刻みで割り切れないものを含む) の、tick で書いたノート (始まり、長さ)。
+fn on_ticks() -> impl Strategy<Value = ((QuantizeGrid, u64, u64), u64, Vec<(u64, u64)>)> {
+    grid().prop_flat_map(|grid| {
+        let step = TICKS_PER_BEAT * grid.1 / grid.2;
+        let length = prop_oneof![
+            1 => 1..step,
+            2 => step..step * 9,
+            1 => (1..9u64).prop_map(move |count| count * step),
+        ];
+        let notes = length.prop_flat_map(move |length| {
+            let start = prop_oneof![4 => 0..length, 1 => Just(length - 1)];
+            let start = prop_oneof![
+                4 => start,
+                1 => (0..9u64).prop_map(move |half| (half * step / 2).min(length - 1)),
+            ];
+            let notes = prop::collection::vec((start, 1..step * 4), 1..6);
+            (Just(length), notes)
+        });
+        (Just(grid), notes).prop_map(|(grid, (length, notes))| (grid, length, notes))
+    })
+}
+
+fn stage_of(length: u64, notes: &[(u64, u64)], in_song: bool) -> Stage {
+    let notes = notes
+        .iter()
+        .map(|(start, length)| new(60, beats(*start), beats(*length), 100));
+    Stage::new(beats(length), &notes.collect::<Vec<_>>(), in_song)
+}
+
+proptest! {
+    /// 量 1 なら、始まりは、クリップの中でいちばん近い線の、分数をいちばん近い小数にしたもの (ビットまで)。正しい線は、整数で数える。
+    /// 終わりも寄せるなら、いちばん近い線で、始まりの次の線より前にはならない。
+    #[test]
+    fn quantising_lands_on_the_exact_fraction_of_the_nearest_line_inside(
+        ((grid, whole, parts), length, notes) in on_ticks(),
+        ends in any::<bool>(),
+        in_song in any::<bool>(),
+    ) {
+        let mut stage = stage_of(length, &notes, in_song);
+        stage.there_and_back(&stage.quantize(grid, 1.0, ends));
+        let step = TICKS_PER_BEAT * whole / parts;
+        let nearest = |ticks: u64| (2 * ticks + step) / (2 * step);
+        let fraction = |lines: u64| (lines * whole) as f64 / parts as f64;
+        for ((start, held), now) in notes.iter().zip(stage.notes()) {
+            let line = nearest(*start);
+            let line = if line * step < length { line } else { (length - 1) / step };
+            prop_assert_eq!(now.start.to_bits(), fraction(line).to_bits(), "{} {}", now.start, line);
+            let held = if ends {
+                fraction(nearest(start + held).max(line + 1) - line)
+            } else {
+                beats(*held)
+            };
+            prop_assert_eq!(now.length.to_bits(), held.to_bits(), "{} {}", now.length, held);
+        }
+    }
+
+    /// どんな小数の始まりと長さでも: 量 1 は 2 度めに何も変えず、量 0 はビットまで変えない。どの量でも、始まりはクリップの中で、
+    /// もとの始まりと線のあいだにあり、空のノートはできない。
+    #[test]
+    fn quantising_settles_stays_inside_and_never_empties_a_note(
+        length in prop_oneof![0.01f64..9.0, Just(MAX_CLIP_BEATS)],
+        notes in prop::collection::vec((0.0f64..1.0, prop_oneof![1e-9f64..5.0, Just(MAX_CLIP_BEATS)]), 1..6),
+        (grid, _, _) in grid(),
+        amount in 0.0f64..1.0,
+        ends in any::<bool>(),
+        in_song in any::<bool>(),
+    ) {
+        let notes: Vec<NewNote> = notes
+            .iter()
+            .map(|(at, held)| new(60, (at * length).min(length.next_down()), *held, 100))
+            .collect();
+        let stage = Stage::new(length, &notes, in_song);
+        let after = |stage: &Stage, amount: f64| {
+            let mut stage = stage.clone();
+            stage.run(&stage.quantize(grid, amount, ends));
+            stage
+        };
+        let whole = after(&stage, 1.0);
+        let twice = after(&whole, 1.0);
+        prop_assert_eq!(twice.notes(), whole.notes());
+        let none = after(&stage, 0.0);
+        prop_assert_eq!(none.notes(), stage.notes());
+        let part = after(&stage, amount);
+        for ((from, to), now) in stage.notes().iter().zip(whole.notes()).zip(part.notes()) {
+            prop_assert!(now.start < length && to.start < length);
+            prop_assert!(now.length > 0.0 && to.length > 0.0);
+            for (from, to, now) in [(from.start, to.start, now.start), (from.length, to.length, now.length)] {
+                prop_assert!(from.min(to) <= now && now <= from.max(to));
+                prop_assert!((now - (from + (to - from) * amount)).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+/// 刻みで割り切れない長さのクリップでは、終わりに近いノートは、中の最後の線に。刻みより短いクリップでは、頭だけ。
+#[test]
+fn the_last_line_inside_takes_what_would_leave_the_clip() {
+    let starts = |length: f64, at: &[f64], grid: QuantizeGrid| -> Vec<f64> {
+        let notes: Vec<NewNote> = at.iter().map(|at| new(60, *at, 0.1, 100)).collect();
+        let mut stage = Stage::new(length, &notes, false);
+        stage.run(&stage.quantize(grid, 1.0, true));
+        stage.notes().iter().map(|own| own.start).collect()
+    };
+    let quarter = QuantizeGrid::Quarter;
+    assert_eq!(starts(3.7, &[2.4, 3.4, 3.6], quarter), [2.0, 3.0, 3.0]);
+    assert_eq!(starts(4.0, &[3.4, 3.6], quarter), [3.0, 3.0]);
+    assert_eq!(starts(0.9, &[0.0, 0.4, 0.8], quarter), [0.0, 0.0, 0.0]);
+    let triplet = QuantizeGrid::EighthTriplet;
+    assert_eq!(starts(1.0, &[0.3, 0.9], triplet), [1.0 / 3.0, 2.0 / 3.0]);
+}
+
+#[test]
+fn the_grids_are_the_listed_ones() {
+    let names: Vec<&str> = QuantizeGrid::ALL.iter().map(|own| own.name()).collect();
+    assert_eq!(names, GRIDS.map(|own| own.0));
+}
+
 /// 何を直すかが空なら、理由を言って断る。`all` で指したクリップが空なのは、並びが空なのとは別の理由。
 #[test]
 fn naming_nothing_is_refused_in_its_own_words() {
@@ -393,13 +596,25 @@ fn naming_nothing_is_refused_in_its_own_words() {
             Edit::Stretch(0.0),
             Edit::Velocity(0),
             Edit::Remove,
+            Edit::Copy(1.0, 0),
         ];
-        for edit in edits {
-            let error = stage.refused(&edit.on(scene, NotesRef::All));
+        let mut all: Vec<Command> = edits.map(|own| own.on(scene, NotesRef::All)).into();
+        all.push(stage.quantize(QuantizeGrid::Eighth, 1.0, false));
+        for command in &all {
+            let error = stage.refused(command);
             assert_eq!(error, CommandError::NothingToEdit { track, scene });
+        }
+        for edit in edits {
             let error = stage.refused(&edit.on(scene, NotesRef::These(Vec::new())));
             assert_eq!(error, CommandError::NoNotesNamed);
         }
+        let notes = Vec::new();
+        let error = stage.refused(&Command::NotesAdd {
+            track,
+            scene,
+            notes,
+        });
+        assert_eq!(error, CommandError::NoNotesNamed);
     }
 }
 
@@ -418,13 +633,75 @@ fn a_value_out_of_range_is_refused_and_names_the_note() {
         (Edit::Stretch(-0.5), "note 2: note length"),
         (Edit::Velocity(28), "note 1: velocity"),
         (Edit::Velocity(-5), "note 2: velocity"),
+        (Edit::Copy(1.0, 0), "the copy of note 2: note start"),
     ] {
         let error = stage.refused(&edit.on(scene, NotesRef::All)).to_string();
         assert!(error.contains(named), "{edit:?}: {error}");
     }
+    let notes = vec![new(60, 0.0, 1.0, 100), new(60, 0.0, 1.0, 0)];
+    let add = Command::NotesAdd {
+        track: TRACK,
+        scene,
+        notes,
+    };
+    let error = stage.refused(&add).to_string();
+    assert!(error.contains("new note 2: velocity"), "{error}");
+    for amount in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+        stage.refused(&stage.quantize(QuantizeGrid::Eighth, amount, false));
+    }
 }
 
-/// 指し方は、CLI の書き方でも JSON でも往復する。省いた差は 0。
+/// クリップ 1 つのノートの上限と、文書の全体の上限は、足すときも写すときも守られる。消すのは、いつでもできる。
+#[test]
+fn the_limits_hold_for_several_notes_at_once() {
+    let many = |count: usize| vec![new(60, 0.0, 1.0, 100); count];
+    let copy = Edit::Copy(0.0, 0);
+    for in_song in [false, true] {
+        let mut stage = Stage::new(4.0, &many(MAX_NOTES_PER_CLIP / 2), in_song);
+        stage.refused(&stage.add(many(MAX_NOTES_PER_CLIP / 2 + 1)));
+        stage.run(&copy.on(stage.scene, NotesRef::All));
+        assert_eq!(stage.notes().len(), MAX_NOTES_PER_CLIP);
+        stage.refused(&copy.on(stage.scene, NotesRef::These(vec![1.into()])));
+        stage.refused(&stage.add(many(1)));
+    }
+    // 1 行めに空のクリップ、2 行めに満ちたクリップ。満ちたほうを、全体の上限の手前まで曲に並べる。
+    for in_song in [false, true] {
+        let mut stage = Stage::new(4.0, &[], in_song);
+        let place = |start: usize| Command::ArrangeAdd {
+            track: TRACK,
+            scene: 2.into(),
+            start: (start as f64).into(),
+            length: Some(1.0),
+        };
+        let full = MAX_PARTS / MAX_NOTES_PER_CLIP;
+        let mut commands = vec![
+            Command::SceneAdd { name: "T".into() },
+            Command::ClipSet {
+                track: TRACK,
+                scene: 2.into(),
+                name: "full".into(),
+            },
+            Command::NotesAdd {
+                track: TRACK,
+                scene: 2.into(),
+                notes: many(MAX_NOTES_PER_CLIP),
+            },
+        ];
+        commands.extend((1..full).map(place));
+        stage.session.transact(&commands, None, None).expect("fits");
+        let left = MAX_PARTS - full * MAX_NOTES_PER_CLIP;
+        let over = CommandError::TooManyParts {
+            found: MAX_PARTS + 1,
+        };
+        assert_eq!(stage.refused(&stage.add(many(left + 1))), over);
+        stage.run(&stage.add(many(left)));
+        let one = copy.on(stage.scene, NotesRef::These(vec![1.into()]));
+        assert_eq!(stage.refused(&one), over);
+        stage.run(&Edit::Remove.on(stage.scene, NotesRef::All));
+    }
+}
+
+/// 指し方と、足すノートは、CLI の書き方でも JSON でも往復する。省ける値は、決まった値になる。
 #[test]
 fn the_words_and_the_json_say_the_same() {
     let words: NotesRef = "1,id:17,3".parse().expect("notes");
@@ -450,7 +727,18 @@ fn the_words_and_the_json_say_the_same() {
     for wrong in [r#""every""#, r#"{"id":1}"#, "1", r#"["1"]"#] {
         serde_json::from_str::<NotesRef>(wrong).expect_err(wrong);
     }
-    let json = r#"{"type":"notes_move","track":1,"scene":1,"notes":"all"}"#;
-    let still = Stage::new(4.0, &[], false).shift(0.0, 0);
-    assert_eq!(serde_json::from_str::<Command>(json).expect("json"), still);
+    let note: NewNote = "60:0.5:0.25".parse().expect("note");
+    assert_eq!(note, new(60, 0.5, 0.25, 100));
+    assert_eq!(note.to_string().parse(), Ok(note));
+    let json = r#"{"pitch":60,"start":0.5,"length":0.25}"#;
+    assert_eq!(serde_json::from_str::<NewNote>(json).expect("json"), note);
+    for wrong in ["60", "60:0", "60:0:1:100:1", "x:0:1", "300:0:1"] {
+        wrong.parse::<NewNote>().expect_err(wrong);
+    }
+    let json = r#"{"type":"notes_quantize","track":1,"scene":1,"notes":"all","grid":"1/8t"}"#;
+    let quantize = Stage::new(4.0, &[], false).quantize(QuantizeGrid::EighthTriplet, 1.0, false);
+    assert_eq!(
+        serde_json::from_str::<Command>(json).expect("json"),
+        quantize
+    );
 }

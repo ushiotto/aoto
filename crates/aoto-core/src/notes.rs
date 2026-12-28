@@ -9,10 +9,11 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::command::CommandError;
+use crate::command::{default_velocity, CommandError};
 use crate::history::Change;
-use crate::ids::{ClipRef, InvalidSelector, NoteId, NoteRef, Ref, TrackRef};
-use crate::project::{check_note, Clip, Note, Project};
+use crate::ids::{ClipRef, IdAllocator, InvalidSelector, NoteId, NoteRef, Ref, TrackRef};
+use crate::project::{check_note, check_note_count, Clip, Note, Project, MAX_CLIP_BEATS};
+use crate::time::{Beats, TICKS_PER_BEAT};
 
 /// 1 つのクリップの中の、ノートの指し方: 番号か ID の並び、またはすべて。
 ///
@@ -93,6 +94,203 @@ impl FromStr for NotesRef {
 /// コマンドが名指ししたノート: トラック、クリップ、その中のノート。
 type Named<'a> = (TrackRef, ClipRef, &'a NotesRef);
 
+/// 足すノート 1 つ (`notes-add`)。ID は、足すときに振る。CLI では `<音程>:<始まり>:<長さ>[:<強さ>]`。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct NewNote {
+    /// MIDI ノート番号 (0..=127)
+    pub pitch: u8,
+    /// クリップ先頭からの位置 (拍)
+    pub start: f64,
+    /// 長さ (拍)
+    pub length: f64,
+    /// 1..=127。省くと 100
+    #[serde(default = "default_velocity")]
+    pub velocity: u8,
+}
+
+impl NewNote {
+    const fn like(note: &Note) -> Self {
+        Self {
+            pitch: note.pitch,
+            start: note.start,
+            length: note.length,
+            velocity: note.velocity,
+        }
+    }
+
+    const fn with_id(self, id: NoteId) -> Note {
+        Note {
+            id,
+            pitch: self.pitch,
+            start: self.start,
+            length: self.length,
+            velocity: self.velocity,
+        }
+    }
+}
+
+impl fmt::Display for NewNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            pitch,
+            start,
+            length,
+            velocity,
+        } = self;
+        write!(f, "{pitch}:{start}:{length}:{velocity}")
+    }
+}
+
+impl FromStr for NewNote {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let wrong = || {
+            let forms = "a note as <pitch>:<start>:<length> or <pitch>:<start>:<length>:<velocity>";
+            InvalidSelector::expected(forms, text)
+        };
+        let words: Vec<&str> = text.split(':').collect();
+        let (pitch, start, length, velocity) = match words.as_slice() {
+            [pitch, start, length] => (pitch, start, length, None),
+            [pitch, start, length, velocity] => (pitch, start, length, Some(velocity)),
+            _ => return Err(wrong()),
+        };
+        Ok(Self {
+            pitch: pitch.parse().map_err(|_| wrong())?,
+            start: start.parse().map_err(|_| wrong())?,
+            length: length.parse().map_err(|_| wrong())?,
+            velocity: velocity.map_or(Ok(default_velocity()), |own| {
+                own.parse().map_err(|_| wrong())
+            })?,
+        })
+    }
+}
+
+/// 格子の一覧から、選択肢の型と名前と、刻みを作る。刻みは「1 拍のいくつぶんの、いくつ」で、tick で割り切れないものはコンパイルできない。
+macro_rules! quantize_grids {
+    ($($variant:ident $name:literal $beats:literal / $parts:literal,)*) => {
+        /// `notes-quantize` の格子。名前は音符の長さで、`t` は 3 連符 (`1/8t` は 1 拍に 3 つ)。
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+        #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+        pub enum QuantizeGrid {
+            $(
+                #[serde(rename = $name)]
+                #[cfg_attr(feature = "cli", value(name = $name))]
+                $variant,
+            )*
+        }
+
+        impl QuantizeGrid {
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// JSON と CLI での名前。
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            /// 刻み (tick)。端数はない。
+            const fn step(self) -> u64 {
+                match self {
+                    $(Self::$variant => {
+                        const { assert!((TICKS_PER_BEAT * $beats).is_multiple_of($parts)) };
+                        TICKS_PER_BEAT * $beats / $parts
+                    })*
+                }
+            }
+        }
+    };
+}
+
+quantize_grids! {
+    Whole "1/1" 4 / 1,
+    Half "1/2" 2 / 1,
+    Quarter "1/4" 1 / 1,
+    Eighth "1/8" 1 / 2,
+    Sixteenth "1/16" 1 / 4,
+    ThirtySecond "1/32" 1 / 8,
+    HalfTriplet "1/2t" 4 / 3,
+    QuarterTriplet "1/4t" 2 / 3,
+    EighthTriplet "1/8t" 1 / 3,
+    SixteenthTriplet "1/16t" 1 / 6,
+    ThirtySecondTriplet "1/32t" 1 / 12,
+}
+
+impl fmt::Display for QuantizeGrid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// クオンタイズのしかた。
+#[derive(Clone, Copy)]
+pub(crate) struct Quantize {
+    pub(crate) grid: QuantizeGrid,
+    pub(crate) amount: f64,
+    pub(crate) ends: bool,
+}
+
+impl Quantize {
+    fn check(self) -> Result<(), CommandError> {
+        if (0.0..=1.0).contains(&self.amount) {
+            return Ok(());
+        }
+        Err(CommandError::InvalidValue(
+            "the amount must be between 0 and 1".to_owned(),
+        ))
+    }
+
+    /// `beats` にいちばん近い線 (tick)。ちょうど真ん中なら、うしろの線。
+    fn line(self, beats: f64) -> Result<u64, CommandError> {
+        let step = self.grid.step();
+        let ticks = Beats::from_f64(beats).map_err(|error| invalid(&error))?;
+        Ok((ticks.ticks() + step / 2) / step * step)
+    }
+
+    /// `from` から `to` へ、量のぶんだけ。1 なら `to` そのもの、0 なら `from` のまま (ビットまで)。
+    fn toward(self, from: f64, to: f64) -> f64 {
+        if self.amount >= 1.0 {
+            to
+        } else if self.amount <= 0.0 {
+            from
+        } else {
+            (from + (to - from) * self.amount).clamp(from.min(to), from.max(to))
+        }
+    }
+
+    /// `note` を格子に寄せたもの。始まりは、クリップの中の線にだけ寄せる。終わりも寄せるなら、始まりの次の線より前にはしない
+    /// (終わりは、いまと同じくクリップを越えてよい)。
+    fn apply(self, note: &Note, clip_beats: f64) -> Result<Note, CommandError> {
+        let step = self.grid.step();
+        let beats = |line: u64| Beats::from_ticks(line).to_f64();
+        let mut start = self.line(note.start)?;
+        if beats(start) >= clip_beats {
+            // 始まりはクリップの中にあるので、越えるのは、いちばん近い線が終わりから先にあるときだけ: 1 つ手前は中にある。
+            start = start.saturating_sub(step);
+        }
+        let length = if self.ends {
+            let end = self.line(note.start + note.length)?.max(start + step);
+            self.toward(note.length, beats(end - start).min(MAX_CLIP_BEATS))
+        } else {
+            note.length
+        };
+        Ok(Note {
+            start: self.toward(note.start, beats(start)),
+            length,
+            ..note.clone()
+        })
+    }
+}
+
+fn invalid(problem: &impl ToString) -> CommandError {
+    CommandError::InvalidValue(problem.to_string())
+}
+
 /// `value` に `by` を足したもの。`u8` を出る値は、どの範囲の検査も通らない 255 にする。
 fn offset(value: u8, by: i16) -> u8 {
     u8::try_from(i32::from(value) + i32::from(by)).unwrap_or(u8::MAX)
@@ -170,15 +368,35 @@ impl Project {
     /// `notes` のそれぞれを `edit` の答えに替える変更。
     pub(crate) fn notes_edited(
         &self,
-        (track, scene, notes): Named<'_>,
+        notes: Named<'_>,
         edit: impl Fn(&Note) -> Note,
     ) -> Result<Vec<Change>, CommandError> {
+        self.notes_replaced(notes, |note, _| Ok(edit(note)))
+    }
+
+    /// `notes` を格子に寄せる変更。
+    pub(crate) fn notes_quantized(
+        &self,
+        notes: Named<'_>,
+        quantize: Quantize,
+    ) -> Result<Vec<Change>, CommandError> {
+        quantize.check()?;
+        self.notes_replaced(notes, |note, clip| quantize.apply(note, clip.length_beats))
+    }
+
+    fn notes_replaced(
+        &self,
+        (track, scene, notes): Named<'_>,
+        edit: impl Fn(&Note, &Clip) -> Result<Note, CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
         let (track_index, at, clip, own) = self.notes_position(track, scene)?;
-        let chosen = notes.resolve(own, (track, scene))?.into_iter();
-        let chosen = chosen.filter_map(|index| Some((index + 1, own.get(index)?)));
+        let chosen = notes.resolve(own, (track, scene))?;
+        let chosen = chosen
+            .into_iter()
+            .filter_map(|index| Some((index + 1, own.get(index)?)));
         chosen
             .map(|(number, before)| {
-                let after = edit(before);
+                let after = edit(before, clip)?;
                 check(&after, clip, || format!("note {number}"))?;
                 Ok(Change::Note {
                     track: track_index + 1,
@@ -207,5 +425,59 @@ impl Project {
                 value: value.clone(),
             })
             .collect())
+    }
+
+    /// `notes` を `beats` 拍と `pitch` 半音だけずらした写しを、新しい ID で末尾に足す変更。
+    pub(crate) fn notes_copied(
+        &self,
+        (track, scene, notes): Named<'_>,
+        (beats, pitch): (f64, i16),
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, _, _, own) = self.notes_position(track, scene)?;
+        let chosen = notes.resolve(own, (track, scene))?.into_iter();
+        let copies = chosen.filter_map(|index| {
+            let copy = shifted(own.get(index)?, beats, pitch);
+            Some((index + 1, NewNote::like(&copy)))
+        });
+        self.notes_appended((track, scene), "the copy of note", copies.collect(), ids)
+    }
+
+    /// `notes` を、書いた順に末尾に足す変更。
+    pub(crate) fn notes_added(
+        &self,
+        at: (TrackRef, ClipRef),
+        notes: &[NewNote],
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        if notes.is_empty() {
+            return Err(CommandError::NoNotesNamed);
+        }
+        let new = (1..).zip(notes.iter().copied());
+        self.notes_appended(at, "new note", new.collect(), ids)
+    }
+
+    /// `new` (断るときに言う番号と、中身) を、新しい ID で末尾に足す変更。
+    fn notes_appended(
+        &self,
+        (track, scene): (TrackRef, ClipRef),
+        what: &str,
+        new: Vec<(usize, NewNote)>,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, at, clip, own) = self.notes_position(track, scene)?;
+        check_note_count(own.len() + new.len())?;
+        let new = new.into_iter().zip(own.len() + 1..);
+        new.map(|((number, value), note)| {
+            let value = value.with_id(ids.allocate()?);
+            check(&value, clip, || format!("{what} {number}"))?;
+            Ok(Change::NoteAdded {
+                track: track_index + 1,
+                at,
+                note,
+                value,
+            })
+        })
+        .collect()
     }
 }

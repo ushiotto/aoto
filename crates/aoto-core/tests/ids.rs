@@ -250,7 +250,9 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         replaced += 1;
     }
     // まとめて直すノートの並び。1 つでもいまの状態にある番号なら、書き換えたことになる。
-    if let Some(notes) = json["notes"].as_array_mut() {
+    if matches!(original, Command::NotesAdd { .. }) {
+        // 足すノートは、まだどれも指していない。
+    } else if let Some(notes) = json["notes"].as_array_mut() {
         let own = |value: &Value| Some(clip?.notes().get(number(value)?.checked_sub(1)?)?.id.get());
         for value in notes {
             if let Some(id) = own(value) {
@@ -353,6 +355,8 @@ proptest! {
                     | Command::ArrangeMove { .. }
                     | Command::ArrangeTrim { .. }
                     | Command::ArrangeSplit { .. } => 1 + notes,
+                    Command::NotesCopy { .. } => notes,
+                    Command::NotesAdd { notes, .. } => notes.len(),
                     _ => 1,
                 };
                 prop_assert!(created.len() <= most, "{c:?}: {created:?}");
@@ -383,6 +387,7 @@ proptest! {
                 Command::NotesMove { .. }
                     | Command::NotesStretch { .. }
                     | Command::NotesVelocity { .. }
+                    | Command::NotesQuantize { .. }
             );
             let mut changed = BTreeSet::new();
             for (id, was) in &before {
@@ -735,7 +740,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 75 個のコマンドが track を、42 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、4 個が notes を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 38 個。
+    // 78 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -762,7 +767,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             ),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (75, 42, 38, (4, 4), 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
+        (78, 45, 41, (4, 6), 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
         "{kinds:?}"
     );
 }

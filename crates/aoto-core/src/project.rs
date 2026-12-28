@@ -24,7 +24,7 @@ use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
-use crate::notes::{louder, shifted};
+use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
@@ -2189,6 +2189,33 @@ impl Project {
                 scene,
                 notes,
             } => self.notes_removed((*track, *scene, notes)),
+            Command::NotesCopy {
+                track,
+                scene,
+                notes,
+                beats,
+                pitch,
+            } => self.notes_copied((*track, *scene, notes), (*beats, *pitch), ids),
+            Command::NotesAdd {
+                track,
+                scene,
+                notes,
+            } => self.notes_added((*track, *scene), notes, ids),
+            Command::NotesQuantize {
+                track,
+                scene,
+                notes,
+                grid,
+                amount,
+                ends,
+            } => {
+                let quantize = Quantize {
+                    grid: *grid,
+                    amount: *amount,
+                    ends: *ends,
+                };
+                self.notes_quantized((*track, *scene, notes), quantize)
+            }
             Command::NotesClear { track, scene } => {
                 let (track_index, at, clip, _) = self.notes_position(*track, *scene)?;
                 // ノートの並びを写してから空にすると、写した容量が残る (履歴の大きさに数えられないメモリになる)。

@@ -2203,6 +2203,231 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "notes_copy",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": "all",
+        "beats": 4,
+        "pitch": -12
+      }
+    },
+    "line": "aoto --live notes-copy --beats=4 --pitch=-12 1 clip:8 all"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_add",
+        "track": 1,
+        "scene": 2,
+        "notes": [
+          {
+            "pitch": 60,
+            "start": 0,
+            "length": 0.5,
+            "velocity": 100
+          },
+          {
+            "pitch": 62,
+            "start": 0.5,
+            "length": 0.25,
+            "velocity": 1
+          }
+        ]
+      }
+    },
+    "line": "aoto --live notes-add 1 2 60:0:0.5:100 62:0.5:0.25:1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/1",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/2",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/4",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/8",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/8"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/16",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/16"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/32",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/32"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/2t",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/2t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/4t",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/4t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/8t",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/8t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/16t",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/16t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/32t",
+        "amount": 1,
+        "ends": false
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/32t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": [
+          {
+            "id": 9
+          }
+        ],
+        "grid": "1/8t",
+        "amount": 0.5,
+        "ends": true
+      }
+    },
+    "line": "aoto --live notes-quantize --amount=0.5 --ends 1 2 id:9 1/8t"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "clip_launch",
         "track": 2,
         "scene": 3
@@ -4885,6 +5110,259 @@
       "expected_revision": 12
     },
     "line": "aoto --live notes-remove 1 clip:8 'id:9,id:10' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_copy",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": "all",
+        "beats": 4,
+        "pitch": -12
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-copy --beats=4 --pitch=-12 1 clip:8 all --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_add",
+        "track": 1,
+        "scene": 2,
+        "notes": [
+          {
+            "pitch": 60,
+            "start": 0,
+            "length": 0.5,
+            "velocity": 100
+          },
+          {
+            "pitch": 62,
+            "start": 0.5,
+            "length": 0.25,
+            "velocity": 1
+          }
+        ]
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-add 1 2 60:0:0.5:100 62:0.5:0.25:1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/1",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/2",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/4",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/8",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/8 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/16",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/16 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/32",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/32 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/2t",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/2t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/4t",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/4t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/8t",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/8t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/16t",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/16t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": "all",
+        "grid": "1/32t",
+        "amount": 1,
+        "ends": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=1 1 2 all 1/32t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_quantize",
+        "track": 1,
+        "scene": 2,
+        "notes": [
+          {
+            "id": 9
+          }
+        ],
+        "grid": "1/8t",
+        "amount": 0.5,
+        "ends": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-quantize --amount=0.5 --ends 1 2 id:9 1/8t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

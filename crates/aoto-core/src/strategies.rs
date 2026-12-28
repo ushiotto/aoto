@@ -12,9 +12,9 @@ use crate::{
     Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget,
     EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
     LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef,
-    MappingId, MappingRef, MixParam, Monitor, NoteId, NoteRef, NotesRef, ParamId, ParamValue,
-    PlacementRef, PointShape, Range, Ref, ResumeScope, SceneId, SceneRef, SongPosition, TrackId,
-    TrackRef, WarpScale, LEGACY_CHAIN,
+    MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef, ParamId,
+    ParamValue, PlacementRef, PointShape, QuantizeGrid, Range, Ref, ResumeScope, SceneId, SceneRef,
+    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -303,6 +303,15 @@ pub fn several_notes() -> impl Strategy<Value = Command> {
         prop_oneof![4 => row, 1 => clip()].boxed()
     };
     let which = || (on(), at(), notes());
+    let new = (0u8..130, 0u8..34, 0u8..9, 0u8..130).prop_map(|(pitch, start, length, velocity)| {
+        NewNote {
+            pitch,
+            start: f64::from(start) / 8.0,
+            length: f64::from(length) / 4.0,
+            velocity,
+        }
+    });
+    let amount = prop_oneof![2 => Just(1.0), 1 => Just(0.0), 3 => -0.1f64..1.1];
     prop_oneof![
         3 => (which(), note_shift(), -14i16..15).prop_map(|((track, scene, notes), beats, pitch)| {
             Command::NotesMove { track, scene, notes, beats, pitch }
@@ -312,6 +321,21 @@ pub fn several_notes() -> impl Strategy<Value = Command> {
         2 => (which(), -40i16..40)
             .prop_map(|((track, scene, notes), by)| Command::NotesVelocity { track, scene, notes, by }),
         1 => which().prop_map(|(track, scene, notes)| Command::NotesRemove { track, scene, notes }),
+        2 => (which(), note_shift(), -14i16..15).prop_map(|((track, scene, notes), beats, pitch)| {
+            Command::NotesCopy { track, scene, notes, beats, pitch }
+        }),
+        2 => (on(), at(), prop::collection::vec(new, 0..4))
+            .prop_map(|(track, scene, notes)| Command::NotesAdd { track, scene, notes }),
+        3 => (which(), any_value::<QuantizeGrid>(), amount, any::<bool>()).prop_map(
+            |((track, scene, notes), grid, amount, ends)| Command::NotesQuantize {
+                track,
+                scene,
+                notes,
+                grid,
+                amount,
+                ends,
+            }
+        ),
     ]
 }
 

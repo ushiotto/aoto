@@ -82,7 +82,7 @@ pub use mapping::{
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
-pub use notes::NotesRef;
+pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue,

@@ -20,4 +20,7 @@ export const WHOLE_STEPS = {
   notes_stretch: "once",
   notes_velocity: "once",
   notes_remove: "once",
+  notes_copy: "once",
+  notes_add: "once",
+  notes_quantize: "once",
 } as const;
