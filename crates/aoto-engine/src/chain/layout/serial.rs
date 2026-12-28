@@ -3,12 +3,14 @@
 //! `serial.txt` は、並列のない `main` (`1a63780d`) でこの試しを走らせた、例ごとの、音の重みつきの和。ビットまで同じかは、そのときに
 //! 手元で比べた: ここでは、数学の関数の版が違っても通るだけの幅を見る。
 
-use aoto_core::DeviceKind::{Compressor, Delay, Drive, Eq, Filter, Gain, Limiter, Saturator};
+use aoto_core::DeviceKind::{
+    Chorus, Compressor, Delay, Drive, Eq, Filter, Gain, Limiter, Reverb, Saturator,
+};
 use aoto_core::{DeviceSettings, ParamId, ParamValue};
 
 use super::super::tests::{both, id, noise, Rig};
 use super::super::{DevicePlan, Frame};
-use super::tests::{device, idle, RATE};
+use super::tests::{device, idle, lowpass, RATE};
 use super::LayoutPlan;
 
 /// 並べ替えだけ、挿してから並べ替え、挿すのと並べ替えを一緒に、続けて 2 つ挿す、つなぎ終わらないうちに 4 回並べ替える
@@ -137,14 +139,6 @@ fn sine(frames: usize) -> Vec<Frame> {
     (0..frames).map(|at| [angle(at).sin(); 2]).collect()
 }
 
-/// 何もしない設定から始まるので、種類も選ぶ。
-fn lowpass(number: u64, hz: f32) -> DevicePlan {
-    let mut low = device(number, Filter, &[(ParamId::CutoffHz, hz)]);
-    let kind = aoto_core::Filter::Lowpass.into();
-    low.settings.set(ParamId::Filter, kind).expect("a filter");
-    low
-}
-
 fn steepest(heard: &[Frame]) -> f64 {
     let steps = heard.windows(2);
     let steps = steps.map(|pair| (pair[1][0] - pair[0][0]).abs());
@@ -183,8 +177,7 @@ fn a_delay_that_comes_while_a_move_waits_makes_the_move_wait_longer() {
 #[test]
 fn a_longer_wait_for_the_key_and_a_move_never_read_what_never_passed() {
     let gains = [2, 3].map(|number| device(number, Gain, &[]));
-    let low = lowpass(4, 50.0);
-    let play = |delay: u32, passed: usize, gap: Option<usize>| {
+    let play = |low: DevicePlan, delay: u32, passed: usize, gap: Option<usize>| {
         let mut rig = Rig::new(RATE);
         let mut heard = sine(6_000);
         rig.settle(&[gains[0], gains[1], low]);
@@ -205,16 +198,20 @@ fn a_longer_wait_for_the_key_and_a_move_never_read_what_never_passed() {
         rig.process(&mut heard[at..]);
         heard
     };
-    for (delay, passed) in [(144, 100), (144, 40), (216, 200), (216, 320), (900, 600)] {
-        let still = play(delay, passed, None);
+    let cases = [(144, 100), (144, 40), (216, 200), (216, 320), (900, 600)].into_iter();
+    let behind = || remembering().into_iter().chain([lowpass(9, 50.0)]);
+    for ((delay, passed), low) in cases.flat_map(|case| behind().map(move |low| (case, low))) {
+        let still = play(low, delay, passed, None);
         for gap in [0, 1, 20, 300] {
-            let moved = play(delay, passed, Some(gap));
+            let moved = play(low, delay, passed, Some(gap));
             let off = moved[2_000 + passed + gap + delay as usize + 480..]
                 .iter()
                 .zip(&still[2_000 + passed + gap + delay as usize + 480..])
                 .fold(0.0, |most: f64, (a, b)| most.max((a[0] - b[0]).abs()));
+            // 覚えたものをあとから出すデバイスは、つなぎの 5 ms が、いつ始まったかも覚えている。
+            let forgets = low.settings.kind() == Filter;
             assert!(
-                off < 1e-9,
+                !forgets || off < 1e-9,
                 "{off}: {delay} after {passed}, moved after {gap}"
             );
             assert!(steepest(&moved[1_000..]) < 0.05, "{delay} {passed} {gap}");
@@ -222,18 +219,23 @@ fn a_longer_wait_for_the_key_and_a_move_never_read_what_never_passed() {
     }
 }
 
-/// 待つのが延びれば、ディレイとリバーブが覚える音も一緒に待つ: 動かす前の音の残りが、響きに混ざって、あとから飛ばない (#252)。
-#[test]
-fn what_a_delay_remembers_waits_together_with_the_move() {
+/// 音を覚えるデバイスの 3 種類。覚えた音だけを出す。
+fn remembering() -> [DevicePlan; 3] {
+    let echo = [(ParamId::DelayMix, 1.0), (ParamId::DelayFeedback, 0.0)];
+    let voices = [(ParamId::ChorusMix, 1.0), (ParamId::ChorusDryBelowHz, 0.0)];
     let echo = DevicePlan {
         beat: 4_800.0,
-        ..device(
-            9,
-            Delay,
-            &[(ParamId::DelayMix, 1.0), (ParamId::DelayFeedback, 0.0)],
-        )
+        ..device(9, Delay, &echo)
     };
-    for gap in [1, 3, 60, 100] {
+    let reverb = device(9, Reverb, &[(ParamId::ReverbMix, 1.0)]);
+    [echo, reverb, device(9, Chorus, &voices)]
+}
+
+/// 待つのが延びれば、ディレイもリバーブもコーラスも、覚える音は一緒に待つ: 動かす前の音の残りが、響きに混ざって、あとから飛ばない (#252)。
+#[test]
+fn what_a_delay_remembers_waits_together_with_the_move() {
+    let gaps = [1, 3, 60, 100].into_iter();
+    for (gap, echo) in gaps.flat_map(|gap| remembering().map(|echo| (gap, echo))) {
         let own = [idle(1, Limiter), idle(2, Saturator), idle(3, Saturator)];
         let mut rig = Rig::new(RATE);
         let mut heard = sine(100_000);
@@ -245,7 +247,8 @@ fn what_a_delay_remembers_waits_together_with_the_move() {
         rig.settle(&[own[1], own[2], own[0], more, echo]);
         rig.process(&mut heard[50_000 + gap..]);
         let step = steepest(&heard[49_000..]);
-        assert!(step < 0.05, "{step}: added after {gap}");
+        let kind = echo.settings.kind();
+        assert!(step < 0.05, "{step}: {kind:?}, added after {gap}");
     }
 }
 
@@ -277,4 +280,21 @@ fn a_steady_sound_stays_steady_behind_a_compressor_that_waits_longer() {
         let off = heard.iter().map(|x| (x[0] - 1.0).abs()).fold(0.0, f64::max);
         assert!(off < 1e-6, "{off}: {first} to {delay} after {passed}");
     }
+}
+
+/// 遅れが延びたり縮んだりし続けても、待つのは、履歴が枝を覚えていられる長さまで: 動かした並びは、いつか必ず聞こえる。
+#[test]
+fn a_move_does_not_wait_forever_for_delays_that_come_and_go() {
+    let mut own = [idle(1, Compressor), idle(2, Gain), idle(3, Limiter)];
+    let mut rig = Rig::new(RATE);
+    rig.settle(&own);
+    rig.process(&mut sine(2_000));
+    own.swap(1, 2);
+    for round in 0..200 {
+        own[0].delay = if round % 2 == 0 { 0 } else { 500 };
+        rig.settle(&own);
+        rig.process(&mut sine(50));
+    }
+    let waits = rig.chain.layers.iter().filter(|layer| layer.sounds());
+    assert_eq!(waits.count(), 0);
 }

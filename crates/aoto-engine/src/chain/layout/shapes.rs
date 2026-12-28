@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::super::tests::{both, noise, Rig};
 use super::super::{DevicePlan, Footing, Frame, Reading, INAUDIBLE};
-use super::tests::{bits, device, effects, idle, late, rack, split, RATE};
+use super::tests::{bits, device, effects, idle, late, lowpass, rack, split, RATE};
 use super::LayoutPlan;
 
 /// つなぐ長さ (5 ms)。
@@ -548,13 +548,6 @@ fn stays_the_same(
     Ok(())
 }
 
-fn lowpass(number: u64) -> DevicePlan {
-    let mut own = device(number, DeviceKind::Filter, &[(ParamId::CutoffHz, 50.0)]);
-    let kind = aoto_core::Filter::Lowpass.into();
-    own.settings.set(ParamId::Filter, kind).expect("a filter");
-    own
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -573,9 +566,9 @@ proptest! {
         plans in prop::collection::vec(
             (prop::collection::vec(quiet(), 1..4), prop_oneof![1usize..64, 64usize..500]), 1..12),
     ) {
-        let own = [lowpass(51), idle(52, DeviceKind::Saturator)];
+        let own = [lowpass(51, 50.0), idle(52, DeviceKind::Saturator)];
         let sound = vec![[0.5; 2]; 8_000];
-        stays_the_same(&sound, &own, lowpass(50), &plans)?;
+        stays_the_same(&sound, &own, lowpass(50, 50.0), &plans)?;
     }
 }
 
@@ -791,7 +784,7 @@ fn a_new_order_starts_complete() {
 fn the_blocks_do_not_matter_while_a_line_fills() {
     // うしろの遅れのぶん、つなぎ始めるのは、線が溜まったあと。
     let own = [1, 2, 3].map(|number| idle(number, DeviceKind::Limiter));
-    let own = [lowpass(4), own[0], own[1], own[2]];
+    let own = [lowpass(4, 50.0), own[0], own[1], own[2]];
     let render = |block: usize| {
         let mut rig = Rig::new(RATE);
         let mut heard = both(&noise(3, 1_000));
@@ -950,6 +943,29 @@ fn a_new_chorus_does_not_repeat_the_jump_of_a_filling_line() {
         let steps = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
         let most = steps.fold(0.0, f64::max);
         assert!(most < 0.03, "{count}: {most}");
+    }
+}
+
+/// 並びが聞こえ始めるのを待つあいだに、鍵を待つ長さが延びても (#252)、一緒に挿したコーラスは飛びをくり返さない: 延びた遅れは、
+/// 飛ばずにつながって、コーラスに届く。
+#[test]
+fn a_delay_that_grows_under_a_new_chorus_is_not_repeated_as_a_jump() {
+    let sound = hum(16_000);
+    let racked = LayoutPlan::rack(0, &[(1, 0.0), (1, 1.0)]);
+    for (gap, delay) in [(1, 900), (40, 900), (40, 300), (70, 600)] {
+        let slow = |delay| DevicePlan {
+            delay,
+            ..idle(20, DeviceKind::Compressor)
+        };
+        let changes = [
+            (0, LayoutPlan::SERIAL, vec![]),
+            (8_000, racked.clone(), vec![slow(100), chorus(9)]),
+            (8_000 + gap, racked.clone(), vec![slow(delay), chorus(9)]),
+        ];
+        let heard = play(&sound, &changes);
+        let steps = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+        let most = steps.fold(0.0, f64::max);
+        assert!(most < 0.03, "{delay} after {gap}: {most}");
     }
 }
 

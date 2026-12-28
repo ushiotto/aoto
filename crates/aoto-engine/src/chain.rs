@@ -1934,6 +1934,8 @@ struct Layer {
     /// 次の並びへつなぎ始めるまでの、残りのフレーム数。遅れのあるデバイスには、動かす前にそこを通った音が残っている:
     /// それが次の並びを出きるまで待つ。
     wait: u32,
+    /// あと何フレームまで、待つのを延ばしてよいか ([`Chain::postpone`])。合わせて [`longest_cross`] まで。
+    room: u32,
     /// 次の並び (次の [`Layer`]。最後なら、いまの並び) の割合。
     next: Smoothed,
 }
@@ -2337,6 +2339,7 @@ impl Chain {
                 slots: std::mem::take(&mut old.slots),
                 layout: std::mem::take(&mut old.layout),
                 wait: 0,
+                room: 0,
                 next,
             });
         }
@@ -2349,6 +2352,7 @@ impl Chain {
         }
         if let Some(last) = self.layers.last_mut() {
             last.wait = late;
+            last.room = longest_cross(self.rate).saturating_sub(late);
             for slot in &mut self.slots {
                 let twin = last.slots.iter().find(|twin| slot.is_of(twin));
                 if let Some(twin) = twin.filter(|twin| !twin.is_shut()) {
@@ -2361,7 +2365,8 @@ impl Chain {
     }
 
     /// いまの並びが、つなぎ始めるのを待っているあいだに、デバイスを挿したか、遅れが延びた。動かす前の音の残りが、そのぶん
-    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待つ。
+    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待つ。延びたり縮んだりし続けても、延ばすのは、合わせて
+    /// 履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまで: 動かした並びが、いつまでも聞こえないことはない。
     fn postpone(&mut self, old: &Self) {
         let Some(last) = self.layers.last_mut().filter(|last| last.wait > 0) else {
             return;
@@ -2371,8 +2376,9 @@ impl Chain {
             let before = before.map_or(0, |old| old.plan.delay);
             slot.plan.delay.saturating_sub(before)
         });
-        let longer: u32 = longer.sum();
+        let longer = longer.sum::<u32>().min(last.room);
         if longer > 0 {
+            last.room -= longer;
             last.wait += longer;
             for slot in &mut self.slots {
                 slot.unit.hold(last.wait);
