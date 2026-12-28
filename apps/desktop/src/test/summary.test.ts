@@ -25,3 +25,14 @@ test("the content of a clip is in the project only while that clip is open", () 
   });
   expect(wholeOf(song.tracks[1]?.clips[0])).toBe(sound);
 });
+
+test("a clip in the song is a summary too, and can be the open one", () => {
+  const placed = clip({ id: 60 });
+  const song = [{ start: 4, end: 12, offset: 1, stem: 50, clip: placed }];
+  const whole = { ...project({ tracks: [] }), tracks: [{ ...track({ clips: [] }), clips: [], song }] };
+  const shown = summarize(whole, 60);
+  expect(shown.open).toEqual(placed);
+  const own = shown.tracks[0]?.song?.[0];
+  expect(own).toMatchObject({ start: 4, end: 12, offset: 1, clip: { id: 60, notes: placed.notes.length } });
+  expect(own).not.toHaveProperty("stem");
+});

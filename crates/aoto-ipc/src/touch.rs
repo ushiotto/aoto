@@ -119,6 +119,8 @@ pub enum WriteRefusalReason {
     TooManyEnvelopes,
     /// 点が上限に届いた。そこまでは書いた。
     TooManyPoints,
+    /// 文書の全体のノートと点が、上限に届く。この線は、どこも書いていない。
+    DocumentFull,
     /// 書く前に、クリップか、つまみがなくなった。
     Gone,
     /// 届いたときには、動かしたときの起動が、もう終わっていた。その動きだけを書いていない。

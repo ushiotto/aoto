@@ -22,15 +22,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::CommandError;
-use crate::ids::{
-    ClipId, ClipRef, DeviceId, DeviceRef, Host, InvalidSelector, Raw, TrackId, TrackRef,
-};
+use crate::command::{Command, CommandError};
+use crate::ids::{ClipId, DeviceId, DeviceRef, Host, InvalidSelector, Raw, TrackId, TrackRef};
 use crate::mixer::MixParam;
 use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
-use crate::project::{Clip, Project, SameBits, Track, MAX_CLIP_BEATS};
-use crate::time::{Beats, MIN_CLIP_LOOP};
+use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_CLIP_BEATS};
+use crate::time::Beats;
 
 /// エンベロープ 1 つの点の数の上限。
 pub const MAX_ENVELOPE_POINTS: usize = 4_096;
@@ -170,7 +168,7 @@ pub fn driven_values(
     for (track_id, clip_id) in playing {
         let track = project.tracks.iter().find(|track| track.id == track_id);
         let Some(track) = track else { continue };
-        let clip = track.clips.iter().flatten().find(|clip| clip.id == clip_id);
+        let clip = track.every_clip().find(|clip| clip.id == clip_id);
         let Some(clip) = clip else { continue };
         let sounding = clip.envelopes.iter();
         for envelope in sounding.filter(|own| own.sounds_in(clip.length_beats)) {
@@ -366,8 +364,7 @@ impl Envelope {
     /// 隠れたエンベロープは、何も動かさない (点は残っていて、長さを戻せばまた鳴る)。
     #[must_use]
     pub fn sounds_in(&self, length_beats: f64) -> bool {
-        let length =
-            Beats::from_f64(length_beats).map_or(MIN_CLIP_LOOP, |own| own.max(MIN_CLIP_LOOP));
+        let length = crate::song::period_of(length_beats);
         let first = self.points.first();
         first.is_some_and(|point| Beats::from_f64(point.beat).is_ok_and(|beat| beat < length))
     }
@@ -421,13 +418,13 @@ pub(crate) fn check_envelopes(clip: &Clip) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// `track` のクリップのエンベロープの先が、どれもそのトラックにあるか。違えば、スロットの番号 (1 始まり) と理由。
-pub(crate) fn check_targets(track: &Track) -> Result<(), (usize, EnvelopeError)> {
-    for (scene, clip) in (1..).zip(&track.clips) {
-        for envelope in clip.iter().flat_map(|clip| &clip.envelopes) {
+/// `track` のクリップのエンベロープの先が、どれもそのトラックにあるか。違えば、クリップの場所と理由。
+pub(crate) fn check_targets(track: &Track) -> Result<(), (Spot, EnvelopeError)> {
+    for (spot, clip) in track.spots() {
+        for envelope in &clip.envelopes {
             let target = envelope.target;
             if track.stored(target).is_none() {
-                return Err((scene, EnvelopeError::NoSuchTarget { target }));
+                return Err((spot, EnvelopeError::NoSuchTarget { target }));
             }
         }
     }
@@ -516,13 +513,33 @@ impl Project {
         })
     }
 
-    /// `track` のクリップ `clip` を `to` に置くとき、先がなくて持っていけないエンベロープ。
-    pub(crate) fn left_behind(
-        &self,
-        (track, clip): (TrackRef, ClipRef),
-        to: TrackRef,
-    ) -> Vec<DroppedEnvelope> {
-        let (Ok((own, clip)), Ok(to)) = (self.clip(track, clip), self.track(to)) else {
+    /// `command` がクリップを別のトラックに置くなら、先がそこになくて持っていけないエンベロープ。
+    pub(crate) fn left_behind(&self, command: &Command) -> Vec<DroppedEnvelope> {
+        let (clip, to) = match command {
+            Command::ClipMove {
+                track,
+                scene,
+                to_track,
+                ..
+            }
+            | Command::ClipCopy {
+                track,
+                scene,
+                to_track,
+                ..
+            } => (self.clip(*track, *scene).ok(), *to_track),
+            Command::ArrangeMove {
+                track,
+                placement,
+                to_track: Some(to_track),
+                ..
+            } => {
+                let found = self.placed(*track, *placement).ok();
+                (found.map(|(own, found)| (own, &found.clip)), *to_track)
+            }
+            _ => return Vec::new(),
+        };
+        let (Some((own, clip)), Ok(to)) = (clip, self.track(to)) else {
             return Vec::new();
         };
         let gone = clip.envelopes.iter().map(|own| own.target);
