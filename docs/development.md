@@ -46,7 +46,8 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
 - 確保を見張る単体テスト (`crates/*/src`) は、`no_alloc` という名前のモジュールに置く (`mod no_alloc;` の 1 行)。名前で選ぶので、
   一覧は変えない。ほかの場所に書くと、`check.sh ci` が、書き方を言って落ちる。
 - 1 組めは、確保を見張るテスト (`.config/nextest.toml` の `profile.watch`) と文書のテスト。最適化は使わない `Box` の確保を
-  消すので (#247)、どの動かし方でも最適化しない。残りの組が、ほかの全部を、音の計算をするクレートだけ
+  消すので (#247)、どの動かし方でも最適化しない。スタックの大きさを決めて動かすテスト (名前が `_in_a_small_stack` で終わる) も、
+  最適化すると、あふれるのが見えなくなるので、ここに入る。残りの組が、ほかの全部を、音の計算をするクレートだけ
   最適化して (`Cargo.toml` の `profile.shard`) 動かす。
 - 残りを分けるのは `cargo-nextest` の `slice` で、テストを 1 つずつ順に組へ配る。どのバイナリをどの組に、という一覧は
   書かないので、テストが増えても古くならない。組の数は `ci.yml` の `test` の `matrix` だけが決める。
@@ -150,6 +151,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 曲を鳴らす道は、起動したクリップと同じ 1 本。曲いっぱいの配置は、拍 0 で起動したクリップと 1 ビットも違わず、小節の頭の配置と空白は、小節ごとの起動と停止と同じ | `aoto-harness/tests/song.rs` の `one_placement_over_the_whole_song_is_a_clip_launched_at_its_head` / `placements_and_gaps_are_launches_and_stops_at_the_bars` | 3 |
 | 分けただけの配置は、分ける前と 1 ビットも違わない (でたらめな分け方・ブロック・テンポ)。声が続くのは、分けたまま触っていないものどうしだけ | 同 `a_split_placement_sounds_as_before_the_split` (ほか 2 つ) / `only_the_untouched_parts_of_a_split_go_on` | 3 |
 | 曲とスロットは、一緒には鳴らない。曲のある文書の `--scene` は、曲のないものと同じ音 | 同 `the_song_and_the_slots_never_sound_together` | 3 |
+| 起動の世代と、曲に入った回数は、同じ数でも別のもの | `aoto_engine::launch::Entry` (型)、同 `a_launch_is_never_taken_for_the_placement_it_replaces` | 1 / 3 |
+| 曲を鳴らしながら分ける・取り消す・左を消す・戻すは、鳴っているものを 1 ビットも変えない (あいだの計画が飛ばされても)。名前は、開き直すまで | `aoto-harness/tests/song/edits.rs` の `splitting_and_undoing_while_it_sounds_changes_nothing` / `the_right_part_goes_on_when_the_left_is_deleted_and_comes_back` / `the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening` | 3 |
+| 曲のループの折り返しは、ループの頭への頭出しと同じ。曲の中の頭出しは、起動したクリップの頭出しと同じ | 同 `a_wrap_into_a_placement_is_a_seek_to_the_head_of_the_loop` / `a_seek_in_the_song_is_a_seek_beside_a_launched_clip` | 3 |
+| 止めたトラックは、出力を開き直しても、曲に戻らない | 同 `a_stopped_track_stays_stopped_in_a_reopened_stream` | 3 |
 | 曲の境を越えても確保せず、仕事は配置の数によらない | `aoto-engine/src/song/no_alloc.rs`、`aoto-harness/tests/song.rs` の `the_work_of_a_block_does_not_grow_with_the_song` | 3 |
 | 起動した長さの違うクリップは、1 万周してもずれない | 同 `clips_of_different_lengths_stay_in_phase_after_ten_thousand_loops` | 3 |
 | 起動・停止の依頼は、あいだの計画が飛ばされても失われない。上限を超えたら、何も変えずに断る | `aoto-engine/tests/transport.rs` の `the_last_plan_alone_does_what_every_plan_in_between_would_have_done`、`aoto-core/tests/launch.rs`、`apps/desktop/src-tauri/src/audio_tests.rs` の `too_many_launches_before_a_callback_are_refused_and_the_next_callback_makes_room` | 3 |

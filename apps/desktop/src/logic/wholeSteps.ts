@@ -24,4 +24,12 @@ export const WHOLE_STEPS = {
   rack_chain_rename: "once",
   rack_chain_set_gain: "once",
   rack_chain_set_mute: "once",
+  // いくつものノートをまとめて。画面はまだ送らない (src/cliOnly.ts)。
+  notes_move: "once",
+  notes_stretch: "once",
+  notes_velocity: "once",
+  notes_remove: "once",
+  notes_copy: "once",
+  notes_add: "once",
+  notes_quantize: "once",
 } as const;

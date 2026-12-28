@@ -309,6 +309,16 @@ fn a_removed_rack_takes_what_pointed_into_it_along_in_one_step() {
             },
         );
     }
+    for (number, target) in [
+        (1, "device_param/1/4/cutoff_hz"),
+        (2, "device_param/1/2/drive_db"),
+    ] {
+        let command = Command::MappingAdd {
+            source: format!("1/cc/{number}").parse().expect("source"),
+            target: target.parse().expect("target"),
+        };
+        run(&mut session, &command);
+    }
     let count = |session: &Session| {
         let track = &session.project().tracks[0];
         let lines = track.clips[0].as_ref().expect("clip").envelopes.len();
@@ -317,13 +327,14 @@ fn a_removed_rack_takes_what_pointed_into_it_along_in_one_step() {
             track.lfos[0].targets.len(),
             track.devices.len(),
             track.racks.len(),
+            session.project().mappings.len(),
         )
     };
-    assert_eq!(count(&session), (2, 2, 9, 1));
+    assert_eq!(count(&session), (2, 2, 9, 1, 2));
     let full = session.project().clone();
     let depth = session.undo_depth();
     run(&mut session, &remove(1));
-    assert_eq!(count(&session), (1, 1, 7, 0));
+    assert_eq!(count(&session), (1, 1, 7, 0, 1));
     assert_eq!(session.undo_depth(), depth + 1);
     run(&mut session, &Command::Undo);
     assert_eq!(*session.project(), full);

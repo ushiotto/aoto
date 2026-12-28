@@ -98,6 +98,13 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   note_set_length: ["track", "scene", "note", "length"],
   note_set_velocity: ["track", "scene", "note", "velocity"],
   notes_clear: ["track", "scene"],
+  notes_move: ["track", "scene", "notes"],
+  notes_stretch: ["track", "scene", "notes", "beats"],
+  notes_velocity: ["track", "scene", "notes", "by"],
+  notes_remove: ["track", "scene", "notes"],
+  notes_copy: ["track", "scene", "notes"],
+  notes_add: ["track", "scene", "notes"],
+  notes_quantize: ["track", "scene", "notes", "grid"],
   clip_launch: ["track", "scene"],
   tempo_set: ["bpm"],
   asset_add: ["source"],
@@ -136,6 +143,9 @@ export function flagWords(command: Command): string[] {
   if (command.type === "arrange_add") return flag("length", command.length);
   if (command.type === "arrange_move") return flag("to-track", command.to_track);
   if (command.type === "arrange_duplicate") return flag("at", command.at);
+  if (command.type === "notes_quantize") return [`--amount=${command.amount}`, ...(command.ends ? ["--ends"] : [])];
+  if (command.type === "notes_move" || command.type === "notes_copy")
+    return [`--beats=${command.beats}`, `--pitch=${command.pitch}`];
   if (command.type !== "arrange_scene") return [];
   return [...flag("length", command.length), ...(command.rests ? ["--rests"] : [])];
 }

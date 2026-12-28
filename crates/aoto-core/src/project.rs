@@ -25,6 +25,7 @@ use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
+use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::racks::{self, check_outside, check_racks, Rack, RackChain};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
@@ -1328,7 +1329,7 @@ impl Project {
     }
 
     /// ノートのクリップと、その位置と、ノートの並び。オーディオのクリップは断る。
-    fn notes_position(
+    pub(crate) fn notes_position(
         &self,
         track: TrackRef,
         scene: ClipRef,
@@ -2267,6 +2268,62 @@ impl Project {
                 |_| check_velocity(*velocity),
                 |target| target.velocity = *velocity,
             ),
+            Command::NotesMove {
+                track,
+                scene,
+                notes,
+                beats,
+                pitch,
+            } => self.notes_edited((*track, *scene, notes), |note| {
+                shifted(note, *beats, *pitch)
+            }),
+            Command::NotesStretch {
+                track,
+                scene,
+                notes,
+                beats,
+            } => self.notes_edited((*track, *scene, notes), |note| Note {
+                length: note.length + beats,
+                ..note.clone()
+            }),
+            Command::NotesVelocity {
+                track,
+                scene,
+                notes,
+                by,
+            } => self.notes_edited((*track, *scene, notes), |note| louder(note, *by)),
+            Command::NotesRemove {
+                track,
+                scene,
+                notes,
+            } => self.notes_removed((*track, *scene, notes)),
+            Command::NotesCopy {
+                track,
+                scene,
+                notes,
+                beats,
+                pitch,
+            } => self.notes_copied((*track, *scene, notes), (*beats, *pitch), ids),
+            Command::NotesAdd {
+                track,
+                scene,
+                notes,
+            } => self.notes_added((*track, *scene), notes, ids),
+            Command::NotesQuantize {
+                track,
+                scene,
+                notes,
+                grid,
+                amount,
+                ends,
+            } => {
+                let quantize = Quantize {
+                    grid: *grid,
+                    amount: *amount,
+                    ends: *ends,
+                };
+                self.notes_quantized((*track, *scene, notes), quantize)
+            }
             Command::NotesClear { track, scene } => {
                 let (track_index, at, clip, _) = self.notes_position(*track, *scene)?;
                 // ノートの並びを写してから空にすると、写した容量が残る (履歴の大きさに数えられないメモリになる)。
