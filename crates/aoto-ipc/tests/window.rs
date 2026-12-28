@@ -51,6 +51,7 @@ const WINDOW_ONLY: &[&str] = &[
     "CLIP_REGIONS",
     "SAMPLE_JOIN",
     "CHAIN_PARTS",
+    "RACK_LIMITS",
     "SCALES",
     "WARP_ROOMS",
     "OUTLINE_LIMIT",

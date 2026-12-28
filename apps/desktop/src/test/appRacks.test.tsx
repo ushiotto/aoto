@@ -33,7 +33,7 @@ async function openRacks(racks: Rack[] = [RACK], devices = CHAIN) {
 }
 /** 見えているデバイス。 */
 const shown = () => order().filter((name) => name !== "?");
-const rows = () => panel().getAllByRole("button", { name: /^Bass ラック/u });
+const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-rack-chain]"));
 const row = (at: number) => rows()[at - 1] ?? document.body;
 const grip = (name: string) => panel().getByRole("button", { name: `Bass ${name} を並べ替える` });
 /** 一覧に並ぶものを、20 px ずつの高さに置く。 */
@@ -47,7 +47,7 @@ const open = () => rows().map((one) => one.getAttribute("aria-expanded"));
 
 test("a rack shows every chain, and the devices of one", async () => {
   await openRacks();
-  expect(rows().map((one) => one.textContent)).toEqual(["▾ 1Clean0 dB2", "▸ 2DirtMute-6 dB1", "▸ 3(名前なし)0 dB空"]);
+  expect(rows().map((one) => one.textContent)).toEqual(["▾ 1Clean0 dB2", "▸ 2Dirt-6 dB1", "▸ 3(名前なし)0 dB空"]);
   // order() は入れ子の行も数えるので、名前の重なりを除く。
   expect([...new Set(shown())]).toEqual(["1 Source", "2 Drive", "3 Crush", "5 Gain", "6 EQ", "7 Saturator"]);
   expect(screen.getByRole("button", { name: "Bass のデバイスチェーン" }).title).toContain("ラック 1");
@@ -142,7 +142,7 @@ test("a rack that comes back by undo opens by the first rule, and takes no focus
   act(() => {
     external({ project: songWith([]), revision: 9 }, { op: "show" });
   });
-  expect(panel().queryAllByRole("button", { name: /^Bass ラック/u })).toEqual([]);
+  expect(rows()).toEqual([]);
   act(() => {
     external({ project: songWith([RACK]), revision: 10 }, { op: "show" });
   });

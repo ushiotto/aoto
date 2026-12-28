@@ -12,6 +12,8 @@ export interface RackFold {
   open: RackChainId | null;
   /** チェーンを開く (ほかはたたむ)。開いていれば、たたむ。 */
   toggle: (chain: RackChainId) => void;
+  /** チェーンを開く。 */
+  show: (chain: RackChainId) => void;
 }
 
 /**
@@ -25,6 +27,9 @@ export function useRackFold(rack: Rack, opened: DeviceId | undefined): RackFold 
   const open = choice === null ? openByRule(rack, opened) : choice.open;
   return {
     open,
+    show: (chain) => {
+      choose({ open: chain });
+    },
     toggle: (chain) => {
       choose({ open: open === chain ? null : chain });
     },

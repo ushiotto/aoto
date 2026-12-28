@@ -3,6 +3,7 @@
 import { button, pointer, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { addGroup, addReturn } from "./routing";
 import { PRESETS } from "./keylessPresets";
+import { RACKS } from "./keylessRacks";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
 import { NOTE_POINTERS } from "./keymapNotes";
@@ -25,6 +26,7 @@ export const KEYLESS = [
   ...SOUNDS,
   ...RECORDING,
   ...PRESETS,
+  ...RACKS,
   ...PARTS,
   // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
   button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
@@ -204,7 +206,6 @@ export const KEYLESS = [
     "欄を開け閉めするだけで、中身は変えない",
   ),
   screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),
-  screenOnly("rack_chain_open", "ラックのチェーンを開く・たたむ", "見せるデバイスを選ぶだけで、中身は変えない"),
   screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
   screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),
 ] as const satisfies readonly Operation[];
