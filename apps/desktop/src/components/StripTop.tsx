@@ -2,7 +2,7 @@ import type { Action } from "../logic/action";
 import { chainOf } from "../logic/chain";
 import { hearsInput } from "../logic/clips";
 import { paramTarget } from "../logic/mapTargets";
-import { setMonitor } from "../logic/mixer";
+import { rackCount, setMonitor } from "../logic/mixer";
 import { MONITORS, MONITOR_NAMES } from "../logic/monitor";
 import { INSTRUMENTS, setInstrument } from "../logic/trackCommands";
 import type { Track } from "../types";
@@ -53,7 +53,7 @@ export function StripTop({ track, folded, chained, run, toggleChain }: Props) {
         className="switch"
         aria-label={`${track.name} のデバイスチェーン`}
         aria-pressed={chained}
-        title={chained ? "デバイスチェーンを閉じる" : "デバイスチェーンを開く"}
+        title={`デバイスチェーンを${chained ? "閉じる" : "開く"}${rackCount(track.racks)}`}
         onClick={toggleChain}
       >
         FX

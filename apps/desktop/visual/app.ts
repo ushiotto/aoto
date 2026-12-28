@@ -133,6 +133,31 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
 
+/** `track` の行き先の欄を開く。何も送らない。 */
+export async function openRouting(page: Page, track: string) {
+  await takeReceived(page);
+  await page.getByRole("button", { name: new RegExp(`^${track} の行き先:`, "u") }).click();
+  await expect(page.getByRole("region", { name: "行き先" })).toBeVisible();
+  expect(await takeReceived(page)).toEqual([]);
+}
+
+/** `track` のデバイスチェーンの欄を開き、`device` のつまみを出す (`folded` なら、ラックのチェーンを、すべてたたむ)。何も送らない。 */
+export async function openChain(page: Page, chain: { track: string; device: string; folded?: true }) {
+  await takeReceived(page);
+  await page.getByRole("button", { name: `${chain.track} のデバイスチェーン`, exact: true }).click();
+  const panel = page.getByRole("region", { name: "デバイスチェーン" });
+  await panel.getByRole("button", { name: `${chain.track} ${chain.device}`, exact: true }).click();
+  await expect(panel.locator(".device.open")).toHaveCount(1);
+  if (chain.folded) {
+    const unfolded = panel.locator(".rack-chain[aria-expanded=true]");
+    await unfolded.evaluateAll((rows) => {
+      for (const row of rows) if (row instanceof HTMLElement) row.click();
+    });
+    await expect(unfolded).toHaveCount(0);
+  }
+  expect(await takeReceived(page)).toEqual([]);
+}
+
 /** はじめのノートを掴んで、離さずに動かす。 */
 async function pullNote(page: Page, by: { x: number; y: number }): Promise<void> {
   const note = await page.locator(".note").first().boundingBox();

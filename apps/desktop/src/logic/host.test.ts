@@ -26,6 +26,12 @@ test("the master is the last owner of a chain, and is always there", () => {
   expect([hostIdOf("master"), hostIdOf({ id: 11 })]).toEqual(["master", 11]);
 });
 
+test("the master carries its racks, as a track does", () => {
+  const racks = [{ id: 70, chains: [] }];
+  expect(masterOf({ ...song, master: { ...song.master, racks } }).racks).toEqual(racks);
+  expect(master.racks).toEqual([]);
+});
+
 test("every device command is addressed to the master, with the same functions as for a track", () => {
   expect(findDevice(song, 1009)?.host.id).toBe("master");
   expect(insertDevice(master, "eq")(song)).toEqual({ type: "device_insert", track: "master", position: 3, kind: "eq" });

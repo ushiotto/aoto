@@ -276,12 +276,95 @@ button:disabled {
 }
 
 /* 並べ替えで、入る場所: このデバイスの前か、いちばんうしろ。 */
-.device.drop-before {
+.device.drop-before,
+.rack.drop-before {
   border-top: 4px solid var(--accent);
 }
 
-.chain-list.drop-last .device:last-child {
+.chain-list.drop-last > :last-child,
+.rack-devices.drop-last > :last-child {
   border-bottom: 4px solid var(--accent);
+}
+
+/* ラック: 並列のチェーンを囲む枠。中は、チェーンの行が縦に並び、開いている 1 本だけがデバイスを見せる。 */
+.rack {
+  flex: none;
+  border: var(--bw) solid var(--ink);
+}
+
+.rack-head {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.rack-head strong {
+  text-transform: uppercase;
+}
+
+.rack-chains,
+.rack-devices {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  list-style: none;
+}
+
+.rack-devices {
+  padding: var(--gap) 0 0 8px;
+}
+
+/* 右の線は、ラックの枠と重なる。 */
+.rack-devices .device {
+  border-right: 0;
+}
+
+.rack-chain {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--panel2);
+  border-width: var(--bw) 0;
+}
+
+/* いちばん下の行の線は、ラックの枠と重なる。 */
+.rack-chains > :last-child > .rack-chain:last-child {
+  border-bottom: 0;
+}
+
+.rack-chain .rack-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+/* ミュートしたチェーンは、字を薄くするだけで、読めるままにする。 */
+.rack-chain.muted {
+  color: var(--dim);
+  background: var(--panel);
+}
+
+.rack-mute {
+  padding: 0 4px;
+  color: var(--bg);
+  background: var(--dim);
+}
+
+.rack-gain {
+  text-transform: none;
+}
+
+.rack-count {
+  width: 2ch;
+  text-align: right;
 }
 
 .device-head {

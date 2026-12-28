@@ -12,6 +12,8 @@ import type { PresetAim } from "./presetTrail";
 export interface Place {
   host: ChainHost["role"];
   part: (typeof CHAIN_PARTS)[keyof typeof CHAIN_PARTS] | null;
+  /** どのプリセットも当てられないわけ (ラックのあるチェーンの全体)。 */
+  refused?: string | null;
 }
 
 export function placeOf(host: ChainHost, device: DeviceId | null): Place {
@@ -26,7 +28,10 @@ export function titleOf(host: ChainHost, { device: asked }: PresetAim, device: D
 }
 
 /** `entry` を `place` に当てられない理由。当てられるなら null。 */
-function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, part }: Place): string | null {
+function whyNotAt(
+  { state, problem = "", misfits = [] }: PresetEntry,
+  { host, part, refused = null }: Place,
+): string | null {
   switch (state) {
     case "newer":
       return `aoto を更新すると使えます: ${problem}`;
@@ -39,6 +44,7 @@ function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, pa
     case "sound_unreadable":
       return `音のファイルを調べられないので、当てられません: ${problem}`;
     case "ready": {
+      if (refused !== null) return refused;
       const misfit =
         misfits.find(({ hosts }) => hosts.includes(host)) ??
         (part === null ? undefined : misfits.find(({ parts }) => parts.includes(part)));

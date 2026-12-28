@@ -2,7 +2,18 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
-import { actOnNotes, DOCUMENT, dragMarker, open, showLane, showMarker, takeReceived, grippable } from "./app";
+import {
+  actOnNotes,
+  DOCUMENT,
+  dragMarker,
+  open,
+  showLane,
+  showMarker,
+  takeReceived,
+  grippable,
+  openChain,
+  openRouting,
+} from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -57,26 +68,12 @@ for (const shot of SHOTS) {
       await page.getByRole("button", { name: shot.last, exact: true }).click();
       expect(await takeReceived(page)).toEqual([]);
     }
-    if (shot.chain) {
-      await takeReceived(page);
-      const { track, device } = shot.chain;
-      await page.getByRole("button", { name: `${track} のデバイスチェーン`, exact: true }).click();
-      const panel = page.getByRole("region", { name: "デバイスチェーン" });
-      await panel.getByRole("button", { name: `${track} ${device}`, exact: true }).click();
-      await expect(panel.locator(".device.open")).toHaveCount(1);
-      // 欄を開くのも、つまみを出すのも、画面だけのこと。
-      expect(await takeReceived(page)).toEqual([]);
-    }
+    if (shot.chain) await openChain(page, shot.chain);
     if (shot.maps !== undefined) {
       await page.getByRole("button", { name: shot.maps, exact: true }).click();
       expect(await takeReceived(page)).toEqual([]);
     }
-    if (shot.routing !== undefined) {
-      await takeReceived(page);
-      await page.getByRole("button", { name: new RegExp(`^${shot.routing} の行き先:`, "u") }).click();
-      await expect(page.getByRole("region", { name: "行き先" })).toBeVisible();
-      expect(await takeReceived(page)).toEqual([]);
-    }
+    if (shot.routing !== undefined) await openRouting(page, shot.routing);
     if (shot.preferences) {
       const steps = audioStepsOf(shot);
       await page.getByRole("button", { name: "音声の設定", exact: true }).click();
