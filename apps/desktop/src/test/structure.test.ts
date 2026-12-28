@@ -103,10 +103,11 @@ test("every command is checked against what it assumes, just before it is sent",
 
 /**
  * 離してから答えが来るまで、離した姿を描き続ける道 (`useLineDrag`) を、まだ通っていないドラッグ。前の場所へ戻って見えることがある。
- * 減らすだけで、足さない。つまみ (`useTurn`、`useLfoDial`) は、未確定の値を src/logic/hand.ts が描く。
+ * 減らすだけで、足さない。
  */
-const NOT_YET = ["hooks/useChainDrag.ts", "hooks/useNoteDrag.ts", "hooks/useSlotDrag.ts"];
-const KNOBS = ["hooks/useLfoDial.ts", "hooks/useTurn.ts"];
+const NOT_YET = ["hooks/useChainDrag.ts", "hooks/useLfoDial.ts", "hooks/useNoteDrag.ts", "hooks/useSlotDrag.ts"];
+/** ふつうのつまみ。離したあとの、未確定の値は、src/logic/hand.ts が描く。 */
+const KNOBS = ["hooks/useTurn.ts"];
 const holding = files
   .filter((path) => isCode(path) && !isTest(path) && /\busePointerHold\(/u.test(read(path)))
   .filter((path) => path !== "hooks/usePointerHold.ts")
