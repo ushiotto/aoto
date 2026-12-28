@@ -846,7 +846,7 @@ fn a_run_of_moves_ends_with_other_notes_another_edit_or_another_order_of_changes
         [one(a, 70), one(b, 71)],
         [one(b, 72), one(a, 73)],
         [one(b, 74), one(a, 75)],
-        // 同じノートを 2 度。
+        // 同じノートを 2 度。段が持つのは前と後の違い (1 つの書き換え) なので、続けば 1 段にまとまる。
         [one(a, 76), one(a, 77)],
         [one(a, 78), one(a, 79)],
     ];
@@ -854,14 +854,14 @@ fn a_run_of_moves_ends_with_other_notes_another_edit_or_another_order_of_changes
         stage.session.transact(batch, None, key).expect("batch");
         depths.push(depth(&stage) - start);
     }
-    assert_eq!(depths, [1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(depths, [1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9]);
     let project = |stage: &Stage| serde_json::to_string(stage.session.project()).expect("json");
     let after = project(&stage);
-    for _ in 0..10 {
+    for _ in 0..9 {
         stage.run(&Command::Undo);
     }
     assert!(stage.notes().iter().all(|own| own.start == 0.0));
-    for _ in 0..10 {
+    for _ in 0..9 {
         stage.run(&Command::Redo);
     }
     assert_eq!(project(&stage), after);
