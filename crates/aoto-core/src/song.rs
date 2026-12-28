@@ -417,8 +417,8 @@ impl Window {
                 && edited.is_none_or(|clip| !moved.contains(&clip))
         });
         for change in &mut inside {
-            // 消えたトラックが覚えるのは、動かなかった配置だけ。動いたものは、その前に消してある。
-            if let Change::TrackRemoved { value, .. } = change {
+            // 消えたトラックも現れたトラックも、覚えるのは動かなかった配置だけ。動いたものは、前に消し、後で置く。
+            if let Change::TrackRemoved { value, .. } | Change::TrackAdded { value, .. } = change {
                 value.song.retain(|own| !moved.contains(&own.clip.id));
             }
         }
