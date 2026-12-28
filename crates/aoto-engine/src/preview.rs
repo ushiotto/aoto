@@ -5,6 +5,7 @@
 //!  読む側    Feeder::pour ─▶ [ 音の列 (2 秒) ] ─┐
 //!  制御側    Booth::play ──▶ [ 頼みの列 ] ──────┴▶ Stage::mix  出力のコールバック
 //!            Booth::stop ──▶ 鳴らしてよい番号 ───▶
+//!            Dial::set_level ─▶ 音ごとの大きさ ──▶
 //!            Booth::reclaim ◀── [ 帰りの列 ] ◀──── 終わったもの (解放は制御側)
 //! ```
 //!
@@ -12,7 +13,7 @@
 //!
 //! # どの列を、いつ読むか
 //!
-//! 声は 1 つ。呼ばれるたびに、頭で番号を 1 度読む。
+//! 声は 1 つ。鳴っている声がまだ鳴ってよいかは、呼ばれるたびに、頭で 1 度見る。
 //!
 //! 1. 鳴っている声の番号がまだよければ、その声の列だけを読む。
 //! 2. よくなければ (別の音・停止・別の文書)、[`FALL`] で下げきる。そのあいだも読むのは、その声の列だけ。頼みの列は見ない。
@@ -23,15 +24,34 @@
 //!
 //! 番号は増えるだけで、使い回さない。止めるのは番号を替えるだけなので、読む側が止まっていても、必ず止まる。
 //!
+//! 頼みの列では、先頭を見てから、いまの番号を読む。逆だと、読んだあとに入った新しい頼みを、古いものとして捨てる。止めるのが
+//! 間に合う境は、列から取り出すところ: それより前なら、1 フレームも鳴らない。1 度の呼び出しで取り出すのは [`LENT`] 個まで:
+//! 制御側がどれだけ速く入れ直しても、コールバックは終わる。
+//!
 //! # 音が足りないとき
 //!
 //! 残りが下げきるのに要る長さになったら、その残りで下げきって黙り、1 度を [`Look::gaps`] に数える。[`READY`] ぶんたまったら、続きから鳴らす。
 //! 終わりまで入った音は、残りがどれだけ短くても鳴らしきる。
 //!
-//! # 大きさを判断しない
+//! # 0 dBFS を超えて鳴らない
 //!
-//! ここは、0 dBFS を超える値も、そのまま掛けて足す。ピークと、超えた数を数えるだけ ([`Look`])。大きすぎるファイルを
-//! 鳴らす前に止めるかどうかは、列へ入れる前に値を見ている、読む側が決める。
+//! **許し (`over`) のない音は、どのフレームも、大きさを掛けたあとで 0 dBFS を超えない。** 判断するのは、列へ入れる前に値を見ている
+//! 読む側 ([`Feeder::pour`]) と、大きさを変えようとする制御側 ([`Dial::set_level`])。声は判断せず、値も曲げない: 掛けて足し、
+//! ピークと超えた数を数えるだけ ([`Look`])。
+//!
+//! そのために、大きさは音ごとに持つ ([`Limits`])。次の音の大きさは、下げている前の音には届かない。そして、判断に使う大きさは、
+//! 頼んだ値ではなく、**声がこのあと使いうる、いちばん大きい値** (天井)。
+//!
+//! - 上げるときは、もう見た値のどれも超えないと確かめてから、天井と一緒に上げる。超えるなら、断って、何も変えない。
+//! - 下げるときは、天井を残す。声が新しい大きさに移りきったと言ってきたら ([`Limits::reached`])、天井も下げる。それまでに来た、
+//!   新しい大きさなら鳴らせるが天井では超える値は、列に入れずに待つ。
+//! - 読む側と制御側が同時でも、片方は必ずもう片方を見る: 読む側はピークを書いてから天井を読み、制御側は天井を書いてからピークを
+//!   読む (どちらも `SeqCst`)。
+//!
+//! 読む側で掛けてから列に入れる形にはしない: 列には 2 秒ぶん入っているので、大きさを変えても、聞こえるのがそれだけ遅れる。直すには
+//! 列の中のフレームごとに掛けた値を覚えて割り戻すことになり、判断した値と鳴る値が、また 2 つになる。
+//!
+//! 黙っているあいだは、大きさは移らずに、すぐ替わる: 移っていくところが、聞こえない。
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -78,6 +98,17 @@ impl Level {
     pub const fn db(self) -> f64 {
         self.0
     }
+
+    /// 倍率。丸めで大きくしない: ちょうど 0 dBFS になる音を、超えると言わないように。
+    fn gain(self) -> f32 {
+        let exact = db_to_gain(self.0);
+        let gain = to_sample(exact);
+        if f64::from(gain) > exact {
+            gain.next_down()
+        } else {
+            gain
+        }
+    }
 }
 
 impl Default for Level {
@@ -120,26 +151,139 @@ struct Notes {
     gaps: AtomicU32,
 }
 
-/// 音 1 つの数を読む口。
-#[derive(Debug, Clone)]
-pub struct Dial(Arc<Notes>);
+/// 何度めに決めた、いくつの倍率か。1 つの数にして、別々に見えることをなくす。
+#[derive(Debug, Clone, Copy)]
+struct Order {
+    turn: u32,
+    gain: f32,
+}
+
+impl Order {
+    fn bits(self) -> u64 {
+        u64::from(self.turn) << 32 | u64::from(self.gain.to_bits())
+    }
+
+    const fn of(bits: u64) -> Self {
+        Self {
+            turn: (bits >> 32) as u32,
+            gain: f32::from_bits((bits & 0xFFFF_FFFF) as u32),
+        }
+    }
+}
+
+/// 音 1 つを、どの大きさで鳴らし、どこまで鳴らしてよいか。
+#[derive(Debug)]
+struct Limits {
+    /// 頼まれている倍率 ([`Order`])。書くのは制御側だけ。
+    order: AtomicU64,
+    /// 声が、`turn` に移りきるまでに使いうる、いちばん大きい倍率 ([`Order`])。書くのは制御側だけ。
+    ceiling: AtomicU64,
+    /// 声が移りきった `turn`。このあと声は、それより前のものを使わない。書くのはコールバックだけ。
+    reached: AtomicU32,
+    /// 読む側がここまでに見た、いちばん大きい値 (`f32` のビット)。書くのは読む側だけ。
+    peak: AtomicU32,
+    /// 0 dBFS を超えてもよい。
+    over: bool,
+}
+
+impl Limits {
+    fn new(gain: f32, over: bool) -> Self {
+        let first = Order { turn: 0, gain }.bits();
+        Self {
+            order: AtomicU64::new(first),
+            ceiling: AtomicU64::new(first),
+            reached: AtomicU32::new(0),
+            peak: AtomicU32::new(0),
+            over,
+        }
+    }
+
+    fn order(&self) -> Order {
+        Order::of(self.order.load(Ordering::Acquire))
+    }
+
+    fn peak(&self) -> f32 {
+        f32::from_bits(self.peak.load(Ordering::SeqCst))
+    }
+
+    /// 声がこのあと使いうる、いちばん大きい倍率。
+    fn ceiling(&self) -> f32 {
+        let until = Order::of(self.ceiling.load(Ordering::SeqCst));
+        let is_reached = self.reached.load(Ordering::Acquire) == until.turn;
+        let order = self.order();
+        if is_reached && order.turn == until.turn {
+            order.gain
+        } else {
+            until.gain
+        }
+    }
+
+    fn fits(&self, value: f32, gain: f32) -> bool {
+        self.over || f64::from(value) * f64::from(gain) <= 1.0
+    }
+}
+
+/// 許しのない音が、頼まれた大きさでは 0 dBFS を超える。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooLoud;
+
+/// 音 1 つの数を読み、大きさを変える、制御側の口。
+#[derive(Debug)]
+pub struct Dial {
+    notes: Arc<Notes>,
+    limits: Arc<Limits>,
+}
 
 impl Dial {
     #[must_use]
     pub fn look(&self) -> Look {
+        let notes = &self.notes;
         // 段階を先に読む: 終わりが見えたら、残りの数も終わりのもの。
-        let phase = match self.0.phase.load(Ordering::Acquire) {
+        let phase = match notes.phase.load(Ordering::Acquire) {
             0 => Phase::Waiting,
             1 => Phase::Playing,
             _ => Phase::Over,
         };
         Look {
             phase,
-            frames: self.0.frames.load(Ordering::Relaxed),
-            peak: f32::from_bits(self.0.peak.load(Ordering::Relaxed)),
-            over: self.0.over.load(Ordering::Relaxed),
-            gaps: self.0.gaps.load(Ordering::Relaxed),
+            frames: notes.frames.load(Ordering::Relaxed),
+            peak: f32::from_bits(notes.peak.load(Ordering::Relaxed)),
+            over: notes.over.load(Ordering::Relaxed),
+            gaps: notes.gaps.load(Ordering::Relaxed),
         }
+    }
+
+    /// 読む側がここまでに見た値のピーク。鳴っているところ ([`Look::peak`]) より先で、超えるので入れなかった値も入る。
+    #[must_use]
+    pub fn seen(&self) -> f32 {
+        self.limits.peak()
+    }
+
+    /// 大きさを変える。鳴っていれば、[`FALL`] で移る。
+    ///
+    /// # Errors
+    /// もう見た値が、それで 0 dBFS を超える。何も変えない。
+    pub fn set_level(&mut self, level: Level) -> Result<(), TooLoud> {
+        let limits = &*self.limits;
+        let (now, gain) = (limits.order(), level.gain());
+        if now.gain.to_bits() == gain.to_bits() {
+            return Ok(());
+        }
+        let next = Order {
+            turn: now.turn.wrapping_add(1),
+            gain,
+        };
+        let highest = Order {
+            gain: limits.ceiling().max(gain),
+            ..next
+        };
+        let before = limits.ceiling.swap(highest.bits(), Ordering::SeqCst);
+        if !limits.fits(limits.peak(), gain) {
+            limits.ceiling.store(before, Ordering::SeqCst);
+            return Err(TooLoud);
+        }
+        limits.order.store(next.bits(), Ordering::Release);
+        Ok(())
     }
 }
 
@@ -154,10 +298,20 @@ enum Supply {
     Cut = 2,
 }
 
+/// [`Feeder::pour`] の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Poured {
+    /// 頭から何フレーム入れたか。すべてではなく、`too_loud` でもなければ、少し待って、残りをもう 1 度渡す。
+    pub frames: usize,
+    /// その次のフレームは、頼まれている大きさでは 0 dBFS を超える。
+    pub too_loud: bool,
+}
+
 /// 読む側の口。捨てると、途中でやめたことになる (残りで下げきって終わる)。
 #[derive(Debug)]
 pub struct Feeder {
     frames: Producer<[f32; 2]>,
+    limits: Arc<Limits>,
     supply: Arc<AtomicU8>,
     end: Supply,
 }
@@ -169,20 +323,45 @@ impl Feeder {
         self.frames.slots()
     }
 
-    /// 出力のレートの音を、入るだけ入れて、入った数を返す。数でない値と無限大は 0 にする。
-    pub fn pour(&mut self, frames: &[[f32; 2]]) -> usize {
-        let count = frames.len().min(self.room());
+    /// 出力のレートの音を、鳴らしてよいところまで、入るだけ入れる。数でない値と無限大は 0 にする。
+    pub fn pour(&mut self, frames: &[[f32; 2]]) -> Poured {
+        let limits = &*self.limits;
+        let sizes = frames.iter().map(|frame| size(*frame));
+        let peak = sizes.clone().fold(limits.peak(), f32::max);
+        limits.peak.store(peak.to_bits(), Ordering::SeqCst);
+        let ceiling = limits.ceiling();
+        let safe = sizes.clone().take_while(|size| limits.fits(*size, ceiling));
+        let safe = safe.count();
+        let count = safe.min(self.room());
+        let next = sizes.clone().nth(count).filter(|_| count == safe);
+        let too_loud = next.is_some_and(|size| !limits.fits(size, limits.order().gain));
         let Ok(chunk) = self.frames.write_chunk_uninit(count) else {
-            return 0;
+            return Poured {
+                frames: 0,
+                too_loud: false,
+            };
         };
-        let clean = |value: f32| if value.is_finite() { value } else { 0.0 };
-        chunk.fill_from_iter(frames.iter().map(|frame| frame.map(clean)))
+        let frames = chunk.fill_from_iter(frames.iter().map(|frame| frame.map(clean)));
+        Poured { frames, too_loud }
     }
 
     /// 終わりまで入れた。
     pub fn finish(mut self) {
         self.end = Supply::Whole;
     }
+}
+
+const fn clean(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+fn size(frame: [f32; 2]) -> f32 {
+    let [left, right] = frame.map(|value| clean(value).abs());
+    left.max(right)
 }
 
 impl Drop for Feeder {
@@ -198,6 +377,7 @@ pub struct Reel {
     frames: Consumer<[f32; 2]>,
     supply: Arc<AtomicU8>,
     notes: Arc<Notes>,
+    limits: Arc<Limits>,
     rate: SampleRate,
 }
 
@@ -220,15 +400,6 @@ pub enum Refused {
     Busy,
 }
 
-/// 制御側が書き、コールバックが読む数。
-#[derive(Debug)]
-struct Orders {
-    /// 鳴らしてよい番号。0 なら、どれも鳴らさない。
-    allowed: AtomicU64,
-    /// 大きさの倍率 (`f64` のビット)。
-    gain: AtomicU64,
-}
-
 /// 番号と文書の付いた音。
 #[derive(Debug)]
 struct Errand {
@@ -242,7 +413,8 @@ struct Errand {
 pub struct Booth {
     errands: Producer<Errand>,
     back: Consumer<Reel>,
-    orders: Arc<Orders>,
+    /// 鳴らしてよい番号。0 なら、どれも鳴らさない。
+    allowed: Arc<AtomicU64>,
     rate: SampleRate,
     /// 最後に使った番号。
     turn: u64,
@@ -253,17 +425,13 @@ pub struct Booth {
 /// `rate` で動く流れのための組を作る。コールバックの側の確保は、すべてここで済む。
 #[must_use]
 pub fn preview(rate: SampleRate) -> (Booth, Stage) {
-    let gain = db_to_gain(Level::DEFAULT.db());
-    let orders = Arc::new(Orders {
-        allowed: AtomicU64::new(0),
-        gain: AtomicU64::new(gain.to_bits()),
-    });
+    let allowed = Arc::new(AtomicU64::new(0));
     let (errands, asked) = RingBuffer::new(LENT);
     let (back, returned) = RingBuffer::new(LENT);
     let booth = Booth {
         errands,
         back: returned,
-        orders: Arc::clone(&orders),
+        allowed: Arc::clone(&allowed),
         rate,
         turn: 0,
         lent: 0,
@@ -271,23 +439,24 @@ pub fn preview(rate: SampleRate) -> (Booth, Stage) {
     let stage = Stage {
         errands: asked,
         back,
-        orders,
+        allowed,
         voice: None,
         pace: Pace::new(rate),
-        gain: Gain::at(gain),
     };
     (booth, stage)
 }
 
 impl Booth {
-    /// 音 1 つぶんの列を用意する。確保はここ。
+    /// `level` で鳴らす音 1 つぶんの列を用意する。確保はここ。`over` なら、0 dBFS を超えても鳴らす。
     #[must_use]
-    pub fn reel(&self) -> (Feeder, Reel, Dial) {
+    pub fn reel(&self, level: Level, over: bool) -> (Feeder, Reel, Dial) {
         let (frames, held) = RingBuffer::new((self.rate.hz() * HELD) as usize);
         let supply = Arc::new(AtomicU8::new(Supply::Open as u8));
         let notes = Arc::new(Notes::default());
+        let limits = Arc::new(Limits::new(level.gain(), over));
         let feeder = Feeder {
             frames,
+            limits: Arc::clone(&limits),
             supply: Arc::clone(&supply),
             end: Supply::Cut,
         };
@@ -295,9 +464,10 @@ impl Booth {
             frames: held,
             supply,
             notes: Arc::clone(&notes),
+            limits: Arc::clone(&limits),
             rate: self.rate,
         };
-        (feeder, reel, Dial(notes))
+        (feeder, reel, Dial { notes, limits })
     }
 
     /// `document` の計画が鳴っているあいだに、`reel` を頭から鳴らす。前の音は、下げきって終わる。
@@ -314,7 +484,7 @@ impl Booth {
         }
         self.turn += 1;
         // 番号を先に替える: 入れたものがコールバックに見えたとき、前の番号のままで、古いと見なされない。
-        self.orders.allowed.store(self.turn, Ordering::Release);
+        self.allowed.store(self.turn, Ordering::Release);
         let errand = Errand {
             turn: self.turn,
             document,
@@ -329,12 +499,7 @@ impl Booth {
 
     /// 鳴っているものも、待っているものも、止める。
     pub fn stop(&self) {
-        self.orders.allowed.store(0, Ordering::Release);
-    }
-
-    pub fn set_level(&self, level: Level) {
-        let gain = db_to_gain(level.db()).to_bits();
-        self.orders.gain.store(gain, Ordering::Relaxed);
+        self.allowed.store(0, Ordering::Release);
     }
 
     /// 終わって戻ってきた音を、ここ (呼んだスレッド) で解放する。
@@ -424,6 +589,7 @@ struct Voice {
     /// 門の開き。[`Pace::full`] で全部。
     gate: u32,
     phase: Phase,
+    gain: Gain,
     /// もう鳴らしてはいけない。下げきったら終わる。
     leaving: bool,
     /// 足りなくて、下げている。
@@ -435,14 +601,17 @@ struct Voice {
 }
 
 impl Voice {
-    fn new(errand: Errand) -> Self {
+    /// `leaving` なら、鳴らないまま終わる。
+    fn new(errand: Errand, leaving: bool) -> Self {
+        let gain = f64::from(errand.reel.limits.order().gain);
         Self {
             turn: errand.turn,
             document: errand.document,
             reel: errand.reel,
             gate: 0,
             phase: Phase::Waiting,
-            leaving: false,
+            gain: Gain::at(gain),
+            leaving,
             dipping: false,
             frames: 0,
             peak: 0.0,
@@ -452,7 +621,24 @@ impl Voice {
     }
 
     /// `out` に足す。終わったら、次の声が始まるフレームを返す。
-    fn add(&mut self, out: &mut [[f32; 2]], pace: Pace, gain: &mut Gain) -> Option<usize> {
+    fn add(&mut self, out: &mut [[f32; 2]], pace: Pace) -> Option<usize> {
+        // 音が見えるより先に読んだ大きさでも、かまわない: 移りきったと言うまで、天井は下がらない。
+        let Order { turn, gain } = self.reel.limits.order();
+        let to = f64::from(gain);
+        if self.phase == Phase::Waiting {
+            self.gain = Gain::at(to);
+        } else {
+            self.gain.head_for(to, pace.fall);
+        }
+        let ended = self.sound(out, pace);
+        // 黙ったなら、次に鳴るときは、移らずに替わる。
+        if self.gain.left == 0 || self.phase == Phase::Waiting {
+            self.reel.limits.reached.store(turn, Ordering::Release);
+        }
+        ended
+    }
+
+    fn sound(&mut self, out: &mut [[f32; 2]], pace: Pace) -> Option<usize> {
         // 終わりの印を先に見る: 印が見えたら、数えた残りが、残りのすべて。
         let supply = self.reel.supply();
         let mut have = self.reel.frames.slots();
@@ -473,7 +659,7 @@ impl Voice {
             let sound = self.reel.frames.pop().unwrap_or_default();
             have = have.saturating_sub(1);
             self.note(sound);
-            let scale = gain.next(pace.fall) * f64::from(self.gate) / f64::from(pace.full());
+            let scale = self.gain.next(pace.fall) * f64::from(self.gate) / f64::from(pace.full());
             for (sample, value) in frame.iter_mut().zip(sound) {
                 *sample = to_sample(f64::from(*sample) + f64::from(value) * scale);
             }
@@ -523,32 +709,31 @@ impl Voice {
 pub struct Stage {
     errands: Consumer<Errand>,
     back: Producer<Reel>,
-    orders: Arc<Orders>,
+    allowed: Arc<AtomicU64>,
     voice: Option<Voice>,
     pace: Pace,
-    gain: Gain,
 }
 
 impl Stage {
     /// 鳴っている音を、`out` (左右の順の interleaved) に足す。`document` は、いま鳴らしている計画の文書。
     /// 鳴らすものがなければ、`out` に触らない。出力は、ブロックの切り方によらない。
     pub fn mix(&mut self, document: Generation, out: &mut [f32]) {
-        let allowed = self.orders.allowed.load(Ordering::Acquire);
-        let to = f64::from_bits(self.orders.gain.load(Ordering::Relaxed));
         let mut rest = out.as_chunks_mut::<2>().0;
+        if let Some(voice) = &mut self.voice {
+            // 1 度だめになったら、番号や文書が戻っても、鳴らし続けない。
+            voice.leaving |=
+                voice.turn != self.allowed.load(Ordering::Acquire) || voice.document != document;
+        }
+        let mut taken = 0;
         loop {
-            if self.voice.is_none() {
-                // 鳴っていないあいだに替わった大きさには、移っていくところがない。
-                self.gain = Gain::at(to);
-                self.voice = self.next(allowed, document);
+            if self.voice.is_none() && taken < LENT {
+                self.voice = self.take(document);
+                taken += 1;
             }
             let Some(voice) = &mut self.voice else {
                 return;
             };
-            self.gain.head_for(to, self.pace.fall);
-            // 1 度だめになったら、番号や文書が戻っても、鳴らし続けない。
-            voice.leaving |= voice.turn != allowed || voice.document != document;
-            let ended = voice.add(rest, self.pace, &mut self.gain);
+            let ended = voice.add(rest, self.pace);
             voice.publish();
             let Some(at) = ended else {
                 return;
@@ -561,12 +746,15 @@ impl Stage {
     }
 
     /// 列の先頭のもの。番号の古いものも取り出す: 鳴らないまま終わって、返る。
-    fn next(&mut self, allowed: u64, document: Generation) -> Option<Voice> {
+    fn take(&mut self, document: Generation) -> Option<Voice> {
         let first = self.errands.peek().ok()?;
-        if first.turn == allowed && first.document != document {
+        // 番号は、先頭が見えてから読む: [`Booth::play`] は番号を先に替えるので、見えたものの番号は、もう届いている。
+        let is_allowed = first.turn == self.allowed.load(Ordering::Acquire);
+        if is_allowed && first.document != document {
             return None;
         }
-        self.errands.pop().ok().map(Voice::new)
+        let errand = self.errands.pop().ok()?;
+        Some(Voice::new(errand, !is_allowed))
     }
 
     /// 終わった声の音を、制御側へ返す。渡すのは [`LENT`] 個までなので、必ず入る。入らなければ、ここで解放はせずに、持ち続ける。
@@ -575,5 +763,31 @@ impl Stage {
             return false;
         }
         (self.voice.take()).is_none_or(|voice| self.back.push(voice.reel).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 制御側が、返ったそばから入れ直しても、1 度の呼び出しで取り出す数には限りがある。
+    #[test]
+    fn one_call_takes_a_bounded_number_of_errands() {
+        let (booth, mut stage) = preview(SampleRate::clamped(48_000));
+        let (mut errands, asked) = RingBuffer::new(LENT * 2);
+        let (back, _returned) = RingBuffer::new(LENT * 2);
+        (stage.errands, stage.back) = (asked, back);
+        for turn in 1..=LENT + 2 {
+            let errand = Errand {
+                turn: turn as u64,
+                document: Generation::FIRST,
+                reel: booth.reel(Level::DEFAULT, false).1,
+            };
+            errands.push(errand).expect("room");
+        }
+        stage.mix(Generation::FIRST, &mut [0.0; 16]);
+        assert_eq!(stage.errands.slots(), 2);
+        stage.mix(Generation::FIRST, &mut [0.0; 16]);
+        assert_eq!(stage.errands.slots(), 0);
     }
 }
