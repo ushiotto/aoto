@@ -87,7 +87,7 @@ use std::cell::Cell;
 
 use aoto_core::{
     Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host,
-    ParamId, ParamValue, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
+    ParamId, ParamValue, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::envelope::{
@@ -1111,6 +1111,8 @@ struct Wire {
     pace: Pace,
     /// デバイスが、いまの値を設定 ([`DevicePlan::settings`]) から読むか: あいだの値がないもの。
     settled: bool,
+    /// 途中の値を持つ選択肢 (EQ のバンドの入切、ディレイの行き来) なら、切り替わる途中をつなぐフレーム数。つまみと同じに動く。
+    switch: Option<u32>,
     cursor: Cursor,
 }
 
@@ -1118,12 +1120,15 @@ impl Wire {
     fn new(id: DeviceId, index: usize, param: ParamId, rate: SampleRate) -> Self {
         let target = Automated::DeviceParam { device: id, param };
         let pace = Pace::of(target, rate);
+        let own = param.descriptor();
+        let choice = matches!(own.range, Range::Choice { .. });
         Self {
             param,
             index,
             acts: Acts::of(param),
             pace,
-            settled: param.descriptor().automation != Automation::Linear,
+            settled: own.automation != Automation::Linear,
+            switch: choice.then(|| ramp_frames(own.smoothing, rate)),
             cursor: Cursor::new(target),
         }
     }
@@ -1572,6 +1577,17 @@ impl DeviceSlot {
             let Some((value, level)) = value.zip(now.level()) else {
                 continue;
             };
+            if let Some(frames) = wire.switch {
+                // 段は、手で変えたのと同じ。進めるのは、下の、動かされていない値と一緒に。
+                let before = value.current();
+                if shut || self.footing != Footing::Running {
+                    value.snap(level);
+                } else {
+                    value.aim(level, frames);
+                }
+                changed |= value.current().to_bits() != before.to_bits();
+                continue;
+            }
             if motion == Motion::Free {
                 value.release(level, if shut { 0 } else { wire.pace.ramp });
                 changed = true;
@@ -1878,6 +1894,11 @@ impl DeviceSlot {
                 wire.cursor.run(drive, page, 0, 0.0, trail);
                 continue;
             };
+            if wire.switch.is_some() {
+                wire.cursor.run(drive, page, 0, 0.0, trail);
+                moved |= coast(value, trail);
+                continue;
+            }
             let speed = (!shut).then_some(&wire.pace);
             let course = Course::plot(&mut wire.cursor, (drive, page), stored, speed, trail);
             if course.is_calm(value) {
