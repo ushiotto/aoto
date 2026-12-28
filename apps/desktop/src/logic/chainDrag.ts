@@ -2,33 +2,48 @@
 import { CHAIN_PARTS } from "../parameters";
 import type { Device, DeviceId, RackChainId } from "../types";
 import type { Intent } from "./action";
-import { isSource, moveDevice } from "./devices";
+import { isSource } from "./devices";
 import type { ChainHost } from "./host";
+import { crossRefusal, placeDevice, type Place } from "./rackMoves";
 import { homeOf, leadOf, linesOf, racksOf } from "./racks";
 
 /** ドラッグ中の並べ替え。離したときに 1 度だけ送る。 */
 export interface ChainDrag {
   /** 動かしているデバイス。 */
   device: DeviceId;
-  /** 入っているラックのチェーン。その中だけで動く。ラックの外なら null で、ラックは 1 つのものとして飛び越える。 */
-  home: RackChainId | null;
   /** 掴んだときの、ラックの形。 */
   shape: string;
   /** 掴んだときの並び。 */
   order: readonly DeviceId[];
-  /** 入れる場所: 掴んだデバイスと同じチェーンか、同じ部分 (音源の前か、うしろ) に並ぶもの。ラックは、中のいちばん前のデバイスで指す。 */
-  room: readonly DeviceId[];
-  /** そのすぐうしろにあるデバイス (ノートのデバイスなら、音源)。なければ null。 */
+  /** 入れるチェーン。いまいるものも入る。 */
+  lanes: readonly RackChainId[];
+  /** ラックの外で入れる場所: 同じ部分 (音源の前か、うしろ) に並ぶもの。ラックは、中のいちばん前のデバイスで指す。外へ出せないなら null。 */
+  room: readonly DeviceId[] | null;
+  /** その部分のすぐうしろにあるデバイス (ノートのデバイスなら、音源)。なければ null。 */
   end: DeviceId | null;
-  /** 離したら、このデバイスの前に入る (null なら、いちばんうしろ)。まだ動かしていなければ undefined。 */
-  before: DeviceId | null | undefined;
+  /** 離したら入るところ。まだ動かしていないか、入れられないところの上なら null。 */
+  to: Place | null;
 }
 
 /** 並んでいるデバイス 1 つの、画面での縦の範囲。 */
-export interface Box {
+interface Box {
   device: DeviceId;
   top: number;
   bottom: number;
+}
+/** チェーン 1 本の範囲。 */
+export interface LaneBox {
+  chain: RackChainId;
+  top: number;
+  /** 行 (名前と音量) の下の端。 */
+  row: number;
+  bottom: number;
+  /** 見えているデバイス。たたんであれば、空。 */
+  devices: readonly Box[];
+}
+/** ラックの外の 1 行。ラックなら、中のチェーンも。 */
+export interface LineBox extends Box {
+  lanes: readonly LaneBox[];
 }
 
 const idsOf = (devices: readonly Device[]) => devices.map((device) => device.id);
@@ -40,29 +55,43 @@ const shapeOf = (host: ChainHost): string =>
 /** デバイスを掴む。音源は動かせないので null。 */
 export function lift(device: Device, host: ChainHost): ChainDrag | null {
   if (isSource(device)) return null;
-  const { devices } = host;
-  const part = idsOf(devices.filter((other) => CHAIN_PARTS[other.kind] === CHAIN_PARTS[device.kind]));
-  const own = homeOf(host, device.id)?.chain;
-  const order = idsOf(devices);
+  const part = idsOf(host.devices.filter((other) => CHAIN_PARTS[other.kind] === CHAIN_PARTS[device.kind]));
+  const home = homeOf(host, device.id);
+  const order = idsOf(host.devices);
+  const open = racksOf(host).filter((rack) => crossRefusal(host, device, rack) === null);
+  const outside = linesOf(host).map((line) => leadOf(line));
   return {
     device: device.id,
-    home: own?.id ?? null,
     shape: shapeOf(host),
     order,
-    room:
-      own?.devices ??
-      linesOf(host)
-        .map((line) => leadOf(line))
-        .filter((id) => part.includes(id)),
-    end: order[order.indexOf((own?.devices ?? part).at(-1) ?? device.id) + 1] ?? null,
-    before: undefined,
+    lanes: open.flatMap(({ chains }) => chains.map(({ id }) => id)),
+    room: home !== null && crossRefusal(host, device, null) !== null ? null : outside.filter((id) => part.includes(id)),
+    end: order[order.indexOf(part.at(-1) ?? device.id) + 1] ?? null,
+    to: null,
   };
 }
 
-/** ポインターの高さから、入る場所を決める: 中央がポインターより下にある、最初のデバイスの前。音源は越えない。 */
-export function hover(drag: ChainDrag, y: number, boxes: readonly Box[]): ChainDrag {
-  const below = boxes.find((box) => drag.room.includes(box.device) && y < (box.top + box.bottom) / 2);
-  return { ...drag, before: below?.device ?? drag.end };
+const above = (y: number) => (box: Box) => y < (box.top + box.bottom) / 2;
+
+/** ポインターが、`lines` のどのチェーンの上にあるか。 */
+const laneAt = (y: number, lines: readonly LineBox[]): LaneBox | undefined =>
+  lines.flatMap(({ lanes }) => lanes).find((lane) => y >= lane.top && y < lane.bottom);
+
+/**
+ * ポインターの高さから、入る場所を決める。チェーンの行の上なら、そのいちばんうしろ (たたんであっても、開かない)。ほかは、中央がポインターより
+ * 下にある、最初のデバイスの前。入れられないチェーンの上では、どこにも入らない。ノートのデバイスは、音源を越えない。
+ */
+export function hover(drag: ChainDrag, y: number, lines: readonly LineBox[]): ChainDrag {
+  const lane = drag.end === null ? laneAt(y, lines) : undefined;
+  if (lane !== undefined) {
+    if (!drag.lanes.includes(lane.chain)) return { ...drag, to: null };
+    const below = y < lane.row ? undefined : lane.devices.find(above(y));
+    return { ...drag, to: { lane: lane.chain, before: below?.device ?? null } };
+  }
+  const { room } = drag;
+  if (room === null) return { ...drag, to: null };
+  const below = lines.filter(({ device }) => room.includes(device)).find(above(y));
+  return { ...drag, to: { lane: null, before: below?.device ?? drag.end } };
 }
 
 /**
@@ -75,13 +104,9 @@ export function liveChainDrag(drag: ChainDrag | null, host: ChainHost): ChainDra
   return now.length === drag.order.length && now.every((id, at) => id === drag.order[at]) ? drag : null;
 }
 
-/** 離したときに送る操作。動かしていなければ・自分の前に入れるなら、null。 */
-export const drop = (drag: ChainDrag): Intent | null =>
-  drag.before === undefined || drag.before === drag.device ? null : moveDevice(drag.device, drag.before);
+/** 離したときに送る操作。動かしていなければ・入れられないところなら、null。 */
+export const drop = ({ device, to }: ChainDrag): Intent | null => to && placeDevice(device, to);
 
-/** 離すと、いちばん前が `lead` のラックの、どこに入るか: ラックの前か、中のチェーンのいちばんうしろか。どちらでもなければ null。 */
-export function dropIn(drag: ChainDrag | null, lead: DeviceId): "before" | RackChainId | null {
-  if (drag === null) return null;
-  if (drag.home === null) return drag.before === lead ? "before" : null;
-  return drag.before === drag.end ? drag.home : null;
-}
+/** 離すと、`lane` (null なら、ラックの外) の `before` の前 (null なら、いちばんうしろ) に入るか。 */
+export const landsAt = (drag: ChainDrag | null, lane: RackChainId | null, before: DeviceId | null): boolean =>
+  drag?.to?.lane === lane && drag.to.before === before;

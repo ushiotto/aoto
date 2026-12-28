@@ -1,28 +1,36 @@
 import type { ComponentProps, ReactNode } from "react";
+import { LANE_ATTRIBUTE } from "../hooks/useChainDrag";
 import { chainRemoveRefusal } from "../logic/rackEdit";
 import { emptyText } from "../logic/racks";
 import type { DeviceId } from "../types";
 import { ChainRowHead } from "./ChainRowHead";
 import { ChainTools } from "./ChainTools";
+import { EffectAdd } from "./EffectAdd";
 
 interface Props extends ComponentProps<typeof ChainRowHead>, Pick<ComponentProps<typeof ChainTools>, "grasp"> {
   /** ドラッグを離すと、このチェーンのいちばんうしろに入るか。 */
   dropLast: boolean;
+  /** 足したデバイスが、画面に出た。 */
+  onAdded: (device: DeviceId) => void;
   /** デバイス 1 つの行。 */
   card: (device: DeviceId) => ReactNode;
 }
 
 /** ラックのチェーン 1 本: 行と、開いていれば、道具と中のデバイス。 */
-export function RackLane({ dropLast, card, grasp, ...head }: Props) {
-  const { rack, row, open, work, run } = head;
+export function RackLane({ dropLast, card, grasp, onAdded, ...head }: Props) {
+  const { host, rack, row, open, work, run } = head;
   const { chain } = row;
   return (
-    <li>
+    <li className={dropLast ? "drop-into" : undefined} {...{ [LANE_ATTRIBUTE]: chain.id }}>
       <ChainRowHead {...head} />
-      {open && <ChainTools row={row} whyKept={chainRemoveRefusal(rack, chain)} work={work} run={run} grasp={grasp} />}
+      {open && (
+        <ChainTools row={row} whyKept={chainRemoveRefusal(rack, chain)} work={work} run={run} grasp={grasp}>
+          <EffectAdd host={host} chain={chain} label={row.label} run={run} onAdded={onAdded} />
+        </ChainTools>
+      )}
       {open && chain.devices.length === 0 && <p className="device-note">{emptyText(chain)}</p>}
       {open && chain.devices.length > 0 && (
-        <ol className={`rack-devices${dropLast ? " drop-last" : ""}`}>{chain.devices.map((device) => card(device))}</ol>
+        <ol className="rack-devices">{chain.devices.map((device) => card(device))}</ol>
       )}
     </li>
   );

@@ -112,6 +112,22 @@ declare global {
   }
 }
 
+/** 掴んで、離さずにおくデバイスと、その上に重ねるチェーンの行。どちらも、トラックの名前を除いた読み上げの名前。 */
+export interface HeldDevice {
+  device: string;
+  over: string;
+}
+
+/** チェーンの欄を開いて、撮る前に整えること。 */
+export interface Arranged {
+  /** ラックは、どれもたたむ。 */
+  folded?: true;
+  /** そのあと、押すボタン。 */
+  press?: string;
+  /** そのあと、掴んだままにするデバイス。 */
+  holds?: HeldDevice;
+}
+
 /** 欄の中の位置 (幅と高さに対する割合)。 */
 export type Place = readonly [x: number, y: number];
 /** 台本のあとに、開いているピアノロールですること (visual/noteShots.ts)。 */

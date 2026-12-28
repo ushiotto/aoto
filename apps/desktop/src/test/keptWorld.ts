@@ -74,7 +74,7 @@ export function keptWorld() {
         const own = pressed;
         const marked = (base: View) => {
           const request = build(base);
-          if (own && request !== null && request !== "nothing") presses.set(request, own);
+          if (own && request !== null && typeof request === "object" && "op" in request) presses.set(request, own);
           return request;
         };
         return outbox.send(seen, marked, fresh);
