@@ -120,6 +120,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音声スレッドが受け取っていない起動を、鳴っていると見せない | `aoto-core/tests/launch.rs` の `slots_tell_queued_playing_and_stopping_apart` | 3 |
 | 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operations.test.tsx` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
 | 消したトラックが持っていた音は、どの種類のデバイスの余韻も、次のコールバックからちょうど 0 (消して Undo した計画だけが届いても)。`DeviceKind::ALL` を回るので、足した種類も試される | `aoto-engine/tests/devices.rs` の `a_cut_track_is_silent_from_the_next_callback_whatever_devices_it_had` | 3 |
+| 曲を鳴らす道は、起動したクリップと同じ 1 本。曲いっぱいの配置は、拍 0 で起動したクリップと 1 ビットも違わず、小節の頭の配置と空白は、小節ごとの起動と停止と同じ | `aoto-harness/tests/song.rs` の `one_placement_over_the_whole_song_is_a_clip_launched_at_its_head` / `placements_and_gaps_are_launches_and_stops_at_the_bars` | 3 |
+| 分けただけの配置は、分ける前と 1 ビットも違わない (でたらめな分け方・ブロック・テンポ)。声が続くのは、分けたまま触っていないものどうしだけ | 同 `a_split_placement_sounds_as_before_the_split` (ほか 2 つ) / `only_the_untouched_parts_of_a_split_go_on` | 3 |
+| 曲とスロットは、一緒には鳴らない。曲のある文書の `--scene` は、曲のないものと同じ音 | 同 `the_song_and_the_slots_never_sound_together` | 3 |
+| 曲の境を越えても確保せず、仕事は配置の数によらない | `aoto-engine/src/song/no_alloc.rs`、`aoto-harness/tests/song.rs` の `the_work_of_a_block_does_not_grow_with_the_song` | 3 |
 | 起動した長さの違うクリップは、1 万周してもずれない | 同 `clips_of_different_lengths_stay_in_phase_after_ten_thousand_loops` | 3 |
 | 起動・停止の依頼は、あいだの計画が飛ばされても失われない。上限を超えたら、何も変えずに断る | `aoto-engine/tests/transport.rs` の `the_last_plan_alone_does_what_every_plan_in_between_would_have_done`、`aoto-core/tests/launch.rs`、`apps/desktop/src-tauri/src/audio_tests.rs` の `too_many_launches_before_a_callback_are_refused_and_the_next_callback_makes_room` | 3 |
 | 版 2 までのファイルの `playing` と、起動だけの履歴は、上げるときに消える | `aoto-file/tests/format.rs` の `a_version_2_file_loses_playing_and_the_history_entries_that_only_launched` ほか | 3 |

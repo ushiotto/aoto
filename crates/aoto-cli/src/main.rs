@@ -825,7 +825,11 @@ fn render(
         runtime,
         sample_rate,
         frame_count(seconds, sample_rate),
-        Export { click, samples },
+        Export {
+            click,
+            samples,
+            ..Export::PLAIN
+        },
         |samples| writer.write(samples),
     )?;
     writer.finish()?;
