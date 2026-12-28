@@ -2,7 +2,7 @@
 //
 // マーカーに ID はないので、番号でしか指せない。番号は、送る直前の並びから求める: どれが選んだマーカーかを決めるのは
 // src/logic/markerTrail.ts だけで、確かでなければ、何も送らない。
-import type { AssetSource, ClipId, Project, TrackId, WarpMarker, WarpScale } from "../types";
+import type { AssetSource, FrameSpan, ClipId, Project, TrackId, WarpMarker, WarpScale } from "../types";
 import type { Alone, Ends, Intent, IntentCommand, ScreenCommand, Steps } from "./action";
 import { clipSoundOf, soundClipIn } from "./clips";
 import { sameMarkers, type Attempt, type MarkerTrail } from "./markerTrail";
@@ -76,6 +76,8 @@ export interface SeenMarker {
   trail: MarkerTrail;
   /** 音の打音の頭 (フレーム、増える順)。 */
   hits: readonly number[];
+  /** 打音の頭に、抜けがないところ。 */
+  known: FrameSpan;
 }
 
 /** 選んだマーカーを、送る直前の並びの中で探して作る操作。確かでなければ、何も送らない。 */
@@ -157,9 +159,13 @@ export const stepMarker = (seen: SeenMarker, direction: Direction, fine: boolean
     kept(frame + direction * Math.round(seen.source.sample_rate / (fine ? 1000 : 100)), room),
   );
 
-/** 次の (前の) 打音の頭へ動かす。隣を越えるなら、動かさない。 */
+/** 次の (前の) 打音の頭へ動かす。隣を越えるか、次の頭がどれか分からなければ、動かさない。 */
 export const hopMarker = (seen: SeenMarker, direction: Direction): Steps =>
-  stepping(seen, (frame, room) => nextHit(seen.hits, frame, direction, room));
+  stepping(seen, (frame, [low, high]) => {
+    const { start, end } = seen.known;
+    if (frame < start || frame > end) return null;
+    return nextHit(seen.hits, frame, direction, [Math.max(low, start), Math.min(high, end)]);
+  });
 
 /** 打ち込む欄に、はじめに入れる文字。 */
 export const beatEdit = (beat: number): string => String(Number(beat.toFixed(6)));

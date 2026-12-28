@@ -3,6 +3,7 @@
 // 決めるのは Rust (`aoto_core::Warp` と、エンジンの `Patch::of_clip`) で、答えの表 (src/bindings/CLIP_REGIONS.ts) と
 // clipWave.test.ts が突き合わせる。ずれたら、こちらを直す。
 import type { AssetSource, AudioClip, TimeSignature, WarpMarker } from "../types";
+import type { WaveWindow } from "./waveWindow";
 
 /** ファイルのフレームと、音の中の拍を、行き来する。 */
 export interface BeatMap {
@@ -79,11 +80,11 @@ export interface BeatLine {
 /** 線の数 (両端も入れて) の上限。これより多ければ、1 小節・2 小節・4 小節ごと…と間引く: 残るのは、いつも小節の頭。 */
 const MOST_LINES = 64;
 
-/** 音の中の拍の線。ワープを入れていなければ、ない: 曲の拍と、音の拍がずれていく。 */
-export function beatLines({ warp }: AudioClip, { frames }: AssetSource, signature: TimeSignature): BeatLine[] {
+/** 見ている範囲の、音の中の拍の線。ワープを入れていなければ、ない: 曲の拍と、音の拍がずれていく。 */
+export function beatLines({ warp }: AudioClip, signature: TimeSignature, seen: WaveWindow): BeatLine[] {
   const map = warp?.enabled === true ? markerMap(warp.markers) : null;
   if (map === null) return [];
-  const [from, to] = [map.beatAt(0), map.beatAt(frames)];
+  const [from, to] = [map.beatAt(seen.start), map.beatAt(seen.end)];
   const bar = barBeats(signature);
   // 1 拍は、分母の音符 (Rust の `TimeSignature::beat_unit`)。
   let step = 4 / signature.denominator;
@@ -92,6 +93,6 @@ export function beatLines({ warp }: AudioClip, { frames }: AssetSource, signatur
   while (count() > MOST_LINES) step = step < bar ? bar : step * 2;
   return Array.from({ length: count() }, (_, index) => {
     const beat = (first() + index) * step;
-    return { at: map.frameAt(beat) / frames, bar: beat % bar === 0 };
+    return { at: map.frameAt(beat) / seen.frames, bar: beat % bar === 0 };
   });
 }

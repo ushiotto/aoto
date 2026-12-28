@@ -36,7 +36,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     script: "demo",
     dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
     marker: 2,
-    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 8 },
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 11 },
   },
   {
     name: "clip-warp-drag",
@@ -46,7 +46,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
     marker: 2,
     drags: 90,
-    seen: { ".marker-strip.dragging": 1, ".warp-bar :is(button, input)": 8 },
+    seen: { ".marker-strip.dragging": 1, ".warp-bar :is(button, input)": 11 },
   },
   {
     name: "clip-warp-dense",
@@ -56,13 +56,39 @@ export const SAMPLER_SHOTS: Shot[] = [
     seen: { ".marker-strip": 1, ".wave-plot": 1 },
   },
   {
+    name: "clip-wave-near",
+    shows:
+      "波形を 4 倍に拡大したところ: どこを見ているかと戻り方、見えていないハンドルとマーカーの数。マーカーの帯と拍の線も同じ範囲",
+    script: "demo",
+    dialogs: {
+      script: "clips_near",
+      presses: ["波形を拡大", "波形を拡大"],
+      slot: { right: 6, down: 0 },
+      shows: null,
+    },
+    marker: 2,
+    seen: { ".marker-strip": 1, ".wave-beyond": 2, ".wave-sight": 1 },
+  },
+  {
+    name: "clip-wave-samples",
+    shows: "打音の多い音を 1,024 倍に拡大したところ: サンプルを結ぶ線で描き、全体では付けられなかった打音の印が付く",
+    script: "demo",
+    dialogs: {
+      script: "clips_dense",
+      presses: Array.from({ length: 10 }, () => "波形を拡大"),
+      slot: { right: 6, down: 0 },
+      shows: null,
+    },
+    seen: { ".marker-strip": 1, ".wave-beyond": 2, ".wave-sight": 1 },
+  },
+  {
     name: "clip-warp-blocked",
     shows:
       "差し替えた音のレートが低く、まんなかの区間のもとのテンポが範囲の外: どの区間か・何ができるかを、波形の下で言う",
     script: "demo",
     dialogs: { script: "clips_blocked", presses: [], slot: { right: 6, down: 0 }, shows: null },
     marker: 4,
-    seen: { ".marker-strip": 1, ".wave-note": 2, ".warp-bar :is(button, input)": 8 },
+    seen: { ".marker-strip": 1, ".wave-note": 2, ".warp-bar :is(button, input)": 11 },
   },
   {
     name: "clip-missing",
