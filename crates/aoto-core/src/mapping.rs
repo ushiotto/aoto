@@ -297,7 +297,7 @@ pub fn share_of(value: u8) -> f64 {
 
 /// 値の先の、値の決まり。デバイスのパラメータか、ストリップ (センドとマスターも、ストリップの音量と同じ)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dial {
+pub(crate) enum Dial {
     Param(ParamId),
     Mix(MixParam),
 }
@@ -327,6 +327,11 @@ impl Dial {
         }
     }
 
+    /// 端から端まで。
+    pub(crate) fn full(self) -> MapRange {
+        self.scale().1
+    }
+
     fn check(self, range: MapRange) -> Result<(), CommandError> {
         let (_, full, whole) = self.scale();
         for value in [range.from, range.to] {
@@ -342,7 +347,7 @@ impl Dial {
     }
 
     /// `range` の中の、位置 `share` (0 から 1) の値。
-    fn at(self, range: MapRange, share: f64) -> f32 {
+    pub(crate) fn at(self, range: MapRange, share: f64) -> f32 {
         let (scaling, _, whole) = self.scale();
         // 端は、書いてある値そのもの (計算の誤差を入れない)。
         if share <= 0.0 {
@@ -403,7 +408,7 @@ impl<T, D, S> MapTarget<T, D, S> {
     /// 動かせる範囲のすべて。操作なら `None`。
     #[must_use]
     pub fn full_range(&self) -> Option<MapRange> {
-        self.dial().map(|dial| dial.scale().1)
+        self.dial().map(Dial::full)
     }
 
     /// 押したときのコマンド ([`Mapping::press`]) が、編集か。値の先と、再生の操作なら偽。

@@ -15,14 +15,15 @@
 //! 4. ラックには、デバイスが 1 つはある (空のチェーンはよい。空のラックは、場所が決まらない)。
 //! 5. チェーンの音量は、ミキサーの音量と同じ範囲。
 //! 6. 持ち主に [`MAX_RACKS_PER_HOST`] 個、ラックに [`MAX_CHAINS_PER_RACK`] 本、チェーンの名前は [`MAX_CHAIN_NAME_BYTES`] バイトまで。
+//! 7. マクロの決まり ([`crate::macros`])。
 //!
-//! 1 から 4 に合わない表が来ると、エンジンはそのラックを 1 列で鳴らす。5 と 6 は、エンジンは見ない。
+//! 1 から 4 に合わない表が来ると、エンジンはそのラックを 1 列で鳴らす。5 から 7 は、エンジンは見ない。
 //!
 //! # デバイスのコマンドと
 //!
 //! 並びを変えるコマンドは、表も同じ段で合わせる: 抜いたデバイスは表からも出て、最後の 1 つならラックも消える ([`without`])。チェーンの中の
 //! 移動は、表の順も変える ([`moved`])。挿したもの・外から動かしたものは、いつもラックの外に入る ([`check_outside`])。ラックを出入りする
-//! 移動と、中のデバイスに鍵を付けることは、断る。
+//! 移動と、中のデバイスに鍵を付けることは、断る。ラックからいなくなったデバイスは、マクロの先からも外れる ([`macros::release`])。
 //!
 //! 並びの変更と表の変更は、履歴では別の変更なので、段の途中では食い違う。[`check_racks`] は、段の終わりにだけ見る。
 
@@ -32,8 +33,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
 use crate::devices::{ChainPart, Device};
-use crate::ids::{DeviceId, Host, IdAllocator, RackChainId, RackId};
+use crate::ids::{DeviceId, Host, IdAllocator, MacroId, RackChainId, RackId};
+use crate::macros::{self, Macro, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS};
 use crate::mixer::MixParam;
+use crate::parameters::{ParamId, Range};
 use crate::project::{Project, SameBits};
 
 /// チェーンの持ち主 1 つに置けるラックの数の上限。
@@ -54,6 +57,10 @@ pub struct Rack {
     pub id: RackId,
     /// 並列のチェーン。デバイスは、この順に、持ち主のチェーンの中で隣り合う。
     pub chains: Vec<RackChain>,
+    /// マクロ ([`Macro`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Macro>>", optional))]
+    pub macros: Vec<Macro>,
 }
 
 /// ラックの、並列のチェーン 1 本。
@@ -101,6 +108,14 @@ fn span(first: usize, last: usize) -> String {
         format!("position {first}")
     } else {
         format!("a position from {first} to {last}")
+    }
+}
+
+/// `param` の、マクロの届く範囲。
+fn reach(param: ParamId) -> String {
+    match param.descriptor().range {
+        Range::Number { min, max, .. } => format!("{min} and {max}"),
+        Range::Choice { .. } => "its ends".to_owned(),
     }
 }
 
@@ -179,6 +194,40 @@ pub enum RackError {
     /// ラックのあるチェーンを、プリセットに保存するか、プリセットで置き換える。
     #[error("this device chain has rack {rack}, and a chain preset cannot hold or replace a rack yet: remove the devices of the rack first, or save and load its devices one by one")]
     InChainPreset { rack: RackId },
+    #[error("rack {rack} has too many macros: a rack holds at most {MAX_MACROS_PER_RACK}")]
+    TooManyMacros { rack: RackId },
+    #[error(
+        "macro {id} has too many targets: a macro turns at most {MAX_MACRO_TARGETS} parameters"
+    )]
+    TooManyMacroTargets { id: MacroId },
+    #[error("the name of macro {id} is too long: it can be at most {MAX_MACRO_NAME_BYTES} bytes")]
+    LongMacroName { id: MacroId },
+    #[error("the value of macro {id} must be between 0 and 1")]
+    MacroValue { id: MacroId },
+    #[error("macro {id} turns device {device}, which is not in rack {rack}: a macro turns only what is in its own rack")]
+    MacroOutside {
+        rack: RackId,
+        id: MacroId,
+        device: DeviceId,
+    },
+    #[error(
+        "macro {id} cannot turn {param} of device {device}: that device has no such parameter"
+    )]
+    MacroParam {
+        id: MacroId,
+        device: DeviceId,
+        param: ParamId,
+    },
+    #[error("macro {id} cannot turn {param}: it has no values in between")]
+    MacroNotLinear { id: MacroId, param: ParamId },
+    #[error("the range of {param} in macro {id} must stay between {}", reach(*.param))]
+    MacroRange { id: MacroId, param: ParamId },
+    #[error("the targets of macro {id} are not in order, or one of them is there twice")]
+    MacroUnsorted { id: MacroId },
+    #[error(
+        "{param} of device {device} is turned by two macros: one parameter has one macro at most"
+    )]
+    MacroContested { device: DeviceId, param: ParamId },
 }
 
 /// チェーン `devices` の横の表 `racks` が、決まり (モジュールの先頭) どおりか。**決まりを書くのは、ここだけ。**
@@ -222,6 +271,7 @@ pub fn check_racks(devices: &[Device], racks: &[Rack]) -> Result<(), RackError> 
             next = Some(at + 1);
         }
         end = next.ok_or(RackError::Empty { rack: rack.id })?;
+        macros::check(rack, devices)?;
     }
     Ok(())
 }
@@ -462,6 +512,7 @@ pub(crate) fn grouped(
             muted: false,
             devices: members.iter().map(|own| own.id).collect(),
         }],
+        macros: Vec::new(),
     };
     let before = devices.get(..first).unwrap_or_default();
     let ahead = |own: &&Rack| {
@@ -511,8 +562,9 @@ pub(crate) fn check_spare(own: &Rack, chain: &RackChain) -> Result<(), RackError
 
 /// `before` から `after` で、チェーン 1 本の音量だけが変わったなら、そのチェーン。
 pub(crate) fn gain_moved<'a>(before: &'a [Rack], after: &'a [Rack]) -> Option<RackChainId> {
-    let same =
-        |(own, new): (&Rack, &Rack)| (own.id, own.chains.len()) == (new.id, new.chains.len());
+    let same = |(own, new): (&Rack, &Rack)| {
+        (own.id, own.chains.len()) == (new.id, new.chains.len()) && own.macros == new.macros
+    };
     if before.len() != after.len() || !before.iter().zip(after).all(same) {
         return None;
     }
@@ -573,6 +625,7 @@ mod tests {
                     devices: devices.iter().map(|id| DeviceId::from_raw(*id)).collect(),
                 })
                 .collect(),
+            macros: Vec::new(),
         }
     }
 
@@ -730,6 +783,28 @@ mod tests {
         assert_eq!(own, other);
         other.chains[0].gain_db = -0.0;
         assert_ne!(own, other);
+    }
+
+    /// 音量と一緒にマクロも変わった表は、音量だけの変更ではない (続けて動かした音量の段に、まとめない)。
+    #[test]
+    fn a_gain_that_moves_with_a_macro_is_not_a_gain_alone() {
+        let turn = |value| Macro {
+            id: MacroId::from_raw(300),
+            name: String::new(),
+            value,
+            targets: Vec::new(),
+        };
+        let table = |gain_db, value| {
+            let mut own = rack(20, &[&[3], &[4]]);
+            own.chains[1].gain_db = gain_db;
+            own.macros = vec![turn(value)];
+            [own]
+        };
+        let chain = Some(RackChainId::from_raw(201));
+        assert_eq!(gain_moved(&table(0.0, 0.5), &table(1.0, 0.5)), chain);
+        assert_eq!(gain_moved(&table(0.0, 0.5), &table(1.0, 0.6)), None);
+        assert_eq!(gain_moved(&table(0.0, 0.0), &table(1.0, -0.0)), None);
+        assert_eq!(gain_moved(&table(0.0, 0.5), &table(0.0, 0.6)), None);
     }
 
     /// ID も数も合わせた、いちばん大きい表でも、仕事はチェーンの長さで決まる: 同じ ID を並べた表は、2 つめで断る。

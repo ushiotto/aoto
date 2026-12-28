@@ -6,16 +6,18 @@
 use clap::ValueEnum;
 use proptest::prelude::*;
 
-use crate::ids::Raw;
+use crate::ids::{IdAllocator, Raw};
+use crate::mapping::Dial;
 use crate::{
     AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ChainPlace, ClipId, ClipParam,
-    ClipRef, Command, CommandError, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint,
-    EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
-    LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget,
-    MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
-    ParamId, ParamValue, PlacementRef, PointShape, QuantizeGrid, Rack, RackChain, RackChainId,
-    RackChainRef, RackId, RackRef, Range, Ref, ResumeScope, SceneId, SceneRef, Session,
-    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    ClipRef, Command, CommandError, Device, DeviceId, DeviceKind, DeviceRef, EmptySlots,
+    EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef,
+    Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroTarget,
+    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
+    NewNote, NoteId, NoteRef, NotesRef, ParamId, ParamValue, PlacementRef, PointShape,
+    QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range, Ref,
+    ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
+    LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -1079,6 +1081,179 @@ pub struct RackSeed {
     first: usize,
     /// チェーンごとの、デバイスの数、音量、ミュート、名前。
     chains: Vec<(usize, f32, bool, String)>,
+    macros: Vec<MacroSeed>,
+    /// マクロの決まりを、1 つだけ破る。
+    flaw: Option<MacroFlaw>,
+}
+
+/// ラックに置くマクロ 1 つ。
+#[derive(Debug, Clone)]
+pub struct MacroSeed {
+    value: f32,
+    name: String,
+    /// ラックの中の、線の引けるパラメータの、まだ選んでいないものの何番めか (数で割った余り) と、範囲の両端 (目盛りの上の、0 から 1)。
+    targets: Vec<(usize, f64, f64)>,
+}
+
+/// マクロの決まりの破り方。どれも、ほかの決まりには合ったまま、1 つだけを破る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MacroFlaw {
+    TooManyMacros,
+    TooManyTargets,
+    LongName,
+    Value(OddNumber),
+    Outside,
+    OtherParam,
+    NotLinear,
+    Range(OddNumber),
+    Unsorted,
+    Twice,
+    Contested,
+}
+
+/// 範囲の外の数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OddNumber {
+    Below,
+    Above,
+    Nan,
+    Infinite,
+}
+
+impl OddNumber {
+    const ALL: [Self; 4] = [Self::Below, Self::Above, Self::Nan, Self::Infinite];
+
+    /// `min` から `max` の外の数。
+    fn beside(self, min: f32, max: f32) -> f32 {
+        match self {
+            Self::Below => min - 0.01 * (max - min),
+            Self::Above => max + 0.01 * (max - min),
+            Self::Nan => f32::NAN,
+            Self::Infinite => f32::INFINITY,
+        }
+    }
+}
+
+impl MacroFlaw {
+    /// すべての破り方。
+    pub fn all() -> impl Iterator<Item = Self> {
+        let odd = OddNumber::ALL.into_iter();
+        let odd = odd.flat_map(|own| [Self::Value(own), Self::Range(own)]);
+        odd.chain([
+            Self::TooManyMacros,
+            Self::TooManyTargets,
+            Self::LongName,
+            Self::Outside,
+            Self::OtherParam,
+            Self::NotLinear,
+            Self::Unsorted,
+            Self::Twice,
+            Self::Contested,
+        ])
+    }
+
+    /// `rack` のマクロを、この決まりだけ破ったものにする。はじめのマクロに先が 2 つあること。`outside` は、ラックの外のデバイス。
+    fn mar(
+        self,
+        rack: &mut Rack,
+        devices: &[Device],
+        outside: DeviceId,
+        ids: &mut IdAllocator,
+    ) -> Result<(), CommandError> {
+        let Some(first) = rack.macros.first_mut() else {
+            return Ok(());
+        };
+        let Some(target) = first.targets.first().copied() else {
+            return Ok(());
+        };
+        let mut retarget = |target: MacroTarget| {
+            first.targets = vec![target];
+        };
+        let own = devices.iter().find(|own| own.id == target.device);
+        let kind = own.map(Device::kind);
+        match self {
+            Self::TooManyMacros => {
+                while rack.macros.len() <= MAX_MACROS_PER_RACK {
+                    rack.macros.push(Macro {
+                        id: ids.allocate()?,
+                        name: String::new(),
+                        value: 0.0,
+                        targets: Vec::new(),
+                    });
+                }
+            }
+            Self::TooManyTargets => first.targets = vec![target; MAX_MACRO_TARGETS + 1],
+            Self::LongName => first.name = "n".repeat(MAX_MACRO_NAME_BYTES + 1),
+            Self::Value(odd) => first.value = odd.beside(0.0, 1.0),
+            Self::Outside => retarget(MacroTarget {
+                device: outside,
+                ..target
+            }),
+            Self::OtherParam => {
+                let mut all = ParamId::all().map(ParamId::descriptor);
+                let other = all
+                    .find(|own| Some(own.device) != kind && own.automation == Automation::Linear);
+                let param = other.map_or(target.param, |own| own.id);
+                retarget(MacroTarget { param, ..target });
+            }
+            Self::NotLinear => {
+                let mut own = kind.map_or(&[][..], DeviceKind::params).iter();
+                let hold = own.find(|own| own.descriptor().automation != Automation::Linear);
+                // どのデバイスにもあるわけではない (Gain にはない)。ないなら、ほかの破り方にする。
+                let Some(param) = hold.copied() else {
+                    return Self::Unsorted.mar(rack, devices, outside, ids);
+                };
+                retarget(MacroTarget { param, ..target });
+            }
+            Self::Range(odd) => {
+                let full = Dial::Param(target.param).full();
+                let to = odd.beside(full.from, full.to);
+                retarget(MacroTarget { to, ..target });
+            }
+            Self::Unsorted => first.targets.reverse(),
+            Self::Twice => first.targets.insert(0, target),
+            Self::Contested => {
+                let id = ids.allocate()?;
+                let (name, value) = (String::new(), 0.0);
+                let targets = vec![target];
+                rack.macros.truncate(MAX_MACROS_PER_RACK - 1);
+                rack.macros.push(Macro {
+                    id,
+                    name,
+                    value,
+                    targets,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `device` の、線の引けるパラメータ。
+fn linear(device: &Device) -> impl Iterator<Item = ParamId> {
+    let own = device.kind().params().iter().copied();
+    own.filter(|own| own.descriptor().automation == Automation::Linear)
+}
+
+/// マクロ 0 から 3 個と、ときどき、その決まりの破れ。
+fn macros() -> impl Strategy<Value = (Vec<MacroSeed>, Option<MacroFlaw>)> {
+    let share = || prop_oneof![1 => Just(0.0), 1 => Just(1.0), 3 => 0.0f64..1.0];
+    let value = prop_oneof![1 => Just(0.0f32), 1 => Just(-0.0), 1 => Just(1.0), 4 => 0.0f32..1.0];
+    // 両端が同じ範囲も出す。
+    let range = prop_oneof![
+        9 => (share(), share()),
+        1 => share().prop_map(|own| (own, own)),
+    ];
+    let target = (any::<usize>(), range).prop_map(|(pick, (from, to))| (pick, from, to));
+    let targets = prop::collection::vec(target, 0..=4);
+    let own = (value, "[a-z]{0,4}", targets).prop_map(|(value, name, targets)| MacroSeed {
+        value,
+        name,
+        targets,
+    });
+    let flaws: Vec<MacroFlaw> = MacroFlaw::all().collect();
+    let flaw = prop::option::weighted(0.15, prop::sample::select(flaws));
+    (prop::collection::vec(own, 0..=3), flaw)
 }
 
 /// 決まりどおりにも、そうでなくもなるラック。
@@ -1088,10 +1263,14 @@ pub fn rack() -> impl Strategy<Value = RackSeed> {
     let devices = prop_oneof![3 => 0usize..=1, 1 => 2usize..4];
     let chain = (devices, gain, any::<bool>(), "[a-z]{0,4}");
     let chains = prop::collection::vec(chain, 1..=4);
-    (0usize..4, 0usize..5, chains).prop_map(|(host, first, chains)| RackSeed {
-        host,
-        first,
-        chains,
+    (0usize..4, 0usize..5, chains, macros()).prop_map(|(host, first, chains, (macros, flaw))| {
+        RackSeed {
+            host,
+            first,
+            chains,
+            macros,
+            flaw,
+        }
     })
 }
 
@@ -1104,7 +1283,35 @@ impl RackSeed {
             host,
             first,
             chains: chains.map(|n| (*n, 0.0, false, String::new())).collect(),
+            macros: Vec::new(),
+            flaw: None,
         }
+    }
+
+    /// `targets` の数だけのマクロがあり、それぞれに、その数の先があるもの。範囲は、いっぱいの、行きと帰りが交互。
+    #[must_use]
+    pub fn turned(mut self, targets: &[usize]) -> Self {
+        let own = |count: &usize| {
+            let ends = [(0.0, 1.0), (1.0, 0.0)].into_iter().cycle();
+            // 7 おきに選ぶ: 隣り合うデバイスにまたがるように。
+            let targets = ends
+                .zip(0..*count)
+                .map(|((from, to), at)| (at * 7, from, to));
+            MacroSeed {
+                value: 0.25,
+                name: "turn".to_owned(),
+                targets: targets.collect(),
+            }
+        };
+        self.macros = targets.iter().map(own).collect();
+        self
+    }
+
+    /// マクロの決まりを、1 つだけ破ったもの。
+    #[must_use]
+    pub fn marred(mut self, flaw: MacroFlaw) -> Self {
+        self.flaw = Some(flaw);
+        self
     }
 
     /// チェーンごとの音量とミュートを、前から順に決めたもの。
@@ -1116,11 +1323,14 @@ impl RackSeed {
         self
     }
 
-    /// どのチェーンにも、この名前を付けたもの。
+    /// どのチェーンとマクロにも、この名前を付けたもの。
     #[must_use]
     pub fn named(mut self, name: &str) -> Self {
         for own in &mut self.chains {
             name.clone_into(&mut own.3);
+        }
+        for own in &mut self.macros {
+            name.clone_into(&mut own.name);
         }
         self
     }
@@ -1144,6 +1354,7 @@ impl RackSeed {
             .filter(|own| own.kind().part() == ChainPart::Audio);
         let effects: Vec<DeviceId> = effects.skip(self.first).map(|own| own.id).collect();
         let order: Vec<DeviceId> = devices.iter().map(|own| own.id).collect();
+        let devices = devices.clone();
         let before = racks.clone();
         let mut after = before.clone();
         session.put_racks(id, before, |ids| {
@@ -1167,9 +1378,67 @@ impl RackSeed {
                     < order.iter().position(|id| Some(id) == own)
             };
             let place = after.iter().filter(ahead).count();
-            after.insert(place, Rack { id, chains });
+            let mut rack = Rack {
+                id,
+                chains,
+                macros: Vec::new(),
+            };
+            self.wire(&mut rack, &devices, ids)?;
+            after.insert(place, rack);
             Ok(after)
         })
+    }
+
+    /// 置くラック `rack` に、マクロを付ける。先は、中のデバイスの、線の引けるパラメータから 1 度ずつ選ぶ。
+    fn wire(
+        &self,
+        rack: &mut Rack,
+        devices: &[Device],
+        ids: &mut IdAllocator,
+    ) -> Result<(), CommandError> {
+        let inside: Vec<DeviceId> = rack.devices().collect();
+        let held = devices.iter().filter(|own| inside.contains(&own.id));
+        let mut free: Vec<(DeviceId, ParamId)> = held
+            .flat_map(|own| linear(own).map(move |param| (own.id, param)))
+            .collect();
+        let mut target = |(pick, from, to): (usize, f64, f64)| {
+            let at = pick.checked_rem(free.len())?;
+            let (device, param) = free.remove(at);
+            let dial = Dial::Param(param);
+            let (from, to) = (dial.at(dial.full(), from), dial.at(dial.full(), to));
+            Some(MacroTarget {
+                device,
+                param,
+                from,
+                to,
+            })
+        };
+        // 破るには、はじめのマクロに、違う先が 2 つ要る。
+        let pair = MacroSeed {
+            value: 0.5,
+            name: String::new(),
+            targets: vec![(0, 0.0, 1.0), (0, 1.0, 0.0)],
+        };
+        let pair = self.flaw.map(|_| pair);
+        for own in pair.iter().chain(&self.macros) {
+            let mut targets: Vec<MacroTarget> = own
+                .targets
+                .iter()
+                .copied()
+                .filter_map(&mut target)
+                .collect();
+            targets.sort_by_key(MacroTarget::order);
+            rack.macros.push(Macro {
+                id: ids.allocate()?,
+                name: own.name.clone(),
+                value: own.value,
+                targets,
+            });
+        }
+        let outside = devices.iter().find(|own| !inside.contains(&own.id));
+        let outside = outside.map_or(DeviceId::from_raw(0), |own| own.id);
+        let flaw = self.flaw.map(|own| own.mar(rack, devices, outside, ids));
+        flaw.transpose().map(drop)
     }
 }
 
@@ -1301,9 +1570,28 @@ pub fn crossing() -> impl Strategy<Value = Command> {
     ]
 }
 
+/// マクロの先と、その成り行きを増やす編集: [`chain_edit`] が挿さない種類を挿すことと、ラックをほどくこと。
+fn macro_edit() -> impl Strategy<Value = Command> {
+    let host = || prop_oneof![2 => (1usize..=2).prop_map(HostRef::from), 1 => Just(Host::Master)];
+    let kind = prop::sample::select(vec![
+        DeviceKind::Chorus,
+        DeviceKind::Delay,
+        DeviceKind::Reverb,
+        DeviceKind::Limiter,
+    ]);
+    prop_oneof![
+        3 => (host(), 1usize..10, kind).prop_map(|(track, position, kind)| {
+            Command::DeviceInsert { track, position, kind, chain: None }
+        }),
+        1 => (host(), 1usize..4).prop_map(|(track, rack)| {
+            Command::RackUngroup { track, rack: rack.into() }
+        }),
+    ]
+}
+
 /// ラックのあるプロジェクトへの手: ラックを置く、ラックに当たりやすい編集、ほかの編集、まとめて実行、取り消しとやり直し。
 pub fn rack_turn() -> impl Strategy<Value = RackTurn> {
-    let any = || prop_oneof![5 => chain_edit(), 3 => crossing(), 2 => racking(), 1 => edit()];
+    let any = || prop_oneof![5 => chain_edit(), 3 => crossing(), 2 => racking(), 2 => macro_edit(), 1 => edit()];
     prop_oneof![
         8 => any().prop_map(RackTurn::Edit),
         2 => prop::collection::vec(any(), 2..6).prop_map(RackTurn::Batch),
