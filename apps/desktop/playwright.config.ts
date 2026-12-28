@@ -36,6 +36,7 @@ export default defineConfig({
       testMatch: [
         "tour.spec.ts",
         "fold.spec.ts",
+        "opening.spec.ts",
         "recordingReach.spec.ts",
         "presetReach.spec.ts",
         "soundReach.spec.ts",

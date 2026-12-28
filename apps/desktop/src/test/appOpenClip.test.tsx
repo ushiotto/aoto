@@ -8,6 +8,7 @@ import { clipBy } from "./appRole";
 import { settled } from "./chainHarness";
 import { clip, note, project, track } from "./fixtures";
 import { choose, contentReads, holdRead, HOOK, isWaiting, notes, openRiff, songOf, undo } from "./openClipSteps";
+import { scrollIntoView } from "./scrolling";
 
 vi.mock(import("../api"));
 
@@ -109,4 +110,21 @@ test("an answer for a clip that is not open any more is not shown", async () => 
   held.shift()?.(late);
   await settled();
   expect(notes()).toEqual(["C2"]);
+});
+
+test("the chosen slot is brought into sight again when its content comes, because the panel may grow then", async () => {
+  const deliver = holdRead();
+  scrollIntoView.mockClear();
+  await choose("ArrowRight");
+  const chosen = document.querySelector(".clip.selected");
+  expect(scrollIntoView.mock.contexts).toEqual([chosen]);
+  await deliver();
+  expect(scrollIntoView.mock.contexts).toEqual([chosen, chosen]);
+  // 同じクリップの新しい中身では、動かさない: 使う人が、ほかのところを見ているかもしれない。
+  act(() => {
+    external({ revision: 1, project: songOf([note({ id: 209, pitch: 60 })]) }, { op: "show" });
+  });
+  await settled();
+  expect(notes()).toEqual(["C3"]);
+  expect(scrollIntoView).toHaveBeenCalledTimes(2);
 });
