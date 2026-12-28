@@ -122,11 +122,13 @@ mod answering;
 mod document;
 mod imports;
 mod jobs;
+mod lane;
 mod presets;
 mod reads;
 mod recording;
 mod recovery;
 mod samples;
+mod searches;
 mod sounds;
 pub mod surface;
 mod writing;
@@ -134,11 +136,13 @@ mod writing;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 pub use answering::STUCK_AFTER;
 use aoto_core::{
-    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, LaunchReport, MappedTo,
-    MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId, TrackRef,
+    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, FrameSpan, LaunchReport,
+    MappedTo, MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId,
+    TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
@@ -152,21 +156,21 @@ use aoto_file::{
 pub use aoto_file::{LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Job, JobId,
-    JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, Playhead, PlayheadChange,
-    PresetDone, PresetReport, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
-    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
-    SoundReport, SoundSeen, TakeList, View,
+    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Imported,
+    Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, OutlinePart,
+    Playhead, PlayheadChange, PresetDone, PresetReport, Protection, ProtectionChange,
+    QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
+    ResultOf, SampleOutline, SlotRef, SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 
 pub use document::{file_document, Document, ProjectFile};
 use imports::Landing;
-use jobs::{AssetsOf, Commit, Jobs, Plan, Prepared, Running};
+use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
+use lane::Lane;
 pub use presets::Misfit;
 use presets::{Act, Spot};
-use reads::Reads;
 pub use reads::{Read, ReadDone, Reader};
 use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
@@ -174,7 +178,8 @@ use recovery::Recovery;
 pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
-use sounds::{Going, Look, Scans};
+pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
+use sounds::{Going, Look, Scans, Seek};
 pub use sounds::{Scan, Scanned, Scanner};
 use writing::Touching;
 pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
@@ -254,6 +259,11 @@ pub enum Error {
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
+    /// 波形の絵を頼まれた範囲が、空か、音の外にある。
+    #[error("there is nothing to draw from frame {start} to {end}: the sound has {frames} frames, and the end must be after the start")]
+    NoSuchPart { start: u64, end: u64, frames: usize },
+    #[error("an outline has 1 to {most} points, not {points}", most = aoto_ipc::MAX_OUTLINE_POINTS)]
+    OutlinePoints { points: u16 },
     /// 仕事を始められなかった・仕事が途中で壊れた (aoto の誤り)。何も変えていない。
     #[error("the job could not be started ({0}). Nothing was changed. Restart the app")]
     NoWorker(String),
@@ -310,6 +320,18 @@ pub enum Error {
          Everything else goes on"
     )]
     NotAnswering,
+    /// 音の索引を読むのが、止まったまま進まない。何も変えていない。
+    #[error(
+        "the disk does not answer: aoto has been waiting for it to read its own list of the sounds, and nothing arrives. \
+         Until it answers, no sound can be searched (restarting the app helps too). Everything else goes on"
+    )]
+    IndexNotAnswering,
+    /// 探す頼みが、もうたくさん並んでいる。始めていない。
+    #[error(
+        "{MAX_SEARCHES} searches for sounds are waiting for their answers already. This one was not started. \
+         Wait for one of them, and try again"
+    )]
+    ManySearches,
     /// やめると言われたが、仕事はもう確定した。やめたことにはしない。
     #[error(
         "job {job} has already made its change and is about to end, so it was not cancelled. \
@@ -564,7 +586,8 @@ pub struct App {
     /// 音のフォルダを見る仕事。
     scans: Scans,
     /// 見つけた音を読む仕事。
-    reads: Reads,
+    reads: Lane<Read>,
+    searches: Lane<Search>,
     /// つまみの動きを、エンベロープに書いているところ。
     writer: writing::Writer,
 }
@@ -578,6 +601,8 @@ struct AssetWork {
     of: Option<Box<ResultOf>>,
     /// `take-list` の答え。
     takes: Option<Box<TakeList>>,
+    /// 取り込んだものと、入れたところ。
+    imported: Option<Imported>,
     /// プリセットの依頼の答え。
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
@@ -594,6 +619,7 @@ enum Asked<'r> {
     Finished(Box<Finished>),
     Scanned(Scanned),
     Read(ReadDone),
+    Searched(Searched),
     Loaded(Loaded),
     Recorded(Box<Recorded>),
 }
@@ -616,6 +642,12 @@ impl<'r> From<&'r Request> for Order<'r> {
 impl From<Scanned> for Order<'_> {
     fn from(scanned: Scanned) -> Self {
         Self(Asked::Scanned(scanned))
+    }
+}
+
+impl From<Searched> for Order<'_> {
+    fn from(searched: Searched) -> Self {
+        Self(Asked::Searched(searched))
     }
 }
 
@@ -666,6 +698,32 @@ fn looked(report: Box<SoundReport>) -> AssetWork {
         sounds: Some(report),
         ..AssetWork::default()
     }
+}
+
+/// 読み込んだ音 `sound` の、頼まれたところの絵。
+fn pictured(
+    named: (aoto_core::AssetId, aoto_core::Identity),
+    sound: &aoto_pcm::Sample,
+    part: Option<OutlinePart>,
+) -> Result<SampleOutline, Error> {
+    let frames = sound.frames();
+    let whole = FrameSpan {
+        start: 0,
+        end: frames as u64,
+    };
+    let Some(OutlinePart { start, end, points }) = part else {
+        let points = sound.outline().to_vec();
+        return Ok(SampleOutline::new(named, whole, points, sound.onsets()));
+    };
+    if !(1..=aoto_ipc::MAX_OUTLINE_POINTS).contains(&points) {
+        return Err(Error::OutlinePoints { points });
+    }
+    let span = FrameSpan { start, end }.within(whole);
+    let nothing = || Error::NoSuchPart { start, end, frames };
+    let span = span.ok_or_else(nothing)?;
+    let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
+    let points = sound.outline_of(&(at(span.start)..at(span.end)), points.into());
+    Ok(SampleOutline::new(named, span, points, sound.onsets()))
 }
 
 impl App {
@@ -783,7 +841,8 @@ impl App {
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
-            reads: Reads::default(),
+            reads: Lane::new(Line::Reads, JobKind::Outline),
+            searches: Lane::new(Line::Searches, JobKind::Sounds),
             writer: writing::Writer::default(),
         };
         app.hold_assets();
@@ -1027,6 +1086,7 @@ impl App {
             assets,
             samples,
             left_behind: None,
+            imported: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
             refused_keys: session.project().refused_keys(),
@@ -1311,12 +1371,6 @@ impl App {
         begun.map_err(|error| self.applied_but_not_durable(error))
     }
 
-    /// 音の索引と設定だけを見る仕事を始める。
-    fn browse(&mut self, request: &Request, act: sounds::Act) -> Result<Begun, Error> {
-        let home = self.sounds.clone().map_err(Error::NoSounds)?;
-        self.begin(request, Commit::Sounds, Plan::Sounds { home, act })
-    }
-
     /// 音のフォルダを見る仕事を、ほかの仕事と並べて始める。進める先がなければ、ここで見る。
     fn look(
         &mut self,
@@ -1364,21 +1418,42 @@ impl App {
             Some(why) => Error::Cancelled { why },
             None => error,
         });
+        self.sounds_done(Line::Scans, &going.request, name, outcome)
+    }
+
+    /// 文書に関わらない、音のフォルダの仕事が終わった。結果を覚えて答える。
+    fn sounds_done(
+        &mut self,
+        line: Line,
+        request: &Request,
+        name: (JobId, JobKind, Arc<Progress>),
+        outcome: Result<Box<SoundReport>, Error>,
+    ) -> Result<View, Error> {
         match outcome {
             Ok(report) => {
                 let work = AssetWork {
                     of: Some(Box::new(self.result_of())),
                     ..looked(report)
                 };
-                self.jobs.remember(name, Ok(work.clone()));
-                Ok(self.passed(&going.request, None, &work))
+                self.jobs.remember(line, name, Ok(work.clone()));
+                Ok(self.passed(request, None, &work))
             }
             Err(error) => {
                 let error = Arc::new(error);
-                self.jobs.remember(name, Err(Arc::clone(&error)));
+                self.jobs.remember(line, name, Err(Arc::clone(&error)));
                 Err(Error::Job(error))
             }
         }
+    }
+
+    /// 並んで進む、読む仕事と探す仕事を見回る。アプリ本体が、時間を決めて呼ぶ。`now` は、起動してからの時間 (戻らない時計)。
+    ///
+    /// 止まったままのスレッドを待っている頼みは、ここで終わる。返すのは、前に呼んでから、スレッドが返る前に答えた頼みと、その答え:
+    /// 始めた側に伝える。
+    pub fn tend_lanes(&mut self, now: Duration) -> Vec<(JobId, Error)> {
+        let mut ended = self.reads.tend(&mut self.jobs, now, Error::NotAnswering);
+        ended.extend((self.searches).tend(&mut self.jobs, now, Error::IndexNotAnswering));
+        ended
     }
 
     /// プリセットを当てる仕事を始める。
@@ -1619,9 +1694,10 @@ impl App {
                 session.check_room_for_edit(landing.new_ids())?;
                 let project = session.project();
                 project.check_room_for_asset()?;
-                let commands = landing.commands(project, source);
+                let commands = landing.clone().commands(project, source);
                 ready.commit(&self.asset_folder()?)?;
                 self.edit_together(commands)?;
+                work.imported = landing.landed(self.document.session().project());
             }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
@@ -1910,13 +1986,14 @@ impl App {
                     of: Some(Box::new(self.result_of())),
                     ..work
                 };
-                self.jobs.remember(name, Ok(work.clone()));
+                self.jobs.remember(Line::Jobs, name, Ok(work.clone()));
                 Ok(self.passed(&request, None, &work))
             }
             Err(error) => {
                 self.unplaced(name.0, &error);
                 let error = Arc::new(self.applied_but_not_durable(error));
-                self.jobs.remember(name, Err(Arc::clone(&error)));
+                self.jobs
+                    .remember(Line::Jobs, name, Err(Arc::clone(&error)));
                 Err(Error::Job(error))
             }
         }
@@ -1984,7 +2061,11 @@ impl App {
     /// 進んでいる仕事が、頼まれたときの文書と場所のものでなくなっていたら、やめる。どの依頼のあとにも呼ぶ。
     fn stop_if_overtaken(&mut self) {
         if self.quitting {
-            self.quit_reads();
+            let quitting = || Error::Cancelled {
+                why: Stopped::Quitting,
+            };
+            self.reads.end_all(&mut self.jobs, quitting());
+            self.searches.end_all(&mut self.jobs, quitting());
         }
         let (document, quitting) = (&self.document, self.quitting);
         // 音のフォルダを見る仕事は、文書とは関わりなく進む。やめるのは、アプリを終えるときだけ。
@@ -2250,6 +2331,7 @@ impl App {
             Asked::Pressed(request, at) => self.request(request, Some(at)),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Scanned(scanned) => self.scanned(scanned),
+            Asked::Searched(searched) => self.searched(searched),
             Asked::Read(done) => self.read_done(done),
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
@@ -2289,6 +2371,7 @@ impl App {
         View {
             audio: view.audio,
             left_behind: view.left_behind,
+            imported: view.imported,
             asset_report: view.asset_report,
             result_of: view.result_of,
             started: view.started,
@@ -2318,7 +2401,12 @@ impl App {
         match request {
             Request::Show => {}
             Request::JobStatus { job } => {
-                let running = [self.job(), self.scan(), self.read()];
+                let running = [
+                    self.job(),
+                    self.scan(),
+                    self.read(),
+                    self.searches.find(*job),
+                ];
                 if running.iter().flatten().all(|running| running.id != *job) {
                     let (job, work) = self.jobs.result(*job).ok_or(Error::NoSuchJob)??;
                     let view = self.passed(request, None, &work);
@@ -2329,9 +2417,17 @@ impl App {
                         _ => View { job, ..view },
                     });
                 }
+                if let Some(search) = self.searches.find(*job) {
+                    let job = Some(search);
+                    return Ok(View {
+                        job,
+                        ..self.passed(request, None, &AssetWork::default())
+                    });
+                }
             }
             Request::JobCancel { job } => {
-                if self.cancel_read(*job)? {
+                let (jobs, reads, searches) = (&mut self.jobs, &mut self.reads, &mut self.searches);
+                if reads.cancel(jobs, *job)? || searches.cancel(jobs, *job)? {
                     return Ok(self.passed(request, None, &AssetWork::default()));
                 }
                 let running = self.jobs.running.as_mut();
@@ -2352,7 +2448,7 @@ impl App {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 begun = self.verify(request)?;
             }
-            Request::SampleOutline { asset } => {
+            Request::SampleOutline { asset, part } => {
                 let project = self.document.session().project();
                 let asset = project.asset(*asset)?;
                 // 読み込んだ音は中身で引く。同じ中身の別のファイルが鳴っていても、使っていないファイルの絵は返さない。
@@ -2362,9 +2458,8 @@ impl App {
                     .any(|track| track.sounds().any(|id| id == asset.id));
                 let sound = self.document.samples().get(&asset.source).filter(|_| used);
                 let sound = sound.ok_or(Error::NoOutline(asset.id))?;
-                let content = asset.source.content;
-                let outline =
-                    SampleOutline::new(asset.id, content, sound.outline(), sound.onsets());
+                let named = (asset.id, asset.source.content);
+                let outline = pictured(named, sound, *part)?;
                 return Ok(View {
                     sample_outline: Some(Box::new(outline)),
                     ..self.passed(request, None, &AssetWork::default())
@@ -2658,24 +2753,24 @@ impl App {
                 begun = self.shelve(request, |_| Ok(Act::Choose(folder.clone())))?;
             }
             Request::SoundFolders => {
-                self.may_begin(aoto_ipc::Expected::NOTHING)?;
-                begun = self.browse(request, sounds::Act::List)?;
+                begun = self.search(request, Seek::Folders)?;
             }
             Request::SoundSearch {
                 query,
                 limit,
                 after,
             } => {
-                self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 let query = sounds::query(query, *limit, after.as_ref());
-                begun = self.browse(request, sounds::Act::Search(query))?;
+                begun = self.search(request, Seek::Sounds(query))?;
             }
             Request::SoundOutline { path, seen } => {
                 begun = self.outline(request, path, seen)?;
             }
             Request::SoundFolderRemove { path, expected } => {
                 self.may_begin(*expected)?;
-                begun = self.browse(request, sounds::Act::Remove(path.clone()))?;
+                let home = self.sounds.clone().map_err(Error::NoSounds)?;
+                let path = path.clone();
+                begun = self.begin(request, Commit::Sounds, Plan::Sounds { home, path })?;
             }
             Request::SoundFolderAdd { path, expected } => {
                 begun = self.look(request, *expected, Look::Add(path.clone()))?;
@@ -2723,6 +2818,7 @@ impl App {
         View {
             audio,
             left_behind: work.left_behind.clone(),
+            imported: work.imported,
             asset_report: work.report.clone(),
             result_of: work.of.clone(),
             takes: work.takes.clone(),
@@ -3117,14 +3213,23 @@ fn failure(error: &Error) -> Failure {
         Failure::Unsaved { message }
     } else if matches!(error, Error::Quitting) {
         Failure::Quitting { message }
-    } else if matches!(error, Error::JobRunning { .. } | Error::ScanRunning { .. }) {
+    } else if matches!(
+        error,
+        Error::JobRunning { .. } | Error::ScanRunning { .. } | Error::ManySearches
+    ) {
         Failure::JobRunning { message }
     } else if matches!(error, Error::Cancelled { .. }) {
         Failure::Cancelled { message }
     } else if matches!(error, Error::ReadReplaced) {
         Failure::Replaced { message }
-    } else if matches!(error, Error::NotAnswering) {
+    } else if matches!(error, Error::NotAnswering | Error::IndexNotAnswering) {
         Failure::NotAnswering { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundGone { .. })) = error {
+        Failure::SoundGone { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundChanged { .. })) = error {
+        Failure::SoundChanged { message }
+    } else if let Error::File(FileError::Asset(AssetError::SoundNotDownloaded { .. })) = error {
+        Failure::SoundNotDownloaded { message }
     } else if matches!(error, Error::NoSuchJob) {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {

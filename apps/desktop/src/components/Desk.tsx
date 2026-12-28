@@ -25,7 +25,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
-    <DrivenBy view={view}>
+    <DrivenBy view={view} audio={session.audio.status}>
       <div className={`desk${fold.folded ? " folded" : ""}`}>
         <div className="stage">
           <SessionGrid

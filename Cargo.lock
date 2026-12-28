@@ -273,6 +273,7 @@ name = "aoto-pcm"
 version = "0.1.0"
 dependencies = [
  "aoto-core",
+ "cap",
  "proptest",
 ]
 

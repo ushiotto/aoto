@@ -1,8 +1,8 @@
 // 動いている画面から、操作できる部品と領域を読み取る。
 import type { Locator, Page } from "@playwright/test";
 
-/** 操作できる部品。 */
-export const CONTROLS = "button, select, input, [role=slider], [role=listbox]";
+/** 操作できる部品。一覧の行 (role=option) は、その一覧 (listbox) の中身で、1 つずつは数えない。 */
+export const CONTROLS = "button:not([role=option]), select, input, [role=slider], [role=listbox]";
 /** 画面の領域。 */
 export const REGIONS = "header, main, section, footer";
 

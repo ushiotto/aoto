@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use aoto_app::{Scan, Scanner, SoundHome};
 use aoto_audiofile::{Format, WavWriter};
-use aoto_ipc::{Expected, SoundQuery};
+use aoto_file::Identify as _;
+use aoto_ipc::{Expected, ImportTarget, SoundQuery};
 
-use super::{expecting, json, run, step, App, Holding, Place, Request, Value, JOBS, NOW};
+use super::{expecting, json, run, step, App, Holding, Identity, Place, Request, Value, JOBS, NOW};
 
 /// 画面が 1 度に読む音の数 (src/logic/sounds.ts の `PAGE`)。
 const PAGE: u32 = 500;
@@ -40,12 +41,31 @@ fn search(words: &str) -> Request {
     }
 }
 
+/// 0.5 秒ごとの、だんだん小さくなる低い音を `count` 回。指紋が台本に出るので、どの計算機でも同じ値になる四則だけで作る。
+fn beats(path: &Path, count: usize) {
+    const BEAT: usize = 24_000;
+    const PERIOD: usize = 800;
+    let sound: Vec<f32> = (0..count * BEAT)
+        .map(|at| {
+            let left = (BEAT - at % BEAT) as f32 / BEAT as f32;
+            let turn = (at % PERIOD) as f32 / PERIOD as f32;
+            let wave = (1.0 - (4.0 * turn - 2.0).abs()) * 0.9;
+            wave * left * left * left
+        })
+        .collect();
+    write(path, &sound);
+}
+
 /// `frames` フレームの、鳴らない音。
 fn silence(path: &Path, frames: usize) {
+    write(path, &vec![0.0; frames]);
+}
+
+fn write(path: &Path, sound: &[f32]) {
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("dir");
     let file = std::fs::File::create(path).expect("a file");
     let mut writer = WavWriter::new(file, 1, 48_000, Format::I16).expect("a header");
-    writer.write(&vec![0.0; frames]).expect("samples");
+    writer.write(sound).expect("samples");
     writer.finish().expect("a file");
 }
 
@@ -65,11 +85,11 @@ impl Shelf {
             ("shared/808/Kick.wav", 24_000),
             ("shared/909/Kick.wav", 9_600),
             ("shared/909/Snare.wav", 14_400),
-            ("shared/Breaks/174 bpm/Amen.wav", 528_000),
             ("Loops/ガラスの割れる音.wav", 72_000),
         ] {
             silence(&music.join(path), frames);
         }
+        beats(&music.join("shared/Breaks/174 bpm/Amen.wav"), 22);
         for take in LONG {
             silence(&music.join("Loops/Bass resampled").join(take), 96_000);
         }
@@ -142,6 +162,43 @@ impl Shelf {
     }
 }
 
+/// 一覧のはじめの音を選んで、波形を読み、`into` へ取り込む (無ければ、読むところまで)。`gone` なら、選ぶ前にファイルがなくなっている。
+fn chosen(name: &str, gone: bool, into: Option<ImportTarget>) -> Value {
+    let mut shelf = Shelf::new(name).scanned(&["shared"]);
+    let listed = run(&mut shelf.app, &search("")).sounds.expect("sounds");
+    let sound = listed.page.expect("a page").sounds[0].clone();
+    let path = PathBuf::from(&sound.path);
+    if gone {
+        std::fs::remove_file(&path).expect("remove");
+    }
+    let outline = Request::SoundOutline {
+        path: path.clone(),
+        seen: sound.seen.clone(),
+    };
+    let import = into.map(|into| Request::AssetImport {
+        path: path.clone(),
+        into: Some(into),
+        seen: Some(sound.seen.clone()),
+        expected: expecting(&shelf.app.view()),
+    });
+    if import.is_some() {
+        // 取り込んだ曲には、音の指紋が出る。
+        let bytes = std::fs::read(&path).expect("the sound");
+        shelf.place.sounds.push(Identity::of(&bytes));
+    }
+    let requests: Vec<_> = std::iter::once(outline).chain(import).collect();
+    let mut script = shelf.script(&requests);
+    // 一覧のはじめの音のしるしは、`settle_seen` が 0 にしている。
+    for step in script["steps"].as_array_mut().into_iter().flatten().skip(1) {
+        for at in ["/request/seen", "/view/sounds/outline/seen"] {
+            if let Some(seen) = step.pointer_mut(at) {
+                *seen = json!(format!("{:032x}", 0));
+            }
+        }
+    }
+    script
+}
+
 /// フォルダの 1 つが、最後に調べたとき、つながっていなかった。
 fn unplugged() -> Value {
     let mut shelf = Shelf::new("sounds-missing").scanned(&["shared", "Loops"]);
@@ -178,6 +235,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let both = |name| Shelf::new(name).scanned(&["shared", "Loops"]);
     let fresh = Shelf::new("sounds-first");
     let first = fresh.add("shared");
+    let scene = fresh.app.view().project.scenes[0].id;
     vec![
         ("sounds_first", fresh.script(&[first, search("")])),
         (
@@ -201,11 +259,18 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
             "sounds_two_jobs",
             both("sounds-two-jobs").scanning().importing().script(&[]),
         ),
-        (
-            "sounds_waiting",
-            both("sounds-waiting").importing().script(&[]),
-        ),
         ("sounds_unread", unread()),
+        (
+            "sounds_imported",
+            chosen(
+                "sounds-imported",
+                false,
+                Some(ImportTarget::NewAudioTrack {
+                    scene: scene.into(),
+                }),
+            ),
+        ),
+        ("sounds_no_wave", chosen("sounds-no-wave", true, None)),
         (
             "map_sounds",
             Shelf::new("sounds-map").scanned(&["shared"]).script(&[]),

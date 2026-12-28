@@ -13,8 +13,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aoto_core::Session;
-use aoto_ipc::{DocumentId, Failure, Refusal, View};
+use aoto_core::{FrameSpan, Session};
+use aoto_ipc::{DocumentId, Failure, Refusal, SampleOutline, View};
 
 /// ソケットを渡る型から届かない、生成された型。版の指紋 (`tests/protocol.rs`) には入らない。
 const WINDOW_ONLY: &[&str] = &[
@@ -44,6 +44,7 @@ const WINDOW_ONLY: &[&str] = &[
     "CHAIN_PARTS",
     "SCALES",
     "WARP_ROOMS",
+    "WARP_JOIN",
     "WARP_TEMPOS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
@@ -64,7 +65,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 21] = [
+const WIRE_ROOTS: [&str; 22] = [
     "Request",
     "ProjectView",
     "Playhead",
@@ -78,6 +79,7 @@ const WIRE_ROOTS: [&str; 21] = [
     "SampleOutline",
     "LeftBehind",
     "AssetReport",
+    "Imported",
     "ResultOf",
     "Job",
     "Recording",
@@ -185,6 +187,9 @@ fn index(failure: &Failure) -> usize {
         Failure::NoSuchTake { .. } => 22,
         Failure::Replaced { .. } => 23,
         Failure::NotAnswering { .. } => 24,
+        Failure::SoundGone { .. } => 25,
+        Failure::SoundChanged { .. } => 26,
+        Failure::SoundNotDownloaded { .. } => 27,
     }
 }
 
@@ -234,6 +239,9 @@ fn failures() -> Vec<Failure> {
         Failure::NoSuchTake { message: message() },
         Failure::Replaced { message: message() },
         Failure::NotAnswering { message: message() },
+        Failure::SoundGone { message: message() },
+        Failure::SoundChanged { message: message() },
+        Failure::SoundNotDownloaded { message: message() },
     ]
 }
 
@@ -242,7 +250,7 @@ fn failures() -> Vec<Failure> {
 fn a_refusal_names_its_kind_like_the_failure_it_came_from() {
     let failures = failures();
     let kinds: Vec<usize> = failures.iter().map(index).collect();
-    assert_eq!(kinds, (0..=24).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=27).collect::<Vec<_>>());
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");
         let refusal = serde_json::to_value(Refusal::from(failure)).expect("json");
@@ -285,6 +293,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         sample_outline: None,
         asset_help: None,
         left_behind: None,
+        imported: None,
         asset_report: None,
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),
@@ -324,8 +333,23 @@ fn an_outline_says_how_many_onsets_it_leaves_out() {
     let asset = serde_json::from_value(serde_json::json!(1)).expect("an id");
     let onsets: Vec<u32> = (0..5_000).collect();
     for (found, left) in [(0, 0), (limit, 0), (limit + 1, 1), (5_000, 5_000 - limit)] {
-        let outline = aoto_ipc::SampleOutline::new(asset, content, &[], &onsets[..found]);
+        let whole = FrameSpan {
+            start: 0,
+            end: 5_000,
+        };
+        let outline = SampleOutline::new((asset, content), whole, Vec::new(), &onsets[..found]);
         assert_eq!(outline.onsets, onsets[..found.min(limit)]);
         assert_eq!(outline.onsets_left_out, left);
+    }
+    // 範囲を決めれば、数えるのも、その中だけ。
+    for (start, end, first, count, left) in [
+        (4_500, 5_000, 4_500, 500, 0),
+        (100, 4_900, 100, limit, 4_800 - limit),
+        (6_000, 7_000, 0, 0, 0),
+    ] {
+        let part = FrameSpan { start, end };
+        let outline = SampleOutline::new((asset, content), part, Vec::new(), &onsets);
+        assert_eq!(outline.onsets, onsets[first..first + count]);
+        assert_eq!((outline.onsets_left_out, outline.span), (left, part));
     }
 }

@@ -7,7 +7,11 @@
 #![cfg(test)]
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Clip, Command, Filter, Generation, Instrument, ParamId, SampleFrame, Session};
+use aoto_core::{
+    Automation, Clip, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
+    Filter, Generation, Instrument, LfoRate, LfoShape, MixParam, ParamId, PointShape, SampleFrame,
+    Session,
+};
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::Engine;
@@ -477,4 +481,123 @@ fn a_plan_for_another_sample_rate_is_silence() {
     let mut out = vec![1.0f32; 48_000];
     engine.render(&plan(48_000), &mut out);
     assert!(out.iter().any(|sample| *sample != 0.0));
+}
+
+/// 動かせる先のどれを LFO と線が動かしていても、同じ入力から 2 度作った計画は等しい。計画に NaN が 1 つでも入ると、自分とも等しくならない
+/// (パンや dB の目盛りの、使わない対数がそうだった)。
+#[test]
+fn a_plan_equals_itself_whatever_an_lfo_or_a_line_moves() {
+    let mut start = session(4.0, &[(0.0, 1.0)], 120.0, Instrument::Saw);
+    let ready = [
+        Command::ReturnAdd { name: "r".into() },
+        Command::SendSet {
+            track: 1.into(),
+            to: 2.into(),
+            level_db: -6.0,
+        },
+        Command::LfoAdd {
+            track: 1.into(),
+            shape: LfoShape::Sine,
+            rate: LfoRate::Beats(1.0),
+        },
+    ];
+    for command in &ready {
+        start.dispatch(command).expect("setup");
+    }
+    let mut targets: Vec<(Session, EnvelopeTargetRef, bool)> = vec![
+        (
+            start.clone(),
+            EnvelopeTarget::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            true,
+        ),
+        (
+            start.clone(),
+            EnvelopeTarget::TrackMix {
+                param: MixParam::Pan,
+            },
+            true,
+        ),
+        (
+            start.clone(),
+            EnvelopeTarget::SendLevel { to: 2.into() },
+            true,
+        ),
+    ];
+    for kind in DeviceKind::ALL {
+        let mut own = start.clone();
+        let place = |own: &Session| {
+            let mut devices = own.project().tracks[0].devices.iter();
+            devices.position(|device| device.kind() == kind)
+        };
+        if place(&own).is_none() {
+            // ノートのデバイスは音源の前、ほかは後ろ。
+            let mut insert = |position| {
+                let track = 1.into();
+                let command = Command::DeviceInsert {
+                    track,
+                    position,
+                    kind,
+                };
+                own.dispatch(&command).is_ok()
+            };
+            assert!(insert(2) || insert(1), "{kind:?}");
+        }
+        let device = place(&own).expect("a device") + 1;
+        for param in kind.params() {
+            let target = EnvelopeTarget::DeviceParam {
+                device: device.into(),
+                param: *param,
+            };
+            let linear = param.descriptor().automation == Automation::Linear;
+            if param.descriptor().automation != Automation::Never {
+                targets.push((own.clone(), target, linear));
+            }
+        }
+    }
+    assert!(targets.len() > 50, "{}", targets.len());
+    let same = |session: &Session, target: &EnvelopeTargetRef| {
+        let of = || {
+            RenderPlan::new(
+                Generation::FIRST,
+                session.project(),
+                session.runtime(),
+                48_000,
+            )
+        };
+        assert!(of() == of(), "{target:?}");
+    };
+    for (own, target, linear) in targets {
+        let stored = own.project().envelope_target(1.into(), target);
+        let id = stored.expect("target");
+        let value = own.project().tracks[0].stored(id).expect("a value");
+        let points = [0.0, 1.0].map(|beat| EnvelopePoint {
+            beat,
+            value,
+            shape: PointShape::Hold,
+        });
+        let (track, scene) = (1.into(), 1.into());
+        let line = Command::EnvelopeSet {
+            track,
+            scene,
+            target,
+            points: points.to_vec(),
+        };
+        let mut lined = own.clone();
+        lined.dispatch(&line).expect("a line");
+        same(&lined, &target);
+        if linear {
+            let depth = Command::LfoSetDepth {
+                track,
+                lfo: 1.into(),
+                target,
+                depth: 0.5,
+            };
+            for mut swayed in [own, lined] {
+                swayed.dispatch(&depth).expect("an LFO");
+                same(&swayed, &target);
+            }
+        }
+    }
 }

@@ -51,9 +51,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, HostRef, Identity,
-    MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime,
-    SceneRef, TrackRef,
+    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, FrameSpan, HostRef,
+    Identity, MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision,
+    Runtime, SceneId, SceneRef, TrackId, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -294,7 +294,15 @@ pub enum Request {
     /// サンプラーが鳴らしている音の、波形の絵を返す ([`View::sample_outline`])。何も変えない。読み込みのときに 1 度だけ
     /// 作ったものを返すので、長い音でも軽い。まだ読み込めていない・どのサンプラーも使っていない音なら、断る
     /// ([`View::samples`] が `ready` のものだけにある)。
-    SampleOutline { asset: AssetRef },
+    ///
+    /// `part` があれば、その範囲だけを、決めた数の点で描いたもの (拡大した絵)。読み込んだときに作った表から求めるので、これも、
+    /// 音の長さによらず軽い。
+    SampleOutline {
+        asset: AssetRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        part: Option<OutlinePart>,
+    },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
     /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
@@ -483,6 +491,7 @@ pub enum Request {
         expected: Expected,
     },
     /// 音を探すフォルダと、索引の状態を並べる ([`View::sounds`])。フォルダは見ない (最後に調べたときのことを言う)。何も変えない。
+    /// [`Request::SoundSearch`] と同じ列で進む。
     SoundFolders,
     /// 音を探すフォルダを足す。フォルダの中は読むだけで、何も変えない。足しただけでは、調べない (`sound_scan`)。
     /// もうあるもの・ほかのフォルダと入れ子になるものは断る。
@@ -509,6 +518,9 @@ pub enum Request {
     ///
     /// 続きは、前のページの [`SoundPage::next`] を `after` に書いて、同じ探し方で頼む。そのあいだに索引・フォルダ・探し方の
     /// どれかが変わっていたら断る ([`Failure::Stale`])。飛ばしたりくり返したりしたページは、返さない。
+    ///
+    /// 起動中のアプリでは、ほかのどの仕事とも並んで進む仕事になり、頼まれた順に、どれにも答える。いらなくなったら、名前を書いてやめる
+    /// ([`Request::JobCancel`])。並びすぎたら断る ([`Failure::JobRunning`])。
     SoundSearch {
         #[serde(flatten)]
         query: SoundQuery,
@@ -893,6 +905,9 @@ pub struct AssetAnswer {
     /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind: Option<LeftBehind>,
+    /// `asset-import` の結果 ([`View::imported`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<Imported>,
     /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_report: Option<Box<AssetReport>>,
@@ -954,6 +969,7 @@ impl From<&View> for AssetAnswer {
             sample_outline: view.sample_outline.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
+            imported: view.imported,
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
             recording: view.recording.clone(),
@@ -1108,6 +1124,15 @@ pub enum Failure {
     /// 見つけた音を読もうとしたが、ディスクが答えない。答えるまで、次の `sound_outline` も、すぐにこう断る。何も変わっていない。
     #[error("{message}")]
     NotAnswering { message: String },
+    /// 索引で見つけた音が、もうその場所にない (動かした、消した、ディスクを外した)。何も変わっていない。`sound_scan` で調べ直す。
+    #[error("{message}")]
+    SoundGone { message: String },
+    /// 索引で見つけた音の場所に、いまは別の中身のファイルがある。使っていない。`sound_scan` で調べ直す。
+    #[error("{message}")]
+    SoundChanged { message: String },
+    /// 索引で見つけた音の中身が、この Mac にない (iCloud など)。aoto は取りに行かない。Finder で取ってきてから、調べ直す。
+    #[error("{message}")]
+    SoundNotDownloaded { message: String },
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
@@ -1187,6 +1212,9 @@ pub enum FailureKind {
     Cancelled,
     Replaced,
     NotAnswering,
+    SoundGone,
+    SoundChanged,
+    SoundNotDownloaded,
     NoSuchJob,
     NotArmed,
     AlreadyRecording,
@@ -1219,6 +1247,9 @@ impl FailureKind {
             Self::Cancelled => "cancelled",
             Self::Replaced => "replaced",
             Self::NotAnswering => "not_answering",
+            Self::SoundGone => "sound_gone",
+            Self::SoundChanged => "sound_changed",
+            Self::SoundNotDownloaded => "sound_not_downloaded",
             Self::NoSuchJob => "no_such_job",
             Self::NotArmed => "not_armed",
             Self::AlreadyRecording => "already_recording",
@@ -1281,6 +1312,9 @@ impl Failure {
             Self::Cancelled { .. } => FailureKind::Cancelled,
             Self::Replaced { .. } => FailureKind::Replaced,
             Self::NotAnswering { .. } => FailureKind::NotAnswering,
+            Self::SoundGone { .. } => FailureKind::SoundGone,
+            Self::SoundChanged { .. } => FailureKind::SoundChanged,
+            Self::SoundNotDownloaded { .. } => FailureKind::SoundNotDownloaded,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
             Self::NotArmed { .. } => FailureKind::NotArmed,
             Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
@@ -1315,6 +1349,9 @@ impl Failure {
             | Self::Cancelled { .. }
             | Self::Replaced { .. }
             | Self::NotAnswering { .. }
+            | Self::SoundGone { .. }
+            | Self::SoundChanged { .. }
+            | Self::SoundNotDownloaded { .. }
             | Self::NoSuchJob { .. }
             | Self::NotArmed { .. }
             | Self::AlreadyRecording { .. }
@@ -1474,7 +1511,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 45;
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1809,6 +1846,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_behind: Option<LeftBehind>,
+    /// `asset_import` で取り込んだものと、入れたところ。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub imported: Option<Imported>,
     /// `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1828,13 +1869,13 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RefusedAdd>>", optional))]
     pub refused_adds: Vec<RefusedAdd>,
-    /// 終わった仕事の結果 (`asset_report`・`left_behind`) が、どの文書の、どの状態のものか。あとから尋ねた結果
+    /// 終わった仕事の結果 (`asset_report`・`left_behind`・`imported`) が、どの文書の、どの状態のものか。あとから尋ねた結果
     /// ([`Request::JobStatus`]) は、この表示の文書 (`document`・`path`・`revision`) のものとは限らない。ほかの答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub result_of: Option<Box<ResultOf>>,
     /// いま進んでいる仕事 (音声ファイルの取り込みなど)。どの答えにも出る。なければ、項目ごと出ない。
-    /// 進み具合は、通し番号が同じでも変わる。
+    /// 進み具合は、通し番号が同じでも変わる。音の索引を探す仕事は、それを名指しで尋ねた答え ([`Request::JobStatus`]) にだけ出る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub job: Option<Job>,
@@ -1901,6 +1942,24 @@ pub struct SampleState {
     pub broken_samples: u64,
 }
 
+/// 波形の絵の、欲しいところ: `start` 以上 `end` 未満のフレーム。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct OutlinePart {
+    /// 絵のはじまり (ファイルのフレーム)
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub start: u64,
+    /// 絵の終わり (ファイルのフレーム。そのフレームは入らない)。音の終わりを超えたぶんは、捨てる
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub end: u64,
+    /// 点の数 ([`MAX_OUTLINE_POINTS`] まで)。範囲がこれより短ければ、1 フレームに 1 点
+    pub points: u16,
+}
+
+/// 1 つの絵に頼める点の数の上限。
+pub const MAX_OUTLINE_POINTS: u16 = 4_096;
+
 /// 読み込んだ音 1 つの、波形の絵。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -1908,11 +1967,13 @@ pub struct SampleOutline {
     pub asset: AssetId,
     /// どの中身の絵か (同じ `asset` でも、`asset-locate --replace` で中身が替わる)。
     pub content: Identity,
-    /// 長さを等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。多くても 1024 個。
+    /// 絵にした範囲。頼まれなければ、音の全体。
+    pub span: FrameSpan,
+    /// `span` を等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。頼まれなければ、多くても 1024 個。
     pub points: Vec<[i16; 2]>,
-    /// 打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
+    /// `span` の中の、打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
     pub onsets: Vec<u32>,
-    /// 入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
+    /// `span` の中の、入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
     pub onsets_left_out: usize,
 }
 
@@ -1920,13 +1981,22 @@ pub struct SampleOutline {
 pub const MAX_OUTLINE_ONSETS: usize = 4_096;
 
 impl SampleOutline {
-    /// 読み込んだ音の絵。打音は、入るところまで。
+    /// 読み込んだ音の、`span` の絵 `points`。打音 `onsets` (音の全体のもの) は、`span` の中の、入るところまで。
     #[must_use]
-    pub fn new(asset: AssetId, content: Identity, points: &[[i16; 2]], onsets: &[u32]) -> Self {
+    pub fn new(
+        (asset, content): (AssetId, Identity),
+        span: FrameSpan,
+        points: Vec<[i16; 2]>,
+        onsets: &[u32],
+    ) -> Self {
+        let before = |end: u64| onsets.partition_point(|onset| u64::from(*onset) < end);
+        let inside = before(span.start)..before(span.end);
+        let onsets = onsets.get(inside).unwrap_or_default();
         Self {
             asset,
             content,
-            points: points.to_vec(),
+            span,
+            points,
             onsets: onsets.iter().take(MAX_OUTLINE_ONSETS).copied().collect(),
             onsets_left_out: onsets.len().saturating_sub(MAX_OUTLINE_ONSETS),
         }
@@ -2005,6 +2075,21 @@ pub struct LeftBehind {
     /// もとのフォルダ。
     pub from: String,
     pub files: Vec<LeftAsset>,
+}
+
+/// `asset_import` で取り込んだものと、入れたところ。入れたあとに見つけ直すのではなく、入れたときに決まったもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Imported {
+    pub asset: AssetId,
+    /// クリップか、サンプラーの音を入れたトラック (足したものも)。取り込んだだけなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub track: Option<TrackId>,
+    /// クリップを置いたシーン。クリップでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scene: Option<SceneId>,
 }
 
 /// 仕事が終わったときの、文書と場所と revision。

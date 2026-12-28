@@ -33,7 +33,14 @@ const rowOf = (markers: readonly WarpMarker[] = M, frames = 48_000): MarkerRow =
 
 const audio = (now: Project) => present(soundClipIn(now, 51)).clip.audio;
 
-const OUTLINE = { asset: 70, content: BREAK.source.content, points: [], onsets: [6000, 24_000], onsets_left_out: 0 };
+const OUTLINE = {
+  asset: 70,
+  content: BREAK.source.content,
+  span: { start: 0, end: 96_000 },
+  points: [],
+  onsets: [6000, 24_000],
+  onsets_left_out: 0,
+};
 
 test("only a clip with warp on has a strip", () => {
   const { source } = BREAK;

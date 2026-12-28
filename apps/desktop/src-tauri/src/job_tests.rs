@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, Read, Scan, SoundHome, Work};
+use aoto_app::{LibraryHome, Read, Scan, Search, SoundHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
@@ -19,16 +19,17 @@ use super::tests::{dispatch, handle, state, state_with};
 use super::{answer, reply_to_cli, AppState};
 
 /// 仕事を手で進める状態と、取り込める音声ファイル。
-struct Bench {
-    dir: PathBuf,
-    state: AppState,
+pub(super) struct Bench {
+    pub(super) dir: PathBuf,
+    pub(super) state: AppState,
     works: Receiver<Work>,
-    scans: Receiver<Scan>,
+    pub(super) scans: Receiver<Scan>,
     reads: Receiver<Read>,
+    pub(super) searches: Receiver<Search>,
 }
 
 impl Bench {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("aoto-jobs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
@@ -38,12 +39,14 @@ impl Bench {
         let state = state.with_library(Ok(LibraryHome::at(dir.join("library"))));
         let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
         let (state, reads) = state.with_reads();
+        let (state, searches) = state.with_searches();
         let bench = Self {
             dir,
             state,
             works,
             scans,
             reads,
+            searches,
         };
         // 音声ファイルの置き場所は、保存したファイルの隣。
         handle(&bench.state, &bench.save("song.aoto")).expect("save");
@@ -58,7 +61,7 @@ impl Bench {
         }
     }
 
-    fn import(&self) -> Request {
+    pub(super) fn import(&self) -> Request {
         Request::AssetImport {
             path: self.dir.join("kick.wav"),
             into: None,
@@ -67,11 +70,11 @@ impl Bench {
         }
     }
 
-    fn work(&self) -> Work {
+    pub(super) fn work(&self) -> Work {
         self.works.try_recv().expect("a job was started")
     }
 
-    fn assets(&self) -> usize {
+    pub(super) fn assets(&self) -> usize {
         self.state.app().document().session().project().assets.len()
     }
 }
@@ -82,7 +85,7 @@ impl Drop for Bench {
     }
 }
 
-fn wav(frames: u32) -> Vec<u8> {
+pub(super) fn wav(frames: u32) -> Vec<u8> {
     let bytes = frames * 2;
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + bytes).to_le_bytes());
@@ -254,7 +257,8 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         after: None,
     };
     answer(&bench.state, &search).expect("search");
-    let Told::Ended(end) = bench.state.work_through(bench.work()) else {
+    let begun = bench.searches.try_recv().expect("the search");
+    let Told::Ended(end) = bench.state.search_through(begun) else {
         panic!("the search was not told");
     };
     let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
@@ -282,7 +286,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
     let first = first.map(|id| (id, FailureKind::Replaced));
     // CLI が始めたものは、待っている CLI が尋ねる。
     assert_eq!(
-        ended(&bench.state.tend_reads(Duration::ZERO)),
+        ended(&bench.state.tend_lanes(Duration::ZERO)),
         [first, None]
     );
     assert!(bench.state.jobs_settle(Duration::from_millis(30)));
@@ -298,7 +302,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
     assert_eq!(Some(end.id), last);
     let sounds = end.view.and_then(|view| view.sounds).expect("sounds");
     assert!(sounds.outline.is_some());
-    assert_eq!(bench.state.tend_reads(Duration::ZERO), []);
+    assert_eq!(bench.state.tend_lanes(Duration::ZERO), []);
 }
 
 /// 進み具合は、変わったときに知らせる。変わらなくても、進んでいるあいだは時々知らせ直す。終わったことは 1 度だけ。
@@ -407,12 +411,14 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let (state, loads) = state.with_loads();
     let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
     let (state, reads) = state.with_reads();
+    let (state, searches) = state.with_searches();
     let bench = Bench {
         dir,
         state,
         works,
         scans,
         reads,
+        searches,
     };
     handle(&bench.state, &bench.save("song.aoto")).expect("save");
     handle(&bench.state, &bench.import()).expect("begin");

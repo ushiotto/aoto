@@ -1,9 +1,11 @@
 // オーディオクリップのワープの段: 入り切りと、もとのテンポ。1 回の操作は依頼 1 つ。
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { down, move, settled, up } from "./chainHarness";
+import { audioBecomes } from "./appHarness";
 import { audioClip } from "./clipFixtures";
 import { changed, commandsSent, COPY, face, grip, openClip, sentAll, song, states, warped } from "./clipHarness";
+import { audioReport, audioStatus, stream } from "./fixtures";
 import { BARS, box, button, REFS, strip, TEMPO, WARPED } from "./warpHarness";
 
 vi.mock(import("../api"));
@@ -82,4 +84,21 @@ test("a fade dragged over a marker ends under the pointer, wherever it was gripp
   up(grip("フェードイン"), 183);
   await settled();
   expect(commandsSent().at(-1)).toEqual({ type: "clip_set_sound", ...REFS, param: "fade_in_ms", value: 700 });
+});
+
+test("the overlap of a stretched loop is the one at the rate of the open output, and follows it", async () => {
+  // 打音 (42,000) のすぐあとから、ゆっくり鳴らしてくり返す。
+  const markers = [
+    { frame: 0, beat: 0 },
+    { frame: 48_000, beat: 4 },
+  ];
+  const loop = { looping: true, loop_span: { start: 42_260, end: 48_000 }, loop_fade_ms: 100 };
+  await openClip({ project: song({ ...loop, warp: { enabled: true, mode: "beats", markers } }) });
+  expect(face().getByText(/実際は/u)).toBeDefined();
+  act(() => {
+    audioBecomes(audioReport(audioStatus({ serial: 5, stream: stream(96_000) })));
+  });
+  await settled();
+  expect(face().queryByText(/実際は/u)).toBeNull();
+  expect(face().getByText(/音量を短く下げてつなぎます/u)).toBeDefined();
 });

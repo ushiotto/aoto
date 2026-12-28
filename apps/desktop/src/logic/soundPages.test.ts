@@ -1,4 +1,4 @@
-// 音を探す欄の状態: 打つ・答えが届く・索引とフォルダが変わる・ほかの仕事・開け閉めが、どんな順で起きても守ること。
+// 音を探す欄の状態: 打つ・答えが届く・索引とフォルダが変わる・やめる・開け閉めが、どんな順で起きても守ること。
 import { expect, test } from "vitest";
 import { bench, many, names, reportOf } from "../test/soundBench";
 import { foundText } from "./sounds";
@@ -19,8 +19,6 @@ function stage(roll: (below: number) => number) {
   const app = bench([...many(700, "kick"), ...many(40, "hat")]);
   const { search, state } = app;
   const user = { words: "", open: false, needed: 0 };
-  /** 探すのと同じ列で進んでいる仕事を、終わらせる。 */
-  const held: (() => void)[] = [];
   let grown = 0;
   const grow = () => {
     grown += 1;
@@ -33,9 +31,6 @@ function stage(roll: (below: number) => number) {
     user.open = !user.open;
     if (user.open) search.open();
     else search.close();
-  };
-  const release = () => {
-    for (const finish of held.splice(0)) finish();
   };
   const events: (() => unknown)[] = [
     () => {
@@ -55,9 +50,6 @@ function stage(roll: (below: number) => number) {
       search.heard(reportOf(state.folder));
     },
     () => {
-      state.blocked = !state.blocked;
-    },
-    () => {
       state.fails = FAILS[roll(FAILS.length)] ?? null;
     },
     () => {
@@ -65,24 +57,16 @@ function stage(roll: (below: number) => number) {
       search.need(user.needed);
     },
     turn,
-    () => app.tick(),
-    release,
-    () => {
-      void search.between(
-        () =>
-          new Promise<void>((resolve) => {
-            held.push(resolve);
-          }),
-      );
-    },
+    app.begin,
+    app.begin,
   ];
-  return { app, user, events, turn, release };
+  return { app, user, events, turn };
 }
 
 /** 種 `seed` の並びで `steps` 個の出来事を起こし、すべて片づけてから確かめる。返すのは、守られなかったこと。 */
 async function play(seed: number, steps: number): Promise<string[]> {
   const roll = dice(seed);
-  const { app, user, events, turn, release } = stage(roll);
+  const { app, user, events, turn } = stage(roll);
   const problems: string[] = [];
   const holds = (what: string, held: boolean) => {
     if (!held) problems.push(`seed ${String(seed)}: ${what}`);
@@ -91,7 +75,14 @@ async function play(seed: number, steps: number): Promise<string[]> {
     const list = app.list();
     holds("欄の言葉の一覧", list.words === user.words && names(list).every((name) => name.includes(user.words)));
     holds("頼むのは 1 つずつ", app.asked.length < 2);
-    holds("予約は、待っているあいだだけ", app.timers.size === (list.state === "waiting" ? 1 : 0));
+    const forgotten = app.asked.filter(
+      ({ request, job }) => app.begun.has(job) && (request.words ?? "") !== user.words,
+    );
+    holds(
+      "言葉の消えた検索は、やめてある",
+      forgotten.every(({ job }) => app.cancelled.includes(job)),
+    );
+    holds("やめるのは、仕事 1 つに 1 度", new Set(app.cancelled).size === app.cancelled.length);
     const text = foundText(list, false) ?? "";
     holds("無いと言うのは、探し終えてから", !text.includes("ありません") || list.state === "settled");
   };
@@ -104,21 +95,14 @@ async function play(seed: number, steps: number): Promise<string[]> {
   }
 
   // 邪魔がなくなり、変わったことが知らされる。
-  app.state.blocked = false;
   app.state.fails = null;
   if (!user.open) turn();
   app.search.again();
-  for (let round = 0; round < 12; round += 1) {
-    release();
-    // oxlint-disable-next-line no-await-in-loop -- 答えと時計を、かわるがわる進める
-    await app.tick();
-    // oxlint-disable-next-line no-await-in-loop -- 答えと時計を、かわるがわる進める
-    await app.answerAll();
-  }
+  await app.answerAll();
   always();
   const list = app.list();
   const all = app.found(user.words);
-  holds("落ち着く", app.asked.length === 0 && app.timers.size === 0 && list.state === "settled");
+  holds("落ち着く", app.asked.length === 0 && list.state === "settled");
   holds("いまのフォルダ", list.report?.folders[0]?.path === app.state.folder);
   holds("いまの索引", names(list).join("\n") === all.slice(0, list.sounds.length).join("\n"));
   holds("足りている", list.matched === all.length && list.sounds.length >= Math.min(user.needed, all.length));

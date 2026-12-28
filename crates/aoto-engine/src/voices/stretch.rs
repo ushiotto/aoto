@@ -44,8 +44,8 @@ use aoto_core::SampleRate;
 
 use super::guide::{Aim, Guide, Match, Then};
 use super::kernel::{Kernel, Kernels};
-use super::map::Map;
-use super::sampler::{step_of, Cycle, Envelope, Patch, Seam, EDGE_SECONDS, ONE};
+use super::map::{Map, SAME};
+use super::sampler::{step_of, Cycle, Envelope, Join, Patch, Seam, EDGE_SECONDS, ONE};
 use crate::chain::Frame;
 
 /// つなぐかどうかを見る間隔 (秒)。
@@ -67,6 +67,39 @@ const UNLIKE: f64 = -0.5;
 /// 途中から鳴らすときに、たどり直すつなぎの数の上限。1 つのブロックで全部するので、全トラックが同時に頭出しをしても締め切りに
 /// 間に合う数にする。たどれるのは 150 ms まで: 120 BPM の 16 分音符の間隔が入る。
 const REPLAYED: i64 = 4;
+
+/// ループの折り返しに重ねる長さを決める値。画面が同じ長さを描くためのもの ([`Stretcher::lap_anchor`] と同じ式で使う)。
+#[derive(Debug, Clone, PartialEq)]
+pub struct WarpJoin {
+    /// 重ねる時間の上限と、これより短ければ重ねない時間 (秒)。
+    pub longest: f64,
+    pub shortest: f64,
+    /// 打音の頭から離す長さ (秒)。
+    pub away: f64,
+    /// 音の速さとテンポの違い (割合) が、これより小さければ、伸び縮みさせない。
+    pub same: f64,
+    /// 補間の表ごとの、読んでよいいちばん速い速さと、片側に読むフレーム数 (遅いものから)。
+    pub reaches: Vec<(f64, usize)>,
+}
+
+impl WarpJoin {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            longest: JOIN_SECONDS,
+            shortest: ONSET_SECONDS,
+            away: AWAY_SECONDS,
+            same: SAME,
+            reaches: Kernels::shared().reaches().collect(),
+        }
+    }
+}
+
+impl Default for WarpJoin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// このエンジンのレートでの、長さ (フレーム)。
 #[derive(Debug, Clone, Copy)]
@@ -514,6 +547,16 @@ impl Stretcher {
             to,
             over,
             turn: Turn::Lap { lap, dip },
+        })
+    }
+
+    /// 折り返しのつなぎ方。くり返さなければ `None`。
+    pub(super) fn lap_join(&self) -> Option<Join> {
+        let Anchor { over, turn, .. } = self.lap_anchor(1.0)?;
+        Some(match turn {
+            Turn::Lap { dip: true, .. } => Join::Dip,
+            _ if over > 0 => Join::Cross(over.unsigned_abs()),
+            _ => Join::Exact,
         })
     }
 
