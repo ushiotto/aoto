@@ -14,7 +14,7 @@ const lookOf = (row: number, change: Partial<SlotScene> = {}) => {
     active: [],
     moving: false,
     selected: null,
-    carry: null,
+    carrying: { carry: null, markAt: () => null, label: "" },
     ...change,
   };
   const slot = slotsOf(scene.track, SONG.scenes)[row];

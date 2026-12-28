@@ -78,7 +78,7 @@ export const CASES: Unfinished[] = [
   },
   {
     what: "a clip being carried",
-    owner: "hooks/useClipDrag.ts",
+    owner: "hooks/useSlotDrag.ts",
     begin: () => {
       document.elementFromPoint = () => button(/^Drums シーン1/u);
       return Promise.resolve(carry(() => button("Bass シーン1 Riff")));

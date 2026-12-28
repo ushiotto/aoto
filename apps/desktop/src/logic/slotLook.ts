@@ -1,7 +1,7 @@
 // スロット 1 つの見た目を決めるもののすべて。値だけで持つ: アプリの答えが届くたびに全部のスロット (大きい曲で 2,304 個) を描き直さず、
 // 見た目が変わったものだけを描く (src/components/SlotButton.tsx)。
-import type { SceneId, SlotPhase, SlotState, Track, View } from "../types";
-import { landingName, markOf, pointerOf, type Carry, type SlotMark } from "./clipMoves";
+import type { Scene, SceneId, SlotPhase, SlotState, Track, View } from "../types";
+import { pointerOf, type Carry, type SlotMark } from "./clipMoves";
 import { soundPart } from "./clips";
 import { clipTitle, emptyTitle, phaseOf, slotClasses } from "./launch";
 import { outlineOf, type OutlineOf } from "./sampleState";
@@ -36,11 +36,18 @@ export interface SlotLook {
   sign: string;
   /** 終わったあとに、することがあるか。 */
   follows: boolean;
-  /** 運んでいるクリップの元か、行き先か。 */
+  /** 運んでいるもの (クリップか、一覧からの音) の元か、行き先か。 */
   mark: SlotMark | null;
   /** ここに置かれるものの名前。 */
   landing: string | null;
   sound: SlotSound | null;
+}
+
+/** 運んでいるもののうち、スロットに見えること (src/hooks/useCarrying.ts)。 */
+interface Carried {
+  carry: Carry | null;
+  markAt: (track: Track, scene: Scene) => SlotMark | null;
+  label: string;
 }
 
 /** 見た目を決めるのに要るもの。 */
@@ -52,7 +59,7 @@ export interface SlotScene {
   /** 曲が動いているか。止まっているあいだは、待っているスロットを点滅させない。 */
   moving: boolean;
   selected: Slot | null;
-  carry: Carry | null;
+  carrying: Carried;
 }
 
 function soundOf(view: View, clip: SlotView["clip"]): SlotSound | null {
@@ -61,12 +68,13 @@ function soundOf(view: View, clip: SlotView["clip"]): SlotSound | null {
   return { ...outlineOf(view, part.asset), from: part.from, to: part.to };
 }
 
-export function slotLook({ view, track, active, moving, selected, carry }: SlotScene, slot: SlotView): SlotLook {
+export function slotLook({ view, track, active, moving, selected, carrying }: SlotScene, slot: SlotView): SlotLook {
   const { scene, clip, number } = slot;
   const phase = phaseOf(active, clip);
   const isChosen = isSelected(selected, track, scene);
   const recording = isRecordedInto(view, { track: track.id, scene: scene.id });
-  const mark = markOf(carry, track, scene);
+  const mark = carrying.markAt(track, scene);
+  const { carry } = carrying;
   const classes = [
     "clip",
     clip === null && "empty",
@@ -89,7 +97,7 @@ export function slotLook({ view, track, active, moving, selected, carry }: SlotS
     sign: phase === null ? "▶" : PHASES[phase].mark,
     follows: Boolean(clip?.launch.follow),
     mark,
-    landing: mark === "landing" && carry !== null ? landingName(carry) : null,
+    landing: mark === "landing" ? carrying.label : null,
     sound: soundOf(view, clip),
   };
 }

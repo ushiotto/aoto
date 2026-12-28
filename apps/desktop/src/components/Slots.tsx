@@ -29,7 +29,7 @@ interface Props {
 export function Slots({ view, track, scenes, feeds, active, moving, selected, carrying, run, select }: Props) {
   const slots = slotsOf(track, scenes);
   const hand = useSlotHand({ track, slots, active, carrying, run, select });
-  const around = { view, track, active, moving, selected, carry: carrying.carry };
+  const around = { view, track, active, moving, selected, carrying };
   return (
     <div className="slots">
       {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
