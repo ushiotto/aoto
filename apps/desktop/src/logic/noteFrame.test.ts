@@ -8,6 +8,9 @@ const NOTES = [
   note({ id: 100, pitch: 59, start: 0, length: 1 }),
   note({ id: 101, pitch: 57, start: 2, length: 0.25 }),
   note({ id: 102, pitch: 70, start: 0, length: 4 }),
+  // 表示範囲の、すぐ下と、すぐ上。
+  note({ id: 103, pitch: 35, start: 0, length: 4 }),
+  note({ id: 104, pitch: 60, start: 0, length: 4 }),
 ];
 const ids = (choice: NoteChoice | null) => [...(choice?.notes ?? [])].toSorted((a, b) => a - b);
 
