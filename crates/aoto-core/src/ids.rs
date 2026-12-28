@@ -190,6 +190,16 @@ entity_id!(
     MappingId,
     "mapping"
 );
+entity_id!(
+    /// ラック ([`crate::Rack`]) の ID。
+    RackId,
+    "rack"
+);
+entity_id!(
+    /// ラックの、並列のチェーン 1 本の ID。
+    RackChainId,
+    "rack chain"
+);
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。

@@ -39,6 +39,7 @@ use crate::dynamics::MAX_KEYED_DEVICES;
 use crate::ids::{DeviceId, Host, TrackId};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::project::{check_track_count, ClipContent, Project, SameBits, Track};
+use crate::racks::{rack_with, Rack, RackError};
 
 /// グループの入れ子の深さの上限 (いちばん外のグループが 1 段め)。
 pub const MAX_GROUP_DEPTH: usize = 8;
@@ -146,6 +147,8 @@ pub enum RoutingError {
     TooManyKeys,
     #[error("send level: {0}")]
     Level(#[from] MixError),
+    #[error(transparent)]
+    Rack(#[from] RackError),
 }
 
 /// 同じ理由で断られる行き先。
@@ -444,13 +447,21 @@ impl Project {
             return Err(RoutingError::NoKey(device.kind()));
         }
         let after = Graph::of(self).past(host);
-        self.check_key_past(host, device, &after, source)
+        let racks = match host {
+            Host::Master => Some(&self.master.racks),
+            Host::Track(id) => {
+                let mut tracks = self.tracks.iter();
+                tracks.find(|own| own.id == id).map(|own| &own.racks)
+            }
+        };
+        let racks = racks.map_or(&[][..], Vec::as_slice);
+        self.check_key_past((host, racks), device, &after, source)
     }
 
-    /// [`Project::check_key`] の中身。`after` は、`host` と、その音が着くもの ([`Graph::past`])。
+    /// [`Project::check_key`] の中身。`racks` は `host` のもの、`after` は、`host` と、その音が着くもの ([`Graph::past`])。
     fn check_key_past(
         &self,
-        host: Host<TrackId>,
+        (host, racks): (Host<TrackId>, &[Rack]),
         device: &Device,
         after: &[TrackId],
         source: Option<TrackId>,
@@ -458,6 +469,13 @@ impl Project {
         let Some(source) = source else {
             return Ok(());
         };
+        if let Some((rack, _)) = rack_with(racks, device.id) {
+            return Err(RackError::Keyed {
+                rack: rack.id,
+                device: device.id,
+            }
+            .into());
+        }
         if let Some(track) = host.track().filter(|_| after.contains(&source)) {
             return Err(RoutingError::Loop(track));
         }
@@ -480,10 +498,11 @@ impl Project {
     pub fn refused_keys(&self) -> Vec<RefusedKeys> {
         let graph = Graph::of(self);
         let tracks = self.tracks.iter();
-        let hosts = tracks.map(|track| (Host::Track(track.id), &track.devices));
-        let hosts = hosts.chain([(Host::Master, &self.master.devices)]);
+        let hosts = tracks.map(|track| (Host::Track(track.id), &track.devices, &track.racks));
+        let master = &self.master;
+        let hosts = hosts.chain([(Host::Master, &master.devices, &master.racks)]);
         let mut all = Vec::new();
-        for (host, chain) in hosts {
+        for (host, chain, racks) in hosts {
             let compressor = |own: &&Device| own.kind() == DeviceKind::Compressor;
             let mut devices = chain.iter().filter(compressor).peekable();
             if devices.peek().is_none() {
@@ -493,7 +512,7 @@ impl Project {
             all.extend(devices.map(|device| RefusedKeys {
                 device: device.id,
                 sources: refused(&graph.ids, |from| {
-                    self.check_key_past(host, device, &after, Some(from))
+                    self.check_key_past((host, racks), device, &after, Some(from))
                 }),
             }));
         }

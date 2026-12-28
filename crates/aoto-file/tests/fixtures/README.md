@@ -60,6 +60,8 @@
 | `v26-chorus.aoto` | 同じ `aoto` で `chorus.sh` を実行。コーラスが、いまのチェーンにも、履歴 (足す・消す・値・バイパス・動かす・トラックごと消す。Undo・Redo の両方) にも入っている。版 26 より前には、この見本はない |
 | `v27-early.aoto` / `v27-history.aoto` / `v27-mixer.aoto` / `v27-transport.aoto` / `v27-devices.aoto` / `v27-launch.aoto` / `v27-assets.aoto` / `v27-routing.aoto` / `v27-follow.aoto` / `v27-sampler.aoto` / `v27-echoes.aoto` / `v27-dynamics.aoto` / `v27-mapping.aoto` / `v27-clips.aoto` / `v27-master.aoto` / `v27-moves.aoto` / `v27-notes.aoto` / `v27-arm.aoto` / `v27-envelopes.aoto` / `v27-monitor.aoto` / `v27-warp.aoto` / `v27-lfo.aoto` / `v27-chorus.aoto` | 版 27 (トラックが曲を持てる) にした最初の `aoto` で、同じスクリプトを実行。版 26 の見本とは、版の番号しか違わない (`tests/song.rs`) |
 | `v27-song.aoto` | 同じ `aoto` で `song.sh` を実行。曲の配置が、いまのトラックにも、履歴 (置く・上書きで切る・割る・動かす・別のトラックへ・縮める・延ばす・分ける・消す、デバイスとトラックごと消す。Undo・Redo の両方) にも入っている。版 27 より前には、この見本はない |
+| `v28-early.aoto` / `v28-history.aoto` / `v28-mixer.aoto` / `v28-transport.aoto` / `v28-devices.aoto` / `v28-launch.aoto` / `v28-assets.aoto` / `v28-routing.aoto` / `v28-follow.aoto` / `v28-sampler.aoto` / `v28-echoes.aoto` / `v28-dynamics.aoto` / `v28-mapping.aoto` / `v28-clips.aoto` / `v28-master.aoto` / `v28-moves.aoto` / `v28-notes.aoto` / `v28-arm.aoto` / `v28-envelopes.aoto` / `v28-monitor.aoto` / `v28-warp.aoto` / `v28-lfo.aoto` / `v28-chorus.aoto` / `v28-song.aoto` | 版 28 (チェーンがラックを持てる) にした最初の `aoto` で、同じスクリプトを実行。版 27 の見本とは、版の番号しか違わない (`tests/racks.rs`) |
+| `v28-racks.aoto` | 同じ `aoto` で `racks.sh` を実行。ラックが、いまのトラックとマスターにも、履歴 (置く・中のデバイスを抜く・チェーンの中で動かす・最後のデバイスごと消える。Undo・Redo の両方) にも入っている。ラックを作るコマンドがまだないので、置く段だけは `jq` でファイルに書き足す。版 28 より前には、この見本はない |
 
 版 2 までのスクリプトには、`tempo-set` のあとに `scene-launch` (early は `1`、history は `3`) の行があった。
 版 3 からは、プロジェクトファイルに対する起動は断られる (ファイルは何が鳴っているかを持たない) ので、その行は外してある。

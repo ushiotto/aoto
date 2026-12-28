@@ -26,6 +26,7 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::racks::{self, check_outside, check_racks, Rack};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
 use crate::time::{Beats, Bpm, TimeSignature};
@@ -413,6 +414,10 @@ pub struct Track {
     pub sends: Vec<TrackSend>,
     /// デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (音源のない役割には、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
     pub devices: Vec<Device>,
+    /// チェーンの中のラック ([`crate::Rack`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
+    pub racks: Vec<Rack>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,
     /// シーンと同じ長さ。空スロットは `None`。リターンとグループでは、いつも空の並び。
@@ -467,6 +472,7 @@ impl PartialEq for Track {
             output,
             sends,
             devices,
+            racks,
             strip,
             clips,
             lfos,
@@ -477,6 +483,7 @@ impl PartialEq for Track {
             && (*role, *output) == (other.role, other.output)
             && *sends == other.sends
             && *devices == other.devices
+            && *racks == other.racks
             && *strip == other.strip
             && *clips == other.clips
             && *lfos == other.lfos
@@ -527,6 +534,7 @@ impl Track {
             lfos: Vec::new(),
             song: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
+            racks: Vec::new(),
             strip: Strip::default(),
             clips: vec![None; scenes],
         }
@@ -544,6 +552,7 @@ impl Track {
             lfos: Vec::new(),
             song: Vec::new(),
             devices: Vec::new(),
+            racks: Vec::new(),
             strip: Strip::default(),
             clips: Vec::new(),
         };
@@ -805,6 +814,14 @@ impl Project {
                 visit(found.id.raw(), Location::Device { track, device })?;
             }
         }
+        for (host, racks) in self.racks() {
+            for rack in racks {
+                visit(rack.id.raw(), Location::of(host))?;
+                for chain in &rack.chains {
+                    visit(chain.id.raw(), Location::of(host))?;
+                }
+            }
+        }
         for (track_index, track) in self.tracks.iter().enumerate() {
             let track_number = track_index + 1;
             for (spot, clip) in track.spots() {
@@ -847,6 +864,12 @@ impl Project {
             },
             problem,
         })?;
+        for ((host, devices), (_, racks)) in self.chains().zip(self.racks()) {
+            check_racks(devices, racks).map_err(|error| InvalidProject {
+                location: Location::of(host),
+                problem: error.to_string(),
+            })?;
+        }
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
         let count = self.placements();
@@ -889,7 +912,7 @@ impl Project {
             Err(InvalidProject {
                 location,
                 problem: format!(
-                    "id {raw} is used more than once, but every track, device, scene, clip, note, asset and mapping needs its own id"
+                    "id {raw} is used more than once, but every track, device, rack, scene, clip, note, asset and mapping needs its own id"
                 ),
             })
         })
@@ -1359,6 +1382,7 @@ impl Project {
                 id: Host::Master,
                 plays: false,
                 devices: &self.master.devices,
+                racks: &self.master.racks,
             },
             Host::Track(track) => {
                 let found = self.track(track)?;
@@ -1367,6 +1391,7 @@ impl Project {
                     id: Host::Track(found.id),
                     plays: found.role.has_instrument(),
                     devices: &found.devices,
+                    racks: &found.racks,
                 }
             }
         })
@@ -1732,6 +1757,7 @@ impl Project {
                     return Err(ChainError::TooManyHistories.into());
                 }
                 check_place(chain.plays, chain.devices, *kind, *position)?;
+                check_outside(chain.devices, chain.racks, *position)?;
                 Ok(vec![Change::DeviceAdded {
                     track: chain.place,
                     device: *position,
@@ -1753,6 +1779,7 @@ impl Project {
                     device: index + 1,
                     value: *value,
                 });
+                changes.extend(chain.rerack(racks::without(chain.racks, value.id)));
                 Ok(changes)
             }
             Command::DeviceMove {
@@ -1764,11 +1791,17 @@ impl Project {
                 let mut others = chain.devices.to_vec();
                 others.retain(|own| own.id != moved.id);
                 check_place(chain.plays, &others, moved.kind(), *position)?;
-                Ok(vec![Change::DeviceMoved {
+                let racks = racks::moved(chain.devices, chain.racks, moved.id, *position)?;
+                if racks.is_none() {
+                    check_outside(&others, chain.racks, *position)?;
+                }
+                let mut changes = vec![Change::DeviceMoved {
                     track: chain.place,
                     from: index + 1,
                     to: *position,
-                }])
+                }];
+                changes.extend(racks.and_then(|after| chain.rerack(after)));
+                Ok(changes)
             }
             Command::DeviceSetBypass {
                 track,
@@ -2601,6 +2634,18 @@ pub(crate) struct Chain<'a> {
     /// 音源のあるチェーンか (トラックだけ)。
     plays: bool,
     devices: &'a [Device],
+    racks: &'a [Rack],
+}
+
+impl Chain<'_> {
+    /// ラックの表を `after` にする変更。変わらなければ `None`。
+    fn rerack(&self, after: Vec<Rack>) -> Option<Change> {
+        (after != self.racks).then(|| Change::Racks {
+            track_id: self.id,
+            before: self.racks.to_vec(),
+            after,
+        })
+    }
 }
 
 /// プロジェクトの中の場所。番号は 1 始まり。
@@ -2965,7 +3010,9 @@ fn check_length(length: f64) -> Result<(), CommandError> {
 pub(crate) fn check_devices(track: &Track) -> Result<(), CommandError> {
     check_chain(track.role.has_instrument(), &track.devices).map_err(|(device, problem)| {
         CommandError::BrokenHistory(format!("device {device}: {problem}"))
-    })
+    })?;
+    check_racks(&track.devices, &track.racks)
+        .map_err(|error| CommandError::BrokenHistory(error.to_string()))
 }
 
 /// ノート 1 つが、長さ `clip_beats` のクリップに置ける値か。

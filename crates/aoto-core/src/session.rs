@@ -4,8 +4,8 @@ use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::envelope::DroppedEnvelope;
 use crate::history::{
-    apply_all, Change, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
-    MAX_GESTURE_BYTES,
+    apply_all, one_table_per_host, Change, Direction, Grouping, History, InvalidHistory, Position,
+    HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
@@ -14,6 +14,11 @@ use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::{Window, MAX_PARTS};
+#[cfg(feature = "proptest")]
+use crate::{
+    ids::{Host, TrackId},
+    racks::Rack,
+};
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -619,6 +624,9 @@ impl Session {
         if let Some(window) = song {
             changes = window.close(changes, &self.project);
         }
+        if commands.len() > 1 {
+            changes = one_table_per_host(changes);
+        }
         self.next_id = next_id;
         self.history
             .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
@@ -627,6 +635,35 @@ impl Session {
         self.runtime.take_over(&self.project, &turned);
         self.dropped = dropped;
         self.hands = LastHands(hands);
+        Ok(())
+    }
+
+    /// テスト用: `host` のラックの表を `make` が作るものにする、Undo できる 1 段。
+    ///
+    /// ラックを作るコマンドは、まだない (#40)。`proptest` を有効にしたときだけあるので、アプリと CLI からは呼べない
+    /// (`aoto-harness` の `no_product_crate_turns_on_the_test_generators`)。
+    #[cfg(feature = "proptest")]
+    pub(crate) fn put_racks(
+        &mut self,
+        host: Host<TrackId>,
+        before: Vec<Rack>,
+        make: impl FnOnce(&mut IdAllocator) -> Result<Vec<Rack>, CommandError>,
+    ) -> Result<(), CommandError> {
+        let revision = self.revision.next()?;
+        let position = self.history.fresh_position()?;
+        let mut next_id = self.next_id;
+        let changes = vec![Change::Racks {
+            track_id: host,
+            before,
+            after: make(&mut next_id)?,
+        }];
+        let was = Before::of(&self.project, self.next_id.next());
+        apply_all(&changes, &mut self.project, Direction::Forward)?;
+        self.next_id = next_id;
+        let grouping = Grouping::Gesture(None);
+        self.history
+            .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
+        self.project_changed(revision, &was);
         Ok(())
     }
 
