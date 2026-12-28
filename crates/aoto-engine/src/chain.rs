@@ -44,7 +44,7 @@
 //! # バイパス
 //!
 //! バイパスを切り替えると、[`BYPASS`] の時間をかけて、通した音と通さない音をつなぐ (どの種類のデバイスも)。鳴らし始めから
-//! バイパスしてあるデバイスは、最初から通さない。バイパスし終わったフィルター・EQ・ディレイ・リバーブは、状態を消す
+//! バイパスしてあるデバイスは、最初から通さない。バイパスし終わったフィルター・EQ・ディレイ・リバーブ・コーラスは、履歴を消す
 //! ([`Unit::shut`])。クラッシャーのサンプルホールドは、止めたときのまま残る。バイパス中に動かした値は、
 //! 戻したときに、向かう途中なしで効く。
 //!
@@ -74,6 +74,7 @@
 //! だから、同じフレームで同じ計画に取り替えるかぎり、ブロックをどう切っても出力は 1 ビットも変わらない。
 
 mod ceiling;
+mod chorus;
 mod delay;
 mod dynamics;
 mod eq;
@@ -96,6 +97,7 @@ use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
 
 use ceiling::Grip;
+use chorus::Chorus;
 use delay::{Delay, ROUNDING};
 use dynamics::{Compressor, Limiter};
 pub use eq::eq_response_db;
@@ -191,7 +193,8 @@ pub const fn latency(kind: DeviceKind, rate: SampleRate) -> LatencyFrames {
         | DeviceKind::Gain
         | DeviceKind::Eq
         | DeviceKind::Delay
-        | DeviceKind::Reverb => LatencyFrames(0),
+        | DeviceKind::Reverb
+        | DeviceKind::Chorus => LatencyFrames(0),
         DeviceKind::Saturator => LatencyFrames(saturator::LATENCY_FRAMES),
         DeviceKind::Compressor | DeviceKind::Limiter => {
             LatencyFrames(dynamics::lookahead_frames(rate))
@@ -429,6 +432,7 @@ enum Unit {
     Saturator(Box<Saturator>),
     Delay(Box<Delay>),
     Reverb(Box<Reverb>),
+    Chorus(Box<Chorus>),
     Compressor(Box<Compressor>),
     Limiter(Box<Limiter>),
 }
@@ -459,6 +463,7 @@ impl Unit {
             DeviceKind::Saturator => Self::Saturator(Box::new(Saturator::new())),
             DeviceKind::Delay => Self::Delay(Box::new(Delay::new(tanks, plan, rate))),
             DeviceKind::Reverb => Self::Reverb(Box::new(Reverb::new(tanks, plan, rate))),
+            DeviceKind::Chorus => Self::Chorus(Box::new(Chorus::new(tanks, plan, rate))),
             DeviceKind::Compressor => Self::Compressor(Box::new(Compressor::new(plan, rate))),
             DeviceKind::Limiter => Self::Limiter(Box::new(Limiter::new(rate))),
         }
@@ -472,6 +477,7 @@ impl Unit {
             (Self::Saturator(own), Self::Saturator(old)) => own.clone_from(old),
             (Self::Delay(own), Self::Delay(old)) => own.continue_from(old),
             (Self::Reverb(own), Self::Reverb(old)) => own.continue_from(old),
+            (Self::Chorus(own), Self::Chorus(old)) => own.continue_from(old),
             (Self::Compressor(own), Self::Compressor(old)) => own.copy_from(old),
             (Self::Limiter(own), Self::Limiter(old)) => own.copy_from(old),
             // 種類が違うことはない ([`DeviceSlot::is_of`])。
@@ -482,6 +488,7 @@ impl Unit {
                 | Self::Saturator(_)
                 | Self::Delay(_)
                 | Self::Reverb(_)
+                | Self::Chorus(_)
                 | Self::Compressor(_)
                 | Self::Limiter(_),
             ) => {}
@@ -527,6 +534,7 @@ impl Unit {
         match self {
             Self::Delay(delay) => delay.fork(),
             Self::Reverb(reverb) => reverb.fork(),
+            Self::Chorus(chorus) => chorus.fork(),
             Self::Idle
             | Self::Drive(_)
             | Self::Crush { .. }
@@ -544,6 +552,7 @@ impl Unit {
         match (self, twin) {
             (Self::Delay(own), Self::Delay(twin)) => own.join(twin, wait, frames),
             (Self::Reverb(own), Self::Reverb(twin)) => own.join(twin, wait, frames),
+            (Self::Chorus(own), Self::Chorus(twin)) => own.join(twin, wait, frames),
             (
                 _,
                 Self::Idle
@@ -555,6 +564,7 @@ impl Unit {
                 | Self::Saturator(_)
                 | Self::Delay(_)
                 | Self::Reverb(_)
+                | Self::Chorus(_)
                 | Self::Compressor(_)
                 | Self::Limiter(_),
             ) => {}
@@ -566,6 +576,7 @@ impl Unit {
         match self {
             Self::Delay(delay) => delay.gliding(),
             Self::Reverb(reverb) => reverb.gliding(),
+            Self::Chorus(chorus) => chorus.gliding(),
             Self::Compressor(compressor) => compressor.gliding(),
             Self::Idle
             | Self::Drive(_)
@@ -594,8 +605,23 @@ impl Unit {
             Self::Saturator(saturator) => saturator.clear(),
             Self::Delay(delay) => delay.clear(),
             Self::Reverb(reverb) => reverb.clear(),
+            Self::Chorus(chorus) => chorus.clear(),
             Self::Compressor(compressor) => compressor.clear(),
             Self::Limiter(limiter) => limiter.clear(),
+        }
+    }
+
+    /// ここまでは無音だった (余韻が終わった): 前に聞き逃した音 ([`Self::miss`]) は、もう読まれない。
+    fn follow_silence(&mut self) {
+        if let Self::Chorus(chorus) = self {
+            chorus.follow_silence();
+        }
+    }
+
+    /// 音が、このデバイスを通らずに過ぎていく (バイパスしきっている)。
+    fn miss(&mut self) {
+        if let Self::Chorus(chorus) = self {
+            chorus.shut();
         }
     }
 
@@ -665,6 +691,7 @@ impl Unit {
                 };
                 reverb.tune(settings, value, sample_rate);
             }
+            Self::Chorus(chorus) => chorus.tune(value, sample_rate),
             Self::Compressor(unit) => {
                 unit.tune(value, plan);
             }
@@ -687,7 +714,8 @@ impl Unit {
             | Self::Gain(_)
             | Self::Eq(_)
             | Self::Delay(_)
-            | Self::Reverb(_) => false,
+            | Self::Reverb(_)
+            | Self::Chorus(_) => false,
         }
     }
 
@@ -702,6 +730,8 @@ impl Unit {
             // 凍らせておくと、戻した瞬間に、止めたときのやまびこや残響の続きが鳴る。流し続けると、聞こえないのに計算だけが要る。
             Self::Delay(delay) => delay.clear(),
             Self::Reverb(reverb) => reverb.clear(),
+            // 揺れの位置は、止めたときのまま残す (クラッシャーの時計と同じ)。
+            Self::Chorus(chorus) => chorus.shut(),
             // 遅らせている音は残す。下げる量は、戻したところから付け直す。
             Self::Compressor(compressor) => compressor.shut(),
             Self::Limiter(limiter) => limiter.shut(),
@@ -731,6 +761,7 @@ impl Unit {
             Self::Saturator(saturator) => saturator.is_at_rest(),
             Self::Delay(delay) => delay.is_at_rest(),
             Self::Reverb(reverb) => reverb.is_at_rest(),
+            Self::Chorus(chorus) => chorus.is_at_rest(),
             Self::Compressor(compressor) => compressor.is_at_rest(),
             Self::Limiter(limiter) => limiter.is_at_rest(),
         }
@@ -750,7 +781,8 @@ impl Unit {
             | Self::Eq(_)
             | Self::Saturator(_)
             | Self::Delay(_)
-            | Self::Reverb(_) => self.is_at_rest(shut),
+            | Self::Reverb(_)
+            | Self::Chorus(_) => self.is_at_rest(shut),
         }
     }
 
@@ -776,7 +808,8 @@ impl Unit {
             | Self::Eq(_)
             | Self::Saturator(_)
             | Self::Delay(_)
-            | Self::Reverb(_) => None,
+            | Self::Reverb(_)
+            | Self::Chorus(_) => None,
         }
     }
 
@@ -826,6 +859,7 @@ impl Unit {
             Self::Saturator(saturator) => saturator.reach(shut, input) * ROUNDING,
             Self::Delay(delay) => delay.reach(input),
             Self::Reverb(reverb) => reverb.reach(input),
+            Self::Chorus(chorus) => chorus.reach(input),
             Self::Compressor(compressor) => compressor.reach(shut, input),
             Self::Limiter(limiter) => limiter.reach(shut, input),
         }
@@ -850,6 +884,7 @@ impl Unit {
             Self::Saturator(saturator) => saturator.gain(shut),
             Self::Delay(delay) => delay.gain(),
             Self::Reverb(reverb) => reverb.gain(),
+            Self::Chorus(chorus) => chorus.gain(),
             Self::Compressor(compressor) => compressor.gain(shut),
             Self::Limiter(limiter) => limiter.gain(shut),
         }
@@ -860,6 +895,7 @@ impl Unit {
     fn restart_clock(&mut self) {
         match self {
             Self::Crush { phase, .. } => *phase = 1.0,
+            Self::Chorus(chorus) => chorus.restart(),
             // 時計を持たない。
             Self::Idle
             | Self::Drive(_)
@@ -893,6 +929,7 @@ impl Unit {
                 }
             }
             Self::Saturator(saturator) => saturator.settle(),
+            Self::Chorus(chorus) => chorus.rest(frames),
             // 時計を持たない。
             Self::Idle
             | Self::Drive(_)
@@ -918,6 +955,8 @@ impl Unit {
                     *x = dry + gate * (*x - dry);
                 }
             }
+        } else {
+            self.miss();
         }
     }
 
@@ -974,6 +1013,7 @@ impl Unit {
             Self::Saturator(saturator) => saturator.run(around.tables, gate, buf),
             Self::Delay(delay) => delay.run(buf),
             Self::Reverb(reverb) => reverb.run(buf),
+            Self::Chorus(chorus) => chorus.run(buf),
             Self::Compressor(compressor) => compressor.run(around.cue(plan), gate, buf),
             Self::Limiter(limiter) => limiter.run(gate, buf),
         }
@@ -1187,6 +1227,7 @@ impl DeviceSlot {
     /// まっさらに戻す: 状態を消し、どの値も目標値にする。確保も解放もしない。
     fn restart(&mut self, rate: SampleRate) {
         self.unit.clear();
+        self.unit.follow_silence();
         self.presence.snap(if self.leaving { 0.0 } else { 1.0 });
         self.within = self.presence;
         self.wait = 0;
@@ -1288,6 +1329,7 @@ impl DeviceSlot {
         self.within = self.presence;
         // 前のデバイスを通ってきた音が、もう鳴っている。
         self.heard = heard;
+        self.unit.miss();
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -2044,10 +2086,19 @@ impl Chain {
                     // 余韻の途中に挿してから、はじめて音が来る。
                     slot.heard = heard;
                 }
-                slot.unit.restart_clock();
             }
+            self.restart_clocks();
             // 上限で消えかけていた余韻に、飛びを作らずに戻す。
             self.fade.aim(1.0, BYPASS.frames(self.rate));
+        }
+    }
+
+    /// 止まっていたトラックが、鳴り始める: デバイスの時計を、頭から始める。発音の余韻がまだ通っていても、止めてからの長さによらず、
+    /// 同じところから始まる。
+    pub(crate) fn restart_clocks(&mut self) {
+        let before = self.layers.iter_mut().flat_map(|layer| &mut layer.slots);
+        for slot in before.chain(&mut self.slots) {
+            slot.unit.restart_clock();
         }
     }
 
@@ -3495,7 +3546,7 @@ mod tests {
     fn a_broken_sample_is_silence_and_a_loud_one_is_kept() {
         let played = |kind, mix: f32, first: Frame| {
             let mut plan = device(1, kind, &[0.4; 19]);
-            for param in [ParamId::DelayMix, ParamId::ReverbMix] {
+            for param in [ParamId::DelayMix, ParamId::ReverbMix, ParamId::ChorusMix] {
                 let _ = plan.settings.set(param, mix.into());
             }
             let mut rig = Rig::new(48_000);
@@ -3505,7 +3556,7 @@ mod tests {
             rig.process(&mut buf);
             buf
         };
-        for kind in [DeviceKind::Delay, DeviceKind::Reverb] {
+        for kind in [DeviceKind::Delay, DeviceKind::Reverb, DeviceKind::Chorus] {
             for mix in [0.0, 0.5, 1.0] {
                 for broken in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
                     let clean = played(kind, mix, [0.75, 0.0]);

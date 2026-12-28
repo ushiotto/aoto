@@ -442,6 +442,16 @@ fn chain_reverb() -> Vec<Command> {
     ]
 }
 
+/// 先頭が、4 声に増やしたコーラス。
+fn chain_chorus() -> Vec<Command> {
+    vec![
+        insert(1, 2, DeviceKind::Chorus),
+        set(1, 2, ParamId::ChorusRateHz, 0.35),
+        set(1, 2, ParamId::ChorusDepthMs, 3.5),
+        set(1, 2, ParamId::ChorusVoices, 4.0),
+    ]
+}
+
 /// Kick で下がる Bass。Kick は Bass に送り返せない (鍵の輪) ので、選べない鍵と理由も見える。Kick にはリミッター。
 fn chain_compressor() -> Vec<Command> {
     let key = |track: usize, source: usize| Command::DeviceSetKey {
@@ -634,6 +644,7 @@ fn map_names() -> Vec<Command> {
         insert(1, 9, DeviceKind::Reverb),
         insert(1, 10, DeviceKind::Compressor),
         insert(1, 11, DeviceKind::Limiter),
+        insert(1, 12, DeviceKind::Chorus),
         insert(1, 1, DeviceKind::Scale),
         insert(1, 2, DeviceKind::Chord),
         insert(1, 3, DeviceKind::Arpeggiator),
@@ -935,6 +946,7 @@ fn scripts() -> Vec<Script> {
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
+        script("chain_chorus", Session::demo()).setup(chain_chorus()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_notes", Session::demo()).setup(chain_notes()),
         script("chain_master", Session::demo()).setup(chain_master()),

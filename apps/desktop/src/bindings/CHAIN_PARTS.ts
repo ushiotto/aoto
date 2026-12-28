@@ -12,6 +12,7 @@ export const CHAIN_PARTS: { readonly [kind in DeviceKind]: "notes" | "instrument
   saturator: "audio",
   delay: "audio",
   reverb: "audio",
+  chorus: "audio",
   compressor: "audio",
   limiter: "audio",
   scale: "notes",

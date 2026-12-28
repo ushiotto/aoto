@@ -4362,6 +4362,8 @@ struct Studio {
     closed: Arc<std::sync::atomic::AtomicBool>,
     /// 呼ばれた録音の回数 (前提で断られた依頼が、入力を開いていないこと)。
     opened: Arc<std::sync::atomic::AtomicUsize>,
+    /// 始まる境が、いつまでも来ない。
+    held: bool,
 }
 
 impl aoto_app::Sound for Studio {
@@ -4392,6 +4394,7 @@ impl aoto_app::Sound for Studio {
         self.stopping = Arc::default();
         self.closed = Arc::default();
         let (stopping, closed) = (Arc::clone(&self.stopping), Arc::clone(&self.closed));
+        let held = self.held;
         std::thread::spawn(move || {
             let mut ended = false;
             for block in 0.. {
@@ -4401,7 +4404,7 @@ impl aoto_app::Sound for Studio {
                 let at = 1_000_000_000 + block * 10_000_000;
                 output.clock(block * 480, Speaker::leaves_at(at), Beats::ZERO);
                 let end = !ended && block > 5 && stopping.load(Ordering::SeqCst);
-                if block == 5 || end {
+                if !held && (block == 5 || end) {
                     output.edge(RecordEdge {
                         frame: SampleFrame::new(block * 480),
                         latency: 0,
@@ -4440,17 +4443,10 @@ impl aoto_app::Scribe for Pen {
     }
 }
 
-/// CLI だけで: アームして、録って、クリップにし、取り消し、テイクから戻し、捨てる。どの行も、結果が出てから返る。
-#[test]
-fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
-    let workspace = Workspace::new();
-    let studio = Studio::default();
-    let opened = Arc::clone(&studio.opened);
-    let app = App::with_sound_and_recovery(
-        Session::default(),
-        studio,
-        Ok(&workspace.dir.join("recovery")),
-    );
+/// `studio` で録音できる、起動中のアプリ。書くスレッドも、本物と同じに回る。
+fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
+    let recovery = workspace.dir.join("recovery");
+    let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
     let live = LiveApp::serving(
         workspace.dir.join("app.sock"),
@@ -4470,25 +4466,78 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
             }
         }
     });
-    let run = |line: &[&str]| -> Result<serde_json::Value, String> {
-        let output = run_with(&cli(&["--live"], &words(line)), &live.socket);
-        let output = output.map_err(|error| error.to_string())?;
-        Ok(serde_json::from_str(&output).expect("json"))
+    live
+}
+
+/// 起動中のアプリに `asked` を送った答え。
+fn say(live: &LiveApp, asked: &[&str]) -> Result<serde_json::Value, String> {
+    let output = run_with(&cli(&["--live"], &words(asked)), &live.socket);
+    let output = output.map_err(|error| error.to_string())?;
+    Ok(serde_json::from_str(&output).expect("json"))
+}
+
+/// スロット (1, `scene`) に録り始め、音が録れているところまで待って、テイクの名前を返す。
+///
+/// `record-start` は、始まる境を待っているところで返る。そこで止めれば、何も録れずに終わるのが正しい
+/// ([`a_recording_stopped_before_it_begins_leaves_nothing`]) ので、テイクの要るテストは、時間ではなく、いまの段階を見て待つ。
+fn start_a_take(live: &LiveApp, scene: &str) -> String {
+    let ok = |line: &[&str]| say(live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    let mut shown = ok(&["record-start", "1", scene]);
+    let take = shown["recording"]["take"].as_str().expect("a take");
+    let take = take.to_owned();
+    while shown["recording"]["state"] != "recording" {
+        assert_eq!(shown["recording"]["take"], take.as_str(), "{shown}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        shown = ok(&["take-status", &take]);
+    }
+    take
+}
+
+/// 始まる境の前に止めた録音は、何も残さずに終わる: 答えは `nothing` で、クリップもテイクも Undo の段も増えない。次の録音は始められる。
+#[test]
+fn a_recording_stopped_before_it_begins_leaves_nothing() {
+    let workspace = Workspace::new();
+    let studio = Studio {
+        held: true,
+        ..Studio::default()
     };
+    let live = recording_app(&workspace, studio);
+    let ok = |line: &[&str]| say(&live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    ok(&["audio-track-add", "Voice"]);
+    ok(&["scene-add", "A"]);
+    let before = ok(&["track-set-arm", "1", "true"]);
+    for _ in 0..2 {
+        let started = ok(&["record-start", "1", "1"]);
+        assert_eq!(started["recording"]["state"], "waiting");
+        let stopped = ok(&["record-stop"]);
+        assert_eq!(stopped["take"]["take"], started["recording"]["take"]);
+        assert_eq!(stopped["take"]["fate"]["state"], "nothing");
+        assert_eq!(stopped["take"]["frames"], 0);
+        assert_eq!(stopped["recording"], serde_json::Value::Null);
+        for same in ["tracks", "revision", "undo_depth"] {
+            assert_eq!(stopped[same], before[same], "{same}");
+        }
+        let listed = ok(&["take-list"]);
+        assert_eq!(listed["takes"]["takes"], serde_json::json!([]));
+    }
+}
+
+/// CLI だけで: アームして、録って、クリップにし、取り消し、テイクから戻し、捨てる。どの行も、結果が出てから返る。
+#[test]
+fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
+    let workspace = Workspace::new();
+    let studio = Studio::default();
+    let opened = Arc::clone(&studio.opened);
+    let live = recording_app(&workspace, studio);
+    let run = |line: &[&str]| say(&live, line);
     let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
     ok(&["scene-add", "A"]);
     let refused = run(&["record-start", "1", "1"]).expect_err("not armed");
     assert!(refused.contains("track-set-arm 1 true"), "{refused}");
     ok(&["track-set-arm", "1", "true"]);
-    let started = ok(&["record-start", "1", "1"]);
-    let take = started["recording"]["take"]
-        .as_str()
-        .expect("a take")
-        .to_owned();
-    assert_ne!(started["recording"]["state"], "opening");
+    let take = start_a_take(&live, "1");
     assert!(run(&["record-start", "1", "1"]).is_err(), "2 度めは断る");
-    std::thread::sleep(std::time::Duration::from_millis(50));
     let stopped = ok(&["record-stop"]);
     assert_eq!(
         stopped["take"]["fate"]["state"], "placed",
@@ -4501,20 +4550,22 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
 
     // 次の録音が始まっても、名前で尋ねれば、前の録音の結果。
     ok(&["scene-add", "B"]);
-    ok(&["record-start", "1", "2"]);
+    let second = start_a_take(&live, "2");
     let known = ok(&["take-status", &take]);
     assert_eq!(known["take"], stopped["take"]);
     // 前の録音の名前では、いまの録音は止まらない。
     let refused = run(&["record-stop", &take]).expect_err("another take");
     assert!(refused.contains("no longer being recorded"), "{refused}");
-    // 音が届く前に止めると、テイクは残らない。
-    while ok(&["take-status", &take])["recording"]["frames"] == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    ok(&["record-stop"]);
+    let stopped = ok(&["record-stop"]);
+    assert_eq!(
+        stopped["take"]["fate"]["state"], "placed",
+        "{}",
+        stopped["take"]
+    );
     ok(&["undo"]);
-    let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();
-    ok(&["take-discard", second.as_str().expect("a take")]);
+    let listed = ok(&["take-list"]);
+    assert_eq!(listed["takes"]["takes"][1]["take"], second.as_str());
+    ok(&["take-discard", &second]);
 
     ok(&["undo"]);
     ok(&["undo"]);
