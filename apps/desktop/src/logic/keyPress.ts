@@ -29,6 +29,8 @@ export interface Focus extends Chosen {
   field: Field;
   /** フォーカスのあるノート (ピアノロールのノート)。なければ null。 */
   note: NoteId | null;
+  /** Space を曲の再生と停止に渡す、と宣言したボタンか (ノート)。 */
+  plays?: boolean;
   /** フォーカスのあるデバイスかセンド (トラックの欄)、オーディオクリップ。なければ null。 */
   owner?: Owner | null;
   /** フォーカスのあるつまみのパラメータ (EQ のハンドルは 2 つ: 左右の矢印で動くものと、上下で動くもの)。なければ空。 */
@@ -191,11 +193,13 @@ const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight"
  *   Escape と Enter (入力の確定・やめる) と、ほかの ⌘ つきのキー (⌘S など) は渡すが、効くのは、欄の中でも効くと
  *   表に書いてある操作だけ ({@link Operation.typing})。1 行の欄では使わない下向きの矢印は、並んだものへ移る部品 (音を探す欄) の中なら渡す。
  * - ボタン: Space と Enter (押す)。ただし、その上で Enter が別の操作を始める部品 (トラック名) では、Enter を渡す。
+ *   選んで聞くもの (ノート) は、Space を渡すと宣言する。
  */
-export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local">): boolean {
+export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local" | "plays">): boolean {
   const { field } = focus;
   if (field === null) return false;
-  if (field === "button") return chord.key === " " || (chord.key === "Enter" && !focus.local.includes("edit"));
+  if (field === "button" && chord.key === " ") return focus.plays !== true;
+  if (field === "button") return chord.key === "Enter" && !focus.local.includes("edit");
   if (chord.meta === true) return TEXT_EDITING.has(chord.key);
   if (chord.key === "Escape" || chord.key === "Tab") return false;
   if (chord.key === "Enter") return field === "select";

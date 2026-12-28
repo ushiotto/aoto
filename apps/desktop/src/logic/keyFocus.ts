@@ -4,6 +4,7 @@
 //
 // - 場所: `<main {...keyArea("grid")}>`。その中にフォーカスがあるあいだ、その場所のキーが効く。
 // - ノート: `<button {...keyNote(note.id)}>`。フォーカスのあるノートを、矢印と Delete の対象にする。
+// - Space を渡す: `<button {...keyPlays}>`。その上の Space は、ボタンを押さず、曲の再生と停止になる (Enter は、押すまま)。
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
 import { PARAMETERS } from "../parameters";
 import type { NoteId } from "../types";
@@ -19,6 +20,7 @@ import type { SeenMarker } from "./warpCommands";
 export const AREA_ATTRIBUTE = "data-key-area";
 export const NOTE_ATTRIBUTE = "data-key-note";
 export const OWNER_ATTRIBUTE = "data-key-owner";
+const PLAYS_ATTRIBUTE = "data-key-plays";
 const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";
 
@@ -29,6 +31,9 @@ export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => (
 
 /** その要素が、ノート `note` であることを宣言する属性。 */
 export const keyNote = (note: NoteId): { [NOTE_ATTRIBUTE]: string } => ({ [NOTE_ATTRIBUTE]: String(note) });
+
+/** 選んで聞くもの (ノート) を表すボタンだと宣言する属性: 選んだまま、Space で曲を鳴らせる。 */
+export const keyPlays: Readonly<Record<string, string>> = { [PLAYS_ATTRIBUTE]: "" };
 
 /** その要素の中が、つまみの持ち主 (デバイスかセンド) `owner` であることを宣言する属性。 */
 export const keyOwner = (owner: Owner): { [OWNER_ATTRIBUTE]: string } => ({ [OWNER_ATTRIBUTE]: String(owner) });
@@ -53,6 +58,7 @@ export interface Seen {
   note: string | null;
   owner?: string | null;
   params?: string | null;
+  plays?: string | null;
   target: string | null;
 }
 
@@ -84,6 +90,7 @@ export function seenFrom(element: Readable | null): Seen[] {
       note: at.getAttribute(NOTE_ATTRIBUTE),
       owner: at.getAttribute(OWNER_ATTRIBUTE),
       params: at.getAttribute(PARAMS_ATTRIBUTE),
+      plays: at.getAttribute(PLAYS_ATTRIBUTE),
       target: at.getAttribute(TARGET_ATTRIBUTE),
     });
   }
@@ -239,6 +246,7 @@ export function focusOf(
     area: modal ? "dialog" : (area ?? "global"),
     field: fieldOf(path),
     note: idIn(path.map((seen) => seen.note)),
+    plays: typeof path[0]?.plays === "string",
     owner: parseOwner(path.map((seen) => seen.owner).find((owner) => typeof owner === "string") ?? ""),
     params: KNOB_PARAMS.filter((id) => params.includes(id)).toSorted((a, b) => params.indexOf(a) - params.indexOf(b)),
     picked: targets.pickedIn(path[0]?.target ?? null),

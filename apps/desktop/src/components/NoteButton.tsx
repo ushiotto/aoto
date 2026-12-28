@@ -1,6 +1,6 @@
 import type { NoteHand } from "../hooks/useNoteChoice";
 import type { NoteDrag } from "../hooks/useNoteDrag";
-import { keyNote } from "../logic/keyFocus";
+import { keyNote, keyPlays } from "../logic/keyFocus";
 import { shortcutOf } from "../logic/keyHelp";
 import { noteBox, noteName } from "../logic/rollMath";
 import type { Note } from "../types";
@@ -31,6 +31,7 @@ export function NoteButton({ note, clipBeats, lowest, chosen, moving, noteDrag, 
       aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。ダブルクリックで削除、ドラッグで移動`}
       title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity} — ${NOTE_KEYS}`}
       {...keyNote(note.id)}
+      {...keyPlays}
       style={noteBox(note, clipBeats, lowest)}
       onClick={(e) => {
         // ポインターで押したものは、押したときに選んでいる。ここは、キーで押したものだけ。

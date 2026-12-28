@@ -79,7 +79,7 @@ export function useKeyboard(wiring: Wiring): void {
     }
   };
 
-  const { down, up } = useHeldKey();
+  const { down, up, taken } = useHeldKey();
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const path = seenFrom(event.target instanceof Element ? event.target : null);
@@ -96,6 +96,7 @@ export function useKeyboard(wiring: Wiring): void {
     const resolved = resolve(event, focus, { ...wiring, view: there.view });
     if (resolved === null && verdict === "pass") return;
     event.preventDefault();
+    if (resolved !== null) taken();
     const effect = resolved?.effect ?? null;
     if (effect === null || (verdict === "guarded" && changesPart(effect))) return;
     if (effect.kind === "file") wiring.runFile(effect.action);

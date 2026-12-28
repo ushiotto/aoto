@@ -1,5 +1,6 @@
 // いくつものノートを選んで、まとめて直す: 囲み、Shift、ドラッグ、矢印、Delete、答えを待つあいだの絵。
 import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { answering, requests } from "./appHarness";
 import { down, hold, move, settled, up } from "./chainHarness";
@@ -180,4 +181,26 @@ test("a double click on a note removes that note alone, whatever else is chosen,
   await settled();
   expect(commandsSent()).toEqual([{ type: "note_remove", ...AT, note: { id: 100 } }]);
   expect([chosen(), count()]).toEqual([[true, false], "1 個を選択"]);
+});
+
+test("Space on a focused note plays and stops, once however long it is held, and neither clicks the note nor changes the choice", async () => {
+  await choosing();
+  const [own, clicked] = [theNote(2), vi.fn<() => void>()];
+  own.addEventListener("click", clicked);
+  own.focus();
+  // false: ブラウザに、ボタンを押させない。
+  expect(fireEvent.keyDown(own, { key: " " })).toBe(false);
+  expect(fireEvent.keyDown(own, { key: " ", repeat: true })).toBe(false);
+  expect(fireEvent.keyUp(own, { key: " " })).toBe(false);
+  await userEvent.keyboard(" ");
+  await settled();
+  expect(commandsSent()).toEqual([{ type: "transport_toggle" }, { type: "transport_toggle" }]);
+  expect([chosen(), clicked.mock.calls]).toEqual([[true, true, false], []]);
+  await userEvent.keyboard("{Enter}");
+  expect(chosen()).toEqual([false, false, true]);
+  // 欄のほかのボタンの上では、Space はそのボタンを押す。
+  screen.getByRole("button", { name: "表示を 1 オクターブ上げる" }).focus();
+  await userEvent.keyboard(" ");
+  await settled();
+  expect(commandsSent()).toHaveLength(2);
 });
