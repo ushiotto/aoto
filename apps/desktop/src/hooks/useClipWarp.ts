@@ -1,6 +1,6 @@
 import type { Action } from "../logic/action";
 import { clipSoundOf, type SoundClip } from "../logic/clips";
-import { clipWith, draggedMarkers } from "../logic/markerDrag";
+import { clipWith } from "../logic/markerDrag";
 import type { WarpAt } from "../logic/warpCommands";
 import { hitsNote, markerRow, stuckNote, type MarkerRow } from "../logic/warpMarkers";
 import type { Asset, SampleOutline, TrackId, View } from "../types";
@@ -16,7 +16,7 @@ const DROPPED =
 interface ClipWarping {
   at: WarpAt;
   hand: MarkerHand;
-  /** 帯と波形に描くもの。マーカーを動かしているあいだは、途中の姿。 */
+  /** 帯と波形に描くもの。マーカーを動かしているあいだは、途中の姿。離したら、答えが来るまで、離した姿。 */
   row: MarkerRow | null;
   drawn: SoundClip;
   /** 見ている範囲と、その動かし方。 */
@@ -51,7 +51,6 @@ export function useClipWarp(
   const shared = { at, hand, sight, outline, part };
   const dropped = hand.dropped ? [DROPPED] : [];
   const notes = row === null ? [] : [...dropped, ...stuckNote(row), ...hitsNote(row, outline)];
-  if (row === null || hand.drag === null) return { ...shared, row, drawn: clip, notes };
-  const markers = draggedMarkers(hand.drag);
-  return { ...shared, row: { ...row, markers }, drawn: clipWith(clip, markers), notes };
+  const drawn = hand.row === null || hand.row.markers === row?.markers ? clip : clipWith(clip, hand.row.markers);
+  return { ...shared, row: hand.row, drawn, notes };
 }

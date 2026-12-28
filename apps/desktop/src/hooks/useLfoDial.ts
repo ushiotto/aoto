@@ -1,10 +1,15 @@
 import type { RefObject } from "react";
 import type { Action } from "../logic/action";
-import { leastOf, partAt, setPart, typedPart, type LfoPart } from "../logic/lfo";
+import { leastOf, partAt, samePart, setPart, turnPart, typedPart, type LfoPart } from "../logic/lfo";
+import { whole } from "../logic/onWay";
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
 import { useLanding } from "./useLanding";
-import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
+import { useLineDrag, type Pointer } from "./useLineDrag";
+import { useOnWay } from "./useOnWay";
+import type { HoldHandlers } from "./usePointerHold";
+
+const VALUE = whole(samePart);
 
 /** 端から端までドラッグする長さ (px)。ほかのつまみと同じ。 */
 const TRAVEL = 200;
@@ -19,8 +24,9 @@ interface Drag {
 
 export interface LfoDialHand {
   root: RefObject<HTMLDivElement | null>;
-  /** 掴んでいるあいだの値。掴んでいなければ null。 */
-  dragged: number | null;
+  /** 描く値: 掴んでいるか、離して答えを待っているなら、その値。 */
+  value: number;
+  dragging: boolean;
   press: (e: Pointer) => void;
   handlers: HoldHandlers;
   edit: () => void;
@@ -29,33 +35,27 @@ export interface LfoDialHand {
 }
 
 /**
- * LFO の値 1 つのつまみ。ドラッグは、離したときに 1 度だけ送る (Undo の 1 段)。掴んでいる・打っているあいだに、だれかが値を変えたら、
- * そこで捨てる。どの LFO のどの値かが替わったら、部品ごと作り直す (`key`)。
+ * LFO の値 1 つのつまみ。ドラッグは、離したときに 1 度だけ送り (Undo の 1 段)、答えが来るまで、離した値を描く。掴んでいる・打っている
+ * あいだに、だれかが値を変えたら、そこで捨てる。どの LFO のどの値かが替わったら、部品ごと作り直す (`key`)。
  */
-export function useLfoDial(at: LfoPart, value: number, run: (action: Action) => void): LfoDialHand {
+export function useLfoDial(at: LfoPart, known: number, run: (action: Action) => void): LfoDialHand {
   const { root, land } = useLanding<HTMLDivElement, null>((dial) => dial);
-  const [drag, setDrag] = useBound<Drag>((held) => (held.from === value ? held : null));
-  const [typed, setTyped] = useBound<{ from: number }>((held) => (held.from === value ? held : null));
-  const drop = () => {
-    setDrag(null);
-  };
-  const send = (next: number) => {
-    run({ alone: setPart(at, next) });
-  };
-  const { take, handlers } = usePointerHold(drag !== null, {
-    move: (e) => {
-      if (drag === null) return;
-      const by = ((e.clientX - drag.x) / TRAVEL) * (1 - leastOf(at)) * (e.shiftKey ? 0.1 : 1);
-      const raw = Math.min(1, Math.max(leastOf(at), drag.raw + by));
-      setDrag({ ...drag, x: e.clientX, raw, value: by === 0 ? drag.value : partAt(at, raw, e.shiftKey) });
+  const way = useOnWay("", known, VALUE, run);
+  const value = way.line;
+  const { drag, grab, handlers } = useLineDrag<number, Drag>({
+    way,
+    live: (held) => (samePart(held.from, value) ? held : null),
+    to: (held, e) => {
+      const by = ((e.clientX - held.x) / TRAVEL) * (1 - leastOf(at)) * (e.shiftKey ? 0.1 : 1);
+      const raw = Math.min(1, Math.max(leastOf(at), held.raw + by));
+      return { ...held, x: e.clientX, raw, value: by === 0 ? held.value : partAt(at, raw, e.shiftKey) };
     },
-    drop: () => {
-      drop();
-      if (drag !== null && drag.value !== drag.from) send(drag.value);
-    },
-    lost: drop,
-    cancel: drop,
+    drop: (last) =>
+      samePart(last.value, last.from)
+        ? null
+        : { to: last.value, action: { alone: turnPart(at, last.from, last.value) } },
   });
+  const [typed, setTyped] = useBound<{ from: number }>((held) => (samePart(held.from, value) ? held : null));
   const edit = () => {
     setTyped({ from: value });
   };
@@ -68,9 +68,10 @@ export function useLfoDial(at: LfoPart, value: number, run: (action: Action) => 
   };
   return {
     root,
-    dragged: drag?.value ?? null,
+    value: drag?.value ?? value,
+    dragging: drag !== null,
     press: (e) => {
-      if (e.button === 0 && take(e)) setDrag({ from: value, x: e.clientX, raw: value, value });
+      if (e.button === 0) grab(e, { from: value, x: e.clientX, raw: value, value });
     },
     handlers,
     edit,
@@ -81,7 +82,7 @@ export function useLfoDial(at: LfoPart, value: number, run: (action: Action) => 
       commit: (text) => {
         cancel();
         const next = typedPart(text);
-        if (typed !== null && next !== null) send(next);
+        if (typed !== null && next !== null) run({ alone: setPart(at, next) });
       },
     },
     target: useKeyTarget({ edit, lfo: () => at }),

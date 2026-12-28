@@ -269,9 +269,14 @@ impl Compressor {
         self.ear.settle();
     }
 
-    /// `old` の写しにする。`old` もそのまま鳴る。前の並びからつなぐので、遅らせる長さは、向かう途中なしで変わる。
+    /// `old` の写しにする。`old` もそのまま鳴る。遅らせる長さが変わるなら、並べ替えなかったとき ([`Self::grow`]) と同じに、線に
+    /// 溜まるまで前の長さで読み、つなぐ: すぐに移ると、なかった無音を聞かせて、うしろのデバイスが覚えてしまう。前の長さが、
+    /// 短くなった線に残っていないときだけ、すぐに移る (新しい長さのぶんは、残っている)。
     pub(super) fn copy_from(&mut self, old: &Self) {
         self.line.copy_from(&old.line);
+        if self.line.holds(old.tap.reads()) {
+            self.tap = old.tap;
+        }
         self.targets.copy_from(&old.targets);
         (self.ear, self.path) = (old.ear, old.path);
         (self.before, self.turn, self.target) = (old.before, old.turn, old.target);

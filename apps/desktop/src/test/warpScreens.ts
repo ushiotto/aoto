@@ -1,7 +1,7 @@
 // ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。LFO の段の分も、ここから渡す。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
-import { external } from "./appHarness";
+import { external, holdNextAnswer } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
 import { audioClip } from "./clipFixtures";
 import { song, warped } from "./clipHarness";
@@ -48,7 +48,7 @@ export const WARP_CASES: Unfinished[] = [
   },
   {
     what: "a warp marker being dragged",
-    owner: "hooks/useMarkerDrag.ts",
+    owner: "hooks/useLineDrag.ts",
     begin: async () => {
       await press("Loops シーン1 Break");
       await settled();
@@ -60,6 +60,22 @@ export const WARP_CASES: Unfinished[] = [
       };
     },
     trace: ".marker-strip.dragging",
+    from: WARPED,
+    gone: song({ warp: without }),
+  },
+  {
+    what: "a warp marker let go, with its answer still to come",
+    owner: "hooks/useOnWay.ts",
+    begin: async () => {
+      await press("Loops シーン1 Break");
+      await settled();
+      const deliver = holdNextAnswer();
+      down(strip(), 240);
+      up(strip(), 280);
+      await settled();
+      return deliver;
+    },
+    trace: '.marker[aria-label="1 拍目、583.3 ms"]',
     from: WARPED,
     gone: song({ warp: without }),
   },

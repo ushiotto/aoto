@@ -87,7 +87,7 @@ use std::cell::Cell;
 
 use aoto_core::{
     Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host,
-    ParamId, ParamValue, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
+    ParamId, ParamValue, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::envelope::{
@@ -425,7 +425,7 @@ enum Unit {
         /// 段の幅 (ビット数がオフなら `None`)。
         step: Option<f64>,
     },
-    /// フィルター。`None` ならフィルターなし (積分器は、そのまま残る)。
+    /// フィルター。`None` ならフィルターなし (積分器は空)。
     Filter {
         ic1: Frame,
         ic2: Frame,
@@ -636,23 +636,32 @@ impl Unit {
 
     /// ここまでは無音だった (余韻が終わった): 前に聞き逃した音 ([`Self::miss`]) は、もう読まれない。
     fn follow_silence(&mut self) {
-        if let Self::Chorus(chorus) = self {
-            chorus.follow_silence();
+        match self {
+            Self::Chorus(chorus) => chorus.follow_silence(),
+            Self::Delay(delay) => delay.entrance().open(),
+            Self::Reverb(reverb) => reverb.entrance().open(),
+            _ => {}
         }
     }
 
     /// 音が、このデバイスを通らずに過ぎていく (バイパスしきっている)。
     fn miss(&mut self) {
-        if let Self::Chorus(chorus) = self {
-            chorus.shut();
+        match self {
+            Self::Chorus(chorus) => chorus.shut(),
+            Self::Delay(delay) => delay.entrance().close_for(0),
+            Self::Reverb(reverb) => reverb.entrance().close_for(0),
+            _ => {}
         }
     }
 
-    /// 新しい並びが聞こえ始めるまでの `frames` フレームのあいだ、道の線が溜まっていく途中で、来る音の時刻が飛ぶことがある
-    /// ([`layout`])。その音は、声で聞かせない。
+    /// 鳴っている途中に挿したか、バイパスを解いた。並びが聞こえ始めるまでの `frames` フレームのあいだは、動かしたデバイスや道の線に残っている音が
+    /// 出きる途中で、来る音の時刻が飛ぶことがある。覚えるデバイスは、その音を、あとから聞かせない。
     fn miss_for(&mut self, frames: u32) {
-        if let Self::Chorus(chorus) = self {
-            chorus.miss_for(frames);
+        match self {
+            Self::Chorus(chorus) => chorus.miss_for(frames),
+            Self::Delay(delay) => delay.entrance().close_for(frames),
+            Self::Reverb(reverb) => reverb.entrance().close_for(frames),
+            _ => {}
         }
     }
 
@@ -689,12 +698,16 @@ impl Unit {
                 *per_sample = value(ParamId::CrushRateHz) / rate;
                 *step = levels.map(|levels| 2.0 / f64::from(levels));
             }
-            Self::Filter { svf, .. } => {
+            Self::Filter { ic1, ic2, svf } => {
                 let DeviceSettings::Filter { filter, .. } = settings else {
                     return;
                 };
                 let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
                 *svf = Svf::new(*filter, cutoff, resonance, rate);
+                if svf.is_none() {
+                    // 残しておくと、戻したときに、オフにした瞬間の続きが鳴り出す。
+                    (*ic1, *ic2) = ([0.0; 2], [0.0; 2]);
+                }
             }
             Self::Gain(gain) => *gain = db_to_gain(value(ParamId::GainDb)),
             Self::Eq(eq) => eq.tune(values, rate),
@@ -961,15 +974,15 @@ impl Unit {
             }
             Self::Saturator(saturator) => saturator.settle(),
             Self::Chorus(chorus) => chorus.rest(frames),
+            Self::Delay(delay) => delay.entrance().rest(frames),
+            Self::Reverb(reverb) => reverb.entrance().rest(frames),
             // 時計を持たない。
             Self::Idle
             | Self::Drive(_)
             | Self::Crush { .. }
             | Self::Filter { .. }
             | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Delay(_)
-            | Self::Reverb(_) => {}
+            | Self::Eq(_) => {}
         }
     }
 
@@ -1102,6 +1115,8 @@ struct Wire {
     pace: Pace,
     /// デバイスが、いまの値を設定 ([`DevicePlan::settings`]) から読むか: あいだの値がないもの。
     settled: bool,
+    /// 途中の値を持つ選択肢 (EQ のバンドの入切、ディレイの行き来) なら、切り替わる途中をつなぐフレーム数。つまみと同じに動く。
+    switch: Option<u32>,
     cursor: Cursor,
 }
 
@@ -1109,12 +1124,15 @@ impl Wire {
     fn new(id: DeviceId, index: usize, param: ParamId, rate: SampleRate) -> Self {
         let target = Automated::DeviceParam { device: id, param };
         let pace = Pace::of(target, rate);
+        let own = param.descriptor();
+        let choice = matches!(own.range, Range::Choice { .. });
         Self {
             param,
             index,
             acts: Acts::of(param),
             pace,
-            settled: param.descriptor().automation != Automation::Linear,
+            settled: own.automation != Automation::Linear,
+            switch: choice.then(|| ramp_frames(own.smoothing, rate)),
             cursor: Cursor::new(target),
         }
     }
@@ -1563,6 +1581,17 @@ impl DeviceSlot {
             let Some((value, level)) = value.zip(now.level()) else {
                 continue;
             };
+            if let Some(frames) = wire.switch {
+                // 段は、手で変えたのと同じ。進めるのは、下の、動かされていない値と一緒に。
+                let before = value.current();
+                if shut || self.footing != Footing::Running {
+                    value.snap(level);
+                } else {
+                    value.aim(level, frames);
+                }
+                changed |= value.current().to_bits() != before.to_bits();
+                continue;
+            }
             if motion == Motion::Free {
                 value.release(level, if shut { 0 } else { wire.pace.ramp });
                 changed = true;
@@ -1869,6 +1898,11 @@ impl DeviceSlot {
                 wire.cursor.run(drive, page, 0, 0.0, trail);
                 continue;
             };
+            if wire.switch.is_some() {
+                wire.cursor.run(drive, page, 0, 0.0, trail);
+                moved |= coast(value, trail);
+                continue;
+            }
             let speed = (!shut).then_some(&wire.pace);
             let course = Course::plot(&mut wire.cursor, (drive, page), stored, speed, trail);
             if course.is_calm(value) {
@@ -1934,6 +1968,8 @@ struct Layer {
     /// 次の並びへつなぎ始めるまでの、残りのフレーム数。遅れのあるデバイスには、動かす前にそこを通った音が残っている:
     /// それが次の並びを出きるまで待つ。
     wait: u32,
+    /// あと何フレームまで、待つのを延ばしてよいか ([`Chain::postpone`])。合わせて [`longest_cross`] まで。
+    room: u32,
     /// 次の並び (次の [`Layer`]。最後なら、いまの並び) の割合。
     next: Smoothed,
 }
@@ -2324,6 +2360,7 @@ impl Chain {
             });
         }
         if joint == Joint::Devices {
+            self.postpone(old);
             return;
         }
         if heard {
@@ -2336,6 +2373,7 @@ impl Chain {
                 slots: std::mem::take(&mut old.slots),
                 layout: std::mem::take(&mut old.layout),
                 wait: 0,
+                room: 0,
                 next,
             });
         }
@@ -2348,14 +2386,46 @@ impl Chain {
         }
         if let Some(last) = self.layers.last_mut() {
             last.wait = late;
+            last.room = longest_cross(self.rate).saturating_sub(late);
             for slot in &mut self.slots {
                 let twin = last.slots.iter().find(|twin| slot.is_of(twin));
                 // 余韻の途中で休んだものは、もう何も書かない。つなぐと、いまの並びのものを、無音のために起こしてしまう。
                 if let Some(twin) = twin.filter(|twin| !twin.is_shut() && !twin.resting) {
                     slot.unit.join(&twin.unit, late, SWITCH.frames(self.rate));
-                } else if joint == Joint::Reshape && !slot.resting {
+                } else if !slot.resting {
                     slot.unit.miss_for(late);
                 }
+            }
+        }
+    }
+
+    /// いまの並びが、つなぎ始めるのを待っているあいだに、デバイスを挿したか、遅れが延びた。動かす前の音の残りが、そのぶん
+    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待ち、挿したものとバイパスを解いたものは、並びが
+    /// 聞こえ始めてから覚える。
+    ///
+    /// 延びたり縮んだりし続けても、延ばすのは、合わせて履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまで: 動かした並びが、
+    /// いつまでも聞こえないことはない。
+    fn postpone(&mut self, old: &Self) {
+        let Some(last) = self.layers.last_mut().filter(|last| last.wait > 0) else {
+            return;
+        };
+        let longer = self.slots.iter().map(|slot| {
+            let before = old.slots.iter().find(|old| slot.is_of(old));
+            let before = before.map_or(0, |old| old.plan.delay);
+            slot.plan.delay.saturating_sub(before)
+        });
+        let longer = longer.sum::<u32>().min(last.room);
+        if longer > 0 {
+            last.room -= longer;
+            last.wait += longer;
+            for slot in &mut self.slots {
+                slot.unit.hold(last.wait);
+            }
+        }
+        for slot in &mut self.slots {
+            let new = !old.slots.iter().any(|old| slot.is_of(old));
+            if !slot.resting && (new || slot.gate.current() <= 0.0) {
+                slot.unit.miss_for(last.wait);
             }
         }
     }

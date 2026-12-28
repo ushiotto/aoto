@@ -17,7 +17,8 @@ interface Props {
 
 /** LFO の始まりか量のつまみ。量は、まん中が 0。ほかのつまみと同じく、左右にドラッグ、矢印、Enter で打ち込む。 */
 export function LfoDial({ at, label, caption, value, idle = null, run }: Props) {
-  const { root, dragged, press, handlers, edit, typing, target } = useLfoDial(at, value, run);
+  const hand = useLfoDial(at, value, run);
+  const { root, value: shown, dragging, press, handlers, edit, typing, target } = hand;
   if (typing.open)
     return (
       <div className="dial typing">
@@ -25,20 +26,19 @@ export function LfoDial({ at, label, caption, value, idle = null, run }: Props) 
         <EditInput
           className="dial-input"
           label={`${label} の新しい値 (%)`}
-          text={percentEdit(value)}
+          text={percentEdit(shown)}
           onCancel={typing.cancel}
           onLeave={typing.leave}
           onCommit={typing.commit}
         />
       </div>
     );
-  const shown = dragged ?? value;
   const text = partText(at, shown);
   const why = idle === null ? "" : `。${idle}`;
   return (
     <div
       ref={root}
-      className={`dial${dragged === null ? "" : " dragging"}${idle === null ? "" : " idle"}`}
+      className={`dial${dragging ? " dragging" : ""}${idle === null ? "" : " idle"}`}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は、⇧ の細かい動きと、まん中からの塗りを持てない
       role="slider"
       tabIndex={0}
