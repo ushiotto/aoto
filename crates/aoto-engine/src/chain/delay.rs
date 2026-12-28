@@ -26,7 +26,7 @@
 
 use aoto_core::{DelaySettings, ParamId, SampleRate, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS};
 
-use super::history::{Glide, History, Tanks};
+use super::history::{Entrance, Glide, History, Tanks};
 use super::{finite, peak, settled, DevicePlan, Frame};
 
 /// `ms` ミリ秒のフレーム数 (四捨五入)。
@@ -72,6 +72,7 @@ pub(super) const ROUNDING: f64 = 1.0 + 1e-6;
 #[derive(Debug)]
 pub(super) struct Delay {
     history: History<2>,
+    entrance: Entrance,
     /// 左と右が、何フレーム前を読むか。
     taps: Glide<2>,
     /// 帰還のフィルターの状態 (ハイカット、ローカット)。
@@ -93,6 +94,7 @@ impl Delay {
         let longest = frames_of(longest, rate.hz().into()) + 2;
         Self {
             history: History::new(tanks, (plan, 0), longest, rate),
+            entrance: Entrance::new(rate),
             taps: Glide::new(),
             smooth: [0.0; 2],
             slow: [0.0; 2],
@@ -154,6 +156,7 @@ impl Delay {
     pub(super) fn continue_from(&mut self, old: &Self) {
         let Self {
             history,
+            entrance,
             taps,
             smooth,
             slow,
@@ -164,6 +167,7 @@ impl Delay {
             mix,
         } = self;
         history.continue_from(&old.history);
+        *entrance = old.entrance;
         taps.clone_from(&old.taps);
         (*smooth, *slow) = (old.smooth, old.slow);
         (*high, *low, *feedback) = (old.high, old.low, old.feedback);
@@ -182,6 +186,11 @@ impl Delay {
     /// [`History::hold`]。
     pub(super) fn hold(&mut self, frames: u32) {
         self.history.hold(frames);
+        self.entrance.hold(frames);
+    }
+
+    pub(super) const fn entrance(&mut self) -> &mut Entrance {
+        &mut self.entrance
     }
 
     pub(super) fn gliding(&self) -> bool {
@@ -262,6 +271,7 @@ impl Delay {
         for frame in buf {
             *frame = finite(*frame);
             if peak(frame) <= 0.0 && self.is_at_rest() && !self.history.is_paired() {
+                self.entrance.rest(1);
                 continue;
             }
             let (share, _) = self.taps.advance();
@@ -279,7 +289,7 @@ impl Delay {
                 *slow = settled(*slow + self.low * (*smooth - *slow));
                 *x = bend((*smooth - *slow) * self.feedback);
             }
-            let ([left, right], [from_left, from_right]) = (*frame, back);
+            let ([left, right], [from_left, from_right]) = (self.entrance.admit(*frame), back);
             let (stay, cross) = (1.0 - self.cross, self.cross);
             self.history.push([
                 left * stay

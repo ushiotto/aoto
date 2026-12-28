@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 
 use aoto_core::{DeviceId, Generation, SampleRate, MAX_HISTORY_DEVICES};
 
-use super::{longest_cross, DevicePlan, MAX_LAYERS};
+use super::{longest_cross, peak, DevicePlan, Frame, MAX_LAYERS};
 use crate::route::SWITCH;
 
 /// これより小さな音は 0 として覚える: 帰還を何度も回った音が、非正規化数のまま回り続けない。
@@ -237,6 +237,72 @@ struct Joint {
     wait: u32,
     left: u32,
     frames: u32,
+}
+
+/// 音を覚えるデバイスの入り口。鳴っている途中に挿したものは、その並びが聞こえ始めるところから、[`SWITCH`] かけて覚え始める: 音の途中や、
+/// 道の線が溜まるところの飛びから覚えると、やまびこが、それをあとからくり返す。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Entrance {
+    /// 開き始めるまでと、開ききるまでの、残りのフレーム数。
+    wait: u32,
+    left: u32,
+    frames: u32,
+}
+
+impl Entrance {
+    /// 開いている入り口。
+    pub(super) fn new(rate: SampleRate) -> Self {
+        Self {
+            wait: 0,
+            left: 0,
+            frames: SWITCH.frames(rate).max(1),
+        }
+    }
+
+    pub(super) const fn open(&mut self) {
+        (self.wait, self.left) = (0, 0);
+    }
+
+    /// 閉じて、`wait` フレームあとに開き始める。
+    pub(super) const fn close_for(&mut self, wait: u32) {
+        (self.wait, self.left) = (wait, self.frames);
+    }
+
+    /// まだ開き始めていなければ、少なくともこの `frames` フレームは待つ。
+    pub(super) fn hold(&mut self, frames: u32) {
+        if self.wait > 0 {
+            self.wait = self.wait.max(frames);
+        }
+    }
+
+    /// 無音が `frames` フレーム通った。待ち終えていれば、いちどに開く: 次の音の頭は、途中からではない。
+    pub(super) fn rest(&mut self, frames: usize) {
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        if frames > self.wait {
+            self.open();
+        } else {
+            self.wait -= frames;
+        }
+    }
+
+    /// 通った `frame` のうち、覚えるもの。
+    #[inline]
+    pub(super) fn admit(&mut self, frame: Frame) -> Frame {
+        if self.left == 0 {
+            return frame;
+        }
+        if peak(&frame) <= 0.0 {
+            self.rest(1);
+            return frame;
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return [0.0; 2];
+        }
+        self.left -= 1;
+        let share = 1.0 - f64::from(self.left) / f64::from(self.frames);
+        frame.map(|x| x * share)
+    }
 }
 
 /// 1 フレームが `W` 個の値の、長い履歴。
