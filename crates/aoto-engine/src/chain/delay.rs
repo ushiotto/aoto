@@ -179,6 +179,11 @@ impl Delay {
         self.history.join(&twin.history, wait, frames);
     }
 
+    /// [`History::hold`]。
+    pub(super) fn hold(&mut self, frames: u32) {
+        self.history.hold(frames);
+    }
+
     pub(super) fn gliding(&self) -> bool {
         self.taps.gliding()
     }
