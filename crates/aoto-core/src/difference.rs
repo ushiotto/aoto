@@ -1,8 +1,8 @@
 //! まとめて実行した段を、前の状態と後の状態の違いにする。
 //!
 //! 変更を並べたままにすると、途中だけにあったものが中身ごと残り、小さな曲でもファイルに入らなくなる (#260)。そこで、段が**同じものに 2 度
-//! 触った**ときだけ ([`tangled`])、前から後へ 1 度で行く変更の並びを作り直す ([`joined`])。2 度触らない段は、並べたままでも、前と後にある
-//! ものの数と中身より大きくならない。
+//! 触った**とき ([`tangled`]。丸ごと来たものの中を直すのも、2 度めと数える) だけ、前から後へ 1 度で行く変更の並びを作り直す ([`joined`])。
+//! そうでない段は、並べたままでも、前と後にあるものの数と中身より大きくならない。
 //!
 //! # 道順
 //!
@@ -193,11 +193,76 @@ impl From<WholeClip> for Thing {
     }
 }
 
-/// `changes` が、同じものに 2 度触るか、触ったあとのクリップを丸ごと入れ替えるか、トラックかシーンを消すか。どれでもなければ、並べたままで
-/// 大きさは前と後の中身で決まる: 途中だけにあったものは、現れるときと消えるときの 2 度、触られている。
+/// `change` が直すものを持つトラック。
+fn owner(change: &Change) -> Option<Owner> {
+    let number = |host: &Host<usize>| match host {
+        Host::Master => None,
+        Host::Track(track) => Some(Owner::Number(*track)),
+    };
+    let id = |host: &Host<TrackId>| match host {
+        Host::Master => None,
+        Host::Track(track) => Some(Owner::Id(*track)),
+    };
+    match change {
+        Change::TrackName { track, .. }
+        | Change::Slot { track, .. }
+        | Change::ClipLength { track, .. }
+        | Change::ClipAudio { track, .. }
+        | Change::ClipLaunch { track, .. }
+        | Change::NoteAdded { track, .. }
+        | Change::NoteRemoved { track, .. }
+        | Change::Note { track, .. } => Some(Owner::Number(*track)),
+        Change::DeviceAdded { track, .. }
+        | Change::DeviceRemoved { track, .. }
+        | Change::DeviceMoved { track, .. } => number(track),
+        Change::DeviceBypass { track_id, .. }
+        | Change::Param { track_id, .. }
+        | Change::Sample { track_id, .. }
+        | Change::Key { track_id, .. }
+        | Change::Racks { track_id, .. } => id(track_id),
+        Change::Output { track_id, .. }
+        | Change::Send { track_id, .. }
+        | Change::StripValue { track_id, .. }
+        | Change::StripSwitch { track_id, .. }
+        | Change::StripMonitor { track_id, .. }
+        | Change::Lfo { track_id, .. }
+        | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
+        // クリップの線は、クリップで見る。ほかは、トラックの外。
+        Change::Envelope { .. }
+        | Change::Tempo { .. }
+        | Change::Transport { .. }
+        | Change::Launch { .. }
+        | Change::MasterVolume { .. }
+        | Change::TrackAdded { .. }
+        | Change::TrackRemoved { .. }
+        | Change::SceneAdded { .. }
+        | Change::SceneRemoved { .. }
+        | Change::AssetAdded { .. }
+        | Change::AssetRemoved { .. }
+        | Change::AssetReplaced { .. }
+        | Change::MappingAdded { .. }
+        | Change::MappingRemoved { .. }
+        | Change::MappingChanged { .. } => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Owner {
+    Number(usize),
+    Id(TrackId),
+}
+
+/// `changes` を作り直すか。どれでもなければ、並べたままで大きさは前と後の中身で決まる。
+///
+/// - 同じものに 2 度触る: 途中だけにあったものは、現れるときと消えるときの 2 度、触られている。
+/// - 触ったあとのクリップを丸ごと入れ替える。
+/// - この段で丸ごと来たクリップかトラックの、中を直す: 来たときの中身を、来た変更が覚えている。中のものには 1 度しか触らなくても、
+///   直す前のものは、前にも後にもない。
+/// - トラックかシーンを消す。
 pub(crate) fn tangled(changes: &[Change]) -> bool {
     let mut seen = HashSet::with_capacity(changes.len());
     let mut clips = HashSet::new();
+    let (mut new_clips, mut new_tracks) = (HashSet::new(), HashSet::new());
     changes.iter().any(|change| {
         if matches!(
             change,
@@ -206,11 +271,21 @@ pub(crate) fn tangled(changes: &[Change]) -> bool {
             return true;
         }
         let (own, inside) = touched(change);
+        let in_new = inside.is_some_and(|own| new_clips.contains(&own))
+            || owner(change).is_some_and(|own| new_tracks.contains(&own));
+        if in_new {
+            return true;
+        }
+        if let Change::TrackAdded { track, value } = change {
+            new_tracks.extend([Owner::Number(*track), Owner::Id(value.id)]);
+            new_clips.extend(value.every_clip().map(|own| Thing::Clip(own.id)));
+        }
         clips.extend(inside);
         let again = own.is_some_and(|own| !seen.insert(own));
         // `any` で終わらせない: 残りも入れる。
         let mut again_whole = false;
         for clip in whole(change) {
+            new_clips.insert(clip.into());
             again_whole |= !clips.insert(clip.into());
         }
         again || again_whole

@@ -206,12 +206,67 @@ fn commands() -> impl Strategy<Value = Vec<Command>> {
     prop::collection::vec(one, 2..40)
 }
 
+/// [`stage`] に、ノートも線の点も多いクリップを足したもの (2 の 2 行め)。
+fn large_stage() -> Session {
+    let mut session = stage();
+    let notes: Vec<Value> = (0..600)
+        .map(|at| json!({"pitch": 60, "start": f64::from(at) / 200.0, "length": 0.1, "velocity": 100}))
+        .collect();
+    let points: Vec<Value> = (0..600)
+        .map(|at| json!({"beat": f64::from(at) / 200.0, "value": 0.5, "shape": "linear"}))
+        .collect();
+    for own in [
+        json!({"type": "clip_set", "track": 2, "scene": 2, "name": "large"}),
+        json!({"type": "notes_add", "track": 2, "scene": 2, "notes": notes}),
+        json!({"type": "envelope_set", "track": 2, "scene": 2, "target": {"type": "track_mix", "param": "pan"},
+            "points": points}),
+    ] {
+        session.dispatch(&command(own)).expect("a large clip");
+    }
+    session
+}
+
+/// 大きなクリップを別々のところへ写し、それぞれの中を 1 度だけ減らす・書き換える (`notes_clear` は、クリップの入れ替え 1 つなので、
+/// もとから 2 度めに数えられ、ほかの穴を隠す)。ときどき、ほかの編集も。
+fn cutting() -> impl Strategy<Value = Vec<Command>> {
+    let places = [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (2, 3), (2, 4)];
+    let places = prop::sample::subsequence(places.to_vec(), 1..=7);
+    let cuts = prop::collection::vec((0u8..5, 0u8..8), 7);
+    let others = prop::collection::vec(nearby(), 0..3);
+    (places, cuts, prop_oneof![3 => Just(Vec::new()).boxed(), 1 => others.boxed()]).prop_map(|(places, cuts, others)| {
+        let pan = json!({"type": "track_mix", "param": "pan"});
+        let pairs = places.into_iter().zip(cuts).flat_map(|((track, scene), (which, value))| {
+            let copy = json!({"type": "clip_copy", "track": 2, "scene": 2, "to_track": track, "to_scene": scene});
+            let cut = match which {
+                0..=2 => json!({"type": "clip_set_length", "track": track, "scene": scene, "beats": 0.125 * f64::from(value + 1)}),
+                3 => json!({"type": "envelope_clear", "track": track, "scene": scene, "target": pan}),
+                _ => {
+                    let mut line = line(track, scene, &pan);
+                    line["points"][0]["value"] = json!(f64::from(value) / 16.0);
+                    line
+                }
+            };
+            [command(copy), command(cut)]
+        });
+        pairs.chain(others).collect()
+    })
+}
+
 fn json_of(session: &Session) -> Value {
     serde_json::to_value(session).expect("json")
 }
 
-/// `project` にある中身の大きさと、変わりうるものの数。
-fn extent(project: &Project) -> (usize, usize) {
+/// `project` にある中身の大きさと、変わりうるものの数。`same` のクリップの中身は数えない。
+fn extent(project: &Project, same: &BTreeSet<ClipId>) -> (usize, usize) {
+    let mut project = project.clone();
+    for track in &mut project.tracks {
+        let slots = track.clips.iter_mut().flatten();
+        let song = track.song.iter_mut().map(|own| &mut own.clip);
+        for clip in slots.chain(song).filter(|own| same.contains(&own.id)) {
+            clip.envelopes.clear();
+            clip.content = ClipContent::Notes(Vec::new().into());
+        }
+    }
     let rig = |devices: &[Device]| {
         let params = devices.iter().map(|own| own.kind().params().len());
         // デバイス 1 つにつき: 足すか消す、動かす、バイパス、サンプルと鍵を外す・付ける。
@@ -256,10 +311,21 @@ fn extent(project: &Project) -> (usize, usize) {
     (things, contents)
 }
 
-/// 1 段の大きさの上限。前と後のものだけで決まる: 途中に何があったかも、コマンドの数も、入らない。
+/// 1 段の大きさの上限。前と後のものだけで決まる: 途中に何があったかも、コマンドの数も、入らない。前も後も同じクリップの中身は、値の変わらない
+/// 書き換え 1 回ずつのぶんだけ。
 fn bound(before: &Project, after: &Project) -> usize {
-    let ((things, contents), (later_things, later)) = (extent(before), extent(after));
-    (things + later_things) * size_of::<Change>() + contents + later
+    let old: BTreeMap<ClipId, _> = places(before)
+        .map(|(own, at)| (own.id, (own, at)))
+        .collect();
+    let same = places(after).filter(|(own, at)| old.get(&own.id) == Some(&(*own, *at)));
+    let same: BTreeMap<ClipId, &Clip> = same.map(|(own, _)| (own.id, own)).collect();
+    let idle = same
+        .values()
+        .map(|own| own.notes().len() + own.envelopes.len());
+    let idle: usize = idle.sum();
+    let same: BTreeSet<ClipId> = same.into_keys().collect();
+    let ((things, contents), (later_things, later)) = (extent(before, &same), extent(after, &same));
+    (things + later_things + idle) * size_of::<Change>() + contents + later
 }
 
 /// 直前の段の変更。
@@ -524,6 +590,12 @@ proptest! {
     fn a_step_is_the_difference_and_leads_to_the_same_states(commands in commands()) {
         compare(&stage(), commands)?;
     }
+
+    /// 大きなクリップのある曲でも: 写したものの中を減らしたり書き換えたりしても、写したときの中身は残らない。
+    #[test]
+    fn what_came_whole_and_was_cut_down_is_not_kept(commands in cutting()) {
+        compare(&large_stage(), commands)?;
+    }
 }
 
 /// 違いを作れなければ、もとの並びを残して、数える。ここでは、当てていない変更を渡して起こす。
@@ -591,6 +663,19 @@ fn the_orders_that_random_batches_seldom_need_are_right_too() {
         let step = compare(&stage(), commands).expect("the same states");
         assert_ne!(step, Vec::<Value>::new());
     }
+}
+
+/// 新しいトラックの中を直した段が持つのは、直し終えたトラック 1 つ。
+#[test]
+fn a_new_track_is_kept_as_it_ends() {
+    let batch = [
+        json!({"type": "track_add", "name": "new"}),
+        json!({"type": "device_remove", "track": 8, "device": 2}),
+        json!({"type": "track_set_mix", "track": 8, "param": "pan", "value": 0.5}),
+    ];
+    let step = compare(&stage(), batch.map(command).to_vec()).expect("the same states");
+    let kinds: Vec<&Value> = step.iter().map(|own| &own["type"]).collect();
+    assert_eq!(kinds, ["track_added"]);
 }
 
 /// ほとんどのノートが変わったクリップは、1 つずつ書くより小さいので、丸ごと置き直す。1 つだけなら、その 1 つ。
