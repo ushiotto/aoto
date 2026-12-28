@@ -139,3 +139,9 @@ export const wholeChainRefusal = (host: ChainHost): string | null =>
   racksOf(host).length === 0
     ? null
     : "ラックのあるチェーンは、まだ丸ごと保存することも、丸ごと置き換えることもできません。デバイス 1 つずつのプリセットは使えます";
+
+/** ラックのチェーン `lane` の行。もう無ければ undefined。 */
+export const laneRow = (host: ChainHost, lane: RackChainId): ChainRow | undefined =>
+  linesOf(host)
+    .flatMap((line) => (line.rack === null ? [] : chainRows(host, line.number, line.rack)))
+    .find(({ chain }) => chain.id === lane);

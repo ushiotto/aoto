@@ -1,11 +1,11 @@
 // 機能地図 (docs/feature-map.md) の、プリセットの欄とライブラリのフォルダの行。部品 1 つごとに、画面を開き直す。
 import { expect, type Locator, type Page } from "@playwright/test";
-import { open, sendsOf, takeReceived } from "./app";
+import { open, pressAll, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import type { Survey } from "./mapParts";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { Script } from "./stage";
+import type { Press, Script } from "./stage";
 
 const CHAIN = ["<track> のデバイスチェーン", "<track> のチェーンのプリセット"];
 /** 台本の、自分のプリセット。 */
@@ -42,7 +42,7 @@ const survey = (
   id: string,
   state: Script,
   dialogs: keyof typeof DIALOG_SCRIPTS,
-  presses: readonly string[],
+  presses: readonly Press[],
   selector: string,
   taken?: string,
 ): Survey => ({
@@ -50,7 +50,7 @@ const survey = (
   size: 1,
   items: async (page: Page) => {
     await open(page, state, { lenient: true, dialogs });
-    for (const name of presses) await page.getByRole("button", { name, exact: true }).click();
+    await pressAll(page, presses);
     if (taken !== undefined) {
       await page.keyboard.type(taken);
       await page.keyboard.press("Enter");

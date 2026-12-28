@@ -1,11 +1,11 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import { useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { AssetActions } from "../hooks/useAssets";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { arrived, insertDevice, KIND_NAMES, kindsFor, openDevice } from "../logic/devices";
 import type { ChainHost } from "../logic/host";
-import type { AudioStatus, DeviceId, View } from "../types";
+import type { AudioStatus, DeviceId, RackChainId, View } from "../types";
 import { ChainList } from "./ChainList";
 import { OpButton } from "./OpButton";
 
@@ -21,8 +21,12 @@ interface Props {
   root: RefObject<HTMLDivElement | null>;
   /** はじめに開いておくデバイス。 */
   start: DeviceId | null;
+  /** はじめに開いておくラックのチェーン。 */
+  lane: RackChainId | null;
   /** デバイス 1 つ (null なら、チェーン全体) のプリセットの欄を開く。 */
   browse: (device: DeviceId | null) => void;
+  /** ラックのチェーンに足す、プリセットの欄を開く。 */
+  intoRack: ComponentProps<typeof ChainList>["intoRack"];
   /** 並びと、足す欄のあいだに置くもの。 */
   children?: ReactNode;
 }
@@ -31,7 +35,21 @@ interface Props {
  * トラックかマスターのデバイスチェーン。上から順に、ノートが音源まで、音がその先を通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは
  * 一覧できる)。
  */
-export function ChainFace({ view, host, audio, meters, assets, run, grasp, root, start, browse, children }: Props) {
+export function ChainFace({
+  view,
+  host,
+  audio,
+  meters,
+  assets,
+  run,
+  grasp,
+  root,
+  start,
+  lane,
+  browse,
+  intoRack,
+  children,
+}: Props) {
   const { devices } = host;
   const groups = kindsFor(host);
   const [chosen, setChosen] = useState<DeviceId | null>(start);
@@ -54,9 +72,11 @@ export function ChainFace({ view, host, audio, meters, assets, run, grasp, root,
         run={run}
         grasp={grasp}
         open={setChosen}
+        lane={lane}
         presets={(device) => {
           browse(device.id);
         }}
+        intoRack={intoRack}
       />
       {children}
       <div className="chain-foot">
