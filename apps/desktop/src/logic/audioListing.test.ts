@@ -1,3 +1,4 @@
+import { forWindow } from "../test/appRole";
 import { expect, test } from "vitest";
 import { audioDevice, audioReport, audioStatus, view } from "../test/fixtures";
 import {
@@ -48,14 +49,17 @@ test("a list that could not be read is said so, and the last list stays", () => 
 });
 
 test("an answer to a list read becomes a listing with its ticket", () => {
-  expect(listingOf(4, { ok: true, view: { ...view(), audio: report } })).toEqual({
+  expect(listingOf(4, { ok: true, view: forWindow({ ...view(), audio: report }) })).toEqual({
     ticket: 4,
     devices: report.devices,
     inputs: report.inputs,
   });
   expect(listingOf(5, { ok: false, refusal: { kind: "audio", message: "no" } })).toEqual({ ticket: 5, error: "no" });
   // 一覧の付いていない答えは、読めなかったのと同じ。
-  expect(listingOf(6, { ok: true, view: view() })).toEqual({ ticket: 6, error: "the answer has no device list" });
+  expect(listingOf(6, { ok: true, view: forWindow(view()) })).toEqual({
+    ticket: 6,
+    error: "the answer has no device list",
+  });
 });
 
 test("a status that could not be read the first time is said so until one arrives", () => {

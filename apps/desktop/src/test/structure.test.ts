@@ -153,7 +153,9 @@ test("src/types.ts only re-exports the generated types", () => {
   ).toEqual([
     'export type * from "./bindings/index";',
     // 画面で「プロジェクト」と言えば、クリップが要約のもの。
-    'export type { ProjectSummary as Project, TrackSummary as Track } from "./bindings/index";',
+    // どちらも、生成された型の、曲の並びのところだけを「まだ持っていない」と書けるようにしたもの。
+    'export type { DrawnProject as Project, DrawnTrack as Track, DrawnView as View } from "./logic/songContent";',
+    'export type { View as SentView } from "./bindings/index";',
     'export type { Project as WholeProject, Track as WholeTrack } from "./bindings/index";',
   ]);
 });

@@ -1,5 +1,5 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
-import type { FailureKind, FileIdentity, Refusal, View } from "../types";
+import type { FailureKind, FileIdentity, Refusal, SentView, View } from "../types";
 import type { Delivery, Unmade } from "./outbox";
 
 /** アプリのいまの状態を読むのを待つ、いちばん長い時間 (ミリ秒)。 */
@@ -7,6 +7,8 @@ export const READ_WAIT_MS = 5000;
 
 /** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。 */
 export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refusal };
+/** アプリから届いたままの {@link Outcome}: 変わっていない曲の並びが、まだ入っていない (src/logic/heldSongs.ts)。 */
+export type SentOutcome = { ok: true; view: SentView } | Extract<Outcome, { ok: false }>;
 
 interface Handling {
   /** アプリのいまの状態を読み直すか。読み直すだけで、依頼は送り直さない。 */
