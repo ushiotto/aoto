@@ -22,6 +22,9 @@
 //! 編集のたびに、履歴の大きさ ([`History::bytes`]) が上限に収まるまで、いちばん古い変更から捨てる。
 //! 直前の編集 1 つは、それだけで上限を超えていても残す (いま行った編集は必ず取り消せる)。
 //!
+//! まとめて実行した段が同じものに 2 度触ったら、段が持つのは前と後の違いだけ ([`crate::difference`])。だから 1 段の大きさは、
+//! コマンドの数ではなく、前と後にあるものの数と中身で決まる。
+//!
 //! # ジェスチャー
 //!
 //! つまみを動かしているあいだの細かい編集は、呼ぶ側が同じ合言葉 (gesture) を付けて送る。
@@ -267,8 +270,7 @@ pub(crate) enum Change {
         after: Option<Box<Clip>>,
     },
     /// 曲の配置の入れ替え: 消えるものと、現れるもの (どちらも始まりの順)。変わらない配置は入れない。並びの中の位置は、始まりで決まる。
-    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。まとめて実行した段では、段の前と後の違いだけを持つ
-    /// ([`crate::song::Window`])。
+    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。
     Song {
         track_id: TrackId,
         removed: Vec<Placement>,
@@ -824,48 +826,6 @@ impl Reshaped {
         }
         Ok(())
     }
-}
-
-/// まとめて実行した段の `changes` のうち、同じ持ち主のラックの表の書き換えを、最後のものの場所で 1 つにしたもの。
-///
-/// 表は丸ごと持つので、並べたままだと、段の大きさがコマンドの数だけ表で膨らむ。表と並びが合っているかは段の終わりにだけ見るので、途中の
-/// 表は要らない。はじめと同じ表に戻ったものは、残さない。
-pub(crate) fn one_table_per_host(changes: Vec<Change>) -> Vec<Change> {
-    let host_of = |change: &Change| match change {
-        Change::Racks { track_id, .. } => Some(track_id.track()),
-        _ => None,
-    };
-    let mut first: BTreeMap<Option<TrackId>, Vec<Rack>> = BTreeMap::new();
-    let mut last: BTreeMap<Option<TrackId>, usize> = BTreeMap::new();
-    for (at, change) in changes.iter().enumerate() {
-        if let Some(host) = host_of(change) {
-            last.insert(host, at);
-        }
-    }
-    let mut kept = Vec::with_capacity(changes.len());
-    for (at, change) in changes.into_iter().enumerate() {
-        let host = host_of(&change);
-        let Change::Racks {
-            track_id,
-            before,
-            after,
-        } = change
-        else {
-            kept.push(change);
-            continue;
-        };
-        let before = first.remove(&track_id.track()).unwrap_or(before);
-        if host.and_then(|host| last.get(&host)) != Some(&at) {
-            first.insert(track_id.track(), before);
-        } else if before != after {
-            kept.push(Change::Racks {
-                track_id,
-                before,
-                after,
-            });
-        }
-    }
-    kept
 }
 
 /// スロットを持つトラック。
@@ -2024,7 +1984,7 @@ impl Change {
     /// 数えるのは中身の大きさ (文字列の長さ、ノートの数) で、確保してある容量ではない
     /// (保存して開き直しても同じ数になるように)。変更を作る側は、中身より大きな容量を持つ値を入れない
     /// (`notes-clear` の「あと」は、容量 0 の空の並び)。
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         let heap = match self {
             Self::Tempo { .. }
             | Self::Transport { .. }
@@ -2094,23 +2054,6 @@ impl Change {
             Self::Song { added, .. } => added,
             Self::TrackAdded { value, .. } => &value.song,
             _ => &[],
-        }
-    }
-
-    /// 曲の上のクリップの中身だけを直す変更なら、そのクリップ。
-    pub(crate) fn edits_in_the_song(&self) -> Option<ClipId> {
-        match self {
-            Self::ClipLength { at, .. }
-            | Self::ClipAudio { at, .. }
-            | Self::NoteAdded { at, .. }
-            | Self::NoteRemoved { at, .. }
-            | Self::Note { at, .. } => match at {
-                ClipAt::Clip(clip) => Some(*clip),
-                ClipAt::Scene(_) => None,
-            },
-            // スロットのクリップのものも返る。曲の上にあるかは、使う側が見る。
-            Self::Envelope { clip_id, .. } => Some(*clip_id),
-            _ => None,
         }
     }
 

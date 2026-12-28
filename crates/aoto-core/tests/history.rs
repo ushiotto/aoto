@@ -548,11 +548,16 @@ fn a_batch_merges_only_onto_an_entry_whose_dials_it_all_turns() {
     s.transact(&pair(2, 4.0, 400.0), None, Some("l"))
         .expect("pair");
     assert_eq!(s.undo_depth(), 4, "1 つに、つまみが 1 つ増えた");
-    // 同じパラメータが 2 度出るバッチは、値がつながっていてもまとめない。
-    let twice = [set(1, ParamId::GainDb, 1.0), set(1, ParamId::GainDb, 0.0)];
-    s.transact(&twice, None, Some("m")).expect("twice");
-    s.transact(&twice, None, Some("m")).expect("twice");
-    assert_eq!(s.undo_depth(), 6);
+    // 同じパラメータが 2 度出るバッチは、前と後の違い (1 つの書き換え) になるので、1 度だけ出るものと同じにまとまる。
+    let before = bytes(&s);
+    let twice = |values: [f32; 2]| values.map(|value| set(1, ParamId::GainDb, value));
+    s.transact(&twice([1.0, 2.0]), None, Some("m"))
+        .expect("twice");
+    s.transact(&twice([3.0, 4.0]), None, Some("m"))
+        .expect("twice");
+    assert_eq!(s.undo_depth(), 5);
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(differ(&bytes(&s), &before), None);
 }
 
 /// 違うトラックのつまみの組も、同じ合言葉で続ければ 1 段 (MIDI のつまみを 2 つ同時に回す: #43)。Undo で、どちらも回す前に戻る。
@@ -856,7 +861,7 @@ fn different_parameters_under_one_key_are_separate_undo_steps() {
 }
 
 /// レビュー (#82) の P0: まとめた段が、保存したあとで読めなくなっていた 2 つの並び。
-/// どちらも、まとめずに別の段にする。保存して開き直し、端から端まで Undo / Redo できる。
+/// 1 つめは、バッチが前と後の違いになってから、正しくまとまる。2 つめは、まとめずに別の段にする。どちらも、保存して開き直し、端から端まで Undo / Redo できる。
 #[test]
 fn the_two_sequences_that_used_to_corrupt_a_merged_entry_stay_loadable() {
     let walk = |s: &Session, states: &[Bytes]| {
@@ -878,11 +883,10 @@ fn the_two_sequences_that_used_to_corrupt_a_merged_entry_stay_loadable() {
     let mut states = vec![bytes(&s)];
     s.transact(&[tempo(100.0), tempo(110.0)], None, Some("k"))
         .expect("batch");
-    states.push(bytes(&s));
     s.dispatch_with(&tempo(130.0), None, Some("k"))
         .expect("single");
     states.push(bytes(&s));
-    assert_eq!(s.undo_depth(), 2);
+    assert_eq!(s.undo_depth(), 1);
     walk(&s, &states);
 
     // 2. 同じクリップの、ノートの移動と長さの変更 (適用の順番に意味がある)。
