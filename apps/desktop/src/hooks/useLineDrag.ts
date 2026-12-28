@@ -1,5 +1,6 @@
 import type { Alone } from "../logic/action";
 import { useBound } from "./useBound";
+import { useKeyTarget } from "./useKeyTarget";
 import type { Way } from "./useOnWay";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
@@ -25,6 +26,8 @@ interface Moves<Part, Drag> {
   to: (drag: Drag, e: Pointer, box: DOMRect) => Drag;
   /** `last` で離した。替わるなら、替わったあとの姿と、送るもの。 */
   drop: (last: Drag) => { to: Part; action: Alone } | null;
+  /** Option を押した・放した (ポインターが止まっていても)。 */
+  option?: (drag: Drag, held: boolean) => Drag;
   hover?: (e: Pointer | null) => void;
 }
 
@@ -47,6 +50,7 @@ export function useLineDrag<Part, Drag>({
   live,
   to,
   drop,
+  option,
   hover,
 }: Moves<Part, Drag>): LineDrag<Drag> {
   const [held, setHeld] = useBound<Held<Drag>>((own) => (live(own.drag) === null ? null : own));
@@ -72,6 +76,14 @@ export function useLineDrag<Part, Drag>({
     cancel,
     ...(hover === undefined ? {} : { hover }),
   });
+  useKeyTarget(
+    {
+      option: (pressed) => {
+        setHeld((own) => (own && option ? { ...own, drag: option(own.drag, pressed) } : own));
+      },
+    },
+    { active: held !== null && option !== undefined },
+  );
   return {
     drag: held?.drag ?? null,
     grab: (e, drag) => {

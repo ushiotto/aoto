@@ -54,6 +54,7 @@ const WINDOW_ONLY: &[&str] = &[
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",
+    "QUANTIZE_GRIDS",
     "LFO_SWINGS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。

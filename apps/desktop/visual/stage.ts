@@ -111,3 +111,21 @@ declare global {
     aotoHoldRead?: () => Promise<void>;
   }
 }
+
+/** 欄の中の位置 (幅と高さに対する割合)。 */
+export type Place = readonly [x: number, y: number];
+/** 台本のあとに、開いているピアノロールですること (visual/noteShots.ts)。 */
+export interface NoteAct {
+  /** はじめに、ノートをすべて選ぶ。 */
+  all?: true;
+  /** そのあと、`from` から `to` まで囲んだところで止める (離さない)。 */
+  frame?: { from: Place; to: Place };
+  /** そのあと、1 つめのノートを掴み、これだけ (px) 運んだところで止める (離さない)。 */
+  pull?: { x: number; y: number };
+  /** `pull` と同じで、Option を押している。 */
+  copy?: { x: number; y: number };
+  /** そのあと、1 つめのノートの強さの棒を掴み、これだけ (px) 上へ運んだところで止める (離さない)。 */
+  louder?: number;
+  /** そのあと、表示を 1 オクターブ上げる。 */
+  higher?: true;
+}

@@ -9,6 +9,11 @@ export interface Parts<Line, Part> {
   /** `line` の、`part` と同じものを、`part` の姿にしたもの。 */
   put: (line: Line, part: Part) => Line;
   same: (a: Part, b: Part) => boolean;
+  /**
+   * いまの姿 `now` が、待っているものの前かあとの姿 `seen` だけでできているか。書かなければ、`seen` のどれかと同じか。替わるところが、いくつもの
+   * もの (選んだノート) の集まりなら、1 つずつ見る: 待っているもの 2 つが、同じノートを違う組で動かしていることがある。
+   */
+  isSeen?: (now: Part, seen: readonly Part[]) => boolean;
 }
 /** 並びがまるごと 1 つ。 */
 export const whole = <Line>(same: (a: Line, b: Line) => boolean): Parts<Line, Line> => ({
@@ -45,12 +50,13 @@ export function liveOnWay<Line, Part>(
   held: OnWay<Part>,
   key: string | null,
   line: Line,
-  { own, same }: Parts<Line, Part>,
+  { own, same, isSeen = (now, seen) => seen.some((one) => same(now, one)) }: Parts<Line, Part>,
 ): OnWay<Part> | null {
   if (held.key !== key) return null;
+  const seen = held.sent.flatMap(({ from, to }) => [from, to]);
   const sent = held.sent.filter((one) => {
     const now = own(line, one.from);
-    return now !== undefined && held.sent.some(({ from, to }) => same(now, from) || same(now, to));
+    return now !== undefined && isSeen(now, seen);
   });
   if (sent.length === 0) return null;
   return sent.length === held.sent.length ? held : { key, sent };

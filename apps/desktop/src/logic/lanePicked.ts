@@ -4,6 +4,8 @@ import type { Project } from "../types";
 import { laneNow, type Lane } from "./lane";
 import { samePoints, shownCount, type Points, type PointSpan } from "./lanePoints";
 import type { LfoPart } from "./lfo";
+import type { NoteChoice } from "./noteChoice";
+import type { Quantizing } from "./quantize";
 import type { SeenMarker } from "./warpCommands";
 
 /**
@@ -106,6 +108,12 @@ export interface Chosen {
   picked?: PickedPoints | null;
   /** ワープの帯のマーカー。 */
   marker?: SeenMarker | null;
+  /** ピアノロールのノート。 */
+  notes?: NoteChoice | null;
+  /** ピアノロールの選択を替える口。`"roll"` なら、フォーカスも、ノートから欄へ移す: 続く矢印が、選んだもの全部に効く。 */
+  choose?: ((next: (held: NoteChoice | null) => NoteChoice | null, focus: "roll" | "stay") => void) | undefined;
+  /** ピアノロールの、いまのそろえ方。 */
+  quantizing?: Quantizing | undefined;
   /** LFO の、動かす値。 */
   lfo?: LfoPart | null;
 }

@@ -15,10 +15,6 @@ const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の 
 const RACKS =
   "ラックの画面は、まだない (GitHub の issue 40)。できるまでは、CLI から作って混ぜる。音と保存は、画面のプロジェクトでも同じ";
 
-/** いくつものノートをまとめて直す。 */
-const SEVERAL_NOTES =
-  "ノートをいくつも選ぶ画面は、まだない (GitHub の issue 267 の 2 番めと 3 番め)。できるまでは、CLI から";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
@@ -48,13 +44,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   rack_chain_rename: RACKS,
   rack_chain_set_gain: RACKS,
   rack_chain_set_mute: RACKS,
-  notes_move: SEVERAL_NOTES,
-  notes_stretch: SEVERAL_NOTES,
-  notes_velocity: SEVERAL_NOTES,
-  notes_remove: SEVERAL_NOTES,
-  notes_copy: SEVERAL_NOTES,
-  notes_add: SEVERAL_NOTES,
-  notes_quantize: SEVERAL_NOTES,
 };
 
 /**
