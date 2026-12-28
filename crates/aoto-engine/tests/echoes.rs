@@ -44,6 +44,7 @@ fn insert(track: usize, position: usize, kind: DeviceKind) -> Command {
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -690,6 +691,7 @@ fn neutral_moves_change_nothing(base: &Session) {
         track: 1.into(),
         device: device.into(),
         position,
+        chain: None,
     };
     let front = edited(base, &[shift(4, 2)]);
     let middle = edited(base, &[shift(4, 3)]);

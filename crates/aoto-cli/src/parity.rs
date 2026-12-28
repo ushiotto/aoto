@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::tests::run_with;
 use aoto_app::{App, Document};
 use aoto_core::{
-    ArpStyle, BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots,
-    Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
+    ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion,
+    EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
     LaunchQuantize, MixParam, NotesRef, ParamId, QuantizeGrid, ResumeScope, SatShape, ScaleRoot,
     ScaleType, Session,
 };
@@ -35,6 +35,20 @@ use clap::{CommandFactory, ValueEnum};
 use proptest::prelude::*;
 
 use super::*;
+
+/// 番号で指した、ラックのチェーン。
+fn within(rack: usize, chain: usize) -> ChainPlace {
+    ChainPlace::Within {
+        rack: rack.into(),
+        chain: chain.into(),
+    }
+}
+
+/// 置く先のチェーン。書いていなければ、引数ごとない。
+fn placed(chain: Option<&ChainPlace>) -> Vec<String> {
+    let chain = chain.map(|chain| ["--chain".to_owned(), chain.to_string()]);
+    chain.into_iter().flatten().collect()
+}
 
 /// 依頼を、それを実行する CLI の引数にする。「それ以外」の腕を書かない:
 /// variant を足したら、CLI での書き方をここに足す (CLI に無ければ、`Action` にサブコマンドを足す)。
@@ -302,6 +316,7 @@ fn arguments(request: &Request) -> Vec<String> {
             track,
             position,
             replaces,
+            chain,
             expected,
         } => {
             let mut rest = vec!["preset-load".to_owned()];
@@ -311,6 +326,7 @@ fn arguments(request: &Request) -> Vec<String> {
             if let Some(device) = replaces {
                 rest.extend(["--replaces".to_owned(), device.to_string()]);
             }
+            rest.extend(placed(chain.as_ref()));
             rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
             with(expected, &None, rest)
         }
@@ -439,6 +455,9 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
 fn command_flags(command: &Command) -> Vec<String> {
     let flag = |name: &str, value: Option<String>| value.map(|value| format!("--{name}={value}"));
     let flags = match command {
+        Command::DeviceInsert { chain, .. } | Command::DeviceMove { chain, .. } => {
+            [flag("chain", chain.as_ref().map(s)), None]
+        }
         Command::ArrangeAdd { length, .. } => [flag("length", length.as_ref().map(s)), None],
         Command::ArrangeMove { to_track, .. } => [flag("to-track", to_track.as_ref().map(s)), None],
         Command::ArrangeDuplicate { at, .. } => [flag("at", at.as_ref().map(s)), None],
@@ -481,12 +500,14 @@ fn command_arguments(command: &Command) -> Vec<String> {
             track,
             position,
             kind,
+            chain: _,
         } => ("device-insert", vec![s(track), s(position), value(kind)]),
         Command::DeviceRemove { track, device } => ("device-remove", vec![s(track), s(device)]),
         Command::DeviceMove {
             track,
             device,
             position,
+            chain: _,
         } => ("device-move", vec![s(track), s(device), s(position)]),
         Command::DeviceSetBypass {
             track,
@@ -2481,11 +2502,13 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Filter,
+            chain: None,
         }),
         ok(Command::DeviceMove {
             track: track.into(),
             device: 2.into(),
             position: 6,
+            chain: None,
         }),
         ok(Command::DeviceSetBypass {
             track: track.into(),
@@ -2500,6 +2523,7 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Eq,
+            chain: None,
         }),
         ok(Command::DeviceSetParam {
             track: track.into(),
@@ -2521,6 +2545,7 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Saturator,
+            chain: None,
         }),
         ok(Command::DeviceSetParam {
             track: track.into(),
@@ -2541,11 +2566,13 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Chord,
+            chain: None,
         }),
         ok(Command::DeviceInsert {
             track: track.into(),
             position: 1,
             kind: DeviceKind::Arpeggiator,
+            chain: None,
         }),
         ok(Command::DeviceSetParam {
             track: track.into(),
@@ -2557,6 +2584,7 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 1,
             kind: DeviceKind::Scale,
+            chain: None,
         }),
         ok(Command::DeviceSetParam {
             track: track.into(),
@@ -2574,11 +2602,13 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             device: 1.into(),
             position: 2,
+            chain: None,
         }),
         no(Command::DeviceMove {
             track: track.into(),
             device: 1.into(),
             position: 3,
+            chain: None,
         }),
         ok(Command::DeviceRemove {
             track: track.into(),
@@ -2592,6 +2622,7 @@ fn table() -> Vec<(Request, bool)> {
             track: Host::Master,
             position: 1,
             kind: DeviceKind::Scale,
+            chain: None,
         }),
         ok(Command::TrackSetMix {
             track,
@@ -2636,6 +2667,7 @@ fn table() -> Vec<(Request, bool)> {
             track: track.into(),
             position: 2,
             kind: DeviceKind::Compressor,
+            chain: None,
         }),
         no(Command::DeviceSetKey {
             track: track.into(),
@@ -2682,16 +2714,19 @@ fn table() -> Vec<(Request, bool)> {
             track: Host::Master,
             position: 1,
             kind: DeviceKind::Limiter,
+            chain: None,
         }),
         ok(Command::DeviceInsert {
             track: Host::Master,
             position: 1,
             kind: DeviceKind::Compressor,
+            chain: None,
         }),
         no(Command::DeviceInsert {
             track: Host::Master,
             position: 1,
             kind: DeviceKind::Instrument,
+            chain: None,
         }),
         ok(Command::DeviceSetParam {
             track: Host::Master,
@@ -2708,6 +2743,7 @@ fn table() -> Vec<(Request, bool)> {
             track: Host::Master,
             device: 1.into(),
             position: 2,
+            chain: None,
         }),
         ok(Command::DeviceSetBypass {
             track: Host::Master,
@@ -3100,6 +3136,7 @@ fn table() -> Vec<(Request, bool)> {
             track: Host::Master,
             position: 1,
             kind: DeviceKind::Gain,
+            chain: None,
         }),
         ok(Command::RackGroup {
             track: Host::Master,
@@ -3137,6 +3174,41 @@ fn table() -> Vec<(Request, bool)> {
         no(Command::RackUngroup {
             track: Host::Master,
             rack: 1.into(),
+        }),
+        // 挿す、チェーンをまたぐ、外へ出す。最後の 1 つは出せない。書かなければ、いまのチェーンから出ない。
+        ok(Command::DeviceInsert {
+            track: Host::Master,
+            position: 2,
+            kind: DeviceKind::Gain,
+            chain: Some(within(1, 2)),
+        }),
+        ok(Command::DeviceMove {
+            track: Host::Master,
+            device: 2.into(),
+            position: 2,
+            chain: Some(within(1, 3)),
+        }),
+        no(Command::DeviceMove {
+            track: Host::Master,
+            device: 2.into(),
+            position: 1,
+            chain: None,
+        }),
+        ok(Command::DeviceMove {
+            track: Host::Master,
+            device: 2.into(),
+            position: 2,
+            chain: Some(ChainPlace::OUTSIDE),
+        }),
+        no(Command::DeviceMove {
+            track: Host::Master,
+            device: 1.into(),
+            position: 1,
+            chain: Some(ChainPlace::OUTSIDE),
+        }),
+        ok(Command::DeviceRemove {
+            track: Host::Master,
+            device: 2.into(),
         }),
         ok(Command::RackChainRemove {
             track: Host::Master,
@@ -3534,6 +3606,7 @@ fn table() -> Vec<(Request, bool)> {
             track: 2.into(),
             position: 1,
             kind: DeviceKind::Gain,
+            chain: None,
         }),
         (preset_save("Bass", 2.into(), None, false), true),
         (preset_save("Bass", 1.into(), None, false), false),
@@ -3710,6 +3783,7 @@ fn preset_load(name: &str, track: HostRef, position: Option<usize>) -> Request {
         position,
         replaces: None,
         expected: Expected::NOTHING,
+        chain: None,
     }
 }
 

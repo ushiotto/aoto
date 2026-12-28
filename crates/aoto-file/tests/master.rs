@@ -116,6 +116,7 @@ fn the_devices_on_the_master_and_their_history_survive_the_file() {
         track: Host::Master,
         position: 1,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     session.dispatch(&insert).expect("insert");
     let new = session.project().master.devices[0].id;
@@ -180,6 +181,7 @@ fn a_change_of_the_master_cannot_hide_behind_another_spelling() {
         track: Host::Master,
         position: 1,
         kind: DeviceKind::Limiter,
+        chain: None,
     };
     session.dispatch(&limiter).expect("insert");
     session.dispatch(&Command::Undo).expect("undo");

@@ -2,10 +2,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { noteName } from "../src/logic/rollMath";
 import { open, sendsOf, takeReceived } from "./app";
-import { componentOf, CONTROLS, describeControl, type Control } from "./controls";
+import { CONTROLS, describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
 import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
 import { carryGestures } from "./mapCarry";
+import { centerOf, drag, gridRows, NOTE } from "./mapNotes";
 import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
 
@@ -21,11 +22,12 @@ export const PUNCH_PANEL = ".punch-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
 export const FOLLOW_PANEL = ".follow-panel";
+/** ピアノロールの、ノートをそろえる欄を開くボタンと、開いた欄。 */
+export const QUANTIZE = "ノートをそろえる";
+export const QUANTIZE_PANEL = ".quantize-panel";
 /** ピアノロールの、エンベロープの先を選ぶ欄と、開いた欄 (visual/mapLane.ts が調べる)。 */
 export const ENVELOPE = "エンベロープ";
 const LANE = "section.lane";
-/** ピアノロールのノート (機能地図用の台本のクリップは、はじめの表示で見えるところに 1 つ持つ)。 */
-const NOTE = ".roll-grid .note";
 /** 音声の設定の欄の、MIDI の入力の面。 */
 export const MIDI_PANEL = ".midi-inputs";
 /** 帯の音作りのつまみを、たたんでいる画面と、たたむボタン。 */
@@ -39,21 +41,6 @@ const OFFSET = ".prefs-value";
 const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
-
-async function centerOf(element: Locator) {
-  const box = await element.boundingBox();
-  if (!box) throw new Error("部品が画面に出ていません");
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2, right: box.x + box.width };
-}
-
-const drag =
-  (from: { x: number; y: number }, dx: number, dy: number): Act =>
-  async (page) => {
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down();
-    await page.mouse.move(from.x + dx, from.y + dy, { steps: 2 });
-    await page.mouse.up();
-  };
 
 /** その部品にできる操作。 */
 export async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
@@ -90,6 +77,7 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
   if (!classes.includes("note")) return [click];
   return [
     click,
+    { gesture: "ダブルクリック", act: () => element.dblclick() },
     { gesture: "ドラッグ", act: drag(center, 100, 0) },
     { gesture: "右端をドラッグ", act: drag({ x: center.right - 2, y: center.y }, 100, 0) },
   ];
@@ -129,17 +117,7 @@ function removeGestures(remove: Locator): Gesture[] {
 
 /** 部品ではない操作 (役割を持たない場所のクリックと、キー)。 */
 async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
-  const grid = page.locator(".roll-grid");
-  return [
-    {
-      component: await componentOf(grid),
-      role: "(マス目)",
-      name: "ノートのグリッドの空いたマス",
-      gesture: "クリック",
-      act: () => grid.click({ position: { x: 8, y: 8 } }),
-    },
-    ...keyRows("elsewhere"),
-  ];
+  return [...(await gridRows(page)), ...keyRows("elsewhere")];
 }
 
 /** 画面を開き、ピアノロールと音声の設定の欄を出す。 */
@@ -152,7 +130,7 @@ export async function openSession(page: Page, state: Script) {
 /**
  * 操作の前に、ショートカットの一覧を閉じ、ピアノロールと音声の設定の欄を開いた状態へ戻す (空のスロットを押すとピアノロールが、
  * 閉じるボタンか下の帯のボタンを押すと音声の設定の欄が閉じる)。デバイスチェーンの欄は閉じておく (visual/mapChain.ts が調べる)。
- * メトロノームの設定とフォローアクションの欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
+ * メトロノームの設定とフォローアクションとノートをそろえる欄も閉じておく (visual/mapPanels.ts が調べる)。部品を数えたときと同じ並びにする。
  * 音作りのつまみをたたんでいたら、出す (たたんだままだと、数えたときより部品が少ない)。
  * 何が出ているかは 1 往復で読む (操作のたびに通るので)。
  */
@@ -169,6 +147,7 @@ async function restore(page: Page) {
       CLICK_PANEL,
       PUNCH_PANEL,
       FOLLOW_PANEL,
+      QUANTIZE_PANEL,
       MIDI_PANEL,
       MAP_PANEL,
       OFFSET,
@@ -189,6 +168,7 @@ async function restore(page: Page) {
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
   else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
+  if (!hidden.includes(QUANTIZE_PANEL)) await page.getByRole("button", { name: QUANTIZE, exact: true }).click();
   if ([MIDI_PANEL, MAP_PANEL, OFFSET, LIBRARY].some((face) => !hidden.includes(face)))
     await page.getByRole("button", { name: "Audio", exact: true }).click();
   if (!hidden.includes(FOLDED)) await page.getByRole("button", { name: FOLD, exact: true }).click();

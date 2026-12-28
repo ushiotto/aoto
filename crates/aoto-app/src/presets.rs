@@ -9,16 +9,17 @@
 //! 位置・数の上限・役割の決まりはどれもそのまま効き、1 つでも通らなければ何も変わらず、Undo 1 回で ID まで戻る。
 //! 抜けたデバイスを指していた MIDI の割り当ては `device_remove` が一緒に外し、Undo が一緒に戻す。
 //! 抜けたデバイスを指していた LFO の先も同じ。チェーンごと当てるときは、それで先のなくなった LFO も消し、プリセットの LFO を足す。
-//! ラックは、まだプリセットに入らない (#40): ラックのあるチェーンは、チェーンごとは保存も置き換えもせず、中のデバイスは置き換えない。
-//! 黙って並列を 1 列にするより、断る。
+//! ラックは、まだプリセットに入らない (#279): ラックのあるチェーンは、チェーンごとは保存も置き換えもしない。黙って並列を 1 列にするより、
+//! 断る。中のデバイス 1 つは、同じチェーンの同じ場所で置き換えられる。
 //! 音源は抜き挿しできない (トラックにいつも 1 つある) ので、設定だけを変える。だから、音源への割り当ては残る。
 
 use std::path::PathBuf;
 
 use aoto_core::{
-    rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, Command, CommandError,
-    Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef, Instrument, Lfo,
-    LfoRef, ParamId, ParamValue, Project, Rack, RackError, Track, TrackId, TrackRef, TrackRole,
+    rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
+    CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
+    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackError, RackId,
+    Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -45,7 +46,9 @@ pub enum Misfit {
         "a chain preset replaces the whole chain, so it takes no position and no device to replace"
     )]
     WholeChain,
-    #[error("give either a position or the device to replace, not both")]
+    #[error(
+        "give either the device to replace or where to put it (a position, a chain), not both"
+    )]
     TwoPlaces,
     #[error("an instrument preset sets the instrument that the track has: it takes no position, and replaces no other device")]
     InstrumentIsFixed,
@@ -471,8 +474,25 @@ pub(crate) struct Spot {
     /// ([`Spot::overwrites_an_edit`])、当てない。
     chain: Vec<Device>,
     lfos: Vec<Lfo>,
+    /// 頼まれたときのラックの形 ([`shape`])。
+    racks: Vec<Lane>,
     position: Option<usize>,
     replaces: Option<DeviceId>,
+    /// 挿す先のチェーン。ID で持つ。
+    into: Option<ChainPlace>,
+}
+
+/// ラックのチェーン 1 本と、その中のデバイス。
+type Lane = (RackId, RackChainId, Vec<DeviceId>);
+
+/// `racks` の、どのチェーンに何がいるか。名前・音量・ミュートは、挿す場所には関わらない。
+fn shape(racks: &[Rack]) -> Vec<Lane> {
+    let lanes = racks
+        .iter()
+        .flat_map(|rack| rack.chains.iter().map(move |own| (rack.id, own)));
+    lanes
+        .map(|(rack, own)| (rack, own.id, own.devices.clone()))
+        .collect()
 }
 
 impl Spot {
@@ -481,23 +501,40 @@ impl Spot {
         host: HostRef,
         position: Option<usize>,
         replaces: Option<DeviceRef>,
+        into: Option<ChainPlace>,
     ) -> Result<Self, CommandError> {
         let (track, devices) = chain(project, host)?;
+        // 位置を省いたら、そのチェーンの末尾。
+        let mut position = position;
+        let into = match into {
+            Some(ChainPlace::Within { rack, chain }) => {
+                let room = project.room_in_rack(host, rack, chain)?;
+                position = position.or_else(|| replaces.is_none().then_some(room.last));
+                Some(ChainPlace::Within {
+                    rack: room.rack.into(),
+                    chain: room.chain.into(),
+                })
+            }
+            other => other,
+        };
         let replaces = replaces.map(|device| device_in(host, devices, device));
         Ok(Self {
             host: track,
             chain: devices.to_vec(),
             lfos: lfos(project, track).to_vec(),
+            racks: shape(racks(project, track)),
+            into,
             position,
             replaces: replaces.transpose()?.map(|own| own.id),
         })
     }
 
-    /// 頼まれたときと同じデバイスが、同じ順に並んでいるか。
+    /// 頼まれたときと同じデバイスが、同じ順に、同じラックのチェーンに並んでいるか。
     pub(crate) fn overtaken(&self, project: &Project) -> Option<Stopped> {
         let now = chain(project, self.host.into());
         let ids = |devices: &[Device]| devices.iter().map(|own| own.id).collect::<Vec<_>>();
-        let same = now.is_ok_and(|(_, now)| ids(now) == ids(&self.chain));
+        let same = now.is_ok_and(|(_, now)| ids(now) == ids(&self.chain))
+            && shape(racks(project, self.host)) == self.racks;
         (!same).then_some(Stopped::ChainChanged)
     }
 
@@ -559,7 +596,7 @@ pub(crate) fn edits(
             devices: wanted,
             lfos: swaying,
         } => {
-            if spot.position.is_some() {
+            if spot.position.is_some() || spot.into.is_some() {
                 return Err(Misfit::WholeChain);
             }
             check_rackless(project, spot.host).map_err(Misfit::Refused)?;
@@ -573,7 +610,7 @@ pub(crate) fn edits(
                     let own = instrument.and_then(|index| devices.get(index));
                     edits.extend(own.map_or_default(|own| tune(project, host, own, device, sound)));
                 } else {
-                    insert(&mut edits, host, position, device);
+                    insert(&mut edits, host, (position, None), device);
                 }
             }
             if let Host::Track(track) = host {
@@ -588,33 +625,44 @@ pub(crate) fn edits(
         Preset::Device(device) if device.settings.kind().part() == ChainPart::Instrument => {
             let own = instrument.and_then(|index| devices.get(index));
             let own = own.ok_or(Misfit::NoInstrumentHere)?;
-            if spot.position.is_some() {
+            if spot.position.is_some() || spot.into.is_some() {
                 return Err(Misfit::InstrumentIsFixed);
             }
             edits = tune(project, host, own, device, sound);
         }
         Preset::Device(device) => {
+            if spot.replaces.is_some() && spot.into.is_some() {
+                return Err(Misfit::TwoPlaces);
+            }
+            let mut into = spot.into;
+            let mut leaves = None;
             let position = match (spot.position, spot.replaces) {
                 (Some(_), Some(_)) => return Err(Misfit::TwoPlaces),
                 (Some(position), None) => position,
                 (None, Some(id)) => {
-                    if let Some((rack, _)) = rack_with(racks(project, spot.host), id) {
-                        let error = RackError::Replaced {
-                            rack: rack.id,
-                            device: id,
-                        };
-                        return Err(Misfit::Refused(error.into()));
-                    }
-                    edits.push(remove(host, id));
                     let at = devices.iter().position(|own| own.id == id);
-                    at.map_or(0, |index| index + 1)
+                    let at = at.map_or(0, |index| index + 1);
+                    let home = rack_with(racks(project, spot.host), id);
+                    into = home.map(|(rack, own)| ChainPlace::Within {
+                        rack: rack.id.into(),
+                        chain: own.id.into(),
+                    });
+                    if home.is_some_and(|(rack, _)| rack.devices().count() == 1) {
+                        // 先に抜くと、ラックごと消える: うしろに挿してから抜く。
+                        leaves = Some(remove(host, id));
+                        at + 1
+                    } else {
+                        edits.push(remove(host, id));
+                        at
+                    }
                 }
                 (None, None) => match (device.settings.kind().part(), instrument) {
                     (ChainPart::Notes, Some(index)) => index + 1,
                     _ => devices.len() + 1,
                 },
             };
-            insert(&mut edits, host, position, device);
+            insert(&mut edits, host, (position, into), device);
+            edits.extend(leaves);
         }
     }
     Ok(edits)
@@ -678,12 +726,18 @@ fn remove(track: HostRef, id: DeviceId) -> Command {
 }
 
 /// `position` に挿して、設定する。
-fn insert(edits: &mut Vec<Command>, track: HostRef, position: usize, wanted: &PresetDevice) {
+fn insert(
+    edits: &mut Vec<Command>,
+    track: HostRef,
+    (position, into): (usize, Option<ChainPlace>),
+    wanted: &PresetDevice,
+) {
     let kind = wanted.settings.kind();
     edits.push(Command::DeviceInsert {
         track,
         position,
         kind,
+        chain: into,
     });
     let fresh = DeviceSettings::default_of(kind);
     edits.extend(set(track, position.into(), &fresh, &wanted.settings));

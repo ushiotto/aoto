@@ -77,10 +77,9 @@ test("Delete and the arrows mean the clip and the selection in the session, the 
       kind: "actions",
       actions: [{ type: "clip_clear", track: { id: 10 }, scene: { clip: 50 } }],
     });
-    expect(at(press(name), focus("roll", "button", [], 100))?.effect, name).toEqual({
-      kind: "actions",
-      actions: [{ type: "note_remove", track: { id: 10 }, scene: { clip: 50 }, note: { id: 100 } }],
-    });
+    expect(commandsOf(at(press(name), focus("roll", "button", [], 100))), name).toEqual([
+      { type: "note_remove", track: { id: 10 }, scene: { clip: 50 }, note: { id: 100 } },
+    ]);
     // どちらの場所でもなければ、何も消さない。
     expect(at(press(name)), name).toBeNull();
   }

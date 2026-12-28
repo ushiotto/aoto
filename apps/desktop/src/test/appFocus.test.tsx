@@ -67,11 +67,11 @@ test("a dialog that opens in the middle of a drag ends the drag: nothing is sent
   const target = screen.getByRole("button", { name: NOTE });
   fireEvent.pointerDown(target, { button: 0, pointerId: 7, clientX: 25, clientY: 100 });
   fireEvent.pointerMove(target, { pointerId: 7, clientX: 65, clientY: 20 });
-  expect(target.className).toBe("note dragging");
+  expect(target.className).toBe("note chosen dragging");
   releasePointerCapture.mockClear();
   askToClose();
   await dialog();
-  expect(target.className).toBe("note");
+  expect(target.className).toBe("note chosen");
   // 放すのは、描かれたあとに走る effect。
   await vi.waitFor(() => {
     expect(releasePointerCapture).toHaveBeenCalledWith(7);

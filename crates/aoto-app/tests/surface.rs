@@ -234,6 +234,7 @@ fn a_knob_turns_a_device_on_the_master() {
         track: Host::Master,
         position: 1,
         kind: DeviceKind::Limiter,
+        chain: None,
     });
     stage.edit(map("1/cc/21", "device_param/master/1/lim_ceiling_db"));
     let depth = stage.depth();

@@ -1,5 +1,5 @@
 // 各 Command の引数を、CLI に渡す順に並べた表。
-import type { Command } from "../types";
+import type { ChainPlace, Command } from "../types";
 import { argument } from "./cliWords";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
@@ -138,8 +138,13 @@ export const hasCliLine = (command: string): boolean => Object.hasOwn(POSITIONAL
 const flag = (name: string, value: Parameters<typeof argument>[0]): string[] =>
   value === null ? [] : [`--${name}=${argument(value)}`];
 
+/** デバイスを置く先のチェーン (`--chain 1.2`、外へ出すなら `--chain none`)。書いていなければ、いまのチェーンのまま: 引数ごとない。 */
+export const chainWords = (chain: ChainPlace | undefined): string[] =>
+  chain === undefined ? [] : ["--chain", chain === "none" ? chain : `${argument(chain.rack)}.${argument(chain.chain)}`];
+
 /** 名前で渡す引数 (`--length=4`)。書かなければ、省いたことになる。 */
 export function flagWords(command: Command): string[] {
+  if (command.type === "device_insert" || command.type === "device_move") return chainWords(command.chain);
   if (command.type === "arrange_add") return flag("length", command.length);
   if (command.type === "arrange_move") return flag("to-track", command.to_track);
   if (command.type === "arrange_duplicate") return flag("at", command.at);

@@ -16,6 +16,7 @@ fn insert(track: impl Into<HostRef>, position: usize, kind: DeviceKind) -> Comma
         track: track.into(),
         position,
         kind,
+        chain: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn every_device_command_works_on_the_master_and_undo_and_redo_restore_the_same_s
             track: MASTER,
             device: 1.into(),
             position: 2,
+            chain: None,
         },
         Command::DeviceRemove {
             track: MASTER,
@@ -174,6 +176,7 @@ fn a_missing_device_on_the_master_is_refused_by_name() {
             track: MASTER,
             device: 1.into(),
             position: 2,
+            chain: None,
         },
     );
     let stranger = s.project().tracks[0].devices[1].id;

@@ -123,6 +123,7 @@ fn load_at(
         position,
         replaces: replaces.map(Into::into),
         expected: ANY,
+        chain: None,
     }
 }
 
@@ -162,6 +163,7 @@ fn insert(app: &mut App, track: usize, position: usize, kind: DeviceKind) {
             track,
             position,
             kind,
+            chain: None,
         },
     );
 }
@@ -516,15 +518,16 @@ fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
     assert_eq!(app.document(), &before);
 }
 
-/// ラックは、まだプリセットに入らない (#40)。黙って 1 列にはせず、断る。ラックの外なら、いつもどおり。
+/// ラックは、まだプリセットに入らない (#279)。黙って 1 列にはせず、断る。ラックの外なら、いつもどおり。
 #[test]
-fn a_rack_is_neither_saved_nor_replaced_by_a_preset() {
+fn a_rack_is_neither_saved_nor_replaced_by_a_chain_preset() {
     let work = Workspace::new("racks");
     let mut session = Session::demo();
     let insert = Command::DeviceInsert {
         track: HostRef::Master,
         position: 1,
         kind: DeviceKind::Gain,
+        chain: None,
     };
     session.dispatch(&insert).expect("insert");
     // トラック 1 の 2 と 3 番めと、マスターの 1 番め。
@@ -551,12 +554,6 @@ fn a_rack_is_neither_saved_nor_replaced_by_a_preset() {
             assert_eq!(misfit(app, &load("plain", host)), refused);
         }
     }
-    let member = Misfit::Refused(CommandError::Rack(RackError::Replaced {
-        rack: held.tracks[0].racks[0].id,
-        device: held.tracks[0].devices[1].id,
-    }));
-    let replacing = load_at("factory:Wide Room", 1, None, Some(2));
-    assert_eq!(misfit(app, &replacing), member);
     let into = misfit(app, &load_at("factory:Wide Room", 1, Some(3), None));
     assert!(matches!(
         into,
@@ -568,6 +565,125 @@ fn a_rack_is_neither_saved_nor_replaced_by_a_preset() {
     run(app, &load("inside", 1));
     run(app, &load_at("factory:Wide Room", 1, None, Some(4)));
     assert_eq!(project(app).tracks[0].racks, held.tracks[0].racks);
+}
+
+/// トラック 1 の 2 と 3 番めが、1 つのラックの 2 本のチェーン。マスターのただ 1 つのデバイスも、ラックの中。
+fn with_racks(work: &Workspace) -> App {
+    let mut session = Session::demo();
+    let insert = Command::DeviceInsert {
+        track: HostRef::Master,
+        position: 1,
+        kind: DeviceKind::Gain,
+        chain: None,
+    };
+    session.dispatch(&insert).expect("insert");
+    let tracks = session.project().tracks.len();
+    for seed in [RackSeed::of(0, 0, &[1, 1]), RackSeed::of(tracks, 0, &[1])] {
+        seed.place(&mut session).expect("rack");
+    }
+    App::with_recovery(session, &work.dir.join("recovery"), |_| {}).with_library(Ok(work.home()))
+}
+
+/// ラックごと、チェーンごとの、中のデバイスの番号 (1 始まり)。ID が同じことも見る。
+fn members(racks: &[aoto_core::Rack], devices: &[aoto_core::Device]) -> Vec<Vec<usize>> {
+    let place = |id| devices.iter().position(|own| own.id == id).expect("there") + 1;
+    let chains = racks.iter().flat_map(|rack| &rack.chains);
+    chains
+        .map(|own| own.devices.iter().map(|id| place(*id)).collect())
+        .collect()
+}
+
+fn load_into(name: &str, track: impl Into<HostRef>, position: Option<usize>, at: &str) -> Request {
+    let mut request = load_at(name, track, position, None);
+    let Request::PresetLoad { chain, .. } = &mut request else {
+        panic!("a load")
+    };
+    *chain = Some(at.parse().expect("a chain"));
+    request
+}
+
+/// ラックの中のデバイスも置き換えられる: 同じチェーンの同じ場所に入り、ラックは残り、Undo 1 回で戻る。ラックにただ 1 つのものでも。
+#[test]
+fn a_device_in_a_rack_gives_its_place_to_a_preset() {
+    let work = Workspace::new("racks-replace");
+    let mut app = with_racks(&work);
+    let app = &mut app;
+    let before = project(app);
+    for (host, device) in [
+        (HostRef::from(1), 2),
+        (HostRef::from(1), 3),
+        (HostRef::Master, 1),
+    ] {
+        run(app, &load_at("factory:Wide Room", host, None, Some(device)));
+        let now = project(app);
+        let (was, own) = match host {
+            HostRef::Master => (
+                (&before.master.devices, &before.master.racks),
+                (&now.master.devices, &now.master.racks),
+            ),
+            HostRef::Track(_) => (
+                (&before.tracks[0].devices, &before.tracks[0].racks),
+                (&now.tracks[0].devices, &now.tracks[0].racks),
+            ),
+        };
+        assert_eq!(
+            members(own.1, own.0),
+            members(was.1, was.0),
+            "{host:?} {device}"
+        );
+        assert_eq!(own.1[0].id, was.1[0].id);
+        assert_eq!(own.0.len(), was.0.len());
+        assert_eq!(own.0[device - 1].kind(), DeviceKind::Reverb);
+        assert_ne!(own.0[device - 1].id, was.0[device - 1].id);
+        edit(app, Command::Undo);
+        assert_eq!(project(app), before);
+    }
+}
+
+#[test]
+fn a_device_preset_goes_straight_into_a_chain() {
+    let work = Workspace::new("racks-into");
+    let mut app = with_racks(&work);
+    let app = &mut app;
+    let lanes = |app: &App| {
+        let track = &project(app).tracks[0];
+        members(&track.racks, &track.devices)
+    };
+    // 位置を省けば、そのチェーンの末尾。
+    run(app, &load_into("factory:Wide Room", 1, None, "1.1"));
+    assert_eq!(lanes(app), [vec![2, 3], vec![4]]);
+    run(app, &load_into("factory:Wide Room", 1, Some(4), "1.2"));
+    assert_eq!(lanes(app), [vec![2, 3], vec![4, 5]]);
+    run(app, &load_into("factory:Wide Room", 1, Some(2), "none"));
+    assert_eq!(lanes(app), [vec![3, 4], vec![5, 6]]);
+    let beyond = misfit(app, &load_into("factory:Wide Room", 1, Some(2), "1.2"));
+    assert!(
+        beyond.to_string().contains("use a position from 5 to 7"),
+        "{beyond}"
+    );
+    let mut both = load_into("factory:Wide Room", 1, None, "1.1");
+    if let Request::PresetLoad { replaces, .. } = &mut both {
+        *replaces = Some(3.into());
+    }
+    assert_eq!(misfit(app, &both), Misfit::TwoPlaces);
+    run(app, &save("whole", 2, None));
+    assert_eq!(
+        misfit(app, &load_into("whole", 2, None, "none")),
+        Misfit::WholeChain
+    );
+    // 音源は挿すものではないので、行き先も選べない。
+    run(app, &save("sound", 2, Some(1)));
+    assert_eq!(
+        misfit(app, &load_into("sound", 2, None, "none")),
+        Misfit::InstrumentIsFixed
+    );
+    let before = app.document().clone();
+    let gone = app.execute(&load_into("factory:Wide Room", 1, None, "1.3"));
+    assert!(matches!(
+        gone,
+        Err(Error::Command(CommandError::NoSuchRackChain { .. }))
+    ));
+    assert_eq!(app.document(), &before);
 }
 
 /// 並べた答えが言う、`host` に当てられない理由。`replaces` は、置き換えるデバイスの部分。
@@ -609,6 +725,7 @@ fn the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load() {
                 track,
                 position,
                 kind,
+                chain: None,
             },
         );
     }
@@ -942,6 +1059,84 @@ fn a_load_at_a_position_stops_when_the_devices_moved() {
     let error = app.execute(finished).expect_err("stopped");
     assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Cancelled);
     assert_eq!(project(&app), before);
+}
+
+/// デバイスの並びが同じでも、ラックが変わったら、挿す先は違う。音量やミュートは、挿す先に関わらない。
+#[test]
+fn a_load_stops_when_the_racks_changed_but_not_for_a_gain() {
+    let work = Workspace::new("regrouped");
+    let track = HostRef::from(1);
+    let group = Command::RackGroup {
+        track,
+        first: 2.into(),
+        last: 3.into(),
+    };
+    let ungroup = Command::RackUngroup {
+        track,
+        rack: 1.into(),
+    };
+    let gain = Command::RackChainSetGain {
+        track,
+        rack: 1.into(),
+        chain: 1.into(),
+        gain_db: -6.0,
+    };
+    for (grouped, meanwhile, lands) in [
+        (false, &group, false),
+        (true, &ungroup, false),
+        (true, &gain, true),
+    ] {
+        let (mut app, works) = work.working();
+        if grouped {
+            edit(&mut app, group.clone());
+        }
+        run(&mut app, &load_at("factory:Wide Room", 1, Some(4), None));
+        let finished = works.recv().expect("work").run();
+        edit(&mut app, meanwhile.clone());
+        let before = app.document().clone();
+        let done = app.execute(finished);
+        assert_eq!(done.is_ok(), lands, "{meanwhile:?}");
+        if !lands {
+            assert_eq!(
+                aoto_app::refusal(&done.expect_err("stopped")).kind,
+                FailureKind::Cancelled
+            );
+            assert_eq!(app.document(), &before);
+        }
+    }
+}
+
+/// デバイスが上限まであるとき、入れ替えはできる。ラックにただ 1 つのものだけは、1 つ空けるまで断る。
+#[test]
+fn a_full_chain_refuses_only_the_lone_device_of_a_rack() {
+    let work = Workspace::new("racks-full");
+    let mut app = with_racks(&work);
+    let app = &mut app;
+    // マスターには音源がないので、上限は 1 つ少ない。
+    while project(app).master.devices.len() < aoto_core::MAX_DEVICES_PER_TRACK - 1 {
+        let position = project(app).master.devices.len() + 1;
+        edit(
+            app,
+            Command::DeviceInsert {
+                track: HostRef::Master,
+                position,
+                kind: DeviceKind::Gain,
+                chain: None,
+            },
+        );
+    }
+    let onto = |device| load_at("factory:Wide Room", HostRef::Master, None, Some(device));
+    run(app, &onto(2));
+    let full = Misfit::Refused(ChainError::Full.into());
+    assert_eq!(misfit(app, &onto(1)), full);
+    edit(
+        app,
+        Command::DeviceRemove {
+            track: HostRef::Master,
+            device: 2.into(),
+        },
+    );
+    run(app, &onto(1));
 }
 
 /// ライブラリの仕事は、文書が替わっても続く。やめるのが間に合わなかったら、済んだと答える。

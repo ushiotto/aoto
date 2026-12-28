@@ -65,7 +65,7 @@ pub use follow::{
 pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES};
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
-    AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
+    AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
     InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
     RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef, TrackId,
     TrackRef, MAX_COUNTER,
@@ -97,8 +97,8 @@ pub use project::{
     MAX_TRACKS, MIN_BPM,
 };
 pub use racks::{
-    check_racks, rack_with, Rack, RackChain, RackError, MAX_CHAINS_PER_RACK, MAX_CHAIN_NAME_BYTES,
-    MAX_RACKS_PER_HOST,
+    check_racks, rack_with, Rack, RackChain, RackError, Room, MAX_CHAINS_PER_RACK,
+    MAX_CHAIN_NAME_BYTES, MAX_RACKS_PER_HOST,
 };
 pub use routing::{
     Heard, RefusedAdd, RefusedKeys, RefusedRoutes, RefusedTargets, RoutingError, TrackRole,

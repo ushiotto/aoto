@@ -147,6 +147,7 @@ fn the_cut_of_the_blocks_changes_nothing() {
                 track: 1.into(),
                 kind: DeviceKind::Delay,
                 position: 1,
+                chain: None,
             },
         ],
     );
@@ -226,6 +227,7 @@ fn the_strip_and_the_chain_of_the_track_apply() {
             track: 1.into(),
             kind: DeviceKind::Eq,
             position: 1,
+            chain: None,
         },
         Command::DeviceSetParam {
             track: 1.into(),

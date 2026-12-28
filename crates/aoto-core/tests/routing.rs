@@ -208,6 +208,7 @@ fn returns_and_groups_have_a_strip_and_effects_but_no_clips_and_no_instrument() 
             track: bus.into(),
             position,
             kind,
+            chain: None,
         };
         refused(&mut s, &insert(1, DeviceKind::Instrument));
         refused(&mut s, &insert(2, DeviceKind::Gain));
@@ -227,6 +228,7 @@ fn returns_and_groups_have_a_strip_and_effects_but_no_clips_and_no_instrument() 
                 track: bus.into(),
                 device: 1.into(),
                 position: 2,
+                chain: None,
             },
             Command::DeviceRemove {
                 track: bus.into(),
@@ -784,6 +786,7 @@ fn compress(track: usize, position: usize) -> Command {
         track: track.into(),
         position,
         kind: DeviceKind::Compressor,
+        chain: None,
     }
 }
 
@@ -855,6 +858,7 @@ fn only_a_compressor_has_a_key() {
         track: 1.into(),
         position: 3,
         kind: DeviceKind::Limiter,
+        chain: None,
     })
     .expect("a limiter");
     for (device, kind) in [(1, DeviceKind::Instrument), (3, DeviceKind::Limiter)] {

@@ -134,6 +134,7 @@ fn a_device_that_many_placements_move_goes_and_comes_back_quickly() {
             track: 1.into(),
             position: 2,
             kind: DeviceKind::Eq,
+            chain: None,
         }],
     );
     let eq = session.project().tracks[0].devices[1];
@@ -192,6 +193,7 @@ fn the_largest_step_can_be_saved_and_taken_back() {
         track: 1.into(),
         position: 2,
         kind,
+        chain: None,
     };
     // ID も小数も、いちばん桁の多いところから。
     let mut file = json_of(&session);
