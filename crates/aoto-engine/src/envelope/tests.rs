@@ -16,6 +16,7 @@ use aoto_core::{
 use proptest::prelude::*;
 
 use super::{ClipLanes, TrackLanes};
+use crate::chain::{LayoutPlan, Layouts};
 use crate::plan::RenderPlan;
 use crate::Engine;
 
@@ -606,6 +607,14 @@ fn commands(deed: &Deed) -> Vec<Command> {
 fn plan(session: &Session) -> RenderPlan {
     let (project, runtime) = (session.project(), session.runtime());
     RenderPlan::new(Generation::FIRST, project, runtime, SR)
+}
+
+/// [`plan`] と同じだが、トラック 1 のエフェクトに、並列のところ `layout` がある。
+fn racked(session: &Session, layout: &LayoutPlan) -> RenderPlan {
+    let (project, runtime) = (session.project(), session.runtime());
+    let mut layouts = Layouts::of(project);
+    layouts.tracks[0] = layout.clone();
+    RenderPlan::laid_out(project, runtime, &layouts, SR)
 }
 
 /// いまのフレームで鳴っているクリップの位置。
