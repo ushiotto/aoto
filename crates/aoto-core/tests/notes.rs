@@ -468,8 +468,11 @@ fn beats(ticks: u64) -> f64 {
     ticks as f64 / TICKS_PER_BEAT as f64
 }
 
+/// 格子 (拍での分数つき)、クリップの長さ (tick)、ノートの始まりと長さ (tick)。
+type OnTicks = ((QuantizeGrid, u64, u64), u64, Vec<(u64, u64)>);
+
 /// 刻みに対していろいろな長さのクリップ (刻みより短いもの、刻みで割り切れないものを含む) の、tick で書いたノート (始まり、長さ)。
-fn on_ticks() -> impl Strategy<Value = ((QuantizeGrid, u64, u64), u64, Vec<(u64, u64)>)> {
+fn on_ticks() -> impl Strategy<Value = OnTicks> {
     grid().prop_flat_map(|grid| {
         let step = TICKS_PER_BEAT * grid.1 / grid.2;
         let length = prop_oneof![
