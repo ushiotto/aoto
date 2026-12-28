@@ -121,7 +121,7 @@ export function lineWorld<Item extends object>({
     after: () => () => {},
     waiting: () => {},
   });
-  const editor = createEditor({ outbox, now: () => 0, changed: () => {} });
+  const editor = createEditor({ outbox, after: () => () => {}, now: () => 0, changed: () => {} });
   const aimed =
     (intent: Intent, aim: Aim): Intent =>
     (project) => {

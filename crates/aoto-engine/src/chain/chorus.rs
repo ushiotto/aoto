@@ -46,6 +46,8 @@
 //! いちばん古い読みどころまで溜まるのを待つあいだは元の音のまま出し、溜まってから [`SWITCH`] かけて声を入れる ([`Chorus::filled`])。
 //! 無音のあとの音では待たない: 履歴の 0 は、ほんとうに鳴っていなかった音で、待てば頭が 2 度 (元の音と声で) 鳴る。
 //! バイパスしているあいだは、無音でも溜まったと数えない。
+//! 並列の形が変わって、並びごとつなぐときに挿したものは、その並びが聞こえ始めてから数える: それまでは道の線が溜まる途中で、来る音の
+//! 時刻が飛ぶ ([`Chorus::miss_for`])。前からいるものは、溜まったまま続く。
 //!
 //! # 大きさ
 //!
@@ -139,6 +141,8 @@ pub(super) struct Chorus {
     center: f64,
     /// 声の読むところが、何フレーム前まで分かっているか (通した音か、無音)。`longest` で足り、そこから `fade` かけて声を入れる。
     filled: u32,
+    /// `filled` に数え始めるまでの、残りのフレーム数 ([`Chorus::miss_for`])。
+    unsure: u32,
     /// 分けた低音と、1 フレームで近づく割合、揺らさずに出す割合 (オフなら 0)。
     low: Frame,
     pole: f64,
@@ -171,6 +175,7 @@ impl Chorus {
             longest,
             center: CENTER_MS * hz / 1000.0,
             filled: u32::MAX,
+            unsure: 0,
             low: [0.0; 2],
             pole: 0.0,
             kept: 0.0,
@@ -223,9 +228,14 @@ impl Chorus {
         self.filled = 0;
     }
 
+    /// これから `frames` フレームのあいだに通る音も、まだ、続いて出る音ではない: 溜まったと数えない。
+    pub(super) const fn miss_for(&mut self, frames: u32) {
+        (self.filled, self.unsure) = (0, frames);
+    }
+
     /// ここまでは無音だった: 履歴の 0 は、足りない音ではない。
     pub(super) const fn follow_silence(&mut self) {
-        self.filled = u32::MAX;
+        (self.filled, self.unsure) = (u32::MAX, 0);
     }
 
     /// `old` の続きになる。
@@ -235,6 +245,7 @@ impl Chorus {
             longest: _,
             center: _,
             filled,
+            unsure,
             low,
             pole,
             kept,
@@ -252,6 +263,7 @@ impl Chorus {
         (*depth, *offset, *mix) = (old.depth, old.offset, old.mix);
         (*filled, *low, *pole, *kept) = (old.filled, old.low, old.pole, old.kept);
         *weights = old.weights;
+        *unsure = old.unsure;
     }
 
     pub(super) fn fork(&mut self) {
@@ -261,6 +273,11 @@ impl Chorus {
     /// [`History::join`]。
     pub(super) fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
         self.history.join(&twin.history, wait, frames);
+    }
+
+    /// [`History::hold`]。
+    pub(super) fn hold(&mut self, frames: u32) {
+        self.history.hold(frames);
     }
 
     pub(super) const fn gliding(&self) -> bool {
@@ -286,7 +303,9 @@ impl Chorus {
             .phase
             .wrapping_add(self.step.wrapping_mul(frames as u64));
         let frames = u32::try_from(frames).unwrap_or(u32::MAX);
-        self.filled = self.filled.saturating_add(frames);
+        let unsure = self.unsure.min(frames);
+        self.unsure -= unsure;
+        self.filled = self.filled.saturating_add(frames - unsure);
     }
 
     /// 声の入っている割合。

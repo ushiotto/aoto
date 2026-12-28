@@ -505,12 +505,59 @@ class Unoptimised(unittest.TestCase):
         config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
         watch, rest = re.findall(r"default-filter = '''\n(.*?)\n'''", config, re.S)
         self.assertEqual(rest, f"not (\n{watch}\n)", "profile.fast は、profile.watch の残り全部にしてください。")
-        found = set()
-        for path in ROOT.glob("crates/**/*.rs"):
-            if "#[global_allocator]" in path.read_text(encoding="utf-8"):
-                crate, *_, binary = path.relative_to(ROOT / "crates").parts
-                found.add(f"binary_id({crate}::{binary.removesuffix('.rs')})")
-        self.assertEqual(set(re.findall(r"binary_id\(.*?\)", watch)), found, f"profile.watch と合いません。{self.WHY}")
+        self.assertIn(self.UNIT, watch, f"profile.watch に {self.UNIT} が要ります (見張る単体テスト)。{self.WHY}")
+        binaries, problems = self.watching(ROOT / "crates")
+        self.assertFalse(problems, "\n" + "\n".join(problems))
+        self.assertEqual(set(re.findall(r"binary_id\(.*?\)", watch)), binaries, f"profile.watch と合いません。{self.WHY}")
+
+    # 見張る単体テストは、モジュールの名前で選ぶ。
+    UNIT = "test(/(^|::)no_alloc::/)"
+
+    def watching(self, crates):
+        """見張るテストのバイナリ (`tests/`) と、置き場所か見張り役を直すべきファイル。"""
+        allocator, problems, used, armed = "#[global_allocator]", [], {}, set()
+        for path in sorted(crates.glob("**/*.rs")):
+            text, (crate, *inner) = path.read_text(encoding="utf-8"), path.relative_to(crates).parts
+            if allocator not in text and not re.search(r"\bassert_no_alloc::|\bGlobalAlloc\b", text):
+                continue
+            unit = inner[0] == "src"
+            binary = f"{crate}/src" if unit else f"binary_id({crate}::{inner[1].removesuffix('.rs')})"
+            used.setdefault(binary, f"crates/{path.relative_to(crates)}")
+            if allocator in text:
+                armed.add(binary)
+            if unit and "no_alloc" not in path.with_suffix("").parts:
+                problems.append(
+                    f"crates/{path.relative_to(crates)} は確保を見張っています。見張るテストを子のモジュール"
+                    f" {path.with_suffix('').name}/no_alloc.rs に移し、`mod no_alloc;` を書いてください"
+                    f" (.config/nextest.toml は変えなくてよい)。{self.WHY}"
+                )
+        for binary in sorted(used.keys() - armed):
+            problems.append(
+                f"{used[binary]} の assert_no_alloc は、何も見張っていません。{binary} に"
+                f" `{allocator} static ALLOCATOR: AllocDisabler = AllocDisabler;` を 1 つ置いてください。"
+            )
+        return {binary for binary in armed if not binary.endswith("/src")}, problems
+
+    def test_a_watching_test_is_found_wherever_it_is(self):
+        guard, use = "#[global_allocator]\nstatic A: AllocDisabler = AllocDisabler;\n", "use assert_no_alloc::assert_no_alloc;\n"
+        for files, binaries, problems in [
+            ({"x/tests/a.rs": guard + use, "x/tests/b.rs": "// assert_no_alloc\n"}, {"binary_id(x::a)"}, []),
+            ({"x/tests/a.rs": use}, set(), ["何も見張っていません"]),
+            ({"x/tests/a/main.rs": guard, "x/tests/a/b.rs": use}, {"binary_id(x::a)"}, []),
+            ({"x/src/no_alloc.rs": guard, "x/src/a/no_alloc.rs": use, "x/src/no_alloc/b.rs": use}, set(), []),
+            ({"x/src/a/no_alloc.rs": use}, set(), ["何も見張っていません"]),
+            ({"x/src/no_alloc.rs": guard, "x/src/a_tests.rs": use}, set(), ["a_tests/no_alloc.rs に移し"]),
+            ({"x/src/a.rs": "unsafe impl GlobalAlloc for A {}\n" + guard}, set(), ["a/no_alloc.rs に移し"]),
+            ({"x/src/no_alloc.rs": guard, "y/src/no_alloc.rs": use}, set(), ["y/src に"]),
+        ]:
+            with self.subTest(files), tempfile.TemporaryDirectory() as directory:
+                for name, text in files.items():
+                    Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
+                    Path(directory, name).write_text(text, encoding="utf-8")
+                found = self.watching(Path(directory))
+                self.assertEqual((found[0], len(found[1])), (binaries, len(problems)), found[1])
+                for message, part in zip(found[1], problems):
+                    self.assertIn(part, message)
 
     def test_no_setting_optimises_the_checked_build(self):
         manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")

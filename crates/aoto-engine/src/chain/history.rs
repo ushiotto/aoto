@@ -232,7 +232,8 @@ struct Joint {
     lane: usize,
     /// 次に読む、枝の行。
     row: usize,
-    /// つなぎ始めるまでと、つなぎ終えるまでの、残りのフレーム数。[`super::Layer`] と同じに進む。
+    /// つなぎ始めるまでと、つなぎ終えるまでの、残りのフレーム数。[`super::Layer`] と同じに進み、同じに待たされる
+    /// ([`History::hold`])。
     wait: u32,
     left: u32,
     frames: u32,
@@ -334,6 +335,13 @@ impl<const W: usize> History<W> {
             left: frames,
             frames,
         });
+    }
+
+    /// つなぎ始めるのを、少なくともこの `frames` フレームのあいだは待つ。
+    pub(super) fn hold(&mut self, frames: u32) {
+        if let Some(joint) = &mut self.joint {
+            joint.wait = joint.wait.max(frames);
+        }
     }
 
     /// 並べ替えの前と後の並びが、同じフレームの行を突き合わせている: 無音でも、1 フレームに 1 行書く。

@@ -4,18 +4,30 @@ import type { Request, View } from "../types";
 import { commandsOf, isFromNow, told, withinOf, type Action, type Ends, type SentCommand } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
-import { commandsNow, EMPTY_HAND, step, withHand, type Hand, type HandEvent, type Send, type TurnEvent } from "./hand";
+import {
+  commandsNow,
+  EMPTY_HAND,
+  step,
+  touchedBy,
+  withHand,
+  type Hand,
+  type HandEvent,
+  type Send,
+  type TurnEvent,
+} from "./hand";
 import { settingIn, settled, type KnobAction } from "./knobAction";
 import type { Built, Delivery, Outbox } from "./outbox";
 import { checkedRequest } from "./premise";
 import { believedOf } from "./request";
-import { createTouches, isOwnLine, tellAll, touchedOnce } from "./touch";
+import { createTouches, isOwnLine, touchedOnce } from "./touch";
 
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
 type Show = (delivery: Delivery) => void;
 
 interface Wiring {
   outbox: Pick<Outbox, "send" | "replace">;
+  /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
+  after: Parameters<typeof createTouches>[0];
   /** いまの時刻 (ミリ秒)。 */
   now: () => number;
   /** つまみの値の状態が変わった。 */
@@ -97,16 +109,17 @@ const answeredTo =
     told(endsOf(action), delivery);
   };
 
-export function createEditor({ outbox, now, changed }: Wiring): Editor {
+export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
   let hand = EMPTY_HAND;
   let gesture: Gesture | null = null;
-  const touches = createTouches();
+  const touches = createTouches(after);
   /** 最後につまみを動かしたときの、画面と、結果の見せ先。 */
   let last: { view: View; show: Show } | null = null;
 
   const apply = (event: HandEvent): Send | null => {
     const { hand: next, send } = step(hand, event);
     if (next !== hand) changed((hand = next));
+    touches.seen(hand.seen, event.kind === "press" && hand.drag !== null ? touchedBy(hand.drag) : []);
     return send;
   };
 
@@ -120,7 +133,7 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
     const { edit, commands, grip } = send;
     gesture = grippedGesture(gesture, commands, believedOf(view), now(), grip, placeEdge(edit.values[0]?.param));
     const key = gesture?.key ?? "";
-    touches.moved(key, grip, now(), commands);
+    touches.moved(key, now(), send);
     last = { view, show };
     const build = (base: View) => {
       const latest = commandsNow(hand, edit, base.project);
@@ -135,10 +148,9 @@ export function createEditor({ outbox, now, changed }: Wiring): Editor {
 
   /** 手が、掴んでいたものを放していたら (放した・取り上げられた・消えた)、エンベロープを書く側に伝える。 */
   const tellLetGo = () => {
-    const from = last;
-    if (from === null) return;
-    const ended = touches.released(hand.drag?.grip, now());
-    tellAll(ended, (build) => operate(hand.seen ?? from.view, build, from.show), touches.reached);
+    if (last === null) return;
+    const { view, show } = last;
+    touches.released(hand.drag?.grip, now(), (build) => operate(hand.seen ?? view, build, show));
   };
 
   const hear = (event: HandEvent) => {

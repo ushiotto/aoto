@@ -5,7 +5,10 @@
 use aoto_core::{Command, DeviceKind, Generation, MixParam, Monitor, ParamId, Session};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
-use assert_no_alloc::assert_no_alloc;
+use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 const RATE: u32 = 48_000;
 /// 門が開ききるまで。

@@ -43,6 +43,8 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 CI の `test` は、Rust のテストを組に分けて、別々のマシンで並べて動かす (`scripts/check.sh test:1/4` など)。
 
+- 確保を見張る単体テスト (`crates/*/src`) は、`no_alloc` という名前のモジュールに置く (`mod no_alloc;` の 1 行)。名前で選ぶので、
+  一覧は変えない。ほかの場所に書くと、`check.sh ci` が、書き方を言って落ちる。
 - 1 組めは、確保を見張るテスト (`.config/nextest.toml` の `profile.watch`) と文書のテスト。最適化は使わない `Box` の確保を
   消すので (#247)、どの動かし方でも最適化しない。残りの組が、ほかの全部を、音の計算をするクレートだけ
   最適化して (`Cargo.toml` の `profile.shard`) 動かす。
