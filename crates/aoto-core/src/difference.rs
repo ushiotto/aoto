@@ -1,0 +1,1250 @@
+//! まとめて実行した段を、前の状態と後の状態の違いにする。
+//!
+//! 変更を並べたままにすると、途中だけにあったものが中身ごと残り、小さな曲でもファイルに入らなくなる (#260)。そこで、段が**同じものに 2 度
+//! 触った**ときだけ ([`tangled`])、前から後へ 1 度で行く変更の並びを作り直す ([`joined`])。2 度触らない段は、並べたままでも、前と後にある
+//! ものの数と中身より大きくならない。
+//!
+//! # 道順
+//!
+//! [`Walk`] は、前の状態の写しを、変更を 1 つずつ当てながら後の状態へ進める。変更は当てるたびに検査されるので、順番には決まりがある:
+//!
+//! 1. **下り**: なくなるもの・置き直すものを、使う側から外す (名指し、クリップ、割り当て、線と LFO、行き先、デバイス、トラック、シーン、アセット)。
+//! 2. **上り**: 現れるもの・変わるものを、使われる側から入れる (下りの逆)。
+//!
+//! 下りの途中は前の状態の一部、上りの途中は後の状態の一部なので、行き先の輪や数の上限に、途中だけで当たることはない。動かないクリップの中身は、
+//! ノートと線を 1 つずつ直す。丸ごと入れ替えるほうが小さければ、外して置き直す。
+//!
+//! 着いた先が後の状態とビットまで同じで、逆にたどれば前の状態に戻るときだけ、その並びを使う。
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use crate::command::CommandError;
+use crate::devices::{Device, DeviceSettings};
+use crate::envelope::Automated;
+use crate::history::{apply_all, broken, Change, Direction, Places};
+use crate::ids::{AssetId, ClipId, DeviceId, Host, LfoId, MappingId, NoteId, SceneId, TrackId};
+use crate::launch::ClipLaunchSettings;
+use crate::lfo::Lfo;
+use crate::mixer::{Master, MixParam, Strip, Switch};
+use crate::project::{Clip, ClipContent, Note, Project, SameBits, Track};
+use crate::racks::Rack;
+use crate::song::{ClipAt, Placement};
+use crate::time::Beats;
+
+/// 変更が触るもの 1 つ。位置で指すものは、トラックもシーンも末尾にしか足されないので、段の中では同じものを指し続ける
+/// (消える段は、いつも作り直す)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Thing {
+    Tempo,
+    Transport,
+    Launch,
+    MasterVolume,
+    Track(TrackId),
+    Name(usize),
+    Order(Host<usize>),
+    Device(DeviceId),
+    Bypass(DeviceId),
+    Param(DeviceId, ParamName),
+    Sample(DeviceId),
+    Key(DeviceId),
+    Racks(Host<TrackId>),
+    Output(TrackId),
+    Send(TrackId, TrackId),
+    Strip(TrackId, MixParam),
+    Switch(TrackId, Switch),
+    Monitor(TrackId),
+    Scene(SceneId),
+    Asset(AssetId),
+    Mapping(MappingId),
+    Lfo(LfoId),
+    Clip(ClipId),
+    Slot(usize, usize),
+    Length(usize, ClipAt),
+    Audio(usize, ClipAt),
+    ClipLaunch(usize, usize),
+    Line(ClipId, Automated),
+    Note(NoteId),
+}
+
+type ParamName = crate::parameters::ParamId;
+
+/// `at` にあるクリップ。
+const fn place(track: usize, at: ClipAt) -> Thing {
+    match at {
+        ClipAt::Scene(scene) => Thing::Slot(track, scene),
+        ClipAt::Clip(clip) => Thing::Clip(clip),
+    }
+}
+
+/// `change` が触るものと、中身を直されるクリップ。クリップを丸ごと入れ替える変更は、[`whole`] が答える。
+fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
+    let own = match change {
+        Change::Tempo { .. } => Thing::Tempo,
+        Change::Transport { .. } => Thing::Transport,
+        Change::Launch { .. } => Thing::Launch,
+        Change::MasterVolume { .. } => Thing::MasterVolume,
+        Change::TrackAdded { value, .. } | Change::TrackRemoved { value, .. } => {
+            Thing::Track(value.id)
+        }
+        Change::TrackName { track, .. } => Thing::Name(*track),
+        Change::DeviceMoved { track, .. } => Thing::Order(*track),
+        Change::DeviceAdded { value, .. } | Change::DeviceRemoved { value, .. } => {
+            Thing::Device(value.id)
+        }
+        Change::DeviceBypass { device_id, .. } => Thing::Bypass(*device_id),
+        Change::Param {
+            device_id, param, ..
+        } => Thing::Param(*device_id, *param),
+        Change::Sample { device_id, .. } => Thing::Sample(*device_id),
+        Change::Key { device_id, .. } => Thing::Key(*device_id),
+        Change::Racks { track_id, .. } => Thing::Racks(*track_id),
+        Change::Output { track_id, .. } => Thing::Output(*track_id),
+        Change::Send { track_id, to, .. } => Thing::Send(*track_id, *to),
+        Change::StripValue {
+            track_id, param, ..
+        } => Thing::Strip(*track_id, *param),
+        Change::StripSwitch {
+            track_id, switch, ..
+        } => Thing::Switch(*track_id, *switch),
+        Change::StripMonitor { track_id, .. } => Thing::Monitor(*track_id),
+        Change::SceneAdded { value, .. } | Change::SceneRemoved { value, .. } => {
+            Thing::Scene(value.id)
+        }
+        Change::AssetAdded { value, .. } | Change::AssetRemoved { value, .. } => {
+            Thing::Asset(value.id)
+        }
+        Change::AssetReplaced { asset_id, .. } => Thing::Asset(*asset_id),
+        Change::MappingAdded { value, .. } | Change::MappingRemoved { value, .. } => {
+            Thing::Mapping(value.id)
+        }
+        Change::MappingChanged { before, .. } => Thing::Mapping(before.id),
+        Change::Lfo { before, after, .. } => {
+            return (
+                before
+                    .as_ref()
+                    .or(after.as_ref())
+                    .map(|own| Thing::Lfo(own.id)),
+                None,
+            );
+        }
+        Change::Slot { .. } | Change::Song { .. } => return (None, None),
+        Change::ClipLength { track, at, .. } => {
+            return (Some(Thing::Length(*track, *at)), Some(place(*track, *at)));
+        }
+        Change::ClipAudio { track, at, .. } => {
+            return (Some(Thing::Audio(*track, *at)), Some(place(*track, *at)));
+        }
+        Change::ClipLaunch { track, scene, .. } => {
+            let clip = Thing::Slot(*track, *scene);
+            return (Some(Thing::ClipLaunch(*track, *scene)), Some(clip));
+        }
+        Change::Envelope {
+            clip_id, target, ..
+        } => {
+            let line = Thing::Line(*clip_id, *target);
+            return (Some(line), Some(Thing::Clip(*clip_id)));
+        }
+        Change::NoteAdded {
+            track, at, value, ..
+        }
+        | Change::NoteRemoved {
+            track, at, value, ..
+        } => return (Some(Thing::Note(value.id)), Some(place(*track, *at))),
+        Change::Note {
+            track, at, before, ..
+        } => return (Some(Thing::Note(before.id)), Some(place(*track, *at))),
+    };
+    (Some(own), None)
+}
+
+/// `change` が丸ごと入れ替えるクリップと、その場所。
+fn whole(change: &Change) -> BTreeSet<WholeClip> {
+    match change {
+        Change::Slot {
+            track,
+            scene,
+            before,
+            after,
+        } => {
+            let clips = [before, after].into_iter().flatten();
+            let clips = clips.map(|own| WholeClip::Clip(own.id));
+            clips.chain([WholeClip::Slot(*track, *scene)]).collect()
+        }
+        Change::Song { removed, added, .. } => {
+            let all = removed.iter().chain(added);
+            all.map(|own| WholeClip::Clip(own.clip.id)).collect()
+        }
+        _ => BTreeSet::new(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WholeClip {
+    Clip(ClipId),
+    Slot(usize, usize),
+}
+
+impl From<WholeClip> for Thing {
+    fn from(own: WholeClip) -> Self {
+        match own {
+            WholeClip::Clip(clip) => Self::Clip(clip),
+            WholeClip::Slot(track, scene) => Self::Slot(track, scene),
+        }
+    }
+}
+
+/// `changes` が、同じものに 2 度触るか、触ったあとのクリップを丸ごと入れ替えるか、トラックかシーンを消すか。どれでもなければ、並べたままで
+/// 大きさは前と後の中身で決まる: 途中だけにあったものは、現れるときと消えるときの 2 度、触られている。
+pub(crate) fn tangled(changes: &[Change]) -> bool {
+    let mut seen = HashSet::with_capacity(changes.len());
+    let mut clips = HashSet::new();
+    changes.iter().any(|change| {
+        if matches!(
+            change,
+            Change::TrackRemoved { .. } | Change::SceneRemoved { .. }
+        ) {
+            return true;
+        }
+        let (own, inside) = touched(change);
+        clips.extend(inside);
+        let again = own.is_some_and(|own| !seen.insert(own));
+        // `any` で終わらせない: 残りも入れる。
+        let mut again_whole = false;
+        for clip in whole(change) {
+            again_whole |= !clips.insert(clip.into());
+        }
+        again || again_whole
+    })
+}
+
+/// `project` に当て終えた `changes` を、同じ働きの、前と後の違いだけの並びにしたもの。作れなければ `None`: 起きないはずのことで、呼ぶ側は、
+/// もとの並びを使い (大きいが正しい)、数える ([`crate::Session::unjoined_steps`])。
+pub(crate) fn joined(changes: &[Change], project: &Project) -> Option<Vec<Change>> {
+    let mut before = project.clone();
+    apply_all(changes, &mut before, Direction::Back).ok()?;
+    let mut walk = Walk {
+        stays: staying(&before, project),
+        later: places(project).map(|(clip, _)| clip.id).collect(),
+        state: before.clone(),
+        before: &before,
+        after: project,
+        places: Places::default(),
+        changes: Vec::new(),
+    };
+    walk.down().and_then(|()| walk.up()).ok()?;
+    let Walk {
+        mut state, changes, ..
+    } = walk;
+    if state != *project {
+        return None;
+    }
+    apply_all(&changes, &mut state, Direction::Back).ok()?;
+    (state == before).then_some(changes)
+}
+
+/// 実行の途中の段。
+#[derive(Debug)]
+pub(crate) struct Pending {
+    changes: Vec<Change>,
+    /// クリップに触ったトラックと、線を書いたクリップ ([`near`])。
+    tracks: BTreeSet<TrackId>,
+    lines: BTreeSet<ClipId>,
+    /// 違いにできず、並べたまま残した回数。
+    unjoined: u64,
+}
+
+/// `project` の、`tracks` と、`lines` のどれかがいるトラックのほかは、クリップを空にした写し。
+///
+/// 仕事を、文書の大きさではなく、触ったところの大きさで決めるため。触ったトラックを数え落としていれば、変更を取り消すところで合わず、
+/// 違いにはしない。
+fn near(project: &Project, tracks: &BTreeSet<TrackId>, lines: &BTreeSet<ClipId>) -> Project {
+    let drawn =
+        |own: &Track| !lines.is_empty() && own.every_clip().any(|own| lines.contains(&own.id));
+    let own = project.tracks.iter().map(|own| {
+        if tracks.contains(&own.id) || drawn(own) {
+            return own.clone();
+        }
+        Track {
+            id: own.id,
+            name: own.name.clone(),
+            role: own.role,
+            output: own.output,
+            sends: own.sends.clone(),
+            devices: own.devices.clone(),
+            racks: own.racks.clone(),
+            strip: own.strip,
+            clips: vec![None; own.clips.len()],
+            lfos: own.lfos.clone(),
+            song: Vec::new(),
+        }
+    });
+    Project {
+        tempo: project.tempo,
+        transport: project.transport,
+        launch: project.launch,
+        master: project.master.clone(),
+        tracks: own.collect(),
+        scenes: project.scenes.clone(),
+        assets: project.assets.clone(),
+        mappings: project.mappings.clone(),
+    }
+}
+
+impl Pending {
+    pub(crate) const fn new() -> Self {
+        Self {
+            changes: Vec::new(),
+            tracks: BTreeSet::new(),
+            lines: BTreeSet::new(),
+            unjoined: 0,
+        }
+    }
+
+    /// これまでの変更。
+    pub(crate) fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    /// クリップに触る変更なら、そのトラックか、クリップを覚える。番号は、当て終えた `project` でのもの。
+    fn remember(&mut self, change: &Change, project: &Project) {
+        match change {
+            Change::Slot { track, .. }
+            | Change::ClipLength { track, .. }
+            | Change::ClipAudio { track, .. }
+            | Change::ClipLaunch { track, .. }
+            | Change::NoteAdded { track, .. }
+            | Change::NoteRemoved { track, .. }
+            | Change::Note { track, .. } => {
+                let own = track.checked_sub(1).and_then(|at| project.tracks.get(at));
+                self.tracks.extend(own.map(|own| own.id));
+            }
+            Change::Song { track_id, .. } => {
+                self.tracks.insert(*track_id);
+            }
+            Change::TrackAdded { value, .. } | Change::TrackRemoved { value, .. } => {
+                self.tracks.insert(value.id);
+            }
+            Change::Envelope { clip_id, .. } => {
+                self.lines.insert(*clip_id);
+            }
+            _ => {}
+        }
+    }
+
+    /// `project` に当て終えた、コマンド 1 つぶんの変更を足す。
+    pub(crate) fn add(&mut self, planned: Vec<Change>, project: &Project) {
+        for change in &planned {
+            self.remember(change, project);
+        }
+        self.changes.extend(planned);
+    }
+
+    fn join(&mut self, project: &Project) {
+        if !tangled(&self.changes) {
+            return;
+        }
+        let project = near(project, &self.tracks, &self.lines);
+        match joined(&self.changes, &project) {
+            Some(changes) => self.changes = changes,
+            None => self.unjoined += 1,
+        }
+    }
+
+    /// 履歴に残す変更と、違いにできなかった回数。`several` は、コマンドが 2 つ以上のとき: 1 つなら、もとの並びがそのまま違い。
+    pub(crate) fn close(mut self, project: &Project, several: bool) -> (Vec<Change>, u64) {
+        if several {
+            self.join(project);
+        }
+        (self.changes, self.unjoined)
+    }
+}
+
+/// クリップのいる場所。同じでなければ、動いた。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Spot {
+    Slot(TrackId, SceneId),
+    Song(TrackId, Beats, Beats, Beats, Option<ClipId>),
+}
+
+/// すべてのクリップと、いる場所。
+fn places(project: &Project) -> impl Iterator<Item = (&Clip, Spot)> {
+    project.tracks.iter().flat_map(|track| {
+        let slots = track.clips.iter().zip(&project.scenes);
+        let slots = slots.filter_map(|(clip, scene)| {
+            let clip = clip.as_ref()?;
+            Some((clip, Spot::Slot(track.id, scene.id)))
+        });
+        let song = track.song.iter().map(|own| {
+            let spot = Spot::Song(track.id, own.start, own.end, own.offset, own.stem);
+            (&own.clip, spot)
+        });
+        slots.chain(song)
+    })
+}
+
+/// 前にも後にも同じ場所にいて、中身を 1 つずつ直すほうが、丸ごと入れ替えるより大きくないクリップ。
+fn staying(before: &Project, after: &Project) -> BTreeSet<ClipId> {
+    let old: BTreeMap<ClipId, (&Clip, Spot)> = places(before)
+        .map(|(clip, spot)| (clip.id, (clip, spot)))
+        .collect();
+    let kept = places(after).filter(|(clip, spot)| {
+        let same_place = old.get(&clip.id).filter(|(_, was)| was == spot);
+        same_place.is_some_and(|(was, _)| was == clip || small_edit(was, clip))
+    });
+    kept.map(|(clip, _)| clip.id).collect()
+}
+
+fn small_edit(before: &Clip, after: &Clip) -> bool {
+    let Some(edits) = edits(before, after, (1, ClipAt::Scene(1))) else {
+        return false;
+    };
+    let lines = lines(before, after);
+    let bytes: usize = edits.iter().chain(&lines).map(Change::bytes).sum();
+    let whole = |before: Option<&Clip>, after: Option<&Clip>| {
+        let clip = |own: Option<&Clip>| own.cloned().map(Box::new);
+        let change = Change::Slot {
+            track: 1,
+            scene: 1,
+            before: clip(before),
+            after: clip(after),
+        };
+        change.bytes()
+    };
+    bytes <= whole(Some(before), None) + whole(None, Some(after))
+}
+
+/// 同じ場所のクリップの、線と起動の設定のほかを、`before` から `after` にする変更。丸ごと入れ替えるしかなければ `None`。
+fn edits(before: &Clip, after: &Clip, (track, at): (usize, ClipAt)) -> Option<Vec<Change>> {
+    // `..` を書かない: 項目を足すと、ここで違いの作り方を決めることになる。
+    let Clip {
+        id: _,
+        name,
+        length_beats,
+        launch: _,
+        content,
+        envelopes: _,
+    } = after;
+    if before.name != *name {
+        return None;
+    }
+    let mut changes = Vec::new();
+    let length = (!before.length_beats.same_bits(length_beats)).then_some(Change::ClipLength {
+        track,
+        at,
+        before: before.length_beats,
+        after: *length_beats,
+    });
+    let (old, new) = match (&before.content, content) {
+        (ClipContent::Notes(old), ClipContent::Notes(new)) => (old, new),
+        (ClipContent::Audio(old), ClipContent::Audio(new)) if old.asset == new.asset => {
+            changes.extend(length);
+            if old != new {
+                changes.push(Change::ClipAudio {
+                    track,
+                    at,
+                    before: Box::new(old.clone()),
+                    after: Box::new(new.clone()),
+                });
+            }
+            return Some(changes);
+        }
+        _ => return None,
+    };
+    let known: BTreeSet<NoteId> = old.iter().map(|own| own.id).collect();
+    let left: BTreeSet<NoteId> = new.iter().map(|own| own.id).collect();
+    let gone = (1..).zip(old.iter());
+    let gone: Vec<(usize, &Note)> = gone.filter(|(_, own)| !left.contains(&own.id)).collect();
+    // うしろから: 前のものの番号が、ずれない。
+    changes.extend(
+        gone.into_iter()
+            .rev()
+            .map(|(note, own)| Change::NoteRemoved {
+                track,
+                at,
+                note,
+                value: own.clone(),
+            }),
+    );
+    let kept = old.iter().filter(|own| left.contains(&own.id));
+    let same = new.iter().filter(|own| known.contains(&own.id));
+    let pairs: Vec<(&Note, &Note)> = kept.zip(same).collect();
+    if pairs.iter().any(|(old, new)| old.id != new.id) {
+        return None;
+    }
+    // 延ばすのはノートを動かす前、縮めるのは後。はみ出すノートのある途中を作らない。
+    let grows = *length_beats > before.length_beats;
+    changes.extend(length.clone().filter(|_| grows));
+    let moved = (1..).zip(pairs).filter(|(_, (old, new))| old != new);
+    changes.extend(moved.map(|(note, (old, new))| Change::Note {
+        track,
+        at,
+        note,
+        before: old.clone(),
+        after: new.clone(),
+    }));
+    changes.extend(length.filter(|_| !grows));
+    let born = (1..).zip(new.iter());
+    let born = born.filter(|(_, own)| !known.contains(&own.id));
+    changes.extend(born.map(|(note, own)| Change::NoteAdded {
+        track,
+        at,
+        note,
+        value: own.clone(),
+    }));
+    Some(changes)
+}
+
+/// `before` の線を `after` の線にする変更。消えるものが先。
+fn lines(before: &Clip, after: &Clip) -> Vec<Change> {
+    let gone = before.envelopes.iter();
+    let gone = gone.filter(|own| after.envelope(own.target).is_none());
+    let gone = gone.map(|own| (own.target, Some(own), None));
+    let new = after.envelopes.iter();
+    let new = new.map(|own| (own.target, before.envelope(own.target), Some(own)));
+    let changed = gone.chain(new).filter(|(_, old, new)| old != new);
+    changed
+        .map(|(target, old, new)| Change::Envelope {
+            clip_id: after.id,
+            target,
+            before: old.cloned(),
+            after: new.cloned(),
+        })
+        .collect()
+}
+
+type Step = Result<(), CommandError>;
+
+/// `list` の中の番号 (1 始まり)。
+fn number<T>(list: &[T], is: impl Fn(&T) -> bool) -> Result<usize, CommandError> {
+    let found = list.iter().position(is).map(|at| at + 1);
+    found.ok_or_else(|| broken("the walk lost its way"))
+}
+
+/// トラックが、消えずに残っていてほしいほかのトラック: 出力、センド、鍵の先。
+fn relies_on(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
+    let sends = track.sends.iter().map(|own| own.to);
+    let keys = track.devices.iter().filter_map(|own| own.settings.key());
+    track.output.into_iter().chain(sends).chain(keys)
+}
+
+/// チェーンの持ち主の、前と後。
+struct Rig<'a> {
+    host: Host<TrackId>,
+    before: &'a [Device],
+    after: &'a [Device],
+    racks: [&'a Vec<Rack>; 2],
+}
+
+/// 前の状態から後の状態への道 (モジュールの「道順」)。
+struct Walk<'a> {
+    before: &'a Project,
+    after: &'a Project,
+    /// 動かないクリップ ([`staying`])。
+    stays: BTreeSet<ClipId>,
+    /// 後の状態にあるクリップ。
+    later: BTreeSet<ClipId>,
+    state: Project,
+    places: Places,
+    changes: Vec<Change>,
+}
+
+impl<'a> Walk<'a> {
+    fn make(&mut self, change: Change) -> Step {
+        change.apply(&mut self.state, &mut self.places, Direction::Forward)?;
+        self.changes.push(change);
+        Ok(())
+    }
+
+    fn make_all(&mut self, changes: impl IntoIterator<Item = Change>) -> Step {
+        changes.into_iter().try_for_each(|own| self.make(own))
+    }
+
+    /// 前にも後にもいるトラック。
+    fn lasting(&self) -> Vec<(&'a Track, &'a Track)> {
+        let (before, after) = (self.before, self.after);
+        let tracks = before.tracks.iter();
+        let pairs = tracks.filter_map(|own| Some((own, after.track_of(own.id)?)));
+        pairs.collect()
+    }
+
+    /// 前にも後にもあるチェーン。
+    fn rigs(&self) -> Vec<Rig<'a>> {
+        let (old, new) = (&self.before.master, &self.after.master);
+        let master = Rig {
+            host: Host::Master,
+            before: &old.devices,
+            after: &new.devices,
+            racks: [&old.racks, &new.racks],
+        };
+        let tracks = self.lasting().into_iter().map(|(old, new)| Rig {
+            host: Host::Track(old.id),
+            before: &old.devices,
+            after: &new.devices,
+            racks: [&old.racks, &new.racks],
+        });
+        tracks.chain([master]).collect()
+    }
+
+    fn track_number(&self, id: TrackId) -> Result<usize, CommandError> {
+        number(&self.state.tracks, |own| own.id == id)
+    }
+
+    fn track(&self, id: TrackId) -> Result<&Track, CommandError> {
+        let found = self.state.track_of(id);
+        found.ok_or_else(|| broken("the walk lost its way"))
+    }
+
+    fn chain(&self, host: Host<TrackId>) -> Result<(Host<usize>, &[Device]), CommandError> {
+        Ok(match host {
+            Host::Master => (Host::Master, &self.state.master.devices),
+            Host::Track(id) => (
+                Host::Track(self.track_number(id)?),
+                &self.track(id)?.devices,
+            ),
+        })
+    }
+
+    /// いまの状態の、スロットのクリップすべて: トラックとシーンの番号と、トラックの ID。
+    fn slots(&self) -> Vec<(usize, usize, TrackId, Clip)> {
+        let tracks = (1..).zip(&self.state.tracks);
+        let slots = tracks.flat_map(|(number, track)| {
+            let slots = (1..).zip(&track.clips);
+            slots.filter_map(move |(scene, clip)| Some((number, scene, track.id, clip.clone()?)))
+        });
+        slots.collect()
+    }
+
+    /// 前の状態のトラック `track` の `clip` を、下りで外すか。消えるトラックと一緒に消えるものは、外さない。
+    fn leaves(&self, track: TrackId, clip: ClipId) -> bool {
+        let goes_with_its_track =
+            self.after.track_of(track).is_none() && !self.later.contains(&clip);
+        !self.stays.contains(&clip) && !goes_with_its_track
+    }
+
+    // ---- 下り ----
+
+    fn down(&mut self) -> Step {
+        self.lift_clips()?;
+        self.lift_mappings()?;
+        self.lift_lines()?;
+        self.unroute()?;
+        self.pull_devices()?;
+        self.drop_tracks()?;
+        for scene in &self.before.scenes {
+            if !self.after.scenes.iter().any(|own| own.id == scene.id) {
+                let scene_number = number(&self.state.scenes, |own| own.id == scene.id)?;
+                self.make(Change::SceneRemoved {
+                    scene: scene_number,
+                    value: scene.clone(),
+                })?;
+            }
+        }
+        for asset in &self.before.assets {
+            if !self.after.assets.iter().any(|own| own.id == asset.id) {
+                let asset_number = number(&self.state.assets, |own| own.id == asset.id)?;
+                self.make(Change::AssetRemoved {
+                    asset: asset_number,
+                    value: Box::new(asset.clone()),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn lift_clips(&mut self) -> Step {
+        let slots = self.slots();
+        let gone: BTreeSet<ClipId> = slots
+            .iter()
+            .filter(|(_, _, track, clip)| self.leaves(*track, clip.id))
+            .map(|(.., clip)| clip.id)
+            .collect();
+        for (track, scene, _, clip) in &slots {
+            let named = clip.launch.follow;
+            let after = ClipLaunchSettings {
+                follow: named.map(|own| own.renamed(|id| (!gone.contains(&id)).then_some(id))),
+                ..clip.launch
+            };
+            self.relaunch((*track, *scene), clip.launch, after)?;
+        }
+        for (track, scene, _, clip) in self.slots() {
+            if gone.contains(&clip.id) {
+                self.make(Change::Slot {
+                    track,
+                    scene,
+                    before: Some(Box::new(clip)),
+                    after: None,
+                })?;
+            }
+        }
+        for track in &self.before.tracks {
+            let song = track.song.iter();
+            let gone = song.filter(|own| self.leaves(track.id, own.clip.id));
+            let removed: Vec<Placement> = gone.cloned().collect();
+            if !removed.is_empty() {
+                self.make(Change::Song {
+                    track_id: track.id,
+                    removed,
+                    added: Vec::new(),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn relaunch(
+        &mut self,
+        (track, scene): (usize, usize),
+        before: ClipLaunchSettings,
+        after: ClipLaunchSettings,
+    ) -> Step {
+        if before == after {
+            return Ok(());
+        }
+        self.make(Change::ClipLaunch {
+            track,
+            scene,
+            before,
+            after,
+        })
+    }
+
+    /// 変わるものも外す: 2 つの割り当てが出どころを取り替えるとき、1 つずつ書き換えると、途中で重なる。
+    fn lift_mappings(&mut self) -> Step {
+        for mapping in &self.before.mappings {
+            if !self.after.mappings.contains(mapping) {
+                let place = number(&self.state.mappings, |own| own.id == mapping.id)?;
+                self.make(Change::MappingRemoved {
+                    mapping: place,
+                    value: Box::new(mapping.clone()),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 動かないクリップの線の変更。`gone` なら消えるものだけ、でなければ残りだけ。
+    fn line_changes(&self, gone: bool) -> Vec<Change> {
+        let old: BTreeMap<ClipId, &Clip> = places(self.before)
+            .map(|(clip, _)| (clip.id, clip))
+            .collect();
+        let stays = places(self.after).filter(|(clip, _)| self.stays.contains(&clip.id));
+        let pairs = stays.filter_map(|(new, _)| Some((*old.get(&new.id)?, new)));
+        let changes = pairs.flat_map(|(old, new)| lines(old, new));
+        let is_gone = |own: &Change| matches!(own, Change::Envelope { after: None, .. });
+        changes.filter(|own| is_gone(own) == gone).collect()
+    }
+
+    fn lift_lines(&mut self) -> Step {
+        self.make_all(self.line_changes(true))?;
+        for (old, new) in self.lasting() {
+            for lfo in old.lfos.iter().rev() {
+                let kept = new.lfos.iter().any(|own| own.id == lfo.id);
+                let mut left = lfo.clone();
+                for own in &lfo.targets {
+                    if new.stored(own.target).is_none() {
+                        left.aim(own.target, None);
+                    }
+                }
+                self.retune(old.id, Some(lfo), kept.then_some(&left))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// LFO を `before` から `after` にする。足すときは、末尾に。
+    fn retune(&mut self, track_id: TrackId, before: Option<&Lfo>, after: Option<&Lfo>) -> Step {
+        if before == after {
+            return Ok(());
+        }
+        let lfos = &self.track(track_id)?.lfos;
+        let lfo = match before {
+            Some(before) => number(lfos, |own| own.id == before.id)?,
+            None => lfos.len() + 1,
+        };
+        self.make(Change::Lfo {
+            track_id,
+            lfo,
+            before: before.cloned().map(Box::new),
+            after: after.cloned().map(Box::new),
+        })
+    }
+
+    /// 残るトラックの、変わる行き先と鍵を外す。残るトラックが、消えるトラックを指さなくなる。
+    fn unroute(&mut self) -> Step {
+        for (old, new) in self.lasting() {
+            for send in &old.sends {
+                if new.send_to(send.to).is_none() {
+                    self.make(Change::Send {
+                        track_id: old.id,
+                        to: send.to,
+                        before: Some(*send),
+                        after: None,
+                    })?;
+                }
+            }
+            if old.output != new.output {
+                self.reroute(old.id, old.output, None)?;
+            }
+        }
+        for rig in self.rigs() {
+            for (old, new) in rig.lasting() {
+                let (key, sample) = (old.settings.key(), old.settings.sample());
+                if key != new.settings.key() {
+                    self.rekey(rig.host, old.id, key, None)?;
+                }
+                if sample != new.settings.sample() {
+                    self.resample(rig.host, old.id, sample, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reroute(
+        &mut self,
+        track_id: TrackId,
+        before: Option<TrackId>,
+        after: Option<TrackId>,
+    ) -> Step {
+        if before == after {
+            return Ok(());
+        }
+        self.make(Change::Output {
+            track_id,
+            before,
+            after,
+        })
+    }
+
+    fn rekey(
+        &mut self,
+        track_id: Host<TrackId>,
+        device_id: DeviceId,
+        before: Option<TrackId>,
+        after: Option<TrackId>,
+    ) -> Step {
+        if before == after {
+            return Ok(());
+        }
+        self.make(Change::Key {
+            track_id,
+            device_id,
+            before,
+            after,
+        })
+    }
+
+    fn resample(
+        &mut self,
+        track_id: Host<TrackId>,
+        device_id: DeviceId,
+        before: Option<AssetId>,
+        after: Option<AssetId>,
+    ) -> Step {
+        if before == after {
+            return Ok(());
+        }
+        self.make(Change::Sample {
+            track_id,
+            device_id,
+            before,
+            after,
+        })
+    }
+
+    fn pull_devices(&mut self) -> Step {
+        for rig in self.rigs() {
+            for own in rig.before {
+                if !rig.after.iter().any(|new| new.id == own.id) {
+                    let (track, chain) = self.chain(rig.host)?;
+                    let device = number(chain, |device| device.id == own.id)?;
+                    self.make(Change::DeviceRemoved {
+                        track,
+                        device,
+                        value: *own,
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 後の状態にないトラックを、ほかのどれも指していないものから消す。行き先に輪はないので、いつも 1 つはある。
+    fn drop_tracks(&mut self) -> Step {
+        loop {
+            let (tracks, after) = (&self.state.tracks, self.after);
+            let mut gone = tracks
+                .iter()
+                .filter(|own| after.track_of(own.id).is_none())
+                .peekable();
+            if gone.peek().is_none() {
+                return Ok(());
+            }
+            let used: BTreeSet<TrackId> = tracks.iter().flat_map(relies_on).collect();
+            let free = gone.find(|own| !used.contains(&own.id)).map(|own| own.id);
+            let free = free.ok_or_else(|| broken("the tracks lead in a circle"))?;
+            let change = Change::TrackRemoved {
+                track: self.track_number(free)?,
+                value: Box::new(self.track(free)?.clone()),
+            };
+            self.make(change)?;
+        }
+    }
+
+    // ---- 上り ----
+
+    fn up(&mut self) -> Step {
+        self.set_the_project()?;
+        self.bring_tracks()?;
+        for rig in self.rigs() {
+            self.order_chain(&rig)?;
+            self.set_devices(&rig)?;
+        }
+        for (old, new) in self.lasting() {
+            self.set_track(old, new)?;
+        }
+        self.place_clips()?;
+        for (number, mapping) in (1..).zip(&self.after.mappings) {
+            if !self.state.mappings.contains(mapping) {
+                self.make(Change::MappingAdded {
+                    mapping: number,
+                    value: Box::new(mapping.clone()),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// トラックの外のもの。
+    fn set_the_project(&mut self) -> Step {
+        // `..` を書かない: 項目を足すと、ここで違いの作り方を決めることになる。
+        let Project {
+            tempo,
+            transport,
+            launch,
+            master,
+            tracks: _,
+            scenes,
+            assets,
+            mappings: _,
+        } = self.after;
+        let Master {
+            volume_db,
+            devices: _,
+            racks: _,
+        } = master;
+        let old = self.before;
+        if !old.tempo.same_bits(tempo) {
+            self.make(Change::Tempo {
+                before: old.tempo,
+                after: *tempo,
+            })?;
+        }
+        if old.transport != *transport {
+            self.make(Change::Transport {
+                before: old.transport,
+                after: *transport,
+            })?;
+        }
+        if old.launch != *launch {
+            self.make(Change::Launch {
+                before: old.launch,
+                after: *launch,
+            })?;
+        }
+        if !old.master.volume_db.same_bits(volume_db) {
+            self.make(Change::MasterVolume {
+                before: old.master.volume_db,
+                after: *volume_db,
+            })?;
+        }
+        for (number, asset) in (1..).zip(assets) {
+            match old.assets.iter().find(|own| own.id == asset.id) {
+                Some(own) if own == asset => {}
+                Some(own) => self.make(Change::AssetReplaced {
+                    asset_id: asset.id,
+                    before: Box::new(own.source.clone()),
+                    after: Box::new(asset.source.clone()),
+                })?,
+                None => self.make(Change::AssetAdded {
+                    asset: number,
+                    value: Box::new(asset.clone()),
+                })?,
+            }
+        }
+        for (number, scene) in (1..).zip(scenes) {
+            if !old.scenes.contains(scene) {
+                self.make(Change::SceneAdded {
+                    scene: number,
+                    value: scene.clone(),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 前の状態にないトラックを、指す先がそろったものから入れる。中のクリップも一緒に。
+    fn bring_tracks(&mut self) -> Step {
+        loop {
+            let tracks = &self.after.tracks;
+            let here = |id: TrackId| self.state.track_of(id).is_some();
+            let mut new = tracks.iter().filter(|own| !here(own.id)).peekable();
+            if new.peek().is_none() {
+                return Ok(());
+            }
+            let ready = new.find(|own| relies_on(own).all(here));
+            let ready = ready.ok_or_else(|| broken("the tracks lead in a circle"))?;
+            let ahead = tracks.iter().take_while(|own| own.id != ready.id);
+            let change = Change::TrackAdded {
+                track: ahead.filter(|own| here(own.id)).count() + 1,
+                value: Box::new(ready.clone()),
+            };
+            self.make(change)?;
+        }
+    }
+
+    /// 前から順に、後の状態の並びにする。
+    fn order_chain(&mut self, rig: &Rig<'_>) -> Step {
+        for (at, own) in (1..).zip(rig.after) {
+            let (track, chain) = self.chain(rig.host)?;
+            match number(chain, |device| device.id == own.id) {
+                Ok(from) if from == at => {}
+                Ok(from) => self.make(Change::DeviceMoved {
+                    track,
+                    from,
+                    to: at,
+                })?,
+                Err(_) => self.make(Change::DeviceAdded {
+                    track,
+                    device: at,
+                    value: *own,
+                })?,
+            }
+        }
+        Ok(())
+    }
+
+    fn set_devices(&mut self, rig: &Rig<'_>) -> Step {
+        let track_id = rig.host;
+        for (old, new) in rig.lasting() {
+            let device_id = old.id;
+            if old.bypassed != new.bypassed {
+                self.make(Change::DeviceBypass {
+                    track_id,
+                    device_id,
+                    before: old.bypassed,
+                    after: new.bypassed,
+                })?;
+            }
+            self.make_all(params(track_id, device_id, &old.settings, &new.settings))?;
+            let (key, sample) = (new.settings.key(), new.settings.sample());
+            if key != old.settings.key() {
+                self.rekey(track_id, device_id, None, key)?;
+            }
+            if sample != old.settings.sample() {
+                self.resample(track_id, device_id, None, sample)?;
+            }
+        }
+        let [before, after] = rig.racks;
+        if before != after {
+            self.make(Change::Racks {
+                track_id,
+                before: before.clone(),
+                after: after.clone(),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// トラックの、チェーンとクリップのほか。
+    fn set_track(&mut self, old: &Track, new: &Track) -> Step {
+        // `..` を書かない: 項目を足すと、ここで違いの作り方を決めることになる。
+        let Track {
+            id,
+            name,
+            role: _,
+            output,
+            sends,
+            devices: _,
+            racks: _,
+            strip,
+            clips: _,
+            lfos,
+            song: _,
+        } = new;
+        let track_id = *id;
+        if old.name != *name {
+            self.make(Change::TrackName {
+                track: self.track_number(track_id)?,
+                before: old.name.clone(),
+                after: name.clone(),
+            })?;
+        }
+        if old.output != *output {
+            self.reroute(track_id, None, *output)?;
+        }
+        for send in sends {
+            let before = old.send_to(send.to).copied();
+            if before.as_ref() != Some(send) {
+                self.make(Change::Send {
+                    track_id,
+                    to: send.to,
+                    before,
+                    after: Some(*send),
+                })?;
+            }
+        }
+        self.set_strip(track_id, old.strip, *strip)?;
+        for lfo in lfos {
+            let mut before = self.track(track_id)?.lfos.iter();
+            let before = before.find(|own| own.id == lfo.id).cloned();
+            self.retune(track_id, before.as_ref(), Some(lfo))?;
+        }
+        Ok(())
+    }
+
+    fn set_strip(&mut self, track_id: TrackId, old: Strip, new: Strip) -> Step {
+        let Strip {
+            volume_db,
+            pan,
+            muted,
+            soloed,
+            armed,
+            monitor,
+        } = new;
+        let values = [
+            (MixParam::VolumeDb, old.volume_db, volume_db),
+            (MixParam::Pan, old.pan, pan),
+        ];
+        for (param, before, after) in values {
+            if !before.same_bits(&after) {
+                self.make(Change::StripValue {
+                    track_id,
+                    param,
+                    before,
+                    after,
+                })?;
+            }
+        }
+        let switches = [
+            (Switch::Muted, old.muted, muted),
+            (Switch::Soloed, old.soloed, soloed),
+            (Switch::Armed, old.armed, armed),
+        ];
+        for (switch, before, after) in switches {
+            if before != after {
+                self.make(Change::StripSwitch {
+                    track_id,
+                    switch,
+                    before,
+                    after,
+                })?;
+            }
+        }
+        if old.monitor != monitor {
+            self.make(Change::StripMonitor {
+                track_id,
+                before: old.monitor,
+                after: monitor,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn place_clips(&mut self) -> Step {
+        for (track, new) in (1..).zip(&self.after.tracks) {
+            let Some(old) = self.before.track_of(new.id) else {
+                continue;
+            };
+            for (scene, clip) in (1..).zip(&new.clips) {
+                let Some(clip) = clip else { continue };
+                if self.stays.contains(&clip.id) {
+                    let was = old.clips.iter().flatten().find(|own| own.id == clip.id);
+                    self.edit(was, clip, (track, ClipAt::Scene(scene)))?;
+                    continue;
+                }
+                // 名指しは、名指すクリップがそろってから。
+                let launch = ClipLaunchSettings {
+                    follow: clip.launch.follow.map(|own| own.renamed(|_| None)),
+                    ..clip.launch
+                };
+                self.make(Change::Slot {
+                    track,
+                    scene,
+                    before: None,
+                    after: Some(Box::new(Clip {
+                        launch,
+                        ..clip.clone()
+                    })),
+                })?;
+            }
+            let song = new.song.iter();
+            let added = song.filter(|own| !self.stays.contains(&own.clip.id));
+            let added: Vec<Placement> = added.cloned().collect();
+            if !added.is_empty() {
+                self.make(Change::Song {
+                    track_id: new.id,
+                    removed: Vec::new(),
+                    added,
+                })?;
+            }
+            for own in &new.song {
+                if self.stays.contains(&own.clip.id) {
+                    let was = old.placement(own.clip.id).map(|own| &own.clip);
+                    self.edit(was, &own.clip, (track, ClipAt::Clip(own.clip.id)))?;
+                }
+            }
+        }
+        for (track, scene, _, clip) in self.slots() {
+            let new = self.after.tracks.get(track - 1);
+            let new = new.and_then(|own| own.clips.get(scene - 1)?.as_ref());
+            let new = new.ok_or_else(|| broken("the walk lost its way"))?;
+            self.relaunch((track, scene), clip.launch, new.launch)?;
+        }
+        self.make_all(self.line_changes(false))
+    }
+
+    fn edit(&mut self, old: Option<&Clip>, new: &Clip, at: (usize, ClipAt)) -> Step {
+        let edits = old.and_then(|old| {
+            if old == new {
+                Some(Vec::new())
+            } else {
+                edits(old, new, at)
+            }
+        });
+        self.make_all(edits.ok_or_else(|| broken("the walk lost its way"))?)
+    }
+}
+
+impl<'a> Rig<'a> {
+    /// 前にも後にもあるデバイス。
+    fn lasting(&self) -> impl Iterator<Item = (&'a Device, &'a Device)> {
+        let after = self.after;
+        let devices = self.before.iter();
+        devices.filter_map(move |own| Some((own, after.iter().find(|new| new.id == own.id)?)))
+    }
+}
+
+/// `old` から `new` への、パラメータの書き換え。
+fn params(
+    track_id: Host<TrackId>,
+    device_id: DeviceId,
+    old: &DeviceSettings,
+    new: &DeviceSettings,
+) -> Vec<Change> {
+    let params = new.kind().params().iter();
+    let changed = params.filter_map(|param| {
+        let (before, after) = (old.get(*param)?, new.get(*param)?);
+        (!before.same_bits(&after)).then_some(Change::Param {
+            track_id,
+            device_id,
+            param: *param,
+            before,
+            after,
+        })
+    });
+    changed.collect()
+}
+
+#[cfg(test)]
+mod tests;
