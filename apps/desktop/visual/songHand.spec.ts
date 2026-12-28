@@ -43,3 +43,19 @@ test("a press on the ruler seeks and a pull sets the loop, on the lines drawn", 
     { type: "loop_set", start: 44, end: 56 },
   ]);
 });
+
+for (const name of ["Pad を曲に戻す", "すべてのトラックを曲に戻す"])
+  test(`once "${name}" can no longer be pressed, the focus is on the song and its keys work`, async ({ page }) => {
+    await openSong(page);
+    const back = page.getByRole("button", { name });
+    await back.focus();
+    // 次の答えでは、どのトラックも曲に戻っている。
+    await page.evaluate(() => {
+      const stage = window.aotoStage;
+      if (stage !== undefined) stage.view.playhead = { ...stage.view.playhead, sources: [] };
+    });
+    await page.keyboard.press("Enter");
+    await expect(page.locator("main.song")).toBeFocused();
+    await page.keyboard.press(".");
+    expect((await commands(page)).map(({ type }) => type)).toEqual(["arrange_return", "transport_seek"]);
+  });

@@ -102,12 +102,17 @@ export const setLoop = ({ start, end }: LoopSpan, moved: RulerHold["end"]): Alon
 
 /**
  * 拍 `beats` の、前 (-1) か次 (1) の線。鳴っているあいだは、線を過ぎてすぐなら、その前の線へ戻る: でないと、続けて押しても、
- * 同じ線から離れられない。
+ * 同じ線から離れられない。曲の終わり `whole` より先は画面に無いので、そこで止まる。もう終わりか、その先にいれば、次は null。
  */
-export function lineBeside(beats: number, direction: 1 | -1, scale: Scale, rolling: boolean): number {
+export function lineBeside(
+  { beats, rolling }: { beats: number; rolling: boolean },
+  direction: 1 | -1,
+  scale: Scale,
+  whole: number,
+): number | null {
   const step = stepOf(scale, false);
   const place = beats / step;
   // 2 進の小数の誤差で、いまいる線を「次」と数えない。
-  if (direction === 1) return (Math.floor(place + 1e-6) + 1) * step;
-  return Math.max(0, (Math.ceil(place - (rolling ? 0.25 : 1e-6)) - 1) * step);
+  if (direction === 1) return beats < whole ? Math.min(whole, (Math.floor(place + 1e-6) + 1) * step) : null;
+  return Math.max(0, Math.min(whole, (Math.ceil(place - (rolling ? 0.25 : 1e-6)) - 1) * step));
 }

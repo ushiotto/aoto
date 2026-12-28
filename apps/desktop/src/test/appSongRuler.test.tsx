@@ -192,14 +192,30 @@ test("with every track in the song there is nothing to return", async () => {
   expect(all.title).toBe("どのトラックも、曲から離れていない");
 });
 
-test("the focus stays on the screen when the button of a returned track goes away", async () => {
-  await openSong(at({ sources: [{ track: 11, source: "stopped", next: null, target: null }] }));
-  act(() => {
-    screen.getByRole("button", { name: "Drums を曲に戻す" }).focus();
-  });
-  act(() => {
-    external(at({ sources: [] }), { op: "show" });
-  });
+test.each(["Drums を曲に戻す", "すべてのトラックを曲に戻す"])(
+  "when '%s' can no longer be pressed, the focus goes to the song and its keys go on working",
+  async (name) => {
+    const user = await openSong(at({ sources: [{ track: 11, source: "stopped", next: null, target: null }] }));
+    act(() => {
+      screen.getByRole("button", { name }).focus();
+    });
+    // 境界で、アプリがトラックを曲に戻した。
+    act(() => {
+      external(at({ sources: [] }), { op: "show" });
+    });
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("main", { name: "曲" }));
+    await user.keyboard(".");
+    await settled();
+    expect(sent()).toEqual([seek(4)]);
+  },
+);
+
+test("the key for the next line stops at the end of the song", async () => {
+  const user = await openSong(at({ beats: 27 }));
+  focusSong();
+  // 曲は 8 小節 = 32 拍。
+  await user.keyboard("....");
   await settled();
-  expect(document.activeElement).not.toBe(document.body);
+  expect(sent()).toEqual([seek(28), seek(32)]);
 });

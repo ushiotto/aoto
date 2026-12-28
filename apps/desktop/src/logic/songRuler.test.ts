@@ -68,11 +68,29 @@ test("a hold ends when the loop or the signature becomes another", () => {
   expect(liveRuler(hold, LOOP, { numerator: 3, denominator: 4 })).toBeNull();
 });
 
+/** 18 拍の曲の、前と次の線。 */
+const beside = (beats: number, rolling = false) =>
+  ([-1, 1] as const).map((direction) => lineBeside({ beats, rolling }, direction, BARS, 18));
+
 test("the lines beside a place; just past one while it plays, back is the one before", () => {
-  expect([lineBeside(8, 1, BARS, false), lineBeside(8, -1, BARS, false)]).toEqual([12, 4]);
-  expect([lineBeside(8.5, 1, BARS, true), lineBeside(8.5, -1, BARS, true)]).toEqual([12, 4]);
-  expect([lineBeside(8.5, -1, BARS, false), lineBeside(10, -1, BARS, true)]).toEqual([8, 8]);
-  expect(lineBeside(0, -1, BARS, false)).toBe(0);
+  expect([beside(8), beside(8.5), beside(0)]).toEqual([
+    [4, 12],
+    [8, 12],
+    [0, 4],
+  ]);
+  expect([beside(8.5, true), beside(10, true)]).toEqual([
+    [4, 12],
+    [8, 12],
+  ]);
+});
+
+test("the next line is never past the end of the song, and from there on there is none", () => {
+  expect([beside(15), beside(17), beside(18), beside(40)]).toEqual([
+    [12, 16],
+    [16, 18],
+    [16, null],
+    [18, null],
+  ]);
 });
 
 /** でたらめな拡大・拍子・手で決めた範囲の、おかしいところ。 */

@@ -8,6 +8,8 @@ const ROOM = 800;
 
 export interface SongHand {
   seen: Sight;
+  /** 曲の終わり (拍)。見ている範囲は、これより先へは行かない。 */
+  end: number;
   /** 見えている範囲の幅 (px)。 */
   width: number;
   /** 行の並ぶ、スクロールする要素と、範囲と同じ幅の要素 (目盛り)。 */
@@ -77,6 +79,7 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
   };
   return {
     seen: sightIn(held, end),
+    end,
     width,
     stage,
     lane,
