@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { RackWork } from "../hooks/useRackWork";
 import { useTurn, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
@@ -15,10 +16,12 @@ interface Props {
   work: RackWork;
   run: (action: Action) => void;
   grasp: Grasp;
+  /** エフェクトを足す欄。 */
+  children: ReactNode;
 }
 
-/** 開いているチェーンの道具: 音量のつまみ、名前、消すボタン。 */
-export function ChainTools({ row, whyKept, work, run, grasp }: Props) {
+/** 開いているチェーンの道具: 音量のつまみ、名前、エフェクトを足す欄、消すボタン。 */
+export function ChainTools({ row, whyKept, work, run, grasp, children }: Props) {
   const { chain, label } = row;
   const held = holdingChain(chain.id);
   const turning = useTurn(held, grasp);
@@ -43,6 +46,7 @@ export function ChainTools({ row, whyKept, work, run, grasp }: Props) {
       >
         Name
       </OpButton>
+      {children}
       <WhyButton
         operation="rack_chain_remove"
         className="chain-remove"

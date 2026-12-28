@@ -5,7 +5,7 @@ import { requestToCli, toCli } from "../src/logic/cli";
 import {
   actOnNotes,
   DOCUMENT,
-  dragMarker,
+  holdStill,
   open,
   showLane,
   showMarker,
@@ -174,8 +174,7 @@ for (const shot of SHOTS) {
       await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
-    else if (shot.drags === undefined) await page.mouse.move(0, 0);
-    else await dragMarker(page, shot.drags);
+    else await holdStill(page, shot.drags, shot.chain?.holds);
 
     const image = `${shot.name}.png`;
     await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });

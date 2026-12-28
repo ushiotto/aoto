@@ -1,51 +1,114 @@
-// 画面が行き先のチェーンを書かずに送る移動は、モデルが受け付けるものと同じか。
+// 画面が送る移動は、モデルが受け付けるものと、過不足なく同じか。
 import { expect, test } from "vitest";
 import { RACK_PLACES } from "../../visual/scripts/rack_places";
 import { commandOf, project, track } from "../test/fixtures";
-import type { Device, Project, Rack } from "../types";
+import type { Device, Project, Rack, RackChain } from "../types";
 import type { Action } from "./action";
-import { drop, hover, lift } from "./chainDrag";
+import { drop, hover, lift, type LaneBox, type LineBox } from "./chainDrag";
 import { shiftDevice } from "./devices";
 import type { ChainHost } from "./host";
-import { homeOf, leadOf, linesOf } from "./racks";
+import { crossDevice } from "./rackMoves";
+import { linesOf } from "./racks";
 
-/** 送る Command が動かす先の位置。何も送らないなら undefined。 */
-function placeSent(action: Action | null, song: Project): number | undefined {
+/** 送る Command の行き先: 書いていなければ `own`、外なら `none`、チェーンならその ID。何も送らないなら undefined。 */
+function sentTo(action: Action | null, song: Project): { into: string; place: number } | undefined {
   const command = action && commandOf(action, song);
-  return command?.type === "device_move" ? command.position : undefined;
+  if (command?.type !== "device_move") return undefined;
+  const { chain = "own", position } = command;
+  if (typeof chain === "string") return { into: chain, place: position };
+  return { into: typeof chain.chain === "number" ? "a number" : String(chain.chain.id), place: position };
 }
-
-/** `device` を掴み、どの高さで離しても届く位置の、すべて。 */
-function reachable(device: Device, host: ChainHost, song: Project): number[] {
-  const drag = lift(device, host);
-  if (drag === null) return [];
-  const rows = homeOf(host, device.id)?.chain.devices ?? linesOf(host).map((line) => leadOf(line));
-  const boxes = rows.map((id, row) => ({ device: id, top: row * 20, bottom: row * 20 + 20 }));
-  const heights = Array.from({ length: rows.length * 4 + 1 }, (_, step) => step * 5);
-  const places = heights.map((y) => placeSent(drop(hover(drag, y, boxes)), song));
-  return [...new Set(places.filter((place) => place !== undefined))].toSorted((a, b) => a - b);
-}
-
-/** 行き先のチェーンを書かないで動かせる位置を、画面のドラッグと矢印について、デバイスごとに。 */
-const movesOf = (devices: Device[], racks: Rack[]) => {
-  const host = { ...track(), devices, racks };
-  const song = project({ tracks: [host] });
-  return devices.map((device) => ({
-    dragged: reachable(device, host, song),
-    up: placeSent(shiftDevice(device.id, -1), song),
-    down: placeSent(shiftDevice(device.id, 1), song),
-  }));
+const ownPlace = (action: Action | null, song: Project) => {
+  const to = sentTo(action, song);
+  return to?.into === "own" ? to.place : undefined;
 };
 
-test("the window moves a device without naming a chain exactly where the model accepts it", () => {
+/** 20 px ずつの行に並べる。どのチェーンも開いてある。 */
+function layOut(host: ChainHost): { lines: LineBox[]; height: number } {
+  let y = 0;
+  const next = () => ({ top: y, bottom: (y += 20) });
+  const lane = ({ id, devices }: RackChain): LaneBox => {
+    const { top, bottom: row } = next();
+    const inside = devices.map((device) => Object.assign(next(), { device }));
+    return { chain: id, top, row, bottom: y, devices: inside };
+  };
+  const lines = linesOf(host).map((line): LineBox => {
+    if (line.rack === null) return Object.assign(next(), { device: line.device.id, lanes: [] });
+    const { top } = next();
+    const lanes = line.rack.chains.map((chain) => lane(chain));
+    return { device: line.lead, top, bottom: y, lanes };
+  });
+  return { lines, height: y };
+}
+
+/** `device` を掴み、どの高さで離しても届く位置の、すべて。行き先ごとに。 */
+function reachable(device: Device, host: ChainHost, song: Project) {
+  const { lines, height } = layOut(host);
+  const drag = lift(device, host);
+  const heights = Array.from({ length: height / 5 + 5 }, (_, step) => step * 5 - 10);
+  const places = new Map<string, Set<number>>();
+  for (const y of heights) {
+    const to = sentTo(drag && drop(hover(drag, y, lines)), song);
+    if (to !== undefined) places.set(to.into, (places.get(to.into) ?? new Set()).add(to.place));
+  }
+  return Object.fromEntries([...places].map(([into, all]) => [into, [...all].toSorted((a, b) => a - b)]));
+}
+
+const songWith = (devices: Device[], racks: Rack[]) => {
+  const host = { ...track(), devices, racks };
+  return { host, song: project({ tracks: [host, track({ id: 2, name: "B" })] }) };
+};
+
+/** モデルが受け付ける位置を、{@link reachable} と同じ形にしたもの。 */
+const acceptedBy = ({ accepted, across }: (typeof RACK_PLACES)[number]) =>
+  accepted.map((own, at) => {
+    const elsewhere = (across[at] ?? []).map(({ chain, places }) => [String(chain ?? "none"), places] as const);
+    return Object.fromEntries([["own", own] as const, ...elsewhere].filter(([, places]) => places.length > 0));
+  });
+
+test("a drag reaches every place the model accepts, in each chain and outside, and no other", () => {
   expect(RACK_PLACES.length).toBeGreaterThan(5);
-  for (const { devices, racks, accepted } of RACK_PLACES)
-    expect(movesOf(devices, racks), JSON.stringify(racks)).toEqual(
-      accepted.map((places, at) => ({
-        dragged: places,
-        // 矢印は、許される位置のうち、いちばん近いものへ。
-        up: places.findLast((place) => place < at + 1),
-        down: places.find((place) => place > at + 1),
-      })),
+  for (const row of RACK_PLACES) {
+    const { host, song } = songWith(row.devices, row.racks);
+    expect(
+      row.devices.map((device) => reachable(device, host, song)),
+      JSON.stringify(row.racks),
+    ).toEqual(acceptedBy(row));
+  }
+});
+
+test("an arrow goes to the nearest place in the own chain", () => {
+  for (const { devices, racks, accepted } of RACK_PLACES) {
+    const { song } = songWith(devices, racks);
+    expect(
+      devices.map(({ id }) => [ownPlace(shiftDevice(id, -1), song), ownPlace(shiftDevice(id, 1), song)]),
+      JSON.stringify(racks),
+    ).toEqual(
+      accepted.map((places, at) => [
+        places.findLast((place) => place < at + 1),
+        places.find((place) => place > at + 1),
+      ]),
     );
+  }
+});
+
+/** 境を越える矢印が送るもののうち、モデルが受け付けるものと、受け付けないもの。 */
+function crossings(row: (typeof RACK_PLACES)[number]) {
+  const { song } = songWith(row.devices, row.racks);
+  const sent = row.devices.flatMap(({ id }, at) =>
+    ([-1, 1] as const).flatMap((direction) => {
+      const to = sentTo(crossDevice(id, direction), song);
+      return to === undefined ? [] : [{ at, to }];
+    }),
+  );
+  const takes = ({ at, to }: (typeof sent)[number]) =>
+    row.across[at]?.some(({ chain, places }) => String(chain ?? "none") === to.into && places.includes(to.place)) ===
+    true;
+  return { taken: sent.filter((one) => takes(one)), refused: sent.filter((one) => !takes(one)) };
+}
+
+test("shift and an arrow cross a border only to a place the model accepts, never within the chain", () => {
+  const all = RACK_PLACES.map((row) => crossings(row));
+  expect(all.flatMap(({ refused }) => refused)).toEqual([]);
+  expect(all.flatMap(({ taken }) => taken).length).toBeGreaterThan(40);
 });

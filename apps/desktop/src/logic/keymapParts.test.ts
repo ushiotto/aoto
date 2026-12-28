@@ -37,6 +37,7 @@ test("every operation that repeats is relative or local, never a file action", (
     "param_step",
     "param_step_fine",
     "device_shift",
+    "device_cross",
     "focus_next",
     "focus_previous",
   ]);
