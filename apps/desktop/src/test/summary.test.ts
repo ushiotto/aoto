@@ -32,7 +32,7 @@ test("a clip in the song is a summary too, and can be the open one", () => {
   const whole = { ...project({ tracks: [] }), tracks: [{ ...track({ clips: [] }), clips: [], song }] };
   const shown = summarize(whole, 60);
   expect(shown.open).toEqual(placed);
-  const own = shown.tracks[0]?.song?.[0];
+  const own = shown.tracks[0]?.song?.placements?.[0];
   expect(own).toMatchObject({ start: 4, end: 12, offset: 1, clip: { id: 60, notes: placed.notes.length } });
   expect(own).not.toHaveProperty("stem");
 });

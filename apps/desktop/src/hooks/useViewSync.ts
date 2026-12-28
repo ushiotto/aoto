@@ -16,7 +16,7 @@ import type {
   PlayheadChange,
   ProtectionChange,
   RecordingChange,
-  View,
+  SentView,
 } from "../types";
 import { useJobWatch } from "./useJobWatch";
 
@@ -36,7 +36,7 @@ interface Handlers {
   /** 画面が始めた仕事が終わった。 */
   onJobEnd: (end: JobEnd) => void;
   /** サンプラーの音の、読み込みの状態が変わった。 */
-  onSamples: (view: View) => void;
+  onSamples: (view: SentView) => void;
 }
 
 /** 購読できなかったとき、もう 1 度試すまでの間隔 (ミリ秒)。 */
