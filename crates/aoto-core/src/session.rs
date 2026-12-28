@@ -13,7 +13,7 @@ use crate::overrides::{hand_of, Hand};
 use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
-use crate::song::MAX_PARTS;
+use crate::song::{Window, MAX_PARTS};
 
 /// プロジェクトと Undo/Redo 履歴、それに再生の状態 ([`Runtime`])。
 ///
@@ -574,11 +574,16 @@ impl Session {
         let mut changes: Vec<Change> = Vec::new();
         let mut dropped = Vec::new();
         let mut hands = Vec::new();
+        let mut song: Option<Window> = None;
         for (index, command) in commands.iter().enumerate() {
             dropped.extend(self.project.left_behind(command));
             let hand = hand_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
+                    let mut own = planned.iter();
+                    if commands.len() > 1 && own.any(|own| matches!(own, Change::Song { .. })) {
+                        song.get_or_insert_with(|| Window::open(&self.project, changes.len()));
+                    }
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
                 }),
                 Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
@@ -610,6 +615,9 @@ impl Session {
         if now > MAX_PARTS && now > parts {
             apply_all(&changes, &mut self.project, Direction::Back)?;
             return Err(CommandError::TooManyParts { found: now });
+        }
+        if let Some(window) = song {
+            changes = window.close(changes, &self.project);
         }
         self.next_id = next_id;
         self.history

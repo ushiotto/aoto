@@ -234,14 +234,14 @@ impl TrackSummary {
             lfos: lfos.clone(),
             song: song
                 .iter()
-                .map(|own| PlacementSummary::of(own, lfos, changes))
+                .map(|own| PlacementSummary::of(own, changes))
                 .collect(),
         }
     }
 }
 
 impl PlacementSummary {
-    fn of(placement: &Placement, lfos: &[Lfo], changes: &Changes) -> Self {
+    fn of(placement: &Placement, changes: &Changes) -> Self {
         // 株は渡さない: 隣とつながって鳴るかは、画面では使わない。
         let Placement {
             start,
@@ -254,7 +254,8 @@ impl PlacementSummary {
             start: start.to_f64(),
             end: end.to_f64(),
             offset: offset.to_f64(),
-            clip: ClipSummary::of(clip, lfos, changes.of(clip.id)),
+            // 線の点は付けない: つまみの振れ幅を描くのは、スロットのクリップの線だけ。配置は何千もある。
+            clip: ClipSummary::of(clip, &[], changes.of(clip.id)),
         }
     }
 }

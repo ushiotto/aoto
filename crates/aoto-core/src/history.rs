@@ -67,7 +67,7 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSou
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
-use crate::envelope::{check_envelopes, check_targets, Automated, Envelope};
+use crate::envelope::{check_envelopes, check_targets, Automated, Envelope, EnvelopeError};
 use crate::ids::{AssetId, ClipId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
@@ -258,7 +258,8 @@ pub(crate) enum Change {
         after: Option<Box<Clip>>,
     },
     /// 曲の配置の入れ替え: 消えるものと、現れるもの (どちらも始まりの順)。変わらない配置は入れない。並びの中の位置は、始まりで決まる。
-    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。
+    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。まとめて実行した段では、段の前と後の違いだけを持つ
+    /// ([`crate::song::Window`])。
     Song {
         track_id: TrackId,
         removed: Vec<Placement>,
@@ -501,25 +502,53 @@ fn put_lfo(
     checked
 }
 
-/// ID が `clip_id` のクリップと、そのトラックの位置 (0 始まり)。
-fn clip_by_id(project: &mut Project, clip_id: ClipId) -> Result<(usize, &mut Clip), CommandError> {
-    for (index, track) in project.tracks.iter_mut().enumerate() {
-        let song = track.song.iter_mut().map(|own| &mut own.clip);
-        let mut clips = track.clips.iter_mut().flatten().chain(song);
-        if let Some(clip) = clips.find(|clip| clip.id == clip_id) {
-            return Ok((index, clip));
-        }
+/// クリップの ID から、その場所: トラックの位置と、[`Track::every_clip`] の順の位置 (どちらも 0 始まり)。
+///
+/// 線の書き換えが続くあいだ、1 度だけ作って使う。何万本もの線を消すときに、1 本ごとに全部のクリップを探さない。
+#[derive(Debug, Default)]
+pub(crate) struct Places(Option<BTreeMap<ClipId, (usize, usize)>>);
+
+impl Places {
+    fn of(&mut self, project: &Project, clip: ClipId) -> Option<(usize, usize)> {
+        let places = self.0.get_or_insert_with(|| {
+            let tracks = project.tracks.iter().enumerate();
+            let clips = tracks.flat_map(|(track, own)| {
+                let slots = own.clips.iter().enumerate();
+                let slots = slots.filter_map(|(at, slot)| Some((at, slot.as_ref()?)));
+                let song = (own.clips.len()..).zip(own.song.iter().map(|own| &own.clip));
+                slots
+                    .chain(song)
+                    .map(move |(at, clip)| (clip.id, (track, at)))
+            });
+            clips.collect()
+        });
+        places.get(&clip).copied()
     }
-    Err(broken(format!("there is no clip {clip_id}")))
+}
+
+/// [`Places`] の場所にあるクリップ。
+fn placed_clip(track: &mut Track, at: usize) -> Option<&mut Clip> {
+    match at.checked_sub(track.clips.len()) {
+        None => track.clips.get_mut(at)?.as_mut(),
+        Some(at) => track.song.get_mut(at).map(|own| &mut own.clip),
+    }
 }
 
 fn put_envelope(
     project: &mut Project,
+    places: &mut Places,
     (clip_id, target): (ClipId, Automated),
     from: Option<&Envelope>,
     to: Option<&Envelope>,
 ) -> Result<(), CommandError> {
-    let (track, clip) = clip_by_id(project, clip_id)?;
+    let missing = || broken(format!("there is no clip {clip_id}"));
+    let (track, at) = places.of(project, clip_id).ok_or_else(missing)?;
+    let track = project.tracks.get_mut(track).ok_or_else(missing)?;
+    // 新しく指すようになるのは、入れる線の先だけ。ほかのクリップは変わらないので、見直さない。
+    if to.is_some_and(|own| track.stored(own.target).is_none()) {
+        return Err(broken(EnvelopeError::NoSuchTarget { target }.to_string()));
+    }
+    let clip = placed_clip(track, at).ok_or_else(missing)?;
     let of = |own: Option<&Envelope>| own.is_none_or(|own| own.target == target);
     if clip.envelope(target) != from || !of(from) || !of(to) {
         return Err(broken(format!(
@@ -528,12 +557,9 @@ fn put_envelope(
     }
     let before = clip.envelopes.clone();
     clip.put_envelope(target, to.cloned());
-    let checked = check_envelopes(clip).and_then(|()| {
-        let track = project.tracks.get(track);
-        track.map_or(Ok(()), check_track_targets)
-    });
+    let checked = check_envelopes(clip);
     if checked.is_err() {
-        clip_by_id(project, clip_id)?.1.envelopes = before;
+        clip.envelopes = before;
     }
     checked
 }
@@ -832,7 +858,7 @@ fn remove_note(
 }
 
 impl Change {
-    /// 変更を `project` に適用する。`Back` なら、逆向きに (取り消す)。
+    /// 変更を `project` に適用する。`Back` なら、逆向きに (取り消す)。`places` は、続けて当てる変更に同じものを渡す。
     ///
     /// # Errors
     ///
@@ -841,9 +867,13 @@ impl Change {
     pub(crate) fn apply(
         &self,
         project: &mut Project,
+        places: &mut Places,
         direction: Direction,
     ) -> Result<(), CommandError> {
         use Direction::{Back, Forward};
+        if !matches!(self, Self::Envelope { .. }) {
+            *places = Places::default();
+        }
         match (self, direction) {
             (Self::Tempo { before, after }, _) => {
                 let (from, to) = direction.pick(before, after);
@@ -1344,7 +1374,8 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                put_envelope(project, (*clip_id, *target), from.as_ref(), to.as_ref())
+                let own = (*clip_id, *target);
+                put_envelope(project, places, own, from.as_ref(), to.as_ref())
             }
             (
                 Self::Lfo {
@@ -1906,6 +1937,32 @@ impl Change {
         size_of::<Self>() + heap
     }
 
+    /// この変更で現れる配置。
+    fn placements(&self) -> &[Placement] {
+        match self {
+            Self::Song { added, .. } => added,
+            Self::TrackAdded { value, .. } => &value.song,
+            _ => &[],
+        }
+    }
+
+    /// 曲の上のクリップの中身だけを直す変更なら、そのクリップ。
+    pub(crate) fn edits_in_the_song(&self) -> Option<ClipId> {
+        match self {
+            Self::ClipLength { at, .. }
+            | Self::ClipAudio { at, .. }
+            | Self::NoteAdded { at, .. }
+            | Self::NoteRemoved { at, .. }
+            | Self::Note { at, .. } => match at {
+                ClipAt::Clip(clip) => Some(*clip),
+                ClipAt::Scene(_) => None,
+            },
+            // スロットのクリップのものも返る。曲の上にあるかは、使う側が見る。
+            Self::Envelope { clip_id, .. } => Some(*clip_id),
+            _ => None,
+        }
+    }
+
     /// この変更が (前向きにも逆向きにも) 使うアセットの中身。
     fn assets(&self) -> [Option<&AssetSource>; 2] {
         match self {
@@ -1998,10 +2055,11 @@ pub(crate) fn apply_all(
         Direction::Forward => changes.iter().collect(),
         Direction::Back => changes.iter().rev().collect(),
     };
+    let mut places = Places::default();
     for (done, change) in order.iter().enumerate() {
-        if let Err(error) = change.apply(project, direction) {
+        if let Err(error) = change.apply(project, &mut places, direction) {
             for applied in order.iter().take(done).rev() {
-                applied.apply(project, opposite)?;
+                applied.apply(project, &mut places, opposite)?;
             }
             return Err(error);
         }
@@ -2437,6 +2495,10 @@ impl History {
             .validate()
             .map_err(|error| invalid(HistoryPlace::Oldest)(error.to_string()))?;
         let mut ids = Ids::of(&state, next_id).map_err(invalid(HistoryPlace::Oldest))?;
+        let songs = state.tracks.iter().flat_map(|track| &track.song);
+        let mut stems: BTreeMap<ClipId, HistoryPlace> = songs
+            .filter_map(|own| Some((own.stem?, HistoryPlace::Oldest)))
+            .collect();
 
         // そこから、いちばん新しい状態まで進む。途中でいまの状態を通るとき、ファイルにあるものと
         // ビットまで同じでなければならない (Undo → Redo で、保存したものと違う状態になる履歴を断る)。
@@ -2460,12 +2522,20 @@ impl History {
                 stored(&state, HistoryPlace::Whole)?;
             }
             ids.begin_entry();
+            let mut places = Places::default();
             for change in &entry.changes {
                 change
-                    .apply(&mut state, Direction::Forward)
+                    .apply(&mut state, &mut places, Direction::Forward)
                     .map_err(|error| invalid(place)(error.to_string()))?;
                 ids.follow(change, &state).map_err(invalid(place))?;
             }
+            for own in entry.changes.iter().flat_map(Change::placements) {
+                stems.extend(own.stem.map(|stem| (stem, place)));
+            }
+        }
+        // 分けたもとの ID が何だったかは、履歴を最後までたどってから決まる: 後で配られた ID を、前の状態が指していることもある。
+        for (stem, place) in stems {
+            ids.check_stem(stem).map_err(invalid(place))?;
         }
         // いちばん新しい状態から、いまの状態まで戻る。
         for (index, entry) in self.redo.iter().enumerate() {
@@ -2612,7 +2682,6 @@ impl Ids {
             removed_here: BTreeMap::new(),
         };
         ids.add(&all)?;
-        ids.check_stems(project.tracks.iter().flat_map(|track| &track.song))?;
         Ok(ids)
     }
 
@@ -2662,26 +2731,20 @@ impl Ids {
         Ok(())
     }
 
-    /// 株が、曲の上のクリップに配ったことのある ID か。もう消えていてもよい (履歴から落ちたぶんは、番号の範囲だけを見る)。
-    fn check_stems<'a>(
-        &self,
-        placements: impl IntoIterator<Item = &'a Placement>,
-    ) -> Result<(), String> {
-        for stem in placements.into_iter().filter_map(|own| own.stem) {
-            let known = self.known.get(&stem.raw());
-            let other = known.filter(|(kind, _)| *kind != Kind::Placed);
-            if stem.raw() >= self.next_id {
-                return Err(format!(
-                    "a placement was split from {stem}, which is not in use yet"
-                ));
-            }
-            if let Some((kind, _)) = other {
-                return Err(format!(
-                    "a placement was split from {stem}, but that is a {kind}"
-                ));
-            }
+    /// 株が、曲の上のクリップに配ったことのある ID か。もう消えていてもよい。一度も現れなかったもの (履歴から落ちた配置のもの) は、番号の範囲だけを
+    /// 見る。履歴をたどり終えてから呼ぶ。
+    fn check_stem(&self, stem: ClipId) -> Result<(), String> {
+        if !(1..self.next_id).contains(&stem.raw()) {
+            return Err(format!(
+                "a placement was split from {stem}, which is not in use yet"
+            ));
         }
-        Ok(())
+        match self.known.get(&stem.raw()) {
+            Some((kind, _)) if *kind != Kind::Placed => Err(format!(
+                "a placement was split from {stem}, but that is a {kind}"
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn remove(&mut self, removed: &[(u64, Named)]) {
@@ -2813,12 +2876,7 @@ impl Ids {
             } => removed.push((value.id.raw(), (Kind::Note, clip_id(*track, *at)))),
         }
         self.remove(&removed);
-        self.add(&added)?;
-        match change {
-            Change::Song { added, .. } => self.check_stems(added),
-            Change::TrackAdded { value, .. } => self.check_stems(&value.song),
-            _ => Ok(()),
-        }
+        self.add(&added)
     }
 }
 

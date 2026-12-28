@@ -172,6 +172,7 @@ fn there_and_back(session: &mut Session) {
     while session.dispatch(&Command::Undo).is_ok() {
         states.push(session.project().clone());
     }
+    assert_eq!(session.undo_depth(), 0, "取り消せない段がある");
     for expected in states.iter().rev().skip(1) {
         session.dispatch(&Command::Redo).expect("redo");
         assert_eq!(session.project(), expected);
@@ -658,6 +659,155 @@ fn the_number_of_parts_is_capped_for_edits_that_grow_it() {
     run(&mut session, &[dense(1), Command::Undo, Command::Undo]);
 }
 
+/// 1 段の履歴は、前と後の違いだけ: 途中だけにあったものは残らない。行って戻る動きは、何も残さない。
+#[test]
+fn what_is_born_and_dies_in_one_step_is_not_kept() {
+    let mut session = stage();
+    run(&mut session, &[add(1, 0.0, 4.0)]);
+    let bytes = |session: &Session, commands: &[Command]| {
+        let mut session = session.clone();
+        let before = session.history_bytes();
+        session.transact(commands, None, None).expect("batch");
+        let grown = session.history_bytes() - before;
+        there_and_back(&mut session);
+        grown
+    };
+    let once = bytes(&session, &[add(1, 8.0, 4.0), note(1, 0.5)]);
+    let mut many = vec![add(1, 8.0, 4.0); 100];
+    many.push(note(1, 0.5));
+    assert_eq!(bytes(&session, &many), once);
+    // ほかの編集が、あいだに入っても。
+    let tempo = |index: u32| Command::TempoSet {
+        bpm: f64::from(index),
+    };
+    let tempos: Vec<Command> = (100..200).map(tempo).collect();
+    let mixed: Vec<Command> = tempos
+        .iter()
+        .flat_map(|own| [add(1, 8.0, 4.0), own.clone()])
+        .collect();
+    assert!(bytes(&session, &mixed) <= bytes(&session, &tempos) + once);
+    let away = [shift(1, 20.0, None), shift(1, 0.0, None)];
+    assert!(bytes(&session, &away) < 100);
+}
+
+/// 置いて、直して、トラックごと消す、を 1 段で。消えるトラックが覚えるのは、始めからあって動かなかったものだけ。
+#[test]
+fn a_step_that_ends_a_track_or_a_device_comes_back_whole() {
+    let mut session = stage();
+    let other = Command::ClipSet {
+        track: 2.into(),
+        scene: 1.into(),
+        name: name("other"),
+    };
+    run(
+        &mut session,
+        &[other, add(1, 0.0, 4.0), add(1, 8.0, 4.0), add(2, 0.0, 9.0)],
+    );
+    let own = song(&session)[0].clip.id;
+    let batch = [
+        note(own, 3.0),
+        shift(own, 20.0, None),
+        note(own, 3.5),
+        length(own, 3.25),
+        // 別のトラックの上へ。下のものは割れる。
+        shift(2, 3.0, Some(2)),
+        Command::TrackRemove { track: 1.into() },
+    ];
+    session.transact(&batch, None, None).expect("batch");
+    assert!(session.validate_history().is_ok());
+    assert_eq!(
+        spans(&session),
+        [(0.0, 3.0, 0.0), (3.0, 7.0, 0.0), (7.0, 9.0, 7.0)]
+    );
+    there_and_back(&mut session);
+    // 新しいデバイスを動かす線を持つものを置き、前からのデバイスを抜く。
+    let mut session = stage();
+    let line = |device: u64| Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: aoto_core::EnvelopeTarget::DeviceParam {
+            device: Ref::Position(usize::try_from(device).expect("small")),
+            param: ParamId::GainDb,
+        },
+        points: vec![point(0.0, -6.0)],
+    };
+    run(&mut session, &[line(5), add(1, 0.0, 8.0)]);
+    // どれも、曲が初めて変わったあと。
+    let batch = [
+        shift(1, 20.0, None),
+        Command::DeviceInsert {
+            track: 1.into(),
+            position: 5,
+            kind: aoto_core::DeviceKind::Gain,
+        },
+        line(5),
+        add(1, 4.0, 8.0),
+        Command::DeviceRemove {
+            track: 1.into(),
+            device: 6.into(),
+        },
+    ];
+    session.transact(&batch, None, None).expect("batch");
+    assert!(
+        session.validate_history().is_ok(),
+        "{:?}",
+        session.validate_history()
+    );
+    there_and_back(&mut session);
+}
+
+/// 線を書き、クリップを動かし、また線を書く、を 1 段で。取り消すときも、線は、そのとき居る場所のクリップに戻る。
+#[test]
+fn lines_find_their_clip_after_it_has_moved_in_the_same_step() {
+    let mut session = stage();
+    let line = |scene: usize, value: f32| Command::EnvelopeSet {
+        track: 1.into(),
+        scene: scene.into(),
+        target: "track_mix/pan".parse().expect("target"),
+        points: vec![point(0.0, value)],
+    };
+    let batch = [
+        line(1, 0.5),
+        Command::ClipMove {
+            track: 1.into(),
+            scene: 1.into(),
+            to_track: 2.into(),
+            to_scene: 2.into(),
+        },
+        Command::EnvelopeSet {
+            track: 2.into(),
+            scene: 2.into(),
+            target: "track_mix/pan".parse().expect("target"),
+            points: vec![point(0.0, -0.5)],
+        },
+    ];
+    session.transact(&batch, None, None).expect("batch");
+    assert!(session.validate_history().is_ok());
+    there_and_back(&mut session);
+}
+
+/// 曲の上のクリップの中身を直す編集。
+fn in_the_song() -> impl Strategy<Value = Command> {
+    (17u64..60, 0u8..5, 0.0f64..4.0).prop_map(|(clip, kind, beat)| {
+        let scene = ClipRef::from(ClipId::from_number(clip));
+        match kind {
+            0 | 1 => note(scene, beat),
+            2 => length(scene, beat),
+            3 => Command::NoteRemove {
+                track: 1.into(),
+                scene,
+                note: 1.into(),
+            },
+            _ => Command::EnvelopeSetPoint {
+                track: 1.into(),
+                scene,
+                target: "track_mix/pan".parse().expect("target"),
+                point: point(beat, 0.5),
+            },
+        }
+    })
+}
+
 // ここから、模型との比べ。
 
 /// 鳴っているものの名前と、そのクリップの頭がある tick (曲の頭より前のこともある)。
@@ -948,6 +1098,45 @@ proptest! {
         let distinct: BTreeSet<_> = known.values().collect();
         prop_assert_eq!(distinct.len(), known.len());
         rewind(&mut session)?;
+    }
+
+    /// まとめて実行しても、1 つずつと同じところに着き、取り消しもやり直しも、いまの履歴の検査も通る。同じ配置は、1 段の中で消えるのも現れるのも
+    /// 1 度まで (その段の中だけで生まれて消えたものは、どこにも残らない)。
+    #[test]
+    fn a_batch_leaves_only_the_difference_in_the_history(
+        commands in prop::collection::vec(prop_oneof![4 => arrangement().boxed(), 1 => in_the_song().boxed(), 1 => edit().boxed()], 2..30),
+    ) {
+        let mut start = stage();
+        run(&mut start, &[add(1, 0.0, 9.0), add(3, 0.0, 9.0), split(1, 4.0)]);
+        // 通るものだけを、1 つずつ。
+        let mut one_by_one = start.clone();
+        let commands: Vec<Command> = commands
+            .into_iter()
+            .filter(|command| one_by_one.dispatch(command).is_ok())
+            .collect();
+        if commands.is_empty() {
+            return Ok(());
+        }
+        let mut session = start.clone();
+        session.transact(&commands, None, None).expect("each one passed");
+        prop_assert_eq!(session.project(), one_by_one.project());
+        prop_assert!(session.validate_history().is_ok(), "{:?}: {:?}", commands, session.validate_history());
+        prop_assert_eq!(session.undo_depth(), start.undo_depth() + 1);
+        let json = serde_json::to_value(&session).expect("json");
+        let step = json["history"]["undo"].as_array().and_then(|own| own.last()).expect("a step");
+        let named = |side: &str| -> Vec<u64> {
+            let changes = step["changes"].as_array().into_iter().flatten();
+            let songs = changes.filter_map(|own| own[side].as_array());
+            songs.flatten().filter_map(|own| own["clip"]["id"].as_u64()).collect()
+        };
+        for side in ["removed", "added"] {
+            let own = named(side);
+            prop_assert_eq!(own.iter().collect::<BTreeSet<_>>().len(), own.len(), "{}: {:?}", side, commands);
+        }
+        session.dispatch(&Command::Undo).expect("undo");
+        prop_assert_eq!(session.project(), start.project());
+        session.dispatch(&Command::Redo).expect("redo");
+        prop_assert_eq!(session.project(), one_by_one.project());
     }
 
     /// ほかの編集が混ざっても、曲の決まりは崩れず、断られた依頼は次の ID も変えず、取り消しは同じ道を戻る。

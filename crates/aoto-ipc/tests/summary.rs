@@ -127,7 +127,29 @@ fn the_summary_of_a_long_song_stays_small() {
         .collect();
     session.transact(&adds, None, None).expect("a long song");
     assert_eq!(session.project().placements(), 2_000);
-    assert!(shown(session.project(), None).to_string().len() < 1024 * 1024);
+    let small = shown(session.project(), None).to_string().len();
+    assert!(small < 1024 * 1024, "{small}");
+    // 線があって、その値を LFO が振っていても、配置には点を付けない (つまみの振れ幅は、スロットのものだけで描く)。
+    let points: Vec<Value> = (0..150)
+        .map(|index| json!({ "beat": f64::from(index) / 64.0, "value": 0.0, "shape": "linear" }))
+        .collect();
+    let pan = json!({ "type": "track_mix", "param": "pan" });
+    for command in [
+        json!({ "type": "undo" }),
+        json!({ "type": "envelope_set", "track": 1, "scene": 1, "target": pan, "points": points }),
+        json!({ "type": "lfo_add", "track": 1, "shape": "sine", "rate": { "beats": 4.0 } }),
+        json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": pan, "depth": 0.2 }),
+    ] {
+        run(&mut session, command);
+    }
+    session.transact(&adds, None, None).expect("a long song");
+    let summary = shown(session.project(), None);
+    let track = &summary["tracks"][0];
+    let line = |clip: &Value| clip["envelopes"][0]["points"].as_array().map(Vec::len);
+    assert_eq!(line(&track["clips"][0]), Some(150));
+    assert_eq!(line(&track["song"][0]["clip"]), None);
+    let swung = summary.to_string().len();
+    assert!(swung < 1024 * 1024, "{swung}");
 }
 
 /// もう無いクリップを開いていれば、中身は付かない (画面が、消えたクリップを描き続けない)。
