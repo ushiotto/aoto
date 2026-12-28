@@ -225,7 +225,7 @@ impl Chorus {
     /// 音が、通らずに過ぎていく。持っている音を捨てる。揺れの位置は、そのまま。
     pub(super) fn shut(&mut self) {
         self.forget();
-        self.filled = 0;
+        (self.filled, self.unsure) = (0, 0);
     }
 
     /// これから `frames` フレームのあいだに通る音も、まだ、続いて出る音ではない: 溜まったと数えない。

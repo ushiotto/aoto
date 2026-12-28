@@ -648,13 +648,13 @@ impl Unit {
     fn miss(&mut self) {
         match self {
             Self::Chorus(chorus) => chorus.shut(),
-            Self::Delay(delay) => delay.entrance().open(),
-            Self::Reverb(reverb) => reverb.entrance().open(),
+            Self::Delay(delay) => delay.entrance().close_for(0),
+            Self::Reverb(reverb) => reverb.entrance().close_for(0),
             _ => {}
         }
     }
 
-    /// 鳴っている途中に挿した。並びが聞こえ始めるまでの `frames` フレームのあいだは、動かしたデバイスや道の線に残っている音が
+    /// 鳴っている途中に挿したか、バイパスを解いた。並びが聞こえ始めるまでの `frames` フレームのあいだは、動かしたデバイスや道の線に残っている音が
     /// 出きる途中で、来る音の時刻が飛ぶことがある。覚えるデバイスは、その音を、あとから聞かせない。
     fn miss_for(&mut self, frames: u32) {
         match self {
@@ -1395,7 +1395,6 @@ impl DeviceSlot {
         // 前のデバイスを通ってきた音が、もう鳴っている。
         self.heard = heard;
         self.unit.miss();
-        self.unit.miss_for(0);
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -2367,7 +2366,7 @@ impl Chain {
                 let twin = last.slots.iter().find(|twin| slot.is_of(twin));
                 if let Some(twin) = twin.filter(|twin| !twin.is_shut()) {
                     slot.unit.join(&twin.unit, late, SWITCH.frames(self.rate));
-                } else if !slot.resting && (twin.is_none() || joint == Joint::Reshape) {
+                } else if !slot.resting {
                     slot.unit.miss_for(late);
                 }
             }
@@ -2375,8 +2374,11 @@ impl Chain {
     }
 
     /// いまの並びが、つなぎ始めるのを待っているあいだに、デバイスを挿したか、遅れが延びた。動かす前の音の残りが、そのぶん
-    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待ち、挿したものは、並びが聞こえ始めてから覚える。延びたり縮んだりし続けても、延ばすのは、合わせて
-    /// 履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまで: 動かした並びが、いつまでも聞こえないことはない。
+    /// 遅れて出てくるので、待つのも、そのぶん延ばす。覚える音も、並びと一緒に待ち、挿したものとバイパスを解いたものは、並びが
+    /// 聞こえ始めてから覚える。
+    ///
+    /// 延びたり縮んだりし続けても、延ばすのは、合わせて履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまで: 動かした並びが、
+    /// いつまでも聞こえないことはない。
     fn postpone(&mut self, old: &Self) {
         let Some(last) = self.layers.last_mut().filter(|last| last.wait > 0) else {
             return;
@@ -2395,7 +2397,8 @@ impl Chain {
             }
         }
         for slot in &mut self.slots {
-            if !slot.resting && !old.slots.iter().any(|old| slot.is_of(old)) {
+            let new = !old.slots.iter().any(|old| slot.is_of(old));
+            if !slot.resting && (new || slot.gate.current() <= 0.0) {
                 slot.unit.miss_for(last.wait);
             }
         }

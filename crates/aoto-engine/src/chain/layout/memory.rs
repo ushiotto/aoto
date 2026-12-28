@@ -64,7 +64,7 @@ fn change(own: &[DevicePlan], changes: &[Change]) -> Vec<Frame> {
     heard
 }
 
-/// 挿し方。どれも、音に触らないデバイスのあいだに、覚えるデバイスを挿す。
+/// 挿し方と、バイパスの解き方。ほかのデバイスは、音に触らない。
 fn ways(new: DevicePlan) -> Vec<(&'static str, Vec<DevicePlan>, Vec<Change>)> {
     let serial = LayoutPlan::SERIAL;
     let [a, b, c] = [
@@ -86,7 +86,29 @@ fn ways(new: DevicePlan) -> Vec<(&'static str, Vec<DevicePlan>, Vec<Change>)> {
         delay: 500,
         ..idle(4, DeviceKind::Compressor)
     };
+    let off = DevicePlan {
+        bypassed: true,
+        ..new
+    };
     vec![
+        (
+            "バイパスを解く",
+            vec![a, b, off],
+            vec![(0, serial.clone(), vec![a, b, new])],
+        ),
+        (
+            "並べ替えと一緒に解く",
+            vec![late, b, off],
+            vec![(0, serial.clone(), vec![b, late, new])],
+        ),
+        (
+            "並べ替えを待つあいだに解く",
+            vec![late, b, off],
+            vec![
+                (0, serial.clone(), vec![b, late, off]),
+                (3, serial.clone(), vec![b, late, new]),
+            ],
+        ),
         (
             "長く待つのが、あとから延びる",
             vec![late, b],
@@ -132,7 +154,7 @@ fn ways(new: DevicePlan) -> Vec<(&'static str, Vec<DevicePlan>, Vec<Change>)> {
     ]
 }
 
-/// 覚えるデバイスを、鳴っている途中にどう挿しても、音の途中や、並びが聞こえる前の飛びから覚えて、あとからくり返さない (#258)。
+/// 覚えるデバイスを、鳴っている途中にどう挿しても、バイパスを解いても、音の途中や、並びが聞こえる前の飛びから覚えて、あとからくり返さない (#258)。
 #[test]
 fn a_new_memory_does_not_repeat_a_jump() {
     for new in remembering() {
@@ -140,7 +162,7 @@ fn a_new_memory_does_not_repeat_a_jump() {
             let heard = change(&own, &changes);
             let (step, at) = steepest(&heard);
             let kind = new.settings.kind();
-            assert!(step < 0.03, "{kind:?}, {name}: {step} at {at}");
+            assert!(step < 0.02, "{kind:?}, {name}: {step} at {at}");
             // 覚えなかったのではない。
             let loudest = heard[START + 6_000..].iter().map(|x| x[0].abs());
             assert!(loudest.fold(0.0, f64::max) > 0.1, "{kind:?}, {name}");
