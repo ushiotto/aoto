@@ -181,3 +181,12 @@ test("the open chain follows the selected track, and closes with the document", 
   expect(sessionReducer(chained, { kind: "loaded", view: replaced }).chain).toBeNull();
   expect(sessionReducer(chained, { kind: "chain", host: null }).chain).toBeNull();
 });
+
+test("the last 64 results that were put away are remembered", () => {
+  const takes = Array.from({ length: 65 }, (_, index) => `take ${index}`);
+  const { putAway } = takes.reduce<SessionState>(
+    (state, take) => sessionReducer(state, { kind: "put_away", take }),
+    open,
+  );
+  expect(putAway).toEqual(takes.slice(1));
+});

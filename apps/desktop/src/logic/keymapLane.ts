@@ -14,13 +14,10 @@ const nudgePoints =
       ArrowUp: raisePoints(picked, 1, fine),
       ArrowDown: raisePoints(picked, -1, fine),
     };
-    return Object.entries(steps).flatMap(([name, step]) =>
-      name === key ? [{ steps: step, within: picked.within }] : [],
-    );
+    return Object.entries(steps).flatMap(([name, step]) => (name === key ? [step] : []));
   };
 
-const removePicked = ({ focus: { picked } }: Context): readonly Action[] =>
-  picked ? [{ alone: deletePoints(picked) }] : [];
+const removePicked = ({ focus: { picked } }: Context): readonly Action[] => (picked ? [deletePoints(picked)] : []);
 
 const PICK = "選んでいる点は、画面だけの状態 (CLI は、点を番号で直に指す)";
 

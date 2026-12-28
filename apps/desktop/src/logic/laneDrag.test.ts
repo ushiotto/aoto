@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
-import { at, CUTOFF, laneFor } from "../test/laneFixtures";
+import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
+import { commandsOf, type Action } from "./action";
+import type { Lane } from "./lane";
 import { adding, choose } from "./laneChoice";
 import { PLOT, yOf } from "./laneDrawing";
 import { addedBy, dragLane, dropLane, liveLaneDrag, pressLane, under, type LaneDrag } from "./laneDrag";
@@ -13,8 +15,12 @@ const place = (beat: number, value: number) => ({
   x: BOX.x + beat * 100,
   y: BOX.y + yOf(lane.scale.heightOf(value)),
 });
+const madeOn = ({ points, target }: Lane, action: Action | null | undefined) =>
+  (action && commandsOf(action, drawn(points.length === 0 ? [] : [{ target, points: [...points] }]))[0]) ?? null;
 /** 足す点を離したときの Command。 */
-const put = (drag: LaneDrag, on = lane) => adding(null, on, addedBy(drag))?.command;
+const put = (drag: LaneDrag, on = lane) => madeOn(on, adding(on, addedBy(drag))?.action);
+/** 離したときに動かす Command。 */
+const drop = (drag: LaneDrag) => madeOn(lane, dropLane(drag));
 function press(
   beat: number,
   value: number,
@@ -30,7 +36,7 @@ function press(
 test("a press on a point takes it, and lets it go unchanged", () => {
   const drag = press(1.03, 800);
   expect(drag).toMatchObject({ grip: 1, first: 1, last: 1 });
-  expect(dropLane(drag)).toBeNull();
+  expect(drop(drag)).toBeNull();
   // 少し震えても、値は変わらない。
   const { x, y } = place(1.03, 800);
   expect(dragLane(drag, { x: x + 1, y: y + 1 }, BOX, false)).toBe(drag);
@@ -42,7 +48,7 @@ test("a point can only be taken near it, up and down as well", () => {
   // 同じ拍の、離れた高さ: 上に重ねずに、その点を掴む。値は、まだ動かない。
   const far = press(1, 8000);
   expect(far).toMatchObject({ grip: 1 });
-  expect(dropLane(far)).toBeNull();
+  expect(drop(far)).toBeNull();
 });
 
 test("a press beside the points adds one, at the height of the pointer", () => {
@@ -71,14 +77,14 @@ test("a drag moves on the grid, or finely, and one way leaves the other alone", 
   const drag = press(1, 800);
   const { x, y } = place(1, 800);
   const right = dragLane(drag, { x: x + 40, y: y + 2 }, BOX, false);
-  expect(dropLane(right)).toMatchObject({ type: "envelope_move_point", point: 2, beat: 1.5, value: 800 });
+  expect(drop(right)).toMatchObject({ type: "envelope_move_point", point: 2, beat: 1.5, value: 800 });
   const fine = dragLane(drag, { x: x + 41, y }, BOX, true);
-  expect(dropLane(fine)).toMatchObject({ beat: 1.41 });
+  expect(drop(fine)).toMatchObject({ beat: 1.41 });
   const up = dragLane(drag, { x: x + 2, y: y - 10 }, BOX, false);
   expect(up.to[1]?.beat).toBe(1);
   expect(Number(up.to[1]?.value)).toBeGreaterThan(800);
   // 戻せば、何も送らない。
-  expect(dropLane(dragLane(right, { x, y }, BOX, false))).toBeNull();
+  expect(drop(dragLane(right, { x, y }, BOX, false))).toBeNull();
 });
 
 test("a chosen group moves by any of its points; ⇧ reaches further", () => {
@@ -89,7 +95,7 @@ test("a chosen group moves by any of its points; ⇧ reaches further", () => {
   expect(press(2, 400, true)).toMatchObject({ first: 2, last: 2 });
   const all = press(2, 400, true, both);
   const { x, y } = place(2, 400);
-  expect(dropLane(dragLane(all, { x: x + 100, y }, BOX, false))).toMatchObject({
+  expect(drop(dragLane(all, { x: x + 100, y }, BOX, false))).toMatchObject({
     type: "envelope_set",
     points: [{ beat: 1 }, { beat: 2 }, { beat: 3 }],
   });
@@ -107,7 +113,7 @@ test("with ⇧ a point is added where the reading says, and off the grid", () =>
   const drag = press(3.31, 3000, true);
   expect(put(drag)).toMatchObject({ point: { beat: under(lane, place(3.31, 3000), BOX, true).beat } });
   expect(put(drag)).toMatchObject({ point: { beat: 3.31 } });
-  expect(dropLane(drag)).toBeNull();
+  expect(drop(drag)).toBeNull();
   expect(addedBy(press(1, 800))).toBeNull();
 });
 

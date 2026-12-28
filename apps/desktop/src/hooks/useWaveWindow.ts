@@ -47,6 +47,15 @@ export interface WaveHand {
 const spreadOf = (e: Event): number => ("scale" in e && typeof e.scale === "number" && e.scale > 0 ? e.scale : 1);
 const xOf = (e: Event): number => ("clientX" in e && typeof e.clientX === "number" ? e.clientX : 0);
 
+/** 左右の余白 (両端のハンドルの場所) を除いた、波形の場所と幅。 */
+export function insideOf(element: Element): { left: number; width: number } {
+  const { left, width } = element.getBoundingClientRect();
+  const { paddingLeft, paddingRight } = getComputedStyle(element);
+  // 計算済みの余白は、いつも px。無ければ空の文字。
+  const [before, after] = [Number(paddingLeft.replace("px", "")), Number(paddingRight.replace("px", ""))];
+  return { left: left + before, width: width - before - after };
+}
+
 /**
  * 見ている範囲を、ホイール・ピンチ・ボタン・キーで動かす。`frozen` (ドラッグのあいだ) なら、動かさない。選んでいるマーカーの場所 `chosen` が
  * 替わったら、そこが見えるようにする。
@@ -64,7 +73,7 @@ export function useWaveHand(
     if (!frozen) move(next);
   };
   const boxAt = (x: number) => {
-    const { left, width } = stage.current?.getBoundingClientRect() ?? { left: 0, width: 0 };
+    const { left, width } = stage.current ? insideOf(stage.current) : { left: 0, width: 0 };
     return { width, share: width > 0 ? Math.max(0, Math.min(1, (x - left) / width)) : 0.5 };
   };
   const turn = useEffectEvent((e: WheelEvent) => {

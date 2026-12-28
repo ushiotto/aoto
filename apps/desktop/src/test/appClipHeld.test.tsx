@@ -1,5 +1,6 @@
 // 値の書き換えは、押した・打ちはじめた・掴んだときに見ていた音にだけ当たる (src/logic/held.ts)。
 import { expect, test, vi } from "vitest";
+import { gripLeft } from "../logic/waveform";
 import { answering } from "./appHarness";
 import { down, hold, move, settled } from "./chainHarness";
 import { BREAK } from "./clipFixtures";
@@ -77,9 +78,9 @@ test("escape after a drag on a sound that got shorter leaves the region as it wa
   down(start, 0);
   move(start, 60);
   await settled();
-  expect(start.style.left).toBe("20%");
+  expect(start.style.left).toBe(gripLeft(0.2));
   await user.keyboard("{Escape}");
   await settled();
   expect(commandsSent()).toEqual([]);
-  expect(start.style.left).toBe("0%");
+  expect(start.style.left).toBe(gripLeft(0));
 });
