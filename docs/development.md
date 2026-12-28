@@ -196,6 +196,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 曲の画面は、まだ届いていない曲を空と言わない。曲から離れたトラックには、いつも言葉が付く。切り替えても、選択もフォーカスも失わず、依頼を送らない | `src/test/appSongWindow.test.tsx` | 3 |
 | 曲の目盛りは、離したときに 1 つだけ送る (押せば頭出し、引けばループの範囲。空の範囲にはならず、ループを入れもしない)。やめたら何も送らず、離した姿は答えまで残る | `src/logic/songRuler.test.ts` (ランダムな範囲・拍子・手)、`src/test/appSongRuler.test.tsx`、`src/test/unfinishedCases.ts` | 3 |
 | 曲の配置を選ぶと、そのクリップだけが開いて編集できる。描いてある箱だけを押せ、キーで選んだものは必ず見えるところに出る。マス目のキーは配置に効かない。消えたら欄を閉じ、フォーカスは曲に残る | `src/logic/songPick.test.ts` (ランダムな曲・範囲・幅)、`src/logic/chosenPlacement.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
+| 開いている配置の再生位置の線は、曲の位置と `start - offset` から決まり、配置が鳴っているあいだだけ出る | `src/logic/songProgress.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
+| 下の欄のどのボタンも、同じクリップなら、スロットからでも配置からでも同じものを送る | `src/test/placementPanel.test.tsx` | 3 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
 | 行をスクロールしても、曲の目盛りと再生位置の線は、端から端まで残る。マス目と曲を行き来しても、どちらもスクロールの位置を失わない | `visual/songReach.spec.ts` | 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |

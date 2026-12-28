@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import type { Clip, Project } from "../types";
 import { external, renderApp, requests, serve } from "./appHarness";
 import { settled } from "./chainHarness";
-import { clip, note, project, track, view } from "./fixtures";
+import { clip, note, playhead, project, track, view } from "./fixtures";
 import { summaryOf } from "./summary";
 
 vi.mock(import("../api"));
@@ -130,6 +130,26 @@ test("Undo of the removal opens the placement again, and leaves the focus where 
   await settled();
   expect([title(), document.querySelectorAll(".song-chosen").length]).toEqual(["Bass › Verse", 1]);
   expect(document.activeElement).toBe(elsewhere);
+});
+
+/** 曲が `beats` 拍めにいるときの、開いている中身の縦線。`away` は、曲から離れているトラック。 */
+async function lineAt(beats: number, ...away: number[]) {
+  const sources = away.map((id) => ({ track: id, source: "session" as const, next: null, target: null }));
+  act(() => {
+    external({ playhead: playhead({ beats, rolling: true, sources }) }, { op: "show" });
+  });
+  await settled();
+  return panel().querySelector<HTMLElement>(".clip-playhead")?.style.left;
+}
+
+test("the notes of a placement show where the song is, only while it is heard there", async () => {
+  await openSong();
+  await pressLane("Bass", 300);
+  // Verse は 8 拍めから。中身は 4 拍をくり返す。
+  expect(await lineAt(13)).toBe("25%");
+  expect(await lineAt(13, 10)).toBeUndefined();
+  expect(await lineAt(13, 11)).toBe("25%");
+  expect(await lineAt(5)).toBeUndefined();
 });
 
 test("the length of a placement is that of its content, and the button says so", async () => {
