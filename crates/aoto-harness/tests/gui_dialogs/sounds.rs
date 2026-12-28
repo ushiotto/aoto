@@ -8,7 +8,8 @@ use aoto_file::Identify as _;
 use aoto_ipc::{Expected, ImportTarget, SoundQuery};
 
 use super::{
-    expecting, json, run, step, App, Command, Holding, Identity, Place, Request, Value, JOBS, NOW,
+    expecting, json, run, step, whole, App, Command, Holding, Identity, Place, Request, Value,
+    JOBS, NOW,
 };
 
 /// 画面が 1 度に読む音の数 (src/logic/sounds.ts の `PAGE`)。
@@ -173,7 +174,7 @@ impl Shelf {
             .chain(requests)
             .map(|request| step(&mut self.place, &mut self.app, request))
             .collect();
-        json!({ "start": self.place.settle(&start), "steps": steps })
+        json!({ "start": self.place.settle(&whole(&start)), "steps": steps })
     }
 }
 

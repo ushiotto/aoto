@@ -13,7 +13,9 @@ use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
 };
 
-use super::{expecting, json, run, step, App, Command, Place, Request, Session, Value, View};
+use super::{
+    expecting, json, run, step, whole, App, Command, Place, Request, Session, Value, View,
+};
 use super::{Holding, JOBS, LAST_NIGHT_MS, NOW};
 
 const RATE: u32 = 48_000;
@@ -248,7 +250,7 @@ impl Studio {
             .iter()
             .map(|request| step(&mut self.place, &mut self.app, request))
             .collect();
-        let mut script = json!({ "start": self.place.settle(&start), "steps": steps });
+        let mut script = json!({ "start": self.place.settle(&whole(&start)), "steps": steps });
         if let Some(level) = level {
             script["input"] = level;
         }

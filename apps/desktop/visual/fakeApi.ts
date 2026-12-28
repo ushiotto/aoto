@@ -5,8 +5,10 @@ import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobReques
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
-import type { FailureKind, Meter, Meters, Request, View } from "../src/types";
-import type { Stage } from "./stage";
+import type { ClipRequest, ReadRequest } from "../src/logic/request";
+import { createOpened, summarize } from "../src/test/summary";
+import type { FailureKind, Meter, Meters, ReadAnswer, Request, View } from "../src/types";
+import type { Stage, WholeView } from "./stage";
 
 function stage(): Stage {
   const current = window.aotoStage;
@@ -38,22 +40,29 @@ const tellJob = ({ view: { job, scan } }: Stage) => {
   hearJob({ ...(job && { job }), ...(scan && { scan }) });
 };
 
+/** 画面に渡した中身の覚え。 */
+const opened = createOpened();
+const summarized = ({ view }: Stage): View => ({ ...view, project: summarize(view.project, null) });
+
+/** 画面に渡す表示: アプリ本体と同じく、クリップは要約で、中身は、開いているクリップが変わったときだけ。 */
+const given = (current: Stage): View => opened.show(summarized(current));
+
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
-function accept(current: Stage, change: Partial<View>): Promise<Outcome> {
+function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
   hearMeters(metersNow(current));
-  return Promise.resolve({ ok: true, view: current.view });
+  return Promise.resolve({ ok: true, view: given(current) });
 }
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
-function expectsCurrent(request: DocumentRequest, view: View): boolean {
+function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {
   return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
 const replaces = (request: Request) => request.op === "new" || request.op === "open" || request.op === "recover";
 
 /** 同じ出どころの、次の文書の名前 (`<出どころ>.<世代>` の世代を 1 つ進める)。 */
-function nextDocument(view: View): string {
+function nextDocument(view: WholeView): string {
   const [origin = "", generation = "0"] = view.document.split(".");
   return `${origin}.${BigInt(generation) + 1n}`;
 }
@@ -63,7 +72,8 @@ function nextDocument(view: View): string {
  * 音声の報告は、その答えにだけ添える (アプリ本体と同じく、いまの表示には残さない)。
  */
 function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
-  const heard = (): Promise<Outcome> => Promise.resolve({ ok: true, view: { ...current.view, audio: current.audio } });
+  const heard = (): Promise<Outcome> =>
+    Promise.resolve({ ok: true, view: { ...given(current), audio: current.audio } });
   if (request.op === "audio_status" || request.op === "audio_devices" || request.op === "midi_status") return heard();
   if (!current.lenient) {
     const [next] = current.audioSteps;
@@ -81,14 +91,21 @@ function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   return accept(current, {}).then(heard);
 }
 
-/** 波形の絵: 台本にある、読み込んである音の、頼まれた範囲のものだけを答える。全体の絵は、範囲のものより前にある。 */
-function answerOutline({ view, outlines }: Stage, { asset, part }: Extract<Request, { op: "sample_outline" }>) {
-  const found = outlines.find(
+/** 台本にある、読み込んである音の波形の絵。 */
+function readBy(current: Stage, request: ReadRequest): ReadAnswer | null {
+  const { document, revision } = current.view;
+  // 頼まれた範囲のものだけを答える。全体の絵は、範囲のものより前にある。
+  const { asset, part } = request;
+  const found = current.outlines.find(
     ({ asset: of, span }) =>
       typeof asset !== "number" && of === asset.id && (!part || (span.start === part.start && span.end === part.end)),
   );
-  if (found === undefined) return refuse("rejected", "the sample is not loaded");
-  return Promise.resolve<Outcome>({ ok: true, view: { ...view, sample_outline: found } });
+  return found === undefined ? null : { document, revision, sample_outline: found };
+}
+
+/** 開いたクリップを読んだ答え。 */
+function clipBy(current: Stage, { scene }: ClipRequest): Outcome {
+  return opened.read(summarized(current), typeof scene === "object" && "clip" in scene ? scene.clip : null);
 }
 
 /** 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。 */
@@ -101,7 +118,7 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
   current.view = scripted.view;
   tellJob(current);
-  return Promise.resolve({ ok: true, view: current.view });
+  return Promise.resolve({ ok: true, view: given(current) });
 }
 
 function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
@@ -172,8 +189,9 @@ const fake: typeof Api = {
 
   execute(request) {
     const current = stage();
-    if (request.op === "show") return Promise.resolve({ ok: true, view: current.view });
-    if (request.op === "sample_outline") return answerOutline(current, request);
+    if (request.op === "show") return Promise.resolve({ ok: true, view: given(current) });
+    if (request.op === "clip_detail" || request.op === "sample_outline")
+      return refuse("rejected", `${request.op} は、read で送ってください。`);
     current.received.push(request);
     if (isJob(request)) {
       return (
@@ -186,6 +204,9 @@ const fake: typeof Api = {
     }
     return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
+
+  readClip: (request) => Promise.resolve(clipBy(stage(), request)),
+  read: (request) => Promise.resolve(readBy(stage(), request)),
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
   pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
@@ -207,6 +228,8 @@ export const {
   onMeters,
   onCloseRequested,
   execute,
+  readClip,
+  read,
   pickFileToOpen,
   pickFileToSave,
   pickAudioFile,

@@ -1,11 +1,12 @@
 // 依頼の列 (src/logic/outbox.ts) のテストが使う、アプリ役と時計。
 import { expect, vi } from "vitest";
+import type { Courier } from "../logic/courier";
 import { createOutbox } from "../logic/outbox";
 import type { Outcome } from "../logic/refusal";
 import type { Request } from "../types";
 
 /** 答えを、テストが決めた時に 1 つずつ返すアプリと、テストが進める時計。 */
-export function outboxApp() {
+export function outboxApp(withClip: Courier["withClip"] = (view) => Promise.resolve(view)) {
   const answers: ((outcome: Outcome) => void)[] = [];
   const execute = vi.fn<(request: Request) => Promise<Outcome>>(
     () =>
@@ -45,6 +46,6 @@ export function outboxApp() {
   };
   const expectations = () =>
     execute.mock.calls.map(([request]) => ("expected_revision" in request ? request.expected_revision : null));
-  const outbox = createOutbox({ execute, after, waiting });
+  const outbox = createOutbox({ withClip, execute, after, waiting });
   return { outbox, execute, answer, expectations, advance, waiting, pending: () => timers.length };
 }

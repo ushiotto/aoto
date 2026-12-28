@@ -1,7 +1,7 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
-import type { Project, Track } from "../types";
+import type { Clip, Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
-import { clipSoundOf, isNoteClip, notesOf } from "./clips";
+import { clipSoundOf, contentOf, isNoteClip, notesOf } from "./clips";
 import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { samePoints } from "./lanePoints";
@@ -38,8 +38,14 @@ function clipIn(project: Project, { track, scene }: InSlot) {
   if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
   return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
 }
-const notesIn = (project: Project, at: InSlot) => {
+/** そのスロットのクリップの中身。空のスロットか、中身を持っていないなら null。 */
+function contentIn(project: Project, at: InSlot): Clip | null {
   const clip = clipIn(project, at);
+  return clip ? contentOf(project, clip.id) : null;
+}
+
+const notesIn = (project: Project, at: InSlot) => {
+  const clip = contentIn(project, at);
   return clip ? notesOf(clip) : [];
 };
 /** スロットにあるものが、見ていたものと同じ。 */
@@ -50,14 +56,23 @@ export const sameClip: Premise<InSlot> = (at, { seen, now }) => {
 /** クリップを置く先のスロットが、見ていたまま。 */
 export const sameTarget: Premise<{ to_track: Id; to_scene: Id }> = ({ to_track: track, to_scene: scene }, between) =>
   sameClip({ track, scene }, between);
-export const noteThere: Premise<InSlot & { note: Id }> = (at, { now }) =>
-  notesIn(now, at).some(({ id }) => id === at.note.id);
+/** そのノートを見ていて、まだある。 */
+export const noteThere: Premise<InSlot & { note: Id }> = (at, { seen, now }) =>
+  [seen, now].every((project) => notesIn(project, at).some(({ id }) => id === at.note.id));
+/** 消えるのは、見ていたノートだけ。中身をどちらかでも持っていなければ、そうだとは言えない。 */
+export const onlySeenNotes: Premise<InSlot> = (at, { seen, now }) => {
+  if (contentIn(seen, at) === null || contentIn(now, at) === null) return false;
+  const drawn = new Set(notesIn(seen, at).map(({ id }) => id));
+  return notesIn(now, at).every(({ id }) => drawn.has(id));
+};
 
 const lfoThere: Premise<{ track: Id; lfo: Id }> = ({ track, lfo }, { now }) =>
   trackIn(now, track)?.lfos?.some(({ id }) => id === lfo.id) === true;
 
 type OnLine = InSlot & Pick<Extract<ScreenCommand, { type: "envelope_clear" }>, "target">;
-const lineIn = (project: Project, at: OnLine) => pointsAt(clipIn(project, at), envelopeText(at.target));
+const lineIn = (project: Project, at: OnLine) => pointsAt(contentIn(project, at), envelopeText(at.target));
+/** 線のあるクリップの中身を、どちらでも持っている。持っていなければ、見ていたままだとは言えない。 */
+const known: Premise<OnLine> = (at, { seen, now }) => contentIn(seen, at) !== null && contentIn(now, at) !== null;
 /** エンベロープの点の並びが、見ていたまま (どちらにも無いなら、無いまま)。 */
 const sameLine: Premise<OnLine> = (at, { seen, now }) => samePoints(lineIn(now, at), lineIn(seen, at));
 /** 拍 `beat` にある点が、見ていたまま (どちらにも無いなら、無いまま)。 */
@@ -81,6 +96,7 @@ const holdsPoints = (
   between: Between,
 ) =>
   sameClip(command, between) &&
+  known(command, between) &&
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   (command.type === "envelope_clear" ||
     clipIn(between.now, command)?.length_beats === clipIn(between.seen, command)?.length_beats) &&
@@ -128,7 +144,7 @@ export const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }
 export const mappingThere: Premise<{ mapping: Id }> = ({ mapping }, { now }) =>
   now.mappings?.some(({ id }) => id === mapping.id) === true;
 
-const contentOf = (project: Project, { id }: Id) =>
+const fileOf = (project: Project, { id }: Id) =>
   project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
 
 /** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
@@ -142,8 +158,8 @@ export const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
 };
 /** 音声ファイルが、まだあり、中身も見ていたもの。 */
 export const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
-  const content = contentOf(now, asset);
-  return content !== undefined && content === contentOf(seen, asset);
+  const content = fileOf(now, asset);
+  return content !== undefined && content === fileOf(seen, asset);
 };
 
 /** 一緒に消える中身。 */

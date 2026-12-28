@@ -8,7 +8,7 @@ import { requests } from "./appHarness";
 import { settled } from "./chainHarness";
 import { track } from "./fixtures";
 import { lfoSong } from "./lfoFixtures";
-import { cliLearns, key, learned, MAP, midi, press } from "./pressHarness";
+import { cliLearns, dice, key, learned, MAP, midi, press } from "./pressHarness";
 
 const OTHERS = Array.from({ length: 6 }, (_, at) => ({ id: 40 + at, name: `T${at}` }));
 export const SONG = { ...lfoSong(), tracks: [...lfoSong().tracks, ...OTHERS.map((one) => track(one))] };
@@ -24,17 +24,6 @@ const partNamed = (name: string): HTMLElement => {
   if (found === null) throw new Error(`${name} がありません`);
   return found;
 };
-
-/** 0 以上 1 未満の、種で決まる数 (mulberry32)。 */
-function dice(seed: number) {
-  let state = seed;
-  return () => {
-    state = Math.imul(state + 0x6d_2b_79_f5, 1);
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
 
 const commandsOf = (request: Request) => {
   if (request.op === "dispatch") return [request.command];

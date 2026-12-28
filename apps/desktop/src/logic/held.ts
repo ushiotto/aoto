@@ -4,7 +4,7 @@
 // 替わったら (Undo、CLI、ファイルの差し替え)、押したあとでも、打ちかけでも、もう当てない。
 import type { Project, TrackId } from "../types";
 import { isClipKnob, type KnobParam } from "./chain";
-import { clipSoundOf, soundClipIn } from "./clips";
+import { clipIn, clipSoundOf } from "./clips";
 import { findDevice } from "./devices";
 import { clipOwner, sendKey, type Owner } from "./owner";
 import { isPlace, soundOf } from "./sampler";
@@ -17,7 +17,7 @@ export interface Held {
 
 function soundUnder(project: Project, owner: Owner): string | null {
   const clip = clipOwner(owner);
-  if (clip !== null) return clipSoundOf(project, soundClipIn(project, clip)?.clip);
+  if (clip !== null) return clipSoundOf(project, clipIn(project, clip)?.clip);
   const host = typeof owner === "string" ? undefined : findDevice(project, owner)?.host;
   return host === undefined ? null : soundOf(project, host.id);
 }

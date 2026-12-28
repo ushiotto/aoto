@@ -18,13 +18,13 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    App, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, Search, Searcher,
+    LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, Search, Searcher,
     SoundHome, Work, Worker, SAMPLE_BUDGET_BYTES,
 };
-use aoto_ipc::{JobEnd, JobId, Request, View};
+use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, View};
 use tauri::{Emitter, Manager};
 
-use super::{notify_window, report, AppState};
+use super::{notify_window, report, AppState, Held};
 
 /// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`aoto_ipc::JobChange`])。
 pub const JOB_CHANGED: &str = "job_changed";
@@ -54,13 +54,22 @@ pub struct Started {
     from: From,
 }
 
+/// 画面が始めた仕事の終わり。画面に渡すときに [`JobEnd`] になる。
+#[derive(Debug, PartialEq)]
+pub struct Ended {
+    pub id: JobId,
+    pub request: Request,
+    pub view: Option<Box<Numbered>>,
+    pub refusal: Option<Refusal>,
+}
+
 /// 終わった仕事について、画面に知らせること。
 #[derive(Debug, PartialEq)]
 pub enum Told {
     /// 画面が待っている結果。
-    Ended(Box<JobEnd>),
+    Ended(Box<Ended>),
     /// CLI が始めた仕事が通った。
-    External(Box<View>, Request),
+    External(Box<Numbered>, Request),
     /// CLI が始めた仕事が通らなかった (知るのは、待っている CLI)。
     Nothing,
 }
@@ -109,71 +118,65 @@ impl AppState {
     /// サンプラーの音を、このあと [`keep_loading`] が読むようにする。
     pub fn with_loads(self) -> (Self, Receiver<Load>) {
         let (loads, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES);
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 
     /// 利用者のライブラリ (プリセット) を使えるようにする。場所が決められなければ、その理由を、ライブラリの依頼に答える。
     pub fn with_library(self, home: Result<LibraryHome, String>) -> Self {
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_library(home));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_library(home);
+        let app = Mutex::new(Held { app, numbers });
         Self { app, ..self }
     }
 
     /// 音のフォルダを使えるようにし、それを見る仕事を、このあと [`keep_scanning`] が進めるようにする。
     pub fn with_sounds(self, home: Result<SoundHome, String>) -> (Self, Receiver<Scan>) {
         let (scans, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_sounds(home).with_scanner(Scans(scans)));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_sounds(home).with_scanner(Scans(scans));
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 
     /// 見つけた音を、このあと [`keep_reading`] が読むようにする。
     pub fn with_reads(self) -> (Self, Receiver<Read>) {
         let (reads, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_reader(Reads(reads)));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_reader(Reads(reads));
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 
     /// 音の索引を、このあと [`keep_searching`] が探すようにする。
     pub fn with_searches(self) -> (Self, Receiver<Search>) {
         let (searches, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_searcher(Searches(searches)));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_searcher(Searches(searches));
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
-    pub fn load_through(&self, load: Load) -> Result<View, aoto_app::Error> {
+    pub fn load_through(&self, load: Load) -> Result<Numbered, aoto_app::Error> {
         let loaded = load.run();
-        self.app().execute(loaded)
+        self.app().run(loaded)
     }
 
     /// 仕事を、このあと [`keep_working`] が進めるようにする。
     pub fn with_jobs(self) -> (Self, Receiver<Work>) {
         let (works, received) = std::sync::mpsc::channel();
-        let app: App = self
-            .app
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let app = Mutex::new(app.with_worker(Channel(works)));
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_worker(Channel(works));
+        let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
 
@@ -248,7 +251,7 @@ impl AppState {
                 request: request.clone(),
                 from: From::Cli,
             });
-            let result = app.execute(finished);
+            let result = app.run(finished);
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
             let at = started.iter().position(|started| started.job == id);
             (result, at.map(|at| started.remove(at)).or(own))
@@ -273,7 +276,7 @@ impl AppState {
 }
 
 /// `started` が始めた仕事 `id` の結果 `result` について、画面に知らせること。
-fn told(id: JobId, result: Result<View, aoto_app::Error>, started: Option<Started>) -> Told {
+fn told(id: JobId, result: Result<Numbered, aoto_app::Error>, started: Option<Started>) -> Told {
     let Some(Started { request, from, .. }) = started else {
         return Told::Nothing;
     };
@@ -283,7 +286,7 @@ fn told(id: JobId, result: Result<View, aoto_app::Error>, started: Option<Starte
                 Ok(view) => (Some(Box::new(view)), None),
                 Err(error) => (None, Some(aoto_app::refusal(&error))),
             };
-            Told::Ended(Box::new(JobEnd {
+            Told::Ended(Box::new(Ended {
                 id,
                 request,
                 view,
@@ -333,7 +336,20 @@ pub fn keep_searching(handle: tauri::AppHandle, searches: Receiver<Search>) {
 
 pub fn tell(handle: &tauri::AppHandle, told: Told) {
     match told {
-        Told::Ended(end) => {
+        Told::Ended(ended) => {
+            let state = handle.state::<AppState>();
+            let Ended {
+                id,
+                request,
+                view,
+                refusal,
+            } = *ended;
+            let end = JobEnd {
+                id,
+                request,
+                view: view.map(|view| Box::new(state.for_window(*view))),
+                refusal,
+            };
             if let Err(e) = handle.emit(JOB_ENDED, end) {
                 report(format_args!("could not notify the window: {e}"));
             }
@@ -353,6 +369,7 @@ pub fn keep_loading(handle: tauri::AppHandle, loads: Receiver<Load>) {
                 .load_through(load)
                 .map_err(|error| error.to_string())
                 .and_then(|view| {
+                    let view = handle.state::<AppState>().for_window(view);
                     let told = handle.emit(SAMPLES_CHANGED, view);
                     told.map_err(|error| error.to_string())
                 });

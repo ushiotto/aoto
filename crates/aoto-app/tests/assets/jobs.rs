@@ -689,7 +689,7 @@ fn a_locate_is_dropped_when_its_asset_is_gone_or_already_another_file() {
             let finished = work.run();
             let edited = run(&mut scene.app, &dispatch(command));
             scene.app.execute(finished).expect_err("dropped");
-            assert_eq!(scene.project(), edited.project, "{kind:?}");
+            assert_eq!(scene.project(), *edited.project, "{kind:?}");
             assert_no_leftovers(&tree(&scene.workspace.dir), "retargeted");
         }
     }
@@ -706,7 +706,7 @@ fn a_save_elsewhere_writes_what_is_there_at_the_end_but_never_without_its_audio(
     let view = scene.app.execute(finished).expect("saved");
     assert!(!view.dirty);
     let saved = aoto_file::load(&scene.workspace.at("songs/two.aoto")).expect("load");
-    assert_eq!(saved.project(), &view.project);
+    assert_eq!(saved.project(), &*view.project);
     assert!((view.project.tempo - 77.0).abs() < 1e-9);
 
     let mut scene = Scene::new(Kind::SaveAs, 5_000);
@@ -1168,7 +1168,7 @@ fn an_import_never_replaces_what_came_into_its_slot_meanwhile() {
         assert_eq!(job.state, JobState::Cancelling, "すぐに、やめはじめる");
         let finished = ready.unwrap_or_else(prepare);
         assert_eq!(why(scene.app.execute(finished)), Stopped::SlotLost);
-        assert_eq!(scene.project(), edited.project);
+        assert_eq!(scene.project(), *edited.project);
         assert_no_leftovers(&tree(&scene.workspace.dir), "slot");
     }
 }
@@ -1182,7 +1182,7 @@ fn an_import_does_not_come_back_when_its_slot_is_emptied_again() {
     run(&mut scene.app, &dispatch(place(2)));
     let undone = run(&mut scene.app, &dispatch(Command::Undo));
     assert_eq!(why(scene.app.execute(finished)), Stopped::SlotLost);
-    assert_eq!(scene.project(), undone.project);
+    assert_eq!(scene.project(), *undone.project);
 }
 
 /// 隣のスロットに入ったクリップや、並びの変わったトラックは、取り込みを止めない。

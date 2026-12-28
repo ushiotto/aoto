@@ -2,7 +2,7 @@
 // エンベロープが動かしていれば線の値、どちらでもなければつまみの値 (Rust の crates/aoto-core/src/lfo.rs と同じ順)。
 import type { View } from "../types";
 import { drives, nameOf, soundingIn } from "./driven";
-import { soundsIn, lineAt, type Points } from "./lanePoints";
+import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
 import { percentEdit } from "./lfo";
@@ -11,7 +11,8 @@ import type { Moment } from "./playhead";
 
 /** 鳴っているクリップの線。 */
 interface Line {
-  points: Points;
+  /** 長すぎて、開いていないクリップの要約に付いていなければ null (Rust の `SWUNG_POINTS`): 値が分からない。 */
+  points: Points | null;
   length: number;
   /** クリップの頭がある拍。音声スレッドがまだ受け取っていなければ null。 */
   origin: number | null;
@@ -31,8 +32,8 @@ function lineOn({ project, playhead }: Seen, name: string): Line | null {
   for (const { track: id, clip, origin } of soundingIn(playhead)) {
     const playing = project.tracks.find((one) => one.id === id)?.clips.find((one) => one?.id === clip);
     const { envelopes = [], length_beats: length = 0 } = playing ?? {};
-    const own = envelopes.find(({ target, points }) => nameOf(id, target) === name && soundsIn(points, length));
-    if (own !== undefined) return { points: own.points, length, origin };
+    const own = envelopes.find(({ target, sounds }) => nameOf(id, target) === name && sounds);
+    if (own !== undefined) return { points: own.points ?? null, length, origin };
   }
   return null;
 }
@@ -81,7 +82,7 @@ export function bandAt({ target, travel, pulls, line }: Swing, value: number, mo
   return { low: scale.heightOf(low), high: scale.heightOf(high), mark: now === null ? null : scale.heightOf(now) };
 }
 function baseOn({ points, length, origin }: Line, target: LaneTarget, { unwrapped }: Moment): number | null {
-  if (origin === null) return null;
+  if (origin === null || points === null) return null;
   const found = lineAt(points, clipProgress(unwrapped, origin, length) * length, scaleOf(target), length);
   return typeof found?.value === "number" ? found.value : null;
 }

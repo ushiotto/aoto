@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DocumentId, Refusal, Request, View};
+use crate::{DocumentId, Refusal, Request, Windowed};
 
 /// 仕事 1 つの名前。書き方は [`DocumentId`] と同じ (`<起動 1 回ごとの乱数 16 桁の 16 進>.<番号>`)。
 /// アプリを起動し直しても、前の起動のどの仕事とも重ならない。
@@ -179,7 +179,7 @@ pub struct JobChange {
 
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。
 /// CLI が始めた仕事の結果は、ほかの CLI の依頼と同じく [`crate::ExternalChange`] で届く。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct JobEnd {
     pub id: JobId,
@@ -187,8 +187,8 @@ pub struct JobEnd {
     pub request: Request,
     /// 通ったあとの状態。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub view: Option<Box<View>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<Box<crate::View>>", optional))]
+    pub view: Option<Box<Windowed>>,
     /// 通らなかった理由 (やめたときは `cancelled`)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type Outcome } from "./logic/refusal";
+import type { ClipRequest, ReadRequest } from "./logic/request";
 import type {
   AudioStatus,
   ExternalChange,
@@ -11,6 +12,7 @@ import type {
   MidiStatus,
   PlayheadChange,
   ProtectionChange,
+  ReadAnswer,
   RecordingChange,
   Request,
   View,
@@ -132,6 +134,13 @@ export const execute = (request: Request): Promise<Outcome> =>
     (view): Outcome => ({ ok: true, view }),
     (error: unknown): Outcome => ({ ok: false, refusal: asRefusal(error) }),
   );
+
+/** クリップを読む依頼を、{@link execute} と同じ入口に送る。呼ぶのは、開いているクリップの持ち主 (src/logic/openClip.ts) だけ。 */
+export const readClip = (request: ClipRequest): Promise<Outcome> => execute(request);
+
+/** 波形の絵を読む依頼を、{@link execute} と同じ入口に送る。答えに、表示の全体は付かない。断られたら null。 */
+export const read = (request: ReadRequest): Promise<ReadAnswer | null> =>
+  invoke<ReadAnswer>("execute", { request }).catch(() => null);
 
 const FILTERS = [{ name: "aoto プロジェクト", extensions: ["aoto"] }];
 

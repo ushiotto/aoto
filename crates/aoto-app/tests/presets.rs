@@ -968,7 +968,7 @@ fn on_a_file_only_loading_writes_the_project() {
     assert_eq!(std::fs::read(&path).expect("read"), before);
     let view = file.answer(&load("One", 1)).expect("load");
     let on_disk = aoto_file::load(&path).expect("load");
-    assert_eq!(on_disk.project(), &view.project);
+    assert_eq!(on_disk.project(), &*view.project);
     assert_ne!(std::fs::read(&path).expect("read"), before);
     assert!(matches!(
         ProjectFile::at(&path).answer(&load("One", 1)),

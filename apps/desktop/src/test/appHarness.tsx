@@ -6,9 +6,22 @@ import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
 import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
-import { advance, answerTo, app, NO_PRESETS, isRead, isRefusal, type Answer, type Answering } from "./appRole";
+import {
+  advance,
+  answerTo,
+  app,
+  forWindow,
+  NO_PRESETS,
+  isRead,
+  isRefusal,
+  clipBy,
+  readBy,
+  type Answer,
+  type Answering,
+} from "./appRole";
 import { audioReport, view } from "./fixtures";
 import { subscribed } from "./leaks";
+import { createOpened } from "./summary";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -29,12 +42,18 @@ export const seen = (revision = 0, document = DOC) => ({ expected_document: docu
  */
 export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
+  app.opened = createOpened();
   app.audio = audio;
   app.answering = () => ({});
   app.unlisted = null;
   app.takes = { takes: [], unreadable: [], bytes: 0 };
   app.library = NO_PRESETS;
-  vi.mocked(api.execute).mockImplementation((request) => Promise.resolve(answerTo(request)));
+  vi.mocked(api.execute).mockImplementation((request) => {
+    const outcome = answerTo(request);
+    return Promise.resolve(outcome.ok ? { ok: true, view: forWindow(outcome.view) } : outcome);
+  });
+  vi.mocked(api.read).mockImplementation((request) => Promise.resolve(readBy(request)));
+  vi.mocked(api.readClip).mockImplementation((request) => Promise.resolve(clipBy(request)));
   vi.mocked(api.onExternalChange).mockImplementation(subscribed("onExternalChange"));
   vi.mocked(api.onAudioChanged).mockImplementation(subscribed("onAudioChanged"));
   vi.mocked(api.onMidiChanged).mockImplementation(subscribed("onMidiChanged"));
@@ -52,7 +71,7 @@ export function serve(initial = view(), audio = audioReport()) {
 export function tellSamples(change: Partial<View>) {
   const changed = advance(change);
   act(() => {
-    vi.mocked(api.onSamplesChanged).mock.lastCall?.[0](changed);
+    vi.mocked(api.onSamplesChanged).mock.lastCall?.[0](forWindow(changed));
   });
 }
 
@@ -81,7 +100,9 @@ export function tellJob(job: Job | null) {
 /** 画面が始めた仕事が終わった。通ったなら、`result` は変わるところ (通し番号も進む)。断られたなら、その断り。 */
 export function endJob(id: string, request: Request, result: Answer) {
   jobBecomes(null);
-  const end: JobEnd = isRefusal(result) ? { id, request, refusal: result } : { id, request, view: advance(result) };
+  const end: JobEnd = isRefusal(result)
+    ? { id, request, refusal: result }
+    : { id, request, view: forWindow(advance(result)) };
   act(() => {
     vi.mocked(api.onJobEnded).mock.lastCall?.[0](end);
   });
@@ -183,7 +204,7 @@ export function holdNextAnswer() {
 /** CLI が外から変えた: アプリ役の状態を進める。`notify` が false なら、画面にはまだ知らせない。 */
 export function external(change: Partial<View>, request: Request, notify = true): View {
   const changed = advance(change);
-  if (notify) vi.mocked(api.onExternalChange).mock.lastCall?.[0]({ view: changed, request });
+  if (notify) vi.mocked(api.onExternalChange).mock.lastCall?.[0]({ view: forWindow(changed), request });
   return changed;
 }
 

@@ -23,6 +23,7 @@ import {
   type Pointing,
 } from "./clipMoves";
 import { parseSlot, slotAttribute, type Slot } from "./slots";
+import { summaryOf } from "../test/summary";
 
 /** Bass (10): Riff (50) と空。Drums (11): 空と Beat (52)。Loops (90): Break (51) と空。リターン (20)。 */
 const song = (bass: (Clip | null)[] = [clip({ name: "Riff" }), null]): Project =>
@@ -59,7 +60,7 @@ const landing = (over: Slot, held: Partial<ClipDrag> = {}) =>
 
 test("only a slot with a clip can be gripped, and a small shake is still a click", () => {
   expect(gripClip(null, RIFF, START)).toBeNull();
-  const grip = sure(gripClip(clip(), RIFF, START));
+  const grip = sure(gripClip(summaryOf(clip()), RIFF, START));
   const to = (x: number, y: number) => dragOf(dragOver(grip, seen(RIFF, false, { x: START.x + x, y: START.y + y })));
   expect(to(DRAG_THRESHOLD - 1, 0)).toBeNull();
   expect(to(0, -DRAG_THRESHOLD)).toEqual(drag({ over: RIFF }));
@@ -83,7 +84,7 @@ test("a drag lives only while its clip is in the slot it was taken from, and the
   const held = drag({ over: at(11, 1) });
   expect(liveHold(held, song())).toBe(held);
   expect(liveHold(null, song())).toBeNull();
-  const grip = gripClip(clip(), RIFF, START);
+  const grip = gripClip(summaryOf(clip()), RIFF, START);
   expect(liveHold(grip, song())).toBe(grip);
   expect(liveHold(grip, song([null, clip()]))).toBeNull();
   // 消えた、動いた、別のクリップに替わった。

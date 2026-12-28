@@ -3,7 +3,7 @@ import { outlineOf, useOutline, type OutlineOf } from "../hooks/useOutline";
 import { sketchPath } from "../logic/clipSketch";
 import { soundPart } from "../logic/clips";
 import { PLOT } from "../logic/waveform";
-import type { Clip, View } from "../types";
+import type { ClipSummary, View } from "../types";
 
 interface Props extends OutlineOf {
   /** 鳴らす区間 (ファイルの長さを 1 とする)。 */
@@ -31,7 +31,7 @@ const PartWave = memo(function PartWave({ from, to, ...sound }: Props) {
 });
 
 /** スロットのクリップの波形。ノートのクリップと、鳴らないクリップには、ない。 */
-export function SlotWave({ view, clip }: { view: View; clip: Clip | null }) {
+export function SlotWave({ view, clip }: { view: View; clip: ClipSummary | null }) {
   const part = soundPart(view.project, clip);
   return part === null ? null : <PartWave {...outlineOf(view, part.asset)} from={part.from} to={part.to} />;
 }

@@ -1,5 +1,6 @@
 // 届いた表示 (View) のうち、どれが新しいか。応答とイベントは、アプリが実行した順に届くとは限らない。
 import type { DocumentId, Job, ProtectionChange, View } from "../types";
+import { contentIn, withContent } from "./clipContent";
 
 /**
  * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
@@ -38,6 +39,9 @@ export function compareSeen(incoming: Stamped, shown: Stamped): number | null {
   if (drawn === null || originOf(incoming.document) !== originOf(shown.document) || arrived > drawn) return 1;
   return arrived === drawn ? 0 : -1;
 }
+
+/** `shown` に、`incoming` に付いてきたクリップの中身を足したもの。`shown` のときの中身でなければ、足さない。 */
+export const completed = (shown: View, incoming: View): View => withContent(shown, contentIn(incoming));
 
 /** 同じアプリの、同じ番号の表示か。プロジェクトは同じ中身で、ディスクの上のファイルの状態だけが違いうる。 */
 export function isSame(incoming: View, shown: View): boolean {

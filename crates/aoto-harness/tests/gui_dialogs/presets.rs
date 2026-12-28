@@ -4,7 +4,7 @@ use aoto_app::LibraryHome;
 use aoto_core::{DeviceKind, HostRef, Monitor};
 use aoto_ipc::{PresetDone, PresetState};
 
-use super::{expecting, json, run, step, App, Command, Place, Request, Value, NOW};
+use super::{expecting, json, run, step, whole, App, Command, Place, Request, Value, NOW};
 
 /// 欄を開くトラックの番号 (デモの Bass)。
 const TRACK: usize = 2;
@@ -131,7 +131,7 @@ impl Shelf {
             .chain(requests)
             .map(|request| step(&mut self.place, &mut self.app, request))
             .collect();
-        json!({ "start": self.place.settle(&start), "steps": steps })
+        json!({ "start": self.place.settle(&whole(&start)), "steps": steps })
     }
 }
 

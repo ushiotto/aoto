@@ -1,7 +1,8 @@
 // 画面だけの「選んでいるもの」: 欄の持ち主はついていき、持っているクリップは、使えなくなったら放す。
 import { expect, test } from "vitest";
-import { clip, project, track } from "../test/fixtures";
-import { NOTHING_PICKED, pick, pickedIn, type Picked } from "./picked";
+import { clip, project, track, view } from "../test/fixtures";
+import { windowed } from "../test/summary";
+import { drawnIn, NOTHING_PICKED, pick, pickedIn, type Picked } from "./picked";
 
 const at = { track: 11, scene: 2 };
 const lifted = { clip: 50, from: { track: 10, scene: 1 }, way: "move" } as const;
@@ -41,4 +42,16 @@ test("the selection follows the selected clip wherever it went, forward and back
   const empty = { ...some, selected: { track: 10, scene: 2 } };
   expect(pickedIn(empty, away, home).selected).toEqual(empty.selected);
   expect(pickedIn({ ...some, selected: null }, away, home).selected).toBeNull();
+});
+
+test("the panel keeps the last view that has the content of the chosen clip, and of no other", () => {
+  const first = { track: 10, scene: 1 };
+  const second = { track: 10, scene: 2 };
+  const seen = view({ project: project({ tracks: [track({ clips: [clip({ id: 50 }), clip({ id: 51 })] })] }, 50) });
+  const bare = windowed(seen, null);
+  expect(drawnIn(seen, first, null)).toBe(seen);
+  expect(drawnIn(bare, first, seen)).toBe(seen);
+  expect(drawnIn(bare, second, seen)).toBeNull();
+  expect(drawnIn({ ...bare, document: "a.9" }, first, seen)).toBeNull();
+  expect(drawnIn(bare, null, seen)).toBeNull();
 });

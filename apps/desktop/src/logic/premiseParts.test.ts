@@ -1,10 +1,22 @@
 // 前提 1 つずつ。依頼の種類ごとの組み合わせは premise.test.ts と clipPremise.test.ts が確かめる。
 import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
-import { bus, project, track } from "../test/fixtures";
-import { holdsLine, members, noteThere, sameClip, sameClipSound, sameSend, trackIn } from "./premiseParts";
+import { bus, clip, note, project, track } from "../test/fixtures";
+import { opening } from "../test/summary";
+import {
+  holdsLine,
+  members,
+  noteThere,
+  onlySeenNotes,
+  sameClip,
+  sameClipSound,
+  sameSend,
+  trackIn,
+} from "./premiseParts";
 
 const at = { track: { id: 90 }, scene: { clip: 51 } };
+const songOf = (...ids: number[]) =>
+  project({ tracks: [track({ clips: [clip({ id: 50, notes: ids.map((id) => note({ id })) })] })] });
 
 test("a slot that is gone is not the same as an empty one", () => {
   const empty = project({ tracks: [loops([null, null])] });
@@ -20,6 +32,20 @@ test("a clip without its file never counts as the same sound", () => {
   expect(sameClipSound(at, { seen: bare, now: bare })).toBe(false);
   // オーディオクリップには、指せるノートがない。
   expect(noteThere({ ...at, note: { id: 1 } }, { seen: whole, now: whole })).toBe(false);
+});
+
+test("a note counts only when it was seen and is still there, and all notes go only when all were seen", () => {
+  const riff = { track: { id: 10 }, scene: { clip: 50 } };
+  const own = { ...riff, note: { id: 1 } };
+  const without = opening(songOf(1), null);
+  expect(noteThere(own, { seen: songOf(1), now: songOf(1, 2) })).toBe(true);
+  expect(noteThere(own, { seen: songOf(1), now: songOf(2) })).toBe(false);
+  expect(noteThere(own, { seen: songOf(2), now: songOf(1) })).toBe(false);
+  expect(onlySeenNotes(riff, { seen: songOf(1, 2), now: songOf(1) })).toBe(true);
+  expect(onlySeenNotes(riff, { seen: songOf(1), now: songOf(1, 2) })).toBe(false);
+  // 中身を持っていなければ、見ていたものだけだとは言えない。
+  expect(onlySeenNotes(riff, { seen: songOf(1), now: without })).toBe(false);
+  expect(onlySeenNotes(riff, { seen: without, now: songOf() })).toBe(false);
 });
 
 test("a send that was not there must still not be there", () => {

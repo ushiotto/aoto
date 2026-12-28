@@ -227,6 +227,13 @@ impl Drop for Place {
     }
 }
 
+/// 台本に書く表示は、クリップの中身の全部を持つ。画面に渡す形 (中身は、開いているクリップだけ) にするのは、撮影用の偽の API。
+fn whole(view: &View) -> Value {
+    let mut whole = View::serialize(view, serde_json::value::Serializer).expect("json");
+    whole["project"] = json!(&*view.project);
+    whole
+}
+
 fn expecting(view: &View) -> Expected {
     Expected {
         document: Some(view.document),
@@ -277,7 +284,7 @@ fn step(place: &mut Place, app: &mut App, request: &Request) -> Value {
     }
     let request = place.settle(request);
     match result {
-        Ok(view) => json!({ "request": request, "view": place.settle(&view) }),
+        Ok(view) => json!({ "request": request, "view": place.settle(&whole(&view)) }),
         Err(error) => {
             json!({ "request": request, "refusal": place.settle(&aoto_app::refusal(&error)) })
         }
@@ -303,7 +310,7 @@ fn conflict() -> Value {
     let refused = step(&mut place, &mut app, &save(None));
     saved_elsewhere(&song, 90.5);
     let again = step(&mut place, &mut app, &save(found));
-    json!({ "start": place.settle(&start), "steps": [refused, again] })
+    json!({ "start": place.settle(&whole(&start)), "steps": [refused, again] })
 }
 
 /// 前の起動が 2 回、保存していない作業を残して落ちた (ほかに、読めない記録が 1 つ)。1 つめのファイルは、そのあと
@@ -339,7 +346,7 @@ fn recovery() -> Value {
         expected: expecting(&start),
     };
     let steps = [recover(false), recover(true)].map(|request| step(&mut place, &mut app, &request));
-    json!({ "start": place.settle(&start), "steps": steps })
+    json!({ "start": place.settle(&whole(&start)), "steps": steps })
 }
 
 /// 残っている記録が上限を超えていて、いまの編集を書き留められない。
@@ -355,7 +362,7 @@ fn degraded() -> Value {
     let mut app = place.start(NOW);
     open(&mut app, &song);
     tempo(&mut app, 128.0);
-    json!({ "start": place.settle(&app.view()), "steps": [] })
+    json!({ "start": place.settle(&whole(&app.view())), "steps": [] })
 }
 
 /// 渡された仕事を、進めずに持っておく。
@@ -391,7 +398,7 @@ fn job() -> Value {
     place.name_run(&id.to_string(), JOBS);
     let cancel = Request::JobCancel { job: Some(id) };
     let cancelled = step(&mut place, &mut app, &cancel);
-    json!({ "start": place.settle(&start), "steps": [cancelled] })
+    json!({ "start": place.settle(&whole(&start)), "steps": [cancelled] })
 }
 
 /// 頼まれた読み込みを、手で進めるまで持っておく。
@@ -541,7 +548,7 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
         let part = OutlinePart { start, end, points };
         outlines.extend(found.and_then(|asset| picture(asset.id, Some(part))));
     }
-    json!({ "start": place.settle(&start), "steps": [], "outlines": outlines })
+    json!({ "start": place.settle(&whole(&start)), "steps": [], "outlines": outlines })
 }
 
 fn bytes_of(path: &Path) -> usize {

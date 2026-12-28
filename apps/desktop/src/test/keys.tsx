@@ -12,6 +12,7 @@ export function Keys({ children }: { children: ReactNode }) {
     lifted: null,
     modal: false,
     preferences: false,
+    roll: { view: null, run: () => {} },
     run: nothing,
     runFile: nothing,
     select: nothing,

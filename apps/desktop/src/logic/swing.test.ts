@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { playhead, slotState } from "../test/fixtures";
 import { at, drawn } from "../test/laneFixtures";
 import { CUTOFF, HOLD, lfo, lfoSong, PAN } from "../test/lfoFixtures";
+import { summarize } from "../test/summary";
 import type { Lfo, Playhead } from "../types";
 import { bandAt, bandStyles, bandText, swingMoves, swingsOf, swingText, type Swing } from "./swing";
 
@@ -11,9 +12,11 @@ const moment = (beats: number) => ({ beats, unwrapped: beats, countingIn: false 
 const none = playhead();
 
 function swingOf(lfos: Lfo[], now: Playhead = none, points: Parameters<typeof at>[] = []): Swing {
-  const song = drawn(points.length === 0 ? [] : [{ target: PAN, points: points.map((point) => at(...point)) }]);
+  const lines = points.length === 0 ? [] : [{ target: PAN, points: points.map((point) => at(...point)) }];
+  // 鳴っているクリップは、開いていない: 線は、要約に付いた点から読む。
+  const song = drawn(lines);
   const tracks = song.tracks.map((track) => Object.assign({}, track, { lfos }));
-  const found = swingsOf({ project: { ...song, tracks }, playhead: now }).get(PAN_NAME);
+  const found = swingsOf({ project: summarize({ ...song, tracks }, null), playhead: now }).get(PAN_NAME);
   if (found === undefined) throw new Error("nothing swings");
   return found;
 }
@@ -60,6 +63,15 @@ test("where the line stands is not known yet, so nothing is drawn, only said", (
   const swing = swingOf([pan(0.1)], playhead({ rolling: true, slots }), [[0, -1]]);
   expect(bandAt(swing, 0, moment(0))).toBeNull();
   expect([bandText(null), bandStyles("")]).toEqual(["", null]);
+  expect(swingText(swing)).toContain("LFO 1");
+});
+
+test("a line too long for the summary has no band, not one around the knob", () => {
+  const now = playhead({ rolling: true, slots: [slotState(10, 50)] });
+  const long = Array.from({ length: 257 }, (_, index): Parameters<typeof at> => [index / 64, -1]);
+  expect(bandAt(swingOf([pan(0.1)], now, long.slice(1)), 1, moment(1))?.low).toBe(0);
+  const swing = swingOf([pan(0.1)], now, long);
+  expect(bandAt(swing, 1, moment(1))).toBeNull();
   expect(swingText(swing)).toContain("LFO 1");
 });
 

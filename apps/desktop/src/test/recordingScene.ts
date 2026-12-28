@@ -16,6 +16,7 @@ import type {
   TakeSummary,
   Track,
 } from "../types";
+import { summaryOf } from "./summary";
 
 export const TAKE = "00000000000000d1.0";
 /** オーディオトラック 2 の、空のシーン 2。 */
@@ -101,7 +102,7 @@ export const monitored = (monitor: Monitor): Project => {
 };
 
 /** Voice のシーン 2 が、もう埋まっている曲。 */
-export const filled = () => studio(true, [null, clip()]);
+export const filled = () => studio(true, [null, summaryOf(clip())]);
 
 /** Voice のシーン 2 の、空のスロットを開く。 */
 export async function openEmptySlot(armed = true) {

@@ -7,6 +7,7 @@ import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { down, settled } from "./chainHarness";
 import { audioClip, BREAK, loops } from "./clipFixtures";
 import { bus, clip, project, track, view } from "./fixtures";
+import { summaryOf, wholeOf } from "./summary";
 
 export const RIFF = clip({ name: "Riff" });
 /** Bass (10): Riff (50) と空。Drums (11): 空と Beat (52)。Loops (90): Break (51) と空。リターン (20)。 */
@@ -28,7 +29,9 @@ const idOf = (ref: ClipRef): number => {
 };
 const put = (current: Project, id: number, row: number, made: Clip | null): Project => ({
   ...current,
-  tracks: current.tracks.map((one) => (one.id === id ? { ...one, clips: one.clips.with(row, made) } : one)),
+  tracks: current.tracks.map((one) =>
+    one.id === id ? { ...one, clips: one.clips.with(row, made && summaryOf(made)) } : one,
+  ),
 });
 
 /** クリップを動かす Command を中身に当てる。置けなければ null。 */
@@ -36,7 +39,7 @@ function carried(current: Project, command: Command): Project | null {
   if (command.type !== "clip_move" && command.type !== "clip_copy" && command.type !== "clip_duplicate") return current;
   const from = current.tracks.find((one) => one.id === idOf(command.track));
   const row = from?.clips.findIndex((one) => one?.id === idOf(command.scene)) ?? -1;
-  const source = from?.clips[row];
+  const source = wholeOf(from?.clips[row]);
   if (!from || !source) return null;
   const to =
     command.type === "clip_duplicate"

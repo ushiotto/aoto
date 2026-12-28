@@ -1,5 +1,5 @@
 // クリップの中身 (ノートか、オーディオか) と、それを置けるトラック。DOM に依存しない。
-import type { Asset, Clip, ClipId, Note, Project, Track } from "../types";
+import type { Asset, Clip, ClipId, ClipSummary, Note, Project, Track } from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 
@@ -8,7 +8,10 @@ export type NoteClip = Extract<Clip, { notes: Note[] }>;
 /** オーディオクリップ。 */
 export type SoundClip = Exclude<Clip, NoteClip>;
 
-export const isNoteClip = (clip: Clip): clip is NoteClip => "notes" in clip;
+/** 中身の全部か、要約の、どちらか。 */
+type AnyClip = Clip | ClipSummary;
+
+export const isNoteClip = <T extends AnyClip>(clip: T): clip is Extract<T, { notes: unknown }> => "notes" in clip;
 
 /** クリップのノート。オーディオクリップには、ない。 */
 export const notesOf = (clip: Clip): readonly Note[] => (isNoteClip(clip) ? clip.notes : []);
@@ -22,20 +25,29 @@ export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "
 /** 入力の音を聞けるトラックか (音声を録るトラック)。 */
 export const hearsInput = ({ role }: Pick<Track, "role">): boolean => role === "audio";
 
-/** オーディオクリップ `id` と、そのトラックと音声ファイル。もう無い・ノートのクリップなら null。 */
-export function soundClipIn(project: Project, id: ClipId): { track: Track; clip: SoundClip; asset: Asset } | null {
+/** クリップ `id` (要約) と、いまあるトラック。もう無ければ null。 */
+export function clipIn(project: Project, id: ClipId): { track: Track; clip: ClipSummary } | null {
   for (const track of project.tracks) {
     const clip = track.clips.find((one) => one?.id === id);
-    if (clip) {
-      const asset = isNoteClip(clip) ? null : assetOf(project, clip.audio.asset);
-      return isNoteClip(clip) || asset === null ? null : { track, clip, asset };
-    }
+    if (clip) return { track, clip };
   }
   return null;
 }
 
+/** クリップ `id` の中身。`project` が持っている中身が、このクリップのものでなければ null (src/logic/openClip.ts)。 */
+export const contentOf = ({ open }: Project, id: ClipId): Clip | null => (open?.id === id ? open : null);
+
+/** オーディオクリップ `id` の中身と、そのトラックと音声ファイル。もう無い・ノートのクリップ・中身を持っていないなら null。 */
+export function soundClipIn(project: Project, id: ClipId): { track: Track; clip: SoundClip; asset: Asset } | null {
+  const track = clipIn(project, id)?.track;
+  const clip = contentOf(project, id);
+  if (track === undefined || clip === null || isNoteClip(clip)) return null;
+  const asset = assetOf(project, clip.audio.asset);
+  return asset && { track, clip, asset };
+}
+
 /** オーディオクリップが鳴らす音の名前: どの音声ファイルの、どの中身か。ノートのクリップなら null。 */
-export function clipSoundOf(project: Project, clip: Clip | null | undefined): string | null {
+export function clipSoundOf(project: Project, clip: AnyClip | null | undefined): string | null {
   if (!clip || isNoteClip(clip)) return null;
   const asset = assetOf(project, clip.audio.asset);
   return asset && `${asset.id} ${asset.source.content.sha256}`;
@@ -58,7 +70,7 @@ export const toggleClipLoop =
 /**
  * オーディオクリップの音と、鳴らす区間 (ファイルの長さを 1 とする)。ノートのクリップ・空・区間がファイルの外 (鳴らない) なら null。
  */
-export function soundPart(project: Project, clip: Clip | null): { asset: Asset; from: number; to: number } | null {
+export function soundPart(project: Project, clip: AnyClip | null): { asset: Asset; from: number; to: number } | null {
   if (clip === null || isNoteClip(clip)) return null;
   const asset = assetOf(project, clip.audio.asset);
   const { start, end } = clip.audio.region;
