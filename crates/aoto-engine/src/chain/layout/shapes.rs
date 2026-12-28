@@ -805,3 +805,44 @@ fn the_blocks_do_not_matter_while_a_line_fills() {
     };
     assert!(render(1) == render(500) && render(7) == render(500));
 }
+
+/// 置き場が埋まって待たされている並びを置き換えても、覚える音は飛ばない: やまびこにも響きにも、あとから段が出ない。
+#[test]
+fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
+    let delay = |feedback| {
+        let values = [(ParamId::DelayMix, 1.0), (ParamId::DelayFeedback, feedback)];
+        DevicePlan {
+            beat: 4_800.0,
+            ..device(9, DeviceKind::Delay, &values)
+        }
+    };
+    let reverb = device(9, DeviceKind::Reverb, &[(ParamId::ReverbMix, 1.0)]);
+    let quiet = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -24.0)]);
+    // ゲインを、音の通る道と、ミュートした道のあいだで動かす。
+    let [soft, open] = [[(1, 1.0), (0, 0.0)], [(0, 1.0), (1, 0.0)]];
+    let orders = [soft, open].map(|lanes| LayoutPlan::rack(0, &lanes));
+    let worst = |echo: DevicePlan, changes: &[usize]| {
+        let mut rig = Rig::new(RATE);
+        let mut heard = vec![[0.5; 2]; 60_000];
+        rig.arrange(orders[0].clone(), &[quiet, echo]);
+        let mut done = 0;
+        for (index, at) in changes.iter().enumerate() {
+            rig.process(&mut heard[done..40_000 + at]);
+            done = 40_000 + at;
+            rig.arrange(orders[(index + 1) % 2].clone(), &[quiet, echo]);
+        }
+        rig.process(&mut heard[done..]);
+        let steps = heard[39_999..].windows(2);
+        let steps = steps.map(|pair| (pair[1][0] - pair[0][0]).abs());
+        steps.fold(0.0, f64::max)
+    };
+    let often: Vec<_> = (0..41).map(|at| at * 50).collect();
+    for (echo, most) in [(delay(0.0), 0.005), (delay(0.6), 0.005), (reverb, 0.002)] {
+        let found = [
+            worst(echo, &[0, 4, 8, 12, 16]),
+            worst(echo, &[0, 4, 8, 12, 16, 235]),
+            worst(echo, &often),
+        ];
+        assert!(found.iter().all(|found| *found < most), "{found:?}");
+    }
+}

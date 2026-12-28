@@ -8,7 +8,7 @@ use aoto_core::{DeviceSettings, ParamId, ParamValue};
 
 use super::super::tests::{both, id, noise, Rig};
 use super::super::{DevicePlan, Frame};
-use super::tests::{device, idle, RATE};
+use super::tests::{device, RATE};
 use super::LayoutPlan;
 
 /// 並べ替えだけ、挿してから並べ替え、挿すのと並べ替えを一緒に、続けて 2 つ挿す、つなぎ終わらないうちに 4 回並べ替える
@@ -88,35 +88,45 @@ fn serial_changes_sound_as_they_did_before_lanes() {
     assert_eq!(before.next(), None);
 }
 
-/// 残っている穴。まだ聞こえていない並びに挿したばかりのリミッターが、もう前の音を収めているあいだは、その並びを置き換えられない
-/// ([`super::super::ceiling::is_holding`])。5 ms のうちに、リミッターを 6 回以上新しいものに替えて置き場を溢れさせると、いちばん古い
-/// 並びが切り落とされて飛ぶ。1 列では、並列ができる前からある (同じ試しで 0.142。いまは 0.108)。ラックのあるチェーンでは、それより
-/// 大きい (0.285)。
+/// 残っている穴。まだ聞こえていない並びの末尾のリミッターが、もう前の音を収めているあいだは、その並びを置き換えられない
+/// ([`super::super::ceiling::is_holding`])。末尾でなかったリミッター 1 つを末尾に出し入れするだけで置き場が溢れ、10 回めから、いちばん
+/// 古い並びが切り落とされて飛ぶ。1 列では、並列ができる前からあり (同じ試しを 41 回続けて、間隔の順に 0.851、0.571、0.192、0.041)、
+/// いまのほうが小さい。24 フレームより離せば切れない。
 #[test]
-fn only_many_new_limiters_at_once_cut_off_an_order() {
-    let [first, second] = [1, 2].map(|number| idle(number, Gain));
-    let gap = 16;
-    let worst = |layout: &LayoutPlan, changes: usize| {
+fn a_limiter_going_in_and_out_of_the_last_place_cuts_off_an_order() {
+    let limiter = device(1, Limiter, &[(ParamId::LimCeilingDb, -20.0)]);
+    let loud = device(2, Gain, &[(ParamId::GainDb, 20.0)]);
+    let worst = |layout: &LayoutPlan, gap: usize, changes: usize| {
         let mut rig = Rig::new(RATE);
-        let mut heard = vec![[1.0; 2]; 2_000];
-        rig.arrange(layout.clone(), &[first, second]);
-        rig.process(&mut heard[..500]);
-        for (at, part) in heard[500..500 + changes * gap].chunks_mut(gap).enumerate() {
-            let last = device(10 + at as u64, Limiter, &[(ParamId::LimCeilingDb, -20.0)]);
-            let [one, two] = [[second, first], [first, second]][at % 2];
-            rig.arrange(layout.clone(), &[one, two, last]);
+        let mut heard = vec![[0.5; 2]; 6_000];
+        rig.arrange(layout.clone(), &[limiter, loud]);
+        rig.process(&mut heard[..2_000]);
+        for (at, part) in heard[2_000..2_000 + changes * gap]
+            .chunks_mut(gap)
+            .enumerate()
+        {
+            let own = [[loud, limiter], [limiter, loud]][at % 2];
+            rig.arrange(layout.clone(), &own);
             rig.process(part);
         }
-        rig.process(&mut heard[500 + changes * gap..]);
-        let steps = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+        rig.process(&mut heard[2_000 + changes * gap..]);
+        let steps = heard[1_999..].windows(2);
+        let steps = steps.map(|pair| (pair[1][0] - pair[0][0]).abs());
         steps.fold(0.0, f64::max)
     };
-    let racked = LayoutPlan::rack(0, &[(2, 1.0), (0, 0.0)]);
-    for (layout, most) in [(LayoutPlan::SERIAL, 0.12), (racked, 0.3)] {
-        let (fits, spills) = (worst(&layout, 5), worst(&layout, 10));
-        assert!(
-            fits < 0.02 && (0.05..most).contains(&spills),
-            "{fits} {spills}"
-        );
+    let racked = LayoutPlan::rack(0, &[(1, 1.0), (0, 0.0)]);
+    for (gap, changes, serial, rack) in [
+        (1, 80, 0.83, 0.83),
+        (8, 14, 0.36, 0.36),
+        (16, 10, 0.06, 0.1),
+        (24, 41, 0.01, 0.01),
+    ] {
+        for (layout, most) in [(&LayoutPlan::SERIAL, serial), (&racked, rack)] {
+            let (fits, spills) = (worst(layout, gap, 9), worst(layout, gap, changes));
+            assert!(
+                fits < 0.02 && (most * 0.8..most).contains(&spills),
+                "{gap}: {fits} {spills}"
+            );
+        }
     }
 }

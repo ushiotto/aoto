@@ -564,6 +564,23 @@ impl Unit {
         }
     }
 
+    /// 覚える音を、少なくともこの `frames` フレームのあいだは、つなぎ始めない ([`Self::join`])。
+    fn hold(&mut self, frames: u32) {
+        match self {
+            Self::Delay(delay) => delay.hold(frames),
+            Self::Reverb(reverb) => reverb.hold(frames),
+            Self::Idle
+            | Self::Drive(_)
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain(_)
+            | Self::Eq(_)
+            | Self::Saturator(_)
+            | Self::Compressor(_)
+            | Self::Limiter(_) => {}
+        }
+    }
+
     /// 履歴の読みどころを、つないでいる途中か。
     fn gliding(&self) -> bool {
         match self {
@@ -2228,8 +2245,9 @@ impl Chain {
 
     /// つなぎ終えていない前の並びを引き継ぐ。並びごとつなぐなら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
     /// つなぎ終えた並びは `old` に残り、制御側へ返る。置き場 ([`MAX_LAYERS`]) が埋まっているあいだは、いまの並びのつなぎを
-    /// 始めない ([`Self::cross`]) ので、まだ聞こえている並びを手放すことはない (まだ聞こえていない並びのリミッターが、もう前の音を
-    /// 収めているとき ([`ceiling::is_holding`]) だけは、置き換えられずに溢れることがあり、いちばん古い並びから手放す)。
+    /// 始めない ([`Self::cross`]) ので、まだ聞こえている並びを手放すことはない (まだ聞こえていない並びの末尾のリミッターが、もう前の音を
+    /// 収めているとき ([`ceiling::is_holding`]) だけは、置き換えられずに溢れることがあり、いちばん古い並びから手放す。前からいる
+    /// リミッターが末尾に来たときも同じ)。
     fn keep_layers(&mut self, old: &mut Self, joint: Joint) {
         let heard = old.is_heard();
         let kept = old.layers.iter().filter(|layer| layer.sounds()).count();
@@ -2432,14 +2450,18 @@ impl Chain {
                 }
                 before = Some(layer);
             }
+            if let Some(before) = before.as_mut().filter(|_| full) {
+                // 置き場が空くまで、つなぎ始めない。覚える音も、並びと一緒に待つ。
+                let run = u32::try_from(run).unwrap_or(u32::MAX);
+                before.wait = before.wait.max(run);
+                for slot in &mut self.slots {
+                    slot.unit.hold(run);
+                }
+            }
             let slots = (&mut *self.slots, &mut self.layout);
             pass(slots, around.later(done), self.rate, now);
             if let Some(before) = before {
                 ceiling::hold(&mut self.slots, heard);
-                if full {
-                    // 置き場が空くまで、つなぎ始めない。
-                    before.wait = before.wait.max(u32::try_from(run).unwrap_or(u32::MAX));
-                }
                 before.blend(heard, now);
                 let own = (&*self.slots, self.layout.tail());
                 ceiling::finish(own, governed, heard);

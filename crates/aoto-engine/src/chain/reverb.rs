@@ -365,6 +365,13 @@ impl Reverb {
         self.lines.join(&twin.lines, wait, frames);
     }
 
+    /// [`History::hold`]。
+    pub(super) fn hold(&mut self, frames: u32) {
+        self.before.hold(frames);
+        self.diffused.hold(frames);
+        self.lines.hold(frames);
+    }
+
     pub(super) fn gliding(&self) -> bool {
         self.taps.gliding()
     }
