@@ -1,26 +1,16 @@
 // 見つけた音を、一覧からスロットへ運ぶ。離す前に行き先が見え、送るのは、ボタンと同じ依頼 1 つだけ。
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { Clip } from "../types";
-import { external, renderApp, requests, serve } from "./appHarness";
+import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { down, settled } from "./chainHarness";
-import { clip, project, track, view } from "./fixtures";
-import { carrySound, soundRowOf } from "./foundCarry";
+import { clip, view } from "./fixtures";
+import { carrySound, SONG, songWith, soundRowOf } from "./foundCarry";
+import { foundBut } from "./foundScene";
 import { choose, heard, list, openHearing, pathOf } from "./hearScene";
 import { changed, marks, over, point, release, said, slot } from "./moveHarness";
-import { samplerDevice } from "./samplerFixture";
 
 vi.mock(import("../api"));
 
-const songWith = (voice: (Clip | null)[]) =>
-  project({
-    tracks: [
-      track({ id: 10, name: "Kit", devices: [samplerDevice(null)], clips: [clip({ id: 40, name: "Beat" }), null] }),
-      track({ id: 11, name: "Bass", clips: [null, null] }),
-      track({ id: 12, name: "Voice", role: "audio", devices: [], clips: voice }),
-    ],
-  });
-const SONG = songWith([null, clip({ id: 41, name: "Take" })]);
 beforeEach(async () => {
   serve(view({ project: SONG }));
   await renderApp();
@@ -123,4 +113,16 @@ test("another document ends the drag", async () => {
   letGo();
   await settled();
   expect(requests()).toEqual([]);
+});
+
+test("nothing lands while the import before it is still running", async () => {
+  answering(foundBut("asset_import", { started: "00000000000000a1.9" }));
+  await drop("Voice シーン1");
+  expect(imports()).toHaveLength(1);
+  const letGo = carrySound(/Kick/u, "Voice シーン1");
+  expect(marks("Voice シーン1")).toEqual(["refused"]);
+  expect(said()).toContain("前の取り込み");
+  letGo();
+  await settled();
+  expect(imports()).toHaveLength(1);
 });
