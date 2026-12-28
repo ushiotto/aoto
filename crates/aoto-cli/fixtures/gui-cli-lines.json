@@ -3170,6 +3170,139 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "rack_group",
+        "track": 1,
+        "first": 2,
+        "last": 4
+      }
+    },
+    "line": "aoto --live rack-group 1 2 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_group",
+        "track": "master",
+        "first": {
+          "id": 8
+        },
+        "last": {
+          "id": 9
+        }
+      }
+    },
+    "line": "aoto --live rack-group master id:8 id:9"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_ungroup",
+        "track": 1,
+        "rack": 2
+      }
+    },
+    "line": "aoto --live rack-ungroup 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_remove",
+        "track": "master",
+        "rack": {
+          "id": 30
+        }
+      }
+    },
+    "line": "aoto --live rack-remove master id:30"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_add",
+        "track": 1,
+        "rack": 1,
+        "name": null
+      }
+    },
+    "line": "aoto --live rack-chain-add 1 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_add",
+        "track": {
+          "id": 7
+        },
+        "rack": {
+          "id": 30
+        },
+        "name": "Wet side"
+      }
+    },
+    "line": "aoto --live rack-chain-add id:7 id:30 'Wet side'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_remove",
+        "track": 1,
+        "rack": 1,
+        "chain": 2
+      }
+    },
+    "line": "aoto --live rack-chain-remove 1 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_rename",
+        "track": 1,
+        "rack": 1,
+        "chain": {
+          "id": 31
+        },
+        "name": "-6 dB Dry"
+      }
+    },
+    "line": "aoto --live rack-chain-rename 1 1 id:31 -- '-6 dB Dry'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_set_gain",
+        "track": 1,
+        "rack": 1,
+        "chain": 2,
+        "gain_db": -6.5
+      }
+    },
+    "line": "aoto --live rack-chain-set-gain 1 1 2 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_set_mute",
+        "track": 1,
+        "rack": 1,
+        "chain": 2,
+        "muted": false
+      }
+    },
+    "line": "aoto --live rack-chain-set-mute 1 1 2 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "time_signature_set",
         "numerator": 7,
         "denominator": 8
@@ -6246,6 +6379,159 @@
       "expected_revision": 12
     },
     "line": "aoto --live arrange-scene --length=6.5 --rests id:9 5:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_group",
+        "track": 1,
+        "first": 2,
+        "last": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-group 1 2 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_group",
+        "track": "master",
+        "first": {
+          "id": 8
+        },
+        "last": {
+          "id": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-group master id:8 id:9 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_ungroup",
+        "track": 1,
+        "rack": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-ungroup 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_remove",
+        "track": "master",
+        "rack": {
+          "id": 30
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-remove master id:30 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_add",
+        "track": 1,
+        "rack": 1,
+        "name": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-add 1 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_add",
+        "track": {
+          "id": 7
+        },
+        "rack": {
+          "id": 30
+        },
+        "name": "Wet side"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-add id:7 id:30 'Wet side' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_remove",
+        "track": 1,
+        "rack": 1,
+        "chain": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-remove 1 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_rename",
+        "track": 1,
+        "rack": 1,
+        "chain": {
+          "id": 31
+        },
+        "name": "-6 dB Dry"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-rename 1 1 id:31 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-6 dB Dry'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_set_gain",
+        "track": 1,
+        "rack": 1,
+        "chain": 2,
+        "gain_db": -6.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-set-gain 1 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -6.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_set_mute",
+        "track": 1,
+        "rack": 1,
+        "chain": 2,
+        "muted": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-set-mute 1 1 2 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

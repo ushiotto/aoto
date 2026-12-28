@@ -1,6 +1,7 @@
 //! ラック (#40): 今のデバイスのコマンドが表を守ること、取り消し、履歴の大きさ。
 //!
-//! ラックを作るコマンドはまだないので、[`RackSeed`] が、Undo できる 1 段として置く。
+//! ラックのコマンドそのものは、`tests/rack_commands.rs`。ここでは [`RackSeed`] が、コマンドだけでは作れない形 (デバイスのある 2 本めの
+//! チェーン) も、Undo できる 1 段として置く。
 
 #![cfg(test)]
 
@@ -391,7 +392,7 @@ fn the_walks_meet_racks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let turns = prop::collection::vec(rack_turn(), 40);
     let (mut held, mut most, mut inside, mut leaves, mut keyed, mut gone) = (0, 0, 0, 0, 0, 0);
-    for _ in 0..240 {
+    for _ in 0..600 {
         let turns = turns.new_tree(&mut runner).expect("turns").current();
         let mut session = crowded();
         for turn in &turns {
@@ -417,7 +418,7 @@ fn the_walks_meet_racks() {
             most = most.max(before);
         }
     }
-    assert!(held > 6000 && most >= 4, "{held} {most}");
+    assert!(held > 15_000 && most >= 4, "{held} {most}");
     let seen = [inside, leaves, keyed, gone];
     assert!(seen.iter().all(|own| *own >= 5), "{seen:?}");
 }

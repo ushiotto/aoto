@@ -1,4 +1,5 @@
 // 画面の下に出る行の例のうち、クリップのもの (src/test/cliExamples.ts が並べる)。
+import { RACK_EXAMPLES } from "./rackExamples";
 import { SONG_EXAMPLES } from "./songExamples";
 import type { Command } from "../types";
 
@@ -18,4 +19,5 @@ export const CLIP_EXAMPLES: Command[] = [
   { type: "clip_copy", track: { id: 7 }, scene: { clip: 9 }, to_track: { id: 7 }, to_scene: { id: 3 } },
   { type: "clip_duplicate", track: { id: 7 }, scene: { clip: 9 } },
   ...SONG_EXAMPLES,
+  ...RACK_EXAMPLES,
 ];
