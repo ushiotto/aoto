@@ -6,6 +6,7 @@ import type { AudioSettings } from "./AudioSettings";
 import type { AudioStream } from "./AudioStream";
 import type { AudioWarning } from "./AudioWarning";
 import type { Monitoring } from "./Monitoring";
+import type { Preview } from "./Preview";
 
 /**
  * 音声の状態 (`audio_status` の答え。画面には、変わるたびに届く)。
@@ -42,4 +43,8 @@ warnings: Array<AudioWarning>,
 /**
  * 入力の音を聞いているか。
  */
-monitoring: Monitoring, } & ({ "state": "stopped" } | { "state": "running" } | { "state": "failed", reason: AudioFailure, });
+monitoring: Monitoring, 
+/**
+ * 試し聞き。
+ */
+preview: Preview, } & ({ "state": "stopped" } | { "state": "running" } | { "state": "failed", reason: AudioFailure, });

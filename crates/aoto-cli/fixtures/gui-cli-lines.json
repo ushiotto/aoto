@@ -629,6 +629,44 @@
   },
   {
     "request": {
+      "op": "sound_play",
+      "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
+      "seen": "0123456789abcdef0123456789abcdef",
+      "over": false
+    },
+    "line": "aoto --live sound-play --seen 0123456789abcdef0123456789abcdef '/Volumes/Sound disk/Drums/Kick 1.wav'"
+  },
+  {
+    "request": {
+      "op": "sound_play",
+      "path": "/Volumes/Sound disk/Drums/-Kick 2.wav",
+      "over": true
+    },
+    "line": "aoto --live sound-play --over '/Volumes/Sound disk/Drums/-Kick 2.wav'"
+  },
+  {
+    "request": {
+      "op": "sound_stop"
+    },
+    "line": "aoto --live sound-stop"
+  },
+  {
+    "request": {
+      "op": "sound_play_set",
+      "level_db": -20
+    },
+    "line": "aoto --live sound-play-set --level=-20"
+  },
+  {
+    "request": {
+      "op": "sound_play_set",
+      "level_db": 0,
+      "on_choosing": true
+    },
+    "line": "aoto --live sound-play-set --level=0 --on-choosing=true"
+  },
+  {
+    "request": {
       "op": "asset_import",
       "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
       "seen": "0123456789abcdef0123456789abcdef"

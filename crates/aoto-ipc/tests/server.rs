@@ -175,7 +175,10 @@ impl State {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
-            | Request::MonitorListen { .. } => rejected("no audio in this test".to_owned()),
+            | Request::MonitorListen { .. }
+            | Request::SoundPlay { .. }
+            | Request::SoundStop
+            | Request::SoundPlaySet { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);
         response

@@ -14,11 +14,16 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Error, Read, ReadDone, Reader, SoundHome, STUCK_AFTER};
+use aoto_app::{
+    App, AudioAsk, Document, Error, Listener, Play, Read, ReadDone, Reader, Sound, SoundHome,
+    Vigil, STUCK_AFTER,
+};
 use aoto_core::Session;
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
-use aoto_ipc::{Expected, FailureKind, JobId, Request, SoundQuery, View};
+use aoto_ipc::{
+    AudioRefusal, AudioReport, Expected, FailureKind, JobId, Request, SoundQuery, View,
+};
 
 const ANY: Expected = Expected::NOTHING;
 const THREAD: &str = "the read";
@@ -342,5 +347,87 @@ fn a_slow_disk_is_not_taken_for_one_that_does_not_answer() {
                 }
             }
         }
+    });
+}
+
+/// 試し聞きの [`Play`] を、読むスレッドの代わりに受け取る。
+struct Plays(Sender<Play>);
+
+impl Sound for Plays {
+    fn publish(&mut self, _: &Document) {}
+
+    fn audio(&mut self, _: AudioAsk<'_>, _: &Document) -> Result<AudioReport, AudioRefusal> {
+        Err(AudioRefusal::needs_app())
+    }
+
+    fn play(&mut self, play: Play, _: bool, _: &Document) -> Result<AudioReport, AudioRefusal> {
+        self.0.send(play).expect("the test");
+        Err(AudioRefusal::needs_app())
+    }
+}
+
+/// 数えるだけの耳。
+struct Counting(Sender<usize>);
+
+impl Listener for Counting {
+    fn start(&mut self, _: u32) -> bool {
+        true
+    }
+
+    fn hear(&mut self, frames: &[[f32; 2]]) -> bool {
+        self.0.send(frames.len()).is_ok()
+    }
+}
+
+/// 試し聞きを読むスレッドが、ほんとうに止まっていても、外から分かる。やめさせておけば、返ってきても、続きを読まない。
+#[test]
+fn a_preview_whose_disk_hangs_is_noticed_and_reads_no_further() {
+    in_time(|| {
+        let dir = std::env::temp_dir().join(format!("aoto-hung-play-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("Long.wav");
+        std::fs::write(&path, wav(600_000)).expect("wav");
+        let (arrive, arrived) = channel();
+        let (go, may_go) = channel();
+        let disk = Drip {
+            at: At::Sound,
+            arrived: arrive,
+            go: Arc::new(Mutex::new(may_go)),
+        };
+        let (plays, asked) = channel();
+        let mut app = App::with_sound(Session::demo(), Plays(plays)).with_files(disk);
+        let request = Request::SoundPlay {
+            path,
+            seen: None,
+            over: false,
+        };
+        app.execute(&request).expect_err("only handed over");
+        let play = asked.try_recv().expect("the sound");
+        let pulse = play.pulse();
+        let mut vigil = Vigil::over(pulse.clone());
+        let (heard, blocks) = channel();
+        let thread = std::thread::Builder::new().name(THREAD.to_owned());
+        let thread = thread.spawn(move || play.run(&mut Counting(heard)));
+        let thread = thread.expect("spawn");
+        arrived.recv_timeout(DEADLINE).expect("inside a read");
+        // 読めているあいだは、鳴らすものが届く。
+        go.send(()).expect("go on");
+        arrived.recv_timeout(DEADLINE).expect("the next read");
+        let before = blocks.try_iter().sum::<usize>();
+        assert!(before > 0);
+
+        let mut now = Duration::ZERO;
+        while now < STUCK_AFTER {
+            assert!(!vigil.look(now), "{now:?}");
+            now += TICK;
+        }
+        assert!(vigil.look(now));
+        pulse.cancel();
+        drop(go);
+        let refusal = thread.join().expect("the thread").expect_err("cancelled");
+        assert_ne!(refusal.kind, FailureKind::NotAnswering);
+        // 読んであった 64 KiB のうちだけ。
+        assert!(blocks.try_iter().sum::<usize>() <= 32 * 1_024);
+        let _ = std::fs::remove_dir_all(&dir);
     });
 }

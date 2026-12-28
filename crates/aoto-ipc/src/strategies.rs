@@ -11,8 +11,8 @@ use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, HandGrip, HandMove,
-    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, RateChoice, Request, SlotRef,
-    SoundQuery,
+    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
+    SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -53,7 +53,10 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. } => {}
+        | Request::SoundOutline { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
         | Request::Touch { expected, .. }
@@ -306,7 +309,29 @@ pub fn audio() -> impl Strategy<Value = Request> {
         1 => prop::option::of(map_target()).prop_map(Request::midi_learn),
         1 => (any::<bool>(), prop::option::of(0u32..3), expected())
             .prop_map(|(listening, turn, expected)| Request::MonitorListen { listening, turn, expected }),
+        2 => play(),
+        1 => Just(Request::SoundStop),
+        2 => preview_change().prop_map(|change| Request::SoundPlaySet { change }),
     ]
+}
+
+fn play() -> impl Strategy<Value = Request> {
+    let path = prop::sample::select(vec!["a.wav", "/x/é.wav"]);
+    (path, prop::option::of("[0-9a-f]{0,4}"), any::<bool>()).prop_map(|(path, seen, over)| {
+        Request::SoundPlay {
+            path: path.into(),
+            seen: seen.map(Into::into),
+            over,
+        }
+    })
+}
+
+fn preview_change() -> impl Strategy<Value = PreviewChange> {
+    let level = prop::option::of(-72_i32..=2);
+    (level, prop::option::of(any::<bool>())).prop_map(|(level_db, on_choosing)| PreviewChange {
+        level_db,
+        on_choosing,
+    })
 }
 
 /// MIDI の入力の `id`。実行する側の代わりは、前の 2 つだけがつながっていることにする。

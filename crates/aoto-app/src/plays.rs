@@ -1,0 +1,126 @@
+//! 取り込む前の音を読んで鳴らす仕事 (試し聞き。[`aoto_ipc::Request::SoundPlay`])。
+//!
+//! ここにあるのは、読むところだけ。どの音を鳴らすか・いつ止めるかは、音を鳴らす側 ([`crate::Sound::play`]) が決める: 出力の流れと同じ
+//! ところで決めないと、止めたあとに鳴り始めうる。仕事 ([`crate::jobs`]) にもしない: 終わりを待つ依頼がなく、文書とも関わらない。
+//!
+//! [`Play`] を [`Play::run`] するのは、専用のスレッド 1 つ。OS の呼び出しの中で止まりうるので、[`Pulse`] で見る。
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use aoto_file::sounds::{hear, Listener};
+use aoto_file::{Heard, Progress};
+use aoto_ipc::{Refusal, SoundSeen};
+
+use crate::answering::Answering;
+use crate::jobs::Disk;
+use crate::{refusal, Error};
+
+/// 鳴らすと頼まれた音 1 つの、読む部分。
+#[must_use = "run するまで、何も読まれない"]
+pub struct Play {
+    files: Disk,
+    progress: Arc<Progress>,
+    path: PathBuf,
+    seen: Option<SoundSeen>,
+}
+
+impl Play {
+    pub(crate) fn new(files: &Disk, path: &Path, seen: Option<&SoundSeen>) -> Self {
+        let progress = Arc::new(Progress::default());
+        Self {
+            files: Arc::new(Heard {
+                files: Arc::clone(files),
+                progress: Arc::clone(&progress),
+            }),
+            progress,
+            path: path.to_owned(),
+            seen: seen.cloned(),
+        }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 外から見て、やめさせるための口。
+    #[must_use]
+    pub fn pulse(&self) -> Pulse {
+        Pulse(Arc::clone(&self.progress))
+    }
+
+    /// 頭から読んで `listener` に渡す。返すのは、終わりまで渡したか。答えないディスクでは、戻らないこともある。
+    /// 中で panic しても、失敗として返る。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき、途中で変わったとき、やめさせられたとき。
+    pub fn run(self, listener: &mut dyn Listener) -> Result<bool, Refusal> {
+        let seen = self.seen.map(|seen| seen.0.as_str().into());
+        let read = || {
+            hear(
+                &*self.files,
+                &self.progress,
+                &self.path,
+                seen.as_ref(),
+                listener,
+            )
+        };
+        let heard = catch_unwind(AssertUnwindSafe(read));
+        let heard = heard.map_or(Err(Error::JobBroke), |heard| heard.map_err(Error::File));
+        heard.map_err(|error| refusal(&error))
+    }
+}
+
+/// 読んでいる [`Play`] を、ほかのスレッドから見るもの。
+#[derive(Debug, Clone)]
+pub struct Pulse(Arc<Progress>);
+
+impl Pulse {
+    /// やめさせる。読むのは、次のひとかたまりの前で止まる。
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    /// 音がたまっているので、読まずに待っている。待つあいだ、5 秒より短い間をおいて呼び続ける: 休んでいるのを、ディスクが答えないのと
+    /// 取り違えない。
+    pub fn rest(&self) {
+        self.0.rest();
+    }
+}
+
+/// 読んでいるスレッドが、答えないディスクを待っていないかの見張り ([`crate::STUCK_AFTER`])。
+#[derive(Debug)]
+pub struct Vigil {
+    pulse: Pulse,
+    answering: Answering,
+}
+
+impl Vigil {
+    #[must_use]
+    pub fn over(pulse: Pulse) -> Self {
+        Self {
+            pulse,
+            answering: Answering::default(),
+        }
+    }
+
+    /// 時刻 `now` に見る。返すのは、答えないとみなしたか。1 度そうみなしたら、変わらない。
+    pub fn look(&mut self, now: Duration) -> bool {
+        self.answering.look(now, self.pulse.0.answers());
+        self.is_stuck()
+    }
+
+    #[must_use]
+    pub const fn is_stuck(&self) -> bool {
+        self.answering.has_given_up()
+    }
+}

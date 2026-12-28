@@ -72,7 +72,14 @@ export type Produces =
   | { kind: "actions"; commands: readonly CommandType[]; build: (context: Context) => readonly Action[] }
   | { kind: "file"; action: FileAction }
   /** Command ではない依頼を送るボタン (音声の設定、閉じる手順の選択)。`cli` は、同じことをする CLI の行。 */
-  | { kind: "request"; ops: readonly Exclude<Request["op"], "dispatch">[]; cli: string; how: string }
+  | {
+      kind: "request";
+      ops: readonly Exclude<Request["op"], "dispatch">[];
+      cli: string;
+      how: string;
+      /** キーがあるなら、キーを押したときに、ボタンと同じことをする部品への操作。 */
+      build?: (context: Context) => UiOp | null;
+    }
   /** 画面だけの操作。`reason` は、CLI に同じ操作が無い理由。 */
   | { kind: "ui"; reason: string; build: (context: Context) => UiOp | null }
   /** 画面にはあるが、キーが値を決められない操作 (対象や値をポインターで決める)。`how` は、キーボードでの行き方。 */
@@ -210,12 +217,12 @@ function effectOf(operation: Operation, context: Context): Effect | null {
     }
     case "file":
       return { kind: "file", action: produces.action };
-    case "ui": {
-      const op = produces.build(context);
+    case "ui":
+    case "request": {
+      const op = produces.build?.(context) ?? null;
       return op === null ? null : { kind: "ui", op };
     }
     case "pointer":
-    case "request":
       return null;
     default:
       return produces satisfies never;

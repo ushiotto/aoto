@@ -135,7 +135,7 @@ const fn aim(to: &'static str, (min, max): (f64, f64), late: usize) -> Aim {
 }
 
 const SATURATED: usize = LOOKAHEAD + SATURATOR;
-const TARGETS: [Aim; 12] = [
+const TARGETS: [Aim; 14] = [
     aim("device_param/2/comp_threshold_db", (-60.0, 0.0), 0),
     aim("device_param/2/comp_makeup_db", (0.0, 36.0), LOOKAHEAD),
     Aim {
@@ -167,6 +167,17 @@ const TARGETS: [Aim; 12] = [
     aim("track_mix/volume_db", (-70.0, 6.0), SATURATED + LOOKAHEAD),
     aim("track_mix/pan", (-1.0, 1.0), SATURATED + LOOKAHEAD),
     aim("send_level/3", (-70.0, 6.0), SATURATED + LOOKAHEAD),
+    // 上のゲインと同じバンドの、残りの値。
+    Aim {
+        log: true,
+        ramp: 480,
+        ..aim("device_param/8/eq_bell2_hz", (20.0, 20_000.0), SATURATED)
+    },
+    Aim {
+        log: true,
+        ramp: 480,
+        ..aim("device_param/8/eq_bell2_q", (0.1, 20.0), SATURATED)
+    },
 ];
 
 impl Aim {

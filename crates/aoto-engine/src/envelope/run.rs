@@ -82,29 +82,35 @@ pub(crate) enum Run {
 }
 
 impl Page {
-    /// いま書いている音の `at` フレームめから `len` フレームを、`late` フレーム前の時計で読むもの。
-    pub(crate) fn new(drive: &Drive<'_>, at: usize, late: u32, len: usize) -> Self {
-        let len = len.min(RUN);
-        let mut page = Self {
-            at,
-            late,
-            len,
+    /// まだ何も読まないもの。大きいので (大半は LFO の置き場)、作ってから動かさず、置いたところで [`Self::open`] する。
+    #[inline]
+    pub(crate) const fn blank() -> Self {
+        Self {
+            at: 0,
+            late: 0,
+            len: 0,
             first: None,
-            steady: len,
+            steady: 0,
             heads: [0; RUN],
             ends: [0; RUN],
             before: None,
             now: None,
             waves: [const { None }; MAX_LFOS_PER_TRACK],
-        };
+        }
+    }
+
+    /// いま書いている音の `at` フレームめから `len` フレームを、`late` フレーム前の時計で読む。[`Self::blank`] のものに、1 度だけ。
+    pub(crate) fn open(&mut self, drive: &Drive<'_>, at: usize, late: u32, len: usize) {
+        debug_assert_eq!(self.len, 0, "前に読んだものが残っている");
+        let len = len.min(RUN);
+        (self.at, self.late, self.len, self.steady) = (at, late, len, len);
         if !drive.lanes.is_empty() {
-            page.look(drive);
+            self.look(drive);
         }
         if !drive.mods.is_empty() {
-            page.before = drive.clock.at(at, late.saturating_add(1));
-            page.now = page.instants(drive);
+            self.before = drive.clock.at(at, late.saturating_add(1));
+            self.now = self.instants(drive);
         }
-        page
     }
 
     fn look(&mut self, drive: &Drive<'_>) {
@@ -514,6 +520,10 @@ impl<'a> Course<'a> {
 
 /// 目標へ向かう途中の値を、`trail` の長さだけ進める。返すのは、値の変わったフレーム ([`glide`] と同じ形)。
 pub(crate) fn coast(value: &mut Smoothed, trail: &mut [f64]) -> u32 {
+    if !value.ramping() {
+        trail.fill(value.current());
+        return 0;
+    }
     let mut count = 0;
     for place in trail {
         if value.ramping() {

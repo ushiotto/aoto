@@ -3,7 +3,19 @@ import type { Request } from "../src/types";
 
 export type AudioRequest = Extract<
   Request,
-  { op: `audio_${string}` | "meters" | "midi_status" | "midi_set" | "midi_send" | "midi_learn" | "monitor_listen" }
+  {
+    op:
+      | `audio_${string}`
+      | "meters"
+      | "midi_status"
+      | "midi_set"
+      | "midi_send"
+      | "midi_learn"
+      | "monitor_listen"
+      | "sound_play"
+      | "sound_stop"
+      | "sound_play_set";
+  }
 >;
 /** 音声のほかで、前提の付かない依頼。送られるのは、文書の台本にあるものだけ。 */
 export type JobRequest = Extract<
@@ -40,6 +52,9 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "midi_send",
   "midi_learn",
   "monitor_listen",
+  "sound_play",
+  "sound_stop",
+  "sound_play_set",
 ]);
 const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
