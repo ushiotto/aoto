@@ -463,6 +463,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
@@ -551,6 +552,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -609,6 +611,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::ClipDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -1323,7 +1326,7 @@ fn a_new_document_forgets_the_file() {
         .expect("tempo");
     let view = app.execute(&NEW).expect("new");
     assert_eq!(
-        (&view.project, &view.path, view.dirty),
+        (&*view.project, &view.path, view.dirty),
         (&Project::default(), &None, false)
     );
     let document = app.document();
@@ -1665,7 +1668,11 @@ proptest! {
             // 音声の依頼への答えは、その依頼の答えにだけ付く (表示には入らない)。
             let audio = view.audio.clone();
             let report = view.asset_report.clone();
-            let view = aoto_ipc::View { audio: None, asset_report: None, left_behind: None, takes: None, ..view };
+            // 開いたクリップの中身も、頼んだ答えにだけ付く。
+            let detail = view.clip_detail.clone();
+            let view = aoto_ipc::View {
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, ..view
+            };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
             // (生成器のアセットは、どれもファイルがないので、状態は同じ)。
@@ -1691,7 +1698,7 @@ proptest! {
             }
             let (session, was) = (document.session(), before.session());
             prop_assert_eq!(
-                (&view.project, view.revision, &view.runtime, view.dirty),
+                (&*view.project, view.revision, &view.runtime, view.dirty),
                 (session.project(), session.revision(), session.runtime(), document.dirty())
             );
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
@@ -1703,6 +1710,7 @@ proptest! {
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
+                | Request::ClipDetail { .. }
                 | Request::AssetPurge { .. }
                 | Request::AssetRestore { .. }
                 | Request::AssetCollect { .. }
@@ -1760,6 +1768,10 @@ proptest! {
                 // このアプリは、音を読み込まない。
                 Request::SampleOutline { .. } => {
                     prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
+                }
+                Request::ClipDetail { track, scene } => {
+                    let (_, clip) = session.project().clip(*track, *scene).expect("a clip");
+                    prop_assert_eq!(detail.as_deref(), Some(clip));
                 }
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
@@ -2018,6 +2030,7 @@ proptest! {
                     | Request::AssetVerify
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
+                    | Request::ClipDetail { .. }
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
@@ -2197,6 +2210,7 @@ impl Workspace {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::ClipDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }

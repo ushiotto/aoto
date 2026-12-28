@@ -1,6 +1,6 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
 import type { FailureKind, FileIdentity, Refusal, View } from "../types";
-import type { Delivery } from "./outbox";
+import type { Delivery, Unmade } from "./outbox";
 
 /** アプリのいまの状態を読むのを待つ、いちばん長い時間 (ミリ秒)。 */
 export const READ_WAIT_MS = 5000;
@@ -67,6 +67,13 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
 /** 断られたあと、アプリのいまの状態を読み直すか。 */
 export const reloadsAfter = (refusal: Refusal): boolean => HANDLING[refusal.kind].reload;
 
+/** 操作したクリップの、いまの中身を読めなかった。 */
+export const UNREAD = "クリップの中身を読めなかったので、いまの操作は送っていません";
+
+/** 押したときに見ていたものが、送る直前には無かった。 */
+export const GONE = "操作したものが、もう無いか、することが無くなったので、いまの操作は送っていません";
+export const notMade = (why: Unmade): string => (why === "unread" ? UNREAD : GONE);
+
 /** 画面の下の帯に出す文。 */
 export function refusalText(refusal: Refusal): string {
   const { notice } = HANDLING[refusal.kind];
@@ -80,6 +87,7 @@ export function briefly(refusal: Refusal): { short: string | null; full: string 
 
 /** 依頼が通らなかった理由 (ダイアログに出す)。 */
 export function whyNot(delivery: Delivery): string {
+  if (!delivery.sent && delivery.why !== undefined) return notMade(delivery.why);
   if (!delivery.sent) return "前の操作が通らなかったので、送っていません";
   return delivery.outcome.ok ? "" : refusalText(delivery.outcome.refusal);
 }

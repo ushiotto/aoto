@@ -1,9 +1,9 @@
 // つまみの値を持つもの: デバイスと、センドと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
-import type { Clip, ClipId, Project, TrackSend } from "../types";
+import type { Clip, ClipId, ClipSummary, Project, TrackSend } from "../types";
 import type { SentCommand } from "./action";
 import { isClipKnob, isDeviceParam, type KnobParam } from "./chain";
 import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs";
-import { isNoteClip, soundClipIn } from "./clips";
+import { clipIn, isNoteClip, soundClipIn } from "./clips";
 import { findDevice, setParam, valueOf } from "./devices";
 import { clipKey, clipOwner, sendKey, type Owner } from "./owner";
 import { setSend } from "./routing";
@@ -67,6 +67,12 @@ export function findKnobs(project: Project, owner: Owner): Knobs | null {
   );
 }
 
+/** 持ち主が、まだあるか。クリップは、中身を持っていなくても (別のクリップを開いた)、あればある。 */
+export function isThere(project: Project, owner: Owner): boolean {
+  const clip = clipOwner(owner);
+  return clip === null ? findKnobs(project, owner) !== null : clipIn(project, clip) !== null;
+}
+
 /** 1 つの持ち主の、数の値の書き換え。 */
 export interface Values {
   owner: Owner;
@@ -109,10 +115,9 @@ export function withValues(project: Project, all: readonly Values[]): Project {
     ),
   });
   const touched = (owner: Owner) => all.some((one) => one.owner === owner);
-  const overClip = (clip: Clip | null): Clip | null => {
-    if (clip === null || isNoteClip(clip) || !touched(clipKey(clip.id))) return clip;
-    const asset = assetOf(project, clip.audio.asset);
-    if (asset === null) return clip;
+  const overOpen = (clip: Clip): Clip => {
+    const asset = isNoteClip(clip) || !touched(clipKey(clip.id)) ? null : assetOf(project, clip.audio.asset);
+    if (isNoteClip(clip) || asset === null) return clip;
     const { frames } = asset.source;
     const values = all.flatMap((one) => (one.owner === clipKey(clip.id) ? one.values : []));
     const audio = values.reduce(
@@ -120,6 +125,12 @@ export function withValues(project: Project, all: readonly Values[]): Project {
       clip.audio,
     );
     return { ...clip, audio };
+  };
+  // クリップの値を動かせるのは、開いているクリップだけ。スロットの絵も、同じ区間を見せる。
+  const open = project.open && overOpen(project.open);
+  const overClip = (clip: ClipSummary | null): ClipSummary | null => {
+    if (clip === null || clip.id !== open?.id || isNoteClip(clip) || isNoteClip(open)) return clip;
+    return { ...clip, audio: { ...clip.audio, region: open.audio.region } };
   };
   const tracks = project.tracks.map((track) => {
     const ownerOf = ({ to }: TrackSend) => sendKey(track.id, to);
@@ -138,5 +149,5 @@ export function withValues(project: Project, all: readonly Values[]): Project {
   const master = devices.some(({ id }) => touched(id))
     ? { ...project.master, devices: devices.map((device) => over(device.id, device)) }
     : project.master;
-  return { ...project, tracks, master };
+  return { ...project, tracks, master, ...(open && { open }) };
 }

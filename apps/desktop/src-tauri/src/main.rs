@@ -47,8 +47,9 @@ use std::time::{Duration, Instant};
 use aoto_app::{App, LibraryHome, ProtectionWatch, SoundHome};
 use aoto_core::Session;
 use aoto_ipc::{
-    AudioStatus, ExternalChange, JobChange, Meters, PlayheadChange, Protection, Recording,
-    RecordingChange, Refusal, Request, RequestClass, TakeResult, View,
+    AudioStatus, ExternalChange, JobChange, Meters, Numbered, Numbers, Opened, PlayheadChange,
+    Protection, ReadAnswer, Recording, RecordingChange, Refusal, Request, RequestClass, TakeResult,
+    View, Windowed,
 };
 use audio_control::Controller;
 use preferences::Preferences;
@@ -60,7 +61,7 @@ use tauri::{Emitter, Manager, RunEvent};
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
 
 struct AppState {
-    app: Mutex<App>,
+    app: Mutex<Held>,
     /// 音声の流れの持ち主。`App` の中の口 (`audio_control::Port`) と、刻みが分け合う。
     /// 取る順番は、いつも `app` が先 (`App::execute` が、`app` を持ったままここを取るため)。
     audio: Arc<Mutex<Controller>>,
@@ -73,6 +74,47 @@ struct AppState {
     saving: Mutex<()>,
     /// 進んでいる仕事を、どこからの、どの依頼が始めたか。`app` を持ったまま書くので、仕事が終わるより先に入っている。
     started: Mutex<Vec<jobs::Started>>,
+    /// 画面に渡したクリップの中身の覚え。画面に渡すもの (答えも、知らせも) は、どれもここを通る。取る順番は、いつも `app` が先。
+    opened: Mutex<Opened>,
+}
+
+/// `app` の錠の中にあるもの: アプリと、そこから取り出した表示に番号を付ける側。番号は、錠を持っている者だけが、取り出した順に付けられる。
+struct Held {
+    app: App,
+    numbers: Numbers,
+}
+
+impl Held {
+    /// 依頼を実行する。
+    fn run<'r>(
+        &mut self,
+        order: impl Into<aoto_app::Order<'r>>,
+    ) -> Result<Numbered, aoto_app::Error> {
+        let view = self.app.execute(order)?;
+        Ok(self.numbers.number(view))
+    }
+
+    /// 依頼の答えではなく、ひとりでに変わったことの知らせ (割り当てたつまみ、書いた線) に、変わった順に番号を付ける。
+    fn number(&mut self, told: Vec<(View, Request)>) -> Vec<(Numbered, Request)> {
+        let numbered = told.into_iter();
+        numbered
+            .map(|(view, request)| (self.numbers.number(view), request))
+            .collect()
+    }
+}
+
+impl std::ops::Deref for Held {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for Held {
+    fn deref_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
 }
 
 impl AppState {
@@ -93,23 +135,27 @@ impl AppState {
             deck: Arc::clone(&deck),
         };
         Self {
-            app: Mutex::new(App::with_sound_and_recovery(session, port, recovery)),
+            app: Mutex::new(Held {
+                app: App::with_sound_and_recovery(session, port, recovery),
+                numbers: Numbers::default(),
+            }),
             audio,
             midi,
             deck,
             hand: deck::Hand::default(),
             saving: Mutex::new(()),
             started: Mutex::new(Vec::new()),
+            opened: Mutex::default(),
         }
     }
 
-    fn app(&self) -> MutexGuard<'_, App> {
+    fn app(&self) -> MutexGuard<'_, Held> {
         // 他スレッドの panic で poison されても、状態自体は 1 操作単位で一貫している。
         self.app.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// [`AppState::app`] と同じ。ただし、待つのは `limit` まで (アプリが終わる途中に使う)。
-    fn app_within(&self, limit: Duration) -> Option<MutexGuard<'_, App>> {
+    fn app_within(&self, limit: Duration) -> Option<MutexGuard<'_, Held>> {
         let started = Instant::now();
         loop {
             match self.app.try_lock() {
@@ -159,9 +205,10 @@ impl AppState {
     }
 
     /// つまみの動きを書いているところを進める ([`App::tend_writing`])。返すのは、画面に知らせるもの: 書いたものと、書かなかった理由。
-    fn tend_writing(&self) -> (Vec<(View, Request)>, Option<PlayheadChange>) {
+    fn tend_writing(&self) -> (Vec<(Numbered, Request)>, Option<PlayheadChange>) {
         let mut app = self.app();
-        (app.tend_writing(), app.writing_refused())
+        let written = app.tend_writing();
+        (app.number(written), app.writing_refused())
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
@@ -247,10 +294,14 @@ fn keep_the_journal_flushed(handle: tauri::AppHandle) {
 ///
 /// 音声の設定が変わっていたら、`app` の錠を放したあとで設定ファイルに書き、答えの音声の状態を、書いたあとのものにする
 /// (書けなかったら、その注意が入る)。
-fn handle(state: &AppState, request: &Request, from: jobs::From) -> Result<View, aoto_app::Error> {
+fn handle(
+    state: &AppState,
+    request: &Request,
+    from: jobs::From,
+) -> Result<Numbered, aoto_app::Error> {
     let mut view = {
         let mut app = state.app();
-        let view = app.execute(request)?;
+        let view = app.run(request)?;
         state.job_started(&view, request, from);
         view
     };
@@ -258,7 +309,7 @@ fn handle(state: &AppState, request: &Request, from: jobs::From) -> Result<View,
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
         state.play_deck();
     }
-    if let Some(report) = &mut view.audio {
+    if let Some(report) = view.audio_mut() {
         if state.save_preferences() {
             report.status = state.audio().status();
         }
@@ -266,12 +317,23 @@ fn handle(state: &AppState, request: &Request, from: jobs::From) -> Result<View,
     Ok(view)
 }
 
+impl AppState {
+    fn opened(&self) -> MutexGuard<'_, Opened> {
+        self.opened.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 画面に渡す表示 ([`Opened::show`])。
+    fn for_window(&self, view: Numbered) -> Windowed {
+        self.opened().show(view)
+    }
+}
+
 /// メニューの「Quit aoto」(⌘Q) の ID。
 const QUIT_MENU: &str = "quit";
 
 /// 通った依頼が、アプリを終えるものか。終えるのは、終える依頼 ([`Request::Quit`]) が通ったときだけ:
 /// 保存していない変更があるのに、捨てると書いていない依頼は、`App::execute` が断っている。
-fn ends_the_app<E>(request: &Request, result: &Result<View, E>) -> bool {
+fn ends_the_app<T, E>(request: &Request, result: &Result<T, E>) -> bool {
     matches!(request, Request::Quit { .. }) && result.is_ok()
 }
 
@@ -315,8 +377,16 @@ fn menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 /// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
 /// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
-fn answer(state: &AppState, request: &Request) -> Result<View, Refusal> {
+fn answer(state: &AppState, request: &Request) -> Result<Numbered, Refusal> {
     handle(state, request, jobs::From::Window).map_err(|error| aoto_app::refusal(&error))
+}
+
+/// 画面への答え。波形の絵には、表示の全体を付けない。
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Given {
+    View(Box<Windowed>),
+    Read(Box<ReadAnswer>),
 }
 
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。
@@ -325,12 +395,23 @@ fn execute(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     request: Request,
-) -> Result<View, Refusal> {
-    let result = answer(&state, &request);
+) -> Result<Given, Refusal> {
+    let result = give(&state, &request);
     if ends_the_app(&request, &result) {
         closing::end_the_process(&app);
     }
     result
+}
+
+/// 画面からの依頼を実行する。画面がクリップを読んだら、画面はそれを開いている: 次に読むまで、それが変わったら、答えにも知らせにも
+/// 新しい中身を付ける。
+fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
+    let view = answer(state, request)?;
+    Ok(match request {
+        Request::SampleOutline { .. } => Given::Read(Box::new(ReadAnswer::from(view.into_view()))),
+        Request::ClipDetail { .. } => Given::View(Box::new(state.opened().read(view))),
+        _ => Given::View(Box::new(state.for_window(view))),
+    })
 }
 
 /// CLI からの依頼を実行して、応答と、通ったあとの表示を返す。
@@ -342,9 +423,9 @@ fn reply_to_cli(
     state: &AppState,
     request: &Request,
     end: impl FnOnce(bool) + Send + 'static,
-) -> (aoto_ipc::Reply, Option<View>) {
+) -> (aoto_ipc::Reply, Option<Numbered>) {
     let result = handle(state, request, jobs::From::Cli);
-    let reply = aoto_ipc::Reply::new(aoto_app::response(&result));
+    let reply = aoto_ipc::Reply::new(aoto_app::answer(result.as_deref()));
     if ends_the_app(request, &result) {
         (reply.then(end), None)
     } else {
@@ -381,7 +462,7 @@ fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
 
 /// CLI から来た依頼で変わったことを、画面に知らせる。読むだけの依頼と、仕事を始めただけの依頼は知らせない
 /// (仕事の結果は、終わったときに知らせる: [`jobs`])。
-fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
+fn notify_window(handle: &tauri::AppHandle, view: Numbered, request: Request) {
     if view.started.is_some() {
         return;
     }
@@ -393,6 +474,7 @@ fn notify_window(handle: &tauri::AppHandle, view: View, request: Request) {
         | RequestClass::Settings
         | RequestClass::Library => {}
         RequestClass::Command(_) | RequestClass::Document => {
+            let view = handle.state::<AppState>().for_window(view);
             let change = ExternalChange { view, request };
             if let Err(e) = handle.emit("external_change", change) {
                 report(format_args!("could not notify the window: {e}"));

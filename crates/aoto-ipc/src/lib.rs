@@ -35,6 +35,7 @@ mod identity;
 mod job;
 mod meters;
 mod midi;
+mod opened;
 mod playhead;
 mod presets;
 mod preview;
@@ -44,6 +45,7 @@ mod server;
 mod sounds;
 #[cfg(feature = "proptest")]
 pub mod strategies;
+mod summary;
 mod touch;
 
 use std::io::{self, Read, Write};
@@ -52,8 +54,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    AssetId, AssetRef, Command, CommandClass, DeviceRef, DroppedEnvelope, FrameSpan, HostRef,
-    Identity, MapTargetRef, Project, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision,
+    AssetId, AssetRef, Clip, ClipRef, Command, CommandClass, DeviceRef, DroppedEnvelope, FrameSpan,
+    HostRef, Identity, MapTargetRef, ProjectView, RefusedAdd, RefusedKeys, RefusedRoutes, Revision,
     Runtime, SceneId, SceneRef, TrackId, TrackRef,
 };
 use serde::{Deserialize, Serialize};
@@ -73,6 +75,7 @@ pub use meters::{Meter, Meters, Reduction, TrackMeter};
 pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
+pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
@@ -90,6 +93,10 @@ pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
     SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
     SoundSkip,
+};
+pub use summary::{
+    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, OnScreen, ProjectSummary,
+    TrackSummary, SWUNG_POINTS,
 };
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
@@ -307,6 +314,9 @@ pub enum Request {
         #[cfg_attr(feature = "ts", ts(optional))]
         part: Option<OutlinePart>,
     },
+    /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
+    /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
+    ClipDetail { track: TrackRef, scene: ClipRef },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
     /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
@@ -711,6 +721,7 @@ impl Request {
             Self::Show
             | Self::JobStatus { .. }
             | Self::SampleOutline { .. }
+            | Self::ClipDetail { .. }
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
@@ -930,6 +941,9 @@ pub struct AssetAnswer {
     /// `sample-outline` の答え: 波形の絵 ([`SampleOutline`])。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_outline: Option<Box<SampleOutline>>,
+    /// `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_detail: Option<Box<Clip>>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_help: Option<String>,
@@ -998,6 +1012,7 @@ impl From<&View> for AssetAnswer {
             asset_folder: view.asset_folder.clone(),
             samples: view.samples.clone(),
             sample_outline: view.sample_outline.clone(),
+            clip_detail: view.clip_detail.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             imported: view.imported,
@@ -1542,7 +1557,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 48;
+pub const PROTOCOL_VERSION: u32 = 49;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1789,8 +1804,11 @@ impl Lines {
     }
 }
 
-/// 画面が描くのに必要なものすべて。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
+///
+/// `Serialize` ではない (`remote`): クリップに番号を付けずに画面へ送る道は、コンパイルできない。送るのは [`Windowed`]。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(remote = "Self")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct View {
     /// どの文書か。アプリが別のプロジェクトに替わる (新規・開く) たびに変わる。依頼の前提に添えられる
@@ -1805,7 +1823,11 @@ pub struct View {
     #[serde(with = "decimal")]
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub sequence: u64,
-    pub project: Project,
+    /// プロジェクト。Rust の側では全体で、JSON では、クリップは要約になり、画面が開いている 1 つだけに中身が付く。
+    /// 書くのは [`Windowed`]: ここからは書かない。
+    #[serde(skip_serializing)]
+    #[cfg_attr(feature = "ts", ts(as = "ProjectSummary"))]
+    pub project: OnScreen,
     /// `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
     /// 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。
     pub revision: Revision,
@@ -1869,6 +1891,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sample_outline: Option<Box<SampleOutline>>,
+    /// `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub clip_detail: Option<Box<Clip>>,
     /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1945,6 +1971,29 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub read: Option<Job>,
+}
+
+/// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
+/// 絵を続けて何十枚も読み、大きい曲では、表示の全体のほうがずっと重い。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ReadAnswer {
+    /// どの文書の、どの revision から読んだか。画面は、いま出しているものと違う答えを使わない。
+    pub document: DocumentId,
+    pub revision: Revision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sample_outline: Option<Box<SampleOutline>>,
+}
+
+impl From<View> for ReadAnswer {
+    fn from(view: View) -> Self {
+        Self {
+            document: view.document,
+            revision: view.revision,
+            sample_outline: view.sample_outline,
+        }
+    }
 }
 
 /// アセット 1 つの、ディスクでの状態。
@@ -2319,10 +2368,11 @@ mod decimal {
 }
 
 /// CLI など、画面の外から来た操作をフロントエンドに知らせるイベント。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ExternalChange {
-    pub view: View,
+    #[cfg_attr(feature = "ts", ts(as = "View"))]
+    pub view: Windowed,
     pub request: Request,
 }
 

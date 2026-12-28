@@ -26,6 +26,7 @@ export function desk(first: View) {
   const answers: ((outcome: Outcome) => void)[] = [];
   const now: { hand: Hand | null } = { hand: null };
   const outbox = createOutbox({
+    withClip: (view) => Promise.resolve(view),
     execute: (request) => {
       sent.push(request);
       return new Promise((resolve) => {

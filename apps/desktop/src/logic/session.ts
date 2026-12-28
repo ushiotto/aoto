@@ -15,11 +15,11 @@ import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type Audi
 import { requestToCli } from "./cli";
 import { NO_DIALOGS, type Dialogs } from "./dialogs";
 import { corrected } from "./playhead";
-import { landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
+import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, type PickEvent, type Picked } from "./picked";
 
 export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard } from "./recording";
-import { isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
+import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {
@@ -33,6 +33,13 @@ export interface LastRun {
 
 export interface SessionState extends Dialogs, Picked, Aside {
   view: View | null;
+  /**
+   * クリップの欄に出す表示。開いているクリップの中身がそろっていれば `view` そのもの。同じクリップの新しい中身を待つあいだは、前の
+   * 中身のままの表示 (欄は消えず、掴んでいるものも放さない)。どちらも無ければ null。
+   */
+  drawn: View | null;
+  /** 開いているクリップを読めない理由。読めているか、まだ分からなければ null。 */
+  unopened: string | null;
   /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
   moved: PlayheadChange | null;
   last: LastRun;
@@ -62,6 +69,8 @@ export interface SessionState extends Dialogs, Picked, Aside {
 
 export const INITIAL_SESSION: SessionState = {
   view: null,
+  drawn: null,
+  unopened: null,
   moved: null,
   last: { line: requestToCli({ op: "show" }) },
   waiting: null,
@@ -105,6 +114,9 @@ export type SessionEvent =
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "samples"; view: View }
+  /** 開いたクリップを読んだ答えと、読めない理由 (src/logic/openClip.ts)。 */
+  | { kind: "opened"; view: View }
+  | { kind: "unopened"; why: string | null }
   | { kind: "moved"; change: PlayheadChange }
   | PickEvent
   | ListNotice
@@ -137,8 +149,7 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
  */
 function answer(state: SessionState, view: View, last: LastRun): SessionState {
   if (state.view === null || !isSame(view, state.view)) return show(state, view, last);
-  const checked = stillChecked(state.checked, state.view, view);
-  return { ...state, view: refreshed(state.view, view), last, checked };
+  return { ...state, view: refreshed(state.view, view), last, checked: stillChecked(state.checked, state.view, view) };
 }
 
 /** 通った依頼 `request` で、確かめた結果を新しくする: 直したかもしれないファイルの結果は忘れ、答えにある結果は、当てはまれば採る。 */
@@ -155,13 +166,13 @@ function checking(state: SessionState, request: Request | undefined, view: View)
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
 const withDropped = (last: LastRun, dropped: number): LastRun => (dropped > 0 ? { ...last, dropped } : last);
 
+const withAudio = (state: SessionState, audio: AudioSeen): SessionState =>
+  audio === state.audio ? state : { ...state, audio };
+
 /**
  * 音声の報告を採る (`audio_*` への答えに入っている)。表示の新しさ (通し番号) とは別に、音声の状態の番号で決める。
  */
-function hearing(state: SessionState, report: AudioReport | undefined): SessionState {
-  const audio = seeReport(state.audio, report);
-  return audio === state.audio ? state : { ...state, audio };
-}
+const hearing = (state: SessionState, report?: AudioReport) => withAudio(state, seeReport(state.audio, report));
 
 /** 出来事が運んできた、録音の状態のあるもの。 */
 function toldBy(event: SessionEvent): Heard | null {
@@ -173,7 +184,9 @@ function toldBy(event: SessionEvent): Heard | null {
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   const next = reduce(state, event);
   const { view, heard } = recordingAfter(state, next.view, toldBy(event));
-  return heard === next.heard && view === next.view ? next : { ...next, heard, view };
+  const drawn = drawnIn(view, next.selected, state.drawn);
+  const isSettled = heard === next.heard && view === next.view && drawn === next.drawn;
+  return isSettled ? next : { ...next, heard, view, drawn };
 }
 
 function reduce(state: SessionState, event: SessionEvent): SessionState {
@@ -194,26 +207,27 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     }
     case "failed": {
       // 断りには通し番号が無い。遅れて届いても、その依頼の行と一緒に出す (表示は変えない)。
-      const failed = event.line === null ? state.last : { line: event.line, error: event.error };
-      const last = withDropped(failed, event.dropped);
-      return { ...state, waiting: null, last };
+      const { line, error, dropped } = event;
+      return { ...state, waiting: null, last: withDropped(line === null ? state.last : { line, error }, dropped) };
     }
     case "waiting":
       return { ...state, waiting: requestToCli(event.request) };
     case "external": {
       const last = { line: requestToCli(event.request), external: true };
-      const known = changedBy(state, event.request);
-      return checking(show(working(known, event.view), event.view, last), event.request, event.view);
+      const known = working(changedBy(state, event.request), event.view);
+      return checking(show(known, event.view, last), event.request, event.view);
     }
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。
       return show(state, event.view, state.last);
+    case "opened":
+      return isNewer(event.view, state.view)
+        ? show(working(state, event.view), event.view, state.last)
+        : { ...state, view: state.view && completed(state.view, event.view) };
+    case "unopened":
+      return { ...state, unopened: event.why };
     case "moved":
-      return {
-        ...state,
-        moved: event.change,
-        view: state.view === null ? null : corrected(state.view, event.change),
-      };
+      return { ...state, moved: event.change, view: state.view && corrected(state.view, event.change) };
     case "selected":
     case "lifted":
       return { ...state, ...pick(state, event) };
@@ -238,18 +252,14 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
     case "job":
       return { ...state, job: event.job, scan: event.scan };
-    case "audio": {
-      const audio = seeStatus(state.audio, event.status);
-      return audio === state.audio ? state : { ...state, audio };
-    }
+    case "audio":
+      return withAudio(state, seeStatus(state.audio, event.status));
     case "heard":
       return hearing(state, event.report);
     case "unheard":
       return { ...state, audio: seeStatusFailure(state.audio, event.error) };
-    case "listed": {
-      const audio = seeListing(state.audio, event.listing);
-      return audio === state.audio ? state : { ...state, audio };
-    }
+    case "listed":
+      return withAudio(state, seeListing(state.audio, event.listing));
     case "preferences":
       return { ...state, preferences: event.open };
     default:

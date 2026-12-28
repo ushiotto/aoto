@@ -3,6 +3,8 @@ import { laneKey, laneOf, type Lane } from "../logic/lane";
 import type { EnvelopePoint, Envelope, ParamValue, PointShape, Track } from "../types";
 import { bus, clip, project, track } from "./fixtures";
 
+export { wholeOf, withClips } from "./summary";
+
 export const CUTOFF: Envelope["target"] = { type: "device_param", device: 1004, param: "cutoff_hz" };
 export const FILTER: Envelope["target"] = { type: "device_param", device: 1004, param: "filter" };
 /** 「オフ」のある、線の引ける先。 */
@@ -29,7 +31,7 @@ export function drawn(envelopes: Envelope[], { length = 4, ...rest }: Partial<Tr
 export function laneFor(target: Envelope["target"], points: EnvelopePoint[] = [], length = 4): Lane {
   const song = drawn(points.length > 0 ? [{ target, points }] : [], { length });
   const [own] = song.tracks;
-  const open = own?.clips[0];
+  const { open } = song;
   const lane = own && open ? laneOf(song, own, open, laneKey(target)) : null;
   if (lane === null) throw new Error("the target must be on the track");
   return lane;

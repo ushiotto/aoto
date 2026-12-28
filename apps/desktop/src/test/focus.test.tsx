@@ -7,6 +7,7 @@ import { CHAIN, openChain, panel, settled } from "./chainHarness";
 import { clip, note, project, track, view } from "./fixtures";
 import { SCREENS, STATE } from "./operationScreens";
 import { nameOf } from "./screenSteps";
+import { summariesOf } from "./summary";
 
 vi.mock(import("../api"));
 
@@ -158,7 +159,7 @@ test("a name whose track goes away does not leave the next Backspace to the grid
 
 const BEAT = "Drums シーン1 Beat";
 const beatSong = (notes = [note({ id: 200, pitch: 48, start: 1 })]) =>
-  project({ tracks: [track(), { ...DRUMS, clips: [clip({ id: 60, name: "Beat", notes }), null] }] });
+  project({ tracks: [track(), { ...DRUMS, clips: summariesOf([clip({ id: 60, name: "Beat", notes }), null]) }] });
 /** フォーカスを置く場所と、それが欄ごと無くなる中身。どれも、終わりには Beat がマス目で選ばれている。 */
 const PANELS = [
   {

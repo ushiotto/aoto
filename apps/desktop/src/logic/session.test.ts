@@ -10,6 +10,7 @@ const shown = view({ sequence: "5" });
 const open: SessionState = {
   ...INITIAL_SESSION,
   view: shown,
+  drawn: shown,
   last: { line: "aoto --live show" },
   waiting: null,
   selected: AT,
@@ -38,6 +39,7 @@ test("a command that ran replaces the view and becomes the last command", () => 
   expect(sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: next, dropped: 0 })).toEqual({
     ...open,
     view: next,
+    drawn: next,
     last: { line: "aoto --live undo" },
     waiting: null,
     selected: AT,
@@ -102,7 +104,12 @@ test("a save is newer although no revision moved", () => {
 
 test("a late answer about the previous document is dropped, whatever its revision", () => {
   // 新規のあとの文書 (revision 0) を表示している。前の文書の revision 50 への応答が、遅れて届く。
-  const current: SessionState = { ...open, view: later(3, { document: NEXT_DOC, revision: 0 }), selected: null };
+  const current: SessionState = {
+    ...open,
+    view: later(3, { document: NEXT_DOC, revision: 0 }),
+    drawn: null,
+    selected: null,
+  };
   const late = later(1, { document: DOC, revision: 50, runtime: runtime({ revision: 9 }) });
   expect(sessionReducer(current, { kind: "ran", line: "aoto --live undo", view: late, dropped: 0 })).toEqual(current);
   expect(sessionReducer(current, { kind: "loaded", view: late })).toBe(current);

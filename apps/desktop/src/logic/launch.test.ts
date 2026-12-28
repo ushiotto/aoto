@@ -14,9 +14,10 @@ import {
   setQuantize,
   slotClasses,
 } from "./launch";
+import { summaryOf } from "../test/summary";
 
 const BASS = track({ id: 10 });
-const RIFF = clip({ id: 50 });
+const RIFF = summaryOf(clip({ id: 50 }));
 const AT = { track: 10, clip: 50 };
 
 test("the settings become commands that name the clip by id", () => {
@@ -36,7 +37,7 @@ test("a slot shows what the audio thread reported, and a relaunch shows as queue
   expect(activeSlots(view(), BASS)).toEqual([]);
   expect(phaseOf([slotState(10, 50)], RIFF)).toBe("playing");
   expect(phaseOf([slotState(10, 50), slotState(10, 50, "queued")], RIFF)).toBe("queued");
-  expect(phaseOf([slotState(10, 50, "stopping")], clip({ id: 51 }))).toBeNull();
+  expect(phaseOf([slotState(10, 50, "stopping")], summaryOf(clip({ id: 51 })))).toBeNull();
   expect(phaseOf([], null)).toBeNull();
   expect(slotClasses([slotState(10, 50), slotState(10, 50, "queued")], RIFF)).toBe(" queued sounding");
   expect(slotClasses([slotState(10, 51), slotState(10, 50, "queued")], RIFF)).toBe(" queued");

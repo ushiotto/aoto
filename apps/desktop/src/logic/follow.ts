@@ -1,5 +1,15 @@
 // クリップのフォローアクション (決めた長さだけ鳴ったあとにすること) を、画面から変えるときの Command と、画面での読み方。DOM に依存しない。
-import type { Clip, ClipId, ClipRef, FollowAction, FollowDeed, FollowUnit, Project, Track } from "../types";
+import type {
+  Clip,
+  ClipId,
+  ClipRef,
+  ClipSummary,
+  FollowAction,
+  FollowDeed,
+  FollowUnit,
+  Project,
+  Track,
+} from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { ClipTarget } from "./rollDrag";
 import type { Direction } from "./trackCommands";
@@ -147,7 +157,7 @@ export const stepFollowChance = (target: ClipTarget, direction: Direction): Inte
   });
 
 /** スロットの説明に足す言葉。フォローアクションがなければ空。 */
-export function followWords(track: Track, clip: Clip): string {
+export function followWords(track: Track, clip: Clip | ClipSummary): string {
   const { follow } = clip.launch;
   if (follow === undefined) return "";
   const { labels } = deedChoices(track);

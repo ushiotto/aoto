@@ -6,6 +6,7 @@ import { OPERATIONS } from "../logic/keymap";
 import { MAPPED_OPERATIONS } from "../logic/mapTargets";
 import { renderApp, requests, serve } from "./appHarness";
 import { playing, view } from "./fixtures";
+import { summarize } from "./summary";
 
 vi.mock(import("../api"));
 
@@ -28,7 +29,7 @@ const declared = new Map<string, readonly string[]>(
 test.each(PRESSED)(
   "a pad mapped to $name sends exactly what the part on the screen sends",
   async ({ name, command }) => {
-    serve(view({ project: MAPPED_PROJECT, ...playing(MAPPED_PLAYING.track, MAPPED_PLAYING.clip) }));
+    serve(view({ project: summarize(MAPPED_PROJECT), ...playing(MAPPED_PLAYING.track, MAPPED_PLAYING.clip) }));
     const user = await renderApp();
     await screen.findByRole("button", { name: "音声の設定" });
     const parts = document.querySelectorAll<HTMLElement>(`[data-operation][data-map="${name}"]`);

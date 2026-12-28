@@ -11,11 +11,11 @@ import type { SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { sharedName } from "./clipKnobs";
 import { stillOn, type Held } from "./held";
-import { findKnobs, settingValues, withValues, type Values } from "./knobs";
+import { findKnobs, isThere, settingValues, withValues, type Values } from "./knobs";
 import { dependents, type Delivery } from "./outbox";
 import { reloadsAfter } from "./refusal";
 import { changed, grab, turned, undone, type Turn } from "./turn";
-import { isNewer } from "./viewOrder";
+import { completed, isNewer } from "./viewOrder";
 
 /** 送ったか、送る列に並んでいて、まだ答えの届いていない書き換え。 */
 export interface Edit extends Values {
@@ -56,7 +56,9 @@ export type HandEvent =
   /** 自分の依頼の行く末。値の書き換えなら、その番号 (ほかの操作なら null)。 */
   | { kind: "delivered"; edit: number | null; delivery: Delivery }
   /** 自分の依頼への答えではない表示 (CLI の変更、読み直し)。 */
-  | { kind: "foreign"; view: View };
+  | { kind: "foreign"; view: View }
+  /** 開いたクリップを読んだ答え (src/logic/openClip.ts)。 */
+  | { kind: "opened"; view: View };
 
 /**
  * 送るもの。`commands` は、いまのアプリの値で作ったもの。前の自分の依頼 (Undo など) が中身を変えるかもしれないので、送る直前に、
@@ -159,7 +161,7 @@ function arrive(hand: Hand, view: View, from: "edit" | "operation" | "foreign"):
   const taken = drag !== null && from !== "edit" && moved(drag, seen, view);
   const ended = others ? waiting || taken : taken && !waiting;
   const alive = (held: Held, values: readonly { param: KnobParam }[]) =>
-    findKnobs(view.project, held.owner) !== null &&
+    isThere(view.project, held.owner) &&
     stillOn(
       held,
       values.map(({ param }) => param),
@@ -214,6 +216,9 @@ export function step(hand: Hand, event: HandEvent): Step {
       return quiet(delivered(hand, event.edit, event.delivery));
     case "foreign":
       return quiet(arrive(hand, event.view, "foreign"));
+    case "opened":
+      if (hand.seen === null || isNewer(event.view, hand.seen)) return quiet(arrive(hand, event.view, "foreign"));
+      return quiet({ ...hand, seen: completed(hand.seen, event.view) });
     default:
       return event satisfies never;
   }

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { execute } from "../api";
+import { read } from "../api";
 import { createOutlineStore } from "../logic/outlineStore";
 import { createPartStore, finestOf } from "../logic/partStore";
 import { stateOf } from "../logic/sampleState";
@@ -8,14 +8,14 @@ import type { Asset, AssetId, SampleOutline, View } from "../types";
 
 /** 画面全体で 1 つの、波形の絵の置き場。どのスロットも、どの波形の欄も、ここから受け取る。 */
 const STORE = createOutlineStore(async (asset) => {
-  const outcome = await execute({ op: "sample_outline", asset: { id: asset } });
-  return outcome.ok ? (outcome.view.sample_outline ?? null) : null;
+  const reading = await read({ op: "sample_outline", asset: { id: asset } });
+  return reading?.sample_outline ?? null;
 });
 
 /** 拡大した波形の、見ている範囲の絵の置き場。 */
 const PARTS = createPartStore(async ({ asset, part }) => {
-  const outcome = await execute({ op: "sample_outline", asset: { id: asset }, part });
-  return outcome.ok ? (outcome.view.sample_outline ?? null) : null;
+  const reading = await read({ op: "sample_outline", asset: { id: asset }, part });
+  return reading?.sample_outline ?? null;
 });
 
 /** 絵を描く音。スロットの絵を、変わったときだけ描き直せるように、値だけで持つ。 */

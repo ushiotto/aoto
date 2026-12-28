@@ -1,35 +1,27 @@
 // 画面からの依頼を、1 つずつ順に送る列。React にも Tauri にも時計にも依存しない (送り方と待ち方は引数で受け取る)。
 import type { Request, View } from "../types";
+import { attempt, filled, type Courier } from "./courier";
 import { reloadsAfter, type Outcome } from "./refusal";
 import type { AsideRequest } from "./request";
+import { contentIn, lacks, withContent, type Content } from "./clipContent";
 import { isNewer } from "./viewOrder";
 
-/** 答えを待ちはじめてから、下の帯に「応答待ち」と出すまで (ミリ秒)。 */
-export const WAITING_NOTICE_MS = 400;
 /**
  * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
  * 無かった (端で押した −): 失われた操作ではないので、{@link Tally} のどの数にも入れない。
  */
 export type Built = Request | "nothing" | null;
 
-/** 答えを待つのをやめるまで (ミリ秒)。やめた依頼は、実行されたか分からないものとして扱う。 */
-export const ANSWER_TIMEOUT_MS = 10_000;
-
 /**
  * 依頼 1 つの行く末。送らなかったときは、アプリには何も届いていない。
  * `dropped` は、この依頼の答えのせいで送らないことになった、うしろで待っていた依頼の数。
+ * `why` は、依頼を作れなかった理由。ほかの依頼の結果は、これを知らせないので、画面が必ず言う。
  */
-export type Delivery = { sent: true; request: Request; outcome: Outcome; dropped: number } | { sent: false };
+export type Delivery =
+  { sent: true; request: Request; outcome: Outcome; dropped: number } | { sent: false; why?: Unmade };
 
-/** 列が外に頼むこと。 */
-export interface Courier {
-  /** 依頼をアプリに送る。 */
-  execute: (request: Request) => Promise<Outcome>;
-  /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
-  after: (ms: number, run: () => void) => () => void;
-  /** 送った依頼の答えが、{@link WAITING_NOTICE_MS} たっても返らない。 */
-  waiting: (request: Request) => void;
-}
+/** 依頼を作れなかった理由: 操作したクリップの、いまの中身を読めなかった・押したものが、もう無い (か、することが無くなった)。 */
+export type Unmade = "unread" | "gone";
 
 /** いま列にある依頼の数。 */
 export interface Pending {
@@ -69,8 +61,10 @@ export interface Outbox {
    * 入れ替えられた依頼は `{ sent: false }` で終わる。失われた操作ではないので、どの数にも入れない。
    *
    * 断られたら、その値の上に重ねた、まだ送っていない依頼 ({@link dependents}) を、次を送る前に列から除く。ほかの操作は残す。
+   *
+   * `fresh` なら、{@link Outbox.send} と同じく、`seen` だけを前提にする。
    */
-  replace: (seen: View, what: Replaceable, build: (base: View) => Request | null) => Promise<Delivery>;
+  replace: (seen: View, what: Replaceable, build: (base: View) => Request | null, fresh?: boolean) => Promise<Delivery>;
   /**
    * 文書の外の依頼 (アプリの設定) を 1 つ、同じ列の順番で送る。前提 (文書と revision) を持たないので、どのつながりにも
    * 入らない: その答えが運んでくる表示は、だれも見て押していない。文書の依頼の前提にも、値の元にもしない。
@@ -125,6 +119,10 @@ interface Entry {
   chain: Chain | null;
   /** 押したときに見ていた文書 (文書の外の依頼には、無い)。 */
   document: View["document"] | null;
+  /** 押したときに見ていた、クリップの中身。元にする表示に中身が無ければ、作る前に足す。 */
+  seen: Content | null;
+  /** `seen` のクリップの、いまの中身を読めなかった。中身の要らない操作 (Undo など) は、そのまま送れる。 */
+  unread?: true;
   /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
   next: () => Built;
   /** 値の置き換えができる依頼なら、何を動かしているか ({@link Outbox.replace})。 */
@@ -136,11 +134,40 @@ interface Entry {
   settle: (delivery: Delivery) => void;
 }
 
+/** 文書の外の依頼の、どれにも同じところ。 */
+const OUTSIDE = { chain: null, document: null, seen: null, what: null, counted: true } as const;
+
 /** 答えを待っている依頼と、列で待つ依頼の数。 */
 const pendingOf = (unanswered: Entry | null, queue: readonly Entry[]): Pending => ({
   unanswered: unanswered?.counted === true ? 1 : 0,
   queued: queue.filter(({ counted }) => counted).length,
 });
+
+/**
+ * 依頼を作れなかった操作の行く末。押した操作が失われているなら、必ず理由を付ける。付けないのは、押したときにも、することが
+ * 無かったものと、文書の外の依頼で、することが無かったもの (つながりが無い) だけ。
+ */
+function unmade({ chain: own, unread }: Entry, built: null | "nothing"): Extract<Delivery, { sent: false }> {
+  if (unread) return { sent: false, why: "unread" };
+  return built === null && own !== null ? { sent: false, why: "gone" } : { sent: false };
+}
+
+/**
+ * 依頼を作る元の表示に、押したときに見ていたクリップの中身が無ければ、足す (前の答えには、付いていないことがある)。あいだに
+ * 変わっていなければ、見ていたものがいまの中身。変わっていれば読む。待つことがなければ null。
+ */
+const fillFor = (courier: Courier, entry: Entry): Promise<void> | null => {
+  const { chain: own, seen } = entry;
+  if (own === null || seen === null || !lacks(own.base, seen.clip.id)) return null;
+  own.base = withContent(own.base, seen);
+  if (!lacks(own.base, seen.clip.id)) return null;
+  entry.seen = null;
+  return (async () => {
+    const base = await filled(courier, own.base, seen.clip.id);
+    if (base === null) entry.unread = true;
+    else own.base = base;
+  })();
+};
 
 /** 数に入れるときの、依頼の行く末。 */
 function fateOf(delivery: Delivery): keyof Tally {
@@ -149,28 +176,14 @@ function fateOf(delivery: Delivery): keyof Tally {
   return delivery.outcome.refusal.kind === "outcome_unknown" ? "unknown" : "refused";
 }
 
-const unknown = (message: string): Outcome => ({ ok: false, refusal: { kind: "outcome_unknown", message } });
-
-/** 依頼を送って、答えを待つ。待ちすぎたら、待つのをやめる。 */
-const attempt = (courier: Courier, request: Request, quiet = false): Promise<Outcome> =>
-  new Promise((resolve) => {
-    const timers: (() => void)[] = [];
-    const finish = (outcome: Outcome) => {
-      for (const cancel of timers.splice(0)) cancel();
-      resolve(outcome);
-    };
-    timers.push(
-      courier.after(WAITING_NOTICE_MS, () => {
-        if (!quiet) courier.waiting(request);
-      }),
-      courier.after(ANSWER_TIMEOUT_MS, () => {
-        finish(unknown(`no answer within ${ANSWER_TIMEOUT_MS / 1000} s`));
-      }),
-    );
-    courier.execute(request).then(finish, (error: unknown) => {
-      finish(unknown(error instanceof Error ? error.message : String(error)));
-    });
-  });
+/** `queue` のうち、`outcome` が `entry` の答えのとき、もう送らない依頼。 */
+function doomedBy(queue: readonly Entry[], { chain: own, what }: Entry, outcome: Outcome): readonly Entry[] {
+  if (outcome.ok)
+    return own === null ? [] : queue.filter((entry) => entry.chain === own && entry.document !== outcome.view.document);
+  if (reloadsAfter(outcome.refusal)) return queue.slice();
+  const waiting = queue.map((entry) => ({ entry, touches: entry.what?.touches ?? [] }));
+  return dependents(what?.touches ?? [], waiting).map(({ entry }) => entry);
+}
 
 /**
  * 前提 (文書と revision) と、相対的な操作の元にする値は、こう決める。
@@ -205,42 +218,35 @@ export function createOutbox(courier: Courier): Outbox {
     if (counted) for (const { tally } of watchers) tally[fateOf(delivery)] += 1;
   };
 
-  /** 待っている依頼を、送らないことにする。 */
-  const drop = (entries: Entry[]): number => {
-    for (const entry of entries) {
-      count(entry, { sent: false });
-      entry.settle({ sent: false });
-    }
-    return entries.length;
-  };
-
-  /** `outcome` が `entry` の答えのとき、もう送らない依頼。 */
-  const doomedBy = ({ chain: own, what }: Entry, outcome: Outcome): Entry[] => {
-    if (outcome.ok)
-      return own === null
-        ? []
-        : queue.filter((entry) => entry.chain === own && entry.document !== outcome.view.document);
-    if (reloadsAfter(outcome.refusal)) return queue.slice();
-    const waiting = queue.map((entry) => ({ entry, touches: entry.what?.touches ?? [] }));
-    return dependents(what?.touches ?? [], waiting).map(({ entry }) => entry);
-  };
-
   /** 答えのあと、送らないことになった依頼を列から除く。その数を返す。 */
   const dropAfter = (entry: Entry, outcome: Outcome): number => {
-    const doomed = new Set(doomedBy(entry, outcome));
+    const doomed = new Set(doomedBy(queue, entry, outcome));
     queue.splice(0, queue.length, ...queue.filter((waiting) => !doomed.has(waiting)));
-    return drop([...doomed]);
+    for (const waiting of doomed) {
+      count(waiting, { sent: false });
+      waiting.settle({ sent: false });
+    }
+    return doomed.size;
   };
 
   const pump = async () => {
     if (running) return;
     running = true;
-    for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
+    for (let entry = queue[0]; entry !== undefined; entry = queue[0]) {
       const own = entry.chain;
+      // 足すあいだに入れ替わることがある (つまみの値)。列から出す前に足し、いま待っているものを見直す。
+      const filling = fillFor(courier, entry);
+      if (filling !== null) {
+        // oxlint-disable-next-line no-await-in-loop -- 依頼は 1 つずつ順に送る
+        await filling;
+        continue;
+      }
+      queue.shift();
       const request = entry.next();
       if (request === null || request === "nothing") {
-        if (request === null) count(entry, { sent: false });
-        entry.settle({ sent: false });
+        const unsent = unmade(entry, request);
+        if (request === null || unsent.why !== undefined) count(entry, unsent);
+        entry.settle(unsent);
         continue;
       }
       unanswered = entry;
@@ -270,25 +276,30 @@ export function createOutbox(courier: Courier): Outbox {
     const own = continued ?? { base: seen };
     chain = own;
     return new Promise((resolve) => {
-      queue.push({ chain: own, document: seen.document, next: () => build(own.base), what, counted, settle: resolve });
+      queue.push({
+        chain: own,
+        document: seen.document,
+        seen: contentIn(seen),
+        next: () => build(own.base),
+        what,
+        counted,
+        settle: resolve,
+      });
       void pump();
     });
   };
 
   return {
     send: (seen, build, fresh = false, counted = true) => enqueue(seen, build, { fresh, counted }),
-    replace(seen, what, build) {
+    replace(seen, what, build, fresh = false) {
       if (queue.at(-1)?.what?.same === what.same) queue.pop()?.settle({ sent: false });
-      return enqueue(seen, build, { fresh: false, what });
+      return enqueue(seen, build, { fresh, what });
     },
     aside(build, quiet = false) {
       return new Promise((resolve) => {
         queue.push({
-          chain: null,
-          document: null,
+          ...OUTSIDE,
           next: () => build(answered),
-          what: null,
-          counted: true,
           quiet,
           settle: resolve,
         });

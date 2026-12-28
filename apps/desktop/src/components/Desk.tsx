@@ -42,12 +42,14 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
           />
           <div className="roll-place">
             <PianoRoll
-              view={view}
+              view={session.roll.view ?? view}
+              busy={session.roll.busy}
+              unopened={session.unopened}
               selected={selected}
               assets={session.assets}
               takes={session.takes}
               grasp={grasp}
-              run={run}
+              run={session.roll.run}
             />
           </div>
         </div>

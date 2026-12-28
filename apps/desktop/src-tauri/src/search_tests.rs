@@ -77,6 +77,7 @@ fn pages_go_on_beside_an_import(bench: &Bench, state: &AppState, door: Door<'_>)
         state.search_through(search);
         let status = answer(state, &Request::JobStatus { job: id }).expect("found");
         let found = status
+            .into_view()
             .sounds
             .and_then(|sounds| sounds.page)
             .expect("a page");

@@ -94,6 +94,7 @@ export function markerWorld() {
     return { ok: true, view: shown };
   };
   const outbox = createOutbox({
+    withClip: (base) => Promise.resolve(base),
     execute: (request) => {
       const aim = meant;
       const next = applied(line, request, 0);

@@ -1,7 +1,6 @@
 // サンプラーと音声ファイルの、テスト用の中身。
 import type { Source } from "../logic/sampler";
-import type { Outcome } from "../logic/refusal";
-import type { Asset, AssetId, AssetSource, Request, View } from "../types";
+import type { Asset, AssetId, AssetSource, ReadAnswer, Request, View } from "../types";
 
 /** サンプラーの設定の既定値 (パラメータの表から)。 */
 export const SAMPLER = {
@@ -52,11 +51,13 @@ const CLOSE: [number, number][] = [
 ];
 
 /** 波形の絵を頼まれた答え。本物と同じく、読み込んだ音のものだけがあり、いまの中身を名乗る。形は、どの音も同じ。 */
-export function outlineOf(current: View, { asset: asked, part }: Extract<Request, { op: "sample_outline" }>): Outcome {
+export function outlineOf(
+  current: View,
+  { asset: asked, part }: Extract<Request, { op: "sample_outline" }>,
+): ReadAnswer | null {
   const found = current.project.assets?.find((one) => typeof asked !== "number" && one.id === asked.id);
   const state = current.samples?.find((one) => one.asset === found?.id)?.state;
-  if (found === undefined || state !== "ready")
-    return { ok: false, refusal: { kind: "rejected", message: "not loaded" } };
+  if (found === undefined || state !== "ready") return null;
   const { content, frames } = found.source;
   const span = { start: part?.start ?? 0, end: part?.end ?? frames };
   const sound = {
@@ -64,11 +65,6 @@ export function outlineOf(current: View, { asset: asked, part }: Extract<Request
     onsets: [...ONSETS, ...(part ? LATE : [])].filter((hit) => hit >= span.start && hit < span.end),
     onsets_left_out: content.sha256 === "pad" && !part ? 904 : 0,
   };
-  return {
-    ok: true,
-    view: {
-      ...current,
-      sample_outline: { asset: found.id, content, span, ...sound },
-    },
-  };
+  const outline = { asset: found.id, content, span, ...sound };
+  return { document: current.document, revision: current.revision, sample_outline: outline };
 }

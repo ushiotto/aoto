@@ -2415,6 +2415,16 @@ body.mapping [data-map],
   line-height: 19px;
 }
 
+/* 中身を待つあいだの、グリッドと強さの欄の場所。枠は、描かないが、届いたときと同じだけ取る (太さは、画面の画素に合わせて丸まる)。 */
+.roll-room {
+  box-sizing: content-box;
+  border-block: var(--bw) solid transparent;
+}
+
+.roll-room + .roll-room {
+  margin-top: 8px;
+}
+
 .roll-bar {
   height: var(--roll-bar-h);
   position: sticky;

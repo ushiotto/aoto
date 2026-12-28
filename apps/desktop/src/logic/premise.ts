@@ -21,6 +21,7 @@ import {
   sameClip,
   sameTarget,
   noteThere,
+  onlySeenNotes,
   isApart,
   holdsApart,
   type ApartCommand,
@@ -41,6 +42,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
+  if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
   switch (command.type) {
     case "track_rename":
@@ -86,10 +88,11 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "clip_set_follow":
     case "clip_clear_follow":
     case "note_add":
-    case "notes_clear":
     case "clip_duplicate":
       // 複製の行き先は、アプリが選ぶ (下の最初の空き)。フォローアクションの移る先は、送る直前の中身から選ぶ (src/logic/follow.ts)。
       return sameClip(command, between);
+    case "notes_clear":
+      return sameClip(command, between) && onlySeenNotes(command, between);
     case "clip_set_audio":
       return sameClip(command, between) && sameAsset(command, between);
     case "clip_set_region":
@@ -98,11 +101,6 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "clip_set_loop_enabled":
     case "clip_set_sound":
       return sameClip(command, between) && sameClipSound(command, between);
-    case "note_remove":
-    case "note_move":
-    case "note_set_length":
-    case "note_set_velocity":
-      return noteThere(command, between);
     case "mapping_add":
       return mappables(now).has(targetText(command.target));
     case "mapping_set_source":

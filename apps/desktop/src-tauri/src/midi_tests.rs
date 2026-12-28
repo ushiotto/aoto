@@ -67,7 +67,7 @@ impl Rig {
 
     fn ask(&self, request: &Request) -> Result<AudioReport, AudioRefusalReason> {
         match super::handle(&self.state, request, jobs::From::Cli) {
-            Ok(view) => Ok(view.audio.expect("音声の答え")),
+            Ok(view) => Ok(view.into_view().audio.expect("音声の答え")),
             Err(aoto_app::Error::Audio(refusal)) => Err(refusal.reason),
             Err(other) => panic!("{other}"),
         }

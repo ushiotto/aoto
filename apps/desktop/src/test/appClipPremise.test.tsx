@@ -18,6 +18,7 @@ import {
   song,
   states,
 } from "./clipHarness";
+import { withClips } from "./summary";
 
 vi.mock(import("../api"));
 
@@ -28,9 +29,7 @@ const importInto = () => picker().getByRole("button", { name: "取り込む…" 
 /** スロット 2 も、だれかが埋めた。 */
 const filled = () => {
   const now = song();
-  const [loops] = now.tracks;
-  if (loops === undefined) throw new Error("no track");
-  return { ...now, tracks: [{ ...loops, clips: [audioClip({ id: 51 }), audioClip({ id: 77 })] }] };
+  return withClips(now, (one) => one ?? audioClip({ id: 77 }));
 };
 /** 画面に知らせが届く前に、CLI が、同じ中身の別の文書を開いた。 */
 const openCopy = (notify = false) =>
