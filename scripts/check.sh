@@ -5,6 +5,9 @@
 #   scripts/check.sh            全部 (PR を出す前に)
 #   scripts/check.sh fmt clippy 名前を並べると、その検査だけ
 #   scripts/check.sh test:2/4   テストを 4 組に分けた 2 組めだけ (CI が並べて動かす。cargo-nextest が要る)
+#   scripts/check.sh fast [cargo nextest run の引数]
+#                               手元で速く確かめる (最適化つき)。例: fast -p aoto-engine chain::
+#                               おまけの道具で、上の検査の代わりにはならない (文書のテストは動かない)
 #
 # 検査の名前:
 #   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*)。衝突の印が残っていないか
@@ -35,39 +38,84 @@ need_node_modules() {
   [ -d apps/desktop/node_modules ] || (cd apps/desktop && npm ci)
 }
 
-# Rust のテスト (アプリ本体以外)。引数は「番号/数」(その組だけ) か、空 (全部)。
+need_nextest() {
+  cargo nextest --version >/dev/null 2>&1 || {
+    echo "error: $1 には cargo-nextest が要ります。cargo install --locked cargo-nextest (か brew install cargo-nextest) で入れてください。" >&2
+    echo "       全部を動かすだけなら、なくても動きます: scripts/check.sh test" >&2
+    exit 1
+  }
+}
+
+# 確保を見張るテスト (.config/nextest.toml の profile.watch)。最適化は使わない Box の確保を消し、違反が見えなくなる
+# (#247 で測った) ので、どの動かし方でも最適化しない。変えると scripts/tests/ci_test.py が落ちる。
+watching() {
+  cargo nextest run --profile watch --locked "$@"
+}
+
+# それ以外のテスト。最適化つき (Cargo.toml の profile.fast か profile.shard)。置き場は target/ の下のその名前で、
+# 最適化なしのビルドと混ざらない。
+optimised() {
+  cargo nextest run --profile fast --locked --cargo-profile "$@"
+}
+
+run_fast() {
+  need_nextest fast
+  export NEXTEST_STATUS_LEVEL="${NEXTEST_STATUS_LEVEL:-fail}" # 通ったテストは並べない
+  # shellcheck disable=SC2086
+  case " $* " in
+    *" -p"* | *" --package"* | *" --workspace "*) ;;
+    *) set -- $PORTABLE "$@" ;;
+  esac
+  rest=0 watched=4
+  optimised fast "$@" || rest=$?
+  # 見張るテストが 1 つも選ばれていないと分かったときだけ、最適化なしのビルドを省く。
+  if ! names=$(cargo nextest list --profile watch --cargo-profile fast --locked "$@" 2>/dev/null) || [ -n "$names" ]; then
+    watched=0
+    watching "$@" || watched=$?
+  fi
+  # 4 は、選ばれたテストがなかったとき。もう片方で動いていれば、それでよい。
+  if [ "$rest" = 4 ]; then rest=$watched; elif [ "$watched" = 4 ]; then watched=0; fi
+  [ "$rest" = 0 ] || exit "$rest"
+  [ "$watched" = 0 ] || exit "$watched"
+}
+
+# テストの 1 組。1 組めは確保を見張るテストと文書のテスト (最適化なし)、残りの組は、ほかの全部を分ける (最適化つき)。
 # 途中で落ちても最後まで動かし、落ちたものをすべて見せる。
+run_shard() {
+  need_nextest "テストを組に分ける"
+  index=${1%/*} count=${1#*/} status=0
+  [ "$count" -ge 2 ] || { echo "error: 組の数は 2 以上にしてください (分けないなら scripts/check.sh test)" >&2; exit 2; }
+  if [ "$index" = 1 ]; then
+    # shellcheck disable=SC2086
+    watching $PORTABLE || status=$?
+    # nextest は文書のテスト (compile_fail など) を動かさない。
+    # shellcheck disable=SC2086
+    cargo test $PORTABLE --locked --no-fail-fast --doc || status=$?
+    [ "$status" = 0 ] || exit "$status"
+    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" watch --doc
+  else
+    # slice は、テストを 1 つずつ順に配る。バイナリの一覧を手で書かないので、テストが増えても古くならない。
+    # shellcheck disable=SC2086
+    optimised shard $PORTABLE --partition "slice:$((index - 1))/$((count - 1))"
+    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" fast
+  fi
+}
+
+# Rust のテスト全部 (アプリ本体以外)。途中で落ちても最後まで動かし、落ちたものをすべて見せる。
 run_tests() {
-  shard=$1
   if ! cargo nextest --version >/dev/null 2>&1; then
-    if [ -n "$shard" ]; then
-      echo "error: テストを組に分けるには cargo-nextest が要ります。cargo install --locked cargo-nextest (か brew install cargo-nextest) で入れてください。" >&2
-      echo "       分けずに全部を動かすなら、なくても動きます: scripts/check.sh test" >&2
-      exit 1
-    fi
     echo "cargo-nextest がないので cargo test で動かします (同じテスト。入れると速くなる: cargo install --locked cargo-nextest)"
     # shellcheck disable=SC2086
     cargo test $PORTABLE --locked --no-fail-fast
     return
   fi
   status=0
-  # slice は、テストを 1 つずつ順に配る。バイナリの一覧を手で書かないので、テストが増えても古くならない。
   # shellcheck disable=SC2086
-  cargo nextest run $PORTABLE --locked ${shard:+--partition "slice:$shard"} || status=$?
-  # nextest は文書のテスト (compile_fail など) を動かさない。分けたときは 1 組めが受け持つ。
-  doc=
-  case "$shard" in
-    "" | 1/*)
-      # shellcheck disable=SC2086
-      cargo test $PORTABLE --locked --no-fail-fast --doc || status=$?
-      doc=--doc
-      ;;
-  esac
+  cargo nextest run $PORTABLE --locked || status=$?
+  # nextest は文書のテスト (compile_fail など) を動かさない。
+  # shellcheck disable=SC2086
+  cargo test $PORTABLE --locked --no-fail-fast --doc || status=$?
   [ "$status" = 0 ] || exit "$status"
-  if [ -n "$shard" ]; then
-    # shellcheck disable=SC2086
-    python3 scripts/ci-tests.py record "$shard" "target/test-shards/${shard%/*}.json" $doc
-  fi
 }
 
 run() {
@@ -88,11 +136,11 @@ run() {
       ;;
     test)
       step "test"
-      run_tests ""
+      run_tests
       ;;
     test:[1-9]*/[1-9]*)
       step "$1"
-      run_tests "${1#test:}"
+      run_shard "${1#test:}"
       ;;
     types)
       step "types"
@@ -164,11 +212,17 @@ run() {
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> types deny frontend visual desktop bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend visual desktop bench rust all)" >&2
       exit 2
       ;;
   esac
 }
+
+if [ "${1-}" = fast ]; then
+  shift
+  run_fast "$@"
+  exit
+fi
 
 [ $# -gt 0 ] || set -- all
 for name in "$@"; do run "$name"; done
