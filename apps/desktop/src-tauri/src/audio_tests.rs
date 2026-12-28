@@ -2363,7 +2363,7 @@ fn heard_sound(devices: Vec<AudioDevice>, name: &str, parts: &[(usize, f32)]) ->
     let _rung = rig.state.audio().previews().0.connect();
     rig.state.launch_audio();
     let path = std::env::temp_dir().join(format!("aoto-heard-{}-{name}", std::process::id()));
-    let sound = super::previews::previews_tests::wav(48_000, parts);
+    let sound = super::preview_tests::wav(48_000, parts);
     std::fs::write(&path, sound).expect("wav");
     rig.ask(&Request::SoundPlay {
         path: path.clone(),

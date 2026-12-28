@@ -477,4 +477,4 @@ pub fn keep_previewing(audio: Arc<Mutex<Controller>>, rung: Receiver<()>) {
 
 #[path = "previews_tests.rs"]
 #[cfg(test)]
-pub mod previews_tests;
+mod previews_tests;
