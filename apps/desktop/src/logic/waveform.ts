@@ -32,18 +32,41 @@ export function overText(points: Points): string | null {
   return `0 dB を超える音です (最大 ${most})。絵は縮めてあります`;
 }
 
+/** 絵の値 1 つぶんの、座標の高さ。`peak` は、音の全体でいちばん大きい値: 拡大しても、高さは変わらない。 */
+const scaleOf = (peak: number): number => MIDDLE / OUTLINE_FULL / Math.max(1, peak);
+
+/** 絵の線に書く数。 */
+const digits = (value: number) => Number(value.toFixed(2));
+
+/** サンプルを結ぶ線。1 点が 1 フレームの絵を、段にせずに描く (左右の値が違えば、そのあいだを塗る)。`at` は、幅の中の位置。 */
+export function samplePath(
+  placed: readonly { at: number; point: readonly [low: number, high: number] }[],
+  peak: number,
+): string {
+  if (placed.length === 0) return "";
+  const dot = (at: number, value: number) => `${digits(at * PLOT.width)} ${digits(MIDDLE - value * scaleOf(peak))}`;
+  const above = placed.map(({ at, point: [, high] }) => dot(at, high));
+  const below = placed.map(({ at, point: [low] }) => dot(at, low)).toReversed();
+  return `M${[...above, ...below].join("L")}Z`;
+}
+
 /**
  * 波形の輪郭。区間ごとの最大を左から右へ、最小を右から左へたどる。0 dB を超える音は、縮めて全部を見せる
  * (小さい音は、広げない: 音の大きさが見て分かる)。
  */
-export function outlinePath(points: Points): string {
+export function outlinePath(
+  points: Points,
+  peak: number = peakOf(points),
+  /** 点の左の端の、幅の中の位置。 */
+  edge: (index: number) => number = (index) => index / points.length,
+): string {
   if (points.length === 0) return "";
-  const scale = MIDDLE / OUTLINE_FULL / Math.max(1, peakOf(points));
-  const at = (index: number) => Number(((index / points.length) * PLOT.width).toFixed(2));
-  const y = (value: number) => Number((MIDDLE - value * scale).toFixed(2));
+  const scale = scaleOf(peak);
+  const at = (index: number) => digits(edge(index) * PLOT.width);
+  const y = (value: number) => digits(MIDDLE - value * scale);
   const above = points.map(([, high], index) => `V${y(high)}H${at(index + 1)}`);
   const below = points.map(([low], index) => `V${y(low)}H${at(index)}`).toReversed();
-  return `M0 ${MIDDLE}${above.join("")}${below.join("")}Z`;
+  return `M${at(0)} ${MIDDLE}${above.join("")}${below.join("")}Z`;
 }
 
 /** 音の中の区間 (長さを 1 とする)。 */

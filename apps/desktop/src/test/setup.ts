@@ -1,5 +1,6 @@
 // コンポーネントのテストの共通の準備。Tauri (src/api.ts) は各テストが差し替える。
-import { cleanup } from "@testing-library/react";
+import { reactRests } from "./reactWork";
+import { cleanup, configure, getConfig } from "@testing-library/react";
 import { afterEach, expect, vi } from "vitest";
 import { forgetLeaks, leftovers, watchLeaks } from "./leaks";
 import { hasPointerCapture, releasePointerCapture, setPointerCapture } from "./pointerCapture";
@@ -20,6 +21,16 @@ Object.assign(Element.prototype, {
   setPointerCapture,
   hasPointerCapture,
   releasePointerCapture,
+});
+
+// `user.*`・`findBy*`・`waitFor` は、画面が描き終わってから返る (src/test/reactWork.ts)。
+const before = getConfig();
+configure({
+  asyncWrapper: async (work) => {
+    const result: unknown = await before.asyncWrapper(work);
+    await reactRests();
+    return result;
+  },
 });
 
 watchLeaks();

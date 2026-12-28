@@ -42,6 +42,7 @@ const WINDOW_ONLY: &[&str] = &[
     "CHAIN_PARTS",
     "SCALES",
     "WARP_ROOMS",
+    "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",
     "index",

@@ -21,6 +21,8 @@ export interface MarkerDrag {
   strip: StripBox;
   moved: boolean;
   to: WarpMarker;
+  /** `to` を決めた、ポインターの場所と、⌘ を押していたか。同じなら、あとから打音の頭が届いても、決め直さない。 */
+  aim: { x: number; free: boolean };
   /** 打音の頭に合わせてあるか。 */
   onHit: boolean;
 }
@@ -28,7 +30,9 @@ export interface MarkerDrag {
 /** マーカーを掴む。並びに無ければ null。 */
 export function grabMarker(row: MarkerRow, from: WarpMarker, x: number, strip: StripBox): MarkerDrag | null {
   const index = row.markers.findIndex((marker) => sameMarker(marker, from));
-  return index === -1 ? null : { seen: row, index, from, x, strip, moved: false, to: from, onHit: false };
+  return index === -1
+    ? null
+    : { seen: row, index, from, x, strip, moved: false, to: from, aim: { x, free: false }, onHit: false };
 }
 
 /** 続けられるか: 同じクリップの同じ音で、どのマーカーも、掴んだときのまま。 */
@@ -55,12 +59,13 @@ export function dragMarker(
 ): MarkerDrag | null {
   if (strip.x !== drag.strip.x || strip.width !== drag.strip.width) return null;
   const { seen, index, from } = drag;
+  if (drag.moved && x === drag.aim.x && free === drag.aim.free) return drag;
   const moved = drag.moved || Math.abs(x - drag.x) >= DRAG_THRESHOLD;
   const room = markerRoom(seen.markers, index, seen.source);
   if (!moved || room === null || strip.width <= 0) return drag;
-  const frame = kept(from.frame + Math.round(((x - drag.x) / strip.width) * seen.source.frames), room);
+  const frame = kept(from.frame + Math.round(((x - drag.x) / strip.width) * (seen.seen.end - seen.seen.start)), room);
   const hit = free ? null : nearHit(row.hits, frame, reachIn(row, strip), room);
-  return { ...drag, moved, to: { ...from, frame: hit ?? frame }, onHit: hit !== null };
+  return { ...drag, moved, aim: { x, free }, to: { ...from, frame: hit ?? frame }, onHit: hit !== null };
 }
 
 /** 離したところへ動かす。動いていなければ null。 */

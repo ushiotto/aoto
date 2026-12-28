@@ -35,7 +35,9 @@
 use aoto_core::{Automated, MixParam, SampleRate, Smoothing};
 
 use crate::chain::{db_to_gain, Frame, Smoothed};
-use crate::envelope::{Cursor, Drive, Motion, Pace, Reading};
+use crate::envelope::{
+    coast, glide, Cursor, Drive, Motion, Pace, Page, Reading, Trail, RUN, SHORTEST,
+};
 use crate::route::SWITCH;
 
 /// 門 (ミュートとソロ) が開く・閉じるのにかかる時間。
@@ -58,6 +60,12 @@ pub(crate) struct StripPlan {
 /// パン `pan` (-1 から 1) の、左右の音量。
 fn balance(pan: f64) -> Frame {
     [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
+/// 音量 `volume_db`、パン `pan`、門 `gate` の、左右の音量。
+fn sides(volume_db: f64, pan: f64, gate: f64) -> Frame {
+    let level = db_to_gain(volume_db) * gate;
+    balance(pan).map(|side| level * side)
 }
 
 /// トラック 1 つの、ストリップの値。
@@ -238,11 +246,6 @@ impl Strip {
         self
     }
 
-    /// いまの左右の音量。
-    pub(crate) const fn gains(&self) -> Frame {
-        self.gains
-    }
-
     /// 時計を読むところを、`late` フレーム前へ向かわせる。
     const fn aim(&mut self, late: u32) {
         if self.fresh {
@@ -283,6 +286,63 @@ impl Strip {
         }
     }
 
+    /// `at` フレームめから `gains` の長さだけ進めて、フレームごとの左右の音量を書く。[`Self::drive`] をその数だけ呼んだのと同じで、
+    /// まとめて読めるところは、値 1 つずつまとめて読む ([`glide`])。返すのは、量の変わったフレーム。
+    /// `gains` は [`RUN`] フレームまで。
+    pub(crate) fn drive_all(
+        &mut self,
+        mix: &Mix<'_>,
+        at: usize,
+        late: u32,
+        gains: &mut [Frame],
+    ) -> u32 {
+        self.aim(late);
+        let len = gains.len();
+        let now = self.reading.now();
+        let steady = self.reading.is_settled() && now <= self.heard && !self.fresh;
+        let drive = mix.drive.filter(|_| steady && len >= SHORTEST);
+        let Some(drive) = drive else {
+            let mut moved = 0;
+            for (index, place) in gains.iter_mut().enumerate() {
+                let before = self.gains;
+                self.drive(mix, at + index, late);
+                *place = self.gains;
+                moved |= u32::from(*place != before) << index;
+            }
+            return moved;
+        };
+        let mut page = Page::new(&drive, at, now, len);
+        let mut rows: [Trail; 3] = [[0.0; RUN]; 3];
+        let [volume, pan, gate] = rows.each_mut().map(|row| row.get_mut(..len));
+        let [on_volume, on_pan] = &mut self.faders;
+        let moved = glide(
+            &mut self.volume_db,
+            on_volume,
+            (&drive, &mut page),
+            mix.plan.volume_db,
+            Some(&mix.paces.volume_db),
+            volume.unwrap_or_default(),
+        ) | glide(
+            &mut self.pan,
+            on_pan,
+            (&drive, &mut page),
+            mix.plan.pan,
+            Some(&mix.paces.pan),
+            pan.unwrap_or_default(),
+        ) | coast(&mut self.gate, gate.unwrap_or_default());
+        let [volume, pan, gate] = &rows;
+        let values = volume.iter().zip(pan).zip(gate);
+        for (index, (place, ((volume, pan), gate))) in gains.iter_mut().zip(values).enumerate() {
+            if moved >> index & 1 == 1 {
+                self.gains = sides(*volume, *pan, *gate);
+            }
+            *place = self.gains;
+        }
+        self.reading.skip(len, SWITCH.frames(mix.rate));
+        self.heard = (self.heard).saturating_add(u32::try_from(len).unwrap_or(u32::MAX));
+        moved
+    }
+
     /// エンベロープを読むか (読んだ値が、まだ残っているか)。
     pub(crate) fn follows(&self, mix: &Mix<'_>) -> bool {
         mix.moves_strip() || self.faders.iter().any(Cursor::is_driven)
@@ -295,15 +355,22 @@ impl Strip {
             self.process(buf);
             return;
         }
-        for (at, frame) in buf.iter_mut().enumerate() {
-            self.drive(mix, at, late);
-            scale(frame, self.gains);
+        let mut gains = [[0.0; 2]; RUN];
+        for (index, piece) in buf.chunks_mut(RUN).enumerate() {
+            let gains = gains.get_mut(..piece.len()).unwrap_or_default();
+            self.drive_all(mix, index * RUN, late, gains);
+            for (frame, gains) in piece.iter_mut().zip(gains) {
+                scale(frame, *gains);
+            }
         }
     }
 
     fn tune(&mut self) {
-        let level = db_to_gain(self.volume_db.current()) * self.gate.current();
-        self.gains = balance(self.pan.current()).map(|side| level * side);
+        self.gains = sides(
+            self.volume_db.current(),
+            self.pan.current(),
+            self.gate.current(),
+        );
     }
 
     /// 1 フレーム進める。

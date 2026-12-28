@@ -6,11 +6,11 @@ use std::io::{BufReader, Read};
 
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, Command, CommandError, DelayMode, DelaySync,
-    Detector, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget, Filter,
-    FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate, LfoShape,
-    MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot, ScaleType,
-    Session, Strip, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS,
-    MAX_TRACKS,
+    Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget,
+    Filter, FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate,
+    LfoShape, MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot,
+    ScaleType, Scaling, Session, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP,
+    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -1325,40 +1325,95 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
     self::session(session.clone(), &commands)
 }
 
-/// [`all_tracks_equalized_and_saturated`] の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを、クリップのエンベロープ
-/// (`points` 個の点。線で、上下に往復する) で動かしたもの。どのバンドの値も、毎フレーム変わる。
+/// [`all_tracks_equalized_and_saturated`] の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを、`beats` 拍のクリップの
+/// エンベロープ (`points` 個の点。上下に往復する) で動かしたもの。どのバンドの値も、線 (`Linear`) なら毎フレーム変わり、段
+/// (`Hold`) なら点のたびに飛ぶ。
 ///
 /// # Errors
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
-pub fn all_tracks_enveloped(points: usize) -> Result<Session, BuildError> {
+pub fn all_tracks_enveloped(
+    points: usize,
+    shape: PointShape,
+    beats: f64,
+) -> Result<Session, BuildError> {
     let busy = all_tracks_equalized_and_saturated()?;
     let mut commands = Vec::new();
     for (index, track) in busy.project().tracks.iter().enumerate() {
-        let (Some(clip), Some(eq)) = (track.clips.iter().flatten().next(), track.devices.get(1))
-        else {
+        let Some(eq) = track.devices.get(1) else {
             continue;
         };
-        for param in DeviceKind::Eq.params() {
-            let ParamValue::Number(default) = param.descriptor().default else {
-                continue;
-            };
-            let up = if default == 0.0 { 6.0 } else { default * 1.5 };
-            let points = (0..points).map(|at| EnvelopePoint {
-                beat: clip.length_beats * at as f64 / points as f64,
-                value: if at % 2 == 0 { default } else { up }.into(),
-                shape: PointShape::Linear,
+        commands.push(Command::ClipSetLength {
+            track: (index + 1).into(),
+            scene: 1.into(),
+            beats,
+        });
+        let numbers = DeviceKind::Eq.params().iter();
+        commands
+            .extend(numbers.filter_map(|param| {
+                to_and_fro((index + 1, eq.id, *param), (points, shape), beats)
+            }));
+    }
+    session(busy, &commands)
+}
+
+/// `param` を、もとの値と少し上のあいだで往復させる線。数でない値にはない。
+fn to_and_fro(
+    (track, device, param): (usize, DeviceId, ParamId),
+    (points, shape): (usize, PointShape),
+    beats: f64,
+) -> Option<Command> {
+    let ParamValue::Number(default) = param.descriptor().default else {
+        return None;
+    };
+    let up = if default == 0.0 { 6.0 } else { default * 1.5 };
+    let points = (0..points).map(|at| EnvelopePoint {
+        beat: beats * at as f64 / points as f64,
+        value: if at % 2 == 0 { default } else { up }.into(),
+        shape,
+    });
+    Some(Command::EnvelopeSet {
+        track: track.into(),
+        scene: 1.into(),
+        target: EnvelopeTarget::DeviceParam {
+            device: Ref::Id { id: device },
+            param,
+        },
+        points: points.collect(),
+    })
+}
+
+/// [`all_tracks_busy`] のすべてのトラックに EQ を 5 つずつ挿し、対数の目盛りの値 (周波数と Q) を、クリップの線の上限の数だけ、
+/// ゆっくりのエンベロープで動かしたもの (#178)。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_with_the_most_eq_lines() -> Result<Session, BuildError> {
+    let mut busy = all_tracks_busy()?;
+    let inserts = (1..=MAX_TRACKS).flat_map(|track| {
+        std::iter::repeat_n(track, 5).map(|track| Command::DeviceInsert {
+            track: track.into(),
+            position: 2,
+            kind: DeviceKind::Eq,
+        })
+    });
+    busy = session(busy, &inserts.collect::<Vec<_>>())?;
+    let mut commands = Vec::new();
+    for (index, track) in busy.project().tracks.iter().enumerate() {
+        // どの EQ にも、同じ数だけ散らす。
+        let curved = DeviceKind::Eq.params().iter();
+        let lines = curved
+            .filter(|own| own.descriptor().scaling == Scaling::Logarithmic)
+            .flat_map(|param| {
+                let eqs = track.devices.iter();
+                let eqs = eqs.filter(|own| own.kind() == DeviceKind::Eq);
+                eqs.filter_map(|eq| {
+                    let line = (2, PointShape::Linear);
+                    to_and_fro((index + 1, eq.id, *param), line, STRESS_CLIP_BEATS)
+                })
             });
-            commands.push(Command::EnvelopeSet {
-                track: (index + 1).into(),
-                scene: 1.into(),
-                target: EnvelopeTarget::DeviceParam {
-                    device: Ref::Id { id: eq.id },
-                    param: *param,
-                },
-                points: points.collect(),
-            });
-        }
+        commands.extend(lines.take(MAX_ENVELOPES_PER_CLIP));
     }
     session(busy, &commands)
 }

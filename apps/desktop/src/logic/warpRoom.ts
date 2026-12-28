@@ -56,7 +56,7 @@ export function nearHit(hits: readonly number[], frame: number, reach: number, [
   return best;
 }
 
-/** `frame` より先 (手前) の、次の頭。`room` の外なら null。 */
+/** `frame` より先 (手前) の、次の頭。`room` の外なら null。`hits` に抜けがないところで使うこと (`Heads` の `known`)。 */
 export function nextHit(hits: readonly number[], frame: number, direction: Direction, room: Room): number | null {
   const next = direction === 1 ? hits.find((hit) => hit > frame) : hits.findLast((hit) => hit < frame);
   return next !== undefined && kept(next, room) === next ? next : null;
