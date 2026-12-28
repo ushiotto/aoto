@@ -347,14 +347,13 @@ proptest! {
     ) {
         let before = stage.notes().to_vec();
         if stage.session.dispatch(&stage.shift(by, pitch)).is_ok() {
-            for pair in before.iter().zip(stage.notes()).collect::<Vec<_>>().windows(2) {
-                let [(a, moved_a), (b, moved_b)] = pair else { unreachable!() };
-                let apart = |a: &Note, b: &Note| (
-                    (b.start - a.start).to_bits(),
-                    i16::from(b.pitch) - i16::from(a.pitch),
-                );
-                prop_assert_eq!(apart(a, b), apart(moved_a, moved_b));
-            }
+            // どのノートも、1 つめからの間隔が、始まりも高さも同じ。
+            let apart = |notes: &[Note]| -> Vec<(u64, i16)> {
+                let from = |own: &Note| (own.start - notes[0].start).to_bits();
+                let above = |own: &Note| i16::from(own.pitch) - i16::from(notes[0].pitch);
+                notes.iter().map(|own| (from(own), above(own))).collect()
+            };
+            prop_assert_eq!(apart(&before), apart(stage.notes()));
             stage.run(&stage.shift(-by, -pitch));
             prop_assert_eq!(stage.notes(), &before[..]);
         }
