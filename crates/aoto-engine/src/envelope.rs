@@ -38,9 +38,9 @@ pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
 pub(crate) struct Scale {
     min: f64,
     max: f64,
-    log: bool,
-    /// 対数の目盛りの、端から端までの比の対数。
-    span: f64,
+    /// 対数の目盛りなら、端から端までの比の対数。直線の目盛りでは、比に意味がない (パンや dB は端の符号が違い、対数は NaN になって、
+    /// 同じ計画どうしが等しくなくなる)。
+    log: Option<f64>,
     ramp: u32,
 }
 
@@ -67,11 +67,11 @@ impl Scale {
                 (own.min, own.max, own.scaling, ramp)
             }
         };
+        let log = scaling == Scaling::Logarithmic && min > 0.0;
         Some(Self {
             min: min.into(),
             max: max.into(),
-            log: scaling == Scaling::Logarithmic && min > 0.0,
-            span: (f64::from(max) / f64::from(min)).ln(),
+            log: log.then(|| (f64::from(max) / f64::from(min)).ln()),
             ramp,
         })
     }
@@ -86,8 +86,8 @@ impl Scale {
         if share == 0.0 || !(self.min..=self.max).contains(&from) {
             return base;
         }
-        let to = if self.log {
-            from * (share * self.span).exp()
+        let to = if let Some(span) = self.log {
+            from * (share * span).exp()
         } else {
             from + share * (self.max - self.min)
         };
@@ -101,9 +101,7 @@ impl Scale {
         Pace {
             ramp: self.ramp,
             span,
-            ratio: self
-                .log
-                .then(|| ((self.max / self.min).ln() / frames).exp()),
+            ratio: self.log.map(|span| (span / frames).exp()),
         }
     }
 
@@ -115,7 +113,7 @@ impl Scale {
     fn between(&self, from: f64, to: f64, part: f64) -> f32 {
         let value = if part >= 1.0 {
             to
-        } else if self.log {
+        } else if self.log.is_some() {
             from * (to / from).powf(part)
         } else {
             from + (to - from) * part
@@ -125,8 +123,8 @@ impl Scale {
 
     /// `from` から `to` までが、目盛り全体のどれだけか。
     fn share(&self, from: f64, to: f64) -> f64 {
-        if self.log {
-            ((to / from).ln() / (self.max / self.min).ln()).abs()
+        if let Some(span) = self.log {
+            ((to / from).ln() / span).abs()
         } else {
             ((to - from) / (self.max - self.min)).abs()
         }
@@ -371,7 +369,7 @@ impl Lane {
                         ((ParamValue::Number(shown), Shape::Hold), shown)
                     } else if start.to_bits() == to.to_bits() {
                         (hold, to)
-                    } else if scale.log {
+                    } else if scale.log.is_some() {
                         ((*value, Shape::Curve((b / a).ln() / ticks)), to)
                     } else {
                         ((*value, Shape::Line((b - a) / ticks)), to)

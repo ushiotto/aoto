@@ -174,14 +174,10 @@ fn agree(
             apart.render(&other, frame);
         }
         for (index, (a, b)) in sound.iter().zip(&frames).enumerate() {
-            prop_assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "frame {}: {} / {}",
-                now + index / 2,
-                a,
-                b
-            );
+            // どちらも同じ NaN なら、ビットは等しい。
+            let at = now + index / 2;
+            prop_assert!(a.is_finite() && b.is_finite(), "frame {at}: {a} / {b}");
+            prop_assert_eq!(a.to_bits(), b.to_bits(), "frame {}: {} / {}", at, a, b);
         }
         // 鳴っていなければ、値はない。
         if apart.chains[first(&other)].is_live() {
@@ -189,6 +185,7 @@ fn agree(
                 let id = session.project().envelope_target(track, target(aim.to));
                 let id = id.expect("target");
                 let (a, b) = (heard(&together, &one, id), heard(&apart, &other, id));
+                prop_assert!(a.is_finite() && b.is_finite(), "{}: {a} / {b}", aim.to);
                 prop_assert_eq!(
                     a.to_bits(),
                     b.to_bits(),
