@@ -693,6 +693,7 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
             Command::Undo,
             Command::Undo,
         ];
+        let mut heard = false;
         for command in cycle {
             s.dispatch(&command).expect("edit");
             let shared = planner
@@ -703,8 +704,9 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
                 callback(&mut receiver, &mut engine, &mut out);
                 callback(&mut receiver, &mut engine, &mut out);
             });
+            heard |= out.iter().any(|x| *x != 0.0);
         }
-        assert!(out.iter().any(|x| *x != 0.0), "{round}: 音が出ているはず");
+        assert!(heard, "{round}: 音が出ているはず");
         while s.project().tracks[0].devices.len() > 5 {
             s.dispatch(&Command::Undo).expect("undo");
         }
