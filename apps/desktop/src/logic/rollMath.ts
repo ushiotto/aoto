@@ -52,26 +52,38 @@ function stepsMoved(dx: number, gridWidth: number, clipBeats: number): number {
   return Math.round(((dx / gridWidth) * clipBeats) / STEP_BEATS);
 }
 
+/** ノートをずらす量。 */
+export interface Shift {
+  beats: number;
+  pitch: number;
+}
+export const shifted = (note: Note, { beats, pitch }: Shift): Note => ({
+  ...note,
+  start: note.start + beats,
+  pitch: note.pitch + pitch,
+});
+
 /**
- * ノートを (dx, dy) px ドラッグしたときの移動先。
- * 横は 16 分音符単位、縦は 1 行 = 半音。クリップと表示範囲の外には出ない。
- * グリッドに乗っていないノート (CLI で置いたもの) は、ずれを保ったまま動く。
+ * `grabbed` を掴んで (dx, dy) px ドラッグしたときに、`notes` (`grabbed` も入っている) のすべてをずらす量。
+ * 横は 16 分音符単位、縦は 1 行 = 半音。どのノートもクリップと音の高さの範囲の外に出ず、掴んだものは表示範囲からも出ない: 1 つずつ端で止めると
+ * 形が崩れるので、まとまりごと止める。グリッドに乗っていないノート (CLI で置いたもの) は、ずれを保ったまま動く。
  */
 export function dragMove(
-  note: NoteShape,
-  dx: number,
-  dy: number,
-  gridWidth: number,
-  clipBeats: number,
-  lowest: number,
-): { pitch: number; start: number } {
-  const first = Math.ceil(-note.start / STEP_BEATS);
-  const last = Math.ceil((clipBeats - note.start) / STEP_BEATS) - 1;
-  const k = Math.max(first, Math.min(last, stepsMoved(dx, gridWidth, clipBeats)));
-  const pitch = note.pitch - Math.round(dy / ROW_HEIGHT);
+  grabbed: Note,
+  notes: readonly Note[],
+  { x, y }: { x: number; y: number },
+  { width, clipBeats, lowest }: { width: number; clipBeats: number; lowest: number },
+): Shift {
+  const starts = notes.map(({ start }) => start);
+  const pitches = notes.map(({ pitch }) => pitch);
+  const first = Math.ceil(-Math.min(...starts) / STEP_BEATS);
+  const last = Math.ceil((clipBeats - Math.max(...starts)) / STEP_BEATS) - 1;
+  const down = Math.max(lowest - grabbed.pitch, -Math.min(...pitches));
+  const up = Math.min(highestOf(lowest) - grabbed.pitch, 127 - Math.max(...pitches));
   return {
-    pitch: Math.max(lowest, Math.min(lowest + ROWS - 1, pitch)),
-    start: note.start + k * STEP_BEATS,
+    // 0 を足すと、-0 が 0 になる。
+    beats: Math.max(first, Math.min(last, stepsMoved(x, width, clipBeats))) * STEP_BEATS + 0,
+    pitch: Math.max(down, Math.min(up, -Math.round(y / ROW_HEIGHT))) + 0,
   };
 }
 
@@ -81,6 +93,27 @@ export function dragResize(note: NoteShape, dx: number, gridWidth: number, clipB
   const first = Math.floor(-note.length / STEP_BEATS) + 1;
   const k = Math.max(first, stepsMoved(dx, gridWidth, clipBeats));
   return Math.min(room, note.length + k * STEP_BEATS);
+}
+
+/**
+ * ノートの右端を `dx` px ドラッグしたときに、一緒に変える `notes` のすべての長さに足す拍数。16 分音符単位。どれも 0 より長く残り、
+ * クリップの終わりを越えて伸びない: 1 つでも届いたら、全体が止まる。もう越えているもの (CLI で置いたもの) があれば、縮めるだけ。
+ */
+export function dragStretch(
+  notes: readonly NoteShape[],
+  dx: number,
+  { width, clipBeats }: { width: number; clipBeats: number },
+): number {
+  const least = Math.floor(-Math.min(...notes.map(({ length }) => length)) / STEP_BEATS) + 1;
+  const room = Math.min(...notes.map(({ start, length }) => clipBeats - start - length));
+  const most = Math.max(0, Math.floor(room / STEP_BEATS));
+  return Math.max(least, Math.min(most, stepsMoved(dx, width, clipBeats))) * STEP_BEATS + 0;
+}
+
+/** `grabbed` の強さを `velocity` にするとき、`notes` (`grabbed` も入っている) のすべてに足す量。どれも 1〜127 に残る。 */
+export function dragLouder(grabbed: Note, notes: readonly Note[], velocity: number): number {
+  const now = notes.map((note) => note.velocity);
+  return Math.max(1 - Math.min(...now), Math.min(127 - Math.max(...now), velocity - grabbed.velocity)) + 0;
 }
 
 /** 強さの欄の中の縦位置 (px、上が 0) を velocity (1〜127) にする。 */

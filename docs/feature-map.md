@@ -90,19 +90,22 @@
 | Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › EnvelopePick | combobox | `エンベロープ` | 選択 | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `長さ ÷2` | クリック | `clip_set_length` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `長さ ×2` | クリック | `clip_set_length` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `全消去` | クリック | `notes_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `クリップ削除` | クリック | `clip_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | クリック | `note_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | button | `<pitch> 1 拍目のノート。クリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › EnvelopePick | combobox | `エンベロープ` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ÷2` | クリック | `clip_set_length` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ×2` | クリック | `clip_set_length` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `全消去` | クリック | `notes_clear` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `クリップ削除` | クリック | `clip_clear` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ダブルクリック | `note_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `C6 2 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Audio` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Input` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `MIDI` | クリック | `midi_status` |
@@ -118,7 +121,16 @@
 | Workspace › Footer › StatusBar › StatusButtons | button | `音を探す` | クリック | `sound_search` |
 | Workspace › Footer › StatusBar › StatusButtons | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › StatusButtons | button | `音声の設定` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | `note_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ダブルクリック | `note_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌘X で切り取る | `notes_remove` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの右端をドラッグ | `notes_stretch` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの強さの棒をドラッグ | `notes_velocity` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ノートを Option を押しながらドラッグ | `notes_copy` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | 格子を選び、⌘A を押し、選んだノートを ⌘U でそろえる | `notes_quantize` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
 | (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |
@@ -135,6 +147,13 @@
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⌘X` | ノートにフォーカスを置いて押す | `note_remove` |
+| (ウィンドウ全体) | (キー) | `⌘C` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあとに押す | `notes_add` |
+| (ウィンドウ全体) | (キー) | `⌘D` | ノートにフォーカスを置いて押す | `notes_copy` |
+| (ウィンドウ全体) | (キー) | `⌘U` | 格子に乗っているノートにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘A` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘,` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘/` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
@@ -167,6 +186,11 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Choice | combobox | `そろえる格子 (t は 3 連符)` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を下げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |

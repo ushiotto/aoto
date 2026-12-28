@@ -6,8 +6,9 @@ import {
   focusOf,
   keyArea,
   keyOwner,
-  keyParams,
   keyNote,
+  keyParams,
+  keyPlays,
   keyTarget,
   seenFrom,
   targetsOn,
@@ -31,7 +32,8 @@ const seen = (tag: string, overrides: Partial<Seen> = {}): Seen => ({
   target: null,
   ...overrides,
 });
-const NONE = { offered: () => [], pickedIn: () => null, markerIn: () => null, lfoIn: () => null };
+const NO = () => null;
+const NONE = { offered: () => [], pickedIn: NO, markerIn: NO, notesIn: () => ({ notes: null }), lfoIn: NO };
 const fieldIn = (focused: Readable) => focusOf(seenFrom(focused), false, NONE).field;
 
 test("the attributes a part declares are read back from the focused element outwards", () => {
@@ -83,14 +85,13 @@ test("contenteditable is decided by the nearest element that says so, and covers
 test("the area is the nearest declared one; outside any, it is global", () => {
   const roll = element("section", keyArea("roll"), element("div", keyArea("grid")));
   const noteButton = element("button", keyNote(100), roll);
-  const none = { owner: null, params: [], picked: null, marker: null, lfo: null, local: [] };
+  const none = { plays: false, owner: null, params: [], picked: null, marker: null, notes: null, lfo: null, local: [] };
   expect(focusOf(seenFrom(noteButton), false, NONE)).toEqual({ area: "roll", field: "button", note: 100, ...none });
-  expect(focusOf(seenFrom(element("body")), false, NONE)).toEqual({
-    area: "global",
-    field: null,
-    note: null,
-    ...none,
-  });
+  expect(focusOf(seenFrom(element("body")), false, NONE)).toEqual({ area: "global", field: null, note: null, ...none });
+  // Space を渡すのは、宣言した要素だけ。その中や外の要素ではない。
+  const played = element("button", keyPlays, roll);
+  expect(focusOf(seenFrom(played), false, NONE).plays).toBe(true);
+  expect(focusOf(seenFrom(element("button", {}, played)), false, NONE).plays).toBe(false);
   expect(focusOf([seen("main", { area: "nowhere" })], false, NONE).area).toBe("global");
   expect(focusOf([seen("button", { note: "abc" })], false, NONE).note).toBeNull();
 });

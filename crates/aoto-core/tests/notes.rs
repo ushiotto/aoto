@@ -745,3 +745,124 @@ fn the_words_and_the_json_say_the_same() {
         quantize
     );
 }
+
+/// 選んだノートを、同じ合言葉で続けて動かし、通った数を返す。名指しの順は、送るたびに替わる。
+fn run_of_moves(
+    stage: &mut Stage,
+    ids: &[NoteRef],
+    steps: &[(f64, i16, usize)],
+    key: Option<&str>,
+) -> usize {
+    let mut done = 0;
+    for (beats, pitch, turn) in steps {
+        let mut notes = ids.to_vec();
+        notes.rotate_left(turn % ids.len());
+        if turn % 2 == 1 {
+            notes.reverse();
+        }
+        let command = Command::NotesMove {
+            track: TRACK,
+            scene: stage.scene,
+            notes: NotesRef::These(notes),
+            beats: *beats,
+            pitch: *pitch,
+        };
+        done += usize::from(stage.session.dispatch_with(&command, None, key).is_ok());
+    }
+    done
+}
+
+proptest! {
+    /// 選んだノートを続けて動かした 1 段は、まとめないで動かしたのと同じところへ行き、Undo 1 回で始まりへ、Redo 1 回で終わりへ、
+    /// ビットまで戻る。名指しの順が送るたびに違っても同じ。
+    #[test]
+    fn moving_the_same_notes_on_and_on_is_one_step(
+        (mut stage, _, order) in chosen(),
+        steps in prop::collection::vec((prop::sample::select(vec![0.0, 0.25, 1.0 / 3.0]), 0i16..2, 0usize..9), 1..6),
+    ) {
+        let ids: Vec<NoteRef> = order.iter().map(|own| stage.notes()[*own].id.into()).collect();
+        // どこへでも動ける場所へ。
+        stage.run(&Command::ClipSetLength { track: TRACK, scene: stage.scene, beats: 64.0 });
+        let project = |stage: &Stage| serde_json::to_string(stage.session.project()).expect("json");
+        let (before, depth) = (project(&stage), stage.session.undo_depth());
+        let mut apart = stage.clone();
+        // 音の高さの端では断られる。断られたものは、続きを切らない。
+        let done = run_of_moves(&mut apart, &ids, &steps, None);
+        prop_assert_eq!(run_of_moves(&mut stage, &ids, &steps, Some("notes")), done);
+        prop_assume!(done > 0);
+        let after = project(&stage);
+        prop_assert_eq!(&after, &project(&apart));
+        prop_assert_eq!(stage.session.undo_depth(), depth + 1);
+        // 保存して開いた履歴でも同じ。
+        let mut stage = Stage { session: serde_json::from_str(&json(&stage.session)).expect("session"), scene: stage.scene };
+        stage.run(&Command::Undo);
+        prop_assert_eq!(&project(&stage), &before);
+        stage.run(&Command::Redo);
+        prop_assert_eq!(&project(&stage), &after);
+    }
+}
+
+#[test]
+fn a_run_of_moves_ends_with_other_notes_another_edit_or_another_order_of_changes() {
+    let notes = [60, 62, 64].map(|pitch| NewNote {
+        pitch,
+        start: 0.0,
+        length: 0.25,
+        velocity: 100,
+    });
+    let mut stage = Stage::new(8.0, &notes, false);
+    let id = |own: usize| -> NoteRef { stage.notes()[own].id.into() };
+    let (a, b, c) = (id(0), id(1), id(2));
+    let depth = |stage: &Stage| stage.session.undo_depth();
+    let start = depth(&stage);
+    let key = Some("notes");
+    let mut depths = Vec::new();
+    // 同じ 2 つを、名指しの順を替えて 2 度。次に、数は同じで違う 2 つ、1 つ多い 3 つ、はじめの 2 つ。
+    for own in [&[a, b][..], &[b, a], &[b, c], &[a, b, c], &[a, b]] {
+        assert_eq!(run_of_moves(&mut stage, own, &[(0.25, 0, 0)], key), 1);
+        depths.push(depth(&stage) - start);
+    }
+    // 同じノートでも、動かすのと、強さを変えるのは別の段。
+    let louder = Command::NotesVelocity {
+        track: TRACK,
+        scene: stage.scene,
+        notes: NotesRef::These(vec![a, b]),
+        by: 1,
+    };
+    stage
+        .session
+        .dispatch_with(&louder, None, key)
+        .expect("louder");
+    depths.push(depth(&stage) - start);
+    // `batch` は、書いた順に並ぶ。後ろから並べたものは、まとめない (間違ってまとめるより、別の段にする)。
+    let one = |note: NoteRef, pitch: u8| Command::NoteMove {
+        track: TRACK,
+        scene: stage.scene,
+        note,
+        pitch,
+        start: 3.0,
+    };
+    let batches = [
+        [one(a, 70), one(b, 71)],
+        [one(b, 72), one(a, 73)],
+        [one(b, 74), one(a, 75)],
+        // 同じノートを 2 度。
+        [one(a, 76), one(a, 77)],
+        [one(a, 78), one(a, 79)],
+    ];
+    for batch in &batches {
+        stage.session.transact(batch, None, key).expect("batch");
+        depths.push(depth(&stage) - start);
+    }
+    assert_eq!(depths, [1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let project = |stage: &Stage| serde_json::to_string(stage.session.project()).expect("json");
+    let after = project(&stage);
+    for _ in 0..10 {
+        stage.run(&Command::Undo);
+    }
+    assert!(stage.notes().iter().all(|own| own.start == 0.0));
+    for _ in 0..10 {
+        stage.run(&Command::Redo);
+    }
+    assert_eq!(project(&stage), after);
+}

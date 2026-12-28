@@ -17,19 +17,25 @@ const press = (key: string) => ({
 const pressed = (key: string, area: "grid" | "roll" | "global", field: "text" | null = null) =>
   resolve(press(key), { area, field, note: null, local: [] }, state)?.id ?? null;
 
-test("the keys work in the grid, and leave the text fields and the piano roll alone", () => {
+test("the keys work in the grid, and mean the notes in the piano roll, and leave the text fields alone", () => {
   expect(["x", "c", "v", "d"].map((key) => pressed(key, "grid"))).toEqual([
     "clip_cut",
     "clip_lift",
     "clip_paste",
     "clip_duplicate",
   ]);
+  expect(["x", "c", "v", "d"].map((key) => pressed(key, "roll"))).toEqual([
+    "note_cut",
+    "note_copy",
+    "note_paste",
+    "note_duplicate",
+  ]);
   for (const key of ["x", "c", "v", "d"]) {
-    expect(pressed(key, "roll")).toBeNull();
     expect(pressed(key, "global")).toBeNull();
+    // 名前を打っているあいだは、どれも、うしろのクリップとノートに触らない。
+    expect(pressed(key, "grid", "text")).toBeNull();
+    expect(pressed(key, "roll", "text")).toBeNull();
   }
-  // 名前を打っているあいだは、どれも、うしろのクリップに触らない。
-  for (const key of ["x", "c", "v", "d"]) expect(pressed(key, "grid", "text")).toBeNull();
 });
 
 test("holding a key does not repeat it, and cutting or copying alone sends nothing", () => {

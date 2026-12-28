@@ -86,6 +86,10 @@ test("a select keeps Enter as well; a button keeps only the keys that press it",
   const name = focus({ field: "button", local: ["edit"] });
   expect(fieldKeeps({ key: "Enter" }, name)).toBe(false);
   expect(fieldKeeps({ key: " " }, name)).toBe(true);
+  // Space を渡すと宣言したボタン (ノート) は、Enter で押す。
+  const played = { ...button, plays: true };
+  expect(fieldKeeps({ key: " " }, played)).toBe(false);
+  expect(fieldKeeps({ key: "Enter" }, played)).toBe(true);
 });
 
 test("outside a field nothing is kept", () => {

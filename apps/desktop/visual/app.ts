@@ -1,10 +1,10 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
-import { expect, type Page, type Locator } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { DocumentScript, Script, Stage } from "./stage";
+import type { DocumentScript, NoteAct, Place, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -133,10 +133,79 @@ export const grippable = (page: Page, from: string | { sound: string }) =>
     ? page.getByRole("button", { name: from, exact: true })
     : page.getByRole("option", { name: from.sound });
 
-/** デバイスチェーンの欄の、開いているラックのチェーンを、すべてたたむ。 */
-export async function foldRacks(panel: Locator) {
-  await panel.locator(".rack-chain[aria-expanded=true]").evaluateAll((rows) => {
-    for (const row of rows) if (row instanceof HTMLElement) row.click();
-  });
-  await expect(panel.locator(".rack-chain[aria-expanded=true]")).toHaveCount(0);
+/** `track` の行き先の欄を開く。何も送らない。 */
+export async function openRouting(page: Page, track: string) {
+  await takeReceived(page);
+  await page.getByRole("button", { name: new RegExp(`^${track} の行き先:`, "u") }).click();
+  await expect(page.getByRole("region", { name: "行き先" })).toBeVisible();
+  expect(await takeReceived(page)).toEqual([]);
+}
+
+/** `track` のデバイスチェーンの欄を開き、`device` のつまみを出す (`folded` なら、ラックのチェーンを、すべてたたむ)。何も送らない。 */
+export async function openChain(page: Page, chain: { track: string; device: string; folded?: true }) {
+  await takeReceived(page);
+  await page.getByRole("button", { name: `${chain.track} のデバイスチェーン`, exact: true }).click();
+  const panel = page.getByRole("region", { name: "デバイスチェーン" });
+  await panel.getByRole("button", { name: `${chain.track} ${chain.device}`, exact: true }).click();
+  await expect(panel.locator(".device.open")).toHaveCount(1);
+  if (chain.folded) {
+    const unfolded = panel.locator(".rack-chain[aria-expanded=true]");
+    await unfolded.evaluateAll((rows) => {
+      for (const row of rows) if (row instanceof HTMLElement) row.click();
+    });
+    await expect(unfolded).toHaveCount(0);
+  }
+  expect(await takeReceived(page)).toEqual([]);
+}
+
+/** はじめのノートを掴んで、離さずに動かす。 */
+async function pullNote(page: Page, by: { x: number; y: number }): Promise<void> {
+  const note = await page.locator(".note").first().boundingBox();
+  if (note === null) throw new Error("ノートが画面に出ていません");
+  const [x, y] = [note.x + 3, note.y + note.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+}
+
+export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, higher }: NoteAct): Promise<void> {
+  await takeReceived(page);
+  const grid = page.locator(".roll-grid");
+  const box = await grid.boundingBox();
+  if (box === null) throw new Error("ピアノロールが画面に出ていません");
+  if (all) {
+    await page.locator(".roll").focus();
+    await page.keyboard.press("Meta+a");
+    await expect(page.locator(".note.chosen").first()).toBeVisible();
+  }
+  if (frame) {
+    const at = ([x, y]: Place) => [box.x + box.width * x, box.y + box.height * y] as const;
+    await page.mouse.move(...at(frame.from));
+    await page.mouse.down();
+    await page.mouse.move(...at(frame.to), { steps: 2 });
+    await expect(page.locator(".note-frame")).toHaveCount(1);
+  }
+  if (pull) {
+    await pullNote(page, pull);
+    await expect(page.locator(".note.dragging").nth(1)).toBeVisible();
+  }
+  if (copy) {
+    await page.keyboard.down("Alt");
+    await pullNote(page, copy);
+    await expect(page.locator(".note.copying").nth(1)).toBeVisible();
+  }
+  if (louder !== undefined) {
+    const first = page.locator(".velocity > div").first();
+    // 最小の窓では、強さの欄は下に隠れている。
+    await first.scrollIntoViewIfNeeded();
+    const bar = await first.boundingBox();
+    if (bar === null) throw new Error("強さの棒が画面に出ていません");
+    const [x, y] = [bar.x + 2, bar.y + 1];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - louder, { steps: 2 });
+    await expect(page.locator(".velocity.dragging").nth(1)).toBeVisible();
+  }
+  if (higher) await page.getByRole("button", { name: "表示を 1 オクターブ上げる" }).click();
+  expect(await takeReceived(page)).toEqual([]);
 }
