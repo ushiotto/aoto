@@ -4,7 +4,7 @@ import type { Action, Alone, Intent, IntentCommand } from "./action";
 import { isNoteClip, notesOf } from "./clips";
 import type { Context, UiOp } from "./keyPress";
 import { actingOn, asMarked, awaiting, type NoteChoice, chosenIn, isChosen, settledChoice } from "./noteChoice";
-import { copiedFrom, createComing, placeOf, spanOf, type CopiedNotes, type Place } from "./noteCopies";
+import { copiedFrom, createComing, placeOf, spanOf } from "./noteCopies";
 import { type ClipTarget, copyCommand, moveCommand, pasteCommand, removeCommand } from "./rollDrag";
 import { shifted, STEP_BEATS, type Shift } from "./rollMath";
 import { openContent } from "./slots";
@@ -94,7 +94,7 @@ export function copyNotes(context: Context): UiOp | null {
   return {
     type: "copy",
     copy: () => {
-      clipboard.take(copied, placeOf(view, at.target.clip), false);
+      clipboard.take(copied, placeOf(view, at.target.clip));
     },
   };
 }
@@ -104,12 +104,9 @@ export function cutNotes(context: Context): readonly Action[] {
   const { view, clipboard } = context.state;
   const alone = onNotes(context, ({ target, notes }) => removeCommand(target, notes));
   if (view === null || clipboard === undefined || alone === null) return [];
-  let taken: { copied: CopiedNotes; place: Place } | null = null;
   const take = (project: Project) => {
     const at = acting(project, context);
-    if (at === null) return;
-    taken = { copied: copiedFrom(at.notes), place: placeOf(view, at.target.clip) };
-    clipboard.take(taken.copied, taken.place, true);
+    if (at !== null) clipboard.take(copiedFrom(at.notes), placeOf(view, at.target.clip));
   };
   return [
     {
@@ -118,17 +115,17 @@ export function cutNotes(context: Context): readonly Action[] {
         take(view.project);
       },
       sent: take,
-      // もとのノートは残っている: その上には貼らない。
-      refused: () => {
-        if (taken !== null) clipboard.uncut(taken.copied, taken.place);
-      },
     },
   ];
 }
 
 /** ノートを足す操作。足されたものを、答えが届いたら選ぶ。続けて押したものは、待たずに、足されるものに効く。 */
-function adding({ focus: { notes = null, choose } }: Context, clip: ClipId, alone: Intent): Alone {
-  const made = createComing(clip);
+function adding(
+  { focus: { notes = null, choose } }: Context,
+  clip: ClipId,
+  alone: Intent,
+  made = createComing(clip),
+): Alone {
   const settle = () => {
     // 待つあいだに選び直していたら、そのまま。
     choose?.(settledChoice, "stay");
@@ -168,22 +165,18 @@ export function pasteNotes(context: Context): readonly Action[] {
   if (view === null || clipboard === undefined || open === null) return [];
   const { track, clip } = open;
   const place = placeOf(view, clip.id);
-  if (!isNoteClip(clip) || clipboard.next(place) === null) return [];
-  const own = adding(context, clip.id, () => {
-    const notes = clipboard.next(place);
+  if (!isNoteClip(clip) || clipboard.next(place, clip.id, view.project) === null) return [];
+  const made = createComing(clip.id);
+  const paste: Intent = (project) => {
+    const notes = clipboard.next(place, clip.id, project);
     return notes && pasteCommand({ track: track.id, clip: clip.id }, notes);
-  });
-  let unpaste: (() => void) | null = null;
+  };
   return [
     {
-      ...own,
+      ...adding(context, clip.id, paste, made),
       sent: (project, command) => {
-        own.sent?.(project, command);
-        unpaste = clipboard.pasted(place);
-      },
-      refused: (sent) => {
-        unpaste?.();
-        own.refused?.(sent);
+        clipboard.pasted(place, clip.id, project, made);
+        made.sent(project, command);
       },
     },
   ];

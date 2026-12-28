@@ -7,9 +7,11 @@ import { sameNote } from "./rollDrag";
 /** 計算と受け渡しの丸めでしかない差 (拍)。 */
 const TINY = 1e-9;
 
-/** 写したもの: ノートの値と、その広がり。ID では持たない: もとのノートが消えても・変わっても、写したときのものを貼る。 */
+/** 写したもの: ノートの値と、その広がり。値で持つ: もとのノートが消えても・変わっても、写したときのものを貼る。 */
 export interface CopiedNotes {
   notes: readonly NewNote[];
+  /** もとのノート。まだ残っているかを見るためだけのもの。 */
+  origins: readonly NoteId[];
   /** 続けて貼るときの間隔 (拍)。 */
   span: number;
 }
@@ -33,50 +35,13 @@ const valueOf = ({ pitch, start, length, velocity }: NewNote, beats = 0, semiton
 });
 export const copiedFrom = (notes: readonly Note[]): CopiedNotes => ({
   notes: notes.map((note) => valueOf(note)),
+  origins: notes.map(({ id }) => id),
   span: spanOf(notes),
 });
 
 /** 写すところ・貼るところ: どの文書の、どのクリップか (クリップの ID は、文書が違えば重なる)。 */
 export type Place = string;
 export const placeOf = ({ document }: Pick<View, "document">, clip: ClipId): Place => `${document} ${clip}`;
-
-export interface NoteClipboard {
-  /** `at` のノートを写して持つ。`at` には、もとのノートの上に貼らないように、1 つめから後ろへずらす。切り取ったなら、もとの場所から。 */
-  take: (copied: CopiedNotes, at: Place, isCut: boolean) => void;
-  /** 切り取れなかった: `copied` をまだ持っていれば、写しただけにする。 */
-  uncut: (copied: CopiedNotes, at: Place) => void;
-  /** `at` に、次に貼るもの。何も持っていなければ null。 */
-  next: (at: Place) => readonly NewNote[] | null;
-  /** `at` に、いま 1 度貼った。戻り値を呼ぶと、貼らなかったことにする。 */
-  pasted: (at: Place) => () => void;
-}
-
-export function createNoteClipboard(): NoteClipboard {
-  let held: CopiedNotes | null = null;
-  /** クリップごとの、貼った数 (写したクリップでは、もとのものも数える)。 */
-  let times = new Map<Place, number>();
-  return {
-    take(copied, at, isCut) {
-      held = copied;
-      times = new Map(isCut ? [] : [[at, 1]]);
-    },
-    uncut(copied, at) {
-      if (held === copied) times.set(at, (times.get(at) ?? 0) + 1);
-    },
-    next(at) {
-      if (held === null) return null;
-      const by = held.span * (times.get(at) ?? 0);
-      return held.notes.map((note) => valueOf(note, by));
-    },
-    pasted(at) {
-      const own = times;
-      own.set(at, (own.get(at) ?? 0) + 1);
-      return () => {
-        own.set(at, (own.get(at) ?? 1) - 1);
-      };
-    },
-  };
-}
 
 /** `before` のときに `command` が足すはずのノート。ノートを足す Command でなければ空。 */
 function addedBy(command: SentCommand, before: readonly Note[]): readonly NewNote[] {
@@ -144,5 +109,49 @@ export function createComing(clip: ClipId): Coming {
       settled = "none";
     },
     notes: (project) => settled ?? (project === undefined ? "waiting" : madeIn(project)),
+  };
+}
+
+/** 写したノートを持つところ。 */
+export interface NoteClipboard {
+  /** `at` のノートを写して持つ。 */
+  take: (copied: CopiedNotes, at: Place) => void;
+  /** 中身が `project` の `at` に、次に貼るもの。何も持っていなければ null。 */
+  next: (at: Place, clip: ClipId, project: Project) => readonly NewNote[] | null;
+  /** 中身が `project` の `at` に、いま貼った。足されるノートは `made` が知っている。 */
+  pasted: (at: Place, clip: ClipId, project: Project, made: Coming) => void;
+}
+
+/**
+ * 貼る場所は、数えずに、いまの中身を見て決める: 残っている、いちばん後ろの写しの、すぐ後ろ。もとのノートが残っていなければ (切り取った・消した・
+ * 別のクリップ)、もとの場所から。だから、貼ったものを Undo すれば同じところに、切り取りを Undo すれば、もとのノートの後ろに貼る。
+ */
+export function createNoteClipboard(): NoteClipboard {
+  let held: { copied: CopiedNotes; from: Place } | null = null;
+  /** 貼ったもの。`turn` は、もとの場所から何回ぶん後ろか。 */
+  let pastes: readonly { at: Place; turn: number; made: Coming }[] = [];
+  const turnAt = (at: Place, clip: ClipId, project: Project): number => {
+    const content = contentOf(project, clip);
+    const there = new Set(content === null ? [] : notesOf(content).map(({ id }) => id));
+    const isThere = (made: ReturnType<Coming["notes"]>) =>
+      // 答えを待っているもの・どれか分からないものは、あることにする: 上に重ねない。
+      typeof made === "string" ? made !== "none" : made.some((id) => there.has(id));
+    const taken = pastes.filter((one) => one.at === at && isThere(one.made.notes(project))).map(({ turn }) => turn);
+    if (held?.from === at && isThere(held.copied.origins)) taken.push(0);
+    return Math.max(-1, ...taken) + 1;
+  };
+  return {
+    take(copied, from) {
+      held = { copied, from };
+      pastes = [];
+    },
+    next(at, clip, project) {
+      if (held === null) return null;
+      const by = held.copied.span * turnAt(at, clip, project);
+      return held.copied.notes.map((note) => valueOf(note, by));
+    },
+    pasted(at, clip, project, made) {
+      pastes = [...pastes, { at, turn: turnAt(at, clip, project), made }];
+    },
   };
 }

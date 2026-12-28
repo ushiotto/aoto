@@ -1,7 +1,15 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { clip, note, project, track, view } from "../test/fixtures";
-import type { Note } from "../types";
-import { copiedFrom, createComing, createNoteClipboard, placeOf, spanOf } from "./noteCopies";
+import type { Note, Project } from "../types";
+import {
+  copiedFrom,
+  createComing,
+  createNoteClipboard,
+  placeOf,
+  spanOf,
+  type Coming,
+  type NoteClipboard,
+} from "./noteCopies";
 
 const A = note({ id: 100, pitch: 45, start: 1, length: 0.5, velocity: 90 });
 const B = note({ id: 101, pitch: 50, start: 2, length: 0.25, velocity: 70 });
@@ -22,31 +30,52 @@ test("the span runs from the first start to the last end, in whole beats", () =>
   expect(spanOf([{ start: 0.1, length: 0.2 + 0.8 + Number.EPSILON }])).toBe(1);
 });
 
-test("pasting goes on after what was copied, starts at the same beat elsewhere, and at the old place after a cut", () => {
+/** 貼って、足されたノートの ID が `ids` だったことにする。 */
+function paste(board: NoteClipboard, now: Project, made: Pick<Coming, "notes">, at = HERE) {
+  board.pasted(at, 50, now, {
+    sent: vi.fn<Coming["sent"]>(),
+    passed: vi.fn<Coming["passed"]>(),
+    refused: vi.fn<Coming["refused"]>(),
+    ...made,
+  });
+}
+const pasteOf = (id: number) => ({ ...A, id });
+
+test("the next paste goes behind the last one that is still there, wherever it was moved", () => {
   const board = createNoteClipboard();
-  expect(board.next(HERE)).toBeNull();
-  board.take(copiedFrom([A, B]), HERE, false);
-  expect(board.next(HERE)).toEqual([
+  const now = having(A, B);
+  expect(board.next(HERE, 50, now)).toBeNull();
+  board.take(copiedFrom([A, B]), HERE);
+  expect(board.next(HERE, 50, now)).toEqual([
     { pitch: 45, start: 3, length: 0.5, velocity: 90 },
     { pitch: 50, start: 4, length: 0.25, velocity: 70 },
   ]);
-  board.pasted(HERE);
-  const refused = board.pasted(HERE);
-  expect(startsOf(board.next(HERE))).toEqual([7, 8]);
-  refused();
-  expect(startsOf(board.next(HERE))).toEqual([5, 6]);
-  expect(startsOf(board.next(THERE))).toEqual([1, 2]);
-  // 同じ ID の、別の文書のクリップ。
-  expect(startsOf(board.next(placeOf({ document: "two" }, 50)))).toEqual([1, 2]);
-  const cut = copiedFrom([A]);
-  board.take(cut, HERE, true);
-  // 前に持っていたものの、遅れて届いた断りは、いまのものに効かない。
-  refused();
-  expect(startsOf(board.next(HERE))).toEqual([1]);
-  board.uncut(copiedFrom([A]), HERE);
-  expect(startsOf(board.next(HERE))).toEqual([1]);
-  board.uncut(cut, HERE);
-  expect(startsOf(board.next(HERE))).toEqual([2]);
+  paste(board, now, { notes: () => [110, 111] });
+  const once = having(A, B, pasteOf(110));
+  paste(board, once, { notes: () => [120] });
+  expect(startsOf(board.next(HERE, 50, having(A, B, pasteOf(110), pasteOf(120))))).toEqual([7, 8]);
+  // 2 つめだけ、両方、Undo した。
+  expect(startsOf(board.next(HERE, 50, once))).toEqual([5, 6]);
+  expect(startsOf(board.next(HERE, 50, now))).toEqual([3, 4]);
+  // 別のクリップと、同じ ID の、別の文書のクリップ。
+  expect(startsOf(board.next(THERE, 51, now))).toEqual([1, 2]);
+  expect(startsOf(board.next(placeOf({ document: "two" }, 50), 50, now))).toEqual([1, 2]);
+  // 新しく写したら、前に貼ったものは関係ない。
+  board.take(copiedFrom([A]), HERE);
+  expect(startsOf(board.next(HERE, 50, once))).toEqual([2]);
+});
+
+test("notes go back to their place only while the originals are gone; a paste on its way counts, a refused one does not", () => {
+  const board = createNoteClipboard();
+  board.take(copiedFrom([A]), HERE);
+  expect(startsOf(board.next(HERE, 50, having(B)))).toEqual([1]);
+  expect(startsOf(board.next(HERE, 50, having(A, B)))).toEqual([2]);
+  paste(board, having(B), { notes: () => "none" });
+  expect(startsOf(board.next(HERE, 50, having(B)))).toEqual([1]);
+  paste(board, having(B), { notes: () => "waiting" });
+  expect(startsOf(board.next(HERE, 50, having(B)))).toEqual([2]);
+  // 別のクリップには、関係ない。
+  expect(startsOf(board.next(THERE, 51, having(B)))).toEqual([1]);
 });
 
 const copying = () => {

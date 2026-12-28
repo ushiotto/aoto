@@ -5,7 +5,9 @@ import { answering, external } from "./appHarness";
 import { hold, settled } from "./chainHarness";
 import { clip, project, track } from "./fixtures";
 import { A, AT, after, B, choosing, chosen, ids, press, roll, tap, values } from "./noteCopyHarness";
-import { commandsSent, open, theNote } from "./noteHarness";
+import { changed, commandsSent, open, theNote } from "./noteHarness";
+import { present } from "./present";
+import type { Note } from "../types";
 
 vi.mock(import("../api"));
 
@@ -101,4 +103,44 @@ test("⌘X and ⌘V pressed while another request waits take the notes as they a
   await settled();
   expect(commandsSent().map(({ type }) => type)).toEqual(["notes_move", "notes_remove", "notes_add"]);
   expect(commandsSent()[2]).toMatchObject({ notes: after(0.25) });
+});
+
+const undo = async (left: readonly Note[], revision: number) => {
+  changed(left, revision);
+  await settled();
+};
+/** 貼った依頼ごとの、始まり。 */
+const pastedAt = () =>
+  commandsSent().flatMap((one) => (one.type === "notes_add" ? [one.notes.map(({ start }) => start)] : []));
+
+test("after an undone paste the next one lands at the same beats, and behind the paste that is left", async () => {
+  await choosing();
+  press("c");
+  press("v");
+  await settled();
+  await undo([A, B], 20);
+  press("v");
+  await settled();
+  press("v");
+  await settled();
+  const [first, second] = after(1);
+  await undo([A, B, { ...present(first), id: 102 }, { ...present(second), id: 103 }], 40);
+  press("v");
+  await settled();
+  expect(pastedAt()).toEqual([
+    [1, 1.5],
+    [1, 1.5],
+    [2, 2.5],
+    [2, 2.5],
+  ]);
+});
+
+test("after an undone cut the paste goes behind the notes that are back", async () => {
+  await choosing();
+  press("x");
+  await settled();
+  await undo([A, B], 20);
+  press("v");
+  await settled();
+  expect(pastedAt()).toEqual([[1, 1.5]]);
 });
