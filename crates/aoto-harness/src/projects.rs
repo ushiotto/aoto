@@ -9,8 +9,8 @@ use aoto_core::{
     Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint, EnvelopeTarget,
     Filter, FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate,
     LfoShape, MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot,
-    ScaleType, Scaling, Session, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP,
-    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
+    ScaleType, Scaling, Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK,
+    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -151,7 +151,12 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
 }
 
 /// `to` を `points` で動かすエンベロープ。
-fn envelope(track: usize, scene: usize, to: &str, points: &str) -> Result<Command, BuildError> {
+fn envelope(
+    track: usize,
+    scene: impl Into<ClipRef>,
+    to: &str,
+    points: &str,
+) -> Result<Command, BuildError> {
     let bad = |error: &dyn std::fmt::Display| BuildError::Json(format!("{to} {points}: {error}"));
     let points = points.split_whitespace().map(str::parse);
     Ok(Command::EnvelopeSet {
@@ -1726,6 +1731,78 @@ pub fn all_tracks_following() -> Result<Session, BuildError> {
         });
     }
     session(all_notes_sounding()?, &commands)
+}
+
+/// 曲の境が、いちばん混み合う状態: [`all_tracks_following`] と同じく上限の数の発音が鳴り続け、すべてのトラックに、1/4 拍を少しずつ超えた長さの別々の
+/// クリップが、すき間なく並ぶ。最初の境は、トラックごとに 1 フレームほどずつずれる。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_in_a_song() -> Result<Session, BuildError> {
+    let mut commands = vec![Command::TempoSet { bpm: 999.0 }];
+    for (track, step) in (1..=MAX_TRACKS).zip(1u16..) {
+        // 999 BPM・48 kHz で、1 フレームは 1/2,883 拍。
+        let length = 0.25 + f64::from(step) / 2_883.0;
+        commands.extend((0..PLACEMENTS_IN_A_SONG).map(|nth| Command::ArrangeAdd {
+            track: track.into(),
+            scene: 1.into(),
+            start: SongPosition::Beats(f64::from(nth) * length),
+            length: Some(length),
+        }));
+    }
+    // すべての配置とスロットのノートを合わせて、文書の上限 (400,000) に収まる数。発音の上限よりは多いので、鳴る数は変わらない。
+    let own = every_track_playing(Stress::FULL, |track| {
+        let tones = (0..400).map(|index| Tone {
+            pitch: pitch_of(track + index),
+            start: 0.0,
+            length: STRESS_CLIP_BEATS,
+            velocity: 127,
+        });
+        tones.collect()
+    });
+    session(own?, &commands)
+}
+
+/// 書き出す 8,192 フレーム (999 BPM で 2.8 拍) を覆う数。
+const PLACEMENTS_IN_A_SONG: u16 = 12;
+
+/// [`Session::demo`] のドロップを並べた曲 (174 BPM の 4.5 拍。書き出す 2 秒は 5.8 拍): 頭から鳴るもの、途中から入るもの、空白、分けて片方の線を
+/// 変えたもの、ノートの途中で終わるもの。
+///
+/// # Errors
+///
+/// コマンドが通らなかったとき。
+pub fn demo_song() -> Result<Session, BuildError> {
+    let add = |track: usize, start: f64, length: f64| Command::ArrangeAdd {
+        track: track.into(),
+        scene: 3.into(),
+        start: SongPosition::Beats(start),
+        length: Some(length),
+    };
+    let trim = |track: usize, start: f64, end: f64| Command::ArrangeTrim {
+        track: track.into(),
+        placement: 1.into(),
+        start: SongPosition::Beats(start),
+        end: SongPosition::Beats(end),
+    };
+    let commands = [
+        add(1, 0.0, 1.5),
+        add(1, 2.0, 2.0),
+        add(2, 0.0, 4.0),
+        trim(2, 0.63, 3.3),
+        add(3, 0.5, 4.0),
+        Command::ArrangeSplit {
+            track: 3.into(),
+            placement: 1.into(),
+            at: SongPosition::Beats(1.9),
+        },
+    ];
+    let song = session(Session::demo(), &commands)?;
+    let right = song.project().tracks.get(2).and_then(|own| own.song.get(1));
+    let line = right.map(|own| envelope(3, own.clip.id, "track_mix/pan", "0:-1 1:1 2:-0.5"));
+    let line = line.transpose()?;
+    session(song, line.as_slice())
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
