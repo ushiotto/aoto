@@ -20,6 +20,7 @@ import { script as follow } from "./follow";
 import { script as launching } from "./launching";
 import { script as transport_limit } from "./transport_limit";
 import { script as lfo } from "./lfo";
+import { script as lfo_envelope } from "./lfo_envelope";
 import { script as lfo_full } from "./lfo_full";
 import { script as lfo_return } from "./lfo_return";
 import { script as map_lfo } from "./map_lfo";
@@ -41,4 +42,4 @@ import { script as map_by_hand } from "./map_by_hand";
 import { script as map_playing } from "./map_playing";
 import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, launching, transport_limit, lfo, lfo_full, lfo_return, map_lfo, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_envelope, map_by_hand, map_playing, map_stopping };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, launching, transport_limit, lfo, lfo_envelope, lfo_full, lfo_return, map_lfo, chain_short, chain_full, chain_eq, chain_delay, chain_reverb, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_envelope, map_by_hand, map_playing, map_stopping };

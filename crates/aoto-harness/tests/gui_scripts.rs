@@ -892,12 +892,18 @@ fn scripts() -> Vec<Script> {
                 denominator: 4,
             }])
             .steps(vec![numerator_up()]),
-        // 2 つの LFO が揺らしている Bass の、クリップの途中。
+        // 起動した Bass のクリップの途中。LFO が揺らしているつまみに、帯と印が出る。
         script("lfo", Session::demo())
             .setup(swinging())
             .steps(vec![click_clip(2, 2)])
             .heard(TAKEN),
+        // エンベロープの線の上で揺れる。
+        script("lfo_envelope", Session::demo())
+            .setup(swinging().into_iter().chain(enveloped()).collect())
+            .steps(vec![click_clip(2, 2)])
+            .heard(TAKEN),
         script("lfo_full", Session::demo()).setup(swinging_full()),
+        // 秒の速さは、いまの位置が分からないので、帯だけ。
         script("lfo_return", Session::demo()).setup(
             [return_add("Room"), insert(7, 1, DeviceKind::Reverb)]
                 .into_iter()

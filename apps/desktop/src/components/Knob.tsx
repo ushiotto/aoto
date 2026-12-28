@@ -6,6 +6,7 @@ import type { KnobParam } from "../logic/chain";
 import { keyParams } from "../logic/keyFocus";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 import { exact, fillOf, showParam, spokenRange } from "../logic/paramValue";
+import { SwingMark } from "./SwingMark";
 
 /** つまみ 1 つが見せるもの。 */
 export interface Shown {
@@ -60,6 +61,7 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
       {...target}
     >
       <span className="dial-fill" style={{ width: fillOf(param, value) }} />
+      {driven.swing && <SwingMark swing={driven.swing} value={value} />}
       <span className="dial-name">{caption}</span>
       <span className={driven.classOf("dial-value")}>{shown.text}</span>
     </div>
