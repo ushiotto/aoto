@@ -76,6 +76,7 @@ export default defineConfig({
     "aoto/no-handwritten-binding-type": "error",
     "aoto/no-color-outside-css": "error",
     "aoto/no-key-listener": "error",
+    "aoto/no-hand-table": "error",
     "aoto/no-raw-drag": "error",
     "aoto/no-raw-input": "error",
     "aoto/button-needs-operation": "error",
@@ -181,11 +182,8 @@ export default defineConfig({
         "aoto/no-position-identity": "error",
       },
     },
-    {
-      // キーのリスナーがある、ただ 1 つの場所: 押したことを操作に当てる 1 つと、Option を放したことを途中のドラッグに伝える 1 つ。
-      files: ["src/hooks/useKeyboard.ts"],
-      rules: { "aoto/no-key-listener": ["error", { max: 2 }] },
-    },
+    // キーのリスナーがある、ただ 1 つの場所: 押したことを操作に当てる 1 つと、Option を放したことを途中のドラッグに伝える 1 つ。
+    { files: ["src/hooks/useKeyboard.ts"], rules: { "aoto/no-key-listener": ["error", { max: 2 }] } },
     // 1 つの場所だけに書くもの: ポインターの動きを聞く、文字を打つ欄を描く、`<button>` を描く。
     { files: ["src/hooks/usePointerHold.ts"], rules: { "aoto/no-raw-drag": "off" } },
     { files: ["src/components/TextFields.tsx"], rules: { "aoto/no-raw-input": "off" } },

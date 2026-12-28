@@ -5,6 +5,7 @@ import type { Intent } from "./action";
 import type { Direction } from "./trackCommands";
 
 /** 1 刻み。音量は 1 dB、パンは 1/10。 */
+// oxlint-disable-next-line aoto/no-hand-table -- 1 回押して動く量は、画面だけの決めごと。Rust の表にあるのは、範囲と既定値と単位
 const STEPS: Readonly<Record<MixParam, number>> = { volume_db: 1, pan: 0.1 };
 
 /** `now` から 1 刻み動かした値。範囲は、Rust の表 (MIX_PARAMETERS) から。端で動かないときは null。 */
