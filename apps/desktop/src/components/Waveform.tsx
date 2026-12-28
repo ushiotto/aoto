@@ -3,6 +3,7 @@ import type { Turning } from "../hooks/useTurn";
 import type { Source } from "../logic/sampler";
 import { handlesOf, handleText, regionNotes, regionsOf } from "../logic/waveform";
 import type { Asset, View } from "../types";
+import { wholeOf } from "../logic/waveWindow";
 import { WavePlot } from "./WavePlot";
 
 interface Props {
@@ -22,6 +23,7 @@ export function Waveform({ view, sampler, asset, turning, prefix }: Props) {
   return (
     <WavePlot
       outline={useOutline(outlineOf(view, asset))}
+      seen={wholeOf(source.frames)}
       played={played}
       loop={loop}
       fades={fade === null ? [] : [{ what: "join", ...fade }]}

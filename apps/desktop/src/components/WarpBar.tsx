@@ -14,7 +14,7 @@ interface Props {
   clip: SoundClip;
   asset: Asset;
   run: (action: Action) => void;
-  /** ワープを入れてあるあいだの、マーカーの読みとボタン。 */
+  /** ワープを入れてあるあいだの、マーカーの読みとボタンと、波形の拡大のボタン。 */
   children?: ReactNode;
 }
 

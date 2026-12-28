@@ -46,6 +46,7 @@ const seen = (marker: WarpMarker, hits: readonly number[] = []): SeenMarker => (
   marker,
   trail: createTrail(),
   hits,
+  known: { start: 0, end: 48_000 },
 });
 const move = (marker: number, frame: number, beat: number) => [
   { type: "warp_marker_move", ...REFS, marker, frame, beat },
@@ -100,4 +101,15 @@ test("a hop goes to the next hit, and nowhere when there is none in the room", (
   const second = seen(M[1], [100, 24_000, 30_000]);
   expect(sent(hopMarker(second, 1))).toEqual(move(2, 30_000, 1));
   expect(sent(hopMarker(second, -1))).toEqual([]);
+});
+
+test("a hop goes only where no hit can be missing between", () => {
+  const known = { start: 20_000, end: 30_000 };
+  const from = (marker: WarpMarker, hits: readonly number[]) => ({ ...seen(marker, hits), known });
+  expect(sent(hopMarker(from(M[1], [26_000]), 1), warpSong())).toEqual(move(2, 26_000, 1));
+  expect(sent(hopMarker(from(M[1], [31_000]), 1), warpSong())).toEqual([]);
+  expect(sent(hopMarker(from(M[1], [10_000]), -1), warpSong())).toEqual([]);
+  // 見ている範囲の外で選ばれているマーカー: 手前に抜けがあるかもしれない。
+  expect(sent(hopMarker(seen(M[2], [28_000]), -1), warpSong())).toEqual(move(3, 28_000, 2));
+  expect(sent(hopMarker(from(M[2], [28_000]), -1), warpSong())).toEqual([]);
 });

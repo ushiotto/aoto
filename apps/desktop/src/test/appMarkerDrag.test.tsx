@@ -158,7 +158,7 @@ test("a press on the marker while its step is on its way keeps it chosen", async
 
 test("a sound with more hits than are marked says how many are left out", async () => {
   await openClip({ project: song({ warp: warped() }, audioClip({ id: 51, asset: PAD.id })) });
-  expect(screen.getByText(/うしろの 904 個には、印がなく/u)).not.toBeNull();
+  expect(screen.getByText(/うしろの 904 個は、拡大すると/u)).not.toBeNull();
 });
 
 test("after an undo of the steps the marker is still the chosen one", async () => {

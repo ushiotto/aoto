@@ -13,6 +13,7 @@ import {
   percent,
   regionNotes,
   regionsOf,
+  samplePath,
 } from "./waveform";
 
 /** 2 秒の音。 */
@@ -38,6 +39,16 @@ test("the outline follows the maxima to the right and the minima back, on a full
     ]),
   ).toBe("M0 50V0H500V40H1000V50H500V75H0Z");
   expect(outlinePath([])).toBe("");
+});
+
+test("samples are joined by a line, each at its own place", () => {
+  const placed: Parameters<typeof samplePath>[0] = [
+    { at: 0, point: [-500, 1000] },
+    { at: 0.5, point: [200, 200] },
+  ];
+  expect(samplePath(placed, 1)).toBe("M0 0L500 40L500 40L0 75Z");
+  expect(samplePath(placed, 2)).toBe("M0 25L500 45L500 45L0 62.5Z");
+  expect(samplePath([], 1)).toBe("");
 });
 
 test("a sound over 0 dB is shrunk to fit and says so; a quiet one is not blown up", () => {
