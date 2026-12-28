@@ -187,13 +187,13 @@ export interface BarText {
 }
 
 /** 録音の帯の文。録音も、`putAway` (片づけた結果) のほかの結果も無ければ null。 */
-export function barText(view: View, putAway: string | null): BarText | null {
+export function barText(view: View, putAway: readonly string[]): BarText | null {
   const { recording, take } = view;
   if (recording !== undefined) {
     const { title, detail } = liveText(recording, view);
     return { label: "録音", title, detail, look: "live" };
   }
-  if (take === undefined || take.take === putAway) return null;
+  if (take === undefined || putAway.includes(take.take)) return null;
   const { title, notes, troubled } = resultText(take);
   return { label: "録音の結果", title, detail: notes.join(" · "), look: troubled ? "troubled" : "done" };
 }

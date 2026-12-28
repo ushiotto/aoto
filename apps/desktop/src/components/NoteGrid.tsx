@@ -8,8 +8,6 @@ import { OpButton } from "./OpButton";
 
 interface Props {
   clip: Clip;
-  /** 描くノート。ドラッグ中のものは動かしている途中の姿。 */
-  shown: Note[];
   lowest: number;
   noteDrag: NoteDrag;
   onAddNote: (cell: Pick<Note, "pitch" | "start">) => void;
@@ -21,9 +19,9 @@ interface Props {
 const NOTE_KEYS = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
 
 /** ノートを並べるグリッド。空いたマスをクリックで追加、ノートをクリックで削除、ドラッグで移動、右端をドラッグで長さ変更。 */
-export function NoteGrid({ clip, shown, lowest, noteDrag, onAddNote, children }: Props) {
+export function NoteGrid({ clip, lowest, noteDrag, onAddNote, children }: Props) {
   const steps = stepCount(clip.length_beats);
-  const { drag, begin, handlers } = noteDrag;
+  const { drag, shown, begin, handlers } = noteDrag;
 
   const addAtPointer = (e: MouseEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();

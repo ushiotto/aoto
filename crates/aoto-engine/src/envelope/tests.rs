@@ -10,8 +10,9 @@ mod runs;
 use std::collections::BTreeMap;
 
 use aoto_core::{
-    Automated, Command, DeviceKind, Envelope, EnvelopePoint, EnvelopeTargetRef, Generation,
-    LaunchQuantize, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
+    Automated, BandSwitch, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
+    EnvelopeTargetRef, Generation, LaunchQuantize, ParamId, ParamValue, PointShape, Project,
+    ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -1237,4 +1238,129 @@ fn a_hand_belongs_to_its_own_track() {
     // 続いているものと、終わったもの。
     let both = [hand(0, 7), hand(1, 9), hand(1, 8)];
     assert_eq!(of(1, &both), [Some(9), Some(8)]);
+}
+
+/// 途中の値を持つ選択肢 (EQ のバンドの入切、ディレイの行き来) を、線の段で切り替えても、同じフレームで手で変えたのと、1 ビットも違わない:
+/// 切り替わる途中で、また切り替えても、線を消しても (#250)。
+#[test]
+fn a_switch_moved_by_a_line_sounds_like_one_moved_by_hand() {
+    // 120 BPM では、0.005 拍が 120 フレーム: どちらのつなぎよりも短い。
+    let steps = [(0.0, 0), (0.5, 1), (0.505, 0), (0.6, 1), (0.8, 0)];
+    let drawn_steps = &steps[..4];
+    for (kind, param, [off, on], set_up) in [
+        (
+            DeviceKind::Eq,
+            ParamId::EqBell1,
+            [BandSwitch::Disabled, BandSwitch::Enabled].map(ParamValue::from),
+            (ParamId::EqBell1Db, 18.0),
+        ),
+        (
+            DeviceKind::Delay,
+            ParamId::DelayMode,
+            [DelayMode::Stereo, DelayMode::PingPong].map(ParamValue::from),
+            (ParamId::DelayMix, 1.0),
+        ),
+    ] {
+        let mut hand = Session::default();
+        let by_hand = |value: ParamValue| Command::DeviceSetParam {
+            track: 1.into(),
+            device: 2.into(),
+            param,
+            value,
+        };
+        let (set_param, set_value) = set_up;
+        run(
+            &mut hand,
+            &[
+                Command::TrackAdd { name: "a".into() },
+                Command::SceneAdd { name: "s".into() },
+                Command::LaunchSetQuantize {
+                    quantize: LaunchQuantize::None,
+                },
+                Command::ClipSet {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    name: "c".into(),
+                },
+                Command::ClipSetLength {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    beats: 1.0,
+                },
+                Command::NoteAdd {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    pitch: 50,
+                    start: 0.0,
+                    length: 0.9,
+                    velocity: 100,
+                },
+                Command::DeviceInsert {
+                    track: 1.into(),
+                    position: 2,
+                    kind,
+                },
+                by_hand(off),
+                Command::DeviceSetParam {
+                    track: 1.into(),
+                    device: 2.into(),
+                    param: set_param,
+                    value: ParamValue::Number(set_value),
+                },
+                Command::TrackSetMix {
+                    track: 1.into(),
+                    param: aoto_core::MixParam::Pan,
+                    value: -0.5,
+                },
+                Command::ClipLaunch {
+                    track: 1.into(),
+                    scene: 1.into(),
+                },
+            ],
+        );
+        let id = hand.project().tracks[0].devices[1].id;
+        let mut drawn = hand.clone();
+        let points = drawn_steps.iter();
+        let points = points.map(|(beat, to)| format!("{beat}:{}:hold", [off, on][*to]));
+        let points: Vec<_> = points.collect();
+        let to = format!("device_param/{id}/{}", param.name());
+        run(&mut drawn, &[set(1, &to, &points.join(" "))]);
+
+        for size in [1, 64, 512] {
+            let mut lined = vec![0.0; 2 * 23_000];
+            let (mut engine, mut drawn) = (Engine::new(SR), drawn.clone());
+            // 最後は、段ではなく、線を消して、つまみの値へ放す。
+            let (now, later) = lined.split_at_mut(2 * 19_200);
+            for part in [now, later] {
+                let plan = plan(&drawn);
+                for block in part.chunks_mut(2 * size) {
+                    engine.render(&plan, block);
+                }
+                let clear = Command::EnvelopeClear {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    target: target(&to),
+                };
+                if drawn.dispatch(&clear).is_err() {
+                    break;
+                }
+            }
+            let (mut engine, mut hand) = (Engine::new(SR), hand.clone());
+            let mut moved = vec![0.0; 2 * 23_000];
+            let mut rest = moved.as_mut_slice();
+            let ends = [12_000, 120, 2_280, 4_800, 3_800];
+            for ((_, to), frames) in steps.into_iter().zip(ends) {
+                run(&mut hand, &[by_hand([off, on][to])]);
+                let plan = plan(&hand);
+                let (now, later) = rest.split_at_mut(2 * frames);
+                for block in now.chunks_mut(2 * size) {
+                    engine.render(&plan, block);
+                }
+                rest = later;
+            }
+            let differs = (lined.iter().zip(&moved)).position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(differs.map(|at| at / 2), None, "{kind:?}, {size}");
+            assert!(moved.iter().any(|x| x.abs() > 0.01), "鳴っていません");
+        }
+    }
 }

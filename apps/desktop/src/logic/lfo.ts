@@ -84,6 +84,15 @@ export const setPart =
     const now = partValue(project, at);
     return now === null || plain(now) === value ? null : setting(at, value);
   };
+/** 値が同じか。アプリの持つ 32-bit の数と、画面で決めた数を、同じ目で見る。 */
+export const samePart = (a: number, b: number): boolean => plain(a) === plain(b);
+/** `from` から動かして `value` で離した。送るときに `from` でなくなっていたら、送らない。 */
+export const turnPart =
+  (at: LfoPart, from: number, value: number): Intent =>
+  (project) => {
+    const now = partValue(project, at);
+    return now !== null && samePart(now, from) ? setPart(at, value)(project) : null;
+  };
 /** 矢印 1 回ぶん動かす: 5 % (細かくなら 1 %)。 */
 export const stepPart =
   (at: LfoPart, direction: Direction, fine: boolean): Intent =>

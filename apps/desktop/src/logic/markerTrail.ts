@@ -39,8 +39,8 @@ export interface MarkerTrail {
    * 前に送った移動のとおりなら、それが通ったあとの姿 (答えは、まだここに伝わっていない)。
    */
   locateSending: (markers: Markers, held: WarpMarker) => number | null;
-  /** 並び `markers` の `index` のマーカーを `next` にする操作を、いま送った。 */
-  send: (markers: Markers, index: number, next: WarpMarker) => Attempt;
+  /** 並び `from` を `to` にする操作を、いま送った。マーカーは、どちらでも `index` にいる。 */
+  send: (from: Markers, to: Markers, index: number) => Attempt;
   /** 送った移動の答えを待っているか。 */
   isWaiting: () => boolean;
 }
@@ -69,10 +69,9 @@ export function createTrail(): MarkerTrail {
   return {
     locate: (markers, held) => indexIn(known, markers) ?? (held && placeOf(markers, held)),
     locateSending: (markers, held) => indexIn(known, markers) ?? indexIn(sent, markers) ?? placeOf(markers, held),
-    send(markers, index, { frame, beat }) {
-      const next = { frame, beat };
-      const trying = { markers: markers.with(index, next), index };
-      remember(markers, index);
+    send(from, to, index) {
+      const trying = { markers: to, index };
+      remember(from, index);
       sent = [...sent, trying];
       const settle = () => {
         sent = sent.filter((one) => one !== trying);
@@ -80,8 +79,8 @@ export function createTrail(): MarkerTrail {
       return {
         passed(now) {
           settle();
-          const own = now[index];
-          if (own !== undefined && sameMarker(own, next)) remember(now, index);
+          const [own, next] = [now[index], to[index]];
+          if (own !== undefined && next !== undefined && sameMarker(own, next)) remember(now, index);
         },
         refused: settle,
       };

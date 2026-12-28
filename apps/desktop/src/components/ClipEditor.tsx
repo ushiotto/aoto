@@ -1,6 +1,6 @@
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { keyArea } from "../logic/keyFocus";
-import { addNote, shownNotes } from "../logic/rollDrag";
+import { addNote } from "../logic/rollDrag";
 import { ClipPlayhead } from "./ClipPlayhead";
 import { NoteGrid } from "./NoteGrid";
 import { RollToolbar, type RollToolbarProps } from "./RollToolbar";
@@ -18,7 +18,6 @@ export function ClipEditor({ busy, view, track, clip, lanes, lowest, onShiftOcta
   // トラックもクリップも ID で指す。並びが変わっても、開いているクリップだけを書き換える。
   const target = { track: track.id, clip: clip.id };
   const noteDrag = useNoteDrag(clip, target, lowest, run);
-  const shown = shownNotes(clip.notes, noteDrag.drag);
   return (
     <section className="roll" tabIndex={-1} aria-busy={busy} {...keyArea("roll")}>
       <RollToolbar
@@ -33,7 +32,6 @@ export function ClipEditor({ busy, view, track, clip, lanes, lowest, onShiftOcta
       />
       <NoteGrid
         clip={clip}
-        shown={shown}
         lowest={lowest}
         noteDrag={noteDrag}
         onAddNote={(cell) => {
@@ -42,7 +40,7 @@ export function ClipEditor({ busy, view, track, clip, lanes, lowest, onShiftOcta
       >
         <ClipPlayhead view={view} track={track} clip={clip} />
       </NoteGrid>
-      <VelocityLane clip={clip} shown={shown} noteDrag={noteDrag} />
+      <VelocityLane clip={clip} noteDrag={noteDrag} />
     </section>
   );
 }

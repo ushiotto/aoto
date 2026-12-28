@@ -1,11 +1,12 @@
 import type { RefObject } from "react";
-import type { Action, Intent } from "../logic/action";
-import { sameMarker } from "../logic/markerTrail";
-import { followed, removeMarker, setBeat, typedBeat } from "../logic/warpCommands";
+import type { Action } from "../logic/action";
+import { grabMarker } from "../logic/markerDrag";
+import { removeMarker, setBeat, typedBeat } from "../logic/warpCommands";
 import {
   adding,
   awaited,
   chosenMarker,
+  followedTo,
   freeFrame,
   liveMarker,
   neighbourMarker,
@@ -18,10 +19,12 @@ import {
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
 import { useLanding } from "./useLanding";
-import { stripOf, useMarkerDrag, type MarkerGrip } from "./useMarkerDrag";
-import type { Pointer } from "./usePointerHold";
+import { boxOf, type Pointer } from "./useLineDrag";
+import { useMarkerDrag } from "./useMarkerDrag";
 
-export interface MarkerHand extends Pick<MarkerGrip, "drag" | "handlers"> {
+export interface MarkerHand extends Pick<ReturnType<typeof useMarkerDrag>, "drag" | "handlers"> {
+  /** 帯に描くもの。離したマーカーは、答えが来るまで、離したところにある。 */
+  row: MarkerRow | null;
   /** 帯に付ける: 打ち終えたら、フォーカスを帯に戻す。 */
   root: RefObject<HTMLDivElement | null>;
   /** 選んでいるマーカーと、その番号 (0 始まり)。 */
@@ -38,28 +41,25 @@ export interface MarkerHand extends Pick<MarkerGrip, "drag" | "handlers"> {
   target: ReturnType<typeof useKeyTarget>;
 }
 
-/** 帯の、選んでいるマーカーと、拍の打ちかけ。そのマーカーが消えた・替わった、クリップか音が替わったら、そこで捨てる。 */
+/**
+ * 帯の、選んでいるマーカーと、拍の打ちかけ。そのマーカーが消えた・替わった、クリップか音が替わったら、そこで捨てる。
+ *
+ * どれが選んだマーカーかは、アプリの並び `row` で決める。描くのも押すのも、答えを待つドラッグを重ねた `shown`: マーカーは隣を越えないので、
+ * 番号は、どちらでも同じ。
+ */
 export function useMarkers(row: MarkerRow | null, run: (action: Action) => void): MarkerHand {
   const { root, land } = useLanding<HTMLDivElement, null>((strip) => strip);
   const [choice, setChoice] = useBound<MarkerChoice>((held) => liveMarker(held, row));
   const [typed, setTyped] = useBound<MarkerChoice>((held) => liveMarker(held, row));
   const [dropped, setDropped] = useBound<number>((clip) => (clip === row?.at.clip ? clip : null));
-  const picked = pickedMarker(choice, row);
-
-  /** 離したドラッグを送る。これだけで Undo の 1 段。 */
-  const move = (alone: Intent) => {
-    if (row === null || choice === null) return;
-    const ends = followed({ at: row.at, trail: choice.trail });
-    run({
-      alone,
-      ...ends,
-      refused: (sent) => {
-        ends.refused?.(sent);
-        if (!sent) setDropped(row.at.clip);
-      },
-    });
+  const { drag, grab, handlers, shown, drawn, follow } = useMarkerDrag(row, choice?.trail, run, ({ at }) => {
+    setDropped(at.clip);
+  });
+  const picked = pickedMarker(choice, row, shown?.markers);
+  const choose = (next: MarkerChoice | null) => {
+    if (next !== null && next !== choice) follow(followedTo(next, row));
+    setChoice(next);
   };
-  const { drag, grab, handlers } = useMarkerDrag(row, move);
   const seen = drag === null ? seenMarker(choice, row) : null;
   /** 足して、通ったら、それを選ぶ。 */
   const addAt = (frame: number) => {
@@ -86,26 +86,30 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
   const pick = (step: 1 | -1) => () => {
     if (drag !== null) return;
     setDropped(null);
-    setChoice(neighbourMarker(choice, row, step));
+    choose(neighbourMarker(choice, row, step));
   };
-  const free = row && freeFrame(row, picked?.index ?? null);
+  const free = shown && freeFrame(shown, picked?.index ?? null);
   return {
+    row: drawn,
     root,
     picked,
     drag,
     handlers,
     press: (e) => {
-      if (row === null || drag !== null || e.button !== 0) return;
+      if (row === null || shown === null || drag !== null || e.button !== 0) return;
       setDropped(null);
-      const hit = pressStrip(row, e.clientX, stripOf(e), e.metaKey);
+      const hit = pressStrip(shown, e.clientX, boxOf(e), e.metaKey);
       if (hit === null) return;
       if ("frame" in hit) {
         addAt(hit.frame);
         return;
       }
       // 選び直しても、前に送った移動の答えを待っているかもしれない: 同じマーカーなら、そのまま。
-      if (picked === null || !sameMarker(picked.marker, hit.marker)) setChoice(chosenMarker(row.at, hit.marker));
-      grab(e, hit.marker);
+      const next = grabMarker(shown, hit.marker, e.clientX);
+      const own = next && row.markers[next.index];
+      if (!next || !own) return;
+      if (picked?.index !== next.index) choose(chosenMarker(row.at, own));
+      grab(e, next);
     },
     add:
       free === null
@@ -118,8 +122,7 @@ export function useMarkers(row: MarkerRow | null, run: (action: Action) => void)
     },
     dropped: dropped !== null,
     typing: {
-      open:
-        typed !== null && picked !== null && sameMarker(picked.marker, { frame: typed.frame, beat: typed.beat ?? 0 }),
+      open: typed !== null && picked !== null && pickedMarker(typed, row)?.index === picked.index,
       begin,
       leave,
       cancel,

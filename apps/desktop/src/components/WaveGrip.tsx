@@ -1,8 +1,9 @@
 import { useFollowed } from "../hooks/useFollowed";
 import type { Turning } from "../hooks/useTurn";
+import { insideOf } from "../hooks/useWaveWindow";
 import { keyParams } from "../logic/keyFocus";
 import { spokenNow, spokenRange } from "../logic/paramValue";
-import { handleReading, percent, type WaveHandle } from "../logic/waveform";
+import { gripLeft, handleReading, type WaveHandle } from "../logic/waveform";
 import { edgedShare, isSeen, partSeen, type WaveWindow } from "../logic/waveWindow";
 
 interface GripProps {
@@ -31,7 +32,7 @@ export function WaveGrip({ handle, text, turning, label, seen, reveal }: GripPro
     <div
       {...followed}
       className={`wave-handle ${kind}${held ? " dragging" : ""}${away ? " away" : ""}`}
-      style={{ left: percent(edgedShare(seen, frame)) }}
+      style={{ left: gripLeft(edgedShare(seen, frame)) }}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は、波形の上にいくつも重ねて置けない
       role="slider"
       tabIndex={0}
@@ -42,12 +43,11 @@ export function WaveGrip({ handle, text, turning, label, seen, reveal }: GripPro
       aria-valuetext={text}
       title={`${handle.name}: ${text} — 左右にドラッグ (⇧ で細かく)、矢印でも動く`}
       onPointerDown={(e) => {
-        const box = e.currentTarget.parentElement?.getBoundingClientRect();
-        if (box === undefined) return;
+        const plot = e.currentTarget.parentElement;
+        if (plot === null) return;
+        const { width } = insideOf(plot);
         const from = e.clientX;
-        turning.begin(e, [param], (pointer) =>
-          handleReading(handle, (pointer.clientX - from) * partSeen(seen), box.width),
-        );
+        turning.begin(e, [param], (pointer) => handleReading(handle, (pointer.clientX - from) * partSeen(seen), width));
       }}
       {...turning.handlers}
       {...keyParams(param)}
