@@ -6,17 +6,21 @@ import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarn
 import { tick } from "./closeHarness";
 import { chordDevice, eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
-import { applyRack, isRackCommand } from "./rackRole";
+import { applyRack, isRackCommand, placedIn } from "./rackRole";
 
 /** 音源、歪み、クラッシャー、フィルター、音量、EQ (1006)、サチュレーター (1007)。 */
 export const CHAIN: readonly Device[] = [...track().devices, eqDevice(), saturatorDevice()];
 
-const withDevices = (current: Project, id: number, change: (devices: Device[]) => Device[]): Project => ({
+type Change = (devices: Device[]) => Device[];
+type Placed = (racks: readonly Rack[], devices: readonly Device[]) => Rack[];
+/** 足すエフェクトの ID。 */
+export const ADDED = 2000;
+const withDevices = (current: Project, id: number, change: Change, placed: Placed): Project => ({
   ...current,
   tracks: current.tracks.map((one) => {
     if (one.id !== id) return one;
     const devices = change(one.devices);
-    return { ...one, devices, ...(one.racks && { racks: racksAfter(one.racks, devices) }) };
+    return { ...one, devices, ...(one.racks && { racks: racksAfter(placed(one.racks, devices), devices) }) };
   }),
 });
 /** 並べ替え・消したあとの表: デバイスはチェーンの順で、最後の 1 つが消えたラックは消える。 */
@@ -76,13 +80,17 @@ function apply(current: Project, command: Command): Project {
         return devices.toSpliced(
           command.position - 1,
           0,
-          command.kind === "chord" ? chordDevice({ id: 2001 }) : saturatorDevice({ id: 2000 }),
+          command.kind === "chord" ? chordDevice({ id: 2001 }) : saturatorDevice({ id: ADDED }),
         );
       default:
         return devices;
     }
   };
-  return command.track === "master" ? withMaster(current, change) : withDevices(current, idOf(command.track), change);
+  const into = command.type === "device_move" || command.type === "device_insert" ? command.chain : undefined;
+  const placed: Placed = (racks, devices) => placedIn(racks, devices, at === -1 ? ADDED : at, into);
+  return command.track === "master"
+    ? withMaster(current, change)
+    : withDevices(current, idOf(command.track), change, placed);
 }
 
 /** 依頼が運ぶ Command。 */

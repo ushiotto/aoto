@@ -4,6 +4,7 @@ import { shiftDevice } from "./devices";
 import type { Context } from "./keyPress";
 import { holding } from "./held";
 import { resetKnobs, stepKnob } from "./knobAction";
+import { crossDevice } from "./rackMoves";
 import type { Direction } from "./trackCommands";
 
 /** つまみのキーが送る Command: デバイスの値、センドの量、ラックのチェーンの音量、オーディオクリップの値。 */
@@ -43,4 +44,9 @@ export function resetFocused({ state, focus }: Context): readonly Action[] {
 /** ⌘↑ / ⌘↓: フォーカスのあるデバイスを、1 つ前・1 つうしろへ動かす。 */
 export function nudgeDevice({ focus, key }: Context): readonly Action[] {
   return typeof focus.owner === "number" ? [shiftDevice(focus.owner, key === "ArrowUp" ? -1 : 1)] : [];
+}
+
+/** ⇧⌘↑ / ⇧⌘↓: フォーカスのあるデバイスに、ラックの境を 1 つ越えさせる。 */
+export function crossBorder({ focus, key }: Context): readonly Action[] {
+  return typeof focus.owner === "number" ? [crossDevice(focus.owner, key === "ArrowUp" ? -1 : 1)] : [];
 }

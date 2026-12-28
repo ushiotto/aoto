@@ -52,7 +52,7 @@ export function DeviceHead(props: Props) {
           operation="device_move"
           className="device-grip"
           aria-label={`${prefix} を並べ替える`}
-          title="ドラッグで並べ替える (デバイスの中で ⌘↑ / ⌘↓ でも動く)"
+          title="ドラッグで並べ替える (デバイスの中で ⌘↑ / ⌘↓ でも動く。ラックへの出し入れは ⇧⌘↑ / ⇧⌘↓)"
           onPointerDown={(e) => {
             dragging.begin(e, device);
           }}

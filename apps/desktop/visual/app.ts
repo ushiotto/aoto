@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { DocumentScript, NoteAct, Place, Script, Stage } from "./stage";
+import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -101,14 +101,18 @@ export async function showMarker(page: Page, marker: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
+/** `at` を掴み、離さずに `by` だけ動かす (px)。 */
+async function grabAndMove(page: Page, [x, y]: readonly [number, number], by: { x: number; y: number }) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+}
+
 /** 選んだワープのマーカーを掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
 export async function dragMarker(page: Page, px: number) {
   const box = await page.locator(".marker.chosen").boundingBox();
   if (box === null) throw new Error("選んだマーカーがありません");
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + px, y);
+  await grabAndMove(page, [box.x + box.width / 2, box.y + box.height / 2], { x: px, y: 0 });
   await expect(page.locator(".marker-strip.dragging")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }
@@ -117,10 +121,7 @@ export async function dragMarker(page: Page, px: number) {
 export async function pullLoop(page: Page, { from, to }: { from: number; to: number }) {
   const box = await page.locator(".song-ruler").boundingBox();
   if (box === null) throw new Error("曲の目盛りがありません");
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width * from, y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * to, y, { steps: 2 });
+  await grabAndMove(page, [box.x + box.width * from, box.y + box.height / 2], { x: box.width * (to - from), y: 0 });
   await expect(page.locator(".song-ruler.pulling")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }
@@ -154,7 +155,7 @@ export async function openRouting(page: Page, track: string) {
 }
 
 /** `track` のデバイスチェーンの欄を開き、`device` のつまみを出す (`folded` なら、ラックのチェーンを、すべてたたむ。`press` は、そのあと押すボタン)。何も送らない。 */
-export async function openChain(page: Page, chain: { track: string; device: string; folded?: true; press?: string }) {
+export async function openChain(page: Page, chain: { track: string; device: string } & Arranged) {
   await takeReceived(page);
   await page.getByRole("button", { name: `${chain.track} のデバイスチェーン`, exact: true }).click();
   const panel = page.getByRole("region", { name: "デバイスチェーン" });
@@ -175,10 +176,7 @@ export async function openChain(page: Page, chain: { track: string; device: stri
 async function pullNote(page: Page, by: { x: number; y: number }): Promise<void> {
   const note = await page.locator(".note").first().boundingBox();
   if (note === null) throw new Error("ノートが画面に出ていません");
-  const [x, y] = [note.x + 3, note.y + note.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+  await grabAndMove(page, [note.x + 3, note.y + note.height / 2], by);
 }
 
 export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, higher }: NoteAct): Promise<void> {
@@ -213,12 +211,26 @@ export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, h
     await first.scrollIntoViewIfNeeded();
     const bar = await first.boundingBox();
     if (bar === null) throw new Error("強さの棒が画面に出ていません");
-    const [x, y] = [bar.x + 2, bar.y + 1];
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x, y - louder, { steps: 2 });
+    await grabAndMove(page, [bar.x + 2, bar.y + 1], { x: 0, y: -louder });
     await expect(page.locator(".velocity.dragging").nth(1)).toBeVisible();
   }
   if (higher) await page.getByRole("button", { name: "表示を 1 オクターブ上げる" }).click();
+  expect(await takeReceived(page)).toEqual([]);
+}
+
+/** 撮る前の、ポインターの置き場所: マーカーかデバイスを掴んだままにするか、何の上にもない隅。 */
+export async function holdStill(page: Page, marker?: Parameters<typeof dragMarker>[1], held?: HeldDevice) {
+  if (marker !== undefined) await dragMarker(page, marker);
+  else if (held === undefined) await page.mouse.move(0, 0);
+  else await holdDevice(page, held);
+}
+
+async function holdDevice(page: Page, held: HeldDevice) {
+  const panel = page.locator("section.chain");
+  await takeReceived(page);
+  await panel.getByRole("button", { name: `${held.device} を並べ替える`, exact: true }).hover();
+  await page.mouse.down();
+  await panel.getByRole("button", { name: held.over, exact: true }).hover({ force: true });
+  await expect(panel.locator(".device.dragging")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }

@@ -287,7 +287,7 @@ button[aria-disabled="true"] {
 }
 
 .chain-list.drop-last > :last-child,
-.rack-devices.drop-last > :last-child {
+.drop-into > .rack-devices > :last-child {
   border-bottom: 4px solid var(--accent);
 }
 
@@ -327,6 +327,12 @@ button[aria-disabled="true"] {
 /* 右の線は、ラックの枠と重なる。 */
 .rack-devices .device {
   border-right: 0;
+}
+
+.rack-head.refusing {
+  padding-right: 8px;
+  color: var(--ink);
+  background: var(--warn);
 }
 
 .rack-head button {
@@ -370,6 +376,11 @@ button[aria-disabled="true"] {
   gap: 8px;
   padding: 0 8px;
   background: var(--panel2);
+}
+
+/* 離すと、このチェーンのいちばんうしろに入る。たたんであっても、行で分かる。 */
+.drop-into .rack-chain {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .rack-chain .rack-name {
@@ -434,6 +445,20 @@ button[aria-disabled="true"] {
 .chain-tools > :first-child {
   flex: 1;
   min-width: 0;
+}
+
+/* 開くと一覧が出る「＋」。隣のボタンと同じ見た目にする。 */
+.effect-add {
+  width: 28px;
+  height: 24px;
+  flex: none;
+  padding: 0 7px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
 }
 
 .chain-tools > button {

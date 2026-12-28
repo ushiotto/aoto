@@ -5,7 +5,8 @@ import { requestToCli, toCli } from "../src/logic/cli";
 import {
   actOnNotes,
   DOCUMENT,
-  dragMarker,
+  holdStill,
+  pullLoop,
   open,
   showLane,
   showMarker,
@@ -13,7 +14,6 @@ import {
   grippable,
   openChain,
   openRouting,
-  pullLoop,
 } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
@@ -176,8 +176,7 @@ for (const shot of SHOTS) {
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
     else if (shot.pulls) await pullLoop(page, shot.pulls);
-    else if (shot.drags === undefined) await page.mouse.move(0, 0);
-    else await dragMarker(page, shot.drags);
+    else await holdStill(page, shot.drags, shot.chain?.holds);
 
     const image = `${shot.name}.png`;
     await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });

@@ -27,6 +27,26 @@ export const RACK_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 EQ", press: "Kick ラック 2 を消す" },
   },
   {
+    name: "chain-rack-dropping",
+    shows: "ラックの外の EQ を、たたんであるチェーンの上まで運んでいる。離すと、そのいちばんうしろに入る",
+    script: "chain_racks",
+    chain: {
+      track: "Kick",
+      device: "3 Drive",
+      holds: { device: "Kick 2 EQ", over: "Kick ラック 1 チェーン 4 (名前なし)" },
+    },
+  },
+  {
+    name: "chain-rack-refusing",
+    shows: "鍵のあるコンプレッサーを掴んでいる。ラックの見出しが、入れられないわけを言う",
+    script: "chain_racks_refusing",
+    chain: {
+      track: "Kick",
+      device: "1 Source",
+      holds: { device: "Kick 8 Compressor", over: "Kick ラック 1 チェーン 4 (名前なし)" },
+    },
+  },
+  {
     name: "chain-racks-master",
     shows: "マスターの、並列のコンプレッサーのラック。うしろにリミッター",
     script: "chain_racks_master",
