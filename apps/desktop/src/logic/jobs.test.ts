@@ -1,8 +1,8 @@
 // 仕事の結果を待つところと、下の帯に出す文。
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
-import type { Job, JobEnd, Refusal, Request } from "../types";
-import { ASK_MS, cancelJobRequest, createJobs, jobText, MAX_EARLY } from "./jobs";
+import type { Job, Refusal, Request } from "../types";
+import { ASK_MS, cancelJobRequest, createJobs, jobText, MAX_EARLY, type HeardEnd } from "./jobs";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
 
@@ -18,7 +18,7 @@ const job = (change: Partial<Job> = {}): Job => ({
 });
 const delivered = (outcome: Outcome): Delivery => ({ sent: true, request: SAVE, outcome, dropped: 0 });
 const started = delivered({ ok: true, view: view({ started: JOB, job: job() }) });
-const ended = (change: Partial<JobEnd>): JobEnd => ({ id: JOB, request: SAVE, ...change });
+const ended = (change: Partial<HeardEnd>): HeardEnd => ({ id: JOB, request: SAVE, ...change });
 
 /** 時計を手で進めるアプリ役。 */
 function bench() {

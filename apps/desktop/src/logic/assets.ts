@@ -5,6 +5,7 @@ import { isNoteClip } from "./clips";
 import type { Aim } from "./premise";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 import { formatText } from "./sampler";
+import { lacksSongs } from "./songContent";
 import type { SlotIds } from "./slots";
 
 /** 音声ファイルの操作のうち、押したときに決まっているところ。 */
@@ -86,12 +87,12 @@ export function assetRows(view: View, checked: Checked | null): AssetRow[] {
     const users = tracks.filter(
       (track) =>
         track.devices.some((device) => device.kind === "instrument" && device.sample === asset.id) ||
-        [...track.clips, ...(track.song ?? []).map(({ clip }) => clip)].some(
+        [...track.clips, ...(track.song?.placements ?? []).map(({ clip }) => clip)].some(
           (clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset.id,
         ),
     );
-    const used =
-      users.length === 0 ? "どのサンプラーもクリップも使っていない" : users.map(({ name }) => name).join("、");
+    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーもクリップも使っていない";
+    const used = users.length === 0 ? unused : users.map(({ name }) => name).join("、");
     return {
       asset,
       detail: `${formatText(asset.source)} · ${used}`,

@@ -10,7 +10,7 @@ import type {
   InputDevice,
 } from "../types";
 import type { OutsideRequest } from "./request";
-import { refusalText, type Outcome } from "./refusal";
+import { refusalText, type SentOutcome } from "./refusal";
 
 /** 出力デバイスの一覧を読む。CLI の `aoto --live audio-devices`。 */
 export const AUDIO_DEVICES: OutsideRequest = { op: "audio_devices" };
@@ -88,7 +88,7 @@ export function seeListing(seen: AudioSeen, listing: Listing): AudioSeen {
 }
 
 /** `ticket` 番めの読み (`audio_devices`) への答えを、その結果にする。一覧の付いていない答えは、読めなかったものとする。 */
-export function listingOf(ticket: number, outcome: Outcome): Listing {
+export function listingOf(ticket: number, outcome: SentOutcome): Listing {
   if (!outcome.ok) return { ticket, error: refusalText(outcome.refusal) };
   const { devices, inputs = [] } = outcome.view.audio ?? {};
   return devices === undefined ? { ticket, error: "the answer has no device list" } : { ticket, devices, inputs };

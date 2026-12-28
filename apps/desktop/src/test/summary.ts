@@ -5,12 +5,25 @@
 // プロジェクトを作り、どれが開いているかだけを選べる。
 import { isNoteClip } from "../logic/clips";
 import { soundsIn } from "../logic/lanePoints";
-import type { Outcome } from "../logic/refusal";
-import type { Clip, ClipId, ClipSummary, Project, Track, View, WholeProject } from "../types";
+import type { Outcome, SentOutcome } from "../logic/refusal";
+import type {
+  Clip,
+  ClipId,
+  ClipSummary,
+  PlacedClipSummary,
+  Placement,
+  PlacementSummary,
+  Project,
+  SentView,
+  Track,
+  TrackId,
+  View,
+  WholeProject,
+} from "../types";
 
 const CONTENT: unique symbol = Symbol("content");
-type Kept = ClipSummary & { [CONTENT]: Clip };
-const isKept = (clip: Clip | ClipSummary): clip is Kept => CONTENT in clip;
+type Kept<Summary> = Summary & { [CONTENT]: Clip };
+const isKept = <Summary extends object>(clip: Summary): clip is Kept<Summary> => CONTENT in clip;
 const isSummary = (clip: Clip | ClipSummary): clip is ClipSummary =>
   "notes" in clip ? typeof clip.notes === "number" : !("gain_db" in clip.audio);
 
@@ -26,7 +39,7 @@ export function summaryOf(clip: Clip | ClipSummary): ClipSummary {
     launch,
     ...(lines && lines.length > 0 && { envelopes: lines }),
   };
-  const kept: Kept = isNoteClip(clip)
+  const kept: Kept<ClipSummary> = isNoteClip(clip)
     ? { ...common, notes: clip.notes.length, [CONTENT]: clip }
     : { ...common, audio: { asset: clip.audio.asset, region: clip.audio.region }, [CONTENT]: clip };
   return kept;
@@ -37,11 +50,13 @@ export type Clips = readonly (Clip | ClipSummary | null)[];
 export const summariesOf = (clips: Clips) => clips.map((clip) => clip && summaryOf(clip));
 
 /** 要約 `clip` の、もとの中身 (アプリだけが持っている)。 */
-export const wholeOf = (clip: ClipSummary | null | undefined): Clip | null =>
+export const wholeOf = (clip: ClipSummary | PlacedClipSummary | null | undefined): Clip | null =>
   clip && isKept(clip) ? clip[CONTENT] : null;
 const wholesIn = ({ tracks }: Project): Clip[] =>
-  tracks.flatMap(({ clips, song = [] }) =>
-    [...clips, ...song.map(({ clip }) => clip)].map((clip) => wholeOf(clip)).filter((clip) => clip !== null),
+  tracks.flatMap(({ clips, song }) =>
+    [...clips.map((clip) => wholeOf(clip)), ...(song?.placements ?? []).map(({ clip }) => wholeOf(clip))].filter(
+      (clip) => clip !== null,
+    ),
   );
 export const contentIn = (project: Project, id: ClipId): Clip | undefined =>
   wholesIn(project).find((clip) => clip.id === id);
@@ -68,10 +83,11 @@ function swungIn(track: Pick<Track, "lfos">, clip: ClipSummary | null): ClipSumm
   return { ...clip, envelopes };
 }
 
-/** 曲の配置のクリップの要約。 */
-function placedIn(track: Pick<Track, "lfos">, clip: Clip | ClipSummary): ClipSummary {
-  const summary = summaryOf(clip);
-  return swungIn(track, summary) ?? summary;
+/** 曲の配置の要約。クリップは、起動の設定と線を除いたもの。もう要約なら、そのまま。 */
+function placedOf(own: Placement | PlacementSummary): PlacementSummary {
+  if ("changed_at" in own.clip) return { ...own, clip: own.clip };
+  const { launch: _, envelopes: _lines, ...clip } = summaryOf(own.clip);
+  return { start: own.start, end: own.end, offset: own.offset, clip };
 }
 
 /** プロジェクトの全体を、画面に渡す形にする。開いているのは、書かなければ、はじめのクリップ。 */
@@ -80,7 +96,10 @@ export function summarize(whole: WholeProject | Project, open?: ClipId | null): 
     ...track,
     clips: summariesOf(track.clips).map((clip) => swungIn(track, clip)),
     ...(song && {
-      song: song.map(({ start, end, offset, clip }) => ({ start, end, offset, clip: placedIn(track, clip) })),
+      song: {
+        at: Array.isArray(song) ? 0 : song.at,
+        placements: (Array.isArray(song) ? song : (song.placements ?? [])).map((own) => placedOf(own)),
+      },
     }),
   }));
   const { open: _, ...rest } = { open: undefined, ...whole };
@@ -112,7 +131,7 @@ export function createOpened() {
     const before = seen?.document === view.document ? seen.clips : null;
     if (before === null) given = null;
     const clips = new Map<ClipId, { text: string; changed_at: number }>();
-    const mark = (clip: ClipSummary): ClipSummary => {
+    const mark = <Summary extends ClipSummary | PlacedClipSummary>(clip: Summary): Summary => {
       const text = JSON.stringify(wholeOf(clip) ?? { ...clip, changed_at: 0 });
       const old = before?.get(clip.id);
       const changed_at = old?.text === text ? old.changed_at : view.revision;
@@ -122,7 +141,12 @@ export function createOpened() {
     const tracks = view.project.tracks.map((track) => ({
       ...track,
       clips: track.clips.map((clip) => clip && mark(clip)),
-      ...(track.song && { song: track.song.map((own) => ({ ...own, clip: mark(own.clip) })) }),
+      ...(track.song && {
+        song: {
+          ...track.song,
+          placements: track.song.placements?.map((own) => ({ ...own, clip: mark(own.clip) })) ?? null,
+        },
+      }),
     }));
     seen = { document: view.document, clips };
     return { ...view, project: { ...view.project, tracks } };
@@ -146,5 +170,35 @@ export function createOpened() {
       given = { id, changed_at };
       return { ok: true, view: windowed(shown, id) };
     },
+  };
+}
+
+/**
+ * アプリ役が、画面に渡した曲の並びの覚え (Rust の `aoto_ipc::Opened` と同じ決まり): 並びは、変わったときと、いまの状態を読んだ答え
+ * (`all`) にだけ付く。
+ */
+export function createSentSongs() {
+  let given = new Map<TrackId, { at: number; text: string }>();
+  let of = "";
+  const send = (view: View, all = false): SentView => {
+    const before = of === view.document ? given : new Map<TrackId, { at: number; text: string }>();
+    given = new Map();
+    of = view.document;
+    const tracks = view.project.tracks.map(({ song, ...track }) => {
+      if (song === undefined) return track;
+      const text = JSON.stringify(song.placements);
+      const old = before.get(track.id);
+      const same = old?.text === text;
+      const at = same ? old.at : Math.max(view.revision, (old?.at ?? -1) + 1);
+      given.set(track.id, { at, text });
+      const { placements } = song;
+      return { ...track, song: placements !== null && (all || !same) ? { at, placements } : { at } };
+    });
+    return { ...view, project: { ...view.project, tracks } };
+  };
+  return {
+    send,
+    answer: (outcome: Outcome, all = false): SentOutcome =>
+      outcome.ok ? { ok: true, view: send(outcome.view, all) } : outcome,
   };
 }

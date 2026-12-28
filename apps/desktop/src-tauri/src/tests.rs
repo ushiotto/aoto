@@ -187,6 +187,31 @@ fn the_window_is_given_the_content_of_the_clip_it_has_open_when_it_changed() {
     assert!(new["project"].get("open").is_none());
 }
 
+/// CLI の答えに曲が入っていても、画面に渡したことにはならない。画面が読み直せば、いつもすべてが付く。
+#[test]
+fn the_window_is_given_a_song_once_and_the_command_line_does_not_count() {
+    let (state, _output) = state();
+    let sent = |view: serde_json::Value| view["project"]["tracks"][0]["song"].clone();
+    let told = |request: &Request| {
+        sent(serde_json::to_value(give(&state, request).expect("told")).expect("json"))
+    };
+    let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
+    let add = dispatch(Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: aoto_core::SongPosition::Beats(0.0),
+        length: None,
+    });
+    let (_reply, view) = super::reply_to_cli(&state, &add, |_| {});
+    assert!(view.is_some());
+    let (_reply, _view) = super::reply_to_cli(&state, &Request::Show, |_| {});
+    let first = told(&tempo);
+    assert_eq!(first["placements"].as_array().map(Vec::len), Some(1));
+    let next = told(&tempo);
+    assert_eq!(next, serde_json::json!({ "at": first["at"] }));
+    assert_eq!(told(&Request::Show), first);
+}
+
 /// 遅れて画面へ向かう知らせがあっても、同じ状態から作ったものは、どれも同じ番号を付ける。
 #[test]
 fn a_notice_that_is_late_does_not_turn_the_numbers_back() {
@@ -788,7 +813,7 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
         .filter_map(|rest| rest.split('"').nth(1))
         .collect();
     assert_eq!(invoked, ["execute", "execute"], "{FIX}");
-    for answer in ["View", "ReadAnswer"] {
+    for answer in ["SentView", "ReadAnswer"] {
         assert!(
             api.contains(&format!(r#"invoke<{answer}>("execute", {{ request }})"#)),
             "{FIX}"
