@@ -1,7 +1,7 @@
 // 配置の決まりを、描かれた結果 (computed style と要素の位置) で確かめる。画像の比較ではない。
 // どの状態・どの窓の大きさでも成り立つこと:
 //   1. ページそのものはスクロールしない (あふれた分を持つのは、中のスクロールする領域)。
-//   2. 中身が箱からあふれるのは、スクロールする領域か、… で省略する文字 (全文が title にある) だけ。
+//   2. 中身が箱からあふれるのは、スクロールする領域か、… で省略する文字 (全文が title にあり、名前なら、はじめの 1 文字は読める) だけ。
 //   3. 操作できる部品は、スクロールすれば全体が見える (overflow: hidden で切れない、固定された見出しの下に残らない)。
 //      ダイアログが出ているあいだは、ダイアログの部品だけが操作できる (うしろは inert)。
 //   4. 操作できる部品どうしが重ならない。
@@ -15,6 +15,7 @@ export const LAYOUT_MESSAGE = [
   "  ページがスクロールする: あふれる中身は、スクロールする領域 (.session、.roll) の中に置く。flex の子には `min-width: 0` を書かないと、中身の幅まで広がる。",
   "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` (続いた空白を見せるなら `pre`) を書き、全文を title に入れる。",
   "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",
+  "  消えている: 同じ行のほかの部品に、幅を残させる (段を分ける、文を短くする)。",
   "  見えない・切れている: 部品を `overflow: hidden` の箱からはみ出させない。固定 (position: sticky) した部品の下をくぐる部品には、",
   "    固定した部品の大きさの `scroll-margin` を付ける (:root の --head-h、--strip-h、--strip-folded-h、--scene-w)。",
   "  スクロールが動く: スクロールする領域に `scroll-padding` を書かない (固定した部品にフォーカスが移っただけで領域が動く)。くぐる側に `scroll-margin` を付ける。",
@@ -69,6 +70,9 @@ function boxProblems(slack: number): string[] {
       if (!ellipsis) problems.add(`あふれている: ${dom.who(element)} の中身が横に ${overX}px はみ出している`);
       else if (!full.includes(element.textContent.trim()))
         problems.add(`あふれている: ${dom.who(element)} は … で省略されているのに、全文が title に無い`);
+      // 補足 (.dim) と CLI の行 (.line) は、狭い窓では、名前と部品に場所を譲る。
+      else if (element.clientWidth < 16 && !element.matches(".dim, .line"))
+        problems.add(`消えている: ${dom.who(element)} は、省略されて 1 文字も読めない (幅 ${element.clientWidth}px)`);
     }
     if (overY > slack && !dom.scrolls(style.overflowY))
       problems.add(

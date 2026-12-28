@@ -19,6 +19,7 @@ export interface Session
       | "grasp"
       | "roll"
       | "showChain"
+      | "showSong"
       | "runFile"
       | "chooseClose"
       | "chooseConflict"
@@ -75,6 +76,7 @@ export function useSession(): Session {
     lift: session.lift,
     showPreferences: sound.show,
     showShortcuts,
+    showSong: session.showSong,
   });
   const cancelJob = useCallback(
     (job: JobId) => {

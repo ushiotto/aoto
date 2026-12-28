@@ -1,11 +1,13 @@
-// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のもの。
+// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のものと、曲の画面。
 import { act, fireEvent } from "@testing-library/react";
 import { external } from "./appHarness";
 import { recordingBecomes } from "./recordingHarness";
 import { kept, monitored, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
 import { button, dialog, press, shown } from "./screenSteps";
+import { SONG_SCREENS } from "./songScreens";
 
 export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...SONG_SCREENS,
   "the input for recording": async () => {
     await press("音声の設定");
     await press("Input");
