@@ -1,10 +1,10 @@
 // 画面からの依頼を、1 つずつ順に送る列。React にも Tauri にも時計にも依存しない (送り方と待ち方は引数で受け取る)。
 import type { Request, View } from "../types";
+import { createChains, type Chain } from "./chains";
 import { attempt, filled, type Courier } from "./courier";
 import { reloadsAfter, type Outcome } from "./refusal";
 import type { AsideRequest } from "./request";
 import { contentIn, lacks, withContent, type Content } from "./clipContent";
-import { isNewer } from "./viewOrder";
 
 /**
  * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
@@ -107,11 +107,6 @@ export function dependents<T extends { touches: readonly string[] }>(
   });
 }
 
-/** 続けて出した自分の依頼のつながり。`base` は、その最後の依頼が通ったあとの表示 (まだ無ければ、始めたときの表示)。 */
-interface Chain {
-  base: View;
-}
-
 /**
  * 列で待つ依頼。`chain` が null なら、文書の外の依頼 ({@link Outbox.aside}): どのつながりにも入らない。
  */
@@ -193,7 +188,8 @@ function doomedBy(queue: readonly Entry[], { chain: own, what }: Entry, outcome:
  *   前の依頼が通らなかったら、何も変わっていないので、同じ表示のまま続ける。
  * - 押したときの表示が、つながりの知っているどの表示よりも新しければ (CLI の変更が先に描かれた、読み直した)、
  *   そこから新しいつながりを始める: 見て押したものを、そのまま前提にする。あとから届いた表示の revision を、
- *   それより前に押した操作に付け替えることはしない。
+ *   それより前に押した操作に付け替えることはしない。ただし、新しく見えたのが、自分の依頼の結果だけだったと、その答えで分かったら
+ *   (src/logic/chains.ts の `sawOwnOnly`)、もとのつながりの続きに戻す: あいだで待っていた自分の操作が revision を進めても、断られない。
  * - 前提が違って断られた (`stale`)・実行されたか分からないなど、読み直しになったら、そのとき待っていた依頼は、
  *   どれも送らない (見ていた状態が違っていた。新規・開く・保存も同じ)。数は、断られた依頼の {@link Delivery} に入る。
  *   自分の依頼で文書が替わったときも、前の文書を見て押した続きは送らず、数に入れる。
@@ -207,7 +203,7 @@ export function createOutbox(courier: Courier): Outbox {
   let running = false;
   /** 送って、答えを待っている依頼。 */
   let unanswered: Entry | null = null;
-  let chain: Chain | null = null;
+  const chains = createChains();
   /** 最後に通った、文書の外の依頼 ({@link Outbox.aside}) の答え。 */
   let answered: View | null = null;
   /** 列が空になるのを待っている人たち ({@link Outbox.idle})。 */
@@ -256,7 +252,7 @@ export function createOutbox(courier: Courier): Outbox {
       // つながりの前提を進めるのは、文書の依頼の答えだけ。
       if (outcome.ok) {
         if (own === null) answered = outcome.view;
-        else own.base = outcome.view;
+        else chains.advance(own, request, outcome.view, queue);
       }
       const delivery: Delivery = { sent: true, request, outcome, dropped: dropAfter(entry, outcome) };
       count(entry, delivery);
@@ -272,19 +268,18 @@ export function createOutbox(courier: Courier): Outbox {
     build: (base: View) => Built,
     { fresh, what = null, counted = true }: { fresh: boolean; what?: Replaceable | null; counted?: boolean },
   ): Promise<Delivery> => {
-    const continued = fresh || chain?.base.document !== seen.document || isNewer(seen, chain.base) ? null : chain;
-    const own = continued ?? { base: seen };
-    chain = own;
+    const own = chains.enter(seen, fresh);
     return new Promise((resolve) => {
-      queue.push({
+      const entry = {
         chain: own,
         document: seen.document,
         seen: contentIn(seen),
-        next: () => build(own.base),
+        next: () => build(entry.chain.base),
         what,
         counted,
         settle: resolve,
-      });
+      };
+      queue.push(entry);
       void pump();
     });
   };

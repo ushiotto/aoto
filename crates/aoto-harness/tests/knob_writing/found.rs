@@ -622,6 +622,110 @@ fn a_full_line_says_so_and_keeps_the_rest() {
     assert!(close(rig.at(PAN, 2.500_1), 0.0) || close(rig.at(PAN, 2.500_1), 0.1));
 }
 
+/// 文書の全体の中身の上限で書けないときは、そう言う (クリップがなくなった、ではない)。ちょうど入るなら書く。
+#[test]
+fn a_full_document_says_so_and_writes_nothing() {
+    for (room, refused) in [(0, Some(WriteRefusalReason::DocumentFull)), (200, None)] {
+        let mut session = Rig::new(4.0).app.document().session().clone();
+        // 前からある中身を引いて、`room` だけ残るように、別のトラックの線と、その写しで埋める。
+        let parts = |session: &Session| -> usize {
+            let clips = session
+                .project()
+                .tracks
+                .iter()
+                .flat_map(aoto_core::Track::every_clip);
+            clips
+                .map(|clip| {
+                    clip.notes().len()
+                        + clip
+                            .envelopes
+                            .iter()
+                            .map(|own| own.points.len())
+                            .sum::<usize>()
+                })
+                .sum()
+        };
+        let (track, scene) = (2.into(), 2.into());
+        let line = |points: usize| Command::EnvelopeSet {
+            track,
+            scene,
+            target: PAN_REF,
+            points: (0..points)
+                .map(|index| aoto_core::EnvelopePoint {
+                    beat: f64::from(u32::try_from(index).expect("small")) / 1_024.0,
+                    value: aoto_core::ParamValue::Number(0.0),
+                    shape: aoto_core::PointShape::Linear,
+                })
+                .collect(),
+        };
+        session
+            .dispatch(&Command::NotesClear { track, scene })
+            .expect("clear");
+        let add = |index: u32| Command::ArrangeAdd {
+            track,
+            scene,
+            start: f64::from(index).into(),
+            length: Some(1.0),
+        };
+        session.dispatch(&line(4_000)).expect("line");
+        let copies = (aoto_core::MAX_PARTS - parts(&session)) / 4_000;
+        let adds: Vec<Command> = (0..u32::try_from(copies).expect("small"))
+            .map(add)
+            .collect();
+        session.transact(&adds, None, None).expect("fill");
+        let rest = aoto_core::MAX_PARTS - parts(&session) - room;
+        let last = aoto_core::ClipRef::from(session.project().tracks[1].song[0].clip.id);
+        let shorter = |points: usize| match line(points) {
+            Command::EnvelopeSet {
+                track,
+                target,
+                points,
+                ..
+            } => Command::EnvelopeSet {
+                track,
+                scene: last,
+                target,
+                points,
+            },
+            other => other,
+        };
+        // 1 つを空けてから、スロットの線で、残りを合わせる。
+        session.dispatch(&shorter(1)).expect("room");
+        let filled = rest + 3_999;
+        let volume = |points: usize| match shorter(points) {
+            Command::EnvelopeSet {
+                track,
+                scene,
+                points,
+                ..
+            } => Command::EnvelopeSet {
+                track,
+                scene,
+                target: EnvelopeTarget::TrackMix {
+                    param: MixParam::VolumeDb,
+                },
+                points,
+            },
+            other => other,
+        };
+        let half = filled / 2;
+        session.dispatch(&shorter(1 + half)).expect("half");
+        session.dispatch(&volume(filled - half)).expect("the rest");
+        assert_eq!(parts(&session), aoto_core::MAX_PARTS - room);
+        let mut rig = Rig::of(session);
+        rig.run(Command::EnvelopeArm { armed: true });
+        rig.run(launch(1));
+        rig.play(100);
+        let before = rig.clip(0);
+        rig.turn_now("a", 0.5);
+        rig.play(100);
+        rig.release("a");
+        rig.play(100);
+        assert_eq!(rig.refused(), refused);
+        assert_eq!(rig.clip(0) == before, refused.is_some());
+    }
+}
+
 /// 同じ値を触っただけでも、書くものがあるあいだは、保存していない作業。
 #[test]
 fn a_touch_that_changes_no_value_is_still_unsaved_work() {

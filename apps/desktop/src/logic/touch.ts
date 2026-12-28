@@ -1,8 +1,10 @@
 // つまみの動きを、エンベロープに書くための依頼 (`touch`)。書くことになっているあいだだけ、値の書き換えの依頼を、これにする。
 // 書くのはアプリ。ここは、いつ、どの値だったかと、掴んでいるかを添えるだけ (crates/aoto-app/src/writing.rs)。
-import type { FailureKind, HandGrip, HandMove, Request, View } from "../types";
+import type { HandGrip, HandMove, Request, View } from "../types";
 import type { SentCommand } from "./action";
-import type { Built, Delivery } from "./outbox";
+import type { Send } from "./hand";
+import { createFarewells, type Farewells, type LetGo } from "./letGo";
+import type { Built } from "./outbox";
 
 /** つまみの動きを書くことになっているか。 */
 export const isWriting = (view: Pick<View, "playhead"> | null): boolean => view?.playhead.writing?.armed === true;
@@ -66,15 +68,20 @@ function touching<T extends Request | null>(request: T, grip: HandGrip, moves: r
   };
 }
 
-/** 合言葉 `gesture` の手が、`at` に放した。revision は前提にしない: 何が変わっていても、放したことに変わりはない。 */
-const letGoRequest = ({ key: gesture, at, document }: LetGo): Request => ({
-  op: "touch",
-  gesture,
-  grip: { type: "released", at },
-  commands: [],
-  moves: [],
-  expected_document: document,
-});
+/** 放したことの依頼。revision は前提にしない: 何が変わっていても、放したことに変わりはない。別の文書か、書かないことになったら、伝えない。 */
+const letGoRequest =
+  ({ key: gesture, at, document }: LetGo) =>
+  (base: View): Built =>
+    isWriting(base) && base.document === document
+      ? {
+          op: "touch",
+          gesture,
+          grip: { type: "released", at },
+          commands: [],
+          moves: [],
+          expected_document: document,
+        }
+      : "nothing";
 
 /** 1 度だけ動かした手 (1 刻み) の依頼。`at` に、いまの値になった。 */
 export function touchedOnce(request: Request | null, base: View, at: number, commands: readonly SentCommand[]) {
@@ -82,35 +89,26 @@ export function touchedOnce(request: Request | null, base: View, at: number, com
   return isWriting(base) ? touching(request, { type: "loose" }, moves) : request;
 }
 
-/** 掴んで (か、続けて) 動かしている手。送るまでに通った値と、放したことを伝えたかを、合言葉ごとに覚えておく。 */
+/** 掴んで (か、続けて) 動かしている手。送るまでに通った値を、合言葉ごとに覚えておく。 */
 export interface Touches {
-  /** 合言葉 `key` の手が、`at` に `commands` の値にした。`grip` は、掴んでいるドラッグの名前。 */
-  moved: (key: string, grip: string | null, at: number, commands: readonly SentCommand[]) => void;
+  /** 合言葉 `key` の手が、`at` に、`sent` の値にした。 */
+  moved: (key: string, at: number, sent: Send) => void;
   /** `key` の値を送る依頼に、まだ送っていない動きを添える。添えた動きは、忘れる。 */
   told: (request: Request | null, base: View, key: string) => Request | null;
   /** `key` の値を送る依頼 1 つの行く末が決まった。作られないまま列から除かれた依頼も、ここへ来る。 */
   settled: (key: string) => void;
-  /**
-   * いま掴んでいるドラッグは `dragging`。放したことを、これから伝えるもの: 動きを伝えてあって、もう掴んでいないもの。前に伝えようとして、
-   * 確かな答えの無かったものも、もう 1 度。
-   */
-  released: (dragging: string | undefined, at: number) => readonly LetGo[];
-  /** 放したことを伝える依頼 1 つの行く末。`known` なら、アプリはもう知っている (か、もう関係がない)。違えば、次の機会に伝え直す。 */
-  reached: (ended: LetGo, known: boolean) => void;
-}
-
-/** 放したことを伝える依頼の材料。 */
-export interface LetGo {
-  key: string;
-  at: number;
-  /** 掴んでいた文書。 */
-  document: View["document"];
+  /** いま掴んでいるドラッグは `dragging`。動きを伝えてあって、もう掴んでいないものがあれば、放したことを、伝わるまで `send` で伝える。 */
+  released: (dragging: string | undefined, at: number, send: Parameters<Farewells["tell"]>[2]) => void;
+  /** いま見ているのは `view` で、`taken` は、いま掴まれた値。別の文書か書かないことになった・同じ値をまた掴んだら、もう伝え直さない。 */
+  seen: (view: View | null, taken: readonly string[]) => void;
 }
 
 /** 手 1 つ。 */
 interface Touching {
   key: string;
   grip: string | null;
+  /** 動かしている値の名前。 */
+  touches: readonly string[];
   moves: readonly Moved[];
   /** 掴んでいると伝えた文書。伝えていなければ、放したことも伝えない。 */
   told: View["document"] | null;
@@ -124,23 +122,22 @@ interface Touching {
  * 送る列は、同じジェスチャーの未送信の値を最新のものに入れ替えるので、途中の値は、ここに残す。
  *
  * 動きを持っているのは、それを送る依頼が待っているあいだだけ: 前の依頼が断られて、送るはずの依頼が列から除かれたら、もう掴んでいない手の
- * 動きは捨てる。放したことは、それでも必ず伝える: 確かな答えがあるまで、忘れない。
+ * 動きは捨てる。放したことは、それでも必ず伝える。
  */
-export function createTouches(): Touches {
+export function createTouches(after: Parameters<typeof createFarewells>[0]): Touches {
+  const farewells = createFarewells(after);
   let hands: readonly Touching[] = [];
-  /** 放したことを、アプリがまだ知らないかもしれないもの。`asking` は、伝えて、答えを待っているもの。 */
-  let leaving: readonly LetGo[] = [];
-  let asking: readonly LetGo[] = [];
   const put = (hand: Touching) => {
     hands = [...hands.filter(({ key }) => key !== hand.key), hand];
   };
   return {
-    moved(key, grip, at, commands) {
+    moved(key, at, { grip, commands, edit: { touches } }) {
       const own = hands.find((hand) => hand.key === key);
       const before = own?.moves ?? [];
       const kept = before.length < TRAIL_MAX ? before : thinned(before);
       const moves = [...kept, { at, values: valuesOf(commands) }];
-      put({ key, grip, moves, told: own?.told ?? null, waiting: (own?.waiting ?? 0) + 1, let_go: null });
+      const waiting = (own?.waiting ?? 0) + 1;
+      put({ key, grip, touches, moves, told: own?.told ?? null, waiting, let_go: null });
     },
     told(request, base, key) {
       const own = hands.find((hand) => hand.key === key);
@@ -159,59 +156,25 @@ export function createTouches(): Touches {
         // 掴んでいない手 (キー、1 刻み) は、放したことを伝えない。送り終えたら、忘れてよい。
         .filter(({ grip, waiting }) => grip !== null || waiting > 0);
     },
-    released(dragging, at) {
+    released(dragging, at, send) {
       hands = hands.map((hand) =>
         hand.grip === null || hand.grip === dragging ? hand : { ...hand, let_go: hand.let_go ?? at },
       );
       const over = hands.filter(({ let_go: when, waiting }) => when !== null && waiting === 0);
       hands = hands.filter((hand) => !over.includes(hand));
-      const fresh = over.flatMap(({ key, told, let_go: when }) =>
-        told !== null && when !== null ? [{ key, at: when, document: told }] : [],
+      for (const { key, touches, told, let_go: when } of over) {
+        if (told === null || when === null) continue;
+        const ended = { key, touches, at: when, document: told };
+        farewells.tell(ended, letGoRequest(ended), send);
+      }
+    },
+    seen(view, taken) {
+      const writes = isWriting(view);
+      farewells.end(
+        (one) => !writes || one.document !== view?.document || one.touches.some((name) => taken.includes(name)),
       );
-      leaving = [...leaving, ...fresh];
-      const again = leaving.filter((ended) => !asking.includes(ended));
-      asking = [...asking, ...again];
-      return again;
-    },
-    reached(ended, known) {
-      asking = asking.filter((own) => own !== ended);
-      if (known) leaving = leaving.filter((own) => own !== ended);
     },
   };
-}
-
-/** 依頼が実行されたか分からないか、もう 1 度頼めば通るかもしれない断り。 */
-const UNSURE: ReadonlySet<FailureKind> = new Set(["stale", "outcome_unknown", "timeout", "busy", "quitting"]);
-
-/** アプリが、依頼を受け取って、確かに答えたか。 */
-const isAnswered = (delivery: Delivery): boolean =>
-  delivery.sent && (delivery.outcome.ok || !UNSURE.has(delivery.outcome.refusal.kind));
-
-/** 依頼を列に並べて、行く末を待つ。 */
-type Send = (build: (base: View) => Built) => Promise<Delivery>;
-
-/**
- * 放したことを伝える。返すのは、アプリがもう知っているか (か、もう関係がないか: 別の文書になった、書かないことになった)。
- * 前の依頼が断られて、作られないまま列から除かれたら、並べ直す。伝えなければ、アプリは、まだ掴んでいると思っている。
- */
-async function tellOf(ended: LetGo, send: Send): Promise<boolean> {
-  const built: Built[] = [];
-  const delivery = await send((base) => {
-    const matters = isWriting(base) && base.document === ended.document;
-    const request = matters ? letGoRequest(ended) : "nothing";
-    built.push(request);
-    return request;
-  });
-  if (built.length === 0) return tellOf(ended, send);
-  return built.includes("nothing") || isAnswered(delivery);
-}
-
-/** `ended` の手を放したことを、1 つずつ伝える。 */
-export function tellAll(ended: readonly LetGo[], send: Send, reached: Touches["reached"]) {
-  const tell = async (one: LetGo) => {
-    reached(one, await tellOf(one, send));
-  };
-  for (const one of ended) void tell(one);
 }
 
 /** `request` が、線の編集だけか。 */

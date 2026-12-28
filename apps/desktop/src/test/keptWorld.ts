@@ -13,6 +13,8 @@ import { createOpened } from "./summary";
 
 export function keptWorld() {
   const problems: string[] = [];
+  /** ほかの誰かが最後に変えたあとの revision。 */
+  let foreign = 0;
   const counts = { sent: 0, kept: 0, stale: 0, unsent: 0, cleared: 0 };
   const app = keptApp();
   const opened = createOpened();
@@ -63,6 +65,7 @@ export function keptWorld() {
   /** これから作る依頼の、押したところ。 */
   let pressed: Press | null = null;
   const editor = createEditor({
+    after,
     now: () => 0,
     changed: () => {},
     outbox: {
@@ -108,18 +111,20 @@ export function keptWorld() {
     if (action === null) return;
     const kept = drawn !== shown;
     if (kept) counts.kept += 1;
-    pressed = { clip: open.id, notes: new Set(notes.map(({ id }) => id)), kept };
+    pressed = { clip: open.id, notes: new Set(notes.map(({ id }) => id)), revision: drawn.revision, kept };
     editor.run(drawn, action, show, kept);
     pressed = null;
   };
   /** アプリが依頼を実行する。 */
   const perform = (request: Request): Outcome => {
     if (request.op !== "dispatch") return refusal("rejected");
+    const own = presses.get(request);
     if (request.expected_revision !== app.revision()) {
       counts.stale += 1;
+      // 欄が前の中身を出していたときは、自分の編集のあとでも断られてよい: 見ていたものだけを前提にする。
+      if (own?.kept === false && foreign <= own.revision) problems.push("refused as stale after one's own edits only");
       return refusal("stale");
     }
-    const own = presses.get(request);
     const { command } = request;
     const id = own?.clip ?? 0;
     if (command.type === "notes_clear") {
@@ -143,6 +148,7 @@ export function keptWorld() {
     outside(row: number, told: boolean) {
       const id = IDS[row] ?? 50;
       if (!told || !app.undo()) app.change(id, (notes) => [...notes, app.fresh(70)]);
+      foreign = app.revision();
       const changed = opened.show(app.view());
       if (told) news.push(changed);
     },
@@ -177,12 +183,12 @@ export function keptWorld() {
       for (const run of Array.from(timers)) if (timers.delete(run)) run();
       await tick();
     },
-    /** でたらめに 1 つ起こす。`pick(n)` は、0 以上 n 未満の整数。 */
-    async happen(pick: (sides: number) => number) {
+    /** でたらめに 1 つ起こす。`pick(n)` は、0 以上 n 未満の整数。`calm` なら、ほかの誰も変えない。 */
+    async happen(pick: (sides: number) => number, calm = false) {
       const which = pick(100);
       if (which < 34) world.act(pick(5));
       else if (which < 46) world.select(pick(2));
-      else if (which < 54) world.outside(pick(2), which < 51);
+      else if (which < 54 && !calm) world.outside(pick(2), which < 51);
       else if (which < 60) world.serve();
       else if (which < 74) await world.answer();
       else if (which < 80) world.reach(pick(3));

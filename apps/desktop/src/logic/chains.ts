@@ -1,0 +1,46 @@
+// 続けて出した自分の依頼のつながり: 次の依頼が何を前提にするか。決まりの全体は src/logic/outbox.ts の `createOutbox`。
+import type { Request, View } from "../types";
+import { isNewer } from "./viewOrder";
+
+/**
+ * 続けて出した自分の依頼のつながり。`base` は、その最後の依頼が通ったあとの表示 (まだ無ければ、始めたときの表示)。
+ * `alone` なら、始めたときに見ていたものだけを前提にする (`Outbox.send` の `fresh`): ほかのつながりの続きにしない。
+ */
+export interface Chain {
+  base: View;
+  alone: boolean;
+}
+
+/**
+ * 自分の依頼 `request` が通って `view` になったとき、つながり `later` が見ていたのは、その前か、あとの状態か (読みの答えや知らせが、答えより
+ * 先に描かれていた)。前提にした revision から `view` までに、ほかの誰かの変更は入っていない。前提の無い依頼と、その範囲の外は、そう言えない。
+ */
+function sawOwnOnly({ alone, base }: Chain, request: Request, view: View): boolean {
+  const from = "expected_revision" in request ? request.expected_revision : undefined;
+  if (alone || typeof from !== "number" || base.document !== view.document) return false;
+  return from <= base.revision && base.revision <= view.revision;
+}
+
+export interface Chains {
+  /** 表示 `seen` を見て押した依頼の入るつながり。 */
+  enter: (seen: View, fresh: boolean) => Chain;
+  /** つながり `own` の依頼 `request` が通って、`view` まで進んだ。自分の結果だけを見て始まったつながりの依頼 (`waiting`) は、続きに戻す。 */
+  advance: (own: Chain, request: Request, view: View, waiting: readonly { chain: Chain | null }[]) => void;
+}
+
+export function createChains(): Chains {
+  let latest: Chain | null = null;
+  return {
+    enter(seen, fresh) {
+      const isApart = fresh || latest?.base.document !== seen.document || isNewer(seen, latest.base);
+      if (latest === null || isApart) latest = { base: seen, alone: fresh };
+      return latest;
+    },
+    advance(own, request, view, waiting) {
+      own.base = view;
+      const joined = (later: Chain) => (sawOwnOnly(later, request, view) ? own : later);
+      for (const entry of waiting) entry.chain &&= joined(entry.chain);
+      latest &&= joined(latest);
+    },
+  };
+}
