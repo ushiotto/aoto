@@ -63,9 +63,10 @@ use aoto_pcm::{Sample, Samples};
 use crate::chain::{effects_of, Chain, DevicePlan, LayoutPlan, Layouts, Racks, Tanks, MAX_ALIVE};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
+use crate::names::{name, named, Names, NoteNames};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
-use crate::song::{Play, Row};
+use crate::song::Row;
 use crate::stream::Flow;
 use crate::strip::StripPlan;
 
@@ -474,19 +475,28 @@ impl ClipPlan {
     /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
-        Self::indexed(clip, frame_ticks, None, u128::MAX)
+        Self::indexed(clip, (clip.id, None), frame_ticks, (None, u128::MAX))
     }
 
     /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らし、発音するのは `heard` に旗のある高さだけ。
     ///
     /// オーディオクリップは、クリップの頭から終わりまで鳴るノート 1 つとして引く: 起動・折り返し・頭出し・停止がどのフレームで
     /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
-    fn indexed(clip: &Clip, frame_ticks: u64, patch: Option<Patch>, heard: u128) -> Self {
+    fn indexed(
+        clip: &Clip,
+        (name, notes): Named<'_>,
+        frame_ticks: u64,
+        (patch, heard): (Option<Patch>, u128),
+    ) -> Self {
         let playback = Playback::looping(clip);
         let entries: Vec<Entry> = match &clip.content {
             ClipContent::Notes(_) => {
-                let notes = playback.notes().iter();
-                notes.map(|note| Entry::of(&playback, note)).collect()
+                let own = playback.notes().iter();
+                let own = own.map(|note| Entry {
+                    id: named(notes, note.id),
+                    ..Entry::of(&playback, note)
+                });
+                own.collect()
             }
             ClipContent::Audio(_) => vec![Entry::lap(playback.loop_length().ticks())],
         };
@@ -514,7 +524,7 @@ impl ClipPlan {
             entry.is_some_and(|entry| heard >> (entry.pitch & 127) & 1 == 1)
         });
         Self {
-            id: clip.id,
+            id: name,
             length: playback.loop_length().ticks(),
             long_latest: Latest::new(&long_by_start, |id| {
                 entries.get(usize::from(id)).map_or(0, |entry| entry.end)
@@ -544,7 +554,7 @@ impl ClipPlan {
         }
     }
 
-    /// どのクリップか。
+    /// どのクリップか。分けた配置では、もとの名前 (`crate::names`)。
     #[must_use]
     pub const fn id(&self) -> ClipId {
         self.id
@@ -677,7 +687,7 @@ pub(crate) struct TrackPlan {
     pub(crate) launches: Vec<PlannedLaunch>,
     /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
     pub(crate) cells: Cells,
-    /// 曲の配置。曲を鳴らす計画のほかでは空。
+    /// 曲の配置。鳴らすかどうかは、エンジンが、トラックの出所 ([`crate::launch::Source`]) で決める。
     pub(crate) song: Row,
     /// クリップのエンベロープ。
     pub(crate) lanes: TrackLanes,
@@ -911,9 +921,9 @@ impl RenderPlan {
         sample_rate: u32,
     ) -> Self {
         let mut planner = Planner::new(sample_rate);
-        let playing = (project, runtime, Play::Launched);
+        let playing = (runtime, &Samples::NONE);
         planner.tanks.begin(Generation::FIRST);
-        planner.compile(Generation::FIRST, playing, &Samples::NONE, layouts)
+        planner.compile(Generation::FIRST, project, playing, layouts)
     }
 }
 
@@ -1046,18 +1056,7 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        let playing = (project, runtime, Play::Launched);
-        Self::playing(generation, playing, samples, sample_rate)
-    }
-
-    /// [`with_samples`](Self::with_samples) と同じだが、鳴らすものを選べる。曲を鳴らす計画は、書き出し ([`crate::Offline`]) だけが作る。
-    pub(crate) fn playing(
-        generation: Generation,
-        playing: (&Project, &Runtime, Play),
-        samples: &Samples,
-        sample_rate: u32,
-    ) -> Self {
-        let (planner, plan) = Planner::first(sample_rate, generation, playing, samples);
+        let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
         Self {
             lender: Some(Arc::new(planner.lender)),
             ..plan
@@ -1091,6 +1090,12 @@ impl RenderPlan {
     #[must_use]
     pub const fn transport(&self) -> &TransportPlan {
         &self.transport
+    }
+
+    /// 保存されたループを使わない計画にする (曲の書き出し)。
+    pub(crate) fn without_loop(mut self) -> Self {
+        self.transport.loop_range = None;
+        self
     }
 
     /// 書き出し用の計画 (印は新しくなる): 曲の頭 (拍 0) から再生する。再生の状態のうち、停止・頭出し・カウントインは
@@ -1184,6 +1189,9 @@ struct Kept {
     indexes: Vec<Arc<ClipPlan>>,
 }
 
+/// クリップの名前と、ノートの名前 ([`crate::names`])。
+type Named<'a> = (ClipId, Option<&'a NoteNames>);
+
 impl Kept {
     fn is_of(&self, clip: &Clip, sample: Option<&Sample>) -> bool {
         let same = match (&self.content, &clip.content) {
@@ -1200,7 +1208,7 @@ impl Kept {
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
     fn index(
         &mut self,
-        clip: &Clip,
+        (clip, named): (&Clip, Named<'_>),
         (frame_ticks, heard): (u64, u128),
         (rate, lender): (SampleRate, &mut Lender),
     ) -> Arc<ClipPlan> {
@@ -1213,7 +1221,7 @@ impl Kept {
             let patch = sound.and_then(|(audio, sample)| {
                 Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))
             });
-            Arc::new(ClipPlan::indexed(clip, frame_ticks, patch, heard))
+            Arc::new(ClipPlan::indexed(clip, named, frame_ticks, (patch, heard)))
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -1281,6 +1289,8 @@ pub struct Planner {
     kept: BTreeMap<ClipId, Kept>,
     /// 前の計画のために作った、クリップのエンベロープの線。
     lanes: KeptLanes,
+    /// 前の計画での、分けた配置の名前。
+    names: Names,
     /// 長い履歴の置き場。続く計画の、同じデバイスは、同じ置き場を使う ([`crate::chain`])。
     tanks: Tanks,
     /// ワープの写し。貸したものは、発音が持っているあいだ、ここにも残る ([`Lender`])。
@@ -1312,6 +1322,7 @@ impl Planner {
             rate: SampleRate::clamped(sample_rate),
             kept: BTreeMap::new(),
             lanes: KeptLanes::default(),
+            names: Names::default(),
             tanks: Tanks::default(),
             lender: Lender::default(),
         }
@@ -1377,8 +1388,7 @@ impl Planner {
         if !self.tanks.has_room(keeping) {
             return Err(Crowded);
         }
-        let playing = (project, runtime, Play::Launched);
-        Ok(self.compile(generation, playing, samples, layouts))
+        Ok(self.compile(generation, project, (runtime, samples), layouts))
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
@@ -1391,40 +1401,39 @@ impl Planner {
         runtime: &Runtime,
         samples: &Samples,
     ) -> (Self, RenderPlan) {
-        let playing = (project, runtime, Play::Launched);
-        Self::first(sample_rate, generation, playing, samples)
-    }
-
-    fn first(
-        sample_rate: u32,
-        generation: Generation,
-        playing: (&Project, &Runtime, Play),
-        samples: &Samples,
-    ) -> (Self, RenderPlan) {
         let mut planner = Self::new(sample_rate);
         planner.tanks.begin(generation);
-        let layouts = Layouts::of(playing.0);
-        let plan = planner.compile(generation, playing, samples, &layouts);
+        let layouts = Layouts::of(project);
+        let plan = planner.compile(generation, project, (runtime, samples), &layouts);
         (planner, plan)
     }
 
     fn compile(
         &mut self,
         generation: Generation,
-        (project, runtime, play): (&Project, &Runtime, Play),
-        samples: &Samples,
+        project: &Project,
+        (runtime, samples): (&Runtime, &Samples),
         layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
-        let launched = play == Play::Launched;
-        let requests = |track: &Track| {
-            let own = launched.then(|| runtime.requests_of(track.id));
-            own.unwrap_or_default()
-        };
         let bpm = Bpm::clamped(project.tempo);
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
+        let names = self.names.next(
+            project,
+            |id| {
+                self.kept
+                    .get(&id)
+                    .map(|own| (&own.content, own.length_bits))
+            },
+            |id| {
+                self.lanes
+                    .before
+                    .get(&id)
+                    .map(|own| own.envelopes.as_slice())
+            },
+        );
         let sample_of = |clip: &Clip| {
             let asset = project.asset(clip.audio()?.asset.into()).ok()?;
             samples.get(&asset.source)
@@ -1472,7 +1481,8 @@ impl Planner {
                         audible: heard.output,
                     },
                     standing: runtime.launch_of(track.id),
-                    launches: requests(track)
+                    launches: runtime
+                        .requests_of(track.id)
                         .iter()
                         .map(|request| {
                             let clip = match request.action {
@@ -1482,7 +1492,12 @@ impl Planner {
                                 _ => None,
                             };
                             let index = clip.map(|clip| {
-                                self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                                self.index(
+                                    (clip, (clip.id, None)),
+                                    sample_of(clip),
+                                    (frame_ticks, pitches),
+                                    &mut kept,
+                                )
                             });
                             PlannedLaunch {
                                 launch: request.launch,
@@ -1494,31 +1509,28 @@ impl Planner {
                             }
                         })
                         .collect(),
-                    cells: if requests(track).iter().any(|own| own.follows) {
+                    cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                         let signature = project.transport.time_signature;
                         Cells::of(track, runtime, signature, |clip| {
-                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                            self.index(
+                                (clip, (clip.id, None)),
+                                sample_of(clip),
+                                (frame_ticks, pitches),
+                                &mut kept,
+                            )
                         })
                     } else {
                         Cells::default()
                     },
-                    song: if launched {
-                        Row::default()
-                    } else {
-                        Row::of(track, |clip| {
-                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
-                        })
-                    },
-                    lanes: {
-                        let lanes = |clip: &Clip| self.lanes.of(clip, bpm, self.rate);
-                        if launched {
-                            TrackLanes::of(track, runtime.hands(), lanes)
-                        } else {
-                            // 手の上書きは、起動しているあいだのもの。
-                            let clips = track.song.iter().map(|own| &own.clip);
-                            TrackLanes::among(clips, (track.id, std::iter::empty()), lanes)
-                        }
-                    },
+                    song: Row::of(track, &names, |own| {
+                        let clip = &own.clip;
+                        let labels = (name(own), names.notes(clip.id));
+                        let index = (frame_ticks, pitches);
+                        self.index((clip, labels), sample_of(clip), index, &mut kept)
+                    }),
+                    lanes: TrackLanes::of(track, &names, runtime.hands(), |clip| {
+                        self.lanes.of(clip, bpm, self.rate)
+                    }),
                     mods: TrackMods::of(track, self.rate),
                 },
             )
@@ -1534,13 +1546,14 @@ impl Planner {
             stops: state.stops(),
             counted_in: state.counted_in(),
             align: state.align().grid(),
-            loop_range: settings.loop_range.active().filter(|_| launched),
+            loop_range: settings.loop_range.active(),
             signature: settings.time_signature,
             click: settings.metronome.enabled,
             click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
             count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
         };
         self.kept = kept;
+        self.names = names;
         self.lanes.turn();
         RenderPlan {
             stamp: Stamp::next(),
@@ -1570,7 +1583,7 @@ impl Planner {
     /// 2 つ以上ある) `used` から、そうでなければ前の計画のものから取り、`used` に移す。なければ作る。
     fn index(
         &mut self,
-        clip: &Clip,
+        (clip, named): (&Clip, Named<'_>),
         sample: Option<&Sample>,
         (frame_ticks, heard): (u64, u128),
         used: &mut BTreeMap<ClipId, Kept>,
@@ -1585,7 +1598,11 @@ impl Planner {
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });
-        let index = kept.index(clip, (frame_ticks, heard), (self.rate, &mut self.lender));
+        let index = kept.index(
+            (clip, named),
+            (frame_ticks, heard),
+            (self.rate, &mut self.lender),
+        );
         used.insert(clip.id, kept);
         index
     }

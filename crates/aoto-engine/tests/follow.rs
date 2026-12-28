@@ -175,7 +175,7 @@ fn active(engine: &Engine, s: &Session, track: usize) -> Option<Active> {
     let id: TrackId = s.project().tracks[track - 1].id;
     let launches = engine.launches();
     let mut lanes = launches.lanes.iter().flatten();
-    lanes.find(|lane| lane.track == id)?.lane.active
+    lanes.find(|lane| lane.track == id)?.lane.source.active()
 }
 
 /// トラック 1 で鳴っているクリップのシーン (止まっていれば 0)。`root` は、起動したシーン。

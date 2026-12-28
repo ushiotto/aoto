@@ -558,8 +558,7 @@ fn a_part_with_another_line_keeps_its_voices_and_one_with_other_notes_does_not()
     );
 
     let (track, _) = tracks[0];
-    let right = song.project().tracks[track - 1].song[1].clip.id;
-    let scene = right.into();
+    let scene = song.project().tracks[track - 1].song[1].clip.id.into();
     let add = Command::NoteAdd {
         track: track.into(),
         scene,
@@ -568,19 +567,17 @@ fn a_part_with_another_line_keeps_its_voices_and_one_with_other_notes_does_not()
         length: 0.1,
         velocity: 1,
     };
-    let held = |song: &Session| {
+    // 境のフレームで離した声の数。
+    let released = |song: &Session| {
         let mut own = offline(song);
         own.fill(&mut vec![0.0f32; at * 2]);
-        let mut one = [0.0f32; 2];
-        own.fill(&mut one);
-        let track = song.project().tracks[track - 1].id;
-        let clips = own.engine().held().filter(|own| own.0 == track);
-        clips.map(|own| own.1).collect::<Vec<_>>()
+        let before = own.engine().census().released;
+        own.fill(&mut [0.0f32; 2]);
+        own.engine().census().released - before
     };
-    let left = song.project().tracks[track - 1].song[0].clip.id;
-    assert!(!held(&song).is_empty() && held(&song).iter().all(|own| *own == left));
+    let went_on = released(&song);
     run(&mut song, &[add]);
-    assert!(!held(&song).is_empty() && held(&song).iter().all(|own| *own == right));
+    assert!(released(&song) > went_on);
 }
 
 fn offline(song: &Session) -> Offline {
@@ -724,18 +721,13 @@ fn only_the_untouched_parts_of_a_split_go_on() {
             },
         ],
     );
-    // 拍 `at` のすぐあとに伸びている声が、曲の何番めの配置のものか。
-    let held = |song: &Session, at: f64| {
+    // 拍 `at` のすぐあとまでに、声が何度始まったか (伸びていなければ `None`)。配置に入り直すたびに 1 度。
+    let entered = |song: &Session, at: f64| {
         let mut own = offline(song);
         own.fill(&mut vec![0.0f32; (frames_of(song, SR, at) + 10) * 2]);
-        let all: Vec<_> = own.engine().held().map(|own| own.1).collect();
-        assert!(all.len() <= 1, "{all:?}");
-        let row = &song.project().tracks[0].song;
-        all.first().map(|id| {
-            row.iter()
-                .position(|own| own.clip.id == *id)
-                .expect("placed")
-        })
+        let held = own.engine().held().count();
+        assert!(held <= 1, "{held}");
+        (held == 1).then(|| own.engine().census().started)
     };
     let with = |commands: &[Command]| {
         let mut song = plain.clone();
@@ -743,19 +735,19 @@ fn only_the_untouched_parts_of_a_split_go_on() {
         song
     };
     let split = with(&[add(0.0, 8.0), cut(first, 4.0)]);
-    assert_eq!(held(&split, 4.0), Some(0));
+    assert_eq!(entered(&split, 4.0), Some(1));
 
     // 頭がそろっていても、別に置いたもの (株がないものどうしと、株の違うものどうし)。
     let apart = with(&[add(0.0, 8.0), trim(first, 4.0, 8.0), add(0.0, 4.0)]);
-    assert_eq!(held(&apart, 4.0), Some(1));
+    assert_eq!(entered(&apart, 4.0), Some(2));
     let mut stems = apart.clone();
     run(&mut stems, &[cut(second, 6.0), cut(first, 2.0)]);
-    assert_eq!(held(&stems, 3.0), Some(0));
-    assert_eq!(held(&stems, 4.0), Some(2));
+    assert_eq!(entered(&stems, 3.0), Some(1));
+    assert_eq!(entered(&stems, 4.0), Some(2));
     // すき間があるもの。
     let mut gap = split.clone();
     run(&mut gap, &[trim(second, 5.0, 8.0)]);
-    assert_eq!((held(&gap, 4.0), held(&gap, 5.0)), (None, Some(1)));
+    assert_eq!((entered(&gap, 4.0), entered(&gap, 5.0)), (None, Some(2)));
     // 接しているが、位相がずれたもの。
     let mut moved = split.clone();
     let closer = Command::ArrangeMove {
@@ -765,7 +757,7 @@ fn only_the_untouched_parts_of_a_split_go_on() {
         to_track: None,
     };
     run(&mut moved, &[trim(first, 0.0, 3.0), closer]);
-    assert_eq!(held(&moved, 3.0), Some(1));
+    assert_eq!(entered(&moved, 3.0), Some(2));
     // 長さの違うもの。
     let right = |song: &Session| song.project().tracks[0].song[1].clip.id;
     let mut longer = split.clone();
@@ -778,7 +770,7 @@ fn only_the_untouched_parts_of_a_split_go_on() {
             beats: 9.0,
         }],
     );
-    assert_eq!(held(&longer, 4.0), Some(1));
+    assert_eq!(entered(&longer, 4.0), Some(2));
 
     // 音のクリップは、値が 1 つ違えば別のもの。
     let mut tried = 0;
@@ -842,3 +834,57 @@ fn a_placement_lasts_to_the_frame_of_its_end() {
     assert_eq!(frames(&song), Some(6_001));
     assert_eq!(frames(&Session::demo()), None);
 }
+
+/// 起動の世代と、曲に入った回数が、たまたま同じ数でも、起動したクリップは曲の声を引き継がずに、頭から鳴る。
+#[test]
+fn a_launch_is_never_taken_for_the_placement_it_replaces() {
+    let mut song = staggered(1, 1);
+    let quantize = LaunchQuantize::Bar;
+    let whole = Command::ArrangeTrim {
+        track: 1.into(),
+        placement: 1.into(),
+        start: SongPosition::Beats(0.0),
+        end: SongPosition::Beats(16.0),
+    };
+    let start = [
+        whole,
+        Command::LaunchSetQuantize { quantize },
+        Command::TransportStart,
+    ];
+    run(&mut song, &start);
+    let mut planner = Planner::new(SR);
+    let mut plan = |song: &Session| {
+        let (project, runtime) = (song.project(), song.runtime());
+        planner
+            .plan(Generation::FIRST, project, runtime)
+            .expect("a plan")
+    };
+    let mut engine = Engine::playing(SR, Play::Song);
+    // 240 BPM: 1 拍は 12,000 フレーム。
+    engine.render(&plan(&song), &mut vec![0.0; 2 * 12_010]);
+    let slot = song.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("a clip")
+        .id;
+    let placed = song.project().tracks[0].song[0].clip.id;
+    let clips = |engine: &Engine| {
+        let mut all: Vec<_> = engine.held().map(|own| own.1).collect();
+        all.dedup();
+        all
+    };
+    assert_eq!(clips(&engine), [placed]);
+    run(&mut song, &[Command::SceneLaunch { scene: 1.into() }]);
+    assert_eq!(
+        song.runtime().launch_of(song.project().tracks[0].id),
+        Some(1)
+    );
+    let launched = plan(&song);
+    engine.render(&launched, &mut vec![0.0; 2 * (48_000 - 12_010)]);
+    assert_eq!(clips(&engine), []);
+    engine.render(&launched, &mut [0.0; 2]);
+    assert_eq!(clips(&engine), [slot]);
+}
+
+/// 鳴らしながら直す。
+#[path = "song/edits.rs"]
+mod edits;
