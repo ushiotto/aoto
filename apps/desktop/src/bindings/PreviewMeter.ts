@@ -17,6 +17,10 @@ seconds: number,
  */
 peak_db: number | null, 
 /**
+ * [`PreviewSound::samples_over_0db`] と同じ。
+ */
+samples_over_0db: number, 
+/**
  * [`PreviewSound::gaps`] と同じ。
  */
 gaps: number, };

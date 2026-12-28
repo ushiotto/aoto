@@ -598,8 +598,8 @@ fn main() -> ExitCode {
             ));
             let (state, reads) = state.with_reads();
             let (state, searches) = state.with_searches();
-            let errands = state.audio().previews().0.connect();
-            previews::keep_previewing(Arc::clone(&state.audio), errands);
+            let rung = state.audio().previews().0.connect();
+            previews::keep_previewing(Arc::clone(&state.audio), rung);
             state.launch_audio();
             // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
             let inputs = midi_devices::CoreMidi::new();

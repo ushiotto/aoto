@@ -76,6 +76,9 @@ pub struct PreviewSound {
     /// ここまでに読んだ音のピーク (dBFS。大きさを掛ける前の、ファイルの値)。鳴っている位置より、先まで読んでいる。無音なら null。
     /// 鳴っているあいだの変化は、[`crate::Meters::preview`] に出る。
     pub peak_db: Option<f32>,
+    /// 鳴らしたところまでの、0 dBFS を超えた値の数 (大きさを掛ける前の、ファイルの値)。
+    #[cfg_attr(feature = "ts", ts(as = "f64"))]
+    pub samples_over_0db: u64,
     /// ディスクが間に合わずに、音が途切れた回数。
     pub gaps: u32,
 }
@@ -108,6 +111,9 @@ pub struct PreviewMeter {
     pub seconds: f64,
     /// [`PreviewSound::peak_db`] と同じ。
     pub peak_db: Option<f32>,
+    /// [`PreviewSound::samples_over_0db`] と同じ。
+    #[cfg_attr(feature = "ts", ts(as = "f64"))]
+    pub samples_over_0db: u64,
     /// [`PreviewSound::gaps`] と同じ。
     pub gaps: u32,
 }

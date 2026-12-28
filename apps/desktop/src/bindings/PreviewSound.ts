@@ -15,6 +15,10 @@ turn: number, path: string,
  */
 peak_db: number | null, 
 /**
+ * 鳴らしたところまでの、0 dBFS を超えた値の数 (大きさを掛ける前の、ファイルの値)。
+ */
+samples_over_0db: number, 
+/**
  * ディスクが間に合わずに、音が途切れた回数。
  */
 gaps: number, } & ({ "state": "reading" } | { "state": "playing" } | { "state": "ended" } | { "state": "too_loud" } | { "state": "failed", refusal: Refusal, });

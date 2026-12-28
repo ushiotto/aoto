@@ -1,8 +1,8 @@
 //! 試し聞きの、制御側 ([`Previews`]) と、読む側 ([`preview_through`])。声そのものは [`aoto_engine::preview`]。
 //!
 //! ```text
-//! sound_play ─▶ Previews::play ─ Errand (番号と Play) ─▶ 読むスレッド ─ begin ─▶ 番号がまだ最後なら、声に渡して読み始める
-//!                    ▲                                        └─ Pourer: レートを合わせ、ピークを見て、列に入れる
+//! sound_play ─▶ Previews::play ─ Errand (番号と Play) を置く ─▶ 読むスレッド ─ begin ─▶ 番号がまだ最後なら、声に渡して読み始める
+//!                    ▲                                        └─ Pourer: レートを合わせて、列に入れる
 //!                    └──────── read_ended (どう終わったか) ──────────┘
 //! ```
 //!
@@ -10,14 +10,13 @@
 //!   続けて頼まれて、声に渡せる場所が空いていなければ、空くまで待つ: 最後の頼みは、黙って消えない。
 //! - **止めるのは、読むスレッドを待たない。** 番号を替え、声を下げきらせるだけ。
 //! - **読むスレッドは 1 本。** 答えないディスクで止まったら ([`aoto_app::Vigil`])、返るまで次の頼みを断る。もう 1 本は起こさない。
-//! - **0 dBFS の手前で止めるのは、読む側** ([`Pourer`])。声もコールバックも、大きさを判断しない。大きさを上げて、もう列に入れた音が
-//!   超えることになったら、制御側が止める ([`Previews::set`])。どちらが先でも見落とさないように、読む側はピークを書いてから
-//!   大きさを読み、制御側は大きさを書いてからピークを読む。
+//! - **まだ読み始めていない頼みは、いちばん新しい 1 つだけを持つ。** 読むスレッドには、あると知らせるだけ。
+//! - **0 dBFS の手前で止める**のは、判断した大きさと鳴る大きさを 1 つにしている [`aoto_engine::preview`]。ここは、超えると言われたら終える。
+//! - **終わらせるのは、1 か所** ([`Now::end`])。どう終わっても、読むのをやめさせる: 誰も聞かない列の前で、読むスレッドが待ち続けない。
 //! - どう終わったかを状態に出すのは、声が終わってから: 手前で止めた音も、そこまでは鳴っている。
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -40,63 +39,6 @@ const PAUSE: Duration = Duration::from_millis(2);
 pub struct Errand {
     turn: u32,
     play: Play,
-}
-
-/// 読む側が見つけたピークと、いまの大きさ。
-#[derive(Debug)]
-struct Gauge {
-    /// ここまでに読んだピーク (`f32` のビット)。
-    peak: AtomicU32,
-    /// 大きさの倍率 (`f64` のビット)。
-    gain: AtomicU64,
-    /// 0 dBFS を超えても、止めない。
-    over: bool,
-}
-
-impl Gauge {
-    fn new(level: Level, over: bool) -> Self {
-        Self {
-            peak: AtomicU32::new(0),
-            gain: AtomicU64::new(gain(level).to_bits()),
-            over,
-        }
-    }
-
-    fn peak(&self) -> f32 {
-        f32::from_bits(self.peak.load(Ordering::SeqCst))
-    }
-
-    fn is_too_loud(&self, value: f32) -> bool {
-        let gain = f64::from_bits(self.gain.load(Ordering::SeqCst));
-        !self.over && f64::from(value) * gain > 1.0
-    }
-
-    /// 頭から何フレームを鳴らしてよいか。
-    fn admit(&self, frames: &[[f32; 2]]) -> usize {
-        let largest = frames.iter().copied().map(size).fold(0.0, f32::max);
-        // 書くのは、読むスレッド 1 つだけ。
-        self.peak
-            .store(self.peak().max(largest).to_bits(), Ordering::SeqCst);
-        if !self.is_too_loud(largest) {
-            return frames.len();
-        }
-        let loud = |frame: &[f32; 2]| self.is_too_loud(size(*frame));
-        frames.iter().position(loud).unwrap_or(frames.len())
-    }
-
-    /// 大きさを替える。返すのは、もう読んだ音が、それで 0 dBFS を超えるか。
-    fn set(&self, level: Level) -> bool {
-        self.gain.store(gain(level).to_bits(), Ordering::SeqCst);
-        self.is_too_loud(self.peak())
-    }
-}
-
-fn size([left, right]: [f32; 2]) -> f32 {
-    left.abs().max(right.abs())
-}
-
-fn gain(level: Level) -> f64 {
-    10_f64.powf(level.db() / 20.0)
 }
 
 fn decibels(peak: f32) -> Option<f32> {
@@ -124,7 +66,8 @@ struct Now {
     document: Generation,
     state: PreviewState,
     pulse: Pulse,
-    gauge: Arc<Gauge>,
+    /// 0 dBFS を超えても鳴らす。
+    over: bool,
     /// 声に渡してからの数と、そのレート。
     dial: Option<(Dial, SampleRate)>,
     outcome: Option<Outcome>,
@@ -136,8 +79,9 @@ impl Now {
         matches!(self.state, PreviewState::Reading | PreviewState::Playing)
     }
 
-    fn gaps(&self) -> u32 {
-        self.dial.as_ref().map_or(0, |(dial, _)| dial.look().gaps)
+    /// ここまでに読んだピーク (dBFS)。
+    fn peak_db(&self) -> Option<f32> {
+        decibels(self.dial.as_ref()?.0.seen())
     }
 
     /// もう鳴らさない。読んでいれば、やめさせる。
@@ -165,7 +109,10 @@ pub struct Previews {
     settings: PreviewSettings,
     turn: u32,
     now: Option<Now>,
-    errands: Option<Sender<Errand>>,
+    /// 読むスレッドに、`waiting` があると知らせる口。
+    bell: Option<SyncSender<()>>,
+    /// まだ読み始めていない頼み。
+    waiting: Option<Errand>,
     /// 読むスレッドが、いま読んでいるもの。止めても、スレッドが返るまで残る。
     reading: Option<Vigil>,
 }
@@ -178,11 +125,17 @@ impl Previews {
         }
     }
 
-    /// 頼みを、これから、返した口に流す ([`keep_previewing`])。
-    pub fn connect(&mut self) -> Receiver<Errand> {
-        let (errands, received) = std::sync::mpsc::channel();
-        self.errands = Some(errands);
-        received
+    /// 頼みがあることを、これから、返した口に知らせる ([`keep_previewing`])。
+    pub fn connect(&mut self) -> Receiver<()> {
+        // まだ聞かれていない知らせがあれば、足すことはない。
+        let (bell, rung) = std::sync::mpsc::sync_channel(1);
+        self.bell = Some(bell);
+        rung
+    }
+
+    /// まだ読み始めていない頼みを、引き受ける。
+    pub const fn next(&mut self) -> Option<Errand> {
+        self.waiting.take()
     }
 
     pub const fn settings(&self) -> PreviewSettings {
@@ -192,12 +145,16 @@ impl Previews {
     pub fn status(&self) -> Preview {
         Preview {
             settings: self.settings,
-            sound: self.now.as_ref().map(|now| PreviewSound {
-                turn: now.turn,
-                path: now.path.clone(),
-                state: now.state.clone(),
-                peak_db: decibels(now.gauge.peak()),
-                gaps: now.gaps(),
+            sound: self.now.as_ref().map(|now| {
+                let look = now.dial.as_ref().map(|(dial, _)| dial.look());
+                PreviewSound {
+                    turn: now.turn,
+                    path: now.path.clone(),
+                    state: now.state.clone(),
+                    peak_db: now.peak_db(),
+                    samples_over_0db: look.map_or(0, |look| look.over),
+                    gaps: look.map_or(0, |look| look.gaps),
+                }
             }),
         }
     }
@@ -209,7 +166,8 @@ impl Previews {
         Some(PreviewMeter {
             turn: now.turn,
             seconds: look.frames as f64 / f64::from(rate.hz()),
-            peak_db: decibels(now.gauge.peak()),
+            peak_db: now.peak_db(),
+            samples_over_0db: look.over,
             gaps: look.gaps,
         })
     }
@@ -253,16 +211,16 @@ impl Previews {
             document,
             state: PreviewState::Reading,
             pulse: play.pulse(),
-            gauge: Arc::new(Gauge::new(level(self.settings), over)),
+            over,
             dial: None,
             outcome: None,
         };
-        let errand = Errand { turn, play };
-        let errands = self.errands.as_ref();
-        if errands.is_none_or(|errands| errands.send(errand).is_err()) {
+        let rung = self.bell.as_ref().map(|bell| bell.try_send(()));
+        if matches!(rung, None | Some(Err(TrySendError::Disconnected(())))) {
             return Err(AudioRefusal::needs_app());
         }
         self.stop(Some(booth));
+        self.waiting = Some(Errand { turn, play });
         self.turn = turn;
         self.now = Some(now);
         Ok(())
@@ -278,6 +236,7 @@ impl Previews {
             return false;
         };
         now.end(state);
+        self.waiting = None;
         if let Some(booth) = booth {
             booth.stop();
         }
@@ -321,15 +280,12 @@ impl Previews {
         }
         let changed = wanted != self.settings;
         self.settings = wanted;
-        let level = level(wanted);
-        let going = self.now.as_ref().filter(|now| now.is_going());
-        if going.is_some_and(|now| now.gauge.set(level)) {
-            // 下げきるあいだも上げないように、声には、新しい大きさを渡さない (次の音を渡すときに渡す)。
+        let going = self.now.as_mut().filter(|now| now.is_going());
+        let dial = going.and_then(|now| now.dial.as_mut());
+        // まだ渡していない音には、渡すときの設定が効く。
+        if dial.is_some_and(|(dial, _)| dial.set_level(level(wanted)).is_err()) {
             self.end(booth, PreviewState::TooLoud);
             return Ok(true);
-        }
-        if let Some(booth) = booth {
-            booth.set_level(level);
         }
         Ok(changed)
     }
@@ -356,7 +312,11 @@ impl Previews {
             },
         };
         let changed = state != now.state;
-        now.state = state;
+        if state == PreviewState::Playing {
+            now.state = state;
+        } else {
+            now.end(state);
+        }
         changed
     }
 
@@ -371,8 +331,7 @@ impl Previews {
         if booth.lent() >= LENT {
             return Begin::Wait;
         }
-        booth.set_level(level(self.settings));
-        let (feeder, reel, dial) = booth.reel();
+        let (feeder, reel, dial) = booth.reel(level(self.settings), now.over);
         if booth.play(now.document, reel).is_err() {
             return Begin::Wait;
         }
@@ -384,7 +343,6 @@ impl Previews {
             shift: None,
             out: Vec::new(),
             pulse: now.pulse.clone(),
-            gauge: Arc::clone(&now.gauge),
         }))
     }
 
@@ -405,7 +363,6 @@ struct Pourer {
     /// 出力のレートにした、これから入れる音。
     out: Vec<[f32; 2]>,
     pulse: Pulse,
-    gauge: Arc<Gauge>,
 }
 
 impl Listener for Pourer {
@@ -423,13 +380,15 @@ impl Listener for Pourer {
 }
 
 impl Pourer {
-    /// 用意した音を、すべて列に入れる。列がいっぱいなら、読まずに休む。返すのは、続けるか。
+    /// 用意した音を、すべて列に入れる。いっぱいか、声がまだ大きさを下げきっていなければ、読まずに休む。返すのは、続けるか。
     fn pour(&mut self) -> bool {
-        let fits = self.gauge.admit(&self.out);
-        let mut rest = self.out.get(..fits).unwrap_or_default();
+        let mut rest = self.out.as_slice();
         loop {
             let poured = self.feeder.pour(rest);
-            rest = rest.get(poured..).unwrap_or_default();
+            rest = rest.get(poured.frames..).unwrap_or_default();
+            if poured.too_loud {
+                return false;
+            }
             if rest.is_empty() {
                 break;
             }
@@ -439,9 +398,8 @@ impl Pourer {
             self.pulse.rest();
             std::thread::sleep(REST);
         }
-        let all = fits == self.out.len();
         self.out.clear();
-        all
+        true
     }
 
     /// 読むのが `read` で終わった。残りを列に入れ、どう終わったかを決める。
@@ -469,6 +427,10 @@ impl Controller {
         let rate = self.rate();
         let (previews, booth) = self.previews();
         previews.begin(booth, rate, turn)
+    }
+
+    fn next_preview(&mut self) -> Option<Errand> {
+        self.previews().0.next()
     }
 
     fn preview_read(&mut self, turn: u32, outcome: Outcome) {
@@ -502,14 +464,17 @@ pub fn preview_through(audio: &Mutex<Controller>, errand: Errand) {
 }
 
 /// 試し聞きの音を読むスレッドを起こす。アプリが終わるまで、頼まれた音を 1 つずつ読む。
-pub fn keep_previewing(audio: Arc<Mutex<Controller>>, errands: Receiver<Errand>) {
+pub fn keep_previewing(audio: Arc<Mutex<Controller>>, rung: Receiver<()>) {
     std::thread::spawn(move || {
-        for errand in errands {
-            preview_through(&audio, errand);
+        for () in rung {
+            let errand = locked(&audio).next_preview();
+            if let Some(errand) = errand {
+                preview_through(&audio, errand);
+            }
         }
     });
 }
 
 #[path = "previews_tests.rs"]
 #[cfg(test)]
-mod previews_tests;
+pub mod previews_tests;

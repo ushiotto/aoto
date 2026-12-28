@@ -264,6 +264,7 @@ fn audio_report(full: bool) -> AudioReport {
                     },
                 },
                 peak_db: Some(0.0),
+                samples_over_0db: 0,
                 gaps: 0,
             }),
         },
@@ -303,6 +304,7 @@ fn audio_report(full: bool) -> AudioReport {
                     turn: 0,
                     seconds: 0.0,
                     peak_db: Some(0.0),
+                    samples_over_0db: 0,
                     gaps: 0,
                 }),
             }

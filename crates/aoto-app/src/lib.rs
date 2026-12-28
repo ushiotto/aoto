@@ -1872,6 +1872,7 @@ impl App {
             let _ = self.sound.end_recording(scribing.finish().husk);
             return Err(Error::NoWorker("the recorder is gone".to_owned()));
         }
+        self.sound.hush();
         self.recordings.life = Life::Taping(taping);
         Ok(())
     }
@@ -2837,6 +2838,8 @@ impl App {
                 // 捨てたはずの作業を「前の起動が残した作業」として並べる。
                 self.forget_journal(self.document.id());
                 self.quitting = true;
+                // 答えを書き終えて本当に終わるまでのあいだにも、何も鳴り始めない。
+                self.sound.hush();
             }
         }
         // ここへ来るのは、依頼が通ったときだけ。

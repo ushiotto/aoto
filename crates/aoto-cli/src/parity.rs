@@ -986,6 +986,7 @@ impl aoto_app::Sound for FakeAudio {
             path: play.path().to_owned(),
             state: aoto_ipc::PreviewState::Reading,
             peak_db: None,
+            samples_over_0db: 0,
             gaps: 0,
         });
         Ok(report)

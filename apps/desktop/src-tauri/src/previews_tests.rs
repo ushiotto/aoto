@@ -1,7 +1,7 @@
 //! 試し聞きを、依頼から出力のコールバックまで通して確かめる。デバイスは開かない。音のファイルは、一時フォルダのもの。
 
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{AudioDevice, Expected, FailureKind, Request, SlotRef, View};
@@ -26,7 +26,7 @@ struct Rig {
     state: AppState,
     mock: Mock,
     clock: Arc<AtomicU64>,
-    errands: Receiver<Errand>,
+    rung: Receiver<()>,
 }
 
 impl Drop for Rig {
@@ -56,14 +56,14 @@ impl Rig {
         });
         let recovery = dir.join("recovery");
         let state = AppState::starting_from(Session::default(), audio, Ok(&recovery));
-        let errands = state.audio().previews().0.connect();
+        let rung = state.audio().previews().0.connect();
         state.launch_audio();
         let rig = Self {
             dir,
             state,
             mock,
             clock,
-            errands,
+            rung,
         };
         rig.pump(BLOCK);
         rig
@@ -95,9 +95,14 @@ impl Rig {
         self.read();
     }
 
-    /// 読むスレッドの番: 溜まっている頼みを、すべて済ませる。
+    /// まだ読み始めていない頼み。
+    fn errand(&self) -> Option<Errand> {
+        self.state.audio().next_preview()
+    }
+
+    /// 読むスレッドの番: 頼みがあれば、済ませる。
     fn read(&self) {
-        for errand in self.errands.try_iter() {
+        if let Some(errand) = self.errand() {
             preview_through(&self.state.audio, errand);
         }
     }
@@ -145,8 +150,8 @@ impl Rig {
     /// 本物の、読むスレッドを起こす。
     fn with_thread(&mut self) {
         let (_, none) = std::sync::mpsc::channel();
-        let errands = std::mem::replace(&mut self.errands, none);
-        keep_previewing(Arc::clone(&self.state.audio), errands);
+        let rung = std::mem::replace(&mut self.rung, none);
+        keep_previewing(Arc::clone(&self.state.audio), rung);
     }
 }
 
@@ -175,7 +180,8 @@ fn level_of(level_db: i32) -> Request {
     }
 }
 
-fn wav(rate: u32, parts: &[(usize, f32)]) -> Vec<u8> {
+/// 32-bit float のステレオの WAV。
+pub fn wav(rate: u32, parts: &[(usize, f32)]) -> Vec<u8> {
     let frames: usize = parts.iter().map(|(frames, _)| frames).sum();
     let bytes = u32::try_from(frames * 8).expect("short");
     let mut out = b"RIFF".to_vec();
@@ -313,31 +319,36 @@ fn raising_the_level_never_takes_a_playing_sound_over_full_scale() {
     }
 }
 
-/// 止めるもの、1 つずつ。どれも、下げきる 5 ミリ秒のあとは無音で、読むのもやめる。
-#[test]
-fn everything_that_stops_a_preview_stops_it() {
-    let armed_slot = || {
-        let edits = [
-            Command::AudioTrackAdd {
-                name: "Voice".to_owned(),
-            },
-            Command::SceneAdd {
-                name: "A".to_owned(),
-            },
-            Command::TrackSetArm {
-                track: 1.into(),
-                armed: true,
-            },
-        ];
-        edits.map(Request::dispatch)
-    };
-    let record = Request::RecordStart {
+/// 録音の対象にした、空のスロットのあるトラックを作る。
+fn armed_slot() -> [Request; 3] {
+    let edits = [
+        Command::AudioTrackAdd {
+            name: "Voice".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::TrackSetArm {
+            track: 1.into(),
+            armed: true,
+        },
+    ];
+    edits.map(Request::dispatch)
+}
+
+fn record() -> Request {
+    Request::RecordStart {
         slot: SlotRef {
             track: 1.into(),
             scene: 1.into(),
         },
         expected: ANY,
-    };
+    }
+}
+
+/// 止めるもの、1 つずつ。どれも、下げきる 5 ミリ秒のあとは無音で、読むのもやめる。
+#[test]
+fn everything_that_stops_a_preview_stops_it() {
     let quit = Request::Quit {
         discard: true,
         expected: ANY,
@@ -347,7 +358,7 @@ fn everything_that_stops_a_preview_stops_it() {
         Request::SoundStop,
         stop,
         Request::New { expected: ANY },
-        record,
+        record(),
         quit,
     ] {
         let mut rig = Rig::new();
@@ -368,10 +379,6 @@ fn everything_that_stops_a_preview_stops_it() {
         rig.run(&Request::dispatch(Command::TransportStart));
         assert_eq!(rig.sound_now().state, PreviewState::Playing);
         rig.run(&by);
-        if matches!(by, Request::Quit { .. }) {
-            // 終える途中の道は、どれも `App::leave` を通る。
-            rig.state.app().leave();
-        }
         assert_eq!(rig.sound_now().state, PreviewState::Ended, "{by:?}");
         let out = rig.pump(BLOCK);
         assert!(out[0] > 0.1, "{by:?}: 下げずに切れた");
@@ -418,7 +425,7 @@ fn a_preview_never_opens_the_output() {
     let opened = rig.mock.opened();
     assert_eq!(rig.refused(&play(&sound)), AudioRefusalReason::NotPlaying);
     assert_eq!(rig.preview().sound, None);
-    assert!(rig.errands.try_recv().is_err(), "読みもしない");
+    assert!(rig.errand().is_none(), "読みもしない");
     rig.run(&Request::SoundStop);
     assert_eq!(rig.mock.opened(), opened);
 }
@@ -462,10 +469,14 @@ fn a_press_ends_the_sound_before_it_at_once() {
     let out = rig.pump(BLOCK);
     assert!(out[FALL..].iter().all(|value| *value == 0.0));
 
+    // 読むスレッドが引き受けたあとで止めても、引き受ける前に止めても。
+    let turn = rig.errand().expect("an errand").turn;
     rig.run(&Request::SoundStop);
-    let turn = rig.errands.try_recv().expect("an errand").turn;
     let begun = rig.state.audio().begin_preview(turn);
     assert!(matches!(begun, Begin::Gone));
+    rig.play(&sound);
+    rig.run(&Request::SoundStop);
+    assert!(rig.errand().is_none());
 }
 
 /// 列がいっぱいで待っている読むスレッドも、止めれば、鳴らすところが進まなくても、次へ移れる。
@@ -473,7 +484,7 @@ fn a_press_ends_the_sound_before_it_at_once() {
 fn a_reader_waiting_at_a_full_queue_is_let_go_by_a_stop() {
     let rig = Rig::new();
     rig.play(&rig.sound("a.wav", RATE, &[(9_600, 0.5)]));
-    let turn = rig.errands.try_recv().expect("an errand").turn;
+    let turn = rig.errand().expect("an errand").turn;
     let Begin::Go(mut pourer) = rig.state.audio().begin_preview(turn) else {
         panic!("not begun")
     };
@@ -505,7 +516,7 @@ fn a_disk_that_does_not_answer_holds_up_nobody() {
     let sound = rig.sound("a.wav", RATE, &[(9_600, 0.5)]);
     rig.play(&sound);
     // 半分だけ渡して、返らない。
-    let turn = rig.errands.try_recv().expect("an errand").turn;
+    let turn = rig.errand().expect("an errand").turn;
     let begun = rig.state.audio().begin_preview(turn);
     let Begin::Go(mut pourer) = begun else {
         panic!("not begun")
@@ -591,6 +602,133 @@ fn a_sound_that_cannot_be_read_says_why() {
         let state = rig.sound_now().state;
         assert!(matches!(state, PreviewState::Failed { .. }), "{request:?}");
     }
+}
+
+/// 読み始めたところ。読む側の番は、テストが回す。
+fn begun(rig: &Rig) -> (u32, Box<Pourer>) {
+    let turn = rig.errand().expect("an errand").turn;
+    let Begin::Go(mut pourer) = rig.state.audio().begin_preview(turn) else {
+        panic!("not begun")
+    };
+    pourer.start(RATE);
+    (turn, pourer)
+}
+
+/// 声が待っているあいだに大きさを下げ、そのあとに大きな音が来ても、判断したときの大きさより大きくは鳴らない。
+#[test]
+fn a_sound_is_never_louder_than_the_level_it_was_judged_with() {
+    let rig = Rig::new();
+    rig.run(&level_of(0));
+    rig.play(&rig.sound("a.wav", RATE, &[(4_800, 0.0)]));
+    let (_, mut pourer) = begun(&rig);
+    rig.pump(BLOCK);
+    rig.run(&level_of(-40));
+    let loud = vec![[100.0; 2]; 9_600];
+    let reader = std::thread::spawn(move || (pourer.hear(&loud), pourer));
+    let heard = std::cell::RefCell::new(Vec::new());
+    rig.wait(|rig| {
+        heard.borrow_mut().extend(rig.pump(BLOCK));
+        heard.borrow().iter().any(|value| *value > 0.9)
+    });
+    let heard = heard.into_inner();
+    let most = heard.iter().copied().fold(0.0, f32::max);
+    assert!(most <= 1.0, "{most}");
+    assert!(reader.join().expect("the reader").0, "止める理由はない");
+}
+
+/// 大きさを上げて止まった音は、次に頼んだ音の大きさでは鳴らない。
+#[test]
+fn a_fading_sound_keeps_its_own_level() {
+    let rig = Rig::new();
+    rig.play_and_read(&rig.sound("loud.wav", RATE, &[(24_000, 3.9)]));
+    rig.pump(BLOCK);
+    rig.run(&level_of(0));
+    assert_eq!(rig.sound_now().state, PreviewState::TooLoud);
+    rig.play_and_read(&rig.sound("silent.wav", RATE, &[(4_800, 0.0)]));
+    let most = rig.pump(BLOCK).into_iter().fold(0.0, f32::max);
+    assert!(most > 0.5 && most <= 1.0, "{most}");
+}
+
+/// 声がひとりでに終わったら、読むのもやめる: 誰も聞かない列がいっぱいになっても、待ち続けない。
+#[test]
+fn a_voice_that_ends_lets_its_reader_go() {
+    let rig = Rig::new();
+    rig.play(&rig.sound("a.wav", RATE, &[(9_600, 0.5)]));
+    let (_, mut pourer) = begun(&rig);
+    assert!(pourer.hear(&vec![[0.5; 2]; 4_800]));
+    rig.state.audio().previews().1.expect("a booth").stop();
+    rig.pump(BLOCK);
+    rig.tick(50);
+    assert_eq!(rig.sound_now().state, PreviewState::Ended);
+    let waiting = std::thread::spawn(move || pourer.hear(&vec![[0.5; 2]; 200_000]));
+    rig.wait(|_| waiting.is_finished());
+    assert!(!waiting.join().expect("the reader"));
+}
+
+/// 終える依頼が通ったら、そのあとで読み終えた音も、鳴り始めない。
+#[test]
+fn nothing_starts_after_the_app_agreed_to_quit() {
+    let rig = Rig::new();
+    let sound = rig.sound("a.wav", RATE, &[(9_600, 0.5)]);
+    let quit = Request::Quit {
+        discard: true,
+        expected: ANY,
+    };
+    rig.play(&sound);
+    rig.run(&quit);
+    assert_eq!(rig.sound_now().state, PreviewState::Ended);
+    rig.read();
+    assert!(rig.pump(9_600).iter().all(|value| *value == 0.0));
+}
+
+/// 断られた録音は、試し聞きも止めない。
+#[test]
+fn a_recording_that_is_refused_leaves_the_preview_playing() {
+    let mut rig = Rig::new();
+    let spare = crate::tests::state().0;
+    let (state, scribings) = std::mem::replace(&mut rig.state, spare).with_recorder();
+    rig.state = state;
+    drop(scribings);
+    for edit in armed_slot() {
+        rig.run(&edit);
+    }
+    rig.play_and_read(&rig.sound("a.wav", RATE, &[(48_000, 0.5)]));
+    rig.pump(BLOCK);
+    rig.tick(50);
+    let refusal = rig.try_run(&record()).expect_err("no recorder");
+    assert_eq!(refusal.kind, FailureKind::Rejected, "{refusal:?}");
+    assert_eq!(rig.sound_now().state, PreviewState::Playing);
+    assert!(near(rig.pump(BLOCK)[400], at_level(0.5, -12.0)));
+}
+
+/// 読むスレッドが返らないあいだに何度頼まれても、残るのは、いちばん新しい 1 つだけ。
+#[test]
+fn only_the_newest_unread_press_is_kept() {
+    let rig = Rig::new();
+    let sound = rig.sound("a.wav", RATE, &[(9_600, 0.5)]);
+    for _ in 0..1_000 {
+        rig.play(&sound);
+    }
+    assert_eq!(rig.errand().expect("an errand").turn, 1_000);
+    assert!(rig.errand().is_none());
+    assert_eq!(rig.rung.try_iter().count(), 1, "知らせも溜まらない");
+}
+
+/// 0 dBFS を超えた値の数は、鳴らしたところまでの、ファイルの値で数える。鳴っているあいだはメーターに、いつでも状態に出る。
+#[test]
+fn values_over_full_scale_are_counted_as_they_are_played() {
+    let rig = Rig::new();
+    let sound = rig.sound("a.wav", RATE, &[(480, 1.0), (4_800, 2.0)]);
+    rig.play_and_read(&sound);
+    assert_eq!(rig.sound_now().samples_over_0db, 0);
+    rig.pump(490);
+    rig.tick(50);
+    let meter = rig.state.meters().expect("meters").preview;
+    assert_eq!(meter.expect("playing").samples_over_0db, 20);
+    assert_eq!(rig.sound_now().samples_over_0db, 20);
+    rig.pump(4_800);
+    rig.tick(50);
+    assert_eq!(rig.sound_now().samples_over_0db, 9_600);
 }
 
 /// 設定は、アプリの設定ファイルに残る。範囲の外と、変えるもののない依頼は、何も変えない。
@@ -714,6 +852,54 @@ proptest! {
         rig.pump(FALL);
         let out = rig.pump(BLOCK);
         prop_assert!(near(out[400], at_level(f64::from(0.4_f32), -12.0)));
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Loud {
+    Play(usize),
+    Level(i32),
+    Stop,
+    Read,
+    Pump(usize),
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    /// 頼む・止める・大きさ・読むが、どの順でも、`over` のない音は 0 dBFS を超えて出てこない。
+    #[test]
+    fn nothing_leaves_above_full_scale_unless_it_was_asked_for(
+        louds in prop::collection::vec(prop_oneof![
+            4 => (0usize..4).prop_map(Loud::Play),
+            4 => prop::sample::select(vec![0, -11, -12, -39, -40, -70]).prop_map(Loud::Level),
+            1 => Just(Loud::Stop),
+            4 => Just(Loud::Read),
+            4 => (1usize..1_500).prop_map(Loud::Pump),
+        ], 1..40),
+    ) {
+        let rig = Rig::new();
+        let sounds = [
+            rig.sound("silent.wav", RATE, &[(6_000, 0.0)]),
+            rig.sound("quiet.wav", RATE, &[(6_000, 1.0)]),
+            rig.sound("loud.wav", RATE, &[(6_000, 3.9)]),
+            rig.sound("rising.wav", RATE, &[(3_000, 0.5), (3_000, 100.0)]),
+        ];
+        let within = |frames| rig.pump(frames).iter().all(|value| value.abs() <= 1.0);
+        for loud in louds {
+            match loud {
+                Loud::Play(n) => drop(rig.play(&sounds[n])),
+                Loud::Level(db) => drop(rig.run(&level_of(db))),
+                Loud::Stop => drop(rig.run(&Request::SoundStop)),
+                // 渡せる場所がなければ、読むスレッドは待つ。ここでは、先にコールバックを回す。
+                Loud::Read => {
+                    prop_assert!(within(FALL));
+                    rig.read();
+                }
+                Loud::Pump(frames) => prop_assert!(within(frames)),
+            }
+            rig.tick(50);
+        }
     }
 }
 

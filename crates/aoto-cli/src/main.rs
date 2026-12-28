@@ -300,7 +300,7 @@ enum SoundAction {
     },
     /// (--live のみ) 取り込んでいない音を鳴らす (試し聞き)。**起動中のアプリが、スピーカーから音を出す**。聞かずに確かめるなら sound-outline。
     /// 答えは待たせずに返る ("audible":true と、大きさ "status" の "preview" の "settings")。どうなったかは audio-status の "preview" の
-    /// "sound" ("state" が reading・playing・ended・`too_loud`・failed、ピーク "`peak_db`"、途切れた回数 "gaps")。プロジェクトは変わらず、
+    /// "sound" ("state" が reading・playing・ended・`too_loud`・failed、ピーク "`peak_db`"、0 dBFS を超えた値の数 "`samples_over_0db`"、途切れた回数 "gaps")。プロジェクトは変わらず、
     /// 書き出しにも録音にも入らない。前の音は止まり、鳴るのは最後に頼んだものだけ。sound-stop・transport-stop・録音の開始・別の
     /// プロジェクトを開くことでも止まる。録音しているあいだと、出力が動いていないときは、断る
     #[command(name = "sound-play")]

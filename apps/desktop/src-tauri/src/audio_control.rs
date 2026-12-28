@@ -1023,7 +1023,6 @@ impl Controller {
             document: document.generation(),
         };
         let reel = (self.inputs).start(&mut *self.backend, &mut self.consents, wish)?;
-        self.hush();
         Ok(reel)
     }
 
