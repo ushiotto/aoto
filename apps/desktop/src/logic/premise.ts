@@ -37,6 +37,14 @@ import {
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
+/** 曲の配置と曲への戻し、ラック、いくつものノートの編集。まだ画面から送らない (src/cliOnly.ts)。 */
+type Unsent = Extract<
+  SentCommand,
+  { placement: unknown } | { now: unknown } | { notes: unknown } | { rack: unknown } | { first: unknown }
+>;
+const isUnsent = (command: SentCommand): command is Unsent =>
+  ["placement", "now", "notes", "rack", "first"].some((key) => key in command);
+
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): boolean {
   const { seen, now } = between;
@@ -44,9 +52,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
-  // 曲の配置、ラック、いくつものノートの編集は、まだ画面から送らない (src/cliOnly.ts)。
-  if ("placement" in command || "notes" in command || "now" in command) return true;
-  if ("rack" in command || "first" in command) return true;
+  if (isUnsent(command)) return true;
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":

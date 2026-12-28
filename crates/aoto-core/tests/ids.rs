@@ -875,7 +875,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            86,
+            87,
             45,
             41,
             (4, 6),
