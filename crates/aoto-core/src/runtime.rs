@@ -518,12 +518,11 @@ impl Runtime {
                 self.request(&[(id, LaunchAction::Stop, LaunchQuantize::None)], pressed)?;
             }
             RuntimeCommand::ArrangeReturn { track, now } => {
-                let tracks = match track {
-                    Some(track) => vec![project.clip_track(track)?.id],
-                    None => {
-                        let all = project.tracks.iter().filter(|own| own.role.has_clips());
-                        all.map(|own| own.id).collect()
-                    }
+                let tracks = if let Some(track) = track {
+                    vec![project.clip_track(track)?.id]
+                } else {
+                    let all = project.tracks.iter().filter(|own| own.role.has_clips());
+                    all.map(|own| own.id).collect()
                 };
                 let quantize = if now { LaunchQuantize::None } else { global };
                 let row = tracks

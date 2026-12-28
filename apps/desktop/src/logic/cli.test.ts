@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { ASSET_COMMANDS, FILE_EXAMPLES, GROUPED_EXAMPLES, MAPPING_EXAMPLES, SEEN } from "../test/cliExamples";
 import { DEVICE_CHAIN_EXAMPLES } from "../test/deviceExamples";
+import { NOTES_EXAMPLES } from "../test/notesExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -67,6 +68,7 @@ const COMMANDS: Command[] = [
   { type: "note_set_length", track: 4, scene: 5, note: 6, length: 0.125 },
   { type: "note_set_velocity", track: 7, scene: 8, note: 9, velocity: 127 },
   { type: "notes_clear", track: 2, scene: 1 },
+  ...NOTES_EXAMPLES,
   { type: "clip_launch", track: 2, scene: 3 },
   { type: "tempo_set", bpm: 174.5 },
   { type: "undo" },

@@ -283,9 +283,6 @@ fn played(seed: u64, most: u64, mode: LaunchMode) -> Result<(), String> {
             };
             log.push(format!("{block} @{} {name} {which} {waits}", table.beat));
             real.run(&commands);
-            if most > 1 && dice.below(2) == 0 {
-                continue;
-            }
         }
         if dice.below(6) == 0 {
             log.push("reopen".to_owned());

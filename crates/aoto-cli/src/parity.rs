@@ -22,7 +22,8 @@ use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots,
     Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
-    LaunchQuantize, MixParam, ParamId, ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
+    LaunchQuantize, MixParam, NotesRef, ParamId, QuantizeGrid, ResumeScope, SatShape, ScaleRoot,
+    ScaleType, Session,
 };
 use aoto_file::sounds::Query;
 use aoto_file::Progress;
@@ -446,6 +447,13 @@ fn command_flags(command: &Command) -> Vec<String> {
             flag("length", length.as_ref().map(s)),
             rests.then(|| "--rests".to_owned()),
         ],
+        Command::NotesMove { beats, pitch, .. } | Command::NotesCopy { beats, pitch, .. } => {
+            [flag("beats", Some(s(beats))), flag("pitch", Some(s(pitch)))]
+        }
+        Command::NotesQuantize { amount, ends, .. } => [
+            flag("amount", Some(s(amount))),
+            ends.then(|| "--ends".to_owned()),
+        ],
         _ => [None, None],
     };
     flags.into_iter().flatten().collect()
@@ -710,9 +718,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
             beats,
         } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
         Command::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
-        Command::ArrangeReturn { track, .. } => {
-            ("arrange-return", track.iter().map(|own| s(own)).collect())
-        }
+        Command::ArrangeReturn { track, .. } => ("arrange-return", track.iter().map(s).collect()),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -794,6 +800,62 @@ fn command_arguments(command: &Command) -> Vec<String> {
             vec![s(track), s(scene), s(note), s(velocity)],
         ),
         Command::NotesClear { track, scene } => ("notes-clear", vec![s(track), s(scene)]),
+        Command::NotesMove {
+            track,
+            scene,
+            notes,
+            beats: _,
+            pitch: _,
+        } => ("notes-move", vec![s(track), s(scene), s(notes)]),
+        Command::NotesStretch {
+            track,
+            scene,
+            notes,
+            beats,
+        } => (
+            "notes-stretch",
+            vec![s(track), s(scene), s(notes), s(beats)],
+        ),
+        Command::NotesVelocity {
+            track,
+            scene,
+            notes,
+            by,
+        } => ("notes-velocity", vec![s(track), s(scene), s(notes), s(by)]),
+        Command::NotesRemove {
+            track,
+            scene,
+            notes,
+        } => ("notes-remove", vec![s(track), s(scene), s(notes)]),
+        Command::NotesCopy {
+            track,
+            scene,
+            notes,
+            beats: _,
+            pitch: _,
+        } => ("notes-copy", vec![s(track), s(scene), s(notes)]),
+        Command::NotesAdd {
+            track,
+            scene,
+            notes,
+        } => (
+            "notes-add",
+            [s(track), s(scene)]
+                .into_iter()
+                .chain(notes.iter().map(s))
+                .collect(),
+        ),
+        Command::NotesQuantize {
+            track,
+            scene,
+            notes,
+            grid,
+            amount: _,
+            ends: _,
+        } => (
+            "notes-quantize",
+            vec![s(track), s(scene), s(notes), s(grid)],
+        ),
         Command::ClipLaunch { track, scene } => ("clip-launch", vec![s(track), s(scene)]),
         Command::TempoSet { bpm } => ("tempo-set", vec![s(bpm)]),
         Command::TimeSignatureSet {
@@ -2668,7 +2730,105 @@ fn table() -> Vec<(Request, bool)> {
             note,
         }),
         ok(note_add()),
+        // いくつものノートをまとめて。番号と ID を混ぜても、すべてでも。
+        ok(note_add()),
+        ok(Command::NotesMove {
+            track,
+            scene: clip,
+            notes: "1,2".parse().expect("notes"),
+            beats: 1.5,
+            pitch: -12,
+        }),
+        no(Command::NotesMove {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -2.0,
+            pitch: 0,
+        }),
+        ok(Command::NotesStretch {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -0.25,
+        }),
+        no(Command::NotesStretch {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -1.0,
+        }),
+        ok(Command::NotesVelocity {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            by: -20,
+        }),
+        no(Command::NotesVelocity {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            by: 100,
+        }),
+        no(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: "1,1".parse().expect("notes"),
+        }),
+        ok(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: "2".parse().expect("notes"),
+        }),
+        // 残りは 1 つ。隣に写し、2 つ足し、寄せる。
+        ok(Command::NotesCopy {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: 1.0,
+            pitch: 7,
+        }),
+        no(Command::NotesCopy {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: 99.0,
+            pitch: 0,
+        }),
+        ok(Command::NotesAdd {
+            track,
+            scene: clip,
+            notes: ["60:0.1:0.5", "62:0.6:0.5:90"]
+                .map(|own| own.parse().expect("note"))
+                .into(),
+        }),
+        no(Command::NotesAdd {
+            track,
+            scene: clip,
+            notes: Vec::new(),
+        }),
+        ok(Command::NotesQuantize {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            grid: QuantizeGrid::EighthTriplet,
+            amount: 0.5,
+            ends: true,
+        }),
+        no(Command::NotesQuantize {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            grid: QuantizeGrid::Sixteenth,
+            amount: 1.5,
+            ends: false,
+        }),
         ok(Command::NotesClear { track, scene: clip }),
+        no(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+        }),
         // オーディオクリップ。足したトラックごと消して、はじめに戻す。
         ok(Command::AssetAdd {
             source: Box::new(nowhere()),

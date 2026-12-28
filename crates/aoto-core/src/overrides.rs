@@ -176,7 +176,7 @@ pub(crate) fn take_over(
             envelope.is_some_and(|own| own.sounds_in(clip.length_beats))
         };
         let playing = sounding.iter().find(|own| own.track == track);
-        let (launch, driven) = match (playing, song(track)) {
+        let (launch, by_line) = match (playing, song(track)) {
             (Some(playing), _) => {
                 let mut clips = own.clips.iter().flatten();
                 let clip = clips.find(|clip| clip.id == playing.clip);
@@ -190,7 +190,7 @@ pub(crate) fn take_over(
             target,
             launch,
         };
-        if driven && !overrides.contains(&entry) {
+        if by_line && !overrides.contains(&entry) {
             overrides.retain(|own| (own.track, own.target) != (track, target));
             overrides.push(entry);
         }
