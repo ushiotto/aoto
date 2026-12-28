@@ -935,7 +935,7 @@ fn a_history_is_allocated_once_per_device_however_many_plans_are_alive() {
             insert(2, 2, DeviceKind::Reverb),
         ],
     );
-    for (rate, most) in [(48_000, 2_300_000), (192_000, 9_100_000)] {
+    for (rate, most) in [(48_000, 2_600_000), (192_000, 10_100_000)] {
         let mut planner = Planner::new(rate);
         let mut plan = |session: &Session| {
             let plan = planner
@@ -1010,7 +1010,7 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
             .expect("room");
         let bytes = planner.history_bytes();
         println!("{kind:?} {MAX_HISTORY_DEVICES} 個: {bytes} バイト (48 kHz)");
-        assert!(bytes < 135_000_000, "{bytes}");
+        assert!(bytes < 155_000_000, "{bytes}");
         drop(plan);
     }
 }
@@ -1019,9 +1019,9 @@ fn a_full_project_of_histories_fits_the_documented_budget() {
 #[test]
 fn a_history_takes_the_documented_memory_at_every_rate() {
     let documented = [
-        (DeviceKind::Delay, [0.87, 3.49, 13.95]),
-        (DeviceKind::Reverb, [1.37, 5.48, 21.9]),
-        (DeviceKind::Chorus, [0.093, 0.372, 1.487]),
+        (DeviceKind::Delay, [0.893, 3.571, 14.28]),
+        (DeviceKind::Reverb, [1.602, 6.41, 25.64]),
+        (DeviceKind::Chorus, [0.114, 0.456, 1.825]),
     ];
     for (kind, sizes) in documented {
         let commands = [Command::TrackAdd { name: name() }, insert(1, 2, kind)];

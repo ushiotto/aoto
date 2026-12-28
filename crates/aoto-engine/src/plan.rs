@@ -60,7 +60,7 @@ use aoto_core::{
 };
 use aoto_pcm::{Sample, Samples};
 
-use crate::chain::{Chain, DevicePlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
+use crate::chain::{Chain, DevicePlan, LayoutPlan, Racks, Tanks, MAX_ALIVE, MAX_EFFECTS};
 use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
@@ -663,6 +663,8 @@ pub(crate) struct TrackPlan {
     pub(crate) disarmed: u64,
     /// 音源の後ろ: 音の加工 (チェーンの順。[`MAX_EFFECTS`] 個まで)。
     pub(crate) effects: Vec<DevicePlan>,
+    /// `effects` の、並列のところ。まだ、どのプロジェクトにもない (#40)。
+    pub(crate) layout: LayoutPlan,
     pub(crate) strip: StripPlan,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
     pub(crate) edges: Vec<EdgePlan>,
@@ -864,15 +866,17 @@ fn racks(
     let devices = devices.chain(master);
     let keyed = devices.filter_map(|device| device.cue).max();
     let cues = keyed.map_or(0, |last| last + 1);
+    // マスターには、まだ並列のところがない (#40)。
+    let serial = LayoutPlan::SERIAL;
     let chains = tracks.iter().map(|track| {
-        let sound = (track.effects.as_slice(), track.edges.as_slice());
+        let sound = (&*track.effects, &track.layout, &*track.edges);
         let lanes = track.lanes.targets().iter().copied();
         let driven: Vec<aoto_core::Automated> = lanes.chain(track.mods.targets()).collect();
         (Host::Track(track.id), sound, driven, track.arrived)
     });
-    let chains = chains.chain([(Host::Master, (master, &[][..]), Vec::new(), 0)]);
-    let chains = chains.map(|(host, (effects, edges), driven, arrived)| {
-        Chain::new(host, effects, edges, &driven, tanks, rate).fed_after(arrived)
+    let chains = chains.chain([(Host::Master, (master, &serial, &[][..]), Vec::new(), 0)]);
+    let chains = chains.map(|(host, (effects, layout, edges), driven, arrived)| {
+        Chain::new(host, (effects, layout), edges, &driven, tanks, rate).fed_after(arrived)
     });
     // どこかの値が時計を読む、いちばん遅いところ。
     let late = |track: &TrackPlan| {
@@ -890,6 +894,16 @@ fn racks(
         scores.collect(),
         SongClock::new(tracks.iter().map(late).max().unwrap_or(0)),
     ))
+}
+
+#[cfg(test)]
+impl RenderPlan {
+    /// `track` 番めのトラックのエフェクトに、並列のところ `layout` を作る。
+    pub(crate) fn laid_out(mut self, track: usize, layout: LayoutPlan) -> Self {
+        self.tracks[track].layout = layout;
+        self.racks = racks(&self.tracks, &self.master, &mut Tanks::default(), self.rate);
+        self
+    }
 }
 
 /// 中身も印も同じ計画に、まだ誰も受け取っていない置き場をつける: 1 つの計画を 2 つのエンジンで鳴らすときは、写しを渡す。
@@ -1399,6 +1413,7 @@ impl Planner {
                         .take(MAX_EFFECTS)
                         .map(effect)
                         .collect(),
+                    layout: LayoutPlan::SERIAL,
                     strip: StripPlan {
                         volume_db: track.strip.volume_db,
                         pan: track.strip.pan,
