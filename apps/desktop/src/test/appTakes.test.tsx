@@ -6,7 +6,7 @@ import type { Request } from "../types";
 import { answering, endJob, external, NEXT_DOC, renderApp, requests, seen, serve, tellJob } from "./appHarness";
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
-import { recordingBecomes, takesBecome } from "./recordingHarness";
+import { listTakesSlowly, recordingBecomes, takesBecome } from "./recordingHarness";
 import { kept, filled, openTakes, storedTake, studio, TAKE, takeList, takeResult } from "./recordingScene";
 import { present } from "./present";
 
@@ -194,7 +194,7 @@ test("a list that takes time to read is a job: it is waited for, and does not lo
   serve(view({ project: studio(), take: takeResult() }));
   await renderApp();
   const job = { id: "00000000000000b1.4", kind: "take", state: "running", done_bytes: 0 } as const;
-  vi.mocked(api.execute).mockResolvedValueOnce({ ok: true, view: { ...view(), started: job.id, job } });
+  listTakesSlowly(job);
   fireEvent.click(screen.getByRole("button", { name: "録ったテイクの一覧" }));
   await settled();
   expect(dialog().getByText("読んでいます…")).toBeDefined();

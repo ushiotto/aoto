@@ -21,7 +21,7 @@ import {
 } from "./appRole";
 import { audioReport, view } from "./fixtures";
 import { subscribed } from "./leaks";
-import { createOpened } from "./summary";
+import { createOpened, createSentSongs } from "./summary";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -43,6 +43,7 @@ export const seen = (revision = 0, document = DOC) => ({ expected_document: docu
 export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
   app.opened = createOpened();
+  app.songs = createSentSongs();
   app.audio = audio;
   app.answering = () => ({});
   app.unlisted = null;
@@ -50,7 +51,7 @@ export function serve(initial = view(), audio = audioReport()) {
   app.library = NO_PRESETS;
   vi.mocked(api.execute).mockImplementation((request) => {
     const outcome = answerTo(request);
-    return Promise.resolve(outcome.ok ? { ok: true, view: forWindow(outcome.view) } : outcome);
+    return Promise.resolve(outcome.ok ? { ok: true, view: forWindow(outcome.view, request.op === "show") } : outcome);
   });
   vi.mocked(api.read).mockImplementation((request) => Promise.resolve(readBy(request)));
   vi.mocked(api.readClip).mockImplementation((request) => Promise.resolve(clipBy(request)));

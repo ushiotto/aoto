@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { asRefusal, type Outcome } from "./logic/refusal";
+import { asRefusal, type SentOutcome } from "./logic/refusal";
 import type { ClipRequest, ReadRequest } from "./logic/request";
 import type {
   AudioStatus,
@@ -15,7 +15,7 @@ import type {
   ReadAnswer,
   RecordingChange,
   Request,
-  View,
+  SentView,
 } from "./types";
 
 /**
@@ -93,8 +93,8 @@ export const onJobEnded = (handler: (end: JobEnd) => void): Promise<() => void> 
  * サンプラーの音を読み込めた (読めなかった)。依頼の答えではないので、いまの表示がまるごと届く。
  * 購読が成り立ってから、購読解除の関数を返す。
  */
-export const onSamplesChanged = (handler: (view: View) => void): Promise<() => void> =>
-  listen<View>("samples_changed", (e) => {
+export const onSamplesChanged = (handler: (view: SentView) => void): Promise<() => void> =>
+  listen<SentView>("samples_changed", (e) => {
     handler(e.payload);
   });
 
@@ -126,17 +126,17 @@ export const onCloseRequested = (handler: () => void): Promise<() => void> =>
  * アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。
  * 依頼の組み立て (前提の文書と revision を添える) は src/logic/request.ts。
  *
- * 断られても reject しない: 結果は、通ったあとの表示か、種類つきの断り ({@link Outcome}) のどちらか。
+ * 断られても reject しない: 結果は、通ったあとの表示か、種類つきの断り ({@link SentOutcome}) のどちらか。
  * 呼ぶ側は、断りの種類で反応を選ぶ (src/logic/refusal.ts)。
  */
-export const execute = (request: Request): Promise<Outcome> =>
-  invoke<View>("execute", { request }).then(
-    (view): Outcome => ({ ok: true, view }),
-    (error: unknown): Outcome => ({ ok: false, refusal: asRefusal(error) }),
+export const execute = (request: Request): Promise<SentOutcome> =>
+  invoke<SentView>("execute", { request }).then(
+    (view): SentOutcome => ({ ok: true, view }),
+    (error: unknown): SentOutcome => ({ ok: false, refusal: asRefusal(error) }),
   );
 
 /** クリップを読む依頼を、{@link execute} と同じ入口に送る。呼ぶのは、開いているクリップの持ち主 (src/logic/openClip.ts) だけ。 */
-export const readClip = (request: ClipRequest): Promise<Outcome> => execute(request);
+export const readClip = (request: ClipRequest): Promise<SentOutcome> => execute(request);
 
 /** 波形の絵を読む依頼を、{@link execute} と同じ入口に送る。答えに、表示の全体は付かない。断られたら null。 */
 export const read = (request: ReadRequest): Promise<ReadAnswer | null> =>
