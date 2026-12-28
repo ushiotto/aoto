@@ -1222,7 +1222,7 @@ fn recorded_saved_and_rendered(with: bool) -> (Vec<u32>, String, Vec<u32>) {
     studio.state = state;
     let _rung = studio.state.audio().previews().0.connect();
     let heard = studio.dir.join("heard.wav");
-    let sound = super::previews::previews_tests::wav(48_000, &[(48_000, 0.5)]);
+    let sound = super::preview_tests::wav(48_000, &[(48_000, 0.5)]);
     std::fs::write(&heard, sound).expect("wav");
     let hear = |studio: &mut Studio| {
         if !with {
