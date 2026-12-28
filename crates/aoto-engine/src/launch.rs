@@ -414,18 +414,10 @@ impl Lane {
     }
 
     /// 位置が飛んだか、曲に替わった。次のフレームの頭の拍が `before` のフレームで鳴るものに入る ([`Spot::enter`])。
-    pub(crate) fn enter_song(&mut self, track: &TrackPlan, before: Beats, from: Option<Beats>) {
+    pub(crate) fn enter_song(&mut self, track: &TrackPlan, before: Beats) {
         match self.source {
-            Source::Song => self.song.enter(&track.song, before, from),
+            Source::Song => self.song.enter(&track.song, before),
             Source::Session(_) | Source::Stopped => self.song.leave(),
-        }
-    }
-
-    /// 鳴らしているクリップの頭からここまでは、鳴らさない (tick)。
-    pub(crate) fn floor(&self, track: &TrackPlan) -> u64 {
-        match self.source {
-            Source::Song => self.song.floor(&track.song),
-            Source::Session(_) | Source::Stopped => 0,
         }
     }
 
@@ -613,12 +605,12 @@ impl Lane {
                 None => self.queued = None,
             }
             self.plan_ahead(track, position);
-            self.enter_song(track, before, wrapped);
+            self.enter_song(track, before);
             return Fired::Request;
         }
         if self.source == Source::Song {
             if wrapped.is_some() {
-                self.enter_song(track, before, wrapped);
+                self.enter_song(track, before);
                 return Fired::Placed;
             }
             if self.song.next().is_some_and(|next| next < before) {

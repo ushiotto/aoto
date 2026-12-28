@@ -381,7 +381,8 @@ fn swapping_equal_plans_around_a_wrap_changes_nothing() {
         run(&mut song, &loop_over(0.7, 4.0));
         run(&mut song, &[Command::TransportStart]);
         let frames = 6 * SR as usize;
-        let expected = Stage::new(&song, Play::Song).render(frames);
+        let mut steady = Stage::new(&song, Play::Song);
+        let expected = steady.render(frames);
         // 境と折り返しのフレームの前後でも替える。
         let mut cuts: Vec<usize> = (0..200)
             .map(|_| usize::try_from(dice.below(frames as u64)).expect("a frame"))
@@ -400,6 +401,8 @@ fn swapping_equal_plans_around_a_wrap_changes_nothing() {
             stage.edit(&song, true);
         }
         assert_same(name, &heard, &expected);
+        // 折り返しのフレームで、ループの外の配置に一瞬だけ入ることもない。
+        assert_eq!(stage.engine.census(), steady.engine.census(), "{name}");
     }
 }
 
@@ -558,4 +561,140 @@ fn a_part_of_a_part_goes_on_too() {
         heard.extend(stage.render(frames - heard.len() / 2));
         assert_same(name, &heard, &expected);
     }
+}
+
+/// ループの頭がフレームの途中にあっても、鳴るのは頭から後ろだけ: そこから始まるように切った配置と同じ。
+#[test]
+fn a_wrap_plays_nothing_from_before_the_head_of_the_loop() {
+    // 240 BPM・48 kHz: 1 フレームは 806.4 tick。頭から鳴らし始めるので、終わりは、フレームの頭の 400 tick あと。
+    let tick = |ticks: u64| Beats::from_ticks(ticks).to_f64();
+    let start = 5_000 * 8_064 / 10 + 97;
+    let end = start + 15_000 * 8_064 / 10 + 400;
+    for style in [None, Some(ArpStyle::Up), Some(ArpStyle::Random)] {
+        let mut song = staggered(1, 0);
+        let (track, scene) = (1.into(), 1.into());
+        if let Some(style) = style {
+            let kind = DeviceKind::Arpeggiator;
+            let position = 1;
+            run(
+                &mut song,
+                &[Command::DeviceInsert {
+                    track: 1.into(),
+                    position,
+                    kind,
+                }],
+            );
+            let set = |param, value| Command::DeviceSetParam {
+                track: 1.into(),
+                device: 1.into(),
+                param,
+                value,
+            };
+            run(
+                &mut song,
+                &[
+                    set(ParamId::ArpStyle, style.into()),
+                    set(ParamId::ArpRetrigger, BandSwitch::Enabled.into()),
+                ],
+            );
+        }
+        // 頭のすぐ手前で、始まって終わるものと、始まって伸びるもの。伸びるほうは、頭では、もう鳴っている途中。
+        let note = |pitch, length| Command::NoteAdd {
+            track,
+            scene,
+            pitch,
+            start: tick(start - 200),
+            length,
+            velocity: 100,
+        };
+        let add = Command::ArrangeAdd {
+            track,
+            scene,
+            start: SongPosition::Beats(0.0),
+            length: Some(8.0),
+        };
+        run(&mut song, &[note(100, tick(100)), note(101, 0.3), add]);
+        run(&mut song, &loop_over(tick(start), tick(end)));
+        let mut twin = song.clone();
+        let trim = Command::ArrangeTrim {
+            track,
+            placement: 1.into(),
+            start: SongPosition::Beats(tick(start)),
+            end: SongPosition::Beats(8.0),
+        };
+        run(&mut twin, &[trim]);
+        let [(heard, one), (expected, two)] = [song, twin].map(|mut own| {
+            run(&mut own, &[seek(tick(start)), Command::TransportStart]);
+            let mut stage = Stage::new(&own, Play::Song);
+            (stage.render(80_000), stage.engine.census())
+        });
+        assert_eq!(one, two);
+        assert_same("trimmed", &heard, &expected);
+    }
+}
+
+/// 消して戻したトラックは、別のトラックとして、はじめから: 前の起動ではなく、曲を鳴らす。
+#[test]
+fn a_track_that_comes_back_plays_the_song() {
+    let mut song = staggered(1, 0);
+    let (track, scene) = (1.into(), 1.into());
+    let add = Command::ArrangeAdd {
+        track,
+        scene,
+        start: SongPosition::Beats(0.0),
+        length: Some(16.0),
+    };
+    let quantize = LaunchQuantize::None;
+    let launch = Command::ClipLaunch { track, scene };
+    run(&mut song, &[add, Command::LaunchSetQuantize { quantize }]);
+    run(&mut song, &[launch, Command::TransportStart]);
+    let clips = |stage: &Stage| {
+        let mut all: Vec<_> = stage.held().iter().map(|own| own.0).collect();
+        all.dedup();
+        all
+    };
+    let own = &song.project().tracks[0];
+    let slot = own.clips[0].as_ref().expect("a clip").id;
+    let placed = own.song[0].clip.id;
+    let mut stage = Stage::new(&song, Play::Song);
+    stage.render(1_000);
+    assert_eq!(clips(&stage), [slot]);
+    run(&mut song, &[Command::TrackRemove { track }, Command::Undo]);
+    stage.edit(&song, true);
+    stage.render(1_000);
+    assert_eq!(clips(&stage), [placed]);
+}
+
+/// ループの終わりのフレームで同じ計画に替えても、ループのすぐ外にある配置の、伸びているノートに入らない。
+#[test]
+fn a_swap_at_the_end_of_a_loop_does_not_peek_behind_it() {
+    let mut song = staggered(1, 0);
+    let (track, scene) = (1.into(), 1.into());
+    let at = SongPosition::Beats;
+    let add = |start: f64| Command::ArrangeAdd {
+        track,
+        scene,
+        start: at(start),
+        length: Some(1.0),
+    };
+    let trim = Command::ArrangeTrim {
+        track,
+        placement: 2.into(),
+        start: at(1.25),
+        end: at(2.0),
+    };
+    run(&mut song, &[add(0.0), add(1.0), trim]);
+    run(&mut song, &loop_over(0.0, 1.25));
+    run(&mut song, &[Command::TransportStart]);
+    // 1.25 拍は 15,000 フレーム。
+    let counted = |swapped: bool| {
+        let mut stage = Stage::new(&song, Play::Song);
+        stage.render(15_000);
+        if swapped {
+            stage.edit(&song, true);
+        }
+        stage.render(1);
+        stage.engine.census()
+    };
+    assert_eq!(counted(true), counted(false));
 }

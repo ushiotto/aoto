@@ -347,7 +347,7 @@ impl Slots {
                 let next = at.timeline.beats_at(at.frame.saturating_add(1));
                 lane.rewind(track, song, next);
                 match whose {
-                    Whose::Retriggered => lane.enter_song(track, next, None),
+                    Whose::Retriggered => lane.enter_song(track, next),
                     Whose::All => lane.follow_song(track, song),
                     Whose::Changed => {}
                 }
@@ -365,7 +365,7 @@ impl Slots {
             // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
             let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
             // 配置の始まりを含むフレームは、始まりより手前から始まっている。
-            let position = position.max(lane.floor(track));
+            let position = position.max(lane.placed(track).map_or(0, |own| own.floor));
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
@@ -1484,7 +1484,7 @@ impl Engine {
                         // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
                         // ここで断られることはない。
                         let reads = &mut self.work.index_reads;
-                        let floor = lane.floor(track);
+                        let floor = lane.placed(track).map_or(0, |own| own.floor);
                         let from = (lead, floor);
                         clip.schedule_from(timeline, origin, from, block, reads, &mut stage);
                     }

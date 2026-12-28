@@ -15,8 +15,11 @@
 //!   計画を作るときに 1 つへ戻す。エンベロープだけが違うなら、別の 1 つのまま、同じ索引と同じ組 ([`Placed::run`]) を持つ: 声は続き、
 //!   線だけが替わる。
 //!
-//! 曲を鳴らすのは書き出し ([`crate::Offline`]) だけで、1 つの計画を頭から終わりまで鳴らす。ループの折り返しと、分け方の違う計画への
-//! 取り替えは、まだない (#49)。
+//! - **計画が替わっても、分け方が替わっただけなら続く。** 声は、名前 ([`crate::names`]) と頭が同じものへ引き継ぐ ([`Spot::follow`])。
+//! - **折り返しと頭出しは、いつも入り直す。** 同じ配置の中へ戻るときも。起動したクリップは自分の時計で続くが、曲には、曲の位置しかない。
+//! - **1 つのフレームで決めるのは 1 度。** 待っていた起動や停止が、配置の境や折り返しと同じフレームなら、依頼を先に当てる。
+//!
+//! 曲を鳴らすのは、[`Play::Song`] で作ったエンジンだけ: 書き出し ([`crate::Offline`]) と試験。アプリのトラックは「止めた」から始まる (#49)。
 
 use std::sync::Arc;
 
@@ -170,8 +173,6 @@ pub(crate) struct Spot {
     whose: Option<(ClipId, ClipOrigin)>,
     /// 入った回数。
     entries: u64,
-    /// ループを折り返して入ったなら、ループの頭: それより手前は鳴らさない。
-    from: Beats,
     /// 次に見直す拍。
     next: Option<Beats>,
 }
@@ -182,7 +183,6 @@ impl Spot {
         run: None,
         whose: None,
         entries: 0,
-        from: Beats::ZERO,
         next: None,
     };
 
@@ -211,13 +211,6 @@ impl Spot {
         };
     }
 
-    /// クリップの頭からここまでは、鳴らさない (tick)。
-    pub(crate) fn floor(&self, row: &Row) -> u64 {
-        self.of(row).map_or(0, |own| {
-            own.floor.max(own.origin.elapsed(self.from).ticks())
-        })
-    }
-
     /// 次のフレームの頭の拍が `before` のフレームに来た。
     pub(crate) fn go(&mut self, row: &Row, before: Beats) {
         let (at, next) = row.at(before);
@@ -228,10 +221,9 @@ impl Spot {
         (self.at, self.run, self.next) = (at, run, next);
     }
 
-    /// 位置が飛んだ (動き出した・頭出し・ループの折り返し)。前と同じものでも、入り直す。`from` は、折り返したときのループの頭。
-    pub(crate) fn enter(&mut self, row: &Row, before: Beats, from: Option<Beats>) {
+    /// 位置が飛んだ (動き出した・頭出し・ループの折り返し)。前と同じものでも、入り直す。
+    pub(crate) fn enter(&mut self, row: &Row, before: Beats) {
         self.run = None;
-        self.from = from.unwrap_or(Beats::ZERO);
         self.go(row, before);
     }
 
