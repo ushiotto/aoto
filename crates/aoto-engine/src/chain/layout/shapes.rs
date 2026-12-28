@@ -821,7 +821,9 @@ fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
     // ゲインを、音の通る道と、ミュートした道のあいだで動かす。
     let [soft, open] = [[(1, 1.0), (0, 0.0)], [(0, 1.0), (1, 0.0)]];
     let orders = [soft, open].map(|lanes| LayoutPlan::rack(0, &lanes));
-    let worst = |echo: DevicePlan, changes: &[usize]| {
+    // 5 回めの並びだけは、間に遅れ (288 フレーム) がある: 置き場が空いても、まだ待っている。
+    let slow = [3, 4, 5, 6].map(|number| idle(number, DeviceKind::Limiter));
+    let worst = |echo: DevicePlan, changes: &[usize], late: bool| {
         let mut rig = Rig::new(RATE);
         let mut heard = vec![[0.5; 2]; 60_000];
         rig.arrange(orders[0].clone(), &[quiet, echo]);
@@ -829,7 +831,11 @@ fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
         for (index, at) in changes.iter().enumerate() {
             rig.process(&mut heard[done..40_000 + at]);
             done = 40_000 + at;
-            rig.arrange(orders[(index + 1) % 2].clone(), &[quiet, echo]);
+            let mut own = vec![quiet, echo];
+            if late && index == 4 {
+                own.splice(1..1, slow);
+            }
+            rig.arrange(orders[(index + 1) % 2].clone(), &own);
         }
         rig.process(&mut heard[done..]);
         let steps = heard[39_999..].windows(2);
@@ -839,9 +845,10 @@ fn a_replaced_order_leaves_no_step_in_what_is_remembered() {
     let often: Vec<_> = (0..41).map(|at| at * 50).collect();
     for (echo, most) in [(delay(0.0), 0.005), (delay(0.6), 0.005), (reverb, 0.002)] {
         let found = [
-            worst(echo, &[0, 4, 8, 12, 16]),
-            worst(echo, &[0, 4, 8, 12, 16, 235]),
-            worst(echo, &often),
+            worst(echo, &[0, 4, 8, 12, 16], false),
+            worst(echo, &[0, 4, 8, 12, 16, 235], false),
+            worst(echo, &[0, 4, 8, 12, 16, 300], true),
+            worst(echo, &often, false),
         ];
         assert!(found.iter().all(|found| *found < most), "{found:?}");
     }
