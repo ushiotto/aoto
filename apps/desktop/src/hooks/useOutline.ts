@@ -2,9 +2,11 @@ import { useEffect, useSyncExternalStore } from "react";
 import { read } from "../api";
 import { createOutlineStore } from "../logic/outlineStore";
 import { createPartStore, finestOf } from "../logic/partStore";
-import { stateOf } from "../logic/sampleState";
+import type { OutlineOf } from "../logic/sampleState";
 import { partOf, type WaveWindow } from "../logic/waveWindow";
-import type { Asset, AssetId, SampleOutline, View } from "../types";
+import type { SampleOutline } from "../types";
+
+export { outlineOf } from "../logic/sampleState";
 
 /** 画面全体で 1 つの、波形の絵の置き場。どのスロットも、どの波形の欄も、ここから受け取る。 */
 const STORE = createOutlineStore(async (asset) => {
@@ -16,21 +18,6 @@ const STORE = createOutlineStore(async (asset) => {
 const PARTS = createPartStore(async ({ asset, part }) => {
   const reading = await read({ op: "sample_outline", asset: { id: asset }, part });
   return reading?.sample_outline ?? null;
-});
-
-/** 絵を描く音。スロットの絵を、変わったときだけ描き直せるように、値だけで持つ。 */
-export interface OutlineOf {
-  asset: AssetId;
-  /** 中身の指紋。 */
-  sha256: string;
-  /** 読み込みが済んでいるか。済むまで、アプリは絵を持っていない。 */
-  ready: boolean;
-}
-
-export const outlineOf = (view: View, asset: Asset): OutlineOf => ({
-  asset: asset.id,
-  sha256: asset.source.content.sha256,
-  ready: stateOf(view, asset.id)?.state === "ready",
 });
 
 /**

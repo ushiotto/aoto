@@ -1,5 +1,5 @@
 // サンプラーの音の読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
-import type { AssetId, SampleState, SampleStatus, View } from "../types";
+import type { Asset, AssetId, SampleState, SampleStatus, View } from "../types";
 import { formatBytes } from "./recoveryDialog";
 
 /** 状態ごとに、利用者ができること。`choose` は別の音を選ぶ、`list` は足りないファイルの一覧を出す。 */
@@ -51,3 +51,18 @@ export function sampleNote(view: Pick<View, "samples">, asset: AssetId): SampleN
   const state = stateOf(view, asset);
   return state === undefined ? null : NOTES[state.state](state);
 }
+
+/** 絵を描く音。スロットの絵を、変わったときだけ描き直せるように、値だけで持つ。 */
+export interface OutlineOf {
+  asset: AssetId;
+  /** 中身の指紋。 */
+  sha256: string;
+  /** 読み込みが済んでいるか。済むまで、アプリは絵を持っていない。 */
+  ready: boolean;
+}
+
+export const outlineOf = (view: View, asset: Asset): OutlineOf => ({
+  asset: asset.id,
+  sha256: asset.source.content.sha256,
+  ready: stateOf(view, asset.id)?.state === "ready",
+});

@@ -1,10 +1,11 @@
-import { useRef } from "react";
 import type { Carrying } from "../hooks/useCarrying";
+import { useSlotHand } from "../hooks/useSlotHand";
 import type { Action } from "../logic/action";
 import { hasClips } from "../logic/clips";
 import type { Feed } from "../logic/routing";
-import { creatable, isSelected, slotsOf, type Slot } from "../logic/slots";
-import type { Scene, SceneId, SlotState, Track, View } from "../types";
+import { slotLook } from "../logic/slotLook";
+import { slotsOf, type Slot } from "../logic/slots";
+import type { Scene, SlotState, Track, View } from "../types";
 import { Feeds } from "./Feeds";
 import { SlotButton } from "./SlotButton";
 
@@ -26,29 +27,14 @@ interface Props {
 
 /** 1 トラックのクリップのスロット。リターンとグループなら、スロットの代わりに、ここへ来る音。 */
 export function Slots({ view, track, scenes, feeds, active, moving, selected, carrying, run, select }: Props) {
-  /** 1 打めから何も鳴っていなかった、空のスロット。 */
-  const idle = useRef<SceneId | null>(null);
+  const slots = slotsOf(track, scenes);
+  const hand = useSlotHand({ track, slots, active, carrying, run, select });
+  const around = { view, track, active, moving, selected, carrying };
   return (
     <div className="slots">
       {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
-      {slotsOf(track, scenes).map((slot) => (
-        <SlotButton
-          key={slot.scene.id}
-          view={view}
-          track={track}
-          slot={slot}
-          active={active}
-          moving={moving}
-          selected={isSelected(selected, track, slot.scene)}
-          carrying={carrying}
-          mark={carrying.markAt(track, slot.scene)}
-          pressed={(detail) => {
-            idle.current = creatable(idle.current, slot, active, detail);
-          }}
-          isIdle={() => idle.current === slot.scene.id}
-          run={run}
-          select={select}
-        />
+      {slots.map((slot) => (
+        <SlotButton key={slot.scene.id} look={slotLook(around, slot)} hand={hand} hold={carrying.handlers} />
       ))}
     </div>
   );
