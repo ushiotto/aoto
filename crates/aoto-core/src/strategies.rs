@@ -948,7 +948,7 @@ pub const fn needs_lfos(command: &Command) -> bool {
     )
 }
 
-/// 曲 (ファイルの版 26 から) のコマンドか。古い版の形にするテストが、除くために使う。
+/// 曲 (ファイルの版 27 から) のコマンドか。古い版の形にするテストが、除くために使う。
 #[must_use]
 pub const fn needs_the_song(command: &Command) -> bool {
     matches!(

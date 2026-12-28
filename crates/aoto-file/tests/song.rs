@@ -15,7 +15,7 @@ fn fixture(name: &str) -> String {
 }
 
 fn sample() -> Session {
-    let session = decode(&fixture("v26-song.aoto")).expect("open");
+    let session = decode(&fixture("v27-song.aoto")).expect("open");
     validate(&session).expect("valid");
     session
 }
@@ -30,7 +30,7 @@ fn opens(file: &Value) -> bool {
 
 /// 前の版のファイルは、番号のほかは変わらず、空の曲として開く。
 #[test]
-fn a_version_25_file_only_changes_its_number_and_has_no_song() {
+fn a_version_26_file_only_changes_its_number_and_has_no_song() {
     let names = [
         "early",
         "history",
@@ -54,20 +54,21 @@ fn a_version_25_file_only_changes_its_number_and_has_no_song() {
         "monitor",
         "warp",
         "lfo",
+        "chorus",
     ];
     for name in names {
-        let old = fixture(&format!("v25-{name}.aoto"));
-        let session = decode(&old).expect("25");
+        let old = fixture(&format!("v26-{name}.aoto"));
+        let session = decode(&old).expect("26");
         assert_eq!(session.project().placements(), 0);
         let renumbered = old
             .trim_end()
-            .replacen("\"version\":25", "\"version\":26", 1);
+            .replacen("\"version\":26", "\"version\":27", 1);
         assert_eq!(
             encode(&session).expect("save").trim_end(),
             renumbered,
             "{name}"
         );
-        let new = fixture(&format!("v26-{name}.aoto"));
+        let new = fixture(&format!("v27-{name}.aoto"));
         assert_eq!(renumbered, new.trim_end(), "{name}");
     }
 }
@@ -98,12 +99,12 @@ fn the_sample_holds_a_song_in_the_project_and_on_both_sides_of_the_history() {
     assert_eq!(session.project(), &project);
 }
 
-/// 版 25 と名乗るファイルに曲があれば断る: いまの状態だけ、Undo だけ、Redo だけのどれでも。曲の上のクリップを直す変更だけでも。
+/// 版 26 と名乗るファイルに曲があれば断る: いまの状態だけ、Undo だけ、Redo だけのどれでも。曲の上のクリップを直す変更だけでも。
 #[test]
-fn a_version_25_file_with_a_song_is_refused_wherever_the_song_is() {
+fn a_version_26_file_with_a_song_is_refused_wherever_the_song_is() {
     let refused = |mut file: Value| {
-        file["version"] = json!(25);
-        let error = decode(&file.to_string()).expect_err("版 25 にはない形");
+        file["version"] = json!(26);
+        let error = decode(&file.to_string()).expect_err("版 26 にはない形");
         assert!(error.to_string().contains("has a song"), "{error}");
     };
     // いまの状態だけ。

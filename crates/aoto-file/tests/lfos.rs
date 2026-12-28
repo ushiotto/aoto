@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, LfoRate, LfoShape, Session};
-use aoto_file::format::decode;
+use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -48,8 +48,15 @@ fn a_version_24_file_only_changes_its_number() {
             .tracks
             .iter()
             .all(|own| own.lfos.is_empty()));
-        let newer = decode(&fixture(&format!("v25-{name}.aoto"))).expect("25");
-        assert_eq!(session, newer, "{name}");
+        assert_eq!(
+            encode(&session).expect("save").trim_end(),
+            old.trim_end().replacen(
+                "\"version\":24",
+                &format!("\"version\":{CURRENT_VERSION}"),
+                1
+            ),
+            "{name}"
+        );
         assert_eq!(
             old.trim_end()
                 .replacen("\"version\":24", "\"version\":25", 1),
