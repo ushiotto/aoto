@@ -73,27 +73,35 @@ function whereOf(operation: Operation): string {
   return operation.areas.map((area) => AREA_NAMES[area]).join("・");
 }
 
+const keysOf = ({ chords }: Operation): string => chords.map((chord) => formatChord(chord)).join(" / ");
+
 /** 一覧 (ショートカットの欄、docs/shortcuts.md) の行。表の順。 */
 export function shortcutRows(operations: readonly Operation[] = OPERATIONS): ShortcutRow[] {
   return operations.map((operation) => ({
     id: operation.id,
     label: operation.label,
-    keys: operation.chords.map((chord) => formatChord(chord)).join(" / "),
+    keys: keysOf(operation),
     where: whereOf(operation),
     cli: cliOf(operation.produces),
   }));
 }
 
+// 答えのたびに、空のスロットの数だけ尋ねられる。一覧は作らず、その操作だけを見る。
+const operationOf = (id: string, operations: readonly Operation[]) =>
+  operations.find((operation) => operation.id === id);
+
 /** その操作のキー (`⌘Z`)。キーが無ければ・知らない名前なら、空。 */
 export function shortcutOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
-  return shortcutRows(operations).find((row) => row.id === id)?.keys ?? "";
+  const operation = operationOf(id, operations);
+  return operation === undefined ? "" : keysOf(operation);
 }
 
 /** ボタンのツールチップ: 操作の名前と、キー (`保存 (⌘S)`)。 */
 export function tooltipOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
-  const row = shortcutRows(operations).find((candidate) => candidate.id === id);
-  if (row === undefined) return "";
-  return row.keys === "" ? row.label : `${row.label} (${row.keys})`;
+  const operation = operationOf(id, operations);
+  if (operation === undefined) return "";
+  const keys = keysOf(operation);
+  return keys === "" ? operation.label : `${operation.label} (${keys})`;
 }
 
 const MARKDOWN_HEAD = [

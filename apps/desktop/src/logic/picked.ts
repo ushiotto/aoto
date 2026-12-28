@@ -64,11 +64,16 @@ export function drawnIn(view: View | null, selected: Slot | null, before: View |
   return isSameClip ? before : null;
 }
 
-export function pick({ selected, lifted, chain, face }: Picked, event: PickEvent): Picked {
+/** 選ぶ・持つ・開く。もう選んでいるスロットを選んでも、何も変わらなければ、同じ `picked` を返す (描き直さない)。 */
+export function pick(picked: Picked, event: PickEvent): Picked {
+  const { selected, lifted, chain, face } = picked;
   switch (event.kind) {
-    case "selected":
+    case "selected": {
       // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
-      return { selected: event.at, lifted, chain: typeof chain === "number" ? event.at.track : chain, face };
+      const follows = typeof chain === "number" ? event.at.track : chain;
+      const isSame = selected?.track === event.at.track && selected.scene === event.at.scene && follows === chain;
+      return isSame ? picked : { selected: event.at, lifted, chain: follows, face };
+    }
     case "lifted":
       return { selected, lifted: event.lifted, chain, face };
     case "chain":
@@ -76,4 +81,10 @@ export function pick({ selected, lifted, chain, face }: Picked, event: PickEvent
     default:
       return event satisfies never;
   }
+}
+
+/** `state` の、選んでいるものを {@link pick} したもの。何も変わらなければ、同じ `state`。 */
+export function repicked<State extends Picked>(state: State, event: PickEvent): State {
+  const picked = pick(state, event);
+  return picked === state ? state : { ...state, ...picked };
 }

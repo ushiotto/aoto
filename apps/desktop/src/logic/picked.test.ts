@@ -14,6 +14,12 @@ test("the panel follows the selected track, but the panel of the master and a cl
   expect(pick({ ...some, chain: null }, { kind: "selected", at }).chain).toBeNull();
 });
 
+test("choosing what is chosen already changes nothing, unless the panel has to come along", () => {
+  const chosen = pick(some, { kind: "selected", at });
+  expect(pick(chosen, { kind: "selected", at: { ...at } })).toBe(chosen);
+  expect(pick({ ...chosen, chain: 10 }, { kind: "selected", at }).chain).toBe(11);
+});
+
 test("the panel opens on the face that was asked for, or on the last one", () => {
   expect(pick(some, { kind: "chain", host: 11 })).toEqual({ ...some, chain: 11 });
   expect(pick(some, { kind: "chain", host: null, face: "devices" })).toEqual({ ...some, chain: null, face: "devices" });
