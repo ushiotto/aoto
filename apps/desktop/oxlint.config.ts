@@ -220,6 +220,11 @@ export default defineConfig({
       rules: { "no-restricted-properties": "off", "aoto/no-key-listener": "off", "vitest/no-standalone-expect": "off" },
     },
     {
+      // React が始めようとしている仕事を数えて、テストに待たせる。
+      files: ["src/test/reactWork.ts", "src/test/reactWork.test.ts"],
+      rules: { "no-restricted-properties": "off", "no-restricted-globals": "off" },
+    },
+    {
       // ブラウザを動かすテスト (Playwright)。操作は 1 つずつ順に行い、結果を待ってから次へ進む。
       files: ["visual/**/*.spec.ts", "visual/map{Keys,Chain,Lane,Lfo,Panels,Presets,Session,Surveys,Warp}.ts"],
       rules: { "no-await-in-loop": "off", "max-lines-per-function": "off" },
