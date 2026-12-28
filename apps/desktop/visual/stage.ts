@@ -107,5 +107,7 @@ export interface Stage {
 declare global {
   interface Window {
     aotoStage?: Stage;
+    /** クリップの中身の答えを、待たせるところ (visual/opening.spec.ts)。無ければ、すぐに答える。 */
+    aotoHoldRead?: () => Promise<void>;
   }
 }
