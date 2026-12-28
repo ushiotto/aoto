@@ -59,20 +59,23 @@ watching() {
 
 run_fast() {
   need_nextest fast
+  export NEXTEST_STATUS_LEVEL="${NEXTEST_STATUS_LEVEL:-fail}" # 通ったテストは並べない
   # shellcheck disable=SC2086
   case " $* " in
     *" -p"* | *" --package"* | *" --workspace "*) ;;
     *) set -- $PORTABLE "$@" ;;
   esac
-  status=0
+  rest=0 watched=4
+  optimised nextest run --profile fast --locked "$@" || rest=$?
   # 見張るテストが 1 つも選ばれていないと分かったときだけ、最適化なしのビルドを省く。
-  if watched=$(optimised nextest list --profile watch --locked "$@" 2>/dev/null) && [ -z "$watched" ]; then
-    optimised nextest run --profile fast --locked "$@"
-  else
-    optimised nextest run --profile fast --locked --no-tests pass "$@" || status=$?
-    watching --no-tests pass "$@" || status=$?
+  if ! names=$(optimised nextest list --profile watch --locked "$@" 2>/dev/null) || [ -n "$names" ]; then
+    watched=0
+    watching "$@" || watched=$?
   fi
-  [ "$status" = 0 ] || exit "$status"
+  # 4 は、選ばれたテストがなかったとき。もう片方で動いていれば、それでよい。
+  if [ "$rest" = 4 ]; then rest=$watched; elif [ "$watched" = 4 ]; then watched=0; fi
+  [ "$rest" = 0 ] || exit "$rest"
+  [ "$watched" = 0 ] || exit "$watched"
 }
 
 # テストの 1 組。1 組めは確保を見張るテストと文書のテスト (最適化なし)、残りの組は、ほかの全部を分ける (最適化つき)。
@@ -94,7 +97,7 @@ run_shard() {
     # shellcheck disable=SC2086
     optimised nextest run --profile fast $PORTABLE --locked --partition "slice:$((index - 1))/$((count - 1))"
     CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_TARGET_DIR=target/fast \
-      python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" target/fast/nextest/fast/junit.xml
+      python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" target/nextest/fast/junit.xml
   fi
 }
 

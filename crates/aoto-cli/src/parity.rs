@@ -4507,6 +4507,10 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     // 前の録音の名前では、いまの録音は止まらない。
     let refused = run(&["record-stop", &take]).expect_err("another take");
     assert!(refused.contains("no longer being recorded"), "{refused}");
+    // 音が届く前に止めると、テイクは残らない。
+    while ok(&["take-status", &take])["recording"]["frames"] == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     ok(&["record-stop"]);
     ok(&["undo"]);
     let second = ok(&["take-list"])["takes"]["takes"][1]["take"].clone();
