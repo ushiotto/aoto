@@ -205,7 +205,11 @@ const fake: typeof Api = {
     return isAudio(request) ? answerAudio(current, request) : answer(current, request);
   },
 
-  readClip: (request) => Promise.resolve(clipBy(stage(), request)),
+  async readClip(request) {
+    const kept = clipBy(stage(), request);
+    await window.aotoHoldRead?.();
+    return kept;
+  },
   read: (request) => Promise.resolve(readBy(stage(), request)),
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
