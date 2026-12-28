@@ -46,6 +46,7 @@ test("every kind but the source can be added, the notes' before it and the effec
     "saturator",
     "delay",
     "reverb",
+    "chorus",
     "compressor",
     "limiter",
   ]);

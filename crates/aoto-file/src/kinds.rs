@@ -26,15 +26,19 @@ fn check_device(device: &Value, kinds: &[&str], at: &str) -> Result<(), Refusal>
     })
 }
 
+/// 現在の、デバイスの並びを持つものすべて (トラックとマスター) と、その場所。
+fn hosts(session: &Value) -> impl Iterator<Item = (String, &Value)> {
+    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
+    let tracks = tracks.into_iter().flatten().enumerate();
+    let tracks = tracks.map(|(index, track)| (format!("/project/tracks/{index}"), track));
+    let master = session.pointer("/project/master");
+    tracks.chain(master.map(|master| ("/project/master".to_owned(), master)))
+}
+
 /// 現在のチェーンにも、履歴 (足した・消したデバイスとトラック) にも、`kinds` のデバイスがないか。
 pub fn refuse(session: &Value, kinds: &[&str]) -> Result<(), Refusal> {
-    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
-    for (index, track) in tracks.into_iter().flatten().enumerate() {
-        check_devices(
-            track.get("devices"),
-            kinds,
-            &format!("/project/tracks/{index}/devices"),
-        )?;
+    for (at, host) in hosts(session) {
+        check_devices(host.get("devices"), kinds, &format!("{at}/devices"))?;
     }
     for side in ["undo", "redo"] {
         let entries = session.pointer(&format!("/history/{side}"));
