@@ -433,6 +433,23 @@ button:disabled {
   background: var(--accent);
 }
 
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+.swing-band {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--warn);
+}
+
+.swing-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
 .dial.idle {
   color: var(--dim);
 }

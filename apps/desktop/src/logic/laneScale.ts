@@ -36,7 +36,7 @@ export interface Scale {
 }
 
 /** 数の先の、目盛りの名前。センドの量は、ストリップの音量と同じ目盛り。 */
-function gaugedOf(target: LaneTarget): Gauged {
+export function gaugedOf(target: LaneTarget): Gauged {
   if (target.type === "device_param") return target.param;
   return target.type === "track_mix" && target.param === "pan" ? "pan" : "level_db";
 }

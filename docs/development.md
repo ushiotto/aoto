@@ -25,16 +25,31 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 | 名前 | 中身 |
 | --- | --- |
-| `ci` | CI の定義 (`.github/workflows/ci.yml`) と、その判定のスクリプト (`scripts/ci-*.sh`) のテスト。ネットワークは使わない |
+| `ci` | CI の定義 (`.github/workflows/ci.yml`) と、その判定のスクリプト (`scripts/ci-*`) のテスト。ネットワークは使わない |
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | clippy (`-D warnings`)。何を止めるかは `Cargo.toml` の `[workspace.lints]` と `clippy.toml` |
-| `test` | `cargo test`。性質テスト、層の検査、音の指紋を含む |
+| `test` | Rust のテスト全部 (アプリ本体以外)。性質テスト、層の検査、音の指紋、文書のテスト (`compile_fail`) を含む。`cargo-nextest` があれば使う (なければ `cargo test`。動くテストは同じ)。`test:2/4` は、4 組に分けた 2 組めだけ |
 | `types` | `scripts/gen-types.sh` の結果が、コミット済みの `apps/desktop/src/bindings/` と一致するか |
 | `deny` | `cargo deny check` (ライセンス・脆弱性・禁止クレート。設定は `deny.toml`)。`cargo install --locked cargo-deny` が必要 |
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
 | `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
 | `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
+
+### テストを組に分けて動かす (CI)
+
+CI の `test` は、Rust のテストを組に分けて、別々のマシンで並べて動かす (`scripts/check.sh test:1/4` など)。
+
+- 分けるのは `cargo-nextest` の `slice` で、テストを 1 つずつ順に組へ配る。どのバイナリをどの組に、という一覧は
+  書かないので、テストが増えても古くならない。組の数は `ci.yml` の `test` の `matrix` だけが決める。
+- **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
+  合わせたものが `cargo nextest list` の全部と同じでなければ落ちる。`ci-ok` は `test` と `test-complete` の両方を見る。
+- nextest は文書のテストを動かさない。`cargo test --doc` を 1 組めが動かす。
+- 途中で落ちても最後まで動かすので、1 度の実行で、落ちるテストがすべて見える。やり直し (retry) はしない。
+- nextest は、テストを 1 つずつ別のプロセスで動かす。時間を見るテストは、ほかのテストと重ねない
+  (`.config/nextest.toml`。載せ忘れると `check.sh ci` が落ちる)。
+- Rust のキャッシュを保存するのは `main` だけ。PR のものは、その PR でしか使えないのに、上限 (10 GB) を使って
+  `main` のキャッシュを追い出す。
 
 ### main で macOS のジョブを省くとき
 
@@ -289,6 +304,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 境界のすぐあとに押した起動は、その境界から始まったのと同じ位置を鳴らす。押した時刻のない依頼は変わらない | `aoto-engine/tests/press.rs` | 3 |
 | 割り当てるあいだ、部品を押しても、その操作は送られない。割り当てられる部品は、どれも、あるものを指し、その部品の操作と同じ種類で、パッドは、その部品を押したときと同じコマンドを送る | `apps/desktop/src/test/appMapping.test.tsx`・`mappedCommands.test.tsx` (`visual/scripts/mapped_commands.ts` は Rust が作る)、`src/logic/mapTargets.ts` の型 | 1・3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
+| CI で組に分けたテストを合わせると、全部になる (文書のテストも)。時間を見るテストは、ほかのテストと重ならない | CI の `test-complete` (`scripts/ci-tests.py`)、`scripts/tests/ci_test.py` | 3 |
 | マージの衝突の印が、文書にもコードにも残らない | `scripts/check.sh ci` と `.githooks/pre-commit` (`scripts/check-conflict-marks.sh`) | 3 |
 | PR に検証を書く | CI の `PR / body` (`scripts/check-pr-body.sh`) | 3 |
 | 画面の見た目が意図せず変わらない | `apps/desktop/visual/tour.spec.ts` (基準の画像 `visual/baseline/` との比較。CI だけ) | 3 |

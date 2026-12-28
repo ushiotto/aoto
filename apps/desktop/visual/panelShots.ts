@@ -5,11 +5,20 @@ const BASS = { track: "Bass", device: "4 Filter" };
 const LFO_SHOTS: Shot[] = [
   {
     name: "lfo",
-    shows: "2 つの LFO が揺らしている Bass: 段には形・速さ・種と、先ごとの量。バイパス中のデバイスの先は薄い",
+    shows:
+      "鳴っている Bass を 2 つの LFO が揺らしている: つまみに届くところの帯といまの値の印、段には形・速さ・種と、先ごとの量。バイパス中のデバイスの先は薄い",
     script: "lfo",
     clicks: ["Bass シーン2 Reese A"],
     chain: BASS,
     seen: { ".lfo-head button": 2 },
+  },
+  {
+    name: "lfo-envelope",
+    shows: "エンベロープが動かしている Cutoff を、LFO が揺らしている: 帯は、つまみの値ではなく、線の値のまわり",
+    script: "lfo_envelope",
+    clicks: ["Bass シーン2 Reese A"],
+    chain: BASS,
+    seen: { ".dial .driven": 1 },
   },
   {
     name: "lfo-mapping",
@@ -29,10 +38,10 @@ const LFO_SHOTS: Shot[] = [
   },
   {
     name: "lfo-return",
-    shows: "リターンの LFO。速さは Hz",
+    shows: "リターンの LFO。秒の速さなので、帯だけで、いまの値の印はない",
     script: "lfo_return",
     chain: { track: "Room", device: "1 Reverb" },
-    seen: { ".lfo-head button": 2 },
+    seen: { ".device.open .swing-band": 1 },
   },
 ];
 

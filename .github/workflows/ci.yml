@@ -19,6 +19,8 @@ env:
 
 # ジョブは scripts/check.sh を呼ぶ。検査の中身はそこにあり、手元でも同じものが動く。
 # コンパイラの版は rust-toolchain.toml が決める。
+# Rust のキャッシュを保存するのは main だけ (save-if)。PR が保存したものは、その PR でしか使えないのに、
+# 全体の上限 (10 GB) を使い、main のキャッシュを追い出す。
 jobs:
   # コアと CLI は OS に依存しないので、安い Linux ランナーで回す。
   core:
@@ -27,7 +29,54 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: scripts/check.sh ci rust
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/check.sh ci fmt clippy types
+
+  # Rust のテスト。nextest が、テストを 1 つずつ順に組へ配る (バイナリの一覧は書かない)。
+  # 組の数を変えるときは、1/n から n/n まで全部を並べる (欠けると test-complete が落ちる)。
+  test:
+    strategy:
+      # 1 つの組が落ちても、ほかの組を最後まで動かす (1 度の実行で、落ちるテストをすべて見せる)。
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - env:
+          SHARD: ${{ matrix.shard }}
+        run: scripts/check.sh "test:$SHARD"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-shard-${{ strategy.job-index }}
+          path: target/test-shards
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # 分けて動かしたテストを合わせると、全部になるか。
+  test-complete:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      evidence: ${{ steps.union.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: test-shard-*
+          path: test-shards
+      - id: union
+        run: scripts/ci-tests.py check test-shards
 
   deny:
     runs-on: ubuntu-latest
@@ -99,6 +148,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -112,7 +163,7 @@ jobs:
   # マージしてよいかは、このジョブ 1 つを見れば分かる。ジョブを足したら needs にも足す。
   ci-ok:
     if: always()
-    needs: [core, deny, frontend, desktop-proof, desktop]
+    needs: [core, test, test-complete, deny, frontend, desktop-proof, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
