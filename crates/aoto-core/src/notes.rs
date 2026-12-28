@@ -18,11 +18,7 @@ use crate::project::{check_note, Clip, Note, Project};
 ///
 /// JSON では `[1, {"id": 17}]` か `"all"`、CLI では `1,id:17` か `all`。
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "ts",
-    derive(ts_rs::TS),
-    ts(export, type = "\"all\" | Array<Ref<NoteId>>")
-)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, as = "NotesForm"))]
 pub enum NotesRef {
     All,
     These(Vec<NoteRef>),
@@ -30,12 +26,13 @@ pub enum NotesRef {
 
 /// [`NotesRef`] の、JSON での形。
 #[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     untagged,
     expecting = "a list of notes (1-based numbers or {\"id\": <n>}), or \"all\""
 )]
 enum NotesForm {
-    All(AllWord),
+    All(#[cfg_attr(feature = "ts", ts(type = "\"all\""))] AllWord),
     These(Vec<NoteRef>),
 }
 
@@ -81,6 +78,9 @@ impl FromStr for NotesRef {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text == "all" {
             return Ok(Self::All);
+        }
+        if text.is_empty() {
+            return Ok(Self::These(Vec::new())); // 書けるが、実行すると断られる ([`CommandError::NoNotesNamed`])。
         }
         let notes: Result<Vec<NoteRef>, _> = text.split(',').map(str::parse).collect();
         notes.map(Self::These).map_err(|_| {

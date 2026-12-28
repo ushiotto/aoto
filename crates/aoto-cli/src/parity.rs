@@ -22,7 +22,8 @@ use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion, EmptySlots,
     Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
-    LaunchQuantize, MixParam, ParamId, ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
+    LaunchQuantize, MixParam, NotesRef, ParamId, ResumeScope, SatShape, ScaleRoot, ScaleType,
+    Session,
 };
 use aoto_file::sounds::Query;
 use aoto_file::Progress;
@@ -435,11 +436,17 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
 }
 
 /// 省ける引数のうち、名前で渡すもの (`--length=4`)。
-fn command_flags(command: &Command) -> Option<String> {
+fn command_flags(command: &Command) -> Vec<String> {
+    let one = |flag: Option<String>| flag.into_iter().collect();
     match command {
-        Command::ArrangeAdd { length, .. } => Some(format!("--length={}", (*length)?)),
-        Command::ArrangeMove { to_track, .. } => Some(format!("--to-track={}", (*to_track)?)),
-        _ => None,
+        Command::ArrangeAdd { length, .. } => one(length.map(|own| format!("--length={own}"))),
+        Command::ArrangeMove { to_track, .. } => {
+            one(to_track.map(|own| format!("--to-track={own}")))
+        }
+        Command::NotesMove { beats, pitch, .. } => {
+            vec![format!("--beats={beats}"), format!("--pitch={pitch}")]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -772,6 +779,33 @@ fn command_arguments(command: &Command) -> Vec<String> {
             vec![s(track), s(scene), s(note), s(velocity)],
         ),
         Command::NotesClear { track, scene } => ("notes-clear", vec![s(track), s(scene)]),
+        Command::NotesMove {
+            track,
+            scene,
+            notes,
+            beats: _,
+            pitch: _,
+        } => ("notes-move", vec![s(track), s(scene), s(notes)]),
+        Command::NotesStretch {
+            track,
+            scene,
+            notes,
+            beats,
+        } => (
+            "notes-stretch",
+            vec![s(track), s(scene), s(notes), s(beats)],
+        ),
+        Command::NotesVelocity {
+            track,
+            scene,
+            notes,
+            by,
+        } => ("notes-velocity", vec![s(track), s(scene), s(notes), s(by)]),
+        Command::NotesRemove {
+            track,
+            scene,
+            notes,
+        } => ("notes-remove", vec![s(track), s(scene), s(notes)]),
         Command::ClipLaunch { track, scene } => ("clip-launch", vec![s(track), s(scene)]),
         Command::TempoSet { bpm } => ("tempo-set", vec![s(bpm)]),
         Command::TimeSignatureSet {
@@ -2646,7 +2680,62 @@ fn table() -> Vec<(Request, bool)> {
             note,
         }),
         ok(note_add()),
+        // いくつものノートをまとめて。番号と ID を混ぜても、すべてでも。
+        ok(note_add()),
+        ok(Command::NotesMove {
+            track,
+            scene: clip,
+            notes: "1,2".parse().expect("notes"),
+            beats: 1.5,
+            pitch: -12,
+        }),
+        no(Command::NotesMove {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -2.0,
+            pitch: 0,
+        }),
+        ok(Command::NotesStretch {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -0.25,
+        }),
+        no(Command::NotesStretch {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            beats: -1.0,
+        }),
+        ok(Command::NotesVelocity {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            by: -20,
+        }),
+        no(Command::NotesVelocity {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            by: 100,
+        }),
+        no(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: "1,1".parse().expect("notes"),
+        }),
+        ok(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: "2".parse().expect("notes"),
+        }),
         ok(Command::NotesClear { track, scene: clip }),
+        no(Command::NotesRemove {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+        }),
         // オーディオクリップ。足したトラックごと消して、はじめに戻す。
         ok(Command::AssetAdd {
             source: Box::new(nowhere()),

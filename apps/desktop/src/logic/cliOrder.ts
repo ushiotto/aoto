@@ -87,6 +87,10 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   note_set_length: ["track", "scene", "note", "length"],
   note_set_velocity: ["track", "scene", "note", "velocity"],
   notes_clear: ["track", "scene"],
+  notes_move: ["track", "scene", "notes"],
+  notes_stretch: ["track", "scene", "notes", "beats"],
+  notes_velocity: ["track", "scene", "notes", "by"],
+  notes_remove: ["track", "scene", "notes"],
   clip_launch: ["track", "scene"],
   tempo_set: ["bpm"],
   asset_add: ["source"],
@@ -120,6 +124,7 @@ export const hasCliLine = (command: string): boolean => Object.hasOwn(POSITIONAL
 /** 名前で渡す引数 (`--length=4`)。書かなければ、省いたことになる。 */
 export function flagWords(command: Command): string[] {
   if (command.type === "arrange_add") return command.length === null ? [] : [`--length=${command.length}`];
+  if (command.type === "notes_move") return [`--beats=${command.beats}`, `--pitch=${command.pitch}`];
   if (command.type !== "arrange_move" || command.to_track === null) return [];
   return [`--to-track=${argument(command.to_track)}`];
 }

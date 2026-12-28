@@ -22,6 +22,7 @@ import type { MappingId } from "./MappingId";
 import type { MixParam } from "./MixParam";
 import type { Monitor } from "./Monitor";
 import type { NoteId } from "./NoteId";
+import type { NotesRef } from "./NotesRef";
 import type { ParamId } from "./ParamId";
 import type { ParamValue } from "./ParamValue";
 import type { PlacementRef } from "./PlacementRef";
@@ -36,7 +37,15 @@ export type Command = { "type": "track_add", name: string, } | { "type": "audio_
 /**
  * 点 (拍の順)。1 つは要る
  */
-points: Array<EnvelopePoint>, } | { "type": "envelope_clear", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "envelope_set_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: EnvelopePoint, } | { "type": "envelope_move_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: number, beat: number, value: ParamValue, } | { "type": "envelope_remove_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: number, } | { "type": "envelope_arm", armed: boolean, } | { "type": "envelope_resume", scope: ResumeScope, } | { "type": "note_add", track: Ref<TrackId>, scene: ClipRef, pitch: number, start: number, length: number, velocity: number, } | { "type": "note_remove", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, } | { "type": "note_move", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, pitch: number, start: number, } | { "type": "note_set_length", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, length: number, } | { "type": "note_set_velocity", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, velocity: number, } | { "type": "notes_clear", track: Ref<TrackId>, scene: ClipRef, } | { "type": "clip_launch", track: Ref<TrackId>, scene: ClipRef, } | { "type": "launch_set_quantize", quantize: LaunchQuantize, } | { "type": "launch_set_empty_slots", empty_slots: EmptySlots, } | { "type": "clip_set_launch_mode", track: Ref<TrackId>, scene: ClipRef, mode: LaunchMode, } | { "type": "clip_set_launch_quantize", track: Ref<TrackId>, scene: ClipRef, quantize: LaunchQuantize | null, } | { "type": "clip_set_follow", track: Ref<TrackId>, scene: ClipRef, 
+points: Array<EnvelopePoint>, } | { "type": "envelope_clear", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "envelope_set_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: EnvelopePoint, } | { "type": "envelope_move_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: number, beat: number, value: ParamValue, } | { "type": "envelope_remove_point", track: Ref<TrackId>, scene: ClipRef, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, point: number, } | { "type": "envelope_arm", armed: boolean, } | { "type": "envelope_resume", scope: ResumeScope, } | { "type": "note_add", track: Ref<TrackId>, scene: ClipRef, pitch: number, start: number, length: number, velocity: number, } | { "type": "note_remove", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, } | { "type": "note_move", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, pitch: number, start: number, } | { "type": "note_set_length", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, length: number, } | { "type": "note_set_velocity", track: Ref<TrackId>, scene: ClipRef, note: Ref<NoteId>, velocity: number, } | { "type": "notes_clear", track: Ref<TrackId>, scene: ClipRef, } | { "type": "notes_move", track: Ref<TrackId>, scene: ClipRef, notes: NotesRef, 
+/**
+ * 始まりの差 (拍)
+ */
+beats: number, 
+/**
+ * 高さの差 (半音)
+ */
+pitch: number, } | { "type": "notes_stretch", track: Ref<TrackId>, scene: ClipRef, notes: NotesRef, beats: number, } | { "type": "notes_velocity", track: Ref<TrackId>, scene: ClipRef, notes: NotesRef, by: number, } | { "type": "notes_remove", track: Ref<TrackId>, scene: ClipRef, notes: NotesRef, } | { "type": "clip_launch", track: Ref<TrackId>, scene: ClipRef, } | { "type": "launch_set_quantize", quantize: LaunchQuantize, } | { "type": "launch_set_empty_slots", empty_slots: EmptySlots, } | { "type": "clip_set_launch_mode", track: Ref<TrackId>, scene: ClipRef, mode: LaunchMode, } | { "type": "clip_set_launch_quantize", track: Ref<TrackId>, scene: ClipRef, quantize: LaunchQuantize | null, } | { "type": "clip_set_follow", track: Ref<TrackId>, scene: ClipRef, 
 /**
  * 間隔 (1〜1024)
  */

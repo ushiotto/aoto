@@ -443,7 +443,8 @@ fn the_words_and_the_json_say_the_same() {
         serde_json::from_str::<NotesRef>(r#""all""#).expect("json"),
         NotesRef::All
     );
-    for wrong in ["", "1,", "1, 2", "every", "all,1", "1;2"] {
+    assert_eq!("".parse(), Ok(NotesRef::These(Vec::new())));
+    for wrong in ["1,", "1, 2", "every", "all,1", "1;2"] {
         let error = wrong.parse::<NotesRef>().expect_err(wrong).to_string();
         assert!(error.contains("separated by commas, or all"), "{error}");
     }
