@@ -266,6 +266,18 @@ fn a_seek_under_an_lfo_is_never_read_over() {
     }
 }
 
+/// バイパスした EQ の値を、線が動かす。EQ はバンドごとにまとめて通すが、バイパスしているあいだは、音に触らない。
+#[test]
+fn a_line_on_a_bypassed_equalizer_leaves_the_sound_alone() {
+    let lanes = [(1, 7, vec![(0, 0.0, false)])];
+    let acts = vec![
+        (0, Act::Bypass(8, true)),
+        (0, Act::Queue(2, 0.0005)),
+        (13, Act::Edit(Deed::Launch(1))),
+    ];
+    agree(&lanes, &[], acts, &[1, RUN]).expect("the same sound");
+}
+
 /// 鳴り始めのフレームの中に、線のなだらかな角がある (急な角は、飛びになる)。遅れて読む値は、遅れが溜まるまで、そのフレームを読み続ける。
 /// 溜まったフレームでも、角の先ではなく、フレームの頭の値を読む。
 #[test]
