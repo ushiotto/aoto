@@ -1,6 +1,6 @@
 // ワープのマーカーの帯: どこに描き、どれを選んでいて、押すと何が起きるか。DOM に依存しない。
 import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
-import type { Alone } from "./action";
+import type { Alone, Ends } from "./action";
 import { beatText } from "./laneDrawing";
 import { secondsOf, secondsText } from "./sampler";
 import { createTrail, sameMarker, type MarkerTrail } from "./markerTrail";
@@ -116,15 +116,30 @@ export function liveMarker(held: MarkerChoice, row: MarkerRow | null): MarkerCho
   return { clip: held.clip, sound: held.sound, trail, ...now };
 }
 
-/** 選んでいるマーカーと、その番号 (0 始まり)。 */
-export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null) {
+/** 選んでいるマーカーの番号 (0 始まり) と、`drawn` に描いてある、その姿。 */
+export function pickedMarker(choice: MarkerChoice | null, row: MarkerRow | null, drawn = row?.markers) {
   const { frame, beat } = choice ?? { frame: 0, beat: null };
   if (row === null || beat === null || choice?.astray) return null;
-  const shown = shownMarkers(row);
-  const index = shown.findIndex((marker) => sameMarker(marker, { frame, beat }));
-  const marker = shown[index];
+  const index = shownMarkers(row).findIndex((marker) => sameMarker(marker, { frame, beat }));
+  const marker = drawn?.[index];
   return marker === undefined ? null : { index, marker };
 }
+
+/** 選んだばかりの `choice` に、もう送ってある移動 1 つの行く末を教える: 通っても断られても、選んだまま。 */
+export const followedTo =
+  (choice: MarkerChoice, row: MarkerRow | null) =>
+  ({ to }: { to: MarkerRow["markers"] }): Ends => {
+    const index = pickedMarker(choice, row)?.index;
+    if (index === undefined || row === null) return {};
+    // 覚えてよいのは、アプリの並びだけ: 待っている並びは、断られるかもしれない。
+    const { passed, refused } = choice.trail.send(row.markers, to, index);
+    return {
+      passed: ({ project }) => {
+        passed(markersNow(project, row.at) ?? []);
+      },
+      refused,
+    };
+  };
 
 /** キーが届く先としての、選んでいるマーカー。 */
 export function seenMarker(choice: MarkerChoice | null, row: MarkerRow | null): SeenMarker | null {

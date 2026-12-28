@@ -59,8 +59,8 @@ export interface SessionState extends Dialogs, Picked, Aside {
   takeList: boolean;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
   heard: Heard | null;
-  /** 片づけた録音の結果 (テイクの名前)。 */
-  putAway: string | null;
+  /** この起動のあいだに片づけた録音の結果 (テイクの名前)。あとから届いた知らせで、前に片づけたものが戻ってこない。新しいものから 64 個。 */
+  putAway: readonly string[];
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
   /** 音声ファイルを中身まで確かめた、いちばん新しい結果 (いまの表示に当てはまるものだけ: src/logic/assetCheck.ts)。 */
@@ -83,7 +83,7 @@ export const INITIAL_SESSION: SessionState = {
   browser: false,
   takeList: false,
   heard: null,
-  putAway: null,
+  putAway: [],
   ...NO_DIALOGS,
   told: null,
   checked: null,
@@ -244,7 +244,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "recording":
       return state;
     case "put_away":
-      return { ...state, putAway: event.take };
+      return { ...state, putAway: [...state.putAway, event.take].slice(-64) };
     case "dialog":
       return { ...state, ...event.change };
     case "protection":

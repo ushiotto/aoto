@@ -34,6 +34,12 @@ export const RECORDING_SHOTS: Shot[] = [
     scrolled: true,
     dialogs: { script: "record_placed", presses: [], shows: null },
   },
+  {
+    name: "record-opened",
+    shows: "録ったばかりのクリップを開いた: 範囲は音の頭から終わりまでで、両端のつまみが波形の枠の中に収まる",
+    script: "demo",
+    dialogs: { script: "record_placed", presses: [], slot: SLOT, shows: null },
+  },
   { name: "record-refused", shows: "マイクを使えなかった。どこで許可するかを言う", ...at("record_refused") },
   { name: "record-kept", shows: "テイクのまま残った: 理由、欠け、無音、取りこぼし", ...at("takes") },
   {

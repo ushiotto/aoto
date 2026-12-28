@@ -89,7 +89,7 @@ test("a marker on its way is not chosen, whatever stands there, until its add is
 test("while the answer to a move is on its way the choice is kept, but reaches nothing", () => {
   const held = chosenMarker(AT, M[1]);
   const next = { frame: 24_480, beat: 1 };
-  const attempt = held.trail.send(M, 1, next);
+  const attempt = held.trail.send(M, [M[0], next, M[2]], 1);
   const there = rowOf([M[0], next, M[2]]);
   const astray = present(liveMarker(held, there));
   expect(liveMarker(astray, there)).toBe(astray);
@@ -101,7 +101,7 @@ test("while the answer to a move is on its way the choice is kept, but reaches n
   expect(pickedMarker(liveMarker(astray, rowOf()), rowOf())).toEqual({ index: 1, marker: M[1] });
   attempt.refused();
   expect(liveMarker(astray, there)).toBeNull();
-  held.trail.send(M, 1, next).passed(there.markers);
+  held.trail.send(M, [M[0], next, M[2]], 1).passed(there.markers);
   expect(pickedMarker(liveMarker(held, there), there)).toEqual({ index: 1, marker: next });
 });
 

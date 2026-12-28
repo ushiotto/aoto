@@ -21,10 +21,13 @@ const VELOCITY_LABEL = "D2 1 拍目のノートの強さ";
 /** D2 (50) が 1 つあるクリップを開く。表示範囲は C2 (48) から 2 オクターブ。 */
 const opened = (notes: Note[]) => project({ tracks: [track({ clips: [clip({ name: "Riff", notes }), null] })] });
 
+type Run = Mock<(action: Action) => void>;
 /** 最後に `run` に渡された操作が、`now` に対して送る Command。 */
-function sent(run: Mock<(action: Action) => void>, now: Project) {
-  const [action] = run.mock.lastCall ?? [() => null];
-  return commandOf(action, now);
+const sent = (run: Run, now: Project) => commandOf(run.mock.lastCall?.[0] ?? (() => null), now);
+/** 1 度だけ渡された操作の、送る Command。 */
+function sentOnce(run: Run, now = opened([note({ pitch: 50 })])) {
+  expect(run).toHaveBeenCalledOnce();
+  return sent(run, now);
 }
 
 function renderRoll(notes: Note[] = [note({ pitch: 50 })]) {
@@ -97,7 +100,7 @@ test("dragging a note moves it and sends one command on release", () => {
   expect(moving.className).toBe("note dragging");
 
   fireEvent.pointerUp(moving, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
+  expect(sentOnce(run)).toEqual({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
 });
 
 test("dragging the right edge of a note changes its length", () => {
@@ -106,7 +109,7 @@ test("dragging the right edge of a note changes its length", () => {
   fireEvent.pointerDown(edge, { button: 0, clientX: 24, clientY: 100 });
   fireEvent.pointerMove(edge, { clientX: 64, clientY: 100 });
   fireEvent.pointerUp(edge, { clientX: 64, clientY: 100 });
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "note_set_length", ...AT, note: NOTE, length: 0.75 });
+  expect(sentOnce(run)).toEqual({ type: "note_set_length", ...AT, note: NOTE, length: 0.75 });
 });
 
 test("dragging a velocity bar sets the velocity from its height", () => {
@@ -116,7 +119,7 @@ test("dragging a velocity bar sets the velocity from its height", () => {
   expect(bar.getAttribute("aria-valuenow")).toBe("64");
   fireEvent.pointerMove(bar, { clientX: 82, clientY: 0 });
   fireEvent.pointerUp(bar, { clientX: 82, clientY: 0 });
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "note_set_velocity", ...AT, note: NOTE, velocity: 127 });
+  expect(sentOnce(run)).toEqual({ type: "note_set_velocity", ...AT, note: NOTE, velocity: 127 });
 });
 
 test("a cancelled drag sends nothing", () => {
@@ -225,10 +228,11 @@ test("notes added in front from outside do not change which note a drag moves", 
   fireEvent.pointerDown(target, { button: 0, clientX: 25, clientY: 100 });
   fireEvent.pointerMove(target, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
   // CLI が、並びの前にノートを足す。つかんでいるノート (ID 100) は 2 番めになる。
-  change(opened([note({ id: 101, pitch: 60, start: 3 }), note({ pitch: 50 })]));
+  const now = opened([note({ id: 101, pitch: 60, start: 3 }), note({ pitch: 50 })]);
+  change(now);
 
   const moving = screen.getByRole("button", { name: "E2 1.5 拍目のノート。クリックで削除、ドラッグで移動" });
   expect(moving.className).toBe("note dragging");
   fireEvent.pointerUp(moving, { clientX: 65, clientY: 100 - ROW_HEIGHT * 2 });
-  expect(run).toHaveBeenCalledExactlyOnceWith({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
+  expect(sentOnce(run, now)).toEqual({ type: "note_move", ...AT, note: NOTE, pitch: 52, start: 1.5 });
 });

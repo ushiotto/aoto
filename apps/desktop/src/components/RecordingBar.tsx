@@ -9,7 +9,7 @@ import { OpButton } from "./OpButton";
 interface Props {
   view: View;
   /** 片づけた結果 (テイクの名前)。 */
-  putAway: string | null;
+  putAway: readonly string[];
   takes: TakeActions;
   meters: MeterFeed;
 }
