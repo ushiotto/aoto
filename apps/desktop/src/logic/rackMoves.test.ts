@@ -16,8 +16,10 @@ const RACK = rackOf(70, chainOfRack(71, [drive.id]), chainOfRack(72, [crush.id])
 const songWith = (...racks: Rack[]) => project({ tracks: [track({ devices: DEVICES, racks })] });
 const hostWith = (...racks: Rack[]): ChainHost => present(hostsOf(songWith(...racks))[0]);
 const sent = (intent: Intent, ...racks: Rack[]) => commandOf(intent, songWith(...racks));
-const down = (id: number, ...racks: Rack[]) => sent(crossDevice(id, 1), ...racks);
-const up = (id: number, ...racks: Rack[]) => sent(crossDevice(id, -1), ...racks);
+const down = (id: number, ...racks: Rack[]) => sent(crossDevice(id, 1).explained, ...racks);
+const up = (id: number, ...racks: Rack[]) => sent(crossDevice(id, -1).explained, ...racks);
+const whyNot = (id: number, direction: 1 | -1, ...racks: Rack[]) =>
+  crossDevice(id, direction).refusal(songWith(...racks));
 const into = (chain: number) => ({ rack: { id: 70 }, chain: { id: chain } });
 
 test("a device goes before another one or to the end of a chain, named by its rack and chain", () => {
@@ -90,6 +92,19 @@ test("one border at a time, in the order the panel is read", () => {
   expect(down(filter.id, lower)).toMatchObject({ chain: "none", position: 5 });
   expect(up(instrument.id, lower)).toBeNull();
   expect(up(keyed.id, lower)).toBeNull();
+});
+
+test("a border that is there but refused has its reason; an edge without one, or a device that is gone, has none", () => {
+  const alone = rackOf(70, chainOfRack(71, [drive.id]));
+  expect(up(drive.id, alone)).toBeNull();
+  expect(whyNot(drive.id, -1, alone)).toContain("最後の 1 つ");
+  expect(up(keyed.id, RACK)).toBeNull();
+  expect(whyNot(keyed.id, -1, RACK)).toContain("Key");
+  expect(whyNot(instrument.id, 1, RACK)).toContain("エフェクトだけ");
+  expect(whyNot(keyed.id, 1, RACK)).toBeNull();
+  expect(whyNot(instrument.id, -1, RACK)).toBeNull();
+  expect(whyNot(gain.id, -1, RACK)).toBeNull();
+  expect(whyNot(999, 1, RACK)).toBeNull();
 });
 
 test("an effect is added at the end of its chain", () => {

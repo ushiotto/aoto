@@ -24,6 +24,7 @@ const into = (chain: number) => ({ rack: { id: 70 }, chain: { id: chain } });
 const button = (name: string | RegExp) => panel().getByRole("button", { name });
 const heads = () => Array.from(document.querySelectorAll(".rack-head"), (head) => head.textContent);
 const rackHead = () => present(document.querySelector(".rack-head"));
+const said = () => present(document.querySelector(".status .result")).textContent;
 const marked = () => document.querySelectorAll(".drop-before, .drop-last, .drop-into");
 
 test("a device dropped on a folded chain goes to its end; the chain opens only then", async () => {
@@ -109,6 +110,38 @@ test("shift, command and an arrow cross one border each, open the chain, and tak
   const before = requests().length;
   await cross("ArrowDown");
   expect(requests()).toHaveLength(before);
+});
+
+test("a border the device may not cross is said below, and nothing is sent; an edge without a border stays silent", async () => {
+  const user = await openRacks([rackOf(70, chainOfRack(71, [drive.id]))]);
+  const quiet = said();
+  const before = requests().length;
+  button("Bass 7 Saturator").focus();
+  await user.keyboard("{Shift>}{Meta>}{ArrowDown}{/Meta}{/Shift}");
+  await settled();
+  expect(said()).toBe(quiet);
+  button("Bass 2 Drive").focus();
+  await user.keyboard("{Shift>}{Meta>}{ArrowDown}{/Meta}{/Shift}");
+  await settled();
+  expect(said()).toContain("ラックの最後の 1 つは、外へ出せません");
+  expect(requests()).toHaveLength(before);
+  expect(document.activeElement).toBe(button("Bass 2 Drive"));
+});
+
+test("pressed three times before any answer, each is judged after the one before, and the last says why it stops", async () => {
+  await openRacks([rackOf(70, chainOfRack(71, [drive.id]), chainOfRack(72, []), chainOfRack(73, []))]);
+  const before = requests().length;
+  const held = button("Bass 2 Drive");
+  held.focus();
+  const down = { key: "ArrowDown", code: "ArrowDown", metaKey: true, shiftKey: true };
+  fireEvent.keyDown(held, down);
+  fireEvent.keyDown(held, { ...down, repeat: true });
+  fireEvent.keyDown(held, { ...down, repeat: true });
+  expect(requests()).toHaveLength(before + 1);
+  await settled();
+  expect(requests()).toHaveLength(before + 2);
+  expect(sent()).toMatchObject({ device: { id: drive.id }, chain: into(73) });
+  expect(said()).toContain("ラックの最後の 1 つは、外へ出せません");
 });
 
 test("folding the chain of the focused device by hand does not open it again", async () => {

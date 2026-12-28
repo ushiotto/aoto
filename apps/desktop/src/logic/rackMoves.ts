@@ -2,8 +2,8 @@
 //
 // 行き先と位置は、モデル (crates/aoto-core/src/racks.rs) が受け付けるものと同じ (突き合わせ: src/logic/rackPlaces.test.ts)。
 import { CHAIN_PARTS } from "../parameters";
-import type { Device, DeviceId, DeviceKind, Rack, RackChainId } from "../types";
-import type { Intent } from "./action";
+import type { Device, DeviceId, DeviceKind, Project, Rack, RackChainId } from "../types";
+import type { Explained, Intent } from "./action";
 import { findDevice, moveDevice } from "./devices";
 import { findHost, pointAt, type ChainHost } from "./host";
 import { homeOf, leadOf, linesOf, membersOf, racksOf } from "./racks";
@@ -109,14 +109,26 @@ function acrossBorder(host: ChainHost, id: DeviceId, direction: Direction): Plac
   return { lane: null, before: beside === undefined ? null : leadOf(beside) };
 }
 
-/** デバイスに、ラックの境を 1 つ越えさせる: 外、チェーン 1 のうしろ、チェーン 2 のうしろ、…、ラックのうしろ。 */
-export const crossDevice =
-  (id: DeviceId, direction: Direction): Intent =>
-  (project) => {
+/** デバイスに、ラックの境を 1 つ越えさせる: 外、チェーン 1 のうしろ、チェーン 2 のうしろ、…、ラックのうしろ。越えられなければ、わけを言う。 */
+export function crossDevice(id: DeviceId, direction: Direction): Explained {
+  const aim = (project: Project) => {
     const found = findDevice(project, id);
     const place = found && acrossBorder(found.host, id, direction);
-    return place && placeDevice(id, place)(project);
+    return place && { ...found, place };
   };
+  return {
+    explained: (project) => {
+      const place = aim(project)?.place;
+      return place === undefined ? null : placeDevice(id, place)(project);
+    },
+    refusal: (project) => {
+      const aimed = aim(project);
+      if (aimed === null) return null;
+      const { host, device, place } = aimed;
+      return crossRefusal(host, device, place.lane === null ? null : (rackWith(host, place.lane) ?? null));
+    },
+  };
+}
 
 /** エフェクトを、チェーン `lane` のいちばんうしろに足す。 */
 export const insertInto =

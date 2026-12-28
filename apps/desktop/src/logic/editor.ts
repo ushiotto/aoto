@@ -1,7 +1,7 @@
 // 文書の中身を変える操作の、ただ 1 つの入口。値の状態機械 (src/logic/hand.ts)、送る列 (src/logic/outbox.ts)、
 // ジェスチャーの合言葉 (src/logic/gesture.ts) をつなぐ。React にも時計にも依存しない。
 import type { Request, View } from "../types";
-import { commandsOf, isFromNow, told, withinOf, type Action, type Ends, type SentCommand } from "./action";
+import { commandsOf, isFromNow, refusedBy, told, withinOf, type Action, type Ends, type SentCommand } from "./action";
 import { placeEdge } from "./clipKnobs";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import {
@@ -73,7 +73,8 @@ const reconsidered =
     const latest = commandsOf(action, base.project);
     const [first] = latest;
     // つまみの値は、答えを待つ値も重ねて決めてある (withHand)。
-    if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
+    if (first === undefined) return refusedBy(action, base.project) ?? "nothing";
+    if (settingIn(latest, base.project) !== null) return "nothing";
     const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
     const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
     return sending(action, first, base, checkedRequest(latest, isFromNow(action) ? base : view, base, key));
@@ -211,7 +212,7 @@ export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
       const build = (base: View) => {
         const made = commandsOf(action, base.project);
         const [fresh] = made;
-        if (fresh === undefined) return null;
+        if (fresh === undefined) return refusedBy(action, base.project);
         const request = checkedRequest(made, isFromNow(action) ? base : view, base, key);
         broken = request === null;
         return sending(action, fresh, base, touchedOnce(request, base, pressed, made));

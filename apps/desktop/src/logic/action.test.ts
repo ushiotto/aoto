@@ -1,7 +1,15 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { project } from "../test/fixtures";
 import type { Command } from "../types";
-import { commandsOf, type Intent, type IntentCommand, type ScreenCommand, type SentCommand } from "./action";
+import {
+  commandsOf,
+  isFromNow,
+  refusedBy,
+  type Intent,
+  type IntentCommand,
+  type ScreenCommand,
+  type SentCommand,
+} from "./action";
 
 const faster: Intent = (now) => ({ type: "tempo_set", bpm: now.tempo + 1 });
 const gone: Intent = () => null;
@@ -62,4 +70,13 @@ test("the screen can only address things by id: a number does not type-check", (
     param: "gain_db";
     value: number;
   }>().not.toExtend<ScreenCommand>();
+});
+
+test("an explained operation is made from the state at the time of sending, and gives its reason only if it has one", () => {
+  const explained = { explained: faster, refusal: () => "わけ" };
+  expect(isFromNow(explained)).toBe(true);
+  expect(commandsOf(explained, project())).toEqual(commandsOf(faster, project()));
+  expect(refusedBy(explained, project())).toEqual({ refused: "わけ" });
+  expect(refusedBy({ ...explained, refusal: () => null }, project())).toBeNull();
+  expect(refusedBy(faster, project())).toBeNull();
 });

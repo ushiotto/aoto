@@ -72,7 +72,10 @@ export const UNREAD = "クリップの中身を読めなかったので、いま
 
 /** 押したときに見ていたものが、送る直前には無かった。 */
 export const GONE = "操作したものが、もう無いか、することが無くなったので、いまの操作は送っていません";
-export const notMade = (why: Unmade): string => (why === "unread" ? UNREAD : GONE);
+export function notMade(why: Unmade): string {
+  if (typeof why === "object") return why.refused;
+  return why === "unread" ? UNREAD : GONE;
+}
 
 /** 画面の下の帯に出す文。 */
 export function refusalText(refusal: Refusal): string {

@@ -69,7 +69,9 @@ test("a request that had nothing to do is not counted as lost", async () => {
   void outbox.send(at(1), undo);
   const idle = outbox.idle();
   const nothing = outbox.send(at(1), () => "nothing");
+  const impossible = outbox.send(at(1), () => ({ refused: "できません" }));
   await answer(ok(2));
   await expect(nothing).resolves.toEqual({ sent: false });
+  await expect(impossible).resolves.toEqual({ sent: false, why: { refused: "できません" } });
   await expect(idle).resolves.toEqual({ done: 1, refused: 0, unknown: 0, unsent: 0 });
 });
