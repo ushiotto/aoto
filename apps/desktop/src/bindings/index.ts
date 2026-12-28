@@ -36,6 +36,7 @@ export type { BufferRange } from "./BufferRange";
 export type { ChainPart } from "./ChainPart";
 export type { ChannelPair } from "./ChannelPair";
 export type { ChordSettings } from "./ChordSettings";
+export type { ChorusSettings } from "./ChorusSettings";
 export type { Clip } from "./Clip";
 export type { ClipId } from "./ClipId";
 export type { ClipLaunchSettings } from "./ClipLaunchSettings";

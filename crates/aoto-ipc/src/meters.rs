@@ -59,6 +59,7 @@ impl Reduction {
             | DeviceKind::Saturator
             | DeviceKind::Delay
             | DeviceKind::Reverb
+            | DeviceKind::Chorus
             | DeviceKind::Scale
             | DeviceKind::Chord
             | DeviceKind::Arpeggiator => false,

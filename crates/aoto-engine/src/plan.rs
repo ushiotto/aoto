@@ -1253,7 +1253,7 @@ impl std::fmt::Display for Crowded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays and reverbs: \
+            "the plans still in use and the new one would hold more than {MAX_ALIVE} delays, reverbs and choruses: \
              release the old plans, then plan again"
         )
     }
@@ -1274,7 +1274,7 @@ impl Planner {
         }
     }
 
-    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイとリバーブ) の大きさの合計 (バイト)。
+    /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイ・リバーブ・コーラス) の大きさの合計 (バイト)。
     #[must_use]
     pub fn history_bytes(&self) -> usize {
         self.tanks.bytes()
