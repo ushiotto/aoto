@@ -1,4 +1,5 @@
 // トラックの欄 (デバイスチェーンと、音の行き先) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
+import { RACK_SHOTS } from "./rackShots";
 import type { Shot } from "./shots";
 
 const BASS = { track: "Bass", device: "4 Filter" };
@@ -69,24 +70,7 @@ export const PANEL_SHOTS: Shot[] = [
     script: "chain_full",
     chain: { track: "Kick", device: "2 Drive" },
   },
-  {
-    name: "chain-racks",
-    shows: "ラックが 2 つ。はじめのものは 4 本: 開いているもの、ミュート中のもの、長い名前のもの、空のもの",
-    script: "chain_racks",
-    chain: { track: "Kick", device: "3 Drive" },
-  },
-  {
-    name: "chain-racks-folded",
-    shows: "上限の 4 つのラックに 4 本ずつ。どのチェーンもたたんである",
-    script: "chain_racks_full",
-    chain: { track: "Kick", device: "1 Source", folded: true },
-  },
-  {
-    name: "chain-racks-master",
-    shows: "マスターの、並列のコンプレッサーのラック。うしろにリミッター",
-    script: "chain_racks_master",
-    chain: { track: "Master", device: "1 EQ" },
-  },
+  ...RACK_SHOTS,
   {
     name: "chain-eq",
     shows: "EQ の 6 つのバンドをすべて使っている",

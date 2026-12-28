@@ -1101,6 +1101,8 @@ fn scripts() -> Vec<Script> {
             // ノートのデバイスと音源のうしろ。
             commands.extend(racked(Host::Track(1.into()), 1, (5, 5), 1));
             commands.extend(rack_chain(Host::Track(1.into()), 1, "<chain>", 0.0, false));
+            // チェーンを消せるのは、ほかにデバイスのあるチェーンがあるとき。
+            commands.extend(racked(Host::Track(1.into()), 2, (6, 7), 2));
             commands
         }),
         // エンベロープの欄の部品: 線の引ける値と、選ぶ値。

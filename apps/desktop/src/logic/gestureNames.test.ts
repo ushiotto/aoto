@@ -1,0 +1,29 @@
+import { expect, test } from "vitest";
+import { clipName, lfoName, lineName } from "./gestureNames";
+
+const track = { id: 10 };
+
+test("a clip is named by its ID, an empty slot by its scene", () => {
+  expect(clipName({ clip: 30 })).toBe(30);
+  expect(clipName({ id: 7 })).toBe("scene-7");
+});
+
+test("a line is named by its clip and target, a device value without the clip, a point by its number", () => {
+  const scene = { clip: 30 };
+  expect(
+    lineName({ type: "envelope_set", track, scene, target: { type: "track_mix", param: "pan" }, points: [] }),
+  ).toBe("line:30:pan:");
+  const target = { type: "device_param", device: { id: 5 }, param: "gain_db" } as const;
+  expect(lineName({ type: "envelope_set", track, scene, target, points: [] })).toBe("line:5:gain_db:");
+  expect(lineName({ type: "envelope_move_point", track, scene, target, point: 2, beat: 1, value: 0 })).toBe(
+    "line:5:gain_db:2",
+  );
+});
+
+test("an LFO is named by its ID, and its depth by the target too", () => {
+  const lfo = { track, lfo: { id: 9 } };
+  expect(lfoName({ type: "lfo_set_phase", ...lfo, phase: 0.1 })).toBe("lfo:9");
+  expect(lfoName({ type: "lfo_set_depth", ...lfo, target: { type: "send_level", to: { id: 4 } }, depth: 0.1 })).toBe(
+    "lfo:9:s4",
+  );
+});

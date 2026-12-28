@@ -23,11 +23,10 @@ export const WHOLE_STEPS = {
   notes_remove: "once",
   notes_stretch: "once",
   notes_velocity: "once",
-  // ラック。画面はまだ送らない (src/cliOnly.ts)。音量を続けて動かす画面を足すときに、"steps" にする。
+  // ラック。チェーンの音量だけは、続けて動かす (src/logic/gesture.ts)。
   rack_chain_add: "once",
   rack_chain_remove: "once",
   rack_chain_rename: "once",
-  rack_chain_set_gain: "once",
   rack_chain_set_mute: "once",
   rack_group: "once",
   rack_remove: "once",

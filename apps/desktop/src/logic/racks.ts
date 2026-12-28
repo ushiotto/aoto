@@ -68,8 +68,13 @@ export function spotBeside(host: ChainHost, id: DeviceId): Spot | null {
     const next = beside(home.chain.devices, home.chain.devices.indexOf(id));
     return next === undefined ? { chain: home.chain.id } : { device: next };
   }
+  return spotByLine(host, id);
+}
+
+/** いちばん前が `lead` の行がまるごと消えたあと、フォーカスを移す先: 隣の行。 */
+export function spotByLine(host: ChainHost, lead: DeviceId): Spot | null {
   const lines = linesOf(host);
-  const at = lines.findIndex((line) => leadOf(line) === id);
+  const at = lines.findIndex((line) => leadOf(line) === lead);
   const line = at === -1 ? undefined : beside(lines, at);
   if (line === undefined) return null;
   if (line.rack === null) return { device: line.device.id };
