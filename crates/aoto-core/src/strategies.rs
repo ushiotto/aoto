@@ -9,12 +9,13 @@ use proptest::prelude::*;
 use crate::ids::Raw;
 use crate::{
     AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ClipId, ClipParam, ClipRef,
-    Command, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint, EnvelopeTarget,
-    EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument, LaunchMode,
-    LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef,
-    MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef, ParamId,
-    ParamValue, PlacementRef, PointShape, QuantizeGrid, Range, Ref, ResumeScope, SceneId, SceneRef,
-    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    Command, CommandError, DeviceId, DeviceKind, DeviceRef, EmptySlots, EnvelopePoint,
+    EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
+    LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget,
+    MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
+    ParamId, ParamValue, PlacementRef, PointShape, QuantizeGrid, Rack, RackChain, Range, Ref,
+    ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
+    LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -1045,6 +1046,166 @@ pub const fn needs_the_song(command: &Command) -> bool {
             | Command::ArrangeOffset { .. }
             | Command::ArrangeScene { .. }
     )
+}
+
+/// ラックを 1 つ置く手順。ラックを作るコマンドは、まだない (#40)。
+#[derive(Debug, Clone)]
+pub struct RackSeed {
+    /// 何番めの持ち主か (数で割った余り。最後がマスター)。
+    host: usize,
+    /// 持ち主のエフェクトの、何番めから (0 始まり) 入れるか。
+    first: usize,
+    /// チェーンごとの、デバイスの数、音量、ミュート、名前。
+    chains: Vec<(usize, f32, bool, String)>,
+}
+
+/// 決まりどおりにも、そうでなくもなるラック。
+pub fn rack() -> impl Strategy<Value = RackSeed> {
+    let gain = prop::sample::select(vec![0.0f32, -0.0, 6.0, -6.5, -70.0]);
+    // 小さいチェーンを多めに: 大きいとほとんど置けず、最後のデバイスごと消えるところも通らない。
+    let devices = prop_oneof![3 => 0usize..=1, 1 => 2usize..4];
+    let chain = (devices, gain, any::<bool>(), "[a-z]{0,4}");
+    let chains = prop::collection::vec(chain, 1..=4);
+    (0usize..4, 0usize..5, chains).prop_map(|(host, first, chains)| RackSeed {
+        host,
+        first,
+        chains,
+    })
+}
+
+impl RackSeed {
+    /// チェーンの数と、それぞれのデバイスの数を決めたもの。0 dB で、ミュートなし。
+    #[must_use]
+    pub fn of(host: usize, first: usize, devices: &[usize]) -> Self {
+        let chains = devices.iter();
+        Self {
+            host,
+            first,
+            chains: chains.map(|n| (*n, 0.0, false, String::new())).collect(),
+        }
+    }
+
+    /// チェーンごとの音量とミュートを、前から順に決めたもの。
+    #[must_use]
+    pub fn mixed(mut self, levels: &[(f32, bool)]) -> Self {
+        for (own, (gain_db, muted)) in self.chains.iter_mut().zip(levels) {
+            (own.1, own.2) = (*gain_db, *muted);
+        }
+        self
+    }
+
+    /// どのチェーンにも、この名前を付けたもの。
+    #[must_use]
+    pub fn named(mut self, name: &str) -> Self {
+        for own in &mut self.chains {
+            name.clone_into(&mut own.3);
+        }
+        self
+    }
+
+    /// `session` に、Undo できる 1 段として置く。
+    ///
+    /// # Errors
+    ///
+    /// 並びと合わない (ラックか鍵のあるデバイスに当たる、デバイスが 1 つもない、数が多すぎる) とき。その場合、何も変わらない。
+    pub fn place(&self, session: &mut Session) -> Result<(), CommandError> {
+        let project = session.project();
+        let host = self.host % (project.tracks.len() + 1);
+        let master = &project.master;
+        let on_master = (Host::Master, &master.devices, &master.racks);
+        let track = project.tracks.get(host);
+        let (id, devices, racks) = track.map_or(on_master, |own| {
+            (Host::Track(own.id), &own.devices, &own.racks)
+        });
+        let effects = devices
+            .iter()
+            .filter(|own| own.kind().part() == ChainPart::Audio);
+        let effects: Vec<DeviceId> = effects.skip(self.first).map(|own| own.id).collect();
+        let before = racks.clone();
+        let mut after = before.clone();
+        session.put_racks(id, before, |ids| {
+            let id = ids.allocate()?;
+            let mut left = effects.into_iter();
+            let mut chains = Vec::new();
+            for (count, gain_db, muted, name) in &self.chains {
+                chains.push(RackChain {
+                    id: ids.allocate()?,
+                    name: name.clone(),
+                    gain_db: *gain_db,
+                    muted: *muted,
+                    devices: left.by_ref().take(*count).collect(),
+                });
+            }
+            after.push(Rack { id, chains });
+            Ok(after)
+        })
+    }
+}
+
+/// ラックのあるプロジェクトへの 1 手。
+#[derive(Debug, Clone)]
+pub enum RackTurn {
+    Edit(Command),
+    Batch(Vec<Command>),
+    Rack(RackSeed),
+    Undo,
+    Redo,
+}
+
+impl RackTurn {
+    /// `session` に対して行う。
+    ///
+    /// # Errors
+    ///
+    /// 断られたとき。その場合、何も変わらない。
+    pub fn take(&self, session: &mut Session) -> Result<(), CommandError> {
+        match self {
+            Self::Edit(command) => session.dispatch(command),
+            Self::Batch(commands) => session.transact(commands, None, None),
+            Self::Rack(seed) => seed.place(session),
+            Self::Undo => session.dispatch(&Command::Undo),
+            Self::Redo => session.dispatch(&Command::Redo),
+        }
+    }
+}
+
+/// ラックに当たりやすい編集: はじめの 2 本のトラックとマスターの、チェーンの並びと鍵。
+pub fn chain_edit() -> impl Strategy<Value = Command> {
+    let host = || prop_oneof![4 => (1usize..=2).prop_map(HostRef::from), 2 => Just(Host::Master)];
+    let device = || (1usize..10).prop_map(DeviceRef::from);
+    let kind = prop::sample::select(vec![
+        DeviceKind::Gain,
+        DeviceKind::Eq,
+        DeviceKind::Saturator,
+        DeviceKind::Compressor,
+        DeviceKind::Compressor,
+        DeviceKind::Chord,
+    ]);
+    let source = prop::option::of((1usize..=2).prop_map(TrackRef::from));
+    prop_oneof![
+        4 => (host(), 1usize..10, kind).prop_map(|(track, position, kind)| {
+            Command::DeviceInsert { track, position, kind }
+        }),
+        2 => (host(), device()).prop_map(|(track, device)| Command::DeviceRemove { track, device }),
+        4 => (host(), device(), 1usize..10).prop_map(|(track, device, position)| {
+            Command::DeviceMove { track, device, position }
+        }),
+        4 => (host(), device(), source).prop_map(|(track, device, source)| {
+            Command::DeviceSetKey { track, device, source }
+        }),
+    ]
+}
+
+/// ラックのあるプロジェクトへの手: ラックを置く、ラックに当たりやすい編集、ほかの編集、まとめて実行、取り消しとやり直し。
+pub fn rack_turn() -> impl Strategy<Value = RackTurn> {
+    let any = || prop_oneof![5 => chain_edit(), 1 => edit()];
+    prop_oneof![
+        8 => any().prop_map(RackTurn::Edit),
+        2 => prop::collection::vec(any(), 2..6).prop_map(RackTurn::Batch),
+        4 => rack().prop_map(RackTurn::Rack),
+        1 => Just(RackTurn::Undo),
+        1 => Just(RackTurn::Redo),
+    ]
 }
 
 /// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。

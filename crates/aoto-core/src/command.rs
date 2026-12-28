@@ -17,6 +17,7 @@ use crate::notes::{NewNote, NotesRef, QuantizeGrid};
 use crate::overrides::ResumeScope;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
+use crate::racks::RackError;
 use crate::routing::{RoutingError, TrackRole};
 use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
@@ -1196,6 +1197,9 @@ pub enum CommandError {
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),
+    /// ラックを壊すことになる (中へ挿す、中から出す)。何も変えていない。
+    #[error("{0}")]
+    Rack(#[from] RackError),
     #[error("invalid value: {0}")]
     InvalidValue(String),
     /// コマンドが前提にした revision が、いまの revision と違う。何も変えていない。

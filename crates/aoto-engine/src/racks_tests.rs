@@ -1,14 +1,16 @@
 //! ラック (並列の道) のあるプロジェクトを、まるごと鳴らす。
 //!
-//! プロジェクトには、まだラックがない (#40)。だから、いつかプロジェクトが渡すのと同じ表 ([`RackInput`]) を、ここで作って計画に渡す。
+//! ラックを作るコマンドは、まだない (#40) ので、[`RackSeed`] がプロジェクトに置く。そのあとは、アプリと同じ道を通る。
 //! 正しい音は、ラックのない計画から作る: 何も加工しない道に分けて足したものは、もとの音を、いちばん遅い道のぶん遅らせたもの。
 //! 値を動かす線と LFO も音と一緒に遅れるので、動いている値があっても、ずらせば重なる。
 
+use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    Command, Device, DeviceKind, Host, HostRef, LaunchQuantize, LfoRate, LfoShape, ParamId, Session,
+    Command, Device, DeviceKind, Generation, Host, HostRef, LaunchQuantize, LfoRate, LfoShape,
+    ParamId, Session,
 };
 
-use crate::chain::{effects_of, LaneInput, LayoutPlan, Layouts, RackInput};
+use crate::chain::{effects_of, LaneInput, LayoutPlan, RackInput};
 use crate::plan::RenderPlan;
 use crate::Engine;
 
@@ -183,38 +185,26 @@ fn stage() -> Session {
     run(&session, &steps)
 }
 
-fn table(session: &Session, racks: &[RackShape<'_>], host: Host<usize>) -> LayoutPlan {
-    let effects: Vec<_> = effects_of(devices(session, host)).collect();
-    let own = racks.iter().filter(|(own, ..)| *own == host);
-    let own: Vec<RackInput> = own
-        .map(|(_, at, lanes)| {
-            let mut left = effects[*at..].iter();
-            let lanes = lanes.iter().map(|(count, gain_db, muted)| LaneInput {
-                devices: left.by_ref().take(*count).map(|own| own.id).collect(),
-                gain_db: *gain_db,
-                muted: *muted,
-            });
-            RackInput {
-                lanes: lanes.collect(),
-            }
-        })
-        .collect();
-    LayoutPlan::of(devices(session, host), &own)
-}
-
-fn layouts(session: &Session, racks: &[RackShape<'_>]) -> Layouts {
-    let tracks = 0..session.project().tracks.len();
-    Layouts {
-        tracks: tracks
-            .map(|at| table(session, racks, Host::Track(at)))
-            .collect(),
-        master: table(session, racks, Host::Master),
+/// `session` のプロジェクトに、`racks` を置いたもの。
+fn racked(session: &Session, racks: &[RackShape<'_>]) -> Session {
+    let mut session = session.clone();
+    for (host, first, lanes) in racks {
+        let host = HOSTS.iter().position(|own| own == host).expect("a host");
+        let counts: Vec<usize> = lanes.iter().map(|(count, ..)| *count).collect();
+        let levels: Vec<_> = lanes
+            .iter()
+            .map(|(_, gain, muted)| (*gain, *muted))
+            .collect();
+        let seed = RackSeed::of(host, *first, &counts).mixed(&levels);
+        seed.place(&mut session).expect("a rack");
     }
+    session
 }
 
 fn plan(session: &Session, racks: &[RackShape<'_>]) -> RenderPlan {
-    let layouts = layouts(session, racks);
-    RenderPlan::laid_out(session.project(), session.runtime(), &layouts, SR)
+    let session = racked(session, racks);
+    let (project, runtime) = (session.project(), session.runtime());
+    RenderPlan::new(Generation::FIRST, project, runtime, SR)
 }
 
 /// `plan` は、まだ鳴らしていないもの: 置き場は 1 度しか受け取れない。写しは置き場を作り直すので、ここでは写さない。
@@ -450,5 +440,43 @@ fn the_shape_of_every_chain_is_part_of_the_plan() {
         let heard = sound(&racked, FRAMES);
         assert!(bits(&sound(&copy, FRAMES)) == bits(&heard), "{host:?}");
         assert!(apart(&heard, &plain) > 0.01, "{host:?}");
+    }
+}
+
+/// 曲を止めたあとの、道の中のリバーブの余韻は、1 列のときの余韻を、いちばん遅い道のぶん遅らせたもの。途中で切れず、最後は休む。
+#[test]
+fn the_tail_of_a_lane_rings_out_after_a_stop() {
+    // 始めの 1/10 秒だけ鳴らして、止める。
+    const PLAYED: usize = 30;
+    const BLOCKS: usize = 600;
+    for host in HOSTS {
+        let reverb = [
+            insert(host, 1, DeviceKind::Reverb),
+            set(host, 1, ParamId::ReverbMix, 1.0),
+            set(host, 1, ParamId::ReverbDecayS, 0.3),
+        ];
+        let serial = run(&stage(), &reverb);
+        let waiting = run(&serial, &idle(host, 2, DeviceKind::Limiter));
+        let lanes: &[LaneShape] = &[(1, 0.0, false), (1, 0.0, true)];
+        let heard = |playing: &Session| {
+            let stopped = run(playing, &[Command::TransportStop]);
+            let plans = [playing, &stopped].map(|own| plan(own, &[]));
+            let mut engine = Engine::new(SR);
+            let mut sound = vec![0.0; 2 * 160 * BLOCKS];
+            for (block, out) in sound.chunks_mut(2 * 160).enumerate() {
+                engine.render(&plans[usize::from(block >= PLAYED)], out);
+            }
+            sound
+        };
+        let (wanted, racked) = (
+            heard(&serial),
+            heard(&racked(&waiting, &[(host, 1, lanes)])),
+        );
+        let off = apart(&racked[2 * LIMITER..], &wanted);
+        assert!(off < 1e-5, "{host:?}: {off}");
+        let tail = &racked[2 * 160 * (PLAYED + 10)..];
+        assert!(tail.iter().any(|x| x.abs() > 1e-3), "{host:?}: 余韻がない");
+        let end = &racked[racked.len() - 2 * 160..];
+        assert!(end.iter().all(|x| *x == 0.0), "{host:?}: 休まない");
     }
 }
