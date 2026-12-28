@@ -102,13 +102,16 @@ export function slotLook({ view, track, active, moving, selected, carrying }: Sl
   };
 }
 
-/** 2 つの、値だけでできたものが同じか。 */
-const isEven = (one: object, other: object): boolean => {
-  const values = new Map<string, unknown>(Object.entries(other));
-  return Object.entries(one).every(([key, value]) => Object.is(value, values.get(key)));
-};
+/** 2 つの、値だけでできたものが同じか (`but` は比べない)。スロットの数だけ呼ばれるので、何も作らずに比べる。 */
+function isEven<T extends object>(one: T, other: T, but?: keyof T): boolean {
+  for (const key in one) {
+    if (key !== but && !Object.is(one[key], other[key])) return false;
+  }
+  return true;
+}
 
 /** 同じ見た目か。同じなら、描き直さない。 */
-export function sameLook({ sound: a, ...one }: SlotLook, { sound: b, ...other }: SlotLook): boolean {
-  return isEven(one, other) && (a === null || b === null ? a === b : isEven(a, b));
+export function sameLook(one: SlotLook, other: SlotLook): boolean {
+  const [a, b] = [one.sound, other.sound];
+  return isEven(one, other, "sound") && (a === null || b === null ? a === b : isEven(a, b));
 }

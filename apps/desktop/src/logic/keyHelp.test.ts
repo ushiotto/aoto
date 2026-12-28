@@ -50,6 +50,22 @@ test("a button's tooltip is the operation's name and its keys, both from the tab
   expect(shortcutOf("no_such_operation")).toBe("");
 });
 
+test("a tooltip is made from its own operation: every empty slot asks for one at every answer", () => {
+  const others = OPERATIONS.filter(({ id }) => id !== "undo").map(({ id, label, areas, repeat, produces }) => ({
+    id,
+    label,
+    areas,
+    repeat,
+    produces,
+    get chords(): never {
+      throw new Error(`${id} was read`);
+    },
+  }));
+  const operations = [...others, ...OPERATIONS.filter(({ id }) => id === "undo")];
+  expect(tooltipOf("undo", operations)).toBe("取り消す (⌘Z)");
+  expect(shortcutOf("undo", operations)).toBe("⌘Z");
+});
+
 test("the Markdown table has a row per operation and marks what is missing with a dash", () => {
   const lines = shortcutMarkdown().split("\n");
   expect(lines).toHaveLength(OPERATIONS.length + 2);
