@@ -1,7 +1,7 @@
 //! プリセットの欄とライブラリのフォルダの台本: 本物の `App` に、一時フォルダの中のライブラリを渡して、画面が送る依頼に答えさせる。
 
 use aoto_app::LibraryHome;
-use aoto_core::{DeviceKind, HostRef, Monitor};
+use aoto_core::{ChainPlace, DeviceKind, HostRef, Monitor};
 use aoto_ipc::{PresetDone, PresetState};
 
 use super::{expecting, json, run, step, whole, App, Command, Place, Request, Value, NOW};
@@ -84,6 +84,22 @@ impl Shelf {
         self
     }
 
+    /// 2 番めと 3 番めのデバイスをラックにする: 1 本めに 2 つともあり、2 本めは空。
+    fn racked(mut self) -> Self {
+        let (track, rack) = (HostRef::from(TRACK), 1.into());
+        self.edit(Command::RackGroup {
+            track,
+            first: 2.into(),
+            last: 3.into(),
+        });
+        self.edit(Command::RackChainAdd {
+            track,
+            rack,
+            name: Some("Dirt".to_owned()),
+        });
+        self
+    }
+
     /// 入力の音を聞くことにしたオーディオトラックを足す: 画面の下に、モニターの帯が出る。
     fn monitored(mut self) -> Self {
         let track = self.app.view().project.tracks.len() + 1;
@@ -124,6 +140,19 @@ impl Shelf {
             expected: expecting(&view),
             chain: None,
         }
+    }
+
+    /// 2 本めのチェーンに足す依頼。
+    fn load_into(&self, name: &str) -> Request {
+        let mut request = self.load(name, None);
+        let rack = &self.app.view().project.tracks[TRACK - 1].racks[0];
+        if let Request::PresetLoad { chain, .. } = &mut request {
+            *chain = Some(ChainPlace::Within {
+                rack: rack.id.into(),
+                chain: rack.chains[1].id.into(),
+            });
+        }
+        request
     }
 
     /// いまの画面から始まる台本。画面は、一覧を読んでから、`requests` を順に送る。
@@ -168,6 +197,13 @@ fn device() -> Value {
     shelf.script(&[load])
 }
 
+/// ラックの、空のチェーンに 1 つ足すもの。チェーンのプリセットは、足せないわけと一緒に並ぶ。
+fn into_rack() -> Value {
+    let shelf = Shelf::new("presets-into", "Bass", &["Reese"]).racked();
+    let load = shelf.load_into("factory:Wide Room");
+    shelf.script(&[load])
+}
+
 /// ライブラリのフォルダがあるはずのところに、フォルダでないものがある。
 fn unread() -> Value {
     let shelf = Shelf::new("presets-unread", "Bass", &[]);
@@ -194,6 +230,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     vec![
         ("presets", chain()),
         ("presets_device", device()),
+        ("presets_into", into_rack()),
         ("presets_unread", unread()),
         (
             "presets_monitored",

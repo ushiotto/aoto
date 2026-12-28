@@ -72,6 +72,12 @@ test("a setting counts when it would be replaced: of the device, or of any devic
   expect(chainChanged(WHOLE, between(3), [], NONE)).not.toBeNull();
 });
 
+test("adding to a chain of a rack replaces nothing, so what changed elsewhere does not stop it", () => {
+  const into = { host: 10, device: null, into: { rack: 70, chain: 71 } };
+  expect(chainChanged(into, between(3), [], NONE)).toBeNull();
+  expect(chainChanged(into, { seen: song(1, 2, 3), now: song(1, 2) }, [], NONE)).toBeNull();
+});
+
 test("where a device went is known in the document where it went, and in no other", () => {
   const [now, after] = [song(1, 2, 3), song(1, 7, 3)];
   const other = "00000000000000a1.1";

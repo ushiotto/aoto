@@ -2,11 +2,13 @@
 import type { DeviceId, PresetSeen, Request, View } from "../types";
 import { findHost, pointAt } from "./host";
 import { deviceNow, type Heirs, type PresetAim } from "./presetTrail";
+import { laneRow } from "./racks";
 import { believedOf, expecting, type DocumentRequest, type OutsideRequest } from "./request";
 
 export const PRESET_LIST: OutsideRequest = { op: "preset_list" };
 
 const GONE = "当てる先のデバイスが、もうありません。何もしていません";
+const NO_LANE = "足す先のチェーンが、もうありません。何もしていません";
 
 /** 送る直前の状態での、当てる先。無ければ、その理由。 */
 function aimed(
@@ -21,10 +23,17 @@ function aimed(
   return id === null ? GONE : { track: pointAt(host), id };
 }
 
-/** `name` を当てる依頼。デバイスが先なら、それと入れ替える。 */
+/** `name` を当てる依頼。デバイスが先なら、それと入れ替える。ラックのチェーンが先なら、そのいちばんうしろに足す。 */
 export function loadRequest(name: string, aim: PresetAim, now: View, heirs: Heirs): DocumentRequest | string {
   const at = aimed(aim, now, heirs);
   if (typeof at === "string") return at;
+  const { into } = aim;
+  if (into !== undefined) {
+    const there = findHost(now.project, aim.host);
+    if (there === undefined || laneRow(there, into.chain) === undefined) return NO_LANE;
+    const chain = { rack: { id: into.rack }, chain: { id: into.chain } };
+    return { op: "preset_load", name, track: at.track, chain, ...expecting(believedOf(now)) };
+  }
   const replaces = at.id === undefined ? {} : { replaces: { id: at.id } };
   return { op: "preset_load", name, track: at.track, ...replaces, ...expecting(believedOf(now)) };
 }
