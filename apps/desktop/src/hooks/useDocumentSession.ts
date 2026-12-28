@@ -76,7 +76,7 @@ export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
   // 依頼は 1 つずつ順に送り、どれにも「見ていた文書と revision」を添える (src/logic/outbox.ts)。
   // つまみの値の状態は、送るところと一緒に src/logic/editor.ts が持つ。ここにあるのは、画面に出すための写し。
-  const { execute, after, outbox, editor, hand, openClip } = useEditor(emit);
+  const { execute, after, outbox, editor, hand, openClip, arrived } = useEditor(emit);
   useOpenClip(openClip, state.view, state.selected);
 
   /** アプリのいまの状態を読む。届いた表示は、いま出ているものより新しいときだけ描かれる。 */
@@ -111,7 +111,7 @@ export function useDocumentSession(): DocumentSession {
   useViewSync(state.job ?? state.scan, {
     load: start(read),
     onExternal: ({ request, ...change }) => {
-      const seen = openClip.seen(change.view);
+      const seen = arrived(change.view);
       editor.heard(seen, request);
       emit({ kind: "external", request, view: seen });
     },
@@ -128,10 +128,11 @@ export function useDocumentSession(): DocumentSession {
       emit({ kind: "recording", change });
     },
     onJobEnd: (end) => {
-      jobEnded(end.view ? { ...end, view: openClip.seen(end.view) } : end);
+      const { view: sent, ...rest } = end;
+      jobEnded(sent ? { ...rest, view: arrived(sent) } : rest);
     },
     onSamples: (changed) => {
-      const seen = openClip.seen(changed);
+      const seen = arrived(changed);
       editor.heard(seen);
       emit({ kind: "samples", view: seen });
     },

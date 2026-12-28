@@ -1,6 +1,6 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
 // React にも Tauri にも時計にも依存しない。
-import type { Job, JobEnd, JobId, JobKind, Request } from "../types";
+import type { Job, JobEnd, JobId, JobKind, Request, View } from "../types";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
@@ -28,6 +28,9 @@ export interface JobDeps {
   after: After;
 }
 
+/** 仕事の終わり。表示は、画面が描く形にしたもの。 */
+export type HeardEnd = Omit<JobEnd, "view"> & { view?: View };
+
 export interface Jobs {
   /**
    * 依頼 `delivery` が仕事を始めていたら、それが終わるのを待って、その結果を依頼の結果にする。始めていなければ、そのまま。
@@ -36,10 +39,10 @@ export interface Jobs {
    */
   settled: (delivery: Delivery, begun?: (job: JobId) => void) => Promise<Delivery>;
   /** 画面が始めた仕事が終わった、という知らせ。 */
-  ended: (end: JobEnd) => void;
+  ended: (end: HeardEnd) => void;
 }
 
-const outcomeOf = ({ view, refusal }: JobEnd): Outcome | null => {
+const outcomeOf = ({ view, refusal }: HeardEnd): Outcome | null => {
   if (view !== undefined) return { ok: true, view };
   return refusal === undefined ? null : { ok: false, refusal };
 };

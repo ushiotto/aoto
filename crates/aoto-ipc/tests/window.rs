@@ -33,6 +33,8 @@ const WINDOW_ONLY: &[&str] = &[
     "TrackSummary",
     "ClipSummary",
     "PlacementSummary",
+    "PlacedClipSummary",
+    "SongSummary",
     "AudioSummary",
     "EnvelopeSummary",
     "ReadAnswer",

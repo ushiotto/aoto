@@ -2,8 +2,9 @@
 import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
-import type { Recording, Refusal, TakeList, TakeResult, View } from "../types";
-import { advance, app } from "./appRole";
+import type { Job, Recording, Refusal, TakeList, TakeResult, View } from "../types";
+import { advance, app, forWindow } from "./appRole";
+import { view } from "./fixtures";
 
 /** 置いてあるテイクの一覧 (か、読めない理由) を替える。画面には知らせない。 */
 export function takesBecome(takes: TakeList | Refusal) {
@@ -33,4 +34,9 @@ export function tellRecording({ document, sequence, recording, take }: View) {
       ...(take && { take }),
     });
   });
+}
+
+/** 次の依頼 (テイクの一覧の読み) が、時間のかかる仕事になる。 */
+export function listTakesSlowly(job: Job) {
+  vi.mocked(api.execute).mockResolvedValueOnce({ ok: true, view: forWindow({ ...view(), started: job.id, job }) });
 }

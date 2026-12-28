@@ -1,11 +1,11 @@
 // 画面全体のテストの、アプリ役の状態と、依頼への答え方 (使うのは src/test/appHarness.tsx)。
-import type { AudioReport, PresetReport, ReadAnswer, Refusal, Request, TakeList, View } from "../types";
-import type { Outcome } from "../logic/refusal";
+import type { AudioReport, PresetReport, ReadAnswer, Refusal, Request, SentView, TakeList, View } from "../types";
+import type { Outcome, SentOutcome } from "../logic/refusal";
 import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
 import type { ClipRequest, ReadRequest } from "../logic/request";
 import { outlineOf } from "./samplerFixture";
-import { createOpened } from "./summary";
+import { createOpened, createSentSongs } from "./summary";
 
 /** 依頼への答え: 変わるところだけを書いた表示か、断り。 */
 export type Answer = Partial<View> | Refusal;
@@ -18,6 +18,7 @@ export const NO_PRESETS: PresetReport = { folder: "/Users/me/Music/aoto", preset
 export const app: {
   /** 画面に渡した中身の覚え (アプリ本体の `AppState` と同じ)。 */
   opened: ReturnType<typeof createOpened>;
+  songs: ReturnType<typeof createSentSongs>;
   current: View;
   audio: AudioReport;
   answering: Answering;
@@ -27,6 +28,7 @@ export const app: {
   library: PresetReport | Refusal;
 } = {
   opened: createOpened(),
+  songs: createSentSongs(),
   current: view(),
   audio: audioReport(),
   answering: () => ({}),
@@ -56,7 +58,7 @@ export function advance({ started, imported, ...change }: Partial<View>): View {
 }
 
 /** 画面に渡す表示: 中身は、開いているクリップが変わったときに、それだけ。 */
-export const forWindow = (whole: View): View => app.opened.show(whole);
+export const forWindow = (whole: View, all = false): SentView => app.songs.send(app.opened.show(whole), all);
 
 /** 波形の絵を読む依頼への答え。 */
 export function readBy(request: ReadRequest): ReadAnswer | null {
@@ -66,7 +68,8 @@ export function readBy(request: ReadRequest): ReadAnswer | null {
 /** 依頼が ID で指すクリップ。 */
 export const clipOf = ({ scene }: ClipRequest) => (typeof scene === "object" && "clip" in scene ? scene.clip : null);
 /** クリップを読む依頼への答え。 */
-export const clipBy = (request: ClipRequest): Outcome => app.opened.read(app.current, clipOf(request));
+export const clipBy = (request: ClipRequest): SentOutcome =>
+  app.songs.answer(app.opened.read(app.current, clipOf(request)));
 
 /** 依頼 1 つへの答え。読むだけの依頼にはいまの状態を返し、ほかは `app.answering` が決めたとおりに答える。 */
 export function answerTo(request: Request): Outcome {
@@ -99,4 +102,7 @@ export function answerTo(request: Request): Outcome {
 }
 
 /** クリップを読む依頼が、断られた。 */
-export const REFUSED: Outcome = { ok: false, refusal: { kind: "rejected", message: "the clip cannot be read" } };
+export const REFUSED: Extract<Outcome, { ok: false }> = {
+  ok: false,
+  refusal: { kind: "rejected", message: "the clip cannot be read" },
+};
