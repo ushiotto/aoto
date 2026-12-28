@@ -1,0 +1,32 @@
+# cargo-nextest の設定。scripts/check.sh test が使う (手元でも CI でも同じ)。
+# nextest は、テストを 1 つずつ別のプロセスで、バイナリをまたいで並べて動かす。
+nextest-version = { required = "0.9.105" }
+
+[profile.default]
+# 1 度の実行で、落ちるテストをすべて見せる。
+fail-fast = false
+# 落ちたテストを黙ってやり直さない (たまに落ちるテストは、直す)。
+retries = 0
+
+# 動かしたテストの一覧。分けて動かしたとき、漏れがないかを scripts/ci-tests.py が調べる。
+[profile.default.junit]
+path = "junit.xml"
+
+# 実際の時間を測る・期限のあるテストは、ほかのテストと重ねない (マシンを独り占めする)。
+# crates/*/tests に時間を見るテスト (Instant::now・recv_timeout) を足したら、ここに載せる。
+# 載せ忘れると scripts/tests/ci_test.py が落ちる。
+[[profile.default.overrides]]
+filter = '''
+binary_id(aoto-ipc::server) | binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::memory_responses)
+| (package(aoto-ipc) & kind(lib) & test(deadline))
+| (binary_id(aoto-file::routing) & test(at_once))
+| (binary_id(aoto-file::durable) & test(sounds_safety))
+| binary_id(aoto-file::sounds_size)
+| binary_id(aoto-harness::plan_exchange) | binary_id(aoto-harness::hung_read) | binary_id(aoto-harness::hung_scan)
+| (binary_id(aoto-app::assets) & test(jobs))
+| binary_id(aoto-cli::concurrent)
+'''
+threads-required = "num-test-threads"
+
+# 載せなくてよいもの:
+#   binary_id(aoto-engine::synth_bench)  測るだけで、#[ignore]
