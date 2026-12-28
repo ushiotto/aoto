@@ -15,9 +15,11 @@ path = "junit.xml"
 # 確保を見張る・数えるテスト。最適化は確保を消しうるので、どの動かし方でも最適化しない。
 # crates/*/tests のもの (`#[global_allocator]` を持つバイナリ) は、足したら両方の一覧に載せる。crates/*/src の単体テストは、
 # `no_alloc` という名前のモジュールに置けば入る (一覧は変えない)。どちらも、忘れると scripts/tests/ci_test.py が落ちる。
+# スタックの大きさを決めて動かすテスト (`stack_size`) も同じ: 最適化は使うスタックを減らし、あふれるのが見えなくなる。名前を
+# `_in_a_small_stack` で終える (一覧は変えない)。
 [profile.watch]
 default-filter = '''
-test(/(^|::)no_alloc::/)
+test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
 | binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime) | binary_id(aoto-engine::dsp_realtime)
 | binary_id(aoto-engine::synth_realtime) | binary_id(aoto-engine::preview) | binary_id(aoto-engine::record)
 | binary_id(aoto-engine::monitor)
@@ -30,7 +32,7 @@ test(/(^|::)no_alloc::/)
 [profile.fast]
 default-filter = '''
 not (
-test(/(^|::)no_alloc::/)
+test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
 | binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime) | binary_id(aoto-engine::dsp_realtime)
 | binary_id(aoto-engine::synth_realtime) | binary_id(aoto-engine::preview) | binary_id(aoto-engine::record)
 | binary_id(aoto-engine::monitor)

@@ -548,7 +548,7 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
 /// 組ごとに `boxed` でヒープに置く: 入れ子の strategy が作る木は、置かなければ値のまま関数の枠に積まれ、種類が増えると、
-/// 最適化しないビルドでテストのスレッドのスタックを使いきる (`requests_are_generated_well_within_a_test_thread_s_stack`)。
+/// 最適化しないビルドでテストのスレッドのスタックを使いきる (`requests_are_generated_in_a_small_stack`)。
 ///
 /// # Panics
 ///
