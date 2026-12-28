@@ -266,7 +266,7 @@ fn a_seek_under_an_lfo_is_never_read_over() {
     }
 }
 
-/// バイパスした EQ の値を、線が動かす。EQ はバンドごとにまとめて通すが、バイパスしているあいだは、音に触らない。
+/// バイパスした EQ の値を、線が動かす。EQ は値の動くフレームもまとめて通すが、バイパスしているあいだは、音に触らない。
 #[test]
 fn a_line_on_a_bypassed_equalizer_leaves_the_sound_alone() {
     let lanes = [(1, 7, vec![(0, 0.0, false)])];

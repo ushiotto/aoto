@@ -323,24 +323,22 @@ impl Band {
         };
     }
 
-    /// `buf` の `range` を通す。空なら、何もしない。
-    fn pass(&mut self, buf: &mut [Frame], range: std::ops::Range<usize>) {
-        if let Some(part) = buf.get_mut(range).filter(|part| !part.is_empty()) {
-            self.run(part);
-        }
+    /// 音を変えないまま、`last` で終わる音を通した。積分器は、効き始めるときの状態にしておく。
+    fn rest(&mut self, last: Frame) {
+        self.last = last;
+        self.ic1 = [0.0; 2];
+        self.ic2 = self.floor();
+        self.rested = true;
     }
 
+    /// 値の変わらない、続いたフレームを通す。
     fn run(&mut self, buf: &mut [Frame]) {
-        if let Some(last) = buf.last() {
-            self.last = *last;
-        }
-        self.rested = self.is_flat();
-        if self.rested {
-            // 効き始めるときの状態にしておく。
-            self.ic1 = [0.0; 2];
-            self.ic2 = self.floor();
+        let last = buf.last().map_or(self.last, |last| *last);
+        if self.is_flat() {
+            self.rest(last);
             return;
         }
+        (self.last, self.rested) = (last, false);
         let (c, level) = (self.coefficients, self.knobs.level);
         let ([mut left_1, mut right_1], [mut left_2, mut right_2]) = (self.ic1, self.ic2);
         for [left, right] in buf {
@@ -349,6 +347,24 @@ impl Band {
         }
         self.ic1 = [left_1, right_1];
         self.ic2 = [left_2, right_2];
+    }
+
+    /// 1 フレームだけの [`Self::run`]。値が毎フレーム動くときのもので、係数も状態も写さない。音を変えないバンドの状態は、`shown` の
+    /// ときだけ残す: 次に値が替わるか、呼ぶ側が通し終える前のフレーム。
+    #[inline]
+    fn pass(&mut self, frame: &mut Frame, shown: bool) {
+        if self.is_flat() {
+            if shown {
+                self.rest(*frame);
+            }
+            return;
+        }
+        (self.last, self.rested) = (*frame, false);
+        let (c, level) = (&self.coefficients, self.knobs.level);
+        let [left, right] = frame;
+        let ([left_1, right_1], [left_2, right_2]) = (&mut self.ic1, &mut self.ic2);
+        Self::tick(c, level, left, left_1, left_2);
+        Self::tick(c, level, right, right_1, right_2);
     }
 }
 
@@ -375,6 +391,7 @@ impl Eq {
         }
     }
 
+    /// 値の動かないあいだは、バンドごとに終わりまで通す: 音を変えないバンド (多くは、これ) を、1 度で済ませられる。
     pub(super) fn run(&mut self, buf: &mut [Frame]) {
         for band in &mut self.bands {
             band.run(buf);
@@ -382,10 +399,10 @@ impl Eq {
     }
 
     /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
-    /// (番号は [`Self::tune`] と同じ並び)。
+    /// (番号は [`Self::tune`] と同じ並び)。フレームごとに [`Self::tune`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
     ///
-    /// フレームごとに [`Self::tune`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。バンドは直列で、どのバンドも、前のバンドの
-    /// あとのフレームを見ないので、バンド 1 つを終わりまで通してから次へ移れる。値の動かないバンドは、切らずに通る。
+    /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
+    /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
     pub(super) fn sweep(
         &mut self,
         buf: &mut [Frame],
@@ -393,21 +410,18 @@ impl Eq {
         now: impl Fn(usize, usize) -> f64,
         rate: f64,
     ) {
-        let mut first = 0;
-        for band in &mut self.bands {
-            let (mut done, mut left) = (0, moved);
-            while left != 0 {
-                let frame = left.trailing_zeros() as usize;
-                left &= left - 1;
-                let knobs = band.shape.knobs(first, |index| now(index, frame));
-                if knobs != band.knobs {
-                    band.pass(buf, done..frame);
-                    band.tune(knobs, rate);
-                    done = frame;
+        let last = buf.len().wrapping_sub(1);
+        for (index, frame) in buf.iter_mut().enumerate() {
+            let turned = moved >> index & 1 == 1;
+            let shown = index == last || moved >> index >> 1 & 1 == 1;
+            let mut first = 0;
+            for band in &mut self.bands {
+                if turned {
+                    band.tune(band.shape.knobs(first, |value| now(value, index)), rate);
                 }
+                band.pass(frame, shown);
+                first += band.shape.count();
             }
-            band.pass(buf, done..buf.len());
-            first += band.shape.count();
         }
     }
 
@@ -990,12 +1004,13 @@ mod tests {
     }
 
     proptest! {
-        /// バンドごとにまとめて通しても、係数の半ばを使い回しても、効いていないバンドの係数を作らなくても、1 フレームずつ、
+        /// 何フレームかまとめて通しても、係数の半ばを使い回しても、効いていないバンドの係数を作らなくても、1 フレームずつ、
         /// いちから作るのと 1 ビットも違わない (音も、積分器も)。
         #[test]
         fn a_sweep_equals_one_fresh_frame_at_a_time(
             motions in motions(),
-            sizes in prop::collection::vec(1usize..=32, 1..20),
+            // まとめて通す長さと、そのあとで音を通さずに値を替えるか。替えなければ、値の変わらない区切りもまたぐ。
+            sizes in prop::collection::vec((1usize..=32, prop::bool::weighted(0.3)), 1..20),
             silent in prop::collection::vec(any::<bool>(), 1..8),
             rate in prop::sample::select(&RATES),
         ) {
@@ -1044,7 +1059,8 @@ mod tests {
             let mut before: Option<&Vec<f64>> = None;
             let (mut at, mut sizes) = (0, sizes.iter().cycle());
             while at < table.len() {
-                let len = (*sizes.next().expect("a size")).min(table.len() - at);
+                let (size, turns) = *sizes.next().expect("a size");
+                let len = size.min(table.len() - at);
                 let mut moved = 0u32;
                 for (frame, values) in table[at..at + len].iter().enumerate() {
                     moved |= u32::from(before != Some(values)) << frame;
@@ -1068,6 +1084,9 @@ mod tests {
                 prop_assert_eq!(swept.reach(1.0).to_bits(), plain.reach(1.0).to_bits());
                 prop_assert_eq!(swept.gain().to_bits(), plain.gain().to_bits());
                 at += len;
+                if !turns {
+                    continue;
+                }
                 // 音を通さないあいだにも、値は替わる: 切って、ほかの値も端まで動かし、また入れるまで、積分器の中身は残っている。
                 for off in [true, false] {
                     let turned: Vec<f64> = (0..params.len())
@@ -1077,7 +1096,11 @@ mod tests {
                             Range::Choice { .. } => f64::from(u8::from(!off)),
                         })
                         .collect();
-                    swept.sweep(&mut [], 1, |index, _| turned[index], rate);
+                    let mut values = [Smoothed::IDLE; 22];
+                    for (value, now) in values.iter_mut().zip(&turned) {
+                        value.show(*now);
+                    }
+                    swept.tune(&values, rate);
                     plainly(&mut plain, &turned, rate, &mut []);
                     before = None;
                 }

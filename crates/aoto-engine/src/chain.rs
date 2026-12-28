@@ -1758,7 +1758,7 @@ impl DeviceSlot {
             }
         }
         if let Unit::Eq(eq) = &mut self.unit {
-            // バンドごとに、まとめて通せる。バイパスの途中では、ここへ来ない (`run_together`)。
+            // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
             if moved != 0 && self.gate.current() >= 1.0 {
                 if let Some(part) = buf.get_mut(done..at).filter(|part| !part.is_empty()) {
                     eq.run(part);

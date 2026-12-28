@@ -101,6 +101,7 @@ impl Page {
 
     /// いま書いている音の `at` フレームめから `len` フレームを、`late` フレーム前の時計で読む。[`Self::blank`] のものに、1 度だけ。
     pub(crate) fn open(&mut self, drive: &Drive<'_>, at: usize, late: u32, len: usize) {
+        debug_assert_eq!(self.len, 0, "前に読んだものが残っている");
         let len = len.min(RUN);
         (self.at, self.late, self.len, self.steady) = (at, late, len, len);
         if !drive.lanes.is_empty() {
