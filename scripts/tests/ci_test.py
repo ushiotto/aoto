@@ -496,6 +496,57 @@ class Shards(unittest.TestCase):
             )
 
 
+class Unoptimised(unittest.TestCase):
+    """確保を見張るテストと、それが見張るクレートは、どの動かし方でも最適化しない (#247)。"""
+
+    WHY = "最適化は使わない Box の確保を消すので、音声の経路の違反を見逃します (#247 で測りました)。"
+
+    def test_every_test_that_watches_allocations_is_listed(self):
+        config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+        watch, rest = re.findall(r"default-filter = '''\n(.*?)\n'''", config, re.S)
+        self.assertEqual(rest, f"not (\n{watch}\n)", "profile.fast は、profile.watch の残り全部にしてください。")
+        found = set()
+        for path in ROOT.glob("crates/**/*.rs"):
+            if "#[global_allocator]" in path.read_text(encoding="utf-8"):
+                crate, *_, binary = path.relative_to(ROOT / "crates").parts
+                found.add(f"binary_id({crate}::{binary.removesuffix('.rs')})")
+        self.assertEqual(set(re.findall(r"binary_id\(.*?\)", watch)), found, f"profile.watch と合いません。{self.WHY}")
+
+    def test_no_setting_optimises_the_checked_build(self):
+        manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        for name, body in re.findall(r"^\[(profile\.[^\]]+)\]\n(.*?)(?=^\[|\Z)", manifest, re.S | re.M):
+            kind = name.split(".")[1]
+            if kind in ("dev", "test"):
+                self.assertNotIn("opt-level", body, f"Cargo.toml の [{name}]: {self.WHY}")
+            self.assertTrue(
+                name == "profile.dev.package.proptest" or not re.search("debug-assertions|overflow-checks", body),
+                f"Cargo.toml の [{name}]: debug_assert と桁あふれの検査は、aoto のコードで切らないでください。",
+            )
+        self.assertNotIn("CARGO_PROFILE", (ROOT / CI).read_text(encoding="utf-8"), self.WHY)
+        self.assertFalse([*ROOT.glob(".cargo/config*")], f"最適化の段を変えていないことを確かめてください。{self.WHY}")
+
+    def test_only_the_rest_is_run_optimised(self):
+        # 本物の代わりに、呼ばれ方を書き留める cargo を置いて、scripts/check.sh を動かす。
+        for name in (["test"], ["test:1/3"], ["test:2/3"], ["fast", "-p", "aoto-engine"]):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                log = Path(directory, "log")
+                for tool, answer in {"cargo": 'echo "$CARGO_PROFILE_DEV_OPT_LEVEL cargo $*" >>"$LOG"; echo one', "python3": ":"}.items():
+                    Path(directory, tool).write_text(f"#!/bin/sh\n{answer}\n")
+                    Path(directory, tool).chmod(0o755)
+                env = {key: value for key, value in os.environ.items() if not key.startswith("CARGO_PROFILE")}
+                subprocess.run(
+                    [ROOT / "scripts/check.sh", *name], check=True, capture_output=True,
+                    env={**env, "LOG": str(log), "PATH": f"{directory}:{os.environ['PATH']}"},
+                )
+                runs = [line for line in log.read_text().splitlines() if " nextest run " in line]
+                self.assertTrue(runs)
+                for line in runs:
+                    self.assertEqual(line[:7], " cargo ", f"最適化の段を環境変数で変えないでください。{self.WHY}")
+                    self.assertEqual("--cargo-profile" in line, "--profile fast" in line, f"{line}\n{self.WHY}")
+                if name[0] == "fast":
+                    self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
+
+
 class ConflictMarks(unittest.TestCase):
     """マージの衝突の印が残ったファイルは、文書でも、コミットする前でも見つかる。"""
 
