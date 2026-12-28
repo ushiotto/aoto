@@ -290,7 +290,7 @@ impl Slots {
             else {
                 continue;
             };
-            let fired = lane.due(track, plan.follow_seed(), now, wrapped);
+            let fired = lane.due(track, (plan.follow_seed(), self.home), now, wrapped);
             changed |= matches!(fired, Fired::Request | Fired::Moved | Fired::Placed);
             work.follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
             work.placements += u64::from(matches!(fired, Fired::Placed));
@@ -1417,7 +1417,7 @@ impl Engine {
                 let drive = !(track.lanes.is_empty() && track.mods.is_empty());
                 let drive = drive.then(|| {
                     let playing = sounding.zip(timeline);
-                    let launch = lane.source.active().map_or(0, |active| active.launch);
+                    let launch = lane.source.launch();
                     let playing = playing.map(|((clip, origin), timeline)| {
                         let drawn = lane.placed(track).map_or(clip.id(), |own| own.line);
                         (launch, drawn, clip.loop_length(), origin, timeline)

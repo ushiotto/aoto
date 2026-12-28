@@ -1175,11 +1175,11 @@ fn rapid_reconfiguration_ends_on_the_last_request_with_one_stream_and_nothing_le
 /// (フレームからは、拍が求まらない)。手本の位置は、制御側とは別に、手本のエンジンから読む。
 #[test]
 fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
-    use aoto_engine::Engine;
+    use aoto_engine::{Engine, Play};
 
     let rig = Rig::playing(vec![device("mock:a")]);
     // 48 kHz で鳴らし、途中でテンポを変えて、さらに鳴らす。同じことを、手本のエンジンにもさせる。
-    let mut reference = Engine::new(48_000);
+    let mut reference = Engine::playing(48_000, Play::Song);
     let mut sound = |frames: usize| {
         let heard = rig.mock.pump(frames).expect("a stream");
         let mut expected = vec![0.0f32; frames * 2];
@@ -1196,7 +1196,7 @@ fn reconfiguring_keeps_the_beat_even_after_a_tempo_change() {
     for to in [96_000u32, 44_100] {
         rig.set(rate(to)).expect("set");
         let frame = reference.position().get() * u64::from(to) / 48_000;
-        let mut expected_engine = Engine::new(to);
+        let mut expected_engine = Engine::playing(to, Play::Song);
         expected_engine.resume(&Resume {
             frame: SampleFrame::new(frame),
             ..from
@@ -1503,6 +1503,61 @@ fn one_note_at_beat_one() -> Rig {
     rig.state.launch_audio();
     rig.edit(Command::SceneLaunch { scene: 1.into() });
     rig
+}
+
+/// アプリは、曲の配置を鳴らす。クリップを起動したトラックは曲を離れ、流れを開き直しても離れたままで、`arrange-return` で戻る。
+#[test]
+fn the_app_plays_the_song_until_a_track_is_stopped_and_after_its_return() {
+    let rig = one_note_at_beat_one();
+    rig.edit(Command::TransportStop);
+    rig.edit(Command::TransportStop);
+    rig.edit(Command::ArrangeReturn {
+        track: None,
+        now: true,
+    });
+    rig.edit(Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: aoto_core::SongPosition::Beats(0.0),
+        length: Some(64.0),
+    });
+    rig.edit(Command::ClipClear {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    let sounds = |frames| {
+        let heard = rig.mock.pump(frames).expect("a stream");
+        heard.iter().any(|sample| *sample != 0.0)
+    };
+    // 前の起動の余韻を、出しきる。
+    sounds(96_000);
+    assert!(!sounds(1_000));
+    rig.edit(Command::TransportStart);
+    // 拍 1〜3 のノート。
+    assert!(sounds(36_000));
+    let sources = || {
+        let app = rig.state.app();
+        let audio = rig.state.audio.lock().expect("lock");
+        let heard = audio.playhead(app.document()).expect("heard");
+        let session = app.document().session();
+        session
+            .runtime()
+            .sources(session.project(), &heard.launches)
+    };
+    assert_eq!(sources(), []);
+    rig.edit(Command::TrackStopNow { track: 1.into() });
+    sounds(24_000);
+    assert_eq!(sources()[0].source, aoto_core::SourceKind::Stopped);
+    rig.set(rate(44_100)).expect("44.1 kHz");
+    // 8 拍で 1 周: 拍 9〜11 を通っても、止めたまま。
+    assert!(!sounds(44_100 * 5));
+    assert_eq!(sources()[0].source, aoto_core::SourceKind::Stopped);
+    rig.edit(Command::ArrangeReturn {
+        track: Some(1.into()),
+        now: true,
+    });
+    assert!(sounds(44_100 * 4));
+    assert_eq!(sources(), []);
 }
 
 /// 流れのつなぎ目にあるノートは、2 度発音しない。前の流れの最後のフレームで発音したノートは、次の流れでは

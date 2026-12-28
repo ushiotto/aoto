@@ -707,7 +707,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 71 個のコマンドが track を、38 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
+    // 72 個のコマンドが track を、38 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -734,7 +734,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             ),
             count("target.device", "id") + count("target.to", "id")
         ),
-        (71, 38, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
+        (72, 38, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
         "{kinds:?}"
     );
 }

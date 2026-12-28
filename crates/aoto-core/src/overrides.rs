@@ -3,13 +3,17 @@
 //! エンベロープが動かしている値を、だれかが手で変えたら (画面・CLI・割り当てたつまみ。どれも同じ編集のコマンド)、その値は手のものになる:
 //! つまみの値がすぐに鳴り、エンベロープは、その**起動**のあいだ、その先を動かさない。エンベロープそのものは変わらない。
 //!
-//! 上書きは再生の状態 ([`crate::Runtime`]) で、プロジェクトにもファイルにも Undo にも入らない。世代 (どの起動のあいだか) を持つので、
+//! 上書きは再生の状態 ([`crate::Runtime`]) で、プロジェクトにもファイルにも Undo にも入らない。世代 (どの起動のあいだか。曲なら、どの戻りのあいだか) を持つので、
 //! 次の起動は、制御側が何も知らなくても、始まったフレームからエンベロープのとおりに鳴る。終わるのは次のどれか:
 //!
 //! - [`crate::Command::EnvelopeResume`] で戻した。
 //! - そのトラックで、次の起動が始まった (フォローアクションで移っただけなら、起動は同じなので、続く)。
+//! - そのトラックを、曲に戻した ([`crate::Command::ArrangeReturn`])。もう曲を鳴らしていても、終わる。
 //! - 上書きした先か、トラックか、その先を動かすエンベロープが、どのクリップからもなくなった。
 //! - 別の文書になった。
+//!
+//! 曲を鳴らしているトラックでは、配置のどれか 1 つにでもエンベロープのある先が、上書きになる: 配置の境をまたいで、すき間でも、次の配置でも
+//! 続く。いま鳴っている配置のものかは問わない (すき間で触った値を、次の配置が取り返さない)。
 //!
 //! 起動が終わっても、その音は、まだトラックの中にある: 値を使うところは、音と同じだけ遅れて読む (先読みするデバイスのぶん)。だから、
 //! 終わった上書きは、先ごとに最後の 1 つを、エンジンにだけ渡し続ける ([`crate::Runtime::hands`])。
@@ -23,7 +27,7 @@ use crate::envelope::{Automated, EnvelopeTarget, EnvelopeTargetRef};
 use crate::ids::{ClipId, Host, TrackId, TrackRef};
 use crate::launch::ClipOrigin;
 use crate::parameters::ParamValue;
-use crate::project::Project;
+use crate::project::{Clip, Project};
 use crate::runtime::LaunchReport;
 
 /// 手で上書きした値 1 つ。
@@ -32,7 +36,7 @@ use crate::runtime::LaunchReport;
 pub struct Override {
     pub track: TrackId,
     pub target: Automated,
-    /// どの起動のあいだか ([`crate::LaunchRequest::launch`])。
+    /// どの起動のあいだか ([`crate::LaunchRequest::launch`])。曲なら、曲に戻した依頼のもの (1 度も離れていなければ 0)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub launch: u64,
 }
@@ -159,24 +163,32 @@ pub(crate) fn hand_of(project: &Project, index: usize, command: &Command) -> Opt
 pub(crate) fn take_over(
     overrides: &mut Vec<Override>,
     sounding: &[Sounding],
+    song: impl Fn(TrackId) -> Option<u64>,
     project: &Project,
     hands: &[Hand],
 ) {
     for &Hand { track, target, .. } in hands {
-        let Some(playing) = sounding.iter().find(|own| own.track == track) else {
+        let Some(own) = project.tracks.iter().find(|own| own.id == track) else {
             continue;
         };
-        let own = project.tracks.iter().find(|own| own.id == track);
-        let mut clips = own.into_iter().flat_map(|own| own.clips.iter().flatten());
-        let clip = clips.find(|clip| clip.id == playing.clip);
-        let driven = clip.is_some_and(|clip| {
+        let drives = |clip: &Clip| {
             let envelope = clip.envelope(target);
             envelope.is_some_and(|own| own.sounds_in(clip.length_beats))
-        });
+        };
+        let playing = sounding.iter().find(|own| own.track == track);
+        let (launch, driven) = match (playing, song(track)) {
+            (Some(playing), _) => {
+                let mut clips = own.clips.iter().flatten();
+                let clip = clips.find(|clip| clip.id == playing.clip);
+                (playing.launch, clip.is_some_and(drives))
+            }
+            (None, Some(launch)) => (launch, own.song.iter().any(|own| drives(&own.clip))),
+            (None, None) => continue,
+        };
         let entry = Override {
             track,
             target,
-            launch: playing.launch,
+            launch,
         };
         if driven && !overrides.contains(&entry) {
             overrides.retain(|own| (own.track, own.target) != (track, target));
@@ -185,12 +197,13 @@ pub(crate) fn take_over(
     }
 }
 
-/// プロジェクトが変わった: 動かすエンベロープが、そのトラックのどのクリップにもなくなった先は、上書きするものがない。
+/// プロジェクトが変わった: 動かすエンベロープが、そのトラックのどのクリップにも (曲の配置にも) なくなった先は、上書きするものがない。
 pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
     overrides.retain(|own| {
         let track = project.tracks.iter().find(|track| track.id == own.track);
         track.is_some_and(|track| {
-            let mut clips = track.clips.iter().flatten();
+            let song = track.song.iter().map(|own| &own.clip);
+            let mut clips = track.clips.iter().flatten().chain(song);
             clips.any(|clip| clip.envelope(own.target).is_some())
         })
     });
@@ -199,10 +212,10 @@ pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
 /// エンジンが、報告 `report` のところまで進んだ: 終わった起動の上書きを消して、返す。まだ当たっていない起動のものは残す。
 pub(crate) fn settle(overrides: &mut Vec<Override>, report: &LaunchReport) -> Vec<Override> {
     let goes_on = |own: &Override| {
-        let mut lanes = report.lanes.iter().filter(|lane| lane.track == own.track);
-        let sounds = |launch| launch == own.launch;
-        own.launch > report.applied
-            || lanes.any(|lane| lane.active.is_some_and(|active| sounds(active.launch)))
+        let active = report.lanes.iter().find(|lane| lane.track == own.track);
+        let active = active.and_then(|lane| lane.active);
+        let sounds = active.map(|active| active.launch);
+        own.launch > report.applied || sounds.or(report.song_on(own.track)) == Some(own.launch)
     };
     let (kept, ended) = std::mem::take(overrides).into_iter().partition(goes_on);
     *overrides = kept;

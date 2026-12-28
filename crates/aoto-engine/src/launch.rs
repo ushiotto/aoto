@@ -257,6 +257,15 @@ impl Source {
         }
     }
 
+    /// 鳴らしているものの世代: 起動か、曲に戻した依頼のもの。手の上書きが、いまのものかを決める。止めてあれば 0 で、何も鳴らない。
+    pub(crate) const fn launch(&self) -> u64 {
+        match self {
+            Self::Session(active) => active.launch,
+            Self::Song { launch } => *launch,
+            Self::Stopped => 0,
+        }
+    }
+
     pub(crate) const fn active_mut(&mut self) -> Option<&mut Active> {
         match self {
             Self::Session(active) => Some(active),
@@ -512,7 +521,8 @@ impl Lane {
     }
 
     /// 依頼 `entry` が、拍 `beat` で起きる。`position` は、いまの曲の拍: それより前のフォローアクションは、済んだことにする。
-    fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats) {
+    /// 曲に戻す依頼は、曲を鳴らさないエンジン (`home` が止めたもの。起動したものだけの書き出し) では、止めるのと同じ。
+    fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats, home: Source) {
         self.queued = None;
         let origin = ClipOrigin::at(beat);
         self.source = match entry.deed {
@@ -523,16 +533,18 @@ impl Lane {
                 step: 0,
                 done: origin.elapsed(position),
             }),
-            Deed::Return => Source::Song {
+            Deed::Return if home.is_song() => Source::Song {
                 launch: entry.launch,
             },
+            Deed::Return => home,
             Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => Source::Stopped,
         };
     }
 
     /// 起動 `launch` の取り下げ `entry` を当てる。まだ待っていれば、待つのをやめるだけ。もう鳴っていれば、止まるのを待つ
     /// (待たない依頼なら、いま止める)。どちらでもなければ、もう用はない。
-    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats, late: bool) {
+    fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, now: &Now<'_>, late: bool) {
+        let position = now.position;
         if self.queued.is_some_and(|queued| queued.launch == launch) {
             self.queued = None;
         } else if self
@@ -541,7 +553,7 @@ impl Lane {
             .is_some_and(|active| active.launch == launch)
         {
             if entry.quantize == LaunchQuantize::None || late {
-                self.fire(entry, position, position);
+                self.fire(entry, position, position, now.home);
             } else {
                 self.queued = Some(Mark {
                     launch: entry.launch,
@@ -565,7 +577,7 @@ impl Lane {
         for entry in track.launches.iter().filter(|entry| entry.launch > applied) {
             let late = now.missed(entry);
             if let Deed::Withdraw(launch) = entry.deed {
-                self.withdraw(entry, launch, now.position, late.is_some());
+                self.withdraw(entry, launch, now, late.is_some());
             } else if entry.quantize == LaunchQuantize::None {
                 cut |= matches!(entry.deed, Deed::Cut);
                 // 依頼のあとに頭出しがあれば、頭出しをしたときに鳴っていたことになる。
@@ -574,7 +586,7 @@ impl Lane {
                 } else {
                     now.launch_beat
                 };
-                self.fire(entry, origin, now.position);
+                self.fire(entry, origin, now.position, now.home);
                 if matches!(entry.deed, Deed::Cut) {
                     // 別のトラックとして、はじめから。
                     self.source = now.home;
@@ -582,7 +594,7 @@ impl Lane {
             } else if let (Some(beat), Deed::Start(_) | Deed::Stop | Deed::Return) =
                 (late, &entry.deed)
             {
-                self.fire(entry, beat, now.position);
+                self.fire(entry, beat, now.position, now.home);
             } else {
                 self.queued = matches!(entry.deed, Deed::Start(_) | Deed::Stop | Deed::Return)
                     .then_some(Mark {
@@ -607,7 +619,7 @@ impl Lane {
     pub(crate) fn due(
         &mut self,
         track: &TrackPlan,
-        seed: u32,
+        (seed, home): (u32, Source),
         (position, before): (Beats, Beats),
         wrapped: Option<Beats>,
     ) -> Fired {
@@ -618,7 +630,7 @@ impl Lane {
         if let Some((launch, beat)) = queued {
             let in_song = self.source.is_song();
             match track.find(launch) {
-                Some(entry) => self.fire(entry, beat, position),
+                Some(entry) => self.fire(entry, beat, position, home),
                 None => self.queued = None,
             }
             self.plan_ahead(track, position);
