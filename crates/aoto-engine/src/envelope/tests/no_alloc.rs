@@ -3,14 +3,11 @@
 //! ほかの確保の試験は `tests/realtime.rs` にある。プロジェクトから作れるようになるまで、形はクレートの中からしか決められない。
 
 use aoto_core::{Command, DeviceKind};
-use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+use assert_no_alloc::assert_no_alloc;
 
 use super::{first, plan, run, set, stage, SR};
 use crate::chain::LayoutPlan;
 use crate::Engine;
-
-#[global_allocator]
-static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 /// 鳴らしながら道を作り、形を変え、ほどいても (つなぎ終える前に続けて変えても)、音声スレッドは確保も解放もしない。
 #[test]
