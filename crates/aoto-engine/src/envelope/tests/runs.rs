@@ -237,6 +237,21 @@ fn a_change_of_the_delay_is_never_read_over() {
     }
 }
 
+/// 何も動かしていないあいだに時計を読むところが移り、移り終える前に LFO が付いて、遅れがもとに戻る。次に移れるまでのフレーム数は、
+/// 移ったのがブロックのどこでも同じ。
+#[test]
+fn a_reading_that_moves_inside_an_undriven_block_waits_as_long_as_ever() {
+    let sine = (LfoShape::Sine, LfoRate::Beats(0.0625));
+    for cut in [2, 7, RUN, 128] {
+        let acts = vec![
+            (289, Act::Edit(Deed::Key(true))),
+            (363, Act::Sway(1, 6, -0.28)),
+            (363, Act::Edit(Deed::Key(false))),
+        ];
+        agree(&[], &[sine], acts, &[cut]).expect("the same sound");
+    }
+}
+
 /// 線がなく LFO だけが動かしているあいだに、頭出しで曲の時計が飛ぶ。値は、飛んだフレームからつなぎ直す。
 #[test]
 fn a_seek_under_an_lfo_is_never_read_over() {
@@ -251,6 +266,22 @@ fn a_seek_under_an_lfo_is_never_read_over() {
             acts.push((start + 1_000, Act::Edit(Deed::Seek(0.05))));
             agree(&[], &[(shape, rate)], acts, &[RUN, 200]).expect("the same sound");
         }
+    }
+}
+
+/// 鳴り始めのフレームの中に、線のなだらかな角がある (急な角は、飛びになる)。遅れて読む値は、遅れが溜まるまで、そのフレームを読み続ける。
+/// 溜まったフレームでも、角の先ではなく、フレームの頭の値を読む。
+#[test]
+fn a_corner_inside_the_first_frame_is_read_from_its_head() {
+    let corner = |target: usize| {
+        // 1 フレームは、1/40000 拍より長い。
+        let points = vec![(0, 0.5, false), (1, 0.502, false), (9_000, 0.9, false)];
+        (1, target, points)
+    };
+    let lanes: Vec<Drawn> = (0..TARGETS.len()).map(corner).collect();
+    // まとめて読もうとするフレームの 1 つが、ちょうど遅れの溜まったところに来る切り方。
+    for first in 1..40 {
+        agree(&lanes, &[], Vec::new(), &[first, 128]).expect("the same sound");
     }
 }
 

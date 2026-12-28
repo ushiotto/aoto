@@ -282,7 +282,8 @@ impl Cursor {
         let count = next.map_or(ends.len(), |next| {
             ends.iter().take_while(|end| **end < next.from).count()
         });
-        // 区間の頭をまたぐフレームは、もう読んである。
+        // 区間の頭をまたぐフレームは、`read` が読む。ふつうはもう読んであるが、鳴り始めは、遅れが溜まるまで同じフレームを読み続けるので、
+        // その中に線の角があると、溜まって初めてのフレームも、またいでいる。
         let started = page.heads.get(from).is_some_and(|head| own.from <= *head);
         started.then_some((own, count))
     }
@@ -341,9 +342,12 @@ fn swing(
     from: usize,
     out: &mut [f64],
 ) -> Option<(usize, Swung)> {
-    if page.previous(from) != Some(before.now) {
-        return None;
-    }
+    // 鳴り始めは、遅れが溜まるまで、始まりの時刻を読み続ける。溜まって初めてのフレームが読むのは、前のフレームと同じ時刻: 値も同じで、
+    // 始まりにちょうど LFO の角があっても、そのフレームを `read` が読むだけ。ほかに時計が飛ぶのは、計画が替わったとき (`read` が読む)。
+    debug_assert!(
+        [page.previous(from), page.previous(from + 1)].contains(&Some(before.now)),
+        "曲の時計が、前に読んだフレームから続いていません"
+    );
     let mut sums = [0.0; RUN];
     let mut leaps = 0;
     for (index, wave, depth) in knob.pulls() {

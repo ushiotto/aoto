@@ -256,11 +256,11 @@ impl Reading {
 
     /// 何も読まずに `len` フレーム進める。
     pub(crate) fn skip(&mut self, len: usize, frames: u32) {
-        for _ in 0..len {
+        for done in 0..len {
             if self.now == self.target {
-                // 移る先がないので、あとは残りを減らすだけ。
-                let len = u32::try_from(len).unwrap_or(u32::MAX);
-                self.left = self.left.saturating_sub(len);
+                // 移る先がないので、あとは残りを減らすだけ (移ったあとの、残りのフレームのぶん)。
+                let rest = u32::try_from(len - done).unwrap_or(u32::MAX);
+                self.left = self.left.saturating_sub(rest);
                 return;
             }
             self.step(frames);
