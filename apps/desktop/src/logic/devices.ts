@@ -3,6 +3,7 @@ import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters"
 import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
+import { canSit } from "./racks";
 import type { Direction } from "./trackCommands";
 
 export type { ChainHost } from "./host";
@@ -137,12 +138,6 @@ export function openDevice(devices: readonly Device[], chosen: DeviceId | null):
 export const arrived = (before: readonly DeviceId[], devices: readonly Device[]): Device | undefined =>
   devices.find((device) => !before.includes(device.id));
 
-/** `id` の隣のデバイス (うしろ、なければ前)。`id` を消したあと、フォーカスを移す先。 */
-export function neighbourOf(devices: readonly Device[], id: DeviceId): DeviceId | null {
-  const at = devices.findIndex((device) => device.id === id);
-  return at === -1 ? null : ((devices[at + 1] ?? devices[at - 1])?.id ?? null);
-}
-
 /** デバイスのパラメータ 1 つを、決まった値にする。どの音でも同じ意味のものなら、部品がそのまま渡せる。 */
 export const setParam = <P extends ParamId>(host: ChainHost, device: Device, param: P, value: ParamValue) => ({
   type: "device_set_param" as const,
@@ -190,20 +185,25 @@ export const toggleBypass =
     };
   };
 
-/** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源を越えるなら・端の外なら、null。 */
+/** デバイスを、チェーンの `position` 番め (1 始まり) へ動かす。動かないなら・音源かラックの境を越えるなら・端の外なら、null。 */
 function moveTo(host: ChainHost, device: Device, position: number): IntentCommand | null {
   const now = host.devices.indexOf(device) + 1;
   const { first, last } = placesFor(host.devices, device.kind);
   if (isSource(device) || position === now || position < first || position > last) return null;
+  if (!canSit(host, device.id, position)) return null;
   return { type: "device_move", track: pointAt(host.id), device: { id: device.id }, position };
 }
 
-/** デバイスを、チェーンの中で 1 つ前 (-1)・1 つうしろ (1) へ動かす。 */
+/** デバイスを、1 つ前 (-1)・1 つうしろ (1) へ動かす。ラックの中のものは、自分のチェーンの中で。外のものは、ラックを 1 つのものとして飛び越える。 */
 export const shiftDevice =
   (id: DeviceId, direction: Direction): Intent =>
   (project) => {
     const found = findDevice(project, id);
-    return found && moveTo(found.host, found.device, found.host.devices.indexOf(found.device) + 1 + direction);
+    if (found === null) return null;
+    const { host, device } = found;
+    let position = host.devices.indexOf(device) + 1 + direction;
+    while (position > 0 && position <= host.devices.length && !canSit(host, device.id, position)) position += direction;
+    return moveTo(host, device, position);
   };
 
 /** デバイスを、`before` のすぐ前へ動かす (null なら、いちばんうしろへ)。どちらかがもう無ければ、何も送らない。 */

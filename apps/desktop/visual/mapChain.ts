@@ -183,6 +183,19 @@ export function clipSurveys(state: Script): Survey[] {
   ];
 }
 
+/** ラックの調査: チェーンの行。中のデバイスの部品は、ラックの外のものと同じ。 */
+export const rackSurveys = (state: Script): Survey[] => [
+  controlSurvey(
+    "chain-racks",
+    async (page) => {
+      await open(page, state, { lenient: true });
+      await page.getByRole("button", { name: "<track> のデバイスチェーン", exact: true }).click();
+    },
+    `${PANEL} .rack-chain`,
+    1,
+  ),
+];
+
 /** 欄の中だけで効くキー。 */
 const keySurvey = (state: Script): Survey => ({
   id: "chain-keys",

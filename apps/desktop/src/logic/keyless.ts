@@ -204,6 +204,7 @@ export const KEYLESS = [
     "欄を開け閉めするだけで、中身は変えない",
   ),
   screenOnly("device_open", "デバイスのつまみを開く", "どのデバイスのつまみを見せるかを選ぶだけで、中身は変えない"),
+  screenOnly("rack_chain_open", "ラックのチェーンを開く・たたむ", "見せるデバイスを選ぶだけで、中身は変えない"),
   screenOnly("close_wait", "閉じる前に、操作が終わるのをもう一度待つ", "待つだけで、アプリには何も送らない"),
   screenOnly("roll_octave", "ピアノロールの表示を 1 オクターブ動かす", "見えている範囲を動かすだけで、中身は変えない"),
 ] as const satisfies readonly Operation[];

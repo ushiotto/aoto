@@ -1,7 +1,7 @@
 // デバイスチェーンの欄のテストの土台: 値の書き換え・並べ替え・足す・消すを、本物と同じ前提の確かめ方で中身に当てるアプリ役。
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
-import type { Command, Device, Project, Request, View } from "../types";
+import type { Command, Device, Project, Rack, Request, View } from "../types";
 import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
 import { tick } from "./closeHarness";
 import { chordDevice, eqDevice, saturatorDevice } from "./deviceFixtures";
@@ -12,8 +12,23 @@ export const CHAIN: readonly Device[] = [...track().devices, eqDevice(), saturat
 
 const withDevices = (current: Project, id: number, change: (devices: Device[]) => Device[]): Project => ({
   ...current,
-  tracks: current.tracks.map((one) => (one.id === id ? { ...one, devices: change(one.devices) } : one)),
+  tracks: current.tracks.map((one) => {
+    if (one.id !== id) return one;
+    const devices = change(one.devices);
+    return { ...one, devices, ...(one.racks && { racks: racksAfter(one.racks, devices) }) };
+  }),
 });
+/** 並べ替え・消したあとの表: デバイスはチェーンの順で、最後の 1 つが消えたラックは消える。 */
+const racksAfter = (racks: readonly Rack[], devices: readonly Device[]): Rack[] =>
+  racks
+    .map(({ id, chains }) => ({
+      id,
+      chains: chains.map((chain) => ({
+        ...chain,
+        devices: devices.map((device) => device.id).filter((device) => chain.devices.includes(device)),
+      })),
+    }))
+    .filter(({ chains }) => chains.some((chain) => chain.devices.length > 0));
 const withMaster = (current: Project, change: (devices: Device[]) => Device[]): Project => ({
   ...current,
   master: { ...current.master, devices: change(current.master.devices) },

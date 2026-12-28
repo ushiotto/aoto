@@ -1,10 +1,11 @@
 // ミキサー (トラックのストリップとマスター) を画面から動かすときの Command と、値の表示。DOM に依存しない。
 import { MIX_PARAMETERS } from "../parameters";
-import type { MixParam, Monitor, Project, Strip, Track } from "../types";
+import type { MixParam, Monitor, Project, Strip, Track, Rack } from "../types";
 import type { Intent } from "./action";
 import type { Direction } from "./trackCommands";
 
 /** 1 刻み。音量は 1 dB、パンは 1/10。 */
+// oxlint-disable-next-line aoto/no-hand-table -- 1 回押して動く量は、画面だけの決めごと。Rust の表にあるのは、範囲と既定値と単位
 const STEPS: Readonly<Record<MixParam, number>> = { volume_db: 1, pan: 0.1 };
 
 /** `now` から 1 刻み動かした値。範囲は、Rust の表 (MIX_PARAMETERS) から。端で動かないときは null。 */
@@ -73,3 +74,6 @@ export function formatPan(pan: number): string {
   if (amount === 0) return "C";
   return `${pan < 0 ? "L" : "R"}${amount}`;
 }
+
+/** 欄を開くボタンの説明に足す、ラックの数。なければ空。 */
+export const rackCount = (racks: readonly Rack[] = []): string => (racks.length === 0 ? "" : ` ラック ${racks.length}`);
