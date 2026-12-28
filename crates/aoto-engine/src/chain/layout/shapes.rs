@@ -646,78 +646,96 @@ fn devices_that_cancel_come_in_together() {
     }
 }
 
-/// 手放した並びが残したずれも、末尾のリミッターの天井を超えさせない。音が止んでも、途中で切れない。
+/// 手放した並びが残したずれも、末尾のリミッターの天井を超えさせない。
 #[test]
-fn what_a_dropped_order_leaves_stays_under_the_ceiling_and_fades_in_silence() {
+fn what_a_dropped_order_leaves_stays_under_the_ceiling() {
     let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
     let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
-    let last = device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -10.0)]);
-    let most = 10f64.powf(-10.0 / 20.0) + 1e-9;
-    for (gap, tail) in [
-        (1, vec![last]),
-        (8, vec![last]),
-        (32, vec![last]),
-        (8, vec![]),
-    ] {
+    let last = device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -15.0)]);
+    let most = 10f64.powf(-15.0 / 20.0) + 1e-9;
+    for gap in [1, 5, 8, 20, 32, 63] {
         let mut rig = Rig::new(RATE);
-        let order = |first, second| [vec![first, second], tail.clone()].concat();
-        rig.settle(&order(loud, soft));
-        rig.process(&mut [[1.0; 2]; 1_000]);
-        for at in 0..12 {
-            let swapped = at % 2 == 0;
-            rig.settle(&if swapped {
-                order(soft, loud)
-            } else {
-                order(loud, soft)
-            });
-            let mut heard = vec![[1.0; 2]; gap];
-            rig.process(&mut heard);
-            assert!(tail.is_empty() || heard.iter().all(|heard| heard[0] <= most));
+        let mut heard = both(&noise(gap as u64, 4_000));
+        rig.settle(&[loud, soft, last]);
+        for (at, part) in heard.chunks_mut(gap).enumerate() {
+            if at * gap > 1_000 {
+                let swapped = [[soft, loud, last], [loud, soft, last]];
+                rig.settle(&swapped[at % 2]);
+            }
+            rig.process(part);
         }
-        let mut heard = [[0.0; 2]; 1_000];
-        rig.process(&mut heard);
-        for pair in heard.windows(2) {
-            let step = (pair[1][0] - pair[0][0]).abs();
-            assert!(!tail.is_empty() || step < 0.01, "{step}");
-            assert!(tail.is_empty() || pair[0][0].abs() <= most);
+        for (at, heard) in heard.iter().enumerate() {
+            assert!(heard[0].abs() <= most, "{heard:?} at {at}, every {gap}");
         }
     }
+}
+
+/// 音が止んでも、手放した並びが残したずれを、途中で切らない。
+#[test]
+fn what_a_dropped_order_leaves_fades_in_silence() {
+    let loud = device(1, DeviceKind::Drive, &[(ParamId::DriveDb, 12.0)]);
+    let soft = device(2, DeviceKind::Gain, &[(ParamId::GainDb, -12.0)]);
+    let mut rig = Rig::new(RATE);
+    rig.settle(&[loud, soft]);
+    rig.process(&mut [[1.0; 2]; 500]);
+    for at in 0..5 {
+        rig.settle(&[[soft, loud], [loud, soft]][at % 2]);
+        rig.process(&mut [[1.0; 2]; 8]);
+    }
+    let left = rig.chain.layers[0].residue.1.left();
+    assert!(left > 0 && left as usize <= SWITCH && !rig.chain.is_at_rest());
+    let mut heard = [[0.0; 2]; 1_000];
+    rig.ring(&mut heard);
+    assert!(heard[0][0].abs() > 0.05, "{:?}", heard[0]);
+    assert!(heard
+        .windows(2)
+        .all(|pair| (pair[1][0] - pair[0][0]).abs() < 0.02));
 }
 
 /// 線を写すのは、入口に来る音が前と同じときだけ。写せなければ、溜まるまでは何も知らない。
 #[test]
 fn a_line_is_copied_only_behind_the_same_sound() {
-    let [front, slow, other] = [1, 2, 3].map(|number| idle(number, DeviceKind::Limiter));
-    let two = |at, gain| {
-        LayoutPlan::new(vec![
-            rack(at, &[(1, gain), (0, 1.0)]),
-            rack(at + 1, &[(1, 1.0), (0, 1.0)]),
-        ])
+    let [front, slow, other, new] = [1, 2, 3, 4].map(|number| idle(number, DeviceKind::Limiter));
+    let two = |at, lanes: &[(usize, f32)]| {
+        LayoutPlan::new(vec![rack(at, lanes), rack(at + 1, &[(1, 1.0), (0, 1.0)])])
     };
-    let muted = |at| {
-        LayoutPlan::new(vec![
-            rack(at, &[(1, 1.0), (0, 1.0), (0, 0.0)]),
-            rack(at + 1, &[(1, 1.0), (0, 1.0)]),
-        ])
-    };
-    let before = [slow, other];
+    let (plain, muted) = ([(1, 1.0), (0, 1.0)], [(1, 1.0), (0, 1.0), (0, 0.0)]);
     for (layout, effects, copied) in [
-        (muted(0), vec![slow, other], [true, false]),
-        (two(1, 1.0), vec![front, slow, other], [false, false]),
-        (two(0, 1.0), vec![other, slow], [true, false]),
-        (two(0, 1.0), vec![slow, front], [true, true]),
+        (two(1, &muted), vec![front, slow, other], [true, false]),
+        (two(1, &plain), vec![new, slow, other], [false, false]),
+        (two(0, &plain), vec![slow, other], [false, false]),
+        (two(1, &plain), vec![front, other, slow], [true, false]),
+        (two(1, &plain), vec![front, slow, new], [true, true]),
     ] {
         let mut rig = Rig::new(RATE);
-        rig.arrange(two(0, 1.0), &before);
+        rig.arrange(two(1, &plain), &[front, slow, other]);
         rig.process(&mut [[1.0; 2]; 500]);
         rig.arrange(layout, &effects);
-        let known = rig
-            .chain
-            .layout
-            .racks
-            .iter()
-            .map(|rack| rack.unknown().is_none());
-        assert_eq!(known.collect::<Vec<_>>(), copied, "{effects:?}");
+        let racks = rig.chain.layout.racks.iter();
+        let known: Vec<_> = racks.map(|rack| rack.unknown().is_none()).collect();
+        assert_eq!(known, copied, "{effects:?}");
+    }
+}
+
+/// 並びごと入ったデバイスを、履歴が溜まる前に抜いても、待つ長さを延ばしても、溜まっていないところは聞かない (聞けば、デバッグの検査が
+/// 止める)。
+#[test]
+fn a_device_that_came_with_an_order_is_not_heard_before_it_is_full() {
+    let [first, second] = [1, 2].map(|number| idle(number, DeviceKind::Gain));
+    let slow = device(3, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -20.0)]);
+    let slower = DevicePlan { delay: 200, ..slow };
+    for next in [vec![second, first], vec![second, first, slower]] {
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[first, second]);
+        rig.process(&mut [[0.5; 2]; 500]);
+        rig.settle(&[second, first, slow]);
+        rig.process(&mut [[0.5; 2]; 1]);
+        rig.settle(&next);
+        let mut heard = [[0.5; 2]; 1_000];
+        rig.process(&mut heard);
+        assert!(heard
+            .windows(2)
+            .all(|pair| (pair[1][0] - pair[0][0]).abs() < 0.01));
     }
 }
 
@@ -753,7 +771,9 @@ fn a_new_order_starts_complete() {
 /// ブロックの切り方で、変えているあいだの音も変わらない。
 #[test]
 fn the_blocks_do_not_matter_while_a_line_fills() {
-    let own = [lowpass(1), idle(2, DeviceKind::Limiter)];
+    // うしろの遅れのぶん、つなぎ始めるのは、線が溜まったあと。
+    let own = [1, 2, 3].map(|number| idle(number, DeviceKind::Limiter));
+    let own = [lowpass(4), own[0], own[1], own[2]];
     let render = |block: usize| {
         let mut rig = Rig::new(RATE);
         let mut heard = both(&noise(3, 1_000));

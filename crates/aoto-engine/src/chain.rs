@@ -2257,7 +2257,6 @@ impl Chain {
         let kept = old.layers.iter().filter(|layer| layer.sounds()).count();
         let pushed = joint == Joint::Orders && heard;
         let extra = (kept + usize::from(pushed)).saturating_sub(MAX_LAYERS);
-        let governed = ceiling::is_governed(&old.layers, extra + 1);
         let mut sounding = old.layers.iter_mut().filter(|layer| layer.sounds());
         let dropped = sounding.by_ref().take(extra).last().map(|layer| layer.next);
         for layer in sounding {
@@ -2271,9 +2270,6 @@ impl Chain {
             let mut fade = Smoothed::at(1.0);
             fade.aim(0.0, dropped.left());
             first.residue = (first.over, fade);
-        }
-        if let Some(above) = self.layers.get_mut(1).filter(|_| extra > 0) {
-            ceiling::take_hold(&mut above.slots, governed, self.rate);
         }
         if joint == Joint::Devices {
             return;
