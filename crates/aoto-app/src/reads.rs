@@ -1,18 +1,13 @@
 //! 見つけた音 1 つを読む仕事: いまは、波形の絵 ([`aoto_ipc::Request::SoundOutline`])。
 //!
 //! 一覧の中を動いているあいだに頼まれるので、答えが要るのは、いつも最後の 1 つ。だから、ほかの仕事 ([`crate::jobs`]、
-//! [`crate::sounds`]) と並んで進む専用の列で、**新しい頼みが、前の頼みに代わる**:
-//!
-//! ```text
-//! 答えを待っている頼み (Asked)   多くて 1 つ。新しいものが来たら、前のものには、すぐ ReadReplaced と答える
-//! スレッドが読んでいるもの (Reading)   多くて 1 つ。代わられたら、やめる合図を送る。返るまで、次の頼みは待つ
-//! ```
+//! [`crate::sounds`]) と並んで進む専用の列で、**新しい頼みが、前の頼みに代わる**。
+//! 代わられた頼みには、すぐ [`Error::ReadReplaced`] と答える。スレッドは、いま読んでいるものをやめて返ってから、最後の頼みを読む。
 //!
 //! # 答えないディスク
 //!
-//! 止まった読み込みは、やめる合図も見られない。だから、答えはスレッドが返るのを待たない: 代わられた・やめたは、すぐに答える。
-//! 答えないと分かれば ([`crate::answering`])、[`Error::NotAnswering`] と答え、そのスレッドが返るまで、次の頼みも同じ理由で
-//! すぐに断る。もう 1 本のスレッドは起こさない: それも止まりうるので、きりがない。
+//! 列の決まりは [`crate::lane`]。答えないと分かれば、[`Error::NotAnswering`] と答え、そのスレッドが返るまで、次の頼みも同じ理由で
+//! すぐに断る。
 //!
 //! 名指しで「やめる」と言われたときだけは、控えを書く瞬間を過ぎていたら断る ([`Error::TooLateToCancel`]): やめたと言ったあとに、
 //! 書いたものが現れないように。代わる・終えるは、何も書かないとは言わないので、いつでもすぐに答える。
@@ -31,11 +26,11 @@ use std::time::Duration;
 use aoto_file::assets::Task;
 use aoto_file::sounds::SoundHome;
 use aoto_file::{Heard, Progress};
-use aoto_ipc::{Job, JobId, JobKind, JobState, Request, SoundReport, SoundSeen, View};
+use aoto_ipc::{Job, JobId, JobKind, Request, SoundReport, SoundSeen, View};
 
-use crate::answering::Answering;
-use crate::jobs::{shown, Disk, Stopped};
-use crate::{looked, sounds, App, AssetWork, Begun, Error};
+use crate::jobs::{Disk, Line};
+use crate::lane::Asked;
+use crate::{looked, sounds, App, Begun, Error};
 
 /// 控えのファイルを、ほかの aoto が書き終えるのを待つ時間。[`crate::STUCK_AFTER`] より短く: 待っているだけのものを、止まったとみなさない。
 const KEEP_WAIT: Duration = Duration::from_secs(1);
@@ -102,86 +97,18 @@ impl Read {
     }
 }
 
-/// 答えを待っている頼み。
-struct Asked {
-    id: JobId,
-    request: Request,
-    progress: Arc<Progress>,
-    /// スレッドが空くのを待っているなら、渡すもの。
-    held: Option<Read>,
-}
-
-/// スレッドが、いま読んでいるもの。
-struct Reading {
-    id: JobId,
-    progress: Arc<Progress>,
-    /// `progress` を見ていて分かったこと。
-    answering: Answering,
-    /// もう答えたなら、その答え。返ってきたものは捨てる。
-    answered: Option<Arc<Error>>,
-}
-
-/// 音を読む仕事の世話。
-#[derive(Default)]
-pub(crate) struct Reads {
-    /// 進める先。なければ、依頼の中で続けて読む。
-    reader: Option<Box<dyn Reader>>,
-    asked: Option<Asked>,
-    reading: Option<Reading>,
-    /// スレッドが返る前に答えた頼み。始めた側に、まだ伝えていないもの。
-    ended: Vec<(JobId, Arc<Error>)>,
-}
-
-impl Reads {
-    fn is_stuck(&self) -> bool {
-        (self.reading.as_ref()).is_some_and(|reading| reading.answering.has_given_up())
-    }
-
-    /// 時刻 `now` に、読み込みを見る。
-    fn watch(&mut self, now: Duration) {
-        if let Some(reading) = &mut self.reading {
-            reading.answering.look(now, reading.progress.answers());
-        }
-    }
-
-    /// スレッドが空いていれば、待っている頼みを渡す。
-    fn hand_over(&mut self) -> Result<(), Error> {
-        let (None, Some(reader)) = (&self.reading, &mut self.reader) else {
-            return Ok(());
-        };
-        let Some(read) = self.asked.as_mut().and_then(|asked| asked.held.take()) else {
-            return Ok(());
-        };
-        let reading = Reading {
-            id: read.id,
-            progress: Arc::clone(&read.progress),
-            answering: Answering::default(),
-            answered: None,
-        };
-        reader.start(read).map_err(Error::NoWorker)?;
-        self.reading = Some(reading);
-        Ok(())
-    }
-}
-
 impl App {
     /// 見つけた音を読む仕事を `reader` に任せる ([`Reader`])。任せる先のないアプリは、依頼の中で続けて読む。
     #[must_use]
-    pub fn with_reader(mut self, reader: impl Reader + 'static) -> Self {
-        self.reads.reader = Some(Box::new(reader));
+    pub fn with_reader(mut self, mut reader: impl Reader + 'static) -> Self {
+        self.reads.start_with(move |read| reader.start(read));
         self
     }
 
     /// 答えを待っている、音を読む仕事。
     #[must_use]
     pub fn read(&self) -> Option<Job> {
-        let asked = self.reads.asked.as_ref()?;
-        Some(shown(
-            asked.id,
-            JobKind::Outline,
-            JobState::Running,
-            &asked.progress,
-        ))
+        self.reads.newest()
     }
 
     /// 見つけた音の波形の絵を読みはじめる。前の頼みがあれば、それに代わる。
@@ -208,107 +135,26 @@ impl App {
             path: path.to_owned(),
             seen: seen.clone(),
         };
-        if self.reads.reader.is_none() {
+        if !self.reads.has_thread() {
             self.jobs.named(id);
             return Ok(Begun::Done(looked(read.run().outcome?)));
         }
-        self.end_read(Error::ReadReplaced);
-        self.reads.asked = Some(Asked {
+        self.reads.end_all(&mut self.jobs, Error::ReadReplaced);
+        self.reads.push(Asked {
             id,
             request: request.clone(),
             progress,
             held: Some(read),
-        });
-        if let Err(error) = self.reads.hand_over() {
-            self.reads.asked = None;
-            return Err(error);
-        }
+        })?;
         self.jobs.named(id);
         Ok(Begun::Started(id))
     }
 
-    /// 答えを待っている頼みに、スレッドを待たずに `error` と答える。読んでいるなら、やめさせる。
-    fn end_read(&mut self, error: Error) {
-        let Some(asked) = self.reads.asked.take() else {
-            return;
-        };
-        asked.progress.cancel();
-        let error = Arc::new(error);
-        let name = (asked.id, JobKind::Outline, asked.progress);
-        self.jobs.remember(name, Err(Arc::clone(&error)));
-        let reading = self.reads.reading.as_mut();
-        if let Some(reading) = reading.filter(|reading| reading.id == asked.id) {
-            reading.answered = Some(Arc::clone(&error));
-        }
-        self.reads.ended.push((asked.id, error));
-    }
-
-    /// `job` が、答えを待っている頼みなら、頼まれたとおりにやめる。返すのは、やめたか。
-    ///
-    /// # Errors
-    ///
-    /// 控えを書く瞬間を過ぎていれば [`Error::TooLateToCancel`]。その頼みは、続きを待つ。
-    pub(crate) fn cancel_read(&mut self, job: Option<JobId>) -> Result<bool, Error> {
-        let asked = self.reads.asked.as_ref();
-        let Some(asked) = asked.filter(|asked| Some(asked.id) == job) else {
-            return Ok(false);
-        };
-        if !asked.progress.cancel() {
-            return Err(Error::TooLateToCancel { job: asked.id });
-        }
-        self.end_read(Error::Cancelled {
-            why: Stopped::Asked,
-        });
-        Ok(true)
-    }
-
-    /// アプリを終えるので、やめる。スレッドは待たない。
-    pub(crate) fn quit_reads(&mut self) {
-        self.end_read(Error::Cancelled {
-            why: Stopped::Quitting,
-        });
-    }
-
-    /// 読み込みが 1 つ返った。待っている頼みがあれば、次に渡す。
+    /// 読み込みが 1 つ返った。
     pub(crate) fn read_done(&mut self, done: ReadDone) -> Result<View, Error> {
         let ReadDone { id, outcome } = done;
-        let reading = self.reads.reading.take_if(|reading| reading.id == id);
-        let reading = reading.ok_or(Error::NoSuchJob)?;
-        if let Some(error) = reading.answered {
-            if let Err(error) = self.reads.hand_over() {
-                self.end_read(error);
-            }
-            return Err(Error::Job(error));
-        }
-        let asked = self.reads.asked.take().ok_or(Error::NoSuchJob)?;
+        let asked = self.reads.returned(&mut self.jobs, id)?;
         let name = (id, JobKind::Outline, asked.progress);
-        match outcome {
-            Ok(report) => {
-                let work = AssetWork {
-                    of: Some(Box::new(self.result_of())),
-                    ..looked(report)
-                };
-                self.jobs.remember(name, Ok(work.clone()));
-                Ok(self.passed(&asked.request, None, &work))
-            }
-            Err(error) => {
-                let error = Arc::new(error);
-                self.jobs.remember(name, Err(Arc::clone(&error)));
-                Err(Error::Job(error))
-            }
-        }
-    }
-
-    /// 音を読む仕事を見回る。アプリ本体が、時間を決めて呼ぶ。`now` は、起動してからの時間 (戻らない時計)。
-    ///
-    /// 止まったままの読み込みを待っている頼みは、ここで終わる。返すのは、前に呼んでから、スレッドが返る前に答えた頼みと、その答え:
-    /// 始めた側に伝える。
-    pub fn tend_reads(&mut self, now: Duration) -> Vec<(JobId, Error)> {
-        self.reads.watch(now);
-        if self.reads.is_stuck() {
-            self.end_read(Error::NotAnswering);
-        }
-        let ended = std::mem::take(&mut self.reads.ended).into_iter();
-        ended.map(|(id, error)| (id, Error::Job(error))).collect()
+        self.sounds_done(Line::Reads, &asked.request, name, outcome)
     }
 }

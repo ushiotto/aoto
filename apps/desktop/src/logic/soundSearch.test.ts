@@ -1,6 +1,6 @@
 // 見つけた音を 1 ページずつ読む手順。相手は src/test/soundBench.ts。
 import { expect, test } from "vitest";
-import { bench, many, names, settle } from "../test/soundBench";
+import { bench, many, names } from "../test/soundBench";
 
 test("only the pages that are looked at are read, one after another", async () => {
   const app = bench(many(1800, "kick"));
@@ -47,12 +47,6 @@ test("the line below shows what was typed, and not what the panel reads on its o
   await app.answer();
   app.search.ask("k");
   expect(app.asked[0]?.quiet).toBe(false);
-  await app.answer();
-  app.state.blocked = true;
-  app.search.ask("ki");
-  app.state.blocked = false;
-  await app.tick();
-  expect(app.asked[0]?.quiet, "待ってから、ひとりでに頼む").toBe(true);
 });
 
 test("an index that changed between two pages starts the list again, without mixing the two", async () => {
@@ -68,40 +62,75 @@ test("an index that changed between two pages starts the list again, without mix
   expect(app.list()).toMatchObject({ matched: 1100, state: "settled" });
 });
 
-test("another job is waited for, without asking, and without losing the words", async () => {
-  const app = bench(many(3, "kick"));
-  app.state.blocked = true;
+test("a search whose words are gone is cancelled by its name, once, and the next one waits for its end", async () => {
+  const app = bench([...many(3, "kick"), ...many(2, "hat")]);
   app.search.open();
-  app.search.ask("kick");
-  expect(app.asked).toEqual([]);
-  expect(app.list().state).toBe("waiting");
-  await app.tick();
-  expect(app.asked).toEqual([]);
-  app.search.ask("kick 1");
-  app.state.blocked = false;
-  await app.tick();
   await app.answerAll();
-  expect(names(app.list())).toEqual(["kick 1"]);
+  app.search.ask("k");
+  app.begin();
+  expect(app.cancelled).toEqual([]);
+  app.search.ask("ha");
+  app.search.ask("hat");
+  expect(app.cancelled).toEqual(["job 2"]);
+  expect(app.log).toHaveLength(2);
+  await app.answer();
+  app.begin();
+  await app.answerAll();
+  expect(names(app.list())).toEqual(many(2, "hat"));
   expect(app.list().state).toBe("settled");
-  expect(app.timers.size).toBe(0);
+  app.search.ask("");
+  expect(app.cancelled, "終わったものは、やめない").toEqual(["job 2"]);
 });
 
-test("a job that began just before the search is waited for too, on every page", async () => {
-  const app = bench(many(700, "kick"));
-  app.search.need(700);
+test("words that go before the job has a name cancel it as soon as the name is known", async () => {
+  const app = bench(many(3, "kick"));
+  app.search.open();
+  app.search.ask("kick 1");
+  expect(app.cancelled).toEqual([]);
+  app.begin();
+  expect(app.cancelled).toEqual(["job 1"]);
+  app.search.ask("kick 2");
+  expect(app.cancelled).toEqual(["job 1"]);
+  await app.answerAll();
+  expect(names(app.list())).toEqual(["kick 2"]);
+});
+
+test("the name of a search that ended is not used for the next one", async () => {
+  const app = bench(many(3, "kick"));
+  app.search.open();
+  app.begin();
+  await app.answer();
+  app.search.ask("kick 1");
+  app.search.ask("kick 2");
+  expect(app.cancelled, "2 つめの仕事には、まだ名前がない").toEqual([]);
+  app.begin();
+  expect(app.cancelled).toEqual(["job 2"]);
+});
+
+test("a page that is still wanted is not cancelled by scrolling or by closing the panel", async () => {
+  const app = bench(many(1200, "kick"));
+  app.search.open();
+  await app.answer();
+  app.search.need(1200);
+  app.begin();
+  app.search.need(100);
+  app.search.close();
+  await app.answer();
+  expect(app.cancelled).toEqual([]);
+  expect(app.list().sounds.length).toBe(1000);
+});
+
+test("a full queue is told, and asked again only by the user", async () => {
+  const app = bench(many(3, "kick"));
   app.state.fails = "job_running";
   app.search.open();
   await app.answer();
-  expect(app.list()).toMatchObject({ state: "waiting" });
+  expect(app.list()).toHaveProperty("state.why");
+  expect(app.asked).toEqual([]);
   app.state.fails = null;
-  await app.tick();
-  await app.answer();
-  app.state.fails = "job_running";
-  await app.answer();
-  app.state.fails = null;
-  await app.tick();
+  app.search.again();
   await app.answerAll();
-  expect(names(app.list())).toEqual(many(700, "kick"));
+  expect(app.list()).toMatchObject({ state: "settled", matched: 3 });
 });
 
 test("a search that failed says why, keeps the list, and reads no more until asked again", async () => {
@@ -120,39 +149,4 @@ test("a search that failed says why, keeps the list, and reads no more until ask
   await app.answerAll();
   expect(app.list()).toMatchObject({ state: "settled", matched: 1200 });
   expect(app.list().sounds.length).toBe(1200);
-});
-
-test("a job of the same lane takes its turn between two pages, and the reading goes on after it", async () => {
-  const app = bench(many(1800, "kick"));
-  const steps: string[] = [];
-  app.search.need(1800);
-  app.search.open();
-  const [begun, second] = ["first", "second"].map((name) =>
-    app.search.between(() => {
-      steps.push(`${name} after ${String(app.log.length)}`);
-      return Promise.resolve(name);
-    }),
-  );
-  expect(steps, "読んでいるページを待つ").toEqual([]);
-  await app.answer();
-  expect([await begun, await second]).toEqual(["first", "second"]);
-  expect(steps).toEqual(["first after 1", "second after 1"]);
-  await settle();
-  await app.answerAll();
-  expect(app.list().sounds.length).toBe(1800);
-  await expect(app.search.between(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
-  app.search.again();
-  expect(app.asked).toHaveLength(1);
-});
-
-test("no page is read during a job of the same lane, even if nothing was being read when it began", async () => {
-  const app = bench(many(1800, "kick"));
-  app.search.open();
-  await app.answerAll();
-  await app.search.between(() => {
-    app.search.need(1800);
-    expect(app.asked).toEqual([]);
-    return Promise.resolve();
-  });
-  expect(app.asked).toHaveLength(1);
 });

@@ -1,7 +1,8 @@
 // 登録簿の表そのもの: どのキーが、どの場所で、何になるか。場所ごとに確かめる。
 import { expect, test } from "vitest";
 import { commandOf, clip, note, project, track, view } from "../test/fixtures";
-import type { Press, Area, Field, Focus, KeyState, LocalOp } from "./keyPress";
+import type { Area, Field, Focus, KeyState, Press } from "./keyPress";
+import type { LocalOp } from "./localOp";
 import { resolve } from "./keymap";
 
 const press = (name: string, overrides: Partial<Press> = {}): Press => ({

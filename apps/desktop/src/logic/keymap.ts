@@ -160,7 +160,8 @@ const TABLE = [
   },
   {
     id: "confirm",
-    label: "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める",
+    label:
+      "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く",
     chords: [key("Enter")],
     areas: ["global"],
     repeat: false,

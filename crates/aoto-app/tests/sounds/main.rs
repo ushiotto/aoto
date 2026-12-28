@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 mod reads;
+mod searches;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -192,13 +193,21 @@ fn a_sound_that_changed_or_went_away_is_refused_with_its_own_reason_and_changes_
         error,
         Error::File(FileError::Asset(AssetError::SoundChanged { .. }))
     ));
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::SoundChanged);
     std::fs::remove_file(&path).expect("remove");
     let error = app.execute(&import).expect_err("gone");
     assert!(matches!(
         error,
         Error::File(FileError::Asset(AssetError::SoundGone { .. }))
     ));
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::SoundGone);
     assert_eq!(app.view(), before);
+
+    let away = Error::from(FileError::from(AssetError::SoundNotDownloaded { path }));
+    assert_eq!(
+        aoto_app::refusal(&away).kind,
+        FailureKind::SoundNotDownloaded
+    );
 }
 
 #[test]

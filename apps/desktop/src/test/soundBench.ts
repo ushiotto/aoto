@@ -5,7 +5,7 @@ import type { Outcome } from "../logic/refusal";
 import type { OutsideRequest } from "../logic/request";
 import { listOf, SHELF, type SoundList } from "../logic/soundPages";
 import { createSoundSearch } from "../logic/soundSearch";
-import type { FailureKind, SoundEntry, SoundReport } from "../types";
+import type { FailureKind, JobId, SoundEntry, SoundReport } from "../types";
 import { view } from "./fixtures";
 
 const LIMIT = 500;
@@ -26,33 +26,47 @@ export const settle = async (left = 10): Promise<void> => {
   if (left > 0) await settle(left - 1);
 };
 
-/** 索引 1 つを持つアプリ役。答えは、`answer` を呼ぶまで届かない。 */
+/** アプリ役が受け取った依頼。`begin` を呼ぶと、仕事の名前が、頼んだ側に届く。 */
+interface Asked {
+  request: Search;
+  job: JobId;
+  quiet: boolean;
+  early: Outcome;
+  begin: () => void;
+  resolve: (delivery: Delivery) => void;
+}
+
+/** 索引 1 つを持つアプリ役。仕事の名前は `begin` を、答えは `answer` を呼ぶまで届かない。 */
 export function bench(start: readonly string[]) {
   let index = start;
   let version = 0;
   let list = listOf(SHELF);
-  const state: { blocked: boolean; fails: FailureKind | null; folder: string } = {
-    blocked: false,
+  const state: { fails: FailureKind | null; folder: string } = {
     fails: null,
     folder: "/s",
   };
-  const asked: { request: Search; quiet: boolean; early: Outcome; resolve: (delivery: Delivery) => void }[] = [];
+  const asked: Asked[] = [];
   const log: Search[] = [];
-  const timers = new Set<() => void>();
+  /** やめるように言われた仕事。 */
+  const cancelled: JobId[] = [];
+  /** 頼んだ側が名前を知った仕事。 */
+  const begun = new Set<JobId>();
   const search = createSoundSearch({
-    send: (request, quiet) =>
+    send: (request, quiet, tell) =>
       new Promise((resolve) => {
         if (request.op !== "sound_search") throw new Error(request.op);
         log.push(request);
-        asked.push({ request, quiet, early: outcomeOf(request), resolve });
+        const job = `job ${String(log.length)}`;
+        const begin = () => {
+          if (begun.has(job)) return;
+          begun.add(job);
+          tell(job);
+        };
+        asked.push({ request, job, quiet, early: outcomeOf(request), begin, resolve });
       }),
-    after: (_, run) => {
-      timers.add(run);
-      return () => {
-        timers.delete(run);
-      };
+    cancel: (job) => {
+      cancelled.push(job);
     },
-    blocked: () => state.blocked,
     changed: (changed) => {
       list = changed;
     },
@@ -68,11 +82,16 @@ export function bench(start: readonly string[]) {
     const page = { sounds: found.slice(from, end).map((name) => entry(name)), matched: found.length, ...more };
     return { ok: true, view: view({ sounds: reportOf(state.folder, page) }) };
   };
-  /** 待っている依頼 1 つに答える。`early` なら、頼まれたときに決めてあった答えを、いま届ける。 */
+  const lateOf = ({ request, job }: Asked): Outcome =>
+    cancelled.includes(job) ? { ok: false, refusal: { kind: "cancelled", message: "stopped" } } : outcomeOf(request);
+  const begin = () => {
+    asked[0]?.begin();
+  };
+  /** 待っている依頼 1 つに答える。`early` なら、頼まれたときに決めてあった答えを、いま届ける (やめるのが、間に合わなかった)。 */
   const answer = async (early = false) => {
     expect(asked.length, "1 度に頼むのは 1 つ").toBe(1);
     const one = asked.shift();
-    one?.resolve({ sent: true, request: one.request, outcome: early ? one.early : outcomeOf(one.request), dropped: 0 });
+    one?.resolve({ sent: true, request: one.request, outcome: early ? one.early : lateOf(one), dropped: 0 });
     await settle();
   };
   const answerAll = async (): Promise<void> => {
@@ -80,21 +99,16 @@ export function bench(start: readonly string[]) {
     await answer();
     await answerAll();
   };
-  const tick = async () => {
-    const due = [...timers];
-    timers.clear();
-    for (const run of due) run();
-    await settle();
-  };
   return {
     search,
     state,
     asked,
     log,
-    timers,
+    cancelled,
+    begun,
+    begin,
     answer,
     answerAll,
-    tick,
     found: foundBy,
     list: () => list,
     becomes(next: readonly string[]) {

@@ -32,9 +32,9 @@ export interface Jobs {
   /**
    * 依頼 `delivery` が仕事を始めていたら、それが終わるのを待って、その結果を依頼の結果にする。始めていなければ、そのまま。
    *
-   * 待つのは、依頼の列の外: 待っているあいだも、ほかの操作は送られ、答えが返る。
+   * 待つのは、依頼の列の外: 待っているあいだも、ほかの操作は送られ、答えが返る。待つ前に、仕事の名前を `begun` に渡す。
    */
-  settled: (delivery: Delivery) => Promise<Delivery>;
+  settled: (delivery: Delivery, begun?: (job: JobId) => void) => Promise<Delivery>;
   /** 画面が始めた仕事が終わった、という知らせ。 */
   ended: (end: JobEnd) => void;
 }
@@ -86,9 +86,11 @@ export function createJobs({ execute, after }: JobDeps): Jobs {
     });
 
   return {
-    async settled(delivery) {
+    async settled(delivery, begun) {
       if (!delivery.sent || !delivery.outcome.ok || delivery.outcome.view.started === undefined) return delivery;
-      return { ...delivery, outcome: await result(delivery.outcome.view.started) };
+      const { started } = delivery.outcome.view;
+      begun?.(started);
+      return { ...delivery, outcome: await result(started) };
     },
     ended(end) {
       const outcome = outcomeOf(end);

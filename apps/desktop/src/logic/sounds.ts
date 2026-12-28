@@ -90,7 +90,6 @@ export const isListed = (list: SoundList): boolean => canList(list) && list.matc
  */
 export function foundText(list: SoundList, scanning: boolean): string | null {
   const { report, state, words, matched } = list;
-  if (state === "waiting") return "別の仕事が終わるのを待っています…";
   if (typeof state === "object" || (report !== null && !canList(list))) return null;
   if (state === "asking") return "読んでいます…";
   if (matched > 0) return `${countText(matched)} 個`;
