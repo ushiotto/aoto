@@ -346,12 +346,25 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
         ]
         .boxed()
     };
-    let length = prop_oneof![
-        3 => Just(None),
-        5 => (0u8..32).prop_map(|step| Some(f64::from(step) / 4.0)),
-        2 => (-0.1f64..3.0).prop_map(Some),
-    ];
-    let add = (on(), at(), beat(), length).prop_map(|(track, scene, start, length)| {
+    let length = || {
+        prop_oneof![
+            3 => Just(None),
+            5 => (0u8..32).prop_map(|step| Some(f64::from(step) / 4.0)),
+            2 => (-0.1f64..3.0).prop_map(Some),
+        ]
+        .boxed()
+    };
+    let row = prop_oneof![6 => (1usize..4).prop_map(Ref::Position), 1 => scene()];
+    let whole = (row, beat(), length(), any::<bool>()).prop_map(|(scene, start, length, rests)| {
+        Command::ArrangeScene {
+            scene,
+            start,
+            length,
+            rests,
+        }
+    });
+    let again = prop::option::weighted(0.6, beat());
+    let add = (on(), at(), beat(), length()).prop_map(|(track, scene, start, length)| {
         Command::ArrangeAdd {
             track,
             scene,
@@ -372,6 +385,11 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
         }),
         4 => (on(), which(), beat())
             .prop_map(|(track, placement, at)| Command::ArrangeSplit { track, placement, at }),
+        2 => (on(), which(), again)
+            .prop_map(|(track, placement, at)| Command::ArrangeDuplicate { track, placement, at }),
+        1 => (on(), which(), prop_oneof![6 => 0.0f64..20.0, 1 => prop::sample::select(vec![-1.0, 1e8, 2e8])])
+            .prop_map(|(track, placement, beats)| Command::ArrangeOffset { track, placement, beats }),
+        3 => whole.boxed(),
     ]
 }
 
@@ -997,6 +1015,9 @@ pub const fn needs_the_song(command: &Command) -> bool {
             | Command::ArrangeMove { .. }
             | Command::ArrangeTrim { .. }
             | Command::ArrangeSplit { .. }
+            | Command::ArrangeDuplicate { .. }
+            | Command::ArrangeOffset { .. }
+            | Command::ArrangeScene { .. }
     )
 }
 

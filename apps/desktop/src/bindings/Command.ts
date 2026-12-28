@@ -73,4 +73,16 @@ length: number | null, } | { "type": "arrange_remove", track: Ref<TrackId>, plac
 /**
  * 先のトラック。省くと、同じトラック
  */
-to_track: Ref<TrackId> | null, } | { "type": "arrange_trim", track: Ref<TrackId>, placement: PlacementRef, start: SongPosition, end: SongPosition, } | { "type": "arrange_split", track: Ref<TrackId>, placement: PlacementRef, at: SongPosition, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };
+to_track: Ref<TrackId> | null, } | { "type": "arrange_trim", track: Ref<TrackId>, placement: PlacementRef, start: SongPosition, end: SongPosition, } | { "type": "arrange_split", track: Ref<TrackId>, placement: PlacementRef, at: SongPosition, } | { "type": "arrange_duplicate", track: Ref<TrackId>, placement: PlacementRef, 
+/**
+ * 置くところ。省くと、もとのすぐ後ろ
+ */
+at: SongPosition | null, } | { "type": "arrange_offset", track: Ref<TrackId>, placement: PlacementRef, beats: number, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
+/**
+ * 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
+ */
+length: number | null, 
+/**
+ * 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
+ */
+rests: boolean, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };

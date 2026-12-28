@@ -437,17 +437,21 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
 
 /// 省ける引数のうち、名前で渡すもの (`--length=4`)。
 fn command_flags(command: &Command) -> Vec<String> {
-    let one = |flag: Option<String>| flag.into_iter().collect();
-    match command {
-        Command::ArrangeAdd { length, .. } => one(length.map(|own| format!("--length={own}"))),
-        Command::ArrangeMove { to_track, .. } => {
-            one(to_track.map(|own| format!("--to-track={own}")))
-        }
+    let flag = |name: &str, value: Option<String>| value.map(|value| format!("--{name}={value}"));
+    let flags = match command {
+        Command::ArrangeAdd { length, .. } => [flag("length", length.as_ref().map(s)), None],
+        Command::ArrangeMove { to_track, .. } => [flag("to-track", to_track.as_ref().map(s)), None],
+        Command::ArrangeDuplicate { at, .. } => [flag("at", at.as_ref().map(s)), None],
+        Command::ArrangeScene { length, rests, .. } => [
+            flag("length", length.as_ref().map(s)),
+            rests.then(|| "--rests".to_owned()),
+        ],
         Command::NotesMove { beats, pitch, .. } => {
-            vec![format!("--beats={beats}"), format!("--pitch={pitch}")]
+            [flag("beats", Some(s(beats))), flag("pitch", Some(s(pitch)))]
         }
-        _ => Vec::new(),
-    }
+        _ => [None, None],
+    };
+    flags.into_iter().flatten().collect()
 }
 
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
@@ -698,6 +702,17 @@ fn command_arguments(command: &Command) -> Vec<String> {
             placement,
             at,
         } => ("arrange-split", vec![s(track), s(placement), s(at)]),
+        Command::ArrangeDuplicate {
+            track,
+            placement,
+            at: _,
+        } => ("arrange-duplicate", vec![s(track), s(placement)]),
+        Command::ArrangeOffset {
+            track,
+            placement,
+            beats,
+        } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
+        Command::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -3106,13 +3121,60 @@ fn table() -> Vec<(Request, bool)> {
             placement: 1.into(),
             at: 9.0.into(),
         }),
+        ok(Command::ArrangeDuplicate {
+            track,
+            placement: 1.into(),
+            at: None,
+        }),
+        ok(Command::ArrangeDuplicate {
+            track,
+            placement: 1.into(),
+            at: Some(aoto_core::SongPosition::Bar {
+                bar: 20,
+                beat: 1,
+                tick: 0,
+            }),
+        }),
+        no(Command::ArrangeDuplicate {
+            track,
+            placement: 99.into(),
+            at: None,
+        }),
+        ok(Command::ArrangeOffset {
+            track,
+            placement: 1.into(),
+            beats: 1.5,
+        }),
+        no(Command::ArrangeOffset {
+            track,
+            placement: 1.into(),
+            beats: -1.0,
+        }),
+        ok(Command::ArrangeScene {
+            scene: 1.into(),
+            start: 100.0.into(),
+            length: None,
+            rests: false,
+        }),
+        ok(Command::ArrangeScene {
+            scene: 1.into(),
+            start: 104.0.into(),
+            length: Some(2.5),
+            rests: true,
+        }),
+        no(Command::ArrangeScene {
+            scene: 99.into(),
+            start: 0.0.into(),
+            length: Some(4.0),
+            rests: true,
+        }),
         ok(Command::ArrangeRemove {
             track,
             placement: 1.into(),
         }),
         no(Command::ArrangeRemove {
             track,
-            placement: 4.into(),
+            placement: 99.into(),
         }),
         ok(Command::FollowSetSeed { seed: 7 }),
         ok(Command::EnvelopeArm { armed: true }),

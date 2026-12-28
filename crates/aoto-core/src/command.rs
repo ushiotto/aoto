@@ -701,6 +701,34 @@ commands! {
             placement: PlacementRef,
             at: SongPosition,
         },
+        /// 曲の配置の写しを at に置く (省くと、もとのすぐ後ろ)。クリップとノートの ID は新しくなり、長さと offset は同じ。
+        /// 下にある配置は切られる (at がもとの中なら、もとも)
+        ArrangeDuplicate {
+            track: TrackRef,
+            placement: PlacementRef,
+            /// 置くところ。省くと、もとのすぐ後ろ
+            #[cfg_attr(feature = "cli", arg(long))]
+            at: Option<SongPosition>,
+        },
+        /// 曲の配置の中身をずらす: 始まりで、クリップの頭から何拍進んでいるか (show の song の offset)。足すのではなく、その値にする。
+        /// 始まりと終わりは動かない
+        ArrangeOffset {
+            track: TrackRef,
+            placement: PlacementRef,
+            beats: f64,
+        },
+        /// シーンの行のクリップすべての写しを、曲の start に同じ長さで置く。短いクリップはくり返し、長いクリップは途中まで。
+        /// 下にある配置は切られる。行にクリップがないトラックの曲は、--rests を付けなければそのまま
+        ArrangeScene {
+            scene: SceneRef,
+            start: SongPosition,
+            /// 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
+            #[cfg_attr(feature = "cli", arg(long))]
+            length: Option<f64>,
+            /// 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
+            #[cfg_attr(feature = "cli", arg(long))]
+            rests: bool,
+        },
     }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
@@ -941,6 +969,9 @@ impl Command {
             | Self::ArrangeMove { .. }
             | Self::ArrangeTrim { .. }
             | Self::ArrangeSplit { .. }
+            | Self::ArrangeDuplicate { .. }
+            | Self::ArrangeOffset { .. }
+            | Self::ArrangeScene { .. }
             | Self::EnvelopeSet { .. }
             | Self::EnvelopeClear { .. }
             | Self::EnvelopeSetPoint { .. }
