@@ -237,11 +237,18 @@
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行をクリック | `sound_outline` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `新しいトラック › シーン 1` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `取り込むだけ` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundPlay | button | `Amen.wav を鳴らす` | クリック | `sound_play` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundWave | button | `もう 1 度` | クリック | `sound_outline` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings › Stepper | button | `取り込む前の音を鳴らす大きさを下げる` | クリック | `sound_play_set` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings › Stepper | button | `取り込む前の音を鳴らす大きさを上げる` | クリック | `sound_play_set` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings | button | `選んだら鳴らす` | クリック | `sound_play_set` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundPlay | button | `Amen.wav を止める` | クリック | `sound_stop` |
 | (ウィンドウ全体) | (キー) | `↓` | 見つけた音の一覧で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `↑` | 見つけた音の一覧で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `PageDown` | 見つけた音の一覧で押す | `sound_outline` |
 | (ウィンドウ全体) | (キー) | `PageUp` | 見つけた音の一覧で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `→` | 見つけた音の一覧で押す | `sound_play` |
+| (ウィンドウ全体) | (キー) | `←` | 見つけた音の一覧で押す | `sound_stop` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `いま調べる` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults | button | `もう 1 度探す` | クリック | `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |

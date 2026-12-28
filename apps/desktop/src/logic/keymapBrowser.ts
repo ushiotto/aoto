@@ -1,5 +1,5 @@
 // 音を探す欄のキー (src/logic/keymap.ts の表の一部)。一覧はフォーカスを 1 つだけ持ち、どの音を選んでいるかは、その一覧が言う。
-// Enter (選んだ音を、選んだ空のスロットに置く) は、表の「確定する」。Space は、ここでも曲の再生と停止。
+// Enter (選んだ音を、選んだ空のスロットに置く) は、表の「確定する」。→ と ← は、選んだ音を鳴らす・止める。Space は、ここでも曲の再生と停止。
 import { key, request, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { local } from "./localOps";
 
@@ -39,14 +39,54 @@ export const BROWSER_KEYS = [
     repeat: true,
     produces: { kind: "ui", reason: PICK, build: local("previous_page") },
   },
+  {
+    id: "sound_play",
+    label: "選んだ音を、取り込まずに鳴らす (鳴っているあいだは、頭から)",
+    chords: [key("ArrowRight")],
+    areas: ["browser"],
+    repeat: false,
+    produces: {
+      kind: "request",
+      ops: ["sound_play"],
+      cli: "aoto --live sound-play <PATH> --seen <SEEN> [--over]",
+      how: TAB_THEN_ENTER,
+      build: local("play"),
+    },
+  },
+  {
+    id: "sound_stop",
+    label: "鳴らしている音を止める",
+    chords: [key("ArrowLeft")],
+    areas: ["browser"],
+    repeat: false,
+    produces: {
+      kind: "request",
+      ops: ["sound_stop"],
+      cli: "aoto --live sound-stop",
+      how: TAB_THEN_ENTER,
+      build: local("stop"),
+    },
+  },
 ] as const satisfies readonly Operation[];
 
 export const BROWSER = [
   request(
+    "sound_level",
+    "取り込む前の音を鳴らす大きさを変える",
+    ["sound_play_set"],
+    "aoto --live sound-play-set --level=<DB>",
+  ),
+  request(
+    "sound_on_choosing",
+    "選んだら鳴らすかを切り替える",
+    ["sound_play_set"],
+    "aoto --live sound-play-set --on-choosing=<true|false>",
+  ),
+  request(
     "sound_choose",
-    "見つけた音を選んで、波形を見る",
-    ["sound_outline"],
-    "aoto --live sound-outline <PATH> --seen <SEEN>",
+    "見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす)",
+    ["sound_outline", "sound_play", "sound_stop"],
+    "aoto --live sound-outline <PATH> --seen <SEEN> / aoto --live sound-play <PATH> --seen <SEEN> / aoto --live sound-stop",
   ),
   request(
     "sound_reread",

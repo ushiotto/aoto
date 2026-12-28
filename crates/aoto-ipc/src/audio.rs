@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::meters::Meters;
 use crate::midi::MidiStatus;
+use crate::preview::Preview;
 
 /// 「デバイスに任せる」と書くときの言葉 (CLI の引数と、設定ファイル)。
 const DEFAULT: &str = "default";
@@ -576,7 +577,7 @@ pub enum AudioWarning {
 }
 
 /// 音声の状態 (`audio_status` の答え。画面には、変わるたびに届く)。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AudioStatus {
     /// 状態が変わるたびに増える番号。大きいほうが新しい。アプリを起動するたびに 0 から。
@@ -597,6 +598,8 @@ pub struct AudioStatus {
     pub warnings: Vec<AudioWarning>,
     /// 入力の音を聞いているか。
     pub monitoring: Monitoring,
+    /// 試し聞き。
+    pub preview: Preview,
 }
 
 /// 入力の音を聞いているか (`monitor_listen`)。
@@ -659,6 +662,10 @@ pub struct AudioReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub outcome: Option<AudioOutcome>,
+    /// `sound_play` への答えにだけ入る: 起動中のアプリが、これから出力で鳴らす。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub audible: Option<bool>,
     pub status: AudioStatus,
     /// 出力デバイスの一覧。`audio_devices` への答えにだけ入る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -727,6 +734,12 @@ pub enum AudioRefusalReason {
     /// `monitor_listen` で聞き始める依頼に、文書 (`expected_document`) と番号 (`turn`) がないか、番号が古い: 頼んだあとで、聞くのを
     /// やめたか、入力を失った。遅れて届いた依頼で、マイクの音を出さないため。
     StaleListen,
+    /// 試し聞き: 録音している (マイクに入り、弾いている人の邪魔になる)。
+    Recording,
+    /// 試し聞き: 前の音のディスクが、まだ答えない。答えるまで、次の音は読めない。
+    SoundNotAnswering,
+    /// 試し聞きの大きさが、選べる範囲 ([`crate::PreviewSettings::LEVELS`]) の外。
+    BadLevel,
 }
 
 /// 音声の依頼を断った。何も変わっていない (設定も、設定ファイルも。動いていた流れは、動いたまま)。
@@ -746,6 +759,17 @@ impl AudioRefusal {
             reason: AudioRefusalReason::Precondition,
             message: "audio and MIDI are not part of a document: send audio_* / midi_* \
                       without expected_document and expected_revision"
+                .to_owned(),
+        }
+    }
+
+    /// 録音しているので、試し聞きを鳴らさない。
+    #[must_use]
+    pub fn recording() -> Self {
+        Self {
+            reason: AudioRefusalReason::Recording,
+            message: "a recording is running, and a preview would be heard over it: stop the \
+                      recording first"
                 .to_owned(),
         }
     }

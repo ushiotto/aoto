@@ -58,6 +58,25 @@ export function libraryLine(request: LibraryRequest): string {
       );
     case "sound_outline":
       return liveLine("sound-outline", [request.path], [], ["--seen", request.seen]);
+    case "sound_play":
+      return liveLine(
+        "sound-play",
+        [request.path],
+        [],
+        [...(request.seen === undefined ? [] : ["--seen", request.seen]), ...(request.over ? ["--over"] : [])],
+      );
+    case "sound_stop":
+      return liveLine("sound-stop", []);
+    case "sound_play_set":
+      return liveLine(
+        "sound-play-set",
+        [],
+        [],
+        [
+          ...(request.level_db === undefined ? [] : [`--level=${request.level_db}`]),
+          ...(request.on_choosing === undefined ? [] : [`--on-choosing=${request.on_choosing}`]),
+        ],
+      );
     default:
       return request satisfies never;
   }

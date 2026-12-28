@@ -731,7 +731,7 @@ pub(crate) struct Original {
 }
 
 impl Original {
-    fn open(progress: &Progress, path: &Path) -> Result<Self, FileError> {
+    pub(crate) fn open(progress: &Progress, path: &Path) -> Result<Self, FileError> {
         let file = crate::dir::open_to_read(path).map_err(FileError::io(path))?;
         let found = file.metadata().map_err(FileError::io(path))?;
         Self::of_file(progress, file, found, path)
@@ -877,7 +877,7 @@ impl Original {
     }
 
     /// 開いてから、書き換えられていないか (大きさ・更新時刻・状態の変更時刻)。
-    fn is_untouched(&self) -> std::io::Result<bool> {
+    pub(crate) fn is_untouched(&self) -> std::io::Result<bool> {
         Ok(Stamp::of(&self.file.metadata()?) == Stamp::of(&self.found))
     }
 }
