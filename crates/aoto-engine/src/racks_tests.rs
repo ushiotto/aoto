@@ -1,6 +1,6 @@
 //! ラック (並列の道) のあるプロジェクトを、まるごと鳴らす。
 //!
-//! ラックを作るコマンドは、まだない (#40) ので、[`RackSeed`] がプロジェクトに置く。そのあとは、アプリと同じ道を通る。
+//! デバイスのある道が 2 本以上のラックは、コマンドだけではまだ作れない (#40) ので、[`RackSeed`] がプロジェクトに置く。そのあとは、アプリと同じ道を通る。
 //! 正しい音は、ラックのない計画から作る: 何も加工しない道に分けて足したものは、もとの音を、いちばん遅い道のぶん遅らせたもの。
 //! 値を動かす線と LFO も音と一緒に遅れるので、動いている値があっても、ずらせば重なる。
 
@@ -292,6 +292,55 @@ fn a_rack_of_one_lane_at_unity_is_no_rack_wherever_it_is() {
         };
         assert_eq!(edges(&racked), edges(&serial), "{racks:?}");
         assert!(bits(&sound(&racked, FRAMES)) == wanted, "{racks:?}");
+    }
+}
+
+/// ラックにする、チェーンを足す、ほどくコマンドは、音を変えない。別々に鳴らしても、鳴っている途中で 1 つずつ取り替えても、1 ビットも。
+#[test]
+fn making_and_undoing_a_rack_by_commands_is_not_heard() {
+    for host in HOSTS {
+        let effects = [
+            insert(host, 1, DeviceKind::Reverb),
+            insert(host, 2, DeviceKind::Limiter),
+            set(host, 2, ParamId::LimCeilingDb, -9.0),
+        ];
+        let flat = run(&stage(), &effects);
+        let (track, rack) = (number(host), 1.into());
+        let steps = [
+            Command::RackGroup {
+                track,
+                first: position(host, 0).into(),
+                last: position(host, 2).into(),
+            },
+            Command::RackChainAdd {
+                track,
+                rack,
+                name: None,
+            },
+            Command::RackChainRemove {
+                track,
+                rack,
+                chain: 2.into(),
+            },
+            Command::RackUngroup { track, rack },
+        ];
+        let mut states = vec![flat];
+        for step in steps {
+            states.push(run(states.last().expect("a state"), &[step]));
+        }
+        let plans = || states.iter().map(|own| plan(own, &[])).collect::<Vec<_>>();
+        let wanted = bits(&sound(&plans()[0], FRAMES));
+        for (step, own) in plans().iter().enumerate() {
+            assert!(bits(&sound(own, FRAMES)) == wanted, "{host:?}: {step}");
+        }
+        let turns = plans();
+        assert!(turns.windows(2).all(|own| own[0] != own[1]), "{host:?}");
+        let mut engine = Engine::new(SR);
+        let mut heard = vec![0.0; 2 * FRAMES];
+        for (block, out) in heard.chunks_mut(2 * 160).enumerate() {
+            engine.render(&turns[(block / 12).min(4)], out);
+        }
+        assert!(bits(&heard) == wanted, "{host:?}: 途中で取り替えると違う");
     }
 }
 

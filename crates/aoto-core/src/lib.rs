@@ -66,7 +66,8 @@ pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
     InvalidSelector, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
-    RackChainId, RackId, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef, TrackId,
+    TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,

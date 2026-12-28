@@ -13,8 +13,9 @@ use crate::{
     EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
     LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, MapControl, MapSource, MapTarget,
     MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NoteId, NoteRef, ParamId, ParamValue,
-    PlacementRef, PointShape, Rack, RackChain, Range, Ref, ResumeScope, SceneId, SceneRef, Session,
-    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    PlacementRef, PointShape, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range,
+    Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
+    LEGACY_CHAIN,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -273,6 +274,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => warping().boxed(),
         2 => lfos().boxed(),
         2 => arrangement().boxed(),
+        2 => racking().boxed(),
     ]
 }
 
@@ -966,6 +968,22 @@ pub const fn needs_lfos(command: &Command) -> bool {
     )
 }
 
+/// ラック (ファイルの版 28 から) のコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub const fn needs_racks(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::RackGroup { .. }
+            | Command::RackUngroup { .. }
+            | Command::RackRemove { .. }
+            | Command::RackChainAdd { .. }
+            | Command::RackChainRemove { .. }
+            | Command::RackChainRename { .. }
+            | Command::RackChainSetGain { .. }
+            | Command::RackChainSetMute { .. }
+    )
+}
+
 /// 曲 (ファイルの版 27 から) のコマンドか。古い版の形にするテストが、除くために使う。
 #[must_use]
 pub const fn needs_the_song(command: &Command) -> bool {
@@ -1055,6 +1073,7 @@ impl RackSeed {
             .iter()
             .filter(|own| own.kind().part() == ChainPart::Audio);
         let effects: Vec<DeviceId> = effects.skip(self.first).map(|own| own.id).collect();
+        let order: Vec<DeviceId> = devices.iter().map(|own| own.id).collect();
         let before = racks.clone();
         let mut after = before.clone();
         session.put_racks(id, before, |ids| {
@@ -1070,7 +1089,15 @@ impl RackSeed {
                     devices: left.by_ref().take(*count).collect(),
                 });
             }
-            after.push(Rack { id, chains });
+            // 表は、チェーンの順。デバイスのないものは、どこに置いても通らない。
+            let own = chains.iter().find_map(|own| own.devices.first());
+            let ahead = |rack: &&Rack| {
+                let theirs = rack.devices().next();
+                order.iter().position(|id| Some(id) == theirs.as_ref())
+                    < order.iter().position(|id| Some(id) == own)
+            };
+            let place = after.iter().filter(ahead).count();
+            after.insert(place, Rack { id, chains });
             Ok(after)
         })
     }
@@ -1103,6 +1130,49 @@ impl RackTurn {
     }
 }
 
+/// ラックを作る・ほどく・消す編集と、そのチェーンの編集。ないものと、範囲の外の値も出る。
+pub fn racking() -> impl Strategy<Value = Command> {
+    // [`routing`] と同じわけで、ヒープに置く。
+    let host =
+        || prop_oneof![6 => (1usize..=3).prop_map(HostRef::from), 2 => Just(Host::Master)].boxed();
+    let rack = || {
+        prop_oneof![9 => (0usize..4).prop_map(RackRef::from), 1 => selector::<RackId>(4)].boxed()
+    };
+    let chain = || {
+        let number = (0usize..5).prop_map(RackChainRef::from);
+        prop_oneof![9 => number, 1 => selector::<RackChainId>(4)].boxed()
+    };
+    let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("n".repeat(256))].boxed();
+    let gain = prop_oneof![
+        3 => prop::sample::select(vec![0.0f32, -0.0, 6.0, -70.0]),
+        3 => -12.0f32..6.0,
+        1 => prop::sample::select(vec![6.5f32, -71.0]),
+    ];
+    // 幅は 1 つから 3 つ。ときどき、うしろから前へ。
+    let span = (1usize..9, 0usize..3, prop::bool::weighted(0.1));
+    prop_oneof![
+        6 => (host(), span).prop_map(|(track, (first, more, turned))| {
+            let (first, last) = if turned { (first + more, first) } else { (first, first + more) };
+            Command::RackGroup { track, first: first.into(), last: last.into() }
+        }).boxed(),
+        1 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
+        1 => (host(), rack()).prop_map(|(track, rack)| Command::RackRemove { track, rack }).boxed(),
+        4 => (host(), rack(), prop::option::of(name()))
+            .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),
+        2 => (host(), rack(), chain())
+            .prop_map(|(track, rack, chain)| Command::RackChainRemove { track, rack, chain }).boxed(),
+        2 => (host(), rack(), chain(), name()).prop_map(|(track, rack, chain, name)| {
+            Command::RackChainRename { track, rack, chain, name }
+        }).boxed(),
+        3 => (host(), rack(), chain(), gain).prop_map(|(track, rack, chain, gain_db)| {
+            Command::RackChainSetGain { track, rack, chain, gain_db }
+        }).boxed(),
+        2 => (host(), rack(), chain(), any::<bool>()).prop_map(|(track, rack, chain, muted)| {
+            Command::RackChainSetMute { track, rack, chain, muted }
+        }).boxed(),
+    ]
+}
+
 /// ラックに当たりやすい編集: はじめの 2 本のトラックとマスターの、チェーンの並びと鍵。
 pub fn chain_edit() -> impl Strategy<Value = Command> {
     let host = || prop_oneof![4 => (1usize..=2).prop_map(HostRef::from), 2 => Just(Host::Master)];
@@ -1132,7 +1202,7 @@ pub fn chain_edit() -> impl Strategy<Value = Command> {
 
 /// ラックのあるプロジェクトへの手: ラックを置く、ラックに当たりやすい編集、ほかの編集、まとめて実行、取り消しとやり直し。
 pub fn rack_turn() -> impl Strategy<Value = RackTurn> {
-    let any = || prop_oneof![5 => chain_edit(), 1 => edit()];
+    let any = || prop_oneof![5 => chain_edit(), 2 => racking(), 1 => edit()];
     prop_oneof![
         8 => any().prop_map(RackTurn::Edit),
         2 => prop::collection::vec(any(), 2..6).prop_map(RackTurn::Batch),

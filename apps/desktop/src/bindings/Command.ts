@@ -25,6 +25,8 @@ import type { NoteId } from "./NoteId";
 import type { ParamId } from "./ParamId";
 import type { ParamValue } from "./ParamValue";
 import type { PlacementRef } from "./PlacementRef";
+import type { RackChainId } from "./RackChainId";
+import type { RackId } from "./RackId";
 import type { Ref } from "./Ref";
 import type { ResumeScope } from "./ResumeScope";
 import type { SceneId } from "./SceneId";
@@ -76,4 +78,8 @@ length: number | null,
 /**
  * 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
  */
-rests: boolean, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };
+rests: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<DeviceId>, last: Ref<DeviceId>, } | { "type": "rack_ungroup", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_chain_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
+/**
+ * チェーンの名前。省くと、なし
+ */
+name: string | null, } | { "type": "rack_chain_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_rename", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, name: string, } | { "type": "rack_chain_set_gain", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, gain_db: number, } | { "type": "rack_chain_set_mute", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, muted: boolean, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };

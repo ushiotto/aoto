@@ -853,6 +853,46 @@ fn command_arguments(command: &Command) -> Vec<String> {
             "envelope-remove-point",
             vec![s(track), s(scene), s(target), s(point)],
         ),
+        Command::RackGroup { track, first, last } => {
+            ("rack-group", vec![s(track), s(first), s(last)])
+        }
+        Command::RackUngroup { track, rack } => ("rack-ungroup", vec![s(track), s(rack)]),
+        Command::RackRemove { track, rack } => ("rack-remove", vec![s(track), s(rack)]),
+        Command::RackChainAdd { track, rack, name } => {
+            let named = name.iter().map(s);
+            let words = [s(track), s(rack)].into_iter().chain(named).collect();
+            ("rack-chain-add", words)
+        }
+        Command::RackChainRemove { track, rack, chain } => {
+            ("rack-chain-remove", vec![s(track), s(rack), s(chain)])
+        }
+        Command::RackChainRename {
+            track,
+            rack,
+            chain,
+            name,
+        } => (
+            "rack-chain-rename",
+            vec![s(track), s(rack), s(chain), s(name)],
+        ),
+        Command::RackChainSetGain {
+            track,
+            rack,
+            chain,
+            gain_db,
+        } => (
+            "rack-chain-set-gain",
+            vec![s(track), s(rack), s(chain), s(gain_db)],
+        ),
+        Command::RackChainSetMute {
+            track,
+            rack,
+            chain,
+            muted,
+        } => (
+            "rack-chain-set-mute",
+            vec![s(track), s(rack), s(chain), s(muted)],
+        ),
         Command::LfoAdd { track, shape, rate } => ("lfo-add", vec![s(track), s(shape), s(rate)]),
         Command::LfoRemove { track, lfo } => ("lfo-remove", vec![s(track), s(lfo)]),
         Command::LfoSetShape { track, lfo, shape } => {
@@ -2893,6 +2933,79 @@ fn table() -> Vec<(Request, bool)> {
             shape: aoto_core::LfoShape::Sine,
             rate: aoto_core::LfoRate::Hz(200.0),
         }),
+        // ラック: 作り、チェーンを足し、混ぜ方を変え、ほどけないうちは断り、ほどく。もう 1 度作って、デバイスごと消す。
+        ok(Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Gain,
+        }),
+        ok(Command::RackGroup {
+            track: Host::Master,
+            first: 1.into(),
+            last: 1.into(),
+        }),
+        ok(Command::RackChainAdd {
+            track: Host::Master,
+            rack: 1.into(),
+            name: Some("Wet side".to_owned()),
+        }),
+        ok(Command::RackChainAdd {
+            track: Host::Master,
+            rack: 1.into(),
+            name: None,
+        }),
+        ok(Command::RackChainRename {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 3.into(),
+            name: "Dry".to_owned(),
+        }),
+        ok(Command::RackChainSetGain {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 2.into(),
+            gain_db: -6.5,
+        }),
+        ok(Command::RackChainSetMute {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 2.into(),
+            muted: false,
+        }),
+        no(Command::RackUngroup {
+            track: Host::Master,
+            rack: 1.into(),
+        }),
+        ok(Command::RackChainRemove {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 2.into(),
+        }),
+        no(Command::RackChainRemove {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 1.into(),
+        }),
+        ok(Command::RackChainRemove {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 2.into(),
+        }),
+        ok(Command::RackUngroup {
+            track: Host::Master,
+            rack: 1.into(),
+        }),
+        ok(Command::RackGroup {
+            track: Host::Master,
+            first: 1.into(),
+            last: 1.into(),
+        }),
+        ok(Command::RackRemove {
+            track: Host::Master,
+            rack: 1.into(),
+        }),
+        ok(Command::Undo),
+        ok(Command::Undo),
         ok(Command::LfoSetShape {
             track,
             lfo: 1.into(),

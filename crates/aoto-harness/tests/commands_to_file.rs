@@ -105,6 +105,7 @@ fn needs_a_newer_version(command: &Command) -> bool {
         || aoto_core::strategies::needs_envelopes(command)
         || aoto_core::strategies::needs_warp(command)
         || aoto_core::strategies::needs_lfos(command)
+        || aoto_core::strategies::needs_racks(command)
         || aoto_core::strategies::needs_the_song(command)
         || matches!(
             command,

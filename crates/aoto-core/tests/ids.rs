@@ -84,9 +84,31 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
             },
         );
     }
+    for (host, racks) in project.racks() {
+        let track = host
+            .track()
+            .map(|number| project.tracks[number - 1].id.get());
+        let place = |kind, own| Entity {
+            kind,
+            own,
+            track,
+            clip: None,
+        };
+        for rack in racks {
+            // ラック自身の中身は、ない (チェーンの並びは、チェーンの側で見る)。
+            add(rack.id.get(), place("rack", json!({})));
+            for chain in &rack.chains {
+                // デバイスは、デバイス自身と一緒に消える: チェーンの中身には数えない。どのラックにいるかは、変わらない。
+                let own = json!({
+                    "rack": rack.id, "name": chain.name, "gain": chain.gain_db, "muted": chain.muted,
+                });
+                add(chain.id.get(), place("chain", own));
+            }
+        }
+    }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips", "devices", "lfos", "song"] {
+        for child in ["id", "clips", "devices", "racks", "lfos", "song"] {
             own.as_object_mut().expect("object").remove(child);
         }
         add(
@@ -183,6 +205,8 @@ fn busy_session() -> Session {
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 0.0, "length": 6.0}),
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 7.0, "length": 3.0}),
         json!({"type": "arrange_add", "track": 2, "scene": 3, "start": 1.0, "length": 9.0}),
+        json!({"type": "rack_group", "track": 1, "first": 2, "last": 3}),
+        json!({"type": "rack_chain_add", "track": 1, "rack": 1, "name": "Dry"}),
     ] {
         s.dispatch(&command(c)).expect("build");
     }
@@ -268,6 +292,34 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         json["device"] = by_id(device.id.get());
         replaced += 1;
     }
+    for field in ["first", "last"] {
+        let device = number(&json[field])
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| chain?.get(i));
+        if let Some(device) = device {
+            json[field] = by_id(device.id.get());
+            replaced += 1;
+        }
+    }
+    let racks = if json["track"] == "master" {
+        Some(&project.master.racks)
+    } else {
+        track.map(|track| &track.racks)
+    };
+    let rack = number(&json["rack"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| racks?.get(i));
+    if let Some(rack) = rack {
+        json["rack"] = by_id(rack.id.get());
+        replaced += 1;
+    }
+    let lane = number(&json["chain"])
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| rack?.chains.get(i));
+    if let Some(lane) = lane {
+        json["chain"] = by_id(lane.id.get());
+        replaced += 1;
+    }
     // エンベロープの先 (入れ子で持つ) のデバイスと、センドの宛先。
     if !matches!(original, Command::MappingAdd { .. }) {
         let index = |field: &str| number(&json["target"][field])?.checked_sub(1);
@@ -333,6 +385,8 @@ proptest! {
                 // トラックは、チェーンのデバイス 5 つと一緒に現れる。写したクリップは、ノートと一緒に現れる。ほかは 1 つずつ。
                 let most = match c {
                     Command::TrackAdd { .. } => 6,
+                    // ラックは、はじめのチェーンと一緒に現れる。
+                    Command::RackGroup { .. } => 2,
                     // 曲では、下にあったものが割れれば、その右も新しい写しになる。
                     Command::ArrangeAdd { .. } | Command::ArrangeDuplicate { .. } => {
                         2 * (1 + notes)
@@ -429,8 +483,35 @@ proptest! {
                     prop_assert!(gone.iter().all(|id| before[id].kind == "note"));
                 }
                 Command::DeviceRemove { .. } => {
-                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
-                    prop_assert!(gone.iter().all(|id| before[id].kind == "device"));
+                    let devices = gone.iter().filter(|id| before[id].kind == "device").count();
+                    prop_assert_eq!(devices, 1, "{:?}", c);
+                    // ラックの最後の 1 つなら、ラックごと。
+                    let racks = gone.iter().filter(|id| before[id].kind == "rack").count();
+                    let whole = gone.iter().all(|id| ["device", "rack", "chain"].contains(&before[id].kind));
+                    prop_assert!(whole && racks <= 1 && (racks == 1 || gone.len() == 1), "{:?}", c);
+                }
+                Command::RackUngroup { .. } | Command::RackRemove { .. } | Command::RackChainRemove { .. } => {
+                    // 指したラックかチェーンと、(ほどくのでなければ) 中のデバイスだけ。
+                    let chains: BTreeSet<u64> =
+                        gone.iter().filter(|id| before[id].kind == "chain").copied().collect();
+                    let racks: BTreeSet<u64> =
+                        gone.iter().filter(|id| before[id].kind == "rack").copied().collect();
+                    let own = project.racks().flat_map(|(_, racks)| racks);
+                    let own = own.flat_map(|own| own.chains.iter().map(move |chain| (own.id.get(), chain)));
+                    let own: Vec<_> = own.filter(|(_, chain)| chains.contains(&chain.id.get())).collect();
+                    let held = own.iter().flat_map(|(_, chain)| &chain.devices).map(|id| id.get());
+                    let mut expected: BTreeSet<u64> = held.collect();
+                    match c {
+                        Command::RackUngroup { .. } => expected.clear(),
+                        Command::RackRemove { .. } => {}
+                        _ => prop_assert_eq!((chains.len(), racks.len()), (1, 0), "{:?}", c),
+                    }
+                    if !matches!(c, Command::RackChainRemove { .. }) {
+                        prop_assert_eq!(racks.len(), 1, "{:?}", c);
+                        prop_assert!(own.iter().all(|(rack, _)| racks.contains(rack)), "{:?}", c);
+                    }
+                    expected.extend(chains.iter().chain(&racks));
+                    prop_assert_eq!(gone, expected, "{:?}", c);
                 }
                 Command::LfoRemove { .. } => {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
@@ -474,10 +555,11 @@ proptest! {
         for c in &setup {
             let _ = s.dispatch(c);
         }
-        // シーンは消せないので、消えうるもの (トラック・デバイス・LFO・クリップ・ノート・割り当て) から選ぶ。
+        // シーンは消せないので、消えうるもの (トラック・デバイス・ラックのチェーン・LFO・クリップ・ノート・割り当て) から選ぶ。
+        // ラックには、変えられる中身がない (チェーンを指すコマンドが、ラックも指す)。
         let candidates: Vec<(u64, Entity)> = entities(s.project())
             .into_iter()
-            .filter(|(_, entity)| entity.kind != "scene")
+            .filter(|(_, entity)| !["scene", "rack"].contains(&entity.kind))
             .collect();
         let (target, picked) = pick.get(&candidates).clone();
         let probe = |project: &Project| {
@@ -512,6 +594,16 @@ proptest! {
                     let input = if own["source"]["input"] == "probe" { "again" } else { "probe" };
                     source["input"] = json!(input);
                     json!({"type": "mapping_set_source", "mapping": by_id(target), "source": source})
+                }
+                "chain" => {
+                    let own = now.map_or(Value::Null, |e| e.own);
+                    json!({
+                        "type": "rack_chain_rename",
+                        "track": picked.track.map_or(json!("master"), by_id),
+                        "rack": by_id(picked.own["rack"].as_u64().expect("rack")),
+                        "chain": by_id(target),
+                        "name": if own["name"] == "probe" { "again" } else { "probe" },
+                    })
                 }
                 "lfo" => {
                     let seed = now.map_or(1, |e| e.own["seed"].as_u64().expect("seed"));
@@ -571,7 +663,9 @@ proptest! {
                             | CommandError::NoSuchClip { .. }
                             | CommandError::NoSuchNote(_)
                             | CommandError::NoSuchMapping(_)
-                            | CommandError::NoSuchLfo { .. })
+                            | CommandError::NoSuchLfo { .. }
+                            | CommandError::NoSuchRack { .. }
+                            | CommandError::NoSuchRackChain { .. })
                     ),
                     "消えた id {} を指したコマンドの結果: {:?}", target, result
                 );
@@ -687,6 +781,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                 "to_scene",
                 "lfo",
                 "placement",
+                "rack",
+                "chain",
+                "first",
+                "last",
             ] {
                 for key in ["id", "clip"] {
                     if json[field].get(key).is_some() {
@@ -707,7 +805,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 71 個のコマンドが track を、38 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
+    // 79 個のコマンドが track を、38 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 34 個。
+    // ラックは、7 個が rack を、4 個が chain を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -732,9 +831,30 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                 count("lfo", "id"),
                 count("placement", "clip")
             ),
-            count("target.device", "id") + count("target.to", "id")
+            (
+                count("target.device", "id") + count("target.to", "id"),
+                [
+                    count("rack", "id"),
+                    count("chain", "id"),
+                    count("first", "id"),
+                    count("last", "id")
+                ],
+            )
         ),
-        (71, 38, 34, 4, 5, 3, 1, 1, 3, 3, (2, 7, 6), 14),
+        (
+            79,
+            38,
+            34,
+            4,
+            5,
+            3,
+            1,
+            1,
+            3,
+            3,
+            (2, 7, 6),
+            (14, [7, 4, 1, 1])
+        ),
         "{kinds:?}"
     );
 }

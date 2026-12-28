@@ -11,6 +11,10 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 曲の編集。 */
 const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
 
+/** ラックの編集。 */
+const RACKS =
+  "ラックの画面は、まだない (GitHub の issue 40)。できるまでは、CLI から作って混ぜる。音と保存は、画面のプロジェクトでも同じ";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   transport_seek:
     "seeking from the screen arrives with the timeline ruler (#49: 位置を指す場所が、まだ画面にない。帯の位置は、読むだけ)",
@@ -31,6 +35,14 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_scene: ARRANGEMENT,
+  rack_group: RACKS,
+  rack_ungroup: RACKS,
+  rack_remove: RACKS,
+  rack_chain_add: RACKS,
+  rack_chain_remove: RACKS,
+  rack_chain_rename: RACKS,
+  rack_chain_set_gain: RACKS,
+  rack_chain_set_mute: RACKS,
 };
 
 /**

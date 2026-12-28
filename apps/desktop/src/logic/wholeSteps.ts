@@ -15,4 +15,13 @@ export const WHOLE_STEPS = {
   arrange_duplicate: "once",
   arrange_offset: "once",
   arrange_scene: "once",
+  // ラック。画面はまだ送らない (src/cliOnly.ts)。音量を続けて動かす画面を足すときに、"steps" にする。
+  rack_group: "once",
+  rack_ungroup: "once",
+  rack_remove: "once",
+  rack_chain_add: "once",
+  rack_chain_remove: "once",
+  rack_chain_rename: "once",
+  rack_chain_set_gain: "once",
+  rack_chain_set_mute: "once",
 } as const;
