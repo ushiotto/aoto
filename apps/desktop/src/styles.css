@@ -50,7 +50,7 @@
   --row-min-h: 22px;
 
   /* 曲の画面の、左の列の幅と、行の高さ (src/logic/songSight.ts の SONG_ROW と同じ)。 */
-  --song-head-w: 170px;
+  --song-head-w: 200px;
   --song-row-h: 28px;
   --track-w: 150px;
   --scene-w: 130px;
@@ -3591,6 +3591,15 @@ body.mapping [data-map],
   position: relative;
   min-width: 0;
   overflow: hidden;
+}
+
+.song-ruler {
+  cursor: pointer;
+  touch-action: none;
+}
+
+.song-ruler.pulling {
+  cursor: ew-resize;
 }
 
 .song-bar,

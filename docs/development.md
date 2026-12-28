@@ -190,6 +190,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 画面は、持っていない曲の並びを、空とも、別の番号の並びとも取り違えない。読み直すのは 1 度に 1 つで、読めないときは間を延ばす | 型 (届いたままの `SentView` は `View` に入らない。持っていない並びは `null`)、`src/logic/heldSongs.test.ts` (ランダムな並びを含む)、`src/test/appSongs.test.tsx` | 1 / 3 |
 | 曲の画面は、見えている配置を 1 つも落とさず、無いところに描かない (狭いものは帯にまとめる)。縮めても、長い 1 つと短いものの集まりは違って見える | `src/logic/songBlocks.test.ts` (ランダムな曲・範囲・幅)、`visual/songShots.ts` の `song-long` | 3 |
 | 曲の画面は、まだ届いていない曲を空と言わない。曲から離れたトラックには、いつも言葉が付く。切り替えても、選択もフォーカスも失わず、依頼を送らない | `src/test/appSongWindow.test.tsx` | 3 |
+| 曲の目盛りは、離したときに 1 つだけ送る (押せば頭出し、引けばループの範囲。空の範囲にはならず、ループを入れもしない)。やめたら何も送らず、離した姿は答えまで残る | `src/logic/songRuler.test.ts` (ランダムな範囲・拍子・手)、`src/test/appSongRuler.test.tsx`、`src/test/unfinishedCases.ts` | 3 |
+| 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
 | 行をスクロールしても、曲の目盛りと再生位置の線は、端から端まで残る。マス目と曲を行き来しても、どちらもスクロールの位置を失わない | `visual/songReach.spec.ts` | 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |

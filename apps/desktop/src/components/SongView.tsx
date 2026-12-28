@@ -1,6 +1,7 @@
 import type { HeldSight } from "../hooks/useSongHand";
 import { useSongWindow } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
+import type { Action } from "../logic/action";
 import type { Slot } from "../logic/slots";
 import type { View } from "../types";
 import { SongPlayhead } from "./SongPlayhead";
@@ -12,24 +13,25 @@ interface Props {
   view: View;
   selected: Slot | null;
   sight: HeldSight;
+  run: (action: Action) => void;
   /** 行のスクロールの位置を、マス目を見ているあいだも覚えておく。 */
   keep: (element: HTMLElement) => () => void;
 }
 
 /**
- * 曲の画面: トラックごとの行に、並べてある配置。見るだけで、依頼は送らない。キーの効く場所「曲」(+ − 0 で拡大・縮小・全体)。
+ * 曲の画面: トラックごとの行に、並べてある配置。配置は見るだけで、送るのは、頭出しとループと、曲に戻す依頼。キーの効く場所「曲」(+ − 0 で拡大・縮小・全体、, . で頭出し)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
-export function SongView({ view, selected, sight, keep }: Props) {
+export function SongView({ view, selected, sight, keep, run }: Props) {
   const { project } = view;
-  const { box, hand, rows, shown, isEmpty } = useSongWindow(view, sight, keep);
+  const { box, hand, ruler, target, rows, shown, away, isEmpty } = useSongWindow(view, sight, keep, run);
   const { seen, width } = hand;
   return (
-    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...hand.target}>
+    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target}>
       <div className="song-rows" {...box}>
         <div className="song-top">
-          <SongZoom hand={hand} view={view} />
-          <SongRuler lane={hand.lane} seen={seen} width={width} transport={project.transport} />
+          <SongZoom hand={hand} view={view} away={away} run={run} />
+          <SongRuler lane={hand.lane} hand={ruler} seen={seen} width={width} transport={project.transport} />
         </div>
         {isEmpty && (
           <p className="song-empty">
@@ -43,6 +45,7 @@ export function SongView({ view, selected, sight, keep }: Props) {
             key={track.id}
             track={track}
             words={words}
+            run={run}
             selected={selected?.track === track.id}
             seen={seen}
             width={width}

@@ -16,4 +16,11 @@ export const SONG_SHOTS: Shot[] = [
     script: "song_long",
     opens: "Song",
   },
+  {
+    name: "song-pull",
+    shows: "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)",
+    script: "song_long",
+    opens: "Song",
+    pulls: { from: 0.7, to: 0.3 },
+  },
 ];

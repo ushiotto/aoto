@@ -113,6 +113,18 @@ export async function dragMarker(page: Page, px: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
+/** 曲の目盛りの `from` を掴み、`to` まで引く (幅の割合)。離さないので、何も送らない。 */
+export async function pullLoop(page: Page, { from, to }: { from: number; to: number }) {
+  const box = await page.locator(".song-ruler").boundingBox();
+  if (box === null) throw new Error("曲の目盛りがありません");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * from, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * to, y, { steps: 2 });
+  await expect(page.locator(".song-ruler.pulling")).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
+}
+
 /** 開いているクリップで、先 `target` の欄を開き、`point` 番めの点を選ぶ。何も送らない。 */
 export async function showLane(page: Page, { target, point = 0 }: { target: string; point?: number }) {
   await takeReceived(page);

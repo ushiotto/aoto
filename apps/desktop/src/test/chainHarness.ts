@@ -136,7 +136,7 @@ export const order = () =>
     .getAllByRole("listitem")
     .map((item) => item.querySelector(".device-name")?.textContent ?? "?");
 
-const POINTER = { button: 0, pointerId: 5 };
+export const POINTER = { button: 0, pointerId: 5 };
 export const down = (target: Element, x: number, y = 0, more: object = {}) =>
   fireEvent.pointerDown(target, { ...POINTER, clientX: x, clientY: y, ...more });
 export const move = (target: Element, x: number, y = 0, more: object = {}) =>

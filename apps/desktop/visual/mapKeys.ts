@@ -52,7 +52,7 @@ type Own = (typeof OWN)[number];
  * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
  * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、
  * LFO のつまみのキー (`lfo`) は visual/mapLfo.ts、見つけた音の一覧のキー (`browser`) は visual/mapSounds.ts、
- * 曲の画面のキー (`song`) は visual/mapPanels.ts。
+ * 曲の画面のキー (`song`) は visual/mapSong.ts。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
 export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {

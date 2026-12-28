@@ -13,6 +13,7 @@ import {
   grippable,
   openChain,
   openRouting,
+  pullLoop,
 } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
@@ -174,6 +175,7 @@ for (const shot of SHOTS) {
       await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
+    else if (shot.pulls) await pullLoop(page, shot.pulls);
     else if (shot.drags === undefined) await page.mouse.move(0, 0);
     else await dragMarker(page, shot.drags);
 
