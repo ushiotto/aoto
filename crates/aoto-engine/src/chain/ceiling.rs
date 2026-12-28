@@ -9,7 +9,8 @@
 //!   ([`hold`]、[`Unit::restrain`])。挿したものは挿し具合で、前からいたものは [`SWITCH`] かけて効き始めるので、段にならない。
 //!   うしろのデバイスが消えきらないうちにまた並べ替えたら、効き始めはやり直す (消えきれば、もうやり直さない)。
 //!
-//! 末尾は、うしろのデバイスが、どれも音に触らないところ。うしろにほかのデバイスがあれば、出口の天井は約束しない。
+//! 末尾は、うしろのデバイスが、どれも音に触らないところ。うしろにほかのデバイスがあれば、出口の天井は約束しない。並列の道の中の
+//! リミッターも、末尾ではない: 収めるのは自分の道の出口までで、道を足した音は天井を超えうる。
 
 use aoto_core::SampleRate;
 
@@ -53,9 +54,15 @@ fn is_absent(slot: &DeviceSlot) -> bool {
     slot.leaving || (slot.plan.delay == 0 && slot.plan.gate() <= 0.0)
 }
 
+/// デバイスの並びと、最後に道が合わさるところ ([`super::layout::Layout::tail`]): 末尾のリミッターは、そこから後ろにだけいる。
+type Row<'a> = (&'a [DeviceSlot], usize);
+
 /// 計画の末尾がリミッターなら、その位置。
-fn last_limiter(slots: &[DeviceSlot]) -> Option<usize> {
+fn last_limiter((slots, tail): Row<'_>) -> Option<usize> {
     let last = slots.iter().rposition(|slot| !is_absent(slot))?;
+    if last < tail {
+        return None;
+    }
     let slot = slots.get(last)?;
     matches!(slot.unit, Unit::Limiter(_)).then_some(last)
 }
@@ -68,16 +75,23 @@ fn is_clear_after(slots: &[DeviceSlot], at: usize) -> bool {
 
 /// 計画の取り替え: `slots` (いまの並び) のリミッターごとの [`Grip`] を決める。`pushed` なら、`old` の並びは、前の並びとして鳴り続ける。
 /// `old` の中身を入れ替える前に呼ぶ。
-pub(super) fn follow(slots: &mut [DeviceSlot], old: &Chain, pushed: bool, rate: SampleRate) {
+pub(super) fn follow(
+    (slots, tail): (&mut [DeviceSlot], usize),
+    old: &Chain,
+    pushed: bool,
+    rate: SampleRate,
+) {
     let sounding = old.layers.iter().filter(|layer| layer.sounds());
     // いちばん古い並びには、その前がない ([`Chain::cross`] と同じ)。
     let below = sounding
         .skip(1)
-        .fold(true, |below, layer| governor(&layer.slots, below).is_some());
-    let governed = governor(&old.slots, below).is_some();
+        .map(|layer| (&*layer.slots, layer.layout.tail()))
+        .fold(true, |below, row| governor(row, below).is_some());
+    let row = (&*old.slots, old.layout.tail());
+    let governed = governor(row, below).is_some();
     let old = old.slots.as_slice();
-    let last = last_limiter(slots);
-    let was_last = last_limiter(old);
+    let last = last_limiter((slots, tail));
+    let was_last = last_limiter(row);
     let was_clear = was_last.is_some_and(|at| is_clear_after(old, at));
     for (at, slot) in slots.iter_mut().enumerate() {
         let is_last = Some(at) == last;
@@ -97,8 +111,8 @@ pub(super) fn follow(slots: &mut [DeviceSlot], old: &Chain, pushed: bool, rate: 
 }
 
 /// 前の並びの末尾にいる、いまの末尾と同じリミッターを、いまの計画の値へ向かわせる: どの並びでも、同じフレームで同じ天井になる。
-pub(super) fn renew(slots: &[DeviceSlot], layers: &mut [Layer], rate: SampleRate) {
-    let Some(last) = last_limiter(slots).and_then(|at| slots.get(at)) else {
+pub(super) fn renew(row: Row<'_>, layers: &mut [Layer], rate: SampleRate) {
+    let Some(last) = last_limiter(row).and_then(|at| row.0.get(at)) else {
         return;
     };
     let mut kept = last.grip.kept;
@@ -152,16 +166,16 @@ pub(super) fn hold(slots: &mut [DeviceSlot], heard: &mut [Frame]) {
 
 /// `slots` までをつないだ音を収めきっている、末尾のリミッター。`below` は、その前までをつないだ音が、収まりきっているか (前がなければ
 /// `true`): 前の並びの末尾で通っていても ([`Grip::kept`])、もっと前の並びをまだ収め始めている途中なら、収まりきってはいない。
-fn governor(slots: &[DeviceSlot], below: bool) -> Option<&DeviceSlot> {
-    let slot = slots.get(last_limiter(slots)?)?;
+fn governor(row: Row<'_>, below: bool) -> Option<&DeviceSlot> {
+    let slot = row.0.get(last_limiter(row)?)?;
     let held = (slot.grip.kept && below) || slot.grip.share.current() >= 1.0;
     (held && slot.held() >= 1.0).then_some(slot)
 }
 
-/// つなぐ計算の丸めで、天井を超えない: 末尾のリミッターが収めきっていれば ([`governor`])、つないだ音 `mixed` を天井ちょうどまでに
+/// つなぐ計算の丸めで、天井を超えない: `row` の末尾のリミッターが収めきっていれば ([`governor`])、つないだ音 `mixed` を天井ちょうどまでに
 /// 収める。収めきっていたかを返す。
-pub(super) fn finish(slots: &[DeviceSlot], below: bool, mixed: &mut [Frame]) -> bool {
-    let governor = governor(slots, below);
+pub(super) fn finish(row: Row<'_>, below: bool, mixed: &mut [Frame]) -> bool {
+    let governor = governor(row, below);
     if let Some(slot) = governor {
         slot.unit.restrain(1.0, mixed);
     }
@@ -182,7 +196,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::tests::{id, Rig};
-    use super::super::{ramp_frames, DevicePlan, Frame, Smoothed, BYPASS, SWITCH};
+    use super::super::{ramp_frames, DevicePlan, Frame, LayoutPlan, Smoothed, BYPASS, SWITCH};
 
     const RATE: u32 = 48_000;
 
@@ -476,7 +490,8 @@ mod tests {
     type Script = Vec<(Vec<Deed>, usize)>;
 
     /// ゲイン 2 つとリミッターから始めて `plans` を通し、どのフレームも、末尾のリミッターの天井 ([`Promise`]) と比べる。
-    fn keeps_the_ceiling(plans: Script, seed: f64) -> Result<(), TestCaseError> {
+    /// `racked` なら、音の変わらないラックが先頭にある: 挿すのも抜くのも、並べ替えと同じに、前の並びごとつなぐ。
+    fn keeps_the_ceiling(plans: Script, seed: f64, racked: bool) -> Result<(), TestCaseError> {
         // 音を大きくするものを置かないので、天井のほかの限りは、入れた音の大きさ (1 まで)。だから、効き始めの途中も見える。
         let calm = |plan: &mut DevicePlan| {
             if let Some(ParamValue::Number(db)) = plan.settings.get(ParamId::GainDb) {
@@ -488,6 +503,9 @@ mod tests {
         let mut now = vec![gain(1, 0.0), gain(2, -1.0), limiter(3, -3.0)];
         let mut next = 4;
         let mut rig = Rig::new(RATE);
+        if racked {
+            rig.layout = LayoutPlan::rack(0, &[(0, 0.5), (0, 0.5)]);
+        }
         let mut promises: Vec<Promise> = Vec::new();
         let mut count = 0u32;
         // 抜いた、遅れのあるデバイスが、何フレーム前から抜けているか。
@@ -506,7 +524,13 @@ mod tests {
                 let is_shared = |id: &_| other.iter().any(|plan| plan.id == *id);
                 one.iter().map(|plan| plan.id).filter(is_shared).collect()
             };
-            let moved = shared(&before, &now) != shared(&now, &before);
+            let ids =
+                |plans: &[DevicePlan]| -> Vec<_> { plans.iter().map(|plan| plan.id).collect() };
+            let moved = if racked {
+                ids(&before) != ids(&now)
+            } else {
+                shared(&before, &now) != shared(&now, &before)
+            };
             let last = last_of(&now);
             // うしろに、消えかけのデバイスがいたか。抜いたものは、どこにいたかによらず、うしろにいたことにする。
             let astir = |own: &DevicePlan| {
@@ -654,7 +678,9 @@ mod tests {
             ],
         ];
         for script in scripts {
-            keeps_the_ceiling(script.clone(), 0.0).expect("under the ceiling");
+            for racked in [false, true] {
+                keeps_the_ceiling(script.clone(), 0.0, racked).expect("under the ceiling");
+            }
             goes_without_a_step(script).expect("no step");
         }
     }
@@ -670,8 +696,9 @@ mod tests {
                 DeviceKind::Gain, DeviceKind::Limiter, DeviceKind::Compressor,
             ]), 1..5), 1usize..700), 1..10),
             seed in 0.0f64..1.0,
+            racked in any::<bool>(),
         ) {
-            keeps_the_ceiling(plans, seed)?;
+            keeps_the_ceiling(plans, seed, racked)?;
         }
 
         /// 天井を守るために、音を飛ばさない: 一定の音に、ゲインとリミッターだけを、どう並べ替え・挿し・抜いても、1 フレームの

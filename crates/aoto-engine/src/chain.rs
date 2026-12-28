@@ -1293,6 +1293,24 @@ impl DeviceSlot {
         self.heard = heard;
     }
 
+    /// 並列のところの形が変わる計画で、はじめて現れた。前の並びとのつなぎ ([`Layer`]) が挿し入れを兼ねるので、待たずに通す。
+    /// 天井だけは、少しずつ効かせ始める ([`ceiling`])。
+    fn appear(&mut self, heard: u32, rate: SampleRate) {
+        self.within.snap(0.0);
+        self.within.aim(1.0, SWITCH.frames(rate));
+        self.heard = heard;
+    }
+
+    /// 挿し入れの途中だったデバイスが、前の並びにも残って、新しい並びでははじめから通す ([`Self::appear`])。
+    fn pass_whole(&mut self) {
+        self.presence.snap(1.0);
+        self.wait = 0;
+        #[cfg(debug_assertions)]
+        {
+            self.passed = u32::MAX;
+        }
+    }
+
     /// 鳴っているチェーンから抜いた。
     fn leave(&mut self, rate: SampleRate) {
         self.leaving = true;
@@ -1802,7 +1820,7 @@ impl DeviceSlot {
     }
 }
 
-/// 並べ替える前の並び。次の並びへつなぎ終えるまで、同じ音を通し続ける。
+/// 並べ替える前の並び (並列のところの形が変わる前も)。次の並びへつなぎ終えるまで、同じ音を通し続ける。
 #[derive(Debug)]
 struct Layer {
     slots: Vec<DeviceSlot>,
@@ -2084,9 +2102,15 @@ impl Chain {
         if !old.live {
             return;
         }
-        let moved = self.reorders(old);
+        let racked = !self.layout.is_serial() || !old.layout.is_serial();
+        let moved = if racked {
+            self.reshapes(old)
+        } else {
+            self.reorders(old)
+        };
         let pushed = moved && old.is_heard();
-        ceiling::follow(&mut self.slots, old, pushed, self.rate);
+        let own = (&mut *self.slots, self.layout.tail());
+        ceiling::follow(own, old, pushed, self.rate);
         // ここまでに、鳴っているデバイスがあるか: なければ、新しく現れたデバイスには無音しか入らないので、つなぐものがない。
         let mut sounding = old.rung.is_none();
         for slot in &mut self.slots {
@@ -2094,10 +2118,15 @@ impl Chain {
             if let Some(old) = same.filter(|old| !old.is_gone() && !old.resting) {
                 if moved {
                     slot.branch_off(old, self.rate);
+                    if racked {
+                        slot.pass_whole();
+                    }
                 } else {
                     slot.follow(old, self.rate);
                 }
                 sounding = true;
+            } else if racked {
+                slot.appear(old.heard, self.rate);
             } else if sounding {
                 slot.enter(old.heard, self.rate);
             } else {
@@ -2108,9 +2137,10 @@ impl Chain {
             self.layout.follow(&mut old.layout, self.rate);
         }
         self.keep_layers(old, moved);
-        ceiling::renew(&self.slots, &mut self.layers, self.rate);
+        let own = (&*self.slots, self.layout.tail());
+        ceiling::renew(own, &mut self.layers, self.rate);
         if !moved {
-            // 並べ替えたときは、抜いたデバイスの音は、前の並びの中でつながる。
+            // 並べ替えたときと、並列のところの形が変わったときは、抜いたデバイスの音は、前の並びの中でつながる。
             self.keep_leaving(old);
         }
         // 前の並びと、抜いている途中のデバイスは、前の計画の番号を持っている。
@@ -2137,6 +2167,15 @@ impl Chain {
             slots.position(|old| slot.is_of(old) && !old.is_gone())
         });
         !places.is_sorted()
+    }
+
+    /// 並列のところがあるか、あったチェーンで、並びか形が `old` と違うか。挿したものも、抜いたものも、違いに数える: 道の遅れが
+    /// 変わるので、そこだけではつなげない。
+    fn reshapes(&self, old: &Self) -> bool {
+        let same = |(own, old): (&DeviceSlot, &DeviceSlot)| own.is_of(old) && !old.leaving;
+        self.slots.len() != old.slots.len()
+            || !self.slots.iter().zip(&old.slots).all(same)
+            || !self.layout.is_like(&old.layout)
     }
 
     /// つなぎ終えていない前の並びを引き継ぐ。`moved` なら、`old` のいまの並びも、その最後に加える。確保も解放もしない:
@@ -2169,9 +2208,8 @@ impl Chain {
                 next,
             });
         }
-        let late: u32 = self.slots.iter().map(|slot| slot.plan.delay).sum();
         // 鍵を待つぶんがとても長いときは、履歴の置き場 ([`Tanks`]) が枝を覚えていられる長さまでしか待たない。
-        let late = late.min(longest_cross(self.rate));
+        let late = self.layout.leaves().min(longest_cross(self.rate));
         if let Some(last) = self.layers.last_mut() {
             last.wait = late;
             for slot in &mut self.slots {
@@ -2218,9 +2256,11 @@ impl Chain {
 
     /// 余韻がないか: 無音を入れれば、ちょうど無音が出る。
     pub(crate) fn is_at_rest(&self) -> bool {
-        let sounding = self.layers.iter().filter(|layer| layer.sounds());
-        let before = sounding.flat_map(|layer| &layer.slots);
-        before.chain(&self.slots).all(DeviceSlot::is_at_rest) && self.layout.is_drained()
+        let rests = |slots: &[DeviceSlot], layout: &Layout| {
+            slots.iter().all(DeviceSlot::is_at_rest) && layout.is_drained()
+        };
+        let mut sounding = self.layers.iter().filter(|layer| layer.sounds());
+        sounding.all(|layer| rests(&layer.slots, &layer.layout)) && rests(&self.slots, &self.layout)
     }
 
     /// 無音を通しても、音に出ないものも含めて、何も動かないか。`cues` は、このブロックの鍵の音。
@@ -2329,7 +2369,8 @@ impl Chain {
                     Some(before) => {
                         ceiling::hold(&mut layer.slots, heard);
                         before.blend(heard, other);
-                        governed = ceiling::finish(&layer.slots, governed, heard);
+                        let own = (&*layer.slots, layer.layout.tail());
+                        governed = ceiling::finish(own, governed, heard);
                     }
                     None => heard.copy_from_slice(other),
                 }
@@ -2340,7 +2381,8 @@ impl Chain {
             if let Some(before) = before {
                 ceiling::hold(&mut self.slots, heard);
                 before.blend(heard, now);
-                ceiling::finish(&self.slots, governed, heard);
+                let own = (&*self.slots, self.layout.tail());
+                ceiling::finish(own, governed, heard);
             }
             now.copy_from_slice(heard);
             done += run;
@@ -2682,6 +2724,8 @@ mod tests {
         effects: Vec<DevicePlan>,
         /// 次からの計画の、並列のところ。
         pub(super) layout: LayoutPlan,
+        /// いまの計画の、並列のところ。
+        laid: LayoutPlan,
         tables: Tables,
         tanks: Tanks,
         rate: SampleRate,
@@ -2716,6 +2760,7 @@ mod tests {
                 ),
                 effects: Vec::new(),
                 layout: LayoutPlan::SERIAL,
+                laid: LayoutPlan::SERIAL,
                 tables: Tables::new(),
                 tanks: Tanks::default(),
                 rate,
@@ -2724,19 +2769,16 @@ mod tests {
 
         /// 計画が、並列のところ `layout` のある、`effects` のチェーンになった。
         pub(super) fn arrange(&mut self, layout: LayoutPlan, effects: &[DevicePlan]) {
-            if self.layout != layout {
-                self.layout = layout;
-                self.effects.clear();
-            }
+            self.layout = layout;
             self.settle(effects);
         }
 
         /// 計画が `effects` のチェーンになった。
         pub(super) fn settle(&mut self, effects: &[DevicePlan]) {
-            if self.chain.live && self.effects == effects {
+            if self.chain.live && self.effects == effects && self.laid == self.layout {
                 return;
             }
-            self.effects = effects.to_vec();
+            (self.effects, self.laid) = (effects.to_vec(), self.layout.clone());
             // テストの計画は、遅れを書かない: 計画を作る側と同じに、種類とレートから決める。
             let effects: Vec<DevicePlan> = effects
                 .iter()

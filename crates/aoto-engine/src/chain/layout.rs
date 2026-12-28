@@ -15,6 +15,12 @@
 //!
 //! 並列のあるチェーンの余韻は、前のデバイスから順には休ませない。出口に出うる大きさを、道の分は足し合わせて見積もり
 //! ([`Layout::reach`])、聞こえなくなったら全部を 1 度に終える。道ごとに見て捨てると、小さな音が何本か重なったものを消してしまう。
+//!
+//! # 形が変わったら、並びごとつなぐ
+//!
+//! 鳴らしながら形を変えると ([`Layout::is_like`])、道の遅れも、デバイスに入る音も、いちどに変わる。だから 1 列のときの挿し入れや
+//! 抜き取りはせず、並べ替えと同じに、前の並びを線ごと残して ([`super::Layer`])、音が新しい並びを出きってからつなぐ。新しい線は空から
+//! 始まるが、つなぎ始めるまでに溜まる: いちばん深い読みどころも、チェーンを通り抜ける長さより短い。
 
 use std::ops::Range;
 
@@ -155,6 +161,8 @@ struct Rack {
 #[derive(Debug, Default)]
 pub(super) struct Layout {
     racks: Vec<Rack>,
+    /// チェーンに入った音が、出るまでの遅れ。
+    leaves: u32,
 }
 
 /// `slots` の `range` を、順に通す。
@@ -195,7 +203,29 @@ impl Layout {
         });
         Self {
             racks: racks.collect(),
+            leaves: plan.arrivals(delays).last().copied().unwrap_or(0),
         }
+    }
+
+    /// チェーンに入った音が、出るまでの遅れ。
+    pub(super) const fn leaves(&self) -> u32 {
+        self.leaves
+    }
+
+    /// 最後のラックの、次の位置: ここからは、合わさった音が 1 列で通る。
+    pub(super) fn tail(&self) -> usize {
+        self.racks.last().map_or(0, |rack| rack.devices.end)
+    }
+
+    /// `old` と同じ形か: どの道にも同じ数のデバイスがあり、同じだけ遅れて読む。音量は数えない。
+    ///
+    /// 空の道の入れ替わりは、見分けなくてよい: 同じ音を通すので、音量だけが動いたのと変わらない。
+    pub(super) fn is_like(&self, old: &Self) -> bool {
+        self.racks.len() == old.racks.len()
+            && self.racks.iter().zip(&old.racks).all(|(own, old)| {
+                let shape = |lane: &Lane| (lane.devices.clone(), lane.head);
+                own.lanes.iter().map(shape).eq(old.lanes.iter().map(shape))
+            })
     }
 
     /// 並列のところがないか。
@@ -203,7 +233,7 @@ impl Layout {
         self.racks.is_empty()
     }
 
-    /// 同じ形の、前の計画の置き場 `old` の続きになる: 線を入れ替え、音量は、いまの値から向かう。確保も解放もしない。
+    /// 同じ形の ([`Self::is_like`])、前の計画の置き場 `old` の続きになる: 線を入れ替え、音量は、いまの値から向かう。確保も解放もしない。
     pub(super) fn follow(&mut self, old: &mut Self, rate: SampleRate) {
         for (rack, old) in self.racks.iter_mut().zip(&mut old.racks) {
             std::mem::swap(&mut rack.line, &mut old.line);
@@ -323,6 +353,8 @@ impl Lane {
 }
 
 #[cfg(test)]
+mod shapes;
+#[cfg(test)]
 mod tests {
     use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue, SampleRate};
     use proptest::prelude::*;
@@ -331,9 +363,9 @@ mod tests {
     use super::super::{latency, DevicePlan, Frame, INAUDIBLE};
     use super::{LanePlan, LayoutPlan, RackPlan};
 
-    const RATE: u32 = 48_000;
+    pub(super) const RATE: u32 = 48_000;
 
-    fn device(number: u64, kind: DeviceKind, sets: &[(ParamId, f32)]) -> DevicePlan {
+    pub(super) fn device(number: u64, kind: DeviceKind, sets: &[(ParamId, f32)]) -> DevicePlan {
         let mut settings = DeviceSettings::default_of(kind);
         for (param, value) in sets {
             let value = ParamValue::Number(*value);
@@ -351,19 +383,19 @@ mod tests {
     }
 
     /// 遅れるだけで、音に触らないデバイス。
-    fn idle(number: u64, kind: DeviceKind) -> DevicePlan {
+    pub(super) fn idle(number: u64, kind: DeviceKind) -> DevicePlan {
         DevicePlan {
             bypassed: true,
             ..device(number, kind, &[])
         }
     }
 
-    fn late(kind: DeviceKind) -> u32 {
+    pub(super) fn late(kind: DeviceKind) -> u32 {
         latency(kind, SampleRate::clamped(RATE)).get()
     }
 
     /// `at` から始まる、`(デバイスの数, 音量)` の道。
-    fn rack(at: usize, lanes: &[(usize, f32)]) -> RackPlan {
+    pub(super) fn rack(at: usize, lanes: &[(usize, f32)]) -> RackPlan {
         let lanes = lanes.iter();
         RackPlan {
             at,
@@ -373,11 +405,11 @@ mod tests {
         }
     }
 
-    fn layout(racks: &[RackPlan]) -> LayoutPlan {
+    pub(super) fn layout(racks: &[RackPlan]) -> LayoutPlan {
         LayoutPlan::new(racks.to_vec())
     }
 
-    fn bits(sound: &[Frame]) -> Vec<u64> {
+    pub(super) fn bits(sound: &[Frame]) -> Vec<u64> {
         sound.as_flattened().iter().map(|x| x.to_bits()).collect()
     }
 
@@ -416,7 +448,7 @@ mod tests {
     }
 
     /// 音の出るデバイスの並び。遅れも、履歴も、余韻もある。
-    fn effects() -> impl Strategy<Value = Vec<DevicePlan>> {
+    pub(super) fn effects() -> impl Strategy<Value = Vec<DevicePlan>> {
         let made = [
             (DeviceKind::Filter, ParamId::CutoffHz, 900.0),
             (DeviceKind::Eq, ParamId::EqBell1Db, 9.0),
@@ -436,7 +468,7 @@ mod tests {
     }
 
     /// `count` 個のデバイスを、`cuts` のところで道に分けたラック 1 つ。
-    fn split(count: usize, cuts: &[usize], gains: &[f32]) -> LayoutPlan {
+    pub(super) fn split(count: usize, cuts: &[usize], gains: &[f32]) -> LayoutPlan {
         let mut cuts: Vec<usize> = cuts.iter().map(|cut| cut % (count + 1)).collect();
         cuts.sort_unstable();
         let first = cuts[0];

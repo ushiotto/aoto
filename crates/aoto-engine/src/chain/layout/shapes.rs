@@ -1,0 +1,395 @@
+//! 鳴らしながら形を変えたときの、つなぎの試験。
+
+use aoto_core::{DeviceKind, ParamId};
+use proptest::prelude::*;
+
+use super::super::tests::{both, noise, Rig};
+use super::super::{DevicePlan, Frame, INAUDIBLE};
+use super::tests::{bits, device, effects, idle, late, split, RATE};
+use super::LayoutPlan;
+
+/// つなぐ長さ (5 ms)。
+const SWITCH: usize = 240;
+
+/// ラックが 1 つあるチェーン: 前のデバイス、道 (デバイスと音量)、うしろのデバイス。
+#[derive(Debug, Clone, Default)]
+struct Shape {
+    before: Vec<DevicePlan>,
+    lanes: Vec<(Vec<DevicePlan>, f32)>,
+    after: Vec<DevicePlan>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Deed {
+    /// `usize` 番めの場所 (前、道の順、うしろ) に挿す。
+    Insert(usize, usize, DeviceKind),
+    Remove(usize),
+    Move(usize, usize, usize),
+    /// いちばん遅い道を、中身ごと消す。
+    RemoveSlowest,
+    AddLane(usize, f32),
+    RemoveLane(usize),
+    Gain(usize, f32),
+    /// 道を 1 本ずつほどいて、うしろへ並べる。
+    Ungroup,
+}
+
+impl Shape {
+    fn places(&mut self) -> Vec<&mut Vec<DevicePlan>> {
+        let lanes = self.lanes.iter_mut().map(|(devices, _)| devices);
+        let mut places = vec![&mut self.before];
+        places.extend(lanes);
+        places.push(&mut self.after);
+        places
+    }
+
+    fn put(&mut self, place: usize, at: usize, device: DevicePlan) {
+        let mut places = self.places();
+        let count = places.len();
+        let place = &mut *places[place % count];
+        place.insert(at % (place.len() + 1), device);
+    }
+
+    fn take(&mut self, index: usize) -> Option<DevicePlan> {
+        let count = self.places().iter().map(|place| place.len()).sum::<usize>();
+        let mut index = index % count.max(1);
+        for place in self.places() {
+            if index < place.len() {
+                return Some(place.remove(index));
+            }
+            index -= place.len();
+        }
+        None
+    }
+
+    fn apply(&mut self, deed: Deed, next: &mut u64) {
+        let count = self.lanes.len();
+        match deed {
+            Deed::Insert(place, at, kind) => {
+                if self.effects().len() < 12 {
+                    self.put(place, at, idle(*next, kind));
+                    *next += 1;
+                }
+            }
+            Deed::Remove(index) => drop(self.take(index)),
+            Deed::Move(from, place, at) => {
+                if let Some(device) = self.take(from) {
+                    self.put(place, at, device);
+                }
+            }
+            Deed::RemoveSlowest => {
+                let slow = |(devices, _): &(Vec<DevicePlan>, f32)| -> u32 {
+                    let kinds = devices.iter().map(|plan| late(plan.settings.kind()));
+                    kinds.sum()
+                };
+                if let Some(slowest) = (0..count).max_by_key(|at| slow(&self.lanes[*at])) {
+                    self.lanes.remove(slowest);
+                }
+            }
+            Deed::AddLane(at, gain) if count < 4 => {
+                self.lanes.insert(at % (count + 1), (Vec::new(), gain));
+            }
+            Deed::RemoveLane(at) if count > 0 => drop(self.lanes.remove(at % count)),
+            Deed::Gain(at, gain) if count > 0 => self.lanes[at % count].1 = gain,
+            Deed::Ungroup => {
+                let lanes = std::mem::take(&mut self.lanes);
+                let devices = lanes.into_iter().flat_map(|(devices, _)| devices);
+                self.after.splice(0..0, devices);
+            }
+            Deed::AddLane(..) | Deed::RemoveLane(_) | Deed::Gain(..) => {}
+        }
+    }
+
+    fn effects(&self) -> Vec<DevicePlan> {
+        let lanes = self.lanes.iter().flat_map(|(devices, _)| devices);
+        let all = self.before.iter().chain(lanes).chain(&self.after);
+        all.copied().collect()
+    }
+
+    fn layout(&self) -> LayoutPlan {
+        if self.lanes.is_empty() {
+            return LayoutPlan::SERIAL;
+        }
+        let lanes = self.lanes.iter();
+        let lanes: Vec<_> = lanes.map(|(own, gain)| (own.len(), *gain)).collect();
+        LayoutPlan::rack(self.before.len(), &lanes)
+    }
+
+    fn arrange(&self, rig: &mut Rig) {
+        rig.arrange(self.layout(), &self.effects());
+    }
+}
+
+fn deed() -> impl Strategy<Value = Deed> {
+    let kinds = [
+        DeviceKind::Saturator,
+        DeviceKind::Limiter,
+        DeviceKind::Gain,
+        DeviceKind::Eq,
+    ];
+    let gain = || prop::sample::select(vec![0.0f32, 0.3, 0.5, 1.0]);
+    prop_oneof![
+        4 => (0usize..6, 0usize..4, prop::sample::select(kinds.to_vec()))
+            .prop_map(|(place, at, kind)| Deed::Insert(place, at, kind)),
+        2 => (0usize..12).prop_map(Deed::Remove),
+        3 => (0usize..12, 0usize..6, 0usize..4).prop_map(|(a, b, c)| Deed::Move(a, b, c)),
+        1 => Just(Deed::RemoveSlowest),
+        3 => (0usize..5, gain()).prop_map(|(at, gain)| Deed::AddLane(at, gain)),
+        1 => (0usize..4).prop_map(Deed::RemoveLane),
+        2 => (0usize..4, gain()).prop_map(|(at, gain)| Deed::Gain(at, gain)),
+        1 => Just(Deed::Ungroup),
+    ]
+}
+
+/// なだらかな音 (110 Hz)。隣どうしのフレームの差は 0.0144 まで。
+fn hum(frames: usize) -> Vec<Frame> {
+    let frame = |at: usize| (at as f64 * std::f64::consts::TAU * 110.0 / f64::from(RATE)).sin();
+    both(&(0..frames).map(frame).collect::<Vec<_>>())
+}
+
+/// 音に触らないデバイスだけを、でたらめに出し入れして、飛びを探す。`plans` は、変えることと、そのあと鳴らすフレーム数。最後は、
+/// 初めからその形だったチェーンと同じ音に着く。
+fn goes_without_a_step(plans: &[(Vec<Deed>, usize)]) -> Result<(), TestCaseError> {
+    let mut shape = Shape {
+        before: Vec::new(),
+        lanes: vec![
+            (vec![idle(1, DeviceKind::Saturator)], 1.0),
+            (vec![idle(2, DeviceKind::Gain)], 0.5),
+        ],
+        after: vec![idle(3, DeviceKind::Limiter)],
+    };
+    let mut next = 4;
+    let mut rig = Rig::new(RATE);
+    // 遅れは、どの形でも 12 × 72 まで。待つのも、つなぐのも、余裕を見て。
+    let settles = 2_000;
+    let frames = plans.iter().map(|(_, frames)| frames).sum::<usize>();
+    let sound = hum(2_000 + frames + settles);
+    let mut heard = sound.clone();
+    shape.arrange(&mut rig);
+    let (now, mut rest) = heard.split_at_mut(2_000);
+    rig.process(now);
+    for (index, (deeds, frames)) in plans.iter().enumerate() {
+        for deed in deeds {
+            shape.apply(*deed, &mut next);
+        }
+        shape.arrange(&mut rig);
+        let last = index + 1 == plans.len();
+        let frames = if last { rest.len() } else { *frames };
+        let (now, later) = rest.split_at_mut(frames);
+        for block in now.chunks_mut(128) {
+            rig.process(block);
+        }
+        rest = later;
+    }
+    // 音量の和は 4 まで: 音の傾きと、和どうしのつなぎと、道の音量の動きを合わせた大きさ。
+    let steepest = 4.0 * 0.0144 + 2.0 * 4.0 / SWITCH as f64 + 4.0 / SWITCH as f64;
+    for (at, pair) in heard.windows(2).enumerate().skip(1_000) {
+        let step = (pair[1][0] - pair[0][0]).abs();
+        prop_assert!(step < steepest, "{} at {}", step, at);
+    }
+    let mut plain = sound[sound.len() - 1_500..].to_vec();
+    let mut fresh = Rig::new(RATE);
+    shape.arrange(&mut fresh);
+    fresh.process(&mut plain);
+    let ends = heard[heard.len() - 500..].iter().zip(&plain[1_000..]);
+    for (heard, plain) in ends {
+        prop_assert!(
+            (heard[0] - plain[0]).abs() < 1e-9,
+            "{:?} / {:?}",
+            heard,
+            plain
+        );
+    }
+    Ok(())
+}
+
+/// 音の出る変え方を、間合いを選んで。
+#[test]
+fn every_kind_of_change_goes_without_a_step() {
+    let slow = |place, at| Deed::Insert(place, at, DeviceKind::Limiter);
+    let scripts = [
+        vec![slow(1, 0)],
+        vec![slow(2, 0), slow(2, 0)],
+        vec![Deed::Move(0, 2, 0)],
+        vec![Deed::Move(2, 1, 0)],
+        vec![Deed::RemoveSlowest],
+        vec![Deed::RemoveLane(1)],
+        vec![Deed::AddLane(0, 1.0)],
+        vec![Deed::Ungroup],
+        vec![Deed::Ungroup, Deed::AddLane(0, 0.5), Deed::AddLane(1, 1.0)],
+    ];
+    for script in &scripts {
+        for gap in [1, 40, 73, 180, 300] {
+            // すぐに戻す変え方も、待つあいだの 2 度めも。
+            let back = [(script.clone(), gap), (vec![Deed::RemoveSlowest], gap)];
+            goes_without_a_step(&back[..1]).expect("no step");
+            goes_without_a_step(&back).expect("no step");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// デバイスも道も、どう出し入れしても、続けて変えても、待っているあいだに変えても、音は飛ばない。
+    #[test]
+    fn no_change_of_the_shape_steps(
+        plans in prop::collection::vec(
+            (prop::collection::vec(deed(), 1..4), 64usize..500), 1..7),
+    ) {
+        goes_without_a_step(&plans)?;
+    }
+
+    /// 音の出るデバイスでも: 新しい並びが音で満ちるまでは、変えなかったときと 1 ビットも違わない。
+    #[test]
+    fn the_old_shape_sounds_on_until_the_new_one_is_full(
+        old in effects(),
+        new in effects(),
+        cuts in prop::collection::vec(0usize..8, 6..8),
+        gains in prop::collection::vec(0.0f32..2.0, 8),
+        kept in 0usize..4,
+        seed in any::<u64>(),
+    ) {
+        let shape = |effects: &[DevicePlan], cuts: &[usize], gains: &[f32]| {
+            (split(effects.len(), cuts, gains), effects.to_vec())
+        };
+        // はじめのいくつかは、続けているデバイス。残りは、別のもの。
+        let new: Vec<_> = (0..).zip(new).map(|(at, own)| match old.get(at) {
+            Some(old) if at < kept => *old,
+            _ => DevicePlan { id: super::super::tests::id(100 + at as u64), ..own },
+        }).collect();
+        let (first, second) = (shape(&old, &cuts[..3], &gains[..4]), shape(&new, &cuts[3..], &gains[4..]));
+        prop_assume!(second.0 != LayoutPlan::SERIAL && first.1 != second.1);
+        let sound = both(&noise(seed, 3_000));
+        let render = |changes: bool| {
+            let mut rig = Rig::new(RATE);
+            let mut heard = sound.clone();
+            let (before, after) = heard.split_at_mut(1_000);
+            rig.arrange(first.0.clone(), &first.1);
+            rig.process(before);
+            if changes {
+                rig.arrange(second.0.clone(), &second.1);
+            }
+            rig.process(after);
+            heard
+        };
+        let delays: Vec<_> = new.iter().map(|own| late(own.settings.kind())).collect();
+        let leaves = *second.0.arrivals(&delays).last().expect("the end") as usize;
+        // 新しい末尾にいるリミッターは、前の並びの音にも、天井を効かせ始める。
+        let tail = second.0.racks[0].end();
+        let holds = new[tail..].iter().any(|own| own.settings.kind() == DeviceKind::Limiter);
+        prop_assume!(!holds);
+        let (changed, still) = (render(true), render(false));
+        prop_assert_eq!(bits(&changed[..1_000 + leaves]), bits(&still[..1_000 + leaves]));
+    }
+
+    /// 響いているチェーンの形を変えても、余韻は、聞こえる音を残して終わらない。
+    #[test]
+    fn a_tail_goes_on_through_a_change_of_the_shape(
+        effects in effects(),
+        cuts in prop::collection::vec(0usize..8, 6..8),
+        gains in prop::collection::vec(0.0f32..2.0, 8),
+        frames in 1usize..900,
+        rung in 0usize..300,
+        size in 1usize..200,
+        seed in any::<u64>(),
+    ) {
+        let played = |ring: bool| {
+            let mut rig = Rig::new(RATE);
+            rig.arrange(split(effects.len(), &cuts[..3], &gains[..4]), &effects);
+            rig.process(&mut both(&noise(seed, frames)));
+            let mut heard = vec![[0.0; 2]; rung];
+            if ring {
+                let lived = rig.ring(&mut heard);
+                prop_assume!(lived == rung);
+            } else {
+                rig.process(&mut heard);
+            }
+            rig.arrange(split(effects.len(), &cuts[3..], &gains[4..]), &effects);
+            Ok(rig)
+        };
+        let mut whole = vec![[0.0; 2]; 12_000];
+        played(false)?.process(&mut whole);
+        let mut heard = vec![[0.0; 2]; 12_000];
+        let mut rig = played(true)?;
+        let mut lived = 0;
+        for block in heard.chunks_mut(size) {
+            // 計画が届くと、エンジンは `wake` しない。
+            let frames = rig.ring(block);
+            lived += frames;
+            if frames < block.len() {
+                break;
+            }
+        }
+        for (at, (heard, whole)) in heard.iter().zip(&whole).enumerate() {
+            prop_assert!((heard[0] - whole[0]).abs() < 4.0 * INAUDIBLE, "frame {}: {:?} / {:?}", at, heard, whole);
+        }
+        prop_assert!(lived <= heard.len());
+    }
+}
+
+/// どの種類のデバイスも、鳴らしたまま道に入れて出しても、状態は続く: 動かさなかったのと同じ音になる。
+#[test]
+fn a_device_goes_on_sounding_in_and_out_of_a_lane() {
+    for (kind, param, value) in [
+        (DeviceKind::Drive, ParamId::DriveDb, 12.0),
+        (DeviceKind::Crush, ParamId::CrushRateHz, 5_000.0),
+        (DeviceKind::Filter, ParamId::CutoffHz, 300.0),
+        (DeviceKind::Gain, ParamId::GainDb, -3.0),
+        (DeviceKind::Eq, ParamId::EqBell1Db, 12.0),
+        (DeviceKind::Saturator, ParamId::SatDriveDb, 12.0),
+        (DeviceKind::Delay, ParamId::DelayMix, 0.5),
+        (DeviceKind::Reverb, ParamId::ReverbMix, 0.5),
+        (DeviceKind::Compressor, ParamId::CompThresholdDb, -30.0),
+        (DeviceKind::Limiter, ParamId::LimCeilingDb, -12.0),
+    ] {
+        let own = [device(1, kind, &[(param, value)])];
+        let render = |changes: bool| {
+            let mut rig = Rig::new(RATE);
+            let mut heard = both(&noise(3, 24_000));
+            heard[16_000..].fill([0.0; 2]);
+            let racked = LayoutPlan::rack(0, &[(0, 0.0), (1, 1.0)]);
+            for (at, part) in heard.chunks_mut(6_000).enumerate() {
+                let layout = if changes && at % 2 == 1 {
+                    racked.clone()
+                } else {
+                    LayoutPlan::SERIAL
+                };
+                rig.arrange(layout, &own);
+                rig.process(part);
+            }
+            heard
+        };
+        let (moved, still) = (render(true), render(false));
+        for (at, (moved, still)) in moved.iter().zip(&still).enumerate() {
+            assert!(
+                (moved[0] - still[0]).abs() < 1e-9,
+                "{kind:?} at {at}: {moved:?} / {still:?}"
+            );
+        }
+    }
+}
+
+/// 道の中のリミッターが収めるのは、自分の道だけ: つなぎのあいだも、前の並びの音を絞らない。最後の合流より後ろなら、絞る。
+#[test]
+fn only_a_limiter_after_the_last_join_holds_the_old_sound() {
+    let limiter = device(1, DeviceKind::Limiter, &[(ParamId::LimCeilingDb, -20.0)]);
+    let loudest = |lanes: &[(usize, f32)]| {
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[]);
+        rig.process(&mut vec![[1.0; 2]; 500]);
+        rig.arrange(LayoutPlan::rack(0, lanes), &[limiter]);
+        // 72 フレーム待って、5 ms つなぐ。リミッターは、どちらでも 5 ms かけて効き始める。
+        let mut heard = vec![[1.0; 2]; 72 + SWITCH];
+        rig.process(&mut heard);
+        let waits = heard[..72].iter().map(|x| x[0]).fold(1.0, f64::min);
+        (
+            waits,
+            heard[SWITCH + 1..].iter().map(|x| x[0]).fold(0.0, f64::max),
+        )
+    };
+    let (waits, _) = loudest(&[(1, 1.0), (0, 1.0)]);
+    assert!(waits >= 1.0, "{waits}");
+    let (waits, held) = loudest(&[(0, 0.5), (0, 0.5)]);
+    assert!(waits < 0.9 && held <= 0.1 + 1e-12, "{waits} {held}");
+}
