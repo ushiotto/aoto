@@ -317,10 +317,12 @@ pub(crate) fn joined(changes: &[Change], project: &Project) -> Option<Vec<Change
     (state == before).then_some(changes)
 }
 
-/// 実行の途中の段。
+/// 実行の途中の段。溜めた変更が `limit` バイトを超えたら、途中でも違いにする: 長い段でも、使うメモリは中身の大きさで決まる。
 #[derive(Debug)]
 pub(crate) struct Pending {
     changes: Vec<Change>,
+    bytes: usize,
+    limit: usize,
     /// クリップに触ったトラックと、線を書いたクリップ ([`near`])。
     tracks: BTreeSet<TrackId>,
     lines: BTreeSet<ClipId>,
@@ -366,9 +368,11 @@ fn near(project: &Project, tracks: &BTreeSet<TrackId>, lines: &BTreeSet<ClipId>)
 }
 
 impl Pending {
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn new(limit: usize) -> Self {
         Self {
             changes: Vec::new(),
+            bytes: 0,
+            limit,
             tracks: BTreeSet::new(),
             lines: BTreeSet::new(),
             unjoined: 0,
@@ -411,7 +415,13 @@ impl Pending {
         for change in &planned {
             self.remember(change, project);
         }
+        self.bytes += planned.iter().map(Change::bytes).sum::<usize>();
         self.changes.extend(planned);
+        if self.bytes > self.limit {
+            self.join(project);
+            // 残りがもともと大きい段を、コマンドのたびに作り直さない。
+            self.limit = self.limit.max(self.bytes.saturating_mul(2));
+        }
     }
 
     fn join(&mut self, project: &Project) {
@@ -420,7 +430,10 @@ impl Pending {
         }
         let project = near(project, &self.tracks, &self.lines);
         match joined(&self.changes, &project) {
-            Some(changes) => self.changes = changes,
+            Some(changes) => {
+                self.bytes = changes.iter().map(Change::bytes).sum();
+                self.changes = changes;
+            }
             None => self.unjoined += 1,
         }
     }
@@ -1322,4 +1335,4 @@ fn params(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

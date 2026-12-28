@@ -173,9 +173,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | プロジェクトの「同じ」は、小数のビットまで (-0.0 と 0.0 は別)。符号だけ食い違う履歴は開かない | `Project` などの `==` (`SameBits`)、同 `a_history_that_only_matches_the_project_up_to_the_sign_of_zero_is_refused` | 1 |
 | 古い版の写しにだけある知らない項目を、上げる手順が黙って捨てない | `aoto-file` の `Step::check`、`tests/format.rs` の `a_field_that_version_3_does_not_have_is_refused_in_every_snapshot_before_it_can_be_dropped` | 3 |
 | 履歴の大きさは編集の数で決まり (64 トラック × 4096 ノートでも 1 編集 256 バイト以下、ファイルは 512 バイト以下)、上限 (`HISTORY_BYTE_BUDGET`) を超えない | 同 `history_grows_with_the_edits_and_not_with_the_size_of_the_project` / `history_stays_under_the_byte_budget_by_dropping_the_oldest_entries` | 3 |
-| まとめて実行した段は、コマンドの数によらず、前と後にあるものの数と中身より大きくならない。途中だけにあったものは残らない | `aoto-core/src/difference/tests.rs` の `a_step_is_the_difference_and_leads_to_the_same_states` / `what_came_whole_and_was_cut_down_is_not_kept`、`aoto-file/tests/steps.rs` | 3 |
+| まとめて実行した段は、コマンドの数によらず、前と後にあるものの数と中身より大きくならない。途中だけにあったものは残らない (実行の途中のメモリも) | `aoto-core/src/difference/tests.rs` の `a_step_is_the_difference_and_leads_to_the_same_states` / `what_came_whole_and_was_cut_down_is_not_kept` / `a_long_batch_is_joined_on_the_way`、`aoto-file/tests/steps.rs` | 3 |
 | 段を違いに作り直しても、通る状態も ID も、1 つずつ実行したときと同じで、開くときの検査を通る。作り直しのどの腕も、試されている | 同 `every_arm_of_the_walk_is_taken_and_leads_to_the_same_states` (腕ごとに、通った回数の下限)。作り直せなかった段は `Session::unjoined_steps` が数え、テストは 0 を確かめる | 3 |
 | `Change` の variant も、プロジェクトの項目も、足したら、違いの作り方を選ぶ | `difference.rs` の「それ以外」の腕がない `match` と、`..` のない分解 | 1 |
+| 覚えたクリップの場所 (`Places`) は、クリップを動かす変更のあとで忘れる。古いままでも、別のクリップを返さない | `Change::moves_clips` (「それ以外」の腕がない `match`)、`aoto-core/src/history.rs` の `remembered_places_are_forgotten_when_clips_move` / `a_stale_place_is_never_trusted` | 2・3 |
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
