@@ -20,6 +20,7 @@ const withSong = (id: number, name: string, ...placements: ReturnType<typeof own
 };
 const BASS = withSong(10, "Bass", own(60, "Intro", 0, 8), own(61, "Verse", 8, 16));
 const LEAD = withSong(11, "Lead", own(62, "Solo", 8, 32));
+const BASE_LENGTH = BASS.song.placements[1]?.clip.length_beats ?? 0;
 const SONG: Project = project({ tracks: [BASS, LEAD] });
 
 async function openSong(song = SONG) {
@@ -110,6 +111,37 @@ test("when the open placement is gone the panel closes and the focus is on the s
   await settled();
   expect([title(), document.querySelector(".song-chosen")]).toEqual([undefined, null]);
   expect(document.activeElement).toBe(song());
+});
+
+test("Undo of the removal opens the placement again, and leaves the focus where it is", async () => {
+  await openSong();
+  await pressLane("Bass", 300);
+  act(() => {
+    external({ project: without([60]), revision: 1 }, { op: "show" });
+  });
+  await settled();
+  const elsewhere = screen.getByRole("button", { name: "Session" });
+  act(() => {
+    elsewhere.focus();
+  });
+  act(() => {
+    external({ project: SONG, revision: 2 }, { op: "show" });
+  });
+  await settled();
+  expect([title(), document.querySelectorAll(".song-chosen").length]).toEqual(["Bass › Verse", 1]);
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+test("the length of a placement is that of its content, and the button says so", async () => {
+  const user = await openSong();
+  await pressLane("Bass", 300);
+  const twice = within(panel()).getByRole("button", { name: "長さ ×2" });
+  expect(twice.title).toContain("曲の中の始まりと終わりは動きません");
+  await user.click(twice);
+  await settled();
+  expect(sentCommands()).toEqual([
+    { type: "clip_set_length", track: { id: 10 }, scene: { clip: 61 }, beats: BASE_LENGTH * 2 },
+  ]);
 });
 
 test("on the page of the session, Delete leaves the placement that is open", async () => {

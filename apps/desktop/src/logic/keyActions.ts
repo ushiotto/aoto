@@ -1,5 +1,5 @@
-// マス目のキーは、曲の配置には効かない: 曲で選んだものを、マス目の Delete が消さないように (`chosenSlot`)。
 // キーの操作が出す値を、いまの画面の状態から作る。どれも、画面のボタンが出すのと同じ値 (`Action`、選択の移動)。
+// マス目のキーは、曲の配置には効かない: 曲で選んだものを、マス目の Delete が消さないように (`chosenSlot`)。
 import type { Action } from "./action";
 import { hasClips } from "./clips";
 import type { Context, UiOp } from "./keyPress";

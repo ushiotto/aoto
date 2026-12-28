@@ -1,7 +1,7 @@
 // ピアノロールのドラッグと、そこから送る Command。DOM に依存しない。
-import type { ClipId, NewNote, Note, NoteId, Project, TrackId } from "../types";
+import type { ClipId, NewNote, Note, NoteId, TrackId } from "../types";
 import type { Alone, Intent, ScreenCommand } from "./action";
-import { contentOf, notesOf } from "./clips";
+import { clipIn, contentOf, notesOf } from "./clips";
 import type { Parts } from "./onWay";
 import {
   DRAG_THRESHOLD,
@@ -234,8 +234,6 @@ export const addNote = (target: ClipTarget, cell: Pick<Note, "pitch" | "start">)
 });
 
 /** `project` の中の、いまのそのクリップ。もう無ければ undefined。 */
-const currentClip = (project: Project, target: ClipTarget) =>
-  project.tracks.find((track) => track.id === target.track)?.clips.find((clip) => clip?.id === target.clip);
 
 /**
  * クリップの長さを、いまの長さの `factor` 倍にする (続けて押せば、押した数だけ倍になる)。クリップがもう無ければ、何も送らない。
@@ -243,8 +241,9 @@ const currentClip = (project: Project, target: ClipTarget) =>
 export const scaleClipLength =
   (target: ClipTarget, factor: number): Intent =>
   (project) => {
-    const clip = currentClip(project, target);
-    return clip ? { type: "clip_set_length", ...refs(target), beats: clip.length_beats * factor } : null;
+    const found = clipIn(project, target.clip);
+    if (found?.track.id !== target.track) return null;
+    return { type: "clip_set_length", ...refs(target), beats: found.clip.length_beats * factor };
   };
 
 export const clearNotes = (target: ClipTarget): ScreenCommand => ({ type: "notes_clear", ...refs(target) });

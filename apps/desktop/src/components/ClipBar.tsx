@@ -30,12 +30,15 @@ interface Props {
 export function ClipBar({ track, clip, target, info, notes, run, children, erase }: Props) {
   // 曲の配置には、起動の設定も、起動のあとも無い。消す・動かすのは、曲の上のこと。
   const isPlaced = placementIn(track, clip.id) !== undefined;
+  // 長さは中身の 1 周のもの。曲の絵は変わらないので、そう言う。
+  const lengthTitle = isPlaced ? "繰り返す中身の長さを変えます。曲の中の始まりと終わりは動きません。" : undefined;
   const rest = (
     <>
       {!isPlaced && <ClipLaunch clip={clip} target={target} run={run} />}
       {children}
       <OpButton
         operation="clip_length"
+        title={lengthTitle}
         onClick={() => {
           run(scaleClipLength(target, 0.5));
         }}
@@ -44,6 +47,7 @@ export function ClipBar({ track, clip, target, info, notes, run, children, erase
       </OpButton>
       <OpButton
         operation="clip_length"
+        title={lengthTitle}
         onClick={() => {
           run(scaleClipLength(target, 2));
         }}

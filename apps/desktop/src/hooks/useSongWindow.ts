@@ -9,7 +9,7 @@ import { useSongKeys, type Choosing } from "./useSongKeys";
 import { useSongRuler } from "./useSongRuler";
 import { useSongHand, type HeldSight } from "./useSongHand";
 
-/** 曲の画面に描くもの: 見えている行と、見ている範囲。 */
+/** 曲の画面が受け取るもの。 */
 export interface SongDesk extends Choosing {
   view: View;
   sight: HeldSight;
@@ -17,6 +17,7 @@ export interface SongDesk extends Choosing {
   run: (action: Action) => void;
 }
 
+/** 曲の画面に描くもの: 見えている行と、見ている範囲。 */
 export function useSongWindow({ view, sight, keep, run, ...choice }: SongDesk) {
   const { project } = view;
   const tracks = songTracks(project);
