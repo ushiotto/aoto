@@ -1184,3 +1184,35 @@ fn launching_a_clip_under_a_held_key_does_not_make_its_sound_jump() {
         assert!(changed > 0, "{first}: 時計が戻っていません");
     }
 }
+
+/// 音の終わりぎわに挿したコーラスは、溜まりきる前に余韻が終わっても、次に弾いた音で待たない: あいだは無音だった。
+#[test]
+fn a_chorus_put_in_as_the_sound_ends_does_not_wait_for_the_next_key() {
+    let bare = band(&[Instrument::Saw], 1);
+    let mut with = bare.clone();
+    let insert = Command::DeviceInsert {
+        track: 1.into(),
+        position: 6,
+        kind: DeviceKind::Chorus,
+    };
+    let mix = Command::DeviceSetParam {
+        track: 1.into(),
+        device: 6.into(),
+        param: ParamId::ChorusMix,
+        value: 1.0.into(),
+    };
+    run(&mut with, &[insert, mix]);
+    let sound = |before: &Session, at: usize| {
+        let mut engine = Engine::new(RATE);
+        let first = [(0, on(57)), (6_000, off(57))];
+        play(&mut engine, &plan(before), &first, &[64], at);
+        // 次の鍵まで、計画は替わらない。
+        let next = [(12_000 - at, on(57))];
+        let out = play(&mut engine, &plan(&with), &next, &[64], 16_000 - at);
+        out[(12_000 - at) * 2..].to_vec()
+    };
+    let always = sound(&with, 6_100);
+    for at in (6_016..6_400).step_by(16) {
+        assert_eq!(first_difference(&sound(&bare, at), &always), None, "{at}");
+    }
+}

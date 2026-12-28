@@ -697,6 +697,23 @@ mod tests {
         }
     }
 
+    /// バイパスしてすぐ休んでも、分けた低音は残らない: 解いたあとの音は、はじめて鳴らしたときと同じ。
+    #[test]
+    fn the_low_part_does_not_outlive_a_bypass() {
+        let plan = chorus(&[(ParamId::ChorusDryBelowHz, 20.0)]);
+        let input = both(&noise(9, 3_000));
+        let mut rig = Rig::new(RATE);
+        rig.settle(&[plan]);
+        rig.process(&mut vec![[0.5; 2]; 2_000]);
+        unit(&mut rig).shut();
+        unit(&mut rig).rest(5_000);
+        // 揺れの位置だけを、頭にそろえる。
+        unit(&mut rig).restart();
+        let mut out = input.clone();
+        rig.process(&mut out);
+        assert_eq!(out, heard(plan, &input));
+    }
+
     /// 揺らさない低音の端は、言われた周波数にある: 段の音は、時定数 (1 / 2πf) で 63.2 % まで、待たずに出てくる。
     #[test]
     fn the_corner_is_at_the_frequency_asked_for() {

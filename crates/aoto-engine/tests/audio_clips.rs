@@ -1621,9 +1621,9 @@ fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
     let input =
         |n: usize| [(n as f64 * 220.0 / f64::from(SR) * std::f64::consts::TAU).sin() * 0.5; 2];
     // 入力が `frames` フレームに動く、いちばん大きな差。
-    let moves = |frames: f64| {
+    let travel = |frames: f64| {
         let turn = 220.0 * frames / f64::from(SR) * std::f64::consts::PI;
-        turn.min(std::f64::consts::FRAC_PI_2).sin() as f32
+        stored(turn.min(std::f64::consts::FRAC_PI_2).sin())
     };
     let chorus = vec![
         (ParamId::ChorusMix, 1.0),
@@ -1632,11 +1632,11 @@ fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
     ];
     // コーラスは、読みどころの速さ (1.63 倍まで) と、つなぐぶん。クラッシャーは、取り込みの間隔 (44 フレームまで) に動くぶん。
     for (kind, values, most) in [
-        (DeviceKind::Chorus, chorus, moves(1.0) * 2.0),
+        (DeviceKind::Chorus, chorus, travel(1.0) * 2.0),
         (
             DeviceKind::Crush,
             vec![(ParamId::CrushRateHz, 1_100.0)],
-            moves(44.0),
+            travel(44.0),
         ),
     ] {
         let mut studio = with_clip(sound(SR, &[vec![0.0; SR as usize * 9]]), 16.0);

@@ -879,7 +879,8 @@ fn a_driven_chorus_starts_like_one_set_by_hand() {
     );
     let hand = edited(&base, &[set(1, 2, ParamId::ChorusDepthMs, 6.0)]);
     let driven = edited(&base, &square("device_param/2/chorus_depth_ms"));
-    assert!(play(&[(&hand, 6_000)]) == play(&[(&driven, 6_000)]));
+    let (hand, driven) = (play(&[(&hand, 6_000)]), play(&[(&driven, 6_000)]));
+    assert!(hand == driven, "LFO で動かすと、起動の音が変わります");
 }
 
 /// 鳴っている途中でバイパスして止め、余韻が終わってからバイパスを解いたコーラスは、次の起動で待たない: 聞き逃した音は、もう過ぎた。
@@ -896,7 +897,8 @@ fn a_chorus_bypassed_before_the_silence_does_not_wait_after_it() {
     let again = edited(&ready, &[Command::SceneLaunch { scene: 1.into() }]);
     let steps = [(&on, 6_000), (&off, 3_000), (&stop, 9_000), (&again, 6_000)];
     let second = play(&steps).split_off(18_000 * 2);
-    assert!(second == play(&[(&on, 6_000)]));
+    let first = play(&[(&on, 6_000)]);
+    assert!(second == first, "無音のあとの起動で、待っています");
 }
 
 /// 声の数は、エンベロープで段に動かしても、つまみで動かしたのと同じ速さ (20 ms) で出入りする。値は整数のまま。
