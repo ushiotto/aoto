@@ -163,7 +163,8 @@ mod tests {
             turns in prop::collection::vec(rack_turn(), 1..40),
         ) {
             let mut session = Session::demo();
-            RackSeed::of(0, 0, &[1, 0, 2]).place(&mut session).expect("a rack");
+            let seed = RackSeed::of(0, 0, &[1, 0, 2]).turned(&[3, 1]);
+            seed.place(&mut session).expect("a rack");
             for turn in &turns {
                 let _ = turn.take(&mut session);
                 let project = session.project();

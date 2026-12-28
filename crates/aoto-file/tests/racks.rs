@@ -214,7 +214,9 @@ const DAMAGES: [(&str, Damage); 16] = [
     ("not given out yet", |racks| {
         racks[0]["chains"][1]["id"] = json!(99_999);
     }),
-    ("an unknown field", |racks| racks[0]["macros"] = json!([])),
+    ("an unknown field", |racks| {
+        racks[0]["bypassed"] = json!(false);
+    }),
 ];
 
 /// `next_id` を、壊した表の ID がすべて配り済みになるところまで進めたもの。
@@ -405,7 +407,8 @@ proptest! {
     #[test]
     fn a_saved_project_with_racks_opens_as_it_was(turns in prop::collection::vec(rack_turn(), 1..40)) {
         let mut session = Session::demo();
-        RackSeed::of(0, 0, &[1, 2]).place(&mut session).expect("a rack");
+        let seed = RackSeed::of(0, 0, &[1, 2]).turned(&[3, 2, 0]);
+        seed.place(&mut session).expect("a rack");
         for turn in &turns {
             let _ = turn.take(&mut session);
         }
@@ -416,7 +419,8 @@ proptest! {
 }
 
 /// どの持ち主も、上限までのデバイスを持ち、はじめの `racked` 個の持ち主は、それを上限までのラックとチェーンに、いちばん長い名前で入れたもの。
-fn fullest(racked: usize) -> Session {
+/// ラックごとに、`macros` の数だけの先を持つマクロも付ける。
+fn fullest(racked: usize, macros: &[usize]) -> Session {
     let mut session = Session::default();
     let hosts = (1..=MAX_TRACKS).map(HostRef::from).chain([Host::Master]);
     let mut edits = Vec::new();
@@ -441,19 +445,17 @@ fn fullest(racked: usize) -> Session {
     for host in 0..racked {
         for (first, devices) in [(0, 4), (4, 4), (8, 4), (12, 3)] {
             let each: Vec<usize> = (0..4).map(|own| usize::from(own < devices)).collect();
-            let seed = RackSeed::of(host, first, &each).named(&name);
+            let seed = RackSeed::of(host, first, &each);
+            let seed = seed.turned(macros).named(&name);
             seed.place(&mut session).expect("rack");
         }
     }
     session
 }
 
-/// ラックのいちばん多いファイルを開くのに、長くはかからない。
-#[test]
-fn the_most_racks_open_quickly() {
-    let session = fullest(MAX_TRACKS + 1);
-    assert_eq!(count(session.project()), (MAX_TRACKS + 1) * 4);
-    let text = encode(&session).expect("save");
+/// `session` を保存して開くのにかかる時間。
+fn time_to_open(session: &Session) -> Duration {
+    let text = encode(session).expect("save");
     let start = Instant::now();
     let opened = decode(&text).expect("open");
     let read = start.elapsed();
@@ -463,8 +465,30 @@ fn the_most_racks_open_quickly() {
         "{} bytes: read {read:?}, with the checks {all:?}",
         text.len()
     );
-    assert_eq!(opened, session);
+    assert_eq!(opened, *session);
+    all
+}
+
+/// ラックのいちばん多いファイルを開くのに、長くはかからない。
+#[test]
+fn the_most_racks_open_quickly() {
+    let session = fullest(MAX_TRACKS + 1, &[]);
+    assert_eq!(count(session.project()), (MAX_TRACKS + 1) * 4);
+    let all = time_to_open(&session);
     assert!(all < Duration::from_secs(1), "{all:?}");
+}
+
+/// マクロも、その先も、いちばん多いファイル (約 29 MB)。最適化なしで約 1.3 秒、最適化つきで約 0.15 秒。ほとんどは、JSON を読む時間。
+#[test]
+fn the_most_macros_open_quickly() {
+    let session = fullest(MAX_TRACKS + 1, &[8; 8]);
+    let racks = session.project().racks().flat_map(|(_, racks)| racks);
+    let macros = racks.flat_map(|rack| &rack.macros);
+    let targets: usize = macros.map(|own| own.targets.len()).sum();
+    // マスターは EQ が 15 個。トラックの 1 つめのラックは、はじめからある 4 つのデバイスで、線の引ける値は 5 つ。
+    assert_eq!(targets, 15 * 16 + MAX_TRACKS * (5 + 11 * 16));
+    let all = time_to_open(&session);
+    assert!(all < Duration::from_secs(5), "{all:?}");
 }
 
 /// 履歴の検査は、段が触った持ち主だけを見る: 10 万段を見る時間は、ほかの持ち主にいくつラックがあっても変わらない。
@@ -472,7 +496,7 @@ fn the_most_racks_open_quickly() {
 #[test]
 fn a_long_history_of_a_racked_track_is_checked_quickly() {
     let measure = |racked: usize| {
-        let mut file = without_history(&json_of(&fullest(racked)));
+        let mut file = without_history(&json_of(&fullest(racked, &[])));
         // 同じ場所へ動かす段。並びは変わらないが、段ごとに、その持ち主の表を見る。
         let step = json!([{ "type": "device_moved", "track": 1, "from": 2, "to": 2 }]);
         let entries: Vec<Value> = (1..=100_000)

@@ -1,0 +1,270 @@
+//! マクロのあるプロジェクトファイルの形 (#40)。何をしたあとでも同じものとして開くことは、`racks.rs` の性質テストが、マクロのあるラックで見る。
+
+#![cfg(test)]
+
+use std::path::Path;
+
+use aoto_core::{Command, HostRef, Macro, Project, Session};
+use aoto_file::format::{decode, encode};
+use aoto_file::validation::validate;
+use serde_json::{json, Value};
+
+fn fixture(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::read_to_string(dir.join(name)).expect("fixture")
+}
+
+/// 開くときの検査をすべて通るか。だめなら、その文。
+fn opens(file: &Value) -> Result<Session, String> {
+    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
+    validate(&session).map_err(|error| error.to_string())?;
+    Ok(session)
+}
+
+fn sample() -> Value {
+    serde_json::from_str(&fixture("v29-macros.aoto")).expect("json")
+}
+
+fn json_of(session: &Session) -> Value {
+    serde_json::from_str(&encode(session).expect("encode")).expect("json")
+}
+
+fn macros(project: &Project) -> Vec<&Macro> {
+    let racks = project.racks().flat_map(|(_, racks)| racks);
+    racks.flat_map(|rack| &rack.macros).collect()
+}
+
+/// 履歴のない、`file` の写し。
+fn without_history(file: &Value) -> Value {
+    let mut bare = file.clone();
+    for side in ["undo", "redo"] {
+        bare["payload"]["history"][side] = json!([]);
+    }
+    bare
+}
+
+/// 版 28 のファイルは、番号のほかは変わらず、マクロなしで開く。
+#[test]
+fn a_version_28_file_only_changes_its_number_and_has_no_macro() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).expect("fixtures") {
+        let name = entry.expect("entry").file_name();
+        let name = name.to_str().expect("a name").to_owned();
+        let Some(rest) = name.strip_prefix("v28-") else {
+            continue;
+        };
+        let old = fixture(&name);
+        let session = decode(&old).expect("28");
+        assert_eq!(macros(session.project()), Vec::<&Macro>::new());
+        let expected = old.replacen("\"version\":28", "\"version\":29", 1);
+        let saved = encode(&session).expect("save");
+        assert_eq!(saved.trim_end(), expected.trim_end(), "{name}");
+        let new = fixture(&format!("v29-{rest}"));
+        assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
+        seen += 1;
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+#[test]
+fn the_sample_holds_macros_in_the_project_and_on_both_sides_of_the_history() {
+    let file = sample();
+    let mut session = opens(&file).expect("open");
+    assert_eq!(macros(session.project()).len(), 6);
+    for side in ["undo", "redo"] {
+        let side = file["payload"]["history"][side].to_string();
+        assert!(side.contains("\"macros\""), "{side}");
+    }
+    // 端から端まで取り消してやり直しても、同じファイルになる。
+    while session.dispatch(&Command::Redo).is_ok() {}
+    let last = json_of(&session)["payload"]["project"].clone();
+    while session.dispatch(&Command::Undo).is_ok() {}
+    assert_eq!(macros(session.project()).len(), 0);
+    while session.dispatch(&Command::Redo).is_ok() {}
+    assert_eq!(json_of(&session)["payload"]["project"], last);
+}
+
+/// 版 28 (か、それより前) と名乗るファイルにマクロがあれば断る: トラックだけ、マスターだけ、Undo だけ、Redo だけ、消えたトラックの中だけのどれでも。
+#[test]
+fn an_older_file_with_a_macro_is_refused_wherever_the_macro_is() {
+    let refused = |mut file: Value, what: &str| {
+        assert!(file.to_string().contains("\"macros\""), "{what}");
+        opens(&file).unwrap_or_else(|error| panic!("{what}: {error}"));
+        file["version"] = json!(28);
+        let error = opens(&file).expect_err("版 28 にはない形");
+        assert!(error.contains("a rack has macros"), "{what}: {error}");
+        file["version"] = json!(27);
+        assert!(opens(&file).is_err(), "{what}");
+    };
+    let bare = without_history(&sample());
+    let drop_racks = |host: &mut Value| {
+        host.as_object_mut().expect("object").remove("racks");
+    };
+    let mut on_the_master = bare.clone();
+    drop_racks(&mut on_the_master["payload"]["project"]["tracks"][0]);
+    refused(on_the_master, "master");
+    let mut on_a_track = bare.clone();
+    drop_racks(&mut on_a_track["payload"]["project"]["master"]);
+    refused(on_a_track.clone(), "track");
+
+    let mut session = opens(&sample()).expect("open");
+    while session.dispatch(&Command::Undo).is_ok() {}
+    refused(json_of(&session), "redo");
+    let mut session = opens(&bare).expect("open");
+    for track in [HostRef::from(1), HostRef::Master] {
+        let rack = 1.into();
+        let command = Command::RackRemove { track, rack };
+        session.dispatch(&command).expect("remove");
+    }
+    assert_eq!(macros(session.project()).len(), 0);
+    refused(json_of(&session), "undo");
+    let mut session = opens(&on_a_track).expect("open");
+    let command = Command::TrackRemove { track: 1.into() };
+    session.dispatch(&command).expect("remove");
+    refused(json_of(&session), "a removed track");
+}
+
+/// `macros` という名前は、中身ではない。
+#[test]
+fn a_track_named_macros_does_not_make_an_older_file_newer() {
+    let old = fixture("v28-racks.aoto").replace("\"Keys\"", "\"macros\"");
+    let session = decode(&old).expect("28");
+    assert_eq!(session.project().tracks[0].name, "macros");
+}
+
+type Damage = fn(&mut Value);
+
+/// ラック 1 つの壊し方。
+const DAMAGES: [(&str, Damage); 19] = [
+    ("nine", |rack| {
+        let own = rack["macros"].as_array_mut().expect("macros");
+        for id in 900..906 {
+            own.push(json!({ "id": id, "name": "", "value": 0.0, "targets": [] }));
+        }
+    }),
+    ("nine targets", |rack| {
+        let own = rack["macros"][0]["targets"][0].clone();
+        rack["macros"][0]["targets"] = json!(vec![own; 9]);
+    }),
+    ("a long name", |rack| {
+        rack["macros"][0]["name"] = json!("x".repeat(256));
+    }),
+    ("below", |rack| rack["macros"][0]["value"] = json!(-0.01)),
+    ("above", |rack| rack["macros"][0]["value"] = json!(1.01)),
+    ("infinite", |rack| rack["macros"][0]["value"] = json!(1e300)),
+    ("no number", |rack| rack["macros"][0]["value"] = json!(null)),
+    ("elsewhere", |rack| {
+        rack["macros"][0]["targets"][0]["device"] = json!(2);
+    }),
+    ("nobody", |rack| {
+        rack["macros"][0]["targets"][0]["device"] = json!(9_999);
+    }),
+    ("not its parameter", |rack| {
+        rack["macros"][0]["targets"][0]["param"] = json!("eq_bell1_db");
+    }),
+    ("a choice", |rack| {
+        rack["macros"][1]["targets"][0]["param"] = json!("filter");
+    }),
+    ("out of range", |rack| {
+        rack["macros"][0]["targets"][0]["to"] = json!(20_001.0);
+    }),
+    ("the order", |rack| {
+        let own = rack["macros"][0]["targets"].as_array_mut();
+        own.expect("targets").reverse();
+    }),
+    ("two macros", |rack| {
+        rack["macros"][2]["targets"] = rack["macros"][1]["targets"].clone();
+    }),
+    ("the id of a chain", |rack| {
+        rack["macros"][0]["id"] = rack["chains"][0]["id"].clone();
+    }),
+    ("the same id", |rack| {
+        rack["macros"][0]["id"] = rack["macros"][1]["id"].clone();
+    }),
+    ("not given out yet", |rack| {
+        rack["macros"][0]["id"] = json!(99_999);
+    }),
+    ("an empty table", |rack| rack["macros"] = json!([])),
+    ("an unknown field", |rack| {
+        rack["macros"][0]["targets"][0]["curve"] = json!(1);
+    }),
+];
+
+/// 壊れた表は、いまの状態でも、履歴のどちらの側でも断る。
+#[test]
+fn a_damaged_macro_is_refused_in_the_project_and_in_the_history() {
+    let roomy = |mut file: Value| {
+        file["payload"]["next_id"] = json!(10_000);
+        file
+    };
+    let bare = roomy(without_history(&sample()));
+    opens(&bare).expect("the sample itself");
+    // ラックを消した段を取り消すと、Redo が表を覚えている。
+    let mut session = opens(&bare).expect("open");
+    let (track, rack) = (HostRef::from(1), 1.into());
+    let command = Command::RackRemove { track, rack };
+    session.dispatch(&command).expect("remove");
+    let undo = json_of(&session);
+    session.dispatch(&Command::Undo).expect("undo");
+    let redo = json_of(&session);
+    let table = |file: &mut Value, side: &str, damage: Damage| {
+        let changes = file["payload"]["history"][side][0]["changes"].as_array_mut();
+        let mut own = changes.expect("changes").iter_mut();
+        let own = own.find(|own| own["type"] == "racks").expect("racks");
+        damage(&mut own["before"][0]);
+    };
+    for (name, damage) in DAMAGES {
+        let mut broken = bare.clone();
+        damage(&mut broken["payload"]["project"]["tracks"][0]["racks"][0]);
+        assert!(opens(&broken).is_err(), "project: {name}");
+        let mut broken = redo.clone();
+        damage(&mut broken["payload"]["project"]["tracks"][0]["racks"][0]);
+        table(&mut broken, "redo", damage);
+        assert!(opens(&broken).is_err(), "redo: {name}");
+        let mut broken = undo.clone();
+        table(&mut broken, "undo", damage);
+        assert!(opens(&broken).is_err(), "undo: {name}");
+    }
+}
+
+/// マクロは、履歴を通って別のラックのものにならず、消えた ID は戻らない。
+#[test]
+fn the_id_of_a_macro_names_one_thing_through_the_history() {
+    let mut file = without_history(&sample());
+    file["payload"]["next_id"] = json!(10_000);
+    let project = &file["payload"]["project"]["tracks"][0];
+    let (host, table) = (project["id"].clone(), project["racks"].clone());
+    let step = |position: u64, before: &Value, after: &Value| {
+        json!({ "position": position, "changes": [{ "type": "racks", "track_id": host,
+            "before": before, "after": after }] })
+    };
+    let next = file["payload"]["history"]["next_position"].as_u64();
+    let next = next.expect("a number");
+    // Redo は、最後のものが先。
+    let with = |steps: Vec<Value>| {
+        let mut own = file.clone();
+        own["payload"]["history"]["next_position"] = json!(next + 9);
+        own["payload"]["history"]["redo"] = json!(steps);
+        opens(&own).map(drop)
+    };
+    let mut fewer = table.clone();
+    let gone = fewer[0]["macros"].as_array_mut().expect("macros").remove(2);
+    with(vec![step(next, &table, &fewer)]).expect("a macro goes");
+    let back = [step(next + 1, &fewer, &table), step(next, &table, &fewer)];
+    let error = with(back.to_vec()).expect_err("the same macro again");
+    assert!(error.contains("never used again"), "{error}");
+    let mut other = fewer.clone();
+    other[0]["id"] = json!(9_000);
+    for (at, own) in other[0]["chains"]
+        .as_array_mut()
+        .expect("chains")
+        .iter_mut()
+        .enumerate()
+    {
+        own["id"] = json!(9_001 + at);
+    }
+    other[0]["macros"] = json!([gone]);
+    let error = with(vec![step(next, &table, &other)]).expect_err("another rack");
+    assert!(error.contains("belonged to"), "{error}");
+}
