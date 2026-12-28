@@ -1,17 +1,15 @@
 import type { NoteDrag } from "../hooks/useNoteDrag";
 import { noteLeft, noteName, VELOCITY_HEIGHT, velocityBarHeight } from "../logic/rollMath";
-import type { Clip, Note } from "../types";
+import type { Clip } from "../types";
 
 interface Props {
   clip: Clip;
-  /** 描くノート。ドラッグ中のものは動かしている途中の姿。 */
-  shown: Note[];
   noteDrag: NoteDrag;
 }
 
 /** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグで強さを変える。 */
-export function VelocityLane({ clip, shown, noteDrag }: Props) {
-  const { drag, begin, handlers } = noteDrag;
+export function VelocityLane({ clip, noteDrag }: Props) {
+  const { drag, shown, begin, handlers } = noteDrag;
   return (
     <div className="roll-body">
       <div className="roll-keys dim" style={{ height: VELOCITY_HEIGHT }} aria-hidden="true">

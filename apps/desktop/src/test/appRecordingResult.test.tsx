@@ -70,3 +70,13 @@ test.each(RESULTS)(
     expect(result()).not.toBeNull();
   },
 );
+
+test("a result put away does not come back after another one was put away too", async () => {
+  await renderApp();
+  recordingBecomes({ take: takeResult() });
+  await press("録音の結果を片づける");
+  recordingBecomes({ take: takeResult({ take: "00000000000000d1.1" }) });
+  await press("録音の結果を片づける");
+  recordingBecomes({ take: takeResult() });
+  expect(result()).toBeNull();
+});

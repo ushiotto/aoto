@@ -224,5 +224,9 @@ export const asPlace = (share: number): number => share;
 /** ポインターを、掴んだところから横に `x` 動かしたときに、パラメータが動くぶん (つまみ 1 本ぶんを 1 とする)。`width` は枠の幅。 */
 export const handleReading = ({ pull }: WaveHandle, x: number, width: number): number[] => [pull(x / width)];
 
+/** ハンドルの左の位置: 枠の左右の余白 (src/styles.css の `--wave-gutter`) のあいだの、`share` のところ。 */
+export const gripLeft = (share: number): string =>
+  `calc(var(--wave-gutter) + (100% - 2 * var(--wave-gutter)) * ${Math.round(share * 1_000_000) / 1_000_000})`;
+
 /** 場所を CSS の百分率に。 */
 export const percent = (share: number): string => `${Math.round(share * 1_000_000) / 10_000}%`;

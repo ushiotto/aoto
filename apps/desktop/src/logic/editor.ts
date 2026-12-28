@@ -76,7 +76,7 @@ const reconsidered =
     if (first === undefined || settingIn(latest, base.project) !== null) return "nothing";
     const next = nextGesture(before, first, believedOf(view), pressed, withinOf(action));
     const key = next?.key === before?.key ? gestureKey(next, first) : undefined;
-    return sending(action, first, base, checkedRequest(latest, view, base, key));
+    return sending(action, first, base, checkedRequest(latest, isFromNow(action) ? base : view, base, key));
   };
 
 /** 自分の依頼への答えではない表示が、手にとって何か。自分の手 (合言葉 `key`) の線をアプリが書いたのなら、自分の操作。 */
