@@ -15,7 +15,7 @@ interface Props extends Omit<ComponentProps<typeof TrackPanel>, "host" | "audio"
 
 /** 画面の右の欄: 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。どちらか 1 つだけが出る。 */
 export function SidePanel({ session, host, closeBrowser, ...rest }: Props) {
-  if (session.browser) return <BrowserPanel session={session} close={closeBrowser} />;
+  if (session.browser) return <BrowserPanel session={session} view={rest.view} close={closeBrowser} />;
   if (host === undefined) return null;
   const { audio, assets, presets, face } = session;
   return (

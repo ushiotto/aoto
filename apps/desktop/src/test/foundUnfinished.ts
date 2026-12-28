@@ -1,0 +1,36 @@
+// 途中のもの (src/test/unfinishedCases.ts) のうち、見つけた音のもの。取り込みの結果の言葉は、頼んだ文書と音に付いている。
+import { act, fireEvent, screen } from "@testing-library/react";
+import { answering, external } from "./appHarness";
+import { settled } from "./chainHarness";
+import { FOUND_SONG, foundApp } from "./foundScene";
+import { button } from "./screenSteps";
+import { DRUMS, indexedShelf, openSounds, shelfBecomes, sound } from "./soundScene";
+import type { Unfinished } from "./unfinishedCases";
+
+export const FOUND_CASES: Unfinished[] = [
+  {
+    what: "the word on an import of a found sound",
+    owner: "hooks/useFoundImport.ts",
+    begin: async () => {
+      shelfBecomes(indexedShelf({ [DRUMS]: [sound("Kick.wav")] }));
+      answering(foundApp);
+      await openSounds();
+      fireEvent.click(screen.getByRole("option", { name: /Kick/u }));
+      await settled();
+      fireEvent.click(await button("取り込むだけ"));
+      await settled();
+      return () => {
+        // 離すものも、確かめるものもない。
+      };
+    },
+    trace: ".found-sound output",
+    from: FOUND_SONG,
+    gone: FOUND_SONG,
+    // ほかの文書を開いて、戻る。
+    outside: (there) => {
+      act(() => {
+        external({ document: `00000000000000${there ? "a1" : "b2"}.0` }, { op: "show" });
+      });
+    },
+  },
+];

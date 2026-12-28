@@ -39,15 +39,16 @@ export const isRead = (request: Request) =>
   request.op === "take_list" ||
   request.op === "preset_list" ||
   request.op === "sound_search" ||
+  request.op === "sound_outline" ||
   request.op === "sample_outline";
 
 export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
 /** 通し番号を 1 進めて、いまの状態を置き換える (何かを変えうる依頼が通った)。 */
-export function advance({ started, ...change }: Partial<View>): View {
+export function advance({ started, imported, ...change }: Partial<View>): View {
   app.current = { ...app.current, ...change, sequence: String(BigInt(app.current.sequence) + 1n) };
-  // 始めた仕事の名前は、その依頼への答えにだけ付く。
-  return started === undefined ? app.current : { ...app.current, started };
+  // 始めた仕事の名前と、取り込んだものは、その依頼への答えにだけ付く。
+  return { ...app.current, ...(started !== undefined && { started }), ...(imported && { imported }) };
 }
 
 /** 依頼 1 つへの答え。読むだけの依頼にはいまの状態を返し、ほかは `app.answering` が決めたとおりに答える。 */

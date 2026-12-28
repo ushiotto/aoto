@@ -35,7 +35,7 @@ test("the end of a hundred thousand rows is in reach of the keyboard, and is rea
     { matched: MANY, size: PAGE },
   );
   await page.getByRole("button", { name: "音を探す", exact: true }).click();
-  const list = page.getByRole("region", { name: "見つけた音", exact: true });
+  const list = page.getByRole("listbox", { name: "見つけた音", exact: true });
   const rows = list.locator(".sound-row");
   await expect(rows.first()).toBeVisible();
   expect(await list.evaluate(({ scrollHeight }) => scrollHeight)).toBe(MANY * ROW_HEIGHT);
@@ -69,8 +69,27 @@ test("folders that cannot be read, however many, leave room for the list", async
     }));
   });
   await page.getByRole("button", { name: "音を探す", exact: true }).click();
-  const list = page.getByRole("region", { name: "見つけた音", exact: true });
+  const list = page.getByRole("listbox", { name: "見つけた音", exact: true });
   await expect(list.locator(".sound-row").first()).toBeVisible();
+  expect((await list.boundingBox())?.height).toBeGreaterThan(3 * ROW_HEIGHT);
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});
+
+test("a chosen sound, its wave refused, leaves room for the list and stays in sight of the arrows", async ({
+  page,
+}) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "sounds", lenient: true });
+  await page.getByRole("button", { name: "音を探す", exact: true }).click();
+  const list = page.getByRole("listbox", { name: "見つけた音", exact: true });
+  await expect(list.locator(".sound-row").first()).toBeVisible();
+  // 探す欄の ↓ は、はじめの音へ移る。
+  await page.keyboard.press("ArrowDown");
+  await expect(list).toBeFocused();
+  for (let at = 0; at < 5; at += 1) await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".found-sound")).toBeVisible();
+  const chosen = list.locator("[aria-selected=true]");
+  await expect(chosen).toHaveAttribute("aria-posinset", "6");
+  await expect(chosen).toBeInViewport({ ratio: 0.95 });
   expect((await list.boundingBox())?.height).toBeGreaterThan(3 * ROW_HEIGHT);
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
 });

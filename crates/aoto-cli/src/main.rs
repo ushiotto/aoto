@@ -1723,6 +1723,9 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::NoSuchJob { .. }
             | aoto_ipc::Failure::Replaced { .. }
             | aoto_ipc::Failure::NotAnswering { .. }
+            | aoto_ipc::Failure::SoundGone { .. }
+            | aoto_ipc::Failure::SoundChanged { .. }
+            | aoto_ipc::Failure::SoundNotDownloaded { .. }
             | aoto_ipc::Failure::NotArmed { .. }
             | aoto_ipc::Failure::AlreadyRecording { .. }
             | aoto_ipc::Failure::NotRecording { .. }

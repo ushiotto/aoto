@@ -21,6 +21,13 @@ impl Reader for Reads {
     }
 }
 
+struct Works(Sender<Work>);
+impl Worker for Works {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
 /// 音が 2 つ見つかっていて、読むのを手で進めるアプリ。
 struct Bench {
     workspace: Workspace,
@@ -86,7 +93,7 @@ impl Bench {
         let mut ended = Vec::new();
         while self.now < until {
             self.now += TICK;
-            let told = self.app.tend_reads(self.now).into_iter();
+            let told = self.app.tend_lanes(self.now).into_iter();
             ended.extend(told.map(|(id, error)| (id, aoto_app::refusal(&error).kind)));
         }
         ended
@@ -130,7 +137,7 @@ fn an_outline_goes_beside_a_scan_and_outlives_the_document() {
     assert_eq!(report(&drawn).index, SoundIndex::Ready { sounds: 2 });
     assert_eq!(bench.app.document(), &document);
     assert_eq!(drawn.read, None);
-    assert!(bench.app.tend_reads(TICK).is_empty(), "2 度は知らせない");
+    assert!(bench.app.tend_lanes(TICK).is_empty(), "2 度は知らせない");
 
     let status = bench.status(read.id).expect("done");
     let job = status.read.clone().expect("the ended read");
@@ -258,7 +265,7 @@ fn quitting_ends_the_read_without_its_thread() {
         expected: ANY,
     };
     assert_eq!(run(&mut bench.app, &quit).read, None);
-    let told = bench.app.tend_reads(TICK);
+    let told = bench.app.tend_lanes(TICK);
     let (id, Error::Job(error)) = &told[1] else {
         panic!("{told:?}");
     };
@@ -291,6 +298,8 @@ fn a_sound_that_is_gone_is_refused_with_its_own_reason() {
         Error::File(FileError::Asset(AssetError::SoundGone { .. }))
     );
     assert!(gone, "{error}");
+    let refusal = aoto_app::refusal(&Error::Job(error));
+    assert_eq!(refusal.kind, FailureKind::SoundGone);
     bench.ask(&snare);
     let view = bench.app.execute(bench.handed().run()).expect("drawn");
     assert_eq!(frames(&view), 60);
@@ -324,12 +333,6 @@ fn a_read_that_cannot_be_started_is_not_waited_for() {
 /// 終わった仕事の答えを整えても、並んで進んでいる取り込みは、答えに残る。
 #[test]
 fn an_import_stays_in_the_answer_of_a_read_that_ended() {
-    struct Works(Sender<Work>);
-    impl Worker for Works {
-        fn start(&mut self, work: Work) -> Result<(), String> {
-            self.0.send(work).map_err(|error| error.to_string())
-        }
-    }
     let mut bench = Bench::new("both");
     let (sender, works) = channel();
     bench.app = bench.app.with_worker(Works(sender));
@@ -360,12 +363,34 @@ fn many_reads_do_not_push_out_the_result_of_another_job() {
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
     bench.app = bench.app.with_scanner(Scans(sender));
+    let (worker, works) = channel();
+    bench.app = bench.app.with_worker(Works(worker));
+    let import = Request::AssetImport {
+        path: bench.workspace.samples().join("Snare.wav"),
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    let import = run(&mut bench.app, &import).started.expect("a job");
+    let imported = works.try_recv().expect("the import").run();
+    bench.app.execute(imported).expect("imported");
     let scan = run(&mut bench.app, &SCAN).started.expect("a job");
     let scanned = scans.try_recv().expect("the scan").run();
     bench.app.execute(scanned).expect("scanned");
     let snare = bench.snare.clone();
+    // 読み終えたものも、代わられたものも。
+    for _ in 0..40 {
+        bench.ask(&snare);
+        let done = bench.handed().run();
+        bench.app.execute(done).expect("drawn");
+    }
+    for job in [scan, import] {
+        bench.status(job).expect("still known");
+    }
     let ids: Vec<_> = (0..40).map(|_| bench.ask(&snare)).collect();
-    bench.status(scan).expect("still known");
+    for job in [scan, import] {
+        bench.status(job).expect("still known");
+    }
     // 最後のものは、まだ読んでいる。その前の 16 個を覚えている。
     let kept = ids.iter().map(|id| bench.status(*id).map(drop));
     let kept: Vec<_> = kept.collect();

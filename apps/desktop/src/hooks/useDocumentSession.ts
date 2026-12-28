@@ -15,7 +15,7 @@ import {
   type SessionEvent,
   type Slot,
 } from "../logic/session";
-import type { View } from "../types";
+import type { JobId, View } from "../types";
 import { useEditor, useEdits, type Edits } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
@@ -40,8 +40,13 @@ export interface DocumentSession
    * プロジェクトの外の依頼 (音声の設定) を、ほかの依頼と同じ列で送り、結果を下の帯に出す。前提 (文書と revision) は
    * 付けない。仕事になったら (テイクの一覧)、終わりまで待つ。まだ何も表示していなければ、送らない。
    * `quiet` なら、通っても断られても、下の帯は前の操作のままにする (画面がひとりでに読むもの。読めなかった理由は、読んだ欄が出す)。
+   * 仕事になったら、その名前を `begun` に渡す。
    */
-  send: (build: (answered: View | null) => AsideRequest | null, quiet?: boolean) => Promise<Delivery>;
+  send: (
+    build: (answered: View | null) => AsideRequest | null,
+    quiet?: boolean,
+    begun?: (job: JobId) => void,
+  ) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
   notice: (event: AudioNotice | ListNotice | RecordingNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
@@ -148,9 +153,13 @@ export function useDocumentSession(): DocumentSession {
   const [picks] = useState(() => picking(emit));
 
   const send = useCallback(
-    async (build: (answered: View | null) => AsideRequest | null, quiet = false): Promise<Delivery> => {
+    async (
+      build: (answered: View | null) => AsideRequest | null,
+      quiet = false,
+      begun?: (job: JobId) => void,
+    ): Promise<Delivery> => {
       if (view === null) return { sent: false };
-      const delivery = await settled(await outbox.aside(build, quiet));
+      const delivery = await settled(await outbox.aside(build, quiet), begun);
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
       if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
       show(delivery, quiet);
