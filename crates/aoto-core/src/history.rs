@@ -59,7 +59,7 @@
 //! あってもなくても、あいだにほかの手やだれかの線の書き換えがはさまっていても、Undo 1 回で、値も線も触る前に戻る。はさまっていた
 //! ものは、自分の段のまま、その前に残る (値の書き換えと、ほかのつまみや線の書き換えは、どちらを先にしても同じ結果になる)。
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,7 @@ use crate::project::{
     check_clip, check_clip_length, check_devices, check_follows, check_note, check_note_count,
     check_tempo, check_track_count, Clip, ClipContent, Note, Project, SameBits, Scene, Track,
 };
+use crate::racks::{check_racks, Rack, RackChain};
 use crate::routing::{TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, put_song, ClipAt, Placement};
 use crate::transport::TransportSettings;
@@ -200,6 +201,14 @@ pub(crate) enum Change {
         device_id: DeviceId,
         before: Option<TrackId>,
         after: Option<TrackId>,
+    },
+    /// ラックの表 ([`crate::racks`]) の書き換え。持ち主の表を丸ごと、前とあとで持つ。
+    ///
+    /// デバイスの変更と並ぶ段では、途中で並びと表が食い違う。合っているかは、段の終わりに見る ([`Reshaped`])。
+    Racks {
+        track_id: Host<TrackId>,
+        before: Vec<Rack>,
+        after: Vec<Rack>,
     },
     /// 出力の先 (グループ。`None` ならマスター) の書き換え。
     Output {
@@ -766,6 +775,99 @@ fn device_by_id(
         .ok_or_else(|| broken(format!("{} has no device {device_id}", host.named())))
 }
 
+/// `host` のラックの表。
+fn racks_by_id(project: &mut Project, host: Host<TrackId>) -> Result<&mut Vec<Rack>, CommandError> {
+    Ok(match host {
+        Host::Master => &mut project.master.racks,
+        Host::Track(track_id) => &mut track_by_id(project, track_id)?.racks,
+    })
+}
+
+/// 1 つの段の中で、デバイスの並び・鍵・ラックの表のどれかが変わった持ち主 (`None` はマスター)。
+///
+/// 並びと表を別々に変える段は、途中で食い違うので、段の終わりに 1 度だけ見る。変わった持ち主だけを見る: 履歴には何万段もありうる。
+#[derive(Debug, Default)]
+struct Reshaped(BTreeSet<Option<TrackId>>);
+
+impl Reshaped {
+    /// `project` に当て終えた `change` で、変わった持ち主。トラックごと現れるときは、そこで見てある ([`insert_track`])。
+    fn note(&mut self, change: &Change, project: &Project) {
+        let host = match change {
+            Change::DeviceAdded { track, .. }
+            | Change::DeviceRemoved { track, .. }
+            | Change::DeviceMoved { track, .. } => match track.track() {
+                None => None,
+                Some(track) => {
+                    let found = track.checked_sub(1).and_then(|at| project.tracks.get(at));
+                    let Some(found) = found else { return };
+                    Some(found.id)
+                }
+            },
+            Change::Key { track_id, .. } | Change::Racks { track_id, .. } => track_id.track(),
+            _ => return,
+        };
+        self.0.insert(host);
+    }
+
+    /// 変わった持ち主の並びと表が、合っているか ([`check_racks`])。段の中で消えたトラックは、見ない。
+    fn check(&self, project: &Project) -> Result<(), CommandError> {
+        for host in &self.0 {
+            let (host, devices, racks) = match host {
+                None => (Host::Master, &project.master.devices, &project.master.racks),
+                Some(id) => match project.tracks.iter().find(|own| own.id == *id) {
+                    Some(own) => (Host::Track(*id), &own.devices, &own.racks),
+                    None => continue,
+                },
+            };
+            check_racks(devices, racks)
+                .map_err(|error| broken(format!("{}: {error}", host.named())))?;
+        }
+        Ok(())
+    }
+}
+
+/// まとめて実行した段の `changes` のうち、同じ持ち主のラックの表の書き換えを、最後のものの場所で 1 つにしたもの。
+///
+/// 表は丸ごと持つので、並べたままだと、段の大きさがコマンドの数だけ表で膨らむ。表と並びが合っているかは段の終わりにだけ見るので、途中の
+/// 表は要らない。はじめと同じ表に戻ったものは、残さない。
+pub(crate) fn one_table_per_host(changes: Vec<Change>) -> Vec<Change> {
+    let host_of = |change: &Change| match change {
+        Change::Racks { track_id, .. } => Some(track_id.track()),
+        _ => None,
+    };
+    let mut first: BTreeMap<Option<TrackId>, Vec<Rack>> = BTreeMap::new();
+    let mut last: BTreeMap<Option<TrackId>, usize> = BTreeMap::new();
+    for (at, change) in changes.iter().enumerate() {
+        if let Some(host) = host_of(change) {
+            last.insert(host, at);
+        }
+    }
+    let mut kept = Vec::with_capacity(changes.len());
+    for (at, change) in changes.into_iter().enumerate() {
+        let host = host_of(&change);
+        let Change::Racks {
+            track_id,
+            before,
+            after,
+        } = change
+        else {
+            kept.push(change);
+            continue;
+        };
+        let before = first.remove(&track_id.track()).unwrap_or(before);
+        if host.and_then(|host| last.get(&host)) != Some(&at) {
+            first.insert(track_id.track(), before);
+        } else if before != after {
+            kept.push(Change::Racks {
+                track_id,
+                before,
+                after,
+            });
+        }
+    }
+    kept
+}
+
 /// スロットを持つトラック。
 fn with_slots(project: &mut Project) -> impl Iterator<Item = &mut Track> {
     let tracks = project.tracks.iter_mut();
@@ -1086,6 +1188,25 @@ impl Change {
                         *key = *from;
                     }
                 })
+            }
+            (
+                Self::Racks {
+                    track_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let racks = racks_by_id(project, *track_id)?;
+                if racks != from {
+                    return Err(broken(format!(
+                        "the racks of {} are not the ones that were recorded",
+                        track_id.named()
+                    )));
+                }
+                racks.clone_from(to);
+                Ok(())
             }
             (
                 Self::StripValue {
@@ -1524,6 +1645,8 @@ impl Change {
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
+            // 表のどこが変わったかは、分けていない。続けて動かす値 (チェーンの音量) のコマンドを足すときに、分ける。
+            | Self::Racks { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
@@ -1913,6 +2036,7 @@ impl Change {
                 .flatten()
                 .map(|own| lfo_bytes(own))
                 .sum(),
+            Self::Racks { before, after, .. } => racks_bytes(before) + racks_bytes(after),
             Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
                 size_of::<Asset>() + value.source.name.len()
             }
@@ -1984,6 +2108,7 @@ impl Change {
             | Self::Param { .. }
             | Self::Sample { .. }
             | Self::Key { .. }
+            | Self::Racks { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::StripMonitor { .. }
@@ -2025,11 +2150,19 @@ fn lfo_bytes(lfo: &Lfo) -> usize {
     size_of::<Lfo>() + size_of_val(lfo.targets.as_slice())
 }
 
+fn racks_bytes(racks: &[Rack]) -> usize {
+    let chains = racks.iter().flat_map(|rack| &rack.chains);
+    let chains = chains
+        .map(|own| size_of::<RackChain>() + own.name.len() + size_of_val(own.devices.as_slice()));
+    size_of_val(racks) + chains.sum::<usize>()
+}
+
 fn track_bytes(track: &Track) -> usize {
     let clips: usize = track.clips.iter().flatten().map(clip_heap_bytes).sum();
     size_of::<Track>()
         + track.name.len()
         + track.devices.len() * size_of::<Device>()
+        + racks_bytes(&track.racks)
         + track.sends.len() * size_of::<TrackSend>()
         + track.lfos.iter().map(lfo_bytes).sum::<usize>()
         + track.clips.len() * size_of::<Option<Clip>>()
@@ -2037,11 +2170,11 @@ fn track_bytes(track: &Track) -> usize {
         + track.song.iter().map(placement_bytes).sum::<usize>()
 }
 
-/// `changes` を順に適用する (`Back` なら、逆順に逆向きで)。途中で失敗したら、適用したぶんを戻す。
+/// `changes` (1 つの段) を順に適用する (`Back` なら、逆順に逆向きで)。途中で失敗したら、適用したぶんを戻す。
 ///
 /// # Errors
 ///
-/// [`Change::apply`] が失敗したとき。その場合、`project` は変わらない。
+/// [`Change::apply`] が失敗したとき、当て終えた姿で、デバイスの並びとラックの表が合わないとき ([`Reshaped`])。その場合、`project` は変わらない。
 pub(crate) fn apply_all(
     changes: &[Change],
     project: &mut Project,
@@ -2056,15 +2189,24 @@ pub(crate) fn apply_all(
         Direction::Back => changes.iter().rev().collect(),
     };
     let mut places = Places::default();
-    for (done, change) in order.iter().enumerate() {
-        if let Err(error) = change.apply(project, &mut places, direction) {
-            for applied in order.iter().take(done).rev() {
-                applied.apply(project, &mut places, opposite)?;
-            }
-            return Err(error);
+    let mut reshaped = Reshaped::default();
+    let mut done = 0;
+    let mut applied = Ok(());
+    for change in &order {
+        applied = change.apply(project, &mut places, direction);
+        if applied.is_err() {
+            break;
+        }
+        reshaped.note(change, project);
+        done += 1;
+    }
+    let applied = applied.and_then(|()| reshaped.check(project));
+    if applied.is_err() {
+        for change in order.iter().take(done).rev() {
+            change.apply(project, &mut places, opposite)?;
         }
     }
-    Ok(())
+    applied
 }
 
 /// 履歴の 1 段。Undo 1 回で取り消される変更のまとまり (コマンド 1 つ、バッチ 1 つ、ジェスチャー 1 つ)。
@@ -2542,12 +2684,17 @@ impl History {
             }
             ids.begin_entry();
             let mut places = Places::default();
+            let mut reshaped = Reshaped::default();
             for change in &entry.changes {
                 change
                     .apply(&mut state, &mut places, Direction::Forward)
                     .map_err(|error| invalid(place)(error.to_string()))?;
+                reshaped.note(change, &state);
                 ids.follow(change, &state).map_err(invalid(place))?;
             }
+            reshaped
+                .check(&state)
+                .map_err(|error| invalid(place)(error.to_string()))?;
             for own in entry.changes.iter().flat_map(Change::placements) {
                 stems.extend(own.stem.map(|stem| (stem, place)));
             }
@@ -2577,7 +2724,7 @@ impl History {
             )));
         }
         let entries = self.undo.iter().chain(&self.redo);
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for position in std::iter::once(self.base).chain(entries.map(|entry| entry.position)) {
             if position.0 >= self.next_position {
                 return Err(whole(format!(
@@ -2612,6 +2759,8 @@ enum Kind {
     Placed,
     Note,
     Lfo,
+    Rack,
+    RackChain,
 }
 
 impl std::fmt::Display for Kind {
@@ -2626,6 +2775,8 @@ impl std::fmt::Display for Kind {
             Self::Placed => f.write_str("clip in the song"),
             Self::Note => f.write_str("note"),
             Self::Lfo => f.write_str("LFO"),
+            Self::Rack => f.write_str("rack"),
+            Self::RackChain => f.write_str("rack chain"),
         }
     }
 }
@@ -2662,10 +2813,20 @@ fn device_named(device: &Device, track: Option<u64>) -> Named {
     (Kind::Device(device.kind()), track)
 }
 
+fn rack_ids(racks: &[Rack], track: Option<u64>, out: &mut Vec<(u64, Named)>) {
+    for rack in racks {
+        out.push((rack.id.raw(), (Kind::Rack, track)));
+        let chains = rack.chains.iter();
+        let named = (Kind::RackChain, Some(rack.id.raw()));
+        out.extend(chains.map(|own| (own.id.raw(), named)));
+    }
+}
+
 fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     out.push((track.id.raw(), (Kind::Track(track.role), None)));
     let devices = track.devices.iter();
     out.extend(devices.map(|device| (device.id.raw(), device_named(device, Some(track.id.raw())))));
+    rack_ids(&track.racks, Some(track.id.raw()), out);
     let lfos = track.lfos.iter();
     out.extend(lfos.map(|lfo| (lfo.id.raw(), (Kind::Lfo, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
@@ -2694,6 +2855,7 @@ impl Ids {
         }
         let master = project.master.devices.iter();
         all.extend(master.map(|device| (device.id.raw(), device_named(device, None))));
+        rack_ids(&project.master.racks, None, &mut all);
         let mut ids = Self {
             next_id,
             known: BTreeMap::new(),
@@ -2718,7 +2880,7 @@ impl Ids {
             }
             if self.alive.contains_key(&id) {
                 return Err(format!(
-                    "id {id} is used more than once, but every track, device, scene, clip, note and asset needs its own id"
+                    "id {id} is used more than once, but every track, device, rack, scene, clip, note and asset needs its own id"
                 ));
             }
             if let Some(&(was_kind, was_parent)) = self.known.get(&id) {
@@ -2827,6 +2989,16 @@ impl Ids {
                     (None, Some(own)) => added.push(named(own)),
                     (Some(_), Some(_)) | (None, None) => {}
                 }
+            }
+            // 前の表のものがすべて消え、後の表のものがすべて現れる: 残ったものも、別のラックへ移っていないかを見る。
+            Change::Racks {
+                track_id,
+                before,
+                after,
+            } => {
+                let host = track_id.track().map(Raw::raw);
+                rack_ids(before, host, &mut removed);
+                rack_ids(after, host, &mut added);
             }
             Change::MappingAdded { value, .. } => {
                 added.push((value.id.raw(), (Kind::Mapping, None)));

@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::devices::Device;
 use crate::parameters::{Scaling, Smoothing, Unit};
 use crate::project::SameBits;
+use crate::racks::Rack;
 
 /// ストリップとマスターの、数の値の名前。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -312,6 +313,10 @@ pub struct Master {
     pub volume_db: f32,
     /// 音量のあとの、デバイスチェーン (音源はない)。何も挿していなければ、音量を通った音が、そのまま出る。
     pub devices: Vec<Device>,
+    /// チェーンの中のラック ([`crate::Rack`])。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
+    pub racks: Vec<Rack>,
 }
 
 impl Default for Master {
@@ -319,6 +324,7 @@ impl Default for Master {
         Self {
             volume_db: MixParam::VolumeDb.descriptor().default,
             devices: Vec::new(),
+            racks: Vec::new(),
         }
     }
 }
@@ -326,8 +332,12 @@ impl Default for Master {
 impl PartialEq for Master {
     /// 小数をビットまで見る (`SameBits`)。
     fn eq(&self, other: &Self) -> bool {
-        let Self { volume_db, devices } = self;
-        volume_db.same_bits(&other.volume_db) && *devices == other.devices
+        let Self {
+            volume_db,
+            devices,
+            racks,
+        } = self;
+        volume_db.same_bits(&other.volume_db) && *devices == other.devices && *racks == other.racks
     }
 }
 

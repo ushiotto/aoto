@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
+use aoto_core::strategies::RackSeed;
 use aoto_core::{
     AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError, Device,
     DeviceKind, DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, LfoError,
-    LfoRate, LfoShape, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project, Range,
-    Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
+    LfoRate, LfoShape, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project, RackError,
+    Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
@@ -513,6 +514,60 @@ fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
         Err(Error::Library(LibraryError::NoSuchPreset { .. }))
     ));
     assert_eq!(app.document(), &before);
+}
+
+/// ラックは、まだプリセットに入らない (#40)。黙って 1 列にはせず、断る。ラックの外なら、いつもどおり。
+#[test]
+fn a_rack_is_neither_saved_nor_replaced_by_a_preset() {
+    let work = Workspace::new("racks");
+    let mut session = Session::demo();
+    let insert = Command::DeviceInsert {
+        track: HostRef::Master,
+        position: 1,
+        kind: DeviceKind::Gain,
+    };
+    session.dispatch(&insert).expect("insert");
+    // トラック 1 の 2 と 3 番めと、マスターの 1 番め。
+    let tracks = session.project().tracks.len();
+    for seed in [RackSeed::of(0, 0, &[1, 1]), RackSeed::of(tracks, 0, &[1])] {
+        seed.place(&mut session).expect("rack");
+    }
+    let mut app = App::with_recovery(session, &work.dir.join("recovery"), |_| {})
+        .with_library(Ok(work.home()));
+    let app = &mut app;
+    let held = project(app);
+    run(app, &save("plain", 2, None));
+    for (host, racks) in [
+        (HostRef::from(1), &held.tracks[0].racks),
+        (HostRef::Master, &held.master.racks),
+    ] {
+        let whole = RackError::InChainPreset { rack: racks[0].id };
+        let before = app.document().clone();
+        let error = app.execute(&save("racked", host, None)).expect_err("save");
+        assert!(matches!(error, Error::Command(CommandError::Rack(why)) if why == whole));
+        assert_eq!(app.document(), &before);
+        if host != HostRef::Master {
+            let refused = Misfit::Refused(CommandError::Rack(whole));
+            assert_eq!(misfit(app, &load("plain", host)), refused);
+        }
+    }
+    let member = Misfit::Refused(CommandError::Rack(RackError::Replaced {
+        rack: held.tracks[0].racks[0].id,
+        device: held.tracks[0].devices[1].id,
+    }));
+    let replacing = load_at("factory:Wide Room", 1, None, Some(2));
+    assert_eq!(misfit(app, &replacing), member);
+    let into = misfit(app, &load_at("factory:Wide Room", 1, Some(3), None));
+    assert!(matches!(
+        into,
+        Misfit::Refused(CommandError::Rack(RackError::Inside { .. }))
+    ));
+
+    // 中のデバイス 1 つの保存、外への挿入、外のデバイスの置き換えは、できる。
+    run(app, &save("inside", 1, Some(2)));
+    run(app, &load("inside", 1));
+    run(app, &load_at("factory:Wide Room", 1, None, Some(4)));
+    assert_eq!(project(app).tracks[0].racks, held.tracks[0].racks);
 }
 
 /// 並べた答えが言う、`host` に当てられない理由。`replaces` は、置き換えるデバイスの部分。

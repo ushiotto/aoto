@@ -10,12 +10,14 @@ use aoto_core::{
     Filter, FollowDeed, FollowUnit, Host, Instrument, InvalidProject, LaunchQuantize, LfoRate,
     LfoShape, MixParam, ParamId, ParamValue, PointShape, Ref, SampleMode, SatShape, ScaleRoot,
     ScaleType, Scaling, Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK,
-    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RETURNS,
-    MAX_TRACKS,
+    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
+    MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
 use aoto_engine::voices::VOICES_PER_TRACK;
+
+use serde_json::{json, Value};
 
 use crate::sounds::Sound;
 
@@ -145,10 +147,113 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_note_devices", arpeggiated()?),
         ("demo_master_chain", mastered()?),
         ("demo_envelopes", enveloped()?),
+        ("demo_racks", racked()?),
         ("sampler_riff", sampled()?),
         ("audio_loops", looped()?),
         ("audio_warped", warped()?),
     ])
+}
+
+/// ラック 1 つ: 持ち主 (最後のトラックの次がマスター)、並びの何番めのデバイスから (0 始まり) か、チェーンごとのデバイスの数・音量・ミュート。
+type RackShape<'a> = (usize, usize, &'a [(usize, f32, bool)]);
+
+/// `session` のプロジェクトに `racks` を置いたもの。起動は残らないので、置いてから起動する。
+///
+/// ラックを作るコマンドは、まだない (#40) ので、プロジェクトファイルと同じ入口 (JSON) から入れて、同じ検査を通す。
+fn with_racks(session: &Session, racks: &[RackShape<'_>]) -> Result<Session, BuildError> {
+    let bad = |error: serde_json::Error| BuildError::Json(error.to_string());
+    let missing = || BuildError::Json("the project has no place for a rack".to_owned());
+    let mut file = serde_json::to_value(session).map_err(bad)?;
+    let next_id = file.get("next_id").and_then(Value::as_u64);
+    let next_id = Cell::new(next_id.ok_or_else(missing)?);
+    let take_id = || next_id.replace(next_id.get() + 1);
+    for (host, first, chains) in racks {
+        let track = format!("/project/tracks/{host}");
+        let place = if *host < session.project().tracks.len() {
+            &track
+        } else {
+            "/project/master"
+        };
+        let own = file.pointer_mut(place).and_then(Value::as_object_mut);
+        let own = own.ok_or_else(missing)?;
+        let devices = own.get("devices").and_then(Value::as_array);
+        let ids = devices.into_iter().flatten().skip(*first);
+        let mut ids = ids.filter_map(|device| device.get("id").cloned());
+        let id = take_id();
+        let chains: Vec<Value> = chains
+            .iter()
+            .map(|(count, gain_db, muted)| {
+                let devices: Vec<Value> = ids.by_ref().take(*count).collect();
+                json!({ "id": take_id(), "name": "", "gain_db": gain_db, "muted": muted, "devices": devices })
+            })
+            .collect();
+        let racks = own.entry("racks").or_insert_with(|| json!([]));
+        let racks = racks.as_array_mut().ok_or_else(missing)?;
+        racks.push(json!({ "id": id, "chains": chains }));
+    }
+    if let Some(next) = file.get_mut("next_id") {
+        *next = json!(next_id.get());
+    }
+    let racked: Session = serde_json::from_value(file).map_err(bad)?;
+    racked.project().validate().map_err(BuildError::Invalid)?;
+    Ok(racked)
+}
+
+/// 並列の道のあるデモのドロップ: 遅れの違う道 (サチュレーター・歪み・素通し) のラックのうしろに、もう 1 つのラック。マスターにも、
+/// リバーブと圧縮を混ぜるラックと、ミュートしたまま時刻だけを決めるリミッターの道、合流のうしろのリミッター。
+fn racked() -> Result<Session, BuildError> {
+    let mut commands = vec![
+        Command::tune(2, ParamId::DriveDb, 12.0),
+        Command::tune(2, ParamId::CrushBits, 5),
+        Command::tune(2, ParamId::Filter, Filter::Lowpass),
+        Command::tune(2, ParamId::CutoffHz, 1_200.0),
+        // はじめの並びの値を決めてから、挿す (`tune` は、はじめの並びの番号を使う)。
+        Command::DeviceInsert {
+            track: 2.into(),
+            position: 2,
+            kind: DeviceKind::Saturator,
+        },
+        Command::DeviceSetParam {
+            track: 2.into(),
+            device: 2.into(),
+            param: ParamId::SatDriveDb,
+            value: 18.0.into(),
+        },
+    ];
+    commands.extend(on_master(
+        [
+            DeviceKind::Reverb,
+            DeviceKind::Compressor,
+            DeviceKind::Limiter,
+        ],
+        &[
+            (1, ParamId::ReverbMix, 1.0),
+            (2, ParamId::CompThresholdDb, -30.0),
+            (3, ParamId::LimInputDb, 6.0),
+        ],
+    ));
+    commands.push(Command::DeviceInsert {
+        track: Host::Master,
+        position: 4,
+        kind: DeviceKind::Limiter,
+    });
+    let demo = session(Session::demo(), &commands)?;
+    let master = demo.project().tracks.len();
+    let racks: [RackShape<'_>; 3] = [
+        (
+            1,
+            1,
+            &[(1, -3.0, false), (1, -9.0, false), (0, -6.0, false)],
+        ),
+        (1, 3, &[(1, 0.0, false), (1, -4.0, false)]),
+        (
+            master,
+            0,
+            &[(1, -12.0, false), (1, 0.0, false), (1, 0.0, true)],
+        ),
+    ];
+    let racked = with_racks(&demo, &racks)?;
+    session(racked, &[Command::SceneLaunch { scene: 3.into() }])
 }
 
 /// `to` を `points` で動かすエンベロープ。
@@ -1127,6 +1232,29 @@ pub fn all_tracks_equalized_and_saturated() -> Result<Session, BuildError> {
         );
     }
     session(all_tracks_busy()?, &commands)
+}
+
+/// [`all_tracks_equalized_and_saturated`] の 6 つのエフェクトを、どのトラックでも上限の数のラックとチェーンに分けたもの。デバイスの仕事は
+/// 同じなので、差が並列の値段。はじめのラックは、道の遅れが違う (EQ とサチュレーター)。
+///
+/// # Errors
+///
+/// コマンドが断ったとき。
+pub fn all_tracks_racked() -> Result<Session, BuildError> {
+    const EMPTY: (usize, f32, bool) = (0, -20.0, false);
+    const ONE: (usize, f32, bool) = (1, -6.0, false);
+    let serial = all_tracks_equalized_and_saturated()?;
+    let each = (0..MAX_TRACKS).flat_map(|track| -> [RackShape<'_>; MAX_RACKS_PER_HOST] {
+        [
+            (track, 1, &[ONE, ONE, EMPTY, EMPTY]),
+            (track, 3, &[ONE, EMPTY, EMPTY, EMPTY]),
+            (track, 4, &[ONE, EMPTY, EMPTY, EMPTY]),
+            (track, 5, &[ONE, ONE, EMPTY, EMPTY]),
+        ]
+    });
+    let racks: Vec<_> = each.collect();
+    let racked = with_racks(&serial, &racks)?;
+    session(racked, &[Command::SceneLaunch { scene: 1.into() }])
 }
 
 /// 音の道の上限: 全部で [`MAX_TRACKS`] 本のストリップのうち、[`MAX_GROUP_DEPTH`] 段のグループと [`MAX_RETURNS`] 本のリターンを除いた

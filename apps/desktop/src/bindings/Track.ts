@@ -3,6 +3,7 @@ import type { Clip } from "./Clip";
 import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
 import type { Placement } from "./Placement";
+import type { Rack } from "./Rack";
 import type { Strip } from "./Strip";
 import type { TrackId } from "./TrackId";
 import type { TrackRole } from "./TrackRole";
@@ -25,6 +26,10 @@ sends: Array<TrackSend>,
  * デバイスチェーン。ノートを加工するもの、音源、音を加工するものの順に並び (音源のない役割には、最後の部分だけ)、並んでいる順に通る ([`crate::devices`])。
  */
 devices: Array<Device>, 
+/**
+ * チェーンの中のラック ([`crate::Rack`])。1 つもなければ、JSON には現れない。
+ */
+racks?: Array<Rack>, 
 /**
  * チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
  */

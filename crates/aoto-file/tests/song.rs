@@ -8,7 +8,7 @@ use aoto_core::{
     Automation, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, PointShape, Session,
     MAX_ENVELOPES_PER_CLIP, MAX_PLACEMENTS,
 };
-use aoto_file::format::{decode, encode};
+use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -361,16 +361,17 @@ fn a_version_26_file_only_changes_its_number_and_has_no_song() {
         let old = fixture(&format!("v26-{name}.aoto"));
         let session = decode(&old).expect("26");
         assert_eq!(session.project().placements(), 0);
-        let renumbered = old
-            .trim_end()
-            .replacen("\"version\":26", "\"version\":27", 1);
+        let numbered = |version: u64| {
+            let to = format!("\"version\":{version}");
+            old.trim_end().replacen("\"version\":26", &to, 1)
+        };
         assert_eq!(
             encode(&session).expect("save").trim_end(),
-            renumbered,
+            numbered(CURRENT_VERSION),
             "{name}"
         );
         let new = fixture(&format!("v27-{name}.aoto"));
-        assert_eq!(renumbered, new.trim_end(), "{name}");
+        assert_eq!(numbered(27), new.trim_end(), "{name}");
     }
 }
 
