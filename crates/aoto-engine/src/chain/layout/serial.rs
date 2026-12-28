@@ -8,8 +8,11 @@ use aoto_core::{DeviceSettings, ParamId, ParamValue};
 
 use super::super::tests::{both, id, noise, Rig};
 use super::super::{DevicePlan, Frame};
+use super::tests::{device, idle, RATE};
+use super::LayoutPlan;
 
-/// 並べ替えだけ、挿してから並べ替え、挿すのと並べ替えを一緒に、続けて 2 つ挿す。レートごとに 64 例ずつ。
+/// 並べ替えだけ、挿してから並べ替え、挿すのと並べ替えを一緒に、続けて 2 つ挿す、つなぎ終わらないうちに 4 回並べ替える
+/// (`main` が手放さない、いちばん多い回数)。レートごとに 64 例ずつ。
 fn sounds(mut each: impl FnMut(&[Frame])) {
     let kinds = [
         Gain, Gain, Drive, Filter, Limiter, Saturator, Compressor, Eq,
@@ -36,7 +39,7 @@ fn sounds(mut each: impl FnMut(&[Frame])) {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 32) as usize % count
         };
-        for style in 0..4 {
+        for style in 0..5 {
             for case in 0..64 {
                 let mut rig = Rig::new(rate);
                 let mut order = all.clone();
@@ -51,10 +54,17 @@ fn sounds(mut each: impl FnMut(&[Frame])) {
                     rig.settle(&own);
                     rig.process(&mut both(&noise(case + 20, 1 + roll(180))));
                 }
+                if style == 4 {
+                    for _ in 0..3 {
+                        own.swap(roll(2), 2 + roll(3));
+                        rig.settle(&own);
+                        rig.process(&mut both(&noise(case + 30, 1 + roll(70))));
+                    }
+                }
                 if style != 3 {
                     own.swap(0, 3);
                 }
-                if style >= 2 {
+                if style == 2 || style == 3 {
                     own.push(order[6]);
                 }
                 rig.settle(&own);
@@ -76,4 +86,37 @@ fn serial_changes_sound_as_they_did_before_lanes() {
         assert!((sum - before).abs() < 1e-6, "{sum} / {before}");
     });
     assert_eq!(before.next(), None);
+}
+
+/// 残っている穴。まだ聞こえていない並びに挿したばかりのリミッターが、もう前の音を収めているあいだは、その並びを置き換えられない
+/// ([`super::super::ceiling::is_holding`])。5 ms のうちに、リミッターを 6 回以上新しいものに替えて置き場を溢れさせると、いちばん古い
+/// 並びが切り落とされて飛ぶ。1 列では、並列ができる前からある (同じ試しで 0.142。いまは 0.108)。ラックのあるチェーンでは、それより
+/// 大きい (0.285)。
+#[test]
+fn only_many_new_limiters_at_once_cut_off_an_order() {
+    let [first, second] = [1, 2].map(|number| idle(number, Gain));
+    let gap = 16;
+    let worst = |layout: &LayoutPlan, changes: usize| {
+        let mut rig = Rig::new(RATE);
+        let mut heard = vec![[1.0; 2]; 2_000];
+        rig.arrange(layout.clone(), &[first, second]);
+        rig.process(&mut heard[..500]);
+        for (at, part) in heard[500..500 + changes * gap].chunks_mut(gap).enumerate() {
+            let last = device(10 + at as u64, Limiter, &[(ParamId::LimCeilingDb, -20.0)]);
+            let [one, two] = [[second, first], [first, second]][at % 2];
+            rig.arrange(layout.clone(), &[one, two, last]);
+            rig.process(part);
+        }
+        rig.process(&mut heard[500 + changes * gap..]);
+        let steps = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+        steps.fold(0.0, f64::max)
+    };
+    let racked = LayoutPlan::rack(0, &[(2, 1.0), (0, 0.0)]);
+    for (layout, most) in [(LayoutPlan::SERIAL, 0.12), (racked, 0.3)] {
+        let (fits, spills) = (worst(&layout, 5), worst(&layout, 10));
+        assert!(
+            fits < 0.02 && (0.05..most).contains(&spills),
+            "{fits} {spills}"
+        );
+    }
 }

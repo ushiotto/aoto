@@ -2184,10 +2184,16 @@ impl Chain {
         self.fade = old.fade;
     }
 
+    /// 前の並びの置き場が埋まっているか。そのあいだは、いまの並びはつなぎ始めない ([`Self::cross`])。
+    fn is_full(&self) -> bool {
+        self.layers.iter().filter(|layer| layer.sounds()).count() >= MAX_LAYERS
+    }
+
     /// いまの並びが、鳴っている音を決めているか。まだ待たれていて聞こえていないなら、並べ替えたときに飛ばしてよい。
     fn is_heard(&self) -> bool {
         let last = self.layers.iter().rfind(|layer| layer.sounds());
-        last.is_none_or(|last| last.wait == 0) || ceiling::is_holding(&self.slots)
+        let begun = last.is_none_or(|last| last.wait == 0 && !self.is_full());
+        begun || ceiling::is_holding(&self.slots)
     }
 
     /// `old` から、どちらでつなぐか。
@@ -2392,8 +2398,10 @@ impl Chain {
             // 天井をエンベロープが動かすかもしれないなら、どのフレームで動き出すかは、通してみるまで分からない。
             let moves = around.drive.is_some() || self.ceiling_moves();
             let piece = if moves { 1 } else { PIECE };
-            let sounding = self.layers.iter().filter(|layer| layer.sounds());
-            let left = sounding.map(Layer::left).min();
+            let full = self.is_full();
+            // 置き場が空くのを待っている、最後の並びは、ほかがつなぎ終えるまで、何も変わらない。
+            let sounding = self.layers.iter().rev().filter(|layer| layer.sounds());
+            let left = sounding.skip(full.into()).map(Layer::left).min();
             let left = left.and_then(|left| usize::try_from(left).ok());
             let rest = buf.get_mut(done..).unwrap_or_default();
             let run = left.unwrap_or(0).min(piece).min(rest.len());
@@ -2408,8 +2416,6 @@ impl Chain {
                 return done;
             };
             input.copy_from_slice(now);
-            let sounding = self.layers.iter().filter(|layer| layer.sounds());
-            let full = sounding.count() >= MAX_LAYERS;
             // いちばん古い並びから順に、次の並びへつないでいく。
             let mut before: Option<&mut Layer> = None;
             let mut governed = true;
@@ -2433,7 +2439,7 @@ impl Chain {
                 ceiling::hold(&mut self.slots, heard);
                 if full {
                     // 置き場が空くまで、つなぎ始めない。
-                    before.wait = before.wait.max(u32::try_from(run).unwrap_or(u32::MAX) + 1);
+                    before.wait = before.wait.max(u32::try_from(run).unwrap_or(u32::MAX));
                 }
                 before.blend(heard, now);
                 let own = (&*self.slots, self.layout.tail());
