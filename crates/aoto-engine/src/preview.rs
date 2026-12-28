@@ -42,6 +42,10 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::dsp::db_to_gain;
 use crate::to_sample;
 
+mod shift;
+
+pub use shift::Shift;
+
 /// 音の列の長さ (秒)。
 const HELD: u32 = 2;
 /// 鳴り始めに上げる長さ (1 秒の、これ分の 1)。打音の頭を削らないように、短い。

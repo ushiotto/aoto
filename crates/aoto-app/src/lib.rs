@@ -123,6 +123,7 @@ mod document;
 mod imports;
 mod jobs;
 mod lane;
+mod plays;
 mod presets;
 mod reads;
 mod recording;
@@ -147,6 +148,7 @@ use aoto_core::{
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
 use aoto_file::recovery::{Entry, Recovered};
+pub use aoto_file::sounds::Listener;
 use aoto_file::sounds::{SoundError, Token};
 use aoto_file::takes::{About, Hold, TakeError, Takes, TAKE_VERSION};
 use aoto_file::{
@@ -158,9 +160,10 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Imported,
     Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, OutlinePart,
-    Playhead, PlayheadChange, PresetDone, PresetReport, Protection, ProtectionChange,
-    QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
-    ResultOf, SampleOutline, SlotRef, SoundReport, SoundSeen, TakeList, View,
+    Playhead, PlayheadChange, PresetDone, PresetReport, PreviewChange, Protection,
+    ProtectionChange, QuarantinedAssets, RecordingChange, Reduction, Refusal, Request,
+    RequestClass, Response, ResultOf, SampleOutline, SlotRef, SoundReport, SoundSeen, TakeList,
+    View,
 };
 use aoto_recording::{Husk, Reel};
 
@@ -169,6 +172,7 @@ use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
+pub use plays::{Play, Pulse, Vigil};
 pub use presets::Misfit;
 use presets::{Act, Spot};
 pub use reads::{Read, ReadDone, Reader};
@@ -433,6 +437,10 @@ pub enum AudioAsk<'a> {
     Quiet,
     /// MIDI の入力のこと。答えの `midi` に、状態を入れる。
     Midi(MidiAsk<'a>),
+    /// 試し聞きを止める。いつでも通る。
+    Hush,
+    /// 試し聞きの設定を変える。
+    Preview(PreviewChange),
 }
 
 /// MIDI の依頼 ([`Request`] の `midi_*`) の中身。
@@ -474,6 +482,25 @@ pub trait Sound: Send {
         ask: AudioAsk<'_>,
         document: &Document,
     ) -> Result<AudioReport, AudioRefusal>;
+
+    /// 取り込んでいない音 `play` を、いまの文書のあいだ鳴らし始める (試し聞き)。前の音は止める。`over` なら、0 dBFS を超えても止めない。
+    /// **待たない**: 読むのは、別のスレッド。どうなったかは、答えの状態と、そのあとの状態に出る。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき。前の音は、鳴ったまま。
+    fn play(
+        &mut self,
+        play: Play,
+        over: bool,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        let _ = (play, over, document);
+        Err(AudioRefusal::needs_app())
+    }
+
+    /// 試し聞きが鳴っていれば、止める。待たない。
+    fn hush(&mut self) {}
 
     /// 音声スレッドが最後に書いた再生位置。音声の流れを持たなければ `None` (答えには、命じた位置が載る)。
     /// `document` は、いまの文書 (流れがないあいだは、次に流れを開いたらどこから続くかを、これで決める)。
@@ -821,8 +848,14 @@ impl App {
         let mut app = Self::new(session, publish);
         app.recovery = Recovery::open(recovery, Box::new(files.clone()));
         app.recovery_area = Some(recovery.to_owned());
-        app.files = Arc::new(files);
-        app
+        app.with_files(files)
+    }
+
+    /// ファイルの中身を、`files` を通して読み書きする (復旧用の記録は、作ったときのまま)。テストが、止まるディスクを渡すために使う。
+    #[must_use]
+    pub fn with_files(mut self, files: impl Files + Send + Sync + 'static) -> Self {
+        self.files = Arc::new(files);
+        self
     }
 
     fn opening(document: Document, unprotected: &str, sound: impl Sound + 'static) -> Self {
@@ -962,6 +995,7 @@ impl App {
         self.end_writing();
         self.flush();
         self.quitting = true;
+        self.sound.hush();
         self.stop_if_overtaken();
         self.follow_recording();
     }
@@ -1257,6 +1291,9 @@ impl App {
         if let Err(error) = done {
             self.give_back(held);
             return Err(error);
+        }
+        if commands.contains(&Command::TransportStop) {
+            self.sound.hush();
         }
         let mut entries = self.keep(held);
         entries.extend(edits.then_some(entry));
@@ -2554,6 +2591,17 @@ impl App {
                 };
                 ask(&mut *self.sound, listen, &self.document)?;
             }
+            Request::SoundPlay { path, seen, over } => {
+                if self.is_recording() {
+                    return Err(AudioRefusal::recording().into());
+                }
+                let play = Play::new(&self.files, path, seen.as_ref());
+                audio = Some(self.sound.play(play, *over, &self.document)?);
+            }
+            Request::SoundStop => ask(&mut *self.sound, AudioAsk::Hush, &self.document)?,
+            Request::SoundPlaySet { change } => {
+                ask(&mut *self.sound, AudioAsk::Preview(*change), &self.document)?;
+            }
             Request::Dispatch {
                 command,
                 expected,
@@ -3008,6 +3056,9 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
         | Request::MonitorListen { .. }
+        | Request::SoundPlay { .. }
+        | Request::SoundStop
+        | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
         | Request::TakeStatus { .. }

@@ -74,7 +74,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aoto_app::surface::Sight;
-use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Sound};
+use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Play, Sound};
 use aoto_core::{
     Bpm, DeviceId, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ,
     MIN_SAMPLE_RATE_HZ,
@@ -84,6 +84,7 @@ use aoto_engine::launch::Launches;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::monitor::Dial;
 use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
+use aoto_engine::preview::Booth;
 use aoto_engine::route::key_waits;
 use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
@@ -104,6 +105,7 @@ use crate::deck::Deck;
 use crate::live::Hub;
 use crate::midi;
 use crate::preferences::{Preferences, Settings};
+use crate::previews::Previews;
 
 /// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
 /// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
@@ -351,6 +353,9 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         | AudioRefusalReason::InputLost
         | AudioRefusalReason::Precondition
         | AudioRefusalReason::StaleListen
+        | AudioRefusalReason::Recording
+        | AudioRefusalReason::SoundNotAnswering
+        | AudioRefusalReason::BadLevel
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
 }
@@ -482,6 +487,8 @@ pub struct Controller {
     inputs: Inputs,
     /// 入力の音をスピーカーに出してよいか ([`crate::consent`])。
     consents: Consents,
+    /// 試し聞き。
+    previews: Previews,
     /// 最後に知らせた、聞いているかの状態。
     told_monitoring: Monitoring,
     /// 最後に送った計画の遅れ (フレーム)。
@@ -545,6 +552,7 @@ impl Controller {
             retired: Vec::new(),
             inputs: Inputs::default(),
             consents: Consents::default(),
+            previews: Previews::new(loaded.settings.preview),
             told_monitoring: Monitoring::default(),
             ahead: 0,
             close_wait: CLOSE_WAIT,
@@ -617,6 +625,43 @@ impl Controller {
                 .filter_map(|(raised, warning)| raised.then_some(warning))
                 .collect(),
             monitoring: self.monitoring(),
+            preview: self.previews.status(),
+        }
+    }
+
+    /// 試し聞きと、いま動いている流れの、声の口。
+    pub fn previews(&mut self) -> (&mut Previews, Option<&mut Booth>) {
+        let live = self.live.as_mut();
+        let booth = live.and_then(|live| live.wire.returned.booth());
+        (&mut self.previews, booth)
+    }
+
+    /// 取り込んでいない音を、`document` のあいだ鳴らし始める ([`Sound::play`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Previews::play`] と同じ。
+    pub fn play(
+        &mut self,
+        play: Play,
+        over: bool,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        let (previews, booth) = self.previews();
+        previews.play(booth, play, over, document.generation())?;
+        self.touch();
+        let report = self.request(AudioAsk::Status, document)?;
+        Ok(AudioReport {
+            audible: Some(true),
+            ..report
+        })
+    }
+
+    /// 試し聞きが鳴っていれば、止める。
+    pub fn hush(&mut self) {
+        let (previews, booth) = self.previews();
+        if previews.stop(booth) {
+            self.touch();
         }
     }
 
@@ -727,6 +772,10 @@ impl Controller {
     /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
     pub fn publish(&mut self, document: &Document) {
         self.tend_input(document);
+        let (previews, booth) = self.previews();
+        if previews.keep_to(booth, document.generation()) {
+            self.touch();
+        }
         if let Some(live) = &mut self.live {
             let session = document.session();
             let plan = self.planner.plan_with(
@@ -841,7 +890,7 @@ impl Controller {
                 .map_err(busy)?,
             None => None,
         };
-        Ok(Meters::of(
+        let meters = Meters::of(
             document.session().project(),
             |track| {
                 let level = reading.map(|reading| reading.track(track));
@@ -850,7 +899,11 @@ impl Controller {
             meter(reading.map_or_else(Level::default, Reading::master)),
             Self::reduction_of(document, rate, reading),
             input.map(meter),
-        ))
+        );
+        Ok(Meters {
+            preview: self.previews.meter(),
+            ..meters
+        })
     }
 
     /// 音声の依頼を実行する。
@@ -907,6 +960,18 @@ impl Controller {
                 self.consents.withdraw();
                 self.tend_input(document);
             }
+            AudioAsk::Hush => self.hush(),
+            AudioAsk::Preview(change) => {
+                let before = self.previews.settings();
+                let (previews, booth) = self.previews();
+                let changed = previews.set(booth, change)?;
+                if self.previews.settings() != before {
+                    self.unsave();
+                }
+                if changed {
+                    self.touch();
+                }
+            }
             AudioAsk::Restart => {
                 self.launched = true;
                 self.restart(document, AudioEventKind::Restarted);
@@ -914,6 +979,7 @@ impl Controller {
         }
         Ok(AudioReport {
             outcome,
+            audible: None,
             status: self.status(),
             devices,
             inputs,
@@ -956,7 +1022,9 @@ impl Controller {
             output_rate: rate,
             document: document.generation(),
         };
-        (self.inputs).start(&mut *self.backend, &mut self.consents, wish)
+        let reel = (self.inputs).start(&mut *self.backend, &mut self.consents, wish)?;
+        self.hush();
+        Ok(reel)
     }
 
     /// 録音を、次の境で終えるよう頼む。
@@ -1024,6 +1092,10 @@ impl Controller {
         let now = (self.clock)();
         self.settle();
         self.tend_input(document);
+        let (previews, booth) = self.previews();
+        if previews.tick(booth, Duration::from_millis(now)) {
+            self.touch();
+        }
         let Some(live) = &mut self.live else {
             if self.recovery.due.is_some_and(|due| now >= due) {
                 self.recovery.due = None;
@@ -1218,6 +1290,7 @@ impl Controller {
         self.unsaved = Some(Settings {
             audio: self.settings.clone(),
             midi: self.midi.clone(),
+            preview: self.previews.settings(),
         });
     }
 
@@ -1440,6 +1513,8 @@ impl Controller {
         let Some(Live { stream, wire, .. }) = self.live.take() else {
             return;
         };
+        // 声は、流れと一緒に止まる (下げきる時間はない)。次の流れでは、鳴らし直さない。
+        self.previews.stop(None);
         self.hub.detach();
         self.inputs.output_closed();
         wire.link.ask_to_stop();
@@ -1560,7 +1635,7 @@ impl Controller {
     }
 
     /// 流れのサンプルレート。流れがなければ、画面が遅れを計算するのと同じ 48 kHz。
-    fn rate(&self) -> SampleRate {
+    pub fn rate(&self) -> SampleRate {
         let live = self.live.as_ref();
         SampleRate::clamped(
             live.map_or(DEFAULT_SAMPLE_RATE, |live| live.resolved.config.sample_rate),
@@ -1636,6 +1711,25 @@ impl Sound for Port {
             midi: Some(status),
             ..report
         })
+    }
+
+    fn play(
+        &mut self,
+        play: Play,
+        over: bool,
+        document: &Document,
+    ) -> Result<AudioReport, AudioRefusal> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .play(play, over, document)
+    }
+
+    fn hush(&mut self) {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hush();
     }
 
     fn start_recording(&mut self, document: &Document) -> Result<Reel, AudioRefusal> {

@@ -2180,6 +2180,7 @@ proptest! {
                     let report = answered.unwrap_or_else(|_| AudioReport {
                         midi: None,
                         outcome: None,
+                        audible: None,
                         status: before.clone(),
                         devices: None,
                         inputs: None,
