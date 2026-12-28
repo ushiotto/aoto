@@ -176,6 +176,9 @@ pub enum ParamId {
     ChorusVoices,
     /// コーラスの左右の広がり (右の揺れを、左からどれだけずらすか。0 で左右が同じに揺れる)
     ChorusSpread,
+    /// コーラスが揺らさない低音の上の端 (Hz)。これより下は、混ぜる割合によらず、元の音のまま出る。オフ (0) なら、全部を揺らす。
+    /// リターンではオフにする (入れておくと、低音が、元のトラックのものと重なって 2 倍になる)
+    ChorusDryBelowHz,
     /// コーラスの、揺れた声の割合 (0 で元の音だけ、1 で揺れた声だけ: ビブラート。リターンでは 1)
     ChorusMix,
     /// コンプレッサーのしきい値 (dB)。鍵の大きさがこれを超えたぶんを下げる
@@ -1036,6 +1039,25 @@ const fn chorus_voices() -> Row {
     )
 }
 
+/// コーラスが揺らさない低音の上の端。既定の 150 Hz は、ベースの基音 (E1 の 41 Hz から) を元の音に残し、2 倍音から上を揺らす。
+const fn chorus_dry_below() -> Row {
+    let range = Range::Number {
+        min: 20.0,
+        max: 500.0,
+        off: Some(0.0),
+        integer: false,
+    };
+    (
+        DeviceKind::Chorus,
+        "Dry below",
+        Unit::Hz,
+        range,
+        ParamValue::Number(150.0),
+        Scaling::Logarithmic,
+        Smoothing::Ramp { ms: 20 },
+    )
+}
+
 const fn faded(row: Row) -> Row {
     (row.0, row.1, row.2, row.3, row.4, row.5, FADE)
 }
@@ -1160,6 +1182,7 @@ impl ParamId {
             Self::ChorusDepthMs => "chorus_depth_ms",
             Self::ChorusVoices => "chorus_voices",
             Self::ChorusSpread => "chorus_spread",
+            Self::ChorusDryBelowHz => "chorus_dry_below_hz",
             Self::ChorusMix => "chorus_mix",
             Self::CompThresholdDb => "comp_threshold_db",
             Self::CompRatio => "comp_ratio",
@@ -1289,6 +1312,7 @@ impl ParamId {
             )),
             Self::ChorusVoices => chorus_voices(),
             Self::ChorusSpread => swept(dial(CHORUS, "Spread", Unit::None, number(0.0, 1.0), 1.0)),
+            Self::ChorusDryBelowHz => chorus_dry_below(),
             Self::ChorusMix => dial(CHORUS, "Mix", Unit::None, number(0.0, 1.0), 0.5),
             Self::CompThresholdDb => dial(COMP, "Threshold", Unit::Db, number(-60.0, 0.0), -18.0),
             Self::CompRatio => {

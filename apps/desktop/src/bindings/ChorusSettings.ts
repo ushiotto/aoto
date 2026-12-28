@@ -3,4 +3,4 @@
 /**
  * コーラスの設定値。
  */
-export type ChorusSettings = { chorus_rate_hz: number, chorus_depth_ms: number, chorus_voices: number, chorus_spread: number, chorus_mix: number, };
+export type ChorusSettings = { chorus_rate_hz: number, chorus_depth_ms: number, chorus_voices: number, chorus_spread: number, chorus_dry_below_hz: number, chorus_mix: number, };

@@ -722,8 +722,8 @@ fn neutral_moves_change_nothing(base: &Session) {
     }
 }
 
-/// 止めて、余韻まで消えてから鳴らし直したコーラスは、1 度も鳴らしていないのと 1 ビットも違わない。余韻のあるうちに鳴らし直しても、
-/// 前の音がどれだけ続いていたかは、残っている音のほかには出ない。
+/// 止めて、余韻まで消えてから鳴らし直したコーラスは、1 度も鳴らしていないのと 1 ビットも違わない。前の音が残っているうちに
+/// (止めて 1 フレームでも) 鳴らし直しても、揺れは頭から始まり、前の音がどれだけ続いていたかは、残っている音のほかには出ない。
 #[test]
 fn a_chorus_sways_from_the_same_place_every_time_it_is_launched() {
     let base = edited(
@@ -748,12 +748,105 @@ fn a_chorus_sways_from_the_same_place_every_time_it_is_launched() {
     let again = edited(&stopped, &[Command::SceneLaunch { scene: 1.into() }]);
     let first = play(&[(&base, 20_000)]);
     for heard in [7_001usize, 10_000] {
-        for (rest, from) in [(30_000usize, 0usize), (400, 2_000)] {
+        // 発音の余韻 (240 フレーム) の途中で鳴らし直しても、チェーンの余韻だけになってからでも。
+        let soon = [1usize, 100, 239, 240, 241, 400].map(|rest| (rest, 2_000usize));
+        for (rest, from) in soon.into_iter().chain([(30_000, 0)]) {
             let steps = [(&base, heard), (&stopped, rest), (&again, 20_000)];
             let second = play(&steps).split_off((heard + rest) * 2);
-            assert_eq!(second[from * 2..], first[from * 2..], "{heard} {rest}");
+            let apart = second[from * 2..].iter().zip(&first[from * 2..]);
+            let most = apart.map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+            // 発音の余韻が通っていたフィルターには、丸めの違いだけが残る (-140 dB)。
+            let rounding = if rest < 240 { 1e-7 } else { 0.0 };
+            assert!(most <= rounding, "{heard} {rest}: {most}");
         }
     }
+}
+
+/// 鳴りっぱなしの音 1 つの曲 (45 番、8 拍)。
+fn drone() -> Session {
+    let note = Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 45,
+        start: 0.1,
+        length: 7.0,
+        velocity: 90,
+    };
+    edited(&plucks(), &[Command::TrackRemove { track: 2.into() }, note])
+}
+
+fn envelope(param: &str, points: &str) -> Command {
+    let points = points.split_whitespace();
+    Command::EnvelopeSet {
+        track: 1.into(),
+        scene: 1.into(),
+        target: format!("device_param/2/{param}").parse().expect("target"),
+        points: points.map(|x| x.parse().expect("point")).collect(),
+    }
+}
+
+/// 鳴っているトラックに挿したコーラスも、消してから取り消しで戻したものも、読むところまで音が溜まるまでは、元の音のまま:
+/// 途切れず、あとから飛び出さない。挿したときから値がエンベロープで動いていても同じ。
+#[test]
+fn a_chorus_put_into_a_sounding_track_waits_for_something_to_read() {
+    let filled = 22 * RATE as usize / 1_000;
+    for steps in [
+        &[][..],
+        &[envelope("chorus_depth_ms", "0:1:linear 4:6:linear")],
+    ] {
+        let dry = drone();
+        let mut on = edited(
+            &dry,
+            &[
+                insert(1, 2, DeviceKind::Chorus),
+                set(1, 2, ParamId::ChorusMix, 1.0),
+                set(1, 2, ParamId::ChorusDryBelowHz, 0.0),
+            ],
+        );
+        on = edited(&on, steps);
+        let off = edited(&on, &[remove(1, 2)]);
+        let back = edited(&off, &[Command::Undo]);
+        for (heard, from) in [
+            (play(&[(&dry, 9_000), (&on, 9_000)]), 9_000),
+            (play(&[(&on, 6_000), (&off, 3_000), (&back, 9_000)]), 9_000),
+        ] {
+            let plain = play(&[(&dry, 18_000)]);
+            assert_eq!(
+                heard[from * 2..][..filled * 2],
+                plain[from * 2..][..filled * 2]
+            );
+            assert_ne!(
+                heard[from * 2 + filled * 4..],
+                plain[from * 2 + filled * 4..]
+            );
+            let (moved, own) = (step(&heard[from * 2..]), step(&plain[from * 2..]));
+            assert!(moved < own * 1.5, "{moved} / {own}");
+        }
+    }
+}
+
+/// 声の数は、エンベロープで段に動かしても、つまみで動かしたのと同じ速さ (20 ms) で出入りする。値は整数のまま。
+#[test]
+fn a_voice_comes_in_as_slowly_by_an_envelope_as_by_hand() {
+    let base = edited(
+        &drone(),
+        &[
+            insert(1, 2, DeviceKind::Chorus),
+            set(1, 2, ParamId::ChorusMix, 1.0),
+            set(1, 2, ParamId::ChorusVoices, 1.0),
+        ],
+    );
+    // 0.5 拍 = 12,000 フレーム。
+    let from = 12_000;
+    let by_hand = edited(&base, &[set(1, 2, ParamId::ChorusVoices, 4.0)]);
+    let by_hand = play(&[(&base, from), (&by_hand, 6_000)]);
+    let driven = edited(&base, &[envelope("chorus_voices", "0:1:hold 0.5:4:hold")]);
+    let driven = play(&[(&driven, from + 6_000)]);
+    let apart = by_hand.iter().zip(&driven);
+    let apart = apart.map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+    assert!(apart < 1e-3, "{apart}");
+    let kept = play(&[(&base, from + 6_000)]);
+    assert_ne!(kept[from * 2 + 200..], driven[from * 2 + 200..]);
 }
 
 /// 長い履歴は、デバイスに 1 つだけ: 計画をいくつ作っても、生きているかぎり増えず、最後の計画と一緒に解放される。

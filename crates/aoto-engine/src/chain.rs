@@ -611,6 +611,20 @@ impl Unit {
         }
     }
 
+    /// まっさらにした状態の前は、無音だった。挿したばかりなら、聞いていない音が鳴っていたので、呼ばない。
+    fn follow_silence(&mut self) {
+        if let Self::Chorus(chorus) = self {
+            chorus.follow_silence();
+        }
+    }
+
+    /// 音が、このデバイスを通らずに過ぎていく (バイパスしきっている)。
+    fn miss(&mut self) {
+        if let Self::Chorus(chorus) = self {
+            chorus.shut();
+        }
+    }
+
     /// いまの値 `values` ([`DeviceKind::params`] の順) での計算を作る。持ち越す状態は変えない。
     fn tune(&mut self, plan: &DevicePlan, values: &[Smoothed], sample_rate: SampleRate) {
         let settings = &plan.settings;
@@ -941,6 +955,8 @@ impl Unit {
                     *x = dry + gate * (*x - dry);
                 }
             }
+        } else {
+            self.miss();
         }
     }
 
@@ -1211,6 +1227,7 @@ impl DeviceSlot {
     /// まっさらに戻す: 状態を消し、どの値も目標値にする。確保も解放もしない。
     fn restart(&mut self, rate: SampleRate) {
         self.unit.clear();
+        self.unit.follow_silence();
         self.presence.snap(if self.leaving { 0.0 } else { 1.0 });
         self.within = self.presence;
         self.wait = 0;
@@ -1312,6 +1329,7 @@ impl DeviceSlot {
         self.within = self.presence;
         // 前のデバイスを通ってきた音が、もう鳴っている。
         self.heard = heard;
+        self.unit.miss();
     }
 
     /// 鳴っているチェーンから抜いた。
@@ -2068,10 +2086,19 @@ impl Chain {
                     // 余韻の途中に挿してから、はじめて音が来る。
                     slot.heard = heard;
                 }
-                slot.unit.restart_clock();
             }
+            self.restart_clocks();
             // 上限で消えかけていた余韻に、飛びを作らずに戻す。
             self.fade.aim(1.0, BYPASS.frames(self.rate));
+        }
+    }
+
+    /// 止まっていたトラックが、鳴り始める: デバイスの時計を、頭から始める。発音の余韻がまだ通っていても、止めてからの長さによらず、
+    /// 同じところから始まる。
+    pub(crate) fn restart_clocks(&mut self) {
+        let before = self.layers.iter_mut().flat_map(|layer| &mut layer.slots);
+        for slot in before.chain(&mut self.slots) {
+            slot.unit.restart_clock();
         }
     }
 

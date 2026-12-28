@@ -414,6 +414,7 @@ settings! {
     ChorusDepthMs chorus_depth_ms: f32 Number,
     ChorusVoices chorus_voices: f32 Number,
     ChorusSpread chorus_spread: f32 Number,
+    ChorusDryBelowHz chorus_dry_below_hz: f32 Number,
     ChorusMix chorus_mix: f32 Number,
 }
 

@@ -257,6 +257,23 @@ fn refused_wherever_it_is<const N: usize>(
         "{error}"
     );
 
+    // マスターだけにある。
+    let device = file["payload"]["project"]["tracks"][0]["devices"]
+        .as_array()
+        .and_then(|devices| {
+            let mut new = devices.iter();
+            new.find(|device| kinds.iter().any(|kind| device["kind"] == *kind))
+        });
+    let mut file_with_master = json_of(before);
+    let mut devices = file_with_master["payload"]["project"]["tracks"][0]["devices"].clone();
+    devices[0] = device.expect("a new kind").clone();
+    file_with_master["payload"]["project"]["master"]["devices"] = json!([devices[0]]);
+    let error = decode(&file_with_master.to_string())
+        .expect_err("master")
+        .to_string();
+    // マスターのチェーンがまだない版では、項目そのものが断られる。
+    assert!(error.contains("/project/master/devices"), "{error}");
+
     // 前の版のファイルの履歴に、1 つずつ入れる。
     let mut holding = Vec::new();
     for side in ["undo", "redo"] {

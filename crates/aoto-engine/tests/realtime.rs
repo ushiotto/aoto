@@ -623,8 +623,24 @@ fn the_new_devices_cost_the_callback_no_allocation_and_no_free() {
 #[test]
 fn long_histories_cost_the_callback_no_allocation_and_no_free() {
     let mut s = Session::demo();
-    s.dispatch(&Command::SceneLaunch { scene: 3.into() })
-        .expect("launch");
+    // 鳴りっぱなしの音: 曲の休みに当たって黙ったのと、操作で音が消えたのを、取り違えない。
+    let length = s.project().tracks[0].clips[2]
+        .as_ref()
+        .expect("clip")
+        .length_beats;
+    for command in [
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 3.into(),
+            pitch: 40,
+            start: 0.0,
+            length,
+            velocity: 100,
+        },
+        Command::SceneLaunch { scene: 3.into() },
+    ] {
+        s.dispatch(&command).expect("launch");
+    }
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut planner = Planner::new(48_000);
@@ -693,7 +709,6 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
             Command::Undo,
             Command::Undo,
         ];
-        let mut heard = false;
         for command in cycle {
             s.dispatch(&command).expect("edit");
             let shared = planner
@@ -704,9 +719,8 @@ fn long_histories_cost_the_callback_no_allocation_and_no_free() {
                 callback(&mut receiver, &mut engine, &mut out);
                 callback(&mut receiver, &mut engine, &mut out);
             });
-            heard |= out.iter().any(|x| *x != 0.0);
         }
-        assert!(heard, "{round}: 音が出ているはず");
+        assert!(out.iter().any(|x| *x != 0.0), "{round}: 音が出ているはず");
         while s.project().tracks[0].devices.len() > 5 {
             s.dispatch(&Command::Undo).expect("undo");
         }

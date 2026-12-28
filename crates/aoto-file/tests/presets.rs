@@ -150,6 +150,7 @@ fn the_sample_with_a_chorus_still_opens() {
     assert_eq!(values(ParamId::ChorusDepthMs), Some(3.5));
     assert_eq!(values(ParamId::ChorusVoices), Some(4.0));
     assert_eq!(values(ParamId::ChorusSpread), Some(0.75));
+    assert_eq!(values(ParamId::ChorusDryBelowHz), Some(90.0));
     assert_eq!(values(ParamId::ChorusMix), Some(0.4));
     assert_eq!(
         encode(&Preset::Chain { devices, lfos }).trim_end(),

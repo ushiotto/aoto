@@ -400,8 +400,8 @@ fn mastered() -> Result<Session, BuildError> {
     session(Session::demo(), &commands)
 }
 
-/// デモのドロップの、ベースに揺れた声だけのビブラート、その次のトラックに 4 声の広いコーラス、リターンに速くて浅い、左右の同じ 3 声の
-/// コーラスを挿したもの。
+/// デモのドロップの、ベースに揺れた声だけのビブラート (低音は揺らさない)、その次のトラックに 4 声の広いコーラス、リターンに速くて浅い、
+/// 左右の同じ 3 声の、低音まで揺らすコーラスを挿したもの。
 fn swaying() -> Result<Session, BuildError> {
     let demo = Session::demo();
     let wide = demo.project().tracks.len() + 1;
@@ -411,10 +411,10 @@ fn swaying() -> Result<Session, BuildError> {
             name: "Wide".to_owned(),
         },
     ];
-    for (track, position, rate, depth, voices, spread, mix) in [
-        (2, 2, 5.0, 0.6, 1.0, 0.0, 1.0),
-        (3, 2, 0.35, 4.0, 4.0, 1.0, 0.5),
-        (wide, 1, 2.3, 1.2, 3.0, 0.0, 1.0),
+    for (track, position, rate, depth, voices, spread, dry_below, mix) in [
+        (2, 2, 5.0, 0.6, 1.0, 0.0, 90.0, 1.0),
+        (3, 2, 0.35, 4.0, 4.0, 1.0, 150.0, 0.5),
+        (wide, 1, 2.3, 1.2, 3.0, 0.0, 0.0, 1.0),
     ] {
         commands.push(Command::DeviceInsert {
             track: track.into(),
@@ -426,6 +426,7 @@ fn swaying() -> Result<Session, BuildError> {
             (ParamId::ChorusDepthMs, depth),
             (ParamId::ChorusVoices, voices),
             (ParamId::ChorusSpread, spread),
+            (ParamId::ChorusDryBelowHz, dry_below),
             (ParamId::ChorusMix, mix),
         ] {
             commands.push(Command::DeviceSetParam {

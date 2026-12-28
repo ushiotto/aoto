@@ -10,8 +10,10 @@ a device-set-param 1 2 chorus_rate_hz 0.35
 a device-set-param 1 2 chorus_depth_ms 3.5
 a device-set-param 1 2 chorus_voices 4
 a device-set-param 1 2 chorus_spread 0.75
+a device-set-param 1 2 chorus_dry_below_hz 90
 a device-set-param 1 2 chorus_mix 0.4
 a device-insert 3 1 chorus
+a device-set-param 3 1 chorus_dry_below_hz 0
 a device-set-param 3 1 chorus_mix 1
 a device-set-bypass 3 1 true
 a send-set 1 3 -- -6
