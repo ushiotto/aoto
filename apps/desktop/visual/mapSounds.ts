@@ -36,6 +36,21 @@ async function rowSurveyed(page: Page, list: Locator): Promise<Row[]> {
   return [{ ...control, gesture: "行をクリック", sends: sendsOf(await takeReceived(page)) }];
 }
 
+/** 一覧の行を、オーディオトラックの空のスロットまで運んで離す。送るのは、選んだことによるもの (波形) と、取り込み。 */
+async function rowCarried(page: Page, list: Locator): Promise<Row[]> {
+  const control = await describeControl(list);
+  await takeReceived(page);
+  await list.locator(ROW).hover();
+  await page.mouse.down();
+  await page.getByRole("button", { name: "<audio> シーン1 空", exact: true }).hover({ force: true });
+  await expect(page.locator(".clip.landing")).toHaveCount(1);
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  return [
+    { ...control, gesture: "行を、オーディオの空のスロットへドラッグ", sends: sendsOf(await takeReceived(page)) },
+  ];
+}
+
 /** 音を探す欄を開いて出る、`selector` の部品を 1 つずつ。`chosen` なら、はじめに、一覧のはじめの音を選ぶ。 */
 const survey = (
   id: string,
@@ -80,6 +95,7 @@ const keySurvey = (state: Script): Survey => ({
 export const soundSurveys = (state: Script): Survey[] => [
   survey("sounds", state, "map_sounds", `section[aria-label=音を探す] :is(${CONTROLS}):not(.sound-list)`),
   survey("sounds-row", state, "map_sounds", ".sound-list", { survey: rowSurveyed }),
+  survey("sounds-carry", state, "map_sounds_audio", ".sound-list", { survey: rowCarried }),
   survey("sounds-import", state, "map_sounds", "[data-operation=sound_import]", { chosen: true }),
   survey("sounds-hear", state, "map_sounds", ".found-hear button, .found-level button", { chosen: true }),
   survey("sounds-heard", state, "sounds_imported", "[data-operation=sound_stop]", { chosen: true, audio: "heard" }),

@@ -1,7 +1,7 @@
 import { useRevealed } from "../hooks/useRevealed";
 import type { Carrying } from "../hooks/useCarrying";
 import type { Action } from "../logic/action";
-import { landingName, pointerOf, type SlotMark } from "../logic/clipMoves";
+import { pointerOf, type SlotMark } from "../logic/clipMoves";
 import { clipTitle, emptyTitle, phaseOf, slotClasses } from "../logic/launch";
 import { mapSlot } from "../logic/mapTargets";
 import { clipClick, createClip, isRecordedInto, slotAttribute, type Slot, type SlotView } from "../logic/slots";
@@ -19,7 +19,7 @@ interface Props {
   moving: boolean;
   selected: boolean;
   carrying: Carrying;
-  /** 運んでいるクリップの元か、行き先か。どちらでもなければ null。 */
+  /** 運んでいるものの元か、行き先か。どちらでもなければ null。 */
   mark: SlotMark | null;
   /** 押した。`detail` は、続けて何度めのクリックか。 */
   pressed: (detail: number) => void;
@@ -90,7 +90,7 @@ export function SlotButton({
       {recording && <span aria-hidden="true">●</span>}
       {clip && <span aria-hidden="true">{phase === null ? "▶" : PHASES[phase].mark}</span>}
       {clip && <span className="fit">{clip.name}</span>}
-      {mark === "landing" && carry && <span className="fit">{landingName(carry)}</span>}
+      {mark === "landing" && <span className="fit">{carrying.label}</span>}
       {mark === "refused" && <span aria-hidden="true">×</span>}
       {clip?.launch.follow && <span aria-hidden="true">»</span>}
     </OpButton>

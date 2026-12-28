@@ -3,6 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, external } from "./appHarness";
 import { settled } from "./chainHarness";
 import { FOUND_SONG, foundApp, foundBut } from "./foundScene";
+import { carrySound } from "./foundCarry";
 import { choose, openHearing } from "./hearScene";
 import { button } from "./screenSteps";
 import { DRUMS, indexedShelf, openSounds, shelfBecomes, sound } from "./soundScene";
@@ -54,5 +55,20 @@ export const FOUND_CASES: Unfinished[] = [
     outside: (there) => {
       fireEvent.click(screen.getByRole("option", { name: there ? /Kick/u : /Snare/u }));
     },
+  },
+  {
+    what: "a found sound being carried",
+    owner: "hooks/useSlotDrag.ts",
+    begin: async () => {
+      await openHearing();
+      const drop = carrySound(/Kick/u, "Voice シーン1");
+      return () => {
+        drop();
+      };
+    },
+    trace: ".sound-row.carrying",
+    from: FOUND_SONG,
+    // 行き先のトラックが消えた。
+    gone: { ...FOUND_SONG, tracks: [] },
   },
 ];
