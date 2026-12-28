@@ -166,7 +166,7 @@ impl MixDescriptor {
 }
 
 /// トラックの切り替え (入 / 切)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Switch {
     Muted,

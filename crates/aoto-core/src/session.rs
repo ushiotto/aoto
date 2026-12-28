@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
+use crate::difference::Pending;
 use crate::envelope::DroppedEnvelope;
 use crate::history::{
-    apply_all, one_table_per_host, Change, Direction, Grouping, History, InvalidHistory, Position,
-    HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
+    apply_all, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
+    MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::mixer::MixCatalog;
@@ -13,9 +14,10 @@ use crate::overrides::{hand_of, Hand};
 use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
-use crate::song::{Window, MAX_PARTS};
+use crate::song::MAX_PARTS;
 #[cfg(feature = "proptest")]
 use crate::{
+    history::Change,
     ids::{Host, TrackId},
     racks::Rack,
 };
@@ -63,7 +65,13 @@ pub struct Session {
     /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
     #[serde(skip)]
     dropped: Vec<DroppedEnvelope>,
+    /// [`Session::unjoined_steps`]。保存しない。
+    #[serde(skip)]
+    unjoined: u64,
 }
+
+/// 実行の途中の段が、これより大きくなったら、途中でも前と後の違いにする (バイト)。
+const PENDING_BYTES: usize = 64 * 1024 * 1024;
 
 /// 最後の編集で手が触った値。いま起きたことの知らせで、セッションの中身ではないので、比べるときは見ない: 保存して開いたものは、
 /// 保存する前と同じ。
@@ -135,7 +143,16 @@ impl Session {
             runtime: Runtime::default(),
             dropped: Vec::new(),
             hands: LastHands::default(),
+            unjoined: 0,
         }
+    }
+
+    /// まとめて実行した段を、前と後の違いにできず、並べたまま残した回数 (このセッションを作るか開くかしてから)。
+    ///
+    /// いつも 0 のはず。0 でなければ、履歴は正しいまま大きくなっている: 違いの作り方 (`difference.rs`) の間違い。
+    #[must_use]
+    pub const fn unjoined_steps(&self) -> u64 {
+        self.unjoined
     }
 
     /// 最後の編集 (Undo を含む) で、手が触った、トラックの値 ([`crate::Override`] の始まりと同じ決まり)。触った順。
@@ -576,19 +593,14 @@ impl Session {
         let before = Before::of(&self.project, self.next_id.next());
         let parts = self.project.parts();
         let mut next_id = self.next_id;
-        let mut changes: Vec<Change> = Vec::new();
+        let mut pending = Pending::new(PENDING_BYTES);
         let mut dropped = Vec::new();
         let mut hands = Vec::new();
-        let mut song: Option<Window> = None;
         for (index, command) in commands.iter().enumerate() {
             dropped.extend(self.project.left_behind(command));
             let hand = hand_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
-                    let mut own = planned.iter();
-                    if commands.len() > 1 && own.any(|own| matches!(own, Change::Song { .. })) {
-                        song.get_or_insert_with(|| Window::open(&self.project, changes.len()));
-                    }
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
                 }),
                 Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
@@ -601,10 +613,10 @@ impl Session {
                         moved: moved(&own),
                         ..own
                     }));
-                    changes.extend(planned);
+                    pending.add(planned, &self.project);
                 }
                 Err(error) => {
-                    apply_all(&changes, &mut self.project, Direction::Back)?;
+                    apply_all(pending.changes(), &mut self.project, Direction::Back)?;
                     return Err(match commands {
                         [_] => error,
                         _ => CommandError::InBatch {
@@ -618,15 +630,11 @@ impl Session {
         // 中身の数は、まとまりの最後の姿で見る。前から超えている文書でも、増やさない編集は通す。
         let now = self.project.parts();
         if now > MAX_PARTS && now > parts {
-            apply_all(&changes, &mut self.project, Direction::Back)?;
+            apply_all(pending.changes(), &mut self.project, Direction::Back)?;
             return Err(CommandError::TooManyParts { found: now });
         }
-        if let Some(window) = song {
-            changes = window.close(changes, &self.project);
-        }
-        if commands.len() > 1 {
-            changes = one_table_per_host(changes);
-        }
+        let (changes, unjoined) = pending.close(&self.project, commands.len() > 1);
+        self.unjoined += unjoined;
         self.next_id = next_id;
         self.history
             .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
