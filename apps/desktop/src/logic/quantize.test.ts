@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { note } from "../test/fixtures";
-import type { QuantizeGrid } from "../types";
+import { QUANTIZE_GRIDS } from "../parameters";
 import { GRIDS, quantizeCommand, QUANTIZING, steppedPercent, type Quantizing } from "./quantize";
 
 const TARGET = { track: 10, clip: 50 };
@@ -34,23 +34,13 @@ test("nothing is sent when no note would move", () => {
   expect(sent({ ends: true }, { start: 0.25, length: 0.5 })).toBeNull();
 });
 
-test("every grid has its lines: one step on is on the grid, half a step is not", () => {
-  const steps: Readonly<Record<QuantizeGrid, number>> = {
-    "1/1": 4,
-    "1/2": 2,
-    "1/4": 1,
-    "1/8": 1 / 2,
-    "1/16": 1 / 4,
-    "1/32": 1 / 8,
-    "1/2t": 4 / 3,
-    "1/4t": 2 / 3,
-    "1/8t": 1 / 3,
-    "1/16t": 1 / 6,
-    "1/32t": 1 / 12,
-  };
-  expect([...GRIDS].toSorted()).toEqual(Object.keys(steps).toSorted());
-  expect(GRIDS.filter((grid) => sent({ grid }, { start: steps[grid] * 7 }) !== null)).toEqual([]);
-  expect(GRIDS.filter((grid) => sent({ grid }, { start: steps[grid] * 7.5 }) === null)).toEqual([]);
+test("every grid has its lines: a multiple of its step is on the grid, half a step further is not", () => {
+  expect(GRIDS).toEqual(QUANTIZE_GRIDS.map(({ grid }) => grid));
+  expect(QUANTIZE_GRIDS.filter(({ grid, beats }) => sent({ grid }, { start: beats * 7 }) !== null)).toEqual([]);
+  expect(QUANTIZE_GRIDS.filter(({ grid, beats }) => sent({ grid }, { start: beats * 7.5 }) === null)).toEqual([]);
+  // 3 連符は、1 拍に 3 つ。
+  expect(sent({ grid: "1/8t" }, { start: 2 / 3 })).toBeNull();
+  expect(sent({ grid: "1/8t" }, { start: 0.5 })).not.toBeNull();
 });
 
 test("the amount goes in tens and stops at 0 and 100", () => {

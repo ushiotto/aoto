@@ -1,4 +1,5 @@
 // ノートを格子にそろえる操作 (ピアノロールの Quant… の欄と ⌘U)。どこへ寄せるかはアプリが決める。ここは、することがあるかだけを見る。DOM に依存しない。
+import { QUANTIZE_GRIDS } from "../parameters";
 import type { Note, QuantizeGrid } from "../types";
 import type { ScreenCommand } from "./action";
 import { named, refs, type ClipTarget } from "./rollDrag";
@@ -19,33 +20,8 @@ export interface QuantizeHand {
 }
 export const QUANTIZING: Quantizing = { grid: "1/16", percent: 100, ends: false };
 
-/** 格子の間隔 (拍)。 */
-const STEPS: Readonly<Record<QuantizeGrid, number>> = {
-  "1/1": 4,
-  "1/2": 2,
-  "1/4": 1,
-  "1/8": 1 / 2,
-  "1/16": 1 / 4,
-  "1/32": 1 / 8,
-  "1/2t": 4 / 3,
-  "1/4t": 2 / 3,
-  "1/8t": 1 / 3,
-  "1/16t": 1 / 6,
-  "1/32t": 1 / 12,
-};
-export const GRIDS: readonly QuantizeGrid[] = [
-  "1/1",
-  "1/2",
-  "1/4",
-  "1/8",
-  "1/16",
-  "1/32",
-  "1/2t",
-  "1/4t",
-  "1/8t",
-  "1/16t",
-  "1/32t",
-];
+/** 選べる格子。並びと間隔は、アプリの表のまま。 */
+export const GRIDS: readonly QuantizeGrid[] = QUANTIZE_GRIDS.map(({ grid }) => grid);
 
 const PERCENT_STEP = 10;
 /** 寄せる量を、1 つ上げる・下げる。 */
@@ -65,7 +41,8 @@ export function quantizeCommand(
   notes: readonly Note[],
   { grid, percent, ends }: Quantizing,
 ): ScreenCommand | null {
-  const step = STEPS[grid];
+  // 表に無い格子 (無いはず) なら、乗っているとは言えないので、送る。
+  const step = QUANTIZE_GRIDS.find((one) => one.grid === grid)?.beats ?? Number.NaN;
   const stays = notes.every(({ start, length }) => isOn(start, step) && (!ends || isOn(start + length, step)));
   return percent === 0 || stays
     ? null

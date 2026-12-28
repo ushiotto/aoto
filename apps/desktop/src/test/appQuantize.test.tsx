@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { external } from "./appHarness";
 import { hold, settled } from "./chainHarness";
 import { clip, note, project, track } from "./fixtures";
-import { AT, ids, press, roll, tap } from "./noteCopyHarness";
+import { AT, chosen, ids, press, roll, tap } from "./noteCopyHarness";
 import { commandsSent, open, theNote } from "./noteHarness";
 
 vi.mock(import("../api"));
@@ -102,4 +102,22 @@ test("the button pressed before the answer to ⌘D quantises the copies, not the
   expect(commandsSent()).toHaveLength(2);
   expect(commandsSent()[1]).toMatchObject({ type: "notes_quantize" });
   expect(commandsSent()[1]).not.toMatchObject({ notes: ids(100) });
+});
+
+test("while a paste is awaited, the button takes the pasted notes, and ⌘U on a note that is not chosen takes that one", async () => {
+  await open([A, B]);
+  click("ノートをそろえる");
+  tap(theNote(0));
+  press("c");
+  const release = hold();
+  press("v");
+  click("そろえる");
+  press("u", theNote(1));
+  await release();
+  expect(commandsSent().map(({ type }) => type)).toEqual(["notes_add", "notes_quantize", "notes_quantize"]);
+  expect(chosen()).toEqual([false, false, true]);
+  const pasted = commandsSent()[1];
+  expect(pasted).not.toMatchObject({ notes: ids(100) });
+  expect(pasted).not.toMatchObject({ notes: ids(101) });
+  expect(commandsSent()[2]).toEqual(sent([101], {}));
 });
