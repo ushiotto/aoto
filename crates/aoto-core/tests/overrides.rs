@@ -118,6 +118,7 @@ fn caught_up(s: &Session) -> LaunchReport {
             origin: ClipOrigin::SONG_START,
             moved: None,
         }),
+        song: None,
         queued: None,
     });
     LaunchReport {

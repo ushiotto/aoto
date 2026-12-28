@@ -2800,6 +2800,7 @@ impl Project {
             // 編集ではないコマンド。Session が、ここへは渡さずに処理する (`Command::route`)。
             Command::TrackStop { .. }
             | Command::TrackStopNow { .. }
+            | Command::ArrangeReturn { .. }
             | Command::SceneLaunch { .. }
             | Command::ClipLaunch { .. }
             | Command::TransportStart

@@ -5,7 +5,7 @@
 
 use aoto_core::{
     BarBeatTick, Beats, ClipId, LaunchReport, Override, Project, Runtime, SlotPhase, SlotState,
-    TrackId,
+    TrackId, TrackSource,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,8 +42,13 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SlotState>>", optional))]
     pub slots: Vec<SlotState>,
+    /// 曲から離れているか、離れようとしているトラックの、音の出所。ここにないトラックは、曲の配置を鳴らしている (いまの拍に配置がなければ、
+    /// 鳴らない)。どのトラックも曲のままなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TrackSource>>", optional))]
+    pub sources: Vec<TrackSource>,
     /// 手で上書きした値。鳴っているクリップにエンベロープがあっても、いまは、つまみの値が鳴っている。`envelope-resume` か、
-    /// そのトラックの次の起動で終わる。なければ、項目ごと出ない。
+    /// そのトラックの次の起動か、`arrange-return` で終わる。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Override>>", optional))]
     pub overrides: Vec<Override>,
@@ -101,6 +106,7 @@ impl Playhead {
         at_ms: None,
         pending: false,
         slots: Vec::new(),
+        sources: Vec::new(),
         overrides: Vec::new(),
         writing: None,
     };
@@ -133,6 +139,7 @@ impl Playhead {
         let launches = heard.as_ref().map_or(&untouched, |heard| &heard.launches);
         Self {
             slots: runtime.slots(project, launches, position),
+            sources: runtime.sources(project, launches),
             overrides: runtime.overrides_as_of(launches),
             writing: None,
             beats: position.to_f64(),

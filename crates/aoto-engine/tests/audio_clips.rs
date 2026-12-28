@@ -1546,6 +1546,48 @@ fn auto_gives_way_to_a_clip_of_the_track_and_in_adds_to_it() {
     }
 }
 
+/// 曲を鳴らしているトラックでも同じ: 配置が鳴っているあいだは配置だけ、すき間では入力を聞く。
+#[test]
+fn auto_gives_way_to_a_placement_and_listens_in_the_gaps() {
+    let mut studio = with_clip(sound(SR, &[vec![0.25; SR as usize * 4]]), 8.0);
+    studio.run(&[
+        Command::TempoSet { bpm: 120.0 },
+        Command::TrackSetArm {
+            track: TRACK.into(),
+            armed: true,
+        },
+        Command::TrackSetMonitor {
+            track: TRACK.into(),
+            monitor: Monitor::Auto,
+        },
+    ]);
+    let scene = studio.session.project().tracks[TRACK - 1]
+        .clips
+        .iter()
+        .position(Option::is_some)
+        .expect("a clip")
+        + 1;
+    // 0.5〜1 秒と、1.5〜2 秒。
+    for start in [1.0, 3.0] {
+        studio.run(&[Command::ArrangeAdd {
+            track: TRACK.into(),
+            scene: scene.into(),
+            start: aoto_core::SongPosition::Beats(start),
+            length: Some(1.0),
+        }]);
+    }
+    studio.run(&[Command::TransportStart]);
+    let plan = studio.plan();
+    let mut engine = Engine::playing(SR, aoto_engine::Play::Song);
+    // 0.1 秒ごとの、終わりの大きさ。
+    let heard: Vec<f32> = (0..25).map(|_| level_heard(&mut engine, &plan)).collect();
+    for (at, level) in heard.iter().enumerate() {
+        let placed = [1, 3].contains(&(at / 5));
+        let wanted = if placed { 0.25 } else { 0.5 };
+        assert!((level - wanted).abs() < 1e-6, "{at}: {level}");
+    }
+}
+
 /// `auto` が替わるのは、クリップが鳴り出す・止まる境界のフレームちょうどで、ブロックの切り方によらない: 起動を待つあいだ、
 /// カウントインのあいだは聞こえ、ほかの録音待ちのトラックには響かない。録音のパンチはクリップを鳴らさないので、変わらない。
 #[test]

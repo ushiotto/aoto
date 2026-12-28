@@ -461,6 +461,7 @@ fn command_flags(command: &Command) -> Vec<String> {
         Command::ArrangeAdd { length, .. } => [flag("length", length.as_ref().map(s)), None],
         Command::ArrangeMove { to_track, .. } => [flag("to-track", to_track.as_ref().map(s)), None],
         Command::ArrangeDuplicate { at, .. } => [flag("at", at.as_ref().map(s)), None],
+        Command::ArrangeReturn { now, .. } => [now.then(|| "--now".to_owned()), None],
         Command::ArrangeScene { length, rests, .. } => [
             flag("length", length.as_ref().map(s)),
             rests.then(|| "--rests".to_owned()),
@@ -738,6 +739,7 @@ fn command_arguments(command: &Command) -> Vec<String> {
             beats,
         } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
         Command::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
+        Command::ArrangeReturn { track, .. } => ("arrange-return", track.iter().map(s).collect()),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
@@ -3051,6 +3053,14 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
         ok(Command::TrackStopNow { track }),
+        ok(Command::ArrangeReturn {
+            track: Some(track),
+            now: false,
+        }),
+        ok(Command::ArrangeReturn {
+            track: None,
+            now: true,
+        }),
         ok(Command::LaunchSetQuantize {
             quantize: LaunchQuantize::Quarter,
         }),

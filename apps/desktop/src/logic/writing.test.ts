@@ -14,7 +14,7 @@ test("why nothing was written is told with the name of the knob", () => {
     playhead: playhead({ writing: { ...ARMED, refused } }),
   });
   const told = refusing({ reason: "no_clip", track: id, target });
-  expect(refusalNote(told)).toBe("線に書いていません (Lead pan): このトラックでは、クリップが鳴っていません");
+  expect(refusalNote(told)).toBe("線に書いていません (Lead pan): このトラックでは、起動したクリップが鳴っていません");
   expect(writingTitle(told)).toBe(refusalNote(told));
   expect(refusalNote(view)).toBeNull();
   expect(refusalNote(refusing({ reason: "master", track: null, target: null }))).toMatch(
