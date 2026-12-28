@@ -468,15 +468,9 @@ impl TrackLanes {
         hands: impl Iterator<Item = &'a Override>,
         lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
     ) -> Self {
-        Self::among(track.clips.iter().flatten(), (track.id, hands), lanes)
-    }
-
-    /// [`of`](Self::of) と同じで、鳴りうるクリップが `clips` のもの。
-    pub(crate) fn among<'a, 'b>(
-        clips: impl Iterator<Item = &'b Clip>,
-        (track, hands): (TrackId, impl Iterator<Item = &'a Override>),
-        lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
-    ) -> Self {
+        // 曲の配置のものも: どちらを読むかは、鳴っているクリップの名前で決まる。
+        let clips = track.every_clip();
+        let track = track.id;
         let by_hand = hands.filter(|own| own.track == track);
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);

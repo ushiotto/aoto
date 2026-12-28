@@ -228,11 +228,53 @@ pub(crate) enum Fired {
     Placed,
 }
 
-/// トラック 1 つの、起動の状態。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Lane {
+/// トラックの音の出所。「止めた」と「曲に任せた」は、どちらも起動が鳴っていないが、別のもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// 曲 ([`crate::song`])。いまの拍に配置がなければ、鳴らない。
+    Song,
+    /// 起動したクリップ。
+    Session(Active),
+    /// 止めた。
+    Stopped,
+}
+
+impl Source {
     /// 鳴っている起動。
-    pub active: Option<Active>,
+    #[must_use]
+    pub const fn active(&self) -> Option<Active> {
+        match self {
+            Self::Session(active) => Some(*active),
+            Self::Song | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) const fn active_mut(&mut self) -> Option<&mut Active> {
+        match self {
+            Self::Session(active) => Some(active),
+            Self::Song | Self::Stopped => None,
+        }
+    }
+}
+
+/// 鳴らしているものに入ったのが、いつか。同じなら、入り直していない。起動の世代と、曲に入った回数は、別々に数えるので、同じ数でも
+/// 別のもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// 何も鳴らしていない。
+    Silent,
+    /// 起動の世代。
+    Launch(u64),
+    /// 曲の配置に入ったのが、何度めか。
+    Song(u64),
+    /// フォローアクションで移ったばかり: 世代は同じでも、入り直す。
+    Moved,
+}
+
+/// トラック 1 つの、起動の状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lane {
+    pub source: Source,
     /// 待っている依頼と、起きる拍。
     pub queued: Option<Mark>,
     /// 次のフォローアクションが起きるところ (クリップの頭から)。計画とほかの項目から決まるので、報告には入れない。
@@ -241,17 +283,27 @@ pub struct Lane {
     pub(crate) song: Spot,
 }
 
+/// 止まっていて、何も待っていない ([`crate::Engine::new`] のエンジンの、はじめの状態)。
+impl Default for Lane {
+    fn default() -> Self {
+        Self::at(Source::Stopped)
+    }
+}
+
 impl Lane {
-    pub(crate) const EMPTY: Self = Self {
-        active: None,
-        queued: None,
-        next: None,
-        song: Spot::NOWHERE,
-    };
+    /// 出所が `source` で、何も待っていない。
+    pub(crate) const fn at(source: Source) -> Self {
+        Self {
+            source,
+            queued: None,
+            next: None,
+            song: Spot::NOWHERE,
+        }
+    }
 
     /// 次のフォローアクションを、曲の拍 `position` から決める: もう済んだところより後ろで、いまの位置と同じか後ろの、最初の倍数。
     fn plan_ahead(&mut self, track: &TrackPlan, position: Beats) {
-        self.next = self.active.and_then(|active| {
+        self.next = self.source.active().and_then(|active| {
             let every = self.cell(track)?.1.follow?.every.ticks();
             let elapsed = active.origin.elapsed(position).ticks();
             let from = active.done.ticks().saturating_add(1).max(elapsed);
@@ -263,7 +315,7 @@ impl Lane {
 
     /// 曲が、止まっているあいだに前へ戻った。済んだところも、いまの位置まで戻す (戻ったぶんを、もう 1 度通る)。
     fn moved_back(&mut self, track: &TrackPlan, position: Beats) {
-        if let Some(active) = &mut self.active {
+        if let Some(active) = self.source.active_mut() {
             active.done = active.done.min(active.origin.elapsed(position));
         }
         self.plan_ahead(track, position);
@@ -277,7 +329,7 @@ impl Lane {
 
     /// 決めた長さだけ鳴ったので、フォローアクションをする。`position` は、このフレームの頭の拍。
     fn step(&mut self, track: &TrackPlan, seed: u32, position: Beats) -> Fired {
-        let (Some(active), Some(next)) = (self.active, self.next) else {
+        let (Some(active), Some(next)) = (self.source.active(), self.next) else {
             return Fired::Nothing;
         };
         self.next = None;
@@ -293,7 +345,7 @@ impl Lane {
         let step = active.step.saturating_add(1);
         let fired = match to {
             Followed::Stay => {
-                self.active = Some(Active {
+                self.source = Source::Session(Active {
                     step,
                     done: next,
                     ..active
@@ -301,17 +353,18 @@ impl Lane {
                 Fired::Stayed
             }
             Followed::Stop => {
-                self.active = None;
+                self.source = Source::Stopped;
                 Fired::Moved
             }
             Followed::Start(place) => {
-                self.active = track.cells.get(place).map(|cell| Active {
+                let to = track.cells.get(place).map(|cell| Active {
                     launch: active.launch,
                     origin: ClipOrigin::from_ticks(active.origin.after(next)),
                     moved: Some(cell.clip.id()),
                     step,
                     done: Beats::ZERO,
                 });
+                self.source = to.map_or(Source::Stopped, Source::Session);
                 Fired::Moved
             }
         };
@@ -324,7 +377,7 @@ impl Lane {
         if let Some(own) = self.placed(track) {
             return Some((&own.clip, own.origin));
         }
-        let active = self.active?;
+        let active = self.source.active()?;
         let clip = match active.moved {
             Some(clip) => &track.cells.find(clip)?.clip,
             None => match &track.find(active.launch)?.deed {
@@ -337,14 +390,26 @@ impl Lane {
 
     /// 鳴らしている配置。
     pub(crate) fn placed<'a>(&self, track: &'a TrackPlan) -> Option<&'a Placed> {
-        self.song.of(&track.song)
+        match self.source {
+            Source::Song => self.song.of(&track.song),
+            Source::Session(_) | Source::Stopped => None,
+        }
     }
 
-    /// 鳴らしているものに入ったのが、いつか。入り直すたびに違う数で、鳴らしていなければ 0。
-    pub(crate) const fn entry(&self) -> u64 {
-        match &self.active {
-            Some(active) => active.launch,
-            None => self.song.entry(),
+    /// 鳴らしているものに入ったのが、いつか。
+    pub(crate) const fn entry(&self) -> Entry {
+        match &self.source {
+            Source::Song => self.song.entry(),
+            Source::Session(active) => Entry::Launch(active.launch),
+            Source::Stopped => Entry::Silent,
+        }
+    }
+
+    /// 曲のどこにいるかを、次のフレームの頭の拍が `before` のフレームに合わせる。曲を鳴らしていなければ、どこにもいない。
+    pub(crate) fn find_place(&mut self, track: &TrackPlan, before: Beats) {
+        match self.source {
+            Source::Song => self.song.go(&track.song, before),
+            Source::Session(_) | Source::Stopped => self.song.leave(),
         }
     }
 
@@ -356,8 +421,8 @@ impl Lane {
             return;
         };
         if let Some(active) = self
-            .active
-            .as_mut()
+            .source
+            .active_mut()
             .filter(|active| active.origin >= ClipOrigin::at(next))
         {
             let ahead = u64::try_from(active.origin.after(Beats::ZERO)).unwrap_or(0);
@@ -371,7 +436,7 @@ impl Lane {
 
     /// 曲がループの長さ `by` だけ戻った。
     pub(crate) fn wrap(&mut self, by: Beats) {
-        if let Some(active) = &mut self.active {
+        if let Some(active) = self.source.active_mut() {
             active.origin = active.origin.moved_back(by);
         }
     }
@@ -384,7 +449,7 @@ impl Lane {
         to: Beats,
         signature: TimeSignature,
     ) {
-        if let Some(active) = &mut self.active {
+        if let Some(active) = self.source.active_mut() {
             if active.origin == ClipOrigin::at(from) {
                 active.origin = ClipOrigin::at(to);
             }
@@ -408,16 +473,23 @@ impl Lane {
             let found = track.find(launch);
             found.is_some_and(|entry| !matches!(entry.deed, Deed::Cancelled | Deed::Cut))
         };
-        self.active = self.active.filter(|active| match active.moved {
-            Some(clip) => {
-                let held = track.find(active.launch).is_some();
-                held && track
-                    .cells
-                    .find(clip)
-                    .is_some_and(|cell| cell.returned <= applied)
-            }
-            None => stands(active.launch),
-        });
+        let ended = self
+            .source
+            .active()
+            .is_some_and(|active| match active.moved {
+                Some(clip) => {
+                    let held = track.find(active.launch).is_some();
+                    !held
+                        || track
+                            .cells
+                            .find(clip)
+                            .is_none_or(|cell| cell.returned > applied)
+                }
+                None => !stands(active.launch),
+            });
+        if ended {
+            self.source = Source::Stopped;
+        }
         self.queued = self.queued.filter(|queued| stands(queued.launch));
     }
 
@@ -425,13 +497,16 @@ impl Lane {
     fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats) {
         self.queued = None;
         let origin = ClipOrigin::at(beat);
-        self.active = matches!(entry.deed, Deed::Start(_)).then_some(Active {
-            launch: entry.launch,
-            origin,
-            moved: None,
-            step: 0,
-            done: origin.elapsed(position),
-        });
+        self.source = match entry.deed {
+            Deed::Start(_) => Source::Session(Active {
+                launch: entry.launch,
+                origin,
+                moved: None,
+                step: 0,
+                done: origin.elapsed(position),
+            }),
+            Deed::Stop | Deed::Withdraw(_) | Deed::Cancelled | Deed::Cut => Source::Stopped,
+        };
     }
 
     /// 起動 `launch` の取り下げ `entry` を当てる。まだ待っていれば、待つのをやめるだけ。もう鳴っていれば、止まるのを待つ
@@ -439,7 +514,11 @@ impl Lane {
     fn withdraw(&mut self, entry: &PlannedLaunch, launch: u64, position: Beats, late: bool) {
         if self.queued.is_some_and(|queued| queued.launch == launch) {
             self.queued = None;
-        } else if self.active.is_some_and(|active| active.launch == launch) {
+        } else if self
+            .source
+            .active()
+            .is_some_and(|active| active.launch == launch)
+        {
             if entry.quantize == LaunchQuantize::None || late {
                 self.fire(entry, position, position);
             } else {
@@ -455,7 +534,7 @@ impl Lane {
     /// トラックが 1 度なくなっていたら真: それまでの音は、余韻も捨てる。
     pub(crate) fn adopt(&mut self, track: &TrackPlan, applied: u64, now: &Now<'_>) -> bool {
         if now.sought {
-            if let Some(active) = &mut self.active {
+            if let Some(active) = self.source.active_mut() {
                 active.origin = ClipOrigin::SONG_START;
                 active.done = active.origin.elapsed(now.position);
             }
@@ -475,6 +554,10 @@ impl Lane {
                     now.launch_beat
                 };
                 self.fire(entry, origin, now.position);
+                if matches!(entry.deed, Deed::Cut) {
+                    // 別のトラックとして、はじめから。
+                    self.source = now.home;
+                }
             } else if let (Some(beat), Deed::Start(_) | Deed::Stop) = (late, &entry.deed) {
                 self.fire(entry, beat, now.position);
             } else {
@@ -503,10 +586,6 @@ impl Lane {
         (position, before): (Beats, Beats),
         wrapped: Option<Beats>,
     ) -> Fired {
-        if self.song.next().is_some_and(|next| next < before) {
-            self.song.go(&track.song, before);
-            return Fired::Placed;
-        }
         let queued = self.queued.and_then(|queued| {
             let beat = wrapped.or((queued.beat < before).then_some(queued.beat))?;
             Some((queued.launch, beat))
@@ -517,7 +596,12 @@ impl Lane {
                 None => self.queued = None,
             }
             self.plan_ahead(track, position);
+            self.find_place(track, before);
             return Fired::Request;
+        }
+        if self.song.next().is_some_and(|next| next < before) {
+            self.find_place(track, before);
+            return Fired::Placed;
         }
         match self.next_beat() {
             Some(beat) if beat < ClipOrigin::at(before).ticks() => self.step(track, seed, position),
@@ -527,7 +611,7 @@ impl Lane {
 
     /// 次のフォローアクションが起きる、曲の上の tick (ループを折り返したフレームでは、曲の頭より前にもなる)。
     fn next_beat(&self) -> Option<i64> {
-        Some(self.active?.origin.after(self.next?))
+        Some(self.source.active()?.origin.after(self.next?))
     }
 
     /// 待っている依頼か、次のフォローアクションが起きるフレーム (早いほう)。
@@ -552,6 +636,8 @@ pub(crate) struct Now<'a> {
     pub(crate) seeks: u64,
     /// この計画で、頭出しをしたか。
     pub(crate) sought: bool,
+    /// まだ何も頼まれていないトラックの出所。
+    pub(crate) home: Source,
     /// 曲が動いていて、出力の時刻が分かっていれば、いつ、どこが聞こえていたか。
     pub(crate) hearing: Option<Hearing<'a>>,
 }
@@ -582,7 +668,7 @@ pub struct TrackLane {
 pub struct Launches {
     /// 当てた依頼の世代の、いちばん大きいもの。
     pub applied: u64,
-    /// 鳴っているか、待っているトラック (並びに決まりはない)。
+    /// まだ何も頼まれていないものとは違うトラック (並びに決まりはない)。
     pub lanes: [Option<TrackLane>; MAX_TRACKS],
 }
 
@@ -595,29 +681,30 @@ impl Default for Launches {
     }
 }
 
-/// [`Launches`] を数にしたものの長さ: 当てた世代と、トラックごとに 8 つ。
+/// [`Launches`] を数にしたものの長さ: 当てた世代と、トラックごとに 9 つ。
 pub const LAUNCH_WORDS: usize = 1 + MAX_TRACKS * LANE_WORDS;
-const LANE_WORDS: usize = 8;
+const LANE_WORDS: usize = 9;
 
 impl Launches {
     /// 音声スレッドから制御側へ、原子的な数の並びで渡すための形。確保しない。
     ///
     /// トラックは ID + 1 (0 は空き)、鳴っているもの・待っているものは、世代 (0 は無い。世代は 1 から) と拍。
-    /// 移った先のクリップも ID + 1。
+    /// 移った先のクリップも ID + 1。最後は、起動が鳴っていないときの出所 (止めたなら 1)。
     #[must_use]
     pub fn to_words(&self) -> [u64; LAUNCH_WORDS] {
         let mut words = [0; LAUNCH_WORDS];
         let lanes = self.lanes.iter().map(|held| {
             held.map_or([0; LANE_WORDS], |TrackLane { track, lane }| {
-                let [playing, origin, moved, step, done] = lane.active.map_or([0; 5], |active| {
-                    [
-                        active.launch,
-                        active.origin.ticks().cast_unsigned(),
-                        active.moved.map_or(0, |clip| clip.get().saturating_add(1)),
-                        active.step,
-                        active.done.ticks(),
-                    ]
-                });
+                let [playing, origin, moved, step, done] =
+                    lane.source.active().map_or([0; 5], |active| {
+                        [
+                            active.launch,
+                            active.origin.ticks().cast_unsigned(),
+                            active.moved.map_or(0, |clip| clip.get().saturating_add(1)),
+                            active.step,
+                            active.done.ticks(),
+                        ]
+                    });
                 let [waiting, target] = lane
                     .queued
                     .map_or([0; 2], |queued| [queued.launch, queued.beat.ticks()]);
@@ -630,6 +717,7 @@ impl Launches {
                     done,
                     waiting,
                     target,
+                    u64::from(lane.source == Source::Stopped),
                 ]
             })
         });
@@ -646,22 +734,25 @@ impl Launches {
         let [applied, rest @ ..] = words;
         let mut lanes = [None; MAX_TRACKS];
         for (place, words) in lanes.iter_mut().zip(rest.as_chunks::<LANE_WORDS>().0) {
-            let [track, playing, origin, moved, step, done, waiting, target] = *words;
+            let [track, playing, origin, moved, step, done, waiting, target, stopped] = *words;
             *place = track.checked_sub(1).map(|track| TrackLane {
                 track: TrackId::from_number(track),
                 lane: Lane {
-                    active: (playing != 0).then_some(Active {
-                        launch: playing,
-                        origin: ClipOrigin::from_ticks(origin.cast_signed()),
-                        moved: moved.checked_sub(1).map(ClipId::from_number),
-                        step,
-                        done: Beats::from_ticks(done),
-                    }),
                     queued: (waiting != 0).then_some(Mark {
                         launch: waiting,
                         beat: Beats::from_ticks(target),
                     }),
-                    ..Lane::EMPTY
+                    ..Lane::at(match (playing, stopped) {
+                        (0, 0) => Source::Song,
+                        (0, _) => Source::Stopped,
+                        _ => Source::Session(Active {
+                            launch: playing,
+                            origin: ClipOrigin::from_ticks(origin.cast_signed()),
+                            moved: moved.checked_sub(1).map(ClipId::from_number),
+                            step,
+                            done: Beats::from_ticks(done),
+                        }),
+                    })
                 },
             });
         }
@@ -682,7 +773,7 @@ impl Launches {
                 .flatten()
                 .map(|TrackLane { track, lane }| aoto_core::LaneReport {
                     track: *track,
-                    active: lane.active.map(|active| aoto_core::ActiveReport {
+                    active: lane.source.active().map(|active| aoto_core::ActiveReport {
                         launch: active.launch,
                         origin: active.origin,
                         moved: active.moved,

@@ -137,7 +137,10 @@ impl Stage {
     }
 
     fn origin(&self) -> Option<f64> {
-        self.lane().active.map(|active| active.origin.to_f64())
+        self.lane()
+            .source
+            .active()
+            .map(|active| active.origin.to_f64())
     }
 
     fn queued(&self) -> Option<Beats> {

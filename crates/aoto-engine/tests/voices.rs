@@ -476,7 +476,7 @@ fn should_sound(
     };
     // 鳴っているのは、起動の依頼のクリップか、フォローアクションで移った先のクリップ (依頼のほうは、もう消えていてもよい)。
     let mut requests = runtime.requests_of(track.id).iter();
-    let launched = lane.active.is_some_and(|active| {
+    let launched = lane.source.active().is_some_and(|active| {
         let request = requests.find(|request| request.launch == active.launch);
         request.is_some_and(|request| match active.moved {
             Some(moved) => moved == clip,
@@ -484,9 +484,11 @@ fn should_sound(
         })
     });
     let mut clips = track.clips.iter().flatten();
-    let (Some(playing), Some(active), true) =
-        (clips.find(|own| own.id == clip), lane.active, launched)
-    else {
+    let (Some(playing), Some(active), true) = (
+        clips.find(|own| own.id == clip),
+        lane.source.active(),
+        launched,
+    ) else {
         return false;
     };
     let length = Beats::from_f64(playing.length_beats)

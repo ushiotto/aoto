@@ -22,16 +22,17 @@ use std::sync::Arc;
 
 use aoto_core::{Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Placement, Project, Track};
 
+use crate::launch::Entry;
 use crate::plan::ClipPlan;
 use crate::timeline::Timeline;
 
 /// 何を鳴らすか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Play {
-    /// 起動しているクリップ。曲は鳴らない。
+    /// 起動しているクリップ。頼んでいないトラックは「止めた」から始まり、曲は鳴らない。
     #[default]
     Launched,
-    /// 曲。起動しているクリップは鳴らず、保存されたループも使わない。
+    /// 曲。どのトラックも「曲」から始まり、起動の依頼も、保存されたループも使わない。
     Song,
 }
 
@@ -94,10 +95,6 @@ impl Row {
             before = Some((own, line));
         }
         Self(all)
-    }
-
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 
     pub(crate) fn get(&self, place: usize) -> Option<&Placed> {
@@ -179,13 +176,21 @@ impl Spot {
         self.next
     }
 
-    /// いま鳴らしているものに入ったのが、何度めか。鳴らしていなければ 0。
-    pub(crate) const fn entry(&self) -> u64 {
+    /// いま鳴らしているものに入ったのが、何度めか。
+    pub(crate) const fn entry(&self) -> Entry {
         if self.at.is_some() {
-            self.entries
+            Entry::Song(self.entries)
         } else {
-            0
+            Entry::Silent
         }
+    }
+
+    /// 曲を離れた。入った回数は覚えておく: 戻ってきたときに、前と同じ数にならない。
+    pub(crate) const fn leave(&mut self) {
+        *self = Self {
+            entries: self.entries,
+            ..Self::NOWHERE
+        };
     }
 
     /// 次のフレームの頭の拍が `before` のフレームに来た。

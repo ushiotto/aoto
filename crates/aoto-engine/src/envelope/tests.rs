@@ -625,7 +625,7 @@ fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     let next = timeline.beats_at(aoto_core::SampleFrame::new(frame + 1));
     let lane = engine.slots.lanes.get(engine.slots.route[first(plan)])?;
     let (clip, origin) = lane.sounding(&plan.tracks()[first(plan)])?;
-    let launch = lane.active?.launch;
+    let launch = lane.source.active()?.launch;
     let since = |at: u64| u64::try_from(at.cast_signed() - origin.ticks()).unwrap_or(0);
     Some(Place {
         clip: clip.id(),

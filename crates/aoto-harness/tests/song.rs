@@ -842,3 +842,53 @@ fn a_placement_lasts_to_the_frame_of_its_end() {
     assert_eq!(frames(&song), Some(6_001));
     assert_eq!(frames(&Session::demo()), None);
 }
+
+/// 起動の世代と、曲に入った回数が、たまたま同じ数でも、起動したクリップは曲の声を引き継がずに、頭から鳴る。
+#[test]
+fn a_launch_is_never_taken_for_the_placement_it_replaces() {
+    let mut song = staggered(1, 1);
+    let quantize = LaunchQuantize::Bar;
+    let whole = Command::ArrangeTrim {
+        track: 1.into(),
+        placement: 1.into(),
+        start: SongPosition::Beats(0.0),
+        end: SongPosition::Beats(16.0),
+    };
+    let start = [
+        whole,
+        Command::LaunchSetQuantize { quantize },
+        Command::TransportStart,
+    ];
+    run(&mut song, &start);
+    let mut planner = Planner::new(SR);
+    let mut plan = |song: &Session| {
+        let (project, runtime) = (song.project(), song.runtime());
+        planner
+            .plan(Generation::FIRST, project, runtime)
+            .expect("a plan")
+    };
+    let mut engine = Engine::playing(SR, Play::Song);
+    // 240 BPM: 1 拍は 12,000 フレーム。
+    engine.render(&plan(&song), &mut vec![0.0; 2 * 12_010]);
+    let slot = song.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("a clip")
+        .id;
+    let placed = song.project().tracks[0].song[0].clip.id;
+    let clips = |engine: &Engine| {
+        let mut all: Vec<_> = engine.held().map(|own| own.1).collect();
+        all.dedup();
+        all
+    };
+    assert_eq!(clips(&engine), [placed]);
+    run(&mut song, &[Command::SceneLaunch { scene: 1.into() }]);
+    assert_eq!(
+        song.runtime().launch_of(song.project().tracks[0].id),
+        Some(1)
+    );
+    let launched = plan(&song);
+    engine.render(&launched, &mut vec![0.0; 2 * (48_000 - 12_010)]);
+    assert_eq!(clips(&engine), []);
+    engine.render(&launched, &mut [0.0; 2]);
+    assert_eq!(clips(&engine), [slot]);
+}

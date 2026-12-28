@@ -65,7 +65,7 @@ use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan};
-use crate::song::{Play, Row};
+use crate::song::Row;
 use crate::stream::Flow;
 use crate::strip::StripPlan;
 
@@ -677,7 +677,7 @@ pub(crate) struct TrackPlan {
     pub(crate) launches: Vec<PlannedLaunch>,
     /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
     pub(crate) cells: Cells,
-    /// 曲の配置。曲を鳴らす計画のほかでは空。
+    /// 曲の配置。鳴らすかどうかは、エンジンが、トラックの出所 ([`crate::launch::Source`]) で決める。
     pub(crate) song: Row,
     /// クリップのエンベロープ。
     pub(crate) lanes: TrackLanes,
@@ -911,9 +911,9 @@ impl RenderPlan {
         sample_rate: u32,
     ) -> Self {
         let mut planner = Planner::new(sample_rate);
-        let playing = (project, runtime, Play::Launched);
+        let playing = (runtime, &Samples::NONE);
         planner.tanks.begin(Generation::FIRST);
-        planner.compile(Generation::FIRST, playing, &Samples::NONE, layouts)
+        planner.compile(Generation::FIRST, project, playing, layouts)
     }
 }
 
@@ -1046,18 +1046,7 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        let playing = (project, runtime, Play::Launched);
-        Self::playing(generation, playing, samples, sample_rate)
-    }
-
-    /// [`with_samples`](Self::with_samples) と同じだが、鳴らすものを選べる。曲を鳴らす計画は、書き出し ([`crate::Offline`]) だけが作る。
-    pub(crate) fn playing(
-        generation: Generation,
-        playing: (&Project, &Runtime, Play),
-        samples: &Samples,
-        sample_rate: u32,
-    ) -> Self {
-        let (planner, plan) = Planner::first(sample_rate, generation, playing, samples);
+        let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
         Self {
             lender: Some(Arc::new(planner.lender)),
             ..plan
@@ -1091,6 +1080,12 @@ impl RenderPlan {
     #[must_use]
     pub const fn transport(&self) -> &TransportPlan {
         &self.transport
+    }
+
+    /// 保存されたループを使わない計画にする (曲の書き出し)。
+    pub(crate) fn without_loop(mut self) -> Self {
+        self.transport.loop_range = None;
+        self
     }
 
     /// 書き出し用の計画 (印は新しくなる): 曲の頭 (拍 0) から再生する。再生の状態のうち、停止・頭出し・カウントインは
@@ -1377,8 +1372,7 @@ impl Planner {
         if !self.tanks.has_room(keeping) {
             return Err(Crowded);
         }
-        let playing = (project, runtime, Play::Launched);
-        Ok(self.compile(generation, playing, samples, layouts))
+        Ok(self.compile(generation, project, (runtime, samples), layouts))
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
@@ -1391,36 +1385,21 @@ impl Planner {
         runtime: &Runtime,
         samples: &Samples,
     ) -> (Self, RenderPlan) {
-        let playing = (project, runtime, Play::Launched);
-        Self::first(sample_rate, generation, playing, samples)
-    }
-
-    fn first(
-        sample_rate: u32,
-        generation: Generation,
-        playing: (&Project, &Runtime, Play),
-        samples: &Samples,
-    ) -> (Self, RenderPlan) {
         let mut planner = Self::new(sample_rate);
         planner.tanks.begin(generation);
-        let layouts = Layouts::of(playing.0);
-        let plan = planner.compile(generation, playing, samples, &layouts);
+        let layouts = Layouts::of(project);
+        let plan = planner.compile(generation, project, (runtime, samples), &layouts);
         (planner, plan)
     }
 
     fn compile(
         &mut self,
         generation: Generation,
-        (project, runtime, play): (&Project, &Runtime, Play),
-        samples: &Samples,
+        project: &Project,
+        (runtime, samples): (&Runtime, &Samples),
         layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
-        let launched = play == Play::Launched;
-        let requests = |track: &Track| {
-            let own = launched.then(|| runtime.requests_of(track.id));
-            own.unwrap_or_default()
-        };
         let bpm = Bpm::clamped(project.tempo);
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
@@ -1472,7 +1451,8 @@ impl Planner {
                         audible: heard.output,
                     },
                     standing: runtime.launch_of(track.id),
-                    launches: requests(track)
+                    launches: runtime
+                        .requests_of(track.id)
                         .iter()
                         .map(|request| {
                             let clip = match request.action {
@@ -1494,7 +1474,7 @@ impl Planner {
                             }
                         })
                         .collect(),
-                    cells: if requests(track).iter().any(|own| own.follows) {
+                    cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
                         let signature = project.transport.time_signature;
                         Cells::of(track, runtime, signature, |clip| {
                             self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
@@ -1502,23 +1482,12 @@ impl Planner {
                     } else {
                         Cells::default()
                     },
-                    song: if launched {
-                        Row::default()
-                    } else {
-                        Row::of(track, |clip| {
-                            self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
-                        })
-                    },
-                    lanes: {
-                        let lanes = |clip: &Clip| self.lanes.of(clip, bpm, self.rate);
-                        if launched {
-                            TrackLanes::of(track, runtime.hands(), lanes)
-                        } else {
-                            // 手の上書きは、起動しているあいだのもの。
-                            let clips = track.song.iter().map(|own| &own.clip);
-                            TrackLanes::among(clips, (track.id, std::iter::empty()), lanes)
-                        }
-                    },
+                    song: Row::of(track, |clip| {
+                        self.index(clip, sample_of(clip), (frame_ticks, pitches), &mut kept)
+                    }),
+                    lanes: TrackLanes::of(track, runtime.hands(), |clip| {
+                        self.lanes.of(clip, bpm, self.rate)
+                    }),
                     mods: TrackMods::of(track, self.rate),
                 },
             )
@@ -1534,7 +1503,7 @@ impl Planner {
             stops: state.stops(),
             counted_in: state.counted_in(),
             align: state.align().grid(),
-            loop_range: settings.loop_range.active().filter(|_| launched),
+            loop_range: settings.loop_range.active(),
             signature: settings.time_signature,
             click: settings.metronome.enabled,
             click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
