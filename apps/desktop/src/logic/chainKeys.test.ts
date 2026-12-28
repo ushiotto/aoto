@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { eqDevice } from "../test/deviceFixtures";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
 import { fullChain, project, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import { commandsOf } from "./action";
-import { nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
+import { crossBorder, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import type { Context, Focus } from "./keyPress";
 
 const { gain, crush } = fullChain();
@@ -50,7 +51,7 @@ test("command and an arrow move the focused device by one place", () => {
   expect(sent(nudgeDevice(at("ArrowDown", { owner: crush.id })))).toMatchObject([{ position: 4 }]);
 });
 
-// ラックの中か外かを、画面はまだ描かない。行き先を書かずに送れば、アプリが、いまのチェーンの外への移動を断る
+// 行き先を書かずに送れば、アプリが、いまのチェーンの外への移動を断る
 // (crates/aoto-core/tests/rack_places.rs の a_move_that_names_no_chain_never_crosses_the_edge_of_a_rack)。
 test("the arrows never say which chain a device goes to, so it cannot cross the edge of a rack", () => {
   for (const key of ["ArrowUp", "ArrowDown"]) {
@@ -61,7 +62,23 @@ test("the arrows never say which chain a device goes to, so it cannot cross the 
   }
 });
 
+test("shift, command and an arrow take the focused device into the chain of a rack", () => {
+  const racked = project({
+    tracks: [
+      track({
+        devices: [...track().devices, eq],
+        racks: [rackOf(70, chainOfRack(71, [crush.id]), chainOfRack(72, [eq.id]))],
+      }),
+    ],
+  });
+  const crossed = (key: string, owner: number) =>
+    crossBorder(at(key, { owner })).flatMap((action) => commandsOf(action, racked));
+  expect(crossed("ArrowUp", gain.id)).toMatchObject([{ type: "device_move", chain: { chain: { id: 72 } } }]);
+  expect(crossed("ArrowUp", crush.id)).toMatchObject([{ type: "device_move", chain: "none" }]);
+});
+
 test("without a focused dial or device nothing is sent", () => {
+  expect(crossBorder(at("ArrowUp", {}))).toEqual([]);
   expect(nudgeParam(false)(at("ArrowUp", { owner: gain.id }))).toEqual([]);
   expect(nudgeParam(false)(at("ArrowUp", { params: ["gain_db"] }))).toEqual([]);
   expect(resetFocused(at("Delete", {}))).toEqual([]);

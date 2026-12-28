@@ -1,28 +1,17 @@
 // ラックを直す: 作る・ほどく・消す、チェーンを足す・消す・名前・音量・ミュート。できないときのわけと、終わったあとのフォーカス。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { Rack } from "../types";
-import { answering, external, renderApp, requests, sent, serve } from "./appHarness";
-import { CHAIN, chainApp, dial, down, move, panel, press, settled, up } from "./chainHarness";
-import { project, track, view } from "./fixtures";
+import { external, requests, sent } from "./appHarness";
+import { CHAIN, dial, down, move, panel, press, settled, up } from "./chainHarness";
 import { chainOfRack, rackOf } from "./rackFixtures";
 import { NEW_CHAIN } from "./rackRole";
+import { openRacks, songWith } from "./rackScene";
 
 vi.mock(import("../api"));
 
 const [, drive = 0, crush = 0, , , eq = 0] = CHAIN.map(({ id }) => id);
 const ONE = rackOf(70, chainOfRack(71, [drive, crush], { name: "Clean" }));
 const TWO = rackOf(70, ...ONE.chains, chainOfRack(72, [eq], { name: "Dirt" }));
-const songWith = (racks: Rack[]) =>
-  project({ tracks: [track({ devices: [...CHAIN], racks }), track({ id: 11, name: "Drums" })] });
-
-async function openRacks(...racks: Rack[]) {
-  serve(view({ project: songWith(racks) }));
-  answering(chainApp);
-  const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
-  return user;
-}
 const button = (name: string) => panel().getByRole("button", { name });
 const why = (name: string) => button(name).getAttribute("aria-description");
 const row = (chain: number) => document.querySelector(`[data-rack-chain="${chain}"]`);
@@ -31,7 +20,7 @@ const knob = () => dial("Bass ラック 1 チェーン 1 Clean の音量");
 const commands = () => requests().filter(({ op }) => op === "dispatch");
 
 test("an opened effect becomes a rack, and the focus stays on it", async () => {
-  await openRacks();
+  await openRacks([]);
   press("Bass 2 Drive");
   press("Bass 2 Drive をラックにする");
   await settled();
@@ -45,7 +34,7 @@ test("an opened effect becomes a rack, and the focus stays on it", async () => {
 });
 
 test("a rack is taken apart in place; where that changes the sound, the button says why and sends nothing", async () => {
-  await openRacks(TWO);
+  await openRacks([TWO]);
   expect(why("Bass ラック 1 をほどく")).toMatch(/2 本.*先に/u);
   expect(button("Bass ラック 1 をほどく").title).toBe(why("Bass ラック 1 をほどく"));
   button("Bass ラック 1 をほどく").focus();
@@ -65,7 +54,7 @@ test("a rack is taken apart in place; where that changes the sound, the button s
 });
 
 test("a rack goes with its devices, after a question; no brings the focus back, yes takes it to the next row", async () => {
-  await openRacks(ONE);
+  await openRacks([ONE]);
   press("Bass ラック 1 を消す");
   expect(panel().getByText("Remove Rack 1 (2 devices)?")).toBeDefined();
   press("No");
@@ -79,7 +68,7 @@ test("a rack goes with its devices, after a question; no brings the focus back, 
 });
 
 test("an added chain is muted, opens, and has the focus; the fifth is refused", async () => {
-  await openRacks(TWO);
+  await openRacks([TWO]);
   press("Bass ラック 1 にチェーンを足す");
   await settled();
   expect(sent()).toEqual({ type: "rack_chain_add", ...at, name: null });
@@ -97,7 +86,7 @@ test("an added chain is muted, opens, and has the focus; the fifth is refused", 
 });
 
 test("a chain with devices asks before it goes, an empty one does not, and the last one says what to do instead", async () => {
-  await openRacks(rackOf(70, ...TWO.chains, chainOfRack(73, [])));
+  await openRacks([rackOf(70, ...TWO.chains, chainOfRack(73, []))]);
   press("Bass ラック 1 チェーン 3 (名前なし)");
   press("Bass ラック 1 チェーン 3 (名前なし) を消す");
   await settled();
@@ -120,7 +109,7 @@ const muted = (on: boolean) => ({
   command: { type: "rack_chain_set_mute", ...at, chain: { id: 72 }, muted: on },
 });
 test("mute is on every row, opens nothing, and two presses return to the start", async () => {
-  await openRacks(TWO);
+  await openRacks([TWO]);
   const muting = "Bass ラック 1 チェーン 2 Dirt をミュートする";
   press(muting);
   press(muting);
@@ -133,7 +122,7 @@ test("mute is on every row, opens nothing, and two presses return to the start",
 });
 
 test("a name is typed in the place of the row, and the focus returns to its button", async () => {
-  const user = await openRacks(TWO);
+  const user = await openRacks([TWO]);
   await user.click(button("Bass ラック 1 チェーン 1 Clean の名前を変える"));
   const field = screen.getByRole("textbox", { name: "Bass ラック 1 チェーン 1 Clean の新しい名前" });
   expect(document.activeElement).toBe(field);
@@ -145,7 +134,7 @@ test("a name is typed in the place of the row, and the focus returns to its butt
 });
 
 test("the gain is dragged, stepped and reset like every other knob", async () => {
-  await openRacks(TWO);
+  await openRacks([TWO]);
   down(knob(), 100);
   move(knob(), 80);
   up(knob(), 80);

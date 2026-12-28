@@ -8,9 +8,14 @@ import { contentIn, lacks, withContent, type Content } from "./clipContent";
 
 /**
  * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
- * 無かった (端で押した −): 失われた操作ではないので、{@link Tally} のどの数にも入れない。
+ * 無かった (端で押した −): 失われた操作ではないので、{@link Tally} のどの数にも入れない。`refused` は、できないと画面が知っていて、
+ * わけを言うもの: することが無かったのと同じで、数に入れない。
  */
-export type Built = Request | "nothing" | null;
+export type Built = Request | Refused | "nothing" | null;
+/** 画面が送らなかった操作の、わけの文。 */
+export interface Refused {
+  refused: string;
+}
 
 /**
  * 依頼 1 つの行く末。送らなかったときは、アプリには何も届いていない。
@@ -21,7 +26,7 @@ export type Delivery =
   { sent: true; request: Request; outcome: Outcome; dropped: number } | { sent: false; why?: Unmade };
 
 /** 依頼を作れなかった理由: 操作したクリップの、いまの中身を読めなかった・押したものが、もう無い (か、することが無くなった)。 */
-export type Unmade = "unread" | "gone";
+export type Unmade = "unread" | "gone" | Refused;
 
 /** いま列にある依頼の数。 */
 export interface Pending {
@@ -142,8 +147,9 @@ const pendingOf = (unanswered: Entry | null, queue: readonly Entry[]): Pending =
  * 依頼を作れなかった操作の行く末。押した操作が失われているなら、必ず理由を付ける。付けないのは、押したときにも、することが
  * 無かったものと、文書の外の依頼で、することが無かったもの (つながりが無い) だけ。
  */
-function unmade({ chain: own, unread }: Entry, built: null | "nothing"): Extract<Delivery, { sent: false }> {
+function unmade({ chain: own, unread }: Entry, built: Exclude<Built, Request>): Extract<Delivery, { sent: false }> {
   if (unread) return { sent: false, why: "unread" };
+  if (built !== null && typeof built === "object") return { sent: false, why: built };
   return built === null && own !== null ? { sent: false, why: "gone" } : { sent: false };
 }
 
@@ -239,9 +245,9 @@ export function createOutbox(courier: Courier): Outbox {
       }
       queue.shift();
       const request = entry.next();
-      if (request === null || request === "nothing") {
+      if (request === null || request === "nothing" || "refused" in request) {
         const unsent = unmade(entry, request);
-        if (request === null || unsent.why !== undefined) count(entry, unsent);
+        if (request === null || unsent.why === "unread") count(entry, unsent);
         entry.settle(unsent);
         continue;
       }

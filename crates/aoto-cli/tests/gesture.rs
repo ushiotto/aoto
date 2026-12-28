@@ -82,12 +82,11 @@ fn a_batch_that_sets_the_tempo_twice_and_then_the_same_key_again_stays_loadable(
         "batch",
         r#"[{"type":"tempo_set","bpm":100},{"type":"tempo_set","bpm":110}]"#,
     ]);
-    states.push(project.state());
-    assert_eq!(states[1]["tempo"], 110.0);
+    assert_eq!(project.state()["tempo"], 110.0);
     project.run(&["--gesture", "k", "tempo-set", "130"]);
     states.push(project.state());
-    assert_eq!(states[2]["tempo"], 130.0);
-    // バッチ (変更が 2 つ) には、あとの編集をまとめない: 2 段。
+    assert_eq!(states[1]["tempo"], 130.0);
+    // バッチの段が持つのは前と後の違い (1 つの書き換え) なので、あとの編集もまとまる: 1 段で、はじめに戻る。
     project.walk(&states);
 }
 

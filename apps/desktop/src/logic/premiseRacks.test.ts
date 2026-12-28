@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
-import { project, track } from "../test/fixtures";
+import { project, track, view } from "../test/fixtures";
 import { chainOfRack, rackOf } from "../test/rackFixtures";
-import type { Rack } from "../types";
-import { holdsRack, type RackCommand } from "./premiseRacks";
+import type { ChainPlace, Rack } from "../types";
+import { checkedRequest } from "./premise";
+import { holdsRack, laneThere, type RackCommand } from "./premiseRacks";
 
 const [, drive = 0, crush = 0, filter = 0] = track().devices.map(({ id }) => id);
 const FULL = rackOf(70, chainOfRack(71, [drive]), chainOfRack(72, [crush]));
@@ -40,4 +41,23 @@ test("a device is grouped only while it is there, outside every rack", () => {
   expect(holds(GROUP, FULL)).toBe(true);
   expect(holds(GROUP, rackOf(75, chainOfRack(76, [filter])))).toBe(false);
   expect(holds({ ...GROUP, last: { id: 999 } }, FULL)).toBe(false);
+});
+
+test("a device goes into a chain only while that rack has that chain; outside, and without a chain, always", () => {
+  const move = { type: "device_move", track: { id: 10 }, device: { id: filter }, position: 2 } as const;
+  const into = { rack: { id: 70 }, chain: { id: 72 } };
+  const there = (chain: ChainPlace, ...now: Rack[]) => laneThere({ ...move, chain }, song(...now));
+  expect(there(into, FULL)).toBe(true);
+  expect(there(into, rackOf(70, chainOfRack(71, [drive])))).toBe(false);
+  expect(there(into, rackOf(75, ...FULL.chains))).toBe(false);
+  expect(there(into)).toBe(false);
+  expect(there("none")).toBe(true);
+  expect(laneThere(move, song())).toBe(true);
+  expect(laneThere({ type: "device_insert", track: { id: 10 }, position: 2, kind: "eq", chain: into }, song())).toBe(
+    false,
+  );
+  expect(laneThere(MUTE, song())).toBe(true);
+  const seen = view({ project: song(FULL) });
+  expect(checkedRequest([{ ...move, chain: into }], seen, seen)).not.toBeNull();
+  expect(checkedRequest([{ ...move, chain: into }], seen, view({ project: song() }))).toBeNull();
 });

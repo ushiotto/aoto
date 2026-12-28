@@ -15,6 +15,19 @@ function aimedAt(project: Project, command: Exclude<RackCommand, { type: "rack_g
   return rack.chains.find(({ id }) => id === command.chain.id);
 }
 
+/** `target` が、ID で `id` を指しているか。画面は、番号では指さない。 */
+const points = (target: number | { id: number }, id: number): boolean => typeof target !== "number" && target.id === id;
+
+/** デバイスを置く先に、ラックのチェーンを指していれば、それがまだある。 */
+export function laneThere(command: SentCommand, now: Project): boolean {
+  if (command.type !== "device_move" && command.type !== "device_insert") return true;
+  const { chain: into, track } = command;
+  if (into === undefined || into === "none") return true;
+  const host = hostIn(now, track);
+  const rack = host && racksOf(host).find(({ id }) => points(into.rack, id));
+  return rack?.chains.some(({ id }) => points(into.chain, id)) === true;
+}
+
 /** 指しているものが、まだある。消すなら、一緒に消えるデバイスも、確かめたものと同じ。くくるなら、デバイスがまだラックの外にある。 */
 export function holdsRack(command: RackCommand, { seen, now }: Between): boolean {
   if (command.type === "rack_group") {
