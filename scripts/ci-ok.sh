@@ -6,6 +6,8 @@
 # どのジョブも success でなければならない。例外は 2 つだけ:
 #   - desktop-proof は、main への push 以外では動かない (skipped でなければならない)
 #   - desktop は、main への push で、desktop-proof が成功して verified と答えたときだけ、skipped でもよい
+# test は組に分けて動かす (matrix)。result は全部の組をまとめたもので、1 つでも落ちるか打ち切られれば success にならない。
+# 組の書き忘れは、test-complete (動いたテストを合わせて全部の一覧と比べる) が見つける。どちらも、なければ通さない。
 set -eu
 
 main_push=false
@@ -13,11 +15,11 @@ if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main 
 
 printf '%s' "$NEEDS" | jq -r '
   to_entries[] | "\(.key): \(.value.result)",
-  (select(.key == "desktop-proof" and .value.outputs.evidence != null) | "  \(.value.outputs.evidence)")'
+  (select(.value.outputs.evidence? != null) | "  \(.value.outputs.evidence)")'
 
 if ! printf '%s' "$NEEDS" | jq -e --argjson main_push "$main_push" '
   (."desktop-proof" | .result == "success" and .outputs.decision == "verified") as $verified
-  | has("desktop") and has("desktop-proof") and all(to_entries[];
+  | has("desktop") and has("desktop-proof") and has("test") and has("test-complete") and all(to_entries[];
       if .key == "desktop-proof" then .value.result == (if $main_push then "success" else "skipped" end)
       elif .key == "desktop" and .value.result == "skipped" then $verified
       else .value.result == "success" end)' > /dev/null; then

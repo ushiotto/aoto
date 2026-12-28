@@ -300,7 +300,7 @@ class DesktopProof(unittest.TestCase):
 
 class CiOk(unittest.TestCase):
     def ok(self, event="push", ref="refs/heads/main", decision="verified", **results):
-        base = {"core": "success", "deny": "success", "frontend": "success",
+        base = {"core": "success", "test": "success", "test-complete": "success", "deny": "success", "frontend": "success",
                 "desktop-proof": "success", "desktop": "skipped"}
         base.update({key.replace("_", "-"): value for key, value in results.items()})
         needs = {key: {"result": value, "outputs": {}} for key, value in base.items() if value is not None}
@@ -334,7 +334,7 @@ class CiOk(unittest.TestCase):
 
     def test_a_job_that_did_not_succeed_fails_on_main_and_on_pull_requests(self):
         for check in (self.ok, self.pr):
-            for name in ("core", "deny", "frontend", "desktop"):
+            for name in ("core", "test", "test_complete", "deny", "frontend", "desktop"):
                 for result in ("failure", "cancelled", "skipped"):
                     if (check, name, result) == (self.ok, "desktop", "skipped"):
                         continue
@@ -353,6 +353,9 @@ class CiOk(unittest.TestCase):
     def test_a_missing_job_fails(self):
         self.assertFalse(self.ok(desktop=None))
         self.assertFalse(self.ok(desktop_proof=None, decision=None, desktop="success"))
+        for check in (self.ok, self.pr):
+            self.assertFalse(check(test=None))
+            self.assertFalse(check(test_complete=None))
 
 
 class Workflow(unittest.TestCase):
@@ -399,6 +402,26 @@ class Workflow(unittest.TestCase):
                     f"{name}: ステップを条件で省くと、検査していないのにジョブが成功します。",
                 )
 
+    def test_every_shard_of_the_tests_runs_to_its_end(self):
+        shards = self.jobs["test"]["strategy"]["matrix"]["shard"]
+        self.assertEqual(
+            shards, [f"{n}/{len(shards)}" for n in range(1, len(shards) + 1)],
+            "test の matrix には、1/n から n/n まで全部を並べてください。欠けた組のテストは、どこでも動きません。",
+        )
+        self.assertEqual(set(self.jobs["test"]["strategy"]["matrix"]), {"shard"}, "組を除く指定 (exclude) をしない")
+        self.assertIs(self.jobs["test"]["strategy"]["fail-fast"], False, "落ちるテストを 1 度にすべて見せる")
+        self.assertEqual(self.jobs["test-complete"]["needs"], "test")
+        self.assertIn('scripts/check.sh "test:$SHARD"', [step.get("run") for step in self.jobs["test"]["steps"]])
+
+    def test_only_main_saves_the_rust_cache(self):
+        for name, value in self.jobs.items():
+            for step in value["steps"]:
+                if "rust-cache" in step.get("uses", ""):
+                    self.assertEqual(
+                        step.get("with", {}).get("save-if"), "${{ github.ref == 'refs/heads/main' }}",
+                        f"{name}: PR のキャッシュは main のキャッシュを追い出します。",
+                    )
+
     def test_permissions_are_read_only(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         permissions = {name: value["permissions"] for name, value in self.jobs.items() if "permissions" in value}
@@ -414,6 +437,63 @@ class Workflow(unittest.TestCase):
                     "${{", step.get("run", ""),
                     f"{name}: run の中に式を書かず、env で渡してください (値がシェルの文として実行されます)。",
                 )
+
+
+class Shards(unittest.TestCase):
+    """分けて動かしたテストの漏れは、どんな漏れ方でも見つかる (scripts/ci-tests.py)。"""
+
+    ALL = ["a::x one", "a::x two", "b three"]
+
+    def check(self, *records):
+        with tempfile.TemporaryDirectory() as directory:
+            for number, record in enumerate(records):
+                # download-artifact は、artifact ごとのディレクトリに置く。
+                path = Path(directory, f"test-shard-{number}", "x.json")
+                path.parent.mkdir()
+                path.write_text(json.dumps(record))
+            answer = subprocess.run(
+                [ROOT / "scripts/ci-tests.py", "check", directory],
+                env={key: value for key, value in os.environ.items() if key != "GITHUB_OUTPUT"},
+                capture_output=True, text=True, check=False,
+            )
+            return answer.returncode, answer.stderr
+
+    def shard(self, number, ran, **changes):
+        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, **changes}
+
+    def test_shards_that_add_up_to_every_test_pass(self):
+        self.assertEqual(self.check(self.shard(1, self.ALL[:2]), self.shard(2, self.ALL[2:])), (0, ""))
+
+    def test_anything_missing_fails_and_is_named(self):
+        first, second = self.shard(1, self.ALL[:2]), self.shard(2, self.ALL[2:])
+        for name, records, reason in [
+            ("no record", [], "記録が 1 つもありません"),
+            ("a forgotten shard", [first], "2 組のはず"),
+            ("a forgotten shard that has every test", [self.shard(1, self.ALL)], "2 組のはず"),
+            ("the same shard twice", [first, first], "2 組のはず"),
+            ("a test that no shard ran", [first, self.shard(2, [])], "どの組でも動いていません: b three"),
+            ("different numbers of shards", [first, {**second, "of": 3}], "組の数が揃っていません"),
+            ("different lists", [first, {**second, "all": [*self.ALL, "c"]}], "テストの一覧が違います"),
+            ("a test nobody listed", [first, self.shard(2, ["b three", "c"])], "一覧にないテスト"),
+            ("no doc tests", [{**first, "doc": False}, second], "文書のテスト"),
+        ]:
+            with self.subTest(name):
+                code, message = self.check(*records)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, message)
+
+    def test_tests_that_watch_the_clock_have_the_machine_alone(self):
+        config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+        for path in sorted(ROOT.glob("crates/*/tests/**/*.rs")):
+            if not re.search(r"\bInstant::now\(|\brecv_timeout\(", path.read_text(encoding="utf-8")):
+                continue
+            crate, _, binary = path.relative_to(ROOT / "crates").parts[:3]
+            name = f"binary_id({crate}::{binary.removesuffix('.rs')})"
+            self.assertIn(
+                name, config,
+                f"{path.relative_to(ROOT)} は時間を見ています。並べて動くほかのテストに遅らされないように、"
+                f".config/nextest.toml の overrides に {name} を足してください。",
+            )
 
 
 class ConflictMarks(unittest.TestCase):
