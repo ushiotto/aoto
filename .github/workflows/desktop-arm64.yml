@@ -1,0 +1,42 @@
+name: desktop (arm64)
+
+# アプリ本体の検査を Apple シリコンで動かす。PR の desktop (ci.yml) は Intel で動くので、マージのあとにここで確かめる。
+# ここが本当に落ちたら、直るまで scripts/merge-pr.sh がマージを断る (scripts/ci-arm64.py)。
+#
+# ci.yml と分けてあるのは、実行機がなかなか取れないため: 次のマージで打ち切られず、取れなくても ci-ok を待たせない。
+on:
+  push:
+    branches: [main]
+  # 直す PR を先に確かめるとき: gh workflow run desktop-arm64.yml --ref <ブランチ>
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 動いているものは最後まで動かす。待っているものは、新しい commit のものに替わる (GitHub が 1 つだけ残す)。
+concurrency:
+  group: desktop-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 名前は scripts/ci-arm64.py が探す。手順は ci.yml の desktop と同じ (違うと scripts/tests/ci_test.py が落ちる)。
+  desktop-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: scripts/check.sh desktop
+      # 性能の計測が動くことだけを確かめる。CI のマシンは速さが揃わないので、時間では落とさない
+      # (基準値との比較は手元で scripts/bench.sh)。
+      - run: scripts/check.sh bench
