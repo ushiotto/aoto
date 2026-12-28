@@ -9,8 +9,8 @@
 //! 位置・数の上限・役割の決まりはどれもそのまま効き、1 つでも通らなければ何も変わらず、Undo 1 回で ID まで戻る。
 //! 抜けたデバイスを指していた MIDI の割り当ては `device_remove` が一緒に外し、Undo が一緒に戻す。
 //! 抜けたデバイスを指していた LFO の先も同じ。チェーンごと当てるときは、それで先のなくなった LFO も消し、プリセットの LFO を足す。
-//! ラックは、まだプリセットに入らない (#279): ラックのあるチェーンは、チェーンごとは保存も置き換えもしない。黙って並列を 1 列にするより、
-//! 断る。中のデバイス 1 つは、同じチェーンの同じ場所で置き換えられる。
+//! チェーンのプリセットには、ラックも入る。当てると、音源のほかは、ラックも含めて入れ替わる ([`crate::preset_racks`])。
+//! デバイスのプリセットは、ラックの中のデバイスと、同じチェーンの同じ場所で置き換えられる。
 //! 音源は抜き挿しできない (トラックにいつも 1 つある) ので、設定だけを変える。だから、音源への割り当ては残る。
 
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use aoto_core::{
     rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
     CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
-    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackError, RackId,
+    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan,
     Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
@@ -33,6 +33,7 @@ use aoto_ipc::{
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
+use crate::preset_racks::seat;
 use crate::Error;
 
 /// プリセットを当てられない理由。何も変えていない。
@@ -43,7 +44,7 @@ pub enum Misfit {
     #[error("it is a chain without an instrument, and this track needs one: load it on an audio track, a return, a group or the master")]
     NeedsInstrument,
     #[error(
-        "a chain preset replaces the whole chain, so it takes no position and no device to replace"
+        "a chain preset replaces the whole chain, so it takes no position, no device to replace and no chain of a rack"
     )]
     WholeChain,
     #[error(
@@ -247,6 +248,9 @@ fn entry(entry: Entry) -> PresetEntry {
         state,
         chain: matches!(preset, Some(Preset::Chain { .. })),
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
+        racks: (preset.as_ref()).map_or(0, |own| {
+            u32::try_from(own.racks().len()).unwrap_or(u32::MAX)
+        }),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
         sound_checked: match entry.sound {
             None | Some(Sighting::Missing | Sighting::Unreadable) => None,
@@ -412,14 +416,6 @@ fn racks(project: &Project, host: Host<TrackId>) -> &[Rack] {
     found.map_or(&[], |own| &own.racks)
 }
 
-/// `host` のチェーンごとの、保存と置き換えを断るか。
-fn check_rackless(project: &Project, host: Host<TrackId>) -> Result<(), CommandError> {
-    let rack = racks(project, host).first();
-    rack.map_or(Ok(()), |own| {
-        Err(RackError::InChainPreset { rack: own.id }.into())
-    })
-}
-
 fn device_in(
     host: HostRef,
     devices: &[Device],
@@ -456,14 +452,18 @@ pub(crate) fn snapshot(
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
     }
-    check_rackless(project, owner)?;
+    let racks = RackPlan::of(devices, racks(project, owner));
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
     let kept: usize = carried.iter().map(|lfo| lfo.targets.len()).sum();
     let all: usize = lfos.iter().map(|lfo| lfo.targets.len()).sum();
     let devices = devices.iter().map(own).collect();
-    let lfos = carried;
-    Ok((Preset::Chain { devices, lfos }, all - kept))
+    let preset = Preset::Chain {
+        devices,
+        lfos: carried,
+        racks,
+    };
+    Ok((preset, all - kept))
 }
 
 /// どこに当てるか。頼まれたときに決まる: 番号は、そのときのチェーンのもの。
@@ -474,8 +474,8 @@ pub(crate) struct Spot {
     /// ([`Spot::overwrites_an_edit`])、当てない。
     chain: Vec<Device>,
     lfos: Vec<Lfo>,
-    /// 頼まれたときのラックの形 ([`shape`])。
-    racks: Vec<Lane>,
+    /// 頼まれたときのラック。形 ([`shape`]) が変わったら、何も当てない。名前・音量・ミュートは、消すとき (チェーンのプリセット) だけ見る。
+    racks: Vec<Rack>,
     position: Option<usize>,
     replaces: Option<DeviceId>,
     /// 挿す先のチェーン。ID で持つ。
@@ -522,7 +522,7 @@ impl Spot {
             host: track,
             chain: devices.to_vec(),
             lfos: lfos(project, track).to_vec(),
-            racks: shape(racks(project, track)),
+            racks: racks(project, track).to_vec(),
             into,
             position,
             replaces: replaces.transpose()?.map(|own| own.id),
@@ -534,7 +534,7 @@ impl Spot {
         let now = chain(project, self.host.into());
         let ids = |devices: &[Device]| devices.iter().map(|own| own.id).collect::<Vec<_>>();
         let same = now.is_ok_and(|(_, now)| ids(now) == ids(&self.chain))
-            && shape(racks(project, self.host)) == self.racks;
+            && shape(racks(project, self.host)) == shape(&self.racks);
         (!same).then_some(Stopped::ChainChanged)
     }
 
@@ -563,8 +563,10 @@ impl Spot {
             });
             lfos
         };
+        let whole = matches!(preset, Preset::Chain { .. });
         let mut before = self.chain.iter().filter(|own| replaced(own));
-        before.any(|own| !now.contains(own))
+        (whole && self.racks != racks(project, self.host))
+            || before.any(|own| !now.contains(own))
             || moving(&self.lfos) != moving(lfos(project, self.host))
     }
 }
@@ -595,11 +597,11 @@ pub(crate) fn edits(
         Preset::Chain {
             devices: wanted,
             lfos: swaying,
+            racks: wanted_racks,
         } => {
             if spot.position.is_some() || spot.into.is_some() {
                 return Err(Misfit::WholeChain);
             }
-            check_rackless(project, spot.host).map_err(Misfit::Refused)?;
             for (index, own) in devices.iter().enumerate() {
                 if Some(index) != instrument {
                     edits.push(remove(host, own.id));
@@ -610,7 +612,12 @@ pub(crate) fn edits(
                     let own = instrument.and_then(|index| devices.get(index));
                     edits.extend(own.map_or_default(|own| tune(project, host, own, device, sound)));
                 } else {
-                    insert(&mut edits, host, (position, None), device);
+                    let seat = seat(wanted_racks, position);
+                    let into = seat.and_then(|own| own.into());
+                    insert(&mut edits, host, (position, into), device);
+                    if let Some(own) = seat {
+                        own.raise(&mut edits, host, position);
+                    }
                 }
             }
             if let Host::Track(track) = host {
@@ -828,5 +835,40 @@ impl From<LibraryError> for Error {
             },
             other => Self::Library(other),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::strategies::RackSeed;
+    use aoto_core::Session;
+
+    use super::*;
+
+    /// ラックを組み立てる途中のどこで断られても、何も変わらない。
+    #[test]
+    fn a_load_refused_at_any_step_changes_nothing() {
+        let mut session = Session::demo();
+        let seed = RackSeed::of(0, 0, &[0, 2, 1]);
+        seed.place(&mut session).expect("rack");
+        let (preset, _) = snapshot(session.project(), 1.into(), None).expect("a chain");
+        let spot = Spot::find(session.project(), 1.into(), None, None, None).expect("a spot");
+        let edits = edits(session.project(), &spot, &preset, None).expect("edits");
+        let grouped = |own: &Command| matches!(own, Command::RackGroup { .. });
+        assert!(edits.iter().any(grouped));
+        for step in 0..=edits.len() {
+            let mut broken = edits.clone();
+            broken.insert(step, remove(1.into(), spot.chain[0].id));
+            let mut tried = session.clone();
+            let error = tried
+                .transact(&broken, None, None)
+                .expect_err("the instrument stays");
+            assert!(matches!(error, CommandError::InBatch { .. }), "{error}");
+            assert_eq!(tried.project(), session.project(), "step {step}");
+            assert_eq!(tried.undo_depth(), session.undo_depth());
+        }
+        session
+            .transact(&edits, None, None)
+            .expect("the whole load");
     }
 }

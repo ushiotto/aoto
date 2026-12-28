@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
-use aoto_core::strategies::param_value;
-use aoto_core::{ChainPart, Command, DeviceKind, HostRef, ParamValue, Session};
+use aoto_core::strategies::{param_value, rack, RackSeed};
+use aoto_core::{
+    ChainPart, Command, Device, DeviceKind, HostRef, ParamValue, Project, Rack, RackPlan, Session,
+};
 use aoto_engine::{render_blocks, Export};
 use aoto_ipc::{Expected, PresetState, Request, View};
 use proptest::prelude::*;
@@ -181,6 +183,97 @@ proptest! {
         run(&mut app, &load("chain", TRACK.into()));
         let after = heard(&mut app, 24_000);
         prop_assert!(bits(&before) == bits(&after));
+    }
+}
+
+/// エフェクトだけのチェーンに、でたらめなラックを `seeds` の分だけ試しに置いたもの。`TRACK` とマスターのどちらにも。
+fn racked(effects: &[(DeviceKind, Vec<ParamValue>)], seeds: &[RackSeed]) -> Session {
+    let mut session = Session::demo();
+    let tracks = session.project().tracks.len();
+    let own = session.project().tracks[TRACK - 1].devices.clone();
+    for device in own
+        .iter()
+        .filter(|own| own.kind() != DeviceKind::Instrument)
+    {
+        let (track, device) = (TRACK.into(), device.id.into());
+        let gone = Command::DeviceRemove { track, device };
+        session.dispatch(&gone).expect("remove");
+    }
+    for (track, before) in [(HostRef::from(TRACK), 1), (HostRef::Master, 0)] {
+        for (at, (kind, values)) in effects.iter().enumerate() {
+            let (kind, position) = (*kind, before + at + 1);
+            let insert = Command::DeviceInsert {
+                track,
+                position,
+                kind,
+                chain: None,
+            };
+            session.dispatch(&insert).expect("insert");
+            for (param, value) in kind.params().iter().zip(values) {
+                // 範囲の外の値は断られる。
+                let _ = session.dispatch(&Command::DeviceSetParam {
+                    track,
+                    device: position.into(),
+                    param: *param,
+                    value: *value,
+                });
+            }
+        }
+    }
+    for seed in seeds {
+        for host in [TRACK - 1, tracks] {
+            // 並びに合わないものは断られる。
+            let _ = seed.clone().on(host).place(&mut session);
+        }
+    }
+    session
+}
+
+/// 並びと表の、ID を除いた姿。
+fn chain(
+    project: &Project,
+    track: HostRef,
+) -> (Vec<(bool, aoto_core::DeviceSettings)>, Vec<RackPlan>) {
+    let look = |devices: &[Device], racks: &[Rack]| {
+        let own = devices.iter().map(|own| (own.bypassed, own.settings));
+        (own.collect(), RackPlan::of(devices, racks))
+    };
+    if track == HostRef::Master {
+        return look(&project.master.devices, &project.master.racks);
+    }
+    let own = &project.tracks[TRACK - 1];
+    look(&own.devices, &own.racks)
+}
+
+fn effect() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
+    device().prop_filter("an effect", |(kind, _)| kind.part() == ChainPart::Audio)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// ラックごと別のプロジェクトに当てて、表も音も同じ。マスターも。
+    #[test]
+    fn racks_loaded_into_another_project_render_bit_for_bit_the_same(
+        effects in prop::collection::vec(effect(), 2..7),
+        seeds in prop::collection::vec(rack(), 1..12),
+    ) {
+        let folder = Folder::new();
+        let library = || Ok(LibraryHome::at(folder.0.join("library")));
+        let session = racked(&effects, &seeds);
+        let mut app = App::with_recovery(session, &folder.0.join("first"), |_| {})
+            .with_library(library());
+        let hosts = [("track", HostRef::from(TRACK)), ("master", HostRef::Master)];
+        for (name, host) in hosts {
+            run(&mut app, &save(name, host));
+        }
+        let mut other = folder.app("second");
+        for (name, host) in hosts {
+            run(&mut other, &load(name, host));
+            let now = chain(other.document().session().project(), host);
+            prop_assert_eq!(now, chain(app.document().session().project(), host));
+        }
+        prop_assert!(bits(&heard(&mut app, 24_000)) == bits(&heard(&mut other, 24_000)));
     }
 }
 

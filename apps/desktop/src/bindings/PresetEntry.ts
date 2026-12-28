@@ -26,6 +26,10 @@ chain: boolean,
  */
 devices: Array<DeviceKind>, 
 /**
+ * 入っているラックの数。なければ、項目ごと出ない。
+ */
+racks?: number, 
+/**
  * サンプラーの音の名前。
  */
 sound?: string, 

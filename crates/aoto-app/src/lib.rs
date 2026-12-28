@@ -124,6 +124,7 @@ mod imports;
 mod jobs;
 mod lane;
 mod plays;
+mod preset_racks;
 mod presets;
 mod reads;
 mod recording;

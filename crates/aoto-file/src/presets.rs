@@ -10,6 +10,8 @@
 //! - サンプラーの音は、中身の指紋で指す (`sound`)。音そのものは、ライブラリの `sounds/` にある。
 //! - チェーンのプリセットには、そのデバイスを動かす LFO も入る (`lfos`)。先は、並びの番号 (1 始まり) とパラメータで書く。チェーンの外の
 //!   先 (音量・パン・センド) は入らない。中に先の残らない LFO は、入らない。
+//! - チェーンのプリセットには、ラックも入る (`racks`)。中のデバイスは、LFO の先と同じ番号で指す。チェーンの名前・音量・ミュートも入る。
+//!   決まりは、プロジェクトのラックと同じ 1 つの関数 ([`check_plan`]) が見る。
 //! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
 //!
 //! # 前とあとの版
@@ -17,11 +19,12 @@
 //! - パラメータを足すとき、版は上げない: 書いていないパラメータは、表の既定値になる。
 //! - 知らないパラメータ・種類・選択肢は、新しい aoto が書いたもの。読み飛ばすと違う音になるので、断る ([`PresetError::Newer`])。
 //! - ほかの変え方をするときは [`STEPS`] に手順を足す ([`CURRENT_VERSION`] が上がる)。
+//! - 書くときは、中身に要るいちばん古い版で書く ([`needed`]): 新しいものの入っていないプリセットは、古い aoto でも読める。
 
 use aoto_core::{
-    AssetSource, Automation, ChainPart, Device, DeviceKind, DeviceSettings, Identity, LfoError,
-    LfoRate, LfoShape, ParamError, ParamId, ParamValue, Range, MAX_EFFECTS_PER_TRACK,
-    MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
+    check_plan, AssetSource, Automation, ChainPart, Device, DeviceKind, DeviceSettings, Identity,
+    LfoError, LfoRate, LfoShape, ParamError, ParamId, ParamValue, RackError, RackLane, RackPlan,
+    Range, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -32,7 +35,7 @@ use crate::unique::Unique;
 pub const FORMAT: &str = "aoto-preset";
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 1] = [without_lfos];
+const STEPS: [Step; 2] = [without_lfos, without_racks];
 
 type Step = fn(&Value) -> Result<(), PresetError>;
 
@@ -44,8 +47,25 @@ fn without_lfos(payload: &Value) -> Result<(), PresetError> {
     }
 }
 
-/// いまの版。保存はいつもこの版で書く。
+/// 版 2 → 3: チェーンにラックが入るようになった。書き換えるところはない。版 2 にラックはないので、あれば壊れている。
+fn without_racks(payload: &Value) -> Result<(), PresetError> {
+    match payload.get("racks") {
+        Some(_) => Err(broken("the payload has an unknown field \"racks\"")),
+        None => Ok(()),
+    }
+}
+
+/// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
+
+/// `preset` を書く版。ラックがなければ 2 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+const fn needed(preset: &Preset) -> u64 {
+    if preset.racks().is_empty() {
+        2
+    } else {
+        3
+    }
+}
 
 /// 読む大きさの上限。いちばん大きいチェーンでも、この数分の 1。
 pub const MAX_PRESET_BYTES: u64 = 256 * 1024;
@@ -58,6 +78,7 @@ pub enum Preset {
     Chain {
         devices: Vec<PresetDevice>,
         lfos: Vec<PresetLfo>,
+        racks: Vec<RackPlan>,
     },
 }
 
@@ -105,6 +126,14 @@ pub enum PresetError {
     Value(#[from] ParamError),
     #[error("it is not a valid aoto preset: {0}")]
     Lfo(#[from] LfoError),
+    /// 理由の中の番号は、プリセットの中で数えたもの。
+    #[error("it is not a valid aoto preset: {}", counted(.0))]
+    Rack(#[from] RackError),
+}
+
+/// [`check_plan`] の理由。ファイルに ID はないので、ID の印を外して、番号として見せる。
+fn counted(error: &RackError) -> String {
+    error.to_string().replace("id:", "")
 }
 
 fn broken(problem: impl Into<String>) -> PresetError {
@@ -158,6 +187,14 @@ impl PresetDevice {
 
 impl Preset {
     #[must_use]
+    pub const fn racks(&self) -> &[RackPlan] {
+        match self {
+            Self::Device(_) => &[],
+            Self::Chain { racks, .. } => racks.as_slice(),
+        }
+    }
+
+    #[must_use]
     pub fn devices(&self) -> &[PresetDevice] {
         match self {
             Self::Device(device) => std::slice::from_ref(&**device),
@@ -210,11 +247,23 @@ impl Preset {
                 "a chain is note devices, then the instrument, then effects",
             ));
         }
+        let settings: Vec<DeviceSettings> = devices.iter().map(|own| own.settings).collect();
+        check_plan(&settings, self.racks())?;
+        // 鍵はファイルに入らないので、上の決まりからは見えない。
+        let lanes = self.racks().iter().flat_map(|rack| &rack.chains);
+        let mut inside = lanes.flat_map(|lane| &lane.devices);
+        let keyed = |place: &usize| {
+            let own = place.checked_sub(1).and_then(|at| devices.get(at));
+            own.is_some_and(|own| own.key_left_out)
+        };
+        if inside.any(keyed) {
+            return Err(broken("a compressor in a rack has no key to leave out"));
+        }
         Ok(())
     }
 }
 
-/// ファイルに書く中身。いつも [`CURRENT_VERSION`]。
+/// ファイルに書く中身。
 #[must_use]
 pub fn encode(preset: &Preset) -> String {
     let devices: Vec<Value> = preset.devices().iter().map(encode_device).collect();
@@ -227,7 +276,25 @@ pub fn encode(preset: &Preset) -> String {
     if let (Some(payload), false) = (payload.as_object_mut(), lfos.is_empty()) {
         payload.insert("lfos".to_owned(), lfos.into());
     }
-    json!({ "format": FORMAT, "version": CURRENT_VERSION, "payload": payload }).to_string()
+    let racks: Vec<Value> = preset.racks().iter().map(encode_rack).collect();
+    if let (Some(payload), false) = (payload.as_object_mut(), racks.is_empty()) {
+        payload.insert("racks".to_owned(), racks.into());
+    }
+    json!({ "format": FORMAT, "version": needed(preset), "payload": payload }).to_string()
+}
+
+fn encode_rack(rack: &RackPlan) -> Value {
+    let RackPlan { chains } = rack;
+    let chains = chains.iter().map(|own| {
+        let RackLane {
+            name,
+            gain_db,
+            muted,
+            devices,
+        } = own;
+        json!({ "name": name, "gain_db": gain_db, "muted": muted, "devices": devices })
+    });
+    json!({ "chains": chains.collect::<Vec<_>>() })
 }
 
 fn encode_lfo(lfo: &PresetLfo) -> Value {
@@ -306,6 +373,7 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
         return Err(broken("the devices are not a list"));
     };
     let lfos = payload.maybe("lfos");
+    let racks = payload.maybe("racks");
     payload.end()?;
     // 長い並びは、1 つずつ読む前に断る。
     if devices.len() > MAX_EFFECTS_PER_TRACK + 1 {
@@ -316,8 +384,14 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     let preset = match kind.as_str() {
         Some("chain") => {
             let lfos = lfos.map_or_else(|| Ok(Vec::new()), |lfos| decode_lfos(lfos, &devices))?;
-            Preset::Chain { devices, lfos }
+            let racks = racks.map_or_else(|| Ok(Vec::new()), decode_racks)?;
+            Preset::Chain {
+                devices,
+                lfos,
+                racks,
+            }
         }
+        Some("device") if racks.is_some() => return Err(broken("only a chain has racks")),
         Some("device") if lfos.is_some() => return Err(broken("only a chain has LFOs")),
         Some("device") => match (devices.pop(), devices.is_empty()) {
             (Some(device), true) => Preset::Device(Box::new(device)),
@@ -328,6 +402,47 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     };
     preset.check()?;
     Ok(preset)
+}
+
+/// 形だけを読む。決まりは [`Preset::check`] が見る。
+fn decode_racks(value: Value) -> Result<Vec<RackPlan>, PresetError> {
+    let racks = list(value, "the racks")?;
+    let racks = racks.into_iter().map(|own| {
+        let mut fields = Fields::of(own, "a rack")?;
+        let chains = list(fields.take("chains")?, "the chains of a rack")?;
+        fields.end()?;
+        let chains = chains.into_iter().map(decode_lane);
+        Ok(RackPlan {
+            chains: chains.collect::<Result<_, PresetError>>()?,
+        })
+    });
+    racks.collect()
+}
+
+fn decode_lane(value: Value) -> Result<RackLane, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value)
+            .map_err(|error| broken(format!("the {key} of a chain of a rack: {error}")))
+    }
+    let mut fields = Fields::of(value, "a chain of a rack")?;
+    let gain_db: f32 = part(&mut fields, "gain_db")?;
+    let lane = RackLane {
+        name: part(&mut fields, "name")?,
+        // -0.0 は、コマンドと同じく 0.0 になる。
+        gain_db: gain_db + 0.0,
+        muted: part(&mut fields, "muted")?,
+        devices: part(&mut fields, "devices")?,
+    };
+    fields.end()?;
+    Ok(lane)
+}
+
+fn list(value: Value, what: &str) -> Result<Vec<Value>, PresetError> {
+    match value {
+        Value::Array(own) => Ok(own),
+        _ => Err(broken(format!("{what} are not a list"))),
+    }
 }
 
 fn decode_lfos(value: Value, devices: &[PresetDevice]) -> Result<Vec<PresetLfo>, PresetError> {

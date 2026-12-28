@@ -69,6 +69,10 @@ pub struct PresetEntry {
     pub chain: bool,
     /// 入っているデバイス。チェーンの順。
     pub devices: Vec<DeviceKind>,
+    /// 入っているラックの数。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub racks: u32,
     /// サンプラーの音の名前。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

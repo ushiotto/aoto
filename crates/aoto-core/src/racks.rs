@@ -176,9 +176,6 @@ pub enum RackError {
     },
     #[error("device {device} is the only one of rack {rack}, and a rack holds at least one: dissolve the rack (rack-ungroup) or remove it (rack-remove) instead")]
     LastOut { rack: RackId, device: DeviceId },
-    /// ラックのあるチェーンを、プリセットに保存するか、プリセットで置き換える。
-    #[error("this device chain has rack {rack}, and a chain preset cannot hold or replace a rack yet: remove the devices of the rack first, or save and load its devices one by one")]
-    InChainPreset { rack: RackId },
 }
 
 /// チェーン `devices` の横の表 `racks` が、決まり (モジュールの先頭) どおりか。**決まりを書くのは、ここだけ。**

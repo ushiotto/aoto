@@ -1107,6 +1107,13 @@ impl RackSeed {
         }
     }
 
+    /// 持ち主を `host` 番め (0 始まり。トラックの数なら、マスター) にしたもの。
+    #[must_use]
+    pub const fn on(mut self, host: usize) -> Self {
+        self.host = host;
+        self
+    }
+
     /// チェーンごとの音量とミュートを、前から順に決めたもの。
     #[must_use]
     pub fn mixed(mut self, levels: &[(f32, bool)]) -> Self {
