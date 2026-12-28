@@ -8,6 +8,7 @@ mod assets;
 mod audio_clip;
 mod command;
 mod devices;
+mod difference;
 mod dynamics;
 mod echo;
 mod envelope;

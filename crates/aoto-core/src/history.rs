@@ -22,6 +22,9 @@
 //! 編集のたびに、履歴の大きさ ([`History::bytes`]) が上限に収まるまで、いちばん古い変更から捨てる。
 //! 直前の編集 1 つは、それだけで上限を超えていても残す (いま行った編集は必ず取り消せる)。
 //!
+//! まとめて実行した段が同じものに 2 度触ったら、段が持つのは前と後の違いだけ ([`crate::difference`])。だから 1 段の大きさは、
+//! コマンドの数ではなく、前と後にあるものの数と中身で決まる。
+//!
 //! # ジェスチャー
 //!
 //! つまみを動かしているあいだの細かい編集は、呼ぶ側が同じ合言葉 (gesture) を付けて送る。
@@ -267,8 +270,7 @@ pub(crate) enum Change {
         after: Option<Box<Clip>>,
     },
     /// 曲の配置の入れ替え: 消えるものと、現れるもの (どちらも始まりの順)。変わらない配置は入れない。並びの中の位置は、始まりで決まる。
-    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。まとめて実行した段では、段の前と後の違いだけを持つ
-    /// ([`crate::song::Window`])。
+    /// 内容だけの書き換えは、この変更ではなく、下の `at` がクリップの ID を指す変更になる。
     Song {
         track_id: TrackId,
         removed: Vec<Placement>,
@@ -422,13 +424,22 @@ fn slot_at(
         .ok_or_else(|| broken(format!("track {track} has no slot {scene}")))
 }
 
-fn clip_at(project: &mut Project, track: usize, at: ClipAt) -> Result<&mut Clip, CommandError> {
+fn clip_at<'a>(
+    project: &'a mut Project,
+    places: &mut Places,
+    track: usize,
+    at: ClipAt,
+) -> Result<&'a mut Clip, CommandError> {
     let missing = || broken(format!("there is no clip at track {track} / {at}"));
     let found = match at {
         ClipAt::Scene(scene) => slot_at(project, track, scene)?.as_mut(),
         ClipAt::Clip(id) => {
-            let mut song = track_at(project, track)?.song.iter_mut();
-            song.find(|own| own.clip.id == id).map(|own| &mut own.clip)
+            let (own, place) = places.of(project, id).ok_or_else(missing)?;
+            let index = position(track, project.tracks.len(), "track")?;
+            let track = track_at(project, track)?;
+            // 曲の上のものだけ。スロットのクリップは、シーンで指す。
+            let here = own == index && place >= track.clips.len();
+            here.then(|| placed_clip(track, place)).flatten()
         }
     };
     found.ok_or_else(missing)
@@ -511,27 +522,51 @@ fn put_lfo(
     checked
 }
 
-/// クリップの ID から、その場所: トラックの位置と、[`Track::every_clip`] の順の位置 (どちらも 0 始まり)。
+/// クリップのある場所: トラックの位置と、[`Track::every_clip`] の順の位置 (どちらも 0 始まり)。
+type Place = (usize, usize);
+
+/// クリップの ID から、その場所。続けて当てる変更で、1 つごとに全部のクリップを探さないために、覚えておく。
 ///
-/// 線の書き換えが続くあいだ、1 度だけ作って使う。何万本もの線を消すときに、1 本ごとに全部のクリップを探さない。
+/// 1 度めは探すだけで、2 度めに表を作る: 1 つだけの編集は、何も作らない。クリップの場所を変える変更のあとは、忘れる
+/// ([`Change::moves_clips`])。忘れ損ねても、間違ったクリップは返さない: 表の場所にいるクリップの ID を確かめ、違えば探す。
 #[derive(Debug, Default)]
-pub(crate) struct Places(Option<BTreeMap<ClipId, (usize, usize)>>);
+pub(crate) enum Places {
+    #[default]
+    New,
+    Asked,
+    Known(BTreeMap<ClipId, Place>),
+}
+
+/// すべてのクリップと、その場所。
+fn places_of(project: &Project) -> impl Iterator<Item = (ClipId, Place)> + '_ {
+    let tracks = project.tracks.iter().enumerate();
+    tracks.flat_map(|(track, own)| {
+        let slots = own.clips.iter().enumerate();
+        let slots = slots.filter_map(|(at, slot)| Some((at, slot.as_ref()?)));
+        let song = (own.clips.len()..).zip(own.song.iter().map(|own| &own.clip));
+        let clips = slots.chain(song);
+        clips.map(move |(at, clip)| (clip.id, (track, at)))
+    })
+}
 
 impl Places {
-    fn of(&mut self, project: &Project, clip: ClipId) -> Option<(usize, usize)> {
-        let places = self.0.get_or_insert_with(|| {
-            let tracks = project.tracks.iter().enumerate();
-            let clips = tracks.flat_map(|(track, own)| {
-                let slots = own.clips.iter().enumerate();
-                let slots = slots.filter_map(|(at, slot)| Some((at, slot.as_ref()?)));
-                let song = (own.clips.len()..).zip(own.song.iter().map(|own| &own.clip));
-                slots
-                    .chain(song)
-                    .map(move |(at, clip)| (clip.id, (track, at)))
-            });
-            clips.collect()
-        });
-        places.get(&clip).copied()
+    fn of(&mut self, project: &mut Project, clip: ClipId) -> Option<Place> {
+        *self = match std::mem::take(self) {
+            Self::New => Self::Asked,
+            Self::Asked => Self::Known(places_of(project).collect()),
+            known @ Self::Known(_) => known,
+        };
+        if let Self::Known(places) = self {
+            if let Some((track, at)) = places.get(&clip).copied() {
+                let own = project.tracks.get_mut(track);
+                let own = own.and_then(|own| placed_clip(own, at));
+                if own.is_some_and(|own| own.id == clip) {
+                    return Some((track, at));
+                }
+            }
+        }
+        let mut all = places_of(project);
+        all.find(|(id, _)| *id == clip).map(|(_, place)| place)
     }
 }
 
@@ -826,48 +861,6 @@ impl Reshaped {
     }
 }
 
-/// まとめて実行した段の `changes` のうち、同じ持ち主のラックの表の書き換えを、最後のものの場所で 1 つにしたもの。
-///
-/// 表は丸ごと持つので、並べたままだと、段の大きさがコマンドの数だけ表で膨らむ。表と並びが合っているかは段の終わりにだけ見るので、途中の
-/// 表は要らない。はじめと同じ表に戻ったものは、残さない。
-pub(crate) fn one_table_per_host(changes: Vec<Change>) -> Vec<Change> {
-    let host_of = |change: &Change| match change {
-        Change::Racks { track_id, .. } => Some(track_id.track()),
-        _ => None,
-    };
-    let mut first: BTreeMap<Option<TrackId>, Vec<Rack>> = BTreeMap::new();
-    let mut last: BTreeMap<Option<TrackId>, usize> = BTreeMap::new();
-    for (at, change) in changes.iter().enumerate() {
-        if let Some(host) = host_of(change) {
-            last.insert(host, at);
-        }
-    }
-    let mut kept = Vec::with_capacity(changes.len());
-    for (at, change) in changes.into_iter().enumerate() {
-        let host = host_of(&change);
-        let Change::Racks {
-            track_id,
-            before,
-            after,
-        } = change
-        else {
-            kept.push(change);
-            continue;
-        };
-        let before = first.remove(&track_id.track()).unwrap_or(before);
-        if host.and_then(|host| last.get(&host)) != Some(&at) {
-            first.insert(track_id.track(), before);
-        } else if before != after {
-            kept.push(Change::Racks {
-                track_id,
-                before,
-                after,
-            });
-        }
-    }
-    kept
-}
-
 /// スロットを持つトラック。
 fn with_slots(project: &mut Project) -> impl Iterator<Item = &mut Track> {
     let tracks = project.tracks.iter_mut();
@@ -929,10 +922,11 @@ fn no_notes() -> CommandError {
 
 fn insert_note(
     project: &mut Project,
+    places: &mut Places,
     (track, at, note): (usize, ClipAt, usize),
     value: &Note,
 ) -> Result<(), CommandError> {
-    let clip = clip_at(project, track, at)?;
+    let clip = clip_at(project, places, track, at)?;
     let length_beats = clip.length_beats;
     let notes = clip.notes_mut().ok_or_else(no_notes)?;
     let index = insertion(note, notes.len(), "note")?;
@@ -944,10 +938,11 @@ fn insert_note(
 
 fn remove_note(
     project: &mut Project,
+    places: &mut Places,
     (track, at, note): (usize, ClipAt, usize),
     value: &Note,
 ) -> Result<(), CommandError> {
-    let clip = clip_at(project, track, at)?;
+    let clip = clip_at(project, places, track, at)?;
     let notes = clip.notes_mut().ok_or_else(no_notes)?;
     let index = position(note, notes.len(), "note")?;
     if notes.get(index) != Some(value) {
@@ -960,6 +955,51 @@ fn remove_note(
 }
 
 impl Change {
+    /// この変更で、クリップの場所 ([`Places`]) が変わりうるか。
+    const fn moves_clips(&self) -> bool {
+        match self {
+            // シーンの数が変わると、曲の上のクリップの、数えはじめがずれる。
+            Self::TrackAdded { .. }
+            | Self::TrackRemoved { .. }
+            | Self::SceneAdded { .. }
+            | Self::SceneRemoved { .. }
+            | Self::Slot { .. }
+            | Self::Song { .. } => true,
+            Self::Tempo { .. }
+            | Self::Transport { .. }
+            | Self::Launch { .. }
+            | Self::MasterVolume { .. }
+            | Self::TrackName { .. }
+            | Self::DeviceAdded { .. }
+            | Self::DeviceRemoved { .. }
+            | Self::DeviceMoved { .. }
+            | Self::DeviceBypass { .. }
+            | Self::Param { .. }
+            | Self::Sample { .. }
+            | Self::Key { .. }
+            | Self::Racks { .. }
+            | Self::Output { .. }
+            | Self::Send { .. }
+            | Self::StripValue { .. }
+            | Self::StripSwitch { .. }
+            | Self::StripMonitor { .. }
+            | Self::ClipLength { .. }
+            | Self::ClipAudio { .. }
+            | Self::ClipLaunch { .. }
+            | Self::Envelope { .. }
+            | Self::NoteAdded { .. }
+            | Self::NoteRemoved { .. }
+            | Self::Note { .. }
+            | Self::AssetAdded { .. }
+            | Self::AssetRemoved { .. }
+            | Self::AssetReplaced { .. }
+            | Self::MappingAdded { .. }
+            | Self::MappingRemoved { .. }
+            | Self::MappingChanged { .. }
+            | Self::Lfo { .. } => false,
+        }
+    }
+
     /// 変更を `project` に適用する。`Back` なら、逆向きに (取り消す)。`places` は、続けて当てる変更に同じものを渡す。
     ///
     /// # Errors
@@ -973,7 +1013,7 @@ impl Change {
         direction: Direction,
     ) -> Result<(), CommandError> {
         use Direction::{Back, Forward};
-        if !matches!(self, Self::Envelope { .. }) {
+        if self.moves_clips() {
             *places = Places::default();
         }
         match (self, direction) {
@@ -1013,7 +1053,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, ClipAt::Scene(*scene))?;
+                let clip = clip_at(project, places, *track, ClipAt::Scene(*scene))?;
                 if clip.launch != *from {
                     return Err(broken(format!(
                         "the launch settings of the clip at track {track} / scene {scene} differ"
@@ -1022,7 +1062,7 @@ impl Change {
                 clip.launch = *to;
                 let checked = check_track_follows(track_at(project, *track)?);
                 if checked.is_err() {
-                    clip_at(project, *track, ClipAt::Scene(*scene))?.launch = *from;
+                    clip_at(project, places, *track, ClipAt::Scene(*scene))?.launch = *from;
                 }
                 checked
             }
@@ -1449,7 +1489,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *at)?;
+                let clip = clip_at(project, places, *track, *at)?;
                 if !clip.length_beats.same_bits(from) {
                     return Err(broken(format!(
                         "the clip at track {track} / {at} is not {from} beats long"
@@ -1474,7 +1514,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *at)?;
+                let clip = clip_at(project, places, *track, *at)?;
                 let recorded = from.asset == to.asset && clip.audio() == Some(&**from);
                 if !recorded {
                     return Err(broken(format!(
@@ -1527,7 +1567,7 @@ impl Change {
                     value,
                 },
                 Back,
-            ) => insert_note(project, (*track, *at, *note), value),
+            ) => insert_note(project, places, (*track, *at, *note), value),
             (
                 Self::NoteAdded {
                     track,
@@ -1545,7 +1585,7 @@ impl Change {
                     value,
                 },
                 Forward,
-            ) => remove_note(project, (*track, *at, *note), value),
+            ) => remove_note(project, places, (*track, *at, *note), value),
             (
                 Self::Note {
                     track,
@@ -1557,7 +1597,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                let clip = clip_at(project, *track, *at)?;
+                let clip = clip_at(project, places, *track, *at)?;
                 let length_beats = clip.length_beats;
                 let notes = clip.notes_mut().ok_or_else(no_notes)?;
                 let index = position(*note, notes.len(), "note")?;
@@ -2024,7 +2064,7 @@ impl Change {
     /// 数えるのは中身の大きさ (文字列の長さ、ノートの数) で、確保してある容量ではない
     /// (保存して開き直しても同じ数になるように)。変更を作る側は、中身より大きな容量を持つ値を入れない
     /// (`notes-clear` の「あと」は、容量 0 の空の並び)。
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         let heap = match self {
             Self::Tempo { .. }
             | Self::Transport { .. }
@@ -2094,23 +2134,6 @@ impl Change {
             Self::Song { added, .. } => added,
             Self::TrackAdded { value, .. } => &value.song,
             _ => &[],
-        }
-    }
-
-    /// 曲の上のクリップの中身だけを直す変更なら、そのクリップ。
-    pub(crate) fn edits_in_the_song(&self) -> Option<ClipId> {
-        match self {
-            Self::ClipLength { at, .. }
-            | Self::ClipAudio { at, .. }
-            | Self::NoteAdded { at, .. }
-            | Self::NoteRemoved { at, .. }
-            | Self::Note { at, .. } => match at {
-                ClipAt::Clip(clip) => Some(*clip),
-                ClipAt::Scene(_) => None,
-            },
-            // スロットのクリップのものも返る。曲の上にあるかは、使う側が見る。
-            Self::Envelope { clip_id, .. } => Some(*clip_id),
-            _ => None,
         }
     }
 
@@ -3101,6 +3124,7 @@ impl Ids {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difference::tests::{commands, stage};
     use crate::{Command, Session};
 
     fn tempo(before: f64, after: f64) -> Vec<Change> {
@@ -3203,6 +3227,91 @@ mod tests {
             assert_eq!(back.history_bytes(), session.history_bytes());
         }
         assert!(session.history_bytes() > 0);
+    }
+
+    /// 覚えた場所は、どの変更のあとでも、いまの場所と同じか、忘れている。どちらの向きでも。
+    #[test]
+    fn remembered_places_are_forgotten_when_clips_move() {
+        use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+        let start = stage();
+        let mut runner = TestRunner::new_with_rng(
+            Config {
+                failure_persistence: None,
+                ..Config::with_cases(200)
+            },
+            TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+        );
+        let forgot = std::cell::RefCell::new(BTreeMap::<&str, usize>::new());
+        let done = runner.run(&commands(), |commands| {
+            let mut session = start.clone();
+            let mut project = start.project().clone();
+            let mut places = Places::default();
+            let mut turn = |change: &Change, project: &mut Project, direction| {
+                // 2 度尋ねて、表を作らせる。
+                let clip = places_of(project).next().map(|(clip, _)| clip);
+                for clip in [clip, clip].into_iter().flatten() {
+                    places.of(project, clip);
+                }
+                let applied = change.apply(project, &mut places, direction);
+                applied.expect("a change of the history");
+                if let Places::Known(known) = &places {
+                    assert_eq!(known, &places_of(project).collect(), "{change:?}");
+                } else if change.moves_clips() {
+                    let name = match change {
+                        Change::TrackAdded { .. } => "track added",
+                        Change::TrackRemoved { .. } => "track removed",
+                        Change::SceneAdded { .. } => "scene added",
+                        Change::SceneRemoved { .. } => "scene removed",
+                        Change::Slot { .. } => "slot",
+                        _ => "song",
+                    };
+                    *forgot.borrow_mut().entry(name).or_default() += 1;
+                }
+            };
+            for command in &commands {
+                if session.dispatch(command).is_err() {
+                    continue;
+                }
+                let step = &session.history.undo.back().expect("a step").changes;
+                for change in step {
+                    turn(change, &mut project, Direction::Forward);
+                    turn(change, &mut project, Direction::Back);
+                    turn(change, &mut project, Direction::Forward);
+                    // シーンを消すコマンドはまだないので、足したものを逆向きの変更で消す。
+                    if let Change::SceneAdded { scene, value } = change {
+                        let (scene, value) = (*scene, value.clone());
+                        let gone = Change::SceneRemoved { scene, value };
+                        turn(&gone, &mut project, Direction::Forward);
+                        turn(&gone, &mut project, Direction::Back);
+                    }
+                }
+                assert_eq!(&project, session.project());
+            }
+            Ok(())
+        });
+        done.unwrap_or_else(|error| panic!("{error}"));
+        let forgot = forgot.into_inner();
+        assert_eq!(forgot.len(), 6, "{forgot:?}");
+        assert!(forgot.values().all(|count| *count >= 5), "{forgot:?}");
+    }
+
+    /// 古い表を渡しても、頼んだクリップを返す。1 度だけの問いでは、表を作らない。
+    #[test]
+    fn a_stale_place_is_never_trusted() {
+        let mut project = stage().project().clone();
+        let mut places = Places::default();
+        let all: Vec<ClipId> = places_of(&project).map(|(clip, _)| clip).collect();
+        places.of(&mut project, all[0]);
+        assert!(matches!(places, Places::Asked));
+        places.of(&mut project, all[0]);
+        // 覚えたまま、トラックを入れ替える。
+        project.tracks.swap(0, 1);
+        project.tracks[2].clips[0] = None;
+        let now: BTreeMap<ClipId, Place> = places_of(&project).collect();
+        assert!(matches!(&places, Places::Known(known) if *known != now));
+        for clip in all {
+            assert_eq!(places.of(&mut project, clip), now.get(&clip).copied());
+        }
     }
 
     /// レビュー (#82): `notes-clear` の「あと」は、ノートの並びを写してから空にしていたので、

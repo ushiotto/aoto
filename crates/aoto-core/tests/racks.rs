@@ -323,6 +323,7 @@ fn a_batch_keeps_one_table_and_none_if_it_ends_where_it_began() {
     assert_eq!(json(&session), before);
     assert_eq!(tables(&session), 0);
     let grown = session.history_bytes() - size;
+    assert!(grown < 100, "{grown}");
     session.dispatch(&Command::Undo).expect("undo");
     assert_eq!(json(&session), before);
 
@@ -341,14 +342,14 @@ fn a_batch_keeps_one_table_and_none_if_it_ends_where_it_began() {
     session.dispatch(&Command::Redo).expect("redo");
     assert_eq!(json(&session), after);
 
-    // 抜いてからトラックごと消しても、戻る。
+    // 抜いてからトラックごと消しても、戻る。はじめの表は、消えるトラックが持っている。
     let mut session = named();
     let track = Command::TrackRemove {
         track: TRACK.into(),
     };
     let batch = [remove(2), remove(2), track];
     session.transact(&batch, None, None).expect("batch");
-    assert_eq!(tables(&session), 1);
+    assert_eq!(tables(&session), 0);
     session.dispatch(&Command::Undo).expect("undo");
     assert_eq!(json(&session), before);
 }

@@ -20,8 +20,6 @@
 //! 分けた左右に、同じ値が入る。**「同じ組のもの」という意味ではない**: 真ん中を上書きされて離れた 2 つも、そのあと別々に動かした 2 つも、
 //! 同じ株を持つ。音をつないでよいのは、株と中身が同じで、**すき間なく接していて、位相が続いている** (`start - offset` が同じ) ものだけ。
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
@@ -50,7 +48,7 @@ pub const MAX_OFFSET_BEATS: u32 = 100_000_000;
 /// 中身を直す変更の、宛先のクリップ。トラックの番号と一緒に使う。JSON では `"scene": 3` か `"clip": 17`。
 ///
 /// 曲の上のものは ID で指す: 番号は、配置を動かすたびに変わる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ClipAt {
     /// スロット (シーンの番号、1 始まり)。
@@ -383,112 +381,6 @@ impl Placement {
                 ..right
             },
         ])
-    }
-}
-
-/// まとめて実行した段のうち、曲が初めて変わるところから後ろ。段が覚える曲の変更を、前と後の違いだけにする。
-///
-/// 1 つずつの変更を並べたままにすると、途中で動いただけの配置が、動くたびに中身ごと残り、小さな曲でもファイルに入らなくなる。
-#[derive(Debug)]
-pub(crate) struct Window {
-    /// ここから後ろの変更が対象。
-    from: usize,
-    /// 始まりでの、トラックごとの曲。
-    before: Vec<(TrackId, Vec<Placement>)>,
-}
-
-/// ID が `ids` にある配置と、そのトラック。
-fn located<'a>(
-    songs: impl Iterator<Item = (TrackId, &'a [Placement])>,
-    ids: &BTreeSet<ClipId>,
-) -> BTreeMap<ClipId, (TrackId, &'a Placement)> {
-    let all = songs.flat_map(|(track, song)| song.iter().map(move |own| (track, own)));
-    let own = all.filter(|(_, own)| ids.contains(&own.clip.id));
-    own.map(|(track, own)| (own.clip.id, (track, own)))
-        .collect()
-}
-
-/// `from` にあって、`to` に同じ姿ではいないものを、トラックごとに (曲の並びの順で)。
-fn missing<'a>(
-    songs: impl Iterator<Item = (TrackId, &'a [Placement])>,
-    from: &BTreeMap<ClipId, (TrackId, &Placement)>,
-    to: &BTreeMap<ClipId, (TrackId, &Placement)>,
-) -> Vec<(TrackId, Vec<Placement>)> {
-    let gone = |own: &&Placement| {
-        let id = own.clip.id;
-        from.contains_key(&id) && from.get(&id) != to.get(&id)
-    };
-    songs
-        .map(|(track, song)| (track, song.iter().filter(gone).cloned().collect::<Vec<_>>()))
-        .filter(|(_, song)| !song.is_empty())
-        .collect()
-}
-
-impl Window {
-    pub(crate) fn open(project: &Project, from: usize) -> Self {
-        let tracks = project.tracks.iter();
-        Self {
-            from,
-            before: tracks.map(|own| (own.id, own.song.clone())).collect(),
-        }
-    }
-
-    /// `changes` を当て終えた `project` と、始まりとの違いにした、同じ働きの変更。
-    ///
-    /// 曲の変更に出てきた配置は、先に消し、ほかの変更を当て、最後に置く。消すのはいつでもでき、置く先 (トラック、デバイス、アセット) は最後には
-    /// そろっている。その配置の中身を直した変更は、置く姿に入っているので要らない。
-    pub(crate) fn close(self, mut changes: Vec<Change>, project: &Project) -> Vec<Change> {
-        let mut inside = changes.split_off(self.from.min(changes.len()));
-        let songs = inside.iter().filter_map(|change| match change {
-            Change::Song { removed, added, .. } => Some(removed.iter().chain(added)),
-            _ => None,
-        });
-        let moved: BTreeSet<ClipId> = songs.flatten().map(|own| own.clip.id).collect();
-        inside.retain(|change| {
-            let edited = change.edits_in_the_song();
-            !matches!(change, Change::Song { .. })
-                && edited.is_none_or(|clip| !moved.contains(&clip))
-        });
-        for change in &mut inside {
-            // 消えたトラックも現れたトラックも、覚えるのは動かなかった配置だけ。動いたものは、前に消し、後で置く。
-            if let Change::TrackRemoved { value, .. } | Change::TrackAdded { value, .. } = change {
-                value.song.retain(|own| !moved.contains(&own.clip.id));
-            }
-        }
-        let old = || {
-            self.before
-                .iter()
-                .map(|(track, song)| (*track, song.as_slice()))
-        };
-        let new = || {
-            project
-                .tracks
-                .iter()
-                .map(|own| (own.id, own.song.as_slice()))
-        };
-        let (before, after) = (located(old(), &moved), located(new(), &moved));
-        let removed = missing(old(), &before, &after);
-        let added = missing(new(), &after, &before);
-        let song =
-            |track_id: TrackId, removed: Vec<Placement>, added: Vec<Placement>| Change::Song {
-                track_id,
-                removed,
-                added,
-            };
-        match (removed.as_slice(), added.as_slice()) {
-            // 1 本の曲だけなら、1 つの変更に。
-            ([(from, gone)], [(to, new)]) if from == to && inside.is_empty() => {
-                changes.push(song(*from, gone.clone(), new.clone()));
-            }
-            _ => {
-                let gone = removed.into_iter();
-                changes.extend(gone.map(|(track, own)| song(track, own, Vec::new())));
-                changes.append(&mut inside);
-                let new = added.into_iter();
-                changes.extend(new.map(|(track, own)| song(track, Vec::new(), own)));
-            }
-        }
-        changes
     }
 }
 
