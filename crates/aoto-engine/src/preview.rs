@@ -25,7 +25,8 @@
 //! 番号は増えるだけで、使い回さない。止めるのは番号を替えるだけなので、読む側が止まっていても、必ず止まる。
 //!
 //! 頼みの列では、先頭を見てから、いまの番号を読む。逆だと、読んだあとに入った新しい頼みを、古いものとして捨てる。止めるのが
-//! 間に合う境は、列から取り出すところ: それより前なら、1 フレームも鳴らない。1 度の呼び出しで取り出すのは [`LENT`] 個まで:
+//! 間に合う境は、その番号を読むところ: それより前なら、1 フレームも鳴らない。あとなら、鳴り始めたすぐあとに止めたのと同じで、
+//! 次に呼ばれたときから下げる。1 度の呼び出しで取り出すのは [`LENT`] 個まで:
 //! 制御側がどれだけ速く入れ直しても、コールバックは終わる。
 //!
 //! # 音が足りないとき
@@ -205,17 +206,32 @@ impl Limits {
     /// 声がこのあと使いうる、いちばん大きい倍率。
     fn ceiling(&self) -> f32 {
         let until = Order::of(self.ceiling.load(Ordering::SeqCst));
-        let is_reached = self.reached.load(Ordering::Acquire) == until.turn;
-        let order = self.order();
-        if is_reached && order.turn == until.turn {
-            order.gain
-        } else {
-            until.gain
-        }
+        let reached = self.reached.load(Ordering::Acquire);
+        highest(until, reached, self.order())
     }
 
     fn fits(&self, value: f32, gain: f32) -> bool {
         self.over || f64::from(value) * f64::from(gain) <= 1.0
+    }
+}
+
+/// 天井 `until`・声が移りきった番号 `reached`・頼まれている倍率 `order` を、この順に読んだときの、声がこのあと使いうる、
+/// いちばん大きい倍率。
+///
+/// 3 つを読むあいだにも、制御側は大きさを変える。たとえば、声が 0 dB (番号 0) を使っているところで:
+///
+/// 1. 読む側が、天井 (0 番、0 dB) と、移りきった番号 (0) を読む。
+/// 2. 制御側が、-40 dB (1 番) に下げる。
+/// 3. 読む側が、頼まれている倍率 (1 番、-40 dB) を読む。
+///
+/// 声は、まだ 0 dB を使っている。移りきったのは 0 番なので、1 番の倍率を天井にしてはいけない。
+fn highest(until: Order, reached: u32, order: Order) -> f32 {
+    // 最後の番号は使い回すので、移りきったと言われても、どの大きさへのことか分からない。天井を残す。
+    let is_reached = reached == until.turn && until.turn != u32::MAX;
+    if is_reached && order.turn == until.turn {
+        order.gain
+    } else {
+        until.gain
     }
 }
 
@@ -266,7 +282,7 @@ impl Dial {
             return Ok(());
         }
         let next = Order {
-            turn: now.turn.wrapping_add(1),
+            turn: now.turn.saturating_add(1),
             gain,
         };
         let highest = Order {
@@ -785,5 +801,42 @@ mod tests {
         assert_eq!(stage.errands.slots(), 2);
         stage.mix(Generation::FIRST, &mut [0.0; 16]);
         assert_eq!(stage.errands.slots(), 0);
+    }
+
+    const LOUD: [[f32; 2]; 1] = [[100.0; 2]];
+
+    /// 読む側が 3 つの数を読むあいだに下げられても、声がまだ使っている大きさを、天井に残す。
+    #[test]
+    fn a_ceiling_waits_for_the_voice_whatever_is_read_between() {
+        let order = |turn, gain| Order { turn, gain };
+        // 下げる前・天井だけが替わった・倍率も替わった・声が移りきった。
+        assert_eq!(highest(order(0, 1.0), 0, order(0, 1.0)), 1.0);
+        assert_eq!(highest(order(1, 1.0), 0, order(0, 1.0)), 1.0);
+        assert_eq!(highest(order(1, 1.0), 0, order(1, 0.01)), 1.0);
+        assert_eq!(highest(order(1, 1.0), 1, order(1, 0.01)), 0.01);
+        // 天井と移りきった番号を読んでから、倍率を読むまでに下げられた。
+        assert_eq!(highest(order(0, 1.0), 0, order(1, 0.01)), 1.0);
+    }
+
+    /// 番号を使い切っても、前の番号への「移りきった」を、新しい大きさへのものと取り違えない。
+    #[test]
+    fn a_ceiling_never_comes_down_for_a_turn_that_was_used_before() {
+        let (booth, _stage) = preview(SampleRate::clamped(48_000));
+        let full = Level::new(0.0).expect("a level");
+        let low = |db| Level::new(db).expect("a level");
+        let (mut feeder, _reel, mut dial) = booth.reel(full, false);
+        let last = Order {
+            turn: u32::MAX,
+            gain: full.gain(),
+        };
+        dial.limits.order.store(last.bits(), Ordering::SeqCst);
+        dial.limits.ceiling.store(last.bits(), Ordering::SeqCst);
+        // 声は、はじめの番号 (0) に移りきったと言ったきり。
+        for (db, reached) in [(-40.0, 0), (-41.0, u32::MAX), (-42.0, u32::MAX)] {
+            dial.set_level(low(db))
+                .expect("nothing was seen that is too loud");
+            dial.limits.reached.store(reached, Ordering::SeqCst);
+            assert_eq!(feeder.pour(&LOUD).frames, 0, "{db}");
+        }
     }
 }
