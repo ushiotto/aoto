@@ -515,6 +515,7 @@ mod tests {
             (DeviceKind::Limiter, ParamId::LimCeilingDb, -6.0),
             (DeviceKind::Delay, ParamId::DelayMix, 0.5),
             (DeviceKind::Reverb, ParamId::ReverbMix, 0.4),
+            (DeviceKind::Chorus, ParamId::ChorusMix, 0.5),
         ];
         let one = prop::sample::select(made.to_vec());
         prop::collection::vec(one, 1..7).prop_map(|own| {

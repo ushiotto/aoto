@@ -1102,3 +1102,85 @@ fn a_full_project_plays_and_releases_on_every_track() {
     play(&mut engine, &plan(&session), &[(0, off(50))], &[512], 1_024);
     assert_eq!(engine.census().sounding, 0);
 }
+
+/// 弾いている音の途中でクリップを起動すると、デバイスの時計は頭に戻る。それでも、弾いている音は飛ばない: コーラスは前の読みどころから
+/// つなぎ、クラッシャーは早めに取り込むだけで、起動しないときの段より大きくならない。
+#[test]
+fn launching_a_clip_under_a_held_key_does_not_make_its_sound_jump() {
+    let sets = [
+        vec![
+            (ParamId::ChorusMix, 1.0),
+            (ParamId::ChorusDepthMs, 10.0),
+            (ParamId::ChorusVoices, 1.0),
+        ],
+        vec![(ParamId::CrushRateHz, 1_100.0)],
+    ];
+    for values in sets {
+        let mut session = band(&[Instrument::Saw], 1);
+        let first = values[0].0;
+        // 鋸波の段で、測る段が隠れないように、なめらかにしてから通す。
+        let commands = [
+            Command::tune(1, ParamId::Filter, Filter::Lowpass),
+            Command::tune(1, ParamId::CutoffHz, 200.0),
+            Command::DeviceInsert {
+                track: 1.into(),
+                position: 6,
+                kind: first.descriptor().device,
+            },
+            Command::SceneAdd {
+                name: "x".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 1.into(),
+                name: "x".to_owned(),
+            },
+        ];
+        run(&mut session, &commands);
+        for (param, value) in values {
+            let command = Command::DeviceSetParam {
+                track: 1.into(),
+                device: 6.into(),
+                param,
+                value: value.into(),
+            };
+            run(&mut session, &[command]);
+        }
+        // 加工しない音の、`frames` フレームのあいだの、いちばん大きな差。コーラスは、読みどころの速さ (1.63 倍まで) のぶんと、
+        // つなぐぶん。クラッシャーの段は、取り込みの間隔 (44 フレームまで) に動くぶん。
+        let (frames, most) = if first == ParamId::ChorusMix {
+            (1, 2.0)
+        } else {
+            (44, 1.0)
+        };
+        let steepest = |sound: &[f32], frames: usize| {
+            let pairs = sound.iter().zip(&sound[2 * frames..]);
+            pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+        };
+        let mut plain = session.clone();
+        let bypass = Command::DeviceSetBypass {
+            track: 1.into(),
+            device: 6.into(),
+            bypassed: true,
+        };
+        run(&mut plain, &[bypass]);
+        let plain = fresh(&plain, &[(0, on(57))], 20_000);
+        let own = steepest(&plain[16_000..], frames);
+        let mut launched = session.clone();
+        run(&mut launched, &[Command::SceneLaunch { scene: 1.into() }]);
+        let mut changed = 0;
+        for before in (9_000..15_000).step_by(377) {
+            let sound = |then: &Session| {
+                let mut engine = Engine::new(RATE);
+                let mut out = play(&mut engine, &plan(&session), &[(0, on(57))], &[512], before);
+                out.extend(play(&mut engine, &plan(then), &[], &[512], 4_000));
+                out.split_off((before - 1) * 2)
+            };
+            let (held, moved) = (sound(&session), sound(&launched));
+            changed += usize::from(held != moved);
+            let step = steepest(&moved, 1);
+            assert!(step <= own * most, "{first} {before}: {step} / {own}");
+        }
+        assert!(changed > 0, "{first}: 時計が戻っていません");
+    }
+}

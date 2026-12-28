@@ -243,14 +243,19 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 遅れのあるデバイスを挿しても、止めて鳴らし直した音は、遅れのぶんを除いて同じ | `aoto-engine/tests/tails.rs` の `a_late_track_restarts_like_the_same_track_without_the_delay` | 3 |
 | バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |
 | 長い履歴は、デバイスに 1 度だけ確保し、計画を何枚作っても増えない。最後の計画と一緒に解放する。上限の数でも、書いてある大きさに収まる | `aoto-engine/tests/echoes.rs` の `a_history_is_allocated_once_per_device_however_many_plans_are_alive` / `a_full_project_of_histories_fits_the_documented_budget` / `a_history_takes_the_documented_memory_at_every_rate` | 3 |
-| ディレイとリバーブを合わせた数は、挿入でも、ファイルでも、履歴でも上限まで | `aoto-core/tests/devices.rs` の `a_project_holds_a_limited_number_of_devices_with_a_long_history` | 3 |
+| ディレイ・リバーブ・コーラスを合わせた数は、挿入でも、ファイルでも、履歴でも上限まで | `aoto-core/tests/devices.rs` の `a_project_holds_a_limited_number_of_devices_with_a_long_history` | 3 |
 | 長い履歴があっても、音声スレッドは確保も解放もしない | `aoto-engine/tests/realtime.rs` の `long_histories_cost_the_callback_no_allocation_and_no_free` | 3 |
 | 生きている計画ぜんぶの履歴にも上限があり、超える計画は確保する前に断る。アプリは編集を断らず、手放されたあとに最新の計画を送る | 同 `the_histories_of_every_plan_still_alive_are_bounded`、`src-tauri/src/audio_tests.rs` の `plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_only_the_newest_is_sent` | 3 |
 | 消してすぐ Undo しても、消した計画が届かなくても、前のやまびこは戻らない (トラック・グループ・リターン) | 同 `undoing_a_deletion_never_brings_the_old_echoes_back` / `a_device_that_came_back_has_a_history_of_its_own` / `an_equal_plan_sent_again_does_not_reorder_what_is_leaving` | 3 |
-| 有限でない音は、ディレイとリバーブの入口で、左右それぞれ 0 になる | `aoto-engine/src/chain.rs` の `a_broken_sample_is_silence_and_a_loud_one_is_kept` | 3 |
+| 有限でない音は、ディレイ・リバーブ・コーラスの入口で、左右それぞれ 0 になる | `aoto-engine/src/chain.rs` の `a_broken_sample_is_silence_and_a_loud_one_is_kept` | 3 |
 | リバーブは、つまみをどこに置いても、鳴らしながら動かしても、必ず消え、上界は有限 | `aoto-engine/src/chain/reverb.rs` の `every_corner_of_the_settings_dies_away_under_a_finite_bound` | 3 |
 | リバーブの響きは金属的に鳴らない (山の高さと散らばりが、同じように消える雑音と見分けられない)。残響時間は設定どおり | `aoto-engine/src/chain/reverb.rs` の `the_tail_has_no_metallic_ringing` ほか | 3 |
-| ディレイの間隔・拍の長さ・テンポ・リバーブの大きさを鳴らしながら変えても、音は飛ばない | `aoto-engine/tests/echoes.rs` の `moving_the_time_while_sounding_does_not_step` | 3 |
+| ディレイの間隔・拍の長さ・テンポ・リバーブの大きさ・コーラスのどのつまみを鳴らしながら変えても、音は飛ばない | `aoto-engine/tests/echoes.rs` の `moving_the_time_while_sounding_does_not_step` | 3 |
+| コーラスの声は言われた速さと幅で揺れ、2 声と 4 声では遅れの平均が動かず、広がりを上げるほど左右が離れる。声を増やしても低音は太らず、既定のつまみで低音は抜けない。読みどころは逆に進まない | `aoto-engine/src/chain/chorus.rs` の `one_voice_sways_at_the_rate_and_by_the_depth_asked_for` / `voices_oppose_each_other_and_the_sides_never_coincide` / `more_spread_is_never_narrower_however_many_voices` / `more_voices_do_not_swell_the_bass_and_the_sides_stay_apart` / `the_bass_keeps_its_level_at_the_defaults` / `the_read_point_never_runs_backwards` | 3 |
+| 鳴っている途中で挿した・戻したコーラスは、読むものが溜まるまで元の音のまま。無音のあとの音は、頭から声だけになる | 同 `a_voice_with_nothing_to_read_yet_leaves_the_dry_sound_in_place` / `after_silence_the_first_sound_of_a_full_mix_is_the_voice_alone`、`aoto-engine/tests/echoes.rs` の `a_chorus_put_into_a_sounding_track_waits_for_something_to_read` / `a_driven_chorus_starts_like_one_set_by_hand` / `a_chorus_bypassed_before_the_silence_does_not_wait_after_it` | 3 |
+| 鳴っているトラックでクリップを起動すると、デバイスの時計は頭に戻るが、弾いている音もモニターの音も飛ばない | `aoto-engine/tests/live.rs` の `launching_a_clip_under_a_held_key_does_not_make_its_sound_jump`、`tests/audio_clips.rs` の `launching_a_clip_under_a_monitored_input_does_not_make_it_jump` | 3 |
+| 声の数は、エンベロープでも、つまみと同じ速さで出入りする | `aoto-engine/tests/echoes.rs` の `a_voice_comes_in_as_slowly_by_an_envelope_as_by_hand` | 3 |
+| コーラスの揺れの位置は、休んでいても、無音を通したのと 1 ビットも違わず、余韻のあるうちに鳴らし直しても音は飛ばない | 同 `resting_moves_the_sway_exactly_as_silence_does` / `starting_again_during_the_tail_begins_the_sway_anew_without_a_click` | 3 |
 | コンプレッサーの落ち着いた音量は式のとおり、アタックとリリースは 44.1 から 192 kHz のどれでも設定の時間、どのつまみを端から端へ動かしても音量は段にならない | `aoto-engine/src/chain/dynamics.rs` の `the_settled_gain_follows_the_transfer_curve` / `the_attack_and_the_release_take_the_time_they_say_at_every_rate` / `no_parameter_moves_the_gain_in_a_step` | 3 |
 | リミッターを出たどのサンプルも天井を超えず、天井を超えない音は 1 ビットも変わらない | 同 `nothing_leaves_the_limiter_above_the_ceiling` / `the_limiter_is_transparent_until_something_exceeds_the_ceiling` | 3 |
 | 鍵と、下げる音は、どちらにどれだけ遅れがあっても同じフレームで会う | `aoto-engine/tests/dynamics.rs` の `the_key_meets_the_sound_it_ducks_on_the_same_frame_whatever_is_late`、`aoto-engine/src/route.rs` の性質テスト | 3 |

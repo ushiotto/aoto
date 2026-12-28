@@ -139,6 +139,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ),
         ("demo_eq_saturator", equalized_and_saturated()?),
         ("demo_delay_reverb", echoing()?),
+        ("demo_chorus", swaying()?),
         ("demo_compressor_limiter", ducked()?),
         ("demo_note_devices", arpeggiated()?),
         ("demo_master_chain", mastered()?),
@@ -397,6 +398,51 @@ fn mastered() -> Result<Session, BuildError> {
         source: Some(1.into()),
     });
     session(Session::demo(), &commands)
+}
+
+/// デモのドロップの、ベースに揺れた声だけのビブラート (低音は揺らさない)、その次のトラックに 4 声の広いコーラス、リターンに速くて浅い、
+/// 左右の同じ 3 声の、低音まで揺らすコーラスを挿したもの。
+fn swaying() -> Result<Session, BuildError> {
+    let demo = Session::demo();
+    let wide = demo.project().tracks.len() + 1;
+    let mut commands = vec![
+        Command::SceneLaunch { scene: 3.into() },
+        Command::ReturnAdd {
+            name: "Wide".to_owned(),
+        },
+    ];
+    for (track, position, rate, depth, voices, spread, dry_below, mix) in [
+        (2, 2, 5.0, 0.6, 1.0, 0.0, 90.0, 1.0),
+        (3, 2, 0.35, 4.0, 4.0, 1.0, 150.0, 0.5),
+        (wide, 1, 2.3, 1.2, 3.0, 0.0, 0.0, 1.0),
+    ] {
+        commands.push(Command::DeviceInsert {
+            track: track.into(),
+            position,
+            kind: DeviceKind::Chorus,
+        });
+        for (param, value) in [
+            (ParamId::ChorusRateHz, rate),
+            (ParamId::ChorusDepthMs, depth),
+            (ParamId::ChorusVoices, voices),
+            (ParamId::ChorusSpread, spread),
+            (ParamId::ChorusDryBelowHz, dry_below),
+            (ParamId::ChorusMix, mix),
+        ] {
+            commands.push(Command::DeviceSetParam {
+                track: track.into(),
+                device: position.into(),
+                param,
+                value: ParamValue::Number(value),
+            });
+        }
+    }
+    commands.push(Command::SendSet {
+        track: 5.into(),
+        to: wide.into(),
+        level_db: -6.0,
+    });
+    session(demo, &commands)
 }
 
 /// デモのドロップに、ディレイ (拍とミリ秒、左右の行き来、100 % を超えるフィードバック) と、リターンのリバーブを足したもの。

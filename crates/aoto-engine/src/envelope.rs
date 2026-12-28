@@ -135,13 +135,18 @@ impl Scale {
 /// つまみなら 1 度の段で済むが、四角の LFO は、1 拍に何度も飛ぶ。
 const STEPPED: Smoothing = Smoothing::Ramp { ms: 5 };
 
-/// エンベロープか LFO が線で動かす `param` の、値の飛ぶところをつなぐフレーム数。あいだの値がないものは `None`。
+/// エンベロープか LFO が動かす `param` の、値の飛ぶところをつなぐフレーム数。あいだの値がないものは `None`。
+/// 整数でも、つまみなら少しずつ動くもの (コーラスの声の数) は、同じ時間でつなぐ: 決められる値が整数だけなのと、着くまでの途中は別。
 pub(crate) fn driven_ramp(param: ParamId, rate: SampleRate) -> Option<u32> {
     let own = param.descriptor();
-    (own.automation == Automation::Linear).then(|| match own.smoothing {
-        Smoothing::Step => STEPPED.frames(rate),
-        smoothing => ramp_of(smoothing, rate),
-    })
+    match (own.automation, own.range, own.smoothing) {
+        (Automation::Linear, _, Smoothing::Step) => Some(STEPPED.frames(rate)),
+        (Automation::Linear, _, smoothing)
+        | (_, Range::Number { .. }, smoothing @ Smoothing::Ramp { .. }) => {
+            Some(ramp_of(smoothing, rate))
+        }
+        _ => None,
+    }
 }
 
 /// 値そのものが動く時間のフレーム数。

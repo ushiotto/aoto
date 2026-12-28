@@ -39,6 +39,7 @@ export function chainOf(track: Track): Chain {
       case "saturator":
       case "delay":
       case "reverb":
+      case "chorus":
       case "compressor":
       case "limiter":
       case "scale":
