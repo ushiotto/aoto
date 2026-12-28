@@ -2053,7 +2053,7 @@ fn mix(wet: &[Frame], chunk: &mut [f32]) {
 /// 出力形式の 32-bit float にする。大きさは止めない (0 dBFS を超えてもそのまま)。
 /// 32-bit float の非正規化数 (約 1.2e-38 より小さい、-758 dB) になる値は、0 にする: 余韻が消えたあとの出力は、ちょうど 0。
 /// [`LOUDEST`] を超える値は、そこに寄せる: 上限いっぱいの EQ を何段も重ねると 32-bit float に入らない大きさになり、
-/// 無限大どうしの和は数でなくなる。
+/// 無限大どうしの和は数でなくなる。-0.0 と、数でないもの (NaN) は、そのまま。
 #[expect(
     clippy::cast_possible_truncation,
     reason = "出力は f32 と決まっている。ここで桁を落とすのがこの関数の役目"
@@ -2256,6 +2256,22 @@ mod tests {
     use super::{Board, Engine, Generation, RenderPlan};
 
     const SR: u32 = 48_000;
+
+    /// 出力の値の端。正規化数は、いちばん小さいものもそのまま。非正規化数は、どちらの符号でも +0.0。-0.0 と NaN は、そのまま。
+    #[test]
+    fn only_subnormals_and_values_above_the_limit_change_on_the_way_out() {
+        let out = |x: f32| super::to_sample(f64::from(x)).to_bits();
+        let least = f32::MIN_POSITIVE;
+        for x in [0.0, -0.0, least, -least, 1.0, -3.5, 1e35, f32::NAN] {
+            assert_eq!(out(x), x.to_bits(), "{x:e}");
+        }
+        for x in [f32::from_bits(1), least.next_down(), -least.next_down()] {
+            assert_eq!(out(x), 0, "{x:e}");
+        }
+        for x in [1.1e36, f32::MAX, f32::INFINITY] {
+            assert_eq!((out(x), out(-x)), (1e36f32.to_bits(), (-1e36f32).to_bits()));
+        }
+    }
 
     /// 1 トラックに 1 クリップを置いて鳴らす。`notes` は (位置, 長さ)。
     fn session(instrument: Instrument, length: f64, notes: &[(f64, f64)]) -> Session {
