@@ -1,6 +1,7 @@
 // ワープのマーカーの帯のキー (src/logic/keymap.ts の表の一部)。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、その帯が言う。
 import type { Action } from "./action";
 import { cmd, DELETE, key, option, shift, pointer, TAB_THEN_ENTER, type Context, type Operation } from "./keyPress";
+import { WAVE_KEYS } from "./keymapWave";
 import { local } from "./localOps";
 import type { Direction } from "./trackCommands";
 import { hopMarker, removeMarker, stepMarker, type SeenMarker } from "./warpCommands";
@@ -16,6 +17,7 @@ const nudge =
     marker ? [step(marker, pressed === "ArrowRight" ? 1 : -1)] : [];
 
 export const WARP_KEYS = [
+  ...WAVE_KEYS,
   {
     id: "warp_marker_step",
     label: "選んだワープのマーカーを、音の中で動かす (←→ 10 ms。拍は変わらない)",

@@ -17,7 +17,9 @@ use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPL
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{AssetId, AssetSource, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
-use aoto_ipc::{Expected, FileIdentity, Request, SampleStatus, View};
+use aoto_ipc::{
+    Expected, FileIdentity, OutlinePart, Request, SampleStatus, View, MAX_OUTLINE_POINTS,
+};
 use serde_json::{json, Value};
 
 #[path = "gui_dialogs/presets.rs"]
@@ -517,23 +519,28 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
     }
     let start = app.view();
     // 波形の絵は、使っていて、読めた音のものだけがある。
-    let assets: Vec<AssetId> = start.project.assets.iter().map(|asset| asset.id).collect();
-    let outlines: Vec<Value> = assets
-        .into_iter()
-        .filter_map(|asset| {
-            let outline = Request::SampleOutline {
-                asset: asset.into(),
-                part: None,
-            };
-            app.execute(&outline).ok()?.sample_outline
-        })
-        .map(|outline| json!(outline))
+    let mut picture = |asset: AssetId, part: Option<OutlinePart>| {
+        let asset = asset.into();
+        let outline = Request::SampleOutline { asset, part };
+        Some(json!(app.execute(&outline).ok()?.sample_outline))
+    };
+    let assets = &start.project.assets;
+    let mut outlines: Vec<Value> = assets
+        .iter()
+        .filter_map(|asset| picture(asset.id, None))
         .collect();
     let ready = start
         .samples
         .iter()
         .filter(|sample| sample.state == SampleStatus::Ready);
     assert_eq!(outlines.len(), ready.count());
+    // 拡大した場面が見せる範囲の、細かい絵。
+    for (name, start, end) in CLOSER {
+        let found = assets.iter().find(|asset| asset.source.name == name);
+        let points = MAX_OUTLINE_POINTS;
+        let part = OutlinePart { start, end, points };
+        outlines.extend(found.and_then(|asset| picture(asset.id, Some(part))));
+    }
     json!({ "start": place.settle(&start), "steps": [], "outlines": outlines })
 }
 
@@ -710,6 +717,11 @@ fn dense() -> Vec<u8> {
     writer.finish().expect("a file").into_inner()
 }
 
+/// 波形を拡大して見せる音のファイル。
+const NEAR: &str = "Break 174 bpm (a close look).wav";
+/// 拡大した場面 (visual/samplerShots.ts) が尋ねる範囲。場面の「拡大」の回数を変えたら、偽の API が、足りない範囲を言う。
+const CLOSER: [(&str, u64, u64); 2] = [(NEAR, 32_768, 61_440), (DENSE, 1_048_576, 1_051_136)];
+
 /// [`dense`] の音のほとんどに、ワープを入れたオーディオクリップ。
 fn dense_clip() -> Value {
     let at = Session::demo().project().tracks.len() + 1;
@@ -747,7 +759,7 @@ fn dense_clip() -> Value {
 }
 
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 16] {
+fn samplers() -> [(&'static str, Value); 17] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -775,6 +787,7 @@ fn samplers() -> [(&'static str, Value); 16] {
         ),
         ("clips_warped", warped("Loops", "Break", &FILES, all)),
         ("clips_dense", dense_clip()),
+        ("clips_near", warped("Loops", "Break", &[NEAR], all)),
         ("clips_blocked", blocked()),
         ("map_clips_warped", warped("<track>", "<clip>", &MAP, all)),
         ("map_clips", clip(kept, all)),

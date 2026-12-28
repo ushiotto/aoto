@@ -5,7 +5,7 @@ import { PART_KEYS, PARTS } from "./keymapParts";
 
 test("the keys of a part work in that part only", () => {
   const areas = new Set(PART_KEYS.flatMap((row) => row.areas));
-  expect([...areas].toSorted()).toEqual(["browser", "lane", "lfo", "warp"]);
+  expect([...areas].toSorted()).toEqual(["browser", "clip", "lane", "lfo", "warp"]);
 });
 
 test("every operation that repeats is relative or local, never a file action", () => {
@@ -21,6 +21,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "envelope_previous",
     "envelope_extend",
     "envelope_extend_back",
+    "wave_zoom_in",
+    "wave_zoom_out",
     "warp_marker_step",
     "warp_marker_step_fine",
     "warp_marker_hop",

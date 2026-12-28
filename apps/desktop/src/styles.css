@@ -1166,10 +1166,14 @@ button:disabled {
   margin: 0;
 }
 
+/* 波形と、その上の帯。ポインターの場所を、見ている範囲の中の位置にするので、幅はどれも同じ。 */
+.wave-stage {
+  margin: 0 14px;
+}
+
 .wave-plot {
   position: relative;
   height: 96px;
-  margin: 0 14px;
   background: var(--panel);
 }
 
@@ -1283,6 +1287,47 @@ button:disabled {
   outline-offset: 1px;
 }
 
+/* 見えていないものは、フォーカスだけを受ける (受けたら、そこへ動く)。 */
+.wave-handle.away {
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wave-zoom {
+  display: flex;
+  gap: 2px;
+}
+
+/* 拡大しているあいだの、波形の下の行。外にあるものの数は、それがあるほうの端に置く。 */
+.wave-sight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  margin: 0 14px;
+  font-size: 11px;
+}
+
+.wave-sight output {
+  order: 1;
+  flex: 1;
+}
+
+.wave-beyond {
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.wave-beyond.right {
+  order: 2;
+}
+
 .wave-note {
   margin: 0;
   font-size: 11px;
@@ -1309,7 +1354,6 @@ button:disabled {
 .marker-strip {
   position: relative;
   height: 16px;
-  margin: 0 14px;
   cursor: copy;
   touch-action: none;
   background: var(--panel);

@@ -196,6 +196,26 @@ for (const shot of SHOTS) {
       "画面が基準の画像と違います。変えるつもりがなかったなら、いまの変更が見た目を変えています。意図した変更なら、CI の artifact `visual` (report/index.html に expected / actual / diff) で違いを確かめ、scripts/update-visual.sh --from-ci で基準を CI の画像に置き換えて、画像の差分をコミットしてください。",
     ).toHaveScreenshot([testInfo.project.name, image]);
 
+    // 見えていないハンドルは、フォーカスを受けると、見えるところへ動く (layoutGuard.ts は、見えていないあいだだけ、数えない)。
+    const names = await page
+      .locator(".wave-handle.away")
+      .evaluateAll((handles) => handles.map((handle) => handle.getAttribute("aria-label") ?? ""));
+    for (const name of names) {
+      const handle = page.getByRole("slider", { name, exact: true });
+      await handle.focus();
+      await expect(handle).not.toHaveClass(/away/u);
+      await expect(handle).toBeInViewport({ ratio: 1 });
+    }
+    // 拡大して外に出たら、フォーカスは残らず、矢印は何も動かさない。
+    if (names.length > 0) {
+      await takeReceived(page);
+      for (const key of ["0", "=", "=", "=", "="]) await page.keyboard.press(key);
+      await expect(page.locator(".wave-handle:focus")).toHaveCount(0);
+      await page.keyboard.press("ArrowRight");
+      expect(await takeReceived(page)).toEqual([]);
+      expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+    }
+
     // 欄の中で尋ねる確認 (プリセットを消すなど) は、画面のほかを止めない。
     if (await page.locator("[role=alertdialog][aria-modal=true]").isVisible()) await expectTransportBehind(page);
   });

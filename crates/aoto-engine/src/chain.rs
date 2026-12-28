@@ -88,7 +88,9 @@ use aoto_core::{
     ParamId, ParamValue, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
-use crate::envelope::{driven_ramp, Cursor, Drive, Motion, Pace, Reading, Score};
+use crate::envelope::{
+    coast, driven_ramp, Course, Cursor, Drive, Motion, Pace, Page, Reading, Score, RUN, SHORTEST,
+};
 use crate::lfo::SongClock;
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
@@ -338,6 +340,11 @@ impl Smoothed {
         self.step = (f64::from(target) - self.current) / f64::from(frames);
         self.target = target;
         self.left = frames;
+    }
+
+    /// まとめて動かしたあとで、途中のフレームの値 `current` を見せる。最後のフレームの値を見せれば、もとに戻る。
+    pub(crate) const fn show(&mut self, current: f64) {
+        self.current = current;
     }
 
     /// これからの `frames` フレームで、動いている目標 ([`Self::chase`]) に追いつく。
@@ -1042,6 +1049,43 @@ impl Wire {
     }
 }
 
+/// デバイス 1 つが持つ値の数の上限 (`every_device_fits_in_the_trails` が確かめる)。
+pub(crate) const MAX_VALUES: usize = 24;
+
+/// [`DeviceSlot::run_together`] のしたこと。
+enum Together {
+    /// どこまで音を通したかと、どこまで値を動かしたか (あいだは、いまの計算のまま)。
+    Done(usize, usize),
+    /// 何もしていない。このフレーム数は、1 フレームずつ。
+    Apart(usize),
+}
+
+/// 値の効くところ ([`Acts::ALL`] の順) ごとの、時計。使うものだけを作り、同じ遅れなら同じものを使う。
+struct Pages {
+    late: [u32; 3],
+    pages: [Option<Page>; 3],
+}
+
+impl Pages {
+    const fn new(late: [u32; 3]) -> Self {
+        Self {
+            late,
+            pages: [const { None }; 3],
+        }
+    }
+
+    fn of(&mut self, acts: Acts, drive: &Drive<'_>, at: usize, len: usize) -> &mut Page {
+        let [inside, between, outside] = self.late;
+        let [first, second, third] = &mut self.pages;
+        let (late, page) = match acts {
+            Acts::Between if between != inside => (between, second),
+            Acts::Outside if outside != inside => (outside, third),
+            _ => (inside, first),
+        };
+        page.get_or_insert_with(|| Page::new(drive, at, late, len))
+    }
+}
+
 /// デバイス 1 つぶんの置き場。
 #[derive(Debug)]
 struct DeviceSlot {
@@ -1568,7 +1612,23 @@ impl DeviceSlot {
     /// [`run`](Self::run) の、エンベロープが動かすデバイスのとき。値の変わらないフレームは、まとめて通す。
     fn run_driven(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {
         let mut done = 0;
-        for at in 0..buf.len() {
+        let mut at = 0;
+        // ここまでは、1 フレームずつ。
+        let mut apart = 0;
+        // 続けてまとめられなければ、しばらく試さない: 途中のない値が数フレームごとに替わる線では、試すほうが重い。
+        let mut pause = 0;
+        while at < buf.len() {
+            if at >= apart {
+                match self.run_together(around, rate, buf, (done, at)) {
+                    Together::Done(shaped, next) => {
+                        (done, at, pause) = (shaped, next, 0);
+                        continue;
+                    }
+                    Together::Apart(frames) => {
+                        (apart, pause) = (at + frames.max(pause), 2 * RUN);
+                    }
+                }
+            }
             let turning = self.gate.ramping();
             if turning {
                 self.shape(around, buf, done..at);
@@ -1586,9 +1646,123 @@ impl DeviceSlot {
                 done = at;
                 self.tune(rate);
             }
+            at += 1;
         }
         let end = buf.len();
         self.shape(around, buf, done..end);
+    }
+
+    /// `at` フレームめからの何フレームかの値を、値 1 つずつまとめて読んで動かし ([`Course`])、`done` からそこまでの音を通す。
+    /// 音も、そのあとの状態も、1 フレームずつ ([`Self::drive`]) と同じ。まとめられないのは、
+    /// バイパスの途中、挿したばかり、時計を読むところが移る途中、設定から読む値が替わるところ。
+    fn run_together(
+        &mut self,
+        around: Around<'_>,
+        rate: SampleRate,
+        buf: &mut [Frame],
+        (done, at): (usize, usize),
+    ) -> Together {
+        let len = (buf.len() - at).min(RUN);
+        let Some(drive) = around.drive.filter(|_| len >= SHORTEST) else {
+            return Together::Apart(1);
+        };
+        if self.fresh || self.gate.ramping() {
+            return Together::Apart(1);
+        }
+        self.aim_readings(rate);
+        let late = self.readings.map(|own| own.now());
+        let settled = |own: &Reading| own.is_settled() && own.now() <= self.heard;
+        if !self.readings.iter().all(settled) {
+            return Together::Apart(1);
+        }
+        let mut pages = Pages::new(late);
+        let mut len = len;
+        for wire in self.wires.iter().filter(|wire| wire.settled) {
+            let page = pages.of(wire.acts, &drive, around.at + at, len);
+            let now = self.plan.settings.get(wire.param);
+            len = len.min(wire.cursor.holds(&drive, page, now, len));
+        }
+        if len < SHORTEST {
+            // 替わるフレームまで。
+            return Together::Apart(len + 1);
+        }
+        let place = (&drive, around.at + at, len);
+        let moves = self.values.iter().any(Smoothed::ramping)
+            || !self.wires.iter().all(|wire| {
+                let page = pages.of(wire.acts, place.0, place.1, len);
+                wire.cursor.idles(place.0, page, len)
+            });
+        let done = if moves {
+            self.glide_all(around, rate, (&mut pages, place), (buf, done, at))
+        } else {
+            done
+        };
+        let frames = SWITCH.frames(rate);
+        for reading in &mut self.readings {
+            reading.skip(len, frames);
+        }
+        let len_frames = u32::try_from(len).unwrap_or(u32::MAX);
+        self.heard = self.heard.saturating_add(len_frames);
+        Together::Done(done, at + len)
+    }
+
+    /// [`Self::run_together`] の、値の動くとき。返すのは、どこまで音を通したか。
+    fn glide_all(
+        &mut self,
+        around: Around<'_>,
+        rate: SampleRate,
+        (pages, (drive, start, len)): (&mut Pages, (&Drive<'_>, usize, usize)),
+        (buf, mut done, at): (&mut [Frame], usize, usize),
+    ) -> usize {
+        let shut = self.is_shut();
+        let mut trails = [[0.0; RUN]; MAX_VALUES];
+        let mut moved = 0;
+        // 追いついていない値の行き先: あとで、フレームごとに、並べて追う。
+        let mut courses = [const { None }; MAX_VALUES];
+        let mut waiting = false;
+        let mut wires = self.wires.iter_mut().peekable();
+        for (index, (value, trail)) in self.values.iter_mut().zip(&mut trails).enumerate() {
+            let trail = trail.get_mut(..len).unwrap_or_default();
+            let Some(wire) = wires.next_if(|wire| wire.index == index) else {
+                moved |= coast(value, trail);
+                continue;
+            };
+            let page = pages.of(wire.acts, drive, start, len);
+            let stored = self.stored.get(wire.param).and_then(ParamValue::level);
+            let Some(stored) = stored else {
+                // 途中のない選択肢: 読んだことにするだけ (`len` フレームのあいだ変わらないのは、もう確かめた)。
+                wire.cursor.run(drive, page, 0, 0.0, trail);
+                continue;
+            };
+            let speed = (!shut).then_some(&wire.pace);
+            let course = Course::plot(&mut wire.cursor, (drive, page), stored, speed, trail);
+            if course.is_calm(value) {
+                moved |= course.travel(value, trail);
+            } else if let Some(place) = courses.get_mut(index) {
+                (*place, waiting) = (Some(course), true);
+            }
+        }
+        for frame in 0..if waiting { len } else { 0 } {
+            for ((value, trail), course) in self.values.iter_mut().zip(&mut trails).zip(&courses) {
+                if let Some((course, place)) = course.as_ref().zip(trail.get_mut(frame)) {
+                    moved |= course.step(frame, value, place) << frame;
+                }
+            }
+        }
+        for frame in 0..len {
+            if moved >> frame & 1 == 0 {
+                continue;
+            }
+            self.shape(around, buf, done..at + frame);
+            done = at + frame;
+            for (value, trail) in self.values.iter_mut().zip(&trails) {
+                if let Some(current) = trail.get(frame) {
+                    value.show(*current);
+                }
+            }
+            self.tune(rate);
+        }
+        done
     }
 
     /// `buf` の `range` を、いまの計算で通す。

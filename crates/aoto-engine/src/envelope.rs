@@ -19,6 +19,8 @@
 //! いくつ越えたか ([`Segment::breaks`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
 //! ([`is_steep`])。
 
+mod run;
+
 use std::sync::Arc;
 
 use aoto_core::{
@@ -29,12 +31,16 @@ use aoto_core::{
 use crate::lfo::{Instant, SongClock, TrackMods};
 use crate::timeline::Timeline;
 
+pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
+
 /// 目盛り: つまみの端から端までと、対数か。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scale {
     min: f64,
     max: f64,
-    log: bool,
+    /// 対数の目盛りなら、端から端までの比の対数。直線の目盛りでは、比に意味がない (パンや dB は端の符号が違い、対数は NaN になって、
+    /// 同じ計画どうしが等しくなくなる)。
+    log: Option<f64>,
     ramp: u32,
 }
 
@@ -61,10 +67,11 @@ impl Scale {
                 (own.min, own.max, own.scaling, ramp)
             }
         };
+        let log = scaling == Scaling::Logarithmic && min > 0.0;
         Some(Self {
             min: min.into(),
             max: max.into(),
-            log: scaling == Scaling::Logarithmic && min > 0.0,
+            log: log.then(|| (f64::from(max) / f64::from(min)).ln()),
             ramp,
         })
     }
@@ -79,8 +86,8 @@ impl Scale {
         if share == 0.0 || !(self.min..=self.max).contains(&from) {
             return base;
         }
-        let to = if self.log {
-            from * (share * (self.max / self.min).ln()).exp()
+        let to = if let Some(span) = self.log {
+            from * (share * span).exp()
         } else {
             from + share * (self.max - self.min)
         };
@@ -94,9 +101,7 @@ impl Scale {
         Pace {
             ramp: self.ramp,
             span,
-            ratio: self
-                .log
-                .then(|| ((self.max / self.min).ln() / frames).exp()),
+            ratio: self.log.map(|span| (span / frames).exp()),
         }
     }
 
@@ -108,7 +113,7 @@ impl Scale {
     fn between(&self, from: f64, to: f64, part: f64) -> f32 {
         let value = if part >= 1.0 {
             to
-        } else if self.log {
+        } else if self.log.is_some() {
             from * (to / from).powf(part)
         } else {
             from + (to - from) * part
@@ -118,8 +123,8 @@ impl Scale {
 
     /// `from` から `to` までが、目盛り全体のどれだけか。
     fn share(&self, from: f64, to: f64) -> f64 {
-        if self.log {
-            ((to / from).ln() / (self.max / self.min).ln()).abs()
+        if let Some(span) = self.log {
+            ((to / from).ln() / span).abs()
         } else {
             ((to - from) / (self.max - self.min)).abs()
         }
@@ -215,6 +220,11 @@ impl Reading {
         }
     }
 
+    /// 読むところが、移る途中でも、移るのを待っているのでもないか。
+    pub(crate) const fn is_settled(&self) -> bool {
+        self.now == self.target
+    }
+
     /// これから `late` フレーム前へ移る。何度言っても、1 度と同じ。
     pub(crate) const fn aim(&mut self, late: u32) {
         self.target = late;
@@ -244,11 +254,11 @@ impl Reading {
 
     /// 何も読まずに `len` フレーム進める。
     pub(crate) fn skip(&mut self, len: usize, frames: u32) {
-        for _ in 0..len {
+        for done in 0..len {
             if self.now == self.target {
-                // 移る先がないので、あとは残りを減らすだけ。
-                let len = u32::try_from(len).unwrap_or(u32::MAX);
-                self.left = self.left.saturating_sub(len);
+                // 移る先がないので、あとは残りを減らすだけ (移ったあとの、残りのフレームのぶん)。
+                let rest = u32::try_from(len - done).unwrap_or(u32::MAX);
+                self.left = self.left.saturating_sub(rest);
                 return;
             }
             self.step(frames);
@@ -359,7 +369,7 @@ impl Lane {
                         ((ParamValue::Number(shown), Shape::Hold), shown)
                     } else if start.to_bits() == to.to_bits() {
                         (hold, to)
-                    } else if scale.log {
+                    } else if scale.log.is_some() {
                         ((*value, Shape::Curve((b / a).ln() / ticks)), to)
                     } else {
                         ((*value, Shape::Line((b - a) / ticks)), to)
