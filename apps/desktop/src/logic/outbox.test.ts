@@ -1,21 +1,7 @@
 import { expect, test } from "vitest";
-import { view } from "../test/fixtures";
-import { outboxApp as app } from "../test/outboxHarness";
+import { at, faster, NEXT_DOC, ok, outboxApp as app, refused, tempo, undo } from "../test/outboxHarness";
 import type { Request, View } from "../types";
-import type { Outcome } from "./refusal";
 import { believedOf, commandsRequest, type OutsideRequest } from "./request";
-
-const DOC = "00000000000000a1.0";
-const NEXT_DOC = "00000000000000a1.1";
-/** revision `revision` の表示。通し番号は、言わなければ revision と同じ (編集のたびに 1 つ進む)。 */
-const at = (revision: number, overrides: Partial<View> = {}): View =>
-  view({ document: DOC, revision, sequence: String(revision), ...overrides });
-const ok = (revision: number, overrides: Partial<View> = {}): Outcome => ({ ok: true, view: at(revision, overrides) });
-const refused = (kind: "stale" | "rejected"): Outcome => ({ ok: false, refusal: { kind, message: kind } });
-const undo = (base: View) => commandsRequest([{ type: "undo" }], believedOf(base));
-/** いまのテンポから 1 上げる (相対的な操作)。 */
-const faster = (base: View) => commandsRequest([{ type: "tempo_set", bpm: base.project.tempo + 1 }], believedOf(base));
-const tempo = (bpm: number) => ({ project: { ...view().project, tempo: bpm } });
 
 test("a request sent while nothing is pending expects what the screen showed", async () => {
   const { outbox, answer, expectations } = app();

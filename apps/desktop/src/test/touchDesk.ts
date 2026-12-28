@@ -25,6 +25,14 @@ export function desk(first: View) {
   const sent: Request[] = [];
   const answers: ((outcome: Outcome) => void)[] = [];
   const now: { hand: Hand | null } = { hand: null };
+  const timers = new Set<{ due: number; run: () => void }>();
+  const after = (ms: number, run: () => void) => {
+    const timer = { due: clock.ms + ms, run };
+    timers.add(timer);
+    return () => {
+      timers.delete(timer);
+    };
+  };
   const outbox = createOutbox({
     withClip: (view) => Promise.resolve(view),
     execute: (request) => {
@@ -38,6 +46,7 @@ export function desk(first: View) {
   });
   const editor = createEditor({
     outbox,
+    after,
     now: () => clock.ms,
     changed: (hand) => {
       now.hand = hand;
@@ -48,6 +57,18 @@ export function desk(first: View) {
     clock,
     sent,
     editor,
+    /** 待っている約束の数。 */
+    waits: () => timers.size,
+    /** 時計を `ms` 進め、来た約束を果たす。 */
+    pass: async (ms: number) => {
+      clock.ms += ms;
+      for (const timer of timers) {
+        if (timer.due > clock.ms) continue;
+        timers.delete(timer);
+        timer.run();
+      }
+      await tick();
+    },
     dragging: () => now.hand?.drag !== null,
     press: (grip: string, target: Parameters<typeof pressIn>[2]) => {
       editor.turn(first, pressIn(first.project, grip, target, [0, 0]), show);
