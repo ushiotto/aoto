@@ -40,14 +40,14 @@ jobs:
       # 1 つの組が落ちても、ほかの組を最後まで動かす (1 度の実行で、落ちるテストをすべて見せる)。
       fail-fast: false
       matrix:
-        shard: [1/3, 2/3, 3/3]
+        shard: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          # 1 組めだけ、最適化なしでビルドする。混ぜると、先に保存した方しか残らない。
+          # 1 組めだけ、ビルドの仕方が違う。鍵を分けないと、先に保存した方しか残らない。
           key: ${{ strategy.job-index == 0 && 'checked' || 'optimised' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2

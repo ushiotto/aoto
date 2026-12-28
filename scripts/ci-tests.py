@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """分けて動かしたテストに、漏れがないかを調べる (scripts/check.sh test:<番号>/<数> と、CI の test-complete ジョブ)。
 
-  scripts/ci-tests.py record <番号>/<数> <出力> <JUnit> [--doc]  この組で動いたテストと、全部の一覧を書き留める
-                                                                 (--doc: 文書のテストもこの組で動かした)
+  scripts/ci-tests.py record <番号>/<数> <出力> watch|fast [--doc]  この組で動いたテストと、全部の一覧を書き留める
+                                                                 (watch・fast は nextest の profile。--doc: 文書のテストもこの組で動かした)
   scripts/ci-tests.py check <ディレクトリ>                       全部の組の記録を合わせて、全部の一覧と比べる
 
 動いたテストは nextest が書いた JUnit の結果から、全部の一覧は `cargo nextest list` (組に分けないもの) から取る。
@@ -38,16 +38,16 @@ def executed(junit):
     )
 
 
-def record(shard, output, junit, doc):
+def record(shard, output, profile, doc):
     index, count = map(int, shard.split("/"))
     answer = subprocess.run(
         ["cargo", "nextest", "list", "--workspace", "--exclude", "aoto-desktop", "--locked",
-         "--message-format", "json"],
+         "--message-format", "json", "--cargo-profile", {"watch": "dev", "fast": "shard"}[profile]],
         cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True,
     ).stdout
     result = {
         "shard": index, "of": count, "doc": doc,
-        "ran": executed((ROOT / junit).read_text(encoding="utf-8")), "all": listed(json.loads(answer)),
+        "ran": executed((ROOT / f"target/nextest/{profile}/junit.xml").read_text(encoding="utf-8")), "all": listed(json.loads(answer)),
     }
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)

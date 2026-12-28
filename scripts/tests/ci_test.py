@@ -515,12 +515,13 @@ class Unoptimised(unittest.TestCase):
     def test_no_setting_optimises_the_checked_build(self):
         manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         for name, body in re.findall(r"^\[(profile\.[^\]]+)\]\n(.*?)(?=^\[|\Z)", manifest, re.S | re.M):
-            if name.split(".")[1] in ("dev", "test"):
+            kind = name.split(".")[1]
+            if kind in ("dev", "test"):
                 self.assertNotIn("opt-level", body, f"Cargo.toml の [{name}]: {self.WHY}")
-                self.assertTrue(
-                    name == "profile.dev.package.proptest" or not re.search("debug-assertions|overflow-checks", body),
-                    f"Cargo.toml の [{name}]: debug_assert と桁あふれの検査は、aoto のコードで切らないでください。",
-                )
+            self.assertTrue(
+                name == "profile.dev.package.proptest" or not re.search("debug-assertions|overflow-checks", body),
+                f"Cargo.toml の [{name}]: debug_assert と桁あふれの検査は、aoto のコードで切らないでください。",
+            )
         self.assertNotIn("CARGO_PROFILE", (ROOT / CI).read_text(encoding="utf-8"), self.WHY)
         self.assertFalse([*ROOT.glob(".cargo/config*")], f"最適化の段を変えていないことを確かめてください。{self.WHY}")
 
@@ -529,7 +530,7 @@ class Unoptimised(unittest.TestCase):
         for name in (["test"], ["test:1/3"], ["test:2/3"], ["fast", "-p", "aoto-engine"]):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 log = Path(directory, "log")
-                for tool, answer in {"cargo": 'echo "${CARGO_PROFILE_DEV_OPT_LEVEL:-0} $*" >>"$LOG"; echo one', "python3": ":"}.items():
+                for tool, answer in {"cargo": 'echo "$CARGO_PROFILE_DEV_OPT_LEVEL cargo $*" >>"$LOG"; echo one', "python3": ":"}.items():
                     Path(directory, tool).write_text(f"#!/bin/sh\n{answer}\n")
                     Path(directory, tool).chmod(0o755)
                 env = {key: value for key, value in os.environ.items() if not key.startswith("CARGO_PROFILE")}
@@ -540,7 +541,8 @@ class Unoptimised(unittest.TestCase):
                 runs = [line for line in log.read_text().splitlines() if " nextest run " in line]
                 self.assertTrue(runs)
                 for line in runs:
-                    self.assertEqual(line[0], "1" if "--profile fast" in line else "0", f"{line}\n{self.WHY}")
+                    self.assertEqual(line[:7], " cargo ", f"最適化の段を環境変数で変えないでください。{self.WHY}")
+                    self.assertEqual("--cargo-profile" in line, "--profile fast" in line, f"{line}\n{self.WHY}")
                 if name[0] == "fast":
                     self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
 

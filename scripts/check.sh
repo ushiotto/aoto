@@ -4,7 +4,7 @@
 #
 #   scripts/check.sh            全部 (PR を出す前に)
 #   scripts/check.sh fmt clippy 名前を並べると、その検査だけ
-#   scripts/check.sh test:2/3   テストを 3 組に分けた 2 組めだけ (CI が並べて動かす。cargo-nextest が要る)
+#   scripts/check.sh test:2/4   テストを 4 組に分けた 2 組めだけ (CI が並べて動かす。cargo-nextest が要る)
 #   scripts/check.sh fast [cargo nextest run の引数]
 #                               手元で速く確かめる (最適化つき)。例: fast -p aoto-engine chain::
 #                               おまけの道具で、上の検査の代わりにはならない (文書のテストは動かない)
@@ -46,15 +46,16 @@ need_nextest() {
   }
 }
 
-# 最適化つきで cargo を呼ぶ。桁あふれの検査と debug_assert は効いたまま。置き場は、最適化なしのビルドと分ける。
-optimised() {
-  CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_TARGET_DIR=target/fast cargo "$@"
-}
-
 # 確保を見張るテスト (.config/nextest.toml の profile.watch)。最適化は使わない Box の確保を消し、違反が見えなくなる
 # (#247 で測った) ので、どの動かし方でも最適化しない。変えると scripts/tests/ci_test.py が落ちる。
 watching() {
-  CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo nextest run --profile watch --locked "$@"
+  cargo nextest run --profile watch --locked "$@"
+}
+
+# それ以外のテスト。最適化つき (Cargo.toml の profile.fast か profile.shard)。置き場は target/ の下のその名前で、
+# 最適化なしのビルドと混ざらない。
+optimised() {
+  cargo nextest run --profile fast --locked --cargo-profile "$@"
 }
 
 run_fast() {
@@ -66,9 +67,9 @@ run_fast() {
     *) set -- $PORTABLE "$@" ;;
   esac
   rest=0 watched=4
-  optimised nextest run --profile fast --locked "$@" || rest=$?
+  optimised fast "$@" || rest=$?
   # 見張るテストが 1 つも選ばれていないと分かったときだけ、最適化なしのビルドを省く。
-  if ! names=$(optimised nextest list --profile watch --locked "$@" 2>/dev/null) || [ -n "$names" ]; then
+  if ! names=$(cargo nextest list --profile watch --cargo-profile fast --locked "$@" 2>/dev/null) || [ -n "$names" ]; then
     watched=0
     watching "$@" || watched=$?
   fi
@@ -91,13 +92,12 @@ run_shard() {
     # shellcheck disable=SC2086
     cargo test $PORTABLE --locked --no-fail-fast --doc || status=$?
     [ "$status" = 0 ] || exit "$status"
-    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" target/nextest/watch/junit.xml --doc
+    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" watch --doc
   else
     # slice は、テストを 1 つずつ順に配る。バイナリの一覧を手で書かないので、テストが増えても古くならない。
     # shellcheck disable=SC2086
-    optimised nextest run --profile fast $PORTABLE --locked --partition "slice:$((index - 1))/$((count - 1))"
-    CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_TARGET_DIR=target/fast \
-      python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" target/nextest/fast/junit.xml
+    optimised shard $PORTABLE --partition "slice:$((index - 1))/$((count - 1))"
+    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" fast
   fi
 }
 

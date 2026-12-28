@@ -31,7 +31,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `ci` | CI の定義 (`.github/workflows/ci.yml`) と、その判定のスクリプト (`scripts/ci-*`) のテスト。ネットワークは使わない |
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | clippy (`-D warnings`)。何を止めるかは `Cargo.toml` の `[workspace.lints]` と `clippy.toml` |
-| `test` | Rust のテスト全部 (アプリ本体以外)。性質テスト、層の検査、音の指紋、文書のテスト (`compile_fail`) を含む。`cargo-nextest` があれば使う (なければ `cargo test`。動くテストは同じ)。`test:2/3` は、3 組に分けた 2 組めだけ |
+| `test` | Rust のテスト全部 (アプリ本体以外)。性質テスト、層の検査、音の指紋、文書のテスト (`compile_fail`) を含む。`cargo-nextest` があれば使う (なければ `cargo test`。動くテストは同じ)。`test:2/4` は、4 組に分けた 2 組めだけ |
 | `types` | `scripts/gen-types.sh` の結果が、コミット済みの `apps/desktop/src/bindings/` と一致するか |
 | `deny` | `cargo deny check` (ライセンス・脆弱性・禁止クレート。設定は `deny.toml`)。`cargo install --locked cargo-deny` が必要 |
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
@@ -41,10 +41,11 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 
 ### テストを組に分けて動かす (CI)
 
-CI の `test` は、Rust のテストを組に分けて、別々のマシンで並べて動かす (`scripts/check.sh test:1/3` など)。
+CI の `test` は、Rust のテストを組に分けて、別々のマシンで並べて動かす (`scripts/check.sh test:1/4` など)。
 
 - 1 組めは、確保を見張るテスト (`.config/nextest.toml` の `profile.watch`) と文書のテスト。最適化は使わない `Box` の確保を
-  消すので (#247)、どの動かし方でも最適化しない。残りの組が、ほかの全部を最適化つき (`opt-level = 1`) で動かす。
+  消すので (#247)、どの動かし方でも最適化しない。残りの組が、ほかの全部を、音の計算をするクレートだけ
+  最適化して (`Cargo.toml` の `profile.shard`) 動かす。
 - 残りを分けるのは `cargo-nextest` の `slice` で、テストを 1 つずつ順に組へ配る。どのバイナリをどの組に、という一覧は
   書かないので、テストが増えても古くならない。組の数は `ci.yml` の `test` の `matrix` だけが決める。
 - **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
