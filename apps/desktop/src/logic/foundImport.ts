@@ -4,7 +4,7 @@ import type { Imported, ImportTarget, Project, SoundEntry } from "../types";
 import type { FoundWave } from "./foundOutline";
 import { plain } from "./plainText";
 import { samplerOf } from "./sampler";
-import { openEmpty, slotIds, type Slot } from "./slots";
+import { chosenSlot, openEmpty, slotIds, type Chosen, type Slot } from "./slots";
 import { soundRow } from "./sounds";
 
 export interface FoundTarget {
@@ -19,9 +19,10 @@ export interface FoundTarget {
  * いま入れられるところ。スロットとサンプラーは、選んでいるスロットのもの。シーンが 1 つもなければ、トラックは作れない。
  * どのスロットも選んでいなければ、新しいトラックは、はじめのシーンに置く。
  */
-export function foundTargets(project: Project, selected: Slot | null): FoundTarget[] {
+export function foundTargets(project: Project, selected: Chosen | null): FoundTarget[] {
+  const at = chosenSlot(selected);
   const targets: FoundTarget[] = [];
-  const empty = selected && openEmpty(project, selected);
+  const empty = openEmpty(project, at);
   if (empty) {
     const { track, slot } = empty;
     const place = `${plain(track.name)} › シーン ${String(slot.number)}`;
@@ -34,7 +35,7 @@ export function foundTargets(project: Project, selected: Slot | null): FoundTarg
     const into = { type: "sampler" as const, track: { id: track.id } };
     targets.push({ what: "sampler", label: place, title: `この音を取り込み、${place} の音にする`, into });
   }
-  const picked = project.scenes.findIndex(({ id }) => id === selected?.scene);
+  const picked = project.scenes.findIndex(({ id }) => id === at?.scene);
   const number = Math.max(picked, 0);
   const scene = project.scenes[number];
   if (scene !== undefined) {

@@ -2,7 +2,7 @@ import type { HeldSight } from "../hooks/useSongHand";
 import { useSongWindow } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
 import type { Action } from "../logic/action";
-import type { Slot } from "../logic/slots";
+import type { Chosen } from "../logic/slots";
 import type { View } from "../types";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
@@ -11,7 +11,7 @@ import { SongZoom } from "./SongZoom";
 
 interface Props {
   view: View;
-  selected: Slot | null;
+  selected: Chosen | null;
   sight: HeldSight;
   run: (action: Action) => void;
   /** 行のスクロールの位置を、マス目を見ているあいだも覚えておく。 */

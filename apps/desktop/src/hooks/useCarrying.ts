@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { Action } from "../logic/action";
 import { carryOf, carryWords, landingName, markOf, type Carry, type SlotMark } from "../logic/clipMoves";
 import { arrivalMark, type Arrival } from "../logic/foundDrag";
-import type { Picked } from "../logic/picked";
+import type { Picked, Slot } from "../logic/picked";
 import type { Project, Scene, Track } from "../types";
 import { useClipDrag, type ClipDragging } from "./useClipDrag";
 import { useKeyTarget } from "./useKeyTarget";
@@ -19,7 +19,8 @@ export interface Carrying extends Omit<ClipDragging, "drag"> {
   words: string;
 }
 
-export interface CarryProps extends Pick<Picked, "selected" | "lifted"> {
+export interface CarryProps extends Pick<Picked, "lifted"> {
+  selected: Slot | null;
   project: Project;
   /** 音を探す欄の一覧から運んでいる音。なければ null。 */
   arrival: Arrival | null;

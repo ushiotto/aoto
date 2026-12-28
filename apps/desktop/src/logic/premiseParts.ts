@@ -1,7 +1,7 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
 import type { Clip, Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
-import { clipSoundOf, contentOf, isNoteClip, notesOf } from "./clips";
+import { clipSoundOf, contentOf, isNoteClip, notesOf, placementIn } from "./clips";
 import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { samePoints } from "./lanePoints";
@@ -32,11 +32,12 @@ export const deviceThere: Premise<{ track: At; device: Id }> = ({ track, device 
   hostIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
 
 type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
-/** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
+/** そのスロットのクリップか、ID で指した配置のクリップ。空なら null、スロットも配置も無ければ undefined。 */
 function clipIn(project: Project, { track, scene }: InSlot) {
-  const clips = trackIn(project, track)?.clips;
-  if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
-  return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
+  const at = trackIn(project, track);
+  if ("clip" in scene)
+    return at?.clips.find((clip) => clip?.id === scene.clip) ?? (at && placementIn(at, scene.clip)?.clip);
+  return at?.clips[project.scenes.findIndex(({ id }) => id === scene.id)];
 }
 /** そのスロットのクリップの中身。空のスロットか、中身を持っていないなら null。 */
 function contentIn(project: Project, at: InSlot): Clip | null {

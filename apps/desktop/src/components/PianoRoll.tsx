@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useOpened } from "../hooks/useOpened";
 import type { Session } from "../hooks/useSession";
 import { isNoteClip, soundClipIn } from "../logic/clips";
-import { openClip, openContent, openEmpty, type Slot } from "../logic/slots";
+import { chosenSlot, openClip, openContent, openEmpty, type Chosen } from "../logic/slots";
 import type { View } from "../types";
 import { AudioClipFace } from "./AudioClipFace";
 import { ClipEditor } from "./ClipEditor";
@@ -15,7 +15,7 @@ interface Props extends Pick<Session, "run" | "assets" | "takes" | "grasp"> {
   busy: boolean;
   /** 開いているクリップを読めない理由。 */
   unopened: string | null;
-  selected: Slot | null;
+  selected: Chosen | null;
   /** 上に開いている画面 (案内の文が違う)。 */
   page?: keyof typeof HINTS;
 }
@@ -33,9 +33,9 @@ export function PianoRoll({ view, busy, unopened, selected, assets, takes, page 
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
   // 中身は、画面で 1 つだけが持っている (src/logic/openClip.ts)。届くまでは、前のクリップの絵も見せず、空のままにする。
   const open = openContent(view.project, selected);
-  const { key, lowest, shiftOctaves, quantize } = useOpened(selected, open);
+  const { key, lowest, shiftOctaves, quantize } = useOpened(chosenSlot(selected), open);
 
-  const empty = openEmpty(view.project, selected);
+  const empty = openEmpty(view.project, chosenSlot(selected));
   if (empty) {
     const { track, slot } = empty;
     return (

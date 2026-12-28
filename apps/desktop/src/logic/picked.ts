@@ -2,7 +2,17 @@
 import type { Project, View } from "../types";
 import { lacks } from "./clipContent";
 import { stillLifted, type Lifted } from "./clipMoves";
-import { openClip, openContent, slotAt, slotOf, type HostId, type Slot } from "./slots";
+import {
+  isPlaced,
+  openClip,
+  openContent,
+  sameChosen,
+  slotAt,
+  slotOf,
+  type Chosen,
+  type HostId,
+  type Slot,
+} from "./slots";
 
 /** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
 export interface StripFold {
@@ -11,14 +21,14 @@ export interface StripFold {
 }
 
 export { landedAt, type Lifted } from "./clipMoves";
-export type { HostId, Slot } from "./slots";
+export type { Chosen, HostId, Slot } from "./slots";
 
 /** トラックの欄 (画面の右) の、見せている面: デバイスチェーンか、音の行き先 (出力とセンド)。 */
 export type PanelFace = "devices" | "routing";
 
 export interface Picked {
-  /** ピアノロールで開いているスロット (トラックとシーンの ID)。画面だけの状態。 */
-  selected: Slot | null;
+  /** ピアノロールで開いているスロット (トラックとシーンの ID) か、曲の配置 (クリップの ID)。どちらか 1 つ。画面だけの状態。 */
+  selected: Chosen | null;
   /** ⌘X か ⌘C で持っているクリップ。無くなるか、貼って動いたら null。画面だけの状態。 */
   lifted: Lifted | null;
   /** 右の欄を開いているトラックか、マスター。閉じていれば null。画面だけの状態。 */
@@ -32,13 +42,15 @@ export interface Picked {
 export const NOTHING_PICKED: Picked = { selected: null, lifted: null, chain: null, face: "devices", song: false };
 
 export type PickEvent =
-  | { kind: "selected"; at: Slot }
+  | { kind: "selected"; at: Chosen | null }
   | { kind: "lifted"; lifted: Lifted | null }
   | { kind: "chain"; host: HostId | null; face?: PanelFace }
   | { kind: "song"; open: boolean };
 
 /** 選んでいたクリップが、`before` から `project` までのあいだに移った先。移っていなければ null。 */
-function movedTo(selected: Slot | null, before: Project, project: Project): Slot | null {
+function movedTo(selected: Chosen | null, before: Project, project: Project): Slot | null {
+  // 配置は、クリップの ID で指しているので、動いても選び直さない。
+  if (isPlaced(selected)) return null;
   const clip = selected && slotAt(before, selected)?.slot.clip;
   if (!selected || !clip || slotAt(project, selected)?.slot.clip?.id === clip.id) return null;
   return slotOf(project, clip.id);
@@ -59,7 +71,7 @@ export function pickedIn(picked: Picked, project: Project, before: Project | nul
  * クリップの欄に出す表示。`view` に、選んだクリップの中身があれば `view`。無ければ、前に出していた `before` のまま: 同じクリップの、
  * 新しい中身が届くまで。何も開いていないか、別のクリップなら null。
  */
-export function drawnIn(view: View | null, selected: Slot | null, before: View | null): View | null {
+export function drawnIn(view: View | null, selected: Chosen | null, before: View | null): View | null {
   const clip = view && openClip(view.project, selected)?.clip.id;
   if (!view || clip === null || clip === undefined) return null;
   if (!lacks(view, clip)) return view;
@@ -73,8 +85,8 @@ export function pick(picked: Picked, event: PickEvent): Picked {
   switch (event.kind) {
     case "selected": {
       // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
-      const follows = typeof chain === "number" ? event.at.track : chain;
-      const isSame = selected?.track === event.at.track && selected.scene === event.at.scene && follows === chain;
+      const follows = typeof chain === "number" && event.at !== null ? event.at.track : chain;
+      const isSame = sameChosen(selected, event.at) && follows === chain;
       return isSame ? picked : { ...picked, selected: event.at, chain: follows };
     }
     case "lifted":
