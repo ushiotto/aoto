@@ -44,7 +44,7 @@ use aoto_core::{
 };
 
 use crate::chain::{db_to_gain, latency, Frame, Smoothed, MAX_EFFECTS};
-use crate::envelope::{Cursor, Reading};
+use crate::envelope::{glide, Cursor, Page, Reading, RUN, SHORTEST};
 use crate::strip::{scale, step, Mix, Strip, StripPlan};
 
 /// 道をつなぎ替える時間。
@@ -888,12 +888,17 @@ impl Edge {
 
     /// 左右の、いまかける量。`fader` は、ストリップの音量とパン。
     fn gains(&self, fader: Frame) -> Frame {
+        self.gains_at(self.level_db.current(), fader)
+    }
+
+    /// センドの量が `level_db` のときの [`gains`](Self::gains)。
+    fn gains_at(&self, level_db: f64, fader: Frame) -> Frame {
         let gate = if self.hold > 0 {
             0.0
         } else {
             self.gate.current()
         };
-        let level = db_to_gain(self.level_db.current()) * gate;
+        let level = db_to_gain(level_db) * gate;
         let pre = self.pre.current();
         fader.map(|side| level * (pre + (1.0 - pre) * side))
     }
@@ -950,36 +955,73 @@ impl Edge {
             },
             mix.rate,
         );
-        let mut gains = self.gains(own.gains());
+        let mut gains = [0.0; 2];
+        // 最後に量を作った、センドの量とフェーダー。
+        let mut last = None;
         let mut heard = strip.heard();
-        for (at, frame) in buf.iter_mut().enumerate() {
-            let turning = self.ramping() || own.ramping();
-            if self.hold > 0 {
-                self.hold -= 1;
-            } else {
-                self.gate.advance();
-                self.pre.advance();
+        let mut sides = [[0.0; 2]; RUN];
+        for (index, piece) in buf.chunks_mut(RUN).enumerate() {
+            let at = index * RUN;
+            let sides = sides.get_mut(..piece.len()).unwrap_or_default();
+            let mut levels = [0.0; RUN];
+            let levels = levels.get_mut(..piece.len()).unwrap_or_default();
+            self.levels(mix, (at, heard), send, levels);
+            own.drive_all(mix, at, self.plan.late, sides);
+            let frames = piece.iter_mut().zip(sides).zip(levels);
+            for ((frame, side), level_db) in frames {
+                let turning = self.hold > 0 || self.gate.ramping() || self.pre.ramping();
+                if self.hold > 0 {
+                    self.hold -= 1;
+                } else {
+                    self.gate.advance();
+                    self.pre.advance();
+                }
+                if turning || last != Some((*level_db, *side)) {
+                    gains = self.gains_at(*level_db, *side);
+                    last = Some((*level_db, *side));
+                }
+                scale(frame, gains);
             }
-            self.aim();
+            heard = heard.saturating_add(u32::try_from(piece.len()).unwrap_or(u32::MAX));
+        }
+        self.own = Some(own);
+    }
+
+    /// `at` フレームめから `levels` の長さだけ、センドの量を進めて、フレームごとの値を書く (まとめて読めるところは、まとめて:
+    /// [`glide`])。`heard` は、そこでの [`Strip::heard`]。センドでない道の量は動かない。
+    fn levels(&mut self, mix: &Mix<'_>, (at, heard): (usize, u32), send: bool, levels: &mut [f64]) {
+        self.aim();
+        let (len, now) = (levels.len(), self.reading.now());
+        let steady = self.reading.is_settled() && now <= heard && !self.fresh;
+        let drive = mix.drive.filter(|_| steady && len >= SHORTEST);
+        if let Some(drive) = drive {
+            if send {
+                let mut page = Page::new(&drive, at, now, len);
+                let page = (&drive, &mut page);
+                let (stored, speed) = (self.plan.level_db, Some(mix.paces.level_db()));
+                let fader = &mut self.fader;
+                glide(&mut self.level_db, fader, page, stored, speed, levels);
+            } else {
+                levels.fill(self.level_db.current());
+            }
+            self.reading.skip(len, SWITCH.frames(mix.rate));
+            return;
+        }
+        for (index, level) in levels.iter_mut().enumerate() {
             let shifts = self.reading.step(SWITCH.frames(mix.rate));
             if send {
+                let heard = heard.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
                 step(
                     &mut self.level_db,
                     &mut self.fader,
-                    (mix.drive, at, self.reading.now().min(heard)),
+                    (mix.drive, at + index, self.reading.now().min(heard)),
                     (self.plan.level_db, shifts, self.fresh),
                     mix.paces.level_db(),
                 );
             }
-            own.drive(mix, at, self.plan.late);
-            heard = heard.saturating_add(1);
             self.fresh = false;
-            if turning || self.ramping() || own.ramping() {
-                gains = self.gains(own.gains());
-            }
-            scale(frame, gains);
+            *level = self.level_db.current();
         }
-        self.own = Some(own);
     }
 
     /// 時計を読むところを、いまの計画の遅れへ向かわせる。

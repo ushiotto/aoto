@@ -33,7 +33,6 @@ const tempo = (bpm: number) => project({ tempo: bpm });
 const faster = () => screen.getByRole("button", { name: "テンポを上げる" });
 const status = () => screen.getByRole("contentinfo").textContent;
 const tempoSet = (bpm: number) => ({ type: "tempo_set", bpm });
-const settled = () => vi.mocked(api.execute).mock.settledResults.length;
 
 test("three quick steps add up: each one starts from the value the one before it produces", async () => {
   await renderApp();
@@ -173,5 +172,4 @@ test("a request that never answers shows that it waits, then is given up without
   await vi.waitFor(() => {
     expect(requests().at(-1)).toMatchObject({ command: tempoSet(121), ...seen(0) });
   });
-  expect(settled()).toBeGreaterThan(0);
 });

@@ -418,6 +418,8 @@ type Start = (Option<(f64, f64)>, Vec<(usize, Deed)>);
 fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(), TestCaseError> {
     const FRAMES: usize = 16_000;
     let mut session = stage(*line);
+    // 取り消すのは、`deeds` でしたことだけ。舞台のもの (線やデバイス) は、残っているものとして数える。
+    let staged = session.undo_depth();
     let mut deeds = deeds.clone();
     deeds.sort_by_key(|(at, _)| *at);
     let mut deeds = deeds.iter().peekable();
@@ -436,6 +438,9 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
         let mut edited = false;
         while let Some((_, deed)) = deeds.next_if(|(at, _)| *at <= frame) {
             session.settle_launches(&engine.launches().report(), false);
+            if matches!(deed, Deed::Undo) && session.undo_depth() <= staged {
+                continue;
+            }
             for command in commands(deed) {
                 // 無い LFO は変えられない。
                 if session.dispatch(&command).is_err() {
@@ -446,7 +451,9 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
                     Deed::Seek(beat) => {
                         (at.beat, at.clip) = (*beat, None);
                     }
-                    Deed::Stop => rolling = false,
+                    Deed::Stop if rolling => rolling = false,
+                    // 止まっているときの停止は、曲の頭へ戻す。
+                    Deed::Stop => (at.beat, at.clip) = (0.0, None),
                     Deed::Start if !rolling => {
                         // 止めたクリップの頭は、動かない。数え直さない。
                         (rolling, at.played, at.clip) = (true, 0.0, None);
@@ -464,14 +471,18 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
         }
         engine.render(&now, &mut [0.0; 2]);
         let project = session.project();
+        let range = project.transport.loop_range.active();
+        let range = range.map(|own| (own.start().to_f64(), own.end().to_f64()));
+        if let Some((start, _)) = range.filter(|(_, end)| rolling && (at.beat - end).abs() < 1e-9) {
+            // 範囲の終わりちょうどから鳴らすと、始まりに着く。
+            at.beat = start;
+        }
         history.push(at);
         let bpm = project.tempo;
         let mut wrapped = false;
         if rolling {
             let step = bpm / 60.0 / f64::from(SR);
             let next = at.beat + step;
-            let range = project.transport.loop_range.active();
-            let range = range.map(|own| (own.start().to_f64(), own.end().to_f64()));
             at = Now {
                 beat: next,
                 played: at.played + 1.0,
@@ -499,7 +510,11 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
                 Some((from, to)) => now.clip.map(|own| from + (to - from) * own.fract()),
             };
             let (is, was) = (read(0), read(1));
-            let moves = (is.beat - was.beat).abs() > 2.0 * bpm / 60.0 / f64::from(SR);
+            let leaps = |a: Now, b: Now| (a.beat - b.beat).abs() > 2.0 * bpm / 60.0 / f64::from(SR);
+            // 折り返す拍がフレームの途中に来ると、エンジンはそのフレームから、ここの数え方は次のフレームから、次の周になる。
+            // 遅れて読む値では、次のフレームが、もう `history` にある。
+            let soon = history.get((frame + 1).saturating_sub(own.late));
+            let moves = leaps(is, was) || soon.is_some_and(|soon| leaps(*soon, is));
             // 線が折り返す拍を受け持つフレームは、もう次の周の値になる。
             let ahead = is
                 .clip
@@ -983,4 +998,55 @@ fn a_phase_of_one_is_a_phase_of_nought() {
             assert!(heard[0] == heard[1], "{shape} {rate}");
         }
     }
+}
+
+/// 折り返しがフレームの途中に来る並び (CI で見つかったもの)。
+#[test]
+fn a_wrap_in_the_middle_of_a_frame_is_allowed_for_late_targets() {
+    let deeds = vec![
+        (0, Deed::Add(LfoShape::Sine, LfoRate::Beats(0.0625))),
+        (0, Deed::Depth(1, 1, -0.287_654_58)),
+        (0, Deed::Depth(1, 0, 0.0)),
+        (6, Deed::Tempo(300.0)),
+        (1, Deed::Loop(Some((0.0, 0.25)))),
+        (1, Deed::Rate(1, LfoRate::Beats(0.25))),
+    ];
+    compare(&(None, deeds), 1, &mut Reach::default()).expect("as written");
+}
+
+/// 止まっているときの停止は、曲の頭へ戻す (CI で見つかったもの)。
+#[test]
+fn a_second_stop_goes_back_to_the_start_of_the_song() {
+    let deeds = vec![
+        (0, Deed::Add(LfoShape::Sine, LfoRate::Beats(0.0625))),
+        (0, Deed::Depth(1, 0, -0.298_472_9)),
+        (0, Deed::Depth(1, 0, -0.083_118_36)),
+        (1, Deed::Stop),
+        (1, Deed::Stop),
+        (1, Deed::Start),
+    ];
+    compare(&(None, deeds), 1, &mut Reach::default()).expect("as written");
+}
+
+/// 取り消しは、舞台の線までは戻さない (1 万件の試しで見つかったもの)。
+#[test]
+fn an_undo_does_not_take_back_the_stage() {
+    let deeds = vec![
+        (0, Deed::Add(LfoShape::Sine, LfoRate::Beats(0.0625))),
+        (1, Deed::Undo),
+        (1, Deed::Undo),
+    ];
+    compare(&(Some((0.0, 0.0)), deeds), 1, &mut Reach::default()).expect("as written");
+}
+
+/// ループの終わりちょうどへの頭出しは、始まりに着く (1 万件の試しで見つかったもの)。
+#[test]
+fn a_seek_onto_the_end_of_the_loop_arrives_at_its_start() {
+    let deeds = vec![
+        (0, Deed::Add(LfoShape::Sine, LfoRate::Beats(1.0 / 3.0))),
+        (0, Deed::Depth(1, 0, 0.211_757_67)),
+        (1, Deed::Loop(Some((0.125, 0.625)))),
+        (1, Deed::Seek(0.625)),
+    ];
+    compare(&(None, deeds), 1, &mut Reach::default()).expect("as written");
 }
