@@ -604,7 +604,8 @@ commands! {
         },
     }
     Launching {
-        /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める。止まっていれば再生も始まり、
+        /// ほかのトラックの曲の配置も鳴る (曲に戻すのは arrange-return。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
         ClipLaunch { track: TrackRef, scene: ClipRef },
         /// 起動と停止が待つ境界を設定する (クリップごとの設定がなければ、これに従う)
         LaunchSetQuantize {
@@ -713,7 +714,7 @@ commands! {
         CountInSet { bars: u8 },
     }
     Transport {
-        /// 再生を始める。再生中なら、いまの位置から鳴らし直す (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        /// 再生を始める。再生中なら、いまの位置から鳴らし直す。起動も停止もしていないトラックは、曲の配置を鳴らす (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
         TransportStart,
         /// 再生を止める (ノートをすべて離す。エフェクトの余韻は、聞こえなくなるまで鳴る。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
         TransportStop,
@@ -788,6 +789,15 @@ commands! {
             /// 行にクリップがないトラックの、その範囲を空ける。クリップが 1 つもない行も、--length と一緒なら休みとして置ける
             #[cfg_attr(feature = "cli", arg(long))]
             rests: bool,
+        },
+        /// トラックを曲に戻す: 起動したクリップや「止めた」をやめて、曲の配置を、いまの位置から鳴らす。トラックを省くと、すべて。
+        /// 次の境界で (境界は launch-set-quantize。止まっていれば、すぐ。再生は始めない)。手で上書きした値も、エンベロープに戻る
+        /// (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
+        ArrangeReturn {
+            track: Option<TrackRef>,
+            /// 境界を待たない。待っている起動も取り消す
+            #[cfg_attr(feature = "cli", arg(long))]
+            now: bool,
         },
     }
     Racks {
@@ -951,6 +961,7 @@ pub enum CommandClass {
 pub(crate) enum RuntimeCommand {
     TrackStop { track: TrackRef },
     TrackStopNow { track: TrackRef },
+    ArrangeReturn { track: Option<TrackRef>, now: bool },
     SceneLaunch { scene: SceneRef },
     ClipLaunch { track: TrackRef, scene: ClipRef },
     TransportStart,
@@ -1124,6 +1135,10 @@ impl Command {
             Self::TrackStop { track } => {
                 Route::Runtime(RuntimeCommand::TrackStop { track: *track })
             }
+            Self::ArrangeReturn { track, now } => Route::Runtime(RuntimeCommand::ArrangeReturn {
+                track: *track,
+                now: *now,
+            }),
             Self::TrackStopNow { track } => {
                 Route::Runtime(RuntimeCommand::TrackStopNow { track: *track })
             }

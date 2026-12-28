@@ -8,6 +8,6 @@ import type { TrackId } from "./TrackId";
  */
 export type Override = { track: TrackId, target: EnvelopeTarget<DeviceId, TrackId>, 
 /**
- * どの起動のあいだか ([`crate::LaunchRequest::launch`])。
+ * どの起動のあいだか ([`crate::LaunchRequest::launch`])。曲なら、曲に戻した依頼のもの (1 度も離れていなければ 0)。
  */
 launch: number, };

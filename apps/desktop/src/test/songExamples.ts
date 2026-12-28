@@ -16,5 +16,8 @@ export const SONG_EXAMPLES: Command[] = [
   { type: "arrange_duplicate", track: { id: 7 }, placement: { clip: 40 }, at: { bar: 9, beat: 1, tick: 0 } },
   { type: "arrange_offset", track: 1, placement: 2, beats: 1.5 },
   { type: "arrange_scene", scene: 1, start: 0, length: null, rests: false },
+  { type: "arrange_return", track: null, now: false },
+  { type: "arrange_return", track: null, now: true },
+  { type: "arrange_return", track: { id: 7 }, now: true },
   { type: "arrange_scene", scene: { id: 9 }, start: { bar: 5, beat: 1, tick: 0 }, length: 6.5, rests: true },
 ];

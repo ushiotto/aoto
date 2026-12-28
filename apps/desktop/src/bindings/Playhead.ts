@@ -2,6 +2,7 @@
 import type { BarBeatTick } from "./BarBeatTick";
 import type { Override } from "./Override";
 import type { SlotState } from "./SlotState";
+import type { TrackSource } from "./TrackSource";
 import type { Writing } from "./Writing";
 
 /**
@@ -42,8 +43,13 @@ pending?: boolean,
  */
 slots?: Array<SlotState>, 
 /**
+ * 曲から離れているか、離れようとしているトラックの、音の出所。ここにないトラックは、曲の配置を鳴らしている (いまの拍に配置がなければ、
+ * 鳴らない)。どのトラックも曲のままなら、項目ごと出ない。
+ */
+sources?: Array<TrackSource>, 
+/**
  * 手で上書きした値。鳴っているクリップにエンベロープがあっても、いまは、つまみの値が鳴っている。`envelope-resume` か、
- * そのトラックの次の起動で終わる。なければ、項目ごと出ない。
+ * そのトラックの次の起動か、`arrange-return` で終わる。なければ、項目ごと出ない。
  */
 overrides?: Array<Override>, 
 /**
