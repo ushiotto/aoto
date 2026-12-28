@@ -4,18 +4,18 @@ import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
+import { Board } from "./Board";
 import { DrivenBy } from "./DrivenBy";
 import { PianoRoll } from "./PianoRoll";
-import { SessionGrid } from "./SessionGrid";
 import { SidePanel } from "./SidePanel";
 
-interface Props extends Pick<ComponentProps<typeof SessionGrid>, "view" | "meters"> {
+interface Props extends Pick<ComponentProps<typeof Board>, "view" | "meters"> {
   session: Session;
   /** 音を探す欄を閉じる。 */
   closeBrowser: () => void;
 }
 
-/** 上の帯と下の帯のあいだ: トラックとシーンのマス目、その下にピアノロール、右に (開いていれば) 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
+/** 上の帯と下の帯のあいだ: トラックとシーンのマス目か曲の画面、その下にピアノロール、右に (開いていれば) 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
 export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
@@ -27,7 +27,8 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
     <DrivenBy view={view} audio={session.audio.status}>
       <div className={`desk${fold.folded ? " folded" : ""}`}>
         <div className="stage">
-          <SessionGrid
+          <Board
+            song={session.song}
             view={view}
             selected={selected}
             lifted={lifted}
@@ -48,6 +49,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
               selected={selected}
               assets={session.assets}
               takes={session.takes}
+              page={session.song ? "song" : "session"}
               grasp={grasp}
               run={session.roll.run}
             />

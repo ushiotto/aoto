@@ -15,12 +15,12 @@ use aoto_core::{
     DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
     LaunchQuantize, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override,
     ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot,
-    ScaleType, Session, SlotPhase, SlotState, Track, TrackRef, MAX_DEVICES_PER_TRACK,
+    ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef, MAX_DEVICES_PER_TRACK,
     MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Play};
 use aoto_ipc::{Changes, Heard, Playhead, ProjectSummary, Writing};
 use serde_json::{json, Value};
 
@@ -223,7 +223,7 @@ fn meters(session: &Session) -> Value {
         session.runtime(),
         48_000,
     );
-    let mut engine = Engine::new(48_000);
+    let mut engine = Engine::playing(48_000, Play::Song);
     engine.render(&plan, &mut vec![0.0; 48_000]);
     let board = Board::default();
     engine.publish_meters(&board);
@@ -328,6 +328,63 @@ fn long_names() -> Vec<Command> {
             scene: 2.into(),
         },
     ]
+}
+
+/// `track` 番めのトラックの `scene` 番めのクリップを、曲の `start` 拍から `length` 拍ぶん置く。
+fn arrange(track: usize, scene: usize, start: f64, length: f64) -> Command {
+    Command::ArrangeAdd {
+        track: track.into(),
+        scene: scene.into(),
+        start: SongPosition::Beats(start),
+        length: Some(length),
+    }
+}
+
+/// 曲を鳴らしている: 1 本は起動したクリップを鳴らしていて、次の小節で曲に戻る。1 本は止めてある。
+fn song() -> Vec<Command> {
+    let mut commands = vec![
+        clip_set(1, 1, "Kick Intro"),
+        clip_set(2, 1, "Sub"),
+        clip_set(3, 1, "A Lead With A Very Long Descriptive Name"),
+        clip_set(4, 1, "Hats"),
+        Command::LoopSet {
+            start: 16.0.into(),
+            end: 32.0.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+    ];
+    commands.extend((0..8_u8).map(|n| arrange(1, 1, f64::from(n) * 8.0, 8.0)));
+    commands.extend([
+        arrange(2, 1, 16.0, 16.0),
+        arrange(2, 1, 40.0, 24.0),
+        arrange(3, 1, 0.0, 12.0),
+        arrange(3, 1, 32.0, 32.0),
+        arrange(4, 1, 8.0, 56.0),
+        Command::ClipLaunch {
+            track: 3.into(),
+            scene: 1.into(),
+        },
+        Command::TrackStopNow { track: 4.into() },
+        Command::ArrangeReturn {
+            track: Some(3.into()),
+            now: false,
+        },
+    ]);
+    commands
+}
+
+/// 全体を見せると、短い配置が 1 つずつは見えない曲: 続いている 200 個、すき間のある 100 個、同じ長さの 1 個。
+fn song_long() -> Vec<Command> {
+    let mut commands = vec![
+        clip_set(1, 1, "One"),
+        clip_set(2, 1, "Touching"),
+        clip_set(3, 1, "Apart"),
+        arrange(1, 1, 0.0, 400.0),
+        arrange(1, 1, 1600.0, 400.0),
+    ];
+    commands.extend((0..200_u32).map(|n| arrange(2, 1, f64::from(n) * 2.0, 2.0)));
+    commands.extend((0..100_u32).map(|n| arrange(3, 1, f64::from(n) * 12.0, 2.0)));
+    commands
 }
 
 /// 32 トラック × 32 シーン (縦にも横にもあふれる)。四隅と対角にクリップを置き、端のトラックを鳴らしておく。
@@ -975,6 +1032,8 @@ fn scripts() -> Vec<Script> {
             .setup(grid_32x32())
             .heard(TAKEN),
         script("empty", Session::default()),
+        script("song", Session::demo()).setup(song()).heard(12_000),
+        script("song_long", Session::demo()).setup(song_long()),
         script("mapped", Session::demo()).setup(mapped()),
         script("transport", Session::demo())
             .setup(transport_setup())
@@ -1190,7 +1249,7 @@ fn to_text(script: &Script) -> String {
     let mut session = script.start.clone();
     // 再生位置は、音声の流れのないアプリが答えるもの (命じた位置) か、エンジンに `heard` フレーム鳴らさせたもの。
     // どちらも時刻なし: 画面は、時間で進めない (撮る画像が、時刻によって変わらない)。
-    let mut engine = Engine::new(48_000);
+    let mut engine = Engine::playing(48_000, Play::Song);
     let mut playhead = |session: &mut Session| {
         let (project, runtime) = (session.project(), session.runtime());
         let heard = script.heard.map(|frames| {

@@ -6,6 +6,8 @@ import { LFO_KEYS, LFOS } from "./keymapLfo";
 import { WARP, WARP_KEYS } from "./keymapWarp";
 import { WAVES } from "./keymapWave";
 
+export { SONG_KEYS, SONGS } from "./keymapSong";
+
 /** キーのある行。 */
 export const PART_KEYS = [...LANE_KEYS, ...WARP_KEYS, ...LFO_KEYS, ...BROWSER_KEYS] as const;
 /** キーのない行。 */

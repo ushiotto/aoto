@@ -25,14 +25,17 @@ export interface Picked {
   chain: HostId | null;
   /** 右の欄に見せる面。閉じているあいだは、使わない。 */
   face: PanelFace;
+  /** 曲の画面を開いているか (いなければ、セッションの画面)。画面だけの状態。別の文書に替わったら、セッションに戻る。 */
+  song: boolean;
 }
 
-export const NOTHING_PICKED: Picked = { selected: null, lifted: null, chain: null, face: "devices" };
+export const NOTHING_PICKED: Picked = { selected: null, lifted: null, chain: null, face: "devices", song: false };
 
 export type PickEvent =
   | { kind: "selected"; at: Slot }
   | { kind: "lifted"; lifted: Lifted | null }
-  | { kind: "chain"; host: HostId | null; face?: PanelFace };
+  | { kind: "chain"; host: HostId | null; face?: PanelFace }
+  | { kind: "song"; open: boolean };
 
 /** 選んでいたクリップが、`before` から `project` までのあいだに移った先。移っていなければ null。 */
 function movedTo(selected: Slot | null, before: Project, project: Project): Slot | null {
@@ -49,7 +52,7 @@ export function pickedIn(picked: Picked, project: Project, before: Project | nul
   if (before === null) return { ...NOTHING_PICKED, face: picked.face };
   const at = movedTo(picked.selected, before, project);
   const { selected, chain, face } = at === null ? picked : pick(picked, { kind: "selected", at });
-  return { selected, lifted: stillLifted(picked.lifted, project), chain, face };
+  return { selected, lifted: stillLifted(picked.lifted, project), chain, face, song: picked.song };
 }
 
 /**
@@ -66,18 +69,20 @@ export function drawnIn(view: View | null, selected: Slot | null, before: View |
 
 /** 選ぶ・持つ・開く。もう選んでいるスロットを選んでも、何も変わらなければ、同じ `picked` を返す (描き直さない)。 */
 export function pick(picked: Picked, event: PickEvent): Picked {
-  const { selected, lifted, chain, face } = picked;
+  const { selected, chain, face } = picked;
   switch (event.kind) {
     case "selected": {
       // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
       const follows = typeof chain === "number" ? event.at.track : chain;
       const isSame = selected?.track === event.at.track && selected.scene === event.at.scene && follows === chain;
-      return isSame ? picked : { selected: event.at, lifted, chain: follows, face };
+      return isSame ? picked : { ...picked, selected: event.at, chain: follows };
     }
     case "lifted":
-      return { selected, lifted: event.lifted, chain, face };
+      return { ...picked, lifted: event.lifted };
     case "chain":
-      return { selected, lifted, chain: event.host, face: event.face ?? face };
+      return { ...picked, chain: event.host, face: event.face ?? face };
+    case "song":
+      return event.open === picked.song ? picked : { ...picked, song: event.open };
     default:
       return event satisfies never;
   }

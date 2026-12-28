@@ -6,7 +6,7 @@ import { drawnIn, NOTHING_PICKED, pick, pickedIn, type Picked } from "./picked";
 
 const at = { track: 11, scene: 2 };
 const lifted = { clip: 50, from: { track: 10, scene: 1 }, way: "move" } as const;
-const some: Picked = { selected: { track: 10, scene: 1 }, lifted, chain: 10, face: "routing" };
+const some: Picked = { selected: { track: 10, scene: 1 }, lifted, chain: 10, face: "routing", song: false };
 
 test("the panel follows the selected track, but the panel of the master and a closed one stay", () => {
   expect(pick(some, { kind: "selected", at })).toEqual({ ...some, selected: at, chain: 11 });
@@ -41,7 +41,7 @@ test("the selection follows the selected clip wherever it went, forward and back
     project({ tracks: [track({ clips: bass }), track({ id: 11, clips: drums })] });
   const [home, away] = [song([held, null], [null, null]), song([null, null], [null, held])];
   const there = pickedIn(some, away, home);
-  expect(there).toEqual({ selected: { track: 11, scene: 2 }, lifted: null, chain: 11, face: "routing" });
+  expect(there).toEqual({ selected: { track: 11, scene: 2 }, lifted: null, chain: 11, face: "routing", song: false });
   expect(pickedIn(there, home, away)).toEqual({ ...some, lifted: null });
   // 消えた、空のスロットを選んでいた、別のクリップが動いた。
   expect(pickedIn(some, song([null, null], [null, null]), home).selected).toEqual(some.selected);
@@ -60,4 +60,15 @@ test("the panel keeps the last view that has the content of the chosen clip, and
   expect(drawnIn(bare, second, seen)).toBeNull();
   expect(drawnIn({ ...bare, document: "a.9" }, first, seen)).toBeNull();
   expect(drawnIn(bare, null, seen)).toBeNull();
+});
+
+test("the song stays open through edits and choices, and another document opens on the session", () => {
+  const open = pick(some, { kind: "song", open: true });
+  expect(open).toEqual({ ...some, song: true });
+  expect(pick(open, { kind: "song", open: true })).toBe(open);
+  expect(pick(open, { kind: "selected", at }).song).toBe(true);
+  expect(pick(open, { kind: "chain", host: null }).song).toBe(true);
+  const { project: now } = view();
+  expect(pickedIn(open, now, now).song).toBe(true);
+  expect(pickedIn(open, now, null).song).toBe(false);
 });

@@ -9,9 +9,9 @@
 | `header.bar` | Workspace › TopBar |
 | `section.transport` | Workspace › Transport |
 | `section.click-panel` | Workspace › Transport › PunchControls › ClickControls › ClickPanel |
-| `main.session` | Workspace › Desk › DrivenBy › SessionGrid |
-| `section.column` | Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn |
-| `section.column.scenes` | Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn |
+| `main.session` | Workspace › Desk › DrivenBy › Board › SessionGrid |
+| `section.column` | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn |
+| `section.column.scenes` | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn |
 | `section.roll` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor |
 | `section.follow-panel.launch` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel |
 | `section.lane` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane |
@@ -23,6 +23,8 @@
 
 | コンポーネント | 役割 | アクセシブルな名前 | 操作 | 送るもの (`Command` の type / ファイル操作) |
 | --- | --- | --- | --- | --- |
+| Workspace › TopBar › PageButtons | button | `Session` | クリック | — (画面の中だけ) |
+| Workspace › TopBar › PageButtons | button | `Song` | クリック | — (画面の中だけ) |
 | Workspace › TopBar | button | `テンポを下げる` | クリック | `tempo_set` |
 | Workspace › TopBar | button | `テンポを上げる` | クリック | `tempo_set` |
 | Workspace › TopBar › BarButton | button | `New` | クリック | `new` |
@@ -48,47 +50,47 @@
 | Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `起動が待つ境界` | 選択 | `launch_set_quantize` |
 | Workspace › Transport › PunchControls › ClickControls › LaunchChoices › Choice | combobox | `シーンの空きスロット` | 選択 | `launch_set_empty_slots` |
 | Workspace › Transport › PunchControls › ClickControls › HandControls › WriteButton | button | `つまみの動きを書く` | クリック | `envelope_arm` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | 空のスロットへドラッグ | `clip_move` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | ⌥ を押して、空のスロットへドラッグ | `clip_copy` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を下げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を上げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを下げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを上げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Enter | `track_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | Enter か F2 を押して入力、Enter | `track_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> の名前を変える` | ダブルクリックして入力、Escape | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> を消す` | クリックして Yes | `track_remove` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackHead | button | `<track> を消す` | クリックして No | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | クリック | `clip_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | 空のスロットへドラッグ | `clip_move` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン1 <clip>` | ⌥ を押して、空のスロットへドラッグ | `clip_copy` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | クリック | `track_stop` `track_stop_now` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を下げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を上げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを下げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを上げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
@@ -145,6 +147,8 @@
 | (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあと、空のスロットを選んで押す | `clip_copy` |
 | (ウィンドウ全体) | (キー) | `⌘D` | セッションにフォーカスを置いて押す | `clip_duplicate` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘1` | 押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘2` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
 | (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
@@ -191,6 +195,13 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
@@ -782,18 +793,18 @@
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
 | Workspace › Footer › LearnBar › Bar | button | `やめる` | クリック | `midi_learn` `midi_status` |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
 | Workspace › Footer › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
 | Workspace › Footer › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › RouteSelect | combobox | `<track> の出力` | 選択 | `track_set_output` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow › ParamDial › Knob | slider | `<track> から 02 <return> へのセンド` | 左右にドラッグ | `send_set` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow › ParamDial › Knob | slider | `<track> から 02 <return> へのセンド` | ダブルクリックか Enter で入力、Enter | `send_set` |

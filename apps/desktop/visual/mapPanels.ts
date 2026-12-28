@@ -3,7 +3,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { moveSurveys } from "./mapMoves";
-import type { Act } from "./mapKeys";
+import { keyRows, type Act } from "./mapKeys";
 import { beforeQuantize } from "./mapNotes";
 import { SLICE, type Survey } from "./mapParts";
 import {
@@ -21,6 +21,7 @@ import {
   PUNCH_PANEL,
   QUANTIZE,
   QUANTIZE_PANEL,
+  SONG,
 } from "./mapSession";
 import { soundSurveys } from "./mapSounds";
 import type { Script } from "./stage";
@@ -62,7 +63,22 @@ const panelSurvey = (
   },
 });
 
-/** 開いたときだけ出る欄: メトロノームの設定、クリップのフォローアクションとエンベロープ、ワープの段、音を探す欄。 */
+/** 曲の画面の中だけで効くキー。 */
+const songKeySurvey = (state: Script): Survey => ({
+  id: "song-keys",
+  size: SLICE,
+  items: async (page) => {
+    await open(page, state, { lenient: true });
+    await page.getByRole("button", { name: "Song", exact: true }).click();
+    return keyRows("song").map(({ act, ...row }) => async () => {
+      await takeReceived(page);
+      await act(page);
+      return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
+    });
+  },
+});
+
+/** 開いたときだけ出る欄: メトロノームの設定、クリップのフォローアクションとエンベロープ、ワープの段、音を探す欄、曲の画面。 */
 export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("click-panel", state, CLICK_PANEL, [CLICK_SETTINGS]),
   panelSurvey("midi-inputs", state, MIDI_PANEL, [PREFERENCES, "MIDI"]),
@@ -72,6 +88,8 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
   panelSurvey("quantize-panel", state, QUANTIZE_PANEL, [CLIP, QUANTIZE], { before: beforeQuantize }),
+  panelSurvey("song", state, SONG, ["Song"]),
+  songKeySurvey(state),
   ...moveSurveys(),
   ...soundSurveys(state),
 ];
