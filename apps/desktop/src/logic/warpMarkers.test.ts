@@ -23,12 +23,15 @@ import {
   type MarkerChoice,
   type MarkerRow,
 } from "./warpMarkers";
+import { wholeOf } from "./waveWindow";
 
 const rowOf = (markers: readonly WarpMarker[] = M, frames = 48_000): MarkerRow => ({
   at: AT,
   source: { ...BREAK.source, frames },
   markers,
   hits: [],
+  known: { start: 0, end: frames },
+  seen: wholeOf(frames),
 });
 
 const audio = (now: Project) => present(soundClipIn(now, 51)).clip.audio;
@@ -44,7 +47,7 @@ const OUTLINE = {
 
 test("only a clip with warp on has a strip", () => {
   const { source } = BREAK;
-  expect(markerRow(AT, source, audio(warpSong()), null)).toEqual({ at: AT, source, markers: M, hits: [] });
+  expect(markerRow(AT, source, audio(warpSong()), null)).toEqual({ ...rowOf(), known: { start: 0, end: 0 } });
   expect(markerRow(AT, source, audio(warpSong()), OUTLINE)?.hits).toBe(OUTLINE.onsets);
   expect(markerRow(AT, source, audio(warpSong(M, false)), OUTLINE)).toBeNull();
   expect(markerRow(AT, source, audio(warpSong(null)), OUTLINE)).toBeNull();
@@ -165,20 +168,19 @@ test("a press near a hit of the file adds on the hit, unless it is told not to",
 });
 
 test("the hits are marked once for each place that can be told apart, and those left out are counted", () => {
-  const { source } = BREAK;
-  expect(hitsPath(source, [6000, 6001, 24_000])).toBe("M125 6v4M500 6v4");
-  expect(hitsPath(source, [])).toBe("");
+  expect(hitsPath(wholeOf(48_000), [6000, 6001, 24_000])).toBe("M125 6v4M500 6v4");
+  expect(hitsPath(wholeOf(48_000), [])).toBe("");
   const row = { ...rowOf(), hits: OUTLINE.onsets };
   expect([hitsNote(row, OUTLINE), hitsNote(row, null)]).toEqual([[], []]);
-  expect(hitsNote(row, { ...OUTLINE, onsets_left_out: 904 })).toEqual([
-    "打音が多いので、頭の印は 500 ms までの 2 個だけです。うしろの 904 個には、印がなく、合わせられません",
+  expect(hitsNote({ ...row, known: { start: 0, end: 24_001 } }, { ...OUTLINE, onsets_left_out: 904 })).toEqual([
+    "打音が多いので、頭の印は 500 ms までの 2 個だけです。うしろの 904 個は、拡大すると、印が付いて合わせられます",
   ]);
 });
 
 test("the keys reach the chosen marker with its sound and its hits", () => {
   const row = { ...rowOf(), hits: OUTLINE.onsets };
   const held = chosenMarker(row.at, M[1]);
-  const seen = { at: AT, source: row.source, marker: M[1], hits: row.hits, trail: held.trail };
+  const seen = { at: AT, source: row.source, marker: M[1], hits: row.hits, known: row.known, trail: held.trail };
   expect(seenMarker(held, row)).toEqual(seen);
   expect([seenMarker(null, row), seenMarker(held, null), seenMarker(awaited(row.at, 3), row)]).toEqual([
     null,
@@ -200,4 +202,23 @@ test("the strip draws every marker in the file, and names those around the chose
   expect(marks.find(({ chosen }) => chosen)?.number).toBe(1001);
   expect(markerReading(rowOf(), null)).toBe("マーカー 3 個 (帯を押すと足す)");
   expect(markerReading(rowOf(), { index: 1, marker: M[1] })).toBe("マーカー 2 / 3 · 音の 500 ms");
+});
+
+test("the strip shows only the part that is seen, and a press lands in it", () => {
+  const near = { ...rowOf(), hits: [6000, 24_000, 27_000], seen: { start: 18_000, end: 30_000, frames: 48_000 } };
+  const box = { x: 100, width: 480 };
+  expect(flagsPath(near)).toBe("M500.00 0v10");
+  expect(hitsPath(near.seen, near.hits)).toBe("M500 6v4M750 6v4");
+  expect(markerMarks(near, 0)).toEqual([{ number: 2, chosen: false, left: "50%", label: "1 拍目、500 ms" }]);
+  expect(pressStrip(near, 345, box, false)).toEqual({ marker: M[1] });
+  expect(pressStrip(near, 348, box, true)).toEqual({ frame: 24_200 });
+  expect(pressStrip(near, 455, box, false)).toEqual({ frame: 27_000 });
+});
+
+test("the note about missing marks goes when the part that is seen has them all", () => {
+  const cut = { ...OUTLINE, onsets_left_out: 9 };
+  const seen = { start: 30_000, end: 40_000, frames: 48_000 };
+  const row = { ...rowOf(), known: { start: 28_672, end: 40_960 }, seen };
+  expect(hitsNote(row, cut)).toEqual([]);
+  expect(hitsNote({ ...row, seen: { ...seen, end: 41_000 } }, cut)).toHaveLength(1);
 });

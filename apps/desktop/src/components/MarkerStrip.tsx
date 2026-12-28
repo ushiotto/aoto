@@ -15,9 +15,10 @@ const KEYS = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_
 export function MarkerStrip({ row, hand }: Props) {
   const id = useId();
   const path = useMemo(() => flagsPath(row), [row]);
-  const { source, hits } = row;
-  const heads = useMemo(() => hitsPath(source, hits), [source, hits]);
+  const { seen, hits } = row;
+  const heads = useMemo(() => hitsPath(seen, hits), [seen, hits]);
   const index = hand.picked?.index ?? null;
+  const marks = markerMarks(row, index);
   return (
     <div
       ref={hand.root}
@@ -25,7 +26,7 @@ export function MarkerStrip({ row, hand }: Props) {
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <select> は、選ぶものを音の場所に置けない
       role="listbox"
       aria-label="ワープのマーカー"
-      aria-activedescendant={index === null ? undefined : `${id}${index + 1}`}
+      aria-activedescendant={index !== null && marks.some(({ chosen }) => chosen) ? `${id}${index + 1}` : undefined}
       tabIndex={0}
       title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない)。マーカーは左右にドラッグ (打音の頭に合う。⌘ で合わせない) — ${KEYS}`}
       onPointerDown={hand.press}
@@ -37,7 +38,7 @@ export function MarkerStrip({ row, hand }: Props) {
         <path className="marker-hits" d={heads} />
         <path className="marker-flags" d={path} />
       </svg>
-      {markerMarks(row, index).map(({ number, chosen, left, label }) => (
+      {marks.map(({ number, chosen, left, label }) => (
         <div
           key={number}
           id={`${id}${number}`}

@@ -18,6 +18,12 @@ async function openWarp(page: Page, state: Script) {
   await page.keyboard.press("Meta+ArrowRight");
 }
 
+/** 波形を拡大したところ。何も送らない。 */
+const openNear = (state: Script) => async (page: Page) => {
+  await openClip(state, "map_clips_warped", false)(page);
+  for (let at = 0; at < 2; at += 1) await page.getByRole("button", { name: "波形を拡大", exact: true }).click();
+};
+
 /** その部品にできる操作。 */
 function gestures(page: Page, element: Locator, { name, role }: Control): Gesture[] | Promise<Gesture[]> {
   if (role === "listbox") {
@@ -70,13 +76,13 @@ const partSurvey = (state: Script): Survey => ({
   },
 });
 
-/** 帯の中だけで効くキー。 */
-const keySurvey = (state: Script): Survey => ({
-  id: "warp-keys",
+/** 波形のハンドルの上 (`clip`) と、帯の中 (`warp`) だけで効くキー。 */
+const keySurvey = (state: Script, where: "clip" | "warp"): Survey => ({
+  id: `${where}-keys`,
   size: 1,
   items: async (page) => {
     await openClip(state, "map_clips_warped", false)(page);
-    return keyRows("warp").map(({ act, ...row }) => async () => {
+    return keyRows(where).map(({ act, ...row }) => async () => {
       await takeReceived(page);
       await act(page);
       return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
@@ -88,5 +94,8 @@ export const warpSurveys = (state: Script): Survey[] => [
   partSurvey(state),
   // くり返さないクリップだけにある。
   controlSurvey("clip-fade-out", openClip(state, "map_clips_warped", false), ".wave-handle.fade-out", 1),
-  keySurvey(state),
+  // 拡大すると出る、見えていないものの印。
+  controlSurvey("wave-beyond", openNear(state), ".wave-beyond", 1),
+  keySurvey(state, "clip"),
+  keySurvey(state, "warp"),
 ];

@@ -81,9 +81,12 @@ function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   return accept(current, {}).then(heard);
 }
 
-/** 波形の絵: 台本にある、読み込んである音のものだけを答える。 */
-function answerOutline({ view, outlines }: Stage, { asset }: Extract<Request, { op: "sample_outline" }>) {
-  const found = outlines.find((outline) => typeof asset !== "number" && outline.asset === asset.id);
+/** 波形の絵: 台本にある、読み込んである音の、頼まれた範囲のものだけを答える。全体の絵は、範囲のものより前にある。 */
+function answerOutline({ view, outlines }: Stage, { asset, part }: Extract<Request, { op: "sample_outline" }>) {
+  const found = outlines.find(
+    ({ asset: of, span }) =>
+      typeof asset !== "number" && of === asset.id && (!part || (span.start === part.start && span.end === part.end)),
+  );
   if (found === undefined) return refuse("rejected", "the sample is not loaded");
   return Promise.resolve<Outcome>({ ok: true, view: { ...view, sample_outline: found } });
 }

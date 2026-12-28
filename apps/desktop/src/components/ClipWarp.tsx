@@ -7,6 +7,7 @@ import { ClipWave } from "./ClipWave";
 import { MarkerStrip } from "./MarkerStrip";
 import { MarkerTools } from "./MarkerTools";
 import { WarpBar } from "./WarpBar";
+import { WaveZoom } from "./WaveZoom";
 
 interface Props {
   view: View;
@@ -21,11 +22,12 @@ interface Props {
 
 /** ワープの帯と、その下の、マーカーと拍の線の付いた波形。 */
 export function ClipWarp({ view, track, clip, asset, turning, prefix, run }: Props) {
-  const { at, hand, row, drawn, notes } = useClipWarp(view, track.id, clip, asset, run);
+  const { at, hand, row, drawn, sight, outline, part, notes } = useClipWarp(view, track.id, clip, asset, turning, run);
   return (
     <>
       <WarpBar project={view.project} at={at} clip={clip} asset={asset} run={run}>
         {row && <MarkerTools row={row} hand={hand} />}
+        <WaveZoom hand={sight} />
       </WarpBar>
       <ClipWave
         view={view}
@@ -35,6 +37,10 @@ export function ClipWarp({ view, track, clip, asset, turning, prefix, run }: Pro
         prefix={prefix}
         above={row && <MarkerStrip row={row} hand={hand} />}
         notes={notes}
+        sight={sight}
+        outline={outline}
+        part={part}
+        markers={row?.markers}
       />
     </>
   );
