@@ -10,7 +10,7 @@ use aoto_core::{
 use proptest::prelude::*;
 
 use super::super::{RUN, SHORTEST};
-use super::{at, commands, deed, first, heard, lane, plan, points, run, stage, target};
+use super::{at, commands, deed, first, heard, lane, plan, points, racked, run, stage, target};
 use super::{Deed, Drawn, SR, TARGETS};
 use crate::chain::{LayoutPlan, MAX_VALUES};
 use crate::Engine;
@@ -145,11 +145,7 @@ fn agree_laid_out(
     mut acts: Vec<(usize, Act)>,
     cuts: &[usize],
 ) -> Result<(), TestCaseError> {
-    let plan = |session: &Session| {
-        let plan = plan(session);
-        let track = first(&plan);
-        plan.laid_out(track, layout.clone())
-    };
+    let plan = |session: &Session| racked(session, layout);
     let mut session = stage();
     let track = 1.into();
     for (scene, to, lane) in lanes {

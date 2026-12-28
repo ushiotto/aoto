@@ -28,6 +28,8 @@ mod no_alloc;
 mod notes;
 pub mod plan;
 pub mod preview;
+#[cfg(test)]
+mod racks_tests;
 pub mod record;
 pub mod route;
 pub mod scheduler;
