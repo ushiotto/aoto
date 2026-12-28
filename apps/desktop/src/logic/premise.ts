@@ -45,7 +45,7 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
   // 曲の配置とラックは、まだ画面から送らない (src/cliOnly.ts)。
-  if ("placement" in command || "rack" in command) return true;
+  if ("placement" in command || "rack" in command || "first" in command) return true;
   switch (command.type) {
     case "track_rename":
     case "track_set_mix":
@@ -139,7 +139,6 @@ function holds(command: Exclude<SentCommand, ApartCommand>, between: Between): b
     case "asset_replace":
     case "arrange_add":
     case "arrange_scene":
-    case "rack_group":
       return true;
     default:
       // 書いていない種類があると、ここで型が通らない。
