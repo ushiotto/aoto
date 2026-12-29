@@ -16,6 +16,7 @@ use aoto_core::{
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
+use proptest::prelude::*;
 
 const SR: u32 = 48_000;
 const KICK: usize = 1;
@@ -642,6 +643,202 @@ fn a_bounced_clip_sounds_like_its_turns() {
     };
     assert!(near(0).min(near(1)) < 1e-6, "{} {}", near(0), near(1));
     assert!(worst(&before.chain[..lap * 2], &after.chain).0 > 0.001);
+}
+
+/// くじで引いた曲。拍はどれも 1/4 拍の目に乗る。
+#[derive(Debug, Clone)]
+struct Drawn {
+    /// 残響とコンプレッサーとリミッターを残すか。なければ、ノートのあいだは、ちょうど 0。
+    rings: bool,
+    /// 傾きのある線と、パンを回す LFO があるか。なければ、値は飛ぶだけ。
+    glides: bool,
+    /// ノートの始まりと長さ (1/4 拍)。クリップは 2 拍。
+    notes: Vec<(u8, u8)>,
+    /// 前の配置からのすき間と、長さと、頭の offset (1/4 拍)。
+    placed: Vec<(u8, u8, u8)>,
+    /// 先 (音量・パン・センド) ごとの、クリップの線と曲の線。
+    lines: Vec<(Line, Line)>,
+    replace: bool,
+}
+
+/// 拍 (1/4 拍)、値 (0〜1)、保つか。空なら、線はない。
+type Line = Vec<(u8, f32, bool)>;
+
+fn line(beats: u8, glides: bool) -> impl Strategy<Value = Line> {
+    let point = (0..beats * 4, 0_u8..=4, any::<bool>());
+    prop::collection::vec(point, 0..5).prop_map(move |mut own| {
+        own.sort_by_key(|own| own.0);
+        own.dedup_by_key(|own| own.0);
+        let own = own.into_iter();
+        own.map(|(beat, value, holds)| (beat, f32::from(value) / 4.0, holds || !glides))
+            .collect()
+    })
+}
+
+fn drawn() -> impl Strategy<Value = Drawn> {
+    any::<bool>().prop_flat_map(|glides| {
+        let notes = prop::collection::vec((0_u8..8, 1_u8..4), 1..4);
+        let placed = prop::collection::vec((0_u8..5, 1_u8..12, 0_u8..8), 1..4);
+        let lines = prop::collection::vec((line(3, glides), line(12, glides)), 3);
+        (any::<bool>(), notes, placed, lines, any::<bool>()).prop_map(
+            move |(rings, notes, placed, lines, replace)| Drawn {
+                rings,
+                glides,
+                notes,
+                placed,
+                lines,
+                replace,
+            },
+        )
+    })
+}
+
+/// `own` を、[`band`] のベースの曲にする。
+fn song_of(own: &Drawn) -> Session {
+    let mut session = band();
+    let track = SOURCE.into();
+    let source = &session.project().tracks[SOURCE - 1];
+    let mut clear = vec![Command::ArrangeRemove {
+        track,
+        placement: 1.into(),
+    }];
+    let lines = source.lines.iter().map(|own| Command::EnvelopeClear {
+        track: track.into(),
+        scene: LineHomeRef::Song,
+        target: own.target.into(),
+    });
+    clear.extend(lines);
+    if !own.glides {
+        clear.push(Command::LfoRemove {
+            track,
+            lfo: 1.into(),
+        });
+    }
+    if !own.rings {
+        let effects = source.devices.iter().skip(1);
+        clear.extend(effects.map(|own| Command::DeviceRemove {
+            track: SOURCE.into(),
+            device: own.id.into(),
+        }));
+    }
+    clear.push(Command::NoteRemove {
+        track,
+        scene: 1.into(),
+        note: 1.into(),
+    });
+    run(&mut session, clear);
+    let quarter = |own: u8| f64::from(own) / 4.0;
+    let notes = own.notes.iter().zip(30_u8..);
+    let notes = notes.map(|(&(start, length), pitch)| Command::NoteAdd {
+        track,
+        scene: 1.into(),
+        pitch,
+        start: quarter(start),
+        length: quarter(length),
+        velocity: 100,
+    });
+    run(&mut session, notes);
+    let targets: [(EnvelopeTargetRef, f32, f32); 3] = [
+        (
+            EnvelopeTarget::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            -30.0,
+            30.0,
+        ),
+        (
+            EnvelopeTarget::TrackMix {
+                param: MixParam::Pan,
+            },
+            -1.0,
+            2.0,
+        ),
+        (EnvelopeTarget::SendLevel { to: RETURN.into() }, -30.0, 30.0),
+    ];
+    let set = |scene, (target, from, span): (EnvelopeTargetRef, f32, f32), line: &Line| {
+        let points = line.iter().map(|&(beat, value, holds)| EnvelopePoint {
+            beat: quarter(beat),
+            value: ParamValue::Number(from + value * span),
+            shape: if holds {
+                PointShape::Hold
+            } else {
+                PointShape::Linear
+            },
+        });
+        (!line.is_empty()).then(|| Command::EnvelopeSet {
+            track: SOURCE.into(),
+            scene,
+            target,
+            points: points.collect(),
+        })
+    };
+    let all = targets.into_iter().zip(&own.lines);
+    let commands = all.flat_map(|(target, (clip, song))| {
+        [
+            set(1.into(), target, clip),
+            set(LineHomeRef::Song, target, song),
+        ]
+    });
+    let commands: Vec<Command> = commands.flatten().collect();
+    run(&mut session, commands);
+    let mut end = 0.0;
+    for &(gap, length, offset) in &own.placed {
+        let start = end + quarter(gap);
+        end = start + quarter(length);
+        // 途中から始めるには、長く置いて、頭を切る。スロットの線は、置いても写らない。
+        let whole = quarter(length) + quarter(offset);
+        run(&mut session, [arrange(SOURCE, start + 100.0, whole)]);
+        let song = &session.project().tracks[SOURCE - 1].song;
+        let id = song[song.len() - 1].clip.id;
+        run(
+            &mut session,
+            [
+                Command::ArrangeTrim {
+                    track,
+                    placement: id.into(),
+                    start: (start + 100.0 + quarter(offset)).into(),
+                    end: (start + 100.0 + whole).into(),
+                },
+                Command::ArrangeMove {
+                    track,
+                    placement: id.into(),
+                    start: start.into(),
+                    to_track: None,
+                },
+            ],
+        );
+    }
+    session
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// どんな線と配置でも、余韻のある音でも、ノートのあいだがちょうど 0 の音でも、バウンスした曲は、もとと同じに鳴る。
+    #[test]
+    fn any_song_sounds_the_same_when_bounced(own in drawn()) {
+        let folder = Folder::new();
+        let mut app = folder.app(song_of(&own));
+        let length = frames(20.0);
+        let before = heard(&app, SOURCE, None, length);
+        let asked = asked(BounceOrder { replace: own.replace, ..order(BounceWhat::Song) });
+        let view = match app.execute(&asked) {
+            // どの配置にも、ノートが入らなかった。
+            Err(Error::Bounce(BounceError::Silent)) => return Ok(()),
+            done => done.unwrap_or_else(|error| panic!("{error}")),
+        };
+        let after = heard(&app, view.project.tracks.len(), None, length);
+        let (gap, at) = worst(&before.chain, &after.chain);
+        prop_assert!(gap < 1e-6, "the chain: {} at {}", gap, at);
+        let (gap, at) = worst(&before.mix, &after.mix);
+        let energy = |own: &[f32]| own.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        let rest: Vec<f32> = before.mix.iter().zip(&after.mix).map(|(a, b)| a - b).collect();
+        let share = (energy(&rest) / energy(&before.mix)).sqrt();
+        // 値が飛ぶだけなら、丸めの違いまで同じ。傾きは、つながった継ぎ目で、もとだけが 5 ミリ秒かけて追い直す。
+        let (most, share_most) = if own.glides { (2e-2, 5e-3) } else { (2e-6, 1e-6) };
+        prop_assert!(gap < most, "the mix: {} at {}", gap, at);
+        prop_assert!(share < share_most, "the mix: {} of its level", share);
+    }
 }
 
 struct Queue(Sender<Work>);

@@ -21,7 +21,7 @@ use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
 use aoto_file::{FileError, Files};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, SampleStatus};
 
-use crate::bounce_lines::{along_the_song, written_out, Rests};
+use crate::bounce_lines::{along_the_song, sounding, written_out, Rests};
 use crate::exports::{Ending, Sounds, EXPORT_RATES};
 use crate::jobs::Stopped;
 use crate::recording::sound_name;
@@ -372,7 +372,7 @@ impl Bouncing {
                     Automated::TrackMix { .. } => true,
                     Automated::SendLevel { to } => now.sends.iter().any(|send| send.to == *to),
                 };
-                let lines = clip.envelopes.iter().filter(|own| is_here(&own.target));
+                let lines = sounding(clip).filter(|own| is_here(&own.target));
                 all.extend(lines.map(|own| Command::EnvelopeSet {
                     track: track.into(),
                     scene: scene.into(),

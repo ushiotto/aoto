@@ -7,11 +7,14 @@
 //! 飛べば、つまみと同じ時間で追う。だから、すき間のあとの配置の頭での飛びは、手前の無音の中へ早める ([`Rests::hurried`]): 音の頭が、前の値で
 //! 鳴らない。クリップが回っている途中の無音では、もとも休まないので、飛びは動かさない。
 //!
+//! 1 つだけ、同じにならない: 値がつながったまま配置が替わるところで、もとは 5 ミリ秒かけて追い直し、線の傾きに少し遅れる。書いた線は、遅れずに
+//! 線どおりに鳴る。
+//!
 //! 値の目盛りは、どれもまっすぐ (音量は dB のまま)。
 
 use aoto_core::{
-    Automated, Beats, EnvelopePoint, MixParam, ParamValue, Placement, PointShape, Track,
-    MAX_ENVELOPE_POINTS,
+    Automated, Beats, Clip, Envelope, EnvelopePoint, MixParam, ParamValue, Placement, PointShape,
+    Track, MAX_ENVELOPE_POINTS,
 };
 
 /// 値が飛んでから追いつくまでより、少し長い時間 (秒の逆数)。ストリップの値の追い方は 5 ミリ秒。
@@ -22,7 +25,7 @@ const AHEAD_PER_SECOND: u64 = 160;
 pub(crate) struct Rests {
     rate: u32,
     tempo: f64,
-    /// 始まりと、終わりの次。[`AHEAD_PER_SECOND`] より長いものだけ。
+    /// 始まりと、終わりの次。1 ミリ秒より長いものだけ。
     spans: Vec<(u64, u64)>,
     /// 読んだフレーム数と、いま続いている 0 の数。
     read: u64,
@@ -53,7 +56,7 @@ impl Rests {
     /// 続いていた 0 を、ここで終わりにする。
     pub(crate) fn close(&mut self) {
         let run = std::mem::take(&mut self.run);
-        if run > self.ahead() {
+        if run > u64::from(self.rate / 1_000) {
             self.spans.push((self.read - run, self.read));
         }
     }
@@ -62,7 +65,8 @@ impl Rests {
         u64::from(self.rate) / AHEAD_PER_SECOND + 1
     }
 
-    /// 拍 `beat` が無音の中か、その終わりなら、聞こえないまま飛びを済ませられる拍。
+    /// 拍 `beat` が無音の中か、その終わりなら、聞こえないまま飛びを済ませられる拍。無音が短ければ、その頭: 音のあるところへは出さない
+    /// (追いきれないぶんは、音の頭に残る)。
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -73,8 +77,8 @@ impl Rests {
         let at = (beat * per_beat) as u64;
         let next = self.spans.partition_point(|(start, _)| *start < at);
         let (start, end) = self.spans.get(next.checked_sub(1)?)?;
-        let before = at.checked_sub(self.ahead())?;
-        (at <= *end && before >= *start).then(|| before as f64 / per_beat)
+        let before = at.saturating_sub(self.ahead()).max(*start);
+        (at <= *end).then(|| before as f64 / per_beat)
     }
 
     /// 曲の線 `points` の、すき間のあとの配置の頭での飛びを、手前の無音の中へ早めたもの。点の数の上限を超えるなら、そのまま。
@@ -238,6 +242,12 @@ fn looped(
     own
 }
 
+/// クリップの線のうち、鳴るもの。終わりより後ろの点だけの線は、ないのと同じ (つまみか、曲の線のまま)。
+pub(crate) fn sounding(clip: &Clip) -> impl Iterator<Item = &Envelope> {
+    let lines = clip.envelopes.iter();
+    lines.filter(|own| own.sounds_in(clip.length_beats))
+}
+
 /// 鳴らした配置 `placed` の線と、`now` (いまのトラック) の曲の線を、1 本ずつにつないだもの。先ごとに 1 本。
 /// `now` にもうないセンドのものは、ない。
 pub(crate) fn along_the_song(
@@ -245,7 +255,7 @@ pub(crate) fn along_the_song(
     now: &Track,
 ) -> Vec<(Automated, Vec<EnvelopePoint>)> {
     let mut targets: Vec<Automated> = Vec::new();
-    let of_clips = placed.iter().flat_map(|own| &own.clip.envelopes);
+    let of_clips = placed.iter().flat_map(|own| sounding(&own.clip));
     for own in now.lines.iter().chain(of_clips) {
         if !targets.contains(&own.target) {
             targets.push(own.target);
@@ -285,11 +295,7 @@ fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> 
     let mut all = Vec::new();
     let mut from = Beats::default();
     for placed in placed {
-        let line = placed
-            .clip
-            .envelopes
-            .iter()
-            .find(|own| own.target == target);
+        let line = sounding(&placed.clip).find(|own| own.target == target);
         let Some(line) = line else {
             continue;
         };
@@ -410,6 +416,50 @@ mod tests {
         assert_eq!(rests.hurried(line, &still).len(), 5);
         let slope = vec![point(0.0, 0.0), point(4.0, -20.0)];
         assert_eq!(rests.hurried(slope.clone(), &song), slope);
+    }
+
+    /// 追う時間より短い無音なら、その頭まで。1 つの無音に飛びが 2 つあれば、あとの値へ、1 度で移る。飛びの前の形は変わらない。
+    #[test]
+    fn a_short_silence_takes_what_fits_and_two_jumps_become_one() {
+        let value = |line: &[EnvelopePoint], beat| match at(line, beat).map(|own| own.value) {
+            Some(ParamValue::Number(value)) => value,
+            _ => panic!("a number"),
+        };
+        let hold = |beat, value| held(point(beat, value));
+        // 無音は 1.997〜2 拍めだけ。
+        let mut rests = Rests::new(1_000, 60.0);
+        for (frames, value) in [(1_997, 0.5), (3, 0.0), (500, 0.5)] {
+            rests.add(&vec![value; frames * 2]);
+        }
+        let song = [placed(0.0, 1.9), placed(2.0, 3.0)];
+        let line = [
+            hold(0.0, 4.0),
+            point(1.0, 0.0),
+            hold(1.999_9, -10.0),
+            hold(2.0, 5.0),
+        ];
+        let own = rests.hurried(line.to_vec(), &song);
+        for beat in [0.5, 1.0, 1.5, 1.996] {
+            let gap = (value(&own, beat) - value(&line, beat)).abs();
+            assert!(gap < 1e-3, "{beat}: {gap}");
+        }
+        assert_eq!((value(&own, 1.998), value(&own, 2.0)), (5.0, 5.0));
+
+        // 1.2 拍めの飛び (前の配置の終わり) と 2 拍めの飛びは、同じ無音の中。
+        let mut rests = Rests::new(1_000, 60.0);
+        for (frames, value) in [(1_100, 0.5), (900, 0.0), (500, 0.5)] {
+            rests.add(&vec![value; frames * 2]);
+        }
+        let song = [placed(0.0, 1.2), placed(2.0, 3.0)];
+        let line = [
+            hold(0.0, 4.0),
+            hold(1.2, 0.0),
+            point(2.0, 5.0),
+            hold(2.5, 9.0),
+        ];
+        let own = rests.hurried(line.to_vec(), &song);
+        let values = [1.0, 1.5, 1.995, 2.0, 2.25].map(|beat| value(&own, beat));
+        assert_eq!(values, [4.0, 0.0, 5.0, 5.0, 7.0]);
     }
 
     /// 途中から始まる配置は、線も途中から。
