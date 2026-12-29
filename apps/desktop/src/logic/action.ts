@@ -95,6 +95,8 @@ type FromNow =
   | "rack_chain_set_mute"
   | "device_set_bypass"
   | "device_move"
+  | "scene_insert"
+  | "scene_move"
   | "device_insert"
   | "clip_set_length"
   | "clip_set_loop_enabled"
@@ -125,7 +127,7 @@ export interface Together {
  * 確かめたうえで送る操作。確かめたもの (一緒に消える中身) が、送る直前には変わっていたら、送らずに `changed` を呼ぶ:
  * 確かめ直す (何を当てにしているかは src/logic/premise.ts)。
  */
-export interface Confirmed {
+export interface Confirmed extends Ends {
   confirmed: ScreenCommand;
   changed: () => void;
 }

@@ -18,7 +18,7 @@ dropped_envelopes?: Array<DroppedEnvelope>,
  */
 dropped_macro_targets?: Array<DroppedMacroTarget>, 
 /**
- * 先 (トラック・デバイス・センド・マクロ) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
+ * 先 (トラック・デバイス・センド・マクロ・シーン) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
  */
 dropped_mappings?: Array<DroppedMapping>, 
 /**

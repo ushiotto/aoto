@@ -30,13 +30,13 @@ use crate::lfo::Lfo;
 use crate::macros;
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::pads::Pad;
-use crate::project::{Clip, ClipContent, Note, Project, SameBits, Track};
+use crate::project::{Clip, ClipContent, Note, Project, SameBits, Scene, Track};
 use crate::racks::Rack;
 use crate::song::{ClipAt, Moved, Placement};
 use crate::time::Beats;
 
-/// 変更が触るもの 1 つ。位置で指すものは、トラックもシーンも末尾にしか足されないので、段の中では同じものを指し続ける
-/// (消える段は、いつも作り直す)。
+/// 変更が触るもの 1 つ。位置で指すものは、段の中で同じものを指し続ける: トラックは末尾にしか足されず、触ったスロットより前に
+/// シーンの入る段と、シーンの消える段・動く段は、いつも作り直す ([`tangled`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Thing {
     Tempo,
@@ -61,6 +61,7 @@ enum Thing {
     Switch(TrackId, Switch),
     Monitor(TrackId),
     Scene(SceneId),
+    SceneName(SceneId),
     Asset(AssetId),
     Mapping(MappingId),
     Lfo(LfoId),
@@ -128,6 +129,15 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
         Change::SceneAdded { value, .. } | Change::SceneRemoved { value, .. } => {
             Thing::Scene(value.id)
         }
+        // 足したシーンの名前を直すのは、2 度め。
+        Change::SceneName { scene_id, .. } => {
+            return (
+                Some(Thing::SceneName(*scene_id)),
+                Some(Thing::Scene(*scene_id)),
+            );
+        }
+        // [`tangled`] が、その前に答える。
+        Change::SceneMoved { .. } => return (None, None),
         Change::AssetAdded { value, .. } | Change::AssetRemoved { value, .. } => {
             Thing::Asset(value.id)
         }
@@ -265,6 +275,8 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::TrackRemoved { .. }
         | Change::SceneAdded { .. }
         | Change::SceneRemoved { .. }
+        | Change::SceneName { .. }
+        | Change::SceneMoved { .. }
         | Change::AssetAdded { .. }
         | Change::AssetRemoved { .. }
         | Change::AssetReplaced { .. }
@@ -286,7 +298,7 @@ enum Owner {
 /// - 触ったあとのクリップを丸ごと入れ替える。
 /// - この段で丸ごと来たクリップかトラックの、中を直す: 来たときの中身を、来た変更が覚えている。中のものには 1 度しか触らなくても、
 ///   直す前のものは、前にも後にもない。
-/// - トラックかシーンを消す。
+/// - トラックかシーンを消す。シーンを動かすか、触ったスロットより前に挿す: スロットの番号が、途中で別のものを指すようになる。
 pub(crate) fn tangled(changes: &[Change]) -> bool {
     let mut seen = HashSet::with_capacity(changes.len());
     let mut clips = HashSet::new();
@@ -294,7 +306,7 @@ pub(crate) fn tangled(changes: &[Change]) -> bool {
     changes.iter().any(|change| {
         if matches!(
             change,
-            Change::TrackRemoved { .. } | Change::SceneRemoved { .. }
+            Change::TrackRemoved { .. } | Change::SceneRemoved { .. } | Change::SceneMoved { .. }
         ) {
             return true;
         }
@@ -307,6 +319,13 @@ pub(crate) fn tangled(changes: &[Change]) -> bool {
         if let Change::TrackAdded { track, value } = change {
             new_tracks.extend([Owner::Number(*track), Owner::Id(value.id)]);
             new_clips.extend(value.every_clip().map(|own| Thing::Clip(own.id)));
+        }
+        if let Change::SceneAdded { scene, value } = change {
+            let below = |own: &Thing| matches!(own, Thing::Slot(_, at) if at >= scene);
+            if clips.iter().any(below) {
+                return true;
+            }
+            new_clips.insert(Thing::Scene(value.id));
         }
         if let Change::SongMoved { moved } = change {
             // 中身は覚えていないので、このあとに中を直しても、2 度めではない。`any` で終わらせないのは、下と同じわけ。
@@ -1164,11 +1183,27 @@ impl<'a> Walk<'a> {
                 })?,
             }
         }
-        for (number, scene) in (1..).zip(scenes) {
-            if !old.scenes.contains(scene) {
-                self.make(Change::SceneAdded {
-                    scene: number,
+        self.order_scenes(scenes)
+    }
+
+    /// シーンを、前から順に、後の状態の並びと名前にする。残ったクリップは、行と一緒に動く。
+    fn order_scenes(&mut self, scenes: &[Scene]) -> Step {
+        for (at, scene) in (1..).zip(scenes) {
+            match number(&self.state.scenes, |own| own.id == scene.id) {
+                Ok(from) if from == at => {}
+                Ok(from) => self.make(Change::SceneMoved { from, to: at })?,
+                Err(_) => self.make(Change::SceneAdded {
+                    scene: at,
                     value: scene.clone(),
+                })?,
+            }
+            let mut old = self.before.scenes.iter();
+            let old = old.find(|own| own.id == scene.id);
+            if let Some(own) = old.filter(|own| own.name != scene.name) {
+                self.make(Change::SceneName {
+                    scene_id: scene.id,
+                    before: own.name.clone(),
+                    after: scene.name.clone(),
                 })?;
             }
         }

@@ -7,7 +7,7 @@ import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { chordOf, isComposing, sameChord, type Chord, type Press } from "./chord";
 import type { Chosen } from "./lanePicked";
-import type { LocalOp } from "./localOp";
+import type { Area, LocalOp } from "./localOp";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
@@ -15,15 +15,8 @@ import type { NoteClipboard } from "./noteCopies";
 
 export { createNoteClipboard } from "./noteCopies";
 
+export { inRoll, type Area } from "./localOp";
 export type { Chord, Press } from "./chord";
-
-/** 開いているクリップの欄の中。 */
-type InClip = "roll" | "clip" | "lane" | "warp";
-/** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area = "global" | "grid" | "song" | InClip | "line" | "lfo" | "browser" | "pads" | "chain" | "dialog";
-
-/** 開いているクリップの欄の中か。 */
-export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";
 
 /** フォーカスのある要素の種類。自分でキーを使う要素 (入力欄・選択欄・ボタン) は、そのキーを登録簿に渡さない。 */
 export type Field = "text" | "select" | "button" | null;

@@ -127,24 +127,26 @@ export function assembleMap(plan: Plan, regions: Region[], parts: readonly Part[
 /** 曲のいちばん上のトラックの、はじめの配置を選ぶ。前の行の調べで選んだものから、動かさない。 */
 const PICK = ["Escape", "0", "ArrowDown"];
 
-/** 押す前に要る準備: 操作の id → 先に、順に押すキー。`gesture` は、表に出す言葉。 */
-export const FIRST: Readonly<Record<string, { keys: readonly string[]; gesture: string }>> = {
-  placement_remove: { keys: [...PICK], gesture: "配置を選んで押す" },
-  placement_duplicate: { keys: [...PICK, "Meta+d"], gesture: "配置を選んで押す (何かを切るなら、2 度)" },
-  placement_split: { keys: [...PICK], gesture: "再生位置のある配置を選んで押す" },
-  placement_step: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
-  placement_end: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
-  placement_start: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
-  return_at_once: { keys: ["Tab", "Tab", "Tab", "Tab", "Tab"], gesture: "すべてを曲に戻すボタンへ Tab で移って押す" },
-  clip_create: { keys: ["ArrowDown"], gesture: "空のスロットを選んで押す" },
-  envelope_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
-  envelope_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
-  envelope_remove: { keys: ["Meta+ArrowRight"], gesture: "点を選んで押す" },
-  warp_marker_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
-  warp_marker_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
-  warp_marker_hop: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
-  warp_marker_remove: { keys: ["Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
-  note_quantize: { keys: [], gesture: "格子に乗っているノートにフォーカスを置いて押す" },
-  note_paste: { keys: ["Meta+c"], gesture: "⌘C のあとに押す" },
-  clip_paste: { keys: ["Meta+c", "ArrowDown"], gesture: "⌘C のあと、空のスロットを選んで押す" },
-};
+/** 押す前に要る準備: 操作の id → 先に、順に押すキー。`reply` は、押したあとに出る問いに答えるキー。`gesture` は、表に出す言葉。 */
+export const FIRST: Readonly<Record<string, { keys: readonly string[]; reply?: readonly string[]; gesture: string }>> =
+  {
+    scene_remove: { keys: [], reply: ["Shift+Tab", "Enter"], gesture: "シーンの番号にフォーカスを置いて押し、Yes" },
+    placement_remove: { keys: [...PICK], gesture: "配置を選んで押す" },
+    placement_duplicate: { keys: [...PICK, "Meta+d"], gesture: "配置を選んで押す (何かを切るなら、2 度)" },
+    placement_split: { keys: [...PICK], gesture: "再生位置のある配置を選んで押す" },
+    placement_step: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
+    placement_end: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
+    placement_start: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
+    return_at_once: { keys: ["Tab", "Tab", "Tab", "Tab", "Tab"], gesture: "すべてを曲に戻すボタンへ Tab で移って押す" },
+    clip_create: { keys: ["ArrowDown"], gesture: "空のスロットを選んで押す" },
+    envelope_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
+    envelope_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
+    envelope_remove: { keys: ["Meta+ArrowRight"], gesture: "点を選んで押す" },
+    warp_marker_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
+    warp_marker_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
+    warp_marker_hop: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
+    warp_marker_remove: { keys: ["Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
+    note_quantize: { keys: [], gesture: "格子に乗っているノートにフォーカスを置いて押す" },
+    note_paste: { keys: ["Meta+c"], gesture: "⌘C のあとに押す" },
+    clip_paste: { keys: ["Meta+c", "ArrowDown"], gesture: "⌘C のあと、空のスロットを選んで押す" },
+  };

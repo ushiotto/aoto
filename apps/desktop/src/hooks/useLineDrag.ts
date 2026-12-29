@@ -1,5 +1,6 @@
 import type { Alone } from "../logic/action";
 import { useBound } from "./useBound";
+import { useEdgeScroll } from "./useEdgeScroll";
 import { useKeyTarget } from "./useKeyTarget";
 import type { Way } from "./useOnWay";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
@@ -29,6 +30,8 @@ interface Moves<Part, Drag> {
   /** Option を押した・放した (ポインターが止まっていても)。 */
   option?: (drag: Drag, held: boolean) => Drag;
   hover?: (e: Pointer | null) => void;
+  /** 端でスクロールする一覧と、一覧が動いて、止まったままのポインターの下が替わったときの姿。言わなければ、スクロールしない。 */
+  scroll?: { list: (e: Pointer) => Element | null; seen: (drag: Drag, y: number) => Drag };
 }
 
 export interface LineDrag<Drag> {
@@ -52,8 +55,12 @@ export function useLineDrag<Part, Drag>({
   drop,
   option,
   hover,
+  scroll,
 }: Moves<Part, Drag>): LineDrag<Drag> {
   const [held, setHeld] = useBound<Held<Drag>>((own) => (live(own.drag) === null ? null : own));
+  const edge = useEdgeScroll(held !== null && scroll !== undefined, (y) => {
+    setHeld((own) => (own && scroll ? { ...own, drag: scroll.seen(own.drag, y) } : own));
+  });
   const cancel = () => {
     setHeld(null);
   };
@@ -63,6 +70,7 @@ export function useLineDrag<Part, Drag>({
   };
   const { take, handlers } = usePointerHold(held !== null, {
     move: (e) => {
+      edge.follow(e.clientY);
       setHeld(moved(e));
     },
     drop: (e) => {
@@ -88,7 +96,10 @@ export function useLineDrag<Part, Drag>({
     drag: held?.drag ?? null,
     grab: (e, drag) => {
       const taken = take(e);
-      if (taken) setHeld({ drag, box: area(e) });
+      if (taken) {
+        edge.start(scroll?.list(e) ?? null, e.clientY);
+        setHeld({ drag, box: area(e) });
+      }
       return taken;
     },
     handlers,
