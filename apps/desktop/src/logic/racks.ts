@@ -2,7 +2,7 @@
 //
 // 動ける範囲は aoto-core の決まりと同じ (突き合わせ: src/logic/rackPlaces.test.ts)。ラックの境を越える移動は、行き先のチェーンを名指ししないと
 // 断られるので、名指ししない画面のドラッグとキーは、はじめから送らない。
-import type { Device, DeviceId, Rack, RackChain, RackChainId } from "../types";
+import type { Device, DeviceId, Rack, RackChain, RackChainId, RackId } from "../types";
 import type { ChainHost } from "./host";
 
 export const racksOf = (host: ChainHost): readonly Rack[] => host.racks ?? [];
@@ -133,6 +133,12 @@ export const chainRows = (host: ChainHost, number: number, rack: Rack): ChainRow
 /** 空のチェーンが、何をするか。 */
 export const emptyText = ({ muted }: RackChain): string =>
   muted ? "デバイスなし。ミュートを外すと、入った音がそのまま出る" : "デバイスなし。入った音がそのまま出ている";
+
+/** ラックの、読み上げの名前。もうなければ、番号は出ない。 */
+export function rackName(host: ChainHost, rack: RackId): string {
+  const at = racksOf(host).findIndex(({ id }) => id === rack);
+  return at === -1 ? `${host.name} のラック` : `${host.name} ラック ${at + 1}`;
+}
 
 /** ラックのチェーン `lane` の行。もう無ければ undefined。 */
 export const laneRow = (host: ChainHost, lane: RackChainId): ChainRow | undefined =>

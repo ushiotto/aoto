@@ -1,15 +1,13 @@
 // 続けて動かすことのない操作の、ジェスチャーでの扱い (src/logic/gesture.ts の `STEPPED` の一部)。
 /** どれも、1 回が 1 段。 */
 export const WHOLE_STEPS = {
-  // 曲の配置。
+  // 曲の配置。続けて動かすもの (arrange_move・arrange_trim) は、gesture.ts。
   arrange_add: "once",
   arrange_duplicate: "once",
-  arrange_move: "once",
   arrange_offset: "once",
   arrange_remove: "once",
   arrange_scene: "once",
   arrange_split: "once",
-  arrange_trim: "once",
   // ラックのマクロ。回すのだけは、続けて動かす (src/logic/gesture.ts)。
   macro_add: "once",
   macro_map: "once",
@@ -29,9 +27,8 @@ export const WHOLE_STEPS = {
   notes_remove: "once",
   notes_stretch: "once",
   notes_velocity: "once",
-  // いくつもの配置をまとめて。
+  // いくつもの配置をまとめて。続けて動かすもの (placements_move) は、gesture.ts。
   placements_copy: "once",
-  placements_move: "once",
   placements_remove: "once",
   // ラック。チェーンの音量だけは、続けて動かす (src/logic/gesture.ts)。
   rack_chain_add: "once",
