@@ -39,6 +39,7 @@ export const WHOLE_STEPS = {
   rack_chain_rename: "once",
   rack_chain_set_mute: "once",
   rack_group: "once",
+  rack_move: "once",
   rack_remove: "once",
   rack_ungroup: "once",
 } as const;

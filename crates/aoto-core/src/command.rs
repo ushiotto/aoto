@@ -844,6 +844,13 @@ commands! {
         RackUngroup { track: HostRef, rack: RackRef },
         /// ラックを、中のデバイスごと消す。rack は前からの番号 (1 始まり) か id:<n>。一覧は show の racks
         RackRemove { track: HostRef, rack: RackRef },
+        /// ラックを、中のデバイス・チェーン・マクロごと、チェーンの中で動かす。position は、動かしたあとの、ラックのいちばん前のデバイスの位置 (device-move と同じく
+        /// 1 始まり。末尾は、デバイスの数 - ラックの中の数 + 1)。ほかのラックの中と、音源の前には置けない。ID は変わらないので、MIDI の割り当て・LFO・エンベロープは残る
+        RackMove {
+            track: HostRef,
+            rack: RackRef,
+            position: usize,
+        },
         /// ラックの末尾に、空のチェーンを足す。ミュートして足す: 空のチェーンは入った音をそのまま通すので、開いていると元の音が重なって
         /// 大きくなる。聞くには rack-chain-set-mute で false にする。1 つのラックに 4 本まで
         RackChainAdd {
@@ -1167,6 +1174,7 @@ impl Command {
             | Self::RackGroup { .. }
             | Self::RackUngroup { .. }
             | Self::RackRemove { .. }
+            | Self::RackMove { .. }
             | Self::RackChainAdd { .. }
             | Self::RackChainRemove { .. }
             | Self::RackChainRename { .. }

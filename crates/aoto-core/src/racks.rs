@@ -144,6 +144,14 @@ pub enum RackError {
     TooManyChains { rack: RackId },
     #[error("the name of rack chain {chain} is too long: it can be at most {MAX_CHAIN_NAME_BYTES} bytes")]
     LongName { chain: RackChainId },
+    /// ラックを動かす先が、ほかのラックの中。`before` と `after` は、いちばん近い外の位置。
+    #[error("position {position} is inside rack {inside}, and a rack does not go into another one: use position {before} or {after} to have it next to that rack")]
+    RackInRack {
+        inside: RackId,
+        position: usize,
+        before: usize,
+        after: usize,
+    },
     /// 挿す・動かす先が、ラックの中。`before` と `after` は、いちばん近い外の位置。
     #[error("position {position} is inside rack {rack}, so say which chain it goes to (--chain <rack>.<chain>), or use position {before} or {after} to have it next to the rack")]
     Inside {
@@ -344,6 +352,42 @@ pub(crate) fn check_outside(
         before,
         after: before + rack.devices().count(),
     })
+}
+
+/// ラックまるごとを、位置 `position` に入れてよいか。`others` は、中のデバイスを除いた並び。
+///
+/// # Errors
+///
+/// 両隣が、同じラックのとき。
+pub(crate) fn check_rack_outside(
+    others: &[Device],
+    racks: &[Rack],
+    position: usize,
+) -> Result<(), RackError> {
+    check_outside(others, racks, position).map_err(|error| match error {
+        RackError::Inside {
+            rack,
+            position,
+            before,
+            after,
+        } => RackError::RackInRack {
+            inside: rack,
+            position,
+            before,
+            after,
+        },
+        other => other,
+    })
+}
+
+/// デバイスの並び `order` での、前からの順にした表。
+pub(crate) fn in_order(racks: &[Rack], order: &[DeviceId]) -> Vec<Rack> {
+    let mut after = racks.to_vec();
+    after.sort_by_key(|rack| {
+        let first = rack.devices().next();
+        order.iter().position(|own| Some(*own) == first)
+    });
+    after
 }
 
 /// `device` を位置 `to` (1 始まり) へ動かしたあとの表。ラックの外のデバイスなら `None`。
