@@ -154,10 +154,8 @@ const sameLength: Premise<InSlot> = (at, { seen, now }) => {
 };
 
 /** 割り当てる先が、まだある。 */
-export const mappableThere: Premise<Pick<Extract<ScreenCommand, { type: "mapping_add" }>, "target">> = (
-  { target },
-  { now },
-) => mappables(now).has(targetText(target));
+export const mappableThere: Premise<{ target: Parameters<typeof targetText>[0] }> = ({ target }, { now }) =>
+  mappables(now).has(targetText(target));
 export const sceneThere: Premise<{ scene: Id }> = ({ scene }, { now }) => now.scenes.some(({ id }) => id === scene.id);
 
 /** エンベロープとワープ。当てにしていることが、種類ごとではなく、まとめて決まる。 */

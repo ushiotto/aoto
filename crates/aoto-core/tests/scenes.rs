@@ -4,8 +4,8 @@
 
 use aoto_core::strategies::{any_command, audio_clips, relocation, scenery};
 use aoto_core::{
-    Clip, ClipId, ClipRef, Command, CommandError, FollowDeed, FollowUnit, LaunchAction, Project,
-    SceneId, SceneRef, Session,
+    ActiveReport, Clip, ClipId, ClipOrigin, ClipRef, Command, CommandError, FollowDeed, FollowUnit,
+    LaneReport, LaunchAction, LaunchReport, Project, SceneId, SceneRef, Session,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -252,12 +252,36 @@ fn the_song_does_not_change_with_the_scenes() {
 #[test]
 fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
     let mut session = stage();
+    // 線のある音量を手で動かし、鳴っているあいだの上書きにする。
+    let line = json!({"type": "envelope_set", "track": 1, "scene": 2,
+        "target": {"type": "track_mix", "param": "volume_db"},
+        "points": [{"beat": 0.0, "value": -6.0, "shape": "linear"}]});
+    let hand = json!({"type": "track_set_mix", "track": 1, "param": "volume_db", "value": -3.0});
     let launch = Command::SceneLaunch { scene: 2.into() };
-    run(&mut session, &[Command::TransportStart, launch]);
+    run(&mut session, &[command(line), launch]);
+    // エンジンが、2 つとも鳴らしはじめた。
+    let sounding = |own: &aoto_core::LaunchRequest| LaneReport {
+        track: own.track,
+        active: Some(ActiveReport {
+            launch: own.launch,
+            origin: ClipOrigin::SONG_START,
+            moved: None,
+        }),
+        song: None,
+        queued: None,
+    };
+    let report = LaunchReport {
+        applied: session.runtime().launches(),
+        lanes: session.runtime().requests().iter().map(sounding).collect(),
+    };
+    session.settle_launches(&report, false);
+    run(&mut session, &[command(hand)]);
     let requests = session.runtime().requests().to_vec();
-    assert_eq!(requests.len(), 2);
+    let hands = session.runtime().overrides().to_vec();
+    assert_eq!((requests.len(), hands.len()), (2, 1));
     run(&mut session, &[shift(2, 4), duplicate(4), insert(1)]);
     assert_eq!(session.runtime().requests(), requests);
+    assert_eq!(session.runtime().overrides(), hands);
     let mut cleared = session.clone();
     run(&mut session, &[remove(5)]);
     for track in [1, 2] {
@@ -268,6 +292,8 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
         run(&mut cleared, &[gone]);
     }
     assert_eq!(session.runtime().requests(), cleared.runtime().requests());
+    assert_eq!(session.runtime().overrides(), cleared.runtime().overrides());
+    assert!(session.runtime().overrides().is_empty());
     run(&mut session, &[Command::Undo]);
     let mut left = session.runtime().requests().iter();
     assert!(left.all(|own| own.action == LaunchAction::Cancelled));

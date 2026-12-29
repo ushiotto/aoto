@@ -300,7 +300,12 @@ fn an_import_follows_its_scene() {
         let gone = Command::SceneRemove { scene: 2.into() };
         run(&mut own.app, &dispatch(gone));
         let before = own.project();
-        assert_eq!(why(own.app.execute(work.run())), Stopped::SceneLost);
+        let lost = if target == slot {
+            Stopped::SlotLost
+        } else {
+            Stopped::SceneLost
+        };
+        assert_eq!(why(own.app.execute(work.run())), lost);
         assert_eq!(own.project(), before);
     }
 }

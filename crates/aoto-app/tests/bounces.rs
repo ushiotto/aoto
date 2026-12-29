@@ -1167,9 +1167,9 @@ fn a_bounce_that_ends_early_leaves_nothing() {
         // シーンの並びが変わっても、もとを消さないなら、同じシーンへ入る。消すシーンなら、入れる先がない。
         (
             order(turns(1, false)),
-            Command::SceneMove {
-                scene: 1.into(),
-                position: 2,
+            Command::SceneInsert {
+                position: 1,
+                name: "S".to_owned(),
             },
             None,
         ),
