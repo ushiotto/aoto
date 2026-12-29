@@ -42,7 +42,8 @@ function applied(current: Project, command: LineCommand): Project | null {
   const name = nameAt(command.track, command.target);
   /** 指しているのが `own` の線なら、そこに当てたもの。通らなければ null。 */
   const drawnOn = <Own extends LineHost>(own: Own): Own | null => {
-    const target = [PAN, VOLUME, CUTOFF_OF(own)].find((one) => nameOf(own.id, one) === name);
+    // マスターでは、音量もパンも同じ名前になる。あるのは音量だけ。
+    const target = [VOLUME, PAN, CUTOFF_OF(own)].find((one) => nameOf(own.id, one) === name);
     if (target === undefined) return own;
     const lines = own.lines ?? [];
     const old = lines.find((line) => nameOf(own.id, line.target) === name);
