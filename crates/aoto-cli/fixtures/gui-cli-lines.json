@@ -666,6 +666,69 @@
   },
   {
     "request": {
+      "op": "clip_slice",
+      "order": {
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 3
+        },
+        "by": {
+          "type": "hits"
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-slice id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "clip_slice",
+      "order": {
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 3
+        },
+        "by": {
+          "type": "grid",
+          "beats": 0.5
+        },
+        "dry_run": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-slice --grid=0.5 --dry-run id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "clip_slice",
+      "order": {
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 3
+        },
+        "by": {
+          "type": "at",
+          "frames": [
+            24000,
+            48000
+          ]
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-slice --at=24000 --at=48000 id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "preset_save",
       "name": "Acid, slow",
       "track": 3

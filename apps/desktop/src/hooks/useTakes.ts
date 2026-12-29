@@ -7,9 +7,12 @@ import type { AsideRequest, DocumentRequest } from "../logic/request";
 import type { Slot } from "../logic/slots";
 import { recordRequest, TAKE_LIST, takeRequest, type TakeAim } from "../logic/takes";
 import type { Recording, TakeList, View } from "../types";
+import { usePerforming, type Performing } from "./usePerforming";
 
 /** 録音とテイクの操作。どれも依頼 1 つ。`seen` は、押したときに見ていた表示。 */
 export interface TakeActions {
+  /** 演奏を曲に録ること。 */
+  performing: Performing;
   /** 空のスロット `at` に録音を始める。 */
   record: (seen: View, at: Slot) => void;
   /** 進んでいる録音を、次の境界で終える。 */
@@ -144,5 +147,6 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
     },
     [notice],
   );
-  return { record, unstarted, stop, perform, show, list, problem, putAway };
+  const performing = usePerforming({ send, notice });
+  return { performing, record, unstarted, stop, perform, show, list, problem, putAway };
 }

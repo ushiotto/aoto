@@ -56,6 +56,22 @@ fn bounce_words(order: &BounceOrder) -> Vec<String> {
     line
 }
 
+/// クリップを切る行 (`aoto` のあと)。
+fn slice_words(order: &SliceOrder) -> Vec<String> {
+    let mut line = vec![
+        "clip-slice".to_owned(),
+        order.track.to_string(),
+        order.scene.to_string(),
+    ];
+    match &order.by {
+        SliceBy::Hits => {}
+        SliceBy::Grid { beats } => line.push(format!("--grid={beats}")),
+        SliceBy::At { frames } => line.extend(frames.iter().map(|at| format!("--at={at}"))),
+    }
+    line.extend(order.dry_run.then(|| "--dry-run".to_owned()));
+    line
+}
+
 /// 書き出しの行 (`aoto` のあと)。
 fn export_words(order: &ExportOrder) -> Vec<String> {
     let mut rest = words(&["render", &order.out.to_string_lossy()]);
@@ -271,6 +287,7 @@ fn arguments(request: &Request) -> Vec<String> {
             with(expected, &None, words.map(str::to_owned).collect())
         }
         Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
+        Request::ClipSlice { order, expected } => with(expected, &None, slice_words(order)),
         Request::AssetImport {
             path,
             into,
@@ -1716,6 +1733,7 @@ impl Side {
             | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
@@ -2359,6 +2377,7 @@ impl Rig {
             Request::Show
             | Request::AssetImport { .. }
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }
@@ -2444,6 +2463,7 @@ fn variant(request: &Request) -> String {
         Request::Recover { .. } => "recover".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
         Request::Bounce { .. } => "bounce".to_owned(),
+        Request::ClipSlice { .. } => "clip-slice".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
@@ -2591,6 +2611,36 @@ fn table() -> Vec<(Request, bool)> {
         (Request::dispatch(note_add()), true),
         (bounce(BounceWhat::Song), false),
         (bounce(BOUNCED), true),
+        // 切れるのは、オーディオクリップだけ。
+        (slice(SliceBy::Grid { beats: 1.0 }, false), false),
+        (new(), true),
+        // オーディオクリップを切る。音は読み込んでいないので、打音の頭では切れない。
+        (Request::dispatch(scene_add()), true),
+        (
+            Request::dispatch(Command::AssetAdd {
+                source: Box::new(nowhere()),
+            }),
+            true,
+        ),
+        (
+            Request::dispatch(Command::AudioTrackAdd {
+                name: "Loops".to_owned(),
+            }),
+            true,
+        ),
+        (
+            Request::dispatch(Command::ClipSetAudio {
+                track,
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            }),
+            true,
+        ),
+        (slice(SliceBy::Hits, false), false),
+        (slice(SliceBy::Grid { beats: 0.5 }, true), true),
+        (slice(SliceBy::Grid { beats: 0.5 }, false), true),
+        (slice(SliceBy::At { frames: vec![5, 3] }, false), true),
         (new(), true),
         // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
         (Request::AudioStatus, true),
@@ -4440,6 +4490,18 @@ fn bounce(what: BounceWhat) -> Request {
     }
 }
 
+fn slice(by: SliceBy, dry_run: bool) -> Request {
+    Request::ClipSlice {
+        order: SliceOrder {
+            track: 1.into(),
+            scene: 1.into(),
+            by,
+            dry_run,
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
 fn launched(scene: usize) -> ExportWhat {
     ExportWhat::Launched {
         scene: Some(scene.into()),
@@ -4756,6 +4818,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
+        | Request::ClipSlice { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }

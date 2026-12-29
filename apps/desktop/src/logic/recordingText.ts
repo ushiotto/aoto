@@ -59,7 +59,7 @@ export function liveText(recording: Recording, view: View): LiveText {
 }
 
 /** 頼まれたとおりではない終わり方。頼まれて終わった・パンチの終わりまで録ったなら、書くことはない。 */
-const ENDS: Readonly<Record<TakeEnd, string | null>> = {
+export const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   asked: null,
   punched_out: null,
   transport_stopped: "曲が止まったので、そこで終わりました",

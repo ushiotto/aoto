@@ -8,7 +8,7 @@ test("nothing is shown while no close is under way", () => {
 });
 
 test("unsaved changes offer save, discard and cancel; Escape cancels and the focus starts on save", () => {
-  const dialog = closeDialog({ phase: "confirm", path: "/music/night drive.aoto", error: null });
+  const dialog = closeDialog({ phase: "confirm", path: "/music/night drive.aoto", dirty: true, error: null });
   expect(dialog?.title).toBe("保存していない変更があります");
   expect(dialog?.lines).toEqual(["night drive.aoto に、保存していない変更があります。"]);
   expect(dialog?.buttons).toEqual([
@@ -21,7 +21,7 @@ test("unsaved changes offer save, discard and cancel; Escape cancels and the foc
 });
 
 test("a project without a file says that saving asks for a place", () => {
-  const dialog = closeDialog({ phase: "confirm", path: null, error: "disk full" });
+  const dialog = closeDialog({ phase: "confirm", path: null, dirty: true, error: "disk full" });
   expect(dialog?.lines).toEqual(["このプロジェクトは、まだファイルに保存していません。"]);
   expect(dialog?.buttons[0]).toEqual({ choice: "save", label: "保存先を選んで保存", primary: true });
   expect(dialog?.error).toBe("disk full");
@@ -78,4 +78,14 @@ test("while saving or closing there is nothing to choose, and Escape does nothin
     expect(dialog?.escape).toBeNull();
   }
   expect(closeDialog({ phase: "working", doing: "saving" })?.title).toBe("保存しています…");
+});
+
+test("a performance that could not be laid is told even when nothing else is unsaved, and closing is not the default", () => {
+  const dialog = closeDialog({ phase: "confirm", path: "/a.aoto", dirty: false, error: "並べられませんでした" });
+  expect(dialog?.title).toBe("演奏は、曲に入っていません");
+  expect(dialog?.error).toBe("並べられませんでした");
+  expect(dialog?.buttons.map(({ choice, primary }) => [choice, primary])).toEqual([
+    ["cancel", true],
+    ["proceed", false],
+  ]);
 });

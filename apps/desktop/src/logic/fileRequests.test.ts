@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
 import type { View } from "../types";
+import type { Laid } from "./performing";
 import { FILE_ACTIONS, fileOrder, fileRequestFor, type FilePrompts } from "./fileRequests";
 
 const DOC = "00000000000000a1.0";
@@ -68,17 +69,41 @@ test("save names the file it saw, save as always asks", async () => {
 test("an operation pressed in one document does nothing to another, not even ask", async () => {
   const pressed = seen({ path: "/a.aoto", dirty: true });
   const other = seen({ path: "/b.aoto", dirty: true, document: NEXT_DOC });
-  const asked = prompts({ open: "/c.aoto", save: "/c.aoto" });
+  const lay = vi.fn<(view: View) => Promise<Laid>>((now) => Promise.resolve({ view: now, problem: null }));
+  const asked = { ...prompts({ open: "/c.aoto", save: "/c.aoto" }), lay };
   for (const action of ["new", "open", "save", "save_as"] as const)
     // oxlint-disable-next-line no-await-in-loop -- 1 つずつ確かめる
     await expect(fileOrder(action, pressed, other, asked)).resolves.toHaveProperty("why");
   for (const prompt of Object.values(asked)) expect(prompt).not.toHaveBeenCalled();
   // 同じ文書なら、そのあとの編集を含めて確かめた状態を前提にする。
-  await expect(fileOrder("new", pressed, seen({ revision: 9 }), asked)).resolves.toEqual({
+  const later = seen({ revision: 9 });
+  await expect(fileOrder("new", pressed, later, asked)).resolves.toEqual({
+    base: later,
     request: { op: "new", expected_document: DOC, expected_revision: 9 },
   });
 });
 
 test("every file operation is listed", () => {
   expect(FILE_ACTIONS).toEqual(["new", "open", "save", "save_as", "close"]);
+});
+
+test("a performance is laid before the question of new and open, which is about the document with it; save leaves it alone", async () => {
+  const before = seen();
+  const after = seen({ revision: 8, dirty: true });
+  const lay = vi.fn<(view: View) => Promise<Laid>>().mockResolvedValue({ view: after, problem: null });
+  const kept = { ...prompts({ discard: false, open: "/b.aoto", save: "/b.aoto" }), lay };
+  await expect(fileOrder("new", before, before, kept)).resolves.toEqual({ request: null, base: after });
+  expect(kept.confirmDiscard).toHaveBeenCalledExactlyOnceWith(null);
+  const opened = await fileOrder("open", before, before, { ...prompts({ open: "/b.aoto" }), lay });
+  expect(opened).toMatchObject({ request: { op: "open", expected_revision: 8 }, base: after });
+  lay.mockClear();
+  await expect(fileOrder("save", before, before, kept)).resolves.toMatchObject({ base: before });
+  expect(lay).not.toHaveBeenCalled();
+});
+
+test("a performance that could not be laid is in the question, also when nothing else is unsaved", async () => {
+  const lay = vi.fn<(view: View) => Promise<Laid>>().mockResolvedValue({ view: seen(), problem: "full" });
+  const asked = { ...prompts({ discard: false }), lay };
+  await expect(fileOrder("new", seen(), seen(), asked)).resolves.toMatchObject({ request: null });
+  expect(asked.confirmDiscard).toHaveBeenCalledExactlyOnceWith("full");
 });

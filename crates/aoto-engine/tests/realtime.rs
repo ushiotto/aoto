@@ -1575,6 +1575,72 @@ fn drum_pads_cost_the_callback_no_allocation_and_no_free() {
     assert!(evicted > 10, "{evicted}");
 }
 
+/// スライスの引き継ぎも同じ: 隣へ続くたびに前の発音を手放しても、その音を持つ計画がもうなくても、確保も解放もしない。
+#[test]
+fn slices_hand_over_without_an_allocation_or_a_free() {
+    use sampler_support::{sound, Studio, LAUNCH, SR};
+
+    const PADS: usize = 32;
+    let note = |pad: usize| u8::try_from(pad).expect("few pads");
+    let step = 0.5 / PADS as f64;
+    let notes: Vec<_> = (0..PADS)
+        .map(|n| (note(n), step * n as f64, step, 127))
+        .collect();
+    let mut studio = Studio::new(0.5, &notes);
+    // 1 枚が 375 フレーム: 120 BPM の 1/64 拍。
+    let tone = || sound(SR, &vec![vec![0.1; 375 * PADS]; 2]);
+    let asset = studio.add(tone());
+    for pad in 0..PADS {
+        let place = |at: usize| at as f32 / PADS as f32;
+        let turn = |param: ParamId, value: f32| Command::DeviceSetParam {
+            track: 1.into(),
+            device: aoto_core::ParamHome::Pad {
+                pad: (pad + 1).into(),
+            },
+            param,
+            value: value.into(),
+        };
+        studio.run(&[
+            Command::PadAdd {
+                track: 1.into(),
+                note: note(pad),
+                asset: Some(asset.into()),
+                low: None,
+                high: None,
+                name: None,
+            },
+            turn(ParamId::SmpEnd, place(pad + 1)),
+            turn(ParamId::SmpStart, place(pad)),
+            turn(ParamId::PadChoke, 1.0),
+        ]);
+    }
+    studio.run(&[LAUNCH]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let mut most = 0;
+    for _ in 0..40 {
+        let asset = studio.add(tone());
+        let sounds = (1..=PADS).map(|pad| Command::PadSetSample {
+            track: 1.into(),
+            pad: pad.into(),
+            asset: Some(asset.into()),
+        });
+        studio.run(&sounds.collect::<Vec<_>>());
+        sender.send(studio.plan());
+        assert_no_alloc(|| {
+            for _ in 0..30 {
+                callback(&mut receiver, &mut engine, &mut out);
+                most = most.max(engine.census().sounding);
+            }
+        });
+        sender.reclaim();
+    }
+    // 引き継いだ音は、その場で終わる: 音の替わった切れ目でだけ、消えていく前の音と 2 つになる。
+    let census = engine.census();
+    assert!(census.finished > 500 && most <= 2, "{most} {census:?}");
+}
+
 /// オーディオクリップも同じ: 値を変えられ (そのたびに、鳴っている発音を取り替える)、起動し直され、別の音に差し替えられ、消され、
 /// 音を置き場から手放されても、コールバックは確保も解放もしない。
 #[test]

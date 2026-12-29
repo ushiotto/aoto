@@ -44,6 +44,7 @@ mod preview;
 mod recorded;
 mod recording;
 mod server;
+mod slice;
 mod song_recording;
 mod sounds;
 #[cfg(feature = "proptest")]
@@ -98,7 +99,11 @@ pub use recording::{
     TakeList, TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
-pub use song_recording::{beats as song_beats, SongRecorded, SongRecording};
+pub use slice::{SliceBy, SliceCut, SliceOrder, SliceReport};
+pub use song_recording::{
+    beats as song_beats, PerformanceChange, PerformedNow, PerformedSpan, PerformedTrack,
+    SongRecorded, SongRecording,
+};
 pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
     SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
@@ -649,6 +654,16 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// オーディオクリップの音を切れ目で分け、ドラムのパッドと、もとと同じに鳴らすノートにする。
+    ///
+    /// いちばん後ろにドラムのトラックを足し、同じシーンに、同じ長さのクリップを置く。どのパッドも、同じアセットの違う区間を鳴らす
+    /// (ファイルは作らない)。もとのクリップは残る。どれも 1 つの編集で、Undo 1 回で戻る。結果は [`View::sliced`]。
+    /// [`SliceOrder::dry_run`] なら、切れ目を答えるだけ。
+    ClipSlice {
+        order: SliceOrder,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// ドラムのパッドを、起動中のアプリの出力で 1 度鳴らす。**スピーカーから音が出る**。文書は変わらず、クリップにも、録っているノートにも
     /// 入らない。
     ///
@@ -832,6 +847,7 @@ impl Request {
     pub fn class(&self) -> RequestClass {
         match self {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
+            Self::ClipSlice { order, .. } if order.dry_run => RequestClass::Read,
             Self::Show
             | Self::JobStatus { .. }
             | Self::SampleOutline { .. }
@@ -878,6 +894,7 @@ impl Request {
             | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
             | Self::Bounce { .. }
+            | Self::ClipSlice { .. }
             | Self::AssetLocate { .. }
             | Self::AssetCollect { .. } => RequestClass::Command(CommandClass::Edit),
             Self::New { .. }
@@ -1118,6 +1135,9 @@ pub struct AssetAnswer {
     /// 終わったバウンスの結果 ([`View::bounced`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounced: Option<Box<BounceReport>>,
+    /// 切ったクリップの結果 ([`View::sliced`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sliced: Option<Box<SliceReport>>,
 }
 
 impl Answer {
@@ -1173,6 +1193,7 @@ impl From<&View> for AssetAnswer {
             export: view.export.clone(),
             exported: view.exported.clone(),
             bounced: view.bounced.clone(),
+            sliced: view.sliced.clone(),
         }
     }
 }
@@ -2141,6 +2162,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub bounced: Option<Box<BounceReport>>,
+    /// `clip_slice` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sliced: Option<Box<SliceReport>>,
 }
 
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと

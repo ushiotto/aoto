@@ -24,14 +24,15 @@ use aoto_core::{
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
 use aoto_ipc::strategies::{
-    aim, any_request, bounced_and_saved, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
+    aim, any_request, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT, AUDIO_DEVICES,
+    JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
     AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
     EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
     FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response,
+    Response, SliceBy, SliceOrder,
 };
 use proptest::prelude::*;
 
@@ -496,6 +497,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::LineDetail { .. }
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
+        | Request::ClipSlice { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -579,6 +581,67 @@ const SAVE: Request = Request::Save {
     expected: Expected::NOTHING,
 };
 
+/// 断った依頼は、保存してあるプロジェクトの隣に、アセットのフォルダも、排他のファイルも作らない。
+/// 鳴らしてみるまで無音と分からないバウンスも ([`BounceWhat::Clip`]: 音のないパッドだけを叩くクリップ)。
+#[test]
+fn a_refused_request_makes_no_folder_for_sounds() {
+    let workspace = Workspace::new("refused-folder");
+    let mut app = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
+    let pad = Command::PadAdd {
+        track: 1.into(),
+        note: 36,
+        asset: None,
+        low: None,
+        high: None,
+        name: None,
+    };
+    for ready in [dispatch(pad), save_to(&workspace.file("a.aoto"))] {
+        app.execute(&ready).expect("ready");
+    }
+    let bounce = |scene: usize, turns| Request::Bounce {
+        order: BounceOrder {
+            track: 1.into(),
+            what: BounceWhat::Clip {
+                scene: scene.into(),
+                turns,
+                settled: false,
+            },
+            replace: false,
+            sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    };
+    let slice = |by| Request::ClipSlice {
+        order: SliceOrder {
+            track: 1.into(),
+            scene: 1.into(),
+            by,
+            dry_run: false,
+        },
+        expected: Expected::NOTHING,
+    };
+    let import = |path: &str| Request::AssetImport {
+        path: workspace.file(path),
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    let files = workspace.files();
+    for (request, why) in [
+        (bounce(1, 1), "it is silent there"),
+        (bounce(1, 3), "it is silent there"),
+        (bounce(99, 1), "99"),
+        (slice(SliceBy::Hits), "plays notes"),
+        (import("garbage.aoto"), "not a complete WAV"),
+        (import("nowhere.wav"), "nowhere.wav"),
+    ] {
+        let error = app.execute(&request).expect_err("refused").to_string();
+        assert!(error.contains(why), "{request:?}: {error}");
+        assert_eq!(workspace.files(), files, "{request:?}");
+        assert!(!workspace.file("a.aoto.assets").exists(), "{request:?}");
+    }
+}
+
 /// 依頼の前提 (`show` と音声の依頼には、ない)。
 fn expected_of(request: &Request) -> Expected {
     match request {
@@ -617,6 +680,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Recover { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
+        | Request::ClipSlice { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
@@ -686,6 +750,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
+        | Request::ClipSlice { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
@@ -1512,6 +1577,7 @@ proptest! {
         requests in prop::collection::vec(prop_oneof![
             15 => any_request(Workspace::placeholders()).prop_map(|request| vec![request]),
             1 => bounced_and_saved(Workspace::placeholders()),
+            1 => sliced_and_saved(Workspace::placeholders()),
         ], 0..40).prop_map(|steps| steps.concat()),
         // 書きかけを置く名前に、もとから別のファイルがある場所。
         occupied in prop::collection::vec(any::<bool>(), Workspace::PATHS),
@@ -1737,8 +1803,9 @@ proptest! {
             let line = view.line_detail.clone();
             let exported = view.exported.clone();
             let bounced = view.bounced.clone();
+            let sliced = view.sliced.clone();
             let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, bounced: None, ..view
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, bounced: None, sliced: None, ..view
             };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
@@ -1771,6 +1838,7 @@ proptest! {
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
+                Request::ClipSlice { order, .. } => !order.dry_run,
                 Request::Show
                 | Request::JobStatus { .. }
                 | Request::JobCancel { .. }
@@ -1921,6 +1989,24 @@ proptest! {
                         expected.extend(sounds_brought(path, session, &made, (&expected, &now)));
                     }
                     prop_assert_eq!(now, expected);
+                    saved.after_an_edit(was, session);
+                    journalled = true;
+                }
+                // 尋ねただけなら、何も変わらない。切ったなら、編集が 1 つで、トラックが 1 本増える。
+                Request::ClipSlice { order, .. } if order.dry_run => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(sliced.map(|own| own.track), Some(None));
+                    prop_assert_eq!(workspace.files(), files);
+                }
+                Request::ClipSlice { .. } => {
+                    prop_assert_eq!(document.generation(), before.generation());
+                    prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
+                    prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
+                    prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
+                    let own = session.project().tracks.last().map(|own| own.id);
+                    prop_assert_eq!(sliced.map(|own| own.track), Some(own));
+                    // 音声ファイルは作らない。
+                    prop_assert_eq!(workspace.files(), files);
                     saved.after_an_edit(was, session);
                     journalled = true;
                 }
@@ -2151,6 +2237,7 @@ proptest! {
                     | Request::SoundSearch { .. }
                     | Request::SoundOutline { .. }
                     | Request::Export { .. }
+                    | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2461,6 +2548,7 @@ impl Workspace {
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::Touch { .. }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { believedOf, commandsRequest, expecting, SHOW } from "./request";
+import { believedOf, commandsRequest, expecting, SHOW, undoPerformance } from "./request";
 
 const SEEN = { document: "00000000000000a1.3", revision: 12 };
 
@@ -47,4 +47,13 @@ test("expectations name the document and the revision together", () => {
 
 test("reading expects nothing", () => {
   expect(SHOW).toEqual({ op: "show" });
+});
+
+test("undoing a performance expects the revision it ended at, not the newest one", () => {
+  expect(undoPerformance({ document: "00000000000000a1.0", revision: 5 })).toEqual({
+    op: "dispatch",
+    command: { type: "undo" },
+    expected_document: "00000000000000a1.0",
+    expected_revision: 5,
+  });
 });

@@ -206,7 +206,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
     // 文書そのものと、その音声ファイルすべてについてのもの。テイクの名前は使い回さないので、どれのことかはアプリが確かめる。
     // プリセットを当てるチェーンは、続けて押した分を数えに入れて、`chainChanged` (src/logic/presets.ts) が確かめる。ライブラリの中身は、アプリが確かめる。
-    // バウンスするトラックとシーンは ID で指し、もう無ければ、アプリが断る。
+    // バウンスするトラックや、切るクリップのシーンは ID で指し、もう無ければ、アプリが断る。
     case "new":
     case "open":
     case "save":
@@ -223,6 +223,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "preset_delete":
     case "library_set":
     case "bounce":
+    case "clip_slice":
       return null;
     default:
       return aim satisfies never;
