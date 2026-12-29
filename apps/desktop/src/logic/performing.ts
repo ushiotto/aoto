@@ -48,8 +48,11 @@ const WANTED: ReadonlySet<SongRecorded["end"]> = new Set<SongRecorded["end"]>([
   "punched_out",
 ]);
 
-const PUNCHED = "パンチの範囲が終わったので、そこまでを録りました";
-const UNPLAYED = "パンチの範囲の中では、何も演奏していません";
+/** 終わり方。言うまでもなければ null。 */
+function endOf({ end, changed }: SongRecorded): string | null {
+  if (end !== "punched_out") return ENDS[end];
+  return changed ? "パンチの範囲が終わったので、そこまでを録りました" : "パンチの範囲の中では、何も演奏していません";
+}
 
 /** 結果を片づけたと覚えておく名前。テイクの名前とは、かぶらない。 */
 export const resultName = ({ turn }: SongRecorded) => `performance ${turn}`;
@@ -68,7 +71,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
   const leftOut = leftOutNotes(project, result);
   const notes = [
     problem === undefined ? null : `理由: ${problem}`,
-    end === "punched_out" ? (changed ? PUNCHED : UNPLAYED) : ENDS[end],
+    endOf(result),
     from === null || to === null
       ? null
       : `小節 ${barAt(from, signature)} で録りはじめ、小節 ${barAt(to, signature)} で終わりました`,
