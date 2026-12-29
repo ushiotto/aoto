@@ -2,8 +2,7 @@ import type { ComponentProps } from "react";
 import type { ChainDragging } from "../hooks/useChainDrag";
 import { useRackFold } from "../hooks/useRackFold";
 import { useRackWork } from "../hooks/useRackWork";
-import { landsAt } from "../logic/chainDrag";
-import { rackRefusal } from "../logic/rackMoves";
+import { carries, landsAt, refusedBy } from "../logic/chainDrag";
 import { chainRows, type RackLine, type Spot } from "../logic/racks";
 import type { ChainHost } from "../logic/host";
 import { RackHead } from "./RackHead";
@@ -33,14 +32,12 @@ export function RackCard({ host, line, opened, dragging, dropped, guest, lane: f
   const { open, toggle, show } = useRackFold(rack, opened, guest, first);
   const work = useRackWork(host, line, lane.run, { land, show });
   return (
-    <li ref={work.root} className={`rack${landsAt(drag, null, lead) ? " drop-before" : ""}`} data-lead={lead}>
-      <RackHead
-        host={host}
-        line={line}
-        work={work}
-        dragging={dragging}
-        refusal={drag?.rack === null ? rackRefusal(host, drag.device, rack) : null}
-      />
+    <li
+      ref={work.root}
+      className={`rack${carries(drag, rack) ? " dragging" : ""}${landsAt(drag, null, lead) ? " drop-before" : ""}`}
+      data-lead={lead}
+    >
+      <RackHead host={host} line={line} work={work} dragging={dragging} refusal={refusedBy(host, drag, rack)} />
       <RackMacros host={host} line={line} work={work.macros} dropped={dropped} run={lane.run} grasp={lane.grasp} />
       <ol className="rack-chains" aria-label={`${host.name} ラック ${number} のチェーン`}>
         {chainRows(host, number, rack).map(({ chain, ...rest }) => (

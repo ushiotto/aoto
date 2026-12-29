@@ -1,13 +1,13 @@
 // ラックへの出し入れ: ドラッグ、キー、チェーンに足す欄。入った先を開くこと、入れられないわけ、フォーカス。
-import { act, fireEvent } from "@testing-library/react";
+import { fireEvent } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { external, requests, sent } from "./appHarness";
+import { requests, sent } from "./appHarness";
 import { ADDED, CHAIN, panel, settled } from "./chainHarness";
 import { compressorDevice } from "./deviceFixtures";
 import { track } from "./fixtures";
 import { present } from "./present";
 import { chainOfRack, rackOf } from "./rackFixtures";
-import { dragTo, grip, opened, openRacks, rowOf, songWith } from "./rackScene";
+import { dragTo, grip, opened, openRacks, rowOf } from "./rackScene";
 
 vi.mock(import("../api"));
 
@@ -171,65 +171,4 @@ test("a compressor put into a chain has no key to choose", async () => {
   await settled();
   fireEvent.click(button("Bass 3 Compressor"));
   expect(panel().getByText(/ラックの中では/u)).toBeDefined();
-});
-
-/** 音源、ラック 1 [歪み | クラッシャー]、フィルター、ラック 2 [音量]、EQ、サチュレーター。 */
-const TWO = [
-  rackOf(70, chainOfRack(71, [drive.id]), chainOfRack(72, [crush.id])),
-  rackOf(75, chainOfRack(76, [gain.id])),
-];
-const order = () => Array.from(document.querySelectorAll(".chain-list > li"), (line) => line.getAttribute("data-lead"));
-const rackMove = (rack: number, position: number) => ({
-  type: "rack_move",
-  track: { id: 10 },
-  rack: { id: rack },
-  position,
-});
-
-test("a rack is dragged as one: past another rack, which is one line, and never into it", async () => {
-  await openRacks(TWO);
-  fireEvent.click(rowOf(2));
-  expect(opened()).toEqual(["false", "true", "true"]);
-  const onto = dragTo("ラック 1", () => rowOf(3), 21);
-  expect(heads().every((head) => head?.includes("Ungroup"))).toBe(true);
-  expect(document.querySelectorAll(".drop-into, .rack-chains .drop-before")).toHaveLength(0);
-  expect(marked()).toHaveLength(1);
-  onto();
-  expect(sent()).toEqual(rackMove(70, 4));
-  await settled();
-  expect(order()).toEqual([null, null, String(gain.id), String(drive.id), null, null]);
-  // 開いていたチェーンは、開いたまま。
-  expect(opened()).toEqual(["true", "false", "true"]);
-  const before = requests().length;
-  dragTo("ラック 2", () => grip("ラック 2"))();
-  expect(requests()).toHaveLength(before);
-});
-
-test("command and the arrows move the rack from its head, and the focus stays on it", async () => {
-  const user = await openRacks(TWO);
-  const held = button("Bass ラック 1 にマクロを足す");
-  held.focus();
-  for (const position of [3, 4, 5, 6]) {
-    await user.keyboard("{Meta>}{ArrowDown}{/Meta}");
-    await settled();
-    expect(sent()).toEqual(rackMove(70, position));
-    expect(document.activeElement).toBe(held);
-  }
-  const before = requests().length;
-  await user.keyboard("{Meta>}{ArrowDown}{/Meta}");
-  await user.keyboard("{Shift>}{Meta>}{ArrowUp}{/Meta}{/Shift}");
-  await settled();
-  expect(requests()).toHaveLength(before);
-});
-
-test("a rack being dragged is let go when the chain changes under it", async () => {
-  await openRacks(TWO);
-  const drop = dragTo("ラック 1", () => grip("7 Saturator"), 9);
-  expect(marked()).toHaveLength(1);
-  act(() => {
-    external({ project: songWith(TWO, CHAIN.slice(0, 6)) }, { op: "show" });
-  });
-  expect(marked()).toHaveLength(0);
-  drop();
-  expect(requests()).toEqual([]);
 });

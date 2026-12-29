@@ -276,7 +276,8 @@ button[aria-disabled="true"] {
   border: var(--bw) solid var(--ink);
 }
 
-.device.dragging {
+.device.dragging,
+.rack.dragging {
   opacity: 0.5;
 }
 

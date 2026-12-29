@@ -95,7 +95,7 @@ test("an arrow goes to the nearest place in the own chain", () => {
 /** ラックをまるごと動かす Command の位置。何も送らないなら undefined。 */
 function rackPlace(action: Action | null, song: Project, rack: Rack): number | undefined {
   const command = action && commandOf(action, song);
-  if (command === null || command === undefined) return undefined;
+  if (command === null) return undefined;
   expect(command).toMatchObject({ type: "rack_move", track: { id: 10 }, rack: { id: rack.id } });
   return command.type === "rack_move" ? command.position : undefined;
 }
@@ -121,21 +121,22 @@ test("a rack is dragged to every place the model accepts, and to no other", () =
   }
 });
 
+/** ラックごとの、前とうしろの、いちばん近い位置。 */
+function nearest({ devices, racks, moves }: (typeof RACK_PLACES)[number]) {
+  return moves.map((places, at) => {
+    const members = racks[at]?.chains.flatMap((chain) => chain.devices) ?? [];
+    const now = devices.findIndex(({ id }) => members.includes(id)) + 1;
+    return [places.findLast((place) => place < now), places.find((place) => place > now)];
+  });
+}
+
 test("an arrow takes a rack to the nearest place on either side", () => {
-  for (const { devices, racks, moves } of RACK_PLACES) {
-    const { host, song } = songWith(devices, racks);
-    const now = linesOf(host).flatMap((line) =>
-      line.rack === null ? [] : [host.devices.findIndex(({ id }) => id === line.lead) + 1],
-    );
+  for (const row of RACK_PLACES) {
+    const { song } = songWith(row.devices, row.racks);
     expect(
-      racks.map((rack) => [-1, 1].map((way) => rackPlace(shiftRack(rack.id, way === 1 ? 1 : -1), song, rack))),
-      JSON.stringify(racks),
-    ).toEqual(
-      moves.map((places, at) => {
-        const own = now[at] ?? 0;
-        return [places.findLast((place) => place < own), places.find((place) => place > own)];
-      }),
-    );
+      row.racks.map((rack) => ([-1, 1] as const).map((way) => rackPlace(shiftRack(rack.id, way), song, rack))),
+      JSON.stringify(row.racks),
+    ).toEqual(nearest(row));
   }
 });
 

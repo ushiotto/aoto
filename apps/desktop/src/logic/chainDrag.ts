@@ -4,7 +4,7 @@ import type { Device, DeviceId, Rack, RackChainId, RackId } from "../types";
 import type { Intent } from "./action";
 import { isSource } from "./devices";
 import type { ChainHost } from "./host";
-import { crossRefusal, effectLines, placeDevice, placeRack, type Place } from "./rackMoves";
+import { crossRefusal, effectLines, placeDevice, placeRack, rackRefusal, type Place } from "./rackMoves";
 import { homeOf, leadOf, linesOf, membersOf, racksOf } from "./racks";
 
 /** ドラッグ中の並べ替え。離したときに 1 度だけ送る。 */
@@ -121,6 +121,14 @@ export function liveChainDrag(drag: ChainDrag | null, host: ChainHost): ChainDra
 /** 離したときに送る操作。動かしていなければ・入れられないところなら、null。 */
 export const drop = ({ device, rack, to }: ChainDrag): Intent | null =>
   to && (rack === null ? placeDevice(device, to) : placeRack(rack, to.before));
+
+/** 運んでいるものが、`one` (デバイス 1 つか、ラックまるごと) か。ラックを運んでいるとき、中のデバイスは、どれも運んでいない。 */
+export const carries = (drag: ChainDrag | null, one: Device | Rack): boolean =>
+  "chains" in one ? drag?.rack === one.id : drag?.rack === null && drag.device === one.id;
+
+/** ドラッグのあいだ、`rack` の見出しに出す、入れられない・外へ出せないわけ。ラックを運んでいるなら、どのラックも的ではないので、null。 */
+export const refusedBy = (host: ChainHost, drag: ChainDrag | null, rack: Rack): string | null =>
+  drag?.rack === null ? rackRefusal(host, drag.device, rack) : null;
 
 /** 離すと、`lane` (null なら、ラックの外) の `before` の前 (null なら、いちばんうしろ) に入るか。 */
 export const landsAt = (drag: ChainDrag | null, lane: RackChainId | null, before: DeviceId | null): boolean =>

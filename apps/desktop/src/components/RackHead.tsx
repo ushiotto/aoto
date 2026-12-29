@@ -2,8 +2,7 @@ import type { ChainDragging } from "../hooks/useChainDrag";
 import type { RackWork } from "../hooks/useRackWork";
 import type { ChainHost } from "../logic/host";
 import { addMacroRefusal } from "../logic/macros";
-import { keyOwner } from "../logic/keyFocus";
-import { rackKey } from "../logic/owner";
+import { keyRack } from "../logic/keyFocus";
 import { addRefusal, rackAsk, ungroupRefusal } from "../logic/rackEdit";
 import type { RackLine } from "../logic/racks";
 import { HeadConfirm } from "./HeadConfirm";
@@ -40,7 +39,7 @@ export function RackHead({ host, line, work, dragging, refusal }: Props) {
     );
   const name = `${host.name} ラック ${number}`;
   return (
-    <div className="rack-head" {...keyOwner(rackKey(rack.id))}>
+    <div className="rack-head" {...keyRack(rack.id)}>
       <OpButton
         operation="rack_move"
         className="rack-grip"
