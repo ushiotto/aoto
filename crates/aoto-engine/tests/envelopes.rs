@@ -13,7 +13,7 @@ use aoto_core::{
     LineHome, MixParam, ParamId, ParamValue, PointShape, Range, Session, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::{render_offline, Engine};
+use aoto_engine::{render_blocks, Engine, Export, Play};
 use proptest::prelude::*;
 
 const SR: u32 = 48_000;
@@ -288,8 +288,12 @@ fn bits(samples: &[f32]) -> Vec<u32> {
 }
 
 fn play(session: &Session, frames: usize) -> Vec<f32> {
+    play_with(Play::Launched, session, frames)
+}
+
+fn play_with(play: Play, session: &Session, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    Engine::new(SR).render(&plan(session), &mut out);
+    Engine::playing(SR, play).render(&plan(session), &mut out);
     out
 }
 
@@ -425,8 +429,9 @@ proptest! {
                 script.push((*at, session.clone()));
             }
         }
-        let play = |cuts: &[usize], swaps: bool| {
-            let mut engine = Engine::new(SR);
+        let play = if sings { Play::Song } else { Play::Launched };
+        let render = |cuts: &[usize], swaps: bool| {
+            let mut engine = Engine::playing(SR, play);
             let mut out = vec![0.0; FRAMES * 2];
             let mut cuts = cuts.iter().cycle();
             let ends = script.iter().skip(1).map(|own| own.0).chain([FRAMES]);
@@ -445,11 +450,11 @@ proptest! {
             }
             out
         };
-        let whole = play(&[FRAMES], false);
+        let whole = render(&[FRAMES], false);
         prop_assert!(whole.iter().all(|x| x.is_finite()));
-        prop_assert!(bits(&whole) == bits(&play(&cuts, false)), "blocks");
-        prop_assert!(bits(&whole) == bits(&play(&cuts, true)), "equal plans");
-        prop_assert!(bits(&whole) == bits(&play(&[1], false)), "one frame at a time");
+        prop_assert!(bits(&whole) == bits(&render(&cuts, false)), "blocks");
+        prop_assert!(bits(&whole) == bits(&render(&cuts, true)), "equal plans");
+        prop_assert!(bits(&whole) == bits(&render(&[1], false)), "one frame at a time");
     }
 
     /// 遅れるだけのデバイス (バイパスしたサチュレーター) をどこに足しても、出力は、全体の遅れのぶん後ろへずれるだけ:
@@ -736,15 +741,25 @@ fn a_planner_draws_the_lines_again_when_the_tempo_or_the_length_changes() {
 
 #[test]
 fn an_export_is_what_is_heard() {
-    exports_what_is_heard(&band());
-    exports_what_is_heard(&on_the_song(band()));
+    exports_what_is_heard(Play::Launched, &band());
+    exports_what_is_heard(Play::Song, &on_the_song(band()));
 }
 
-fn exports_what_is_heard(session: &Session) {
-    let export = render_offline(session.project(), session.runtime(), SR, 30_000);
+fn exports_what_is_heard(play: Play, session: &Session) {
+    let (project, runtime) = (session.project(), session.runtime());
+    let mut export = Vec::new();
+    let how = Export {
+        play,
+        ..Export::PLAIN
+    };
+    render_blocks(project, runtime, SR, 30_000, how, |block| {
+        export.extend_from_slice(block);
+        Ok::<_, std::convert::Infallible>(())
+    })
+    .unwrap();
     // 書き出しは、全体の遅れ (リミッター) のぶんの無音を、頭から取る。
     let late = plan(session).latency_frames() as usize;
-    let heard = play(session, 30_000 + late);
+    let heard = play_with(play, session, 30_000 + late);
     assert_eq!(bits(&export), bits(&heard[late * 2..]));
 }
 
@@ -898,7 +913,7 @@ fn lines_along_the_song_move_every_strip_and_hold_when_the_song_stops() {
         let feedback = Command::DeviceSetParam {
             track: 3.into(),
             device: 1.into(),
-            param: "delay_feedback".parse().unwrap(),
+            param: ParamId::DelayFeedback,
             value: ParamValue::Number(0.9),
         };
         run(&mut s, &[feedback, back()]);
@@ -910,7 +925,7 @@ fn lines_along_the_song_move_every_strip_and_hold_when_the_song_stops() {
         }];
         place.extend(lines.iter().cloned());
         run(&mut s, &place);
-        let mut engine = Engine::new(SR);
+        let mut engine = Engine::playing(SR, Play::Song);
         let mut out = vec![0.0; 24_000];
         engine.render(&plan(&s), &mut out);
         run(&mut s, &[Command::TransportStop]);
