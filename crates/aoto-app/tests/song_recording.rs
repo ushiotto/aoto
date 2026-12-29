@@ -9,7 +9,9 @@
 use std::sync::{Arc, Mutex};
 
 use aoto_app::{App, AudioAsk, Document, Error, Sound};
-use aoto_core::{Beats, ClipId, ClipOrigin, Command, SampleFrame, Session, TakeEnd, TrackId};
+use aoto_core::{
+    Beats, ClipId, ClipOrigin, Command, NewNote, SampleFrame, Session, TakeEnd, TrackId,
+};
 use aoto_engine::marks::{Marked, Played, PlayedMark};
 use aoto_ipc::{AudioRefusal, AudioReport, Expected, Request, SongRecorded, View};
 
@@ -369,5 +371,36 @@ fn stopping_an_empty_track_changes_nothing_and_is_no_problem() {
     let result = result(stage.ask(&STOP).expect("stopped"));
     assert_eq!((result.placed, result.left_out), (0, 0));
     assert_eq!((result.changed, result.problem), (false, None));
+    assert_eq!(stage.song(), []);
+}
+
+/// 録っているあいだに中身を大きくして、並べるときに曲の上限を超えたら、何も並べずに、そう言う。
+#[test]
+fn a_performance_that_no_longer_fits_says_so_and_changes_nothing() {
+    let mut stage = Stage::rolling();
+    let clips = [stage.clip(1), stage.clip(2)];
+    for turn in 1..200_u32 {
+        stage.launch(f64::from(turn) / 4.0, clips[turn as usize % 2]);
+    }
+    assert!(stage.app.tend_performance().is_none());
+    for scene in 1..=2_usize {
+        let note = |at: u32| NewNote {
+            pitch: (at % 128) as u8,
+            start: f64::from(at / 128) / 16.0,
+            length: 0.0625,
+            velocity: 100,
+        };
+        stage.edit(Command::NotesAdd {
+            track: 1.into(),
+            scene: scene.into(),
+            notes: (0..4_096).map(note).collect(),
+        });
+    }
+    let revision = stage.app.document().session().revision();
+    stage.at(50.0);
+    let result = result(stage.ask(&STOP).expect("stopped"));
+    assert!(result.problem.is_some_and(|why| why.contains("400000")));
+    assert_eq!((result.placed, result.changed), (0, false));
+    assert_eq!(stage.app.document().session().revision(), revision);
     assert_eq!(stage.song(), []);
 }

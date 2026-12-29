@@ -163,3 +163,43 @@ fn a_track_that_is_gone_is_left_out_and_nothing_to_lay_changes_nothing() {
     assert_eq!(session.perform(&all), Err(CommandError::EmptyBatch));
     assert_eq!(session, before);
 }
+
+/// 配置の数の上限も、ここで守る: 復旧用の記録からは、アプリの確かめを通らずに来る。2 本めで超えても、1 本めから何も変わらない。
+#[test]
+fn a_song_with_too_many_placements_is_refused_whole() {
+    let mut session = session();
+    let mix = Command::ClipCopy {
+        track: 1.into(),
+        scene: 1.into(),
+        to_track: 2.into(),
+        to_scene: 1.into(),
+    };
+    session.dispatch(&mix).expect("copy");
+    let tracks: Vec<_> = (session.project().tracks.iter())
+        .map(|own| (own.id, own.clips[0].as_ref().expect("a clip").id))
+        .collect();
+    let fill = |count: u32| -> Vec<Performed> {
+        let one = |&(track, id)| Performed {
+            track,
+            stretches: (0..count)
+                .map(|at| {
+                    let start = f64::from(at) / 4.0;
+                    let (offset, kept) = (Beats::ZERO, None);
+                    stretch(
+                        start,
+                        start + 0.25,
+                        Some(PerformedClip { id, offset, kept }),
+                    )
+                })
+                .collect(),
+        };
+        tracks.iter().map(one).collect()
+    };
+    let before = session.clone();
+    let refused = session.perform(&fill(2_049)).expect_err("too many");
+    assert!(refused.to_string().contains("4096 placements"), "{refused}");
+    assert_eq!(session, before);
+    let done = session.perform(&fill(2_048)).expect("just enough");
+    assert_eq!(done.placed, aoto_core::MAX_PLACEMENTS);
+    session.project().validate().expect("valid");
+}
