@@ -98,6 +98,15 @@ export function tellJob(job: Job | null) {
   });
 }
 
+/** アプリが、進んでいる書き出しを知らせてきた (無ければ null)。 */
+export function tellExport(job: Job | null) {
+  const { export: _, ...rest } = app.current;
+  app.current = job === null ? rest : { ...rest, export: job };
+  act(() => {
+    vi.mocked(api.onJobChanged).mock.lastCall?.[0](job === null ? {} : { export: job });
+  });
+}
+
 /** 画面が始めた仕事が終わった。通ったなら、`result` は変わるところ (通し番号も進む)。断られたなら、その断り。 */
 export function endJob(id: string, request: Request, result: Answer) {
   jobBecomes(null);

@@ -127,6 +127,9 @@ async function otherRows(page: Page): Promise<(Control & Gesture)[]> {
 }
 
 /** 画面を開き、ピアノロールと音声の設定の欄を出す。 */
+/** 操作で開くダイアログ。 */
+const OPENED = new RegExp(`^(${SHORTCUTS}|音を書き出す)$`, "u");
+
 export async function openSession(page: Page, state: Script) {
   // 出力チャンネルの組も選べるよう、8 チャンネルのデバイスで調べる (2 チャンネルでは、選ぶ欄が無効)。
   await open(page, state, { lenient: true, audio: "pairs" });
@@ -163,7 +166,7 @@ async function restore(page: Page) {
     ],
   );
   if (!hidden.includes("[role=alertdialog]")) {
-    await page.getByRole("alertdialog", { name: SHORTCUTS }).waitFor();
+    await page.getByRole("alertdialog", { name: OPENED }).waitFor();
     await page.keyboard.press("Escape");
   }
   if (!hidden.includes(SONG)) await page.getByRole("button", { name: "Session", exact: true }).click();

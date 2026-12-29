@@ -38,6 +38,7 @@ export default defineConfig({
         "fold.spec.ts",
         "opening.spec.ts",
         "recordingReach.spec.ts",
+        "exportReach.spec.ts",
         "presetReach.spec.ts",
         "soundReach.spec.ts",
         "songReach.spec.ts",

@@ -9,13 +9,15 @@ export interface Aside {
   job: Job | null;
   /** 並んで進んでいる、音のフォルダを見る仕事。無ければ null。 */
   scan: Job | null;
+  /** 並んで進んでいる、音の書き出し。無ければ null。 */
+  exporting: Job | null;
   /** 画面の外 (CLI) が、ライブラリを変えた回数。変わったら、開いているプリセットの一覧を読み直す。 */
   shelved: number;
   /** 画面の外 (CLI) が、音のフォルダか索引を変えた回数。変わったら、開いている欄が探し直す。 */
   sounded: number;
 }
 
-export const NOTHING_ASIDE: Aside = { job: null, scan: null, shelved: 0, sounded: 0 };
+export const NOTHING_ASIDE: Aside = { job: null, scan: null, exporting: null, shelved: 0, sounded: 0 };
 
 /**
  * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
@@ -24,7 +26,9 @@ export const NOTHING_ASIDE: Aside = { job: null, scan: null, shelved: 0, sounded
 export function working<S extends Aside & { view: View | null }>(state: S, view: View): S {
   if (state.view !== null && isNewer(state.view, view)) return state;
   const [job, scan] = [jobSeen(state.job, view), jobSeen(state.scan, { job: view.scan })];
-  return job === state.job && scan === state.scan ? state : { ...state, job, scan };
+  const exporting = jobSeen(state.exporting, { job: view.export });
+  const isSettled = job === state.job && scan === state.scan && exporting === state.exporting;
+  return isSettled ? state : { ...state, job, scan, exporting };
 }
 
 /** 画面の外から来た依頼 `request` のあとの状態。 */
