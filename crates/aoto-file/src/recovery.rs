@@ -36,7 +36,7 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Drawn, Position, Session};
+use aoto_core::{Command, Drawn, Performed, Position, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

@@ -1319,7 +1319,7 @@ impl App {
             Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
             Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
             // 依頼ではないので、手を終わらせない。
-            Entry::Draw { .. } => (&[][..], &None),
+            Entry::Draw { .. } | Entry::Perform { .. } => (&[][..], &None),
         };
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
         let held = self.hold_for(commands, gesture.as_deref());
@@ -1337,6 +1337,9 @@ impl App {
                     (self.document).transact(commands, gesture.as_deref(), &launches)?;
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
+                (Entry::Perform { performed }, _) => {
+                    self.document.perform(performed, &launches)?;
+                }
             }
             Ok(())
         });

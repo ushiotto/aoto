@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use aoto_core::{Beats, ClipId, ClipOrigin, TakeEnd, TrackId};
+use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
 use aoto_engine::marks::{Marked, Played, PlayedMark};
 
 /// 書く区間 1 つに、置くもの。
@@ -160,7 +160,7 @@ impl Stretch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aoto_core::SampleFrame;
+    use aoto_core::{ClipOrigin, SampleFrame};
     use proptest::prelude::*;
 
     const TRACK: TrackId = TrackId::from_number(1);

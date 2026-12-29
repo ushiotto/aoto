@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::faults::{session, Fault, Faulty, Folder, Op};
 use aoto_core::strategies::{any_command, batch, gesture};
-use aoto_core::{Command, CommandClass, Session};
+use aoto_core::{Beats, Command, CommandClass, Session};
 use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin, Outline};
 use aoto_file::{Disk, Identify, Identity};
 use proptest::prelude::*;
@@ -40,6 +40,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         }
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
         Entry::Draw { lines } => live.draw(lines),
+        Entry::Perform { performed } => live.perform(performed).map(|_| ()),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -61,11 +62,42 @@ fn drawn(since: u64, value: u8) -> Entry {
     }
 }
 
+/// デモの 1 つめのトラックの曲に、シーン `scene` のクリップを並べる。3 つめは、もう消えたものの写しから。
+fn performed(start: u32, length: u32, scene: usize) -> Entry {
+    let demo = Session::demo();
+    let track = &demo.project().tracks[0];
+    let slots = track.clips.iter().flatten();
+    let own = slots.clone().nth(scene % slots.count()).expect("a clip");
+    let gone = own.id.get() + 1_000_000;
+    let clip = aoto_core::PerformedClip {
+        id: if scene == 2 {
+            aoto_core::ClipId::from_number(gone)
+        } else {
+            own.id
+        },
+        offset: Beats::from_f64(0.5).expect("beats"),
+        kept: (scene == 2).then(|| Box::new(own.clone())),
+    };
+    let [start, end] = [start, start + length].map(|at| Beats::from_f64(at.into()).expect("beats"));
+    let stretches = vec![aoto_core::PerformedStretch {
+        start,
+        end,
+        clip: Some(clip),
+    }];
+    Entry::Perform {
+        performed: vec![aoto_core::Performed {
+            track: track.id,
+            stretches,
+        }],
+    }
+}
+
 fn any_entry() -> impl Strategy<Value = Entry> {
     prop_oneof![
         4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
         1 => (batch(), gesture()).prop_map(|(commands, gesture)| Entry::Batch { commands, gesture }),
         3 => (0_u64..12, 0_u8..4).prop_map(|(since, value)| drawn(since, value)),
+        3 => (0_u32..16, 1_u32..8, 0_usize..3).prop_map(|(start, length, scene)| performed(start, length, scene)),
     ]
 }
 
@@ -93,6 +125,7 @@ proptest! {
                     live.transact(commands, None, gesture.as_deref()).is_ok()
                 }
                 Entry::Draw { lines } => live.draw(lines).is_ok(),
+                Entry::Perform { performed } => live.perform(performed).is_ok(),
             };
             if passed {
                 journal.append(&Disk, entry).expect("append");
