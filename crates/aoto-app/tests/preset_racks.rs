@@ -8,8 +8,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Error, LibraryHome, Misfit, Work, Worker};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    ChainPlace, Command, Device, DeviceKind, DeviceSettings, HostRef, ParamValue, Project, Rack,
-    RackPlan, Session,
+    ChainPlace, Command, Device, DeviceKind, DeviceSettings, HostRef, ParamId, ParamValue, Project,
+    Rack, RackPlan, Session,
 };
 use aoto_ipc::{Expected, FailureKind, Request, View};
 
@@ -322,4 +322,48 @@ fn macros_come_back_where_they_were_even_off_their_targets() {
     assert_eq!(project(&app), before);
     run(&mut app, &Request::dispatch(Command::Redo));
     assert_eq!(project(&app), after);
+}
+
+/// 先を足したあとで並べ替えたチェーンも、保存して当てられる: プリセットの中の先は、ID ではなく、位置の順。
+#[test]
+fn a_chain_reordered_after_its_macro_was_mapped_can_be_saved_and_loaded() {
+    let work = Workspace::new("reordered");
+    let mut own = session(1, 2);
+    let seed = RackSeed::of(1, 0, &[2]);
+    seed.place(&mut own).expect("rack");
+    let track = HostRef::from(2);
+    own.dispatch(&Command::MacroAdd {
+        track,
+        rack: 1.into(),
+        name: None,
+    })
+    .expect("macro");
+    for (device, param) in [(2, ParamId::GainDb), (3, ParamId::DriveDb)] {
+        own.dispatch(&Command::MacroMap {
+            track,
+            r#macro: "1.1".parse().expect("macro"),
+            device: device.into(),
+            param,
+            from: None,
+            to: None,
+        })
+        .expect("map");
+    }
+    own.dispatch(&Command::DeviceMove {
+        track,
+        device: 3.into(),
+        position: 2,
+        chain: None,
+    })
+    .expect("move");
+    let mut app = work.app(own);
+    run(&mut app, &save("reordered", 2));
+    let own = &project(&app).tracks[1];
+    let saved = look(&own.devices, &own.racks);
+    let targets = saved.1[0].macros[0].targets.iter();
+    let targets: Vec<_> = targets.map(|own| (own.device, own.param)).collect();
+    assert_eq!(targets, [(2, ParamId::DriveDb), (3, ParamId::GainDb)]);
+    run(&mut app, &load("reordered", 1));
+    let now = &project(&app).tracks[0];
+    assert_eq!(look(&now.devices, &now.racks), saved);
 }

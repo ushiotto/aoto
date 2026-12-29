@@ -247,7 +247,7 @@ fn the_largest_macros_stay_well_under_the_limit_of_the_file() {
             let targets = free.by_ref().take(MAX_MACRO_TARGETS);
             let targets = targets.map(|(device, param)| match param.descriptor().range {
                 aoto_core::Range::Number { min, max, .. } => aim(device, param, min, max),
-                _ => panic!("{param}"),
+                aoto_core::Range::Choice { .. } => panic!("{param}"),
             });
             knob(&name, 0.333_333_34, targets.collect())
         };
