@@ -11,7 +11,7 @@ export type PresetDone = { "did": "saved", name: string,
 key_left_out: boolean, 
 /**
  * LFO が動かす先のうち、入れなかったものの数: チェーンの外のもの (音量・パン・センド)。デバイス 1 つのプリセットなら、その
- * デバイスを動かすもの全部 (LFO はチェーンのプリセットにだけ入る)。0 なら、項目ごと出ない。
+ * デバイスを動かすもの全部 (LFO は入らない)。ラックなら、入れた LFO の先のうち、ラックの外のもの。0 なら、項目ごと出ない。
  */
 lfo_targets_left_out?: number, } | { "did": "loaded", name: string, 
 /**

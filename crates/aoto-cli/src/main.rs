@@ -12,7 +12,7 @@ use std::time::Duration;
 use aoto_app::{LibraryHome, SoundHome};
 use aoto_core::{
     AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, MapTargetRef,
-    MixParam, ProjectView, Revision, SceneRef, SongPosition, TrackRef,
+    MixParam, ProjectView, RackRef, Revision, SceneRef, SongPosition, TrackRef,
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
@@ -182,7 +182,8 @@ enum PresetAction {
         #[arg(long, value_name = "DEVICE")]
         device: Option<DeviceRef>,
         /// チェーンの中のラック (番号か id:<n>)。そのラックだけを、チェーン・デバイス・マクロと、中を動かす LFO ごと保存する
-        #[arg(long, value_name = "RACK", conflicts_with = "device")]
+        /// (--device と一緒には書けない)
+        #[arg(long, value_name = "RACK")]
         rack: Option<RackRef>,
         /// 同じ名前の、このしるし (preset-list の "seen") のプリセットを置き換える。もう別のものに替わっていれば、断る
         #[arg(long, value_name = "SEEN")]
@@ -212,7 +213,7 @@ enum PresetAction {
         #[arg(long, value_name = "DEVICE")]
         replaces: Option<DeviceRef>,
         /// ラックのプリセットと入れ替えるラック (番号か id:<n>)。省けば、ラックは 1 つ増える
-        #[arg(long, value_name = "RACK", conflicts_with = "replaces")]
+        #[arg(long, value_name = "RACK")]
         replaces_rack: Option<RackRef>,
         /// デバイスのプリセットを挿す、ラックのチェーン (`1.2`、`id:30.id:31`)。--position を省くと、そのチェーンの末尾。`none` は、ラックの外
         #[arg(long, value_name = "RACK.CHAIN")]

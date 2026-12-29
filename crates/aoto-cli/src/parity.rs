@@ -3886,6 +3886,23 @@ fn table() -> Vec<(Request, bool)> {
         (preset_load("nothing", 1.into(), None), false),
         ok(Command::Undo),
         ok(Command::Undo),
+        // ラック 1 つ。保存し、足し、足したものと入れ替える。
+        ok(Command::RackGroup {
+            track: 2.into(),
+            first: 1.into(),
+            last: 1.into(),
+        }),
+        (rack_save("Rack", 1), true),
+        (rack_save("Rack 2", 2), false),
+        (rack_load(None, None), true),
+        (rack_load(Some(2), None), true),
+        (rack_load(None, Some(2)), true),
+        (rack_load(None, Some(4)), false),
+        ok(Command::Undo),
+        ok(Command::Undo),
+        ok(Command::Undo),
+        ok(Command::Undo),
+        (preset_delete("Rack"), true),
         (
             Request::PresetRename {
                 from: "Bass".to_owned(),
@@ -4055,6 +4072,7 @@ fn preset_save(name: &str, track: HostRef, device: Option<usize>, overwrite: boo
         name: name.to_owned(),
         track,
         device: device.map(Into::into),
+        rack: None,
         overwrite: overwrite.then(listed_now),
         expected: Expected::NOTHING,
     }
@@ -4070,6 +4088,24 @@ fn preset_load(name: &str, track: HostRef, position: Option<usize>) -> Request {
         chain: None,
         replaces_rack: None,
     }
+}
+
+/// トラック 2 の `rack` 番めのラックを保存する。
+fn rack_save(name: &str, rack: usize) -> Request {
+    let mut request = preset_save(name, 2.into(), None, false);
+    if let Request::PresetSave { rack: own, .. } = &mut request {
+        *own = Some(rack.into());
+    }
+    request
+}
+
+/// 保存したラックを、トラック 2 の `position` に入れるか、`replaces` 番めのラックと入れ替える。
+fn rack_load(position: Option<usize>, replaces: Option<usize>) -> Request {
+    let mut request = preset_load("Rack", 2.into(), position);
+    if let Request::PresetLoad { replaces_rack, .. } = &mut request {
+        *replaces_rack = replaces.map(Into::into);
+    }
+    request
 }
 
 fn preset_delete(name: &str) -> Request {

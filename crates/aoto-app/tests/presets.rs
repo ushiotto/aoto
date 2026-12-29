@@ -102,6 +102,7 @@ fn save(name: &str, track: impl Into<HostRef>, device: Option<usize>) -> Request
         name: name.to_owned(),
         track: track.into(),
         device: device.map(Into::into),
+        rack: None,
         overwrite: None,
         expected: ANY,
     }
@@ -260,6 +261,7 @@ fn what_was_seen_in_one_library_never_reaches_the_same_name_in_another() {
         name: "Warm".to_owned(),
         track: 2.into(),
         device: None,
+        rack: None,
         overwrite: Some(overwrite),
         expected: ANY,
     };
@@ -1179,6 +1181,7 @@ fn a_stale_or_quitting_app_and_an_app_without_a_library_refuse() {
         name: "One".to_owned(),
         track: 1.into(),
         device: None,
+        rack: None,
         overwrite: None,
         expected,
     };

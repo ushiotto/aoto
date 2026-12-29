@@ -89,6 +89,7 @@ fn a_preset_without_racks_is_written_byte_for_byte_as_before_racks() {
             name: name.to_owned(),
             track,
             device: device.map(Into::into),
+            rack: None,
             overwrite: None,
             expected: Expected::NOTHING,
         };

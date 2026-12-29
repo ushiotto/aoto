@@ -54,6 +54,7 @@ fn save(name: &str, track: impl Into<HostRef>) -> Request {
         name: name.to_owned(),
         track: track.into(),
         device: None,
+        rack: None,
         overwrite: None,
         expected: Expected::NOTHING,
     }

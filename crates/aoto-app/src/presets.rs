@@ -762,7 +762,8 @@ pub(crate) fn edits(
             };
             let plan = std::slice::from_ref(rack);
             for (inside, device) in (1..).zip(wanted) {
-                let position = base.devices + inside;
+                // 位置 0 は、0 のまま挿して、いつもの決まりに断らせる。
+                let position = (at + inside).saturating_sub(1);
                 let seat = seat(plan, base, inside);
                 insert(
                     &mut edits,
@@ -831,10 +832,11 @@ fn rack_place<'a>(
     devices: &'a [Device],
     racks: &[Rack],
 ) -> Result<(usize, &'a [Device]), Misfit> {
-    if matches!(spot.into, Some(ChainPlace::Within { .. })) {
-        return Err(Misfit::WholeRack);
-    }
+    let inside = matches!(spot.into, Some(ChainPlace::Within { .. }));
     let Some(id) = spot.replaces_rack else {
+        if inside {
+            return Err(Misfit::WholeRack);
+        }
         return Ok((spot.position.unwrap_or(devices.len() + 1), &[]));
     };
     if spot.position.is_some() || spot.into.is_some() {

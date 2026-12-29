@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
 use aoto_core::strategies::{param_value, rack, RackSeed};
 use aoto_core::{
-    ChainPart, Command, Device, DeviceKind, HostRef, ParamValue, Project, Rack, RackPlan, Session,
+    Automation, ChainPart, Command, Device, DeviceKind, EnvelopeTargetRef, HostRef, LfoRate,
+    LfoShape, MixParam, ParamValue, Project, Rack, RackPlan, Session,
 };
 use aoto_engine::{render_blocks, Export};
 use aoto_ipc::{Expected, PresetState, Request, View};
@@ -59,6 +60,7 @@ fn save(name: &str, track: HostRef) -> Request {
         name: name.to_owned(),
         track,
         device: None,
+        rack: None,
         overwrite: None,
         expected: Expected::NOTHING,
     }
@@ -275,6 +277,96 @@ proptest! {
             prop_assert_eq!(now, chain(app.document().session().project(), host));
         }
         prop_assert!(bits(&heard(&mut app, 24_000)) == bits(&heard(&mut other, 24_000)));
+    }
+}
+
+/// `TRACK` のラック 1 を動かす LFO を 1 つ足す。パンも一緒に動かす。中に線の引けるつまみがなければ、パンだけ。
+fn sway(session: &mut Session, param: usize) {
+    let own = &session.project().tracks[TRACK - 1];
+    let inside: Vec<_> = own.racks[0].devices().collect();
+    let held = own.devices.iter().filter(|own| inside.contains(&own.id));
+    let linear = held.flat_map(|own| {
+        let params = own.kind().params().iter();
+        let params = params.filter(|own| own.descriptor().automation == Automation::Linear);
+        params.map(|param| EnvelopeTargetRef::DeviceParam {
+            device: own.id.into(),
+            param: *param,
+        })
+    });
+    let linear: Vec<_> = linear.collect();
+    let track = TRACK.into();
+    let (shape, rate) = (LfoShape::Triangle, LfoRate::Hz(7.0));
+    let pan = EnvelopeTargetRef::TrackMix {
+        param: MixParam::Pan,
+    };
+    let targets = linear.get(param % linear.len().max(1)).copied();
+    let mut commands = vec![Command::LfoAdd { track, shape, rate }];
+    commands.extend(
+        [pan]
+            .into_iter()
+            .chain(targets)
+            .map(|target| Command::LfoSetDepth {
+                track,
+                lfo: 1.into(),
+                target,
+                depth: 0.5,
+            }),
+    );
+    for command in commands {
+        session.dispatch(&command).expect("an LFO");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// ラックを 1 つずつ保存して、それ自身と入れ替えると、ID だけが新しくなり、音は 1 ビットも変わらない。別のものと入れ替えてから戻しても同じ。
+    #[test]
+    fn a_rack_put_back_from_its_preset_renders_bit_for_bit_the_same(
+        effects in prop::collection::vec(effect(), 2..7),
+        seeds in prop::collection::vec(rack().prop_map(RackSeed::plain), 1..12),
+        param in 0_usize..64,
+    ) {
+        let mut session = racked(&effects, &seeds);
+        let found = |session: &Session| session.project().tracks[TRACK - 1].racks.len();
+        if found(&session) == 0 {
+            // どの種も置けなかった。
+            RackSeed::of(TRACK - 1, 0, &[1, 1]).place(&mut session).expect("a rack");
+        }
+        sway(&mut session, param);
+        let racks = found(&session);
+        let folder = Folder::new();
+        let library = || Ok(LibraryHome::at(folder.0.join("library")));
+        let mut app = App::with_recovery(session, &folder.0.join("first"), |_| {})
+            .with_library(library());
+        let track = HostRef::from(TRACK);
+        let before = heard(&mut app, 24_000);
+        let looks = chain(app.document().session().project(), track);
+        let old = app.document().session().project().tracks[TRACK - 1].racks.clone();
+        for rack in 1..=racks {
+            let mut request = save(&format!("rack {rack}"), track);
+            if let Request::PresetSave { rack: own, .. } = &mut request {
+                *own = Some(rack.into());
+            }
+            run(&mut app, &request);
+        }
+        let put = |name: usize, place: usize| {
+            let mut request = load(&format!("rack {name}"), track);
+            if let Request::PresetLoad { replaces_rack, .. } = &mut request {
+                *replaces_rack = Some(place.into());
+            }
+            request
+        };
+        for rack in 1..=racks {
+            // となりのラックは大きすぎて入らないことがある。そのときは、何も変わらない。
+            let _ = app.execute(&put(rack % racks + 1, rack));
+            run(&mut app, &put(rack, rack));
+        }
+        let project = app.document().session().project().clone();
+        prop_assert_eq!(chain(&project, track), looks);
+        let now = &project.tracks[TRACK - 1].racks;
+        prop_assert!(now.iter().all(|own| old.iter().all(|old| old.id != own.id)));
+        prop_assert!(bits(&heard(&mut app, 24_000)) == bits(&before));
     }
 }
 

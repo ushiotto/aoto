@@ -74,11 +74,19 @@ export interface PresetRow {
 /** 行の高さ (px)。当てられない行は、理由のぶんだけ高い。 */
 const HEIGHTS = { fits: 38, refused: 82 } as const;
 
-/** 何が入っているか。読めないものは、分からない。ラックは、チェーンのプリセットにだけ入る。 */
-export function contentsOf({ chain, devices, racks, sound }: PresetEntry): string {
-  if (devices.length === 0) return chain ? "チェーン · デバイスなし" : "";
+/** 何のプリセットかの、画面での名前。 */
+const HOLDS: Record<NonNullable<PresetEntry["kind"]>, string> = {
+  device: "デバイス",
+  chain: "チェーン",
+  rack: "ラック",
+};
+
+/** 何が入っているか。読めないものは、分からない。ラックの数を言うのは、チェーンのプリセットだけ。 */
+export function contentsOf({ kind: holds, devices, racks, sound }: PresetEntry): string {
+  if (devices.length === 0) return holds === "chain" ? "チェーン · デバイスなし" : "";
   const names = devices.map((kind) => KIND_NAMES[kind]).join(", ");
-  const parts = [chain ? "チェーン" : "デバイス", racks === undefined ? "" : `ラック ${racks}`, names, sound ?? ""];
+  const count = holds === "chain" && racks !== undefined ? `ラック ${racks}` : "";
+  const parts = [holds === undefined ? "" : HOLDS[holds], count, names, sound ?? ""];
   return parts.filter((part) => part !== "").join(" · ");
 }
 

@@ -13,4 +13,8 @@ hosts: Array<PresetHost>,
 /**
  * 当たるチェーンでも、これらの部分のデバイスとは置き換えられない (`replaces`)。
  */
-parts: Array<ChainPart>, reason: string, };
+parts: Array<ChainPart>, 
+/**
+ * 当たるチェーンでも、ラックとは置き換えられない (`replaces_rack`)。置き換えられるなら、項目ごと出ない。
+ */
+rack?: boolean, reason: string, };
