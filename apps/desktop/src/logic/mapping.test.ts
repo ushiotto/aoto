@@ -1,9 +1,11 @@
 import { expect, test } from "vitest";
 import { bus, project, track, view } from "../test/fixtures";
 import { midiStatus } from "../test/midiFixtures";
+import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
 import type { Mapping, MapSource, Project } from "../types";
 import type { SentCommand } from "./action";
-import { invertRange, learningLabel, mappingRows, removeMapping, sourceLabel, typedRange } from "./mapping";
+import { learningLabel, mappingRows, removeMapping, sourceLabel } from "./mapping";
+import { invertRange, rangeOf, typedRange } from "./mappingRange";
 import { checkedRequest } from "./premise";
 
 const CUTOFF: Mapping = {
@@ -70,7 +72,7 @@ test("what is being learned is named, also once its target is gone", () => {
 });
 
 test("a typed range is sent only when it is a number and something changed", () => {
-  const row = { id: 90, range: { from: 100, to: 8000, unit: "Hz", hint: "" } };
+  const row = { id: 90, range: { from: 100, to: 8000, unit: "Hz", percent: false, hint: "" } };
   const at = { type: "mapping_set_range", mapping: { id: 90 } };
   expect(typedRange(row, { from: "8000", to: " 100 " })?.(SONG)).toEqual({ ...at, from: 8000, to: 100 });
   for (const texts of [{ from: "100" }, { from: "" }, { to: "high" }, { from: "100", to: "Infinity" }])
@@ -112,4 +114,22 @@ test("a mapping is changed or removed only while it is there, and added only whi
   const add: SentCommand = { type: "mapping_add", source, target };
   expect(sent(seen, add)).toBe(true);
   expect(sent(project({ tracks: [track({ id: 10 }), bus("return", { id: 20 })] }), add)).toBe(false);
+});
+
+test("the range of a macro is read and typed in percent", () => {
+  const macros = [macroOf(90, [], { name: "Push" })];
+  const racks = [{ ...rackOf(70, chainOfRack(71, [1004])), macros }];
+  const target = { type: "macro", track: 10, macro: 90 } as const;
+  const mapping = { ...CUTOFF, id: 93, target, range: { from: 1, to: 0.1 + 0.2 } };
+  const song = project({ tracks: [track({ racks })], mappings: [mapping] });
+  const range = rangeOf(mapping);
+  expect(mappingRows(song, null)[0]).toMatchObject({
+    target: "01 Bass ラック 1 マクロ 1 Push",
+    range: { from: 100, to: 30, unit: "%" },
+  });
+  const typed = typedRange({ id: 93, range }, { from: "12.5" });
+  expect(typed?.(song)).toEqual({ type: "mapping_set_range", mapping: { id: 93 }, from: 0.125, to: 0.1 + 0.2 });
+  // 範囲の外も、直さずに送る (アプリが理由を言って断る)。
+  const outside = typedRange({ id: 93, range }, { to: "150" });
+  expect(outside?.(song)).toMatchObject({ from: 1, to: 1.5 });
 });
