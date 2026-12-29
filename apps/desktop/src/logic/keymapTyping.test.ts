@@ -26,7 +26,7 @@ const reachable = (field: Field) =>
     areas.some((area) => chords.some((chord) => idOf(chord, area, field) === id)),
   ).map(({ id }) => id);
 
-const ALWAYS = ["new", "open", "save", "save_as", "close", "preferences", "shortcuts", "cancel"];
+const ALWAYS = ["new", "open", "save", "save_as", "close", "preferences", "shortcuts", "export_open", "cancel"];
 
 test.each([
   ["text", [...ALWAYS, "confirm", "focus_next", "focus_previous"]],

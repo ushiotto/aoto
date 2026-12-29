@@ -171,7 +171,10 @@ proptest! {
                     let back_at_the_save = doc.session().position() == saved;
                     prop_assert_eq!(doc.dirty(), !back_at_the_save, "{:?}", c);
                     prop_assert!(
-                        !back_at_the_save || matches!(c, Command::Undo | Command::Redo),
+                        !back_at_the_save
+                            || matches!(c, Command::Undo | Command::Redo)
+                            // 何も変えなかった。
+                            || doc.session().project() == before.session().project(),
                         "{:?} が、保存したときの状態に戻りました", c
                     );
                 }

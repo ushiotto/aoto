@@ -8,7 +8,7 @@ import { contentsOf, omittedText, placeOf, presetRows, titleOf, type Place } fro
 const entry = (change: Partial<PresetEntry> = {}): PresetEntry => ({
   name: "Warm",
   state: "ready",
-  chain: false,
+  kind: "device",
   devices: ["filter"],
   ...change,
 });
@@ -79,14 +79,16 @@ test("the search looks at the name that is shown, in any case and in any form of
 
 test("the words of a row and of the place", () => {
   expect(presetRows([entry({ name: "factory:Deep  Kick" })], "", CHAIN)[0]?.label).toBe("Deep:空白×2:Kick");
-  expect(contentsOf(entry({ chain: true, devices: ["instrument", "eq"], sound: "sound-1.wav" }))).toBe(
+  expect(contentsOf(entry({ kind: "chain", devices: ["instrument", "eq"], sound: "sound-1.wav" }))).toBe(
     "チェーン · Source, EQ · sound-1.wav",
   );
   expect(contentsOf(entry())).toBe("デバイス · Filter");
-  expect(contentsOf(entry({ chain: true, devices: ["drive", "eq"], racks: 2 }))).toBe(
+  expect(contentsOf(entry({ kind: "chain", devices: ["drive", "eq"], racks: 2 }))).toBe(
     "チェーン · ラック 2 · Drive, EQ",
   );
-  expect(contentsOf(entry({ chain: true, devices: [] }))).toBe("チェーン · デバイスなし");
+  expect(contentsOf(entry({ kind: "chain", devices: [] }))).toBe("チェーン · デバイスなし");
+  // ラックのプリセットは、いつもラック 1 つなので、数は言わない。
+  expect(contentsOf(entry({ kind: "rack", devices: ["drive", "eq"], racks: 1 }))).toBe("ラック · Drive, EQ");
   expect(contentsOf(entry({ devices: [] }))).toBe("");
   const host = track();
   const device = present(host.devices[3]);

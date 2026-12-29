@@ -346,6 +346,11 @@ impl Recovery {
         }
     }
 
+    /// いまの文書の記録を始めておらず、守りが弱まってもいないか。
+    pub(crate) const fn is_idle(&self) -> bool {
+        self.journal.is_none() && self.fault.is_none()
+    }
+
     /// 足した行を、ディスクに届くまで書き出す。
     pub(crate) fn flush(&mut self) {
         if let Some(journal) = &mut self.journal {

@@ -1,0 +1,57 @@
+import { expect, test } from "vitest";
+import type { ExportReport } from "../types";
+import { exportNews, formatLength } from "./exportReport";
+
+const report = (change: Partial<ExportReport> = {}): ExportReport => ({
+  frames: 48000,
+  seconds: 64.46,
+  peak_db: -3.21,
+  rms_db: -20,
+  samples_over_0db: 0,
+  ...change,
+});
+
+test("the end of an export names the file, its length and its peak", () => {
+  expect(exportNews({ out: "/music/song.wav", format: "f32", report: report() })).toEqual({
+    text: "song.wav を書き出しました · 1:04.5 · ピーク -3.2 dB",
+    warnings: [],
+  });
+  expect(exportNews({ out: "/a.wav", format: "f32", report: report({ peak_db: null }) }).text).toContain("無音");
+});
+
+test("values above 0 dB are kept by f32 and clipped by the others, and the words say which", () => {
+  const loud = report({ samples_over_0db: 12 });
+  const [kept] = exportNews({ out: "/a.wav", format: "f32", report: loud }).warnings;
+  expect(kept).toContain("12 個");
+  expect(kept).toContain("そのまま入っています");
+  for (const format of ["i24", "i16"] as const) {
+    const [clipped] = exportNews({ out: "/a.wav", format, report: loud }).warnings;
+    expect(clipped).toContain(format);
+    expect(clipped).toContain("割れています");
+  }
+});
+
+test("a cut end and sounds that were not ready are warned of", () => {
+  const sample = { asset: 1, bytes: 1, broken_samples: 0 };
+  const samples: ExportReport["samples"] = [
+    { ...sample, state: "ready" },
+    { ...sample, asset: 2, state: "missing" },
+  ];
+  const { warnings } = exportNews({ out: "/a.wav", format: "i24", report: report({ cut_off_db: -16.08, samples }) });
+  expect(warnings).toEqual(["終わりで音が切れています (-16.1 dB)", "使えない音が 1 個 (無音で書き出しました)"]);
+});
+
+test("an export that failed on the way says why", () => {
+  expect(exportNews({ out: "/music/a.wav", why: "the disk is full" })).toEqual({
+    text: "a.wav を書き出せませんでした",
+    warnings: ["the disk is full"],
+  });
+});
+
+test.each([
+  [0, "0:00.0"],
+  [59.96, "1:00.0"],
+  [600.04, "10:00.0"],
+])("%d seconds are written as %s", (seconds, text) => {
+  expect(formatLength(seconds)).toBe(text);
+});

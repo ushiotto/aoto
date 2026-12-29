@@ -183,7 +183,7 @@ pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
 pub use plays::{Play, Pulse, Vigil};
 pub use presets::Misfit;
-use presets::{Act, Spot};
+use presets::{Act, Part, Spot};
 pub use reads::{Read, ReadDone, Reader};
 use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
@@ -362,6 +362,8 @@ pub enum Error {
     TooLateToCancel { job: JobId },
     #[error("the preset {name:?} does not fit there: {why}. Nothing was changed")]
     PresetMisfit { name: String, why: Misfit },
+    #[error("a preset holds one device or one rack: give --device or --rack, not both")]
+    OnePart,
     /// 終わった仕事が通らなかった理由 (尋ねるたびに、同じものを返す)。
     #[error(transparent)]
     Job(Arc<Error>),
@@ -2243,6 +2245,10 @@ impl App {
     fn journal(&mut self, entries: &[Entry]) {
         if let Some(recovery) = self.recovery.as_mut().ok().filter(|_| !entries.is_empty()) {
             let document = &self.document;
+            // 保存したままの文書に、何も変えない編集が通った。取り戻すものがないので、記録を始めない。
+            if recovery.is_idle() && !document.dirty() {
+                return;
+            }
             recovery.note(
                 document.id(),
                 &document.origin(),
@@ -2813,13 +2819,20 @@ impl App {
                 name,
                 track,
                 device,
+                rack,
                 overwrite,
                 expected,
             } => {
                 self.may_begin(*expected)?;
+                let part = match (*device, *rack) {
+                    (None, None) => Part::Chain,
+                    (Some(device), None) => Part::Device(device),
+                    (None, Some(rack)) => Part::Rack(rack),
+                    (Some(_), Some(_)) => return Err(Error::OnePart),
+                };
                 let act = |app: &Self| {
                     let project = app.document.session().project();
-                    let (preset, left_out) = presets::snapshot(project, *track, *device)?;
+                    let (preset, left_out) = presets::snapshot(project, *track, part)?;
                     Ok(Act::Save {
                         name: PresetName::new(name)?,
                         overwrite: overwrite.as_ref().map(|seen| seen.0.as_str().into()),
@@ -2835,12 +2848,19 @@ impl App {
                 track,
                 position,
                 replaces,
+                replaces_rack,
                 chain,
                 expected,
             } => {
                 self.may_begin(*expected)?;
                 let project = self.document.session().project();
-                let spot = Spot::find(project, *track, *position, *replaces, *chain)?;
+                let spot = Spot::find(
+                    project,
+                    *track,
+                    *position,
+                    (*replaces, *replaces_rack),
+                    *chain,
+                )?;
                 begun = self.load_preset(request, name, spot)?;
             }
             Request::PresetRename {

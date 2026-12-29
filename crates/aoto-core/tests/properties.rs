@@ -66,7 +66,8 @@ proptest! {
         let mut s = Session::demo();
         let mut history = vec![s.project().clone()];
         for c in &cmds {
-            if s.dispatch(c).is_ok() {
+            // 何も変えないものは、段にならない。
+            if s.dispatch(c).is_ok() && history.last() != Some(s.project()) {
                 history.push(s.project().clone());
             }
         }

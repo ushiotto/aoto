@@ -314,20 +314,19 @@ fn a_batch_keeps_one_table_and_none_if_it_ends_where_it_began() {
         own.count()
     };
 
-    // 往復 500 回: 並びは戻り、表は残らない。
+    // 往復 500 回: 並びは戻り、段も残らない。
     let mut session = named();
     let before = json(&session);
     let there_and_back = vec![shift(2, 3); 1000];
-    let size = session.history_bytes();
+    let (size, depth) = (session.history_bytes(), session.undo_depth());
     session
         .transact(&there_and_back, None, None)
         .expect("batch");
     assert_eq!(json(&session), before);
-    assert_eq!(tables(&session), 0);
-    let grown = session.history_bytes() - size;
-    assert!(grown < 100, "{grown}");
-    session.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(json(&session), before);
+    assert_eq!(
+        (session.history_bytes(), session.undo_depth()),
+        (size, depth)
+    );
 
     // 1 回多ければ、表は 1 つ。
     let mut session = named();
@@ -337,7 +336,7 @@ fn a_batch_keeps_one_table_and_none_if_it_ends_where_it_began() {
     assert_eq!(tables(&session), 1);
     assert_racks_fit(session.project());
     let one = session.history_bytes() - size;
-    assert!(one - grown < 8 * 1024, "{one} - {grown}");
+    assert!(one < 8 * 1024, "{one}");
     let after = json(&session);
     session.dispatch(&Command::Undo).expect("undo");
     assert_eq!(json(&session), before);

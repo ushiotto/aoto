@@ -632,15 +632,19 @@ fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours()
     assert_eq!(names(&redo_states(&session)), ["C"]);
     assert_eq!(aoto_file::validation::validate(&session), Ok(()));
 
-    // いまの版のファイルは、同じ中身が隣り合っていても、そのまま (何も変えない編集も履歴に残る)。
-    let mut session = Session::demo();
-    for _ in 0..2 {
-        session
-            .dispatch(&Command::TempoSet { bpm: 174.0 })
-            .expect("tempo");
-    }
-    let text = encode(&session).expect("encode");
+    // いまの版のファイルは、同じ中身が隣り合っていても、そのまま (前の aoto は、何も変えない編集も履歴に残していた)。
     let value = |text: &str| serde_json::from_str::<Value>(text).expect("json");
+    let mut session = Session::demo();
+    let start = session.project().tempo;
+    for bpm in [start + 1.0, start] {
+        let tempo = Command::TempoSet { bpm };
+        session.dispatch(&tempo).expect("tempo");
+    }
+    let mut written = value(&encode(&session).expect("encode"));
+    let steps = &mut written["payload"]["history"]["undo"];
+    steps[0]["changes"][0]["after"] = json!(start);
+    steps[1]["changes"][0]["before"] = json!(start);
+    let text = written.to_string();
     assert_eq!(value(&migrate(&text).expect("migrate")), value(&text));
     assert_eq!(decode(&text).expect("decode").undo_depth(), 2);
     // いまの版のファイルに `playing` があれば、知らない項目として断る (消すのは、版 2 までのファイルだけ)。

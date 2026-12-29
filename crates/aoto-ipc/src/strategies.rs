@@ -444,32 +444,54 @@ pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     let name = || prop::sample::select(PRESETS.to_vec()).prop_map(str::to_owned);
     let track = || (0_usize..9).prop_map(aoto_core::HostRef::from);
     let device = || prop::option::of((0_usize..6).prop_map(aoto_core::DeviceRef::from));
+    let rack = || prop::option::of((0_usize..5).prop_map(aoto_core::RackRef::from));
     let folder = prop::option::of(prop::sample::select(paths));
     // 前提も、どの腕もヒープに置く ([`any_request`] と同じわけ)。
     let expected = expected().boxed();
     let seen = || "[0-9a-f]{32}".prop_map(crate::PresetSeen);
     let overwrite = prop::option::of(seen());
-    let save = (name(), track(), device(), overwrite, expected.clone()).prop_map(
-        |(name, track, device, overwrite, expected)| Request::PresetSave {
-            name,
-            track,
-            device,
-            overwrite,
-            expected,
-        },
-    );
+    let save = (
+        name(),
+        track(),
+        device(),
+        rack(),
+        overwrite,
+        expected.clone(),
+    )
+        .prop_map(
+            |(name, track, device, rack, overwrite, expected)| Request::PresetSave {
+                name,
+                track,
+                device,
+                rack,
+                overwrite,
+                expected,
+            },
+        );
     let position = prop::option::of(0_usize..6);
     let chain = prop::option::of(aoto_core::strategies::chain_place());
-    let load = (name(), track(), position, device(), chain, expected.clone()).prop_map(
-        |(name, track, position, replaces, chain, expected)| Request::PresetLoad {
-            name,
-            track,
-            position,
-            replaces,
-            expected,
-            chain,
-        },
-    );
+    let load = (
+        name(),
+        track(),
+        position,
+        device(),
+        rack(),
+        chain,
+        expected.clone(),
+    )
+        .prop_map(
+            |(name, track, position, replaces, replaces_rack, chain, expected)| {
+                Request::PresetLoad {
+                    name,
+                    track,
+                    position,
+                    replaces,
+                    replaces_rack,
+                    expected,
+                    chain,
+                }
+            },
+        );
     let rename =
         (name(), seen(), name(), expected.clone()).prop_map(|(from, seen, to, expected)| {
             Request::PresetRename {

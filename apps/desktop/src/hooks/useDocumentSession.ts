@@ -113,7 +113,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  useViewSync(state.job ?? state.scan, {
+  useViewSync(state.job ?? state.scan ?? state.exporting, {
     load: start(read),
     onExternal: ({ request, ...change }) => {
       const seen = arrived(change.view);
@@ -126,8 +126,8 @@ export function useDocumentSession(): DocumentSession {
     onProtection: (change) => {
       emit({ kind: "protection", change });
     },
-    onJob: ({ job, scan }) => {
-      emit({ kind: "job", job: job ?? null, scan: scan ?? null });
+    onJob: ({ job, scan, export: exporting }) => {
+      emit({ kind: "job", job: job ?? null, scan: scan ?? null, exporting: exporting ?? null });
     },
     onRecording: (change) => {
       emit({ kind: "recording", change });
