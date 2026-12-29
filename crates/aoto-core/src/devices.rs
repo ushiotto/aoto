@@ -301,21 +301,31 @@ macro_rules! settings {
 
         impl $name {
             /// `[]` に書いたもの (この型の外にある項目) が先に並ぶ。
-            const PARAMS: &'static [ParamId] = &[
+            pub(crate) const PARAMS: &'static [ParamId] = &[
                 $($(ParamId::$before,)*)?
                 $(ParamId::$param,)*
             ];
             /// 項目がそろっているだけの値。[`DeviceSettings::default_of`] が、表の既定値を書き込む。
             const BLANK: Self = Self { $($field: settings!(@blank $variant),)* };
 
-            fn get(&self, param: ParamId) -> Option<ParamValue> {
+            /// どの値も、表の既定値。
+            #[must_use]
+            pub fn initial() -> Self {
+                let mut own = Self::BLANK;
+                for param in Self::PARAMS {
+                    own.write(*param, param.descriptor().default);
+                }
+                own
+            }
+
+            pub(crate) fn get(&self, param: ParamId) -> Option<ParamValue> {
                 match param {
                     $(ParamId::$param => Some(ParamValue::$variant(self.$field)),)*
                     _ => None,
                 }
             }
 
-            fn write(&mut self, param: ParamId, value: ParamValue) -> bool {
+            pub(crate) fn write(&mut self, param: ParamId, value: ParamValue) -> bool {
                 match (param, value) {
                     $((ParamId::$param, ParamValue::$variant(value)) => self.$field = value,)*
                     _ => return false,
@@ -354,6 +364,14 @@ settings! {
     SmpSustain smp_sustain: f32 Number,
     SmpReleaseMs smp_release_ms: f32 Number,
     SmpGainDb smp_gain_db: f32 Number,
+}
+
+settings! {
+    /// ドラムのパッド ([`crate::Pad`]) だけが持つ設定値。サンプラーと同じものは [`SamplerSettings`]。
+    PadSettings;
+    PadPan pad_pan: f32 Number,
+    PadMute pad_mute: BandSwitch BandSwitch,
+    PadChoke pad_choke: f32 Number,
 }
 
 settings! {
@@ -798,7 +816,7 @@ pub enum ChainError {
     /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(
         "a track always has exactly one instrument: it cannot be inserted, removed, moved or bypassed \
-         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler>)"
+         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums>)"
     )]
     InstrumentIsFixed,
     #[error(

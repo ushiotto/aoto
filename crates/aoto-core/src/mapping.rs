@@ -26,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::command::{Command, CommandError};
 use crate::history::Change;
 use crate::ids::{
-    DeviceId, DeviceRef, Host, InvalidSelector, MacroId, MacroRef, MappingId, SceneId, SceneRef,
-    TrackId, TrackRef,
+    driven_device, DeviceId, DeviceRef, Host, InvalidSelector, MacroId, MacroRef, MappingId,
+    SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::midi::MidiMessage;
 use crate::mixer::MixParam;
@@ -923,7 +923,7 @@ impl FromStr for MapTargetRef {
         Ok(match words.as_slice() {
             ["device_param", track, device, name] => Self::DeviceParam {
                 track: track.parse()?,
-                device: device.parse()?,
+                device: driven_device(device)?,
                 param: param(name)?,
             },
             ["track_mix", track, name] => Self::TrackMix {

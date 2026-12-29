@@ -2080,6 +2080,232 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "instrument",
+        "value": "drums"
+      }
+    },
+    "line": "aoto --live device-set-param 1 1 instrument drums"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": 1,
+        "note": 36
+      }
+    },
+    "line": "aoto --live pad-add 1 36"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": {
+          "id": 7
+        },
+        "note": 38,
+        "asset": {
+          "id": 40
+        },
+        "low": 1,
+        "high": 80,
+        "name": "-soft kick"
+      }
+    },
+    "line": "aoto --live pad-add --low=1 --high=80 --name='-soft kick' id:7 38 id:40"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": 1,
+        "note": 0,
+        "asset": 2,
+        "name": ""
+      }
+    },
+    "line": "aoto --live pad-add --name='' 1 0 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_remove",
+        "track": 1,
+        "pad": 3
+      }
+    },
+    "line": "aoto --live pad-remove 1 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_remove",
+        "track": {
+          "id": 7
+        },
+        "pad": {
+          "id": 41
+        }
+      }
+    },
+    "line": "aoto --live pad-remove id:7 id:41"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pads_clear",
+        "track": {
+          "id": 7
+        }
+      }
+    },
+    "line": "aoto --live pads-clear id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_rename",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "name": "-12 dB snare"
+      }
+    },
+    "line": "aoto --live pad-rename 1 id:41 -- '-12 dB snare'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_keys",
+        "track": 1,
+        "pad": 2,
+        "note": 127
+      }
+    },
+    "line": "aoto --live pad-set-keys 1 2 127"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_keys",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "note": 40,
+        "low": 81,
+        "high": 127
+      }
+    },
+    "line": "aoto --live pad-set-keys --low=81 --high=127 1 id:41 40"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_sample",
+        "track": 1,
+        "pad": 2,
+        "asset": 1
+      }
+    },
+    "line": "aoto --live pad-set-sample 1 2 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_sample",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "asset": null
+      }
+    },
+    "line": "aoto --live pad-set-sample 1 id:41"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 3
+        },
+        "param": "pad_pan",
+        "value": -0.5
+      }
+    },
+    "line": "aoto --live device-set-param 1 pad:3 pad_pan -- -0.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "pad": {
+            "id": 41
+          }
+        },
+        "param": "pad_choke",
+        "value": 1
+      }
+    },
+    "line": "aoto --live device-set-param id:7 pad:id:41 pad_choke 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 1
+        },
+        "param": "pad_mute",
+        "value": "enabled"
+      }
+    },
+    "line": "aoto --live device-set-param 1 pad:1 pad_mute enabled"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 1
+        },
+        "param": "smp_start",
+        "value": 0.25
+      }
+    },
+    "line": "aoto --live device-set-param 1 pad:1 smp_start 0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "mapping_add",
         "source": {
           "input": null,
@@ -5415,6 +5641,264 @@
       "expected_revision": 12
     },
     "line": "aoto --live asset-remove 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": 1,
+        "param": "instrument",
+        "value": "drums"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 1 instrument drums --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": 1,
+        "note": 36
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-add 1 36 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": {
+          "id": 7
+        },
+        "note": 38,
+        "asset": {
+          "id": 40
+        },
+        "low": 1,
+        "high": 80,
+        "name": "-soft kick"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-add --low=1 --high=80 --name='-soft kick' id:7 38 id:40 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_add",
+        "track": 1,
+        "note": 0,
+        "asset": 2,
+        "name": ""
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-add --name='' 1 0 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_remove",
+        "track": 1,
+        "pad": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-remove 1 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_remove",
+        "track": {
+          "id": 7
+        },
+        "pad": {
+          "id": 41
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-remove id:7 id:41 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pads_clear",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pads-clear id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_rename",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "name": "-12 dB snare"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-rename 1 id:41 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-12 dB snare'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_keys",
+        "track": 1,
+        "pad": 2,
+        "note": 127
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-keys 1 2 127 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_keys",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "note": 40,
+        "low": 81,
+        "high": 127
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-keys --low=81 --high=127 1 id:41 40 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_sample",
+        "track": 1,
+        "pad": 2,
+        "asset": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-sample 1 2 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_sample",
+        "track": 1,
+        "pad": {
+          "id": 41
+        },
+        "asset": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-sample 1 id:41 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 3
+        },
+        "param": "pad_pan",
+        "value": -0.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 pad:3 pad_pan --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -0.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": {
+          "id": 7
+        },
+        "device": {
+          "pad": {
+            "id": 41
+          }
+        },
+        "param": "pad_choke",
+        "value": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param id:7 pad:id:41 pad_choke 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 1
+        },
+        "param": "pad_mute",
+        "value": "enabled"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 pad:1 pad_mute enabled --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "device_set_param",
+        "track": 1,
+        "device": {
+          "pad": 1
+        },
+        "param": "smp_start",
+        "value": 0.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live device-set-param 1 pad:1 smp_start 0.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

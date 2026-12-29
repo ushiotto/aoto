@@ -29,7 +29,7 @@ fn json_of(session: &Session) -> Value {
 }
 
 fn sample() -> Value {
-    serde_json::from_str(&fixture("v34-moving.aoto")).expect("json")
+    serde_json::from_str(&fixture("v35-moving.aoto")).expect("json")
 }
 
 /// 履歴のない、`file` の写し。
@@ -41,32 +41,32 @@ fn without_history(file: &Value) -> Value {
     bare
 }
 
-/// 版 33 のどの見本も、番号のほかは変わらずに開く: マスターの線のない文書に、新しい項目は現れない。
+/// 版 34 のどの見本も、番号のほかは変わらずに開く: マスターの線のない文書に、新しい項目は現れない。
 #[test]
-fn files_of_version_33_only_change_their_number() {
+fn files_of_version_34_only_change_their_number() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
     for entry in std::fs::read_dir(dir).expect("fixtures") {
         let name = entry.expect("entry").file_name();
         let name = name.to_str().expect("a name").to_owned();
-        if !name.starts_with("v33-") {
+        if !name.starts_with("v34-") {
             continue;
         }
         let old = fixture(&name);
         let saved = encode(&decode(&old).expect("an old file")).expect("save");
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
-        let old = old.replacen("\"version\":33", &now, 1);
+        let old = old.replacen("\"version\":34", &now, 1);
         assert_eq!(saved.trim_end(), old.trim_end(), "{name}");
         seen += 1;
     }
     assert!(seen > 20, "{seen}");
 }
 
-/// マスターの線が、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 33 とは名乗れない。トラックの線だけなら、名乗れる。
+/// マスターの線が、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 34 とは名乗れない。トラックの線だけなら、名乗れる。
 #[test]
-fn a_line_on_the_master_needs_version_34() {
+fn a_line_on_the_master_needs_version_35() {
     let refused = |mut file: Value, at: &str| {
-        file["version"] = json!(33);
+        file["version"] = json!(34);
         let error = opens(&file).expect_err("refused");
         assert!(error.contains(at), "{error}");
     };
@@ -95,7 +95,7 @@ fn a_line_on_the_master_needs_version_34() {
     refused(file.clone(), "/history/undo/");
     let mut bare = without_history(&file);
     assert!(bare.pointer("/payload/project/tracks/0/lines").is_some());
-    bare["version"] = json!(33);
+    bare["version"] = json!(34);
     opens(&bare).expect("lines of tracks alone");
 }
 

@@ -19,8 +19,8 @@ use crate::history::{line_change, Change};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef,
     IdAllocator, LfoId, LfoRef, LineHome, LineHomeRef, MacroId, MacroRef, MappingId, MappingRef,
-    NoteId, NoteRef, RackChainId, RackChainRef, RackId, RackRef, Raw, Ref, SceneId, SceneRef,
-    TrackId, TrackRef,
+    NoteId, NoteRef, ParamHome, RackChainId, RackChainRef, RackId, RackRef, Raw, Ref, SceneId,
+    SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
@@ -28,6 +28,7 @@ use crate::macros::{self, Macro};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
+use crate::pads::{check_pads, NewPad, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::placements::Shift;
 use crate::racks::{self, check_outside, check_racks, Rack, RackChain, RackError, Room};
@@ -62,6 +63,8 @@ pub enum Instrument {
     Hat,
     /// サンプラー。トラックに選んだ音声ファイル (track-set-sample) を、ノートの高さに合わせた速さで鳴らす
     Sampler,
+    /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる。まだ音は出ない
+    Drums,
 }
 
 /// サンプラーの鳴らし方。
@@ -181,7 +184,7 @@ impl SatShape {
 }
 
 impl Instrument {
-    pub const ALL: [Self; 4] = [Self::Saw, Self::Kick, Self::Hat, Self::Sampler];
+    pub const ALL: [Self; 5] = [Self::Saw, Self::Kick, Self::Hat, Self::Sampler, Self::Drums];
 
     /// JSON と CLI での名前。
     #[must_use]
@@ -191,6 +194,7 @@ impl Instrument {
             Self::Kick => "kick",
             Self::Hat => "hat",
             Self::Sampler => "sampler",
+            Self::Drums => "drums",
         }
     }
 }
@@ -422,6 +426,10 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
     pub racks: Vec<Rack>,
+    /// ドラムのパッド ([`Pad`])。ノートの順、同じノートなら弱いほうから。別の音源を選んでいるあいだも、覚えている。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pad>>", optional))]
+    pub pads: Vec<Pad>,
     /// チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
     pub strip: Strip,
     /// シーンと同じ長さ。空スロットは `None`。リターンとグループでは、いつも空の並び。
@@ -482,6 +490,7 @@ impl PartialEq for Track {
             sends,
             devices,
             racks,
+            pads,
             strip,
             clips,
             lfos,
@@ -494,6 +503,7 @@ impl PartialEq for Track {
             && *sends == other.sends
             && *devices == other.devices
             && *racks == other.racks
+            && *pads == other.pads
             && *strip == other.strip
             && *clips == other.clips
             && *lfos == other.lfos
@@ -547,6 +557,7 @@ impl Track {
             lines: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             racks: Vec::new(),
+            pads: Vec::new(),
             strip: Strip::default(),
             clips: vec![None; scenes],
         }
@@ -566,6 +577,7 @@ impl Track {
             lines: Vec::new(),
             devices: Vec::new(),
             racks: Vec::new(),
+            pads: Vec::new(),
             strip: Strip::default(),
             clips: Vec::new(),
         };
@@ -821,6 +833,9 @@ impl Project {
         }
         for (track, found) in (1..).zip(&self.tracks) {
             visit(found.id.raw(), Location::Track(track))?;
+            for (pad, own) in (1..).zip(&found.pads) {
+                visit(own.id.raw(), Location::Pad { track, pad })?;
+            }
         }
         for (track, chain) in self.chains() {
             for (device, found) in (1..).zip(chain) {
@@ -932,7 +947,7 @@ impl Project {
             Err(InvalidProject {
                 location,
                 problem: format!(
-                    "id {raw} is used more than once, but every track, device, rack, scene, clip, note, asset and mapping needs its own id"
+                    "id {raw} is used more than once, but every track, device, rack, pad, scene, clip, note, asset and mapping needs its own id"
                 ),
             })
         })
@@ -952,6 +967,10 @@ impl Project {
                 device,
             },
             problem,
+        })?;
+        check_pads(plays, &track.pads).map_err(|error| InvalidProject {
+            location: here,
+            problem: error.to_string(),
         })?;
         track.strip.check().map_err(|error| InvalidProject {
             location: here,
@@ -1103,7 +1122,10 @@ impl Project {
     }
 
     /// `track` の音源のデバイスと、トラックの ID。
-    fn instrument_of(&self, track: TrackRef) -> Result<(TrackId, &Device), CommandError> {
+    pub(crate) fn instrument_of(
+        &self,
+        track: TrackRef,
+    ) -> Result<(TrackId, &Device), CommandError> {
         let found = self.instrument_track(track)?;
         let device = found.source().ok_or(CommandError::NoSuchDevice {
             track: track.into(),
@@ -2165,7 +2187,10 @@ impl Project {
                 device,
                 param,
                 value,
-            } => self.turn_param(*track, *device, *param, *value),
+            } => match device {
+                ParamHome::Device(device) => self.turn_param(*track, *device, *param, *value),
+                ParamHome::Pad { pad } => self.turn_pad(*track, *pad, *param, *value),
+            },
             Command::DeviceSetKey {
                 track,
                 device,
@@ -2211,6 +2236,44 @@ impl Project {
                     before: device.settings.sample(),
                     after: None,
                 }])
+            }
+            Command::PadAdd {
+                track,
+                note,
+                asset,
+                low,
+                high,
+                name,
+            } => {
+                let new = NewPad {
+                    note: *note,
+                    asset: *asset,
+                    low: *low,
+                    high: *high,
+                    name: name.as_deref(),
+                };
+                self.pad_added(*track, new, ids)
+            }
+            Command::PadRemove { track, pad } => self.pad_removed(*track, *pad),
+            Command::PadsClear { track } => self.pads_cleared(*track),
+            Command::PadRename { track, pad, name } => {
+                self.pad_edited(*track, *pad, |own| own.name.clone_from(name))
+            }
+            Command::PadSetKeys {
+                track,
+                pad,
+                note,
+                low,
+                high,
+            } => self.pad_edited(*track, *pad, |own| {
+                own.note = *note;
+                own.low = low.unwrap_or(own.low);
+                own.high = high.unwrap_or(own.high);
+            }),
+            Command::PadSetSample { track, pad, asset } => {
+                let asset = asset.map(|asset| self.asset(asset)).transpose()?;
+                let sample = asset.map(|asset| asset.id);
+                self.pad_edited(*track, *pad, |own| own.sample = sample)
             }
             Command::TrackSetMix {
                 track,
@@ -3127,6 +3190,11 @@ pub enum Location {
         track: Host<usize>,
         device: usize,
     },
+    /// ドラムのパッド (ノートの順の番号)。
+    Pad {
+        track: usize,
+        pad: usize,
+    },
     Slot {
         track: usize,
         scene: usize,
@@ -3209,6 +3277,7 @@ impl std::fmt::Display for Location {
                 track: Host::Track(track),
                 device,
             } => write!(f, "track {track} / device {device}"),
+            Self::Pad { track, pad } => write!(f, "track {track} / pad {pad}"),
             Self::Slot { track, scene } => write!(f, "track {track} / scene {scene}"),
             Self::Note { track, scene, note } => {
                 write!(f, "track {track} / scene {scene} / note {note}")

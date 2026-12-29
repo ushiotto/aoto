@@ -72,7 +72,7 @@ fn turn(track: usize, to: &str, value: f32) -> Command {
     match target(to) {
         EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
             track: Host::Track(track),
-            device,
+            device: device.into(),
             param,
             value: ParamValue::Number(value.abs() * 100.0 + 50.0),
         },
@@ -444,7 +444,7 @@ fn a_track_that_is_added_or_a_device_that_moves_changes_nothing() {
         &mut s,
         &Command::DeviceSetParam {
             track: Host::Track(1.into()),
-            device: aoto_core::Ref::Id { id: device },
+            device: device.into(),
             param: ParamId::CutoffHz,
             value: ParamValue::Number(900.0),
         },
@@ -1030,7 +1030,7 @@ fn a_move_is_accepted_exactly_when_its_command_is() {
             for param in own.kind().params() {
                 knobs.push(Box::new(move |value| Command::DeviceSetParam {
                     track,
-                    device,
+                    device: device.into(),
                     param: *param,
                     value: value.into(),
                 }));

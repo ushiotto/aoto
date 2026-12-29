@@ -293,7 +293,7 @@ fn refusals_say_why_and_the_knob_still_moves() {
         .find(|own| *own != now && range.check(*own).is_ok());
     rig.run(Command::DeviceSetParam {
         track: aoto_core::Host::Track(2.into()),
-        device: Ref::Id { id: synth.id },
+        device: synth.id.into(),
         param,
         value: other.expect("another value"),
     });

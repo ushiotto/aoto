@@ -90,6 +90,16 @@ impl InvalidSelector {
     }
 }
 
+/// 動かす先 (線・LFO・MIDI の割り当て) のデバイスを読む。パッドは、まだ動かす先にならない: デバイスの書き方の間違いではないので、そう言う。
+pub(crate) fn driven_device(text: &str) -> Result<DeviceRef, InvalidSelector> {
+    if text.starts_with("pad:") {
+        return Err(InvalidSelector(format!(
+            "{text} cannot be driven by an envelope, an LFO, a macro or a MIDI control: a pad is set with device-set-param"
+        )));
+    }
+    text.parse()
+}
+
 /// `digits` (`whole` から `id:` などを除いた残り) を数として読む。`forms` は、その場所に書ける形の説明。
 fn parse_number<T: FromStr>(digits: &str, whole: &str, forms: &str) -> Result<T, InvalidSelector> {
     digits
@@ -205,6 +215,11 @@ entity_id!(
     MacroId,
     "macro"
 );
+entity_id!(
+    /// ドラムのパッド ([`crate::Pad`]) の ID。ノートを替えて並びが変わっても、変わらない。
+    PadId,
+    "pad"
+);
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。
@@ -278,6 +293,78 @@ pub type RackRef = Ref<RackId>;
 pub type RackChainRef = Ref<RackChainId>;
 /// ノートの指し方 (クリップの中で)。
 pub type NoteRef = Ref<NoteId>;
+/// ドラムのパッドの指し方 (トラックの中で。番号は、ノートの順、同じノートなら弱いほうから)。
+pub type PadRef = Ref<PadId>;
+
+/// パラメータの持ち主の指し方 (チェーンの持ち主の中で): デバイスか、ドラムのパッド。
+///
+/// パッドは、デバイスの項目ではなく別の腕: デバイスのつもりで読むところが、パッドの頼みを、音源の同じ名前の値に当てられない。
+///
+/// JSON では `3`、`{"id": 4}`、パッドは `{"pad": 3}` か `{"pad": {"id": 41}}`。CLI では `3`、`id:4`、`pad:3`、`pad:id:41`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "a 1-based device number, {\"id\": <n>} for a device id, or {\"pad\": <pad>} for a pad of the drums"
+)]
+pub enum ParamHome {
+    Device(DeviceRef),
+    Pad { pad: PadRef },
+}
+
+impl From<usize> for ParamHome {
+    fn from(position: usize) -> Self {
+        Self::Device(position.into())
+    }
+}
+
+impl From<DeviceRef> for ParamHome {
+    fn from(device: DeviceRef) -> Self {
+        Self::Device(device)
+    }
+}
+
+impl From<DeviceId> for ParamHome {
+    fn from(id: DeviceId) -> Self {
+        Self::Device(id.into())
+    }
+}
+
+impl From<PadRef> for ParamHome {
+    fn from(pad: PadRef) -> Self {
+        Self::Pad { pad }
+    }
+}
+
+impl From<PadId> for ParamHome {
+    fn from(id: PadId) -> Self {
+        Self::Pad { pad: id.into() }
+    }
+}
+
+impl fmt::Display for ParamHome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(device) => write!(f, "{device}"),
+            Self::Pad { pad } => write!(f, "pad:{pad}"),
+        }
+    }
+}
+
+impl FromStr for ParamHome {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let forms =
+            "a device as a 1-based number or id:<n>, or a pad as pad:<number> or pad:id:<n>";
+        let wrong = |_| InvalidSelector::expected(forms, text);
+        match text.strip_prefix("pad:") {
+            Some(pad) => pad.parse().map(|pad| Self::Pad { pad }).map_err(wrong),
+            None => text.parse().map(Self::Device).map_err(wrong),
+        }
+    }
+}
 
 /// クリップの指し方 (トラックの中で)。シーン (番号か ID) で「その行のスロット」を指すか、クリップの ID で直接指す。
 ///

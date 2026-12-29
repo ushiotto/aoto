@@ -52,7 +52,9 @@ function screenCommand(command: Extract<Request, { op: "dispatch" }>["command"])
   }
   if (command.type !== "device_set_param" && command.type !== "device_set_bypass") return [];
   const { track: on, device } = command;
-  return typeof on === "number" || typeof device === "number" ? [] : [{ ...command, track: on, device }];
+  return typeof on === "number" || typeof device === "number" || "pad" in device
+    ? []
+    : [{ ...command, track: on, device }];
 }
 
 function change(song: Project, command: SentCommand): Project {

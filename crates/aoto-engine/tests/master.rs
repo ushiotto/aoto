@@ -322,7 +322,7 @@ fn fitted(session: &Session, command: &Command) -> Option<Command> {
     let mut command = command.clone();
     if let Command::DeviceSetParam { device, .. } = &mut command {
         if *device == usize::MAX.into() {
-            *device = last;
+            *device = last.into();
         }
     }
     harmless.then_some(command)

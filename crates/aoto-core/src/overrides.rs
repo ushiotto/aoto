@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
 use crate::envelope::{line_to, Automated, EnvelopeTarget, EnvelopeTargetRef};
-use crate::ids::{ClipId, Host, HostRef, TrackId};
+use crate::ids::{ClipId, Host, HostRef, ParamHome, TrackId};
 use crate::launch::ClipOrigin;
 use crate::macros::MacroTarget;
 use crate::mixer::MixParam;
@@ -193,7 +193,7 @@ fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
     let (track, target) = match *command {
         Command::DeviceSetParam {
             track,
-            device,
+            device: ParamHome::Device(device),
             param,
             ..
         } => (track, EnvelopeTarget::DeviceParam { device, param }),

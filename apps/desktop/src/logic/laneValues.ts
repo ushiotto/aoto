@@ -1,7 +1,6 @@
 // 線で動かせる値: 持ち主 (トラックかマスター) に何があり、いま、いくつか。DOM に依存しない。
-import { PARAMETERS } from "../parameters";
 import type { Automation, ParamValue, Project } from "../types";
-import { KIND_NAMES, valueOf } from "./devices";
+import { KIND_NAMES, paramsOf, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { LineHost } from "./lineHost";
 import type { ScreenTarget } from "./mapTargets";
@@ -63,9 +62,9 @@ export function valuesOf(
     },
     ...track.devices.map((device, at) => ({
       label: `${at + 1} ${KIND_NAMES[device.kind]}`,
-      options: PARAMETERS.filter(({ device: kind, automation }) => kind === device.kind && takes(automation)).map(
-        ({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label),
-      ),
+      options: paramsOf(device.kind)
+        .filter(({ automation }) => takes(automation))
+        .map(({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label)),
     })),
   ];
   return groups.filter(({ options }) => options.length > 0);

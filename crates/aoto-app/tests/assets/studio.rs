@@ -200,6 +200,8 @@ pub struct Dying {
     pub days: Arc<AtomicUsize>,
     /// 失敗するのは 1 度だけで、そのあとは、また通る。
     pub heals: bool,
+    /// `heals` のとき、1 度めの失敗のあと、この回数だけ通って、もう 1 度だけ失敗する (0 なら、もう失敗しない)。
+    pub again: Arc<AtomicUsize>,
 }
 
 impl Dying {
@@ -216,7 +218,9 @@ impl Dying {
             .left
             .try_update(Ordering::SeqCst, Ordering::SeqCst, taken);
         if left.is_err() && self.heals {
-            self.left.store(usize::MAX, Ordering::SeqCst);
+            let again = self.again.swap(0, Ordering::SeqCst).checked_sub(1);
+            self.left
+                .store(again.unwrap_or(usize::MAX), Ordering::SeqCst);
         }
         left.map(drop)
             .map_err(|_| std::io::ErrorKind::StorageFull.into())

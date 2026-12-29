@@ -9,9 +9,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ChainPart, Command, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host,
-    HostRef, LineHome, MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH,
-    MAX_RETURNS, MAX_TRACKS,
+    ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
+    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -452,7 +452,7 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
     let mut engine = Engine::new(48_000);
     // ブロックは、パラメータが新しい値に着くまでの時間 (240 フレーム) より短い: 向かっている途中の切れ目も通る。
     let mut out = vec![0.0f32; 2 * 100];
-    let (track, second, fourth) = (1.into(), 2.into(), 4.into());
+    let (track, second, fourth) = (1.into(), DeviceRef::from(2), 4.into());
     let mut heard = 0;
     let mut longest = 0;
     for round in 0..40u16 {
@@ -466,13 +466,13 @@ fn editing_the_device_chain_mid_note_costs_the_callback_no_allocation_and_no_fre
             },
             Command::DeviceSetParam {
                 track,
-                device: second,
+                device: second.into(),
                 param: ParamId::Filter,
                 value: Filter::Lowpass.into(),
             },
             Command::DeviceSetParam {
                 track,
-                device: second,
+                device: second.into(),
                 param: ParamId::CutoffHz,
                 value: (300.0 + f32::from(round) * 50.0).into(),
             },
