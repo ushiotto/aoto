@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
 import { audioClip } from "../test/clipFixtures";
-import { clip } from "../test/fixtures";
+import { clip, track } from "../test/fixtures";
 import { at, CUTOFF, CUTOFF_KEY, drawn, laneFor, PAN, SEND, VOLUME } from "../test/laneFixtures";
-import { laneGroups, laneKey, laneNow, laneOf, laneTitle, pointingAt, pointsAt } from "./lane";
+import type { EnvelopePoint, Project } from "../types";
+import { laneGroups, laneKey, laneNow, laneOf, laneTitle, pointingAt, pointsAt, sameLane, songLaneOf } from "./lane";
 
 const song = drawn([{ target: CUTOFF, points: [at(0, 200), at(6, 800)] }]);
 const [own] = song.tracks;
@@ -63,4 +64,42 @@ test("a command points by ID, and a clip without envelopes has no points", () =>
   expect(pointsAt(null, laneKey(PAN))).toEqual([]);
   expect(pointsAt(clip(), laneKey(PAN))).toEqual([]);
   expect([laneTitle(clip()), laneTitle(open)]).toEqual(["Env…", "Env… (1)"]);
+});
+
+const HERE = { sight: { start: 8, end: 24 }, step: 1 };
+/** パンの線のあるトラック。点は、開いていれば `open_line` にある。 */
+function songWith(points: EnvelopePoint[], opened = true): Project {
+  const own = drawn([]);
+  const lines = points.length > 0 ? { lines: [{ at: 0, target: PAN, points: points.length }] } : {};
+  const [bass = track(), ...rest] = own.tracks;
+  const line = { track: 10, line: { target: PAN, points } };
+  return { ...own, tracks: [{ ...bass, ...lines }, ...rest], ...(opened && { open_line: line }) };
+}
+const songLane = (song: Project, target = PAN) => songLaneOf(song, song.tracks[0] ?? track(), laneKey(target), HERE);
+
+test("a lane along the song shows the points of the open line, and says when they are not here yet", () => {
+  const song = songWith([at(0, 0), at(12, 1)]);
+  expect(songLane(song)).toMatchObject({ at: { track: 10, clip: "song" }, ...HERE, onWave: false });
+  expect(songLane(song)).toHaveProperty("points", [at(0, 0), at(12, 1)]);
+  expect(songLane(songWith([at(0, 0)], false))).toBe("unread");
+  // 線の無い値は、読むものがない。開いているのが別の値の線でも、その点を出さない。
+  expect(songLane(songWith([], false))).toHaveProperty("points", []);
+  expect(songLane(song, VOLUME)).toHaveProperty("points", []);
+  expect(songLaneOf(song, song.tracks[0] ?? track(), "track_mix/none", HERE)).toBeNull();
+});
+
+test("the lane of now keeps the place it looks at, and is gone with its track or its points", () => {
+  const song = songWith([at(0, 0)]);
+  const known = { at: { track: 10, clip: "song" as const }, key: laneKey(PAN), ...HERE };
+  expect(laneNow(song, known)).toMatchObject({ ...HERE, points: [at(0, 0)] });
+  expect(laneNow(songWith([at(0, 0)], false), known)).toBeNull();
+  expect(laneNow(song, { ...known, at: { track: 99, clip: "song" } })).toBeNull();
+});
+
+test("the same value of two tracks along the song is two lanes", () => {
+  const known = { at: { track: 10, clip: "song" as const }, key: laneKey(PAN) };
+  expect(sameLane(known, { ...known })).toBe(true);
+  expect(sameLane(known, { ...known, at: { track: 11, clip: "song" } })).toBe(false);
+  expect(sameLane(known, { ...known, at: { track: 10, clip: 50 } })).toBe(false);
+  expect(sameLane(known, { ...known, key: laneKey(VOLUME) })).toBe(false);
 });

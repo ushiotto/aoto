@@ -1,7 +1,7 @@
 // テストのアプリ役が、曲の時間の線を、本物のアプリと同じ形で画面に渡すためのもの: 線は要約にし、点は、読まれた 1 つだけに付ける
 // (Rust の `aoto_ipc::Opened` と同じ決まり)。要約にした線は、もとの点を、画面のコードからは見えないところに持ち続ける。
 import { nameOf } from "../logic/driven";
-import type { LinePlace } from "../logic/openLine";
+import type { LinePlace } from "../logic/lineContent";
 import type { Outcome } from "../logic/refusal";
 import type { Envelope, LineDetail, LineSummary, View } from "../types";
 

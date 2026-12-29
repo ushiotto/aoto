@@ -45,11 +45,17 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       // 線を開く欄は、まだない (#50)。
       unreadLine: () => {},
     });
-    const { execute: ask, seen: arrived, openClip } = arrival;
+    const { execute: ask, seen: arrived, openClip, openLine } = arrival;
     const waiting = (request: Request) => {
       emit({ kind: "waiting", request });
     };
-    const outbox = createOutbox({ execute: ask, withClip: openClip.forSending, after, waiting });
+    const outbox = createOutbox({
+      execute: ask,
+      withClip: openClip.forSending,
+      withLine: openLine.forSending,
+      after,
+      waiting,
+    });
     const editor = createEditor({ outbox, after, now: Date.now, changed: setHand });
     return { execute: ask, openClip, arrived, outbox, editor };
   });

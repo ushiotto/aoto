@@ -74,12 +74,15 @@ export function valuesOf(
   return groups.filter(({ options }) => options.length > 0);
 }
 
-/** `track` のクリップのエンベロープで動かせる先のすべて。 */
-export const laneGroups = (project: Project, track: Track, clip: Clip): readonly LaneGroup[] =>
+/** `track` の、線で動かせる先のすべて。`isDrawn` は、その名前の線がもうあるか。 */
+export const groupsOf = (project: Project, track: Track, isDrawn: (key: string) => boolean): readonly LaneGroup[] =>
   valuesOf(project, track, (automation) => automation !== "never").map(({ label, options }) => ({
     label,
-    options: options.map((own) => Object.assign(own, { drawn: envelopeOf(clip, own.key) !== undefined })),
+    options: options.map((own) => Object.assign(own, { drawn: isDrawn(own.key) })),
   }));
+/** `track` のクリップのエンベロープで動かせる先のすべて。 */
+export const laneGroups = (project: Project, track: Track, clip: Clip): readonly LaneGroup[] =>
+  groupsOf(project, track, (key) => envelopeOf(clip, key) !== undefined);
 
 /** 開いているレーンと、それを替える口。どの先を見せるかは、画面だけの状態。 */
 export interface LanePick {
@@ -87,6 +90,9 @@ export interface LanePick {
   shown: string | null;
   show: (key: string | null) => void;
 }
+
+/** 曲の限り (拍。Rust の `aoto_core::MAX_SONG_BEATS`)。 */
+const MAX_SONG_BEATS = 1_000_000;
 
 /** 線のある場所: トラックと、クリップか曲。 */
 export interface LaneHome {
@@ -127,32 +133,73 @@ export function storedIn(track: Track, target: LaneTarget): ParamValue | undefin
   return device && valueOf(device, target.param);
 }
 
-/** `track` の `clip` の、`key` のレーン。先が、そのトラックにない (デバイスを消した、別のトラックを開いた) なら null。 */
-export function laneOf(project: Project, track: Track, clip: Clip, key: string | null): Lane | null {
-  for (const { label: group, options } of laneGroups(project, track, clip)) {
+/** 先のことだけで決まる、レーンの半分。 */
+export type LaneValue = Pick<Lane, "key" | "target" | "name" | "scale" | "stored">;
+/** `groups` のうち、`key` の先。`track` にない (デバイスを消した、別のトラックを開いた) なら null。 */
+export function valueAt(track: Track, groups: readonly LaneGroup[], key: string | null): LaneValue | null {
+  for (const { label: group, options } of groups) {
     const found = options.find((own) => own.key === key);
     const stored = found && storedIn(track, found.target);
     if (found !== undefined && stored !== undefined)
       return {
-        at: { track: track.id, clip: clip.id },
         key: found.key,
         target: found.target,
         name: group === track.name ? found.label : `${group} ${found.label}`,
         scale: scaleOf(found.target),
-        points: pointsAt(clip, found.key),
         stored,
-        length: clip.length_beats,
-        sight: { start: 0, end: clip.length_beats },
-        step: STEP_BEATS,
-        onWave: !isNoteClip(clip),
       };
   }
   return null;
 }
 
-/** いまの中身での、同じレーン。クリップか先が、もう無い・クリップの中身を持っていないなら null。 */
-export function laneNow(project: Project, { at, key }: Pick<Lane, "at" | "key">): Lane | null {
-  if (at.clip === "song") return null;
+/** `track` の `clip` の、`key` のレーン。先が、そのトラックになければ null。 */
+export function laneOf(project: Project, track: Track, clip: Clip, key: string | null): Lane | null {
+  const value = valueAt(track, laneGroups(project, track, clip), key);
+  return (
+    value && {
+      ...value,
+      at: { track: track.id, clip: clip.id },
+      points: pointsAt(clip, value.key),
+      length: clip.length_beats,
+      sight: { start: 0, end: clip.length_beats },
+      step: STEP_BEATS,
+      onWave: !isNoteClip(clip),
+    }
+  );
+}
+
+/**
+ * `track` の、曲の時間の `key` のレーン。先が、そのトラックになければ null。線はあるが、その点が画面に無ければ `"unread"`。`sight` は、
+ * 見えている範囲と、そこでの格子。
+ */
+export function songLaneOf(
+  project: Project,
+  track: Track,
+  key: string | null,
+  sight: Pick<Lane, "sight" | "step">,
+): Lane | "unread" | null {
+  const drawn = new Set(track.lines?.map(({ target }) => laneKey(target)));
+  const value = valueAt(
+    track,
+    groupsOf(project, track, (own) => drawn.has(own)),
+    key,
+  );
+  if (value === null) return null;
+  const { open_line: open } = project;
+  const mine = open?.track === track.id && laneKey(open.line.target) === value.key ? open.line.points : null;
+  const points = drawn.has(value.key) ? mine : [];
+  if (points === null) return "unread";
+  return { ...value, ...sight, at: { track: track.id, clip: "song" }, points, length: MAX_SONG_BEATS, onWave: false };
+}
+
+/** いまの中身での、同じレーン。クリップか先が、もう無い・中身を持っていないなら null。 */
+export function laneNow(project: Project, lane: Pick<Lane, "at" | "key" | "sight" | "step">): Lane | null {
+  const { at, key, sight, step } = lane;
+  if (at.clip === "song") {
+    const own = project.tracks.find(({ id }) => id === at.track);
+    const now = own ? songLaneOf(project, own, key, { sight, step }) : null;
+    return now === "unread" ? null : now;
+  }
   const track = clipIn(project, at.clip)?.track;
   const clip = contentOf(project, at.clip);
   return track?.id === at.track && clip ? laneOf(project, track, clip, key) : null;

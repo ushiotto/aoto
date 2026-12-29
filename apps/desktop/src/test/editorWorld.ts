@@ -50,6 +50,7 @@ export function editorWorld() {
 
   const outbox = createOutbox({
     withClip: (view) => Promise.resolve(view),
+    withLine: (view) => Promise.resolve(view),
     after: () => () => {},
     waiting: () => {},
     execute: (request) => {

@@ -121,3 +121,42 @@ test("a lane that is not laid out yet does not divide by nothing", () => {
   const nowhere = { x: 0, y: 0, width: 0, height: 0 };
   expect(pressLane(empty, null, { x: 5, y: 5 }, nowhere, false)?.to[0]?.beat).toBe(0);
 });
+
+/** 100 拍から 200 拍が見えている、曲の時間の線。格子は 4 拍。 */
+const SONG: Lane = {
+  ...lane,
+  at: { track: 10, clip: "song" },
+  points: [at(0, 200), at(120, 800), at(160, 400)],
+  length: 1_000_000,
+  sight: { start: 100, end: 200 },
+  step: 4,
+};
+/** 曲の拍 `beat` の、画面での位置。 */
+const seenAt = (beat: number, value: number, { start, end } = SONG.sight) => ({
+  x: BOX.x + ((beat - start) / (end - start)) * BOX.width,
+  y: place(0, value).y,
+});
+function pressSong(beat: number, value: number): LaneDrag {
+  const drag = pressLane(SONG, null, seenAt(beat, value), BOX, false);
+  if (drag === null) throw new Error("a press takes something");
+  return drag;
+}
+
+test("in the song, a press is at the beat that is seen there, on the grid of the zoom", () => {
+  expect(under(SONG, seenAt(133, 8000), BOX, false).beat).toBe(132);
+  expect(under(SONG, seenAt(133, 8000), BOX, true).beat).toBe(133);
+  expect(pressSong(121, 800)).toMatchObject({ grip: 1 });
+  // 見えていない点は、端を押しても掴まない。
+  expect(pressSong(101, 200)).toMatchObject({ picked: null });
+  const moved = dragLane(pressSong(120, 800), seenAt(131, 800), BOX, false);
+  expect(moved.to.map(({ beat }) => beat)).toEqual([0, 132, 160]);
+});
+
+test("a drag outlives a zoom and a scroll: the point stays under the pointer", () => {
+  const drag = pressSong(120, 800);
+  const near = { ...SONG, sight: { start: 120, end: 140 }, step: 1 };
+  expect(liveLaneDrag(drag, near)).toBe(drag);
+  const moved = dragLane(drag, seenAt(135, 800, near.sight), BOX, false, near);
+  expect(moved.to.map(({ beat }) => beat)).toEqual([0, 135, 160]);
+  expect(liveLaneDrag(drag, { ...SONG, at: { track: 11, clip: "song" } })).toBeNull();
+});

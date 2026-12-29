@@ -13,6 +13,7 @@ function desk(change: Partial<Courier> = {}) {
   const courier: Courier = {
     execute: () => never(),
     withClip: () => never(),
+    withLine: () => never(),
     after: (ms, run) => {
       timers.set(ms, run);
       return () => {
@@ -57,10 +58,10 @@ test("a base is filled with the clip, or known to be without it when that takes 
   const base = view();
   const full = view({ revision: 1 });
   const quick = desk({ withClip: () => Promise.resolve(full) });
-  await expect(filled(quick.courier, base, 50)).resolves.toBe(full);
+  await expect(filled(quick.courier, () => quick.courier.withClip(base, 50))).resolves.toBe(full);
   expect(quick.timers.size).toBe(0);
   const slow = desk();
-  const going = filled(slow.courier, base, 50);
+  const going = filled(slow.courier, () => slow.courier.withClip(base, 50));
   slow.pass(ANSWER_TIMEOUT_MS);
   await expect(going).resolves.toBeNull();
 });
