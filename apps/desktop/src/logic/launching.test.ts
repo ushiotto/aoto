@@ -42,3 +42,9 @@ test("what passes without a job has begun and ended, and the caller waits only f
   }, told);
   expect(heard).toEqual(["begun"]);
 });
+
+test("what could not be sent at all fails, so that nobody waits for ever", async () => {
+  const { heard, told } = listen();
+  await expect(launched(() => Promise.reject(new Error("no app")), told)).rejects.toThrow("no app");
+  expect(heard).toEqual([]);
+});

@@ -1,9 +1,9 @@
 import type { ComponentProps } from "react";
-import { BounceButton } from "./BounceButton";
 import { type MeterFeed, useMeter } from "../hooks/useMeters";
-import type { Track, View } from "../types";
 import type { ChainHost } from "../logic/host";
 import { keyArea } from "../logic/keyFocus";
+import type { Track, View } from "../types";
+import { BounceButton } from "./BounceButton";
 import { DevicesFace } from "./DevicesFace";
 import { OpButton } from "./OpButton";
 import { RoutingFace } from "./RoutingFace";

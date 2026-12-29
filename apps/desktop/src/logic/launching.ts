@@ -10,9 +10,9 @@ interface Told {
   ended: (delivery: Delivery) => void;
 }
 
-/** `send` は、仕事になったら渡した関数を呼び、終わりまで待つ。返すのは、始まるか、断られるまで。 */
+/** `send` は、仕事になったら渡した関数を呼び、終わりまで待つ。返すのは、始まるか、断られるまで。送れなければ、失敗する。 */
 export const launched = (send: (begun: () => void) => Promise<Delivery>, told: Told): Promise<void> =>
-  new Promise<void>((settled) => {
+  new Promise<void>((settled, failed) => {
     let isBegun = false;
     const begin = () => {
       isBegun = true;
@@ -25,5 +25,5 @@ export const launched = (send: (begun: () => void) => Promise<Delivery>, told: T
       else told.refused(delivery);
       settled();
     };
-    void send(begin).then(finish);
+    send(begin).then(finish).catch(failed);
   });
