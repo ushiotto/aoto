@@ -366,7 +366,7 @@ fn a_turn_is_one_hand_for_each_target() {
     let error = session.check_hands(&twice).expect_err("refused");
     assert!(error.to_string().contains("the same knob"), "{error}");
 
-    let share = |value| session.check_hand(&both[0], ParamValue::Number(value));
+    let share = |value| both[0].check_move(ParamValue::Number(value));
     assert_eq!(share(1.0), Ok(()));
     assert!(share(1.5).is_err());
     assert!(share(f32::NAN).is_err());

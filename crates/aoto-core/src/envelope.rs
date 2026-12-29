@@ -288,11 +288,20 @@ impl Automated {
             Self::TrackMix { param } => *param,
             Self::SendLevel { .. } => MixParam::VolumeDb,
         };
-        let number = value.number().ok_or_else(|| {
-            CommandError::InvalidValue(format!("{param} must be a number, found {value}"))
-        })?;
-        Ok(ParamValue::Number(param.accept(number)?))
+        Ok(ParamValue::Number(mix_value(param, value)?))
     }
+}
+
+/// ストリップの値 `param` にする数。
+///
+/// # Errors
+///
+/// 数ではないか、範囲の外のとき。
+pub(crate) fn mix_value(param: MixParam, value: ParamValue) -> Result<f32, CommandError> {
+    let number = value.number().ok_or_else(|| {
+        CommandError::InvalidValue(format!("{param} must be a number, found {value}"))
+    })?;
+    Ok(param.accept(number)?)
 }
 
 impl Envelope {

@@ -605,7 +605,7 @@ impl App {
                     own.command
                 ))
             })?;
-            self.document.session().check_hand(command, own.value)?;
+            command.check_move(own.value)?;
         }
         Ok(())
     }

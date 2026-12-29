@@ -11,8 +11,8 @@ use crate::history::{
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mixer::MixCatalog;
-use crate::overrides::{hands_of, macro_share, Hand};
-use crate::parameters::{Catalog, ParamValue};
+use crate::overrides::{hands_of, Hand};
+use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
@@ -170,22 +170,6 @@ impl Session {
     pub fn hands_of<'a>(&'a self, commands: &'a [Command]) -> impl Iterator<Item = Hand> + 'a {
         let hands = commands.iter().enumerate();
         hands.flat_map(|(index, own)| hands_of(&self.project, index, own))
-    }
-
-    /// つまみを動かすコマンド `command` に、途中の値として `value` を渡せるか。つまみを動かさないコマンドなら、何も確かめない。
-    ///
-    /// # Errors
-    ///
-    /// そのつまみが取れない値のとき。
-    pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
-        // 先のないマクロにも、マスターのマクロにも、手はない。それでも、位置の外の値は、先があるときと同じく断る。
-        if matches!(command, Command::MacroSet { .. }) {
-            macro_share(value)?;
-        }
-        let hands = hands_of(&self.project, 0, command);
-        hands
-            .iter()
-            .try_for_each(|hand| hand.reached(value).map(drop))
     }
 
     /// `commands` が、手の動きを添えられる並びか: どれもつまみを動かすコマンドで、同じつまみを 2 度は動かさない。2 度動かすと、どの動きが

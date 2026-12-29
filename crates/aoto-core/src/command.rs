@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
-use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
+use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MacroRef, MappingRef,
@@ -14,7 +14,7 @@ use crate::lfo::{LfoError, LfoRate, LfoShape};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::notes::{NewNote, NotesRef, QuantizeGrid};
-use crate::overrides::ResumeScope;
+use crate::overrides::{macro_share, ResumeScope};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::racks::RackError;
@@ -1216,6 +1216,24 @@ impl Command {
                 | Self::MasterSetVolume { .. }
                 | Self::MacroSet { .. }
         )
+    }
+
+    /// つまみを動かすコマンドの、途中の値 (`HandMove`) として、`value` が通るか。同じコマンドが取る値と、いつも同じ。値だけで決まるので、
+    /// 手のない (線を書かない) マスターのつまみも、先のないマクロも、ほかと同じく断る。つまみを動かさないコマンドなら、何も確かめない。
+    ///
+    /// # Errors
+    ///
+    /// そのつまみが取れない値のとき。
+    pub fn check_move(&self, value: ParamValue) -> Result<(), CommandError> {
+        match self {
+            Self::DeviceSetParam { param, .. } => Ok(param.descriptor().check(value)?),
+            Self::TrackSetMix { param, .. } => mix_value(*param, value).map(drop),
+            Self::SendSet { .. } | Self::MasterSetVolume { .. } => {
+                mix_value(MixParam::VolumeDb, value).map(drop)
+            }
+            Self::MacroSet { .. } => macro_share(value).map(drop),
+            _ => Ok(()),
+        }
     }
 
     /// 編集 (プロジェクトを変える) か、再生 (再生の状態だけを変える) か。
