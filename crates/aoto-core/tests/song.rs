@@ -782,10 +782,10 @@ fn rests_clear_the_tracks_without_a_clip() {
     run(&mut session, &[scene(3, 6.0, 4.0, true)]);
     assert_eq!(spans_of(&session, 1), [(4.0, 6.0, 0.0)]);
     assert_eq!(spans_of(&session, 2), [(0.0, 4.0, 0.0), (10.0, 16.0, 10.0)]);
-    // 何もないところの休みも、1 段。
+    // 何もないところの休みは、何も変えない。
     let depth = session.undo_depth();
     run(&mut session, &[scene(3, 100.0, 4.0, true)]);
-    assert_eq!(session.undo_depth(), depth + 1);
+    assert_eq!(session.undo_depth(), depth);
     there_and_back(&mut session);
 }
 
@@ -1723,6 +1723,10 @@ proptest! {
         session.transact(&commands, None, None).expect("each one passed");
         prop_assert_eq!(session.project(), one_by_one.project());
         prop_assert!(session.validate_history().is_ok(), "{:?}: {:?}", commands, session.validate_history());
+        if session.project() == start.project() {
+            prop_assert_eq!(session.position(), start.position());
+            return Ok(());
+        }
         prop_assert_eq!(session.undo_depth(), start.undo_depth() + 1);
         let json = serde_json::to_value(&session).expect("json");
         let step = json["history"]["undo"].as_array().and_then(|own| own.last()).expect("a step");
@@ -1810,7 +1814,8 @@ proptest! {
             own.collect::<BTreeSet<_>>()
         };
         prop_assert_eq!(dropped(&session), dropped(&expected));
-        prop_assert_eq!(session.undo_depth(), start.undo_depth() + 1);
+        let changed = usize::from(session.project() != start.project());
+        prop_assert_eq!(session.undo_depth(), start.undo_depth() + changed);
         rewind(&mut session)?;
     }
 

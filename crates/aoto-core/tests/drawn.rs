@@ -160,6 +160,7 @@ proptest! {
                 Step::Rename(_) => vec![Part::Name],
                 Step::Draw(knobs, ..) => knobs.iter().map(|own| Part::Line(own.0)).collect(),
             };
+            let (before, position) = (state(&session), session.position());
             match step {
                 Step::Turn(knob, value, key) => {
                     let command = turn(knob, f32::from(value) / 10.0);
@@ -184,7 +185,15 @@ proptest! {
                 }
             }
             let now = state(&session);
-            let mut own: State = now.into_iter().filter(|(part, _)| touched.contains(part)).collect();
+            // 何も変えず、集めるものもなければ、段は増えない。
+            if session.position() == position {
+                prop_assert_eq!(&now, &before);
+                model.check(&session)?;
+                continue;
+            }
+            // 同じ線を書き直しても、線はこの段のものにならない。
+            let changed = |part: &Part, value: &String| touched.contains(part) && before.get(part) != Some(value);
+            let mut own: State = now.into_iter().filter(|(part, value)| changed(part, value)).collect();
             // 線にしたつまみの、触り始めてからの値は、この段のものになる。
             for (knob, since) in &drawn {
                 let mut back = model.steps.len();
@@ -198,6 +207,19 @@ proptest! {
             // 何も残らなかった段は、もうない。合言葉でまとまった段は、1 つの段。
             if !drawn.is_empty() {
                 model.steps.retain(|(_, step)| !step.is_empty());
+                // 触っていたあいだに動いて、はじめの値に戻ったつまみは、段のものにならない。
+                let from = model.after(model.steps.len());
+                own.retain(|part, value| from.get(part) != Some(value));
+            }
+            if session.undo_depth() == SETUP + model.steps.len() && !drawn.is_empty() {
+                // 集めたつまみが、触る前の値に戻っていて、線も変わらなかった。段は残らず、あいだの段は、新しい位置になる。
+                if let Some(last) = model.steps.last_mut() {
+                    last.0 = session.position();
+                } else {
+                    prop_assert_eq!(session.position(), origin);
+                }
+                model.check(&session)?;
+                continue;
             }
             if session.undo_depth() == SETUP + model.steps.len() {
                 own = model.steps.pop().expect("a step").1.into_iter().chain(own).collect();
@@ -230,6 +252,31 @@ fn a_line_edited_by_hand_during_the_touch_stays_a_step_of_its_own() {
         session.dispatch(&Command::Redo).expect("redo");
         assert_eq!(&state(&session), own);
     }
+}
+
+/// 触って、はじめの値に戻し、線も変わらなかった: 段は残らない。触る前からある段は、番号もそのまま (保存した位置のまま)。
+/// 触っていたあいだの段は、値の抜けた違う状態になったので、新しい番号になる。
+#[test]
+fn a_touch_that_comes_back_leaves_no_step_and_numbers_only_what_it_changed() {
+    let mut session = session();
+    session.dispatch(&line(0, 0.5)).expect("line");
+    let since = session.position();
+    let start = session.project().clone();
+    session.dispatch(&turn(0, 0.8)).expect("turn");
+    session.dispatch(&turn(0, 0.0)).expect("back");
+    session.draw(&lines([(line(0, 0.5), since)])).expect("draw");
+    assert_eq!(session.position(), since);
+    assert_eq!(session.project(), &start);
+
+    session.dispatch(&turn(0, 0.8)).expect("turn");
+    session.dispatch(&turn(1, 3.0)).expect("another knob");
+    let other = session.position();
+    session.dispatch(&turn(0, 0.0)).expect("back");
+    session.draw(&lines([(line(0, 0.5), since)])).expect("draw");
+    assert_ne!(session.position(), other);
+    session.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(session.position(), since);
+    assert_eq!(session.project(), &start);
 }
 
 #[test]
