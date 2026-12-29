@@ -703,6 +703,37 @@ fn bounce() -> impl Strategy<Value = Request> {
     )
 }
 
+/// 通るバウンスのあとに、`paths` のどこかか、いまのファイルへの保存が続く。バウンスした音が、ディスクに届く道。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn bounced_and_saved(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Request>> {
+    let order = (0_usize..2, 0_usize..2, any::<bool>()).prop_map(|(track, scene, replace)| {
+        let order = BounceOrder {
+            track: track.into(),
+            what: BounceWhat::Clip {
+                scene: scene.into(),
+                turns: 1,
+                settled: false,
+            },
+            replace,
+            sample_rate: Some(8_000),
+        };
+        let expected = Expected::NOTHING;
+        Request::Bounce { order, expected }
+    });
+    let save = prop::option::of(prop::sample::select(paths)).prop_map(|path| Request::Save {
+        path,
+        overwrite: None,
+        expected: Expected::NOTHING,
+    });
+    (order, save.clone(), prop::option::of(save)).prop_map(|(bounce, first, again)| {
+        let saves = std::iter::once(first).chain(again);
+        std::iter::once(bounce).chain(saves).collect()
+    })
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
