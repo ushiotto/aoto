@@ -507,6 +507,43 @@ fn a_follow_action_that_stopped_the_track_noticed_late_ends_at_its_turn() {
     assert!(close(rig.at(PAN, 1.3), 0.0) && close(rig.at(PAN, 1.99), 0.5));
 }
 
+/// ちょうど移る (止まる) ところで読んだすぐあとに、音が途切れても、終わりは、移ったところ。途切れたぶんを、前のクリップには書かない (#330)。
+#[test]
+fn a_pass_that_ends_at_the_turn_just_read_does_not_count_the_outage_after_it() {
+    for deed in [aoto_core::FollowDeed::Next, aoto_core::FollowDeed::Stop] {
+        let mut rig = Rig::new(2.0);
+        rig.run(Command::ClipSetFollow {
+            track: 1.into(),
+            scene: 1.into(),
+            count: 1,
+            unit: aoto_core::FollowUnit::Loops,
+            a: deed,
+            chance_a: 100,
+            b: aoto_core::FollowDeed::Nothing,
+            chance_b: 0,
+        });
+        rig.run(Command::EnvelopeArm { armed: true });
+        rig.run(launch(1));
+        rig.play(900);
+        rig.turn_now("a", 0.5);
+        rig.play(100);
+        assert!(close(rig.sounded().map(|own| own.elapsed), 2.0));
+        unattended(&mut rig, 10);
+        rig.deck.0.lock().expect("stage").stalled += 71;
+        rig.play(LATE_MS + 100);
+        assert_eq!(rig.lines(), [(0, PAN)], "{deed:?}");
+        for (beat, wanted) in [
+            (0.01, 0.0),
+            (0.1, 0.0),
+            (1.7, 0.0),
+            (1.85, 0.5),
+            (1.99, 0.5),
+        ] {
+            assert!(close(rig.at(PAN, beat), wanted), "{deed:?} {beat}");
+        }
+    }
+}
+
 /// 2 つのつまみを一緒に動かす手で、途中で動いて、もとの値に戻ったほうも、鳴っている線から、つまみを取る。
 #[test]
 fn a_hand_that_came_back_to_the_stored_value_still_overrides_the_line() {
