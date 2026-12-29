@@ -6,7 +6,7 @@ import { openClipWorld } from "../test/openClipWorld";
 import { windowed } from "../test/summary";
 import type { View } from "../types";
 import { lacks } from "./clipContent";
-import { createOpenClip, readAgainMs, READ_TIMEOUT_MS, type OpenClipDeps } from "./openClip";
+import { createOpenClip, type OpenClipDeps } from "./openClip";
 import type { Outcome } from "./refusal";
 
 const HOOK = clip({ id: 51, notes: [note({ id: 101 })] });
@@ -88,22 +88,6 @@ test("while the app keeps refusing, the pause between the reads grows, and the r
   owner.want(READ, SECOND);
   expect(unread).toHaveBeenLastCalledWith(null);
   expect(timers).toEqual([]);
-});
-
-test("a read without an answer is asked again, and nothing is asked any more when the clip is left", async () => {
-  const { read, unread, owner, pass, timers } = owned(REFUSED);
-  read.mockReturnValue(new Promise(() => {}));
-  owner.want(SONG, SECOND);
-  expect(pass()).toBe(READ_TIMEOUT_MS);
-  expect(unread).toHaveBeenLastCalledWith("答えがありません");
-  expect(pass()).toBe(readAgainMs(0));
-  expect(read).toHaveBeenCalledTimes(2);
-  read.mockResolvedValue(REFUSED);
-  owner.want(changed(4), SECOND);
-  await tick();
-  owner.want(SONG, null);
-  expect(timers).toEqual([]);
-  expect(unread).toHaveBeenLastCalledWith(null);
 });
 
 test("an answer newer than the screen is taken in whole, though the notice of the change was lost", async () => {

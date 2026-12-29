@@ -424,6 +424,17 @@ fn asset_answer(full: bool) -> AssetAnswer {
             let project = Session::demo().project().clone();
             Box::new(project.tracks[0].clips[0].clone().expect("a clip"))
         }),
+        line_detail: full.then(|| {
+            Box::new(aoto_ipc::LineDetail {
+                track: Session::demo().project().tracks[0].id,
+                line: aoto_core::Envelope {
+                    target: aoto_core::EnvelopeTarget::TrackMix {
+                        param: aoto_core::MixParam::Pan,
+                    },
+                    points: std::sync::Arc::new(vec!["0:0.5".parse().expect("a point")]),
+                },
+            })
+        }),
         sample_outline: full.then(|| {
             Box::new(aoto_ipc::SampleOutline {
                 asset,
@@ -868,6 +879,10 @@ fn samples() -> Vec<String> {
             track: 1.into(),
             scene: 1.into(),
         },
+        Request::LineDetail {
+            track: 1.into(),
+            target: "track_mix/pan".parse().expect("a target"),
+        },
         Request::AssetPurge { expected },
         Request::AssetRestore {
             folder: None,
@@ -1126,7 +1141,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 24] = [
+const WIRE_ROOTS: [&str; 25] = [
     "ExportReport",
     "Request",
     "ProjectView",
@@ -1139,6 +1154,7 @@ const WIRE_ROOTS: [&str; 24] = [
     "AssetState",
     "SampleState",
     "SampleOutline",
+    "LineDetail",
     "LeftBehind",
     "AssetReport",
     "Imported",

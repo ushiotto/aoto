@@ -6,7 +6,7 @@
 //
 // React にも Tauri にも時計にも依存しない (読み方と待ち方は引数で受け取る)。
 import type { PlacementSummary, SentView, Track, TrackId, View } from "../types";
-import { READ_TIMEOUT_MS, readAgainMs } from "./openClip";
+import { READ_TIMEOUT_MS, readAgainMs } from "./openPart";
 import type { SentOutcome } from "./refusal";
 import { lacksSongs } from "./songContent";
 import { isNewer } from "./viewOrder";

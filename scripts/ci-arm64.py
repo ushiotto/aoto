@@ -3,7 +3,7 @@
 
   scripts/ci-arm64.py gate <commit>   この commit をマージしてよいか (scripts/merge-pr.sh が呼ぶ)
   scripts/ci-arm64.py rerun [実行]    実行機が取れなかったジョブを、間を置いて走らせ直す (既定は main の最新の arm64 の実行。
-                                      ci.yml の実行の番号も渡せる)
+                                      ci.yml の実行の番号も渡せる)。main が先へ進んでいたら、走らせ直さない
 
 gate は、main を新しいほうから見て、最初に見つかった結果で決める:
   - 成功: マージしてよい
@@ -100,13 +100,33 @@ def gate(head):
     return 1
 
 
+def newest_on_main():
+    """main の最新の arm64 の実行。なければ None。"""
+    return next(iter(api(f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")["workflow_runs"]), None)
+
+
+def of_main(run):
+    """main の arm64 の実行か。1 つずつ走り、待てるのも 1 つだけなので、古いものを走らせ直すと、待っている新しいものが取り消される。"""
+    return run["head_branch"] == "main" and run["path"].endswith(f"/{WORKFLOW}")
+
+
+def left_behind(run):
+    """main が、この実行の commit より先へ進んでいるか。"""
+    return of_main(run) and api("commits?sha=main&per_page=1")[0]["sha"] != run["head_sha"]
+
+
+def replaced(run, what):
+    print(f"ok: {what}。main の新しい commit の検査が、代わりに確かめます: {run['html_url']}")
+    return 0
+
+
 def rerun(run_id):
     if run_id is None:
-        runs = api(f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")["workflow_runs"]
-        if not runs:
+        newest = newest_on_main()
+        if newest is None:
             print(f"error: main に {WORKFLOW} の実行がありません。", file=sys.stderr)
             return 1
-        run_id = runs[0]["id"]
+        run_id = newest["id"]
     for attempt in range(RERUNS + 1):
         while (run := api(f"actions/runs/{run_id}"))["status"] != "completed":
             time.sleep(POLL_SECONDS)
@@ -117,16 +137,24 @@ def rerun(run_id):
         # ci-ok は、ほかのジョブの結果をまとめるだけなので、数えない。
         bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped") and job["name"] != "ci-ok"]
         others = [f"{job['name']} ({job['conclusion']})" for job in bad if not lost(job)]
+        stopped = run["conclusion"] == "cancelled" and all(job["conclusion"] == "cancelled" for job in bad)
+        if (others or not bad) and stopped and of_main(run) and newest_on_main()["id"] > run["id"]:
+            return replaced(run, "取り消されています")
         if others or not bad:
             print(f"error: 実行機のせいではないので、走らせ直しません: {', '.join(others) or run['conclusion']} {run['html_url']}",
                   file=sys.stderr)
             return 1
+        if left_behind(run):
+            return replaced(run, "実行機が取れませんでしたが、走らせ直しません")
         names = ", ".join(job["name"] for job in bad)
         if attempt == RERUNS:
             print(f"error: {RERUNS} 回走らせ直しても、実行機が取れませんでした: {names} {run['html_url']}", file=sys.stderr)
             return 1
         print(f"実行機が取れませんでした: {names}。{PAUSE_SECONDS} 秒待って走らせ直します ({attempt + 1}/{RERUNS})", flush=True)
         time.sleep(PAUSE_SECONDS)
+        # 待っているあいだに、次の PR が入ったかもしれない。
+        if left_behind(run):
+            return replaced(run, "走らせ直しません")
         subprocess.run(["gh", "run", "rerun", str(run_id), "--failed"], check=True)
         # 走らせ直した実行が「終わっていない」と見えるまで、少しかかる。
         time.sleep(POLL_SECONDS)

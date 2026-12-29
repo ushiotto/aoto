@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { slotState, playhead } from "../test/fixtures";
+import { playhead, slotState, track as trackOf } from "../test/fixtures";
 import { at, CUTOFF, drawn, PAN, SEND } from "../test/laneFixtures";
 import { DRIVEN_CASES, DRIVEN_SUMMARY } from "../../visual/scripts/driven";
-import type { SlotPhase } from "../types";
+import type { Playhead, SlotPhase, SourceKind } from "../types";
 import { drives, markOf, type Drive } from "./driven";
 import { pointingAt } from "./lane";
 import { targetText } from "./mapWords";
@@ -27,6 +27,17 @@ test("a clip that only waits, a stopped transport and another clip drive nothing
   expect(Array.from(drives({ project: { ...project, tracks: [] }, playhead: playhead({ rolling: true }) }))).toEqual(
     [],
   );
+});
+
+const [bass = trackOf()] = drawn([]).tracks;
+const SONG = { ...project, tracks: [{ ...bass, lines: [{ at: 0, target: PAN, points: 1 }] }] };
+const from = (source: SourceKind) => ({ sources: [{ track: 10, source, next: null, target: null }] });
+/** `now` のときに、曲の線が動かしている先。 */
+const drivenIn = (now: Partial<Playhead>) => Array.from(drives({ project: SONG, playhead: playhead(now) }).keys());
+
+test("a line along the song drives its value, stopped or not, until the track leaves the song", () => {
+  for (const now of [{}, { rolling: true }, from("song")]) expect(drivenIn(now)).toEqual(["track_mix/id:10/pan"]);
+  for (const now of [from("session"), from("stopped")]) expect(drivenIn(now)).toEqual([]);
 });
 
 test("the screen and the core name the same targets, in every phase", () => {

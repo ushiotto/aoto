@@ -1151,6 +1151,7 @@ impl App {
             audio: None,
             sample_outline: None,
             clip_detail: None,
+            line_detail: None,
             asset_help: self.asset_help(&assets),
             asset_folder: self.shown_asset_folder(&assets),
             assets,
@@ -2476,6 +2477,7 @@ impl App {
             job: view.job,
             sample_outline: view.sample_outline,
             clip_detail: view.clip_detail,
+            line_detail: view.line_detail,
             takes: view.takes,
             presets: view.presets,
             sounds: view.sounds,
@@ -2580,6 +2582,18 @@ impl App {
                 let detail = Box::new(clip.clone());
                 return Ok(View {
                     clip_detail: Some(detail),
+                    ..self.passed(request, None, &AssetWork::default())
+                });
+            }
+            Request::LineDetail { track, target } => {
+                let project = self.document.session().project();
+                let (own, line) = project.song_line(*track, *target)?;
+                let detail = Box::new(aoto_ipc::LineDetail {
+                    track: own.id,
+                    line: line.clone(),
+                });
+                return Ok(View {
+                    line_detail: Some(detail),
                     ..self.passed(request, None, &AssetWork::default())
                 });
             }
@@ -3143,6 +3157,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
