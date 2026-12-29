@@ -740,11 +740,47 @@ fn by_hand(hands: &mut Hands, deed: &Deed, project: &Project, playing: Option<Pl
     });
 }
 
+/// `deed` の先の番号 (0 から 2) を、`focus` のものに読み替える: 少ない先に、線も手も重ねる。
+fn focused(deed: Deed, focus: [usize; 3]) -> Deed {
+    let of = |to: usize| focus[to % 3];
+    match deed {
+        Deed::Envelope(scene, to, lane) => Deed::Envelope(scene, of(to), lane),
+        Deed::Clear(scene, to) => Deed::Clear(scene, of(to)),
+        Deed::Knob(to, value) => Deed::Knob(of(to), value),
+        Deed::Resume(to) => Deed::Resume(to.map(of)),
+        other => other,
+    }
+}
+
+/// 鳴らし始めるもの: 1 つめのクリップか、曲。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Start {
+    Clip,
+    Song,
+}
+
+impl Start {
+    fn command(self) -> Command {
+        let track = 1.into();
+        match self {
+            Self::Clip => Command::ClipLaunch {
+                track,
+                scene: 1.into(),
+            },
+            Self::Song => Command::TransportStart,
+        }
+    }
+}
+
 /// 線の書き方: シーン (0 は曲)、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
 type Drawn = (usize, usize, Vec<(u32, f64, bool)>);
 
-/// `lanes` を書いたクリップを鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
-fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCaseError> {
+/// `lanes` を書いたクリップか曲を鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
+fn compare(
+    start: Start,
+    lanes: &[Drawn],
+    mut deeds: Vec<(usize, Deed)>,
+) -> Result<(), TestCaseError> {
     let mut session = stage();
     for (scene, to, lane) in lanes {
         run(
@@ -753,13 +789,7 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
         );
     }
     arrange(&mut session);
-    run(
-        &mut session,
-        &[Command::ClipLaunch {
-            track: 1.into(),
-            scene: 1.into(),
-        }],
-    );
+    run(&mut session, &[start.command()]);
     let project = session.project();
     let make = |project: &Project, late: usize| -> Vec<Model> {
         TARGETS
@@ -860,12 +890,96 @@ proptest! {
         lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 1..12),
         deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
     ) {
-        compare(&lanes, deeds)?;
+        compare(Start::Clip, &lanes, deeds)?;
+    }
+
+    /// 曲を鳴らしながら、曲の線・配置の線・手を、少ない先に重ねても同じ。
+    #[test]
+    fn every_value_on_the_song_is_what_a_frame_at_a_time_reference_says(
+        focus in prop::array::uniform3(0..TARGETS.len()),
+        lanes in prop::collection::vec((prop_oneof![3 => Just(0usize), 2 => 1usize..4], 0usize..3, lane()), 1..8),
+        deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
+    ) {
+        let lanes = lanes.into_iter().map(|(scene, to, lane)| (scene, focus[to], lane));
+        let deeds = deeds.into_iter().map(|(at, deed)| (at, focused(deed, focus)));
+        compare(Start::Song, &lanes.collect::<Vec<_>>(), deeds.collect())?;
     }
 }
 
 /// 名前と、[`compare`] に渡すもの。
-type Corner = (&'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+type Corner = (Start, &'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+
+/// 曲の線の、めったに来ないところ。配置は、1/8 拍から半拍ぶんと、3/4 拍から半拍ぶん。1 拍は 24,000 フレーム。
+fn on_the_song() -> Vec<Corner> {
+    let named = |to: &str| TARGETS.iter().position(|own| own.to == to).expect("target");
+    // どれも、音が遅れて届く先。
+    let (pan, gain) = (named("track_mix/pan"), named("device_param/6/gain_db"));
+    let rising = vec![(0, 0.1, false), (20_000, 0.9, false)];
+    let falling = vec![(0, 0.9, false), (20_000, 0.2, false)];
+    let steps = vec![(0, 0.2, true), (4_000, 0.8, true), (9_000, 0.4, true)];
+    let song = |name, lanes, deeds| (Start::Song, name, lanes, deeds);
+    vec![
+        song(
+            "a line of the song under the lines of the placements",
+            vec![
+                (0, pan, rising.clone()),
+                (2, pan, falling.clone()),
+                (0, gain, steps.clone()),
+                (2, gain, rising.clone()),
+            ],
+            vec![],
+        ),
+        song(
+            "a seek back and forth, and a loop of the song",
+            vec![(0, pan, rising.clone()), (0, gain, steps.clone())],
+            vec![
+                (1_000, Deed::Seek(0.4)),
+                (2_000, Deed::Seek(0.0)),
+                (3_000, Deed::Loop(Some((0.1, 0.225)))),
+            ],
+        ),
+        song(
+            "a song that stops, is put elsewhere and goes on",
+            vec![(0, pan, rising.clone()), (0, gain, rising.clone())],
+            vec![
+                (6_000, Deed::Halt(true)),
+                (6_400, Deed::Seek(0.05)),
+                (6_800, Deed::Halt(false)),
+            ],
+        ),
+        song(
+            "a track that leaves the song and comes back",
+            vec![
+                (0, pan, rising.clone()),
+                (0, gain, falling),
+                (1, gain, rising.clone()),
+            ],
+            vec![
+                (2_000, Deed::Launch(1)),
+                (5_000, Deed::Return),
+                (6_000, Deed::Stop),
+                (6_500, Deed::Return),
+            ],
+        ),
+        song(
+            // 配置の線があるあいだに触れば、手のもの。曲の線も、そのあいだは動かさない。
+            "a hand over the line of a placement and the line of the song",
+            vec![(0, pan, rising.clone()), (2, pan, steps.clone())],
+            vec![(4_000, Deed::Knob(pan, 0.95)), (8_000, Deed::Resume(None))],
+        ),
+        song(
+            "lines that are cleared, drawn again and undone while they sound",
+            vec![(0, pan, rising), (0, gain, steps.clone())],
+            vec![
+                (1_000, Deed::Clear(0, pan)),
+                (2_000, Deed::Envelope(0, pan, steps)),
+                (3_000, Deed::Clear(0, gain)),
+                (4_000, Deed::Undo),
+                (5_000, Deed::Clear(0, pan)),
+            ],
+        ),
+    ]
+}
 
 /// 無作為の並びでは、めったに来ないところ。
 #[test]
@@ -876,7 +990,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let (pan, send) = (named("track_mix/pan"), named("send_level/3"));
     let rising = vec![(0, 0.0, false), (40_000, 1.0, false)];
     let there_and_back = vec![(0, 0.0, false), (5_000, 1.0, false), (10_000, 0.0, false)];
-    let cases: Vec<Corner> = vec![
+    let on_clips: Vec<(&str, Vec<Drawn>, Vec<(usize, Deed)>)> = vec![
         (
             // 0.22 拍は 4738.97 フレーム: 最後の点 (4738.4) は、折り返すフレームの中にある。
             "a line that falls back within the frame that wraps",
@@ -1010,8 +1124,10 @@ fn the_corners_that_random_deeds_rarely_reach() {
             ],
         ),
     ];
-    for (name, lanes, deeds) in cases {
-        compare(&lanes, deeds).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let on_clips = on_clips.into_iter();
+    let on_clips = on_clips.map(|(name, lanes, deeds)| (Start::Clip, name, lanes, deeds));
+    for (start, name, lanes, deeds) in on_clips.chain(on_the_song()) {
+        compare(start, &lanes, deeds).unwrap_or_else(|error| panic!("{name}: {error}"));
     }
 }
 
