@@ -34,8 +34,11 @@ export function PadKeys({ track, pad, name, run }: Props) {
           run({ alone: renamePad(track, pad, typed), ...ends });
         }}
       />
+      <span className="dim">ノート</span>
       <ValueInput label={`${name} のノート`} value={String(pad.note)} on={on} read={keys("note")} />
+      <span className="dim">強さ</span>
       <ValueInput label={`${name} の強さの下限`} value={String(pad.low)} on={on} read={keys("low")} />
+      <span className="dim">–</span>
       <ValueInput label={`${name} の強さの上限`} value={String(pad.high)} on={on} read={keys("high")} />
     </div>
   );

@@ -31,19 +31,26 @@ function Kit({ view, track, found: { list, why, start }, landing, session }: Pro
   const refused = why ?? (target === null ? PADS_FULL : null);
   const isReady = list.choice !== null && refused === null;
   return (
-    <section className="pad-kit" aria-label={`${plain(track.name)} のキット`}>
-      <PadGrid track={track} pads={pads} prefix={plain(track.name)} landing={landing} />
-      <OpButton
-        operation="sound_import"
-        className="fit"
-        disabled={!isReady}
-        title={list.choice === null ? "先に、上の一覧で音を選ぶ" : (refused ?? target?.title)}
-        onClick={() => {
-          if (target !== null) start(target);
-        }}
-      >
-        {target?.label ?? "パッドを足せない"}
-      </OpButton>
+    <section className="pad-kit found-pads" aria-label={`${plain(track.name)} のキット`}>
+      <PadGrid
+        track={track}
+        pads={pads}
+        prefix={plain(track.name)}
+        landing={landing}
+        middle={
+          <OpButton
+            operation="sound_import"
+            className="fit"
+            disabled={!isReady}
+            title={list.choice === null ? "先に、上の一覧で音を選ぶ" : (refused ?? target?.title)}
+            onClick={() => {
+              if (target !== null) start(target);
+            }}
+          >
+            {target?.label ?? "パッドを足せない"}
+          </OpButton>
+        }
+      />
     </section>
   );
 }

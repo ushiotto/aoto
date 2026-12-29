@@ -3351,6 +3351,7 @@ body.mapping [data-map],
 
 /* クリップのフォローアクションの欄。起動の設定と、そのうしろのボタンと入れ替わって、同じ場所に出る。 */
 .found-sound button.on,
+.pad-layers button.on,
 .roll-bar button.on,
 .warp-bar button.on {
   color: var(--on-accent);
@@ -3572,6 +3573,11 @@ body.mapping [data-map],
   gap: 8px;
 }
 
+.pad-keys > .dim {
+  flex: none;
+  font-size: 11px;
+}
+
 .export-row > .dim:first-child {
   width: 84px;
 }
@@ -3714,12 +3720,37 @@ body.mapping [data-map],
 }
 
 .pad-keys .range {
-  flex: 1;
+  flex: 0 1 44px;
   min-width: 0;
 }
 
 .pad-keys .range:first-child {
-  flex: 3;
+  flex: 1 1 0;
+}
+
+/* 音を探す欄の中のマス目: 一覧に場所を残すので、1 マスは 1 行。鳴らないわけは、読み上げと、重ねると出る言葉で言う。 */
+.found-pads {
+  flex: none;
+  gap: var(--gap);
+}
+
+.found-pads .pad-pages .fit {
+  flex: 1;
+}
+
+.found-pads .pad-cell {
+  height: 26px;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+}
+
+.found-pads .pad-marks {
+  gap: 4px;
+}
+
+.found-pads .pad-trouble {
+  display: none;
 }
 
 .dialog-buttons button:focus-visible,

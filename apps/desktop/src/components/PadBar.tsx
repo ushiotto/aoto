@@ -55,6 +55,7 @@ export function PadBar({ view, track, pads, run }: Props) {
             <OpButton
               key={layer.id}
               operation="pad_choose"
+              className={layer.id === pad?.id ? "on" : undefined}
               aria-pressed={layer.id === pad?.id}
               title={padName(view.project, layer)}
               onClick={() => {

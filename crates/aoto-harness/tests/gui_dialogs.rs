@@ -25,6 +25,8 @@ use serde_json::{json, Value};
 
 #[path = "gui_dialogs/exports.rs"]
 mod exports;
+#[path = "gui_dialogs/pads.rs"]
+mod pads;
 #[path = "gui_dialogs/presets.rs"]
 mod presets;
 #[path = "gui_dialogs/recording.rs"]
@@ -821,6 +823,7 @@ fn text() -> String {
         .iter()
         .chain(&samplers())
         .chain(&recording::scripts())
+        .chain(&pads::scripts())
         .chain(&presets::scripts())
         .chain(&sounds::scripts())
         .chain(&exports::scripts())
