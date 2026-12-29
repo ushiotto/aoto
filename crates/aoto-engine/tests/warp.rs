@@ -839,7 +839,7 @@ fn clip_envelopes_move_in_beats_of_the_song() {
     studio.run(&[source_tempo(SONG * 1.5)]);
     studio.run(&[Command::EnvelopeSet {
         track: TRACK.into(),
-        scene: at(1),
+        scene: at(1).into(),
         target: "track_mix/volume_db".parse().expect("target"),
         points: ["0:0:hold", "2:-12:hold"]
             .map(|point| point.parse().expect("point"))

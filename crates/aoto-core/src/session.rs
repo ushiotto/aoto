@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
-use crate::envelope::DroppedEnvelope;
+use crate::envelope::{line_track, DroppedEnvelope};
 use crate::history::{
     apply_all, Dial, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
@@ -550,8 +550,9 @@ impl Session {
             let Command::EnvelopeSet { track, target, .. } = command else {
                 return Err(CommandError::NotAnEdit);
             };
-            let target = self.project.envelope_target(*track, *target)?;
-            let own = self.project.track(*track)?;
+            let track = line_track(*track)?;
+            let target = self.project.envelope_target(track, *target)?;
+            let own = self.project.track(track)?;
             turned.push((Dial::value_of(own.id, target), *since));
             // 集める段は、ラックの表を変えていない。だから、いま先を回すマクロが、そのときに回したもの。
             let turning = macros::turning(&own.racks, target);

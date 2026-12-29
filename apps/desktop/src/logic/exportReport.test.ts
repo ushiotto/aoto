@@ -41,6 +41,11 @@ test("a cut end and sounds that were not ready are warned of", () => {
   expect(warnings).toEqual(["終わりで音が切れています (-16.1 dB)", "使えない音が 1 個 (無音で書き出しました)"]);
 });
 
+test("lines along the song that are not heard yet are warned of", () => {
+  const { warnings } = exportNews({ out: "/a.wav", format: "f32", report: report({ silent_song_lines: 2 }) });
+  expect(warnings).toEqual(["曲の時間の線が 2 本 (まだ鳴らないので、入っていません)"]);
+});
+
 test("an export that failed on the way says why", () => {
   expect(exportNews({ out: "/music/a.wav", why: "the disk is full" })).toEqual({
     text: "a.wav を書き出せませんでした",

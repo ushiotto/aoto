@@ -56,9 +56,9 @@
 mod heard;
 
 use aoto_core::{
-    merged, Automated, Automation, Beats, Clip, ClipId, ClipRef, Command, CommandClass,
-    CommandError, Drawn, EnvelopeTarget, EnvelopeTargetRef, Hand, Host, ParamValue, Position,
-    Project, Ref, ResumeScope, Session, Stroke, TrackId, TrackRef, Written, MAX_ENVELOPES_PER_CLIP,
+    merged, Automated, Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Drawn,
+    EnvelopeTarget, EnvelopeTargetRef, Hand, Host, HostRef, LineHomeRef, ParamValue, Position,
+    Project, Ref, ResumeScope, Session, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP,
 };
 use aoto_ipc::{
     DocumentId, Expected, HandGrip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
@@ -740,8 +740,8 @@ impl App {
             full,
             line: Drawn {
                 command: Command::EnvelopeSet {
-                    track: Ref::Id { id: pass.track },
-                    scene: ClipRef::Clip { clip: pass.clip },
+                    track: pass.track.into(),
+                    scene: pass.clip.into(),
                     target: named(pass.target),
                     points,
                 },
@@ -1015,6 +1015,8 @@ fn length(clip: &Clip) -> Beats {
 /// `command` が変える線 (クリップと先)。
 fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automated)> {
     let (track, scene, target) = line_of(command)?;
+    // 曲の時間の線には、まだ書き込まない (#51)。
+    let (track, scene) = (track.track()?, scene.clip()?);
     let clip = project.clip(track, scene).ok()?.1.id;
     Some((clip, project.envelope_target(track, target).ok()?))
 }
@@ -1024,7 +1026,7 @@ fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automate
     clippy::wildcard_enum_match_arm,
     reason = "線を名指しして変えるコマンドだけ。ほかのコマンドの変えるものは、線を見ていなくても分かる"
 )]
-fn line_of(command: &Command) -> Option<(TrackRef, ClipRef, EnvelopeTargetRef)> {
+fn line_of(command: &Command) -> Option<(HostRef, LineHomeRef, EnvelopeTargetRef)> {
     match *command {
         Command::EnvelopeSet {
             track,

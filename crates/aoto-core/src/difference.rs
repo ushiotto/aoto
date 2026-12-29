@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
 use crate::envelope::Automated;
-use crate::history::{apply_all, broken, Change, Direction, Places};
+use crate::history::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::ids::{
     AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, SceneId, TrackId,
 };
@@ -67,6 +67,7 @@ enum Thing {
     Audio(usize, ClipAt),
     ClipLaunch(usize, usize),
     Line(ClipId, Automated),
+    SongLine(TrackId, Automated),
     Note(NoteId),
 }
 
@@ -123,6 +124,9 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
             Thing::Mapping(value.id)
         }
         Change::MappingChanged { before, .. } => Thing::Mapping(before.id),
+        Change::SongLine {
+            track_id, target, ..
+        } => Thing::SongLine(*track_id, *target),
         Change::Lfo { before, after, .. } => {
             return (
                 before
@@ -234,6 +238,7 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::StripSwitch { track_id, .. }
         | Change::StripMonitor { track_id, .. }
         | Change::Lfo { track_id, .. }
+        | Change::SongLine { track_id, .. }
         | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
         // クリップの線は、クリップで見る。ほかは、トラックの外。
         Change::Envelope { .. }
@@ -371,6 +376,7 @@ fn near(project: &Project, tracks: &BTreeSet<TrackId>, lines: &BTreeSet<ClipId>)
             clips: vec![None; own.clips.len()],
             lfos: own.lfos.clone(),
             song: Vec::new(),
+            lines: own.lines.clone(),
         }
     });
     Project {
@@ -881,6 +887,11 @@ impl<'a> Walk<'a> {
     fn lift_lines(&mut self) -> Step {
         self.make_all(self.line_changes(true))?;
         for (old, new) in self.lasting() {
+            for own in &old.lines {
+                if new.line(own.target).is_none() {
+                    self.make(line_change(old.id, own.target, Some(own), None))?;
+                }
+            }
             for lfo in old.lfos.iter().rev() {
                 let kept = new.lfos.iter().any(|own| own.id == lfo.id);
                 let mut left = lfo.clone();
@@ -1225,6 +1236,7 @@ impl<'a> Walk<'a> {
             clips: _,
             lfos,
             song: _,
+            lines,
         } = new;
         let track_id = *id;
         if old.name != *name {
@@ -1253,6 +1265,12 @@ impl<'a> Walk<'a> {
             let mut before = self.track(track_id)?.lfos.iter();
             let before = before.find(|own| own.id == lfo.id).cloned();
             self.retune(track_id, before.as_ref(), Some(lfo))?;
+        }
+        for own in lines {
+            let before = old.line(own.target);
+            if before != Some(own) {
+                self.make(line_change(track_id, own.target, before, Some(own)))?;
+            }
         }
         Ok(())
     }

@@ -575,7 +575,8 @@ impl Project {
     /// クリップの中身の数 ([`MAX_PARTS`])。
     pub(crate) fn parts(&self) -> usize {
         let clips = self.tracks.iter().flat_map(Track::every_clip);
-        clips.map(Clip::parts).sum()
+        let lines = self.tracks.iter().flat_map(|track| &track.lines);
+        clips.map(Clip::parts).sum::<usize>() + lines.map(|own| own.points.len()).sum::<usize>()
     }
 
     /// `track` の配置 `placement`。
