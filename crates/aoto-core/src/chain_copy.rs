@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
-use crate::devices::{check_room_for, keep_few_histories, Device};
+use crate::devices::Device;
 use crate::envelope::Automated;
 use crate::history::Change;
 use crate::ids::{
@@ -19,7 +19,7 @@ use crate::ids::{
 use crate::macros::MacroTarget;
 use crate::mapping::MapTarget;
 use crate::project::{Project, Track};
-use crate::racks::{check_racks, Rack, RackChain, RackError, MAX_CHAINS_PER_RACK};
+use crate::racks::{Rack, RackChain, RackError, MAX_CHAINS_PER_RACK};
 
 /// 複製したチェーン 1 本について、もとのチェーンのデバイスを動かしていて、そちらに残ったものの数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,8 +93,6 @@ impl Project {
         }
         let inside = |device: &&Device| original.devices.contains(&device.id);
         let sources: Vec<Device> = own.devices.iter().filter(inside).copied().collect();
-        check_room_for(own.devices, sources.len())?;
-        keep_few_histories(self.chains().flat_map(|(_, devices)| devices), &sources)?;
 
         let id = ids.allocate()?;
         let mut copies = Vec::with_capacity(sources.len());
@@ -124,10 +122,7 @@ impl Project {
             .iter()
             .rposition(|own| copies.iter().any(|(from, _)| *from == own.id));
         let place = last.map_or(0, |last| last + 1);
-        let mut devices = own.devices.to_vec();
-        devices.splice(place..place, copies.iter().map(|(_, copy)| *copy));
-        check_racks(&devices, &after)?;
-
+        // 入りきらないデバイスと、決まりに合わない表は、変更を当てるところが断る (`apply_all`)。
         let added = (place + 1..).zip(&copies);
         let added = added.map(|(device, (_, value))| Change::DeviceAdded {
             track: own.place,
