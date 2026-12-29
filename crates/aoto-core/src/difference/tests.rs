@@ -552,7 +552,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
     let mut runner = TestRunner::new_with_rng(
         Config {
             failure_persistence: None,
-            ..Config::with_cases(600)
+            ..Config::with_cases(900)
         },
         TestRng::deterministic_rng(RngAlgorithm::ChaCha),
     );
