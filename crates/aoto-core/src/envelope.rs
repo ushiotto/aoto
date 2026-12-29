@@ -2,7 +2,10 @@
 //!
 //! # 置き場所と先
 //!
-//! エンベロープは **クリップの一部** ([`crate::Clip::envelopes`])。1 つの先 ([`EnvelopeTarget`]) に 1 つで、先は、クリップのある
+//! エンベロープは **クリップの一部** ([`crate::Clip::envelopes`]) か、**曲の時間のもの** ([`crate::Track::lines`]。拍は、曲の頭から。
+//! 配置を動かしても動かない)。どちらも、形も決まりも同じで、違うのは、点を置ける拍の終わりだけ ([`LineHome::last_beat`])。
+//!
+//! 1 つの先 ([`EnvelopeTarget`]) に 1 つで、先は、クリップのある
 //! トラックのものだけ: デバイスのパラメータ、ストリップの音量とパン、もうあるセンドの量。だから、先はトラックを言わない。
 //! デバイスは ID で指すので、並べ替えても同じものを動かす。先が消えるときは、エンベロープも同じ編集の中で消え、Undo で一緒に戻る。
 //!
@@ -23,16 +26,19 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
-use crate::ids::{ClipId, DeviceId, DeviceRef, Host, InvalidSelector, Raw, TrackId, TrackRef};
+use crate::ids::{
+    ClipId, DeviceId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw, TrackId, TrackRef,
+};
 use crate::mixer::MixParam;
 use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_CLIP_BEATS};
 use crate::time::Beats;
+use crate::transport::MAX_SONG_BEATS;
 
 /// エンベロープ 1 つの点の数の上限。
 pub const MAX_ENVELOPE_POINTS: usize = 4_096;
-/// クリップ 1 つのエンベロープの数の上限。
+/// クリップ 1 つの、また、トラック 1 本の曲の、エンベロープの数の上限。
 pub const MAX_ENVELOPES_PER_CLIP: usize = 32;
 
 /// エンベロープが動かす先。`D` / `T` は、デバイスとリターンの指し方: プロジェクトの中では ID、コマンドでは番号か ID。
@@ -75,7 +81,7 @@ pub enum PointShape {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct EnvelopePoint {
-    /// クリップの頭からの拍。
+    /// クリップの頭からの拍。曲の線では、曲の頭からの拍。
     pub beat: f64,
     pub value: ParamValue,
     pub shape: PointShape,
@@ -117,22 +123,25 @@ pub enum EnvelopeError {
     NoPoints,
     #[error("an envelope can have at most {MAX_ENVELOPE_POINTS} points, found {found}")]
     TooManyPoints { found: usize },
-    #[error("a clip can have at most {MAX_ENVELOPES_PER_CLIP} envelopes, found {found}")]
+    #[error("a clip, or the song of a track, can have at most {MAX_ENVELOPES_PER_CLIP} envelopes, found {found}")]
     TooManyEnvelopes { found: usize },
-    #[error("a point must be between beat 0 and {MAX_CLIP_BEATS}, found {found}")]
-    OutOfTime { found: f64 },
+    #[error("a point must be between beat 0 and {last}, found {found}")]
+    OutOfTime { found: f64, last: f64 },
     #[error("the points of an envelope must be in order, one per beat: found beat {found} after beat {after}")]
     OutOfOrder { found: f64, after: f64 },
-    #[error("the clip has no envelope for {target}")]
+    #[error("there is no envelope for {target}")]
     NoEnvelope { target: Automated },
+    /// マスターの値の線は、まだない (#50)。
+    #[error("the master cannot have envelopes yet: only the values of a track, a return or a group can move along the song")]
+    OnMaster,
     #[error("the envelope has no point {point}: it has {count}")]
     NoSuchPoint { point: usize, count: usize },
     #[error("the envelope for {target} has nothing to move on this track")]
     NoSuchTarget { target: Automated },
-    #[error("the clip has two envelopes for {target}")]
+    #[error("there are two envelopes for {target}")]
     Twice { target: Automated },
     /// 並び順が違う (コマンドでは作れない)。
-    #[error("the envelopes of a clip are not in their order: {target} comes too late")]
+    #[error("the envelopes are not in their order: {target} comes too late")]
     Unsorted { target: Automated },
 }
 
@@ -325,6 +334,15 @@ impl Envelope {
     ///
     /// 動かせない値、範囲の外の値、線の引けない値の線、順でない点、多すぎる点、点がないとき。
     pub fn new(target: Automated, points: &[EnvelopePoint]) -> Result<Self, CommandError> {
+        Self::of(LineHome::Clip(()), target, points)
+    }
+
+    /// [`Envelope::new`] の、`home` のもの。
+    pub(crate) fn of(
+        home: LineHome<()>,
+        target: Automated,
+        points: &[EnvelopePoint],
+    ) -> Result<Self, CommandError> {
         let mut own = Vec::with_capacity(points.len());
         for point in points {
             own.push(EnvelopePoint {
@@ -337,12 +355,12 @@ impl Envelope {
             target,
             points: Arc::new(own),
         };
-        envelope.check()?;
+        envelope.check(home)?;
         Ok(envelope)
     }
 
-    /// 決まりに合っているか (先があるかは見ない)。
-    pub(crate) fn check(&self) -> Result<(), CommandError> {
+    /// `home` のものとして、決まりに合っているか (先があるかは見ない)。
+    pub(crate) fn check(&self, home: LineHome<()>) -> Result<(), CommandError> {
         let automation = self.target.automation();
         if let (Automated::DeviceParam { param, .. }, Automation::Never) = (self.target, automation)
         {
@@ -355,11 +373,12 @@ impl Envelope {
             let found = self.points.len();
             return Err(EnvelopeError::TooManyPoints { found }.into());
         }
+        let last = home.last_beat();
         let mut before: Option<f64> = None;
         for point in self.points.iter() {
             let found = point.beat;
-            if !(0.0..=MAX_CLIP_BEATS).contains(&found) {
-                return Err(EnvelopeError::OutOfTime { found }.into());
+            if !(0.0..=last).contains(&found) {
+                return Err(EnvelopeError::OutOfTime { found, last }.into());
             }
             if let Some(after) = before.filter(|before| found <= *before) {
                 return Err(EnvelopeError::OutOfOrder { found, after }.into());
@@ -422,15 +441,25 @@ pub(crate) fn without_point(
     Ok((rest, own))
 }
 
-/// クリップのエンベロープが、決まりに合っているか (先があるかは見ない)。
-pub(crate) fn check_envelopes(clip: &Clip) -> Result<(), CommandError> {
-    let found = clip.envelopes.len();
+impl LineHome<()> {
+    /// 点を置ける、最後の拍。
+    const fn last_beat(self) -> f64 {
+        match self {
+            Self::Song => MAX_SONG_BEATS,
+            Self::Clip(()) => MAX_CLIP_BEATS,
+        }
+    }
+}
+
+/// `home` のエンベロープの並び `lines` が、決まりに合っているか (先があるかは見ない)。
+pub(crate) fn check_envelopes(home: LineHome<()>, lines: &[Envelope]) -> Result<(), CommandError> {
+    let found = lines.len();
     if found > MAX_ENVELOPES_PER_CLIP {
         return Err(EnvelopeError::TooManyEnvelopes { found }.into());
     }
-    clip.envelopes.iter().try_for_each(Envelope::check)?;
-    let next = clip.envelopes.iter().skip(1);
-    for (own, next) in clip.envelopes.iter().zip(next) {
+    lines.iter().try_for_each(|own| own.check(home))?;
+    let next = lines.iter().skip(1);
+    for (own, next) in lines.iter().zip(next) {
         let target = next.target;
         match order(own.target).cmp(&order(target)) {
             std::cmp::Ordering::Less => {}
@@ -454,7 +483,23 @@ pub(crate) fn check_targets(track: &Track) -> Result<(), (Spot, EnvelopeError)> 
     Ok(())
 }
 
+/// `track` の曲の線 ([`Track::lines`]) が、決まりに合っていて、先がどれもそのトラックにあるか。
+pub(crate) fn check_song_lines(track: &Track) -> Result<(), CommandError> {
+    check_envelopes(LineHome::Song, &track.lines)?;
+    let mut targets = track.lines.iter().map(|own| own.target);
+    let lost = targets.find(|target| track.stored(*target).is_none());
+    lost.map_or(Ok(()), |target| {
+        Err(EnvelopeError::NoSuchTarget { target }.into())
+    })
+}
+
 impl Track {
+    /// 先が `target` の、曲の線。
+    #[must_use]
+    pub fn line(&self, target: Automated) -> Option<&Envelope> {
+        self.lines.iter().find(|own| own.target == target)
+    }
+
     /// `target` の、つまみの値 (エンベロープが動かしていないときの値)。このトラックになければ `None`。
     #[must_use]
     pub fn stored(&self, target: Automated) -> Option<ParamValue> {
@@ -481,14 +526,17 @@ impl Clip {
     /// 先が `target` のエンベロープを `envelope` に替える (`None` なら消す)。並びは、先の順: 足した順によらず、消して戻しても
     /// 同じ並びになる。
     pub(crate) fn put_envelope(&mut self, target: Automated, envelope: Option<Envelope>) {
-        self.envelopes.retain(|own| own.target != target);
-        if let Some(envelope) = envelope {
-            let place = order(target);
-            let at = self
-                .envelopes
-                .partition_point(|own| order(own.target) < place);
-            self.envelopes.insert(at, envelope);
-        }
+        put_line(&mut self.envelopes, target, envelope);
+    }
+}
+
+/// `lines` の、先が `target` のものを `line` に替える (`None` なら消す)。並びは、先の順。
+pub(crate) fn put_line(lines: &mut Vec<Envelope>, target: Automated, line: Option<Envelope>) {
+    lines.retain(|own| own.target != target);
+    if let Some(line) = line {
+        let place = order(target);
+        let at = lines.partition_point(|own| order(own.target) < place);
+        lines.insert(at, line);
     }
 }
 
@@ -516,8 +564,17 @@ fn left_by<'a>(
         })
 }
 
+/// 線のコマンドの `track` を、トラックとして読む。
+///
+/// # Errors
+///
+/// マスターのとき。
+pub fn line_track(track: HostRef) -> Result<TrackRef, EnvelopeError> {
+    track.track().ok_or(EnvelopeError::OnMaster)
+}
+
 impl Project {
-    /// クリップのエンベロープの先を、ID にする。
+    /// エンベロープの先を、ID にする。
     ///
     /// # Errors
     ///

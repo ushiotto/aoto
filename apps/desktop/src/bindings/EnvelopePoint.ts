@@ -9,6 +9,6 @@ import type { PointShape } from "./PointShape";
  */
 export type EnvelopePoint = { 
 /**
- * クリップの頭からの拍。
+ * クリップの頭からの拍。曲の線では、曲の頭からの拍。
  */
 beat: number, value: ParamValue, shape: PointShape, };

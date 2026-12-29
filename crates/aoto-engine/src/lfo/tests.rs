@@ -146,7 +146,7 @@ fn stage(line: Option<(f64, f64)>) -> Session {
     if let Some((from, to)) = line {
         let own = &AIMS[LINED];
         steps.push(Command::EnvelopeSet {
-            track,
+            track: track.into(),
             scene: 1.into(),
             target: target(own.to),
             points: vec![
@@ -815,14 +815,14 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
             point.parse().expect("point")
         };
         Command::EnvelopeSet {
-            track,
+            track: track.into(),
             scene: 1.into(),
             target: target(own.to),
             points: [(0.0, 0.2), (0.04, 0.9), (0.08, 0.2)].map(point).into(),
         }
     };
     let clear = |own: &Aim| Command::EnvelopeClear {
-        track,
+        track: track.into(),
         scene: 1.into(),
         target: target(own.to),
     };
