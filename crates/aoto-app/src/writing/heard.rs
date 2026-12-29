@@ -433,7 +433,8 @@ impl Stretch {
         // 頼まれていないのに終わったのは、フォローアクション。
         let follows = next.is_none_or(|next| next.launch == self.now.launch);
         let turn = self.every.filter(|_| follows);
-        let turn = turn.map(|every| (self.seen / every + 1).saturating_mul(every));
+        // 最後の報告がちょうど境目なら、そこ: 境目のブロックを書くまで、報告は、まだ前のクリップを言う。
+        let turn = turn.map(|every| self.seen.div_ceil(every).max(1).saturating_mul(every));
         // 押したパッドは、少し過ぎた境界から始まることがある。そのときは、予定していた境界までは鳴らない。
         let known = self.until.or(turn).filter(|end| *end <= now);
         let began = next.map(|next| {
