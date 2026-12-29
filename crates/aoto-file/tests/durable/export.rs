@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::path::Path;
 
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Export, ExportError, Files, Replace};
@@ -279,6 +280,74 @@ fn two_exports_to_one_place_do_not_mix() {
     assert!(out.iter().all(|byte| *byte == out[0]), "混ざっています");
 }
 
+/// 書き留めを作る直前か直後に、ほかの書き手が、始めてから書き終えるまでを済ませるディスク。
+struct Overtaken<'a> {
+    path: &'a Path,
+    is_after: bool,
+    is_done: Cell<bool>,
+}
+
+impl Files for Overtaken<'_> {
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        let other = || {
+            let mut other = Export::begin(Disk, self.path, None, 0).expect("the other begins");
+            other.write_all(b"the other").expect("write");
+            other.finish().expect("the other finishes");
+        };
+        if self.is_done.replace(true) {
+            return Disk.create(dir, name, mode);
+        }
+        if !self.is_after {
+            other();
+        }
+        let own = Disk.create(dir, name, mode);
+        if self.is_after {
+            other();
+        }
+        own
+    }
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        Disk.write(file, bytes)
+    }
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        Disk.rename(dir, from, to, replace)
+    }
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        Disk.sync_dir(dir)
+    }
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+/// 排他を取るまでに書き終えた書き手は、「書いているあいだに変えた誰か」ではない。
+#[test]
+fn an_export_that_ends_before_the_lock_is_taken_is_just_the_old_file() {
+    for is_after in [false, true] {
+        for is_there in [false, true] {
+            let folder = Folder::new("export-overtaken");
+            let path = folder.dir.join("out.wav");
+            if is_there {
+                std::fs::write(&path, OLD).expect("old");
+            }
+            let files = Overtaken {
+                path: &path,
+                is_after,
+                is_done: Cell::new(false),
+            };
+            write(&files, &folder, b"mine", 2).expect("the other was done before");
+            assert!(files.is_done.get());
+            assert_eq!(only_output(&folder), Some(whole(b"mine")));
+        }
+    }
+}
+
 #[test]
 fn places_that_are_not_for_audio_are_refused() {
     let folder = Folder::new("export-places");
@@ -286,7 +355,7 @@ fn places_that_are_not_for_audio_are_refused() {
     std::fs::write(&song, OLD).expect("song");
     let linked = folder.dir.join("linked.wav");
     std::fs::hard_link(&song, &linked).expect("link");
-    let refused = |path: &std::path::Path| {
+    let refused = |path: &Path| {
         Export::begin(Disk, path, Some(&song), 0)
             .map(drop)
             .expect_err("refused")
