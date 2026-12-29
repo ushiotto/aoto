@@ -79,8 +79,20 @@ export type ListenRequest = Extract<Request, { op: "monitor_listen" }> & { expec
  */
 export type PadPlayRequest = Extract<Request, { op: "pad_play" }> & { expected_document: DocumentId };
 
+/**
+ * クリップの切れ目を尋ねるだけの依頼。何も変えない。文書を必ず書く。答えには、そのときの表示が付いてくるので、いつの中身の答えかが分かる。
+ */
+export type SliceAskRequest = Extract<Request, { op: "clip_slice" }> & {
+  order: { dry_run: true };
+  expected_document: DocumentId;
+};
+
+/** クリップの音の一部を、そのまま聞く依頼。何も変えない。文書を必ず書く。 */
+export type PartHearRequest = Extract<Request, { op: "clip_hear" }> & { expected_document: DocumentId };
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest | PadPlayRequest;
+export type AsideRequest =
+  OutsideRequest | LearnRequest | StopRequest | ListenRequest | PadPlayRequest | SliceAskRequest | PartHearRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
@@ -88,7 +100,7 @@ export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenR
  */
 export type DocumentRequest = Exclude<
   Request,
-  | AsideRequest
+  | Exclude<AsideRequest, SliceAskRequest>
   | ReadRequest
   | ClipRequest
   | LineRequest
@@ -99,6 +111,7 @@ export type DocumentRequest = Exclude<
         | `song_record_${string}`
         | "monitor_listen"
         | "pad_play"
+        | "clip_hear"
         | "dispatch"
         | "batch"
         | "touch";

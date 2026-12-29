@@ -2,8 +2,10 @@ import type { ComponentProps } from "react";
 import { useRollMemory } from "../hooks/useRollMemory";
 import { PianoRoll } from "../components/PianoRoll";
 import { Slots } from "../components/Slots";
+import { NO_AUDIO } from "../logic/audio";
 import { useCarrying } from "../hooks/useCarrying";
 import type { AssetActions } from "../hooks/useAssets";
+import type { SliceActions } from "../hooks/useSlices";
 import type { TakeActions } from "../hooks/useTakes";
 import type { Grasp } from "../hooks/useTurn";
 
@@ -28,11 +30,23 @@ const takes: TakeActions = {
   list: null,
   problem: null,
 };
+const slices: SliceActions = {
+  held: new Map(),
+  keep: nothing,
+  ask: () => Promise.resolve(null),
+  cut: () => Promise.resolve(null),
+  sound: { send: () => Promise.resolve({ sent: false }), audio: NO_AUDIO },
+  end: null,
+  putAway: nothing,
+};
 const grasp: Grasp = { drag: null, turn: nothing };
 
 /** 選んだスロットの欄だけを描く。音声ファイルと録音の操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
 export const StillRoll = (
-  props: Omit<ComponentProps<typeof PianoRoll>, "memory" | "assets" | "takes" | "grasp" | "busy" | "unopened">,
+  props: Omit<
+    ComponentProps<typeof PianoRoll>,
+    "memory" | "assets" | "takes" | "slices" | "grasp" | "busy" | "unopened"
+  >,
 ) => (
   <PianoRoll
     {...props}
@@ -41,6 +55,7 @@ export const StillRoll = (
     unopened={null}
     assets={assets}
     takes={takes}
+    slices={slices}
     grasp={grasp}
   />
 );

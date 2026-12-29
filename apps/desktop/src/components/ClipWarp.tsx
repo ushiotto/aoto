@@ -1,4 +1,4 @@
-import { useClipWarp } from "../hooks/useClipWarp";
+import { useClipWarp, type WavePicture } from "../hooks/useClipWarp";
 import type { Turning } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import type { SoundClip } from "../logic/clips";
@@ -14,6 +14,7 @@ interface Props {
   track: Track;
   clip: SoundClip;
   asset: Asset;
+  picture: WavePicture;
   turning: Turning;
   /** 読み上げの名前の頭 (どのトラックの、どのクリップか)。 */
   prefix: string;
@@ -21,8 +22,16 @@ interface Props {
 }
 
 /** ワープの帯と、その下の、マーカーと拍の線の付いた波形。 */
-export function ClipWarp({ view, track, clip, asset, turning, prefix, run }: Props) {
-  const { at, hand, row, drawn, sight, outline, part, notes } = useClipWarp(view, track.id, clip, asset, turning, run);
+export function ClipWarp({ view, track, clip, asset, picture, turning, prefix, run }: Props) {
+  const { at, hand, row, drawn, sight, outline, part, notes } = useClipWarp(
+    view,
+    track.id,
+    clip,
+    asset,
+    picture,
+    turning,
+    run,
+  );
   return (
     <>
       <WarpBar project={view.project} at={at} clip={clip} asset={asset} run={run}>

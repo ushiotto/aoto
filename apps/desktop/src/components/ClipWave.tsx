@@ -18,6 +18,8 @@ interface Props {
   prefix: string;
   /** 波形のすぐ上に、同じ幅で並べるもの。 */
   above?: ReactNode;
+  /** 波形の絵に重ねて描くもの。 */
+  over?: ReactNode;
   /** 波形の下に添える知らせ。 */
   notes: readonly string[];
   /** 見ている範囲と、その動かし方。 */
@@ -39,6 +41,7 @@ export function ClipWave({
   turning,
   prefix,
   above,
+  over,
   notes,
   sight,
   outline,
@@ -62,6 +65,7 @@ export function ClipWave({
       textOf={(handle) => clipHandleText(handle, source)}
       beats={beatLines(audio, view.project.transport.time_signature, sight.seen)}
       above={above}
+      over={over}
       notes={[...clipNotes(audio, source, time, hits), ...notes]}
       turning={turning}
       prefix={prefix}

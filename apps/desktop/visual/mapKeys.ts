@@ -40,6 +40,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
   line: { selector: ".song-line .lane-plot", gesture: "曲の線の点を選んで押す" },
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
+  slice: { selector: ".marker-strip", gesture: "切れ目の帯で押す" },
   lfo: { selector: ".lfo-target [role=slider]", gesture: "LFO の量か始まりのつまみにフォーカスを置いて押す" },
   browser: { selector: ".sound-list", gesture: "見つけた音の一覧で押す" },
   pads: { selector: ".pad-grid", gesture: "パッドのマス目で押す" },
@@ -47,7 +48,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
 };
 
 /** 欄を開いて、別に調べる場所。 */
-const OWN = ["chain", "lane", "clip", "warp", "lfo", "browser", "pads", "song"] as const;
+const OWN = ["chain", "lane", "clip", "warp", "slice", "lfo", "browser", "pads", "song"] as const;
 type Own = (typeof OWN)[number];
 
 /**

@@ -14,7 +14,7 @@ interface Props {
 /** 下の欄: 選んでいるクリップの中身。曲の画面で線の欄 (src/components/SongLinePanel.tsx) を開いているあいだは、出さない。 */
 export function LowerPanel({ session, view, selected }: Props) {
   const memory = useRollMemory();
-  const { roll, unopened, assets, takes, song, songLine, showLine, grasp } = session;
+  const { roll, unopened, assets, takes, slices, song, songLine, showLine, grasp } = session;
   const { toggle } = useLineDoor(songLine, showLine);
   // クリップの線からも、A で曲の線へ。
   const target = useKeyTarget({ toggle_line: toggle }, { active: song });
@@ -29,6 +29,7 @@ export function LowerPanel({ session, view, selected }: Props) {
         selected={selected}
         assets={assets}
         takes={takes}
+        slices={slices}
         page={song ? "song" : "session"}
         grasp={grasp}
         run={roll.run}

@@ -2,9 +2,9 @@ import type { RefObject } from "react";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
-import { BounceBar } from "./BounceBar";
 import { ExportBar } from "./ExportBar";
 import { LearnBar } from "./LearnBar";
+import { MadeBars } from "./MadeBars";
 import { MonitorBar } from "./MonitorBar";
 import { RecordingBar } from "./RecordingBar";
 import { StatusBar } from "./StatusBar";
@@ -17,7 +17,7 @@ interface Props {
   browserOpener: RefObject<HTMLButtonElement | null>;
 }
 
-/** 画面の下の端: 割り当ての帯 (欄を開かずに、MIDI の割り当てを待っているとき)、モニターの帯 (入力を聞くトラックがあるとき)、書き出しの帯 (進んでいるか、結果があるとき)、バウンスの帯 (結果があるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
+/** 画面の下の端: 割り当ての帯 (欄を開かずに、MIDI の割り当てを待っているとき)、モニターの帯 (入力を聞くトラックがあるとき)、書き出しの帯 (進んでいるか、結果があるとき)、バウンスと切り分けの帯 (結果があるとき)、録音の帯 (録っているか、結果があるとき) と、下の帯。 */
 export function Footer({ view, session, meters, browserOpener }: Props) {
   const { sound: audio, takes } = session;
   return (
@@ -25,7 +25,7 @@ export function Footer({ view, session, meters, browserOpener }: Props) {
       <LearnBar project={view.project} midi={session.midi} />
       <MonitorBar view={view} status={session.audio.status} send={audio.send} />
       <ExportBar exports={session.exports} running={session.exporting} cancel={session.cancelJob} />
-      <BounceBar view={view} bounces={session.bounces} />
+      <MadeBars view={view} session={session} />
       <RecordingBar view={view} putAway={session.putAway} takes={takes} meters={meters} />
 
       <StatusBar

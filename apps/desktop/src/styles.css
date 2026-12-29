@@ -1864,6 +1864,32 @@ button[aria-disabled="true"] {
   text-align: right;
 }
 
+.slice-bar select {
+  height: 22px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+/* 切れ目の線。いつも切れるところは、動かせないので、色で分ける。 */
+.slice-cuts {
+  fill: none;
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+.marker-strip .slice-fixed {
+  stroke: var(--ink);
+  stroke-width: 5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-cuts.slice-fixed {
+  stroke: var(--ink);
+}
+
 .asset-help {
   font-size: 11px;
 }

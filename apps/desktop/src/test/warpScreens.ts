@@ -7,6 +7,7 @@ import { audioClip } from "./clipFixtures";
 import { song, warped } from "./clipHarness";
 import { LFO_CASES, LFO_SCREENS } from "./lfoScreens";
 import { press } from "./screenSteps";
+import { SLICE_CASES, SLICE_SCREENS } from "./sliceScreens";
 import type { Unfinished } from "./unfinishedCases";
 
 const WARPED = song({ warp: warped() });
@@ -29,6 +30,7 @@ const without = { ...warped(), markers: warped().markers.toSpliced(1, 1) };
 
 export const WARP_CASES: Unfinished[] = [
   ...LFO_CASES,
+  ...SLICE_CASES,
   {
     what: "a beat being typed for a warp marker",
     owner: "hooks/useMarkers.ts",
@@ -115,6 +117,7 @@ export const WARP_CASES: Unfinished[] = [
 
 export const WARP_SCREENS: Record<string, () => Promise<unknown>> = {
   ...LFO_SCREENS,
+  ...SLICE_SCREENS,
   "an audio clip with warp on and a marker chosen": async () => {
     act(() => {
       external({ project: WARPED }, { op: "show" });
