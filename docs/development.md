@@ -23,6 +23,9 @@ scripts/check.sh fast -p aoto-engine chain::   # 書いているあいだ。最�
 
 `fast` は途中の確認用 (文書のテストは動かない)。PR の前には `scripts/check.sh` を通す。
 
+始めにディスクの空きを見る (`scripts/check-disk.sh`)。15 GB に足りなければ、何を消せばよいかを言って止まる。`target/` は、
+勝手には消さない。
+
 CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼ぶだけなので、手元で通れば CI も通る。
 コンパイラの版も `rust-toolchain.toml` で同じにしてある。検査を足すときは `scripts/check.sh` に足す。
 

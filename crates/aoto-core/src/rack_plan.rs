@@ -4,13 +4,36 @@
 //! [`check_plan`] は、位置をそのまま ID にした表を作って、尋ねるだけ。
 
 use crate::devices::{Device, DeviceSettings};
-use crate::ids::{DeviceId, RackChainId, RackId, Raw};
+use crate::ids::{DeviceId, MacroId, RackChainId, RackId, Raw};
+use crate::macros::{Macro, MacroTarget};
+use crate::parameters::ParamId;
 use crate::racks::{check_racks, Rack, RackChain, RackError};
 
-/// ラック 1 つ。マクロは持てないので、マクロのあるラックを書き出すところは、先に断る ([`RackError::MacrosInChainPreset`])。
+/// ラック 1 つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RackPlan {
     pub chains: Vec<RackLane>,
+    pub macros: Vec<MacroPlan>,
+}
+
+/// ラックのマクロ 1 つ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MacroPlan {
+    pub name: String,
+    /// つまみの位置 (0 から 1)。先の値とは、ずれていてよい。
+    pub value: f32,
+    /// デバイスの位置と、パラメータの名前の順。
+    pub targets: Vec<MacroAim>,
+}
+
+/// マクロの先 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MacroAim {
+    /// デバイスの、チェーンの中の位置 (1 始まり)。
+    pub device: usize,
+    pub param: ParamId,
+    pub from: f32,
+    pub to: f32,
 }
 
 /// ラックの、並列のチェーン 1 本。
@@ -39,10 +62,29 @@ impl RackPlan {
                 .map(|at| at + 1)
                 .collect(),
         };
+        let aim = |own: &MacroTarget| {
+            Some(MacroAim {
+                device: place(&own.device)? + 1,
+                param: own.param,
+                from: own.from,
+                to: own.to,
+            })
+        };
+        let knob = |own: &Macro| {
+            let mut targets: Vec<MacroAim> = own.targets.iter().filter_map(aim).collect();
+            // 覚えているのは ID の順。並べ替えたチェーンでは、位置の順とは違う。
+            targets.sort_by_key(|own| (own.device, own.param.name()));
+            MacroPlan {
+                name: own.name.clone(),
+                value: own.value,
+                targets,
+            }
+        };
         let racks = racks.iter();
         racks
             .map(|own| Self {
                 chains: own.chains.iter().map(lane).collect(),
+                macros: own.macros.iter().map(knob).collect(),
             })
             .collect()
     }
@@ -52,8 +94,8 @@ impl RackPlan {
 ///
 /// # Errors
 ///
-/// 通らないとき。理由の中の ID は、数えた番号 (1 始まり) そのもの: デバイスはチェーンの中の位置、ラックは前から、ラックのチェーンは、
-/// ラックをまたいで前から。
+/// 通らないとき。理由の中の ID は、数えた番号 (1 始まり) そのもの: デバイスはチェーンの中の位置、ラックは前から、ラックのチェーンと
+/// マクロは、ラックをまたいで前から。
 pub fn check_plan(devices: &[DeviceSettings], plans: &[RackPlan]) -> Result<(), RackError> {
     fn numbered<Id: Raw>(place: usize) -> Id {
         Id::from_raw(u64::try_from(place).unwrap_or(u64::MAX))
@@ -64,10 +106,23 @@ pub fn check_plan(devices: &[DeviceSettings], plans: &[RackPlan]) -> Result<(), 
         settings: *settings,
     });
     let own: Vec<Device> = own.collect();
-    let mut chains = 1..;
+    let target = |own: &MacroAim| MacroTarget {
+        device: numbered(own.device),
+        param: own.param,
+        from: own.from,
+        to: own.to,
+    };
+    let (mut chains, mut macros) = (1.., 1..);
     let racks = (1..).zip(plans).map(|(rack, plan)| Rack {
-        macros: Vec::new(),
         id: numbered::<RackId>(rack),
+        macros: (plan.macros.iter().zip(macros.by_ref()))
+            .map(|(own, place)| Macro {
+                id: numbered::<MacroId>(place),
+                name: own.name.clone(),
+                value: own.value,
+                targets: own.targets.iter().map(target).collect(),
+            })
+            .collect(),
         chains: (plan.chains.iter().zip(chains.by_ref()))
             .map(|(lane, chain)| RackChain {
                 id: numbered::<RackChainId>(chain),
