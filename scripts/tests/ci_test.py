@@ -858,6 +858,30 @@ class Unoptimised(unittest.TestCase):
                     self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
 
 
+class DesktopTypes(unittest.TestCase):
+    """push の前に、Rust を変えたブランチでは、アプリ本体の型の検査がテストまで動く。比べる main が分からないときも動く。"""
+
+    def cargo_runs(self, system, diff):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "log")
+            log.touch()
+            for tool, answer in {"cargo": 'echo "$*" >>"$LOG"', "uname": f"echo {system}", "git": f"exit {diff}"}.items():
+                Path(directory, tool).write_text(f"#!/bin/sh\n{answer}\n")
+                Path(directory, tool).chmod(0o755)
+            env = {**os.environ, "LOG": str(log), "PATH": f"{directory}:{os.environ['PATH']}"}
+            subprocess.run([ROOT / "scripts/check.sh", "desktop-types"], check=True, capture_output=True, env=env)
+            return log.read_text().splitlines()
+
+    def test_it_runs_when_rust_changed_and_says_nothing_elsewhere(self):
+        check = ["check -p aoto-desktop --tests --locked"]
+        for system, diff, runs in (("Darwin", 1, check), ("Darwin", 128, check), ("Darwin", 0, []), ("Linux", 1, [])):
+            with self.subTest(system=system, diff=diff):
+                self.assertEqual(self.cargo_runs(system, diff), runs)
+
+    def test_the_hook_calls_it(self):
+        self.assertIn("fmt clippy desktop-types", (ROOT / ".githooks/pre-push").read_text())
+
+
 class ConflictMarks(unittest.TestCase):
     """マージの衝突の印が残ったファイルは、文書でも、コミットする前でも見つかる。"""
 
