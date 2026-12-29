@@ -154,6 +154,8 @@ pub enum Entry {
     },
     /// つまみの動きを書いた線 ([`Session::draw`])。
     Draw { lines: Vec<Drawn> },
+    /// 曲に並べた演奏 ([`Session::perform`])。
+    Perform { performed: Vec<Performed> },
 }
 
 impl Entry {
@@ -166,6 +168,7 @@ impl Entry {
                 session.transact(commands, None, gesture.as_deref())
             }
             Self::Draw { lines } => session.draw(lines),
+            Self::Perform { performed } => session.perform(performed).map(|_| ()),
         }
     }
 }

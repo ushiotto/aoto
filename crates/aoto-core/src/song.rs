@@ -452,7 +452,7 @@ fn rests(under: &Placement, holes: &[Span]) -> Vec<Span> {
 /// `song` の `holes` (始まりの順で、重ならない) を空ける。
 ///
 /// 残りが 1 つなら、クリップもノートも、もとの ID のまま。いくつかに分かれるなら、いちばん左が ID を受け継ぎ、ほかには新しい ID を振る。
-fn clear<'a>(
+pub(crate) fn clear<'a>(
     song: impl IntoIterator<Item = &'a Placement>,
     holes: &[Span],
     ids: &mut IdAllocator,
