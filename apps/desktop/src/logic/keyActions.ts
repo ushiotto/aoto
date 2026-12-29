@@ -6,6 +6,7 @@ import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { duplicateClip, pasteClip, type Way } from "./clipMoves";
 import { chosenSlot, createClip, openClip, sameChosen, slotsOf } from "./slots";
+import { clipToSong } from "./songPut";
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
 export function deleteClip({ state }: Context): readonly Action[] {
@@ -40,6 +41,12 @@ export function pasteLifted({ state }: Context): readonly Action[] {
 export function duplicateSelected({ state }: Context): readonly Action[] {
   const open = state.view && openClip(state.view.project, chosenSlot(state.selected));
   return open ? [duplicateClip(open.clip.id)] : [];
+}
+
+/** ⇧⌘D (セッションのマス目): 選んでいるクリップを、曲の終わりに置く。 */
+export function putSelected({ state }: Context): readonly Action[] {
+  const open = state.view && openClip(state.view.project, chosenSlot(state.selected));
+  return open ? [clipToSong({ track: open.track.id, clip: open.clip.id })] : [];
 }
 
 const STEPS: Readonly<Record<string, { track: number; scene: number }>> = {

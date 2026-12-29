@@ -69,8 +69,8 @@ async function sentBy(own: Clip, where: Where): Promise<Record<string, unknown>>
 }
 
 test.each([
-  ["notes", NOTES, ["フォローアクション", "クリップ削除"]],
-  ["sound", SOUND, ["フォローアクション", "クリップ削除"]],
+  ["notes", NOTES, ["フォローアクション", "クリップを曲の終わりに置く", "クリップ削除"]],
+  ["sound", SOUND, ["フォローアクション", "クリップを曲の終わりに置く", "クリップ削除"]],
 ] as const)("the panel of %s sends the same from a placement as from a slot", async (_, own, gone) => {
   const [slot, placement] = [await sentBy(own, "slot"), await sentBy(own, "placement")];
   const only = Object.keys(slot).filter((name) => !(name in placement));

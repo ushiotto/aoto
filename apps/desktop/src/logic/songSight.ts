@@ -1,5 +1,5 @@
 // 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
-import { lacksSongs } from "./songContent";
+import { lacksPlacements, lacksSongs } from "./songContent";
 import type { Project, TimeSignature, Track, View } from "../types";
 import { shareAt, type Sight } from "./window";
 
@@ -22,6 +22,20 @@ export const songTracks = ({ tracks }: Project): { track: Track; number: number 
 /** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */
 export const isSongEmpty = (view: View): boolean =>
   !lacksSongs(view) && songTracks(view.project).every(({ track }) => track.song === undefined);
+
+/** 曲の終わり (拍)。何も置いていなければ頭。まだ届いていない曲があれば、分からないので null。 */
+export function endOfSong(project: Project): number | null {
+  if (lacksPlacements(project)) return null;
+  // 配置は始まりの順で、重ならない: トラックの終わりは、最後のもの。
+  const last = Math.max(0, ...project.tracks.map(({ song }) => song?.placements?.at(-1)?.end ?? 0));
+  return barAfter(last, project.transport.time_signature);
+}
+
+/** `beat` か、そのうしろの、最初の小節の頭。 */
+function barAfter(beat: number, signature: TimeSignature): number {
+  const bar = barOf(signature);
+  return Math.ceil(beat / bar) * bar;
+}
 
 /** 1 小節の長さ (拍)。 */
 export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;

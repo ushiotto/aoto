@@ -2071,7 +2071,8 @@ button[aria-disabled="true"] {
 }
 
 /* クリップとシーンのボタンは、見出し (と、あれば行き先の行) と音作りの下をくぐる。 */
-.slots > button {
+.slots > button,
+.scene-row > button {
   scroll-margin-top: calc(var(--head-h) + var(--route-h) + var(--gap));
   scroll-margin-bottom: calc(var(--strip-h) + var(--gap));
 }
@@ -2148,9 +2149,27 @@ button[aria-disabled="true"] {
   }
 }
 
-.scene {
+/* シーンの行: 鳴らすボタンと、曲の終わりに置くボタン。行の高さは、クリップと同じ。 */
+.scene-row {
+  flex: 1;
+  min-height: var(--row-min-h);
+  max-height: 72px;
+  display: flex;
+  gap: 2px;
+}
+
+.scene-row > .scene {
+  min-width: 0;
+  max-height: none;
   justify-content: space-between;
   font-weight: 700;
+}
+
+.scene-put {
+  flex: none;
+  height: auto;
+  padding: 0 4px;
+  font-size: 10px;
 }
 
 .strip {
@@ -3520,7 +3539,8 @@ body.mapping [data-map],
   flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h) + var(--route-h));
 }
 
-.folded .slots > button {
+.folded .slots > button,
+.folded .scene-row > button {
   scroll-margin-bottom: calc(var(--strip-folded-h) + var(--gap));
 }
 

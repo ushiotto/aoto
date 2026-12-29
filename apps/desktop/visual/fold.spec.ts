@@ -8,7 +8,7 @@ const at = (page: Page) =>
   page.getByRole("main").evaluate((grid) => ({
     top: grid.scrollTop,
     left: grid.scrollLeft,
-    row: document.querySelector(".scene:nth-child(3)")?.getBoundingClientRect().top,
+    row: document.querySelector(".scene-row:nth-child(3)")?.getBoundingClientRect().top,
     focused: document.activeElement === grid,
   }));
 

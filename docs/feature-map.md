@@ -84,7 +84,9 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › WhyButton | button | `曲の終わりに <scene> を置く` | クリック | `arrange_scene` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › WhyButton | button | `曲の終わりに <scene> を置く` | クリック (いまは押せない) | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
@@ -101,7 +103,8 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ÷2` | クリック | `clip_set_length` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ×2` | クリック | `clip_set_length` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `全消去` | クリック | `notes_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `クリップ削除` | クリック | `clip_clear` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace › WhyButton | button | `クリップを曲の終わりに置く` | クリック | `arrange_add` |
+| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace | button | `クリップ削除` | クリック | `clip_clear` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ダブルクリック | `note_remove` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
@@ -146,6 +149,7 @@
 | (ウィンドウ全体) | (キー) | `⌘C` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあと、空のスロットを選んで押す | `clip_copy` |
 | (ウィンドウ全体) | (キー) | `⌘D` | セッションにフォーカスを置いて押す | `clip_duplicate` |
+| (ウィンドウ全体) | (キー) | `⇧⌘D` | セッションにフォーカスを置いて押す | `arrange_add` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘1` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘2` | 押す | — (画面の中だけ) |

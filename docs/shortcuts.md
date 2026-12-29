@@ -26,6 +26,7 @@
 | 選んだクリップをコピーする | ⌘C | セッション | — |
 | 切り取った・コピーしたクリップを、選んだ空のスロットに置く | ⌘V | セッション | `aoto --live clip-move / aoto --live clip-copy` |
 | 選んだクリップを、下の最初の空のスロットへ複製する | ⌘D | セッション | `aoto --live clip-duplicate` |
+| 選んだクリップを、曲の終わりに置く | ⇧⌘D | セッション | `aoto --live arrange-add` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
 | セッションの画面を開く | ⌘1 | どこでも | — |
 | 曲の画面を開く | ⌘2 | どこでも | — |
@@ -180,6 +181,7 @@
 | シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
 | クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
 | シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
+| シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |

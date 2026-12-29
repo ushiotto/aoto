@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
-import { clearClip, scaleClipLength, type ClipTarget } from "../logic/rollDrag";
+import { scaleClipLength, type ClipTarget } from "../logic/rollDrag";
 import { placementIn } from "../logic/clips";
 import { chosenText } from "../logic/noteChoice";
-import type { Clip, Track } from "../types";
+import type { Clip, Project, Track } from "../types";
 import type { Action } from "../logic/action";
 import { FollowControls } from "./FollowControls";
-import { ClipLaunch } from "./ClipLaunch";
+import { ClipLaunch, ClipPlace } from "./ClipLaunch";
 import { QuantizeControls, type NoteTools } from "./QuantizeControls";
 import { OpButton } from "./OpButton";
 
 export type { NoteTools } from "./QuantizeControls";
 
 interface Props {
+  project: Project;
   track: Track;
   clip: Clip;
   target: ClipTarget;
@@ -27,7 +28,7 @@ interface Props {
 }
 
 /** 開いているクリップの上の帯: 名前、フォローアクションの欄、起動の設定、長さ・消去のボタン。どの中身のクリップにもある。 */
-export function ClipBar({ track, clip, target, info, notes, run, children, erase }: Props) {
+export function ClipBar({ project, track, clip, target, info, notes, run, children, erase }: Props) {
   // 曲の配置には、起動の設定も、起動のあとも無い。消す・動かすのは、曲の上のこと。
   const isPlaced = placementIn(track, clip.id) !== undefined;
   // 長さは中身の 1 周のもの。曲の絵は変わらないので、そう言う。
@@ -55,16 +56,7 @@ export function ClipBar({ track, clip, target, info, notes, run, children, erase
         長さ ×2
       </OpButton>
       {erase}
-      {!isPlaced && (
-        <OpButton
-          operation="clip_clear"
-          onClick={() => {
-            run(clearClip(target));
-          }}
-        >
-          クリップ削除
-        </OpButton>
-      )}
+      {!isPlaced && <ClipPlace project={project} target={target} run={run} />}
     </>
   );
   const body = notes ? (

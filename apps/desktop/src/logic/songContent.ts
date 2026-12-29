@@ -11,8 +11,9 @@ export type DrawnProject = Omit<ProjectSummary, "tracks"> & { tracks: DrawnTrack
 export type DrawnView = Omit<SentView, "project"> & { project: DrawnProject };
 
 /** 並びの無いトラックがあるか。 */
-export const lacksSongs = ({ project }: DrawnView): boolean =>
-  project.tracks.some(({ song }) => song?.placements === null);
+export const lacksPlacements = ({ tracks }: DrawnProject): boolean =>
+  tracks.some(({ song }) => song?.placements === null);
+export const lacksSongs = ({ project }: DrawnView): boolean => lacksPlacements(project);
 
 /** `shown` に無い並びを、同じ文書の同じ番号のものが `incoming` にあれば、足したもの。 */
 export function withSongs(shown: DrawnView, incoming: DrawnView): DrawnView {

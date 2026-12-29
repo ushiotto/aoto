@@ -23,8 +23,9 @@ export function SongView(props: SongDesk) {
         </div>
         {isEmpty && (
           <p className="song-empty">
-            曲はまだ空です。CLI の aoto arrange-scene か arrange-add
-            で、シーンやクリップを並べます。置いたものを直すのも、いまは CLI です。
+            曲はまだ空です。Session
+            の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。置いたものを動かすのは、いまは
+            CLI です (aoto arrange-move など)。
           </p>
         )}
         <div style={{ height: rows.before }} />
