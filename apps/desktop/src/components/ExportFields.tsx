@@ -1,4 +1,13 @@
-import { FORMATS, parseSeconds, RATES, TAILS, type ExportChoices, type Rate } from "../logic/exportOrder";
+import {
+  FORMATS,
+  parsePeak,
+  parseSeconds,
+  RATES,
+  rounds,
+  TAILS,
+  type ExportChoices,
+  type Rate,
+} from "../logic/exportOrder";
 import type { ExportFormat, View } from "../types";
 import { Choice } from "./Choice";
 import { NumberField } from "./NumberField";
@@ -85,6 +94,37 @@ export function ExportStems({ choices, choose }: Omit<Props, "view">) {
   );
 }
 
+/** 大きさをそろえるか。 */
+export function ExportLevel({ view, choices, choose }: Props) {
+  return (
+    <div className="export-row">
+      <span className="dim">大きさ</span>
+      <OpButton
+        operation="export_normalize"
+        className={choices.normalize ? "on" : undefined}
+        aria-pressed={choices.normalize}
+        onClick={() => {
+          choose({ normalize: !choices.normalize });
+        }}
+      >
+        ピークをそろえる
+      </OpButton>
+      {choices.normalize && (
+        <NumberField
+          label="そろえるピーク"
+          unit="dB (2 度鳴らすので、時間は倍)"
+          value={choices.peak}
+          view={view}
+          parse={parsePeak}
+          onChange={(peak) => {
+            choose({ peak });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 /** ファイルの形と、メトロノーム。 */
 export function ExportShape({ choices, rate, choose }: Omit<Props, "view"> & { rate: Rate }) {
   return (
@@ -118,6 +158,18 @@ export function ExportShape({ choices, rate, choose }: Omit<Props, "view"> & { r
       >
         メトロノームも入れる
       </OpButton>
+      {rounds(choices.format) && (
+        <OpButton
+          operation="export_dither"
+          className={choices.dither ? "on" : undefined}
+          aria-pressed={choices.dither}
+          onClick={() => {
+            choose({ dither: !choices.dither });
+          }}
+        >
+          ディザー
+        </OpButton>
+      )}
     </div>
   );
 }

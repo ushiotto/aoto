@@ -93,6 +93,8 @@ fn export(name: &str, blocked: bool, stems: bool) -> Value {
         sample_rate: 48_000,
         format: ExportFormat::I24,
         stems,
+        normalize: None,
+        dither: false,
     };
     let done = step(&mut place, &mut app, &Request::Export { order });
     json!({ "start": place.settle(&whole(&start)), "steps": [done] })

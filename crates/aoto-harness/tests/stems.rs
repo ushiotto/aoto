@@ -229,3 +229,17 @@ fn a_stem_is_what_is_heard() {
     assert!(!is_heard(&after[heard]));
     assert_eq!(after.len(), before.len());
 }
+
+/// 同じ注文は、2 度めも同じ音: 書き出しの正規化は、1 度めに測ったピークを、2 度めの音に当てる。
+#[test]
+fn the_same_order_sounds_the_same_twice() {
+    let extent = Extent {
+        tail: Tail::Silent { limit: 9_000 },
+        ..Extent::whole(30_011)
+    };
+    for (name, session) in projects::golden().expect("the golden projects") {
+        let (first, _) = split(&session, extent, export(false));
+        let (second, _) = split(&session, extent, export(false));
+        assert!(bits(&first) == bits(&second), "{name}");
+    }
+}

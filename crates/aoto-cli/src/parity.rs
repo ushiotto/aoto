@@ -72,6 +72,9 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
     };
     rest.push(format!("--format={format}"));
     rest.extend(order.stems.then(|| "--stems".to_owned()));
+    let normalize = order.normalize.map(|peak| format!("--normalize={peak}"));
+    rest.extend(normalize);
+    rest.extend(order.dither.then(|| "--dither".to_owned()));
     rest
 }
 
@@ -4039,6 +4042,8 @@ fn export(what: ExportWhat) -> Request {
             sample_rate: 8_000,
             format: ExportFormat::I24,
             stems: false,
+            normalize: None,
+            dither: false,
         },
     }
 }

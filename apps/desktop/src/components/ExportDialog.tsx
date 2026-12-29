@@ -4,7 +4,7 @@ import { rateOf, sceneIn, unready } from "../logic/exportOrder";
 import { chosenSlot, type Chosen } from "../logic/slots";
 import type { Job, JobId, View } from "../types";
 import { Dialog, type DialogChoice } from "./Dialog";
-import { ExportShape, ExportStems, ExportTailFields } from "./ExportFields";
+import { ExportLevel, ExportShape, ExportStems, ExportTailFields } from "./ExportFields";
 import { ExportWhatFields } from "./ExportWhat";
 import { JobProgress } from "./JobProgress";
 
@@ -63,6 +63,7 @@ export function ExportDialog({ view, selected, output, exports, running, cancel 
         <ExportWhatFields view={view} choices={choices} scene={scene} choose={choose} />
         <ExportTailFields view={view} choices={choices} choose={choose} />
         <ExportShape choices={choices} rate={rate} choose={choose} />
+        <ExportLevel view={view} choices={choices} choose={choose} />
         <ExportStems choices={choices} choose={choose} />
       </div>
       {out !== null && (

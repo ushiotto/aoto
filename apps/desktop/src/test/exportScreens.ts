@@ -29,6 +29,13 @@ export const EXPORT_SCREENS: Record<string, () => Promise<unknown>> = {
     await open();
     await press("トラックごとにも分ける");
   },
+  "the export with a level and dither": async () => {
+    await open();
+    const format = await shown("select", "形式", (field) => field.getAttribute("aria-label") === "形式");
+    fireEvent.change(format, { target: { value: "i16" } });
+    await press("ディザー");
+    await press("ピークをそろえる");
+  },
   "an export that was refused": async () => {
     await open();
     answering({ kind: "rejected", message: "not enough space" });

@@ -24,9 +24,19 @@ export const EXPORT_SHOTS: Shot[] = [
   },
   {
     name: "export-stems",
-    shows: "トラックごとのファイルにも分ける: 保存先は新しいフォルダになる",
+    shows: "すべて選んだところ: 16 bit のディザー、そろえるピーク、トラックごとのファイル",
     script: "demo",
-    dialogs: { script: "exports_stems", presses: ["音を書き出す", "トラックごとにも分ける"], shows: "音を書き出す" },
+    dialogs: {
+      script: "exports_stems",
+      presses: [
+        "音を書き出す",
+        { list: "形式", option: "16 bit" },
+        "ディザー",
+        "ピークをそろえる",
+        "トラックごとにも分ける",
+      ],
+      shows: "音を書き出す",
+    },
   },
   {
     name: "export-stems-done",

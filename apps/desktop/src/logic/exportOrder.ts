@@ -46,7 +46,16 @@ export interface ExportChoices {
   click: boolean;
   /** ミックスのほかに、トラックごとのファイル (ステム) も書くか。保存先は、新しいフォルダになる。 */
   stems: boolean;
+  /** ミックスのピークを `peak` にそろえるか。 */
+  normalize: boolean;
+  /** そろえる先のピーク (dBFS)。 */
+  peak: number;
+  /** 丸めに、ディザーを掛けるか。24・16 bit のときだけ使う ({@link rounds})。 */
+  dither: boolean;
 }
+
+/** 値を丸めて書く形か。ディザーは、丸めるときだけ意味がある。 */
+export const rounds = (format: ExportFormat): boolean => format !== "f32";
 
 /** CLI の、何も付けないときと同じ (`aoto render --help`)。 */
 export const FIRST_CHOICES: ExportChoices = {
@@ -63,6 +72,9 @@ export const FIRST_CHOICES: ExportChoices = {
   rate: null,
   click: false,
   stems: false,
+  normalize: false,
+  peak: -1,
+  dither: false,
 };
 
 /** 書き出すレート: 選んだもの。選んでいなければ、開いている出力のレート (選べるものでなければ 48 kHz)。 */
@@ -151,6 +163,8 @@ export function exportOrder(
     sample_rate: Number(rate),
     format: choices.format,
     ...(choices.stems && { stems: true }),
+    ...(choices.normalize && { normalize: choices.peak }),
+    ...(choices.dither && rounds(choices.format) && { dither: true }),
   };
 }
 
@@ -167,6 +181,13 @@ export function parseBars(typed: string): number | null {
 export function parseSeconds(typed: string): number | null {
   const text = typed.trim();
   return /^\d{1,6}(\.\d{1,3})?$/u.test(text) && Number(text) > 0 ? Number(text) : null;
+}
+
+/** 欄に打ったピーク (dBFS)。-60 から 0 までの数でなければ null。 */
+export function parsePeak(typed: string): number | null {
+  const text = typed.trim();
+  const peak = /^-?\d{1,2}(\.\d{1,2})?$/u.test(text) ? Number(text) : Number.NaN;
+  return peak >= -60 && peak <= 0 ? peak + 0 : null;
 }
 
 /** 保存先を選ぶ欄に、はじめに出す名前: プロジェクトの名前の `.wav`。ステムなら、` stems` の付いたフォルダ。 */

@@ -90,3 +90,17 @@ test("stems ask for a new folder, and the choice of a file and of a folder are n
   expect(api.pickNewFolder).toHaveBeenCalledWith(FOLDER);
   expect(api.pickFileToExport).toHaveBeenCalledTimes(1);
 });
+
+test("the peak and the dither go into the order, and the dither is offered only where values are rounded", async () => {
+  await open();
+  expect(dialog().queryByRole("button", { name: "ディザー" })).toBeNull();
+  expect(dialog().queryByRole("textbox", { name: "そろえるピーク" })).toBeNull();
+  choose("形式", "i24");
+  await press("ディザー");
+  await press("ピークをそろえる");
+  type("そろえるピーク", "3");
+  expect(dialog().getByRole("textbox", { name: "そろえるピーク" })).toHaveProperty("value", "-1");
+  type("そろえるピーク", "-0.5");
+  await press("書き出す…");
+  expect(sent()).toEqual([{ op: "export", order: { ...ORDER, format: "i24", normalize: -0.5, dither: true } }]);
+});

@@ -5,14 +5,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_audiofile::WavWriter;
 use aoto_core::{Heard, Project, Runtime, Track};
-use aoto_engine::{render_extent, Levels, Piece, Stats};
-use aoto_file::{Bundle, ExportError, Files, Part, Progress};
+use aoto_engine::{render_extent, Levels, Piece};
+use aoto_file::{Bundle, ExportError, Files, Progress};
 use aoto_ipc::{StemReport, StemSilence, StemsReport};
 use aoto_pcm::Samples;
 
-use crate::exports::{Ending, RenderError, Rendered, Rendering, CHANNELS};
+use crate::exports::{RenderError, Rendered, Rendering, CHANNELS};
+use crate::level::{self, Measured, Take};
 
 /// ミックスのファイル。番号は、どのトラックよりも前。
 const MIX: &str = "00 Master.wav";
@@ -44,24 +44,6 @@ fn file_names(project: &Project) -> Vec<String> {
     std::iter::once(MIX.to_owned()).chain(tracks).collect()
 }
 
-/// 書いている途中のファイル 1 つと、その音量。
-struct Own<'a, F: Files> {
-    writer: WavWriter<Part<'a, F>>,
-    levels: Levels,
-    ending: Ending,
-}
-
-impl<F: Files> Own<'_, F> {
-    fn write(&mut self, samples: &[f32]) -> Result<(), RenderError> {
-        self.levels.add(samples);
-        self.ending.add(samples);
-        Ok(self.writer.write(samples)?)
-    }
-}
-
-/// ステム 1 つの音量と、切れていれば、終わりのピーク。
-pub type Measured = (Stats, Option<f64>);
-
 /// `rendering` を、ミックスとステムに分けて書く。返すのは、ミックスの要約と、トラックの並び順の要約。
 pub(crate) fn write(
     rendering: &Rendering<'_>,
@@ -79,14 +61,23 @@ pub(crate) fn write(
     let each = each.saturating_mul(names.len() as u64);
     let ahead = |frames: usize| each.saturating_mul(frames as u64);
     let folder = Bundle::begin(files, rendering.out, &names, bytes)?;
-    let mut folder = folder.watched_by(Arc::clone(progress), ahead(extent.from));
+    let first = ahead(level::measured_frames(rendering, &extent));
+    let before = first.saturating_add(ahead(extent.from));
+    let mut folder = folder.watched_by(Arc::clone(progress), before);
+    let sound = (project, runtime, samples);
+    let gain = level::measure(rendering, sound, extent, progress, ahead)?;
+    let heard = project.heard();
     let mut all = Vec::with_capacity(names.len());
-    for part in folder.parts() {
-        all.push(Own {
-            writer: WavWriter::new(part, CHANNELS, rate, rendering.format)?,
-            levels: Levels::default(),
-            ending: Ending::of(extent.most(), rate),
-        });
+    for (stream, part) in (0..).zip(folder.parts()) {
+        // 1 本ずつ違う雑音にする: 同じだと、足したときに雑音も同じ向きに足される。無音だと分かっているファイルには、掛けない。
+        let at = usize::try_from(stream)
+            .ok()
+            .and_then(|at: usize| at.checked_sub(1));
+        let is_silent = at
+            .and_then(|at| heard.get(at))
+            .is_some_and(|own| !own.output);
+        let dither = (rendering.dither && !is_silent).then_some(stream);
+        all.push(Take::new(part, rendering, &extent, gain, dither)?);
     }
     let write = |piece: Piece<'_>| {
         let (at, samples) = match piece {
@@ -103,17 +94,19 @@ pub(crate) fn write(
         all.get_mut(at).map_or(Ok(()), |own| own.write(samples))
     };
     let export = rendering.export(samples);
-    let stats = render_extent(project, runtime, rate, extent, export, write)?;
+    render_extent(project, runtime, rate, extent, export, write)?;
     let mut measured = Vec::with_capacity(all.len());
     for own in all {
-        own.writer.finish()?;
-        measured.push((own.levels.stats(rate), own.ending.cut_off_db()));
+        measured.push(own.finish()?.1);
     }
     folder.finish()?;
     let mut measured = measured.into_iter();
-    let cut_off_db = measured.next().and_then(|(_, cut)| cut);
+    let (stats, cut_off_db) = measured
+        .next()
+        .unwrap_or_else(|| (Levels::default().stats(rate), None));
     Ok(Rendered {
         stats,
+        gain_db: gain.map(level::Gain::db),
         cut_off_db,
         stems: measured.collect(),
     })

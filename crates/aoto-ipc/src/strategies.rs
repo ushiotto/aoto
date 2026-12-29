@@ -626,20 +626,28 @@ pub fn export() -> impl Strategy<Value = Request> {
         rate,
         format,
         prop::bool::weighted(0.25),
+        (
+            prop::option::weighted(0.25, prop::sample::select(vec![0.0, -1.0, -60.0, 0.5])),
+            prop::bool::weighted(0.25),
+        ),
     )
         .prop_map(
-            |((what, tail), click, seed, sample_rate, format, stems)| Request::Export {
-                order: ExportOrder {
-                    out: if stems { EXPORT_FOLDER } else { EXPORT_OUT }.into(),
-                    // 曲は、フォローアクションで選ばない。
-                    seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
-                    what,
-                    tail,
-                    click,
-                    sample_rate,
-                    format,
-                    stems,
-                },
+            |((what, tail), click, seed, sample_rate, format, stems, (normalize, dither))| {
+                Request::Export {
+                    order: ExportOrder {
+                        out: if stems { EXPORT_FOLDER } else { EXPORT_OUT }.into(),
+                        // 曲は、フォローアクションで選ばない。
+                        seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
+                        what,
+                        tail,
+                        click,
+                        sample_rate,
+                        format,
+                        stems,
+                        normalize,
+                        dither,
+                    },
+                }
             },
         )
 }

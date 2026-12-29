@@ -33,6 +33,9 @@ export function formatLength(seconds: number): string {
 
 const db = (value: number) => `${value.toFixed(1)} dB`;
 
+/** 正規化で掛けたゲイン (`+3.2 dB`)。 */
+const gained = (value: number) => `ゲイン ${value > 0 ? "+" : ""}${db(value)}`;
+
 /** 0 dB を超えた値が、ファイルでどうなったか。 */
 const loud = (over: number, format: ExportFormat): string =>
   format === "f32"
@@ -85,6 +88,7 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...(stems === undefined ? [] : [`ミックスとステム ${stems.files.length} 本`]),
       formatLength(report.seconds),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
+      ...(report.gain_db === undefined ? [] : [gained(report.gain_db)]),
     ].join(" · "),
     notes: stems === undefined ? [] : stemNotes(stems),
     warnings: [

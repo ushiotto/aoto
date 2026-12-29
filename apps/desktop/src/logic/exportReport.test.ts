@@ -20,6 +20,13 @@ test("the end of an export names the file, its length and its peak", () => {
   expect(exportNews({ out: "/a.wav", format: "f32", report: report({ peak_db: null }) }).text).toContain("無音");
 });
 
+const gained = (gain_db: number) => exportNews({ out: "/a.wav", format: "f32", report: report({ gain_db }) }).text;
+
+test("the gain of a normalized export is told with its sign", () => {
+  expect(gained(4.25)).toContain("ピーク -3.2 dB · ゲイン +4.3 dB");
+  expect(gained(-2)).toContain("ゲイン -2.0 dB");
+});
+
 test("values above 0 dB are kept by f32 and clipped by the others, and the words say which", () => {
   const loud = report({ samples_over_0db: 12 });
   const [kept] = exportNews({ out: "/a.wav", format: "f32", report: loud }).warnings;

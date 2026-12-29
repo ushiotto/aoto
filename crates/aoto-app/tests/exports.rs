@@ -166,6 +166,8 @@ impl Rig {
             sample_rate: 8_000,
             format: ExportFormat::F32,
             stems: false,
+            normalize: None,
+            dither: false,
         };
         let view = self.app.execute(&Request::Export { order })?;
         assert!(view.exported.is_none());
@@ -393,6 +395,8 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
             sample_rate: 8_000,
             format: WavFormat::F32,
             stems: false,
+            normalize: None,
+            dither: false,
         };
         let (from, before) = ((session.project(), None), Before::at(&out));
         let runtime = Runtime::default();
@@ -430,6 +434,8 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems: true,
+        normalize: None,
+        dither: false,
     };
     let progress = Arc::new(Progress::default());
     assert!(progress.cancel());
@@ -547,6 +553,8 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
             sample_rate: 8_000,
             format: ExportFormat::I16,
             stems: true,
+            normalize: None,
+            dither: false,
         };
         let started = rig.app.execute(&Request::Export { order });
         assert!(started.expect("started").started.is_some());

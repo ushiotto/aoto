@@ -110,8 +110,16 @@ impl<W: Write + Seek> WavWriter<W> {
 
     /// PCM 量子化の直前に ±1 LSB の三角分布の雑音を加える。
     #[must_use]
-    pub fn with_dither(mut self) -> Self {
-        self.seed = Some(0x7531_2468);
+    pub fn with_dither(self) -> Self {
+        self.with_dither_stream(0)
+    }
+
+    /// [`WavWriter::with_dither`] の、`stream` 番めの雑音。番号が違えば別の雑音、同じならいつも同じ (0 は `with_dither`)。
+    /// 足し合わせるファイルは、番号を変える: 同じ雑音は、足すと、そのまま大きくなる。
+    #[must_use]
+    pub fn with_dither_stream(mut self, stream: u32) -> Self {
+        // 0 だけは、列が 0 のままになる。
+        self.seed = Some((0x7531_2468 ^ stream).max(1));
         self
     }
 

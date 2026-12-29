@@ -243,3 +243,31 @@ fn tpdf_on_silence_is_centered_and_spans_one_lsb_each_way() {
     }
     assert!(samples.iter().all(|x| x.abs() <= 1. / 32768.));
 }
+
+/// 番号の違う雑音は、足しても、そろって大きくならない (相関がほぼ 0)。0 番は、番号を選ばないときと同じ。
+#[test]
+fn the_noises_of_two_streams_do_not_add_up_in_step() {
+    const LENGTH: usize = 65_536;
+    let noise = |stream: Option<u32>| {
+        let writer = WavWriter::new(Cursor::new(Vec::new()), 1, 48_000, Format::I16).unwrap();
+        let mut writer = match stream {
+            Some(stream) => writer.with_dither_stream(stream),
+            None => writer.with_dither(),
+        };
+        writer.write(&[0.; LENGTH]).unwrap();
+        let mut reader = WavReader::new(writer.finish().unwrap()).unwrap();
+        let mut samples = vec![0.; LENGTH];
+        assert_eq!(reader.read(&mut samples).unwrap(), LENGTH);
+        samples
+    };
+    assert_eq!(noise(None), noise(Some(0)));
+    let all: Vec<_> = (0..65).map(|stream| noise(Some(stream))).collect();
+    let product = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    for (at, one) in all.iter().enumerate() {
+        for other in &all[at + 1..] {
+            let own = product(one, other) / product(one, one);
+            // 独立なら、標準偏差は 1/256。
+            assert!(own.abs() < 6.0 / 256.0, "{at}: {own}");
+        }
+    }
+}

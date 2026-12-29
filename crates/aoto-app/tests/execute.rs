@@ -2189,6 +2189,8 @@ fn stems_of_a_file_are_written_once_and_change_nothing_else() {
         sample_rate: 8_000,
         format: ExportFormat::F32,
         stems: true,
+        normalize: None,
+        dither: false,
     };
     let request = Request::Export {
         order: order.clone(),
