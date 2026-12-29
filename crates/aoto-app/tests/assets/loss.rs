@@ -215,3 +215,50 @@ fn no_way_out_of_an_unsaved_project_destroys_its_audio() {
         assert!(somewhere(&workspace.at("recovery"), 1), "{way}");
     }
 }
+
+/// #355。「別名で保存」がどこで失敗しても、そのあとに取り込んだ音と編集は、落ちても取り戻せる。
+///
+/// 置き換えは済んだがフォルダを書き出せなかった保存では、文書はもう新しい場所にいる。復旧用の記録も始め直せなければ、前の記録は
+/// 「まだ保存していない」と言ったままで、そこに書き足すと、音は曲の隣に、取り戻す側が見るのは記録の隣になる。記録を置き換えたが書き出せなかった
+/// ときは、書き足した行が、もうフォルダにないファイルへ入る。
+#[test]
+fn what_is_done_after_a_save_that_failed_anywhere_survives_a_crash() {
+    // 保存先のファイルはあるのに、保存は失敗と言った失敗の場所。
+    let moved: Vec<usize> = (0..12).filter(|left| survives(*left, 0)).collect();
+    assert_ne!(moved, Vec::<usize>::new());
+    // そこでは、記録を始め直すあいだにも、もう 1 度失敗する。
+    for left in moved {
+        for again in 1..12 {
+            survives(left, again);
+        }
+    }
+}
+
+/// 「別名で保存」が、`left` 回の書き込みのあとで失敗し、そのあとに取り込んで、編集して、落ちて、取り戻す。`again` が 0 なら、空きは保存が終わるまで
+/// 戻らない。0 でなければ、すぐに戻り、`again` - 1 回のあと、もう 1 度だけ失敗する。返すのは、失敗と言われたのに、ファイルが置かれていたか。
+fn survives(left: usize, again: usize) -> bool {
+    let name = format!("failed-save-{left}-{again}");
+    let workspace = Workspace::new(&name);
+    let song = workspace.at("one.aoto");
+    let files = Dying {
+        heals: again > 0,
+        ..Dying::healthy()
+    };
+    let mut app = workspace.app_on(files.clone());
+    run(&mut app, &dispatch(Command::TempoSet { bpm: 60.0 }));
+    files.again.store(again, Ordering::SeqCst);
+    files.left.store(left, Ordering::SeqCst);
+    let saved = app.execute(&save(Some(song.clone())));
+    files.left.store(usize::MAX, Ordering::SeqCst);
+    let moved = saved.is_err() && song.exists();
+
+    run(&mut app, &import(workspace.at("kick.wav")));
+    run(&mut app, &dispatch(Command::TempoSet { bpm: 99.0 }));
+    drop(app);
+    let mut app = workspace.app();
+    let request = recover_first(&app);
+    let view = run(&mut app, &request);
+    assert_eq!(states(&view), [Present], "{name}");
+    assert!((view.project.tempo - 99.0).abs() < 1e-9, "{name}");
+    moved
+}
