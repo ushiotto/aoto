@@ -29,6 +29,7 @@ import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
 import type { SceneId } from "./SceneId";
+import type { SliceOrder } from "./SliceOrder";
 import type { SlotRef } from "./SlotRef";
 import type { SoundCursor } from "./SoundCursor";
 import type { SoundSeen } from "./SoundSeen";
@@ -310,6 +311,14 @@ min_seconds?: number, max_seconds?: number,
  * サンプリングレート (Hz)。
  */
 sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "clip_slice", order: SliceOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

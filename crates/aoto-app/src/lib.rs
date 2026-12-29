@@ -137,6 +137,7 @@ mod recording;
 mod recovery;
 mod samples;
 mod searches;
+mod slices;
 mod song_recording;
 mod sounds;
 mod stems;
@@ -173,10 +174,11 @@ use aoto_ipc::{
     LeftAsset, LeftBehind, MidiInputs, OutlinePart, Playhead, PlayheadChange, PresetDone,
     PresetReport, PreviewChange, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
     Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SampleStatus,
-    SlotRef, SoundReport, SoundSeen, TakeList, View,
+    SliceOrder, SliceReport, SlotRef, SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 use bounces::Bouncing;
+use slices::Slicing;
 
 /// 書き出す WAV の形式。
 pub use aoto_audiofile::Format as WavFormat;
@@ -202,6 +204,7 @@ pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
+pub use slices::SliceError;
 use sounds::{Going, Look, Scans, Seek};
 pub use sounds::{Scan, Scanned, Scanner};
 use writing::Touching;
@@ -360,6 +363,9 @@ pub enum Error {
     /// トラックの音を、新しいトラックにできなかった。
     #[error(transparent)]
     Bounce(#[from] BounceError),
+    /// クリップを切れなかった。
+    #[error(transparent)]
+    Slice(#[from] SliceError),
     /// 音を書き出せなかった。
     #[error(transparent)]
     Render(#[from] RenderError),
@@ -710,6 +716,8 @@ struct AssetWork {
     exported: Option<Box<ExportReport>>,
     /// バウンスの結果。
     bounced: Option<Box<BounceReport>>,
+    /// 切ったクリップの結果。
+    sliced: Option<Box<SliceReport>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
@@ -1256,6 +1264,7 @@ impl App {
             export: self.export(),
             exported: None,
             bounced: None,
+            sliced: None,
             started: None,
             result_of: None,
             song_recording: self.performing.shown(),
@@ -1509,6 +1518,18 @@ impl App {
             performance: Box::new(performance),
         };
         self.begin(request, Commit::Bounce(Box::new(bouncing)), plan)
+    }
+
+    /// オーディオクリップを切って、ドラムのトラックを足す (`dry_run` なら、切れ目を答えるだけ)。
+    fn slice(&mut self, order: &SliceOrder) -> Result<SliceReport, Error> {
+        let samples = self.document.samples();
+        let hits = |source: &_| samples.get(source).map(|sound| sound.onsets());
+        let slicing = Slicing::of(self.document.session(), order, hits)?;
+        if order.dry_run {
+            return Ok(slicing.report(None));
+        }
+        self.edit_together(slicing.commands())?;
+        Ok(slicing.report(Some(self.document.session().project())))
     }
 
     /// なくなった・書き換えられた音声ファイルを戻す仕事を始める (`replace` なら、違う中身に替える)。
@@ -2614,6 +2635,7 @@ impl App {
             export: view.export,
             exported: view.exported,
             bounced: view.bounced,
+            sliced: view.sliced,
             ..self.view()
         }
     }
@@ -2757,6 +2779,14 @@ impl App {
             Request::Bounce { order, expected } => {
                 self.may_begin(*expected)?;
                 begun = self.bounce(request, order)?;
+            }
+            Request::ClipSlice { order, expected } => {
+                self.document.expect(*expected)?;
+                let report = self.slice(order)?;
+                begun = Begun::Done(AssetWork {
+                    sliced: Some(Box::new(report)),
+                    ..AssetWork::default()
+                });
             }
             Request::AssetLocate {
                 asset,
@@ -3152,6 +3182,7 @@ impl App {
             sounds: work.sounds.clone(),
             exported: work.exported.clone(),
             bounced: work.bounced.clone(),
+            sliced: work.sliced.clone(),
             ..self.view()
         }
     }
@@ -3310,6 +3341,8 @@ impl ProtectionWatch {
 )]
 fn reaches_the_sound(request: &Request) -> bool {
     match request {
+        // 切れ目を尋ねるだけ。
+        Request::ClipSlice { order, .. } if order.dry_run => false,
         // 読むだけ。保存も、前の起動の記録を捨てるのも、鳴らすものを変えない。
         // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
         // 終える依頼は、文書を変えない (鳴っているものは、プロセスが終わるときに止まる)。
@@ -3371,6 +3404,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::Touch { .. }
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
+        | Request::ClipSlice { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }
         | Request::PresetLoad { .. }

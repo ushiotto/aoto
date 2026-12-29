@@ -10,6 +10,8 @@
 
 #![cfg(test)]
 
+mod wire;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +19,8 @@ use aoto_core::{FrameSpan, Session};
 use aoto_ipc::{
     DocumentId, Failure, Numbers, Opened, PlayheadChange, Refusal, SampleOutline, View,
 };
+
+use wire::WIRE_ROOTS;
 
 /// ソケットを渡る型から届かない、生成された型。版の指紋 (`tests/protocol.rs`) には入らない。
 const WINDOW_ONLY: &[&str] = &[
@@ -90,37 +94,6 @@ const WINDOW_ONLY: &[&str] = &[
     "Bpm",
     "TempoChange",
     "TempoMap",
-];
-
-/// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 27] = [
-    "BounceReport",
-    "ExportReport",
-    "Request",
-    "ProjectView",
-    "Playhead",
-    "Recoverable",
-    "Protection",
-    "RecoveredWork",
-    "AudioReport",
-    "AudioRefusalReason",
-    "AssetState",
-    "SampleState",
-    "SampleOutline",
-    "LineDetail",
-    "LeftBehind",
-    "AssetReport",
-    "Imported",
-    "ResultOf",
-    "Job",
-    "Recording",
-    "SongRecording",
-    "SongRecorded",
-    "TakeResult",
-    "TakeList",
-    "PresetReport",
-    "Aftermath",
-    "SoundReport",
 ];
 
 fn bindings_dir() -> PathBuf {
@@ -325,6 +298,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         export: None,
         exported: None,
         bounced: None,
+        sliced: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),
