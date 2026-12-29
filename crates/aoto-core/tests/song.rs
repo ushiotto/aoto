@@ -1000,6 +1000,44 @@ fn copies_keep_their_gaps_and_cut_only_what_lies_under_them() {
     there_and_back(&mut session);
 }
 
+/// 行の差は、リターンを飛ばして数える。別のトラックに写したものは、先に無い線を置いていき、もとの線は残る。
+#[test]
+fn rows_skip_the_returns_and_a_copy_leaves_lines_behind() {
+    let mut session = stage();
+    run(
+        &mut session,
+        &[
+            // リターン (4 本め) の後ろの、5 本め。クリップを置けるものでは 4 行め。
+            Command::TrackAdd { name: name("D") },
+            Command::EnvelopeSet {
+                track: 1.into(),
+                scene: 1.into(),
+                target: aoto_core::EnvelopeTarget::DeviceParam {
+                    device: 5.into(),
+                    param: ParamId::GainDb,
+                },
+                points: vec![point(0.0, -6.0)],
+            },
+            add(1, 0.0, 2.0),
+        ],
+    );
+    let placements = PlacementsRef::These(vec![song(&session)[0].clip.id]);
+    let copy = |tracks: i32| Command::PlacementsCopy {
+        placements: placements.clone(),
+        beats: 1.0,
+        tracks,
+    };
+    refused(&mut session, &copy(4));
+    run(&mut session, &[copy(3)]);
+    let dropped: Vec<_> = session.dropped().iter().map(|own| own.clip).collect();
+    assert_eq!(dropped, [song(&session)[0].clip.id]);
+    assert_eq!(spans_of(&session, 5), [(1.0, 3.0, 0.0)]);
+    let there = &session.project().tracks[4].song[0].clip;
+    assert_eq!(there.envelopes.len(), 1);
+    assert_eq!(song(&session)[0].clip.envelopes.len(), 2);
+    there_and_back(&mut session);
+}
+
 /// 中身の数の上限は、増やす編集だけを断る。
 #[test]
 fn the_number_of_parts_is_capped_for_edits_that_grow_it() {
