@@ -1859,6 +1859,77 @@ impl Project {
         changes
     }
 
+    /// シーンの位置 (0 始まり) と中身。
+    fn scene_position(&self, scene: SceneRef) -> Result<(usize, &Scene), CommandError> {
+        let index = self.scene_index(scene)?;
+        let own = self.scenes.get(index);
+        Ok((index, own.ok_or(CommandError::NoSuchScene(scene))?))
+    }
+
+    /// シーンを消す変更: 指していた割り当て、その行のクリップ (と、それへの名指し)、シーンの順。
+    fn scene_removal(&self, scene: SceneRef) -> Result<Vec<Change>, CommandError> {
+        let (index, own) = self.scene_position(scene)?;
+        let mut changes = self.unmapped(|mapped| match mapped {
+            MapTarget::SceneLaunch { scene } | MapTarget::ClipLaunch { scene, .. } => {
+                *scene == own.id
+            }
+            MapTarget::DeviceParam { .. }
+            | MapTarget::TrackMix { .. }
+            | MapTarget::SendLevel { .. }
+            | MapTarget::MasterVolume
+            | MapTarget::Macro { .. }
+            | MapTarget::TrackStop { .. }
+            | MapTarget::PlayStop
+            | MapTarget::TransportStart
+            | MapTarget::TransportStop
+            | MapTarget::TrackArm { .. }
+            | MapTarget::TrackMute { .. }
+            | MapTarget::TrackSolo { .. } => false,
+        });
+        for (track, own) in self.tracks.iter().enumerate() {
+            if own.clips.get(index).is_some_and(Option::is_some) {
+                changes.extend(self.reslot(track, index, None));
+            }
+        }
+        changes.push(Change::SceneRemoved {
+            scene: index + 1,
+            value: own.clone(),
+        });
+        Ok(changes)
+    }
+
+    /// シーンを、すぐ下に、その行のクリップごと写す変更。
+    fn duplicate_scene(
+        &self,
+        scene: SceneRef,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (index, own) = self.scene_position(scene)?;
+        let below = index + 2;
+        let mut changes = vec![Change::SceneAdded {
+            scene: below,
+            value: Scene {
+                id: ids.allocate()?,
+                name: own.name.clone(),
+            },
+        }];
+        for (track, own) in (1..).zip(&self.tracks) {
+            let Some(clip) = own.clips.get(index).and_then(Option::as_ref) else {
+                continue;
+            };
+            let mut copy = clip.replica(ids)?;
+            copy.launch = clip.launch.renamed(clip.id, copy.id, true);
+            // `reslot` は使えない: いまの並びの `below` には、まだ次のシーンのクリップがいる。
+            changes.push(Change::Slot {
+                track,
+                scene: below,
+                before: None,
+                after: Some(Box::new(copy)),
+            });
+        }
+        Ok(changes)
+    }
+
     /// クリップを、空いているスロットへ移す変更。
     ///
     /// 同じトラックの中なら、クリップを名指しするフォローアクションはそのまま残す。途中の状態でも「いないクリップを
@@ -2335,6 +2406,34 @@ impl Project {
                     name: name.clone(),
                 },
             }]),
+            Command::SceneInsert { position, name } => {
+                check_scene_place(*position, self.scenes.len() + 1)?;
+                Ok(vec![Change::SceneAdded {
+                    scene: *position,
+                    value: Scene {
+                        id: ids.allocate()?,
+                        name: name.clone(),
+                    },
+                }])
+            }
+            Command::SceneRename { scene, name } => {
+                let (_, own) = self.scene_position(*scene)?;
+                Ok(vec![Change::SceneName {
+                    scene_id: own.id,
+                    before: own.name.clone(),
+                    after: name.clone(),
+                }])
+            }
+            Command::SceneRemove { scene } => self.scene_removal(*scene),
+            Command::SceneMove { scene, position } => {
+                let (index, _) = self.scene_position(*scene)?;
+                check_scene_place(*position, self.scenes.len())?;
+                Ok(vec![Change::SceneMoved {
+                    from: index + 1,
+                    to: *position,
+                }])
+            }
+            Command::SceneDuplicate { scene } => self.duplicate_scene(*scene, ids),
             Command::ClipSet { track, scene, name } => {
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
                 if self.track(*track)?.role == TrackRole::Audio {
@@ -3491,6 +3590,14 @@ impl Project {
         check_span(start, end)?;
         Ok((start, end))
     }
+}
+
+/// シーンを置く位置 (1 始まり) が、`last` までか。
+fn check_scene_place(position: usize, last: usize) -> Result<(), CommandError> {
+    if (1..=last).contains(&position) {
+        return Ok(());
+    }
+    Err(CommandError::NoSuchScenePlace { position, last })
 }
 
 pub(crate) fn check_track_count(count: usize) -> Result<(), CommandError> {

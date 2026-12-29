@@ -227,6 +227,7 @@ pub(crate) fn commands() -> impl Strategy<Value = Vec<Command>> {
         8 => nearby().boxed(),
         3 => strategies::edit().boxed(),
         1 => strategies::relocation().boxed(),
+        1 => strategies::scenery().boxed(),
         1 => strategies::arrangement().boxed(),
         1 => strategies::routing().boxed(),
         1 => strategies::chain_edit().boxed(),
@@ -309,8 +310,9 @@ fn extent(project: &Project, same: &BTreeSet<ClipId>) -> (usize, usize) {
         11 + own.sends.len() + 2 * own.lfos.len() + clips + rig(&own.devices)
     };
     let tracks = project.tracks.iter();
+    // シーン 1 つにつき: 足すか消すか動かす、名前。
     let things = 4
-        + project.scenes.len()
+        + 2 * project.scenes.len()
         + project.assets.len()
         + project.mappings.len()
         + rig(&project.master.devices)
@@ -572,6 +574,9 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
         "strip_switch=",
         "strip_monitor=",
         "scene_added",
+        "scene_removed",
+        "scene_moved",
+        "scene_name=",
         "slot-",
         "slot+",
         "song-",
