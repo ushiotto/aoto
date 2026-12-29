@@ -209,7 +209,7 @@ fn within(chain: &RackChain, target: Automated) -> bool {
 
 /// 手で数えた、もとのチェーンに残るもの。
 fn staying(project: &Project, chain: &RackChain) -> [usize; 3] {
-    let clips = project.tracks.iter().flat_map(|own| own.every_clip());
+    let clips = project.tracks.iter().flat_map(aoto_core::Track::every_clip);
     let song = project.tracks.iter().flat_map(|own| own.lines.iter());
     let envelopes = clips.flat_map(|clip| clip.envelopes.iter()).chain(song);
     let lfos = project.tracks.iter().flat_map(|own| own.lfos.iter());
