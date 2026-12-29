@@ -883,7 +883,9 @@ fn compare(
             history.push([place(&engine, &now, frame), beat(&engine, &now, frame)]);
             for (at, kept) in [clips, !track.lines.is_empty()].into_iter().enumerate() {
                 if !kept {
-                    history.iter_mut().for_each(|own| own[at] = None);
+                    for own in &mut history {
+                        own[at] = None;
+                    }
                 }
             }
             let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
@@ -1015,6 +1017,9 @@ fn on_the_song() -> Vec<Corner> {
     ]
 }
 
+/// 起動したクリップの隅の場面 1 つ: 名前、線、することと、そのブロック。
+type OnClips = (&'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+
 /// 無作為の並びでは、めったに来ないところ。
 #[test]
 fn the_corners_that_random_deeds_rarely_reach() {
@@ -1024,7 +1029,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let (pan, send) = (named("track_mix/pan"), named("send_level/3"));
     let rising = vec![(0, 0.0, false), (40_000, 1.0, false)];
     let there_and_back = vec![(0, 0.0, false), (5_000, 1.0, false), (10_000, 0.0, false)];
-    let on_clips: Vec<(&str, Vec<Drawn>, Vec<(usize, Deed)>)> = vec![
+    let on_clips: Vec<OnClips> = vec![
         (
             // 0.22 拍は 4738.97 フレーム: 最後の点 (4738.4) は、折り返すフレームの中にある。
             "a line that falls back within the frame that wraps",

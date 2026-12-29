@@ -1278,7 +1278,7 @@ impl KeptLane {
         lines: &[Envelope],
         (length_bits, bpm): (u64, Bpm),
         rate: SampleRate,
-        lanes: impl FnOnce(f64) -> Lanes,
+        build: impl FnOnce(f64) -> Lanes,
     ) -> Self {
         let same = |kept: &Self| {
             let mut pairs = kept.envelopes.iter().zip(lines);
@@ -1290,7 +1290,7 @@ impl KeptLane {
             envelopes: lines.to_vec(),
             length_bits,
             bpm,
-            lanes: Arc::new(lanes(
+            lanes: Arc::new(build(
                 bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz()),
             )),
         })

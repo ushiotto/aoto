@@ -455,9 +455,9 @@ impl Lanes {
     }
 
     fn of(lines: &[Envelope], length: u64, frame_ticks: f64, rate: SampleRate) -> Self {
-        let lanes = lines.iter();
-        let lanes = lanes.map(|own| Lane::new(own, length, frame_ticks, rate));
-        Self(lanes.filter(|own| !own.segments.is_empty()).collect())
+        let all = lines.iter();
+        let all = all.map(|own| Lane::new(own, length, frame_ticks, rate));
+        Self(all.filter(|own| !own.segments.is_empty()).collect())
     }
 
     /// `target` を動かす線の番号。
