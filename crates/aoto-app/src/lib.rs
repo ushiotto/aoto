@@ -127,6 +127,7 @@ mod imports;
 mod jobs;
 mod lane;
 mod level;
+pub mod performance;
 mod plays;
 mod preset_racks;
 mod presets;
