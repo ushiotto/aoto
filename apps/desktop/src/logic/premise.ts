@@ -26,7 +26,6 @@ import {
   sameClipSound,
   sendThere,
   mappingThere,
-  mappableThere,
   sameSound,
   sameSampler,
   sameAsset,
@@ -34,6 +33,7 @@ import {
   sameSend,
 } from "./premiseParts";
 import { holdsSong, isSong, type SongCommand } from "./premiseSong";
+import { isMappable } from "./mapTargets";
 import { holdsScene, isScene, type SceneCommand } from "./premiseScenes";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
@@ -110,7 +110,7 @@ function holds(
     case "clip_set_sound":
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
-      return mappableThere(command, between);
+      return isMappable(now, command.target);
     case "mapping_set_source":
     case "mapping_set_range":
     case "mapping_remove":

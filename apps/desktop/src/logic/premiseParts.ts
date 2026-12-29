@@ -6,8 +6,7 @@ import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { laneKey } from "./laneValues";
 import { samePoints, type Points } from "./lanePoints";
-import { mappables } from "./mapTargets";
-import { envelopeText, targetText } from "./mapWords";
+import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
 
@@ -154,9 +153,6 @@ const sameLength: Premise<InSlot> = (at, { seen, now }) => {
   return own?.every((part, index) => part === mine?.[index]) === true;
 };
 
-/** 割り当てる先が、まだある。 */
-export const mappableThere: Premise<{ target: Parameters<typeof targetText>[0] }> = ({ target }, { now }) =>
-  mappables(now).has(targetText(target));
 export const sceneThere: Premise<{ scene: Id }> = ({ scene }, { now }) => now.scenes.some(({ id }) => id === scene.id);
 
 /** エンベロープとワープ。当てにしていることが、種類ごとではなく、まとめて決まる。 */
