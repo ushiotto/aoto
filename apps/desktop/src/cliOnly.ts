@@ -8,6 +8,9 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 
+/** 曲のいくつもの配置をまとめて。 */
+const SEVERAL = "曲の画面で、配置をいくつも選ぶ操作は、GitHub の issue 49 の次の PR";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
@@ -18,6 +21,9 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
+  placements_copy: SEVERAL,
+  placements_move: SEVERAL,
+  placements_remove: SEVERAL,
 };
 
 /**

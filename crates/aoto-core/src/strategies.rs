@@ -15,9 +15,9 @@ use crate::{
     Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroId,
     MacroRef, MacroTarget, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
     MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef, ParamId, ParamValue, PlacementRef,
-    PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range,
-    Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
-    LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId,
+    RackRef, Range, Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef,
+    WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -420,6 +420,36 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
         1 => (on(), which(), prop_oneof![6 => 0.0f64..20.0, 1 => prop::sample::select(vec![-1.0, 1e8, 2e8])])
             .prop_map(|(track, placement, beats)| Command::ArrangeOffset { track, placement, beats }),
         3 => whole.boxed(),
+        4 => several_placements().boxed(),
+    ]
+}
+
+/// 曲のいくつもの配置をまとめて直す編集。空の並び、2 度書いたもの、曲にない ID、曲や行の外へ出るずらし方も出る。
+pub fn several_placements() -> impl Strategy<Value = Command> {
+    let named = || {
+        let clips = prop::collection::vec(IDS.prop_map(ClipId::from_raw), 0..4);
+        prop_oneof![
+            3 => Just(PlacementsRef::All),
+            2 => clips.prop_map(PlacementsRef::These),
+        ]
+        .boxed()
+    };
+    let beats = || {
+        prop_oneof![
+            6 => (-24i8..24).prop_map(|step| f64::from(step) / 4.0),
+            1 => prop::sample::select(vec![0.0, -0.0, 1.0 / 3.0, 1e8, -1e8]),
+        ]
+        .boxed()
+    };
+    let tracks = || {
+        prop_oneof![4 => Just(0), 2 => -2i32..3, 1 => prop::sample::select(vec![i32::MIN, i32::MAX])].boxed()
+    };
+    prop_oneof![
+        3 => (named(), beats(), tracks())
+            .prop_map(|(placements, beats, tracks)| Command::PlacementsMove { placements, beats, tracks }),
+        3 => (named(), beats(), tracks())
+            .prop_map(|(placements, beats, tracks)| Command::PlacementsCopy { placements, beats, tracks }),
+        1 => named().prop_map(|placements| Command::PlacementsRemove { placements }),
     ]
 }
 
@@ -1076,6 +1106,9 @@ pub const fn needs_the_song(command: &Command) -> bool {
             | Command::ArrangeDuplicate { .. }
             | Command::ArrangeOffset { .. }
             | Command::ArrangeScene { .. }
+            | Command::PlacementsMove { .. }
+            | Command::PlacementsCopy { .. }
+            | Command::PlacementsRemove { .. }
     )
 }
 
@@ -1516,7 +1549,8 @@ pub fn racking() -> impl Strategy<Value = Command> {
             let (first, last) = if turned { (first + more, first) } else { (first, first + more) };
             Command::RackGroup { track, first: first.into(), last: last.into() }
         }).boxed(),
-        1 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
+        // チェーンが 2 つ以上あると断られるので、多めに。
+        4 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
         1 => (host(), rack()).prop_map(|(track, rack)| Command::RackRemove { track, rack }).boxed(),
         4 => (host(), rack(), prop::option::of(name()))
             .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),

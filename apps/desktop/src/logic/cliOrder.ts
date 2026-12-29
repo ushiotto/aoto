@@ -54,6 +54,9 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   arrange_offset: ["track", "placement", "beats"],
   arrange_scene: ["scene", "start"],
   arrange_return: ["track"],
+  placements_move: ["placements"],
+  placements_copy: ["placements"],
+  placements_remove: ["placements"],
   rack_group: ["track", "first", "last"],
   rack_ungroup: ["track", "rack"],
   rack_remove: ["track", "rack"],
@@ -160,6 +163,8 @@ export function flagWords(command: Command): string[] {
   if (command.type === "notes_quantize") return [`--amount=${command.amount}`, ...(command.ends ? ["--ends"] : [])];
   if (command.type === "notes_move" || command.type === "notes_copy")
     return [`--beats=${command.beats}`, `--pitch=${command.pitch}`];
+  if (command.type === "placements_move" || command.type === "placements_copy")
+    return [`--beats=${command.beats}`, `--tracks=${command.tracks}`];
   if (command.type !== "arrange_scene") return [];
   return [...flag("length", command.length), ...(command.rests ? ["--rests"] : [])];
 }
