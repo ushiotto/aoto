@@ -1,30 +1,18 @@
-import type { HeldSight } from "../hooks/useSongHand";
-import { useSongWindow } from "../hooks/useSongWindow";
+import { useSongWindow, type SongDesk } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
-import type { Action } from "../logic/action";
-import type { Slot } from "../logic/slots";
-import type { View } from "../types";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
 import { SongRuler } from "./SongRuler";
 import { SongZoom } from "./SongZoom";
 
-interface Props {
-  view: View;
-  selected: Slot | null;
-  sight: HeldSight;
-  run: (action: Action) => void;
-  /** 行のスクロールの位置を、マス目を見ているあいだも覚えておく。 */
-  keep: (element: HTMLElement) => () => void;
-}
-
 /**
- * 曲の画面: トラックごとの行に、並べてある配置。配置は見るだけで、送るのは、頭出しとループと、曲に戻す依頼。キーの効く場所「曲」(+ − 0 で拡大・縮小・全体、, . で頭出し)。
+ * 曲の画面: トラックごとの行に、並べてある配置。配置は、選べば下の欄に開く。送るのは、頭出しとループと、曲に戻す依頼。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
-export function SongView({ view, selected, sight, keep, run }: Props) {
+export function SongView(props: SongDesk) {
+  const { view, selected, run } = props;
   const { project } = view;
-  const { box, hand, ruler, target, rows, shown, away, isEmpty } = useSongWindow(view, sight, keep, run);
+  const { box, hand, pick, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
   const { seen, width } = hand;
   return (
     <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target}>
@@ -35,8 +23,9 @@ export function SongView({ view, selected, sight, keep, run }: Props) {
         </div>
         {isEmpty && (
           <p className="song-empty">
-            曲はまだ空です。CLI の aoto arrange-scene か arrange-add
-            で、シーンやクリップを並べます。置いたものを直すのも、いまは CLI です。
+            曲はまだ空です。Session
+            の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。置いたものを動かすのは、いまは
+            CLI です (aoto arrange-move など)。
           </p>
         )}
         <div style={{ height: rows.before }} />
@@ -49,6 +38,8 @@ export function SongView({ view, selected, sight, keep, run }: Props) {
             selected={selected?.track === track.id}
             seen={seen}
             width={width}
+            chosen={selected?.track === track.id ? pick.own : null}
+            press={pick.press}
           />
         ))}
         <div style={{ height: rows.after }} />

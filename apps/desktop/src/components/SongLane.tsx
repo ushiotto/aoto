@@ -26,7 +26,9 @@ export const SongLane = memo(
       <div className="song-lane">
         <svg aria-hidden="true" width={width} height={HEIGHT}>
           <path className="song-blocks" d={pathOf(blocks, HEIGHT)} />
-          <path className="song-bands" d={pathOf(bands, BAND)} transform={`translate(0 ${(HEIGHT - BAND) / 2})`} />
+          <path className="song-bands" d={pathOf(bands, BAND)} transform={`translate(0 ${(HEIGHT - BAND) / 2})`}>
+            <title>狭い配置の集まり。拡大すると、1 つずつ選べる</title>
+          </path>
         </svg>
         <ul aria-label={`${name} の曲: 配置 ${song.length} 個`}>
           {named.map((block) => (

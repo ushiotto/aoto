@@ -1,0 +1,57 @@
+// シーンの行の 2 つのボタン: 鳴らすほうと、曲の終わりに置くほう。どんなに長い名前でも、どちらも押せて、取り違えない。
+import { expect, test, type Page } from "@playwright/test";
+import { open, takeReceived } from "./app";
+import { SCRIPTS } from "./scripts";
+
+/** 行ごとの、2 つのボタンの場所。 */
+const rows = (page: Page) =>
+  page.locator(".scene-row").evaluateAll((all) =>
+    all.map((row) => {
+      const [launch, put] = [...row.children].map((one) => one.getBoundingClientRect());
+      if (launch === undefined || put === undefined) throw new Error("ボタンが 2 つありません");
+      return {
+        widths: [launch.width, put.width],
+        apart: put.left - launch.right,
+        even: launch.top === put.top && launch.height === put.height,
+        inside: put.right <= innerWidth,
+      };
+    }),
+  );
+
+test("with the longest names both buttons of a scene stay whole and apart", async ({ page }) => {
+  await open(page, SCRIPTS.long_names, { lenient: true });
+  const all = await rows(page);
+  expect(all.length).toBeGreaterThan(1);
+  for (const { widths, apart, even, inside } of all) {
+    expect([even, inside]).toEqual([true, true]);
+    expect(apart).toBeGreaterThanOrEqual(2);
+    // 鳴らすほうが、ずっと大きい。置くほうも、押せる幅がある。
+    expect(widths[1]).toBeGreaterThanOrEqual(24);
+    expect(widths[0]).toBeGreaterThan(2 * (widths[1] ?? 0));
+  }
+});
+
+test("putting a scene into the song sends one request, launches nothing and moves nothing", async ({ page }) => {
+  await open(page, SCRIPTS.demo, { lenient: true });
+  await takeReceived(page);
+  const put = page.getByRole("button", { name: /^曲の終わりに .* を置く$/u }).nth(1);
+  await put.click();
+  const sent = await takeReceived(page);
+  expect(sent).toHaveLength(1);
+  expect(JSON.stringify(sent)).toContain('"arrange_scene"');
+  await expect(put).toBeFocused();
+  await expect(page.locator("main.session")).toBeVisible();
+});
+
+test("the bar of an open clip keeps all its buttons inside the smallest window", async ({ page }) => {
+  await open(page, SCRIPTS.long_names, { lenient: true });
+  await page.locator(".clip:not(.empty)").first().click();
+  const bar = page.locator(".roll-bar");
+  await expect(bar.getByRole("button", { name: "クリップ削除" })).toBeVisible();
+  const outside = await bar
+    .getByRole("button")
+    .evaluateAll((all) =>
+      all.filter((one) => one.getBoundingClientRect().right > innerWidth - 8).map((one) => one.textContent),
+    );
+  expect(outside).toEqual([]);
+});

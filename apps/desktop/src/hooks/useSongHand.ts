@@ -20,6 +20,8 @@ export interface SongHand {
   whole: () => void;
   /** 拍 `beat` が見えるように動かす。もう見えていれば、そのまま。 */
   reveal: (beat: number) => void;
+  /** 見ている範囲を替える。 */
+  show: (next: (seen: Sight) => Sight) => void;
 }
 
 /** 曲の見ている範囲 (拍)。動かしていなければ null: 曲が長くなっても、全体を見せる。 */
@@ -86,6 +88,7 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
     zoomIn,
     zoomOut,
     whole,
+    show: change,
     reveal: (beat) => {
       change((seen) => (isSeen(seen, beat) ? seen : placed(beat - widthOf(seen) / 2, widthOf(seen), end)));
     },

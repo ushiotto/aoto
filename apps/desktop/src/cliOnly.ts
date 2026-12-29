@@ -9,18 +9,17 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 
 /** 曲の編集。 */
-const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
+const ARRANGEMENT =
+  "曲の画面では、まだ、置いたものを直せない (GitHub の issue 49)。できるまでは、台本や AI から CLI で直す";
 
 /** ラックのマクロ。 */
 const MACROS = "マクロの画面は、まだない (GitHub の issue 40)。できるまでは、CLI で作る";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
-  arrange_add: ARRANGEMENT,
   arrange_duplicate: ARRANGEMENT,
   arrange_move: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_remove: ARRANGEMENT,
-  arrange_scene: ARRANGEMENT,
   arrange_split: ARRANGEMENT,
   arrange_trim: ARRANGEMENT,
   asset_add: BY_FILE,

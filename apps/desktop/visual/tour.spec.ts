@@ -6,7 +6,7 @@ import {
   actOnNotes,
   DOCUMENT,
   holdStill,
-  pullLoop,
+  actOnSong,
   open,
   showLane,
   showMarker,
@@ -176,7 +176,7 @@ for (const shot of SHOTS) {
       await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
-    else if (shot.pulls) await pullLoop(page, shot.pulls);
+    else if (shot.song) await actOnSong(page, shot.song);
     else await holdStill(page, shot.drags, shot.chain?.holds);
 
     const image = `${shot.name}.png`;
