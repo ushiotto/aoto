@@ -1039,6 +1039,8 @@ fn an_export_borrows_the_sounds_the_app_has_read() {
             sample_rate: 48_000,
             format: ExportFormat::F32,
             stems: false,
+            normalize: None,
+            dither: false,
         },
     };
     let written = |view: &View| {

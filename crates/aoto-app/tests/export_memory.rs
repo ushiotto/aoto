@@ -93,7 +93,7 @@ fn ringing(tracks: usize) -> Session {
 }
 
 /// 書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。120 BPM の 1 小節は 2 秒。
-fn render(session: &Session, bars: f64, stems: bool) -> (f64, usize) {
+fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> (f64, usize) {
     let out = std::env::temp_dir().join(format!("aoto-export-hour-{}", std::process::id()));
     let order = Rendering {
         out: &out,
@@ -103,6 +103,8 @@ fn render(session: &Session, bars: f64, stems: bool) -> (f64, usize) {
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems,
+        normalize,
+        dither: false,
     };
     let from = (session.project(), None);
     let own = (&Arc::default(), Before::at(order.out));
@@ -121,8 +123,8 @@ fn render(session: &Session, bars: f64, stems: bool) -> (f64, usize) {
 #[test]
 fn an_hour_takes_no_more_memory_than_ten_seconds() {
     let one = ringing(1);
-    let (short, least) = render(&one, 5.0, false);
-    let (long, most) = render(&one, 1_800.0, false);
+    let (short, least) = render(&one, 5.0, false, None);
+    let (long, most) = render(&one, 1_800.0, false, None);
     assert_eq!((short, long), (10.0, 3_600.0));
     // 1 秒ぶんの音でも 64,000 バイト。
     assert!(
@@ -130,11 +132,16 @@ fn an_hour_takes_no_more_memory_than_ten_seconds() {
         "10 秒では {least} バイト、1 時間では {most} バイト"
     );
 
-    // ステムも同じ。いちばん多いトラックで、ファイルは 65。最適化なしでも動かすので、短く済ませる。
+    // 正規化しても同じ。
+    let (_, least) = render(&one, 5.0, false, Some(-1.0));
+    let (_, most) = render(&one, 180.0, false, Some(-1.0));
+    assert!(most <= least + 1_024, "{least} {most}");
+
+    // 正規化したステムも同じ。いちばん多いトラックで、ファイルは 65。最適化なしでも動かすので、短く済ませる。
     let all = ringing(MAX_TRACKS);
     let before = open_files();
-    let (short, least) = render(&all, 1.0, true);
-    let (long, most) = render(&all, 5.0, true);
+    let (short, least) = render(&all, 1.0, true, Some(-1.0));
+    let (long, most) = render(&all, 5.0, true, Some(-1.0));
     assert_eq!((short, long), (2.0, 10.0));
     assert!(
         most <= least + 1_024,

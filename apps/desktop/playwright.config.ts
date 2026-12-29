@@ -39,6 +39,7 @@ export default defineConfig({
         "opening.spec.ts",
         "recordingReach.spec.ts",
         "exportReach.spec.ts",
+        "dragReach.spec.ts",
         "presetReach.spec.ts",
         "soundReach.spec.ts",
         "songReach.spec.ts",
