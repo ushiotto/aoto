@@ -100,23 +100,21 @@ fn beats() -> impl Strategy<Value = Vec<(f64, f64, u8)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(ProptestConfig::with_cases(96))]
 
-    /// パッドは、同じ設定のサンプラーがノート 60 で鳴らすのと同じ音。頭からでも、途中へ移ってからでも。
+    /// パッドの 1 打は、同じ設定のサンプラーがノート 60 で鳴らすのと同じ音。頭からでも、途中へ移ってからでも。続けて打つと、前の 1 打が
+    /// 止まる ([`a_pad_without_a_group_cuts_its_own_earlier_hit`]) ところだけが、サンプラーと違う。
     #[test]
     fn a_pad_is_the_sampler_playing_note_60(
         values in values(),
-        beats in beats(),
+        beat in beats().prop_map(|beats| beats[0]),
         note in 0u8..=127,
         to in 0u64..40_000,
         rate in prop::sample::select(vec![44_100u32, 48_000]),
     ) {
         let studio = |pitch: u8, drums: bool| {
-            let notes: Vec<NoteSpec> = beats
-                .iter()
-                .map(|&(start, length, velocity)| (pitch, start, length, velocity))
-                .collect();
-            let mut studio = Studio::new(4.0, &notes);
+            let (start, length, velocity) = beat;
+            let mut studio = Studio::new(4.0, &[(pitch, start, length, velocity)]);
             let asset = studio.add(sound_of(1, 9_000));
             if drums {
                 studio.run(&[pad(note, Some(asset), ANY)]);
@@ -137,12 +135,13 @@ proptest! {
             studio
         };
         let heard = |studio: &Studio| {
-            let mut engine = Engine::new(rate);
-            let plan = studio.plan_at(rate);
-            let mut out = render(&mut engine, &plan, 30_000);
-            engine.locate(SampleFrame::new(to));
-            out.extend(render(&mut engine, &plan, 30_000));
-            (bits(&out), engine.census())
+            // 移る前の余韻も「前の 1 打」なので、頭からと途中からは、別のエンジンで鳴らす。
+            [0, to].map(|from| {
+                let mut engine = Engine::new(rate);
+                engine.locate(SampleFrame::new(from));
+                let out = render(&mut engine, &studio.plan_at(rate), 40_000);
+                (bits(&out), engine.census())
+            })
         };
         prop_assert!(heard(&studio(note, true)) == heard(&studio(60, false)));
     }
@@ -390,15 +389,16 @@ fn gap(sum: &[[f32; 2]], one: &[[f32; 2]], other: &[[f32; 2]]) -> f32 {
     gaps.fold(0.0, f32::max)
 }
 
-/// 新しい音のフレームちょうどまで元のまま鳴り、そこから 5 ms で消える。新しい音は、ひとりで鳴るのと同じ。別の組と、同じパッドは止めない。
+/// 新しい音のフレームちょうどまで元のまま鳴り、そこから 5 ms で消える。新しい音は、ひとりで鳴るのと同じ。同じパッドの打ち直しも、前の音を止める。
+/// 別の組と、組のないパッドは止めない。
 #[test]
-fn a_hit_chokes_the_other_pads_of_its_group_at_its_own_frame() {
+fn a_hit_chokes_its_group_at_its_own_frame() {
     let first = (46, 0.0, 0.25, 100);
     let second = |note| (note, 1.0 / 3.0, 0.25, 90);
     let at = BEAT / 3;
     let pads = [(42, 1), (46, 1), (49, 2), (51, 0)];
     let open = play(&hats(&[first], &pads), BEAT);
-    for (note, chokes) in [(42, true), (46, false), (49, false), (51, false)] {
+    for (note, chokes) in [(42, true), (46, true), (49, false), (51, false)] {
         let both = play(&hats(&[first, second(note)], &pads), BEAT);
         let alone = play(&hats(&[second(note)], &pads), BEAT);
         assert_eq!(bits(&both[..at]), bits(&open[..at]), "{note}");
@@ -433,6 +433,31 @@ fn a_long_release_is_cut_short_by_a_choke() {
     let half = BEAT / 2;
     assert!(!silent(&slow(&[first])[half + HUSH..]));
     assert_eq!(bits(&both[half + HUSH..]), bits(&alone[half + HUSH..]));
+}
+
+/// 組がなくても、打ち直しは、同じパッドの前の音を止める。同じフレームなら最後の 1 つだけが鳴り、途中から鳴らしても同じ。
+#[test]
+fn a_pad_without_a_group_cuts_its_own_earlier_hit() {
+    let pads = [(42, 0), (46, 0)];
+    let (first, again, other) = ((46, 0.0, 2.0, 127), (46, 0.5, 2.0, 60), (42, 0.5, 2.0, 60));
+    let half = BEAT / 2;
+    let heard = |notes: &[NoteSpec]| play(&hats(notes, &pads), BEAT);
+    let (both, alone) = (heard(&[first, again]), heard(&[again]));
+    assert_eq!(bits(&both[..half]), bits(&heard(&[first])[..half]));
+    assert_eq!(bits(&both[half + HUSH..]), bits(&alone[half + HUSH..]));
+    assert!(gap(&heard(&[first, other]), &heard(&[first]), &heard(&[other])) < 1e-6);
+    // 同じフレーム: 並び順で最後の強さ。
+    let loud = (46, 0.5, 2.0, 127);
+    assert_eq!(bits(&heard(&[loud, again])), bits(&alone));
+    // 途中から: 止められたほうは鳴らない。
+    let mut engine = Engine::new(SR);
+    engine.locate(SampleFrame::new(BEAT as u64));
+    render(
+        &mut engine,
+        &hats(&[first, again, other], &pads).plan(),
+        100,
+    );
+    assert_eq!(engine.held().count(), 2);
 }
 
 /// 組のパッドをいちどに弾けば、並び順で最後の 1 枚だけが鳴る。組の外は、そのまま鳴る。前から鳴っていた音は止まる。

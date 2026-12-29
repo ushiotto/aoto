@@ -29,16 +29,34 @@ use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
 use crate::strip::balance;
 
-/// パッドのチョークの組 (1 から)。どの組にも入らなければ `None`。
-pub(super) fn group_of(pad: &Pad) -> Option<u8> {
-    let choke = pad.settings.pad_choke;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "パラメータの表が、0 から 8 までの整数に限っている"
-    )]
-    let group = choke as u8;
-    (group > 0).then_some(group)
+/// どのパッドの音か。同じパッドか、同じチョークの組のパッドが鳴ると、止まる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PadStrike {
+    pad: PadId,
+    /// チョークの組 (1 から)。0 なら、どの組にも入らない。
+    group: u8,
+}
+
+impl PadStrike {
+    fn of(pad: &Pad) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "パラメータの表が、0 から 8 までの整数に限っている"
+        )]
+        let group = pad.settings.pad_choke as u8;
+        Self { pad: pad.id, group }
+    }
+
+    /// この音が、前の音 `earlier` を止めるか。
+    pub(super) fn cuts(self, earlier: Self) -> bool {
+        self.pad == earlier.pad || (self.group > 0 && self.group == earlier.group)
+    }
+
+    /// 止めあうもののまとまり: 組か、組がなければ、そのパッドだけ。
+    pub(crate) fn circle(self) -> (u8, Option<PadId>) {
+        (self.group, (self.group == 0).then_some(self.pad))
+    }
 }
 
 /// 音の途中から鳴らし始めるときと、鳴らす区間の終わりで、音量を動かす時間 (秒)。区間が短ければ、その 1/4 まで。
@@ -111,8 +129,8 @@ pub(crate) struct Patch {
     sides: Frame,
     /// どのノートも、このノート番号として読むか。ドラムのパッドだけ: ノートはパッドを選ぶだけで、音の高さは変えない。
     key: Option<u8>,
-    /// どのチョークの組の、どのパッドか。
-    choke: Option<(u8, PadId)>,
+    /// ドラムのパッドの音なら、どのパッドか。
+    strike: Option<PadStrike>,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
 }
@@ -276,7 +294,7 @@ impl Patch {
         Some(Self {
             sides: balance(f64::from(pad.settings.pad_pan)),
             key: Some(PAD_KEY),
-            choke: group_of(pad).map(|group| (group, pad.id)),
+            strike: Some(PadStrike::of(pad)),
             ..Self::new(&pad.sampler, sample?, rate)?
         })
     }
@@ -337,7 +355,7 @@ impl Patch {
             gain: gain_of(settings.smp_gain_db),
             sides: [1.0; 2],
             key: None,
-            choke: None,
+            strike: None,
             map: None,
         })
     }
@@ -372,7 +390,7 @@ impl Patch {
             gain: 1.0,
             sides: [1.0; 2],
             key: None,
-            choke: None,
+            strike: None,
             map: None,
         })
     }
@@ -408,8 +426,8 @@ impl Patch {
         self.gain = gain_of(gain_db);
     }
 
-    pub(super) const fn choke(&self) -> Option<(u8, PadId)> {
-        self.choke
+    pub(super) const fn pad(&self) -> Option<PadStrike> {
+        self.strike
     }
 
     pub(super) const fn sample(&self) -> &Sample {
@@ -1039,12 +1057,12 @@ impl Sampler {
         self.envelope.release(self.patch.release);
     }
 
-    /// どのチョークの組の、どのパッドの音か。
-    pub(super) const fn choke(&self) -> Option<(u8, PadId)> {
-        self.patch.choke
+    /// ドラムのパッドの音なら、どのパッドか。
+    pub(super) const fn pad(&self) -> Option<PadStrike> {
+        self.patch.strike
     }
 
-    /// 同じ組の別のパッドが鳴った: ワンショットも、長いリリースの途中でも、`frames` フレーム以内に消える。
+    /// 同じパッドか、同じ組のパッドが鳴った: ワンショットも、長いリリースの途中でも、`frames` フレーム以内に消える。
     pub(super) fn hush(&mut self, frames: u32) {
         self.envelope.hush(frames);
     }

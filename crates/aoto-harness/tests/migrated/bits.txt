@@ -78,7 +78,7 @@ macos-aarch64 demo_envelopes 1923c7bc18d9034a
 macos-aarch64 demo_racks fa881e128d759b1b
 macos-aarch64 sampler_riff 86ca4f4d7f432057
 macos-aarch64 drum_kit c393520ebd22dab2
-macos-aarch64 choked_hats 02bc551297b182da
+macos-aarch64 choked_hats 43f54666a17cb805
 macos-aarch64 audio_loops ada8e4ffe4e54980
 macos-aarch64 audio_warped 9d44328dd9b79081
 macos-aarch64 v4-early/scene-1 c8a562c086ef2d2d

@@ -451,9 +451,9 @@ pub struct ClipPlan {
     pub(crate) length: u64,
     /// 音になる高さの旗 ([`NoteChain::heard`]。ノートの加工のないトラックでは、すべて)。
     heard: u128,
-    /// トラックのドラムの、チョークの組に入っているパッド。
+    /// トラックのドラムの、鳴らせるパッド。
     chokes: Vec<Choke>,
-    /// ノートごとの、同じ組の別のパッドに止められる tick (止められなければ `u64::MAX`)。`chokes` がなければ、空。
+    /// ノートごとの、同じパッドか同じ組のパッドに止められる tick (止められなければ `u64::MAX`)。`chokes` がなければ、空。
     hushed: Vec<u64>,
     /// 長いノートのうち音になるもの (`heard`) を、発音の tick の順 (同じならノートの並び順) に。
     pub(crate) long_by_start: Vec<Id>,
@@ -672,7 +672,7 @@ impl ClipPlan {
 struct Ear {
     /// 音になる高さの旗 ([`NoteChain::heard`])。
     pitches: u128,
-    /// ドラムの、チョークの組に入っているパッド。ノートのデバイスがあれば、どのパッドに届くかが分からないので、空。
+    /// ドラムの、鳴らせるパッド。ノートのデバイスがあれば、どのパッドに届くかが分からないので、空。
     chokes: Vec<Choke>,
 }
 
@@ -694,43 +694,22 @@ impl Ear {
     }
 }
 
-/// ノートごとの、同じ組の別のパッドが次に鳴る tick (なければ `u64::MAX`)。同じ tick で弾かれるものは、並び順で最後のパッドだけが鳴り、
-/// ほかはその tick で止まる (鳴らないものは、何も止めない)。`chokes` がなければ、空。
+/// ノートごとの、同じパッドか同じ組のパッドが次に鳴る tick (なければ `u64::MAX`)。同じ tick で弾かれるものは、並び順で最後のものだけが
+/// 鳴り、ほかはその tick で止まる。`chokes` がなければ、空。
 fn hushed(entries: &[Entry], chokes: &[Choke]) -> Vec<u64> {
     if chokes.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<(u64, usize, Choke)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.sounds())
-        .filter_map(|(index, entry)| Some((entry.start, index, Choke::hit(chokes, entry)?)))
-        .collect();
-    hits.sort_unstable_by_key(|(start, index, choke)| (choke.group, *start, *index));
+    let hit = |(index, entry): (usize, &Entry)| {
+        let strike = Choke::hit(chokes, entry).filter(|_| entry.sounds())?;
+        Some((strike.circle(), entry.start, index))
+    };
+    let mut hits: Vec<_> = entries.iter().enumerate().filter_map(hit).collect();
+    hits.sort_unstable();
     let mut ticks = vec![u64::MAX; entries.len()];
-    for group in hits.chunk_by(|(.., a), (.., b)| a.group == b.group) {
-        // 後ろから見る。`next` は、次に鳴るパッドとその tick。`other` は、`next` とは別のパッドが、その先で次に鳴る tick。
-        let (mut next, mut other) = (None, u64::MAX);
-        for same in group.chunk_by(|(a, ..), (b, ..)| a == b).rev() {
-            let Some((start, _, winner)) = same.last() else {
-                continue;
-            };
-            let after = |pad| match next {
-                Some((own, tick)) if own != pad => tick,
-                Some(_) => other,
-                None => u64::MAX,
-            };
-            for (_, index, hit) in same {
-                if let Some(tick) = ticks.get_mut(*index) {
-                    *tick = if hit.pad == winner.pad {
-                        after(hit.pad)
-                    } else {
-                        *start
-                    };
-                }
-            }
-            other = after(winner.pad);
-            next = Some((winner.pad, *start));
+    for ((own, _, index), (next, start, _)) in hits.iter().zip(hits.iter().skip(1)) {
+        if let Some(tick) = ticks.get_mut(*index).filter(|_| own == next) {
+            *tick = *start;
         }
     }
     ticks

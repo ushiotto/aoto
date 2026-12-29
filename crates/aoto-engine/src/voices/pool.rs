@@ -1,8 +1,9 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{Beats, ClipId, NoteId, PadId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
+use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::reel::Reel;
+use super::sampler::PadStrike;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS};
@@ -150,26 +151,46 @@ const fn bit(index: u8) -> u64 {
 /// すべての置き場の旗。
 const ALL: u64 = u64::MAX >> (64 - VOICES_PER_TRACK);
 
-/// チョークの組の数と、「どの組でもない」の 0。
-const GROUPS: usize = 9;
+/// これから書くフレームで鳴り始めるパッドの音 (置き場は、クリップの音と弾いた音で 2 つ)。鳴り始めた順。
+struct Hits {
+    list: [Option<Hit>; 2 * VOICES_PER_TRACK],
+    count: usize,
+}
 
-/// 組ごとの、これから書くフレームで最後に鳴り始めるパッド。
-type Last = [Option<PadId>; GROUPS];
+/// 鳴り始める音 1 つ: どのパッドの音で、どの置き場 (`keys` は、弾いた音のほうか) にいるか。
+#[derive(Clone, Copy)]
+struct Hit {
+    strike: PadStrike,
+    keys: bool,
+    slot: u8,
+}
 
-/// これから書くフレームで鳴り始める音が、同じ組の別のパッドの音を止める。`clip` の音と、弾いた音 `keys` は、1 つのキット。
-/// 書く直前に呼ぶ ([`super`] の「チョーク」)。
+impl Hits {
+    /// `own` より後に鳴り始めるものが、それを止めるか。前から鳴っている音なら、どれでも。
+    fn cut(&self, own: Hit, fresh: bool) -> bool {
+        let list = self.list.iter().take(self.count).flatten();
+        // 新しいほうから見て、自分に着くまで。
+        let mut later = list
+            .rev()
+            .take_while(|hit| !fresh || (hit.keys, hit.slot) != (own.keys, own.slot));
+        later.any(|hit| hit.strike.cuts(own.strike))
+    }
+}
+
+/// これから書くフレームで鳴り始める音が、同じパッドか、同じ組のパッドの、前の音を止める。`clip` の音と、弾いた音 `keys` は、
+/// 1 つのキット。書く直前に呼ぶ ([`super`] の「チョーク」)。
 pub(crate) fn choke(clip: &mut Pool, keys: &mut Pool, tuning: &Tuning) {
     if !(clip.choking || keys.choking) {
         return;
     }
-    let mut last: Last = [None; GROUPS];
-    for pool in [clip, keys].map(|pool| {
-        pool.choking = false;
-        pool.last_hits(&mut last);
-        pool
-    }) {
-        pool.hush(&last, tuning);
-    }
+    let mut hits = Hits {
+        list: [None; 2 * VOICES_PER_TRACK],
+        count: 0,
+    };
+    clip.gather(false, &mut hits);
+    keys.gather(true, &mut hits);
+    clip.hush(false, &hits, tuning);
+    keys.hush(true, &hits, tuning);
 }
 
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
@@ -194,7 +215,7 @@ pub struct Pool {
     made: Marks,
     /// ステップの音 ([`Cause::Step`]) を、押さえているかもしれないか。
     stepping: bool,
-    /// チョークの組に入っている発音が、まだ書いていないフレームで始まるか。
+    /// ドラムのパッドの発音が、まだ書いていないフレームで始まるか。
     choking: bool,
     census: Census,
     /// 発音を 1 つ見るたびに 1 つ数える (区切りごとの書き出し、計画との照らし合わせ)。
@@ -358,23 +379,29 @@ impl Pool {
         self.census.released += 1;
     }
 
-    fn last_hits(&mut self, last: &mut Last) {
+    /// 鳴り始める音を、`hits` に足す。
+    fn gather(&mut self, keys: bool, hits: &mut Hits) {
+        self.choking = false;
         let mut at = self.held.head;
         while let Some(slot) = self.slots.get(usize::from(at)) {
+            let this = at;
             at = slot.next;
             self.work += 1;
-            let choke = slot.voice.as_ref().and_then(Voice::choke);
-            let Some((group, pad)) = choke.filter(|_| slot.fresh) else {
-                continue;
-            };
-            if let Some(last) = last.get_mut(usize::from(group)) {
-                *last = Some(pad);
+            let strike = slot.voice.as_ref().and_then(Voice::pad);
+            let place = hits.list.get_mut(hits.count);
+            if let (Some(strike), Some(place), true) = (strike, place, slot.fresh) {
+                *place = Some(Hit {
+                    strike,
+                    keys,
+                    slot: this,
+                });
+                hits.count += 1;
             }
         }
     }
 
-    /// `last` のパッドに止められる発音を、消す。まだ鳴っていないものは、鳴らさない。
-    fn hush(&mut self, last: &Last, tuning: &Tuning) {
+    /// `hits` に止められる発音を、消す。まだ鳴っていないものは、鳴らさない。
+    fn hush(&mut self, keys: bool, hits: &Hits, tuning: &Tuning) {
         let mut bits = self.voiced;
         while bits != 0 {
             let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
@@ -382,13 +409,18 @@ impl Pool {
             };
             bits &= bits - 1;
             self.work += 1;
-            let slot = self.slots.get(usize::from(index));
-            let choke = slot.and_then(|slot| slot.voice.as_ref()?.choke());
-            let hushed = choke.is_some_and(|(group, pad)| {
-                let last = last.get(usize::from(group)).copied().flatten();
-                last.is_some_and(|last| last != pad)
+            let cut = self.slots.get(usize::from(index)).is_some_and(|slot| {
+                let strike = slot.voice.as_ref().and_then(Voice::pad);
+                strike.is_some_and(|strike| {
+                    let slot_of = Hit {
+                        strike,
+                        keys,
+                        slot: index,
+                    };
+                    hits.cut(slot_of, slot.fresh)
+                })
             });
-            if !hushed {
+            if !cut {
                 continue;
             }
             self.release(index, tuning);
@@ -784,7 +816,7 @@ impl Pool {
             return;
         };
         slot.fresh = !voice.has_begun();
-        self.choking |= voice.choke().is_some();
+        self.choking |= voice.pad().is_some();
         slot.voice = Some(voice);
         slot.held = true;
         slot.index = index;
