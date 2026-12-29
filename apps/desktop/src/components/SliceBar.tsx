@@ -16,7 +16,7 @@ interface Props {
 
 /** 切り分ける段: 線の引き方、選んだ線の読みと、足す・消す・聞く、枚数、切り分けるボタン。 */
 export function SliceBar({ slicing, hand, source, children }: Props) {
-  const { held, hits, rule, said, cut } = slicing;
+  const { held, hits, fades, rule, said, cut } = slicing;
   const reading = held && sliceReading(held, hand.chosen, hand.grab, source);
   const unready = whyNotCut(held);
   const isOver = held !== null && unready !== null;
@@ -25,11 +25,12 @@ export function SliceBar({ slicing, hand, source, children }: Props) {
       <OpButton
         operation="slice_rule"
         className={held?.by?.type === "hits" ? "on" : undefined}
-        disabled={!hits}
+        disabled={!hits || fades !== null}
         title={
-          hits
+          fades ??
+          (hits
             ? "見つけた打音の頭のすべてに、切れ目を引く (いまの線と入れ替わる)"
-            : "音をまだ読み込めていないので、打音の頭が分からない。拍ごとか、帯を押して引く"
+            : "音をまだ読み込めていないので、打音の頭が分からない。拍ごとか、帯を押して引く")
         }
         onClick={() => {
           rule({ type: "hits" });
@@ -39,7 +40,8 @@ export function SliceBar({ slicing, hand, source, children }: Props) {
       </OpButton>
       <select
         aria-label="拍ごとに切る間隔"
-        title="鳴り始めから、選んだ拍ごとに切れ目を引く (いまの線と入れ替わる)"
+        disabled={fades !== null}
+        title={fades ?? "鳴り始めから、選んだ拍ごとに切れ目を引く (いまの線と入れ替わる)"}
         value={held?.by?.type === "grid" ? String(held.by.beats) : ""}
         onChange={(e) => {
           const beats = Number(e.target.value);
@@ -77,9 +79,11 @@ export function SliceBar({ slicing, hand, source, children }: Props) {
       )}
       <OpButton
         operation="slice_cut"
-        disabled={unready !== null}
+        disabled={fades !== null || unready !== null}
         title={
-          unready ?? "新しいドラムのトラックに、1 枚ずつパッドで並べ、同じに鳴らすノートを置く (もとのクリップは残る)"
+          fades ??
+          unready ??
+          "新しいドラムのトラックに、1 枚ずつパッドで並べ、同じに鳴らすノートを置く (もとのクリップは残る)"
         }
         onClick={cut}
       >

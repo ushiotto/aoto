@@ -54,3 +54,14 @@ for (const { what, refused } of [
     expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
   });
 }
+
+test("the clip that was made opens where its notes are, in the smallest window", async ({ page }) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "slices" });
+  await page.locator("main.session").focus();
+  for (let at = 0; at < 7; at += 1) await page.keyboard.press("ArrowRight");
+  await pressAll(page, ["スライス", "切り分ける"]);
+  await expect(page.locator(".export-news")).toBeVisible();
+  const notes = page.locator(".roll .note");
+  await expect(notes.first()).toBeVisible();
+  for (const note of await notes.all()) await expect(note).toBeInViewport({ ratio: 1 });
+});

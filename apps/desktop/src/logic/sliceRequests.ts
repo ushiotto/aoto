@@ -11,6 +11,16 @@ import { slotIds, slotOf } from "./slots";
 /** 曲に置いたクリップには、シーンがないので、切れない。 */
 export const canSlice = ({ project }: View, clip: Clip): boolean => slotOf(project, clip.id) !== null;
 
+/** パッドにはフェードを置くところがない: 切れないわけと、どうすれば切れるか。フェードがなければ null。 */
+export function fadesInWay({ audio }: SoundClip): string | null {
+  const fades = [
+    { label: "Fade In", ms: audio.fade_in_ms },
+    { label: "Fade Out", ms: audio.fade_out_ms },
+  ].filter(({ ms }) => ms > 0);
+  if (fades.length === 0) return null;
+  return `フェードのあるクリップは切れません。${fades.map(({ label }) => label).join(" と ")} を 0 ms にしてください`;
+}
+
 /** 鳴り始めだけで切る頼み方: いつも切れるところだけが、線になる。 */
 export const byStart = ({ project }: View, clip: SoundClip, { source }: Asset): SliceBy => ({
   type: "at",
