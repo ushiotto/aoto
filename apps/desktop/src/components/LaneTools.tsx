@@ -1,7 +1,6 @@
-import type { LaneHand } from "../hooks/useLane";
-import type { LaneTyping } from "../hooks/useLaneTyping";
+import type { ReactNode } from "react";
+import type { LaneDesk } from "../hooks/useLaneDesk";
 import type { Action, Alone } from "../logic/action";
-import type { Lane } from "../logic/lane";
 import { addPoint, deletePoints, shapePoints } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
 import { hoverText, laneNotes, readingOf, SHAPE_NAMES, SHAPES } from "../logic/laneDrawing";
@@ -9,17 +8,14 @@ import { OpButton } from "./OpButton";
 import { LaneValue } from "./LaneValue";
 import { LaneResume } from "./ResumeButton";
 
-interface Props {
-  lane: Lane;
-  hand: LaneHand;
+interface Props extends LaneDesk {
   run: (action: Action) => void;
-  typing: LaneTyping;
-  /** 線を消す。 */
-  clear: () => void;
+  /** 読みの横に足すもの。 */
+  children?: ReactNode;
 }
 
 /** 絵の下の帯: ポインターの下か選んだ点の読み、その値と形、点を足す・消すボタン。 */
-export function LaneTools({ lane, hand, typing, clear, run }: Props) {
+export function LaneTools({ lane, hand, typing, clear, run, children }: Props) {
   const { points, span, picked, hovered } = hand;
   const { scale } = lane;
   const own = span && points[span.first];
@@ -37,6 +33,7 @@ export function LaneTools({ lane, hand, typing, clear, run }: Props) {
           {notes}
         </span>
       )}
+      {children}
       <div className="spacer" />
       {own && alone && <LaneValue value={own.value} scale={scale} picked={picked} typing={typing} once={once} />}
       {own && scale.lines && (

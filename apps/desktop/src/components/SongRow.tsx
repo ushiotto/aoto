@@ -14,12 +14,14 @@ interface Props extends SongRowShown {
   seen: Sight;
   width: number;
   hold: SongHold["hold"];
+  /** 選んだ配置の中身を開く。 */
+  open: () => void;
 }
 
 const NOTHING: readonly never[] = [];
 
 /** 曲の画面の、トラック 1 行: 名前と音の出所、その右に配置。曲から離れているトラックは、薄い行と、言葉の両方で分かる。 */
-export function SongRow({ track, words, run, selected, seen, width, chosen, lifted, moving, hold }: Props) {
+export function SongRow({ track, words, run, selected, seen, width, chosen, lifted, moving, hold, open }: Props) {
   const { song, name } = track;
   return (
     <div className={`song-row${words.away ? " away" : ""}${selected ? " selected" : ""}`}>
@@ -40,6 +42,8 @@ export function SongRow({ track, words, run, selected, seen, width, chosen, lift
         onPointerDown={(e) => {
           hold.press(track, e);
         }}
+        // キーなら Enter。
+        onDoubleClick={open}
         {...hold.handlers}
       >
         <SongLane song={song === undefined ? NOTHING : song.placements} name={name} seen={seen} width={width} />

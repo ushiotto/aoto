@@ -12,9 +12,9 @@
 | `main.session` | Workspace › Desk › DrivenBy › Board › SessionGrid |
 | `section.column` | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn |
 | `section.column.scenes` | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn |
-| `section.roll` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor |
-| `section.follow-panel.launch` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel |
-| `section.lane` | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane |
+| `section.roll` | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor |
+| `section.follow-panel.launch` | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel |
+| `section.lane` | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane |
 | `section.chain` | Workspace › Desk › DrivenBy › SidePanel › TrackPanel |
 | `section.prefs` | Workspace › PrefsPane › Preferences |
 | `footer.status` | Workspace › Footer › StatusBar |
@@ -93,24 +93,24 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › EnvelopePick | combobox | `エンベロープ` | 選択 | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ÷2` | クリック | `clip_set_length` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ×2` | クリック | `clip_set_length` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `全消去` | クリック | `notes_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace › WhyButton | button | `クリップを曲の終わりに置く` | クリック | `arrange_add` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace | button | `クリップ削除` | クリック | `clip_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ダブルクリック | `note_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › VelocityLane | slider | `C6 2 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `このクリップの起動が待つ境界` | 選択 | `clip_set_launch_quantize` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipLaunch › Choice | combobox | `鳴っているときの起動` | 選択 | `clip_set_launch_mode` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › EnvelopePick | combobox | `エンベロープ` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ下げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `表示を 1 オクターブ上げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ÷2` | クリック | `clip_set_length` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `長さ ×2` | クリック | `clip_set_length` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `全消去` | クリック | `notes_clear` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace › WhyButton | button | `クリップを曲の終わりに置く` | クリック | `arrange_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › ClipPlace | button | `クリップ削除` | クリック | `clip_clear` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ダブルクリック | `note_remove` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | ドラッグ | `note_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid › NoteButton | button | `<pitch> 1 拍目のノート。ダブルクリックで削除、ドラッグで移動` | 右端をドラッグ | `note_set_length` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › VelocityLane | slider | `<pitch> 1 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › VelocityLane | slider | `C6 2 拍目のノートの強さ` | 上下にドラッグ | `note_set_velocity` |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Audio` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `Input` | クリック | — (画面の中だけ) |
 | Workspace › PrefsPane › Preferences › PrefsFaces | button | `MIDI` | クリック | `midi_status` |
@@ -127,16 +127,16 @@
 | Workspace › Footer › StatusBar › StatusButtons | button | `音を探す` | クリック | `sound_search` |
 | Workspace › Footer › StatusBar › StatusButtons | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › StatusButtons | button | `音声の設定` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ダブルクリック | `note_add` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌘X で切り取る | `notes_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの右端をドラッグ | `notes_stretch` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの強さの棒をドラッグ | `notes_velocity` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ノートを Option を押しながらドラッグ | `notes_copy` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | 格子を選び、⌘A を押し、選んだノートを ⌘U でそろえる | `notes_quantize` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ダブルクリック | `note_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ← で動かす | `notes_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌫ で消す | `notes_remove` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートを ⌘X で切り取る | `notes_remove` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの右端をドラッグ | `notes_stretch` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ⌘A を押し、選んだノートの強さの棒をドラッグ | `notes_velocity` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | ノートを Option を押しながらドラッグ | `notes_copy` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › NoteGrid | (マス目) | `ノートのグリッドの空いたマス` | 格子を選び、⌘A を押し、選んだノートを ⌘U でそろえる | `notes_quantize` |
 | (ウィンドウ全体) | (キー) | `⌘N` | 押す | `new` |
 | (ウィンドウ全体) | (キー) | `⌘O` | 押す | `open` |
 | (ウィンドウ全体) | (キー) | `⌘S` | 押す | `save` |
@@ -188,28 +188,28 @@
 | Workspace › PrefsPane › Preferences › AudioInput › Pick | combobox | `入力デバイス` | 選択 | `audio_set` |
 | Workspace › PrefsPane › Preferences › AudioInput › Pick | combobox | `入力チャンネル` | 選択 | `audio_set` |
 | Workspace › PrefsPane › Preferences › AudioInput › ValueInput | textbox | `録音のずらし (フレーム)` | 入力して Enter | `audio_set` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Choice | combobox | `そろえる格子 (t は 3 連符)` | 選択 | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を下げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Choice | combobox | `そろえる格子 (t は 3 連符)` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を下げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 点を選んで押す | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | 点を選んで押す | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 点を選んで押す | `envelope_remove_point` |
@@ -219,23 +219,23 @@
 | (ウィンドウ全体) | (キー) | `⇧⌘←` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘A` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › HandControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
-| Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を縮小` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を拡大` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `全体` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーを左右にドラッグ | `warp_marker_move` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードアウト` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `左の外に 5 つ: フェードアウト、フェードイン、鳴り始め、区間の始点 ほか 1 つ` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `右の外に 2 つ: 区間の終点、マーカー 3` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーを左右にドラッグ | `warp_marker_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードアウト` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `左の外に 5 つ: フェードアウト、フェードイン、鳴り始め、区間の始点 ほか 1 つ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `右の外に 2 つ: 区間の終点、マーカー 3` | クリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
@@ -267,6 +267,7 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
@@ -284,7 +285,8 @@
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
-| (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
+| (ウィンドウ全体) | (キー) | `A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 配置を選んで押す | `arrange_remove` |
 | (ウィンドウ全体) | (キー) | `⌘D` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_duplicate` |
@@ -292,6 +294,16 @@
 | (ウィンドウ全体) | (キー) | `⌥← / ⌥→ / ⌥↑ / ⌥↓` | 配置を選んで押す | `arrange_move` |
 | (ウィンドウ全体) | (キー) | `⌥⇧← / ⌥⇧→` | 配置を選んで押す | `arrange_trim` |
 | (ウィンドウ全体) | (キー) | `⇧⌘← / ⇧⌘→` | 配置を選んで押す | `arrange_trim` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線のトラック` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線の値` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
@@ -805,42 +817,42 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace › SoundState | button | `別の音を選ぶ…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
-| Workspace › Desk › DrivenBy › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Transp` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fine` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade In` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Fade Out` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |

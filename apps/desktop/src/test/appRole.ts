@@ -3,9 +3,12 @@ import type { AudioReport, PresetReport, ReadAnswer, Refusal, Request, SentView,
 import type { Outcome, SentOutcome } from "../logic/refusal";
 import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
-import type { ClipRequest, ReadRequest } from "../logic/request";
+import type { ClipRequest, LineRequest, ReadRequest } from "../logic/request";
+import { createOpenedLines } from "./linesSent";
 import { outlineOf } from "./samplerFixture";
-import { createOpened, createSentSongs } from "./summary";
+import { clipOf, createOpened, createSentSongs } from "./summary";
+
+export { clipOf } from "./summary";
 
 /** 依頼への答え: 変わるところだけを書いた表示か、断り。 */
 export type Answer = Partial<View> | Refusal;
@@ -18,6 +21,7 @@ export const NO_PRESETS: PresetReport = { folder: "/Users/me/Music/aoto", preset
 export const app: {
   /** 画面に渡した中身の覚え (アプリ本体の `AppState` と同じ)。 */
   opened: ReturnType<typeof createOpened>;
+  lines: ReturnType<typeof createOpenedLines>;
   songs: ReturnType<typeof createSentSongs>;
   current: View;
   audio: AudioReport;
@@ -28,6 +32,7 @@ export const app: {
   library: PresetReport | Refusal;
 } = {
   opened: createOpened(),
+  lines: createOpenedLines(),
   songs: createSentSongs(),
   current: view(),
   audio: audioReport(),
@@ -36,6 +41,13 @@ export const app: {
   takes: { takes: [], unreadable: [], bytes: 0 },
   library: NO_PRESETS,
 };
+
+/** 画面に何を渡したかを、忘れる。 */
+export function forget() {
+  app.opened = createOpened();
+  app.lines = createOpenedLines();
+  app.songs = createSentSongs();
+}
 
 /** 読むだけの依頼 (何も変えない)。 */
 export const isRead = (request: Request) =>
@@ -58,18 +70,22 @@ export function advance({ started, imported, ...change }: Partial<View>): View {
 }
 
 /** 画面に渡す表示: 中身は、開いているクリップが変わったときに、それだけ。 */
-export const forWindow = (whole: View, all = false): SentView => app.songs.send(app.opened.show(whole), all);
+export const forWindow = (whole: View, all = false): SentView =>
+  app.songs.send(app.lines.show(app.opened.show(whole)), all);
 
 /** 波形の絵を読む依頼への答え。 */
 export function readBy(request: ReadRequest): ReadAnswer | null {
   return outlineOf(app.current, request);
 }
 
-/** 依頼が ID で指すクリップ。 */
-export const clipOf = ({ scene }: ClipRequest) => (typeof scene === "object" && "clip" in scene ? scene.clip : null);
 /** クリップを読む依頼への答え。 */
-export const clipBy = (request: ClipRequest): SentOutcome =>
-  app.songs.answer(app.opened.read(app.current, clipOf(request)));
+export function clipBy(request: ClipRequest): SentOutcome {
+  const read = app.opened.read(app.current, clipOf(request));
+  return app.songs.answer(read.ok ? { ok: true, view: app.lines.numbered(read.view) } : read);
+}
+/** 曲の時間の線を読む依頼への答え。 */
+export const lineBy = (request: LineRequest): SentOutcome =>
+  app.songs.answer(app.lines.read(app.opened.show(app.current), request));
 
 /** 依頼 1 つへの答え。読むだけの依頼にはいまの状態を返し、ほかは `app.answering` が決めたとおりに答える。 */
 export function answerTo(request: Request): Outcome {

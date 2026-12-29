@@ -11,11 +11,12 @@ import {
   type SessionState,
   type HostId,
   type Lifted,
+  type LineChange,
   type SessionEvent,
   type Chosen,
 } from "../logic/session";
 import type { JobId, View } from "../types";
-import { useEditor, useOpenClip } from "./useEditor";
+import { useEditor } from "./useEditor";
 import { useEdits, type Edits, type Roll } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
@@ -27,6 +28,8 @@ interface Picking {
   showChain: (host: HostId | null, face?: PanelFace) => void;
   /** 曲の画面か、セッションの画面を開く。 */
   showSong: (open: boolean) => void;
+  /** 曲の画面の下の、線の欄を開け閉めし、見せる線を替える。 */
+  showLine: (change: LineChange) => void;
   /** ピアノロールで開くスロットか、曲の配置を選ぶ。null なら、何も選ばない。 */
   select: (at: Chosen | null) => void;
   /** クリップを持つ (⌘X / ⌘C)。null なら、放す。 */
@@ -74,6 +77,9 @@ const picking = (emit: (event: SessionEvent) => void): Picking => ({
   showSong: (open) => {
     emit({ kind: "song", open });
   },
+  showLine: (change) => {
+    emit({ kind: "line", change });
+  },
 });
 
 /** 画面全体の状態と、文書を動かす操作。音声の操作を足したものが、src/hooks/useSession.ts。 */
@@ -81,8 +87,7 @@ export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
   // 依頼は 1 つずつ順に送り、どれにも「見ていた文書と revision」を添える (src/logic/outbox.ts)。
   // つまみの値の状態は、送るところと一緒に src/logic/editor.ts が持つ。ここにあるのは、画面に出すための写し。
-  const { execute, after, outbox, editor, hand, openClip, arrived } = useEditor(emit);
-  useOpenClip(openClip, state.view, state.selected);
+  const { execute, after, outbox, editor, hand, arrived, ...parts } = useEditor(emit);
 
   /** アプリのいまの状態を読む。届いた表示は、いま出ているものより新しいときだけ描かれる。 */
   const read = useCallback(async (): Promise<View | null> => {
@@ -107,9 +112,9 @@ export function useDocumentSession(): DocumentSession {
     [read, editor],
   );
 
-  const { view, drawn } = state;
+  const { view } = state;
 
-  const { run, grasp, shown, roll } = useEdits({ view, drawn, hand, editor, show });
+  const { run, grasp, shown, roll } = useEdits(state, parts, { hand, editor, show });
 
   const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 

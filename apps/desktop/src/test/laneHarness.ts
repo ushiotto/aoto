@@ -16,7 +16,7 @@ export const SONG = drawn([{ target: CUTOFF, points: POINTS }]);
 const inOrder = (points: EnvelopePoint[]) => points.toSorted((a, b) => a.beat - b.beat);
 
 /** `points` に、依頼を当てたもの。通らないなら null。 */
-function drawnBy(points: EnvelopePoint[], command: Command): EnvelopePoint[] | null {
+export function drawnBy(points: EnvelopePoint[], command: Command): EnvelopePoint[] | null {
   if (command.type === "envelope_set") return command.points;
   if (command.type === "envelope_set_point")
     return inOrder([...points.filter(({ beat }) => beat !== command.point.beat), command.point]);

@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { isSongEmpty, SONG_ROW, songEnd, songTracks } from "../logic/songSight";
+import { lineBands, type LineChange, type LineShown } from "../logic/songLine";
 import type { KeepScroll } from "./useKeptScroll";
 import { useEvenWindow } from "./useRowWindow";
 import { useSongChoice, type Choosing, type SongWork } from "./useSongChoice";
@@ -12,10 +13,12 @@ import { useSongRuler } from "./useSongRuler";
 export interface SongDesk extends Choosing, Pick<SongWork, "view" | "run"> {
   sight: HeldSight;
   keep: KeepScroll;
+  line: LineShown;
+  showLine: (change: LineChange) => void;
 }
 
 /** 曲の画面に描くもの: 見えている行と、見ている範囲。 */
-export function useSongWindow({ view, sight, keep, run, ...choosing }: SongDesk) {
+export function useSongWindow({ view, sight, keep, run, line, showLine, ...choosing }: SongDesk) {
   const { project } = view;
   const { box, rows } = useEvenWindow<HTMLDivElement>(songTracks(project).length, SONG_ROW);
   const { ref } = box;
@@ -24,7 +27,7 @@ export function useSongWindow({ view, sight, keep, run, ...choosing }: SongDesk)
   const choice = useSongChoice(project, choosing);
   const work = { view, choice, hand, run };
   const { hold, frame, count, moving, rows: shown } = useSongHold(work);
-  const { edit, target } = useSongKeys(work, ref);
+  const { pick, edit, door, target } = useSongKeys(work, ref, line, showLine);
   return {
     box,
     hand,
@@ -39,6 +42,11 @@ export function useSongWindow({ view, sight, keep, run, ...choosing }: SongDesk)
     target,
     rows,
     shown: shown(rows, edit.waiting),
+    door,
+    /** ダブルクリックした配置を開く。 */
+    open: pick.open,
+    /** 線のうしろに見せる、配置のあるところ。 */
+    bands: lineBands(project, line, choosing.selected, (range) => shown(range, edit.waiting)),
     /** 曲から離れているか、離れようとしているトラックがあるか。 */
     away: (view.playhead.sources ?? []).length > 0,
     /** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */

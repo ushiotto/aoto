@@ -80,7 +80,7 @@ test("an LFO is found by its ID on its own track", () => {
 
 test("a line along the song holds while the points that were seen are the points of now", () => {
   const target = { type: "track_mix", param: "pan" } as const;
-  const at = { track: { id: 90 }, scene: "song", target } as const;
+  const line = { track: { id: 90 }, scene: "song", target } as const;
   /** トラック 90 の、パンの線の点が `values` の曲。`of` は、点が画面にあるトラック。 */
   const songWith = (values: number[], of = 90) => ({
     ...project({
@@ -93,7 +93,7 @@ test("a line along the song holds while the points that were seen are the points
   });
   const bare = project({ tracks: [{ ...track({ clips: [] }), id: 90 }] });
   const seen = songWith([0, 1]);
-  const clear = { type: "envelope_clear", ...at } as const;
+  const clear = { type: "envelope_clear", ...line } as const;
   expect(holdsLine(clear, { seen, now: songWith([0, 1]) })).toBe(true);
   expect(holdsLine(clear, { seen: bare, now: bare })).toBe(true);
   // 変わった・消えた・点が画面に無い (別のトラックの線が開いている)・トラックが無い。
@@ -102,7 +102,7 @@ test("a line along the song holds while the points that were seen are the points
   }
   // 点を 1 つ置くのは、その拍が見ていたままなら足りる。
   const put = (beat: number) =>
-    ({ type: "envelope_set_point", ...at, point: { beat, value: 0.2, shape: "linear" } }) as const;
+    ({ type: "envelope_set_point", ...line, point: { beat, value: 0.2, shape: "linear" } }) as const;
   expect(holdsLine(put(0), { seen, now: songWith([0, 0.5]) })).toBe(true);
   expect(holdsLine(put(1), { seen, now: songWith([0, 0.5]) })).toBe(false);
   expect(holdsLine({ ...clear, track: "master" }, { seen, now: seen })).toBe(false);

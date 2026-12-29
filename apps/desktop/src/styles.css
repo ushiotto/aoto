@@ -3821,7 +3821,12 @@ body.mapping [data-map],
 
 .song-tool {
   height: 22px;
-  padding: 0 7px;
+  padding: 0 6px;
+}
+
+.song-tool[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .song-ruler,
@@ -4031,6 +4036,117 @@ body.mapping [data-map],
 }
 
 /* 行の上に重ねる、再生位置の線。スクロールする要素の外に置く: 行と一緒に流れない。 */
+
+/* 曲の時間の線の欄。左の見出しと絵の境は、上の行と同じところ: 同じ拍が、真下に来る。 */
+.song-line {
+  flex: none;
+  margin: 0 var(--session-pad) 10px;
+  border: var(--bw) solid var(--ink);
+  background: var(--panel);
+}
+
+.song-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.song-line-body {
+  position: relative;
+  display: flex;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.song-line figure {
+  margin: 0;
+}
+
+.song-line-picks {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: calc(var(--song-head-w) - 42px);
+  padding: 0 6px 0 8px;
+}
+
+.song-line .song-line-picks > select {
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  font: inherit;
+  font-size: 11px;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.song-line .lane-edges {
+  width: 42px;
+  padding-right: 6px;
+  border-right: var(--bw) solid var(--ink);
+}
+
+.song-line-stage {
+  position: relative;
+  flex: none;
+}
+
+.song-line-coming {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  margin-left: 42px;
+  padding: 0 12px;
+  border-left: var(--bw) solid var(--ink);
+}
+
+.song-line .lane-plot {
+  overflow: hidden;
+  border: 0;
+  background-image: none;
+}
+
+.song-line .lane-plot:focus-visible {
+  outline-offset: -2px;
+}
+
+.song-line .lane-plot svg {
+  position: relative;
+}
+
+.song-line-back {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.song-line-band,
+.song-line-bar,
+.song-line-beat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.song-line-band {
+  background: var(--panel2);
+}
+
+.song-line-bar {
+  border-left: 1px solid var(--grid-step);
+}
+
+.song-line-beat {
+  border-left: 1px solid var(--grid-row);
+}
+
+.song-line .lane-tools {
+  margin: 2px 6px 2px var(--song-head-w);
+}
+
 .song-over {
   position: absolute;
   inset: 0 0 0 var(--song-head-w);

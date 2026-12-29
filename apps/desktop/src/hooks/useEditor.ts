@@ -1,12 +1,12 @@
-import { useLayoutEffect, useState } from "react";
+import { useState } from "react";
 import { execute, readClip, readLine } from "../api";
 import { createArrival, type Arrival } from "../logic/arrival";
 import type { Courier } from "../logic/courier";
 import { createEditor, type Editor } from "../logic/editor";
 import { EMPTY_HAND, type Hand } from "../logic/hand";
 import { createOutbox, type Outbox } from "../logic/outbox";
-import type { Chosen, SessionEvent } from "../logic/session";
-import type { Request, View } from "../types";
+import type { SessionEvent } from "../logic/session";
+import type { Request } from "../types";
 import { useAfter } from "./useAfter";
 
 interface Desk {
@@ -15,6 +15,7 @@ interface Desk {
   /** アプリに依頼する。答えには、開いているクリップの中身が、手元にあれば付いている。 */
   execute: Courier["execute"];
   openClip: Arrival["openClip"];
+  openLine: Arrival["openLine"];
   /** アプリから届いた表示に、曲の並びと、開いているクリップの中身を入れる。届いたものは、どれもここを通る。 */
   arrived: Arrival["seen"];
   outbox: Outbox;
@@ -42,8 +43,9 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       unread: (why) => {
         emit({ kind: "unopened", why });
       },
-      // 線を開く欄は、まだない (#50)。
-      unreadLine: () => {},
+      unreadLine: (why) => {
+        emit({ kind: "unread", why });
+      },
     });
     const { execute: ask, seen: arrived, openClip, openLine } = arrival;
     const waiting = (request: Request) => {
@@ -57,14 +59,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       waiting,
     });
     const editor = createEditor({ outbox, after, now: Date.now, changed: setHand });
-    return { execute: ask, openClip, arrived, outbox, editor };
+    return { execute: ask, openClip, openLine, arrived, outbox, editor };
   });
   return { ...desk, after, hand };
-}
-
-/** 選んでいるスロットか配置のクリップを、`owner` に開かせる。手元に中身があれば、描く前に入る (欄が空になる瞬間を見せない)。 */
-export function useOpenClip(owner: Arrival["openClip"], view: View | null, selected: Chosen | null): void {
-  useLayoutEffect(() => {
-    owner.want(view, selected);
-  }, [owner, view, selected]);
 }

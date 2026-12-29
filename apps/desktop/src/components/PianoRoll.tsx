@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { useOpened } from "../hooks/useOpened";
+import type { RollMemory } from "../hooks/useRollMemory";
 import type { Session } from "../hooks/useSession";
 import { isNoteClip, soundClipIn } from "../logic/clips";
 import { chosenSlot, openClip, openContent, openEmpty, type Chosen } from "../logic/slots";
@@ -11,6 +11,7 @@ import { EmptySlot } from "./EmptySlot";
 
 interface Props extends Pick<Session, "run" | "assets" | "takes" | "grasp"> {
   view: View;
+  memory: RollMemory;
   /** 出しているのは前の中身で、新しい中身を待っている。 */
   busy: boolean;
   /** 開いているクリップを読めない理由。 */
@@ -26,14 +27,22 @@ const HINTS = {
 };
 
 /** 選択中のクリップの中身の欄 (ノートなら編集し、オーディオなら音声ファイルを見せる)。クリップを開いていなければ案内を出す。 */
-export function PianoRoll({ view, busy, unopened, selected, assets, takes, page = "session", grasp, run }: Props) {
-  // 見せているエンベロープの先。クリップを替えても、同じ先がそのトラックにあれば、続けて見せる。
-  const [shown, show] = useState<string | null>(null);
-  const lanes = { shown, show };
+export function PianoRoll({
+  memory: { lanes, quantize },
+  view,
+  busy,
+  unopened,
+  selected,
+  assets,
+  takes,
+  page = "session",
+  grasp,
+  run,
+}: Props) {
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
   // 中身は、画面で 1 つだけが持っている (src/logic/openClip.ts)。届くまでは、前のクリップの絵も見せず、空のままにする。
   const open = openContent(view.project, selected);
-  const { key, lowest, shiftOctaves, quantize } = useOpened(chosenSlot(selected), open);
+  const { key, lowest, shiftOctaves } = useOpened(chosenSlot(selected), open);
 
   const empty = openEmpty(view.project, chosenSlot(selected));
   if (empty) {

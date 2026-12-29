@@ -5,9 +5,9 @@ import { besidePicked, pickedIn, removePlacement, stepFrom, framing, type Step }
 import { SONG_ROW, songTracks } from "../logic/songSight";
 import type { Sight } from "../logic/window";
 import type { ClipId, PlacementSummary, View } from "../types";
-import { focusRegion } from "./useFocusKeeper";
 import { useLatest } from "./useLatest";
 import type { SongHand } from "./useSongHand";
+import { focusSong } from "./useLineDoor";
 
 /** 画面で選んでいるものと、選び直す口。 */
 export interface Choosing {
@@ -37,17 +37,13 @@ function showRow(box: HTMLElement | null, row: number): void {
   else if (room > 0 && top + SONG_ROW > box.scrollTop + room) box.scrollTop = top + SONG_ROW - room;
 }
 
-const focusSong = () => {
-  focusRegion(document.querySelector<HTMLElement>("main.song"));
-};
-
 /** 曲の配置を選ぶ。選ぶだけで、送らず、鳴らさない。 */
 export function useSongPick(
   { project }: View,
   { selected, select }: Choosing,
   hand: SongHand,
   box: RefObject<HTMLElement | null>,
-  run: (action: Action) => void,
+  { run, openClip }: { run: (action: Action) => void; openClip: () => void },
 ): SongPick {
   const chosen = pickedIn(project, selected);
   const own = chosen?.own ?? null;
@@ -105,7 +101,7 @@ export function useSongPick(
       run({ alone: removePlacement(gone), passed: settle, refused: back });
     },
     open: () => {
-      if (own !== null) focusRegion(document.querySelector<HTMLElement>(".roll-place section"));
+      if (own !== null) openClip();
     },
     giveUp: () => {
       select(null);
