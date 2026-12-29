@@ -391,6 +391,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 from_copies: 0,
                 left_out: 0,
                 changed: false,
+                revision: aoto_core::Revision::default(),
                 problem: Some(String::new()),
             })
         }),

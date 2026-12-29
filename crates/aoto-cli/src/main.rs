@@ -2808,7 +2808,7 @@ mod tests {
         let mut answer = opened(&temp("not-laid"));
         let mut result = serde_json::json!({
             "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
-            "placed": 0, "from_copies": 0, "left_out": 0, "changed": false,
+            "placed": 0, "from_copies": 0, "left_out": 0, "changed": false, "revision": 0,
         });
         let mut with = |result: &serde_json::Value| {
             answer.files.song_recorded =

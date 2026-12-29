@@ -1,6 +1,6 @@
 //! 演奏を曲に録っていることと、その結果。
 
-use aoto_core::{Beats, TakeEnd};
+use aoto_core::{Beats, Revision, TakeEnd};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -40,6 +40,8 @@ pub struct SongRecorded {
     pub left_out: usize,
     /// 曲が変わったか。変わっていれば、Undo 1 回で戻る。
     pub changed: bool,
+    /// 終わったときの revision。[`View::revision`](crate::View::revision) がこれより進んでいたら、いま Undo で戻るのは、別の編集。
+    pub revision: Revision,
     /// 曲に置けなかった理由。何も変わっていない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
