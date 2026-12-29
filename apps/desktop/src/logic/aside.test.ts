@@ -21,6 +21,13 @@ test("a job and a scan of the folders are followed next to each other", () => {
   expect(working(both, asked)).toMatchObject({ job: { id: "a.1" }, scan: null });
 });
 
+test("an export is followed next to the others, and is over when its own end is told", () => {
+  const running = working(START, view({ sequence: "5", job: job("a.1"), export: job("a.3", { kind: "export" }) }));
+  expect(running).toMatchObject({ job: { id: "a.1" }, exporting: { id: "a.3" } });
+  const done = view({ sequence: "5", job: job("a.1"), export: job("a.3", { kind: "export", state: "done" }) });
+  expect(working(running, done)).toMatchObject({ job: { id: "a.1" }, exporting: null });
+});
+
 const after = (request: Request) => {
   const { shelved, sounded } = changedBy(NOTHING_ASIDE, request);
   return [shelved, sounded];

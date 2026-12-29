@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, Job, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside } from "./aside";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
@@ -49,6 +49,8 @@ export interface SessionState extends Dialogs, Picked, Aside {
   browser: boolean;
   /** 録ったテイクの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま (テイクは、文書の外にある)。 */
   takeList: boolean;
+  /** 音を書き出すダイアログを開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
+  exportOpen: boolean;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
   heard: Heard | null;
   /** この起動のあいだに片づけた録音の結果 (テイクの名前)。あとから届いた知らせで、前に片づけたものが戻ってこない。新しいものから 64 個。 */
@@ -74,6 +76,7 @@ export const INITIAL_SESSION: SessionState = {
   assetList: false,
   browser: false,
   takeList: false,
+  exportOpen: false,
   heard: null,
   putAway: [],
   ...NO_DIALOGS,
@@ -89,9 +92,9 @@ export type AudioNotice =
   | { kind: "listed"; listing: Listing }
   | { kind: "preferences"; open: boolean };
 
-/** 一覧の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄。 */
+/** 一覧と欄の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄、音の書き出し。 */
 export interface ListNotice {
-  kind: "shortcuts" | "assets" | "takes" | "browser";
+  kind: "shortcuts" | "assets" | "takes" | "browser" | "export";
   open: boolean;
 }
 
@@ -111,7 +114,7 @@ export type SessionEvent =
   | ListNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
-  | { kind: "job"; job: Job | null; scan: Job | null }
+  | ({ kind: "job" } & Pick<Aside, "job" | "scan" | "exporting">)
   | RecordingNotice
   | AudioNotice;
 
@@ -128,8 +131,9 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   const sameDocument = state.view?.document === view.document;
   const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
   const assetList = sameDocument && state.assetList;
+  const exportOpen = sameDocument && state.exportOpen;
   const checked = stillChecked(state.checked, state.view, view);
-  return { ...state, view: corrected(view, state.moved), last, ...picked, assetList, checked };
+  return { ...state, view: corrected(view, state.moved), last, ...picked, assetList, exportOpen, checked };
 }
 
 /**
@@ -231,6 +235,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, assetList: event.open };
     case "takes":
       return { ...state, takeList: event.open };
+    case "export":
+      return { ...state, exportOpen: event.open };
     case "recording":
       return state;
     case "put_away":
@@ -241,7 +247,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
     case "job":
-      return { ...state, job: event.job, scan: event.scan };
+      return { ...state, job: event.job, scan: event.scan, exporting: event.exporting };
     case "audio":
       return withAudio(state, seeStatus(state.audio, event.status));
     case "heard":

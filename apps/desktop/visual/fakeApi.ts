@@ -36,8 +36,8 @@ let hearMeters: (meters: Meters) => void = () => {};
 
 /** 進んでいる仕事を画面に知らせる (アプリ本体では、刻みが知らせる。答えの `job` は、画面は読まない)。 */
 let hearJob: Parameters<typeof Api.onJobChanged>[0] = () => {};
-const tellJob = ({ view: { job, scan } }: Stage) => {
-  hearJob({ ...(job && { job }), ...(scan && { scan }) });
+const tellJob = ({ view: { job, scan, export: exporting } }: Stage) => {
+  hearJob({ ...(job && { job }), ...(scan && { scan }), ...(exporting && { export: exporting }) });
 };
 
 /** 画面に渡した中身の覚え。 */
@@ -220,6 +220,7 @@ const fake: typeof Api = {
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
   pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
+  pickFileToExport: () => Promise.resolve("/Users/demo/Music/night drive.wav"),
   pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
   pickFolder: () => Promise.resolve("/Users/demo/Music/shared"),
   confirmDiscard: () => Promise.resolve(true),
@@ -242,6 +243,7 @@ export const {
   read,
   pickFileToOpen,
   pickFileToSave,
+  pickFileToExport,
   pickAudioFile,
   pickFolder,
   confirmDiscard,

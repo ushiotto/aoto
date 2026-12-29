@@ -53,6 +53,7 @@ export interface KeyState extends Pick<Picked, "selected" | "lifted"> {
 /** 画面だけの操作。アプリには何も送らない。 */
 export type UiOp =
   | { type: "preferences" }
+  | { type: "export" }
   | { type: "shortcuts" }
   | { type: "page"; song: boolean }
   | { type: "select"; slot: Slot }
