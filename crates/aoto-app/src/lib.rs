@@ -120,6 +120,7 @@
 
 mod answering;
 mod document;
+mod exports;
 mod imports;
 mod jobs;
 mod lane;
@@ -153,10 +154,10 @@ pub use aoto_file::sounds::Listener;
 use aoto_file::sounds::{SoundError, Token};
 use aoto_file::takes::{About, Hold, TakeError, Takes, TAKE_VERSION};
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Depth, Disk, FileError, Files, Held, Identity, LeftFile,
+    AssetCheck, AssetError, AssetFolder, Depth, FileError, Files, Held, Identity, LeftFile,
     Progress, Quarantined, References, Target, Unused, UnusedFile,
 };
-pub use aoto_file::{LibraryHome, SoundHome};
+pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Imported,
@@ -168,7 +169,12 @@ use aoto_ipc::{
 };
 use aoto_recording::{Husk, Reel};
 
+/// 書き出す WAV の形式。
+pub use aoto_audiofile::Format as WavFormat;
+/// 書き出した音の要約。
+pub use aoto_engine::Stats as RenderStats;
 pub use document::{file_document, Document, ProjectFile};
+pub use exports::{RenderError, Rendered, Rendering, Span, EXPORT_RATES};
 use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};

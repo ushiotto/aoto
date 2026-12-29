@@ -66,8 +66,13 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "aoto-app",
+        // aoto-engine と aoto-audiofile: 音の書き出し (`exports.rs`)。画面からも CLI からも同じ仕事として頼まれ、ファイルを
+        // 壊さずに置き換え、いまの文書と比べるので、両方から使うこの層に置く。鳴らす (音声スレッドとデバイスを持つ) のは
+        // aoto-desktop だけ。
         &[
+            "aoto-audiofile",
             "aoto-core",
+            "aoto-engine",
             "aoto-file",
             "aoto-ipc",
             "aoto-pcm",
@@ -79,11 +84,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "aoto-cli",
         &[
             "aoto-app",
-            "aoto-audiofile",
             "aoto-core",
-            "aoto-engine",
             "aoto-ipc",
-            "aoto-pcm",
             "clap",
             "serde",
             "serde_json",

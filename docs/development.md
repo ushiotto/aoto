@@ -330,6 +330,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 試し聞きは、鳴らしていなければ出力を 1 ビットも変えず、鳴らせば足すだけ。古い番号の音は 1 フレームも鳴らず、確保も解放もせず、ブロックの切り方によらない。許し (`over`) のない音は、鳴らす・止める・大きさ・読むのがどの順でも、同時でも、0 dBFS を超えて出ない | `aoto-engine/tests/preview.rs`、`aoto-harness/tests/preview_threads.rs`、`apps/desktop/src-tauri/src/preview_tests.rs` | 3 |
 | 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
+| 音の書き出しは、どこで失敗しても・どのバイトでディスクがいっぱいになっても、前のファイルを変えず、何も残さない | `aoto-file/tests/durable/export.rs` | 3 |
+| 書き出しに使うメモリは、10 秒でも 1 時間でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
+| 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | オーディオクリップのどのフレームも、定義から書いた式の位置を読む: 44.1 から 192 kHz、別のレートのファイル、±24 半音、区間の終わり、ループ、周の終わり。元の高さなら 1 ビットも変わらない | `aoto-engine/tests/audio_clips.rs` の `every_frame_reads_the_place_the_definition_says` / `an_unchanged_clip_plays_the_file_bit_for_bit_from_the_exact_frame` | 3 |

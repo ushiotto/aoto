@@ -7,6 +7,7 @@
 
 pub mod assets;
 mod dir;
+mod export;
 mod files;
 pub mod format;
 mod identity;
@@ -42,6 +43,7 @@ pub use assets::{
     Verdict,
 };
 pub use dir::Dir;
+pub use export::{Export, ExportError};
 pub use files::{Disk, Files, Heard, Replace};
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
