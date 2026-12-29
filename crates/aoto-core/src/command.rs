@@ -850,6 +850,8 @@ commands! {
             #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
             muted: bool,
         },
+    }
+    Macros {
         /// ラックに、先のないマクロを足す。マクロは、ラックの中のパラメータ 8 つまでを、それぞれの範囲で、1 つのつまみから回すもの
         /// (先は macro-map で足す)。1 つのラックに 8 つまで。一覧は show の racks の macros
         MacroAdd {
