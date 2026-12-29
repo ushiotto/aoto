@@ -4,13 +4,14 @@ import { createJobs, type JobDeps, type Jobs } from "../logic/jobs";
 import { createLine, joined, type Line } from "../logic/line";
 import type { Delivery, Outbox } from "../logic/outbox";
 import type { Stated } from "../logic/premise";
+import type { AsideRequest } from "../logic/request";
 import type { JobId, View } from "../types";
 
 interface Wiring extends JobDeps {
-  outbox: Pick<Outbox, "send" | "pending" | "idle">;
+  outbox: Pick<Outbox, "send" | "aside" | "pending" | "idle">;
   editor: Pick<Editor, "endGesture" | "answered" | "heard">;
   /** 結果を下の帯に出す。 */
-  show: (delivery: Delivery) => void;
+  show: (delivery: Delivery, quiet?: boolean) => void;
 }
 
 export interface SendFile {
@@ -27,8 +28,12 @@ export interface SendFile {
     counted?: boolean,
     begun?: (job: JobId) => void,
   ) => Promise<Delivery>;
-  /** 依頼が仕事を始めていたら、終わりまで待って、その結果を依頼の結果にする。 */
-  settled: Jobs["settled"];
+  /** 文書の外の依頼を、同じ列で送り、仕事になったら終わりまで待つ。`quiet` なら、結果を下の帯に出さない。 */
+  aside: (
+    build: (answered: View | null) => AsideRequest | null,
+    quiet?: boolean,
+    begun?: (job: JobId) => void,
+  ) => Promise<Delivery>;
   /** 画面が始めた仕事が終わった、という知らせを渡すところ。 */
   jobEnded: Jobs["ended"];
 }
@@ -64,5 +69,15 @@ export function useSendFile({ execute, after, outbox, editor, show }: Wiring): S
     },
     [outbox, jobs, editor, show],
   );
-  return { sendFile, line, pressed, after, settled: jobs.settled, jobEnded: jobs.ended };
+  const aside = useCallback<SendFile["aside"]>(
+    async (build, quiet = false, begun) => {
+      const delivery = await jobs.settled(await outbox.aside(build, quiet), begun);
+      // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
+      if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
+      show(delivery, quiet);
+      return delivery;
+    },
+    [outbox, jobs, editor, show],
+  );
+  return { sendFile, aside, line, pressed, after, jobEnded: jobs.ended };
 }

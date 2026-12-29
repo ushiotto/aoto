@@ -5,6 +5,7 @@ import type {
   Aftermath,
   Meter,
   Meters,
+  PerformanceChange,
   Playhead,
   Refusal,
   RefusedAdd,
@@ -83,6 +84,8 @@ export interface DocumentScript {
   outlines?: SampleOutline[];
   /** 録音の入力に届いている音のメーター。書かなければ、入力は開いていない。 */
   input?: Meter;
+  /** 録っている演奏の、曲に並ぶことになるもの。書かなければ、まだ何も鳴っていない。 */
+  performed?: PerformanceChange;
 }
 
 export interface Stage {
@@ -92,6 +95,8 @@ export interface Stage {
   meters: Meters;
   /** 録音の入力のメーター。無ければ、入力は開いていない。 */
   input?: Meter;
+  /** 録っている演奏の、曲に並ぶことになるもの。画面が頼んだら、届ける。 */
+  performed?: PerformanceChange;
   /** 音声の、いまの状態とデバイスの一覧。 */
   audio: AudioReport;
   /** 音声の台本の、まだ起きていない手 (先頭が次)。 */

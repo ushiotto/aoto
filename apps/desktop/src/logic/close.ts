@@ -3,6 +3,7 @@
 // 赤いボタン・⌘W・⌘Q は、どれもここへ来る。終えるのは、終える依頼 (`quit`。CLI の `aoto --live quit [--discard]` と同じもの)
 // が通ったときだけで、保存していない変更を捨てるのは、人が「保存しない」を選んで `discard` を付けた依頼だけ。
 import type { View } from "../types";
+import type { Laid } from "./performing";
 import { drained, newOperation, within, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
 import { READ_WAIT_MS, whyNot } from "./refusal";
@@ -32,7 +33,7 @@ const MAX_ROUNDS = 3;
  * - `unfinished`: 待ったが、閉じていない。`timeout` は、時間までに終わらなかった。`lost` は、待つあいだに
  *   送られなかった・断られた・答えの無い操作があった。どちらも、数を出して、人に決めてもらう。
  * - `confirm`: 保存していない変更がある。保存する・保存しない・やめるを選んでもらう。`error` は、直前の終了が
- *   通らなかった理由。
+ *   通らなかった理由か、録っていた演奏を曲に並べられなかった理由 (それだけなら、`dirty` は偽)。
  * - `working`: 保存か、終える依頼の答えを待っている。
  * - `closed`: 終える依頼が通った (アプリが窓を閉じる)。
  * - `aborted`: 閉じるのをやめた。`reason` は、その理由。もう 1 度閉じれば、はじめから確かめる。
@@ -43,7 +44,7 @@ export type CloseState =
   | { phase: "waiting"; pending: number }
   | { phase: "unfinished"; cause: "timeout"; pending: number }
   | { phase: "unfinished"; cause: "lost"; unsent: number; refused: number; unknown: number }
-  | { phase: "confirm"; path: string | null; error: string | null }
+  | { phase: "confirm"; path: string | null; dirty: boolean; error: string | null }
   | { phase: "working"; doing: "saving" | "closing" }
   | { phase: "closed" }
   | { phase: "aborted"; reason: string };
@@ -72,6 +73,8 @@ export interface CloseDeps {
   read: () => Promise<View | null>;
   /** 依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、`seen` だけ。 */
   send: (seen: View, request: Stated | null) => Promise<Delivery>;
+  /** 録っている演奏があれば、終えて曲に並べる (src/logic/performing.ts の `layFirst`)。 */
+  lay: (view: View) => Promise<Laid>;
   /** 保存の依頼を作る (保存先が無ければ、選んでもらう)。選ぶのをやめたら null。 */
   saveRequest: (seen: View) => Promise<DocumentRequest | null>;
   /**
@@ -149,13 +152,19 @@ async function decide(run: Run, refused: Refused | null = null): Promise<void> {
     abort(run, "アプリから答えがありません");
     return;
   }
-  const { value: view } = read;
-  if (view === null) {
+  const { value: seen } = read;
+  if (seen === null) {
     abort(run, "アプリのいまの状態を読めませんでした (理由は、下の帯に出ています)");
-  } else if (refused !== null && view.document !== refused.document) {
+    return;
+  }
+  if (refused !== null && seen.document !== refused.document) {
     abort(run, "尋ねているあいだに、別の文書に替わりました。もう 1 度閉じてください");
-  } else if (view.dirty) {
-    run.ask(view, refused?.why ?? null);
+    return;
+  }
+  const { view, problem } = await run.deps.lay(seen);
+  if (!run.alive()) return;
+  if (view.dirty || problem !== null) {
+    run.ask(view, problem ?? refused?.why ?? null);
   } else if (refused !== null && refused.rounds > MAX_ROUNDS) {
     // CLI が編集し続けている。
     abort(run, refused.why);
@@ -215,6 +224,7 @@ async function save(run: Run, view: View): Promise<void> {
  *    待つあいだに送られなかった・断られた・答えの無い操作があったら、閉じずに数を出す。時間までに終わらなくても、
  *    閉じずに数を出す。待ち直しても、数は、窓を閉じようとしたときからの合計。**閉じるために操作を捨てることはしない。**
  * 2. アプリのいまの状態を読む ({@link READ_WAIT_MS} まで)。保存していない変更が無ければ、終える依頼を送る。
+ *    録っている演奏があれば、先に終えて曲に並べる ({@link CloseDeps.lay}): 演奏も、保存していない変更になる。
  * 3. あれば、尋ねる。保存 → 保存の依頼 (保存先が無ければ、選んでもらう) が通ってから、終える依頼。競合として断られたら、
  *    どうするかを選んでもらい ({@link CloseDeps.resolve})、保存できたときだけ続ける。ほかの理由で通らなければ、
  *    閉じるのをやめて理由を出す。保存しない → `discard` を付けた終える依頼。やめる → 何もしない。
@@ -245,7 +255,7 @@ export function createCloser(deps: CloseDeps): Closer {
       set,
       ask(view, error) {
         seen = view;
-        set({ phase: "confirm", path: view.path, error });
+        set({ phase: "confirm", path: view.path, dirty: view.dirty, error });
       },
     };
     // 途中で投げられたら (アプリに届かない、など)、閉じるのをやめる。黙って閉じない。
@@ -275,7 +285,7 @@ export function createCloser(deps: CloseDeps): Closer {
       } else if (state.phase === "confirm" && seen !== null) {
         const view = seen;
         if (choice === "save") start((run) => save(run, view));
-        if (choice === "discard") start((run) => quit(run, view, true, 0));
+        if (choice === "discard" || (choice === "proceed" && !view.dirty)) start((run) => quit(run, view, true, 0));
       }
     },
   };

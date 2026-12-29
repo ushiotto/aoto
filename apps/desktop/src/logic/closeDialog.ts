@@ -100,6 +100,18 @@ export function closeDialog(state: CloseState): DialogView<CloseChoice> | null {
             escape: "cancel",
           };
     case "confirm":
+      // 保存していない変更は無い: 並べられなかった演奏のことだけを言う。
+      if (!state.dirty)
+        return {
+          title: "演奏は、曲に入っていません",
+          lines: ["ほかに、保存していない変更はありません。"],
+          error: state.error,
+          buttons: [
+            { ...CANCEL, primary: true },
+            { choice: "proceed", label: "それでも閉じる", primary: false },
+          ],
+          escape: "cancel",
+        };
       return {
         title: "保存していない変更があります",
         lines: [

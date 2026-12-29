@@ -3,6 +3,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import { open, takeReceived } from "./app";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { SCRIPTS } from "./scripts/index";
+import type { Script } from "./stage";
 import { MIN_WINDOW } from "./windows";
 
 const whole = { ratio: 1 };
@@ -66,5 +67,47 @@ for (const opener of [null, "パンチの範囲", "メトロノームの設定"]
       .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().right));
     expect(Math.max(...rights)).toBeLessThanOrEqual(MIN_WINDOW.width - SPARE);
     expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+  });
+}
+
+/** 帯がいちばん混む: 16/16、1,000 小節の先、ループとパンチが入り、手で上書きした値が残っている (戻すボタンが端に出る)。 */
+function fullest(): Script {
+  const { steps, ...start } = SCRIPTS.envelope_by_hand;
+  const last = steps.at(-1);
+  if (last === undefined || "error" in last) throw new Error("台本 envelope_by_hand の最後の手が、通っていません");
+  const { project, runtime, playhead } = last;
+  const { transport } = project;
+  const range = { enabled: true, start: 4_000, end: 4_063.75 };
+  const signature = { numerator: 16, denominator: 16 };
+  const crowded = { ...transport, time_signature: signature, loop: range, punch: range };
+  return {
+    ...start,
+    steps: [],
+    runtime,
+    project: { ...project, transport: crowded },
+    playhead: { ...playhead, beats: 4_063.99 },
+  };
+}
+
+// 狭い窓だけ詰めているので、詰めなくなる境目のすぐ上がいちばん厳しい。
+const WIDTHS = [MIN_WINDOW.width, 1_100, 1_199, 1_200, 1_240, 1_280, 1_320];
+
+for (const opener of [null, "パンチの範囲", "メトロノームの設定"]) {
+  test(`the fullest transport row fits at every width with ${opener ?? "nothing"} open`, async ({ page }) => {
+    await open(page, fullest(), { path: null });
+    const row = page.getByRole("region", { name: "トランスポート", exact: true });
+    if (opener !== null) await row.getByRole("button", { name: opener, exact: true }).click();
+    await expect(row.getByText("1016:16:", { exact: false })).toBeVisible();
+    const over: string[] = [];
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: MIN_WINDOW.height });
+      const found = await row.evaluate((bar) => {
+        const parts = [...bar.children].map((part) => part.getBoundingClientRect());
+        const isOver = parts.some(({ left }, at) => left < (parts[at - 1]?.right ?? 0));
+        return { isOver, right: Math.ceil(Math.max(...parts.map(({ right }) => right))) };
+      });
+      if (found.isOver || found.right > width) over.push(`${width}px: ${JSON.stringify(found)}`);
+    }
+    expect(over).toEqual([]);
   });
 }

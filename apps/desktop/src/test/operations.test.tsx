@@ -27,6 +27,9 @@ const operationOf = (element: Element): Operation | undefined =>
     (operation) => operation.id === (element instanceof HTMLElement ? element.dataset["operation"] : undefined),
   );
 
+/** 文書を替える・閉じる前に、録っている演奏を終えて曲に並べる (src/logic/performing.ts の `layFirst`)。 */
+const LAYS_FIRST = "song_record_stop";
+
 /** その操作が、アプリに送ってよいもの。 */
 function allowed(operation: Operation | undefined): readonly string[] {
   if (operation === undefined) return [];
@@ -38,7 +41,13 @@ function allowed(operation: Operation | undefined): readonly string[] {
     case "request":
       return produces.ops;
     case "file":
-      return [{ new: "new", open: "open", save: "save", save_as: "save", close: "quit" }[produces.action]];
+      return {
+        new: ["new", LAYS_FIRST],
+        open: ["open", LAYS_FIRST],
+        save: ["save"],
+        save_as: ["save"],
+        close: ["quit", LAYS_FIRST],
+      }[produces.action];
     case "ui":
       return [];
     default:

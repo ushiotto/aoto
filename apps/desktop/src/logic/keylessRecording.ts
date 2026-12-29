@@ -18,6 +18,24 @@ export const RECORDING = [
     "aoto --live record-start <TRACK> <SCENE>",
   ),
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
+  request(
+    "song_record_start",
+    "起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ)",
+    ["song_record_start"],
+    "aoto --live song-record-start",
+  ),
+  request(
+    "song_record_stop",
+    "演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない)",
+    ["song_record_stop"],
+    "aoto --live song-record-stop",
+  ),
+  request(
+    "song_record_cancel",
+    "録っている演奏を捨てる (曲は変わらない)",
+    ["song_record_cancel"],
+    "aoto --live song-record-cancel",
+  ),
   pointer("track_monitor", "録る前の入力の音を、トラックで聞くかを選ぶ", ["track_set_monitor"], TAB_THEN_CHOOSE),
   request(
     "monitor_listen",
@@ -33,7 +51,11 @@ export const RECORDING = [
     "aoto --live take-recover <TAKE> <TRACK> <SCENE>",
   ),
   request("take_discard", "テイクを捨てる (尋ねてから)", ["take_discard"], "aoto --live take-discard <TAKE>"),
-  screenOnly("result_close", "録音の結果を片づける", "読んだ結果を画面から消すだけで、テイクもクリップも変えない"),
+  screenOnly(
+    "result_close",
+    "録音か演奏の結果を片づける",
+    "読んだ結果を画面から消すだけで、テイクもクリップも曲も変えない",
+  ),
   screenOnly("input_open", "録音に使う入力の設定を見せる", "見せる面を選ぶだけで、設定は変えず、入力も開かない"),
   screenOnly("punch_open", "パンチの範囲の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   button("punch_toggle", "パンチ (範囲の中だけを録る) を入れる・切る", ["punch_set_enabled"], togglePunch),

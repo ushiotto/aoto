@@ -51,6 +51,14 @@ export function withRecording(view: View | null, heard: Heard | null): View | nu
   };
 }
 
+/** 録音を始められない理由。始めてよければ null。 */
+export function whyNotRecording({ recording, song_recording: performing }: View): string | null {
+  if (recording !== undefined) return "もう録音しています。先に終えてください";
+  return performing === undefined
+    ? null
+    : "演奏を曲に録っているあいだは、録音できません。先に「曲に録る」を終えてください";
+}
+
 /**
  * 進んでいる録音を終える依頼。前提は、見ていたテイクと文書だけ: 続けて編集していても、だれかが編集していても、終えられる。
  * 届くまでにそのテイクが終わって、別の録音が始まっていたら、アプリが断る (見ていない録音は切らない)。

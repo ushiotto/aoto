@@ -1,7 +1,11 @@
-// トラックのバウンスの依頼の例 (src/test/cliExamples.ts の続き)。
-import type { Request } from "../types";
+// トラックのバウンスと、クリップを切る依頼の例 (src/test/cliExamples.ts の続き)。
+import type { Request, SliceBy } from "../types";
 
 const SEEN = { expected_document: "9f3c2a1b00e4d571.0", expected_revision: 12 } as const;
+
+const PLACE = { track: { id: 7 }, scene: { id: 3 } } as const;
+
+const slice = (by: SliceBy) => ({ op: "clip_slice", order: { ...PLACE, by }, ...SEEN }) as const;
 
 export const BOUNCES: Request[] = [
   { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false }, ...SEEN },
@@ -15,4 +19,7 @@ export const BOUNCES: Request[] = [
     },
     ...SEEN,
   },
+  slice({ type: "hits" }),
+  { op: "clip_slice", order: { ...PLACE, by: { type: "grid", beats: 0.5 }, dry_run: true }, ...SEEN },
+  slice({ type: "at", frames: [24000, 48000] }),
 ];
