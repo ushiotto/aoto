@@ -16,7 +16,7 @@ use crate::command::CommandError;
 use crate::history::Change;
 use crate::ids::{ClipId, IdAllocator, InvalidSelector, PlacementRef, Ref, TrackId};
 use crate::project::{Clip, Project, Track};
-use crate::song::{lay, Laid, Placement};
+use crate::song::{lay, Laid, Placement, SongPlace};
 use crate::time::Beats;
 
 /// 曲の、いくつもの配置の指し方: 中のクリップの ID の並び、またはすべて。
@@ -209,6 +209,14 @@ impl Project {
         bound.collect()
     }
 
+    /// 曲の配置それぞれの、いるトラック。
+    fn homes(&self) -> HashMap<ClipId, &Track> {
+        let tracks = self.tracks.iter();
+        tracks
+            .flat_map(|track| track.song.iter().map(move |own| (own.clip.id, track)))
+            .collect()
+    }
+
     /// 別のトラックへずらすなら、クリップと、もとのトラックと、行き先。持っていけない線を言うため。断られる頼みなら、空。
     pub(crate) fn carried(
         &self,
@@ -218,11 +226,7 @@ impl Project {
         if tracks == 0 {
             return Vec::new();
         }
-        let home: HashMap<ClipId, &Track> = self
-            .tracks
-            .iter()
-            .flat_map(|track| track.song.iter().map(move |own| (own.clip.id, track)))
-            .collect();
+        let home = self.homes();
         let bound = self.bound(named, tracks).unwrap_or_default().into_iter();
         bound
             .filter_map(|(own, to)| Some((*home.get(&own.clip.id)?, &own.clip, to)))
@@ -236,19 +240,21 @@ impl Project {
         shift: Shift,
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
-        let mut gone = HashSet::new();
-        let mut new: BTreeMap<TrackId, Vec<Placement>> = BTreeMap::new();
-        for (own, to) in self.bound(named, shift.tracks)? {
+        let home = self.homes();
+        let bound = self.bound(named, shift.tracks)?.into_iter();
+        let moves = bound.filter_map(|(own, to)| Some((own, home.get(&own.clip.id)?, to)));
+        let moves = moves.map(|(own, track, to)| {
             let (start, end) = shift.moved(own)?;
-            gone.insert(own.clip.id);
-            let moved = Placement {
+            let from = own.place(track.id);
+            let to = SongPlace {
+                track_id: to.id,
                 start,
                 end,
-                ..own.clone()
+                ..from
             };
-            new.entry(to.id).or_default().push(fitted(moved, to));
-        }
-        self.relaid(&gone, new, ids)
+            Ok((own, from, to))
+        });
+        self.relocated(&moves.collect::<Result<Vec<_>, CommandError>>()?, ids)
     }
 
     /// 選んだ配置の写しを、`shift` だけずらして置く変更。株は継がない。
