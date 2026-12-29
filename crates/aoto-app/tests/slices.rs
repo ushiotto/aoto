@@ -618,6 +618,8 @@ fn too_many_slices_are_shown_but_not_made() {
 #[test]
 fn more_cuts_than_a_clip_has_notes_are_counted_too() {
     let mut desk = Desk::with(48_000, 120.0);
+    // 2 周めの途中まで。
+    desk.length(6.0);
     for enabled in [false, true] {
         desk.edit(Command::ClipSetLoopEnabled {
             track: 1.into(),
