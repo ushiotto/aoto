@@ -8,7 +8,7 @@ export const EXPORTS = [
     "export_start",
     "選んだとおりに、音を書き出す (保存先を選んでから)",
     ["export"],
-    "aoto --live render <OUT> [--song] [--scene <SCENE>] [--tail <SECONDS|silent>]",
+    "aoto --live render <out.wav> --scene <SCENE>",
   ),
   screenOnly("export_place", "書き出す先を選び直す", CHOICE),
   screenOnly("export_loop", "曲の範囲を、ループの範囲にする", CHOICE),

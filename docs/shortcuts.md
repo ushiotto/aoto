@@ -116,7 +116,7 @@
 | 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
 | 音を、はじめから探し直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| 選んだとおりに、音を書き出す (保存先を選んでから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live render <OUT> [--song] [--scene <SCENE>] [--tail <SECONDS\|silent>]` |
+| 選んだとおりに、音を書き出す (保存先を選んでから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live render <out.wav> --scene <SCENE>` |
 | 書き出す先を選び直す | — | Tab でボタンへ移り、Enter か Space | — |
 | 曲の範囲を、ループの範囲にする | — | Tab でボタンへ移り、Enter か Space | — |
 | 曲の範囲を、全体に戻す | — | Tab でボタンへ移り、Enter か Space | — |
