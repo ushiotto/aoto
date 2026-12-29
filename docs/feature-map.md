@@ -271,6 +271,9 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ドラッグ | `arrange_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌥ を押しながらドラッグ | `placements_copy` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌘A ですべて選んでドラッグ | `placements_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌘A ですべて選んで Delete | `placements_remove` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | 端をドラッグ | `arrange_trim` |
 | PlaceOffset | textbox | `中身の始まり (拍)` | 配置を選んで開き、別の拍を打って Enter | `arrange_offset` |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
@@ -280,6 +283,7 @@
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
+| (ウィンドウ全体) | (キー) | `⌘A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 配置を選んで押す | `arrange_remove` |
 | (ウィンドウ全体) | (キー) | `⌘D` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_duplicate` |
 | (ウィンドウ全体) | (キー) | `⌘E` | 再生位置のある配置を選んで押す | `arrange_split` |
