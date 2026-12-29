@@ -1,5 +1,6 @@
-// キーの無い操作のうち、録音 (src/logic/keyless.ts の続き)。
+// キーの無い操作のうち、録音と、音の書き出し (src/logic/keyless.ts の続き)。
 import { button, pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { EXPORTS } from "./keylessExports";
 import { togglePunch } from "./transport";
 
 const IN_PUNCH_PANEL = `「パンチの範囲」を開き、${TAB_THEN_ENTER}`;
@@ -7,6 +8,7 @@ const IN_PUNCH_PANEL = `「パンチの範囲」を開き、${TAB_THEN_ENTER}`;
 const TAB_THEN_CHOOSE = "Tab で欄へ移り、上下の矢印";
 
 export const RECORDING = [
+  ...EXPORTS,
   request(
     "record_start",
     "選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ)",

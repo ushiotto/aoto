@@ -15,6 +15,8 @@ export interface DialogChoice<C extends string> {
   primary: boolean;
   /** ほかのボタンから離して、左の端に置くか。 */
   apart?: boolean;
+  /** いまは進めない理由。あっても、押せて、フォーカスも置ける (押しても進まないことは、呼ぶ側が守り、理由も見せる)。 */
+  unready?: string | null;
 }
 
 const classOf = ({ primary, apart }: Pick<DialogChoice<string>, "primary" | "apart">): string | undefined => {
@@ -85,6 +87,8 @@ export function Dialog<C extends string>({ title, buttons, escape, onChoose, chi
                 key={button.choice}
                 ref={button.primary ? first : undefined}
                 className={classOf(button)}
+                aria-disabled={typeof button.unready === "string" ? true : undefined}
+                title={button.unready ?? undefined}
                 onClick={() => {
                   onChoose(button.choice);
                 }}

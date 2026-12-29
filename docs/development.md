@@ -202,6 +202,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 曲の配置の端は、見えていて、掴めるところでだけ引ける。もう片方の端を越えない。Delete を続けて押しても、同じものを 2 度消さず、隣へ進む | `src/logic/songMove.test.ts`、`src/logic/songPick.test.ts`、`src/test/appSongEdit.test.tsx`、`visual/songHand.spec.ts` | 3 |
 | 曲の配置をキーで直して何かを失うなら、1 回めは見せるだけ。押しっぱなしは 2 度めに数えず、ほかのキー・フォーカス・選択・曲が替わると、待つのをやめる。見せていないものは、送る直前にできていても切らない | `src/logic/songKeyEdit.test.ts`、`src/logic/songKeyPlace.test.ts`、`src/test/appSongKeys.test.tsx`、`src/test/unfinished.test.tsx` | 3 |
 | 曲に置くのは、曲全体の終わりの小節の頭だけ。続けて押せば重ならずに並び、終わりが変わっていれば送らない。置けないときはわけを言う | `src/logic/songPut.test.ts` (ランダムな曲と拍子)、`src/test/appSongPut.test.tsx` | 3 |
+| 音の書き出しは、断られたら保存先を残し、始まったら忘れる。尋ねているあいだに文書が替わったら送らない。始められないときは、保存先を尋ねる前にわけを言う | `src/logic/exportOrder.test.ts`、`src/test/appExport.test.tsx`、`appExportFields.test.tsx` | 3 |
+| 書き出しとほかの仕事と断りが同時に出ても、最小の窓で、どのボタンにも手が届き、進み具合が読める | `visual/exportReach.spec.ts` | 4 |
 | いちばん長い名前でも、シーンの 2 つのボタンは欠けず、開いたクリップの帯のボタンは窓に収まる | `visual/scenePut.spec.ts` | 4 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
 | 行をスクロールしても、曲の目盛りと再生位置の線は、端から端まで残る。マス目と曲を行き来しても、どちらもスクロールの位置を失わない | `visual/songReach.spec.ts` | 3 |
