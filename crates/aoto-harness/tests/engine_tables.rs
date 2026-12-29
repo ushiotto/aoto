@@ -21,6 +21,7 @@
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
 //! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
+//! - `BOUNCE_LIMITS.ts` — バウンスの周の数と、余韻を待つ長さの上限。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -47,6 +48,7 @@ use aoto_engine::swung;
 use aoto_engine::voices::{
     clip_lap, clip_slopes, Join, Regions, WarpJoin, EDGE_SECONDS, LONG_LOOP_SECONDS,
 };
+use aoto_ipc::BounceOrder;
 use aoto_pcm::{Loader, Shelf};
 use serde_json::json;
 
@@ -728,6 +730,15 @@ fn rack_limits() -> String {
     )
 }
 
+/// バウンスの上限。
+fn bounce_limits() -> String {
+    let (turns, tail) = (BounceOrder::MAX_TURNS, BounceOrder::TAIL_SECONDS);
+    format!(
+        "{}\n/** バウンスで鳴らす周の数と、曲の終わりから余韻を待つ長さ (秒) の上限。Rust の `BounceOrder::MAX_TURNS`、`BounceOrder::TAIL_SECONDS` の写し。 */\nexport const BOUNCE_LIMITS = {{ turns: {turns}, tail_seconds: {tail} }} as const;\n",
+        header(),
+    )
+}
+
 /// 曲の時間の線の、点を置けるいちばんうしろ。
 fn song_limit() -> String {
     format!(
@@ -1146,6 +1157,7 @@ fn export_bindings_engine_tables() {
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("RACK_LIMITS.ts", rack_limits()),
+        ("BOUNCE_LIMITS.ts", bounce_limits()),
         ("SCALES.ts", scales()),
         ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),

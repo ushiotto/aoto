@@ -1,9 +1,8 @@
-import type { ExportActions, ExportEnd } from "../hooks/useExport";
+import type { ExportActions } from "../hooks/useExport";
 import { exportNews } from "../logic/exportReport";
-import { tooltipOf } from "../logic/keyHelp";
 import type { Job, JobId } from "../types";
+import { JobNews } from "./JobNews";
 import { JobProgress } from "./JobProgress";
-import { OpButton } from "./OpButton";
 
 interface Props {
   exports: Pick<ExportActions, "end" | "putAway">;
@@ -21,38 +20,14 @@ export function ExportBar({ exports: { end, putAway }, running, cancel }: Props)
   return (
     <section className="export-news" aria-label="音の書き出し">
       <JobProgress job={running} cancel={cancel} />
-      {end !== null && <Told end={end} putAway={putAway} />}
+      {end !== null && (
+        <JobNews
+          {...exportNews(end)}
+          title={end.out}
+          close={{ operation: "export_news_close", label: "書き出しの結果を片づける" }}
+          putAway={putAway}
+        />
+      )}
     </section>
-  );
-}
-
-function Told({ end, putAway }: { end: ExportEnd; putAway: () => void }) {
-  const { text, notes, warnings } = exportNews(end);
-  return (
-    <>
-      <output className="export-told">
-        <span className="fit" title={end.out}>
-          {text}
-        </span>
-        {notes.map((note) => (
-          <span key={note} className="dim">
-            {note}
-          </span>
-        ))}
-        {warnings.map((warning) => (
-          <span key={warning} className="error">
-            {warning}
-          </span>
-        ))}
-      </output>
-      <OpButton
-        operation="export_news_close"
-        aria-label="書き出しの結果を片づける"
-        title={tooltipOf("export_news_close")}
-        onClick={putAway}
-      >
-        ×
-      </OpButton>
-    </>
   );
 }

@@ -34,6 +34,13 @@ pub struct BounceOrder {
     pub sample_rate: Option<u32>,
 }
 
+impl BounceOrder {
+    /// クリップを鳴らす周の数の上限。
+    pub const MAX_TURNS: u16 = 64;
+    /// 曲の終わりから、余韻を待つ長さの上限 (秒)。書き出しの既定 ([`crate::ExportTail::LIMIT_SECONDS`]) と同じ。
+    pub const TAIL_SECONDS: u32 = 60;
+}
+
 /// [`crate::Request::Bounce`] の結果。大きさは、チェーンを出たところ (ストリップの前) のもの。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -59,4 +66,16 @@ pub struct BounceReport {
     /// もとのクリップのフォローアクションを、新しいクリップに移せなかったか。移せるのは、頭から鳴らし直す・止めるだけのもので、
     /// ほかのクリップへ移るものは、新しいトラックには行き先がない。
     pub follow_left: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BounceOrder;
+    use crate::ExportTail;
+
+    #[test]
+    fn a_bounce_waits_for_the_tail_as_long_as_an_export() {
+        let bounce = f64::from(BounceOrder::TAIL_SECONDS);
+        assert!((bounce - ExportTail::LIMIT_SECONDS).abs() < f64::EPSILON);
+    }
 }

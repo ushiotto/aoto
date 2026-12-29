@@ -8,9 +8,9 @@ use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command, CommandError, DelayMode,
     DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint,
     EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
-    LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamId, ParamValue, PointShape,
-    RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session,
-    SongPosition, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH,
+    LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId, ParamValue,
+    PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling,
+    Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH,
     MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
@@ -147,6 +147,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_envelopes", enveloped()?),
         ("demo_racks", racked()?),
         ("sampler_riff", sampled()?),
+        ("drum_kit", drummed()?),
         ("audio_loops", looped()?),
         ("audio_warped", warped()?),
     ])
@@ -738,6 +739,87 @@ fn sampled() -> Result<Session, BuildError> {
         let settings = settings.into_iter();
         commands.extend(settings.map(|(param, value)| Command::tune(track, param, value)));
     }
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
+/// ドラム 1 トラック: 強さで替わる 2 枚、左右に振った 2 枚、高さと区間を変えたもの、押さえているあいだだけループで伸びるもの、ミュートしたもの。
+fn drummed() -> Result<Session, BuildError> {
+    let mut commands = Sound::ALL
+        .map(|sound| Command::AssetAdd {
+            source: Box::new(sound.source()),
+        })
+        .to_vec();
+    commands.extend([
+        Command::TrackAdd {
+            name: "Kit".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Beat".to_owned(),
+        },
+    ]);
+    // ノート、強さの範囲、音。
+    let pads = [
+        (36, (1, 90), 2),
+        (36, (91, 127), 2),
+        (38, (1, 127), 2),
+        (42, (1, 127), 1),
+        (46, (1, 127), 1),
+        (49, (1, 127), 2),
+    ];
+    commands.extend(pads.map(|(note, (low, high), asset)| Command::PadAdd {
+        track: 1.into(),
+        note,
+        asset: Some(asset.into()),
+        low: Some(low),
+        high: Some(high),
+        name: None,
+    }));
+    let turns: [(usize, ParamId, ParamValue); 13] = [
+        (1, ParamId::SmpGainDb, (-6.0).into()),
+        (1, ParamId::SmpRoot, 67.0.into()),
+        (2, ParamId::SmpRoot, 65.0.into()),
+        (3, ParamId::PadPan, (-0.6).into()),
+        (3, ParamId::SmpReverse, BandSwitch::Enabled.into()),
+        (4, ParamId::PadPan, 0.8.into()),
+        (4, ParamId::SmpStart, 0.3.into()),
+        (4, ParamId::SmpEnd, 0.4.into()),
+        (4, ParamId::SmpRoot, 48.0.into()),
+        (5, ParamId::SmpMode, SampleMode::Gated.into()),
+        (5, ParamId::SmpLoop, BandSwitch::Enabled.into()),
+        (5, ParamId::SmpReleaseMs, 80.0.into()),
+        (6, ParamId::PadMute, BandSwitch::Enabled.into()),
+    ];
+    commands.extend(turns.map(|(pad, param, value)| Command::DeviceSetParam {
+        track: 1.into(),
+        device: ParamHome::Pad { pad: pad.into() },
+        param,
+        value,
+    }));
+    let hits = [
+        (36, 0.0, 120),
+        (42, 0.5, 90),
+        (38, 1.0, 110),
+        (49, 1.0, 127),
+        (42, 1.5, 60),
+        (36, 2.0, 80),
+        (46, 2.25, 100),
+        (38, 3.0, 127),
+        (36, 3.5, 100),
+    ];
+    commands.extend(hits.map(|(pitch, start, velocity)| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch,
+        start,
+        length: 0.5,
+        velocity,
+    }));
     commands.push(Command::SceneLaunch { scene: 1.into() });
     session(Session::default(), &commands)
 }

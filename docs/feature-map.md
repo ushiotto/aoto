@@ -269,6 +269,7 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow | button | `<track> の欄 (デバイスチェーンと行き先)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
@@ -327,7 +328,7 @@
 | (ウィンドウ全体) | (キー) | `←` | 見つけた音の一覧で押す | `sound_stop` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `いま調べる` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults | button | `もう 1 度探す` | クリック | `sound_search` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を並べ替える` | 上下にドラッグ | `device_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 1 Scale を消す` | クリックして Yes | `device_remove` |
@@ -383,12 +384,12 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 12 Reverb をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 12 Reverb を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 12 Reverb を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor を並べ替える` | 上下にドラッグ | `device_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 13 Compressor を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter を並べ替える` | 上下にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter を並べ替える` | 上下にドラッグ | `device_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter をバイパスする` | クリック | `device_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 14 Limiter を消す` | クリックして Yes | `device_remove` |
@@ -867,6 +868,16 @@
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
 | Workspace › Footer › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
 | Workspace › Footer › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Choice | combobox | `書くもの` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Pick | combobox | `クリップ` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › NumberField › ValueInput | textbox | `鳴らす周の数` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields | button | `最後の 1 周だけ` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceMore | button | `もとのトラックを消す` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog › BounceMore › Choice | combobox | `バウンスのサンプルレート` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › BounceDialog › Dialog | button | `バウンス` | クリック | `bounce` |
+| Workspace › Footer › BounceBar › JobNews | button | `見る` | クリック | — (画面の中だけ) |
+| Workspace › Footer › BounceBar › JobNews | button | `バウンスの結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Choice | combobox | `書き出すもの` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › NumberField › ValueInput | textbox | `書き出す長さ` | 入力して Enter | — (画面の中だけ) |
@@ -888,7 +899,7 @@
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportTailFields › NumberField › ValueInput | textbox | `余韻の長さ` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `保存先を選び直す…` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す` | クリック | `export` |
-| Workspace › Footer › ExportBar › Told | button | `書き出しの結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Footer › ExportBar › JobNews | button | `書き出しの結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
@@ -899,6 +910,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow | button | `<track> から 02 <return> へのセンドを、ストリップの前から送る` | クリック | `send_set_pre` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow | button | `<track> から 02 <return> へのセンドを消す` | クリック | `send_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › RouteSelect | combobox | `センドを足す` | 選択 | `send_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › BounceButton | button | `<track> をバウンスする` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog | button | `閉じる (Esc)` | ⌘/ で開いてクリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘W` | 保存していない変更が無いとき押す | `quit` |
 | Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存` | 保存していない変更があるとき ⌘W で開いてクリック | `save` `quit` |

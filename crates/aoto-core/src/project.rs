@@ -63,7 +63,7 @@ pub enum Instrument {
     Hat,
     /// サンプラー。トラックに選んだ音声ファイル (track-set-sample) を、ノートの高さに合わせた速さで鳴らす
     Sampler,
-    /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる。まだ音は出ない
+    /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる
     Drums,
 }
 
@@ -652,12 +652,20 @@ impl Track {
         }
     }
 
-    /// 鳴らすのに要るアセット: サンプラーの音 ([`Track::sample`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
+    /// 鳴らすのに要るアセット: 音源の音 ([`Track::played`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
     /// 同じものが、何度も出ることがある。
     pub fn sounds(&self) -> impl Iterator<Item = AssetId> + '_ {
         let clips = self.every_clip();
         let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
-        self.sample().into_iter().chain(clips)
+        self.played().chain(clips)
+    }
+
+    /// 音源が鳴らすアセット: サンプラーの音か、ドラムのパッドの音 (パッドの順。ミュートしたものも: 外せば、すぐ鳴る)。
+    pub fn played(&self) -> impl Iterator<Item = AssetId> + '_ {
+        let drums = self.instrument() == Instrument::Drums;
+        let pads = self.pads.iter().filter(move |_| drums);
+        let pads = pads.filter_map(|pad| pad.sample);
+        self.sample().into_iter().chain(pads)
     }
 
     /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。
@@ -1081,16 +1089,27 @@ impl Project {
         self.instrument_of(track).map(|(id, _)| id)
     }
 
+    /// シーンの ID。
+    ///
+    /// # Errors
+    ///
+    /// シーンがないとき。
+    pub fn scene_id(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
+        let found = self.scenes.get(self.scene_index(scene)?);
+        found
+            .map(|own| own.id)
+            .ok_or(CommandError::NoSuchScene(scene))
+    }
+
     /// オーディオトラックを 1 つ足して ([`Command::AudioTrackAdd`])、そのクリップを置けるシーン。
     ///
     /// # Errors
     ///
     /// シーンがないとき、もうトラックを足せないとき。
     pub fn scene_for_new_audio_track(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
-        let found = self.scenes.get(self.scene_index(scene)?);
-        let found = found.ok_or(CommandError::NoSuchScene(scene))?;
+        let found = self.scene_id(scene)?;
         self.check_room(TrackRole::Audio)?;
-        Ok(found.id)
+        Ok(found)
     }
 
     pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
