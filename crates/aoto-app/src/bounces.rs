@@ -155,7 +155,7 @@ impl Bouncing {
                 let (_, clip) = project.clip(source.id.into(), scene.into())?;
                 What::Clip {
                     clip: Box::new(clip.clone()),
-                    scene: project.scene_for_new_audio_track(scene)?,
+                    scene: project.scene_id(scene)?,
                     turns,
                     settled,
                 }
@@ -314,15 +314,23 @@ impl Bouncing {
     ) -> Vec<Command> {
         let now = project.tracks.iter().find(|it| it.id == self.source.id);
         let now = now.unwrap_or(&self.source);
-        let track = TrackRef::from(project.tracks.len() + 1);
-        let mut all = vec![
+        let source = TrackRef::from(now.id);
+        // もとを消すなら、先に消す: トラックが上限の数あっても、足すところが空く。要る設定は、どれも `now` から読む。
+        let (mut all, others) = if self.replace {
+            let gone = Command::TrackRemove { track: source };
+            (vec![gone], project.tracks.len().saturating_sub(1))
+        } else {
+            (Vec::new(), project.tracks.len())
+        };
+        let track = TrackRef::from(others + 1);
+        all.extend([
             Command::AssetAdd {
                 source: Box::new(made.clone()),
             },
             Command::AudioTrackAdd {
                 name: format!("{} (bounced)", now.name),
             },
-        ];
+        ]);
         // 曲の配置の線は、鳴らしたときのもの。スロットのクリップの線は、新しいクリップに残る。
         let placed = match &self.what {
             What::Song { .. } => self.source.song.as_slice(),
@@ -380,9 +388,7 @@ impl Bouncing {
                 }));
             }
         }
-        let source = TrackRef::from(now.id);
         if self.replace {
-            all.push(Command::TrackRemove { track: source });
             return all;
         }
         all.push(Command::TrackSetMute {

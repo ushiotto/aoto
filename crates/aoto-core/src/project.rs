@@ -1077,16 +1077,27 @@ impl Project {
         self.instrument_of(track).map(|(id, _)| id)
     }
 
+    /// シーンの ID。
+    ///
+    /// # Errors
+    ///
+    /// シーンがないとき。
+    pub fn scene_id(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
+        let found = self.scenes.get(self.scene_index(scene)?);
+        found
+            .map(|own| own.id)
+            .ok_or(CommandError::NoSuchScene(scene))
+    }
+
     /// オーディオトラックを 1 つ足して ([`Command::AudioTrackAdd`])、そのクリップを置けるシーン。
     ///
     /// # Errors
     ///
     /// シーンがないとき、もうトラックを足せないとき。
     pub fn scene_for_new_audio_track(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
-        let found = self.scenes.get(self.scene_index(scene)?);
-        let found = found.ok_or(CommandError::NoSuchScene(scene))?;
+        let found = self.scene_id(scene)?;
         self.check_room(TrackRole::Audio)?;
-        Ok(found.id)
+        Ok(found)
     }
 
     pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {

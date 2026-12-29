@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use aoto_core::{
-    Command, Instrument, LaunchQuantize, MapTargetRef, MixParam, ParamId, Project, ResumeScope,
-    Session,
+    Command, Instrument, LaunchQuantize, MapTargetRef, MixParam, ParamId, ParamValue, Project,
+    ResumeScope, Session,
 };
-use aoto_ipc::{MidiStatus, Request};
+use aoto_ipc::{Expected, MidiStatus, Request};
 
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock as Devices};
@@ -592,4 +592,146 @@ fn the_notice_of_a_written_line_carries_the_new_content() {
     assert!(told["project"]["open"]["envelopes"][0]["points"].is_array());
     // 続けて読んでも、同じ番号。
     assert_eq!(number_in(&open_first(&rig)), number_in(&told));
+}
+
+/// つまみの動きを書いているところ。パンのつまみは 80 まで当たっていて、その先はまだ。
+fn writing() -> Rig {
+    let rig = Rig::new();
+    rig.edit(Command::EnvelopeArm { armed: true });
+    rig.ask(&Request::midi_send(PAD.to_vec()));
+    pump(&rig, 10);
+    for value in [40, 80] {
+        // 同じ入力から: 別の入力のつまみは、つかむところから始まる。
+        rig.midi.play("pads", 1, &cc(10, value));
+        rig.state.play_deck();
+        pump(&rig, 5);
+    }
+    drop(rig.state.deck.take_done());
+    rig
+}
+
+/// 10 ミリ秒のブロックを `blocks` 個、同じだけの時間をかけて鳴らす。
+fn pump(rig: &Rig, blocks: usize) {
+    for _ in 0..blocks {
+        rig.devices.pump(480).expect("a stream");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// 当てるのを待っているもの。
+fn waiting(rig: &Rig) -> usize {
+    rig.state.deck.with(|surface| surface.len())
+}
+
+/// 書かれたパンの線の、いちばん大きい値を、つまみの位置で。
+fn written_up_to(rig: &Rig) -> Option<f64> {
+    rig.project(|project| {
+        let clip = project.tracks[0].clips[0].as_ref().expect("a clip");
+        let values = clip.envelopes.iter().flat_map(|own| own.points.iter());
+        let values = values.filter_map(|point| match point.value {
+            ParamValue::Number(value) => Some((f64::from(value) + 1.0) / 2.0 * 127.0),
+            _ => None,
+        });
+        values.reduce(f64::max).map(f64::round)
+    })
+}
+
+fn stop(expected: Expected) -> Request {
+    Request::Dispatch {
+        command: Command::TransportStop,
+        expected,
+        gesture: None,
+    }
+}
+
+/// 見ていた文書と revision。画面の依頼には、いつも付く。
+fn seen(rig: &Rig) -> Expected {
+    let shown = rig.ask(&Request::Show);
+    Expected {
+        document: Some(shown.document),
+        revision: Some(shown.revision),
+    }
+}
+
+/// 止める前に届いていた動きは、当てるのを待っていても、線に入る。前提は、当てる前のもの。画面には、起きた順に届く。
+#[test]
+fn a_move_that_waits_when_the_song_stops_is_written() {
+    for bound in [false, true] {
+        let rig = writing();
+        rig.midi.play("pads", 1, &cc(10, 120));
+        pump(&rig, 3);
+        assert_eq!(waiting(&rig), 1);
+        let expected = if bound { seen(&rig) } else { Expected::NOTHING };
+        let answer = super::handle(&rig.state, &stop(expected), jobs::From::Window);
+        let answer = answer.expect("stop").into_view();
+        assert_eq!(waiting(&rig), 0);
+        assert_eq!(written_up_to(&rig), Some(120.0), "{bound}");
+        let writing = answer.playhead.writing;
+        assert!(writing.is_none_or(|own| own.refused.is_empty()), "{bound}");
+        let done = rig.state.deck.take_done();
+        let [(moved, Request::Touch { .. })] = &done[..] else {
+            panic!("one move is told, not {}", done.len());
+        };
+        assert!(moved.sequence < answer.sequence);
+    }
+}
+
+/// 古い前提の依頼は断る。待っている動きはそのまま残り、いつもの道で 1 度だけ当たる。
+#[test]
+fn a_stale_stop_is_refused_and_leaves_the_moves_waiting() {
+    let rig = writing();
+    let old = seen(&rig);
+    rig.edit(Command::TempoSet { bpm: 121.0 });
+    rig.midi.play("pads", 1, &cc(10, 120));
+    let before = rig.ask(&Request::Show);
+    let error = super::handle(&rig.state, &stop(old), jobs::From::Window);
+    assert!(error.expect_err("stale").is_stale());
+    let after = rig.ask(&Request::Show);
+    assert_eq!(
+        (after.sequence, after.project),
+        (before.sequence, before.project)
+    );
+    assert_eq!(waiting(&rig), 1);
+    rig.state.play_deck();
+    assert_eq!(waiting(&rig), 0);
+    assert_eq!(rig.state.deck.take_done().len(), 1);
+}
+
+/// 押したことは、止める依頼に追い越されるだけで、あとの動きに追い越されない。
+#[test]
+fn a_stop_applies_only_the_moves_before_the_first_press() {
+    let rig = writing();
+    rig.midi.play("pads", 1, &cc(10, 100));
+    rig.midi.play("pads", 2, PAD);
+    rig.midi.play("pads", 3, &cc(10, 120));
+    pump(&rig, 3);
+    assert_eq!(waiting(&rig), 3);
+    let expected = seen(&rig);
+    super::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
+    assert_eq!(waiting(&rig), 2);
+    assert_eq!(written_up_to(&rig), Some(100.0));
+    assert_eq!(rig.state.deck.take_done().len(), 1);
+    rig.state.play_deck();
+    let done = rig.state.deck.take_done();
+    let launched = |request: &Request| {
+        matches!(
+            request,
+            Request::Dispatch {
+                command: Command::ClipLaunch { .. },
+                ..
+            }
+        )
+    };
+    let order: Vec<bool> = done.iter().map(|(_, request)| launched(request)).collect();
+    assert_eq!(order, [true, false]);
+}
+
+/// 書いていなければ、いままでどおり: 止める依頼は、待っている動きに触らない。
+#[test]
+fn a_stop_leaves_the_moves_alone_when_nothing_is_written() {
+    let rig = Rig::new();
+    rig.midi.play("pads", 1, &cc(10, 120));
+    let expected = seen(&rig);
+    super::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
+    assert_eq!(waiting(&rig), 1);
 }

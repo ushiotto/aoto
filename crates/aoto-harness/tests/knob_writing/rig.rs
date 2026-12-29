@@ -506,6 +506,20 @@ impl Midi {
         assert!(ran.failed.is_empty(), "{:?}", ran.failed);
     }
 
+    /// 再生位置を動かす `command` を、アプリ本体と同じに: 待っている動きを、その前に当てて。
+    pub fn end(&mut self, rig: &mut Rig, command: Command) {
+        let request = dispatch(command);
+        let after = rig.app.after_moves(&request).expect("ends the touch");
+        let ns = (rig.now() - EPOCH) * 1_000_000;
+        self.surface.follow(&Sight::of(rig.app.document()));
+        let portion = self.surface.take_turn(&mut rig.app, ns);
+        let ran = self.operator.run(portion.expect("a move waits"));
+        assert!(ran.failed.is_empty(), "{:?}", ran.failed);
+        self.surface.follow(&Sight::of(rig.app.document()));
+        self.surface.settle(&self.operator);
+        rig.app.execute(&after).expect("command");
+    }
+
     /// 待っているものを、いま当てる。
     pub fn run(&mut self, rig: &mut Rig) -> Ran {
         let ns = (rig.now() - EPOCH) * 1_000_000;
