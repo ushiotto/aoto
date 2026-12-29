@@ -2,13 +2,13 @@
 import { act, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
-import { laneKey, pointsAt } from "../logic/lane";
+import { pointsAt } from "../logic/lane";
 import type { LaneTarget } from "../logic/laneScale";
 import type { Command, Envelope, EnvelopePoint, Project, Request, View } from "../types";
 import { answering, external, renderApp, serve } from "./appHarness";
 import { chainApp, down, move, settled, up } from "./chainHarness";
 import { view } from "./fixtures";
-import { at, CUTOFF, drawn, wholeOf, withClips } from "./laneFixtures";
+import { at, CUTOFF, drawn, laneKey, wholeOf, withClips } from "./laneFixtures";
 
 export const POINTS = [at(0, 200), at(1, 800), at(2, 400, "hold")];
 export const SONG = drawn([{ target: CUTOFF, points: POINTS }]);

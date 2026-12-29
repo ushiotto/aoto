@@ -15,13 +15,15 @@ interface Props extends LineDesk {
 }
 
 /** 点の届いた線: 見出し、絵、道具の帯。点の置き方・動かし方は、クリップの線と同じ。 */
-export function SongLinePlot({ view, hand: { seen, width }, bands, run, showLine, shown, lane: known }: Props) {
+export function SongLinePlot({ shown, lane: known, ...desk }: Props) {
+  const { view, bands, run } = desk;
+  const { seen, width } = desk.hand;
   const { lane, hand, typing, clear } = useLaneDesk(known, run);
   const { time_signature: signature } = view.project.transport;
   return (
     <figure ref={typing.root}>
       <div className="song-line-body">
-        <SongLineHead project={view.project} shown={shown} showLine={showLine} />
+        <SongLineHead {...desk} shown={shown} />
         <LaneEdges lane={lane} />
         <div className="song-line-stage" style={{ width }}>
           <LaneStage

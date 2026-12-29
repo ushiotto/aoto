@@ -202,7 +202,7 @@ impl Session {
                     index + 1
                 )));
             }
-            // 通らないコマンドは、実行のときに断られる。マスターの値は、エンベロープの先にならない。
+            // 通らないコマンドは、実行のときに断られる。
             for hand in hands_of(&self.project, index, command) {
                 let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
                 if let Some(first) = known.iter().find(same) {

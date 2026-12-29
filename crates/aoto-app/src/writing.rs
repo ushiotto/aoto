@@ -125,6 +125,11 @@ impl Pass {
         (self.track, self.target)
     }
 
+    /// 手の側の言い方での [`own`](Self::own)。
+    const fn at(&self) -> (Host<TrackId>, Automated) {
+        (Host::Track(self.track), self.target)
+    }
+
     fn is_over(&self) -> bool {
         self.stage == Stage::Over
     }
@@ -461,7 +466,7 @@ impl App {
         let hands: Vec<_> = session.hands_of(commands).collect();
         let writer = &mut self.writer;
         for pass in writer.passes.iter_mut().filter(|pass| pass.is_over()) {
-            let own = |hand: &&Hand| (hand.track, hand.target) == pass.own();
+            let own = |hand: &&Hand| (hand.track, hand.target) == pass.at();
             let Some(hand) = hands.iter().find(own) else {
                 continue;
             };
@@ -516,7 +521,7 @@ impl App {
             .map(|hand| (hand.track, hand.target))
             .collect();
         self.hold(|pass| {
-            ends_all || pass.hand.as_deref() != gesture && touched.contains(&pass.own())
+            ends_all || pass.hand.as_deref() != gesture && touched.contains(&pass.at())
         })
     }
 
@@ -844,12 +849,17 @@ impl App {
             if fresh {
                 self.writer.refused.clear();
             }
-            let own = (hand.track, hand.target);
+            // マスターの値は、クリップには書けない (わけは、上で言った)。上書きにはなる。
+            let Host::Track(id) = hand.track else {
+                self.document.take_over(std::slice::from_ref(hand));
+                continue;
+            };
+            let own = (id, hand.target);
             self.writer
                 .refused
                 .retain(|refusal| (refusal.track, refusal.target) != (Some(own.0), Some(own.1)));
             let project = self.document.session().project();
-            let track = project.tracks.iter().find(|own| own.id == hand.track);
+            let track = project.tracks.iter().find(|own| own.id == id);
             let now = track.and_then(|own| own.stored(hand.target));
             // 詳しく言わなかった手は、いま動いた。言ったものも、終わりは、いまの値。
             if let Some(now) = now.filter(|now| moves.last().is_none_or(|own| own.1 != *now)) {
@@ -860,7 +870,7 @@ impl App {
                 Some(_) if hand.target.automation() == Automation::Never => {
                     Some(WriteRefusalReason::NotAutomatable)
                 }
-                Some(heard) => self.gather(hand, &moves, touching, since, heard),
+                Some(heard) => self.gather((id, hand), &moves, touching, since, heard),
             };
             refusals.extend(missed.map(|reason| (reason, Some(own))));
             // 値の戻った手も、鳴っている線から、つまみを取っている。
@@ -872,7 +882,7 @@ impl App {
     /// 手 1 つの動き `moves` (UNIX 時刻と値) を、鳴っていたところに足す。返すのは、足さなかった動きの、最後の理由。
     fn gather(
         &mut self,
-        hand: &Hand,
+        (track, hand): (TrackId, &Hand),
         moves: &[(u64, ParamValue)],
         touching: Touching<'_>,
         since: Position,
@@ -885,6 +895,7 @@ impl App {
         for (at, next) in moves {
             let before = std::mem::replace(&mut value, *next);
             let own = Moved {
+                track,
                 at: told(*at, heard),
                 before,
                 value: *next,
@@ -909,6 +920,7 @@ struct Ready {
 
 /// 動き 1 つ。
 struct Moved {
+    track: TrackId,
     /// アプリの時計で。分からなければ `None`。
     at: Option<u64>,
     /// 前の値と、動かした値。
@@ -929,12 +941,12 @@ impl Writer {
         let value = hand.target.accept(own.value);
         let value = value.map_err(|_| WriteRefusalReason::Gone)?;
         let at = own.at.ok_or(WriteRefusalReason::Late)?;
-        let place = self.record.place(hand.track, at);
+        let place = self.record.place(own.track, at);
         let place = place.map_err(|nowhere| match nowhere {
             Nowhere::Silent => WriteRefusalReason::NoClip,
             Nowhere::Over => WriteRefusalReason::Late,
         })?;
-        let clip = clip_of(project, hand.track, place.clip).ok_or(WriteRefusalReason::Gone)?;
+        let clip = clip_of(project, own.track, place.clip).ok_or(WriteRefusalReason::Gone)?;
         let length = length(clip);
         let pass = self.pass_at(hand, touching, own, at, place, clip)?;
         pass.held = touching.grip == HandGrip::Held;
@@ -973,7 +985,7 @@ impl Writer {
         place: Place,
         clip: &Clip,
     ) -> Result<&mut Pass, WriteRefusalReason> {
-        let key = (hand.track, hand.target);
+        let key = (own.track, hand.target);
         let mine = |pass: &Pass| {
             pass.own() == key && pass.hand.as_deref() == touching.gesture && !pass.is_done()
         };
@@ -1005,7 +1017,7 @@ impl Writer {
             }
             self.passes.push(Pass {
                 hand: touching.gesture.map(str::to_owned),
-                track: hand.track,
+                track: own.track,
                 target: hand.target,
                 clip: clip.id,
                 launch: place.launch,

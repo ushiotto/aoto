@@ -4130,7 +4130,24 @@ body.mapping [data-map],
   padding: 0 6px 0 8px;
 }
 
-.song-line .song-line-picks > select {
+.song-line-host {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+
+.song-line-open {
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+.song-line-open[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.song-line .song-line-picks select {
   width: 100%;
   min-width: 0;
   height: 22px;

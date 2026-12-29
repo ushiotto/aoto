@@ -1,7 +1,7 @@
 // トラックの LFO の欄: 何が並び、何を送るか。DOM に依存しない。
 import type { DeviceId, Lfo, LfoId, LfoRate, LfoShape, Project, Track, TrackId, TransportSettings } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { valuesOf, laneKey, partIn, pointingAt, storedIn } from "./lane";
+import { valuesOf, laneKey, partIn, pointingAt, storedIn } from "./laneValues";
 import { plain, scaleOf, type LaneTarget } from "./laneScale";
 import { barOf } from "./lfoRate";
 import { percentEdit, typedPercent } from "./percent";

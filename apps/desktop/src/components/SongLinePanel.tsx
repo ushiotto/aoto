@@ -11,7 +11,7 @@ import { SongLinePlot } from "./SongLinePlot";
 export function SongLinePanel(props: LineDesk) {
   const { root, target, shown, lane, key } = useSongLine(props);
   if (shown === null) return null;
-  const { view, showLine, unread } = props;
+  const { unread } = props;
   const name = `${shown.track.name} の ${shown.value.name}`;
   return (
     <section
@@ -25,7 +25,7 @@ export function SongLinePanel(props: LineDesk) {
     >
       {lane === "unread" ? (
         <div className="song-line-body">
-          <SongLineHead project={view.project} shown={shown} showLine={showLine} />
+          <SongLineHead {...props} shown={shown} />
           <div className="song-line-coming" style={{ height: PLOT.height }}>
             {unread !== null && (
               <output className="dim fit" title={unread}>

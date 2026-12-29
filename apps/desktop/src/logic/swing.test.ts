@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { playhead, slotState } from "../test/fixtures";
 import { at, drawn } from "../test/laneFixtures";
-import { CUTOFF, HOLD, lfo, lfoSong, PAN } from "../test/lfoFixtures";
+import { CUTOFF, HOLD, lfo, lfoAlong, lfoSong, PAN } from "../test/lfoFixtures";
 import { summarize } from "../test/summary";
+import { placement } from "../test/songRoll";
 import type { Lfo, Playhead } from "../types";
 import { bandAt, bandStyles, bandText, swingMoves, swingsOf, swingText, type Swing } from "./swing";
 
@@ -73,6 +74,25 @@ test("a line too long for the summary has no band, not one around the knob", () 
   const swing = swingOf([pan(0.1)], now, long);
   expect(bandAt(swing, 1, moment(1))).toBeNull();
   expect(swingText(swing)).toContain("LFO 1");
+});
+
+/** パンを揺らすトラックに `change` を足して、拍 `beats` を鳴らしているところ。 */
+const bandOver = (change: Parameters<typeof lfoAlong>[1], beats: number) => {
+  const project = lfoAlong([pan(0.1)], change);
+  const swing = swingsOf({ project, playhead: playhead({ rolling: true, beats }) }).get(PAN_NAME);
+  if (swing === undefined) throw new Error("nothing swings");
+  return [bandAt(swing, 0.5, moment(beats)), swingMoves(swing), swingText(swing)];
+};
+
+test("over a line of the song or of a placement nothing is drawn, only said: its points are not read", () => {
+  const placed = placement(77, 4, 8);
+  const song = { at: 1, placements: [{ ...placed, clip: { ...placed.clip, lines: [PAN] } }] };
+  const said = "LFO 1 が ±10 % 揺らしています";
+  expect(bandOver({ lines: [{ at: 1, target: PAN, points: 2 }] }, 5)).toEqual([null, false, said]);
+  expect(bandOver({ song }, 5)).toEqual([null, false, said]);
+  // 配置の外では、つまみのまわり。
+  expect(bandOver({ song }, 8).slice(1)).toEqual([true, said]);
+  expect(bandOver({ song }, 8)[0]).toMatchObject({ low: 0.65, high: 0.85 });
 });
 
 test("a rate in Hz has a band and no mark, and asks for no frames", () => {

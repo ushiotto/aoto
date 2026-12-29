@@ -1,7 +1,7 @@
 // エンベロープの欄を開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
-import { laneKey } from "../logic/lane";
+import { laneKey } from "../logic/laneValues";
 import type { Project } from "../types";
 import { external } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";

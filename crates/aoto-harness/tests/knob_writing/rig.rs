@@ -431,6 +431,12 @@ impl Rig {
         writing.refused.last().map(|own| own.reason)
     }
 
+    /// 手のものになっている値の、持ち主。
+    pub fn by_hand(&self) -> Vec<aoto_core::Host<aoto_core::TrackId>> {
+        let overrides = self.app.playhead().playhead.overrides;
+        overrides.iter().map(|own| own.track).collect()
+    }
+
     /// トラック 1 のシーン 1 のクリップの、`target` の値。
     pub fn at(&self, target: Automated, beat: f64) -> Option<f64> {
         let project = self.project();

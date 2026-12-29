@@ -427,6 +427,29 @@ fn song_lines() -> Vec<Command> {
     commands
 }
 
+/// [`song_lines`] に、マスターの線: 上がって始まり、消えて終わる音量と、開いていくフィルター。
+fn song_lines_master() -> Vec<Command> {
+    let on_master = |target: &str, points: &str| {
+        let mut line = song_line(1, target, points);
+        if let Command::EnvelopeSet { track, .. } = &mut line {
+            *track = Host::Master;
+        }
+        line
+    };
+    let mut commands = song_lines();
+    commands.extend([
+        Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Filter,
+            chain: None,
+        },
+        on_master("track_mix/volume_db", "0:-60 8:0 48:0 64:-60"),
+        on_master("device_param/1/cutoff_hz", "0:200 32:9000"),
+    ]);
+    commands
+}
+
 /// 全体を見せると、短い配置が 1 つずつは見えない曲: 続いている 200 個、すき間のある 100 個、同じ長さの 1 個。
 fn song_long() -> Vec<Command> {
     let mut commands = vec![
@@ -1220,6 +1243,9 @@ fn scripts() -> Vec<Script> {
         script("song_lines", Session::demo())
             .setup(song_lines())
             .heard(12_000),
+        script("song_lines_master", Session::demo())
+            .setup(song_lines_master())
+            .heard(12_000),
         script("song_long", Session::demo()).setup(song_long()),
         script("mapped", Session::demo()).setup(mapped()),
         script("transport", Session::demo())
@@ -1680,6 +1706,13 @@ fn driven_cases() -> String {
             points: vec!["2000:0:hold".parse().expect("a point")],
         });
     }
+    // 曲の配置: 線のある 2 つがすき間なく並び、もう 1 つは、鳴る範囲に点のない線だけを持つ。
+    setup.push(envelope(2, 3, "track_mix/volume_db", "4:-6"));
+    setup.extend([
+        arrange(2, 2, 4.0, 4.0),
+        arrange(2, 3, 8.0, 4.0),
+        arrange(3, 3, 6.0, 4.0),
+    ]);
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1711,7 +1744,8 @@ fn driven_cases() -> String {
         target: None,
     };
     let phases = [SlotPhase::Playing, SlotPhase::Queued, SlotPhase::Stopping];
-    let rows: Vec<String> = [true, false]
+    let still = Playhead::of(project, session.runtime(), None);
+    let launched = [true, false]
         .into_iter()
         .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new(), Vec::new())))
         .chain([
@@ -1734,17 +1768,33 @@ fn driven_cases() -> String {
                 vec![source(4, SourceKind::Stopped)],
             ),
         ])
-        .map(|(rolling, phase, overrides, sources)| {
-            let playhead = Playhead {
-                rolling,
-                slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
-                overrides,
-                sources,
-                ..Playhead::of(project, session.runtime(), None)
-            };
+        .map(|(rolling, phase, overrides, sources)| Playhead {
+            rolling,
+            slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
+            overrides,
+            sources,
+            ..still.clone()
+        });
+    // 曲の配置だけが鳴っているところ: 始まり・境・すき間、曲から離れたとき、止まっているとき。
+    let along = |beats, rolling, sources| Playhead {
+        beats,
+        rolling,
+        sources,
+        ..still.clone()
+    };
+    let in_the_song = [3.75, 4.0, 7.5, 8.0, 10.0, 12.0]
+        .map(|beats| along(beats, true, Vec::new()))
+        .into_iter()
+        .chain([
+            along(6.0, true, vec![source(2, SourceKind::Stopped)]),
+            along(6.0, false, Vec::new()),
+        ]);
+    let rows: Vec<String> = launched
+        .chain(in_the_song)
+        .map(|playhead| {
             let driven: Vec<Value> = driven_values(
                 project,
-                playhead.sounding(),
+                playhead.sounding(project),
                 |track| playhead.is_on_the_song(track),
                 &playhead.overrides,
             )
