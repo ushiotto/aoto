@@ -56,3 +56,15 @@ test("a copy that was confirmed needs its song as it was seen", () => {
   expect(sent(SEEN)).toEqual([true]);
   expect(sent(songProject([placement(1, 0, 4), placement(5, 6, 9)]))).toEqual([false]);
 });
+
+test("an offset needs its placement on its track, starting where it was seen to start", () => {
+  const offsets: ScreenCommand[] = [{ type: "arrange_offset", track: { id: 10 }, placement: { clip: 1 }, beats: 2 }];
+  const sent = (now: Project) =>
+    offsets.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  const shifted = songProject([{ ...placement(1, 0, 4), offset: 1 }]);
+  expect(
+    [SEEN, songProject([placement(1, 8, 12)]), shifted, songProject([]), songProject([], [placement(1, 0, 4)])].map(
+      (now) => sent(now),
+    ),
+  ).toEqual([[true], [true], [false], [false], [false]]);
+});

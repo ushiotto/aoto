@@ -8,12 +8,7 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 
-/** 曲の編集。 */
-const ARRANGEMENT =
-  "曲の画面では、まだ、置いたものの中身をずらすことができない (GitHub の issue 49)。できるまでは、台本や AI から CLI で直す";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
-  arrange_offset: ARRANGEMENT,
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
   asset_replace: BY_FILE,

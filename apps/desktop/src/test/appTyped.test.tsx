@@ -3,51 +3,14 @@ import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { answering, renderApp, requests, serve } from "./appHarness";
 import { chainApp, settled } from "./chainHarness";
-import { slot, song, states, warped } from "./clipHarness";
-import { project, transport, view } from "./fixtures";
-import { openLfos } from "./lfoScreens";
-import { press } from "./screenSteps";
+import { states } from "./clipHarness";
+import { view } from "./fixtures";
 import { guiSources } from "./sources";
-import { BARS, TEMPO } from "./warpHarness";
+import { FIELDS, openWarp, SONG } from "./typedFields";
+import { TEMPO } from "./warpHarness";
 
 vi.mock(import("../api"));
 
-const SONG = project({
-  ...song({ warp: warped() }),
-  mappings: [
-    {
-      id: 95,
-      source: { input: null, channel: 1, control: { cc: 10 } },
-      target: { type: "track_mix", track: 90, param: "pan" },
-      range: { from: -1, to: 1 },
-    },
-  ],
-  transport: transport({ loop: { enabled: true, start: 0, end: 8 }, punch: { enabled: true, start: 4, end: 8 } }),
-});
-const prefs = async (face: string) => {
-  await press("音声の設定");
-  await press(face);
-};
-const openWarp = async () => {
-  fireEvent.click(slot(1));
-  await settled();
-};
-/** 欄を使う部品と、開き方、欄の名前、断られる文字、いまの値。 */
-const FIELDS = [
-  { file: "LoopControls", open: settled, name: "ループの始まり", typed: "9:1", shown: "1:1:000" },
-  {
-    file: "PunchControls",
-    open: () => press("パンチの範囲"),
-    name: "パンチの始まり",
-    typed: "9:1",
-    shown: "2:1:000",
-  },
-  { file: "MappingRange", open: () => prefs("Map"), name: /左端の値$/u, typed: "7", shown: "-1" },
-  { file: "AudioInput", open: () => prefs("Input"), name: "録音のずらし (フレーム)", typed: "999999", shown: "0" },
-  { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
-  { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
-  { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
-] as const;
 const field = (name: string | RegExp) => screen.getByRole<HTMLInputElement>("textbox", { name });
 const refuseAll = () => {
   answering(() => ({ kind: "rejected", message: "out of range" }));
@@ -166,6 +129,6 @@ const users = () =>
 test("every part that shows such a field is in the list above", () => {
   expect(
     new Set(users()),
-    "文字を打つ欄を足したら、FIELDS に足してください (断られたあと、欄がいまの値に戻ること)。",
+    "文字を打つ欄を足したら、src/test/typedFields.ts の FIELDS に足してください (断られたあと、欄がいまの値に戻ること)。",
   ).toEqual(new Set(FIELDS.map(({ file }) => file)));
 });

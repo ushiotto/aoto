@@ -33,7 +33,21 @@ const holdsMove = (command: MoveCommand, { seen, now }: Between): boolean => {
   );
 };
 
-export type SongCommand = PutCommand | MoveCommand;
-export const isSong = (command: SentCommand): command is SongCommand => isPut(command) || isMove(command);
-export const holdsSong = (command: SongCommand, between: Between): boolean =>
-  isPut(command) ? holdsPut(command, between) : holdsMove(command, between);
+type OffsetCommand = Extract<SentCommand, { type: "arrange_offset" }>;
+const isOffset = (command: SentCommand): command is OffsetCommand => command.type === "arrange_offset";
+/** 配置がまだそこにあって、中身の始まりが、見ていたまま。 */
+const holdsOffset = ({ track, placement }: OffsetCommand, { seen, now }: Between): boolean => {
+  const offsetIn = (project: Between["now"]) => {
+    const home = trackIn(project, track);
+    return typeof placement === "number" ? undefined : home && placementIn(home, placement.clip)?.offset;
+  };
+  return offsetIn(now) === offsetIn(seen);
+};
+
+export type SongCommand = PutCommand | MoveCommand | OffsetCommand;
+export const isSong = (command: SentCommand): command is SongCommand =>
+  isPut(command) || isMove(command) || isOffset(command);
+export function holdsSong(command: SongCommand, between: Between): boolean {
+  if (isPut(command)) return holdsPut(command, between);
+  return isOffset(command) ? holdsOffset(command, between) : holdsMove(command, between);
+}

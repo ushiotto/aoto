@@ -40,10 +40,9 @@ import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
-/** 曲の配置と曲への戻し、いくつものノートの編集。まだ画面から送らない (src/cliOnly.ts)。 */
-type Unsent = Extract<SentCommand, { placement: unknown } | { now: unknown } | { notes: unknown }>;
-const isUnsent = (command: SentCommand): command is Unsent =>
-  ["placement", "now", "notes"].some((key) => key in command);
+/** 曲への戻しと、いくつものノートの編集。 */
+type Unsent = Extract<SentCommand, { now: unknown } | { notes: unknown }>;
+const isUnsent = (command: SentCommand): command is Unsent => ["now", "notes"].some((key) => key in command);
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCommand>, between: Between): boolean {

@@ -10,6 +10,8 @@ import { SLICE, type Survey } from "./mapParts";
 import { SONG } from "./mapSession";
 import type { Script } from "./stage";
 
+/** 開いた配置の、中身の始まりの欄。 */
+const OFFSET = "中身の始まり (拍)";
 type Acted = ReturnType<typeof keyRows>[number];
 
 /** 目盛りの上の手つき。 */
@@ -34,6 +36,18 @@ async function placementRows(page: Page) {
     { ...place, gesture: "クリック", act: () => own.click() },
     { ...place, gesture: "ドラッグ", act: drag(from, 200, 0) },
     { ...place, gesture: "端をドラッグ", act: drag({ x: box.x + 2, y: from.y }, 100, 0) },
+    {
+      component: "PlaceOffset",
+      role: "textbox",
+      name: OFFSET,
+      gesture: "配置を選んで開き、別の拍を打って Enter",
+      act: async () => {
+        await own.click();
+        const field = page.getByRole("textbox", { name: OFFSET });
+        await field.fill("1.5");
+        await field.press("Enter");
+      },
+    },
   ];
 }
 

@@ -176,3 +176,16 @@ test("on the page of the session, Delete leaves the placement that is open", asy
   await settled();
   expect([title(), sentCommands()]).toEqual(["Bass › Verse", []]);
 });
+
+test("the offset of the open placement is typed in beats, and only sent when it is changed", async () => {
+  const user = await openSong();
+  await pressLane("Bass", 300);
+  const field = within(panel()).getByRole<HTMLInputElement>("textbox", { name: "中身の始まり (拍)" });
+  await user.click(field);
+  await user.keyboard("{Enter}");
+  expect([field.value, sentCommands()]).toEqual(["0", []]);
+  await user.clear(field);
+  await user.keyboard("1.5{Enter}");
+  await settled();
+  expect(sentCommands()).toEqual([{ type: "arrange_offset", track: { id: 10 }, placement: { clip: 61 }, beats: 1.5 }]);
+});
