@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { placement } from "../test/songRoll";
 import { summaryOf } from "../test/summary";
+import { BOUNCE_LIMITS } from "../parameters";
 import type { BounceOrder, Job, Track } from "../types";
 import {
   bounceLength,
@@ -64,15 +65,9 @@ test("only the last turn needs turns before it", () => {
   expect(rechosen({ ...CHOICES, turns: 1 }, { settled: true }).turns).toBe(4);
   expect(rechosen(CHOICES, { settled: true }).turns).toBe(3);
   expect(rechosen({ ...CHOICES, turns: 1 }, { replace: true }).turns).toBe(1);
-  expect(["1", " 64 ", "0", "65", "1.5", "x", ""].map((typed) => parseTurns(typed))).toEqual([
-    1,
-    64,
-    null,
-    null,
-    null,
-    null,
-    null,
-  ]);
+  const most = BOUNCE_LIMITS.turns;
+  const typed = ["1", ` ${most} `, "0", String(most + 1), "1.5", "x", ""];
+  expect(typed.map((text) => parseTurns(text))).toEqual([1, most, null, null, null, null, null]);
 });
 
 test("the length that will be written is said in beats and in time", () => {

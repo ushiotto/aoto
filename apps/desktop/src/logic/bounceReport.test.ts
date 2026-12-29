@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { placement } from "../test/songRoll";
 import { summaryOf } from "../test/summary";
+import { BOUNCE_LIMITS } from "../parameters";
 import type { BounceReport, Track, View } from "../types";
 import { bouncedIn, bounceNews, isLatest, placeOf, type Bounced, type BounceEnd } from "./bounceReport";
 
@@ -56,7 +57,9 @@ test("the news names the new track, its length and peak, and what to look out fo
   expect(news.text).toContain("無音");
   expect(news.notes).toEqual([]);
   expect(news.warnings.map((one) => one.slice(0, 10))).toEqual(
-    ["0 dB を超えた値", "余韻が 60 秒より", "もとのクリップのフォ"].map((one) => one.slice(0, 10)),
+    ["0 dB を超えた値", `余韻が ${BOUNCE_LIMITS.tail_seconds} 秒より`, "もとのクリップのフォ"].map((one) =>
+      one.slice(0, 10),
+    ),
   );
   expect(bouncedIn(viewOf(PLACED))).toBeNull();
   const failed: BounceEnd = { from: "Bass", why: "silent", document: "x" };

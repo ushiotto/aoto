@@ -28,10 +28,8 @@ use crate::recording::sound_name;
 use crate::samples::has_room_for;
 use crate::Error;
 
-/// 曲の終わりから、余韻を待つ長さの上限 (秒)。書き出しの既定と同じ。
-const TAIL_SECONDS: usize = 60;
 /// 周の数の上限。
-const MAX_TURNS: u16 = 64;
+const MAX_TURNS: u16 = BounceOrder::MAX_TURNS;
 /// クリップの終わりより先まで書く長さ (秒の逆数)。区間の終わりのフェードも、折り返しで混ぜるところも、書いた音の中に収まる。
 const EXTRA_PER_SECOND: u32 = 100;
 /// 出力が動いていないときの、サンプルレート。
@@ -264,7 +262,8 @@ impl Bouncing {
                     until: usize::try_from(until).unwrap_or(usize::MAX),
                     stop: frame(song_end(&own).unwrap_or_default()),
                     tail: Tail::Silent {
-                        limit: TAIL_SECONDS.saturating_mul(usize::try_from(rate).unwrap_or(0)),
+                        limit: usize::try_from(BounceOrder::TAIL_SECONDS.saturating_mul(rate))
+                            .unwrap_or(usize::MAX),
                     },
                 };
                 (Runtime::default(), Play::Song, extent)

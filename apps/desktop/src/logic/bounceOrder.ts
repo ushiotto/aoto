@@ -1,5 +1,6 @@
 // バウンスの欄で選んだことと、それから作る依頼 (`aoto --live bounce` と同じもの)。React にも Tauri にも依存しない。
 import type { BounceOrder, BounceWhat, Job, SceneId, Track, TrackId, View } from "../types";
+import { BOUNCE_LIMITS } from "../parameters";
 import { hasClips } from "./clips";
 import { formatLength } from "./exportReport";
 import { RATES } from "./exportOrder";
@@ -13,8 +14,6 @@ export type BounceRate = (typeof BOUNCE_RATES)[number];
 
 /** 1 周の終わりの余韻を頭に重ねるとき、はじめに勧める周の数: 前の 3 周の余韻が重なる。 */
 const SETTLED_TURNS = 4;
-/** 鳴らす周の数の上限 (`aoto bounce --turns`)。 */
-const MAX_TURNS = 64;
 
 export interface BounceChoices {
   what: BounceWhat["type"];
@@ -69,11 +68,11 @@ export const rechosen = (now: BounceChoices, change: Partial<BounceChoices>): Bo
   return change.settled === true && next.turns === 1 ? { ...next, turns: SETTLED_TURNS } : next;
 };
 
-/** 欄に打った周の数。1 から 64 までの整数でなければ null。 */
+/** 欄に打った周の数。1 から上限 (`aoto bounce --turns` と同じ) までの整数でなければ null。 */
 export function parseTurns(typed: string): number | null {
   const text = typed.trim();
-  const turns = /^\d{1,2}$/u.test(text) ? Number(text) : 0;
-  return turns >= 1 && turns <= MAX_TURNS ? turns : null;
+  const turns = /^\d+$/u.test(text) ? Number(text) : 0;
+  return turns >= 1 && turns <= BOUNCE_LIMITS.turns ? turns : null;
 }
 
 /** 書くものの長さ (`8 拍 · 0:04.0`)。曲の終わりの余韻の長さは、鳴らすまで分からない。書くものがなければ null。 */

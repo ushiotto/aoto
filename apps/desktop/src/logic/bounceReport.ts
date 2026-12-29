@@ -1,5 +1,6 @@
 // 終わったバウンスの知らせの文と、できたものの場所。React にも Tauri にも依存しない。
 import type { BounceReport, DocumentId, Revision, View } from "../types";
+import { BOUNCE_LIMITS } from "../parameters";
 import { aftermathText } from "./aftermath";
 import { formatLength, type ExportNews } from "./exportReport";
 import type { Delivery } from "./outbox";
@@ -77,7 +78,9 @@ export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
     notes: latest ? [...(lost === null ? [] : [lost]), "Undo 1 回で戻る (音声ファイルは残る)"] : [],
     warnings: [
       ...(over > 0 ? [`0 dB を超えた値が ${over} 個 (音声ファイルには、そのまま入っています)`] : []),
-      ...(cut === undefined ? [] : [`余韻が 60 秒より長く、終わりで音が切れています (${db(cut)})`]),
+      ...(cut === undefined
+        ? []
+        : [`余韻が ${BOUNCE_LIMITS.tail_seconds} 秒より長く、終わりで音が切れています (${db(cut)})`]),
       ...(report.follow_left ? ["もとのクリップのフォローアクションは、新しいクリップに移せませんでした"] : []),
     ],
   };
