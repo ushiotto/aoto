@@ -26,11 +26,14 @@ async function rulerRows(page: Page) {
 /** 配置の上の手つき。押すと、選んで下の欄に開く。 */
 async function placementRows(page: Page) {
   const own = page.locator(".song-name").first();
+  const box = await own.boundingBox();
+  if (!box) throw new Error("曲の配置がありません");
   const place = { component: await componentOf(own), role: "(配置)", name: "曲に置いたもの" };
   const from = await centerOf(own);
   return [
     { ...place, gesture: "クリック", act: () => own.click() },
     { ...place, gesture: "ドラッグ", act: drag(from, 200, 0) },
+    { ...place, gesture: "端をドラッグ", act: drag({ x: box.x + 2, y: from.y }, 100, 0) },
   ];
 }
 
@@ -52,6 +55,6 @@ const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<A
 /** `placed` は、配置のある曲。 */
 export const songSurveys = (state: Script, placed: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
-  actsSurvey("song-others", state, async (page) => [...(await rulerRows(page)), ...keyRows("song")]),
-  actsSurvey("song-placements", placed, placementRows),
+  actsSurvey("song-others", state, rulerRows),
+  actsSurvey("song-placements", placed, async (page) => [...(await placementRows(page)), ...keyRows("song")]),
 ];

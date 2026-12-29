@@ -1,6 +1,17 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { ARROWS, cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import {
+  ARROWS,
+  cmd,
+  DELETE,
+  key,
+  option,
+  pointer,
+  screenOnly,
+  shift,
+  TAB_THEN_ENTER,
+  type Operation,
+} from "./keyPress";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -73,6 +84,14 @@ export const SONG_KEYS = [
     },
   },
   {
+    id: "placement_remove",
+    label: "選んだ配置を、曲から消す (選択は、次の配置へ)",
+    chords: DELETE,
+    areas: ["song"],
+    repeat: false,
+    produces: { kind: "pointer", commands: ["arrange_remove"], how: ON_SONG, build: local("remove") },
+  },
+  {
     id: "song_line_back",
     label: "再生位置を、前の目盛りの線へ移す",
     chords: [key(",")],
@@ -133,8 +152,8 @@ export const SONGS = [
   pointer("scene_to_song", "シーンを、曲の終わりに置く", ["arrange_scene"], TAB_THEN_ENTER),
   pointer(
     "placement_move",
-    "曲に置いたものを、ドラッグで動かす (⌘ で拍に合わせる。別のトラックへも。切られるところは、離す前に斜線で見える)",
-    ["arrange_move"],
+    "曲に置いたものを、ドラッグで動かす。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
+    ["arrange_move", "arrange_trim"],
     "まだ無い (GitHub の issue 49)。CLI で動かす",
   ),
 ] as const satisfies readonly Operation[];

@@ -9,6 +9,7 @@ export interface Spot {
   track: TrackId;
   clip: ClipId;
   start: number;
+  end: number;
 }
 
 /** `song` に `own` を置いた並び。分かれた右のクリップの ID は、アプリが決めるので、答えが来るまで、仮の (0 より小さい) 番号。 */
@@ -33,16 +34,16 @@ export const MOVED: Parts<Track[], Spot> = {
   own: (tracks, { clip }) => {
     const track = tracks.find((one) => placementIn(one, clip) !== undefined);
     const own = track && placementIn(track, clip);
-    return track && own ? { track: track.id, clip, start: own.start } : undefined;
+    return track && own ? { track: track.id, clip, start: own.start, end: own.end } : undefined;
   },
-  put: (tracks, { track: to, clip, start }) => {
+  put: (tracks, { track: to, clip, start, end }) => {
     const own = tracks.map((track) => placementIn(track, clip)).find(Boolean);
     if (!own) return tracks;
-    const moved = { ...own, start, end: start + own.end - own.start };
+    const moved = { ...own, start, end };
     return tracks.map((track) => {
       if (track.id === to) return withSong(track, (song) => laid(song, moved));
       return placementIn(track, clip) ? withSong(track, (song) => song.filter((one) => one.clip.id !== clip)) : track;
     });
   },
-  same: (a, b) => a.track === b.track && a.start === b.start,
+  same: (a, b) => a.track === b.track && a.start === b.start && a.end === b.end,
 };

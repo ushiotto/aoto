@@ -2,8 +2,9 @@ import { expect, test } from "vitest";
 import { project, track } from "../test/fixtures";
 import { dice } from "../test/dice";
 import { placement, rolledSong } from "../test/songRoll";
+import { songProject } from "../test/songTracks";
 import type { PlacementSummary } from "../types";
-import { framing, pickedIn, placementAt, stepFrom } from "./songPick";
+import { besidePicked, framing, pickedIn, placementAt, removePlacement, stepFrom } from "./songPick";
 import { drawingOf, NAMED, NARROW } from "./songBlocks";
 
 const songTrack = (id: number, ...placements: PlacementSummary[]) => {
@@ -76,4 +77,16 @@ test("whatever is seen, the chosen placement is then drawn as a box one can see"
 test("nothing moves while the chosen placement is already in view", () => {
   const seen = { start: 4, end: 30 };
   expect(framing(placement(61, 8, 16), { seen, width: 800 }, 40)).toBe(seen);
+});
+
+test("after a removal the next one in the row is chosen, else the one before, else nothing", () => {
+  const row = songProject([placement(1, 0, 4), placement(2, 4, 8)], [placement(3, 0, 4)]);
+  expect([at(10, 1), at(10, 2), at(11, 3), at(10, 9), null].map((chosen) => besidePicked(row, chosen))).toEqual([
+    at(10, 2),
+    at(10, 1),
+    null,
+    null,
+    null,
+  ]);
+  expect(removePlacement(at(10, 2))).toEqual({ type: "arrange_remove", track: { id: 10 }, placement: { clip: 2 } });
 });

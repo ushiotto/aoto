@@ -14,7 +14,9 @@ import {
   songTracks,
   spanIn,
   wordsAt,
+  rowFrom,
 } from "./songSight";
+import { songProject } from "../test/songTracks";
 
 const FOUR = { numerator: 4, denominator: 4 };
 const SEVEN = { numerator: 7, denominator: 8 };
@@ -106,4 +108,10 @@ test("words go under the row, or over it at the lower edge, and stay inside on b
   expect(wordsAt(at, { left: 100, width: 200 }, 800)).toEqual({ top: 112, left: "calc(var(--song-head-w) + 100px)" });
   expect(wordsAt(at, { left: 500, width: 200 }, 800)).toEqual({ top: 112, right: 100 });
   expect(wordsAt({ row: 2, low: true }, null, 800)).toEqual({ top: 84, left: "calc(var(--song-head-w) + 0px)" });
+});
+
+const ROWS = songProject([], []);
+test("rows are counted from the one it was taken from; outside them it stays on its own", () => {
+  expect([0, 1, 2, 3, -1].map((rows) => rowFrom(ROWS, 10, rows))).toEqual([10, 11, 99, 10, 10]);
+  expect(rowFrom(ROWS, 11, -1)).toBe(10);
 });

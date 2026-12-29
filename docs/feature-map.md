@@ -269,15 +269,17 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ドラッグ | `arrange_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | 端をドラッグ | `arrange_trim` |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 配置を選んで押す | `arrange_remove` |
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ドラッグ | `arrange_move` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |

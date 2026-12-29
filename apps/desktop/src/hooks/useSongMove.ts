@@ -3,20 +3,17 @@ import { MOVED, type Spot } from "../logic/songLaid";
 import {
   gripPlace,
   landingOf,
-  landingWords,
   livePlace,
-  losesNothing,
   movePlacement,
   pullPlace,
-  rowFrom,
   sameLanding,
   type Moving,
   type PlaceHold,
   type Pointed,
 } from "../logic/songMove";
-import { SONG_ROW, songTracks } from "../logic/songSight";
+import { rowFrom, SONG_ROW, songTracks } from "../logic/songSight";
+import { landingWords, losesNothing } from "../logic/songMoveWords";
 import { songRows, type SongRowShown } from "../logic/songRows";
-import type { Placed } from "../logic/slots";
 import type { ClipId, Track, View } from "../types";
 import { boxOf, useLineDrag, type LineDrag, type Pointer } from "./useLineDrag";
 import { useOnWay } from "./useOnWay";
@@ -34,7 +31,7 @@ export interface SongMove {
 export function useSongMove(
   view: View,
   hand: SongHand,
-  select: (at: Placed) => void,
+  select: (at: Pick<Spot, "track" | "clip">) => void,
   run: (action: Action) => void,
 ): SongMove {
   const { project, document } = view;
@@ -64,8 +61,8 @@ export function useSongMove(
       if (landing?.refusal !== null) return null;
       // すばやく離すと、まだ描いていないところへ置く。何かを失うなら、見せていないので、置かない。
       if (!sameLanding(landing, shown) && !losesNothing(project, last, landing)) return null;
-      const { track, start } = landing;
-      return { to: { track: track.id, clip: clip.id, start }, action: { alone: movePlacement(last, landing) } };
+      const { track, start, end } = landing;
+      return { to: { track: track.id, clip: clip.id, start, end }, action: { alone: movePlacement(last, landing) } };
     },
   });
   const shown = drag && landingOf(drag, tracks, scale);

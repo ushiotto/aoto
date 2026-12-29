@@ -199,6 +199,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 開いている配置の再生位置の線は、曲の位置と `start - offset` から決まり、配置が鳴っているあいだだけ出る | `src/logic/songProgress.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
 | 下の欄のどのボタンも、同じクリップなら、スロットからでも配置からでも同じものを送る | `src/test/placementPanel.test.tsx` | 3 |
 | 曲の配置を引いているあいだに見せる「切られるもの」は、離すとアプリが本当に切るもの。見せていないところへは置かない | `aoto-harness/tests/engine_tables/song_cuts.rs` (コマンドの答えの表)、`src/logic/songCut.test.ts`、`src/logic/songLaid.test.ts`、`src/logic/premiseSong.test.ts`、`src/test/appSongMove.test.tsx` | 3 |
+| 曲の配置の端は、見えていて、掴めるところでだけ引ける。もう片方の端を越えない。Delete を続けて押しても、同じものを 2 度消さず、隣へ進む | `src/logic/songMove.test.ts`、`src/logic/songPick.test.ts`、`src/test/appSongEdit.test.tsx`、`visual/songHand.spec.ts` | 3 |
 | 曲に置くのは、曲全体の終わりの小節の頭だけ。続けて押せば重ならずに並び、終わりが変わっていれば送らない。置けないときはわけを言う | `src/logic/songPut.test.ts` (ランダムな曲と拍子)、`src/test/appSongPut.test.tsx` | 3 |
 | いちばん長い名前でも、シーンの 2 つのボタンは欠けず、開いたクリップの帯のボタンは窓に収まる | `visual/scenePut.spec.ts` | 4 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |

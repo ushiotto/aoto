@@ -1,53 +1,15 @@
 import { expect, test } from "vitest";
-import { clip } from "../test/fixtures";
+import { grip, gripAt, landing, ONE, pull, SCALE, TWO } from "../test/songGrip";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
-import type { Clip, PlacementSummary, Project } from "../types";
-import {
-  gripPlace,
-  landingOf,
-  landingWords,
-  livePlace,
-  losesNothing,
-  movePlacement,
-  pullPlace,
-  rowFrom,
-  sameLanding,
-  type PlaceHold,
-  type Pointed,
-} from "./songMove";
+import type { Project } from "../types";
+import { gripPlace, livePlace, movePlacement, sameLanding, type PlaceHold, type Pointed } from "./songMove";
 
-// 32 拍が 800 px: 1 拍 25 px、線は小節ごと (100 px)。
-const SCALE = { seen: { start: 0, end: 32 }, width: 800, signature: { numerator: 4, denominator: 4 } };
-const ONE: PlacementSummary[] = [placement(1, 0, 4), placement(2, 4.5, 8.5), placement(3, 12, 20)];
-const TWO: PlacementSummary[] = [placement(4, 0, 16)];
-const SONG = songProject(ONE, TWO);
-
-type Line = NonNullable<Clip["envelopes"]>[number];
-
-const gripAt = (x: number, song: Project): PlaceHold | null =>
-  song.tracks.slice(0, 1).map((home) => gripPlace(song.tracks, home, { x, y: 10 }, SCALE))[0] ?? null;
-const grip = (x: number, song: Project = SONG): PlaceHold => {
-  const hold = gripAt(x, song);
-  if (hold === null) throw new Error("掴めませんでした");
-  return hold;
-};
-const pull = (hold: PlaceHold, to: Partial<Pointed>) =>
-  pullPlace(hold, { x: hold.at.x, y: 10, track: 10, fine: false, low: false, ...to });
-const landing = (hold: PlaceHold, song: Project = SONG) => landingOf(hold, song.tracks, SCALE);
 const startAt = (x: number, to: Partial<Pointed>) => landing(pull(grip(x), to))?.start;
 const at = (to: Partial<Pointed>) => landing(pull(grip(10), to));
 const sentBy = (hold: PlaceHold) => {
   const to = landing(hold);
   return to && movePlacement(hold, to);
-};
-const harmless = (hold: PlaceHold, song: Project) => {
-  const to = landing(hold, song);
-  return to && losesNothing(song, hold, to);
-};
-const words = (hold: PlaceHold, song: Project = SONG) => {
-  const to = landing(hold, song);
-  return to && landingWords(song, hold, to);
 };
 
 test("a press takes the placement drawn there, and nothing between them, in a band or without its own number", () => {
@@ -82,27 +44,9 @@ test("moved a little within its own place, a placement does not cut itself", () 
   expect([near?.start, near?.end, near?.cuts]).toEqual([16, 24, []]);
 });
 
-test("another kind of track refuses it, says why, and shows nothing as cut", () => {
+test("another kind of track refuses it and shows nothing as cut", () => {
   const hold = pull(grip(10), { y: 70, track: 99 });
-  expect(landing(hold)?.cuts).toEqual([]);
-  expect(words(hold)).toMatch(/^Voice には置けません: .*オーディオトラック/u);
-});
-
-test("the words say what is lost, and nothing when nothing is", () => {
-  expect(words(pull(grip(310), { x: 420 }))).toBeNull();
-  // 12 拍から始まる 8 拍を、頭へ: 1 は丸ごと、2 は 8 拍まで。
-  expect(words(pull(grip(310), { x: 10 }))).toBe("1 つを切る・1 つを消す");
-});
-
-test("on another track the lines without a knob there are counted, once the content is there", () => {
-  const hold = pull(grip(10), { y: 40, track: 11 });
-  expect(words(hold)).toBe("→ T2・1 つを切る・線があれば、先に無いつまみの分は消える");
-  const points = [{ beat: 0, value: 0, shape: "linear" as const }];
-  const known: Line = { target: { type: "track_mix", param: "volume_db" }, points };
-  const lost: Line = { target: { type: "device_param", device: 9999, param: "gain_db" }, points };
-  const opened = (...envelopes: Line[]): Project => ({ ...SONG, open: { ...clip({ id: 1 }), envelopes } });
-  expect(words(hold, opened(known, lost))).toBe("→ T2・1 つを切る・線 1 本が消える");
-  expect(words(hold, opened(known))).toBe("→ T2・1 つを切る");
+  expect([landing(hold)?.cuts, landing(hold)?.refusal === null]).toEqual([[], false]);
 });
 
 test("a change of the song it leaves or the song it goes to ends it; one elsewhere or of notes does not", () => {
@@ -117,15 +61,63 @@ test("a change of the song it leaves or the song it goes to ends it; one elsewhe
   expect(live(songProject(ONE, TWO, []))).toEqual([false, false]);
 });
 
-test("rows are counted from the one it was taken from; outside them it stays on its own", () => {
-  expect([0, 1, 2, 3, -1].map((rows) => rowFrom(SONG, 10, rows))).toEqual([10, 11, 99, 10, 10]);
-  expect(rowFrom(SONG, 11, -1)).toBe(10);
-});
-
 test("the command names the placement by its clip, and the other track only when there is one", () => {
   const base = { type: "arrange_move", track: { id: 10 }, placement: { clip: 1 } };
   expect(sentBy(pull(grip(10), { x: 210 }))).toEqual({ ...base, start: 8, to_track: null });
   expect(sentBy(pull(grip(10), { y: 40, track: 11 }))).toEqual({ ...base, start: 0, to_track: { id: 11 } });
+});
+
+const ends = (x: number, to: Partial<Pointed>) => {
+  const now = landing(pull(grip(x), to));
+  return now && [now.start, now.end];
+};
+
+test("an edge is taken within 5 px of it, in sight, and only on a placement wide enough for its name", () => {
+  expect([0, 4, 5, 50, 94, 95, 99].map((x) => grip(x).edge)).toEqual([
+    "start",
+    "start",
+    null,
+    null,
+    null,
+    "end",
+    "end",
+  ]);
+  const narrow = songProject([placement(1, 0, 0.9), placement(2, 1, 1.96)]);
+  expect([grip(1, narrow).edge, grip(26, narrow).edge]).toEqual([null, "start"]);
+  // 8 拍から 16 拍だけを見ている: 配置の端は、どちらも 2 px だけ外。
+  const near = { ...SCALE, seen: { start: 8, end: 16 } };
+  const wide = songProject([placement(1, 7.98, 16.02)]);
+  expect(
+    wide.tracks
+      .slice(0, 1)
+      .flatMap((home) => [0, 799].map((x) => gripPlace(wide.tracks, home, { x, y: 0 }, near)?.edge)),
+  ).toEqual([null, null]);
+});
+
+test("an edge goes to the lines, or to the beats with Command, and the other stays", () => {
+  // 3: 12〜20 拍。左の端は 300 px、右の端は 500 px。
+  expect(ends(301, { x: 210 })).toEqual([8, 20]);
+  expect(ends(301, { x: 330, fine: true })).toEqual([13, 20]);
+  expect(ends(498, { x: 610 })).toEqual([12, 24]);
+  expect(ends(498, { x: 501 })).toBeNull();
+  expect(ends(498, { x: 498, y: 90, track: 11 })).toBeNull();
+});
+
+test("an edge never passes the other: one line is left, and nothing starts before the song", () => {
+  expect(ends(301, { x: 790 })).toEqual([16, 20]);
+  expect(ends(498, { x: 0 })).toEqual([12, 16]);
+  // 線に合っていない配置 (4.5〜8.5 拍) も、線まで。
+  expect(ends(114, { x: 400 })).toEqual([8, 8.5]);
+  expect(ends(211, { x: 0 })).toEqual([4.5, 8]);
+  expect(ends(1, { x: 0 })).toBeNull();
+});
+
+test("a longer placement cuts what it reaches, a shorter one nothing, and both stay on their track", () => {
+  const long = pull(grip(301), { x: 110, y: 90, track: 11 });
+  expect(landing(long)?.track.id).toBe(10);
+  expect(landing(long)?.cuts.map(({ own }) => own.clip.id)).toEqual([2]);
+  expect(sentBy(long)).toEqual({ type: "arrange_trim", track: { id: 10 }, placement: { clip: 3 }, start: 4, end: 20 });
+  expect(landing(pull(grip(301), { x: 410 }))?.cuts).toEqual([]);
 });
 
 test("two landings are the same only on the same track at the same start", () => {
@@ -135,13 +127,11 @@ test("two landings are the same only on the same track at the same start", () =>
   expect([sameLanding(null, null), sameLanding(null, at({ x: 210 }))]).toEqual([true, false]);
 });
 
-test("a move loses nothing only when it cuts nothing, is not refused and is known to keep every line", () => {
-  const free = songProject(ONE, []);
-  const across = pull(grip(10, free), { y: 40, track: 11 });
-  expect(harmless(pull(grip(310), { x: 420 }), SONG)).toBe(true);
-  expect(harmless(pull(grip(310), { x: 10 }), SONG)).toBe(false);
-  expect(harmless(pull(grip(10), { y: 70, track: 99 }), SONG)).toBe(false);
-  // 中身が届いていなければ、線があるかもしれない。
-  expect(harmless(across, free)).toBe(false);
-  expect(harmless(across, { ...free, open: clip({ id: 1 }) })).toBe(true);
+const endAt = (x: number) => landing(pull(grip(498), { x }));
+test("two pulls of an edge to other lines are two landings", () => {
+  expect([ends(498, { x: 600 }), ends(498, { x: 700 })]).toEqual([
+    [12, 24],
+    [12, 28],
+  ]);
+  expect([sameLanding(endAt(600), endAt(605)), sameLanding(endAt(600), endAt(700))]).toEqual([true, false]);
 });

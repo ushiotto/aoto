@@ -17,7 +17,7 @@ export function useSongKeys(
   box: RefObject<HTMLElement | null>,
   run: (action: Action) => void,
 ): { pick: SongPick; target: ReturnType<typeof useKeyTarget> } {
-  const pick = useSongPick(view, choice, hand, box);
+  const pick = useSongPick(view, choice, hand, box, run);
   const { seen, width, end, reveal } = hand;
   const now = usePlaceNow(view);
   /** 頭出しを送って、まだ答えの来ていない、いちばん新しい位置。 */
@@ -48,8 +48,8 @@ export function useSongKeys(
     pick_next: pick.step("next"),
     pick_up: pick.step("up"),
     pick_down: pick.step("down"),
-    // 選んでいるあいだだけ、Enter と Escape を引き受ける。
-    ...(pick.own !== null && { commit: pick.open, cancel: pick.giveUp }),
+    // 選んでいるあいだだけ、Enter と Escape と Delete を引き受ける。
+    ...(pick.own !== null && { commit: pick.open, cancel: pick.giveUp, remove: pick.remove }),
   });
   return { pick, target };
 }

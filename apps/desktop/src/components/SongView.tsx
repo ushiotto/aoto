@@ -26,7 +26,7 @@ export function SongView(props: SongDesk) {
           <p className="song-empty">
             曲はまだ空です。Session
             の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。置いたものは、
-            ドラッグで動かせます (縮める・分けるのは、いまは CLI。aoto arrange-trim など)。
+            ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。
           </p>
         )}
         <div style={{ height: rows.before }} />

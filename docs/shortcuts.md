@@ -34,6 +34,7 @@
 | 曲を縮小する | - | 曲 | — |
 | 曲の全体を見せる | 0 | 曲 | — |
 | 選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる) | ← / → / ↑ / ↓ | 曲 | — |
+| 選んだ配置を、曲から消す (選択は、次の配置へ) | ⌫ / ⌦ | 曲 | `aoto --live arrange-remove` |
 | 再生位置を、前の目盛りの線へ移す | , | 曲 | `aoto --live transport-seek` |
 | 再生位置を、次の目盛りの線へ移す | . | 曲 | `aoto --live transport-seek` |
 | 境界を待たずに、曲に戻す | ⌥Enter | 曲 | `aoto --live arrange-return` |
@@ -90,7 +91,7 @@
 | トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
-| 曲に置いたものを、ドラッグで動かす (⌘ で拍に合わせる。別のトラックへも。切られるところは、離す前に斜線で見える) | — | まだ無い (GitHub の issue 49)。CLI で動かす | `aoto --live arrange-move` |
+| 曲に置いたものを、ドラッグで動かす。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | まだ無い (GitHub の issue 49)。CLI で動かす | `aoto --live arrange-move / aoto --live arrange-trim` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを矢印で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |

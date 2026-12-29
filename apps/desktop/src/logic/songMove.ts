@@ -1,24 +1,31 @@
 // 曲の配置を、掴んで動かすこと: 行き先と、そこで切られるもの。見せるのも、離して送るのも、ここで決まる 1 つの行き先から作る。DOM に依存しない。
-import type { PlacementSummary, Project, Track, TrackId } from "../types";
+import type { PlacementSummary, Track, TrackId } from "../types";
 import type { ScreenCommand } from "./action";
-import { contentOf, placementIn } from "./clips";
+import { placementIn } from "./clips";
 import { DRAG_THRESHOLD, wrongTrack } from "./clipMoves";
-import { storedIn } from "./lane";
-import { cutBy, cutText, type Cut } from "./songCut";
+import { cutBy, type Cut } from "./songCut";
+import { NAMED } from "./songBlocks";
 import { placementAt } from "./songPick";
 import { beatAt, lineNear, stepOf, type Scale } from "./songRuler";
-import { songTracks } from "./songSight";
 import { sameSpans } from "./songSpans";
+import { shareAt, type Sight } from "./window";
 
 interface Point {
   x: number;
   y: number;
 }
 
+/** 配置の端。 */
+export type Edge = "start" | "end";
+/** 端を掴める、端からの近さ (px)。 */
+const GRAB = 5;
+
 /** 掴んでいる配置。 */
 export interface PlaceHold {
   own: PlacementSummary;
   home: TrackId;
+  /** 掴んだ端。端でなければ null (配置ごと動かす)。 */
+  edge: Edge | null;
   /** 押したところ (px) と、その拍。 */
   at: Point & { beat: number };
   /** 掴んだときの、トラックの並び。 */
@@ -54,12 +61,27 @@ const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.placement
 export function gripPlace(tracks: readonly Track[], home: Track, point: Point, scale: Scale): PlaceHold | null {
   const clip = placementAt(songOf(home), scale, point.x);
   const own = clip === null || clip < 0 ? undefined : placementIn(home, clip);
-  return own ? { own, home: home.id, at: { ...point, beat: beatAt(point.x, scale) }, tracks, to: null } : null;
+  if (!own) return null;
+  const at = { ...point, beat: beatAt(point.x, scale) };
+  return { own, home: home.id, edge: edgeAt(own, point.x, scale), at, tracks, to: null };
 }
 
-/** `to` まで動かした。少しだけなら、まだ押しただけ。 */
-export const pullPlace = (hold: PlaceHold, to: Pointed): PlaceHold =>
-  hold.to === null && Math.hypot(to.x - hold.at.x, to.y - hold.at.y) < DRAG_THRESHOLD ? hold : { ...hold, to };
+/** `x` (px) が、配置の端か。名前の出ない狭さなら、どこも端ではない (動かせなくなる)。見えていない端も、掴めない。 */
+function edgeAt({ start, end }: PlacementSummary, x: number, { seen, width }: Scale): Edge | null {
+  const [left, right] = [start, end].map((beat) => shareAt(seen, beat) * width);
+  if (left === undefined || right === undefined || right - left < NAMED) return null;
+  if (left >= 0 && x - left < GRAB) return "start";
+  return right <= width && right - x <= GRAB ? "end" : null;
+}
+
+/** `to` まで動かした。少しだけなら、まだ押しただけ。端は、もとのトラックの中でだけ動く。 */
+export function pullPlace(hold: PlaceHold, to: Pointed): PlaceHold {
+  const { at, edge, home } = hold;
+  // 端は、横にだけ動く。
+  const far = Math.hypot(to.x - at.x, edge === null ? to.y - at.y : 0);
+  if (hold.to === null && far < DRAG_THRESHOLD) return hold;
+  return { ...hold, to: edge === null ? to : { ...to, track: home } };
+}
 
 /** 掴んだときのままか。トラックの並び・掴んだ配置のトラック・指しているトラックの曲が、ほかから変わったら null: 見せていたものと、違うものを切る。 */
 export function livePlace(hold: PlaceHold, tracks: readonly Track[]): PlaceHold | null {
@@ -77,26 +99,30 @@ const byId = (
 const sameRows = (one: readonly Track[], other: readonly Track[]) =>
   one.length === other.length && one.every(({ id }, at) => id === other[at]?.id);
 
-/** `home` の行から、下へ `rows` 行のトラック。行の無いところなら、もとのトラック。 */
-export function rowFrom(project: Project, home: TrackId, rows: number): TrackId {
-  const all = songTracks(project).map(({ track }) => track.id);
-  return all[all.indexOf(home) + rows] ?? home;
-}
-
 /**
- * いま離したら決まること。動かしていないか、もとのところなら null。始まりを、描いてある線に合わせる。横にほとんど動かしていなければ、線に
- * 合っていない配置も、始まりはそのまま (別のトラックへ、まっすぐ移せる)。
+ * いま離したら決まること。動かしていないか、もとのところなら null。始まり (端を掴んでいれば、その端) を、描いてある線に合わせる。横にほとんど
+ * 動かしていなければ、線に合っていない配置も、始まりはそのまま (別のトラックへ、まっすぐ移せる)。
  */
-export function landingOf({ own, home, at, to }: PlaceHold, tracks: readonly Track[], scale: Scale): Landing | null {
+export function landingOf(hold: PlaceHold, tracks: readonly Track[], scale: Scale): Landing | null {
+  const { own, home, to } = hold;
   const track = to && tracks.find(({ id }) => id === to.track);
   if (!to || !track) return null;
-  const isAside = Math.abs(to.x - at.x) >= DRAG_THRESHOLD;
-  const start = isAside ? lineNear(own.start + beatAt(to.x, scale) - at.beat, stepOf(scale, to.fine)) : own.start;
-  if (track.id === home && start === own.start) return null;
-  const end = start + own.end - own.start;
+  const span = Math.abs(to.x - hold.at.x) >= DRAG_THRESHOLD ? spanTo(hold, to, scale) : own;
+  const { start, end } = span;
+  if (track.id === home && start === own.start && end === own.end) return null;
   const refusal = wrongTrack(own.clip, track);
   const held = track.id === home ? own.clip.id : null;
   return { track, start, end, refusal, cuts: refusal === null ? cutBy(songOf(track), held, { start, end }) : [] };
+}
+
+/** `to` まで引いたときの、始まりと終わり。端を引いても、線 1 つぶんより短くはならない。 */
+function spanTo({ own, at, edge }: PlaceHold, to: Pointed, scale: Scale): Sight {
+  const step = stepOf(scale, to.fine);
+  const { start, end } = own;
+  const line = lineNear((edge === "end" ? end : start) + beatAt(to.x, scale) - at.beat, step);
+  if (edge === null) return { start: line, end: line + end - start };
+  if (edge === "start") return { start: Math.max(0, Math.min(line, (Math.ceil(end / step) - 1) * step)), end };
+  return { start, end: Math.max(line, (Math.floor(start / step) + 1) * step) };
 }
 
 /** 動かしている配置の行き先に、見せるもの。 */
@@ -108,35 +134,11 @@ export interface Moving extends Landing {
 }
 
 export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>
-  a === b || (a?.track.id === b?.track.id && a?.start === b?.start);
+  a === b || (a?.track.id === b?.track.id && a?.start === b?.start && a?.end === b?.end);
 
-/** 別のトラックへ移すと消える、エンベロープの線。中身がまだ届いていなければ、数は言えない。 */
-function linesLost(project: Project, { own, home }: PlaceHold, { track }: Landing): string | null {
-  if (track.id === home) return null;
-  const clip = contentOf(project, own.clip.id);
-  if (clip === null) return "線があれば、先に無いつまみの分は消える";
-  const lost = (clip.envelopes ?? []).filter(({ target }) => storedIn(track, target) === undefined).length;
-  return lost === 0 ? null : `線 ${lost} 本が消える`;
+/** 配置を、見せていた行き先へ動かすか、見せていた端まで縮める・延ばす。 */
+export function movePlacement({ own, home, edge }: PlaceHold, { track, start, end }: Landing): ScreenCommand {
+  const which = { track: { id: home }, placement: { clip: own.clip.id } };
+  if (edge !== null) return { type: "arrange_trim", ...which, start, end };
+  return { type: "arrange_move", ...which, start, to_track: track.id === home ? null : { id: track.id } };
 }
-
-/** 置いても、何も失わない。線が消えるかどうか分からなければ、失うかもしれないので false。 */
-export const losesNothing = (project: Project, hold: PlaceHold, landing: Landing): boolean =>
-  landing.refusal === null && landing.cuts.length === 0 && linesLost(project, hold, landing) === null;
-
-/** 行き先に出す言葉。失うものも、置けない理由も、トラックが変わることも無ければ null。 */
-export function landingWords(project: Project, hold: PlaceHold, landing: Landing): string | null {
-  const { track, refusal, cuts } = landing;
-  if (refusal !== null) return `${track.name} には置けません: ${refusal}`;
-  const parts = [track.id !== hold.home && `→ ${track.name}`, cutText(cuts), linesLost(project, hold, landing)];
-  const said = parts.filter((part) => typeof part === "string");
-  return said.length === 0 ? null : said.join("・");
-}
-
-/** 配置を、見せていた行き先へ動かす。 */
-export const movePlacement = ({ own, home }: PlaceHold, { track, start }: Landing): ScreenCommand => ({
-  type: "arrange_move",
-  track: { id: home },
-  placement: { clip: own.clip.id },
-  start,
-  to_track: track.id === home ? null : { id: track.id },
-});

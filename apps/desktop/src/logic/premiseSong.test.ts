@@ -34,3 +34,17 @@ test("a move is sent only while both songs are as they were seen: nothing is cut
   ];
   expect(cases.map(([now]) => [holds(now, null), holds(now, 11)])).toEqual(cases.map(([, ...both]) => both));
 });
+
+test("a trim needs its song as it was seen; a removal only the placement itself", () => {
+  const which = { track: { id: 10 }, placement: { clip: 1 } };
+  const both: ScreenCommand[] = [
+    { type: "arrange_trim", ...which, start: 0, end: 8 },
+    { type: "arrange_remove", ...which },
+  ];
+  const sent = (now: Project) =>
+    both.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  expect(sent(SEEN)).toEqual([true, true]);
+  expect(sent(songProject([placement(1, 0, 4), placement(5, 6, 9)]))).toEqual([false, true]);
+  expect(sent(songProject([placement(5, 0, 4)]))).toEqual([false, false]);
+  expect(sent(songProject([], [placement(1, 0, 4)]))).toEqual([false, false]);
+});

@@ -138,3 +138,21 @@ test("the words of a drag stay in sight on the lowest row", async ({ page }) => 
   await page.mouse.up();
   expect(await commands(page)).toEqual([]);
 });
+
+test("the edge of a placement shows that it can be pulled, and is trimmed on release", async ({ page }) => {
+  await openSong(page);
+  const own = page.locator(".song-name", { hasText: "Sub" }).first();
+  const box = await own.boundingBox();
+  if (!box) throw new Error("曲の配置がありません");
+  const y = box.y + box.height / 2;
+  const cursorAt = (x: number) =>
+    own.evaluate((name, inside) => getComputedStyle(name, inside ? "::before" : null).cursor, x < 5);
+  expect([await cursorAt(2), await cursorAt(50)]).toEqual(["ew-resize", "default"]);
+  await page.mouse.move(box.x + 2, y);
+  await page.mouse.down();
+  // 5 小節めの頭から、2 小節ぶん左へ。
+  await page.mouse.move(box.x + 2 - box.width / 2, y, { steps: 4 });
+  await expect(page.locator(".song-landing")).toHaveCount(1);
+  await page.mouse.up();
+  expect(await commands(page)).toMatchObject([{ type: "arrange_trim", start: 8, end: 32 }]);
+});

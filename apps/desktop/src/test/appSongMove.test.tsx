@@ -1,50 +1,14 @@
 // 曲に置いたものを、掴んで動かすこと: 離す前に見えるもの、離して送るもの、送らない終わり方。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { Project } from "../types";
-import { answering, external, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
+import { answering, external, holdNextAnswer } from "./appHarness";
 import { down, move, POINTER, settled, up } from "./chainHarness";
-import { view } from "./fixtures";
+import { boxes, chosen, FIRST, inRow, lane, live, names, openSong, ROW, SECOND, sent, showRows } from "./songEditor";
 import { placement } from "./songRoll";
 import { songProject } from "./songTracks";
 
 vi.mock(import("../api"));
 
-// 32 拍が 800 px: 1 拍 25 px、線は小節ごと。行は 28 px で、1 行めは 28 から。
-const FIRST = [placement(1, 0, 8), placement(2, 8, 16), placement(3, 24, 32)];
-const SECOND = [placement(4, 0, 16)];
-const SONG = songProject(FIRST, SECOND);
-const ROW = 28;
-
-/** 行の並ぶところの、見えている高さ (目盛りも入れて)。 */
-function showRows(height: number) {
-  const stage = document.querySelector(".song-rows");
-  if (stage) vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, height));
-}
-async function openSong(song: Project = SONG) {
-  serve(view({ project: song }));
-  const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Song" }));
-  showRows(400);
-  for (const [at, cell] of document.querySelectorAll(".song-cell").entries())
-    vi.spyOn(cell, "getBoundingClientRect").mockReturnValue(new DOMRect(0, ROW * (at + 1), 800, ROW));
-  return user;
-}
-const lane = (name = "T1") => screen.getByRole("list", { name: new RegExp(`^${name} の曲`, "u") });
-const sent = () => requests().flatMap((request) => (request.op === "dispatch" ? [request.command] : []));
-/** 行 `row` (1 始まり) の中ほどの高さ。 */
-const inRow = (row: number) => ROW * row + 14;
-const boxes = (name: string) =>
-  Array.from(document.querySelectorAll<HTMLElement>(name), ({ style }) => [style.left, style.width]);
-const names = (name: string) =>
-  Array.from(lane(name).children, (item) => (item instanceof HTMLElement ? [item.textContent, item.style.left] : []));
-/** 選んでいる配置: 行の名前と、枠のところ。 */
-const chosen = () =>
-  Array.from(document.querySelectorAll<HTMLElement>(".song-chosen"), (own) => [
-    own.closest(".song-row")?.querySelector(".song-head .fit")?.textContent,
-    [own.style.left, own.style.width],
-  ]);
-const live = () => document.querySelector("main.song .spoken")?.textContent;
 const SENT = { type: "arrange_move", track: { id: 10 }, placement: { clip: 3 }, start: 4, to_track: null };
 
 test("before the drop the page shows the place, what is lost there and the words; the drop sends one move", async () => {

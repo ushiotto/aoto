@@ -19,6 +19,9 @@ export interface NamedBlock extends Stretch {
   clip: ClipId;
   name: string;
   kind: "notes" | "audio";
+  /** 始まりと終わりが見えているか。見えている端だけを、掴める。 */
+  opens: boolean;
+  closes: boolean;
 }
 
 export interface RowDrawing {
@@ -62,7 +65,14 @@ export function drawingOf(song: readonly PlacementSummary[], seen: Sight, width:
     drawing.blocks.push(block);
     const { clip } = own;
     if (block.width >= NAMED)
-      drawing.named.push({ ...block, clip: clip.id, name: clip.name, kind: isNoteClip(clip) ? "notes" : "audio" });
+      drawing.named.push({
+        ...block,
+        clip: clip.id,
+        name: clip.name,
+        kind: isNoteClip(clip) ? "notes" : "audio",
+        opens: own.start >= seen.start,
+        closes: own.end <= seen.end,
+      });
   }
   return drawing;
 }

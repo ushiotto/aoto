@@ -1,5 +1,6 @@
 // 曲に置く・置いたものを動かす依頼が、当てにしていること (src/logic/premise.ts)。
 import type { SentCommand } from "./action";
+import { placementIn } from "./clips";
 import { sameClip, sceneThere, trackIn, type Between } from "./premiseParts";
 import { sameSpans } from "./songSpans";
 import { endOfSong } from "./songSight";
@@ -13,11 +14,21 @@ const holdsPut = (command: PutCommand, between: Between): boolean =>
   command.start === endOfSong(between.now) &&
   (command.type === "arrange_scene" ? sceneThere(command, between) : sameClip(command, between));
 
-type MoveCommand = Extract<SentCommand, { type: "arrange_move" }>;
-const isMove = (command: SentCommand): command is MoveCommand => command.type === "arrange_move";
-/** もとのトラックと行き先の曲が、見ていたまま: 離す前に見せたもののほかは、切らない。 */
-const holdsMove = ({ track, to_track: to }: MoveCommand, { seen, now }: Between): boolean =>
-  [track, to ?? track].every((at) => trackIn(now, at) !== undefined && sameSpans(trackIn(seen, at), trackIn(now, at)));
+type MoveCommand = Extract<SentCommand, { type: "arrange_move" | "arrange_trim" | "arrange_remove" }>;
+const isMove = (command: SentCommand): command is MoveCommand =>
+  command.type === "arrange_move" || command.type === "arrange_trim" || command.type === "arrange_remove";
+/** もとのトラックと行き先の曲が、見ていたまま: 離す前に見せたもののほかは、切らない。消すのは、見ていた配置がまだあれば足りる。 */
+const holdsMove = (command: MoveCommand, { seen, now }: Between): boolean => {
+  const { track, placement } = command;
+  if (command.type === "arrange_remove") {
+    const home = trackIn(now, track);
+    return typeof placement !== "number" && home !== undefined && placementIn(home, placement.clip) !== undefined;
+  }
+  const to = command.type === "arrange_move" ? command.to_track : null;
+  return [track, to ?? track].every(
+    (at) => trackIn(now, at) !== undefined && sameSpans(trackIn(seen, at), trackIn(now, at)),
+  );
+};
 
 export type SongCommand = PutCommand | MoveCommand;
 export const isSong = (command: SentCommand): command is SongCommand => isPut(command) || isMove(command);

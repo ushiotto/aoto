@@ -86,7 +86,7 @@ test("the arrows choose, Enter goes to the notes, Escape gives the choice up", a
   act(() => {
     song().focus();
   });
-  await user.keyboard("{Delete}{Escape}");
+  await user.keyboard("{Escape}");
   await settled();
   expect([title(), document.activeElement]).toEqual([undefined, song()]);
   expect(sentCommands()).toEqual([]);

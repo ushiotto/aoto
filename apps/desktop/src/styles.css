@@ -3798,6 +3798,25 @@ body.mapping [data-map],
   padding: 0 5px;
 }
 
+/* 掴める端 (src/logic/songMove.ts の GRAB と同じ幅)。 */
+.song-name.opens::before,
+.song-name.closes::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.song-name.opens::before {
+  left: 0;
+}
+
+.song-name.closes::after {
+  right: 0;
+}
+
 /* 曲から離れているトラック: 配置は鳴っていない。枠を破線に、文字を薄くする (左の列に、いつも言葉が出る)。 */
 .song-row.away .song-blocks {
   fill: none;

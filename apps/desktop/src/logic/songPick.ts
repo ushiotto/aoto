@@ -1,5 +1,6 @@
 // 曲の画面で、配置を選ぶこと: 押したところの配置、キーで隣へ、選んだものを見えるようにする。DOM に依存しない。
 import type { ClipId, PlacementSummary, Project, Track } from "../types";
+import type { ScreenCommand } from "./action";
 import { isPlaced, type Chosen, type Placed } from "./slots";
 import { placementIn } from "./clips";
 import { firstAfter, NAMED, NARROW } from "./songBlocks";
@@ -67,6 +68,22 @@ export function stepFrom(project: Project, chosen: Chosen | null, step: Step, se
   const other = tracks[tracks.indexOf(track) + (step === "down" ? 1 : -1)];
   return other === undefined ? null : pick(other, nearest(songOf(other), own.start));
 }
+
+/** 選んでいる配置を消したあとに選ぶもの: 同じトラックの次の配置、無ければ前。ほかに無ければ null。 */
+export function besidePicked(project: Project, chosen: Chosen | null): Placed | null {
+  const now = pickedIn(project, chosen);
+  if (now === null) return null;
+  const song = songOf(now.track);
+  const at = song.indexOf(now.own);
+  return pick(now.track, song[at + 1] ?? song[at - 1]);
+}
+
+/** 配置を、曲から消す。 */
+export const removePlacement = ({ track, clip }: Placed): ScreenCommand => ({
+  type: "arrange_remove",
+  track: { id: track },
+  placement: { clip },
+});
 
 /** 配置 `own` が 1 つの箱として見える範囲。もう読めるだけ見えていれば、そのまま。帯にまとまる狭さなら、名前の出る幅まで拡大する。 */
 export function framing(own: PlacementSummary, { seen, width }: Frame, whole: number): Sight {
