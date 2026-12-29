@@ -126,7 +126,7 @@ impl Part<'_> {
         Ok(())
     }
 
-    fn advance(&self, bytes: u64) {
+    pub(crate) fn advance(&self, bytes: u64) {
         let taken = bytes.min(self.left.get());
         self.left.set(self.left.get().saturating_sub(taken));
         self.progress.done.fetch_add(taken, Ordering::SeqCst);

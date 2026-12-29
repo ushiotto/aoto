@@ -130,6 +130,7 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   scan: "音のフォルダの確認",
   outline: "音の波形の読み込み",
   export: "音の書き出し",
+  bounce: "トラックのバウンス",
 };
 
 const MIB = 1024 * 1024;

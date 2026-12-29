@@ -41,11 +41,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
-use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aoto_audiofile::{Encoding, WavReader};
+use aoto_audiofile::{Encoding, Format, WavReader, WavWriter};
 use aoto_core::{asset_file_name, AssetSource, Identity, MAX_ASSET_BYTES, MAX_ASSET_NAME_BYTES};
 
 use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look, Taken};
@@ -1099,6 +1099,68 @@ impl<F: Files> Writing<F> {
         copied.map_err(io)
     }
 
+    /// `fill` の渡す音を、32-bit float のステレオの WAV として、書きかけに書く。長さは、書き終えて決まるので、ヘッダーを書き直してから、
+    /// 装置に届くまで書き出し、読み直して指紋を取る。返すのは、書いたものと、その形。
+    fn make<E: From<FileError>>(
+        &mut self,
+        rate: u32,
+        progress: &Progress,
+        most: u64,
+        fill: impl FnOnce(&mut Making<'_, F>) -> Result<(), E>,
+    ) -> Result<(Sealed, Identity, Facts), E> {
+        let Self {
+            files, place, lock, ..
+        } = self;
+        let io = FileError::io_at_owned(place.dir().path().to_owned());
+        let number = self.made;
+        self.made = number.saturating_add(1);
+        let created = Draft::create(files, place.dir(), place.name(), 0o666, number);
+        let draft = match created {
+            Ok(draft) => self.draft.insert(draft),
+            Err(error) => return Err(io(error).into()),
+        };
+        let written = (|| {
+            let noted = WriteLock::note(lock, files, place, &mut self.notes, draft);
+            noted.map_err(FileError::io(place.dir().path()))?;
+            let shown = place.dir().shown(draft.name());
+            {
+                let pen = Pen { files, draft };
+                let writer = WavWriter::new(pen, MADE_CHANNELS, rate, Format::F32);
+                let mut making = Making {
+                    writer: writer.map_err(|error| unwritten(&shown, error))?,
+                    shown: &shown,
+                    part: progress.part(most),
+                };
+                fill(&mut making)?;
+                let finished = making.writer.finish();
+                finished.map_err(|error| unwritten(&shown, error))?;
+            }
+            let read = progress.part(most);
+            read.check().map_err(FileError::io(&shown))?;
+            let sealed = draft.seal(files).map_err(FileError::io(&shown))?;
+            let found = place.dir().find(sealed.name(), None);
+            let Found::File(mut made, found) = found.map_err(FileError::io(&shown))? else {
+                return Err(changed(shown).into());
+            };
+            if !sealed.is(&Stamp::of(&found)) {
+                return Err(changed(shown).into());
+            }
+            let facts = inspect(&made, &shown)?;
+            // 名前で開き直さない: 指紋は、いま確かめたファイルそのもののもの。
+            made.rewind().map_err(FileError::io(&shown))?;
+            let content = exactly(Metered::new(files, made, &read), found.len());
+            let content = content.map_err(FileError::io(&shown))?;
+            Ok((sealed, content.ok_or_else(|| changed(shown))?, facts))
+        })();
+        if let Ok((sealed, ..)) = &written {
+            self.draft = None;
+            self.sealed.insert(sealed.name().to_owned(), sealed.clone());
+        } else {
+            self.drop_draft();
+        }
+        written
+    }
+
     /// もとのファイルを写し、写したものが、確かめたとおりのものかを見る。
     fn copy_original(
         &mut self,
@@ -1473,6 +1535,108 @@ pub fn prepare_take<F: Files>(
     let original = Original::of_take(sound, PathBuf::from(name))?;
     let (content, ready) = copied(task, folder, held, &original, |_| Ok(Wrong::Refuse))?;
     Ok((original.source(content)?, ready))
+}
+
+/// 作る音のチャンネルの数。
+const MADE_CHANNELS: u16 = 2;
+
+/// 書きかけに書く口。
+struct Pen<'a, F: ?Sized> {
+    files: &'a F,
+    draft: &'a mut Draft,
+}
+
+impl<F: Files + ?Sized> Write for Pen<'_, F> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.draft.write(self.files, bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<F: ?Sized> Seek for Pen<'_, F> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.draft.file().seek(to)
+    }
+}
+
+/// 作っている途中の音 ([`prepare_made`])。
+pub struct Making<'a, F: Files> {
+    writer: WavWriter<Pen<'a, F>>,
+    shown: &'a Path,
+    part: Part<'a>,
+}
+
+impl<F: Files> Making<'_, F> {
+    /// 続きの音 (ステレオ interleaved) を書く。
+    ///
+    /// # Errors
+    ///
+    /// 書けないとき、やめると言われたとき。
+    pub fn write(&mut self, samples: &[f32]) -> Result<(), FileError> {
+        self.part.check().map_err(FileError::io(self.shown))?;
+        let written = self.writer.write(samples);
+        written.map_err(|error| unwritten(self.shown, error))?;
+        self.part.advance(size_of_val(samples) as u64);
+        Ok(())
+    }
+
+    /// まだ何も書かないところで、やめると言われたかを見る。
+    ///
+    /// # Errors
+    ///
+    /// やめると言われたとき。
+    pub fn pass(&self) -> Result<(), FileError> {
+        self.part.check().map_err(FileError::io(self.shown))
+    }
+}
+
+fn unwritten(shown: &Path, error: aoto_audiofile::Error) -> FileError {
+    let error = match error {
+        aoto_audiofile::Error::Io(error) => error,
+        other => std::io::Error::other(other),
+    };
+    FileError::io(shown)(error)
+}
+
+/// `fill` の作る音 (ステレオ、32-bit float、多くても `most` フレーム) を、`folder` のアセットにする準備をする。`name` は、参照に書く名前。
+/// 進み具合の合計は、書くのと読み直すのとで、音の大きさの 2 つぶん。
+///
+/// # Errors
+///
+/// アセットの上限を超える長さのとき ([`AssetError::TooLarge`]。`fill` は呼ばない)、`fill` が失敗したとき、書けないとき、排他を取れないとき、
+/// やめると言われたとき。どの場合も、書きかけも、中身の名前のファイルも、増えていない。
+pub fn prepare_made<F: Files, E: From<FileError>>(
+    task: Task<'_, F>,
+    folder: &AssetFolder,
+    mut held: Held,
+    (name, rate, most): (&str, u32, u64),
+    fill: impl FnOnce(&mut Making<'_, F>) -> Result<(), E>,
+) -> Result<(AssetSource, Ready<F>), E> {
+    let bytes = most.saturating_mul(u64::from(MADE_CHANNELS) * 4);
+    let whole = Format::F32.file_bytes(MADE_CHANNELS, most);
+    if !whole.is_ok_and(|whole| whole <= MAX_ASSET_BYTES) {
+        let path = PathBuf::from(name);
+        return Err(FileError::from(AssetError::TooLarge { path, bytes }).into());
+    }
+    let progress = task.progress;
+    progress.expect(bytes.saturating_mul(2));
+    let mut writing = Writing::begin(task, folder, &mut held)?;
+    let (sealed, content, facts) = writing.make(rate, progress, bytes, fill)?;
+    let source = source(Path::new(name), facts, content)?;
+    let there = writing.examine(&content, &progress.part(0))?;
+    let piece = writing.piece(content, Some(sealed), there, Wrong::Refuse)?;
+    let ready = Ready {
+        writing: Some(writing),
+        pieces: vec![piece],
+        left: Vec::new(),
+        asked: BTreeSet::from([content]),
+        held,
+    };
+    Ok((source, ready))
 }
 
 /// 音のファイルを読んで分かったこと。読んだところより先のことは、言わない。

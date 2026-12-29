@@ -150,6 +150,12 @@ fn needed(project: &Project) -> Vec<&AssetSource> {
         .collect()
 }
 
+/// 中身が `content` の音が、`project` の使う音の上限に入るか。
+pub(crate) fn has_room_for(project: &Project, content: &Identity) -> bool {
+    let fits = fitting(project, SAMPLE_BUDGET_BYTES);
+    fits.iter().any(|source| source.content == *content)
+}
+
 /// 使っている音のうち、上限 `budget` に入るもの。
 fn fitting(project: &Project, budget: u64) -> Vec<&AssetSource> {
     let mut left = budget;

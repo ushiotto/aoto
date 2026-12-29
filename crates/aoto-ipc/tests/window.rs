@@ -85,7 +85,8 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 24] = [
+const WIRE_ROOTS: [&str; 25] = [
+    "BounceReport",
     "ExportReport",
     "Request",
     "ProjectView",
@@ -311,6 +312,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         read: None,
         export: None,
         exported: None,
+        bounced: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

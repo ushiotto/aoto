@@ -36,6 +36,26 @@ use proptest::prelude::*;
 
 use super::*;
 
+/// バウンスの行 (`aoto` のあと)。
+fn bounce_words(order: &BounceOrder) -> Vec<String> {
+    let mut line = vec!["bounce".to_owned(), order.track.to_string()];
+    match &order.what {
+        BounceWhat::Song => line.push("--song".to_owned()),
+        BounceWhat::Clip {
+            scene,
+            turns,
+            settled,
+        } => {
+            line.extend([scene.to_string(), format!("--turns={turns}")]);
+            line.extend(settled.then(|| "--settled".to_owned()));
+        }
+    }
+    line.extend(order.replace.then(|| "--replace".to_owned()));
+    let rate = order.sample_rate.map(|hz| format!("--sample-rate={hz}"));
+    line.extend(rate);
+    line
+}
+
 /// 書き出しの行 (`aoto` のあと)。
 fn export_words(order: &ExportOrder) -> Vec<String> {
     let mut rest = words(&["render", &order.out.to_string_lossy()]);
@@ -236,6 +256,7 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = words.chain([journal.as_str()]);
             with(expected, &None, words.map(str::to_owned).collect())
         }
+        Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
         Request::AssetImport {
             path,
             into,
@@ -1602,6 +1623,7 @@ impl Side {
             | Request::JobStatus { .. }
             | Request::JobCancel { .. }
             | Request::AssetVerify
+            | Request::Bounce { .. }
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
@@ -1958,7 +1980,7 @@ impl Rig {
     /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
         let _alone =
-            matches!(request, Request::AssetPurge { .. }).then(super::tests::not_while_purging);
+            matches!(request, Request::AssetPurge { .. }).then(super::tests::without_children);
         let live_document = self.live.app().document().id();
         let on_live = aim(&self.live_side.resolve(request), live_document);
         let arguments = arguments(&on_live);
@@ -2239,6 +2261,7 @@ impl Rig {
             }
             Request::Show
             | Request::AssetImport { .. }
+            | Request::Bounce { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }
@@ -2319,6 +2342,7 @@ fn variant(request: &Request) -> String {
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
+        Request::Bounce { .. } => "bounce".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
@@ -2442,11 +2466,27 @@ fn table() -> Vec<(Request, bool)> {
         length: 1.0,
         velocity: 100,
     };
+    let scene_add = || Command::SceneAdd {
+        name: "S".to_owned(),
+    };
+    let clip_set = || Command::ClipSet {
+        track,
+        scene: 1.into(),
+        name: "C".to_owned(),
+    };
     let audio_set = |change| Request::audio_set(change);
     vec![
         (new(), true),
         (save(None), false),
         (Request::Show, true),
+        // トラックの音を新しいトラックにする。曲には何もないので、曲は断られる。
+        (Request::dispatch(scene_add()), true),
+        (Request::dispatch(bass()), true),
+        (Request::dispatch(clip_set()), true),
+        (Request::dispatch(note_add()), true),
+        (bounce(BounceWhat::Song), false),
+        (bounce(BOUNCED), true),
+        (new(), true),
         // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
         (Request::AudioStatus, true),
         (Request::AudioDevices, true),
@@ -4093,6 +4133,24 @@ fn sound_search(words: &str, after: Option<&str>) -> Request {
     }
 }
 
+const BOUNCED: BounceWhat = BounceWhat::Clip {
+    scene: aoto_core::Ref::Position(1),
+    turns: 2,
+    settled: true,
+};
+
+fn bounce(what: BounceWhat) -> Request {
+    Request::Bounce {
+        order: BounceOrder {
+            track: 1.into(),
+            what,
+            replace: false,
+            sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
 fn launched(scene: usize) -> ExportWhat {
     ExportWhat::Launched {
         scene: Some(scene.into()),
@@ -4398,6 +4456,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
+        | Request::Bounce { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
@@ -5386,7 +5445,13 @@ impl aoto_app::Scribe for Pen {
 }
 
 /// `studio` で録音できる、起動中のアプリ。書くスレッドも、本物と同じに回る。
-fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
+///
+/// 一緒に返すものを持っているあいだ、ほかのテストは子プロセスを作らない: 書き終えたテイクを、すぐに押さえ直せる。
+fn recording_app(
+    workspace: &Workspace,
+    studio: Studio,
+) -> (LiveApp, std::sync::MutexGuard<'static, ()>) {
+    let alone = super::tests::without_children();
     let recovery = workspace.dir.join("recovery");
     let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
@@ -5408,7 +5473,7 @@ fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
             }
         }
     });
-    live
+    (live, alone)
 }
 
 /// 起動中のアプリに `asked` を送った答え。
@@ -5443,7 +5508,7 @@ fn a_recording_stopped_before_it_begins_leaves_nothing() {
         held: true,
         ..Studio::default()
     };
-    let live = recording_app(&workspace, studio);
+    let (live, _alone) = recording_app(&workspace, studio);
     let ok = |line: &[&str]| say(&live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
     ok(&["scene-add", "A"]);
@@ -5470,7 +5535,7 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     let workspace = Workspace::new();
     let studio = Studio::default();
     let opened = Arc::clone(&studio.opened);
-    let live = recording_app(&workspace, studio);
+    let (live, _alone) = recording_app(&workspace, studio);
     let run = |line: &[&str]| say(&live, line);
     let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
