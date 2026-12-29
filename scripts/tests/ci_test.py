@@ -584,11 +584,14 @@ class Arm64(unittest.TestCase):
             self.notes[job_id] = [{"message": note}] if note else []
         self.runs.append({
             "id": number, "html_url": f"https://run/{number}", "head_commit": {"tree_id": tree},
+            "head_sha": f"{tree}-sha", "head_branch": "main", "path": ".github/workflows/desktop-arm64.yml",
             "status": "in_progress" if attempts[-1] == "running" else "completed", "conclusion": self.jobs[number][-1]["conclusion"],
         })
         return number
 
     def api(self, path):
+        if path == "actions/workflows/desktop-arm64.yml/runs?branch=main&per_page=1":
+            return {"workflow_runs": [run for run in self.runs if run["head_branch"] == "main"][:-2:-1]}
         if path.startswith("actions/workflows/desktop-arm64.yml/runs"):
             return {"workflow_runs": list(self.runs)}
         if path == "git/commits/HEAD":
@@ -690,6 +693,46 @@ class Arm64(unittest.TestCase):
                     self.assertEqual(self.call(self.script.rerun, number)[0], code)
                 self.assertEqual(shown[0] - 1, times)
                 self.assertEqual(sleep.call_args_list.count(mock.call(self.script.PAUSE_SECONDS)), times)
+
+    def rerun(self, number, meanwhile=lambda: None):
+        """`rerun` の結果、言ったこと、走らせ直した回数。`meanwhile` は、待っているあいだに起きること。"""
+        def pause(seconds):
+            if seconds == self.script.PAUSE_SECONDS:
+                meanwhile()
+
+        with mock.patch.object(self.script.subprocess, "run") as again, mock.patch.object(self.script.time, "sleep", pause):
+            code, message = self.call(self.script.rerun, number)
+        return code, message, again.call_count
+
+    def test_a_commit_that_main_has_left_behind_is_not_run_again(self):
+        number = self.run_of("tree0", "no runner")
+        merge = lambda: self.commits.insert(0, "next")
+        for before, meanwhile in ((lambda: None, merge), (merge, lambda: self.fail("no need to wait"))):
+            with self.subTest(before):
+                self.commits = ["tree0", "tree1"]
+                before()
+                code, message, times = self.rerun(number, meanwhile)
+                self.assertEqual((code, times), (0, 0), message)
+                self.assertIn("新しい commit の検査", message)
+
+    def test_the_runs_of_a_pull_request_do_not_depend_on_main(self):
+        for other in ({"head_branch": "fix"}, {"path": ".github/workflows/ci.yml"}):
+            with self.subTest(other):
+                self.setUp()
+                number = self.run_of("behind", "no runner")
+                self.runs[0].update(other)
+                self.assertEqual(self.rerun(number)[2], self.script.RERUNS)
+
+    def test_a_cancelled_check_is_no_failure_once_a_newer_one_is_there(self):
+        for name, newer, code in (("stopped", False, 1), ("stopped", True, 0), ("failure", True, 1)):
+            with self.subTest(name=name, newer=newer):
+                self.setUp()
+                number = self.run_of("tree1", name)
+                if newer:
+                    self.run_of("tree0", "running")
+                answer, message, times = self.rerun(number)
+                self.assertEqual((answer, times), (code, 0), message)
+                self.assertEqual("新しい commit の検査" in message, code == 0)
 
     def test_an_answer_that_cannot_be_read_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
