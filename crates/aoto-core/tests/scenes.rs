@@ -272,6 +272,7 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
         queued: None,
     };
     let report = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: session.runtime().launches(),
         lanes: session.runtime().requests().iter().map(sounding).collect(),
     };

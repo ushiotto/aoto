@@ -678,7 +678,7 @@ fn a_new_launch_draws_a_new_order() {
         let mut expected = Vec::new();
         for step in 0..3 {
             let draw = aoto_core::follow::draw(0, track, launched, step);
-            let to = aoto_core::follow::follow(FollowDeed::Any, 0, &(0..3), draw, |_| None);
+            let to = aoto_core::follow::follow(FollowDeed::Any, 0, &(0..3), draw, |_: ClipId| None);
             let aoto_core::follow::Followed::Start(place) = to else {
                 panic!("{to:?}")
             };

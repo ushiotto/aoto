@@ -128,8 +128,9 @@ pub use routing::{
     TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS,
 };
 pub use runtime::{
-    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
-    SlotPhase, SlotState, SourceKind, TrackSource, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
+    ActiveReport, ActiveRow, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest,
+    Playing, RowReport, RowRequest, RowState, Runtime, SlotPhase, SlotState, SourceKind,
+    TrackSource, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
 pub use scene_follow::{SceneDeed, SceneFollow, SceneFollowUnit, MIN_SCENE_FOLLOW};
 pub use session::{Drawn, ProjectView, Session};

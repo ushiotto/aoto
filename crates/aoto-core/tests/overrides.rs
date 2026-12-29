@@ -131,6 +131,7 @@ fn caught_up(s: &Session) -> LaunchReport {
         })
     });
     LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: s.runtime().launches(),
         lanes: lanes.collect(),
     }

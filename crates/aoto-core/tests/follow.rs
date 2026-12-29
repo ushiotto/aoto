@@ -100,6 +100,7 @@ fn action(s: &Session, scene: usize) -> Option<FollowAction> {
 /// 世代 `launch` の起動が、`moved` へ移って鳴っているという報告。
 fn moved_to(s: &Session, applied: u64, launch: u64, moved: Option<ClipId>) -> LaunchReport {
     LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied,
         lanes: vec![LaneReport {
             song: None,
@@ -467,6 +468,7 @@ fn a_track_that_its_action_stopped_counts_as_stopped() {
     s.settle_launches(&still, false);
     assert_eq!(s.runtime().clip_of(track(&s)), Some(clip(&s, 1)));
     let ended = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 1,
         lanes: Vec::new(),
     };
@@ -540,6 +542,7 @@ fn a_moved_clip_whose_source_is_gone_is_forgotten_when_it_stops() {
     assert_eq!(s.runtime().clip_of(track(&s)), Some(two));
 
     let ended = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: s.runtime().launches(),
         lanes: Vec::new(),
     };

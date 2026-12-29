@@ -138,6 +138,8 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::SceneRemove { .. }
                 | Command::SceneMove { .. }
                 | Command::SceneDuplicate { .. }
+                | Command::SceneSetFollow { .. }
+                | Command::SceneClearFollow { .. }
                 | Command::ClipMove { .. }
                 | Command::DeviceInsert { .. }
                 | Command::DeviceRemove { .. }
