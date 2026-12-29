@@ -12,3 +12,7 @@ export function painted(own: Sight, holes: readonly Sight[]): Sight[] {
   }
   return runs.filter(({ start, end }) => end - start >= 1 / 16);
 }
+
+/** `own` が、`holes` のどれかに掛かるか。 */
+export const touches = (own: Sight, holes: readonly Sight[]): boolean =>
+  holes.some(({ start, end }) => start < own.end && end > own.start);

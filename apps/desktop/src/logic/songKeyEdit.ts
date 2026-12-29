@@ -4,7 +4,7 @@ import type { ClipId, DocumentId, Project, Track, TrackId, View } from "../types
 import type { Explained, Intent, ScreenCommand } from "./action";
 import { cutBy } from "./songCut";
 import { placeOf, sourceIn, type KeyEdit, type Source } from "./songKeyPlace";
-import { movePlacement, sameLanding, type Landing, type Moving, type PlaceHold } from "./songMove";
+import { movePlacement, movingTo, sameLanding, type Landing, type Moving, type PlaceHold } from "./songMove";
 import { landingWords, losesNothing } from "./songMoveWords";
 import type { Scale } from "./songRuler";
 import { sameSpans } from "./songSpans";
@@ -84,7 +84,7 @@ type Scrolled = Pick<HTMLElement, "scrollTop" | "clientHeight">;
 /** 待っているあいだ、行き先に見せるもの。引いているときと同じ斜線と、言葉。 */
 export function shownAsked(project: Project, { hold, landing, low }: Asked): Moving {
   const words = [landingWords(project, hold, landing), "もう 1 度押すと決まる"].filter((part) => part !== null);
-  return { ...landing, words: words.join("・"), row: rowOf(project, landing), low };
+  return movingTo(landing, { words: words.join("・"), row: rowOf(project, landing), low });
 }
 
 /** 2 回めに押したことになるか: 見せたのと、同じキーで、同じ行き先。 */

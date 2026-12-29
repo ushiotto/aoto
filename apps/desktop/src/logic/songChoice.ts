@@ -1,6 +1,7 @@
 // 曲の画面で、配置をいくつも選ぶこと。画面だけの状態で、プロジェクトにも Undo にも入らない。DOM に依存しない。
 import type { ClipId, PlacementSummary, PlacementsRef, Project, Track, TrackId } from "../types";
 import { isPlaced, type Chosen, type Placed } from "./slots";
+import { firstAfter } from "./songBlocks";
 import { songTracks } from "./songSight";
 
 /** 選んでいる 2 つ以上の配置。そのうち 1 つ (`selected`) が、下の欄に開いている。 */
@@ -48,8 +49,21 @@ export function liveSeveral(held: Several, project: Project, selected: Chosen | 
   return left.length > 1 && left.includes(selected.clip) ? { clips: new Set(left) } : null;
 }
 
+/** `places` から始まる配置 (いま写したもの)。位置は、拍の小数の端数だけ違ってよい。 */
+export function startingAt(project: Project, places: readonly { track: TrackId; start: number }[]): Placed[] {
+  const all = project.tracks.map(({ id, song }) => [id, song?.placements ?? []] as const);
+  const songs = new Map(all);
+  return places.flatMap(({ track, start }) => {
+    const song = songs.get(track) ?? [];
+    const own = song[firstAfter(song, start + CLOSE)];
+    return own !== undefined && Math.abs(own.start - start) < CLOSE ? [{ track, clip: own.clip.id }] : [];
+  });
+}
+/** 同じ位置とみなす近さ (拍)。いちばん短い配置より、ずっと短い。 */
+const CLOSE = 1e-6;
+
 /** 依頼での指し方。曲の全部なら、名前を並べない。 */
-export function namedAs(project: Project, chosen: readonly Placed[]): PlacementsRef {
+export function namedAs(project: Project, chosen: readonly Pick<Placed, "clip">[]): PlacementsRef {
   if (chosen.length === everyPlaced(project).length) return "all";
   return chosen.map(({ clip }) => ({ clip }));
 }

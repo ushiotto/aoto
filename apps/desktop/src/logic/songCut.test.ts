@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { SONG_CUTS } from "../test/songCuts";
-import { painted } from "../test/songBrush";
+import { painted, touches } from "../test/songBrush";
 import { placement } from "../test/songRoll";
 import { cutBy, cutsBy, cutText, lostIn } from "./songCut";
 
@@ -91,9 +91,7 @@ test.each(HOLES.flatMap((holes) => [[], [3], [1, 4]].map((held) => ({ holes, hel
       placement(5, 20, 24),
     ];
     const cuts = cutsBy(song, new Set(held), holes);
-    const touched = song
-      .filter(({ clip }) => !held.includes(clip.id))
-      .filter(({ start, end }) => holes.some((one) => one.start < end && one.end > start));
+    const touched = song.filter(({ clip }) => !held.includes(clip.id)).filter((own) => touches(own, holes));
     expect(cuts.map(({ own }) => own.clip.id)).toEqual(touched.map(({ clip }) => clip.id));
     expect(cuts.map(({ left }) => left)).toEqual(touched.map((own) => painted(own, holes)));
   },

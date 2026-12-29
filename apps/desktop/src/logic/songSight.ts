@@ -101,6 +101,28 @@ export function spanIn(seen: Sight, width: number, from: number, to: number): { 
   return right > left ? { left: left * width, width: (right - left) * width } : null;
 }
 
+/** 見えている区間 (px)。狭いものどうしが、すき間の見えないほど近ければ、1 つに: 何千並んでいても、描く数は幅で決まる。 */
+export function spansIn(
+  seen: Sight,
+  width: number,
+  all: readonly Sight[],
+  narrow: number,
+): { left: number; width: number }[] {
+  const drawn: { left: number; width: number }[] = [];
+  for (const { start, end } of all) {
+    const span = spanIn(seen, width, start, end);
+    if (span === null) continue;
+    const last = drawn.at(-1);
+    const isNear = last !== undefined && span.left - (last.left + last.width) < NEAR;
+    if (last !== undefined && isNear && Math.min(last.width, span.width) < narrow)
+      last.width = span.left + span.width - last.left;
+    else drawn.push(span);
+  }
+  return drawn;
+}
+/** すき間の見えない近さ (px)。 */
+const NEAR = 3;
+
 /**
  * 行 `row` (0 始まり) の区間に添える言葉の場所。行の並ぶ、スクロールする要素の中での位置。行のすぐ下か、`low` なら上の端に合わせる。横は、左の
  * 半分にある区間なら左の端から、右の半分なら右の端まで: どちらへも、はみ出さない。

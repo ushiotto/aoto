@@ -1,9 +1,9 @@
 import type { SongMove } from "../hooks/useSongMove";
 import type { Action } from "../logic/action";
 import type { SongRowShown } from "../logic/songRows";
-import { spanIn } from "../logic/songSight";
+import { NAMED } from "../logic/songBlocks";
+import { spansIn } from "../logic/songSight";
 import type { Sight } from "../logic/window";
-import type { PlacementSummary } from "../types";
 import { ReturnButton } from "./ReturnButton";
 import { SongLane } from "./SongLane";
 import { SongMoving } from "./SongMoving";
@@ -21,8 +21,6 @@ const NOTHING: readonly never[] = [];
 /** 曲の画面の、トラック 1 行: 名前と音の出所、その右に配置。曲から離れているトラックは、薄い行と、言葉の両方で分かる。 */
 export function SongRow({ track, words, run, selected, seen, width, chosen, lifted, moving, hold }: Props) {
   const { song, name } = track;
-  const spanOf = (own: PlacementSummary | null) => own && spanIn(seen, width, own.start, own.end);
-  const [span, from] = [spanOf(chosen), spanOf(lifted)];
   return (
     <div className={`song-row${words.away ? " away" : ""}${selected ? " selected" : ""}`}>
       <div className="song-head" title={words.title ?? undefined}>
@@ -45,8 +43,12 @@ export function SongRow({ track, words, run, selected, seen, width, chosen, lift
         {...hold.handlers}
       >
         <SongLane song={song === undefined ? NOTHING : song.placements} name={name} seen={seen} width={width} />
-        {span && <span className="song-chosen" style={span} />}
-        {from && <span className="song-lifted" style={from} />}
+        {spansIn(seen, width, chosen, NAMED).map((span) => (
+          <span key={span.left} className="song-chosen" style={span} />
+        ))}
+        {spansIn(seen, width, lifted, NAMED).map((span) => (
+          <span key={span.left} className="song-lifted" style={span} />
+        ))}
         {moving && <SongMoving moving={moving} seen={seen} width={width} />}
       </div>
     </div>
