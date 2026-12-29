@@ -1099,66 +1099,45 @@ impl<F: Files> Writing<F> {
         copied.map_err(io)
     }
 
-    /// `fill` の渡す音を、32-bit float のステレオの WAV として、書きかけに書く。長さは、書き終えて決まるので、ヘッダーを書き直してから、
-    /// 装置に届くまで書き出し、読み直して指紋を取る。返すのは、書いたものと、その形。
-    fn make<E: From<FileError>>(
-        &mut self,
-        rate: u32,
-        progress: &Progress,
-        most: u64,
-        fill: impl FnOnce(&mut Making<'_, F>) -> Result<(), E>,
-    ) -> Result<(Sealed, Identity, Facts), E> {
-        let Self {
-            files, place, lock, ..
-        } = self;
-        let io = FileError::io_at_owned(place.dir().path().to_owned());
+    /// 書きかけを 1 つ作って、書き手ごと、書く口にする。
+    fn into_pen(mut self) -> Result<Pen<F>, FileError> {
         let number = self.made;
         self.made = number.saturating_add(1);
+        let (files, place, lock) = (&self.files, &self.place, &self.lock);
+        let io = FileError::io_at_owned(place.dir().path().to_owned());
         let created = Draft::create(files, place.dir(), place.name(), 0o666, number);
-        let draft = match created {
-            Ok(draft) => self.draft.insert(draft),
-            Err(error) => return Err(io(error).into()),
+        let draft = self.draft.insert(created.map_err(io)?);
+        let noted = WriteLock::note(lock, files, place, &mut self.notes, draft);
+        noted.map_err(FileError::io(place.dir().path()))?;
+        Ok(Pen(self))
+    }
+
+    /// 書き終えた書きかけを、装置に届くまで書き出し、読み直して指紋を取る。返すのは、書いたものと、その形。
+    fn close(&mut self, read: &Part<'_>) -> Result<(Sealed, Identity, Facts), FileError> {
+        let (files, place) = (&self.files, &self.place);
+        let draft = self
+            .draft
+            .as_ref()
+            .ok_or_else(|| changed(self.dir().path().to_owned()))?;
+        let shown = place.dir().shown(draft.name());
+        read.check().map_err(FileError::io(&shown))?;
+        let sealed = draft.seal(files).map_err(FileError::io(&shown))?;
+        let found = place.dir().find(sealed.name(), None);
+        let Found::File(mut made, found) = found.map_err(FileError::io(&shown))? else {
+            return Err(changed(shown));
         };
-        let written = (|| {
-            let noted = WriteLock::note(lock, files, place, &mut self.notes, draft);
-            noted.map_err(FileError::io(place.dir().path()))?;
-            let shown = place.dir().shown(draft.name());
-            {
-                let pen = Pen { files, draft };
-                let writer = WavWriter::new(pen, MADE_CHANNELS, rate, Format::F32);
-                let mut making = Making {
-                    writer: writer.map_err(|error| unwritten(&shown, error))?,
-                    shown: &shown,
-                    part: progress.part(most),
-                };
-                fill(&mut making)?;
-                let finished = making.writer.finish();
-                finished.map_err(|error| unwritten(&shown, error))?;
-            }
-            let read = progress.part(most);
-            read.check().map_err(FileError::io(&shown))?;
-            let sealed = draft.seal(files).map_err(FileError::io(&shown))?;
-            let found = place.dir().find(sealed.name(), None);
-            let Found::File(mut made, found) = found.map_err(FileError::io(&shown))? else {
-                return Err(changed(shown).into());
-            };
-            if !sealed.is(&Stamp::of(&found)) {
-                return Err(changed(shown).into());
-            }
-            let facts = inspect(&made, &shown)?;
-            // 名前で開き直さない: 指紋は、いま確かめたファイルそのもののもの。
-            made.rewind().map_err(FileError::io(&shown))?;
-            let content = exactly(Metered::new(files, made, &read), found.len());
-            let content = content.map_err(FileError::io(&shown))?;
-            Ok((sealed, content.ok_or_else(|| changed(shown))?, facts))
-        })();
-        if let Ok((sealed, ..)) = &written {
-            self.draft = None;
-            self.sealed.insert(sealed.name().to_owned(), sealed.clone());
-        } else {
-            self.drop_draft();
+        if !sealed.is(&Stamp::of(&found)) {
+            return Err(changed(shown));
         }
-        written
+        let facts = inspect(&made, &shown)?;
+        // 名前で開き直さない: 指紋は、いま確かめたファイルそのもののもの。
+        made.rewind().map_err(FileError::io(&shown))?;
+        let content = exactly(Metered::new(files, made, read), found.len());
+        let content = content.map_err(FileError::io(&shown))?;
+        let content = content.ok_or_else(|| changed(shown))?;
+        self.draft = None;
+        self.sealed.insert(sealed.name().to_owned(), sealed.clone());
+        Ok((sealed, content, facts))
     }
 
     /// もとのファイルを写し、写したものが、確かめたとおりのものかを見る。
@@ -1540,15 +1519,22 @@ pub fn prepare_take<F: Files>(
 /// 作る音のチャンネルの数。
 const MADE_CHANNELS: u16 = 2;
 
-/// 書きかけに書く口。
-struct Pen<'a, F: ?Sized> {
-    files: &'a F,
-    draft: &'a mut Draft,
+/// 書きかけに書く口。手放すと、書きかけは消える ([`Writing`])。
+struct Pen<F: Files>(Writing<F>);
+
+impl<F: Files> Pen<F> {
+    fn draft(&self) -> std::io::Result<&Draft> {
+        let draft = self.0.draft.as_ref();
+        draft.ok_or_else(|| std::io::Error::other("the file is already closed"))
+    }
 }
 
-impl<F: Files + ?Sized> Write for Pen<'_, F> {
+impl<F: Files> Write for Pen<F> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.draft.write(self.files, bytes)?;
+        self.draft()?;
+        if let Some(draft) = &mut self.0.draft {
+            draft.write(&self.0.files, bytes)?;
+        }
         Ok(bytes.len())
     }
 
@@ -1557,29 +1543,45 @@ impl<F: Files + ?Sized> Write for Pen<'_, F> {
     }
 }
 
-impl<F: ?Sized> Seek for Pen<'_, F> {
+impl<F: Files> Seek for Pen<F> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        self.draft.file().seek(to)
+        self.draft()?.file().seek(to)
     }
 }
 
 /// 作っている途中の音 ([`prepare_made`])。
+///
+/// フォルダを開く (なければ作る) のは、はじめて 0 でない音が来たとき。それまでの無音は、数えておいて、そこで書く。
+/// だから、終わりまで無音だったと分かって断るときには、フォルダも、排他のファイルも、できていない。
+/// (できたものを消して戻すのでは、足りない: 排他のファイルを消すと、それを待っている別の aoto が、消えたものを排他する。)
 pub struct Making<'a, F: Files> {
-    writer: WavWriter<Pen<'a, F>>,
-    shown: &'a Path,
+    // 手放す順: 書きかけと排他、押さえ。
+    writer: Option<WavWriter<Pen<F>>>,
+    held: Held,
+    /// まだ開いていなければ、開くのに要るもの。
+    task: Option<Task<'a, F>>,
+    folder: &'a AssetFolder,
+    rate: u32,
+    /// まだ書いていない、先頭の無音 (チャンネルごとに数えた値の数)。
+    silent: usize,
+    shown: PathBuf,
     part: Part<'a>,
 }
 
 impl<F: Files> Making<'_, F> {
-    /// 続きの音 (ステレオ interleaved) を書く。
+    /// 続きの音 (ステレオ interleaved) を書く。先頭の無音の `-0.0` は、`0.0` になる。
     ///
     /// # Errors
     ///
-    /// 書けないとき、やめると言われたとき。
+    /// フォルダを開けないとき、排他を取れないとき、書けないとき、やめると言われたとき。
     pub fn write(&mut self, samples: &[f32]) -> Result<(), FileError> {
-        self.part.check().map_err(FileError::io(self.shown))?;
-        let written = self.writer.write(samples);
-        written.map_err(|error| unwritten(self.shown, error))?;
+        self.pass()?;
+        if self.writer.is_none() && samples.iter().all(|x| *x == 0.0) {
+            self.silent = self.silent.saturating_add(samples.len());
+        } else {
+            self.open()?;
+            self.put(samples)?;
+        }
         self.part.advance(size_of_val(samples) as u64);
         Ok(())
     }
@@ -1590,7 +1592,45 @@ impl<F: Files> Making<'_, F> {
     ///
     /// やめると言われたとき。
     pub fn pass(&self) -> Result<(), FileError> {
-        self.part.check().map_err(FileError::io(self.shown))
+        self.part.check().map_err(FileError::io(&self.shown))
+    }
+
+    /// まだなら、フォルダを開いて、書きかけを作り、先頭の無音を書く。
+    fn open(&mut self) -> Result<(), FileError> {
+        let Some(task) = self.task.take() else {
+            return Ok(());
+        };
+        let pen = Writing::begin(task, self.folder, &mut self.held)?.into_pen()?;
+        let draft = pen.draft().map_err(FileError::io(&self.shown))?;
+        self.shown = pen.0.dir().shown(draft.name());
+        let writer = WavWriter::new(pen, MADE_CHANNELS, self.rate, Format::F32);
+        self.writer = Some(writer.map_err(|error| unwritten(&self.shown, error))?);
+        let zeros = [0.0; 1024];
+        while self.silent > 0 {
+            self.pass()?;
+            let now = zeros.split_at(self.silent.min(zeros.len())).0;
+            self.put(now)?;
+            self.silent -= now.len();
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, samples: &[f32]) -> Result<(), FileError> {
+        let failed = || std::io::Error::other("the file could not be made");
+        let written = match &mut self.writer {
+            Some(writer) => writer.write(samples),
+            None => Err(aoto_audiofile::Error::Io(failed())),
+        };
+        written.map_err(|error| unwritten(&self.shown, error))
+    }
+
+    /// 書き終えて、ヘッダーに長さを書く。
+    fn finish(mut self) -> Result<(Writing<F>, Held), FileError> {
+        self.open()?;
+        let failed = || changed(self.shown.clone());
+        let pen = self.writer.take().ok_or_else(failed)?.finish();
+        let pen = pen.map_err(|error| unwritten(&self.shown, error))?;
+        Ok((pen.0, self.held))
     }
 }
 
@@ -1608,11 +1648,12 @@ fn unwritten(shown: &Path, error: aoto_audiofile::Error) -> FileError {
 /// # Errors
 ///
 /// アセットの上限を超える長さのとき ([`AssetError::TooLarge`]。`fill` は呼ばない)、`fill` が失敗したとき、書けないとき、排他を取れないとき、
-/// やめると言われたとき。どの場合も、書きかけも、中身の名前のファイルも、増えていない。
+/// やめると言われたとき。どの場合も、書きかけも、中身の名前のファイルも、増えていない。0 でない音を書く前に失敗したのなら、
+/// フォルダもできていない ([`Making`])。
 pub fn prepare_made<F: Files, E: From<FileError>>(
     task: Task<'_, F>,
     folder: &AssetFolder,
-    mut held: Held,
+    held: Held,
     (name, rate, most): (&str, u32, u64),
     fill: impl FnOnce(&mut Making<'_, F>) -> Result<(), E>,
 ) -> Result<(AssetSource, Ready<F>), E> {
@@ -1624,8 +1665,19 @@ pub fn prepare_made<F: Files, E: From<FileError>>(
     }
     let progress = task.progress;
     progress.expect(bytes.saturating_mul(2));
-    let mut writing = Writing::begin(task, folder, &mut held)?;
-    let (sealed, content, facts) = writing.make(rate, progress, bytes, fill)?;
+    let mut making = Making {
+        writer: None,
+        held,
+        task: Some(task),
+        folder,
+        rate,
+        silent: 0,
+        shown: folder.path(),
+        part: progress.part(bytes),
+    };
+    fill(&mut making)?;
+    let (mut writing, held) = making.finish()?;
+    let (sealed, content, facts) = writing.close(&progress.part(bytes))?;
     let source = source(Path::new(name), facts, content)?;
     let there = writing.examine(&content, &progress.part(0))?;
     let piece = writing.piece(content, Some(sealed), there, Wrong::Refuse)?;

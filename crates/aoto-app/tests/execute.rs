@@ -32,7 +32,7 @@ use aoto_ipc::{
     AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
     EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
     FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response, SliceOrder,
+    Response, SliceBy, SliceOrder,
 };
 use proptest::prelude::*;
 
@@ -580,6 +580,67 @@ const SAVE: Request = Request::Save {
     overwrite: None,
     expected: Expected::NOTHING,
 };
+
+/// 断った依頼は、保存してあるプロジェクトの隣に、アセットのフォルダも、排他のファイルも作らない。
+/// 鳴らしてみるまで無音と分からないバウンスも ([`BounceWhat::Clip`]: 音のないパッドだけを叩くクリップ)。
+#[test]
+fn a_refused_request_makes_no_folder_for_sounds() {
+    let workspace = Workspace::new("refused-folder");
+    let mut app = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
+    let pad = Command::PadAdd {
+        track: 1.into(),
+        note: 36,
+        asset: None,
+        low: None,
+        high: None,
+        name: None,
+    };
+    for ready in [dispatch(pad), save_to(&workspace.file("a.aoto"))] {
+        app.execute(&ready).expect("ready");
+    }
+    let bounce = |scene: usize, turns| Request::Bounce {
+        order: BounceOrder {
+            track: 1.into(),
+            what: BounceWhat::Clip {
+                scene: scene.into(),
+                turns,
+                settled: false,
+            },
+            replace: false,
+            sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    };
+    let slice = |by| Request::ClipSlice {
+        order: SliceOrder {
+            track: 1.into(),
+            scene: 1.into(),
+            by,
+            dry_run: false,
+        },
+        expected: Expected::NOTHING,
+    };
+    let import = |path: &str| Request::AssetImport {
+        path: workspace.file(path),
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    let files = workspace.files();
+    for (request, why) in [
+        (bounce(1, 1), "it is silent there"),
+        (bounce(1, 3), "it is silent there"),
+        (bounce(99, 1), "99"),
+        (slice(SliceBy::Hits), "plays notes"),
+        (import("garbage.aoto"), "not a complete WAV"),
+        (import("nowhere.wav"), "nowhere.wav"),
+    ] {
+        let error = app.execute(&request).expect_err("refused").to_string();
+        assert!(error.contains(why), "{request:?}: {error}");
+        assert_eq!(workspace.files(), files, "{request:?}");
+        assert!(!workspace.file("a.aoto.assets").exists(), "{request:?}");
+    }
+}
 
 /// 依頼の前提 (`show` と音声の依頼には、ない)。
 fn expected_of(request: &Request) -> Expected {
