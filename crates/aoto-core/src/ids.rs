@@ -200,6 +200,11 @@ entity_id!(
     RackChainId,
     "rack chain"
 );
+entity_id!(
+    /// ラックのマクロ ([`crate::Macro`]) の ID。
+    MacroId,
+    "macro"
+);
 
 impl TrackId {
     /// [`get`](Self::get) の逆。音声スレッドが、原子的な数で伝えたトラックを読み戻すためのもの (新しい ID は、これでは作らない)。

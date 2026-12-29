@@ -1,12 +1,11 @@
 import type { RefObject } from "react";
 import type { ChainHost } from "../logic/host";
-import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
-import { wholeChainRefusal } from "../logic/racks";
+import { laneRow } from "../logic/racks";
 import { placeOf, titleOf, type Place } from "../logic/presetRows";
 import { deviceNow, type PresetAim } from "../logic/presetTrail";
-import type { Device, DeviceId } from "../types";
+import type { Device, DeviceId, RackChainId } from "../types";
 import { useBound } from "./useBound";
-import { useLanding } from "./useLanding";
+import { usePresetOpener } from "./usePresetOpener";
 import type { PresetActions } from "./usePresets";
 
 /** 開いているプリセットの欄。 */
@@ -16,44 +15,63 @@ export interface Browsing {
   place: Place;
   /** 当てる先のデバイスの、いまのもの。チェーンごとか、入れ替わっている途中なら undefined。 */
   device: Device | undefined;
-  /** この当てる先では、保存も当てることもできないわけ。できるなら null。 */
-  refused: string | null;
+  /** 足す先のラックのチェーン。足すのでなければ null。 */
+  lane: RackChainId | null;
+  /** 欄を閉じたら開いておくデバイス: 当てる先か、足したもののうち最後のもの。無ければ undefined。 */
+  opens: DeviceId | undefined;
   /** 当てる先の名前。 */
   title: string;
 }
 
 export interface PresetAiming {
   browsing: Browsing | null;
-  /** デバイス 1 つ (null なら、チェーン全体) のプリセットの欄を開く。 */
-  browse: (device: DeviceId | null) => void;
+  /** デバイス 1 つか、チェーン全体か、ラックのチェーンに足す、プリセットの欄を開く。 */
+  browse: (at: Omit<PresetAim, "host">) => void;
   /** 閉じる。フォーカスは、開いたボタンに戻る。 */
   close: () => void;
   /** デバイスの並びに付ける。 */
   root: RefObject<HTMLDivElement | null>;
 }
 
+/** 開いた欄と、そのときもうあったデバイス。 */
+interface Held extends Pick<Browsing, "aim" | "place"> {
+  before: readonly DeviceId[];
+}
+/** 欄に出すもの。`id` は、当てる先のデバイスの、いまのもの。 */
+function browsingOf(host: ChainHost, { aim, place, before }: Held, id: DeviceId | null): Browsing {
+  const { into } = aim;
+  const device = host.devices.find((own) => own.id === id);
+  const inside = into === undefined ? [] : (laneRow(host, into.chain)?.chain.devices ?? []);
+  return {
+    aim,
+    place,
+    device,
+    lane: into?.chain ?? null,
+    opens: device?.id ?? inside.findLast((own) => !before.includes(own)),
+    title: titleOf(host, aim, device),
+  };
+}
+
 /** チェーンの欄で、プリセットの欄を開いているか・どこに当てるか。当てる先のデバイスが (当てたのではなく) 消えたら、閉じる。 */
 export function usePresetAim(host: ChainHost, { waiting, heirs }: PresetActions): PresetAiming {
   const now = (device: DeviceId | null) => (device === null ? null : deviceNow(host, device, heirs));
   // 当てている途中は、デバイスが入れ替わるところなので、まだ見つからなくても閉じない。
-  const [held, hold] = useBound<Pick<Browsing, "aim" | "place">>((own) =>
-    own.aim.device === null || waiting.length > 0 || now(own.aim.device) !== null ? own : null,
-  );
-  const { root, land } = useLanding<HTMLDivElement, DeviceId>((face, at) => {
-    const own = at === null ? null : face.querySelector<HTMLElement>(`li[${OWNER_ATTRIBUTE}="${at}"] .device-presets`);
-    return own ?? face.querySelector<HTMLElement>(".chain-presets");
+  const [held, hold] = useBound<Held>((own) => {
+    const { device, into } = own.aim;
+    if (into !== undefined) return laneRow(host, into.chain) === undefined ? null : own;
+    return device === null || waiting.length > 0 || now(device) !== null ? own : null;
   });
-  const refused = held?.aim.device === null ? wholeChainRefusal(host) : null;
-  const id = held === null ? null : now(held.aim.device);
-  const device = host.devices.find((own) => own.id === id);
+  const { root, land } = usePresetOpener();
   return {
-    browsing: held === null ? null : { ...held, device, refused, title: titleOf(host, held.aim, device) },
+    browsing: held && browsingOf(host, held, now(held.aim.device)),
     browse: (at) => {
-      hold({ aim: { host: host.id, device: at }, place: placeOf(host, at) });
+      hold({ aim: { host: host.id, ...at }, place: placeOf(host, at), before: host.devices.map(({ id }) => id) });
     },
     close: () => {
       hold(null);
-      land(id);
+      if (held === null) return;
+      const { device, into } = held.aim;
+      land(into === undefined ? { device: now(device) } : { lane: into.chain });
     },
     root,
   };

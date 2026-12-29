@@ -518,53 +518,22 @@ fn a_preset_that_does_not_fit_is_refused_and_changes_nothing() {
     assert_eq!(app.document(), &before);
 }
 
-/// ラックは、まだプリセットに入らない (#279)。黙って 1 列にはせず、断る。ラックの外なら、いつもどおり。
+/// ラックの中の 1 つの保存と、ラックの外への挿入と置き換えは、ラックを変えない。中へは、チェーンを言わなければ入らない。
 #[test]
-fn a_rack_is_neither_saved_nor_replaced_by_a_chain_preset() {
+fn a_device_preset_outside_a_rack_leaves_the_rack_alone() {
     let work = Workspace::new("racks");
-    let mut session = Session::demo();
-    let insert = Command::DeviceInsert {
-        track: HostRef::Master,
-        position: 1,
-        kind: DeviceKind::Gain,
-        chain: None,
-    };
-    session.dispatch(&insert).expect("insert");
-    // トラック 1 の 2 と 3 番めと、マスターの 1 番め。
-    let tracks = session.project().tracks.len();
-    for seed in [RackSeed::of(0, 0, &[1, 1]), RackSeed::of(tracks, 0, &[1])] {
-        seed.place(&mut session).expect("rack");
-    }
-    let mut app = App::with_recovery(session, &work.dir.join("recovery"), |_| {})
-        .with_library(Ok(work.home()));
+    let mut app = with_racks(&work);
     let app = &mut app;
-    let held = project(app);
-    run(app, &save("plain", 2, None));
-    for (host, racks) in [
-        (HostRef::from(1), &held.tracks[0].racks),
-        (HostRef::Master, &held.master.racks),
-    ] {
-        let whole = RackError::InChainPreset { rack: racks[0].id };
-        let before = app.document().clone();
-        let error = app.execute(&save("racked", host, None)).expect_err("save");
-        assert!(matches!(error, Error::Command(CommandError::Rack(why)) if why == whole));
-        assert_eq!(app.document(), &before);
-        if host != HostRef::Master {
-            let refused = Misfit::Refused(CommandError::Rack(whole));
-            assert_eq!(misfit(app, &load("plain", host)), refused);
-        }
-    }
+    let held = project(app).tracks[0].racks.clone();
     let into = misfit(app, &load_at("factory:Wide Room", 1, Some(3), None));
     assert!(matches!(
         into,
         Misfit::Refused(CommandError::Rack(RackError::Inside { .. }))
     ));
-
-    // 中のデバイス 1 つの保存、外への挿入、外のデバイスの置き換えは、できる。
     run(app, &save("inside", 1, Some(2)));
     run(app, &load("inside", 1));
     run(app, &load_at("factory:Wide Room", 1, None, Some(4)));
-    assert_eq!(project(app).tracks[0].racks, held.tracks[0].racks);
+    assert_eq!(project(app).tracks[0].racks, held);
 }
 
 /// トラック 1 の 2 と 3 番めが、1 つのラックの 2 本のチェーン。マスターのただ 1 つのデバイスも、ラックの中。
@@ -767,6 +736,45 @@ fn the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load() {
         }
     }
     assert!(fit > 20 && refused > 20, "{fit} {refused}");
+}
+
+/// 画面は、ラックのチェーンに足す欄で、エフェクトと入れ替えられないものを、当てられないものとして出す。断られるものと、過不足なく同じ。
+#[test]
+fn what_goes_into_a_chain_of_a_rack_is_what_could_take_the_place_of_an_effect() {
+    let work = Workspace::new("fits-into");
+    let mut app = with_racks(&work);
+    insert(&mut app, 1, 1, DeviceKind::Chord);
+    run(&mut app, &save("notes", 1, Some(1)));
+    run(&mut app, &save("instrument", 1, Some(2)));
+    run(&mut app, &save("effect", 1, Some(3)));
+    run(&mut app, &save("playing chain", 2, None));
+    edit(&mut app, Command::ReturnAdd { name: "x".into() });
+    let bus = project(&app).tracks.len();
+    run(&mut app, &save("plain chain", bus, None));
+    let listed = run(&mut app, &Request::PresetList).presets;
+    let entries = listed.and_then(|it| it.presets).expect("a list");
+    let (mut fit, mut refused) = (0, 0);
+    for entry in &entries {
+        for (host, at) in [
+            (PresetHost::Track, HostRef::from(1)),
+            (PresetHost::Master, HostRef::Master),
+        ] {
+            let told = listed_misfit(entry, host, Some(ChainPart::Audio));
+            let before = app.document().clone();
+            let goes = app
+                .execute(&load_into(&entry.name, at, None, "1.1"))
+                .is_ok();
+            assert_eq!(goes, told.is_none(), "{} {host:?}", entry.name);
+            if goes {
+                fit += 1;
+                edit(&mut app, Command::Undo);
+            } else {
+                assert_eq!(app.document(), &before);
+                refused += 1;
+            }
+        }
+    }
+    assert!(fit > 5 && refused > 5, "{fit} {refused}");
 }
 
 #[test]

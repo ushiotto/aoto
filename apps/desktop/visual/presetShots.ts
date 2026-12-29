@@ -1,11 +1,12 @@
 // 利用者のディスクにあるものの欄 (プリセット、ライブラリのフォルダ、音を探す欄は soundShots.ts) を撮る状態。台本は visual/scripts/dialogs.ts (crates/aoto-harness/tests/gui_dialogs/presets.rs)。
 import type { Shot } from "./shots";
+import type { Press } from "./stage";
 import { SOUND_SHOTS } from "./soundShots";
 
 const CHAIN = ["Bass のデバイスチェーン", "Bass のチェーンのプリセット"];
 const at = (
   script: NonNullable<Shot["dialogs"]>["script"],
-  presses: string[],
+  presses: Press[],
   shows: string | null = null,
 ): Pick<Shot, "script" | "dialogs"> => ({ script: "demo", dialogs: { script, presses, shows } });
 
@@ -32,6 +33,21 @@ export const PRESET_SHOTS: Shot[] = [
       "Bass 6 Compressor のプリセット",
       "Duck を当てる",
     ]),
+  },
+  {
+    name: "presets-into-rack",
+    shows: "ラックのチェーンに、プリセットを足したところ。チェーンのプリセットは、わけと一緒にうしろに並ぶ。保存はない",
+    ...at("presets_into", [
+      "Bass のデバイスチェーン",
+      "Bass ラック 1 チェーン 2 Dirt",
+      { list: "Bass ラック 1 チェーン 2 Dirt にエフェクトを足す", option: "プリセット…" },
+      "aoto の Wide Room を当てる",
+    ]),
+  },
+  {
+    name: "presets-racks",
+    shows: "ラックのあるチェーンごと入れ替えたところ。ラックのあるプリセットは、いくつあるかを言う",
+    ...at("presets_racks", [...CHAIN, "Parallel Dirt を当てる"]),
   },
   {
     name: "presets-save",

@@ -9,7 +9,7 @@ import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
-import type { Arranged, AudioStep, NoteAct, Script, SongAct } from "./stage";
+import type { Arranged, AudioStep, NoteAct, Press, Script, SongAct } from "./stage";
 
 export interface Shot {
   /** 画像の名前 (visual/baseline/<窓の大きさ>/<名前>.png)。 */
@@ -55,14 +55,14 @@ export interface Shot {
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */
   scrolled?: true;
   /**
-   * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す。`script` は使わない。`shows` は、押したあとに
+   * 文書の台本 (visual/scripts/dialogs.ts) から始め、順にボタンを押す (か、一覧から選ぶ)。`script` は使わない。`shows` は、押したあとに
    * 出ているはずのダイアログの名前 (出ていないはずなら null)。`slot` は、先に、左上から矢印で選ぶスロット (起動しないで開く)。
    * `types` は、押したあとに、フォーカスのある欄へ 1 度に入れる文字。`sound` は、最後に、見つけた音の一覧でその名前の行を選び、
    * その `presses` のボタンを順に押す。
    */
   dialogs?: {
     script: keyof typeof DIALOG_SCRIPTS;
-    presses: string[];
+    presses: Press[];
     types?: string;
     sound?: { name: string; presses: string[] };
     slot?: { right: number; down: number };

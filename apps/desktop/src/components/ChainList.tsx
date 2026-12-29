@@ -4,7 +4,7 @@ import type { MeterFeed } from "../hooks/useMeters";
 import { landsAt } from "../logic/chainDrag";
 import { nameOf } from "../logic/devices";
 import { linesOf } from "../logic/racks";
-import type { Device, DeviceId } from "../types";
+import type { Device, DeviceId, RackChainId } from "../types";
 import { DeviceCard } from "./DeviceCard";
 import { DeviceReadings } from "./DeviceReadings";
 import { RackCard } from "./RackCard";
@@ -15,12 +15,29 @@ interface Props extends Pick<ComponentProps<typeof DeviceCard>, Shared> {
   opened: Device | undefined;
   meters: MeterFeed;
   open: (device: DeviceId) => void;
+  /** はじめに開いておくラックのチェーン。 */
+  lane: RackChainId | null;
   /** そのデバイスのプリセットの欄を開く。 */
   presets: (device: Device) => void;
+  /** ラックのチェーンに足す、プリセットの欄を開く。 */
+  intoRack: ComponentProps<typeof RackCard>["onPresets"];
 }
 
 /** チェーンに並ぶデバイスとラック。並べ替えのドラッグと、消す前の確認は、この一覧に 1 つずつ。 */
-export function ChainList({ view, host, opened, audio, meters, assets, run, grasp, open, presets }: Props) {
+export function ChainList({
+  view,
+  host,
+  opened,
+  audio,
+  meters,
+  assets,
+  run,
+  grasp,
+  open,
+  lane,
+  presets,
+  intoRack,
+}: Props) {
   const { devices } = host;
   const { removal, guest, welcome, following, dragging } = useChainList(host, run);
   const { drag } = dragging;
@@ -60,6 +77,8 @@ export function ChainList({ view, host, opened, audio, meters, assets, run, gras
             opened={opened?.id}
             drag={drag}
             guest={guest}
+            lane={lane}
+            onPresets={intoRack}
             onAdded={(id) => {
               open(id);
               welcome(id);

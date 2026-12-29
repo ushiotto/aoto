@@ -128,6 +128,9 @@ export interface Arranged {
   holds?: HeldDevice;
 }
 
+/** 押すボタンの名前か、一覧から選ぶもの。 */
+export type Press = string | { list: string; option: string };
+
 /** 欄の中の位置 (幅と高さに対する割合)。 */
 export type Place = readonly [x: number, y: number];
 /** 台本のあとに、開いているピアノロールですること (visual/noteShots.ts)。 */

@@ -5,7 +5,6 @@ import { external, requests, sent } from "./appHarness";
 import { CHAIN, order, panel, press, settled } from "./chainHarness";
 import { compressorDevice } from "./deviceFixtures";
 import { track } from "./fixtures";
-import { ENTRIES, openChainPresets, openLibrary } from "./presetScene";
 import { chainOfRack, rackOf } from "./rackFixtures";
 import { dragTo, openRacks, songWith } from "./rackScene";
 
@@ -24,8 +23,6 @@ const RACK = rackOf(
 const shown = () => order().filter((name) => name !== "?");
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-rack-chain]"));
 const row = (at: number) => rows()[at - 1] ?? document.body;
-const presetFace = () => screen.getByRole("region", { name: "プリセット" });
-const saveButton = () => screen.getByRole("button", { name: "保存…" });
 const open = () => rows().map((one) => one.getAttribute("aria-expanded"));
 
 test("a rack shows every chain, and the devices of one", async () => {
@@ -120,20 +117,6 @@ test("a compressor in a rack says why it has no key, one outside has the field",
   expect(panel().queryByRole("combobox", { name: "Bass 6 Compressor の鍵" })).toBeNull();
   press("Bass 7 Compressor");
   expect(panel().getByRole("combobox", { name: "Bass 7 Compressor の鍵" })).toBeDefined();
-});
-
-test("the presets of a whole chain with a rack say why not; those of one device in it work", async () => {
-  await openLibrary(ENTRIES, songWith([RACK]));
-  await openChainPresets();
-  expect(document.querySelectorAll("[data-preset]")).toHaveLength(ENTRIES.length);
-  expect(presetFace().textContent).toContain("ラックのあるチェーンは");
-  expect(saveButton()).toHaveProperty("disabled", true);
-  fireEvent.click(screen.getByRole("button", { name: "プリセットの欄を閉じる" }));
-  press("Bass 2 Drive");
-  press("Bass 2 Drive のプリセット");
-  await settled();
-  expect(presetFace().textContent).not.toContain("ラックのあるチェーンは");
-  expect(saveButton()).toHaveProperty("disabled", false);
 });
 
 test("a chosen chain that goes while its rack stays is forgotten", async () => {

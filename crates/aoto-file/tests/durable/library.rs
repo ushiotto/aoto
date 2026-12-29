@@ -914,7 +914,8 @@ fn a_sound_is_only_called_unused_when_every_preset_could_be_read() {
     let newer = std::fs::read_to_string(&two).expect("read");
     let version = |own: u64| format!("\"version\":{own}");
     let now = aoto_file::presets::CURRENT_VERSION;
-    let newer = newer.replace(&version(now), &version(now + 1));
+    // 音源 1 つのプリセットは、版 2 で書く。
+    let newer = newer.replace(&version(2), &version(now + 1));
     assert!(newer.contains(&version(now + 1)));
     std::fs::write(&two, newer).expect("write");
     let deleted = shelf.delete_with(&Disk, "one").expect("delete");

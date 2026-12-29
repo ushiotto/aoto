@@ -8,7 +8,9 @@ export type NewsPlace = string;
 
 /** プリセットの欄 (当てる先) か、ライブラリのフォルダの面。 */
 export const newsPlace = (document: DocumentId, aim: PresetAim | "folder"): NewsPlace =>
-  aim === "folder" ? `${document} folder` : `${document} ${aim.host} ${aim.device ?? "chain"}`;
+  aim === "folder"
+    ? `${document} folder`
+    : `${document} ${aim.host} ${aim.into === undefined ? (aim.device ?? "chain") : `into ${aim.into.chain}`}`;
 
 /** 操作 1 つの結果。`bad` なら、通らなかった理由。`texts` の 1 つめがしたことで、続くのは、知っておくこと。 */
 export interface PresetResult {
