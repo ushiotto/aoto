@@ -9,6 +9,8 @@
 
 #![cfg(test)]
 
+mod wire;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +36,8 @@ use aoto_ipc::{
     SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState,
     TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
+
+use wire::WIRE_ROOTS;
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
 
@@ -1237,39 +1241,6 @@ fn samples() -> Vec<String> {
 fn bindings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
 }
-
-/// 指紋の根。ソケットを渡る JSON のうち、TypeScript の型があるもの: 依頼と、応答に入る表示、
-/// 応答に添える再生位置 (`Answer::playhead`)、
-/// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
-/// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 26] = [
-    "SliceReport",
-    "BounceReport",
-    "ExportReport",
-    "Request",
-    "ProjectView",
-    "Playhead",
-    "Recoverable",
-    "Protection",
-    "RecoveredWork",
-    "AudioReport",
-    "AudioRefusalReason",
-    "AssetState",
-    "SampleState",
-    "SampleOutline",
-    "LineDetail",
-    "LeftBehind",
-    "AssetReport",
-    "Imported",
-    "ResultOf",
-    "Job",
-    "Recording",
-    "TakeResult",
-    "TakeList",
-    "PresetReport",
-    "Aftermath",
-    "SoundReport",
-];
 
 /// ソケットを渡る型の名前。[`WIRE_ROOTS`] と、そこから `import` をたどって届く型すべて (名前の順)。
 fn wire_bindings() -> BTreeSet<String> {
