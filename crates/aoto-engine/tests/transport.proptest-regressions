@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 67bf2995430648867e0fe7e9bdff128fb92bb95f719c794198cd277c57c3659e # shrinks to rounds = [(None, [Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 6240), (Some(-1), [Some(TransportStop), Some(TransportStop), Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 2)]
+cc e8d0a987a4c552bd7d8b51a0cf95a8369e650a155a46b0d8e33b8c15ad7cd8ec # shrinks to: launch, silence, then volume -1 dB, seek, ClipClear of an empty clip and its Undo (which took back the volume)
