@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use aoto_core::{
     line_to, Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings,
-    Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master,
+    Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master, Pad,
     Placement, Project, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend,
     TransportSettings,
 };
@@ -120,6 +120,9 @@ pub struct TrackSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
     pub racks: Vec<Rack>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pad>>", optional))]
+    pub pads: Vec<Pad>,
     pub strip: Strip,
     pub clips: Vec<Option<ClipSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -339,6 +342,7 @@ impl TrackSummary {
             sends,
             devices,
             racks,
+            pads,
             strip,
             clips,
             lfos,
@@ -353,6 +357,7 @@ impl TrackSummary {
             sends: sends.clone(),
             devices: devices.clone(),
             racks: racks.clone(),
+            pads: pads.clone(),
             strip: *strip,
             clips: clips
                 .iter()

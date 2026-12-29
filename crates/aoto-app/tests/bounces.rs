@@ -943,6 +943,36 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     assert_eq!(folder.sounds(), 1, "取り込みと同じ: ファイルは残る");
 }
 
+/// パッドは、もとのトラックのもの: 新しいトラックには移さない。ドラムはまだ鳴らないので (#47)、無音だと言って断る。
+#[test]
+fn the_pads_stay_with_the_track_that_was_bounced() {
+    let mut session = band();
+    let pad = Command::PadAdd {
+        track: SOURCE.into(),
+        note: 36,
+        asset: None,
+        low: None,
+        high: None,
+        name: None,
+    };
+    run(&mut session, [pad]);
+    for what in [BounceWhat::Song, turns(1, false)] {
+        let error = refused(session.clone(), order(what));
+        assert!(
+            matches!(error, Error::Bounce(BounceError::Silent)),
+            "{error}"
+        );
+    }
+    let saw = Command::tune(SOURCE, ParamId::Instrument, Instrument::Saw);
+    run(&mut session, [saw]);
+    let folder = Folder::new();
+    let mut app = folder.app(session);
+    let (view, _) = bounce(&mut app, order(BounceWhat::Song));
+    let tracks = &view.project.tracks;
+    let own = tracks.last().expect("the new track");
+    assert_eq!((tracks[SOURCE - 1].pads.len(), own.pads.len()), (1, 0));
+}
+
 #[test]
 fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
     let song = BounceWhat::Song;

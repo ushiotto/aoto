@@ -13,6 +13,7 @@ use crate::envelope::DroppedEnvelope;
 use crate::history::Change;
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mapping::DroppedMapping;
+use crate::pads::PadCount;
 use crate::project::Project;
 
 /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと。次の編集 (Undo を含む) で、すべて空になる。空の項目は、JSON に出ない。
@@ -36,6 +37,14 @@ pub struct Aftermath {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<StayedTargets>>", optional))]
     pub stayed_targets: Vec<StayedTargets>,
+    /// 別の音源を選んでいて見えなかったのに、消えたドラムのパッドの数。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PadCount>>", optional))]
+    pub dropped_pads: Vec<PadCount>,
+    /// パッドを足して音源をドラムにしたら、前に作ったパッドも戻ったトラックの、いまの数 (足した 1 枚も入れて)。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PadCount>>", optional))]
+    pub returned_pads: Vec<PadCount>,
 }
 
 impl Aftermath {
@@ -46,6 +55,8 @@ impl Aftermath {
         self.dropped_macro_targets.extend(macros::dropped(planned));
         self.dropped_mappings
             .extend(project.mappings_lost_by(command, planned));
+        self.dropped_pads.extend(project.hidden_pads_lost(command));
+        self.returned_pads.extend(project.pads_returning(command));
     }
 
     /// `command` を当てた。`project` は、当てたあとの姿。

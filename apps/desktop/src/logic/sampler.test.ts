@@ -5,6 +5,7 @@ import {
   assetOf,
   chooseSample,
   clearSample,
+  drumsNote,
   formatText,
   isPlace,
   samplerIn,
@@ -22,6 +23,12 @@ test("only an instrument that plays samples is a sampler", () => {
   expect(samplerIn(samplerDevice(40))?.sample).toBe(40);
   expect(samplerIn(samplerDevice(40, { instrument: "saw" }))).toBeNull();
   expect(track().devices.map((device) => samplerIn(device))).toEqual([null, null, null, null, null]);
+});
+
+test("only drums say that they make no sound yet, and how many pads wait", () => {
+  expect(drumsNote(samplerDevice(40, { instrument: "drums" }))).toBe("ドラムは、まだ鳴りません (パッド 0 枚)");
+  expect(drumsNote(samplerDevice(40))).toBeNull();
+  expect(track().devices.map((device) => drumsNote(device))).toEqual([null, null, null, null, null]);
 });
 
 test("the sound of a track is its sampler, the file it chose and what is in it", () => {

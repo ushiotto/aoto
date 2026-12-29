@@ -1,7 +1,7 @@
-//! 版 33 → 版 34: マスターも、曲の時間に沿った線 (`lines`) を持てるようになった。
+//! 版 33 → 版 34: 音源に、ドラム (`drums`) と、そのパッドの表 (トラックの `pads`) が増えた。
 //!
-//! 線のないマスターは、項目ごと書かないので、版 33 のファイルは、そのまま版 34 のファイルでもある。版 33 と書いてあるのに、いまの状態・
-//! Undo・Redo のどこかに、マスターの線があるファイルは断る: その版の aoto も断る。
+//! パッドのないトラックは、項目ごと書かないので、版 33 のファイルは、そのまま版 34 のファイルでもある。版 33 と書いてあるのに、いまの状態・
+//! Undo・Redo のどこかに、パッドかドラムの音源があるファイルは断る: その版の aoto も断る。
 
 use serde_json::Value;
 
@@ -13,10 +13,36 @@ pub const STEP: Step = Step {
     run: |_| {},
 };
 
+fn refuse_drums(own: Option<&Value>, at: &str) -> Result<(), Refusal> {
+    if own.and_then(Value::as_str) == Some("drums") {
+        return Err(Refusal::Shape(format!(
+            "{at} is the instrument drums, which that version does not have"
+        )));
+    }
+    Ok(())
+}
+
+/// `holder` はトラックか、デバイス。
+fn refuse(holder: Option<&Value>, at: &str) -> Result<(), Refusal> {
+    let Some(holder) = holder else {
+        return Ok(());
+    };
+    if holder.get("pads").is_some() {
+        return Err(Refusal::UnknownField(format!("{at}/pads")));
+    }
+    refuse_drums(holder.get("instrument"), &format!("{at}/instrument"))?;
+    let devices = holder.get("devices").and_then(Value::as_array);
+    for (index, device) in devices.into_iter().flatten().enumerate() {
+        let at = format!("{at}/devices/{index}/instrument");
+        refuse_drums(device.get("instrument"), &at)?;
+    }
+    Ok(())
+}
+
 fn check(session: &Value) -> Result<(), Refusal> {
-    let at = "/project/master/lines";
-    if session.pointer(at).is_some() {
-        return Err(Refusal::UnknownField(at.to_owned()));
+    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
+    for (index, track) in tracks.into_iter().flatten().enumerate() {
+        refuse(Some(track), &format!("/project/tracks/{index}"))?;
     }
     for side in ["undo", "redo"] {
         let entries = session
@@ -25,12 +51,23 @@ fn check(session: &Value) -> Result<(), Refusal> {
         for (entry_index, entry) in entries.into_iter().flatten().enumerate() {
             let changes = entry.get("changes").and_then(Value::as_array);
             for (index, change) in changes.into_iter().flatten().enumerate() {
-                let text = |key: &str| change.get(key).and_then(Value::as_str);
-                if text("type") == Some("song_line") && text("track_id") == Some("master") {
-                    return Err(Refusal::Shape(format!(
-                        "/history/{side}/{entry_index}/changes/{index} edits an envelope of the master along the song, which that version does not have"
-                    )));
+                let at = format!("/history/{side}/{entry_index}/changes/{index}");
+                match change.get("type").and_then(Value::as_str) {
+                    Some("pad" | "pad_param") => {
+                        return Err(Refusal::Shape(format!(
+                            "{at} edits a pad, which that version does not have"
+                        )));
+                    }
+                    // 音源の選び直しだけ: 名前の書き換えも `before` と `after` を持ち、そこに drums と書いてあってよい。
+                    Some("param") => {
+                        for end in ["before", "after"] {
+                            refuse_drums(change.get(end), &format!("{at}/{end}"))?;
+                        }
+                    }
+                    _ => {}
                 }
+                // 足した・消したトラックとデバイスは、`value` に丸ごとある。
+                refuse(change.get("value"), &format!("{at}/value"))?;
             }
         }
     }

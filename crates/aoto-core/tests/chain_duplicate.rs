@@ -161,7 +161,7 @@ impl Start {
                 },
                 4 => Command::DeviceSetParam {
                     track: Host::Track(track),
-                    device,
+                    device: device.into(),
                     param,
                     value: ParamValue::Number(-4.5),
                 },

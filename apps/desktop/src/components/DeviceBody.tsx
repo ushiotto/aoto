@@ -2,7 +2,7 @@ import type { AssetActions } from "../hooks/useAssets";
 import { useTurnOf, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { isEq, type ChainHost } from "../logic/devices";
-import { samplerIn } from "../logic/sampler";
+import { drumsNote, samplerIn } from "../logic/sampler";
 import type { AudioStatus, Device, View } from "../types";
 import { EqGraph } from "./EqGraph";
 import { KeyRow } from "./KeyRow";
@@ -26,6 +26,7 @@ export function DeviceBody({ view, host, device, prefix, audio, assets, run, gra
   const turning = useTurnOf(view.project, device.id, grasp);
   const sampler = samplerIn(device);
   const track = view.project.tracks.find(({ id }) => id === host.id);
+  const drums = drumsNote(device, track?.pads);
   return (
     <div className="device-body">
       {isEq(device) && <EqGraph device={device} turning={turning} audio={audio} prefix={prefix} run={run} />}
@@ -43,6 +44,7 @@ export function DeviceBody({ view, host, device, prefix, audio, assets, run, gra
           run={run}
         />
       )}
+      {drums !== null && <p className="wave-note">{drums}</p>}
       <ParamRows host={host} device={device} turning={turning} prefix={prefix} run={run} />
     </div>
   );

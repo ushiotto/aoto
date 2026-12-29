@@ -39,6 +39,7 @@ export function argument(value: unknown): string {
   if (typeof value === "object" && value !== null) {
     if ("type" in value) return "clip" in value ? argument(value.clip) : String(value.type);
     if ("macro" in value && "rack" in value) return `${argument(value.rack)}.${argument(value.macro)}`;
+    if ("pad" in value) return `pad:${argument(value.pad)}`;
     if ("id" in value) return `id:${String(value.id)}`;
     if ("clip" in value) return `clip:${String(value.clip)}`;
     if ("bar" in value && "beat" in value && "tick" in value) {

@@ -1698,7 +1698,7 @@ pub fn tracks_with_one_lfo(tracks: usize, cutoff: bool) -> Result<Session, Build
         let device = Ref::Id { id: filter.id };
         commands.push(Command::DeviceSetParam {
             track: (index + 1).into(),
-            device,
+            device: device.into(),
             param: ParamId::Filter,
             value: Filter::Lowpass.into(),
         });

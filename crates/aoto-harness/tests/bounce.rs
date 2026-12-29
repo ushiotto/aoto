@@ -5,8 +5,9 @@
 use std::convert::Infallible;
 
 use aoto_core::{
-    Command, DeviceKind, EnvelopePoint, EnvelopeTarget, Instrument, LaunchQuantize, LfoRate,
-    LfoShape, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session, TrackId,
+    Command, DeviceKind, DeviceRef, EnvelopePoint, EnvelopeTarget, Instrument, LaunchQuantize,
+    LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
+    TrackId,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece};
 use aoto_harness::{projects, sounds};
@@ -219,7 +220,7 @@ fn band(key: Key) -> Session {
         );
     }
     let position = session.project().tracks[SOURCE - 1].devices.len() + 1;
-    let device = position.into();
+    let device: DeviceRef = position.into();
     run(
         &mut session,
         [
@@ -231,7 +232,7 @@ fn band(key: Key) -> Session {
             },
             Command::DeviceSetParam {
                 track: SOURCE.into(),
-                device,
+                device: device.into(),
                 param: ParamId::CompThresholdDb,
                 value: ParamValue::Number(-50.0),
             },

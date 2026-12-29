@@ -7,8 +7,8 @@ use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, LineHomeRef, MacroRef,
-    MappingRef, NoteRef, PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId,
-    TrackRef,
+    MappingRef, NoteRef, PadRef, ParamHome, PlacementRef, RackChainRef, RackRef, Revision,
+    SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -16,6 +16,7 @@ use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::notes::{NewNote, NotesRef, QuantizeGrid};
 use crate::overrides::{macro_share, ResumeScope};
+use crate::pads::PadError;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::placements::PlacementsRef;
 use crate::project::Location;
@@ -221,10 +222,11 @@ commands! {
             #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
             bypassed: bool,
         },
-        /// デバイスのパラメータを設定する。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
+        /// デバイスかドラムのパッドの、パラメータを設定する。device は、チェーンの中の番号 (1 始まり) か id:<n>。パッドなら `pad:3` か `pad:id:41`
+        /// (`smp_*` と `pad_*` のパラメータがある。パッドの一覧は show の tracks の pads)。パラメータの一覧と範囲は、このコマンドの --help と `aoto show` の parameters
         DeviceSetParam {
             track: HostRef,
-            device: DeviceRef,
+            device: ParamHome,
             param: ParamId,
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
             value: ParamValue,
@@ -281,6 +283,66 @@ commands! {
         TrackSetSample { track: TrackRef, asset: AssetRef },
         /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
         TrackClearSample { track: TrackRef },
+    }
+    Pads {
+        /// ドラムのパッドを足して、トラックの音源をドラムにする (まだ音は出ない)。note を弾くと asset の音を鳴らす (アセットの足し方は asset-import。省くと、音のないパッド)。
+        /// 前に作ったパッドが残っていれば、一緒に戻る。1 トラックに 64 枚まで
+        PadAdd {
+            track: TrackRef,
+            /// 鳴らすノート番号 (0 から 127)
+            note: u8,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            asset: Option<AssetRef>,
+            /// 鳴る強さの下の端 (1 から 127)。省くと 1
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long))]
+            low: Option<u8>,
+            /// 鳴る強さの上の端 (1 から 127)。省くと 127。同じノートに、強さの重ならないパッドを、いくつでも並べられる
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long))]
+            high: Option<u8>,
+            /// 名前。省くと、音の名前 (音もなければ空)
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long))]
+            name: Option<String>,
+        },
+        /// ドラムのパッドを消す。音声ファイルは残る。pad は番号 (1 始まり。ノートの順、同じノートなら弱いほうから) か id:<n>。一覧は show の tracks の pads
+        PadRemove { track: TrackRef, pad: PadRef },
+        /// トラックのパッドを、すべて消す。音声ファイルは残る
+        PadsClear { track: TrackRef },
+        /// ドラムのパッドの名前を変える
+        PadRename {
+            track: TrackRef,
+            pad: PadRef,
+            name: String,
+        },
+        /// ドラムのパッドを鳴らすノートと、強さの範囲を変える。音の高さは変わらない。番号は変わることがある (ID は変わらない)
+        PadSetKeys {
+            track: TrackRef,
+            pad: PadRef,
+            /// 鳴らすノート番号 (0 から 127)
+            note: u8,
+            /// 鳴る強さの下の端 (1 から 127)。省くと、いまのまま
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long))]
+            low: Option<u8>,
+            /// 鳴る強さの上の端 (1 から 127)。省くと、いまのまま
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "ts", ts(optional))]
+            #[cfg_attr(feature = "cli", arg(long))]
+            high: Option<u8>,
+        },
+        /// ドラムのパッドの音を asset にする (まだ音は出ない)。省くと、音を外す
+        PadSetSample {
+            track: TrackRef,
+            pad: PadRef,
+            asset: Option<AssetRef>,
+        },
     }
     ClipContents {
         /// シーンを末尾に追加する
@@ -1094,7 +1156,7 @@ impl Command {
         let home = chain.zip(1..).find(|(kind, _)| **kind == param.device());
         Self::DeviceSetParam {
             track: track.into(),
-            device: Ref::Position(home.map_or(0, |(_, position)| position)),
+            device: home.map_or(0, |(_, position)| position).into(),
             param,
             value: value.into(),
         }
@@ -1127,6 +1189,12 @@ impl Command {
             | Self::DeviceSetParam { .. }
             | Self::DeviceSetKey { .. }
             | Self::TrackSetSample { .. }
+            | Self::PadAdd { .. }
+            | Self::PadRemove { .. }
+            | Self::PadsClear { .. }
+            | Self::PadRename { .. }
+            | Self::PadSetKeys { .. }
+            | Self::PadSetSample { .. }
             | Self::TrackClearSample { .. }
             | Self::TrackSetMix { .. }
             | Self::TrackSetMute { .. }
@@ -1358,6 +1426,11 @@ pub enum CommandError {
     EmptySlot { track: TrackRef, scene: ClipRef },
     #[error("{} has no device {device}", .track.named())]
     NoSuchDevice { track: HostRef, device: DeviceRef },
+    #[error("track {track} has no pad {pad}")]
+    NoSuchPad { track: TrackRef, pad: PadRef },
+    /// ドラムのパッドの決まりに反する。何も変えていない。
+    #[error("{0}")]
+    Pad(#[from] PadError),
     #[error("asset {0} does not exist")]
     NoSuchAsset(AssetRef),
     #[error("MIDI mapping {0} does not exist")]

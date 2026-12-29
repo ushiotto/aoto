@@ -28,6 +28,7 @@ mod mixer;
 mod note_devices;
 mod notes;
 mod overrides;
+mod pads;
 mod parameters;
 mod placements;
 mod points;
@@ -59,9 +60,9 @@ pub use chain_copy::StayedTargets;
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings, CompressorSettings,
-    DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, LimiterSettings, ReverbSettings,
-    SamplerSettings, ScaleSettings, LEGACY_CHAIN, MAX_CHORD_NOTES, MAX_DEVICES_PER_TRACK,
-    MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
+    DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, LimiterSettings, PadSettings,
+    ReverbSettings, SamplerSettings, ScaleSettings, LEGACY_CHAIN, MAX_CHORD_NOTES,
+    MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
@@ -78,8 +79,8 @@ pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
     InvalidSelector, LfoId, LfoRef, LineHome, LineHomeRef, MacroId, MacroRef, MappingId,
-    MappingRef, NoteId, NoteRef, PlacementRef, RackChainId, RackChainRef, RackId, RackRef, Ref,
-    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
+    MappingRef, NoteId, NoteRef, PadId, PadRef, ParamHome, PlacementRef, RackChainId, RackChainRef,
+    RackId, RackRef, Ref, Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
@@ -101,10 +102,11 @@ pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, 
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
+pub use pads::{check_pads, Pad, PadCount, PadError, MAX_PADS_PER_TRACK, MAX_PAD_NAME_BYTES};
 pub use parameters::{
-    Automation, Catalog, InvalidParamValue, ParamDescriptor, ParamError, ParamId, ParamValue,
-    Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES, MAX_DELAY_MS,
-    MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
+    Automation, Catalog, InvalidParamValue, PadUse, ParamDescriptor, ParamError, ParamId,
+    ParamValue, Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES,
+    MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
 };
 pub use placements::PlacementsRef;
 pub use project::{

@@ -57,7 +57,7 @@ fn set(own: &Macro, value: f32) -> Command {
 fn turn(target: &MacroTarget, value: f32) -> Command {
     Command::DeviceSetParam {
         track: 1.into(),
-        device: Ref::Id { id: target.device },
+        device: target.device.into(),
         param: target.param,
         value: ParamValue::Number(target.at(value)),
     }
