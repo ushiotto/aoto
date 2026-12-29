@@ -106,7 +106,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 フック (`git config core.hooksPath .githooks` で有効になる):
 
 - `pre-commit` — 整形だけ (Rust は全体、フロントエンドはコミットするファイルだけ。1 秒ほど)。
-- `pre-push` — `main` への直接 push を止める。それ以外のブランチでは `scripts/check.sh fmt clippy`。
+- `pre-push` — `main` への直接 push を止める。それ以外のブランチでは `scripts/check.sh fmt clippy desktop-types`。
+  `desktop-types` は、Rust を変えたブランチでだけ、アプリ本体がテストまで型の検査を通るかを見る (2 回めからは 3 秒ほど、はじめは 1 分半ほど)。
 
 ## 決まりごとと、それを守らせているもの
 

@@ -20,6 +20,8 @@
 #   frontend  フロントエンドの検査 (apps/desktop)
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
+#   desktop-types  アプリ本体が、テストまで型の検査を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
+#             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy test types
@@ -201,6 +203,18 @@ run() {
       cargo test -p aoto-harness --test migrated_audio --locked || status=$?
       [ "$status" = 0 ] || exit "$status"
       ;;
+    desktop-types)
+      # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
+      [ "$(uname)" = "Darwin" ] || return 0
+      if git diff --quiet origin/main...HEAD -- crates apps/desktop/src-tauri 2>/dev/null; then
+        echo "desktop-types: Rust を変えていないので、省きます。"
+        return 0
+      fi
+      step "desktop-types"
+      # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない。
+      mkdir -p apps/desktop/dist
+      cargo check -p aoto-desktop --tests --locked
+      ;;
     bench)
       step "bench"
       ./scripts/bench.sh --smoke
@@ -212,7 +226,7 @@ run() {
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend visual desktop bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend visual desktop desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac
