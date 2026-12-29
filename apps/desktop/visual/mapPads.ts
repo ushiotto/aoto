@@ -100,6 +100,7 @@ export const padSurveys = (state: Script): Survey[] =>
     controlSurvey("pads", openPads(state), KIT, 1),
     controlSurvey("pads-empty", openPads(state, "C#1 空"), "[data-operation=pad_add]", 1),
     controlSurvey("pads-picker", openPicker(state), `.sample-picker :is(${CONTROLS})`, 1),
+    controlSurvey("pads-found", (page) => openFound(page, state), ".found-pads .pad-grid", 1),
     importSurvey(state),
     keySurvey(state),
   ].map((survey) => named(survey));

@@ -394,6 +394,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › PadKit › PadFace › SamplerFace › SamplePicker › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › PadKit › PadFace › SamplerFace › SamplePicker › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › PadKit › PadFace › SamplerFace › SamplePicker › SoundPicker | button | `外す` | クリック | `pad_set_sample` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundPads › Kit › PadGrid | listbox | `<track> のパッド` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundPads › Kit › PadGrid | button | `<track> › <pad>` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行を、ドラムのパッドのマスへドラッグ | `sound_outline` `asset_import` |
 | (ウィンドウ全体) | (キー) | `→` | パッドのマス目で押す | — (画面の中だけ) |
