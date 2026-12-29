@@ -72,6 +72,7 @@ export type { ExportClip } from "./ExportClip";
 export type { ExportFormat } from "./ExportFormat";
 export type { ExportOrder } from "./ExportOrder";
 export type { ExportReport } from "./ExportReport";
+export type { ExportTail } from "./ExportTail";
 export type { ExportWhat } from "./ExportWhat";
 export type { ExternalChange } from "./ExternalChange";
 export type { FailureKind } from "./FailureKind";

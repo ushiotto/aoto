@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{ClipRef, SceneRef, TrackRef};
+use aoto_core::{ClipRef, SceneRef, SongPosition, TrackRef};
 use serde::{Deserialize, Serialize};
 
 use crate::SampleState;
@@ -15,6 +15,10 @@ pub struct ExportOrder {
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub out: PathBuf,
     pub what: ExportWhat,
+    /// 終わりのあとに足すもの。省くと、終わりちょうどで切る。
+    #[serde(default, skip_serializing_if = "ExportTail::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<ExportTail>", optional))]
+    pub tail: ExportTail,
     /// メトロノームを入れるか。
     #[serde(default)]
     pub click: bool,
@@ -43,11 +47,54 @@ pub enum ExportWhat {
         clips: Vec<ExportClip>,
         bars: f64,
     },
-    /// 曲を、頭から最後の配置の終わりまでと、そのあと `tail` 秒。
+    /// 曲の、`from` から `to` の手前まで。省くと、曲の頭から、最後の配置の終わりまで。頭から鳴らして切り出すので、
+    /// 全部を書き出して切ったものと同じ音になる。
     Song {
-        #[serde(default)]
-        tail: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        from: Option<SongPosition>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        to: Option<SongPosition>,
     },
+}
+
+impl ExportWhat {
+    /// 曲の全部。
+    pub const SONG: Self = Self::Song {
+        from: None,
+        to: None,
+    };
+}
+
+/// 終わりのあとに足すもの。何か足すなら、終わりですべてのトラックを止める (`track-stop-now` と同じ): そのあとに始まるものは、入らない。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum ExportTail {
+    /// ちょうどこの長さ (秒)。
+    Seconds { seconds: f64 },
+    /// 余韻が鳴り終わるまで。鳴りやまなければ、`limit` 秒で切る。
+    Silent { limit: f64 },
+}
+
+impl ExportTail {
+    /// 何も足さない。
+    pub const NONE: Self = Self::Seconds { seconds: 0.0 };
+    /// 鳴り終わるのを待つ長さの、ふつうの上限 (秒)。トラック 1 つの余韻は、長くても 30 秒あまりで消える。
+    pub const LIMIT_SECONDS: f64 = 60.0;
+
+    /// 何も足さないか。
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::NONE
+    }
+}
+
+impl Default for ExportTail {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 /// 起動するクリップ。
@@ -81,7 +128,7 @@ pub struct ExportReport {
     pub rms_db: Option<f64>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub samples_over_0db: u64,
-    /// 曲が音の途中で切れているとき: 終わりのピーク (dBFS)。
+    /// 曲か、余韻を付けた書き出しが、音の途中で切れているとき: 終わりのピーク (dBFS)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cut_off_db: Option<f64>,

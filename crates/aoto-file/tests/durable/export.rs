@@ -261,7 +261,7 @@ proptest! {
         }
         let progress = Arc::new(Progress::default());
         let export = Export::begin(Disk, &path, None, 80).expect("begin");
-        let mut export = export.watched_by(Arc::clone(&progress), 80);
+        let mut export = export.watched_by(Arc::clone(&progress), 80, 0);
         for at in 0..8 {
             prop_assert_eq!(progress.bytes(), (at * 10, Some(80)));
             if at == stop as u64 {

@@ -7,8 +7,22 @@ const words = (order: Partial<ExportOrder> & Pick<ExportOrder, "what">) =>
   exportWords({ ...SOUND, ...order }).join(" ");
 
 describe("exportWords", () => {
-  it("writes the song with its tail", () => {
-    expect(words({ what: { type: "song", tail: 2.5 } })).toBe("--song --tail=2.5 --sample-rate=48000 --format=f32");
+  it("writes the range of the song only where it is given", () => {
+    const sound = "--sample-rate=48000 --format=f32";
+    expect(words({ what: { type: "song" } })).toBe(`--song ${sound}`);
+    expect(words({ what: { type: "song", from: 2.5, to: { bar: 3, beat: 1, tick: 0 } } })).toBe(
+      `--song --from=2.5 --to=3:1:0 ${sound}`,
+    );
+  });
+
+  it("writes the tail of anything, and its limit when it waits for silence", () => {
+    const what = { type: "playing", bars: 1 } as const;
+    const sound = "--sample-rate=48000 --format=f32";
+    expect(words({ what, tail: { type: "seconds", seconds: 2.5 } })).toBe(`--bars=1 --tail=2.5 ${sound}`);
+    expect(words({ what, tail: { type: "seconds", seconds: 0 } })).toBe(`--bars=1 ${sound}`);
+    expect(words({ what, tail: { type: "silent", limit: 60 } })).toBe(
+      `--bars=1 --tail=silent --tail-limit=60 ${sound}`,
+    );
   });
 
   it("writes the scene before the clips, in their order", () => {
