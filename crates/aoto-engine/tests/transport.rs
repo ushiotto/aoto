@@ -1623,10 +1623,10 @@ fn a_level_moved_and_taken_back_in_silence_glides_once() {
         assert_eq!(each != last, differs, "{quiet}");
         let glide = 2 * 240;
         assert_eq!(each[glide..], last[glide..]);
-        let least = 10.0_f32.powf(-1.0 / 20.0);
+        let one_db_less = 10.0_f32.powf(-1.0 / 20.0);
         for (each, last) in each.iter().zip(&last) {
             let (each, last) = (each.abs(), last.abs());
-            assert!(each <= last + 1e-6 && each >= last * least - 1e-6);
+            assert!(each <= last + 1e-6 && each >= last * one_db_less - 1e-6);
         }
     }
 }
