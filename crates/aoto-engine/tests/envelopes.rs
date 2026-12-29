@@ -10,10 +10,10 @@
 
 use aoto_core::{
     Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, LaunchQuantize, LfoShape,
-    MixParam, ParamId, ParamValue, PointShape, Range, Session, SongPosition,
+    LineHome, MixParam, ParamId, ParamValue, PointShape, Range, Session, SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
-use aoto_engine::{render_offline, Engine};
+use aoto_engine::{render_blocks, Engine, Export, Play};
 use proptest::prelude::*;
 
 const SR: u32 = 48_000;
@@ -228,6 +228,52 @@ fn swaying_band() -> Session {
     s
 }
 
+/// `s` を曲に並べ、曲の時間の線を、トラックとリターンとグループに足して、曲を鳴らすもの。線の一部は、配置の線と同じ先を動かす。
+fn on_the_song(mut s: Session) -> Session {
+    let add = |track: usize, scene: usize, start: f64, length: f64| Command::ArrangeAdd {
+        track: track.into(),
+        scene: scene.into(),
+        start: at(start),
+        length: Some(length),
+    };
+    run(
+        &mut s,
+        &[
+            add(1, 1, 0.0, 0.3),
+            add(1, 2, 0.45, 0.3),
+            add(2, 1, 0.1, 0.6),
+            along(1, "track_mix/volume_db", "0:-20 0.4:0 0.6:-30:hold 0.8:-3"),
+            along(1, "device_param/4/cutoff_hz", "0:9000 0.35:400 0.7:5000"),
+            along(1, "send_level/3", "0.2:-30 0.5:0"),
+            along(1, "device_param/3/crush_bits", "0:9:hold 0.31:4:hold"),
+            along(2, "track_mix/pan", "0:-1 0.5:1"),
+            along(3, "track_mix/volume_db", "0:-12 0.5:0"),
+            along(3, "device_param/1/delay_feedback", "0:0.1 0.6:0.7"),
+            along(4, "track_mix/pan", "0:1:hold 0.33:-1:hold"),
+            back(),
+        ],
+    );
+    s
+}
+
+/// 曲の時間の線。
+fn along(track: usize, to: &str, at: &str) -> Command {
+    Command::EnvelopeSet {
+        track: track.into(),
+        scene: LineHome::Song,
+        target: to.parse().unwrap(),
+        points: points(at),
+    }
+}
+
+/// すべてのトラックを、すぐに曲へ戻す。
+const fn back() -> Command {
+    Command::ArrangeReturn {
+        track: None,
+        now: true,
+    }
+}
+
 fn plan_at(session: &Session, rate: u32) -> RenderPlan {
     let (project, runtime) = (session.project(), session.runtime());
     RenderPlan::new(Generation::FIRST, project, runtime, rate)
@@ -242,8 +288,12 @@ fn bits(samples: &[f32]) -> Vec<u32> {
 }
 
 fn play(session: &Session, frames: usize) -> Vec<f32> {
+    play_with(Play::Launched, session, frames)
+}
+
+fn play_with(play: Play, session: &Session, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0; frames * 2];
-    Engine::new(SR).render(&plan(session), &mut out);
+    Engine::playing(SR, play).render(&plan(session), &mut out);
     out
 }
 
@@ -258,6 +308,14 @@ fn deed() -> impl Strategy<Value = Command> {
     prop_oneof![
         3 => (track.clone(), 1usize..3).prop_map(|(track, scene)| launch(track, scene)),
         1 => track.clone().prop_map(|track| Command::TrackStop { track: track.into() }),
+        2 => Just(back()),
+        1 => prop_oneof![Just(Command::TransportStop), Just(Command::TransportStart)],
+        2 => (1usize..5, 0.0f64..1.0, -20.0f32..6.0).prop_map(|(track, beat, value)| Command::EnvelopeSetPoint {
+            track: track.into(),
+            scene: LineHome::Song,
+            target: "track_mix/volume_db".parse().unwrap(),
+            point: EnvelopePoint { beat, value: ParamValue::Number(value), shape: PointShape::Linear },
+        }),
         1 => (0u32..16).prop_map(|own| Command::TransportSeek { position: at(f64::from(own) / 8.0) }),
         1 => prop_oneof![Just(90.0), Just(251.3)].prop_map(|bpm| Command::TempoSet { bpm }),
         2 => (device.clone(), 2usize..7).prop_map(|(device, to)| Command::DeviceMove {
@@ -349,19 +407,21 @@ fn deed() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 40, max_shrink_iters: 200, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 60, max_shrink_iters: 200, ..ProptestConfig::default() })]
 
     /// 鳴っているあいだに何をしても、ブロックの切り方と、中身が同じ計画への取り替えでは、1 ビットも変わらない。
     #[test]
     fn the_output_does_not_depend_on_blocks_or_on_equal_plans(
         sways: bool,
+        sings: bool,
         deeds in prop::collection::vec((0usize..12_000, deed()), 0..10),
         cuts in prop::collection::vec(1usize..700, 1..30),
     ) {
         const FRAMES: usize = 14_000;
         let mut deeds = deeds;
         deeds.sort_by_key(|(at, _)| *at);
-        let mut session = if sways { swaying_band() } else { band() };
+        let session = if sways { swaying_band() } else { band() };
+        let mut session = if sings { on_the_song(session) } else { session };
         let mut script = vec![(0, session.clone())];
         for (at, deed) in &deeds {
             // 並びが変わって当たらなくなったものは、飛ばす。
@@ -369,8 +429,9 @@ proptest! {
                 script.push((*at, session.clone()));
             }
         }
-        let play = |cuts: &[usize], swaps: bool| {
-            let mut engine = Engine::new(SR);
+        let play = if sings { Play::Song } else { Play::Launched };
+        let render = |cuts: &[usize], swaps: bool| {
+            let mut engine = Engine::playing(SR, play);
             let mut out = vec![0.0; FRAMES * 2];
             let mut cuts = cuts.iter().cycle();
             let ends = script.iter().skip(1).map(|own| own.0).chain([FRAMES]);
@@ -389,11 +450,11 @@ proptest! {
             }
             out
         };
-        let whole = play(&[FRAMES], false);
+        let whole = render(&[FRAMES], false);
         prop_assert!(whole.iter().all(|x| x.is_finite()));
-        prop_assert!(bits(&whole) == bits(&play(&cuts, false)), "blocks");
-        prop_assert!(bits(&whole) == bits(&play(&cuts, true)), "equal plans");
-        prop_assert!(bits(&whole) == bits(&play(&[1], false)), "one frame at a time");
+        prop_assert!(bits(&whole) == bits(&render(&cuts, false)), "blocks");
+        prop_assert!(bits(&whole) == bits(&render(&cuts, true)), "equal plans");
+        prop_assert!(bits(&whole) == bits(&render(&[1], false)), "one frame at a time");
     }
 
     /// 遅れるだけのデバイス (バイパスしたサチュレーター) をどこに足しても、出力は、全体の遅れのぶん後ろへずれるだけ:
@@ -680,11 +741,25 @@ fn a_planner_draws_the_lines_again_when_the_tempo_or_the_length_changes() {
 
 #[test]
 fn an_export_is_what_is_heard() {
-    let session = band();
-    let export = render_offline(session.project(), session.runtime(), SR, 30_000);
+    exports_what_is_heard(Play::Launched, &band());
+    exports_what_is_heard(Play::Song, &on_the_song(band()));
+}
+
+fn exports_what_is_heard(play: Play, session: &Session) {
+    let (project, runtime) = (session.project(), session.runtime());
+    let mut export = Vec::new();
+    let how = Export {
+        play,
+        ..Export::PLAIN
+    };
+    render_blocks(project, runtime, SR, 30_000, how, |block| {
+        export.extend_from_slice(block);
+        Ok::<_, std::convert::Infallible>(())
+    })
+    .unwrap();
     // 書き出しは、全体の遅れ (リミッター) のぶんの無音を、頭から取る。
-    let late = plan(&session).latency_frames() as usize;
-    let heard = play(&session, 30_000 + late);
+    let late = plan(session).latency_frames() as usize;
+    let heard = play_with(play, session, 30_000 + late);
     assert_eq!(bits(&export), bits(&heard[late * 2..]));
 }
 
@@ -826,4 +901,49 @@ fn swing(rate: u32, param: ParamId, ends: &[ParamValue], shape: PointShape) -> f
     Engine::new(rate).render(&plan_at(&s, rate), &mut out);
     assert!(out.iter().all(|x| x.is_finite()), "{param:?} {shape:?}");
     out.iter().fold(0.0, |peak, x| peak.max(x.abs()))
+}
+
+/// 遅れを数え終えた、曲の線だけで動くトラック・リターン・グループの音量: 線を書いた拍の音に効き、配置のないところでも動き続け、止めた曲の
+/// 余韻は、止まった拍の値のまま小さくなる。
+#[test]
+fn lines_along_the_song_move_every_strip_and_hold_when_the_song_stops() {
+    let loudness = |lines: &[Command]| {
+        let mut s = band();
+        // 止めたあとも長く鳴るように、リターンのディレイを深くする。
+        let feedback = Command::DeviceSetParam {
+            track: 3.into(),
+            device: 1.into(),
+            param: ParamId::DelayFeedback,
+            value: ParamValue::Number(0.9),
+        };
+        run(&mut s, &[feedback, back()]);
+        let mut place = vec![Command::ArrangeAdd {
+            track: 2.into(),
+            scene: 1.into(),
+            start: at(0.0),
+            length: Some(0.5),
+        }];
+        place.extend(lines.iter().cloned());
+        run(&mut s, &place);
+        let mut engine = Engine::playing(SR, Play::Song);
+        let mut out = vec![0.0; 24_000];
+        engine.render(&plan(&s), &mut out);
+        run(&mut s, &[Command::TransportStop]);
+        let mut rest = vec![0.0; 24_000];
+        engine.render(&plan(&s), &mut rest);
+        let sum = |own: &[f32]| own.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        (sum(&out), sum(&rest))
+    };
+    let (played, rested) = loudness(&[]);
+    assert!(played > 1.0 && rested > 1e-6, "{played} {rested}");
+    for track in [2, 3] {
+        let down = along(track, "track_mix/volume_db", "0:-70:hold");
+        let (quiet, _) = loudness(&[down]);
+        assert!(quiet < played, "{track}: {quiet} {played}");
+    }
+    // 頭では聞こえ、止める前に下がりきる: 余韻は、つまみの 0 dB へ戻らない。
+    let fade = along(3, "track_mix/volume_db", "0:0 0.5:-70");
+    let (fading, after) = loudness(&[fade]);
+    assert!(fading > 1.0, "{fading}");
+    assert!(after < rested * 1e-4, "{after} {rested}");
 }

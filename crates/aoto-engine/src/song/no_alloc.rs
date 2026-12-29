@@ -1,6 +1,6 @@
 //! 曲を書き出すあいだ、エンジンは確保も解放もしないか。
 
-use aoto_core::{Command, DeviceKind, Generation, Session, SongPosition};
+use aoto_core::{Command, DeviceKind, Generation, LineHome, Session, SongPosition};
 use assert_no_alloc::assert_no_alloc;
 
 use super::Play;
@@ -76,6 +76,19 @@ fn crossing() -> Session {
                 points: points("0:1 2:-1"),
             },
         );
+        // 配置の線と同じ先と、曲の線だけが動かす先。
+        for (to, line) in [
+            ("track_mix/pan", "0:1 5:-1"),
+            ("track_mix/volume_db", "0:-12 1.3:0 1.31:-6:hold 4:0"),
+        ] {
+            let along = Command::EnvelopeSet {
+                track: own.into(),
+                scene: LineHome::Song,
+                target: to.parse().expect("a target"),
+                points: points(line),
+            };
+            run(&mut song, &along);
+        }
     }
     song
 }
