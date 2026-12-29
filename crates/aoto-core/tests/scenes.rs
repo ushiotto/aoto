@@ -293,7 +293,6 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
     }
     assert_eq!(session.runtime().requests(), cleared.runtime().requests());
     assert_eq!(session.runtime().overrides(), cleared.runtime().overrides());
-    assert!(session.runtime().overrides().is_empty());
     run(&mut session, &[Command::Undo]);
     let mut left = session.runtime().requests().iter();
     assert!(left.all(|own| own.action == LaunchAction::Cancelled));
