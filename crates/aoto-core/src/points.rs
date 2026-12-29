@@ -103,9 +103,16 @@ impl PointsEdit {
         let removed = wrapped(&self.removed, &next.removed, (self, next))?;
         let added = wrapped(&next.added, &self.added, (next, self))?;
         let joined = Self::new(&removed, &added);
+        let (head, tail) = (self.head.min(next.head), self.tail.min(next.tail));
+        // 行って戻れば、違いはない。`new` と同じく、すべての点を、頭からそろった点として数える。
+        let (head, tail) = if joined.changes_nothing() {
+            (head + tail, 0)
+        } else {
+            (head, tail)
+        };
         Some(Self {
-            head: joined.head + self.head.min(next.head),
-            tail: joined.tail + self.tail.min(next.tail),
+            head: joined.head + head,
+            tail: joined.tail + tail,
             ..joined
         })
     }
@@ -140,7 +147,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(4_000))]
+        #![proptest_config(ProptestConfig::with_cases(20_000))]
 
         /// 違いを当てれば後に、逆に当てれば前に、ビットまで戻る。違わない点は持たない。
         #[test]
@@ -179,6 +186,13 @@ mod tests {
                 None => prop_assert!(apart),
             }
             prop_assert!(!apart || first.followed_by(&second).is_none());
+        }
+
+        /// 行って戻る 2 つは、何も変えない 1 つになる。
+        #[test]
+        fn there_and_back_is_no_edit(a in line(), b in line()) {
+            let joined = PointsEdit::new(&a, &b).followed_by(&PointsEdit::new(&b, &a));
+            prop_assert_eq!(joined, Some(PointsEdit::new(&a, &a)));
         }
     }
 }
