@@ -6,8 +6,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Command, DeviceKind, Generation, Host, HostRef, LineHome, ParamId, ParamValue, Ref, Session,
-    SongPosition, MAX_LOOKAHEAD_MS,
+    Command, DeviceKind, Generation, Host, HostRef, LineHome, ParamId, ParamValue, Ref,
+    ResumeScope, Session, SongPosition, MAX_LOOKAHEAD_MS,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -315,6 +315,46 @@ fn a_line_that_stays_is_the_knob_at_that_value_bit_for_bit() {
                 let drawn = with(&[knob(away), line.clone()]);
                 assert!(drawn == expected, "{late} {value} {away}");
             }
+        }
+    }
+}
+
+/// 手で触れば、鳴っているあいだも、次に作る計画から、マスターはつまみの値で鳴る: 線のないマスターで同じつまみを回したのと同じ値に落ち着く。
+/// 線に戻せば、線の値に戻る。先読みするデバイスがあっても、音量でもデバイスでも。
+#[test]
+fn a_hand_on_the_master_sounds_like_the_knob_until_the_line_comes_back() {
+    for late in [false, true] {
+        let stage = band(late, 0.0, &[(0.0, 4.0)]);
+        for to in [To::Volume, To::Gain] {
+            let hand = |value: f32| match to {
+                To::Volume => Command::MasterSetVolume { volume_db: value },
+                To::Gain => {
+                    let chain = &stage.project().master.devices;
+                    let at = chain.iter().position(|own| own.kind() == DeviceKind::Gain);
+                    turn(Host::Master, at.unwrap() + 1, ParamId::GainDb, value)
+                }
+            };
+            let line = |points| drawn(stage.clone(), &[Host::Master], to, points);
+            let resume = Command::EnvelopeResume {
+                scope: ResumeScope::Track {
+                    track: Host::Master,
+                },
+            };
+            // 手 (0.5 秒) と、戻し (1 秒)。なめらかに移るあいだは、比べない。
+            let script = [(24_000, vec![hand(-20.0)]), (48_000, vec![resume])];
+            let found = play(line("0:-6:hold"), &script, 512);
+            let on_line = play(line("0:-6:hold"), &[], 512);
+            let by_hand = play(line("0:-20:hold"), &[], 512);
+            let settled = 8_000;
+            let part = |from: usize, end: usize| 2 * from..2 * end;
+            let close = |other: &[f32], at: std::ops::Range<usize>| {
+                let off = apart(&found[at.clone()], &other[at.clone()]);
+                assert!(off < 2e-4, "{late} {to:?} {at:?}: {off}");
+            };
+            close(&on_line, part(0, 24_000));
+            close(&by_hand, part(24_000 + settled, 48_000));
+            close(&on_line, part(48_000 + settled, 72_000));
+            assert!(apart(&on_line, &by_hand) > 0.05, "{late} {to:?}");
         }
     }
 }

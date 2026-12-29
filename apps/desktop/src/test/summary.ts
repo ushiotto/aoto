@@ -86,11 +86,13 @@ function swungIn(track: Pick<Track, "lfos">, clip: ClipSummary | null): ClipSumm
   return { ...clip, envelopes };
 }
 
-/** 曲の配置の要約。クリップは、起動の設定を除き、線は先だけにしたもの。もう要約なら、そのまま。 */
+/** 曲の配置の要約。クリップは、起動の設定を除き、線は先だけ (何も動かさないものは `silent` にも) にしたもの。もう要約なら、そのまま。 */
 function placedOf(own: Placement | PlacementSummary): PlacementSummary {
   if ("changed_at" in own.clip) return { ...own, clip: own.clip };
   const { launch: _, envelopes, ...rest } = summaryOf(own.clip);
-  const clip = { ...rest, ...(envelopes && { lines: envelopes.map(({ target }) => target) }) };
+  const targets = (lines: typeof envelopes = []) => lines.map(({ target }) => target);
+  const silent = targets(envelopes?.filter(({ sounds }) => !sounds));
+  const clip = { ...rest, ...(envelopes && { lines: targets(envelopes) }), ...(silent.length > 0 && { silent }) };
   return { start: own.start, end: own.end, offset: own.offset, clip };
 }
 

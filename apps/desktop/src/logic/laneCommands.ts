@@ -4,7 +4,9 @@
 // ある点を指す Command は、{@link PickedPoints} からしか作らない。番号は、見ていた並びの中でだけ意味がある。
 import type { EnvelopePoint, PointShape } from "../types";
 import type { Alone, Ends, Intent, ScreenCommand, Steps } from "./action";
-import { laneNow, pointingAt, type Lane } from "./lane";
+import { pointAt } from "./host";
+import { laneNow, type Lane } from "./lane";
+import { pointingAt } from "./laneValues";
 import type { PickedPoints } from "./lanePicked";
 import {
   added,
@@ -23,7 +25,7 @@ import { plain } from "./laneScale";
 import type { Direction } from "./trackCommands";
 
 const refs = ({ at, target }: Pick<Lane, "at" | "target">) => ({
-  track: { id: at.track },
+  track: pointAt(at.track),
   scene: at.clip === "song" ? ("song" as const) : { clip: at.clip },
   target: pointingAt(target),
 });
@@ -67,7 +69,7 @@ export const RESUME_ALL: ScreenCommand = { type: "envelope_resume", scope: { typ
 /** 手で上書きした、このレーンの値を、エンベロープに戻す。 */
 export const resumeLane = ({ at, target }: Pick<Lane, "at" | "target">): ScreenCommand => ({
   type: "envelope_resume",
-  scope: { type: "value", track: { id: at.track }, target: pointingAt(target) },
+  scope: { type: "value", track: pointAt(at.track), target: pointingAt(target) },
 });
 
 const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => ({

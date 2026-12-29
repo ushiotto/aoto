@@ -296,6 +296,7 @@
 | (ウィンドウ全体) | (キー) | `⌥⇧← / ⌥⇧→` | 配置を選んで押す | `arrange_trim` |
 | (ウィンドウ全体) | (キー) | `⇧⌘← / ⇧⌘→` | 配置を選んで押す | `arrange_trim` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線のトラック` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | button | `線のトラックの欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線の値` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
