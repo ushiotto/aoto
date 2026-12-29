@@ -763,7 +763,7 @@ pub(crate) fn edits(
             let plan = std::slice::from_ref(rack);
             for (inside, device) in (1..).zip(wanted) {
                 // 位置 0 は、0 のまま挿して、いつもの決まりに断らせる。
-                let position = (at + inside).saturating_sub(1);
+                let position = at.saturating_add(inside - 1);
                 let seat = seat(plan, base, inside);
                 insert(
                     &mut edits,
@@ -892,7 +892,7 @@ fn sway(
             track,
             lfo,
             target: EnvelopeTargetRef::DeviceParam {
-                device: (base.devices + pull.device).into(),
+                device: base.devices.saturating_add(pull.device).into(),
                 param: pull.param,
             },
             depth: pull.depth,

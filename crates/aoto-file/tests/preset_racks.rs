@@ -275,7 +275,7 @@ fn a_preset_of_one_rack_holds_that_rack_and_nothing_else() {
         ),
         (
             refused(&|own| {
-                own["devices"][0] = json!({"kind": "instrument", "bypassed": false, "params": {}})
+                own["devices"][0] = json!({"kind": "instrument", "bypassed": false, "params": {}});
             }),
             "only an effect can be in a rack",
         ),

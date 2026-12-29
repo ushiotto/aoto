@@ -236,7 +236,7 @@ fn a_rack_goes_anywhere_a_device_could_and_touches_nothing_else() {
     rack(&mut own, 3, &[1, 1]);
     sway(&mut own, &[param(3, ParamId::GainDb)]);
     let (mut fit, mut refused) = (0, 0);
-    let places = (0..=10).map(Some).chain([None]);
+    let places = (0..=10).chain([usize::MAX]).map(Some).chain([None]);
     for position in places {
         let mut app = work.app(own.clone());
         let before = project(&app);
@@ -299,7 +299,7 @@ fn a_rack_goes_anywhere_a_device_could_and_touches_nothing_else() {
         run(&mut app, &Request::dispatch(Command::Redo));
         assert_eq!(project(&app), after);
     }
-    assert_eq!((fit, refused), (7, 5));
+    assert_eq!((fit, refused), (7, 6));
 }
 
 /// ラックと入れ替えると、同じ場所に入る。隣のデバイスとラックは、ID まで変わらない。抜いたラックだけを動かしていた LFO は消え、ほかにも
