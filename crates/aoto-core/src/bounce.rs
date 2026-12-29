@@ -2,13 +2,32 @@
 //!
 //! エンジンに、新しい取り出し口は要らない: ストリップが何もしなければ、ストリップのあとの音 (ステム) が、チェーンを出た音。
 
-use crate::envelope::{Automated, EnvelopeTarget};
-use crate::ids::TrackId;
+use crate::command::CommandError;
+use crate::envelope::{Automated, Envelope, EnvelopeTarget};
+use crate::ids::{TrackId, TrackRef};
 use crate::mixer::{Master, Strip};
-use crate::project::{Project, Track};
+use crate::project::{Clip, Project, Track};
 use crate::routing::feeding;
 
+impl Clip {
+    /// トラックの音量・パン・センドを動かす線があるか。
+    #[must_use]
+    pub fn moves_the_strip(&self) -> bool {
+        let of_chain = |own: &Envelope| matches!(own.target, EnvelopeTarget::DeviceParam { .. });
+        !self.envelopes.iter().all(of_chain)
+    }
+}
+
 impl Project {
+    /// 音を取り出せるトラック: クリップを持つもの。
+    ///
+    /// # Errors
+    ///
+    /// ないとき、リターンかグループのとき。
+    pub fn track_to_bounce(&self, track: TrackRef) -> Result<&Track, CommandError> {
+        self.clip_track(track)
+    }
+
     /// `track` のステムが、チェーンを出たところの音になる写し。
     ///
     /// - `track` は、音量・パンが初めの値で、ミュートもセンドもなく、マスターへ出る。それを動かす線と LFO もない。

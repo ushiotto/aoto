@@ -1,0 +1,59 @@
+//! トラックの音を書き出して、新しいオーディオトラックにする依頼 ([`crate::Request::Bounce`]) と、その結果。
+
+use aoto_core::{AssetId, SceneId, SceneRef, TrackId, TrackRef};
+use serde::{Deserialize, Serialize};
+
+/// 何を鳴らすか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BounceWhat {
+    /// 曲の、そのトラックの配置を、頭から鳴り終わるまで。
+    Song,
+    /// スロットのクリップを、無音から `turns` 周。鍵になるトラックは、同じシーンのクリップを鳴らす。
+    /// `settled` なら、書くのは最後の 1 周だけ: 前の周の余韻が重なっているので、つなぎめなく回る。
+    Clip {
+        scene: SceneRef,
+        turns: u16,
+        settled: bool,
+    },
+}
+
+/// [`crate::Request::Bounce`] の頼み方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct BounceOrder {
+    pub track: TrackRef,
+    pub what: BounceWhat,
+    /// もとのトラックを、同じ編集で消すか。偽なら、ミュートして残す。
+    pub replace: bool,
+    /// 省くと、起動中のアプリの出力のレート (動いていなければ 48,000)。使ったものは [`BounceReport::sample_rate`]。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sample_rate: Option<u32>,
+}
+
+/// [`crate::Request::Bounce`] の結果。大きさは、チェーンを出たところ (ストリップの前) のもの。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct BounceReport {
+    pub asset: AssetId,
+    /// 足したオーディオトラック。
+    pub track: TrackId,
+    /// クリップを置いたシーン。曲なら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scene: Option<SceneId>,
+    pub sample_rate: u32,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub frames: u64,
+    /// 無音なら `null`。
+    pub peak_db: Option<f64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub samples_over_0db: u64,
+    /// 余韻が、上限 (60 秒) で切れたときの、終わりのピーク (dBFS)。切れていなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cut_off_db: Option<f64>,
+}
