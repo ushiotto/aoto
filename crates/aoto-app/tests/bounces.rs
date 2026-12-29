@@ -10,8 +10,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetSource, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
-    FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchQuantize, LfoRate, LfoShape,
-    LineHomeRef, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
+    FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchMode, LaunchQuantize, LfoRate,
+    LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -197,6 +197,15 @@ fn band() -> Session {
                 },
                 depth: 0.25,
             },
+            Command::LfoSetDepth {
+                track: source,
+                lfo: 1.into(),
+                target: EnvelopeTarget::DeviceParam {
+                    device: (next + 1).into(),
+                    param: ParamId::CompRatio,
+                },
+                depth: -0.3,
+            },
             arrange(KICK, 0.0, 16.0),
             arrange(SOURCE, 2.0, 7.0),
             // 曲の線は、チェーンのものは音に入り、ストリップのものは、新しいトラックへ移る。
@@ -380,7 +389,7 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
         assert_eq!(view.project.tracks[own - 1].id, report.track);
         let after = heard(&app, own, None, length);
         // 余韻は、書き出しと同じところで「鳴り終わった」とする。そのあとに残るのは、聞こえない大きさのものだけ。
-        let written = (report.frames as usize - (SR / 100) as usize) * 2;
+        let written = (report.frames as usize - (SR / 100) as usize).min(length) * 2;
         let rest = before.chain[written..]
             .iter()
             .chain(&after.chain[written..]);
@@ -417,6 +426,16 @@ fn a_bounced_clip_sounds_like_its_turns() {
         [
             line(volume, &[(0.0, 0.0), (0.5, -3.0), (3.0, -20.0)]),
             line(send, &[(0.5, -30.0), (1.5, 0.0)]),
+            Command::ClipSetLaunchMode {
+                track: SOURCE.into(),
+                scene: 1.into(),
+                mode: LaunchMode::Toggle,
+            },
+            Command::ClipSetLaunchQuantize {
+                track: SOURCE.into(),
+                scene: 1.into(),
+                quantize: Some(LaunchQuantize::None),
+            },
         ],
     );
     let folder = Folder::new();
@@ -457,6 +476,10 @@ fn a_bounced_clip_sounds_like_its_turns() {
         .as_ref()
         .expect("clip");
     assert_eq!((clip.length_beats, clip.envelopes.len()), (6.0, 2));
+    assert_eq!(
+        (clip.launch.mode, clip.launch.quantize, clip.launch.follow),
+        (LaunchMode::Toggle, Some(LaunchQuantize::None), None)
+    );
     assert_same("3 turns", &before, &heard(&app, own, Some(1), three));
 
     // 3 周めだけ。前の 2 周の余韻が入っているので、1 周めとは違う。
@@ -515,6 +538,11 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
                 to: RETURN.into(),
                 pre: true,
             },
+            Command::LfoSetSeed {
+                track: SOURCE.into(),
+                lfo: 1.into(),
+                seed: 77,
+            },
             Command::EnvelopeSet {
                 track: SOURCE.into(),
                 scene: LineHomeRef::Song,
@@ -537,10 +565,10 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     // 曲の線は、ストリップのものだけ (コンプレッサーの線は、音に入った)。
     assert_eq!((own.lines.len(), old.lines.len()), (2, 3));
     assert!(own.lines.iter().all(|line| old.lines.contains(line)));
-    assert_eq!(own.lfos[0].targets, old.lfos[0].targets);
+    assert_eq!(own.lfos[0].targets, old.lfos[0].targets[1..]);
     assert_eq!(
-        (own.lfos[0].phase, own.lfos[0].rate),
-        (0.2, old.lfos[0].rate)
+        (own.lfos[0].phase, own.lfos[0].rate, own.lfos[0].seed),
+        (0.2, old.lfos[0].rate, 77)
     );
     assert_eq!((own.clips.iter().flatten().count(), own.song.len()), (0, 1));
     // ストリップの前からのセンドは、ミュートしても鳴るので、もとのほうは、あとからにする。
@@ -627,6 +655,25 @@ fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
         "{error}"
     );
 
+    // 読み込める音の合計を超えるなら、鳴らす前に断る (20 BPM の 200 拍は 10 分)。
+    let mut huge = band();
+    run(
+        &mut huge,
+        [
+            Command::TempoSet { bpm: 20.0 },
+            arrange(SOURCE, 100.0, 100.0),
+        ],
+    );
+    let fine = BounceOrder {
+        sample_rate: Some(192_000),
+        ..order(song)
+    };
+    let error = refused(huge, fine);
+    assert!(
+        matches!(error, Error::Bounce(BounceError::NoMemory)),
+        "{error}"
+    );
+
     // 曲のクリップの線がストリップを動かすなら、クリップの名前を挙げて断る。スロットのクリップの線は、かまわない。
     let mut moved = band();
     let line = |scene: LineHomeRef| Command::EnvelopeSet {
@@ -702,6 +749,53 @@ fn a_bounce_that_ends_early_leaves_nothing() {
         }
     }
 
+    // クリップを置くシーンが、足す前まで戻された。
+    let mut young = Session::default();
+    run(
+        &mut young,
+        [
+            Command::TrackAdd {
+                name: "T".to_owned(),
+            },
+            Command::SceneAdd {
+                name: "S".to_owned(),
+            },
+            Command::ClipSet {
+                track: 1.into(),
+                scene: 1.into(),
+                name: "C".to_owned(),
+            },
+            Command::NoteAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                pitch: 36,
+                start: 0.0,
+                length: 1.0,
+                velocity: 110,
+            },
+        ],
+    );
+    let folder = Folder::new();
+    let (mut app, works) = by_hand(&folder, young);
+    let clip = BounceOrder {
+        track: 1.into(),
+        ..order(turns(1, false))
+    };
+    app.execute(&asked(clip)).expect("begun");
+    let work = works.recv().expect("the work");
+    for _ in 0..3 {
+        app.execute(&Request::dispatch(Command::Undo))
+            .expect("undo");
+    }
+    let Err(Error::Job(why)) = app.execute(work.run()) else {
+        panic!("went through")
+    };
+    assert!(
+        matches!(&*why, Error::Cancelled { why } if *why == Stopped::SceneLost),
+        "{why:?}"
+    );
+    assert_eq!(folder.sounds(), 0);
+
     let folder = Folder::new();
     let (mut app, works) = by_hand(&folder, band());
     app.execute(&asked(order(BounceWhat::Song))).expect("begun");
@@ -743,6 +837,25 @@ fn a_long_song_becomes_placements_of_one_sound() {
     assert!(before.chain[1_024 * 3_000 * 2..]
         .iter()
         .any(|x| x.abs() > 0.05));
+}
+
+/// 鍵のほうが長く鳴っても、そのあいだの無音は書かない。配置は、もとの終わりまで。
+#[test]
+fn the_silence_after_the_sound_is_not_written() {
+    let mut session = band();
+    let source = &session.project().tracks[SOURCE - 1];
+    let reverb = source
+        .devices
+        .iter()
+        .find(|own| own.settings.kind() == DeviceKind::Reverb);
+    let device = reverb.expect("the reverb").id.into();
+    let track = SOURCE.into();
+    run(&mut session, [Command::DeviceRemove { track, device }]);
+    let folder = Folder::new();
+    let (view, report) = bounce(&mut folder.app(session), order(BounceWhat::Song));
+    assert!(report.frames < frames(10.0) as u64, "{}", report.frames);
+    let own = &view.project.tracks[view.project.tracks.len() - 1];
+    assert!(own.song[0].end.to_f64() >= 9.0);
 }
 
 /// 使う音が読めなければ、無音を焼き込まずに、名前を挙げて断る。

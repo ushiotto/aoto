@@ -466,6 +466,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
         | Request::AssetImport { .. }
+        | Request::Bounce { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -581,6 +582,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Save { expected, .. }
         | Request::Recover { expected, .. }
         | Request::AssetImport { expected, .. }
+        | Request::Bounce { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
@@ -643,6 +645,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
+        | Request::Bounce { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
@@ -1684,8 +1687,9 @@ proptest! {
             // 開いたクリップの中身も、頼んだ答えにだけ付く。
             let detail = view.clip_detail.clone();
             let exported = view.exported.clone();
+            let bounced = view.bounced.clone();
             let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, exported: None, ..view
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, exported: None, bounced: None, ..view
             };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
@@ -1742,6 +1746,7 @@ proptest! {
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetImport { .. }
+                | Request::Bounce { .. }
                 | Request::AssetLocate { .. }
                 | Request::TakeRecover { .. }
                 | Request::PresetLoad { .. }
@@ -1839,6 +1844,18 @@ proptest! {
                 // 生成器の場所にあるのは、音声ファイルではないものだけ。
                 Request::AssetImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
+                }
+                // 編集が 1 つ。足すトラックは 1 本で、もとは残るか、消える。
+                Request::Bounce { order, .. } => {
+                    prop_assert_eq!(document.generation(), before.generation());
+                    prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
+                    prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
+                    let tracks = |own: &Session| own.project().tracks.len();
+                    prop_assert_eq!(tracks(session), tracks(was) + usize::from(!order.replace));
+                    let own = session.project().tracks.last().map(|own| own.id);
+                    prop_assert_eq!(bounced.map(|own| own.track), own);
+                    saved.after_an_edit(was, session);
+                    journalled = true;
                 }
                 // 音声の依頼は、文書 (プロジェクト・履歴・revision・未保存の印・再生) もディスクも変えない。
                 // 設定を変えるのは `audio_set` だけで、流れを開き直した依頼には、いまの文書が渡る。
@@ -2303,6 +2320,7 @@ impl Workspace {
             | Request::ClipDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
+            | Request::Bounce { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::Touch { .. }

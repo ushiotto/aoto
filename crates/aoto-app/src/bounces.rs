@@ -262,7 +262,7 @@ impl Bouncing {
                 turns,
                 settled,
             } => {
-                // 回るのは、このシーンだけ: 曲のループでも、フォローアクションでも、ほかへ移らない。
+                // 回るのは、このシーンだけ: フォローアクションで、ほかへ移らない。拍で回る LFO が戻らないように、曲のループも切る。
                 own.transport.loop_range.enabled = false;
                 for clip in own.tracks.iter_mut().flat_map(|it| &mut it.clips).flatten() {
                     clip.launch.follow = None;
@@ -778,5 +778,36 @@ impl<F: Files> Kept<'_, '_, F> {
     fn write(&mut self, samples: &[f32]) -> Result<(), FileError> {
         self.levels.add(samples);
         self.making.write(samples)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 終わりの 1 tick 手前に点があれば、そこが周の最後。次の周の頭へは、つながらない。
+    #[test]
+    fn a_lap_never_runs_into_the_next() {
+        let point = |beat, value| EnvelopePoint {
+            beat,
+            value: ParamValue::Number(value),
+            shape: PointShape::Linear,
+        };
+        let period = Beats::from_f64(2.0).expect("beats");
+        let last = Beats::from_ticks(period.ticks() - 1).to_f64();
+        for line in [
+            vec![point(0.0, 0.0), point(last, -3.0), point(3.0, -9.0)],
+            vec![point(0.0, 0.0), point(1.0, -3.0), point(3.0, -9.0)],
+            vec![point(0.5, 0.0), point(1.0, -3.0)],
+        ] {
+            let lap = one_lap(&line, period);
+            let ends = (lap.first(), lap.last());
+            let (Some(first), Some(end)) = ends else {
+                panic!("an empty lap")
+            };
+            assert_eq!((first.beat, end.shape), (0.0, PointShape::Hold), "{line:?}");
+            assert!(end.beat < 2.0, "{line:?}");
+            assert_eq!(written_out(&line, period, 3).len(), lap.len() * 3);
+        }
     }
 }
