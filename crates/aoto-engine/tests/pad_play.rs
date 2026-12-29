@@ -296,10 +296,10 @@ fn a_press_that_finds_no_room_lets_go_of_the_oldest_on_any_track() {
         |count: usize| -> Vec<LiveEvent> { std::iter::once(own).chain(others(count)).collect() };
     let hear = |events: &[LiveEvent]| heard(&studio, events, 30_000, 512);
     // 15 個までは、どちらも 250 ms。
-    assert!(hear(&with(15)) != hear(&others(15).collect::<Vec<_>>()));
+    assert_ne!(hear(&with(15)), hear(&others(15).collect::<Vec<_>>()));
     // 16 個めは、最初のものを、そのフレームで離す: そのあとは、ほかのトラックの音だけ。
     let alone: Vec<LiveEvent> = others(16).collect();
     let (both, alone) = (hear(&with(16)), hear(&alone));
-    assert!(both[..1_600 * 2] != alone[..1_600 * 2]);
-    assert!(both[(1_600 + 490) * 2..] == alone[(1_600 + 490) * 2..]);
+    assert_ne!(both[..1_600 * 2], alone[..1_600 * 2]);
+    assert_eq!(both[(1_600 + 490) * 2..], alone[(1_600 + 490) * 2..]);
 }
