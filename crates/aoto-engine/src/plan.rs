@@ -65,7 +65,7 @@ use crate::envelope::{ClipLanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::names::{name, named, Names, NoteNames};
 use crate::notes::NoteChain;
-use crate::route::{self, Cue, EdgePlan};
+use crate::route::{self, Cue, EdgePlan, Port};
 use crate::song::Row;
 use crate::stream::Flow;
 use crate::strip::StripPlan;
@@ -769,6 +769,12 @@ impl Cells {
 }
 
 impl TrackPlan {
+    /// 出力の先に入るときの、音の遅れ。
+    pub(crate) fn out_late(&self) -> u32 {
+        let mut outs = self.edges.iter().filter(|edge| edge.port == Port::Out);
+        outs.next().map_or(0, |edge| edge.late)
+    }
+
     /// 音源から、どこかの値が時計を読む、いちばん遅いところまでの遅れ: チェーンの出口か、道の先。
     pub(crate) fn latest(&self) -> u32 {
         let delays: Vec<u32> = self.effects.iter().map(|device| device.delay).collect();

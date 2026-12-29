@@ -11,6 +11,8 @@
 //! - 隔離してから [`TERM`] たち、中身が隔離したときのままで、どこからも指されていないもの ([`expired`])。
 //! - 録音したテイクのうち、捨てると頼まれたもの ([`take`])。頼まれずに消すことはない。
 //!
+//! 書き出した音では、終わらなかった書き出しの、この書き手か、止まった書き手が作ったものだけ ([`emptied_bundle`]、[`stale_bundle`])。
+//!
 //! 利用者のライブラリでは、名前を挙げて消すと頼まれた、読めるプリセットだけを消す ([`preset`])。その音は消さない。
 //!
 //! どれも、消す直前に、その名前にあるのが確かめたファイルのままかを見る。見てから消すまでのわずかなあいだに、同じ名前を
@@ -27,13 +29,13 @@ use std::time::Duration;
 use aoto_core::Identity;
 
 use crate::assets::{IMPORT, LOCK_FILE};
-use crate::dir::{ours_alone, Dir, Found, Look};
+use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look};
 use crate::identity::{exactly, Stamp};
 use crate::progress::{Metered, Part};
 use crate::quarantine::{Batch, Entry, MANIFEST};
 use crate::save::temporary_parts;
 use crate::temporary::{Own, Sealed};
-use crate::{takes, Files};
+use crate::{moves, takes, Files};
 
 /// 隔離したファイルを、消してよくなるまでの時間 (30 日)。
 pub const TERM: Duration = Duration::from_hours(30 * 24);
@@ -291,4 +293,48 @@ pub(crate) fn emptied_folder(parent: &Dir, name: &OsStr, dir: &Dir) -> std::io::
         parent.unlink_folder(name, PERMIT)?;
     }
     Ok(())
+}
+
+/// 書いていたフォルダ `name` (`dir`) を、空なら消す ([`crate::bundle`])。中身は、呼び手がもう片付けてある: まだ何か入っていれば、ほかの誰かのもの
+/// なので、消さずに、`aside` の見える名前でよける。`name` にあるのが `dir` でなければ、触らない。
+pub(crate) fn emptied_bundle(
+    files: &(impl Files + ?Sized),
+    parent: &Dir,
+    (name, dir): (&OsStr, &Dir),
+    aside: impl Fn(u32) -> OsString,
+) -> std::io::Result<()> {
+    if !moves::holds_folder(parent, name, dir) {
+        return Ok(());
+    }
+    match files.unlink_folder(parent, name, PERMIT) {
+        Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {
+            moves::set_aside(files, parent, name, aside).map(drop)
+        }
+        done => done,
+    }
+}
+
+/// 止まった書き手が残したフォルダ `name` の中の、`parts` を消し、空になれば、フォルダも消す。フォルダが、書き留めにあるもの (`id`) の
+/// ときだけ。消すのは、この利用者だけが持っているふつうのファイル。
+pub(crate) fn stale_bundle(
+    files: &(impl Files + ?Sized),
+    parent: &Dir,
+    (name, id): (&OsStr, (u64, u64)),
+    parts: &[String],
+    aside: impl Fn(u32) -> OsString,
+) -> std::io::Result<()> {
+    let dir = match parent.enter_exactly(name) {
+        Ok(dir) if dir.id()? == id => dir,
+        // 開けるファイルの数が足りないだけなら、残りがあることを忘れない。
+        Err(error) if is_exhausted(&error) => return Err(error),
+        _ => return Ok(()),
+    };
+    for part in parts {
+        if let Found::File(_, found) = dir.find(OsStr::new(part), None)? {
+            if ours_alone(&found).is_ok() {
+                files.unlink(&dir, OsStr::new(part), PERMIT)?;
+            }
+        }
+    }
+    emptied_bundle(files, parent, (name, &dir), aside)
 }
