@@ -94,6 +94,8 @@ test("a dragged column shows where it lands, sends once, and stays there until t
   const answer = hold();
   up(handle(3), 10, 5);
   expect(names()).toEqual(["Lead", "Kick", "Bass", "Band"]);
+  // 列が動くと、ブラウザは、中のフォーカスを外すことがある。
+  handle(3).blur();
   await answer();
   expect(sent()).toEqual([{ type: "track_move", track: LEAD, position: 1 }]);
   expect([names(), focused()]).toEqual([["Lead", "Kick", "Bass", "Band"], "3"]);
