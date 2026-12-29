@@ -1,0 +1,1 @@
+{"format":"aoto-preset","payload":{"devices":[{"bypassed":false,"kind":"gain","params":{"gain_db":-3.700000047683716}},{"bypassed":false,"kind":"limiter","params":{"lim_ceiling_db":0.0,"lim_input_db":0.0,"lim_release_ms":80.0}}],"kind":"chain"},"version":2}

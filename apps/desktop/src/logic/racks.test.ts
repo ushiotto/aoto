@@ -3,18 +3,7 @@ import { fullChain, track } from "../test/fixtures";
 import { chainOfRack, rackOf } from "../test/rackFixtures";
 import type { Device } from "../types";
 import type { ChainHost } from "./host";
-import {
-  canSit,
-  chainRows,
-  emptyText,
-  gainText,
-  leadOf,
-  linesOf,
-  openByRule,
-  spotBeside,
-  takesRack,
-  wholeChainRefusal,
-} from "./racks";
+import { canSit, chainRows, emptyText, gainText, leadOf, linesOf, openByRule, spotBeside, takesRack } from "./racks";
 
 const { instrument, drive, crush, filter, gain } = fullChain();
 /** 音源、[歪み | クラッシャー, フィルター | 空]、音量。 */
@@ -83,9 +72,4 @@ test("a row says name, gain, mute and how many devices, on the screen and aloud"
   expect([-70, -0.04, 0, 5.96].map((db) => gainText(db))).toEqual(["-70 dB", "0 dB", "0 dB", "6 dB"]);
   expect(emptyText(chainOfRack(1, []))).toContain("出ている");
   expect(emptyText(chainOfRack(1, [], { muted: true }))).toContain("ミュートを外すと");
-});
-
-test("whole-chain presets say why not", () => {
-  expect(wholeChainRefusal(track())).toBeNull();
-  expect(wholeChainRefusal(HOST)).toContain("ラックのあるチェーン");
 });

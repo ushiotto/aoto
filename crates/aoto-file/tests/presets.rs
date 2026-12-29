@@ -97,7 +97,7 @@ proptest! {
             lfo(LfoShape::SampleHold, LfoRate::Hz(0.01)),
             lfo(LfoShape::SawUp, LfoRate::Beats(1.0 / 3.0)),
         ];
-        let chain = Preset::Chain { devices: chain, lfos };
+        let chain = Preset::Chain { devices: chain, lfos, racks: Vec::new() };
         prop_assert_eq!(decode(&encode(&chain)).expect("read back"), chain);
     }
 
@@ -120,7 +120,12 @@ proptest! {
 #[test]
 fn the_version_1_sample_of_every_kind_still_opens() {
     let text = include_str!("fixtures/presets/every-kind.v1.aotopreset");
-    let Preset::Chain { devices, lfos } = decode(text).expect("open") else {
+    let Preset::Chain {
+        devices,
+        lfos,
+        racks,
+    } = decode(text).expect("open")
+    else {
         panic!("a chain");
     };
     assert_eq!(lfos, []);
@@ -132,8 +137,12 @@ fn the_version_1_sample_of_every_kind_still_opens() {
     all.sort_by_key(|kind| kind.name());
     assert_eq!(kinds, all);
     let written: Value = serde_json::from_str(text).expect("json");
-    let again: Value =
-        serde_json::from_str(&encode(&Preset::Chain { devices, lfos })).expect("json");
+    let again: Value = serde_json::from_str(&encode(&Preset::Chain {
+        devices,
+        lfos,
+        racks,
+    }))
+    .expect("json");
     assert_eq!(written["payload"], again["payload"]);
 }
 
@@ -141,7 +150,12 @@ fn the_version_1_sample_of_every_kind_still_opens() {
 #[test]
 fn the_sample_with_a_chorus_still_opens() {
     let text = include_str!("fixtures/presets/chorus.v2.aotopreset");
-    let Preset::Chain { devices, lfos } = decode(text).expect("open") else {
+    let Preset::Chain {
+        devices,
+        lfos,
+        racks,
+    } = decode(text).expect("open")
+    else {
         panic!("a chain");
     };
     assert_eq!(lfos, []);
@@ -153,7 +167,12 @@ fn the_sample_with_a_chorus_still_opens() {
     assert_eq!(values(ParamId::ChorusDryBelowHz), Some(90.0));
     assert_eq!(values(ParamId::ChorusMix), Some(0.4));
     assert_eq!(
-        encode(&Preset::Chain { devices, lfos }).trim_end(),
+        encode(&Preset::Chain {
+            devices,
+            lfos,
+            racks
+        })
+        .trim_end(),
         text.trim_end()
     );
 }

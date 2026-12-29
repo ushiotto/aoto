@@ -1,6 +1,7 @@
 // プリセットを当てる先を追う: 当てるたびに新しい ID になるデバイスの行き先と、チェーンがほかで変わっていないか。
-import type { Device, DeviceId, DocumentId, RackChainId, RackId, View } from "../types";
+import type { Device, DeviceId, DocumentId, Rack, RackChainId, RackId, View } from "../types";
 import { findHost, type ChainHost } from "./host";
+import { racksOf } from "./racks";
 import type { HostId } from "./slots";
 
 /** ラックのチェーン 1 本。 */
@@ -54,14 +55,23 @@ export function passedOn(heirs: Heirs, { host, device }: PresetAim, { now, view 
   return from === null || to === null || from === to ? heirs : new Map([...heirs, [from, to]]);
 }
 
+/** チェーンの中身。空のチェーンとラックの混ぜ方は、デバイスの並びには出ない。 */
+interface Contents {
+  devices: readonly Device[];
+  racks: readonly Rack[];
+}
+
 /** 自分が当てて、チェーン `host` が `from` から `to` に替わったこと。 */
 export interface Passage {
   host: HostId;
-  from: readonly Device[];
-  to: readonly Device[];
+  from: Contents;
+  to: Contents;
 }
 
-const chainIn = ({ project }: View, host: HostId): readonly Device[] => findHost(project, host)?.devices ?? [];
+function chainIn({ project }: View, host: HostId): Contents {
+  const own = findHost(project, host);
+  return own === undefined ? { devices: [], racks: [] } : { devices: own.devices, racks: racksOf(own) };
+}
 
 /** `host` に当てたときの、替わりかた (送る直前 `now` から、終わったあと `view`)。 */
 export const passageOf = ({ host }: PresetAim, { now, view }: { now: View; view: View }): Passage => ({
@@ -70,15 +80,17 @@ export const passageOf = ({ host }: PresetAim, { now, view }: { now: View; view:
   to: chainIn(view, host),
 });
 
-const written = (devices: readonly Device[]): string => JSON.stringify(devices);
+const written = (contents: Contents | readonly Device[]): string => JSON.stringify(contents);
 
 /**
- * 当てる・保存するものを `aim` としたとき、同じと言うために見るもの: 並び (ID) と、入れ替える・保存するデバイスの中身。足すだけなら、何も
- * 見ない: 足す先のチェーンがまだあることは、依頼を作るとき (src/logic/presets.ts) に確かめる。
+ * 当てる・保存するものを `aim` としたとき、同じと言うために見るもの: チェーンごとなら、ラックも含めた中身のすべて。デバイス 1 つなら、
+ * 並び (ID) と、そのデバイスの中身。足すだけなら、何も見ない: 足す先のチェーンがまだあることは、依頼を作るとき (src/logic/presets.ts)
+ * に確かめる。
  */
-const watched = (devices: readonly Device[], { device, into }: PresetAim, heirs: Heirs): string => {
+const watched = (contents: Contents, { device, into }: PresetAim, heirs: Heirs): string => {
   if (into !== undefined) return "";
-  if (device === null) return written(devices);
+  if (device === null) return written(contents);
+  const { devices } = contents;
   const id = deviceNow({ devices }, device, heirs);
   return written(devices.filter((own) => own.id === id)) + devices.map((own) => own.id).join(",");
 };
