@@ -1,8 +1,8 @@
 // マクロの先を、つまみを押すか、一覧から選ぶ。範囲を直す。ずれの印。
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PRESSES } from "../hooks/usePresses";
-import { external, sent } from "./appHarness";
+import { external, requests, sent } from "./appHarness";
 import { CHAIN, dial, down, panel, press, settled, up } from "./chainHarness";
 import { chainOfRack, macroOf, rackOf } from "./rackFixtures";
 import { openRacks, songWith } from "./rackScene";
@@ -123,4 +123,22 @@ test("the first target puts the macro where the knob stands, so nothing has drif
   fireEvent.keyDown(low, { key: "Enter" });
   await settled();
   expect(knob().getAttribute("aria-valuetext")).toMatch(/^25 %。.*ずれている/u);
+});
+
+test("MIDI learn takes the knob of a macro, and the Map of a macro does not", async () => {
+  const user = await openRacks([mapped(0.5)]);
+  press(`${PUSH} の設定`);
+  press(`${PUSH} の先を、つまみを押して選ぶ`);
+  expect(knob().className).not.toContain("pickable");
+  click(knob());
+  await settled();
+  expect(requests()).toEqual([]);
+  expect(mode()).toBe("macro");
+  await user.click(screen.getByRole("button", { name: "音声の設定" }));
+  await user.click(screen.getByRole("button", { name: "Map" }));
+  await user.click(screen.getByRole("button", { name: "割り当てる" }));
+  await user.click(knob());
+  await settled();
+  const target = { type: "macro", track: { id: 10 }, macro: { id: 90 } };
+  expect(requests()).toMatchObject([{ op: "midi_learn", target }]);
 });

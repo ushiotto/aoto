@@ -9,8 +9,8 @@ use aoto_app::surface::{
 };
 use aoto_app::App;
 use aoto_core::{
-    ClipRef, Command, DeviceKind, Host, MapSource, MapTargetRef, MidiMessage, MixParam, ParamValue,
-    Project, Session, TrackRef,
+    ClipRef, Command, DeviceKind, Host, MapSource, MapTargetRef, MidiMessage, MixParam, ParamId,
+    ParamValue, Project, Session, TrackRef,
 };
 use aoto_ipc::{Expected, Request};
 use proptest::prelude::*;
@@ -964,10 +964,11 @@ enum Deed {
     Remove(usize),
     Unmap(usize),
     Map(usize),
+    Ungroup,
     New,
 }
 
-const TARGETS: [&str; 7] = [
+const TARGETS: [&str; 9] = [
     "track_mix/1/volume_db",
     "track_mix/2/pan",
     "master_volume",
@@ -975,13 +976,15 @@ const TARGETS: [&str; 7] = [
     "track_mute/1",
     "clip_launch/2/1",
     "track_mix/1/volume_db",
+    PUSH.1,
+    DRIVE.1,
 ];
 
 fn mapping_at(index: usize) -> Command {
-    let source = if index < 4 {
-        format!("1/cc/{}", index % 3)
-    } else {
+    let source = if TARGETS[index].contains("mute") || TARGETS[index].contains("clip") {
         format!("1/note/{index}")
+    } else {
+        format!("1/cc/{}", index % 3)
     };
     map(&source, TARGETS[index])
 }
@@ -995,8 +998,9 @@ fn deed() -> impl Strategy<Value = Deed> {
         2 => Just(Deed::Undo),
         2 => Just(Deed::Redo),
         1 => (1usize..5).prop_map(Deed::Remove),
-        1 => (1usize..6).prop_map(Deed::Unmap),
-        2 => (0usize..6).prop_map(Deed::Map),
+        1 => (1usize..9).prop_map(Deed::Unmap),
+        2 => (0usize..9).prop_map(Deed::Map),
+        1 => Just(Deed::Ungroup),
         1 => Just(Deed::New),
     ]
 }
@@ -1013,8 +1017,9 @@ proptest! {
         let first: Vec<(&str, &str)> = vec![
             ("1/cc/0", TARGETS[0]), ("1/cc/1", TARGETS[1]), ("1/cc/2", TARGETS[2]),
             ("1/cc/0", TARGETS[3]), ("1/note/4", TARGETS[4]), ("1/note/5", TARGETS[5]),
+            ("1/cc/1", TARGETS[7]), ("1/cc/2", TARGETS[8]),
         ];
-        let mut stage = Stage::new(&first);
+        let mut stage = racked(&first);
         let mut pressed = 0;
         for deed in deeds {
             let depth = stage.depth();
@@ -1045,6 +1050,10 @@ proptest! {
                     let _ = stage.app.execute(&edit(remove));
                 }
                 Deed::Map(index) => { let _ = stage.app.execute(&edit(mapping_at(index))); }
+                Deed::Ungroup => {
+                    let track = Host::Track(1.into());
+                    let _ = stage.app.execute(&edit(Command::RackUngroup { track, rack: 1.into() }));
+                }
                 Deed::New => {
                     stage.app.execute(&Request::New { expected: Expected::NOTHING }).expect("new");
                 }
@@ -1085,4 +1094,190 @@ proptest! {
             }
         }
     }
+}
+
+// ---- ラックのマクロ ----
+
+const PUSH: (&str, &str) = ("1/cc/30", "macro/1/1.1");
+const SPARE: (&str, &str) = ("1/cc/31", "macro/1/1.2");
+const DRIVE: (&str, &str) = ("1/cc/32", "device_param/1/2/drive_db");
+
+/// トラック 1 のエフェクトをラックにし、マクロ 1 に Drive と Cutoff、2 に Resonance を付けて、`mappings` を割り当てたもの。
+fn racked(mappings: &[(&str, &str)]) -> Stage {
+    let mut stage = Stage::new(&[]);
+    let track = Host::Track(1.into());
+    let mut run = |command| stage.edit(command);
+    run(Command::RackGroup {
+        track,
+        first: 2.into(),
+        last: 4.into(),
+    });
+    for _ in 0..2 {
+        run(Command::MacroAdd {
+            track,
+            rack: 1.into(),
+            name: None,
+        });
+    }
+    for (own, device, param) in [
+        ("1.1", 2, ParamId::DriveDb),
+        ("1.1", 4, ParamId::CutoffHz),
+        ("1.2", 4, ParamId::Resonance),
+    ] {
+        run(Command::MacroMap {
+            track,
+            r#macro: own.parse().expect("macro"),
+            device: device.into(),
+            param,
+            from: None,
+            to: None,
+        });
+    }
+    for (own, value) in [("1.1", 0.5), ("1.2", 0.5)] {
+        run(Command::MacroSet {
+            track,
+            r#macro: own.parse().expect("macro"),
+            value,
+        });
+    }
+    for (source, target) in mappings {
+        run(map(source, target));
+    }
+    stage
+}
+
+fn drive(project: &Project) -> Option<ParamValue> {
+    project.tracks[0].devices[1].settings.get(ParamId::DriveDb)
+}
+
+/// つまみでマクロを回すと、画面のつまみで回したのと同じプロジェクトになる。拾い上げてからで、1 度の回しは Undo 1 回。
+#[test]
+fn a_knob_turns_a_macro_like_macro_set_and_picks_it_up_first() {
+    let mut stage = racked(&[PUSH]);
+    let (before, depth) = (stage.project().clone(), stage.depth());
+    stage.cc(30, 20);
+    assert_eq!(stage.after(16), []);
+    assert_eq!(
+        (stage.project(), stage.waiting()),
+        (&before, 1),
+        "待っている"
+    );
+    let mut by_hand = stage.app.document().session().clone();
+    for value in [80, 100, 127] {
+        stage.cc(30, value);
+        assert_eq!(stage.after(16).len(), 1);
+        assert!(stage.at(0, value));
+        let found = stage.project().mappings[0].value_at(value).expect("value");
+        let set = Command::MacroSet {
+            track: Host::Track(1.into()),
+            r#macro: "1.1".parse().expect("macro"),
+            value: found.number().expect("number"),
+        };
+        by_hand.dispatch(&set).expect("set");
+        assert_eq!(stage.project(), by_hand.project());
+    }
+    assert_eq!(stage.depth(), depth + 1);
+    stage.edit(Command::Undo);
+    assert_eq!(stage.project(), &before);
+}
+
+/// マクロと、その先を、別のつまみで一緒に回す: どこで当てても、あとに届いたほうが残る。1 度の回しは、Undo 1 回。
+#[test]
+fn of_a_macro_and_its_target_the_last_to_arrive_stays() {
+    for runs in 0u8..32 {
+        for macro_last in [false, true] {
+            let mut stage = racked(&[PUSH, DRIVE]);
+            stage.catch(30);
+            stage.catch(32);
+            let mut sent = vec![(30, 70), (32, 90), (30, 60), (32, 20)];
+            if macro_last {
+                sent.push((30, 40));
+            }
+            for (index, (controller, value)) in sent.into_iter().enumerate() {
+                stage.cc(controller, value);
+                if runs >> index & 1 == 1 {
+                    stage.after(5);
+                }
+            }
+            stage.after(5);
+            assert!(stage.at(0, if macro_last { 40 } else { 60 }), "{runs:05b}");
+            let project = stage.project();
+            let by_macro = {
+                let own = &project.tracks[0].racks[0].macros[0];
+                ParamValue::Number(own.targets[0].at(own.value))
+            };
+            let by_knob = project.mappings[1].value_at(20);
+            let expected = if macro_last { Some(by_macro) } else { by_knob };
+            assert_eq!(drive(project), expected, "{runs:05b} {macro_last}");
+        }
+    }
+}
+
+/// 別々の先を動かすつまみが交ざって届いたら、並びは動いた順。もう 1 度動いたものだけが、うしろへ移る。
+#[test]
+fn only_what_moved_again_goes_to_the_end_of_the_batch() {
+    let names = |requests: Vec<Request>| -> Vec<String> {
+        let [Request::Batch { commands, .. }] = &requests[..] else {
+            panic!("{requests:?}");
+        };
+        let name = |own: &Command| match own {
+            Command::MacroSet { r#macro, .. } => r#macro.to_string(),
+            Command::TrackSetMix { param, .. } => param.to_string(),
+            other => panic!("{other:?}"),
+        };
+        commands.iter().map(name).collect()
+    };
+    let mut stage = racked(&[PUSH, SPARE, PAN]);
+    let ids: Vec<String> = stage.project().tracks[0].racks[0]
+        .macros
+        .iter()
+        .map(|own| own.id.to_string())
+        .collect();
+    let (push, spare, pan) = (ids[0].clone(), ids[1].clone(), "pan".to_owned());
+    for controller in [30, 31, 10] {
+        stage.cc(controller, 64);
+    }
+    // 1 度に、交ぜて: 最後に動いた順。
+    for (controller, value) in [(30, 70), (10, 70), (31, 70), (30, 72)] {
+        stage.cc(controller, value);
+    }
+    assert_eq!(
+        names(stage.after(16)),
+        [pan.clone(), spare.clone(), push.clone()]
+    );
+    // 動いていないものどうしの並びは、そのまま。
+    stage.cc(31, 80);
+    assert_eq!(names(stage.after(16)), [pan, push, spare]);
+}
+
+/// 待っているあいだにマクロが消えたら、動きも、覚えるのも、終わる。
+#[test]
+fn a_macro_that_goes_takes_its_movement_and_its_learning_along() {
+    let ungroup = || Command::RackUngroup {
+        track: Host::Track(1.into()),
+        rack: 1.into(),
+    };
+    let mut stage = racked(&[PUSH]);
+    stage.catch(30);
+    stage.cc(30, 90);
+    stage.edit(ungroup());
+    assert_eq!(stage.after(16), []);
+    assert_eq!((stage.project().mappings.len(), stage.waiting()), (0, 0));
+
+    let mut stage = racked(&[]);
+    let target: MapTargetRef = PUSH.1.parse().expect("target");
+    let target = stage.project().map_target(target).expect("target");
+    stage.surface.learn(Some(target), None);
+    stage.note(36, 100);
+    assert_eq!(stage.after(16), [], "ノートは、値を覚えない");
+    stage.edit(ungroup());
+    assert_eq!(stage.surface.learning(), None);
+
+    let mut stage = racked(&[]);
+    let target: MapTargetRef = PUSH.1.parse().expect("target");
+    let target = stage.project().map_target(target).expect("target");
+    stage.surface.learn(Some(target), None);
+    stage.cc(44, 3);
+    assert_eq!(stage.after(16).len(), 1);
+    assert_eq!(stage.project().mappings[0].target, target);
 }

@@ -661,6 +661,7 @@ pub fn map_target() -> impl Strategy<Value = MapTargetRef> {
         2 => (track(), (6usize..12).prop_map(Ref::Position))
             .prop_map(|(track, to)| MapTarget::SendLevel { track, to }),
         1 => Just(MapTarget::MasterVolume),
+        4 => (host(), macro_ref()).prop_map(|(track, r#macro)| MapTarget::Macro { track, r#macro }),
         2 => (track(), scene()).prop_map(|(track, scene)| MapTarget::ClipLaunch { track, scene }),
         1 => scene().prop_map(|scene| MapTarget::SceneLaunch { scene }),
         1 => track().prop_map(|track| MapTarget::TrackStop { track }),
@@ -1574,6 +1575,17 @@ fn share() -> impl Strategy<Value = f32> {
     prop_oneof![3 => 0.0f32..=1.0, 1 => odd]
 }
 
+/// マクロの指し方。ないものも出る。
+fn macro_ref() -> impl Strategy<Value = MacroRef> {
+    let rack = prop_oneof![9 => (0usize..4).prop_map(RackRef::from), 1 => selector::<RackId>(4)];
+    let number = prop_oneof![9 => (0usize..4).prop_map(Ref::from), 1 => selector::<MacroId>(4)];
+    let within = (rack, number).prop_map(|(rack, r#macro)| MacroRef::Within { rack, r#macro });
+    let id = (0u64..60).prop_map(|id| MacroRef::Id {
+        id: MacroId::from_raw(id),
+    });
+    prop_oneof![9 => within, 1 => id]
+}
+
 /// マクロを足す・消す・名前を変える・先を足す・外す・回す編集。ないものと、先になれないパラメータと、範囲の外の値も出る。
 pub fn macro_command() -> impl Strategy<Value = Command> {
     let host =
@@ -1581,15 +1593,7 @@ pub fn macro_command() -> impl Strategy<Value = Command> {
     let rack = || {
         prop_oneof![9 => (0usize..4).prop_map(RackRef::from), 1 => selector::<RackId>(4)].boxed()
     };
-    let own = || {
-        let number = prop_oneof![9 => (0usize..4).prop_map(Ref::from), 1 => selector::<MacroId>(4)];
-        let within =
-            (rack(), number).prop_map(|(rack, r#macro)| MacroRef::Within { rack, r#macro });
-        let id = (0u64..60).prop_map(|id| MacroRef::Id {
-            id: MacroId::from_raw(id),
-        });
-        prop_oneof![9 => within, 1 => id].boxed()
-    };
+    let own = || macro_ref().boxed();
     let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("n".repeat(256))].boxed();
     let device = || (1usize..10).prop_map(DeviceRef::from).boxed();
     let param = || {
