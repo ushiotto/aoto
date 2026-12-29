@@ -202,7 +202,7 @@ fn every_scene_can_go_and_come_back() {
     let mut session = stage();
     let before = session.project().clone();
     run(&mut session, &[remove(1), remove(1), remove(1), remove(1)]);
-    assert!(session.project().scenes.is_empty());
+    assert_eq!(session.project().scenes, []);
     assert_eq!(session.project().validate(), Ok(()));
     run(&mut session, &vec![Command::Undo; 4]);
     assert_eq!(*session.project(), before);

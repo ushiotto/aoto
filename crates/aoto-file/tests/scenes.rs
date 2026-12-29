@@ -49,7 +49,7 @@ fn files_of_version_35_only_change_their_number() {
             old.replacen("\"version\":35", &version, 1)
         };
         let saved = encode(&decode(&old).expect("an old file")).expect("save");
-        let now = u64::from(CURRENT_VERSION);
+        let now = CURRENT_VERSION;
         assert_eq!(saved.trim_end(), renamed(now).trim_end(), "{name}");
         let new = fixture(&format!("v36-{rest}"));
         assert_eq!(new.trim_end(), renamed(36).trim_end(), "{name}");
@@ -108,7 +108,7 @@ fn the_steps_of_scenes_are_checked_when_opened() {
     while session.dispatch(&Command::Undo).is_ok() {
         undone += 1;
     }
-    assert!(session.project().scenes.is_empty());
+    assert_eq!(session.project().scenes, []);
     for _ in 0..undone {
         session.dispatch(&Command::Redo).expect("redo");
     }

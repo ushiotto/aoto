@@ -1923,8 +1923,7 @@ impl Change {
             Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
                 before == after
             }
-            Self::SceneMoved { from, to } => from == to,
-            Self::DeviceMoved { from, to, .. } => from == to,
+            Self::SceneMoved { from, to } | Self::DeviceMoved { from, to, .. } => from == to,
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 before == after
             }
