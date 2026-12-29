@@ -67,7 +67,7 @@ fn sounding(mut project: Project) -> String {
 fn by_hand(own: &Macro, last: f32, moves: &[(u64, f32)]) -> (Vec<Command>, Vec<HandMove>) {
     let commands = own.targets.iter().map(|target| Command::DeviceSetParam {
         track: TRACK,
-        device: Ref::Id { id: target.device },
+        device: target.device.into(),
         param: target.param,
         value: ParamValue::Number(target.at(last)),
     });

@@ -1,18 +1,14 @@
 // MIDI の割り当ての先: 画面の部品が名乗る名前と、割り当てられるもののすべて。React にも Tauri にも依存しない。
 // ここの `{ type: "clip_launch", … }` は、先の名前で、アプリに送る操作ではない (src/test/parity.test.ts は、ここを数えない)。
 import { hasClips, takesNotes } from "./clips";
-import { PARAMETERS } from "../parameters";
-import type { Device, DeviceId, MacroId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
-import { KIND_NAMES } from "./devices";
+import type { DeviceId, MacroId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
+import { KIND_NAMES, paramsOf } from "./devices";
 import { macroViews } from "./macros";
 import { hostsOf, pointAt } from "./host";
 import type { HostId } from "./slots";
 import type { OperationId } from "./keymap";
 import { targetText } from "./mapWords";
 import { labelsOf } from "./routing";
-
-/** デバイスのパラメータのすべて (いまの音源に効かないものも: 割り当ては、音源を替えても残る)。 */
-const paramsOf = (device: Device) => PARAMETERS.filter((parameter) => parameter.device === device.kind);
 
 interface Id<T> {
   id: T;
@@ -120,7 +116,7 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
   for (const host of hostsOf(project)) {
     const { id: track, name, devices, racks = [] } = host;
     for (const [index, device] of devices.entries())
-      for (const { id: param, label } of paramsOf(device))
+      for (const { id: param, label } of paramsOf(device.kind))
         found.push({
           target: { type: "device_param", track, device: device.id, param },
           label: `${track === "master" ? name : nameOf(track)} · ${index + 1} ${KIND_NAMES[device.kind]} · ${label}`,

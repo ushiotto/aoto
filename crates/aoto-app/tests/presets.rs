@@ -1772,6 +1772,95 @@ fn an_old_preset_sets_every_parameter_that_it_does_not_mention_to_its_default() 
     assert_eq!(project(&app), after);
 }
 
+fn pad(track: usize, note: u8) -> Command {
+    Command::PadAdd {
+        track: track.into(),
+        note,
+        asset: None,
+        low: None,
+        high: None,
+        name: None,
+    }
+}
+
+/// パッドはトラックのもので、プリセットには入らない: ドラムを選んでいるあいだは、音源ごとは保存しない。隠れているだけなら、保存できる。
+#[test]
+fn the_drums_are_not_saved_but_hidden_pads_do_not_stand_in_the_way() {
+    let work = Workspace::new("drums-saved");
+    let mut app = work.app();
+    edit(&mut app, pad(1, 36));
+    for request in [save("kit", 1, None), save("kit", 1, Some(1))] {
+        let before = app.document().clone();
+        let error = app.execute(&request).expect_err("refused");
+        assert!(matches!(error, Error::PadsStayHere), "{error}");
+        assert_eq!(app.document(), &before);
+        assert!(!work.dir.join("library").exists());
+    }
+    run(&mut app, &save("an effect", 1, Some(2)));
+    let saw = aoto_core::Instrument::Saw;
+    edit(&mut app, Command::tune(1, ParamId::Instrument, saw));
+    run(&mut app, &save("kit", 1, None));
+    run(&mut app, &save("source", 1, Some(1)));
+}
+
+/// 音源を持つプリセットは、パッドも消す。見えていなかったものなら、そう言う。Undo 1 回で、ID まで戻る。
+#[test]
+fn a_preset_of_an_instrument_takes_the_pads_away_in_the_same_step() {
+    let work = Workspace::new("drums-loaded");
+    let mut app = work.app();
+    run(&mut app, &save("chain", 2, None));
+    run(&mut app, &save("sound", 2, Some(1)));
+    edit(&mut app, pad(1, 36));
+    edit(&mut app, pad(1, 38));
+    let shown = project(&app);
+    let saw = aoto_core::Instrument::Saw;
+    for hidden in [false, true] {
+        if hidden {
+            edit(&mut app, Command::tune(1, ParamId::Instrument, saw));
+        }
+        let before = project(&app);
+        for name in ["chain", "sound"] {
+            let view = run(&mut app, &load(name, 1));
+            let after = project(&app);
+            assert_eq!(after.tracks[0].pads, []);
+            assert_eq!(
+                after.tracks[0].devices[0].id,
+                before.tracks[0].devices[0].id
+            );
+            let told: Vec<_> = view
+                .aftermath
+                .dropped_pads
+                .iter()
+                .map(|own| own.pads)
+                .collect();
+            assert_eq!(told, if hidden { vec![2] } else { vec![] }, "{name}");
+            edit(&mut app, Command::Undo);
+            assert_eq!(project(&app), before);
+        }
+        // エフェクトだけなら、触らない。
+        run(&mut app, &load("factory:Wide Room", 1));
+        assert_eq!(project(&app).tracks[0].pads, shown.tracks[0].pads);
+        edit(&mut app, Command::Undo);
+    }
+}
+
+/// 読んでいるあいだにパッドが変わったら、消すものが頼まれたときと違う: 当てない。
+#[test]
+fn a_load_does_not_overwrite_a_pad_that_changed_while_it_was_read() {
+    let work = Workspace::new("drums-changed");
+    run(&mut work.app(), &save("sound", 2, Some(1)));
+    for (name, lands) in [("sound", false), ("factory:Wide Room", true)] {
+        let (mut app, works) = work.working();
+        edit(&mut app, pad(1, 36));
+        run(&mut app, &load(name, 1));
+        let finished = works.recv().expect("work").run();
+        edit(&mut app, pad(1, 38));
+        let before = project(&app);
+        assert_eq!(app.execute(finished).is_ok(), lands, "{name}");
+        assert_eq!(project(&app).tracks[0].pads, before.tracks[0].pads);
+    }
+}
+
 /// 音声ファイルの参照が上限まであれば断り、置いた音も残さない。
 #[test]
 fn a_project_full_of_assets_refuses_a_new_sound_and_keeps_no_file() {

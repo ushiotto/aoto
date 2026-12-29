@@ -175,6 +175,11 @@ fn numbers_are_one_based_so_zero_is_never_valid() {
             if json.get(field).is_none() {
                 continue;
             }
+            // パッドを鳴らすノートは、何番めかではなく、ノート番号。
+            let keys = matches!(command, Command::PadAdd { .. } | Command::PadSetKeys { .. });
+            if field == "note" && keys {
+                continue;
+            }
             let mut zeroed = json.clone();
             zeroed[field] = 0.into();
             let zeroed: Command = serde_json::from_value(zeroed).expect("deserialize");

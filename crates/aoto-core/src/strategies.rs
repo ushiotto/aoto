@@ -15,10 +15,10 @@ use crate::{
     Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, LineHome,
     LineHomeRef, Macro, MacroId, MacroRef, MacroTarget, MapControl, MapSource, MapTarget,
     MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
-    ParamId, ParamValue, PlacementRef, PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain,
-    RackChainId, RackChainRef, RackId, RackRef, Range, Ref, ResumeScope, SceneId, SceneRef,
-    Session, SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK,
-    MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    Pad, PadId, ParamHome, ParamId, ParamValue, PlacementRef, PlacementsRef, PointShape,
+    QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range, Ref,
+    ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
+    LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -281,6 +281,45 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => macro_command().boxed(),
         1 => crossing().boxed(),
         2 => several_notes().boxed(),
+        1 => pads().boxed(),
+    ]
+}
+
+/// ドラムのパッドの編集。トラック 1 と 2 に集めるので、同じノートで重なるものも、もうないパッドも、別の音源のうしろに隠れたものも出る。
+pub fn pads() -> impl Strategy<Value = Command> {
+    let on = || prop_oneof![8 => (1usize..3).prop_map(Ref::Position), 1 => track()].boxed();
+    let pad = || selector::<PadId>(6);
+    let key = || prop_oneof![12 => 36u8..40, 1 => Just(127), 1 => Just(128)];
+    let strength = || {
+        prop::option::of(
+            prop_oneof![8 => prop::sample::select(vec![1u8, 40, 41, 80, 81, 127]), 1 => any::<u8>()],
+        )
+    };
+    let sound = || prop::option::weighted(0.6, asset());
+    let param = || {
+        let own = Pad::params().collect::<Vec<_>>();
+        prop_oneof![9 => prop::sample::select(own), 1 => any_value::<ParamId>()]
+    };
+    let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("x".repeat(256))];
+    prop_oneof![
+        6 => (on(), key(), sound(), strength(), strength(), prop::option::of(name())).prop_map(
+            |(track, note, asset, low, high, name)| Command::PadAdd { track, note, asset, low, high, name }
+        ),
+        2 => (on(), pad()).prop_map(|(track, pad)| Command::PadRemove { track, pad }),
+        1 => on().prop_map(|track| Command::PadsClear { track }),
+        2 => (on(), pad(), name()).prop_map(|(track, pad, name)| Command::PadRename { track, pad, name }),
+        4 => (on(), pad(), key(), strength(), strength())
+            .prop_map(|(track, pad, note, low, high)| Command::PadSetKeys { track, pad, note, low, high }),
+        3 => (on(), pad(), sound()).prop_map(|(track, pad, asset)| Command::PadSetSample { track, pad, asset }),
+        6 => (on(), pad(), param().prop_flat_map(|param| (Just(param), param_value(param)))).prop_map(
+            |(track, pad, (param, value))| Command::DeviceSetParam {
+                track: Host::Track(track),
+                device: pad.into(),
+                param,
+                value,
+            }
+        ),
+        1 => on().prop_map(|track| Command::tune(track, ParamId::Instrument, Instrument::Saw)),
     ]
 }
 
@@ -742,7 +781,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         (host(), set_param()).prop_map(|(track, (device, param, value))| {
             Command::DeviceSetParam {
                 track,
-                device,
+                device: device.into(),
                 param,
                 value,
             }
@@ -1735,6 +1774,24 @@ pub fn rack_turn() -> impl Strategy<Value = RackTurn> {
         1 => Just(RackTurn::Undo),
         1 => Just(RackTurn::Redo),
     ]
+}
+
+/// ドラムの音源とパッド (ファイルの版 34 から) を書くコマンドか。古い版の形にするテストが、除くために使う。
+#[must_use]
+pub fn needs_pads(command: &Command) -> bool {
+    match command {
+        Command::PadAdd { .. }
+        | Command::PadRemove { .. }
+        | Command::PadsClear { .. }
+        | Command::PadRename { .. }
+        | Command::PadSetKeys { .. }
+        | Command::PadSetSample { .. } => true,
+        Command::DeviceSetParam { device, value, .. } => {
+            matches!(device, ParamHome::Pad { .. })
+                || *value == ParamValue::Instrument(Instrument::Drums)
+        }
+        _ => false,
+    }
 }
 
 /// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。

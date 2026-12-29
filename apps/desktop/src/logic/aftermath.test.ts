@@ -57,6 +57,13 @@ test.each<[DroppedMapping["target"], string | null, string | null, string]>([
   expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て 1 個が消えた (⌘Z で戻る): 1/cc/74 (${text})`);
 });
 
+test("hidden pads that went are lost, and pads that came back are not", () => {
+  expect(told({ dropped_pads: [{ track: 10, pads: 12 }] })).toBe(
+    "隠れていたドラムのパッド 12 枚が消えた (⌘Z で戻る): Bass",
+  );
+  expect(told({ returned_pads: [{ track: 10, pads: 3 }] })).toBe("前に作ったパッドも戻り、いま 3 枚: Bass");
+});
+
 test("what stayed with a copied chain is not lost, so nothing is promised to come back", () => {
   const stayed = { track: 10, rack: 70, chain: 71, envelopes: 2, lfo_targets: 0, mappings: 1 } as const;
   expect(told({ stayed_targets: [stayed] })).toBe(
