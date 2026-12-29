@@ -6,7 +6,7 @@
 
 use std::f64::consts::TAU;
 
-use aoto_core::{Instrument, Project, SampleRate, Track, TICKS_PER_BEAT};
+use aoto_core::{Instrument, Pad, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
 use super::kernel::Kernels;
@@ -76,8 +76,27 @@ pub(crate) enum Source {
     Hat,
     /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
     Sampler(Option<Patch>),
+    /// ドラム。音のあるパッドだけが、[`Pad`] の順 (ノート、同じノートなら弱いほうから) に並ぶ。
+    Drums(Vec<Drum>),
     /// オーディオクリップの音。クリップが持つ ([`crate::plan::ClipPlan`])。音がまだなければ `None`: 届いたら、途中から鳴る。
     Reel(Option<Patch>),
+}
+
+/// 鳴らせるパッド 1 枚。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Drum {
+    note: u8,
+    low: u8,
+    high: u8,
+    patch: Patch,
+}
+
+/// `note` で鳴るパッド。強さの範囲は重ならないので、多くて 1 枚。二分探索なので、仕事はパッドの数にほとんどよらない。
+fn hit<'a>(drums: &'a [Drum], note: &PlannedNote) -> Option<&'a Patch> {
+    let struck = (note.pitch, note.velocity);
+    let after = drums.partition_point(|drum| (drum.note, drum.low) <= struck);
+    let drum = drums.get(after.checked_sub(1)?)?;
+    (drum.note == note.pitch && note.velocity <= drum.high).then_some(&drum.patch)
 }
 
 impl Source {
@@ -92,8 +111,25 @@ impl Source {
             Instrument::Saw => Self::Saw,
             Instrument::Kick => Self::Kick,
             Instrument::Hat => Self::Hat,
-            // パッドの音は、まだ鳴らない: 音のないサンプラーと同じ。
-            Instrument::Drums => Self::Sampler(None),
+            Instrument::Drums => {
+                // ミュートしたパッドと、音のない (まだ届いていない) パッドは、並べない: 弾いても、発音を使わない。
+                let pads = track.pads.iter();
+                let heard = pads.filter(|pad| !pad.settings.pad_mute.is_on());
+                let drums = heard.filter_map(|pad| {
+                    let asset = project.asset(pad.sample?.into()).ok()?;
+                    let patch = Patch::of_pad(pad, samples.get(&asset.source), rate)?;
+                    let &Pad {
+                        note, low, high, ..
+                    } = pad;
+                    Some(Drum {
+                        note,
+                        low,
+                        high,
+                        patch,
+                    })
+                });
+                Self::Drums(drums.collect())
+            }
             Instrument::Sampler => {
                 let asset = track.sample().and_then(|id| project.asset(id.into()).ok());
                 let sample = asset.and_then(|asset| samples.get(&asset.source));
@@ -543,6 +579,7 @@ impl Voice {
                 Self::Hat(hat)
             }
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
+            Source::Drums(drums) => Self::sampler(hit(drums, note), note, tuning, 0)?,
             // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
             Source::Reel(_) => return None,
         })
@@ -572,8 +609,10 @@ impl Voice {
         tuning: &Tuning,
         age: u64,
     ) -> Option<Self> {
-        if let Source::Sampler(patch) = source {
-            return Self::sampler(patch.as_ref(), note, tuning, age);
+        match source {
+            Source::Sampler(patch) => return Self::sampler(patch.as_ref(), note, tuning, age),
+            Source::Drums(drums) => return Self::sampler(hit(drums, note), note, tuning, age),
+            Source::Saw | Source::Kick | Source::Hat | Source::Reel(_) => {}
         }
         let mut voice = Self::start(source, note, tuning)?;
         #[expect(

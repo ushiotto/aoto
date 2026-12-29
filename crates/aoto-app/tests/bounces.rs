@@ -922,7 +922,7 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     assert_eq!(folder.sounds(), 1, "取り込みと同じ: ファイルは残る");
 }
 
-/// パッドは、もとのトラックのもの: 新しいトラックには移さない。ドラムはまだ鳴らないので (#47)、無音だと言って断る。
+/// パッドは、もとのトラックのもの: 新しいトラックには移さない。音のないパッドだけなら、無音だと言って断る。
 #[test]
 fn the_pads_stay_with_the_track_that_was_bounced() {
     let mut session = band();
@@ -1268,6 +1268,21 @@ fn a_sound_that_cannot_be_read_is_not_bounced_as_silence() {
             },
         ],
     );
+    let error = refused(session.clone(), order(BounceWhat::Song)).to_string();
+    assert!(error.contains("lost.wav"), "{error}");
+    // ドラムのパッドの音も、使う音。
+    let pad = Command::PadAdd {
+        track: SOURCE.into(),
+        note: 36,
+        asset: Some(1.into()),
+        low: None,
+        high: None,
+        name: None,
+    };
+    let sample = Command::TrackClearSample {
+        track: SOURCE.into(),
+    };
+    run(&mut session, [sample, pad]);
     let error = refused(session, order(BounceWhat::Song)).to_string();
     assert!(error.contains("lost.wav"), "{error}");
 }

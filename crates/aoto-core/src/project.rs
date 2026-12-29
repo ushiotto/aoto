@@ -63,7 +63,7 @@ pub enum Instrument {
     Hat,
     /// サンプラー。トラックに選んだ音声ファイル (track-set-sample) を、ノートの高さに合わせた速さで鳴らす
     Sampler,
-    /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる。まだ音は出ない
+    /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる
     Drums,
 }
 
@@ -652,12 +652,20 @@ impl Track {
         }
     }
 
-    /// 鳴らすのに要るアセット: サンプラーの音 ([`Track::sample`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
+    /// 鳴らすのに要るアセット: 音源の音 ([`Track::played`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
     /// 同じものが、何度も出ることがある。
     pub fn sounds(&self) -> impl Iterator<Item = AssetId> + '_ {
         let clips = self.every_clip();
         let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
-        self.sample().into_iter().chain(clips)
+        self.played().chain(clips)
+    }
+
+    /// 音源が鳴らすアセット: サンプラーの音か、ドラムのパッドの音 (パッドの順。ミュートしたものも: 外せば、すぐ鳴る)。
+    pub fn played(&self) -> impl Iterator<Item = AssetId> + '_ {
+        let drums = self.instrument() == Instrument::Drums;
+        let pads = self.pads.iter().filter(move |_| drums);
+        let pads = pads.filter_map(|pad| pad.sample);
+        self.sample().into_iter().chain(pads)
     }
 
     /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。

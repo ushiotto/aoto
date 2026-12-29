@@ -58,7 +58,7 @@ pub(crate) struct StripPlan {
 }
 
 /// パン `pan` (-1 から 1) の、左右の音量。
-fn balance(pan: f64) -> Frame {
+pub(crate) fn balance(pan: f64) -> Frame {
     [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
 }
 

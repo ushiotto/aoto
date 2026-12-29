@@ -26,7 +26,9 @@ test("only an instrument that plays samples is a sampler", () => {
 });
 
 test("only drums say that they make no sound yet, and how many pads wait", () => {
-  expect(drumsNote(samplerDevice(40, { instrument: "drums" }))).toBe("ドラムは、まだ鳴りません (パッド 0 枚)");
+  expect(drumsNote(samplerDevice(40, { instrument: "drums" }))).toBe(
+    "パッド 0 枚 (足す・直すのは、いまは CLI の pad-add など)",
+  );
   expect(drumsNote(samplerDevice(40))).toBeNull();
   expect(track().devices.map((device) => drumsNote(device))).toEqual([null, null, null, null, null]);
 });

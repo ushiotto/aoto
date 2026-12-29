@@ -1501,6 +1501,72 @@ fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
     assert_eq!(engine.census().sounding, 0);
 }
 
+/// ドラムのパッドも同じ: 足され、音を替えられ、ミュートされ、消され、横取りされても、確保も解放もしない。
+#[test]
+fn drum_pads_cost_the_callback_no_allocation_and_no_free() {
+    use sampler_support::{sound, Studio, LAUNCH, SR};
+
+    let tone = |frames: usize| sound(SR, &vec![vec![0.1; frames]; 2]);
+    let notes: Vec<_> = (0..48_u8)
+        .map(|n| (n, 0.002 * f64::from(n), 0.3, 100))
+        .collect();
+    let mut studio = Studio::new(0.5, &notes);
+    let asset = studio.add(tone(30_000));
+    let add = |note: u8, asset: usize| Command::PadAdd {
+        track: 1.into(),
+        note,
+        asset: Some(asset.into()),
+        low: None,
+        high: None,
+        name: None,
+    };
+    studio.run(&(0..64).map(|note| add(note, asset)).collect::<Vec<_>>());
+    studio.run(&[LAUNCH]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let mut evicted = 0;
+    for round in 0..60_usize {
+        let track = 1.into();
+        match round % 4 {
+            0 => {
+                let asset = studio.add(tone(20_000 + round * 7));
+                let sounds = (1..=64_usize).map(|pad| Command::PadSetSample {
+                    track,
+                    pad: pad.into(),
+                    asset: Some(asset.into()),
+                });
+                studio.run(&sounds.collect::<Vec<_>>());
+            }
+            1 => {
+                let pad = (round / 4 + 1).into();
+                studio.run(&[Command::DeviceSetParam {
+                    track: 1.into(),
+                    device: aoto_core::ParamHome::Pad { pad },
+                    param: ParamId::PadMute,
+                    value: aoto_core::BandSwitch::Enabled.into(),
+                }]);
+            }
+            2 => studio.run(&[Command::PadsClear { track }]),
+            _ => studio.run(&[Command::Undo]),
+        }
+        sender.send(studio.plan());
+        assert_no_alloc(|| {
+            for _ in 0..30 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        sender.reclaim();
+        let (before, limit) = (studio.shelf.bytes(), studio.shelf.limit());
+        let kept = (0..200).find(|kept| studio.shelf.make_room(limit - kept * 50_000).is_ok());
+        assert!(kept.is_some());
+        evicted += usize::from(studio.shelf.bytes() < before);
+    }
+    let census = engine.census();
+    assert!(census.stolen > 30 && census.finished > 100, "{census:?}");
+    assert!(evicted > 10, "{evicted}");
+}
+
 /// オーディオクリップも同じ: 値を変えられ (そのたびに、鳴っている発音を取り替える)、起動し直され、別の音に差し替えられ、消され、
 /// 音を置き場から手放されても、コールバックは確保も解放もしない。
 #[test]
