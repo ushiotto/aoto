@@ -11,6 +11,7 @@ import {
   type Rate,
 } from "../logic/exportOrder";
 import type { Exported, Unexported } from "../logic/exportReport";
+import { launched } from "../logic/launching";
 import type { Delivery } from "../logic/outbox";
 import { whyNot } from "../logic/refusal";
 import type { AsideRequest } from "../logic/request";
@@ -127,27 +128,26 @@ export function useExport({ send, open, document, song, running }: Wiring): Expo
   /** 注文を送り、始まるか、断られるまで待つ。終わりは、あとで知らせる。 */
   const launch = useCallback(
     (asked: View["document"], order: ExportOrder) =>
-      new Promise<void>((settled) => {
-        let isBegun = false;
-        const begin = () => {
-          isBegun = true;
-          // 置き換えてよいかは、書き出すたびに尋ねる: 次は、また保存先から。
-          setOut(null);
-          // ステムのフォルダは、もうある: 次は、また新しい名前から。
-          setLast(order.stems === true ? null : order.out);
-          setEnd(null);
-          open(false);
-          settled();
-        };
-        const finish = (delivery: Delivery) => {
-          if (!isBegun && delivery.sent && delivery.outcome.ok) begin();
-          if (isBegun) setEnd(endOf(order, delivery));
-          else setProblem(whyNot(delivery));
-          settled();
-        };
+      launched(
         // 尋ねているあいだか、列で待つあいだに、別の文書に替わっていたら、送らない。
-        void send(() => (current() === asked ? exportRequest(order) : null), false, begin).then(finish);
-      }),
+        (begun) => send(() => (current() === asked ? exportRequest(order) : null), false, begun),
+        {
+          begun: () => {
+            // 置き換えてよいかは、書き出すたびに尋ねる: 次は、また保存先から。
+            setOut(null);
+            // ステムのフォルダは、もうある: 次は、また新しい名前から。
+            setLast(order.stems === true ? null : order.out);
+            setEnd(null);
+            open(false);
+          },
+          refused: (delivery) => {
+            setProblem(whyNot(delivery));
+          },
+          ended: (delivery) => {
+            setEnd(endOf(order, delivery));
+          },
+        },
+      ),
     [send, open, current],
   );
 

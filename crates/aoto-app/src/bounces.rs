@@ -28,10 +28,8 @@ use crate::recording::sound_name;
 use crate::samples::has_room_for;
 use crate::Error;
 
-/// 曲の終わりから、余韻を待つ長さの上限 (秒)。書き出しの既定と同じ。
-const TAIL_SECONDS: usize = 60;
 /// 周の数の上限。
-const MAX_TURNS: u16 = 64;
+const MAX_TURNS: u16 = BounceOrder::MAX_TURNS;
 /// クリップの終わりより先まで書く長さ (秒の逆数)。区間の終わりのフェードも、折り返しで混ぜるところも、書いた音の中に収まる。
 const EXTRA_PER_SECOND: u32 = 100;
 /// 出力が動いていないときの、サンプルレート。
@@ -157,7 +155,7 @@ impl Bouncing {
                 let (_, clip) = project.clip(source.id.into(), scene.into())?;
                 What::Clip {
                     clip: Box::new(clip.clone()),
-                    scene: project.scene_for_new_audio_track(scene)?,
+                    scene: project.scene_id(scene)?,
                     turns,
                     settled,
                 }
@@ -264,7 +262,8 @@ impl Bouncing {
                     until: usize::try_from(until).unwrap_or(usize::MAX),
                     stop: frame(song_end(&own).unwrap_or_default()),
                     tail: Tail::Silent {
-                        limit: TAIL_SECONDS.saturating_mul(usize::try_from(rate).unwrap_or(0)),
+                        limit: usize::try_from(BounceOrder::TAIL_SECONDS.saturating_mul(rate))
+                            .unwrap_or(usize::MAX),
                     },
                 };
                 (Runtime::default(), Play::Song, extent)
@@ -315,15 +314,23 @@ impl Bouncing {
     ) -> Vec<Command> {
         let now = project.tracks.iter().find(|it| it.id == self.source.id);
         let now = now.unwrap_or(&self.source);
-        let track = TrackRef::from(project.tracks.len() + 1);
-        let mut all = vec![
+        let source = TrackRef::from(now.id);
+        // もとを消すなら、先に消す: トラックが上限の数あっても、足すところが空く。要る設定は、どれも `now` から読む。
+        let (mut all, others) = if self.replace {
+            let gone = Command::TrackRemove { track: source };
+            (vec![gone], project.tracks.len().saturating_sub(1))
+        } else {
+            (Vec::new(), project.tracks.len())
+        };
+        let track = TrackRef::from(others + 1);
+        all.extend([
             Command::AssetAdd {
                 source: Box::new(made.clone()),
             },
             Command::AudioTrackAdd {
                 name: format!("{} (bounced)", now.name),
             },
-        ];
+        ]);
         // 曲の配置の線は、鳴らしたときのもの。スロットのクリップの線は、新しいクリップに残る。
         let placed = match &self.what {
             What::Song { .. } => self.source.song.as_slice(),
@@ -381,9 +388,7 @@ impl Bouncing {
                 }));
             }
         }
-        let source = TrackRef::from(now.id);
         if self.replace {
-            all.push(Command::TrackRemove { track: source });
             return all;
         }
         all.push(Command::TrackSetMute {

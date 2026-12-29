@@ -12,7 +12,7 @@ use aoto_core::{
     AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
     EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch, LaunchMode,
     LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape,
-    Project, Runtime, Session,
+    Project, Runtime, Session, MAX_TRACKS,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -1093,6 +1093,48 @@ fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
         matches!(error, Error::Bounce(BounceError::LongLine { .. })),
         "{error}"
     );
+}
+
+/// トラックが上限の数あっても、もとを消すなら、数は増えないので通る。Undo と Redo で、ID まで同じところを行き来する。
+#[test]
+fn a_full_project_can_be_bounced_only_by_replacing_the_track() {
+    let mut session = band();
+    let missing = MAX_TRACKS - session.project().tracks.len();
+    let more = (0..missing).map(|at| Command::TrackAdd {
+        name: format!("More {at}"),
+    });
+    run(&mut session, more);
+    let ids = |project: &Project| project.tracks.iter().map(|it| it.id).collect::<Vec<_>>();
+    for what in [BounceWhat::Song, turns(2, true)] {
+        // 残すなら、置くところがない: 鳴らす仕事を始める前に断る。
+        let folder = Folder::new();
+        let (mut app, works) = by_hand(&folder, session.clone());
+        let error = app.execute(&asked(order(what))).expect_err("full");
+        assert!(error.to_string().contains("at most 64 tracks"), "{error}");
+        assert!(works.try_recv().is_err(), "鳴らす仕事が始まっている");
+        assert_eq!(*app.view().project, *session.project());
+
+        let folder = Folder::new();
+        let mut app = folder.app(session.clone());
+        let before = app.view().project;
+        let replace = BounceOrder {
+            replace: true,
+            ..order(what)
+        };
+        let (view, report) = bounce(&mut app, replace);
+        let mut expected = ids(&before);
+        expected.remove(SOURCE - 1);
+        expected.push(report.track);
+        assert_eq!(ids(&view.project), expected);
+        let old = &before.tracks[SOURCE - 1];
+        let own = &view.project.tracks[MAX_TRACKS - 1];
+        assert_eq!(own.strip.volume_db, old.strip.volume_db);
+        assert_eq!((own.output, &own.sends), (old.output, &old.sends));
+        let undone = app.execute(&Request::dispatch(Command::Undo));
+        assert_eq!(undone.expect("undo").project, before);
+        let redone = app.execute(&Request::dispatch(Command::Redo));
+        assert_eq!(redone.expect("redo").project, view.project);
+    }
 }
 
 /// やめても、確定できなくなっても、何も残さない。鳴らしているあいだの編集は、残る。

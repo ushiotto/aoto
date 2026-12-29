@@ -416,6 +416,12 @@ impl Surface {
         }
     }
 
+    /// いちばん前で待っているのがつまみの動きなら、それだけを取り出す。押したことより後ろのものは、追い越させないので、残す。
+    /// 使い方は [`Surface::take`] と同じ。
+    pub fn take_turn<'a>(&mut self, app: &'a mut App, now: u64) -> Option<Portion<'a>> {
+        matches!(self.steps.front(), Some(Step::Turn(_))).then(|| self.take(app, 1, now))
+    }
+
     /// [`Surface::take`] で取り出したものを、当て終えた。
     pub fn settle(&mut self, operator: &Operator) {
         self.applying = false;
