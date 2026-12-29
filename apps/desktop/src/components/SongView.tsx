@@ -6,6 +6,11 @@ import { SongRuler } from "./SongRuler";
 import { SongTold } from "./SongTold";
 import { SongZoom } from "./SongZoom";
 
+/** 1 つの文字列で書く: JSX の行の折り返しは、空白になって見える。 */
+const EMPTY =
+  "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
+  "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
+
 /**
  * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
@@ -22,13 +27,7 @@ export function SongView(props: SongDesk) {
           <SongZoom hand={hand} view={view} away={away} run={run} />
           <SongRuler lane={hand.lane} hand={ruler} seen={seen} width={width} transport={project.transport} />
         </div>
-        {isEmpty && (
-          <p className="song-empty">
-            曲はまだ空です。Session
-            の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。置いたものは、
-            ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。
-          </p>
-        )}
+        {isEmpty && <p className="song-empty">{EMPTY}</p>}
         <div style={{ height: rows.before }} />
         {shown.map((row) => (
           <SongRow
