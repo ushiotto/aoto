@@ -15,6 +15,7 @@ use aoto_core::{
 use aoto_engine::{render_blocks, Export};
 use aoto_ipc::{Expected, PresetState, Request, View};
 use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
 
 const SAMPLE_RATE: u32 = 48_000;
 /// どのトラックにもクリップがあるシーン。
@@ -252,20 +253,43 @@ fn effect() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
     device().prop_filter("an effect", |(kind, _)| kind.part() == ChainPart::Audio)
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+/// ラックのマクロの先の数と、そのうち、マクロの置くところとずれているもの、逆向きのもの。
+fn turned(project: &Project) -> [usize; 3] {
+    let tracks = project.tracks.iter().map(|own| (&own.devices, &own.racks));
+    let hosts = tracks.chain([(&project.master.devices, &project.master.racks)]);
+    let mut met = [0; 3];
+    for (devices, racks) in hosts {
+        for own in racks.iter().flat_map(|own| &own.macros) {
+            for aim in &own.targets {
+                let device = devices.iter().find(|own| own.id == aim.device);
+                let now = device.and_then(|own| own.settings.get(aim.param));
+                let off = now != Some(ParamValue::Number(aim.at(own.value)));
+                let counted = [true, off, aim.from > aim.to];
+                for (count, own) in met.iter_mut().zip(counted) {
+                    *count += usize::from(own);
+                }
+            }
+        }
+    }
+    met
+}
 
-    /// ラックごと別のプロジェクトに当てて、表も音も同じ。マスターも。マクロのあるラックは、保存を断る。
-    #[test]
-    fn racks_loaded_into_another_project_render_bit_for_bit_the_same(
-        effects in prop::collection::vec(effect(), 2..7),
-        seeds in prop::collection::vec(rack().prop_map(RackSeed::plain), 1..12),
-    ) {
+/// ラックごと別のプロジェクトに当てて、表も音も同じ。マスターも。マクロも、先とずれたまま。
+#[test]
+fn racks_loaded_into_another_project_render_bit_for_bit_the_same() {
+    let cases = (
+        prop::collection::vec(effect(), 2..7),
+        prop::collection::vec(rack(), 1..12),
+    );
+    let met = std::cell::Cell::new([0; 3]);
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(24));
+    let done = runner.run(&cases, |(effects, seeds)| {
         let folder = Folder::new();
         let library = || Ok(LibraryHome::at(folder.0.join("library")));
         let session = racked(&effects, &seeds);
-        let mut app = App::with_recovery(session, &folder.0.join("first"), |_| {})
-            .with_library(library());
+        let own = turned(session.project());
+        let mut app =
+            App::with_recovery(session, &folder.0.join("first"), |_| {}).with_library(library());
         let hosts = [("track", HostRef::from(TRACK)), ("master", HostRef::Master)];
         for (name, host) in hosts {
             run(&mut app, &save(name, host));
@@ -277,7 +301,16 @@ proptest! {
             prop_assert_eq!(now, chain(app.document().session().project(), host));
         }
         prop_assert!(bits(&heard(&mut app, 24_000)) == bits(&heard(&mut other, 24_000)));
-    }
+        let mut all = met.get();
+        for (all, own) in all.iter_mut().zip(own) {
+            *all += own;
+        }
+        met.set(all);
+        Ok(())
+    });
+    done.unwrap_or_else(|error| panic!("{error}"));
+    println!("targets, off, reversed = {:?}", met.get());
+    assert!(met.get().iter().all(|count| *count > 0), "{:?}", met.get());
 }
 
 /// `TRACK` のラック 1 を動かす LFO を 1 つ足す。パンも一緒に動かす。中に線の引けるつまみがなければ、パンだけ。
@@ -324,7 +357,7 @@ proptest! {
     #[test]
     fn a_rack_put_back_from_its_preset_renders_bit_for_bit_the_same(
         effects in prop::collection::vec(effect(), 2..7),
-        seeds in prop::collection::vec(rack().prop_map(RackSeed::plain), 1..12),
+        seeds in prop::collection::vec(rack(), 1..12),
         param in 0_usize..64,
     ) {
         let mut session = racked(&effects, &seeds);

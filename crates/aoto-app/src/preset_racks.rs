@@ -4,7 +4,10 @@
 //! チェーンを名指しして挿す。プリセットより前にあるデバイスとラックの数 ([`Base`]) は、組み立てるあいだ変わらないので、ラックもチェーンも
 //! 番号で指せる。
 
-use aoto_core::{ChainPlace, Command, HostRef, RackChainRef, RackLane, RackPlan, RackRef};
+use aoto_core::{
+    ChainPlace, Command, HostRef, MacroRef, ParamId, ParamValue, RackChainRef, RackLane, RackPlan,
+    RackRef,
+};
 
 /// プリセットの前に、もうあるものの数。プリセットの中の番号に足すと、チェーンの中の番号になる。
 #[derive(Clone, Copy, Default)]
@@ -108,4 +111,52 @@ fn mix(track: HostRef, rack: RackRef, chain: RackChainRef, lane: &RackLane) -> [
             muted: lane.muted,
         },
     ]
+}
+
+/// できあがったラックに、マクロを付ける。`wanted` は、プリセットの中の位置とパラメータから、プリセットの中の値を答える。
+///
+/// 値は、最後に書き直す: はじめの先を足すと、つまみがその値に合い、つまみを回すと、先が動く。保存したときに先とずれていたマクロは、
+/// ずれたまま戻る。
+pub(crate) fn turn(
+    edits: &mut Vec<Command>,
+    track: HostRef,
+    racks: &[RackPlan],
+    base: Base,
+    wanted: impl Fn(usize, ParamId) -> Option<ParamValue>,
+) {
+    for (rack, plan) in (base.racks + 1..).zip(racks) {
+        for (place, own) in (1_usize..).zip(&plan.macros) {
+            let rack = RackRef::Position(rack);
+            let knob = MacroRef::Within {
+                rack,
+                r#macro: place.into(),
+            };
+            edits.push(Command::MacroAdd {
+                track,
+                rack,
+                name: Some(own.name.clone()),
+            });
+            edits.extend(own.targets.iter().map(|aim| Command::MacroMap {
+                track,
+                r#macro: knob,
+                device: base.devices.saturating_add(aim.device).into(),
+                param: aim.param,
+                from: Some(aim.from),
+                to: Some(aim.to),
+            }));
+            edits.push(Command::MacroSet {
+                track,
+                r#macro: knob,
+                value: own.value,
+            });
+            edits.extend(own.targets.iter().filter_map(|aim| {
+                Some(Command::DeviceSetParam {
+                    track,
+                    device: base.devices.saturating_add(aim.device).into(),
+                    param: aim.param,
+                    value: wanted(aim.device, aim.param)?,
+                })
+            }));
+        }
+    }
 }

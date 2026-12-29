@@ -10,7 +10,8 @@
 //! - サンプラーの音は、中身の指紋で指す (`sound`)。音そのものは、ライブラリの `sounds/` にある。
 //! - チェーンのプリセットには、そのデバイスを動かす LFO も入る (`lfos`)。先は、並びの番号 (1 始まり) とパラメータで書く。チェーンの外の
 //!   先 (音量・パン・センド) は入らない。中に先の残らない LFO は、入らない。
-//! - チェーンのプリセットには、ラックも入る (`racks`)。中のデバイスは、LFO の先と同じ番号で指す。チェーンの名前・音量・ミュートも入る。
+//! - チェーンのプリセットには、ラックも入る (`racks`)。中のデバイスは、LFO の先と同じ番号で指す。チェーンの名前・音量・ミュートも、
+//!   マクロ (`macros`。名前・位置・先と範囲) も入る。
 //!   決まりは、プロジェクトのラックと同じ 1 つの関数 ([`check_plan`]) が見る。
 //! - ラックのプリセット (`"kind":"rack"`) は、ラック 1 つと、その中のデバイスだけのチェーンと同じ形。ラックの外のデバイスはない。版は上げない:
 //!   ラックを読める aoto (版 3 から) は、知らない種類を「新しい aoto のもの」として断る。
@@ -25,8 +26,8 @@
 
 use aoto_core::{
     check_plan, AssetSource, Automation, ChainPart, Device, DeviceKind, DeviceSettings, Identity,
-    LfoError, LfoRate, LfoShape, ParamError, ParamId, ParamValue, RackError, RackLane, RackPlan,
-    Range, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
+    LfoError, LfoRate, LfoShape, MacroAim, MacroPlan, ParamError, ParamId, ParamValue, RackError,
+    RackLane, RackPlan, Range, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -37,7 +38,7 @@ use crate::unique::Unique;
 pub const FORMAT: &str = "aoto-preset";
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 2] = [without_lfos, without_racks];
+const STEPS: [Step; 3] = [without_lfos, without_racks, without_macros];
 
 type Step = fn(&Value) -> Result<(), PresetError>;
 
@@ -57,15 +58,25 @@ fn without_racks(payload: &Value) -> Result<(), PresetError> {
     }
 }
 
+/// 版 3 → 4: ラックにマクロが入るようになった。書き換えるところはない。版 3 にマクロはないので、あれば壊れている。
+fn without_macros(payload: &Value) -> Result<(), PresetError> {
+    let racks = payload.get("racks").and_then(Value::as_array);
+    let mut racks = racks.into_iter().flatten();
+    if racks.any(|own| own.get("macros").is_some()) {
+        return Err(broken("a rack has an unknown field \"macros\""));
+    }
+    Ok(())
+}
+
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。ラックがなければ 2 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
-const fn needed(preset: &Preset) -> u64 {
-    if preset.racks().is_empty() {
-        2
-    } else {
-        3
+/// `preset` を書く版。ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+fn needed(preset: &Preset) -> u64 {
+    match preset.racks() {
+        [] => 2,
+        racks if racks.iter().all(|own| own.macros.is_empty()) => 3,
+        _ => 4,
     }
 }
 
@@ -142,6 +153,19 @@ pub enum PresetError {
 /// [`check_plan`] の理由。ファイルに ID はないので、ID の印を外して、番号として見せる (理由は、名前を引かない)。
 fn counted(error: &RackError) -> String {
     let text = error.to_string().replace("id:", "");
+    if matches!(
+        error,
+        RackError::TooManyMacroTargets { .. }
+            | RackError::LongMacroName { .. }
+            | RackError::MacroValue { .. }
+            | RackError::MacroOutside { .. }
+            | RackError::MacroParam { .. }
+            | RackError::MacroNotLinear { .. }
+            | RackError::MacroRange { .. }
+            | RackError::MacroUnsorted { .. }
+    ) {
+        return format!("{text} (macros are counted across all racks)");
+    }
     if matches!(error, RackError::Gain { .. } | RackError::LongName { .. }) {
         return format!("{text} (chains are counted across all racks)");
     }
@@ -305,7 +329,7 @@ pub fn encode(preset: &Preset) -> String {
 }
 
 fn encode_rack(rack: &RackPlan) -> Value {
-    let RackPlan { chains } = rack;
+    let RackPlan { chains, macros } = rack;
     let chains = chains.iter().map(|own| {
         let RackLane {
             name,
@@ -315,7 +339,33 @@ fn encode_rack(rack: &RackPlan) -> Value {
         } = own;
         json!({ "name": name, "gain_db": gain_db, "muted": muted, "devices": devices })
     });
-    json!({ "chains": chains.collect::<Vec<_>>() })
+    let mut fields = Map::new();
+    fields.insert("chains".to_owned(), chains.collect());
+    if !macros.is_empty() {
+        fields.insert(
+            "macros".to_owned(),
+            macros.iter().map(encode_macro).collect(),
+        );
+    }
+    Value::Object(fields)
+}
+
+fn encode_macro(own: &MacroPlan) -> Value {
+    let MacroPlan {
+        name,
+        value,
+        targets,
+    } = own;
+    let targets = targets.iter().map(|own| {
+        let MacroAim {
+            device,
+            param,
+            from,
+            to,
+        } = own;
+        json!({ "device": device, "param": param.name(), "from": from, "to": to })
+    });
+    json!({ "name": name, "value": value, "targets": targets.collect::<Vec<_>>() })
 }
 
 fn encode_lfo(lfo: &PresetLfo) -> Value {
@@ -405,7 +455,8 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     let preset = match kind.as_str() {
         Some(own @ ("chain" | "rack")) => {
             let lfos = lfos.map_or_else(|| Ok(Vec::new()), |lfos| decode_lfos(lfos, &devices))?;
-            let mut racks = racks.map_or_else(|| Ok(Vec::new()), decode_racks)?;
+            let mut racks =
+                racks.map_or_else(|| Ok(Vec::new()), |racks| decode_racks(racks, &devices))?;
             if own == "chain" {
                 Preset::Chain {
                     devices,
@@ -437,15 +488,20 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
 }
 
 /// 形だけを読む。決まりは [`Preset::check`] が見る。
-fn decode_racks(value: Value) -> Result<Vec<RackPlan>, PresetError> {
+fn decode_racks(value: Value, devices: &[PresetDevice]) -> Result<Vec<RackPlan>, PresetError> {
     let racks = list(value, "the racks")?;
     let racks = racks.into_iter().map(|own| {
         let mut fields = Fields::of(own, "a rack")?;
         let chains = list(fields.take("chains")?, "the chains of a rack")?;
+        let macros = fields.maybe("macros");
+        let macros = macros.map_or_else(|| Ok(Vec::new()), |own| list(own, "the macros of a rack"));
         fields.end()?;
         let chains = chains.into_iter().map(decode_lane);
         Ok(RackPlan {
             chains: chains.collect::<Result<_, PresetError>>()?,
+            macros: (macros?.into_iter())
+                .map(|own| decode_macro(own, devices))
+                .collect::<Result<_, PresetError>>()?,
         })
     });
     racks.collect()
@@ -468,6 +524,48 @@ fn decode_lane(value: Value) -> Result<RackLane, PresetError> {
     };
     fields.end()?;
     Ok(lane)
+}
+
+/// 知らないパラメータは、新しい aoto のもの。チェーンにいないデバイスは、どのパラメータかも分からないので、ここで断る。
+fn decode_macro(value: Value, devices: &[PresetDevice]) -> Result<MacroPlan, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value).map_err(|error| broken(format!("the {key} of a macro: {error}")))
+    }
+    let mut fields = Fields::of(value, "a macro")?;
+    let targets = list(fields.take("targets")?, "the targets of a macro")?;
+    let value: f32 = part(&mut fields, "value")?;
+    let name = part(&mut fields, "name")?;
+    fields.end()?;
+    let targets = targets.into_iter().map(|target| {
+        let mut fields = Fields::of(target, "a target of a macro")?;
+        let device: usize = part(&mut fields, "device")?;
+        let param: String = part(&mut fields, "param")?;
+        let (from, to): (f32, f32) = (part(&mut fields, "from")?, part(&mut fields, "to")?);
+        fields.end()?;
+        let own = device.checked_sub(1).and_then(|index| devices.get(index));
+        let own = own.ok_or_else(|| broken("a macro turns a device that is not in the chain"))?;
+        Ok(MacroAim {
+            device,
+            param: param_of(own.settings.kind(), &param)?,
+            // -0.0 は、コマンドと同じく 0.0 になる。
+            from: from + 0.0,
+            to: to + 0.0,
+        })
+    });
+    Ok(MacroPlan {
+        name,
+        value: value + 0.0,
+        targets: targets.collect::<Result<_, PresetError>>()?,
+    })
+}
+
+/// `kind` の、`name` という名前のパラメータ。
+fn param_of(kind: DeviceKind, name: &str) -> Result<ParamId, PresetError> {
+    let param = kind.params().iter().find(|param| param.name() == name);
+    param
+        .copied()
+        .ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))
 }
 
 fn list(value: Value, what: &str) -> Result<Vec<Value>, PresetError> {
@@ -515,10 +613,7 @@ fn decode_lfo(value: Value, devices: &[PresetDevice]) -> Result<PresetLfo, Prese
         fields.end()?;
         let own = device.checked_sub(1).and_then(|index| devices.get(index));
         let own = own.ok_or_else(|| broken("an LFO moves a device that is not in the chain"))?;
-        let kind = own.settings.kind();
-        let param = kind.params().iter().find(|param| param.name() == name);
-        let param =
-            *param.ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))?;
+        let param = param_of(own.settings.kind(), &name)?;
         if param.descriptor().automation != Automation::Linear {
             return Err(broken(format!("an LFO cannot move {param}")));
         }
@@ -572,9 +667,7 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
     };
     let mut settings = DeviceSettings::default_of(kind);
     for (name, value) in params {
-        let param = kind.params().iter().find(|param| param.name() == name);
-        let param =
-            *param.ok_or_else(|| newer(format!("a parameter {name:?} of the device {kind}")))?;
+        let param = param_of(kind, &name)?;
         settings.set(param, decode_value(param, &value)?)?;
     }
     let sound = fields.maybe("sound").map(decode_sound).transpose()?;

@@ -153,7 +153,7 @@ const PAN: EnvelopeTargetRef = EnvelopeTargetRef::TrackMix {
     param: MixParam::Pan,
 };
 
-/// 保存するラック: 空のチェーン、2 つ、1 つ。前と後ろに、ほかのデバイスがある。中を動かす LFO が 1 つ (外にも先がある) と、外だけの LFO。
+/// 保存するラック: 空のチェーン、2 つ、1 つと、マクロ。前と後ろに、ほかのデバイスがある。中を動かす LFO が 1 つ (外にも先がある) と、外だけの LFO。
 fn source() -> Session {
     let kinds = [
         DeviceKind::Eq,
@@ -176,7 +176,15 @@ fn source() -> Session {
         bypassed: true,
     };
     session.dispatch(&bypass).expect("bypass");
-    rack(&mut session, 1, &[0, 2, 1]);
+    // マクロは 2 つ: 先が 3 つのものと、先のないもの。1 つめの先は、手で回してずらしてある。
+    let mix = [(-3.5, false), (0.0, true), (6.0, false)];
+    let seed = RackSeed::of(0, 1, &[0, 2, 1]).mixed(&mix);
+    let seed = seed.turned(&[3, 0]).named("並列");
+    seed.place(&mut session).expect("rack");
+    assert_eq!(
+        session.project().tracks[0].racks[0].macros[0].targets.len(),
+        3
+    );
     sway(&mut session, &[param(4, ParamId::CutoffHz), PAN]);
     sway(&mut session, &[PAN]);
     session
@@ -228,6 +236,9 @@ fn a_rack_goes_anywhere_a_device_could_and_touches_nothing_else() {
     else {
         panic!("saved")
     };
+    // 先の値と位置がずれたマクロも、そのまま戻る (下の `look`)。
+    let kept = &project(&first).tracks[0].racks[0].macros;
+    assert_eq!((kept[0].value, kept[0].name.as_str()), (0.25, "並列"));
     // 数えるのは、入れた LFO の、外の先だけ。
     assert_eq!(lfo_targets_left_out, 1);
     let wanted = look(&project(&first).tracks[0], 0);
@@ -475,8 +486,10 @@ fn what_does_not_fit_is_refused_and_changes_nothing() {
 fn a_load_does_not_overwrite_a_rack_that_changed_while_it_was_read() {
     let work = Workspace::new("mix");
     let mut own = session(&[DeviceKind::Gain; 4]);
-    rack(&mut own, 0, &[1]);
-    rack(&mut own, 2, &[1, 1]);
+    for (first, lanes) in [(0, &[1][..]), (2, &[1, 1])] {
+        let seed = RackSeed::of(0, first, lanes).turned(&[0]);
+        seed.place(&mut own).expect("rack");
+    }
     let mut first = work.app(source());
     run(&mut first, &save("one", 1, 1));
     let track = HostRef::from(1);
@@ -485,6 +498,14 @@ fn a_load_does_not_overwrite_a_rack_that_changed_while_it_was_read() {
         rack: rack.into(),
         chain: 1.into(),
         gain_db: -12.0,
+    };
+    let spun = |rack: usize| Command::MacroSet {
+        track,
+        r#macro: aoto_core::MacroRef::Within {
+            rack: rack.into(),
+            r#macro: 1.into(),
+        },
+        value: 0.75,
     };
     let turn = |device: usize| Command::DeviceSetParam {
         track,
@@ -501,10 +522,12 @@ fn a_load_does_not_overwrite_a_rack_that_changed_while_it_was_read() {
     for (change, touches) in [
         (mix(2), true),
         (named(2), true),
+        (spun(2), true),
         (turn(4), true),
         (turn(5), true),
         (mix(1), false),
         (named(1), false),
+        (spun(1), false),
         (turn(2), false),
         (turn(3), false),
     ] {
