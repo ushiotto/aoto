@@ -14,6 +14,9 @@
 //! 1 刻みも違わない動きは、溜めるときに捨てる。最後の 1 周の動きだけで点の上限を超えたら、そこから先は溜めない ([`Stroke::is_crowded`]): 何時間
 //! 触っていても、持つ量も、1 つ足す仕事も、増えない。前の線と合わせて上限 ([`MAX_ENVELOPE_POINTS`]) を超えるなら、収まる、
 //! いちばん長いところまでを書く ([`Written::Until`])。
+//!
+//! 曲の時間の線には、鳴らした順が曲の順とは限らない (ループで戻る) ので、動きのどこを曲のどこに置くか ([`Passage`]) を、呼ぶ側が決める
+//! ([`along_the_song`])。決まりは同じ。
 
 use crate::envelope::{Automated, Envelope, EnvelopePoint, PointShape, MAX_ENVELOPE_POINTS};
 use crate::mixer::MixParam;
@@ -182,6 +185,43 @@ impl Stroke {
         let gone = self.knots.partition_point(|own| own.0 <= from);
         // そこでの値は、その手前の動きで決まる。
         self.knots.drain(..gone.saturating_sub(1));
+    }
+
+    /// 最後の値。
+    #[must_use]
+    pub fn value(&self) -> Option<ParamValue> {
+        self.last.map(|own| own.1)
+    }
+
+    /// `passage` のあいだに、動いたか。
+    #[must_use]
+    pub fn moves_in(&self, passage: &Passage) -> bool {
+        let last = self.last.map(|own| own.0);
+        let mut moves = self.knots.iter().map(|own| own.0).chain(last);
+        moves.any(|at| (passage.from.ticks()..passage.to.ticks()).contains(&at))
+    }
+
+    /// `passages` で鳴らす動きだけを残す。1 つずつの前後は、そこでの値を決めるので残す。返すのは、残した動きが点の上限に収まるか。
+    pub fn keep(&mut self, passages: &[Passage]) -> bool {
+        let count = self.knots.len();
+        let mut wanted = vec![false; count];
+        for own in passages {
+            let low = self
+                .knots
+                .partition_point(|knot| knot.0 <= own.from.ticks());
+            let high = self.knots.partition_point(|knot| knot.0 < own.to.ticks());
+            let around = low.saturating_sub(1)..(high + 1).min(count);
+            if let Some(around) = wanted.get_mut(around) {
+                around.fill(true);
+            }
+        }
+        // 次の動きは、最後の点からの線で比べる。
+        if let Some(last) = wanted.last_mut() {
+            *last = true;
+        }
+        let mut wanted = wanted.into_iter();
+        self.knots.retain(|_| wanted.next().unwrap_or(true));
+        self.knots.len() <= MAX_ENVELOPE_POINTS
     }
 
     /// 持っている動きの数。
@@ -438,6 +478,143 @@ pub fn merged(
     parts.find(fits).map_or(Written::Full, |own| {
         Written::Until(Beats::from_ticks(own.end), own.over(&line, &knots))
     })
+}
+
+/// 動きの `[from, to)` を、曲の `at` から先に置く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Passage {
+    pub from: Beats,
+    pub to: Beats,
+    pub at: Beats,
+}
+
+/// `stroke` の `passages` を、曲の時間の線 `before` に置いたもの。`passages` は曲の順で、重ならず、動きの時刻は、置く拍より前にならない。
+///
+/// 前の線があれば、`passages` の外は、前の線のまま。なければ、`around` の値: 触る前のつまみの値と、最後の値 (うしろのあいたところ)。
+/// 点が多すぎれば、鳴らした順に、入るところまで ([`Written::Until`])。そこから先と、`end` から先の動きは書かず、前の線か、最後の値。
+#[must_use]
+pub fn along_the_song(
+    before: Option<&Envelope>,
+    around: (ParamValue, ParamValue),
+    stroke: &Stroke,
+    passages: &[Passage],
+    end: Beats,
+) -> Written {
+    let knots = stroke.drawn();
+    let Some(first) = knots.first() else {
+        return Written::Untouched;
+    };
+    if passages.iter().all(|own| own.from >= own.to) {
+        return Written::Untouched;
+    }
+    let line = Line::new(before, stroke.target, around.0, u64::MAX);
+    let own = Along {
+        line,
+        after: before.is_none().then_some(around.1),
+        knots: &knots,
+        passages,
+    };
+    let whole = own.points(end.ticks());
+    if whole.len() <= MAX_ENVELOPE_POINTS {
+        return Written::Whole(whole);
+    }
+    let fits = |end: u64| own.points(end).len() <= MAX_ENVELOPE_POINTS;
+    if !fits(first.0) {
+        return Written::Full;
+    }
+    // 長く書くほど点は増える (切り口の 2 つぶんは前後する)。`low` までは、いつも入る。
+    let (mut low, mut high) = (0, knots.len());
+    while high - low > 1 {
+        let middle = low.midpoint(high);
+        if knots.get(middle).is_some_and(|own| fits(own.0)) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let end = knots.get(low).filter(|_| low > 0);
+    end.map_or(Written::Full, |end| {
+        Written::Until(Beats::from_ticks(end.0), own.points(end.0))
+    })
+}
+
+/// [`Passage`] を tick で。
+#[derive(Debug, Clone, Copy)]
+struct Song {
+    from: u64,
+    to: u64,
+    at: u64,
+}
+
+impl Song {
+    const fn of(own: &Passage) -> Self {
+        Self {
+            from: own.from.ticks(),
+            to: own.to.ticks(),
+            at: own.at.ticks(),
+        }
+    }
+}
+
+struct Along<'a> {
+    line: Line<'a>,
+    /// 前の線がないとき、うしろのあいたところの値。
+    after: Option<ParamValue>,
+    knots: &'a [Knot],
+    passages: &'a [Passage],
+}
+
+impl Along<'_> {
+    /// 動きの時刻 `end` の手前までを置いた線。
+    fn points(&self, end: u64) -> Vec<EnvelopePoint> {
+        let mut own = Vec::new();
+        let mut done = 0;
+        for passage in self.passages.iter().map(Song::of) {
+            let Song { from, to, at } = passage;
+            if from >= to {
+                continue;
+            }
+            if done < at {
+                add(self.line.kept(done, at, true), &mut own);
+            }
+            let lap = from.saturating_sub(at);
+            let cut = to.min(end).max(from);
+            if from < cut {
+                add(
+                    heard(self.line.target, self.knots, lap, (from, cut)),
+                    &mut own,
+                );
+            }
+            done = to - lap;
+            if cut < to {
+                add(self.rest(cut - lap, done, true), &mut own);
+            }
+        }
+        add(self.rest(done, u64::MAX, false), &mut own);
+        own
+    }
+
+    /// 動きより後ろの、`from` から `to` の手前まで。
+    fn rest(&self, from: u64, to: u64, cut: bool) -> Piece<'_> {
+        self.after.map_or_else(
+            || self.line.kept(from, to, cut),
+            |value| Piece {
+                head: Some((from, value, PointShape::Hold)),
+                ..Piece::default()
+            },
+        )
+    }
+}
+
+/// `piece` を足す。頭に足す点が、いまの値のままなら、要らない。
+fn add(mut piece: Piece<'_>, own: &mut Vec<EnvelopePoint>) {
+    let stays = own.last().zip(piece.head).is_some_and(|(last, head)| {
+        (last.shape, last.value, head.2) == (PointShape::Hold, head.1, PointShape::Hold)
+    });
+    if stays {
+        piece.head = None;
+    }
+    piece.write(own);
 }
 
 /// 最後に通った 1 周のうち、触っていたところ。

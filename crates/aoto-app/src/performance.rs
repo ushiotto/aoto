@@ -5,12 +5,15 @@
 //! - **曲を鳴らしているだけのところには、何も書かない。** 書くのは、起動したクリップが鳴っていた区間と、止めてあった区間 (空ける)。
 //! - **同じ拍を 2 度通ったら、あとが残る。** ループの折り返しで戻ったら、前の周のものは、いまの周が通ったところだけ置き換わる。
 //!   曲に戻していたところは、書かなかったのと同じ: 前の周に書いたものも、そのまま残る。
+//! - **曲のどの拍を、いつ最後に通ったか** も覚える ([`Performance::road`])。録り始めてから進んだ長さ (ループで戻っても戻らない。録り始めた拍から
+//!   数える) で言う。つまみの動き ([`crate::knobs`]) は、これで曲に置く。
 //! - **`offset` は、クリップの頭からどれだけ進んでいるか。** 折り返しをまたいで鳴り続けると、頭は曲の頭より前になりうる。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use aoto_core::{
-    Beats, Clip, ClipId, Performed, PerformedClip, PerformedStretch, Project, TakeEnd, TrackId,
+    Beats, Clip, ClipId, Passage, Performed, PerformedClip, PerformedStretch, Project, TakeEnd,
+    TrackId,
 };
 use aoto_engine::marks::{Marked, Played, PlayedMark};
 use aoto_ipc::{PerformedNow, PerformedSpan, PerformedTrack};
@@ -39,9 +42,34 @@ struct Sounding {
     now: Played,
 }
 
+/// トラックの音の出所が、進んだ長さ `at` で替わった。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Turned {
+    pub(crate) at: u64,
+    pub(crate) now: Source,
+}
+
+/// トラックが鳴らしているものの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Song,
+    /// 起動したクリップ。
+    Clip,
+    Stopped,
+}
+
 /// 録っている演奏。印を順に聞く。
 #[derive(Debug, Clone, Default)]
 pub struct Performance {
+    /// ループで戻ったぶんの長さと、戻った回数。
+    lap: u64,
+    laps: usize,
+    /// いまの周の、始まりの拍。
+    from: Option<Beats>,
+    /// 終わった周が通ったところ。曲の順で、重ならず、あとの周が残る。
+    road: Vec<Passage>,
+    /// トラックごとに、出所の替わった順。古いものは捨てる ([`Performance::forget`])。
+    sources: BTreeMap<TrackId, Vec<Turned>>,
     began: Option<Beats>,
     ended: Option<(Beats, TakeEnd)>,
     now: BTreeMap<TrackId, Sounding>,
@@ -94,8 +122,20 @@ impl Performance {
     /// 印を 1 つ聞く。終わりの印より後ろのものは、ない。
     pub fn hear(&mut self, mark: &PlayedMark) {
         match mark.what {
-            Marked::Began => self.began = Some(mark.beat),
+            Marked::Began => {
+                self.began = Some(mark.beat);
+                self.from = Some(mark.beat);
+            }
             Marked::Source { track, now } => {
+                let turned = Turned {
+                    at: self.elapsed(mark.beat),
+                    now: match now {
+                        Played::Song => Source::Song,
+                        Played::Stopped => Source::Stopped,
+                        Played::Clip { .. } => Source::Clip,
+                    },
+                };
+                self.sources.entry(track).or_default().push(turned);
                 self.close(track, mark.beat);
                 if let Played::Clip { clip, .. } = now {
                     self.copies.entry(clip).or_default();
@@ -105,7 +145,11 @@ impl Performance {
             }
             Marked::Wrapped { end } => {
                 self.close_all(end);
+                self.pass_until(end);
+                self.from = Some(mark.beat);
+                self.laps += 1;
                 let by = Beats::from_ticks(end.ticks().saturating_sub(mark.beat.ticks()));
+                self.lap = self.lap.saturating_add(by.ticks());
                 for own in self.now.values_mut() {
                     own.since = mark.beat;
                     if let Played::Clip { origin, .. } = &mut own.now {
@@ -115,9 +159,68 @@ impl Performance {
             }
             Marked::Ended(why) => {
                 self.close_all(mark.beat);
+                self.pass_until(mark.beat);
+                self.from = None;
                 self.now.clear();
                 self.ended = Some((mark.beat, why));
             }
+        }
+    }
+
+    /// いまの周で拍 `position` にいるときの、進んだ長さ。
+    pub(crate) const fn elapsed(&self, position: Beats) -> u64 {
+        position.ticks().saturating_add(self.lap)
+    }
+
+    /// ループで戻った回数。
+    pub(crate) const fn laps(&self) -> usize {
+        self.laps
+    }
+
+    /// 曲のどこを、いつ最後に通ったか。`now` は、いままでに進んだ長さ (終わっていれば、要らない)。
+    pub(crate) fn road(&self, now: u64) -> Vec<Passage> {
+        let mut road = self.road.clone();
+        if let Some(from) = self.from {
+            let end = Beats::from_ticks(now.saturating_sub(self.lap));
+            pass(&mut road, self.passage(from, end));
+        }
+        road
+    }
+
+    /// `track` の、進んだ長さ `at` での出所。録っているあいだに替わっていなければ、曲。
+    pub(crate) fn source(&self, track: TrackId, at: u64) -> Source {
+        let mut turned = self.turned(track).iter().rev();
+        turned
+            .find(|own| own.at <= at)
+            .map_or(Source::Song, |own| own.now)
+    }
+
+    /// `track` の出所の替わった順。
+    pub(crate) fn turned(&self, track: TrackId) -> &[Turned] {
+        self.sources.get(&track).map_or(&[], Vec::as_slice)
+    }
+
+    /// 進んだ長さ `before` より前の、出所の替わり目を忘れる。そこでの出所は残す。
+    pub(crate) fn forget(&mut self, before: u64) {
+        for own in self.sources.values_mut() {
+            let gone = own.partition_point(|own| own.at <= before);
+            own.drain(..gone.saturating_sub(1));
+        }
+    }
+
+    const fn passage(&self, from: Beats, end: Beats) -> Passage {
+        Passage {
+            from: Beats::from_ticks(self.elapsed(from)),
+            to: Beats::from_ticks(self.elapsed(end)),
+            at: from,
+        }
+    }
+
+    /// いまの周は、`end` までだった。
+    fn pass_until(&mut self, end: Beats) {
+        if let Some(from) = self.from {
+            let new = self.passage(from, end);
+            pass(&mut self.road, new);
         }
     }
 
@@ -208,6 +311,37 @@ impl Performance {
             put(self.laid.entry(track).or_default(), new);
         }
     }
+}
+
+/// `new` を通った。前にそこを通ったことは、`new` の範囲だけなくなる。
+fn pass(road: &mut Vec<Passage>, new: Passage) {
+    if new.from >= new.to {
+        return;
+    }
+    let long = |own: &Passage| own.to.ticks().saturating_sub(own.from.ticks());
+    let (start, end) = (new.at.ticks(), new.at.ticks().saturating_add(long(&new)));
+    let mut kept = Vec::with_capacity(road.len() + 2);
+    for own in road.drain(..) {
+        let at = own.at.ticks();
+        if at < start {
+            let to = own.from.ticks() + long(&own).min(start - at);
+            kept.push(Passage {
+                to: Beats::from_ticks(to),
+                ..own
+            });
+        }
+        if at + long(&own) > end {
+            let cut = end.saturating_sub(at);
+            kept.push(Passage {
+                from: Beats::from_ticks(own.from.ticks() + cut),
+                at: Beats::from_ticks(at + cut),
+                ..own
+            });
+        }
+    }
+    kept.push(new);
+    kept.sort_by_key(|own| own.at);
+    *road = kept;
 }
 
 /// `new` を置く。下にあるものは、`new` の範囲だけなくなる。
@@ -367,6 +501,7 @@ mod tests {
             let to = from + len;
             let mut truth: BTreeMap<u64, (Option<u64>, u64)> = BTreeMap::new();
             let (mut beat, mut now, mut age) = (from, 5_u64, 0_u64);
+            let (mut gone, mut passed) = (from, BTreeMap::new());
             let mut own = hear(&[(beat, Marked::Began)]);
             let mut say = |beat: u64, what| own.hear(&PlayedMark { frame: SampleFrame::ZERO, beat: at(beat), what });
             for (length, next) in steps {
@@ -374,8 +509,10 @@ mod tests {
                 say(beat, source(match now { 4 => Played::Stopped, 5 => Played::Song, id => clip(id, at(beat)) }));
                 for _ in 0..length {
                     match now { 4 => { truth.insert(beat, (None, 0)); } 5 => {} id => { truth.insert(beat, (Some(id), age)); } }
+                    passed.insert(beat, gone);
                     beat += 1;
                     age += 1;
+                    gone += 1;
                     if beat == to {
                         beat = from;
                         say(from, Marked::Wrapped { end: at(to) });
@@ -384,6 +521,16 @@ mod tests {
             }
             let _ = (now, age);
             say(beat, ENDED);
+            let road = own.road(0);
+            for beat in 0..to + 2 {
+                let found = road.iter().find(|own| {
+                    let long = own.to.ticks() - own.from.ticks();
+                    (own.at.ticks()..own.at.ticks() + long).contains(&at(beat).ticks())
+                });
+                let found = found.map(|own| own.from.ticks() + at(beat).ticks() - own.at.ticks());
+                // 進んだ長さは、録り始めた拍から数える。
+                prop_assert_eq!(found, passed.get(&beat).map(|gone| at(*gone).ticks()));
+            }
             let none = Vec::new();
             let laid = own.laid().get(&TRACK).unwrap_or(&none);
             prop_assert!(laid.windows(2).all(|pair| pair[0].end <= pair[1].start));

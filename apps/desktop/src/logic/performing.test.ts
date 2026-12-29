@@ -17,7 +17,7 @@ import {
 } from "./performing";
 
 const { document } = view();
-const LIVE = { turn: 3, began: 0, clips: 0 };
+const LIVE = { turn: 3, began: 0, clips: 0, knobs: 0 };
 const FOUR = { numerator: 4, denominator: 4 };
 const recorded = (change: Partial<SongRecorded> = {}): SongRecorded => ({
   turn: 3,
@@ -28,6 +28,7 @@ const recorded = (change: Partial<SongRecorded> = {}): SongRecorded => ({
   placed: 12,
   from_copies: 0,
   left_out: 0,
+  knobs: 0,
   changed: true,
   revision: 5,
   ...change,
@@ -50,7 +51,7 @@ test("the button says why it cannot start while the input is recorded", () => {
 });
 
 test("the progress says what it waits for, then where it began and how many clips", () => {
-  expect(progressText({ turn: 1, clips: 0 }, 0, FOUR)).toBe("再生すると録りはじめます");
+  expect(progressText({ turn: 1, clips: 0, knobs: 0 }, 0, FOUR)).toBe("再生すると録りはじめます");
   expect(progressText({ ...LIVE, began: 16 }, 3, FOUR)).toBe("小節 5 から · 3 個");
 });
 
@@ -132,7 +133,7 @@ const leaving = (current: Partial<View>, delivery: Delivery, later: View | null 
 };
 
 test("leaving a document lays a performance that began, and sends nothing otherwise", async () => {
-  const none = leaving({ song_recording: { turn: 3, clips: 0 } }, refused);
+  const none = leaving({ song_recording: { turn: 3, clips: 0, knobs: 0 } }, refused);
   await expect(none.laid).resolves.toMatchObject({ problem: null });
   expect(none.send).not.toHaveBeenCalled();
   const one = leaving({ song_recording: LIVE }, answered({ revision: 5, dirty: true, song_recorded: recorded() }));

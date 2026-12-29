@@ -132,7 +132,7 @@ pub use runtime::{
 };
 pub use session::{Drawn, ProjectView, Session};
 pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
-pub use stroke::{merged, Stroke, Written, STEP};
+pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,

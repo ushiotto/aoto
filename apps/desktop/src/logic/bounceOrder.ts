@@ -4,7 +4,7 @@ import { BOUNCE_LIMITS } from "../parameters";
 import { hasClips } from "./clips";
 import { formatLength } from "./exportReport";
 import { RATES } from "./exportOrder";
-import { stated, type Stated } from "./premise";
+import { stated, type Stated } from "./premiseFiles";
 import { believedOf, expecting } from "./request";
 import { chosenSlot, slotsOf, type Chosen } from "./slots";
 

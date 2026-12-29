@@ -53,6 +53,7 @@
 //! 1 刻みも違わない動きは、届いたときに捨て、点の上限に届いたら、そこで溜めるのをやめて、そう言う ([`Stroke`])。何時間触っていても、
 //! 持つ量も、書くときの仕事も、つまみの数だけで決まる。
 
+pub(crate) mod count;
 mod heard;
 
 use aoto_core::{
@@ -717,10 +718,10 @@ impl App {
                 self.writer.refuse((reason, Some((own.track, own.target))));
             }
             // 同じつまみに、もう触っているもの: ここまでの値は、いまの段のもの。
-            for pass in &mut self.writer.passes {
-                if pass.own() == (own.track, own.target) {
-                    pass.since = since;
-                }
+            let at = (Host::Track(own.track), own.target);
+            let passes = self.writer.passes.iter_mut();
+            for pass in passes.filter(|pass| pass.at() == at) {
+                pass.since = since;
             }
         }
         let mut commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
@@ -742,6 +743,15 @@ impl App {
         };
         self.writer.written.push(told);
         Some(Entry::Draw { lines })
+    }
+
+    /// 同じつまみ `targets` に触っているもの: ここまでの値は、いま書いた段のもの。
+    pub(crate) fn begin_passes_anew(&mut self, targets: &[(Host<TrackId>, Automated)]) {
+        let since = self.document.session().position();
+        let passes = self.writer.passes.iter_mut();
+        for pass in passes.filter(|pass| targets.contains(&pass.at())) {
+            pass.since = since;
+        }
     }
 
     /// `pass` を書いた線。`others` は、一緒に書くもの。
@@ -836,16 +846,12 @@ impl App {
         // 触り直したら、前の理由は消える。
         let fresh = self.writer.passes.iter().all(|pass| pass.end.is_some());
         for hand in hands {
-            let own = touching.moves.iter();
-            let mut moves: Vec<(u64, ParamValue)> = own
-                .filter(|own| own.command == hand.command + 1)
-                // マクロの動きは、つまみの位置。ここから先は、先ごとの値で、ふつうのつまみと同じ。値は、もう確かめてある (`check_moves`)。
-                .filter_map(|own| Some((own.at, hand.reached(own.value).ok()?)))
-                .collect();
-            if moves.is_empty() && !touching.moves.is_empty() && !hand.moved {
-                // 一緒に送られてきただけで、動いていない。
+            let stored = self.document.session().project();
+            let stored = stored.stored(hand.track, hand.target);
+            let unix = heard.map_or(0, |own| own.unix_ms);
+            let Some(moves) = moves_of(touching, hand, stored, unix) else {
                 continue;
-            }
+            };
             if fresh {
                 self.writer.refused.clear();
             }
@@ -858,13 +864,6 @@ impl App {
             self.writer
                 .refused
                 .retain(|refusal| (refusal.track, refusal.target) != (Some(own.0), Some(own.1)));
-            let project = self.document.session().project();
-            let track = project.tracks.iter().find(|own| own.id == id);
-            let now = track.and_then(|own| own.stored(hand.target));
-            // 詳しく言わなかった手は、いま動いた。言ったものも、終わりは、いまの値。
-            if let Some(now) = now.filter(|now| moves.last().is_none_or(|own| own.1 != *now)) {
-                moves.push((heard.map_or(0, |own| own.unix_ms), now));
-            }
             let missed = match heard.filter(|heard| heard.rolling) {
                 None => Some(WriteRefusalReason::Stopped),
                 Some(_) if hand.target.automation() == Automation::Never => {
@@ -876,6 +875,15 @@ impl App {
             // 値の戻った手も、鳴っている線から、つまみを取っている。
             self.document.take_over(std::slice::from_ref(hand));
         }
+        // 演奏を録っているあいだは、クリップに書けないものは、曲に書く ([`crate::knobs`])。
+        let along = self.performing.has_begun();
+        refusals.retain(|(reason, _)| {
+            !along
+                || !matches!(
+                    reason,
+                    WriteRefusalReason::Master | WriteRefusalReason::NoClip
+                )
+        });
         refusals
     }
 
@@ -905,6 +913,29 @@ impl App {
         }
         missed
     }
+}
+
+/// 手 `hand` の動き (UNIX 時刻と、先の値)。`stored` は、いまの値。一緒に送られてきただけで、動いていなければ `None`。
+pub(crate) fn moves_of(
+    touching: Touching<'_>,
+    hand: &Hand,
+    stored: Option<ParamValue>,
+    unix_ms: u64,
+) -> Option<Vec<(u64, ParamValue)>> {
+    let own = touching.moves.iter();
+    let mut moves: Vec<(u64, ParamValue)> = own
+        .filter(|own| own.command == hand.command + 1)
+        // マクロの動きは、つまみの位置。ここから先は、先ごとの値で、ふつうのつまみと同じ。値は、もう確かめてある (`check_moves`)。
+        .filter_map(|own| Some((own.at, hand.reached(own.value).ok()?)))
+        .collect();
+    if moves.is_empty() && !touching.moves.is_empty() && !hand.moved {
+        return None;
+    }
+    // 詳しく言わなかった手は、いま動いた。言ったものも、終わりは、いまの値。
+    if let Some(now) = stored.filter(|now| moves.last().is_none_or(|own| own.1 != *now)) {
+        moves.push((unix_ms, now));
+    }
+    Some(moves)
 }
 
 /// 書くばかりになった線 1 つ。
@@ -1098,7 +1129,7 @@ fn line_of(command: &Command) -> Option<(HostRef, LineHomeRef, EnvelopeTargetRef
 }
 
 /// 頼む側の言う時刻 (UNIX 時刻) を、アプリの時計で。覚えているより前と、はっきり先の時刻は、いつのことか分からない。
-fn told(at: u64, heard: &Heard) -> Option<u64> {
+pub(crate) fn told(at: u64, heard: &Heard) -> Option<u64> {
     let ahead = at.saturating_sub(heard.unix_ms);
     let ago = heard.unix_ms.saturating_sub(at);
     (ahead <= heard::AHEAD_MS && ago <= REMEMBERED_MS).then(|| heard.at_ms.saturating_sub(ago))

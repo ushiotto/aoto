@@ -148,7 +148,7 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session, Vec
     assert_eq!(laying.left_out, short.len(), "{performed:?}");
     if !performed.is_empty() {
         // 曲が空のトラックを止めただけなら、変えるものがない。
-        match session.perform(&performed) {
+        match session.perform(&performed, &[]) {
             Ok(_) | Err(CommandError::EmptyBatch) => {}
             Err(error) => panic!("perform: {error}"),
         }
@@ -340,6 +340,38 @@ fn the_last_turn_of_a_loop_is_what_the_song_keeps() {
     assert!(last.iter().any(|x| *x != 0.0));
     let song = song(&session, 4 * BEAT);
     assert_eq!(first_difference(last, &song[2 * BEAT..]), None);
+}
+
+/// 境の 1 フレームだけ鳴ったクリップは、短すぎて置けない。余韻は曲に入らず、そのほかは同じ音。
+#[test]
+fn a_clip_that_sounded_for_one_frame_is_left_out_with_its_tail() {
+    let quarter = LaunchQuantize::Quarter;
+    let other = Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: FollowUnit::Loops,
+        a: FollowDeed::Other,
+        chance_a: 100,
+        b: FollowDeed::Nothing,
+        chance_b: 0,
+    };
+    let steps = [
+        (0, Command::LaunchSetQuantize { quantize: quarter }),
+        (0, launch(1, 1)),
+        (0, Command::SceneRemove { scene: 2.into() }),
+        (3 * BEAT + 1, other),
+        (
+            4 * BEAT + 1,
+            Command::ClipClear {
+                track: 1.into(),
+                scene: 2.into(),
+            },
+        ),
+    ];
+    let (sound, session, short) = perform(&steps, 12 * BEAT);
+    assert_eq!(short, [(4 * BEAT, 4 * BEAT + 1)]);
+    assert_eq!(differs(&sound, &song(&session, 12 * BEAT), &short), None);
 }
 
 proptest! {
