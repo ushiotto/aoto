@@ -15,5 +15,5 @@ export function Board({ song, ...grid }: Props) {
   const rows = useKeptScroll();
   const cells = useKeptScroll();
   if (!song) return <SessionGrid {...grid} keep={cells} />;
-  return <SongView view={grid.view} selected={grid.selected} sight={sight} keep={rows} />;
+  return <SongView run={grid.run} view={grid.view} selected={grid.selected} sight={sight} keep={rows} />;
 }

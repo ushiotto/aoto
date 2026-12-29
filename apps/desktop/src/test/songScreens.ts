@@ -1,10 +1,48 @@
-// 押して回るテスト (src/test/operations.test.tsx) の画面のうち、曲の画面。
-import { screen } from "@testing-library/react";
+// 曲の画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
+import { act, screen } from "@testing-library/react";
+import { vi } from "vitest";
+import { external } from "./appHarness";
+import { down, move, settled, up } from "./chainHarness";
+import { project, track, transport, view } from "./fixtures";
 import { press } from "./screenSteps";
+import type { Unfinished } from "./unfinishedCases";
 
 export const SONG_SCREENS: Record<string, () => Promise<unknown>> = {
-  "the song": async () => {
+  "the song, with a track away from it": async () => {
+    const sources = [{ track: 10, source: "stopped" as const, next: null, target: null }];
+    act(() => {
+      external({ playhead: { ...view().playhead, sources } }, { op: "show" });
+    });
     await press("Song");
     await screen.findByRole("main", { name: "曲" });
   },
 };
+
+/** 曲の目盛り。全体 (8 小節 = 32 拍) が 800 px: 線は小節ごとで、100 px。 */
+export function ruler(): HTMLElement {
+  const found = screen.getByTitle(/^押すと、再生位置を移す/u);
+  vi.spyOn(found, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 28));
+  return found;
+}
+const LOOPED = (start: number, end: number) =>
+  project({ tracks: [track()], transport: transport({ loop: { enabled: true, start, end } }) });
+
+export const SONG_CASES: Unfinished[] = [
+  {
+    what: "the loop of the song being pulled",
+    owner: "hooks/useLineDrag.ts",
+    begin: async () => {
+      await press("Song");
+      await settled();
+      down(ruler(), 510);
+      move(ruler(), 690);
+      return () => {
+        move(ruler(), 690);
+        up(ruler(), 690);
+      };
+    },
+    trace: ".song-ruler.pulling",
+    from: LOOPED(0, 8),
+    gone: LOOPED(0, 12),
+  },
+];

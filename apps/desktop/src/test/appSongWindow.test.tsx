@@ -80,7 +80,7 @@ test("tracks that hold placements have a row; one away from the song says so and
   expect(lead?.className).toContain("away");
   expect(lead?.textContent).toContain("SESSION");
   expect(lead?.textContent).toContain("→ SONG 5:1:000");
-  expect(screen.getByText("STOPPED").closest("[title]")?.getAttribute("title")).toContain("arrange-return 3");
+  expect(screen.getByText("STOPPED").closest("[title]")?.getAttribute("title")).toContain("曲の配置を鳴らしていない");
 });
 
 test("a song that has not come yet is told from an empty one, until it is read", async () => {

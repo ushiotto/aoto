@@ -1,4 +1,5 @@
 // 曲から離れているトラックの、音の出所の言葉。出所は、アプリが言う (`playhead.sources`): 画面では決めない。
+import type { ScreenCommand } from "./action";
 import type { SourceKind, TimeSignature, TrackId, View } from "../types";
 import { formatPosition } from "./transport";
 
@@ -17,22 +18,30 @@ export interface SourceWords {
 
 const IN_SONG: SourceWords = { away: false, now: null, next: null, title: null };
 
-/** トラックの出所。`number` は、いまのトラックの番号 (1 始まり)。 */
+/** トラックの出所。 */
 export function sourceWords(
   { playhead }: Pick<View, "playhead">,
   track: TrackId,
-  number: number,
   signature: TimeSignature,
 ): SourceWords {
   const own = playhead.sources?.find((one) => one.track === track);
   if (own === undefined) return IN_SONG;
   const at = own.target === null ? "" : ` ${formatPosition(own.target, signature)}`;
   const away = own.source !== "song";
-  const back = `曲に戻すには aoto --live arrange-return ${number}`;
   return {
     away,
     now: away ? WORDS[own.source] : null,
     next: own.next === null ? null : `→ ${WORDS[own.next]}${at}`,
-    title: away ? `このトラックは、曲の配置を鳴らしていない。${back}` : null,
+    title: away ? "このトラックは、曲の配置を鳴らしていない" : null,
   };
 }
+
+/** `track` を曲に戻す。`now` なら、境界を待たない。 */
+export const returnTrack = (track: TrackId, now: boolean): ScreenCommand => ({
+  type: "arrange_return",
+  track: { id: track },
+  now,
+});
+
+/** すべてのトラックを曲に戻す。 */
+export const returnAll = (now: boolean): ScreenCommand => ({ type: "arrange_return", track: null, now });

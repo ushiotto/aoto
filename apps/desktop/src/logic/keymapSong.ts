@@ -1,9 +1,12 @@
-// 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもので、アプリには何も送らない。
-import { cmd, key, screenOnly, shift, type Operation } from "./keyPress";
+// 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
+// 再生位置とループと、曲に戻すことだけが、依頼になる。
+import { cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { local } from "./localOps";
 
 const PAGE = "どの画面を開いているかは、画面だけの状態";
 const SIGHT = "曲のどこを見ているかは、画面だけの状態 (スクロールと同じ)";
+
+const ON_SONG = "曲の画面にフォーカスを置いて押す";
 
 export const SONG_KEYS = [
   {
@@ -46,9 +49,62 @@ export const SONG_KEYS = [
     repeat: false,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_whole") },
   },
+  {
+    id: "song_line_back",
+    label: "再生位置を、前の目盛りの線へ移す",
+    chords: [key(",")],
+    areas: ["song"],
+    repeat: true,
+    produces: { kind: "pointer", commands: ["transport_seek"], how: ON_SONG, build: local("line_back") },
+  },
+  {
+    id: "song_line_next",
+    label: "再生位置を、次の目盛りの線へ移す",
+    chords: [key(".")],
+    areas: ["song"],
+    repeat: true,
+    produces: { kind: "pointer", commands: ["transport_seek"], how: ON_SONG, build: local("line_next") },
+  },
+  {
+    id: "return_at_once",
+    label: "境界を待たずに、曲に戻す",
+    chords: [option("Enter")],
+    areas: ["song"],
+    repeat: false,
+    produces: {
+      kind: "pointer",
+      commands: ["arrange_return"],
+      how: "曲に戻すボタンへ Tab で移って押す",
+      build: local("at_once"),
+    },
+  },
 ] as const satisfies readonly Operation[];
 
 /** キーのない行。 */
 export const SONGS = [
   screenOnly("song_playhead", "曲の画面で、再生位置のところへ動く", SIGHT),
+  pointer(
+    "song_seek",
+    "再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ)",
+    ["transport_seek"],
+    "曲の画面で「,」か「.」(前・次の線)",
+  ),
+  pointer(
+    "song_loop",
+    "ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP)",
+    ["loop_set"],
+    "トランスポートの、ループの範囲の欄に打つ",
+  ),
+  pointer(
+    "track_return",
+    "トラックを曲に戻す (⌥ を押しながらなら、境界を待たない)",
+    ["arrange_return"],
+    TAB_THEN_ENTER,
+  ),
+  pointer(
+    "song_return",
+    "すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない)",
+    ["arrange_return"],
+    TAB_THEN_ENTER,
+  ),
 ] as const satisfies readonly Operation[];

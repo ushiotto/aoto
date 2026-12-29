@@ -95,8 +95,9 @@ export type Produces =
     }
   /** 画面だけの操作。`reason` は、CLI に同じ操作が無い理由。 */
   | { kind: "ui"; reason: string; build: (context: Context) => UiOp | null }
-  /** 画面にはあるが、キーが値を決められない操作 (対象や値をポインターで決める)。`how` は、キーボードでの行き方。 */
-  | { kind: "pointer"; commands: readonly CommandType[]; how: string };
+  /** 画面にはあるが、表が値を決められない操作 (対象や値を、ポインターか、押したときの部品が決める)。`how` は、キーボードでの行き方。
+   *  キーがあるなら、`build` が、値を決める部品への操作。 */
+  | { kind: "pointer"; commands: readonly CommandType[]; how: string; build?: (context: Context) => UiOp | null };
 
 export interface Operation {
   id: string;
@@ -201,13 +202,13 @@ const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight"
  *   Escape と Enter (入力の確定・やめる) と、ほかの ⌘ つきのキー (⌘S など) は渡すが、効くのは、欄の中でも効くと
  *   表に書いてある操作だけ ({@link Operation.typing})。1 行の欄では使わない下向きの矢印は、並んだものへ移る部品 (音を探す欄) の中なら渡す。
  * - ボタン: Space と Enter (押す)。ただし、その上で Enter が別の操作を始める部品 (トラック名) では、Enter を渡す。
- *   選んで聞くもの (ノート) は、Space を渡すと宣言する。
+ *   選んで聞くもの (ノート) は、Space を渡すと宣言する。⌥ つきの Enter は、ボタンを押さないので、渡す。
  */
 export function fieldKeeps(chord: Chord, focus: Pick<Focus, "field" | "local" | "plays">): boolean {
   const { field } = focus;
   if (field === null) return false;
   if (field === "button" && chord.key === " ") return focus.plays !== true;
-  if (field === "button") return chord.key === "Enter" && !focus.local.includes("edit");
+  if (field === "button") return chord.key === "Enter" && chord.alt !== true && !focus.local.includes("edit");
   if (chord.meta === true) return TEXT_EDITING.has(chord.key);
   if (chord.key === "Escape" || chord.key === "Tab") return false;
   if (chord.key === "Enter") return field === "select";
@@ -233,12 +234,11 @@ function effectOf(operation: Operation, context: Context): Effect | null {
     case "file":
       return { kind: "file", action: produces.action };
     case "ui":
+    case "pointer":
     case "request": {
       const op = produces.build?.(context) ?? null;
       return op === null ? null : { kind: "ui", op };
     }
-    case "pointer":
-      return null;
     default:
       return produces satisfies never;
   }

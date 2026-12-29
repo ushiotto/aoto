@@ -32,6 +32,9 @@
 | 曲を拡大する (曲の上でピンチか、⌘ を押してホイール) | ⇧+ / + / = | 曲 | — |
 | 曲を縮小する | - | 曲 | — |
 | 曲の全体を見せる | 0 | 曲 | — |
+| 再生位置を、前の目盛りの線へ移す | , | 曲 | `aoto --live transport-seek` |
+| 再生位置を、次の目盛りの線へ移す | . | 曲 | `aoto --live transport-seek` |
+| 境界を待たずに、曲に戻す | ⌥Enter | 曲 | `aoto --live arrange-return` |
 | 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
 | 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
 | 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
@@ -80,6 +83,10 @@
 | ダイアログの次のボタンへ | Tab | ダイアログ | — |
 | ダイアログの前のボタンへ | ⇧Tab | ダイアログ | — |
 | 曲の画面で、再生位置のところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
+| 再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ) | — | 曲の画面で「,」か「.」(前・次の線) | `aoto --live transport-seek` |
+| ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP) | — | トランスポートの、ループの範囲の欄に打つ | `aoto --live loop-set` |
+| トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
+| すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを矢印で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |

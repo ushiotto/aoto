@@ -41,6 +41,7 @@ export default defineConfig({
         "presetReach.spec.ts",
         "soundReach.spec.ts",
         "songReach.spec.ts",
+        "songHand.spec.ts",
       ],
       use: { viewport: MIN_WINDOW },
     },

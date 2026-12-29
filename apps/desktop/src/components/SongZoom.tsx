@@ -3,10 +3,20 @@ import { usePlayhead } from "../hooks/usePlayhead";
 import { tooltipOf } from "../logic/keyHelp";
 import { roughBeat } from "../logic/songSight";
 import type { View } from "../types";
+import type { Action } from "../logic/action";
 import { OpButton } from "./OpButton";
+import { ReturnAll } from "./ReturnButton";
 
-/** 曲の拡大・縮小・全体と、再生位置へ動くボタン。 */
-export function SongZoom({ hand, view }: { hand: SongHand; view: View }) {
+interface Props {
+  hand: SongHand;
+  view: View;
+  /** 曲から離れているトラックがあるか。 */
+  away: boolean;
+  run: (action: Action) => void;
+}
+
+/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、すべてを曲に戻すボタン。 */
+export function SongZoom({ hand, view, away, run }: Props) {
   return (
     <div className="song-zoom">
       <OpButton
@@ -31,6 +41,7 @@ export function SongZoom({ hand, view }: { hand: SongHand; view: View }) {
         全体
       </OpButton>
       <ToPlayhead view={view} reveal={hand.reveal} />
+      <ReturnAll away={away} run={run} />
     </div>
   );
 }
