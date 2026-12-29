@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { ChainHost } from "../logic/host";
-import { laneRow, wholeChainRefusal } from "../logic/racks";
+import { laneRow } from "../logic/racks";
 import { placeOf, titleOf, type Place } from "../logic/presetRows";
 import { deviceNow, type PresetAim } from "../logic/presetTrail";
 import type { Device, DeviceId, RackChainId } from "../types";
@@ -19,8 +19,6 @@ export interface Browsing {
   lane: RackChainId | null;
   /** 欄を閉じたら開いておくデバイス: 当てる先か、足したもののうち最後のもの。無ければ undefined。 */
   opens: DeviceId | undefined;
-  /** この当てる先では、保存も当てることもできないわけ。できるなら null。 */
-  refused: string | null;
   /** 当てる先の名前。 */
   title: string;
 }
@@ -50,7 +48,6 @@ function browsingOf(host: ChainHost, { aim, place, before }: Held, id: DeviceId 
     device,
     lane: into?.chain ?? null,
     opens: device?.id ?? inside.findLast((own) => !before.includes(own)),
-    refused: aim.device === null && into === undefined ? wholeChainRefusal(host) : null,
     title: titleOf(host, aim, device),
   };
 }

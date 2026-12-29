@@ -204,6 +204,32 @@ fn into_rack() -> Value {
     shelf.script(&[load])
 }
 
+/// ラックのあるチェーンごと保存して、混ぜ方を変えたあとで当てるもの: ラックも、保存したときのものに戻る。
+fn racks() -> Value {
+    let mut shelf = Shelf::new("presets-racks", "Bass", &["Reese"]).racked();
+    let racks = |shelf: &Shelf| shelf.app.view().project.tracks[TRACK - 1].racks.clone();
+    let mix = |shelf: &Shelf| -> Vec<f32> {
+        let racks = racks(shelf);
+        let chains = racks.iter().flat_map(|rack| &rack.chains);
+        chains.map(|chain| chain.gain_db).collect()
+    };
+    shelf.save("Parallel Dirt", None);
+    let saved = mix(&shelf);
+    shelf.edit(Command::RackChainSetGain {
+        track: TRACK.into(),
+        rack: 1.into(),
+        chain: 2.into(),
+        gain_db: -9.0,
+    });
+    assert_ne!(mix(&shelf), saved);
+    let load = shelf.load("Parallel Dirt", None);
+    run(&mut shelf.app, &load);
+    assert_eq!(mix(&shelf), saved);
+    shelf.edit(Command::Undo);
+    let load = shelf.load("Parallel Dirt", None);
+    shelf.script(&[load])
+}
+
 /// ライブラリのフォルダがあるはずのところに、フォルダでないものがある。
 fn unread() -> Value {
     let shelf = Shelf::new("presets-unread", "Bass", &[]);
@@ -231,6 +257,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("presets", chain()),
         ("presets_device", device()),
         ("presets_into", into_rack()),
+        ("presets_racks", racks()),
         ("presets_unread", unread()),
         (
             "presets_monitored",

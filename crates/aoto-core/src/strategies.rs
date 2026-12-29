@@ -1288,6 +1288,13 @@ impl RackSeed {
         }
     }
 
+    /// 持ち主を `host` 番め (0 始まり。トラックの数なら、マスター) にしたもの。
+    #[must_use]
+    pub const fn on(mut self, host: usize) -> Self {
+        self.host = host;
+        self
+    }
+
     /// `targets` の数だけのマクロがあり、それぞれに、その数の先があるもの。範囲は、いっぱいの、行きと帰りが交互。
     #[must_use]
     pub fn turned(mut self, targets: &[usize]) -> Self {
@@ -1304,6 +1311,14 @@ impl RackSeed {
             }
         };
         self.macros = targets.iter().map(own).collect();
+        self
+    }
+
+    /// マクロのないもの。
+    #[must_use]
+    pub fn plain(mut self) -> Self {
+        self.macros.clear();
+        self.flaw = None;
         self
     }
 

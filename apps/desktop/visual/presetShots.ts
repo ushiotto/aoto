@@ -45,6 +45,11 @@ export const PRESET_SHOTS: Shot[] = [
     ]),
   },
   {
+    name: "presets-racks",
+    shows: "ラックのあるチェーンごと入れ替えたところ。ラックのあるプリセットは、いくつあるかを言う",
+    ...at("presets_racks", [...CHAIN, "Parallel Dirt を当てる"]),
+  },
+  {
     name: "presets-save",
     shows: "いまのチェーンを保存する名前を打つ欄",
     ...at("presets", [...CHAIN, "保存…"]),

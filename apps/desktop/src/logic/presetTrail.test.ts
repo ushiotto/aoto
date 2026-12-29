@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import { eqDevice } from "../test/deviceFixtures";
 import { project, track, view } from "../test/fixtures";
 import { present } from "../test/present";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
+import type { RackChain } from "../types";
 import { loadRequest } from "./presets";
 import { chainChanged, deviceNow, followed, heirsIn, NO_TRAIL, passageOf, passedOn, type Heirs } from "./presetTrail";
 
@@ -70,6 +72,33 @@ test("a setting counts when it would be replaced: of the device, or of any devic
   expect(chainChanged(SECOND, between(3), [], NONE)).toBeNull();
   expect(chainChanged(SECOND, between(2), [], NONE)).not.toBeNull();
   expect(chainChanged(WHOLE, between(3), [], NONE)).not.toBeNull();
+});
+
+const mixed = (...chains: RackChain[]) =>
+  view({
+    project: project({ tracks: [track({ devices: [eqDevice({ id: 1 })], racks: [rackOf(70, ...chains)] })] }),
+    revision: 3,
+  });
+
+test("a whole chain is seen with its racks: how they are mixed counts, and so does a chain without devices", () => {
+  const [own, empty] = [chainOfRack(71, [1]), chainOfRack(72, [])];
+  const seen = mixed(own, empty);
+  const others = [
+    mixed(own),
+    mixed(own, empty, chainOfRack(73, [])),
+    mixed(own, { ...empty, muted: true }),
+    mixed(own, { ...empty, name: "Dry" }),
+    mixed({ ...own, gain_db: -6 }, empty),
+  ];
+  expect(chainChanged(WHOLE, { seen, now: mixed(own, empty) }, [], NONE)).toBeNull();
+  for (const now of others) {
+    expect(chainChanged(WHOLE, { seen, now }, [], NONE)).toContain("ほかで変わりました");
+    // 1 つのデバイスを入れ替えても、ラックの混ぜ方は消えない。
+    expect(chainChanged({ host: 10, device: 1 }, { seen, now }, [], NONE)).toBeNull();
+    // 自分が当てて替わったぶんは、変わったことにしない。
+    const mine = [passageOf(WHOLE, { now: seen, view: now })];
+    expect(chainChanged(WHOLE, { seen, now }, mine, NONE)).toBeNull();
+  }
 });
 
 test("adding to a chain of a rack replaces nothing, so what changed elsewhere does not stop it", () => {

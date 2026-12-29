@@ -27,6 +27,7 @@ mod notes;
 mod overrides;
 mod parameters;
 mod project;
+mod rack_plan;
 mod racks;
 mod routing;
 mod runtime;
@@ -101,6 +102,7 @@ pub use project::{
     Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
     MAX_TRACKS, MIN_BPM,
 };
+pub use rack_plan::{check_plan, RackLane, RackPlan};
 pub use racks::{
     check_racks, rack_with, Rack, RackChain, RackError, Room, MAX_CHAINS_PER_RACK,
     MAX_CHAIN_NAME_BYTES, MAX_RACKS_PER_HOST,

@@ -44,12 +44,6 @@ test("what cannot be used says why, wherever it is", () => {
   expect(why({ state: "sound_unreadable", problem: "denied" })).toMatch(/調べられない.*denied/u);
 });
 
-test("nothing fits a place that refuses every preset, and what cannot be used still says its own reason", () => {
-  const refusing: Place = { ...CHAIN, refused: "it has a rack" };
-  expect(why({}, refusing)).toBe("it has a rack");
-  expect(why({ state: "newer", problem: "v9" }, refusing)).toMatch(/v9/u);
-});
-
 test("what fits comes first, in the order of the app, and only the user's own readable ones can be edited", () => {
   const rows = presetRows(
     [
@@ -89,6 +83,9 @@ test("the words of a row and of the place", () => {
     "チェーン · Source, EQ · sound-1.wav",
   );
   expect(contentsOf(entry())).toBe("デバイス · Filter");
+  expect(contentsOf(entry({ chain: true, devices: ["drive", "eq"], racks: 2 }))).toBe(
+    "チェーン · ラック 2 · Drive, EQ",
+  );
   expect(contentsOf(entry({ chain: true, devices: [] }))).toBe("チェーン · デバイスなし");
   expect(contentsOf(entry({ devices: [] }))).toBe("");
   const host = track();

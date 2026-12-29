@@ -450,6 +450,7 @@ fn presets() -> PresetReport {
             state: PresetState::Newer,
             chain: false,
             devices: vec![aoto_core::DeviceKind::Gain],
+            racks: 1,
             sound: Some(String::new()),
             sound_checked: Some(SoundDepth::Length),
             problem: Some(String::new()),
