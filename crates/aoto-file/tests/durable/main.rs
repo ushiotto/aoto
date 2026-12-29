@@ -6,6 +6,7 @@
 
 mod assets;
 mod contested;
+mod export;
 mod faults;
 mod journal;
 mod library;
