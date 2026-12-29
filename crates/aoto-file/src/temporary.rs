@@ -59,6 +59,20 @@ impl Draft {
         Err(taken.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
     }
 
+    /// 隠しフォルダ `dir` の中に、はじめから正式な名前 `name` で作る ([`crate::bundle`])。もうあれば失敗する (`AlreadyExists`)。
+    pub(crate) fn named(
+        files: &(impl Files + ?Sized),
+        dir: &Dir,
+        name: &OsStr,
+        mode: u32,
+    ) -> std::io::Result<Self> {
+        let file = files.create(dir, name, mode)?;
+        Ok(Self {
+            name: name.to_owned(),
+            file,
+        })
+    }
+
     pub(crate) fn file(&self) -> &File {
         &self.file
     }

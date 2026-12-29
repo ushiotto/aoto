@@ -24,13 +24,14 @@ use aoto_pcm::Samples;
 use crate::jobs::{Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::samples::{gather, SAMPLE_BUDGET_BYTES};
+use crate::stems::{self, Measured};
 use crate::{App, AssetWork, Begun, Error};
 
 /// 書き出せるサンプルレート。
 pub const EXPORT_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
 /// ステレオ。
-const CHANNELS: u16 = 2;
+pub(crate) const CHANNELS: u16 = 2;
 
 /// 終わりのこの長さ (秒) に [`QUIET`] を超える音があれば、音の途中で切れたとみなす。
 const ENDING_SECONDS: f64 = 0.01;
@@ -66,6 +67,11 @@ pub enum RenderError {
          at this sample rate and format. Render less, or choose --format i24 or i16, or a lower --sample-rate"
     )]
     TooLong { seconds: f64, most: f64 },
+    #[error(
+        "stems are written to a new folder, and {} is the name of a WAV file. Leave out the .wav",
+        path.display()
+    )]
+    StemsNeedFolder { path: PathBuf },
     #[error("sample rate must be between {} and {}", EXPORT_RATES.start(), EXPORT_RATES.end())]
     SampleRate,
     #[error(transparent)]
@@ -97,6 +103,8 @@ pub struct Rendering<'a> {
     pub click: bool,
     pub sample_rate: u32,
     pub format: Format,
+    /// トラックごとのファイルも書くか。`out` は、新しく作るフォルダになる。
+    pub stems: bool,
 }
 
 /// 書き出した音の要約。
@@ -105,6 +113,8 @@ pub struct Rendered {
     pub stats: Stats,
     /// 音の途中で切れたとき: 終わりの 10 ミリ秒のピーク (dBFS)。
     pub cut_off_db: Option<f64>,
+    /// トラックの並び順の、ステムの要約。頼んでいなければ、空。
+    pub stems: Vec<Measured>,
 }
 
 /// `seconds` (0 以上) のフレーム数。数え切れない長さは、いちばん大きい数。
@@ -197,14 +207,14 @@ impl Span {
 }
 
 /// 書き出しの終わり ([`ENDING_SECONDS`]) のピーク。いちばん長く書いたときの終わりを見るので、その前に鳴り終われば、切れていない。
-struct Ending {
+pub(crate) struct Ending {
     /// 終わりが始まるまでの、残りのサンプル数。
     before: usize,
     peak: f32,
 }
 
 impl Ending {
-    fn of(frames: usize, sample_rate: u32) -> Self {
+    pub(crate) fn of(frames: usize, sample_rate: u32) -> Self {
         let own = frame_count(ENDING_SECONDS, sample_rate);
         Self {
             before: frames.saturating_sub(own).saturating_mul(2),
@@ -212,21 +222,26 @@ impl Ending {
         }
     }
 
-    fn add(&mut self, samples: &[f32]) {
+    pub(crate) fn add(&mut self, samples: &[f32]) {
         let own = samples.iter().skip(self.before);
         self.peak = own.fold(self.peak, |peak, sample| peak.max(sample.abs()));
         self.before = self.before.saturating_sub(samples.len());
     }
 
     /// 音の途中で切れたときの、終わりのピーク (dBFS)。
-    fn cut_off_db(&self) -> Option<f64> {
+    pub(crate) fn cut_off_db(&self) -> Option<f64> {
         (self.peak > QUIET).then(|| 20.0 * f64::from(self.peak).log10())
     }
 }
 
 impl Rendering<'_> {
     /// 書き出すところと、ファイルの大きさ (バイト)。鳴り終わるまで書くなら、いちばん長くて。
-    fn size(&self, project: &Project) -> Result<(Extent, u64), RenderError> {
+    pub(crate) fn size(&self, project: &Project) -> Result<(Extent, u64), RenderError> {
+        if self.stems && !stems::is_folder_name(self.out) {
+            return Err(RenderError::StemsNeedFolder {
+                path: self.out.to_owned(),
+            });
+        }
         if !EXPORT_RATES.contains(&self.sample_rate) {
             return Err(RenderError::SampleRate);
         }
@@ -240,6 +255,16 @@ impl Rendering<'_> {
             most: seconds(self.format.most_frames(CHANNELS)),
         })?;
         Ok((extent, bytes))
+    }
+
+    /// エンジンへの頼み方。
+    pub(crate) const fn export<'a>(&self, samples: &'a Samples) -> Export<'a> {
+        Export {
+            click: self.click,
+            samples,
+            play: self.span.play(),
+            stems: self.stems,
+        }
     }
 
     /// `project` を鳴らして、書き出す。`source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
@@ -256,6 +281,10 @@ impl Rendering<'_> {
         samples: &Samples,
         (progress, before): (&Arc<Progress>, Before),
     ) -> Result<Rendered, RenderError> {
+        if self.stems {
+            // 何もないところにだけ書くので、`source` も `before` も見なくてよい。
+            return stems::write(self, files, project, runtime, samples, progress);
+        }
         let (extent, bytes) = self.size(project)?;
         let file = aoto_file::Export::begin(files, self.out, source, bytes)?;
         // 手前を鳴らして捨てるのにも、書くのと同じだけかかる。
@@ -265,11 +294,7 @@ impl Rendering<'_> {
         let file = file.watched_by(Arc::clone(progress), bytes, ahead(extent.from));
         let mut writer = WavWriter::new(file, CHANNELS, self.sample_rate, self.format)?;
         let mut ending = Ending::of(extent.most(), self.sample_rate);
-        let export = Export {
-            click: self.click,
-            samples,
-            play: self.span.play(),
-        };
+        let export = self.export(samples);
         let write = |piece: Piece<'_>| match piece {
             Piece::Passed(_) if progress.is_cancelled() => {
                 Err(RenderError::File(ExportError::Cancelled))
@@ -278,6 +303,7 @@ impl Rendering<'_> {
                 progress.advance(ahead(frames));
                 Ok(())
             }
+            Piece::Stem { .. } => Ok(()),
             Piece::Heard(samples) => {
                 ending.add(samples);
                 Ok(writer.write(samples)?)
@@ -288,6 +314,7 @@ impl Rendering<'_> {
         Ok(Rendered {
             stats,
             cut_off_db: ending.cut_off_db(),
+            stems: Vec::new(),
         })
     }
 }
@@ -390,6 +417,7 @@ impl Exporting {
             click: self.order.click,
             sample_rate: self.order.sample_rate,
             format: wav(self.order.format),
+            stems: self.order.stems,
         };
         let from = (&self.project, self.source.as_deref());
         let done = rendering.write(
@@ -417,6 +445,7 @@ impl Exporting {
             samples_over_0db: done.stats.samples_over_0db as u64,
             cut_off_db: done.cut_off_db.filter(|_| whole),
             samples: states,
+            stems: (self.order.stems).then(|| stems::report(&self.project, done.stems, whole)),
         })
     }
 }
@@ -490,6 +519,7 @@ impl App {
             click: order.click,
             sample_rate: order.sample_rate,
             format: wav(order.format),
+            stems: order.stems,
         };
         rendering.size(project)?;
         let states = self.library.states(project, self.document.samples());

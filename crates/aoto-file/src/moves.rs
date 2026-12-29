@@ -36,6 +36,32 @@ pub(crate) fn holds(dir: &Dir, name: &OsStr, mine: &Sealed) -> bool {
     matches!(dir.look(name), Ok(Look::File(now)) if mine.is_file(&now))
 }
 
+/// `name` にあるのが、開いてあるフォルダ `dir` か。
+pub(crate) fn holds_folder(parent: &Dir, name: &OsStr, dir: &Dir) -> bool {
+    parent.enter_exactly(name).is_ok_and(|now| now.is_same(dir))
+}
+
+/// 何もない名前 `to` に、この書き手のフォルダ (いまの名前と、開いてあるもの) を置く。何かあれば失敗する (`AlreadyExists`)。
+/// 確かめ方は [`promote`] と同じ。
+pub(crate) fn promote_folder(
+    files: &(impl Files + ?Sized),
+    parent: &Dir,
+    (name, dir): (&OsStr, &Dir),
+    to: &OsStr,
+    aside: impl Fn(u32) -> OsString,
+) -> std::io::Result<()> {
+    if !holds_folder(parent, name, dir) {
+        return Err(replaced(name));
+    }
+    let renamed = files.rename(parent, name, to, Replace::Never);
+    if holds_folder(parent, to, dir) {
+        return Ok(());
+    }
+    renamed?;
+    set_aside(files, parent, to, aside)?;
+    Err(replaced(name))
+}
+
 /// 何もない名前 `to` に、書きかけ `mine` を置く。何かあれば失敗する (`AlreadyExists`)。
 ///
 /// 「失敗した」と言われても、`to` にあるのが `mine` なら、済んでいる。`mine` ではないものを置いてしまっていたら、

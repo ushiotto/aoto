@@ -573,6 +573,9 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
 /// 書き出し先の名前。プロジェクトの場所 (`paths`) とは別にする: 書き出しは、保存とは違って、そこにあるものを確かめずに置き換える。
 pub const EXPORT_OUT: &str = "mix.wav";
 
+/// ステムを書き出すフォルダ。
+pub const EXPORT_FOLDER: &str = "stems";
+
 /// 書き出しの注文。通るものは短い (テストのたびに鳴らすので)。
 pub fn export() -> impl Strategy<Value = Request> {
     let bars = || prop::sample::select(vec![0.02, 0.1, 0.0, -1.0, 1.0e9]);
@@ -622,11 +625,12 @@ pub fn export() -> impl Strategy<Value = Request> {
         prop::option::of(any::<u32>()),
         rate,
         format,
+        prop::bool::weighted(0.25),
     )
         .prop_map(
-            |((what, tail), click, seed, sample_rate, format)| Request::Export {
+            |((what, tail), click, seed, sample_rate, format, stems)| Request::Export {
                 order: ExportOrder {
-                    out: EXPORT_OUT.into(),
+                    out: if stems { EXPORT_FOLDER } else { EXPORT_OUT }.into(),
                     // 曲は、フォローアクションで選ばない。
                     seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
                     what,
@@ -634,6 +638,7 @@ pub fn export() -> impl Strategy<Value = Request> {
                     click,
                     sample_rate,
                     format,
+                    stems,
                 },
             },
         )

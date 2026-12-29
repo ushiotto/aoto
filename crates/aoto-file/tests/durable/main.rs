@@ -5,6 +5,7 @@
 #![cfg(test)]
 
 mod assets;
+mod bundle;
 mod contested;
 mod export;
 mod faults;
