@@ -28,6 +28,7 @@ import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
 import type { SoundReport } from "./SoundReport";
+import type { StayedTargets } from "./StayedTargets";
 import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
 
@@ -84,6 +85,11 @@ dropped_envelopes?: Array<DroppedEnvelope>,
  * なければ、項目ごと出ない。
  */
 dropped_macro_targets?: Array<DroppedMacroTarget>, 
+/**
+ * ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。文書のいちばん新しい
+ * 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+ */
+stayed_targets?: Array<StayedTargets>, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */

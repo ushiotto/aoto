@@ -1080,6 +1080,7 @@ pub const fn needs_racks(command: &Command) -> bool {
             | Command::RackRemove { .. }
             | Command::RackMove { .. }
             | Command::RackChainAdd { .. }
+            | Command::RackChainDuplicate { .. }
             | Command::RackChainRemove { .. }
             | Command::RackChainRename { .. }
             | Command::RackChainSetGain { .. }
@@ -1560,6 +1561,8 @@ pub fn racking() -> impl Strategy<Value = Command> {
             .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),
         2 => (host(), rack(), chain())
             .prop_map(|(track, rack, chain)| Command::RackChainRemove { track, rack, chain }).boxed(),
+        3 => (host(), rack(), chain())
+            .prop_map(|(track, rack, chain)| Command::RackChainDuplicate { track, rack, chain }).boxed(),
         2 => (host(), rack(), chain(), name()).prop_map(|(track, rack, chain, name)| {
             Command::RackChainRename { track, rack, chain, name }
         }).boxed(),

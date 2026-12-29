@@ -859,6 +859,14 @@ commands! {
             /// チェーンの名前。省くと、なし
             name: Option<String>,
         },
+        /// ラックのチェーンを、中のデバイスと値・名前・音量ごと、同じラックの、すぐうしろに複製する。マクロの先も写すので、同じつまみで両方が動く。
+        /// ミュートして足す: 同じ 2 本が鳴ると、6 dB 大きくなる。聞くには rack-chain-set-mute で false にする。エンベロープ・LFO・MIDI の割り当ては、
+        /// もとのチェーンに残る (数は、結果の stayed_targets)。1 つのラックに 4 本まで
+        RackChainDuplicate {
+            track: HostRef,
+            rack: RackRef,
+            chain: RackChainRef,
+        },
         /// ラックのチェーンを、中のデバイスごと消す。最後の 1 本と、デバイスのある最後のチェーンは消せない (rack-remove がラックごと消す)
         RackChainRemove {
             track: HostRef,
@@ -1176,6 +1184,7 @@ impl Command {
             | Self::RackRemove { .. }
             | Self::RackMove { .. }
             | Self::RackChainAdd { .. }
+            | Self::RackChainDuplicate { .. }
             | Self::RackChainRemove { .. }
             | Self::RackChainRename { .. }
             | Self::RackChainSetGain { .. }

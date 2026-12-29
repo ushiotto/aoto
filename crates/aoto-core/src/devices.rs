@@ -863,6 +863,23 @@ pub(crate) fn check_histories<'a>(
     Ok(())
 }
 
+/// `all` (プロジェクトのすべてのデバイス) に `new` を足しても、長い履歴を持つデバイスが多すぎないか。
+///
+/// # Errors
+///
+/// 多すぎるとき。
+pub(crate) fn keep_few_histories<'a>(
+    all: impl IntoIterator<Item = &'a Device>,
+    new: &[Device],
+) -> Result<(), ChainError> {
+    let keeps = |own: &&Device| own.kind().keeps_history();
+    let more = new.iter().filter(keeps).count();
+    if more > 0 && all.into_iter().filter(keeps).count() + more > MAX_HISTORY_DEVICES {
+        return Err(ChainError::TooManyHistories);
+    }
+    Ok(())
+}
+
 /// `devices` のうち、`part` のデバイスが入れる位置 (0 始まり。`first` から `last` まで)。`devices` は、入れるデバイスを除いた並び。
 /// 音源は動かせず、音源のないトラックにはノートのデバイスの場所がない。
 ///
@@ -920,10 +937,19 @@ pub(crate) fn check_place(
 ///
 /// 上限 ([`MAX_EFFECTS_PER_TRACK`]) まであるとき。
 pub(crate) fn check_room(devices: &[Device]) -> Result<(), ChainError> {
+    check_room_for(devices, 1)
+}
+
+/// [`check_room`] の、`new` 個ぶん。
+///
+/// # Errors
+///
+/// 入りきらないとき。
+pub(crate) fn check_room_for(devices: &[Device], new: usize) -> Result<(), ChainError> {
     let fixed = devices
         .iter()
         .filter(|own| own.kind() == DeviceKind::Instrument);
-    if devices.len() - fixed.count() >= MAX_EFFECTS_PER_TRACK {
+    if devices.len() - fixed.count() + new > MAX_EFFECTS_PER_TRACK {
         return Err(ChainError::Full);
     }
     Ok(())

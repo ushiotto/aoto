@@ -145,7 +145,7 @@ now: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<
 /**
  * チェーンの名前。省くと、なし
  */
-name: string | null, } | { "type": "rack_chain_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_rename", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, name: string, } | { "type": "rack_chain_set_gain", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, gain_db: number, } | { "type": "rack_chain_set_mute", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, muted: boolean, } | { "type": "macro_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
+name: string | null, } | { "type": "rack_chain_duplicate", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_rename", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, name: string, } | { "type": "rack_chain_set_gain", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, gain_db: number, } | { "type": "rack_chain_set_mute", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, muted: boolean, } | { "type": "macro_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
 /**
  * マクロの名前。省くと、なし
  */

@@ -1342,7 +1342,10 @@ fn told_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> {
     let adds = (!adds.is_empty()).then(|| ("refused_adds", json!(adds)));
     let dropped = session.dropped_macro_targets();
     let dropped = (!dropped.is_empty()).then(|| ("dropped_macro_targets", json!(dropped)));
-    routes.into_iter().chain(adds).chain(keys).chain(dropped)
+    let stayed = session.stayed_targets();
+    let stayed = (!stayed.is_empty()).then(|| ("stayed_targets", json!(stayed)));
+    let told = routes.into_iter().chain(adds).chain(keys);
+    told.chain(dropped).chain(stayed)
 }
 
 /// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。

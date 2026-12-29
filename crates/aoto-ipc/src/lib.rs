@@ -57,8 +57,8 @@ use std::time::{Duration, Instant};
 use aoto_core::{
     AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
     DroppedEnvelope, DroppedMacroTarget, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView,
-    RackRef, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
-    TrackRef,
+    RackRef, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef,
+    StayedTargets, TrackId, TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -935,6 +935,10 @@ pub struct Answer {
     /// なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_macro_targets: Vec<DroppedMacroTarget>,
+    /// ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stayed_targets: Vec<StayedTargets>,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<Recoverable>,
@@ -1105,6 +1109,10 @@ pub struct Shown {
     /// なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dropped_macro_targets: Vec<DroppedMacroTarget>,
+    /// ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stayed_targets: Vec<StayedTargets>,
     /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
     /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1144,6 +1152,7 @@ impl From<Answer> for Shown {
             reductions: answer.reductions,
             dropped_envelopes: answer.dropped_envelopes,
             dropped_macro_targets: answer.dropped_macro_targets,
+            stayed_targets: answer.stayed_targets,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -1611,7 +1620,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 69;
+pub const PROTOCOL_VERSION: u32 = 73;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1904,6 +1913,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMacroTarget>>", optional))]
     pub dropped_macro_targets: Vec<DroppedMacroTarget>,
+    /// ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。文書のいちばん新しい
+    /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<StayedTargets>>", optional))]
+    pub stayed_targets: Vec<StayedTargets>,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。

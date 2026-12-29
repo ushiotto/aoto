@@ -6,6 +6,7 @@
 
 mod assets;
 mod audio_clip;
+mod chain_copy;
 mod command;
 mod devices;
 mod difference;
@@ -50,6 +51,7 @@ pub use audio_clip::{
     cut_clips, whole_beats, AudioClip, AudioSpans, ClipCatalog, ClipParam, ClipParamDescriptor,
     ClipParamError, CutClip, FrameSpan, MAX_ASSET_FRAMES,
 };
+pub use chain_copy::StayedTargets;
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings, CompressorSettings,

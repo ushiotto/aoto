@@ -240,6 +240,7 @@ export type { SoundSkip } from "./SoundSkip";
 export type { SoundUse } from "./SoundUse";
 export type { SourceKind } from "./SourceKind";
 export type { Span } from "./Span";
+export type { StayedTargets } from "./StayedTargets";
 export type { StemReport } from "./StemReport";
 export type { StemSilence } from "./StemSilence";
 export type { StemsReport } from "./StemsReport";
