@@ -21,7 +21,7 @@ export interface SongFrame {
   /** 囲んだものを足す、もとの選択 (⇧ か ⌘)。無ければ、選び直す。 */
   base: readonly Placed[];
   adds: boolean;
-  /** しきい値を超えて動いたか (超えなければ、選ぶのをやめる)。 */
+  /** しきい値を超えて動いたか (超えなければ、囲まない)。 */
   moved: boolean;
   tracks: readonly Track[];
   scale: Scale;

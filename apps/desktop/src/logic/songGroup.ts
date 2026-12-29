@@ -1,11 +1,10 @@
 // いくつもの配置を、いっぺんに動かす・写すときの行き先と、そこで切られるもの。どれも同じだけずれるので、間隔は変わらない。DOM に依存しない。
 import type { ClipId, PlacementSummary, PlacementsRef, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
-import { contentOf } from "./clips";
 import { wrongTrack } from "./clipMoves";
-import { storedIn } from "./lane";
 import type { Placed } from "./slots";
 import { cutsBy, cutText, type Cut } from "./songCut";
+import { linesLost, linesText } from "./songMoveWords";
 import { songTracks } from "./songSight";
 import type { Sight } from "./window";
 
@@ -77,25 +76,21 @@ export function groupLanding(project: Project, members: readonly Member[], by: B
   return { by, rows };
 }
 
-/** 別のトラックへ移すと消える線の数。中身のまだ届いていないものがあれば null。 */
-function linesLost(project: Project, members: readonly Member[], { rows }: By): number | null {
+/** 別のトラックへ移すと消える線の数。 */
+function groupLines(project: Project, members: readonly Member[], { rows }: By): number {
   if (rows === 0) return 0;
   const tracks = songTracks(project).map(({ track }) => track);
-  let lost = 0;
-  for (const { own, row } of members) {
-    const [clip, to] = [contentOf(project, own.clip.id), tracks[row + rows]];
-    if (clip === null || to === undefined) return null;
-    lost += (clip.envelopes ?? []).filter(({ target }) => storedIn(to, target) === undefined).length;
-  }
-  return lost;
+  return members.reduce((lost, { own, row }) => {
+    const to = tracks[row + rows];
+    return to === undefined ? lost : lost + linesLost(own, to);
+  }, 0);
 }
 
-/** 失うものを、全部のトラックを合わせて 1 つの言葉で。何も失わなければ null。線が消えるか分からなければ、そう言う。 */
+/** 失うものを、全部のトラックを合わせて 1 つの言葉で。何も失わなければ null。 */
 export function groupLoss(project: Project, members: readonly Member[], { by, rows }: GroupLanding): string | null {
-  const lost = linesLost(project, members, by);
-  const lines = lost === null ? "線があれば、先に無いつまみの分は消える" : lost > 0 && `線 ${lost} 本が消える`;
-  const parts = [cutText(rows.flatMap(({ cuts }) => cuts)), lines].filter((part) => typeof part === "string");
-  return parts.length === 0 ? null : parts.join("・");
+  const parts = [cutText(rows.flatMap(({ cuts }) => cuts)), linesText(groupLines(project, members, by))];
+  const said = parts.filter((part) => part !== null);
+  return said.length === 0 ? null : said.join("・");
 }
 
 /** 行き先に出す言葉。いくつ動かすかは、いつも言う: 見えていない行のものも動く。 */

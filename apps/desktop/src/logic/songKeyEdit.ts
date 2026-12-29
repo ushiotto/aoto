@@ -4,11 +4,11 @@ import type { ClipId, DocumentId, Project, Track, TrackId, View } from "../types
 import type { Explained, Intent, ScreenCommand } from "./action";
 import { cutBy } from "./songCut";
 import { placeOf, sourceIn, type KeyEdit, type Source } from "./songKeyPlace";
-import { movePlacement, movingTo, sameLanding, type Landing, type Moving, type PlaceHold } from "./songMove";
-import { landingWords, losesNothing } from "./songMoveWords";
+import { movePlacement, sameLanding, type Landing, type PlaceHold } from "./songMove";
+import { isLow, movingOne, rowOf, type Moving, type Scrolled } from "./songMoving";
+import { losesNothing } from "./songMoveWords";
 import type { Scale } from "./songRuler";
 import { sameSpans } from "./songSpans";
-import { SONG_ROW, songTracks } from "./songSight";
 
 export type { KeyEdit } from "./songKeyPlace";
 
@@ -33,7 +33,7 @@ export function aimOf(project: Project, source: Source, edit: KeyEdit, scale: Sc
   const cuts = cutBy(track.song?.placements ?? [], held, { start, end });
   const hold = { own, home: home.id, edge };
   const landing = { track, start, end, cuts, refusal: null };
-  return { edit, hold, landing, harmless: losesNothing(project, hold, landing) };
+  return { edit, hold, landing, harmless: losesNothing(hold, landing) };
 }
 
 /** 決まったことを、いま送る Command。 */
@@ -42,12 +42,12 @@ export const aimed = ({ edit, hold, landing }: KeyAim): ScreenCommand =>
     ? { type: "arrange_duplicate", track: { id: hold.home }, placement: { clip: hold.own.clip.id }, at: null }
     : movePlacement(hold, landing);
 
-/** 何も切らないときだけする。続けて押しても、前の答えのあとの曲から、1 つずつ進む。そのあいだに切るものができていれば、何もしない (もう 1 度押せば、見える)。 */
+/** 何も失わないときだけする。続けて押しても、前の答えのあとの曲から、1 つずつ進む。そのあいだに失うものができていれば、何もしない (もう 1 度押せば、見える)。 */
 export const harmlessly =
   (source: Source, edit: KeyEdit, scale: Scale): Intent =>
   (project) => {
     const aim = aimOf(project, source, edit, scale);
-    return aim === null || aim.landing.cuts.length > 0 ? null : aimed(aim);
+    return aim?.harmless === true ? aimed(aim) : null;
   };
 
 /** 見せて、もう 1 度押すのを待っているもの。 */
@@ -69,23 +69,17 @@ export function liveAsked(asked: Asked, document: DocumentId, tracks: readonly T
   return isSame ? asked : null;
 }
 
-const rowOf = (project: Project, { track: { id } }: Landing) =>
-  songTracks(project).findIndex(({ track }) => track.id === id);
-
 /** `aim` を見せて待つ。`box` は、行の並ぶところのスクロール。 */
 export function askAgain({ project, document }: View, aim: KeyAim, box: Scrolled | null): Asked {
-  // 上の目盛りと、言葉を出すところの分も入れて。
-  const below = (rowOf(project, aim.landing) + 3) * SONG_ROW;
-  const low = box !== null && box.clientHeight > 0 && below > box.scrollTop + box.clientHeight;
-  return { ...aim, document, tracks: project.tracks, low };
+  return { ...aim, document, tracks: project.tracks, low: isLow(rowOf(project, aim.landing.track.id), box) };
 }
-type Scrolled = Pick<HTMLElement, "scrollTop" | "clientHeight">;
+
+/** 見せて待っているときの、言葉の終わり。 */
+export const AGAIN = "もう 1 度押すと決まる";
 
 /** 待っているあいだ、行き先に見せるもの。引いているときと同じ斜線と、言葉。 */
-export function shownAsked(project: Project, { hold, landing, low }: Asked): Moving {
-  const words = [landingWords(project, hold, landing), "もう 1 度押すと決まる"].filter((part) => part !== null);
-  return movingTo(landing, { words: words.join("・"), row: rowOf(project, landing), low });
-}
+export const shownAsked = (project: Project, { hold, landing, low }: Asked): Moving =>
+  movingOne(project, hold, landing, { low, more: AGAIN });
 
 /** 2 回めに押したことになるか: 見せたのと、同じキーで、同じ行き先。 */
 export const isSecond = (asked: Asked | null, aim: KeyAim): boolean =>

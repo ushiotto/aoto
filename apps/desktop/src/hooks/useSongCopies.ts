@@ -1,27 +1,34 @@
 import { useRef } from "react";
 import type { Ends } from "../logic/action";
 import { sameChosen, type Chosen } from "../logic/slots";
-import type { TrackId } from "../types";
+import { chose, startingAt, type Chose } from "../logic/songChoice";
+import type { Spot } from "../logic/songLaid";
+import type { Sight } from "../logic/window";
 import { useLatest } from "./useLatest";
-import type { Choosing } from "./useSongPick";
 
-/** 答えを待っている複製: いちばん新しいものの置いたところと、選んでいるはずのもの。 */
+type Place = Omit<Spot, "clip">;
+
+/** 答えを待っている写し: いちばん新しいものの置いたところと、選んでいるはずのもの。 */
 interface Chain {
-  at: { track: TrackId; start: number };
-  length: number;
+  at: readonly Place[];
   chosen: Chosen | null;
 }
 
-/** 複製したら、新しいほうを選ぶ。答えの前にもう 1 度押せば、その複製の、すぐ後ろへ。 */
-export function useSongCopies({ selected, select }: Choosing, show: (place: { start: number; end: number }) => void) {
+export interface SongCopies {
+  /** 答えを待っている、いちばん新しい写しの、置いたところ。 */
+  last: () => readonly Place[] | null;
+  /** `at` に写した。届いたら、それを選んで、`show` に見せる。そのあいだに別のものを選んでいたら、そのまま。 */
+  copied: (at: readonly Place[], show?: (place: Sight) => void) => Ends;
+}
+
+/** 写したら、新しいほうを選ぶ。答えの前にもう 1 度押せば、その写しの、すぐ後ろへ。 */
+export function useSongCopies(selected: Chosen | null, choose: (next: Chose) => void): SongCopies {
   const latest = useLatest(selected);
   const copying = useRef<Chain | null>(null);
   return {
-    /** 答えを待っている、いちばん新しい複製。 */
-    last: () => copying.current,
-    copied: (track: TrackId, start: number, length: number): Ends => {
-      const at = { track, start };
-      const chain = copying.current ?? { at, length, chosen: selected };
+    last: () => copying.current?.at ?? null,
+    copied: (at, show) => {
+      const chain = copying.current ?? { at, chosen: selected };
       chain.at = at;
       copying.current = chain;
       const settle = () => {
@@ -30,14 +37,12 @@ export function useSongCopies({ selected, select }: Choosing, show: (place: { st
       return {
         passed: ({ project }) => {
           settle();
-          const song = project.tracks.find(({ id }) => id === track)?.song?.placements ?? [];
-          const made = song.find((one) => one.start === start);
-          // そのあいだに別のものを選んでいたら、そのまま。
-          if (made === undefined || !sameChosen(latest.read(), chain.chosen)) return;
-          chain.chosen = { track, clip: made.clip.id };
-          latest.mark(chain.chosen);
-          select(chain.chosen);
-          show(made);
+          const made = chose(startingAt(project, at), null);
+          if (made.open === null || !sameChosen(latest.read(), chain.chosen)) return;
+          chain.chosen = made.open;
+          latest.mark(made.open);
+          choose(made);
+          show?.({ start: Math.min(...at.map(({ start }) => start)), end: Math.max(...at.map(({ end }) => end)) });
         },
         refused: settle,
       };

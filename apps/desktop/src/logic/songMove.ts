@@ -4,7 +4,6 @@ import type { ScreenCommand } from "./action";
 import { placementIn } from "./clips";
 import { DRAG_THRESHOLD, wrongTrack } from "./clipMoves";
 import { cutBy, type Cut } from "./songCut";
-import type { GroupRow, Member } from "./songGroup";
 import { NAMED } from "./songBlocks";
 import { placementAt } from "./songPick";
 import { beatAt, lineNear, stepOf, type Scale } from "./songRuler";
@@ -29,10 +28,6 @@ export interface PlaceHold {
   edge: Edge | null;
   /** 押したところ (px) と、その拍。 */
   at: Point & { beat: number };
-  /** 一緒に動くもの。選んだいくつもの中の 1 つを掴めば、その全部。端を掴めば、いつもこれ 1 つ。 */
-  with: readonly Member[];
-  /** ⇧ か ⌘ を押して掴んだ: 動かさずに離せば、選んだものに足す・外す。 */
-  adds: boolean;
   /** 掴んだときの、トラックの並び。 */
   tracks: readonly Track[];
   /** いま指しているところ。まだ動かしたことになっていなければ null (離せば、選ぶ)。 */
@@ -70,7 +65,7 @@ export function gripPlace(tracks: readonly Track[], home: Track, point: Point, s
   const own = clip === null || clip < 0 ? undefined : placementIn(home, clip);
   if (!own) return null;
   const at = { ...point, beat: beatAt(point.x, scale) };
-  return { own, home: home.id, edge: edgeAt(own, point.x, scale), at, with: [], adds: false, tracks, to: null };
+  return { own, home: home.id, edge: edgeAt(own, point.x, scale), at, tracks, to: null };
 }
 
 /** `x` (px) が、配置の端か。名前の出ない狭さなら、どこも端ではない (動かせなくなる)。見えていない端も、掴めない。 */
@@ -131,23 +126,6 @@ export function spanTo({ own, at, edge }: PlaceHold, to: Pointed, scale: Scale):
   if (edge === "start") return { start: Math.max(0, Math.min(line, (Math.ceil(end / step) - 1) * step)), end };
   return { start, end: Math.max(line, (Math.floor(start / step) + 1) * step) };
 }
-
-/** 動かしている配置の行き先に、見せるもの。`start` と `end` と `row` は、言葉を添えるところ。 */
-export interface Moving extends Sight {
-  rows: readonly GroupRow[];
-  /** 置けない理由。置けるなら null。 */
-  refusal: string | null;
-  words: string | null;
-  /** 行き先の行 (0 始まり) と、それが見えているところの下の端か。 */
-  row: number;
-  low: boolean;
-}
-
-/** 1 つの配置の行き先の、見せ方。 */
-export const movingTo = (
-  { track, start, end, cuts, refusal }: Landing,
-  told: Pick<Moving, "words" | "row" | "low">,
-): Moving => ({ ...told, start, end, refusal, rows: [{ track, places: [{ start, end }], cuts }] });
 
 export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>
   a === b || (a?.track.id === b?.track.id && a?.start === b?.start && a?.end === b?.end);

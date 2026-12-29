@@ -47,14 +47,15 @@ function found(
 export const MOVED: Parts<Track[], readonly Spot[]> = {
   own: (tracks, spots) => {
     const at = found(tracks, spots);
-    if (at.size < spots.length) return undefined;
-    return spots.flatMap(({ clip }) => {
+    const now = spots.flatMap(({ clip }) => {
       const here = at.get(clip);
       return here === undefined ? [] : [{ track: here.track, clip, start: here.own.start, end: here.own.end }];
     });
+    return now.length === spots.length ? now : undefined;
   },
   put: (tracks, spots) => {
     const at = found(tracks, spots);
+    if (at.size === 0) return tracks;
     const held = new Set(at.keys());
     const homes = new Set(Array.from(at.values(), ({ track }) => track));
     return tracks.map((track) => {

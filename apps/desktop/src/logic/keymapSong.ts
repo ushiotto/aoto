@@ -139,8 +139,13 @@ export const SONGS = [
   ),
   pointer(
     "placement_move",
-    "曲に置いたものを、ドラッグで動かす。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
-    ["arrange_move", "arrange_trim"],
-    "配置を選んで、⌥ と矢印 (端は、⇧ も)",
+    "曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
+    ["arrange_move", "arrange_trim", "placements_move", "placements_copy"],
+    "配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D",
+  ),
+  screenOnly(
+    "placement_choose",
+    "曲の配置をいくつも選ぶ: ⇧ か ⌘ を押しながら押して足す・外す、空いたところから引いて囲む (⇧ か ⌘ なら足す)",
+    "選択は画面だけの状態 (CLI は、配置を clip:<id> の並びか all で直に指す)。キーでは、⌘A ですべて",
   ),
 ] as const satisfies readonly Operation[];

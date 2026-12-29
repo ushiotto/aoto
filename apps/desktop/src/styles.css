@@ -3846,6 +3846,16 @@ body.mapping [data-map],
   pointer-events: none;
 }
 
+/* いくつ選んでいるか。見えていない行のものも数える。 */
+.song-count {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 2px 6px;
+  color: var(--panel);
+  background: var(--accent);
+}
+
 .song-playhead {
   position: absolute;
   top: 0;

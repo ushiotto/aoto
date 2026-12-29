@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { Project } from "../types";
+import { withLine } from "../test/songLines";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
 import { everyPlaced } from "./songChoice";
@@ -88,10 +89,15 @@ test("the words give one total over all tracks", () => {
   const said = (shift: By, copies = false) =>
     groupWords(SONG, members, groupLanding(SONG, members, shift, copies), copies);
   expect(said(by(1))).toBe("3 個を動かす");
-  // 行 1 の 3 は一緒に動く。行 2 の 4 は切られる。中身がまだ届いていないので、線の数は言えない。
-  expect(said(by(0, 1))).toBe("3 個を動かす・1 つ下のトラックへ・1 つを切る・線があれば、先に無いつまみの分は消える");
+  // 行 1 の 3 は一緒に動く。行 2 の 4 は切られる。
+  expect(said(by(0, 1))).toBe("3 個を動かす・1 つ下のトラックへ・1 つを切る");
   expect(said(by(1), true)).toBe("3 個を写す・2 つを切る・1 つを消す");
   expect(groupLoss(SONG, members, groupLanding(SONG, members, by(1), false))).toBeNull();
+  // 線は、別のトラックへ移すときだけ、全部を合わせて数える。
+  const lined = withLine(withLine(SONG, 1), 2);
+  const own = pick(lined, 1, 2);
+  const lost = (shift: By) => groupLoss(lined, own, groupLanding(lined, own, shift, false));
+  expect([lost(by(20)), lost(by(20, 1))]).toEqual([null, "線 2 本が消える"]);
 });
 
 test("one command moves or copies them all", () => {

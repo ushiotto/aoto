@@ -1,7 +1,17 @@
 import { expect, test } from "vitest";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
-import { byTrack, chose, chosenNow, everyPlaced, framedIn, liveSeveral, namedAs, toggled } from "./songChoice";
+import {
+  byTrack,
+  chose,
+  chosenNow,
+  everyPlaced,
+  framedIn,
+  liveSeveral,
+  namedAs,
+  startingAt,
+  toggled,
+} from "./songChoice";
 
 const SONG = songProject([placement(1, 0, 4), placement(2, 4, 8)], [placement(3, 2, 6)], null);
 const [ONE, TWO, THREE] = [
@@ -65,4 +75,11 @@ test("a frame takes what it touches, in its rows", () => {
       [11, new Set([3])],
     ]),
   );
+});
+
+const at = (track: number, start: number) => ({ track, start });
+
+test("copies are found by where they start, on their own track", () => {
+  expect(startingAt(SONG, [at(11, 2 + 1e-9), at(10, 4 - 1e-9)])).toEqual([THREE, TWO]);
+  expect(startingAt(SONG, [at(11, 4), at(10, 3.9), at(99, 0)])).toEqual([]);
 });

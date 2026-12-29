@@ -1,4 +1,4 @@
-import type { SongMove } from "../hooks/useSongMove";
+import type { SongHold } from "../hooks/useSongHold";
 import type { Action } from "../logic/action";
 import type { SongRowShown } from "../logic/songRows";
 import { NAMED } from "../logic/songBlocks";
@@ -13,7 +13,7 @@ interface Props extends SongRowShown {
   selected: boolean;
   seen: Sight;
   width: number;
-  hold: Pick<SongMove, "press" | "handlers">;
+  hold: SongHold["hold"];
 }
 
 const NOTHING: readonly never[] = [];

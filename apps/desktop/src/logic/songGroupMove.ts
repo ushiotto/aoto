@@ -1,5 +1,5 @@
 // いくつもの配置 (か、1 つの写し) を、掴んで動かすこと。行き先は、掴んだものを線に合わせて決め、ほかは同じだけずれる。DOM に依存しない。
-import type { PlacementSummary, Project, Track } from "../types";
+import type { PlacementSummary, Project } from "../types";
 import type { ScreenCommand } from "./action";
 import { DRAG_THRESHOLD } from "./clipMoves";
 import { namedAs } from "./songChoice";
@@ -14,10 +14,10 @@ import {
   type Member,
 } from "./songGroup";
 import type { Spot } from "./songLaid";
-import { spanTo, type Moving, type PlaceHold } from "./songMove";
+import { spanTo, type PlaceHold } from "./songMove";
+import type { Moving } from "./songMoving";
 import type { Scale } from "./songRuler";
 import { songTracks } from "./songSight";
-import { sameSongs } from "./songSpans";
 
 /** いま離したら決まること。 */
 export interface GroupAim {
@@ -26,9 +26,17 @@ export interface GroupAim {
   copies: boolean;
 }
 
+/** 掴んだもの。いくつもを、いっぺんに引ける。 */
+export interface SongHeld extends PlaceHold {
+  /** 一緒に動くもの。選んだいくつもの中の 1 つを掴めば、その全部。端か、選んでいないものを掴めば、空。 */
+  with: readonly Member[];
+  /** ⇧ か ⌘ を押して掴んだ: 動かさずに離せば、選んだものに足す・外す。 */
+  adds: boolean;
+}
+
 const copiesIn = ({ to, edge }: PlaceHold) => edge === null && to?.copies === true;
 /** いくつもの道を通るか。1 つを動かすだけ・端を引くだけなら false。 */
-export const isGroup = (hold: PlaceHold): boolean => hold.with.length > 1 || copiesIn(hold);
+export const isGroup = (hold: SongHeld): boolean => hold.with.length > 1 || copiesIn(hold);
 
 const isStill = ({ beats, rows }: GroupLanding["by"]) => beats === 0 && rows === 0;
 
@@ -45,7 +53,7 @@ export function aimBy(
 }
 
 /** いま離したら決まること。`project` は、描いている曲。動かしていないか、もとのところなら null。 */
-export function groupAim(hold: PlaceHold, project: Project, scale: Scale): GroupAim | null {
+export function groupAim(hold: SongHeld, project: Project, scale: Scale): GroupAim | null {
   const { own, home, to } = hold;
   if (to === null) return null;
   const rows = songTracks(project).map(({ track }) => track.id);
@@ -54,10 +62,6 @@ export function groupAim(hold: PlaceHold, project: Project, scale: Scale): Group
   const by = { beats: start - own.start, rows: rows.indexOf(to.track) - rows.indexOf(home) };
   return aimBy(project, members, by, copiesIn(hold));
 }
-
-/** 掴んだときのままか。どれかの曲が、ほかから変わったら null: 見せていたものと、違うものを切る。 */
-export const liveGroup = (hold: PlaceHold, tracks: readonly Track[]): PlaceHold | null =>
-  hold.tracks === tracks || sameSongs({ tracks: [...hold.tracks] }, { tracks: [...tracks] }) ? hold : null;
 
 export const sameAim = (a: GroupAim | null, b: GroupAim | null): boolean =>
   a !== null &&

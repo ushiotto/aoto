@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Placed } from "../logic/slots";
+import { chosenNow } from "../logic/songChoice";
 import {
   framedSong,
   liveSongFrame,
@@ -9,9 +10,8 @@ import {
   type SongFrame,
 } from "../logic/songFrame";
 import { SONG_ROW, songTracks } from "../logic/songSight";
-import type { Project, Track } from "../types";
-import type { SongChoice } from "./useSongChoice";
-import type { SongHand } from "./useSongHand";
+import type { Track } from "../types";
+import type { SongWork } from "./useSongChoice";
 import { boxOf, useLineDrag, type LineDrag, type Pointer } from "./useLineDrag";
 
 export interface SongFrameHand {
@@ -30,8 +30,8 @@ const NOTHING_SENT = {
   },
 };
 
-/** 曲の空いたところからの囲み。離すと、触れた配置を選ぶ (⇧ か ⌘ なら足す)。動かさずに離すと、選ぶのをやめる。 */
-export function useSongFrame(project: Project, hand: SongHand, choice: SongChoice): SongFrameHand {
+/** 曲の空いたところからの囲み。離すと、触れた配置を選ぶ (⇧ か ⌘ なら足す)。動かさずに離すと、いくつも選んでいれば、開いている 1 つに戻る (1 つだけなら、そのまま)。 */
+export function useSongFrame({ view: { project }, hand, choice }: SongWork): SongFrameHand {
   const { seen, width } = hand;
   const scale = { seen, width, signature: project.transport.time_signature };
   const all = songTracks(project).map(({ track }) => track);
@@ -41,7 +41,7 @@ export function useSongFrame(project: Project, hand: SongHand, choice: SongChoic
     to: (held, e, box) => ({ ...held, ...pullSongFrame(held, pointIn(e, box, held.row)) }),
     drop: (last) => {
       if (last.moved) choice.choose(framedSong(project, last));
-      else if (!last.adds) choice.select(null);
+      else if (!last.adds && choice.many) choice.select(choice.selected);
       return null;
     },
   });
@@ -49,7 +49,7 @@ export function useSongFrame(project: Project, hand: SongHand, choice: SongChoic
   const framed = pulled && framedSong(project, pulled);
   return {
     frame: pulled && songFrameBox(pulled, all.length),
-    marked: framed === null ? choice.chosen : markedBy(framed),
+    marked: framed === null ? choice.chosen : chosenNow(project, framed.open, framed.several),
     press: (track, e) => {
       if (e.button !== 0) return;
       const row = all.findIndex(({ id }) => id === track.id);

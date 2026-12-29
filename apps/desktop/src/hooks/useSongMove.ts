@@ -1,58 +1,28 @@
-import type { Action } from "../logic/action";
-import { MOVED, type Spot } from "../logic/songLaid";
-import type { Placed } from "../logic/slots";
 import { toggled } from "../logic/songChoice";
-import { membersOf } from "../logic/songGroup";
-import {
-  groupAim,
-  groupMoving,
-  groupSent,
-  isGroup,
-  liveGroup,
-  losesNothingAt,
-  sameAim,
-  spotsOf,
-  type GroupAim,
-} from "../logic/songGroupMove";
-import {
-  gripPlace,
-  landingOf,
-  livePlace,
-  movePlacement,
-  movingTo,
-  pullPlace,
-  sameLanding,
-  type Landing,
-  type Moving,
-  type PlaceHold,
-  type Pointed,
-} from "../logic/songMove";
-import { rowFrom, SONG_ROW, songTracks } from "../logic/songSight";
-import { landingWords, losesNothing } from "../logic/songMoveWords";
+import { droppedAt, gripSong, isLive, landedAt, liftedIn, shownAt, type SongHeld } from "../logic/songDrop";
+import { MOVED, type Spot } from "../logic/songLaid";
+import { pullPlace, type Pointed } from "../logic/songMove";
 import { songRows, type SongRowShown } from "../logic/songRows";
-import type { Project, Track, View } from "../types";
+import { rowFrom, SONG_ROW } from "../logic/songSight";
+import type { Track } from "../types";
 import { boxOf, useLineDrag, type LineDrag, type Pointer } from "./useLineDrag";
 import { useOnWay } from "./useOnWay";
-import type { SongChoice } from "./useSongChoice";
-import type { SongHand } from "./useSongHand";
+import type { SongWork } from "./useSongChoice";
+
+/** 行き先に見せるもの。 */
+type Shown = ReturnType<typeof shownAt>;
 
 export interface SongMove {
   /** 見えている行。離して答えを待っている配置は、もう行き先にある。 */
-  rows: (range: { from: number; to: number }, waiting: Moving | null) => SongRowShown[];
-  moving: Moving | null;
+  rows: (range: { from: number; to: number }, waiting: Shown) => SongRowShown[];
+  moving: Shown;
   /** 行の上を押した。配置の無いところなら、何もせずに false。 */
   press: (track: Track, e: Pointer) => boolean;
-  handlers: LineDrag<PlaceHold>["handlers"];
+  handlers: LineDrag<SongHeld>["handlers"];
 }
 
 /** 曲の配置を、掴んで動かす (いくつも選んでいれば、その全部。⌥ なら写す)。動かさずに離せば、選ぶ。`marked` は、印を付けるもの。離したときにだけ、見せていた行き先へ、1 つ送る。 */
-export function useSongMove(
-  view: View,
-  hand: SongHand,
-  choice: SongChoice,
-  marked: readonly Placed[],
-  run: (action: Action) => void,
-): SongMove {
+export function useSongMove({ view, hand, choice, run }: SongWork, marked: SongWork["choice"]["chosen"]): SongMove {
   const { project, document } = view;
   const { seen, width, stage } = hand;
   const scale = { seen, width, signature: project.transport.time_signature };
@@ -61,7 +31,7 @@ export function useSongMove(
   /** 描いている曲。 */
   const drawn = { ...project, tracks };
   /** ポインターの下の行。並んだ行の外 (目盛りの上、下の欄) なら、もとの行。 */
-  const pointed = (hold: PlaceHold, e: Pointer, box: DOMRect): Pointed => {
+  const pointed = (hold: SongHeld, e: Pointer, box: DOMRect): Pointed => {
     const { top = 0, bottom = 0 } = stage.current?.getBoundingClientRect() ?? {};
     const isInside = e.clientY >= top + SONG_ROW && e.clientY < bottom;
     const rows = isInside ? Math.floor((e.clientY - box.top) / SONG_ROW) : 0;
@@ -75,70 +45,44 @@ export function useSongMove(
       low: e.clientY > bottom - 2 * SONG_ROW,
     };
   };
-  const { drag, grab, handlers } = useLineDrag<readonly Spot[], PlaceHold>({
+  const { drag, grab, handlers } = useLineDrag<readonly Spot[], SongHeld>({
     way,
-    live: (hold) => (isGroup(hold) ? liveGroup : livePlace)(hold, tracks),
-    to: (hold, e, box) => pullPlace(hold, pointed(hold, e, box)),
+    live: (hold) => (isLive(hold, tracks) ? hold : null),
+    to: (hold, e, box) => ({ ...hold, to: pullPlace(hold, pointed(hold, e, box)).to }),
     option: (hold, held) => (hold.to === null ? hold : { ...hold, to: { ...hold.to, copies: held } }),
     drop: (last) => {
-      const at = { track: last.home, clip: last.own.clip.id };
       if (last.to === null) {
+        const at = { track: last.home, clip: last.own.clip.id };
         if (last.adds) choice.choose(toggled(choice.chosen, at, choice.selected));
         else choice.select(at);
         return null;
       }
-      return isGroup(last) ? dropGroup(last) : dropOne(last);
+      const dropped = droppedAt(drawn, last, landedAt(drawn, last, scale), landed);
+      if (dropped === null) return null;
+      const { to, alone, copies } = dropped;
+      if (!copies) return { to, action: { alone } };
+      // 写したものの番号は、アプリが決める: 答えが来てから描く。
+      run({ alone, ...choice.copied(to) });
+      return null;
     },
   });
-  const dropOne = (last: PlaceHold) => {
-    const landing = landingOf(last, tracks, scale);
-    if (landing?.refusal !== null) return null;
-    // すばやく離すと、まだ描いていないところへ置く。何かを失うなら、見せていないので、置かない。
-    if (!sameLanding(landing, one) && !losesNothing(project, last, landing)) return null;
-    const { track, start, end } = landing;
-    const to = [{ track: track.id, clip: last.own.clip.id, start, end }];
-    return { to, action: { alone: movePlacement(last, landing) } };
-  };
-  const dropGroup = (last: PlaceHold) => {
-    const aim = groupAim(last, drawn, scale);
-    if (aim === null || (!sameAim(aim, all) && !losesNothingAt(drawn, aim))) return null;
-    const [to, alone] = [spotsOf(drawn, aim), groupSent(drawn, aim)];
-    if (!aim.copies) return { to, action: { alone } };
-    // 写したものの番号は、アプリが決める: 答えが来てから描く。
-    run({ alone, ...choice.copied(to) });
-    return null;
-  };
-  const isMany = drag !== null && isGroup(drag);
-  const one = drag !== null && !isMany ? landingOf(drag, tracks, scale) : null;
-  const all = drag !== null && isMany ? groupAim(drag, drawn, scale) : null;
-  const moving = drag && shownAt(drawn, drag, one, all);
+  const landed = drag && landedAt(drawn, drag, scale);
+  const moving = drag && landed && shownAt(drawn, drag, landed);
   return {
     moving,
     rows: (range, waiting) => {
-      const lifted = new Set(drag?.to && drag.to.copies !== true ? liftedBy(drag) : []);
+      const lifted = new Set(drag ? liftedIn(drag) : []);
       const chosen = new Set(marked.map(({ clip }) => clip));
       return songRows(view, { tracks, lifted, moving: moving ?? waiting }, chosen, range);
     },
     press: (track, e) => {
-      const { left } = boxOf(e);
-      const hold = e.button === 0 ? gripPlace(tracks, track, { x: e.clientX - left, y: e.clientY }, scale) : null;
-      if (hold === null) return false;
-      const isChosen = choice.chosen.some(({ clip }) => clip === hold.own.clip.id);
-      const together = isChosen && hold.edge === null ? membersOf(drawn, choice.chosen) : [];
-      grab(e, { ...hold, with: together, adds: e.shiftKey || e.metaKey });
-      return true;
+      if (e.button !== 0) return false;
+      const point = { x: e.clientX - boxOf(e).left, y: e.clientY };
+      const held = { chosen: choice.chosen, adds: e.shiftKey || e.metaKey };
+      const hold = gripSong(drawn, track, point, scale, held);
+      if (hold !== null) grab(e, hold);
+      return hold !== null;
     },
     handlers,
   };
-}
-
-const liftedBy = (hold: PlaceHold) => [hold.own, ...hold.with.map(({ own }) => own)].map(({ clip }) => clip.id);
-
-/** 引いているものの行き先に見せるもの。 */
-function shownAt(project: Project, hold: PlaceHold, one: Landing | null, all: GroupAim | null): Moving | null {
-  const low = hold.to?.low === true;
-  if (all !== null) return groupMoving(project, all, hold.own, { low });
-  if (one === null) return null;
-  const row = songTracks(project).findIndex(({ track }) => track.id === one.track.id);
-  return movingTo(one, { words: landingWords(project, hold, one), row, low });
 }

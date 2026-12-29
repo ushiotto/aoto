@@ -1,7 +1,7 @@
 // 曲の画面の行 1 つずつに、見せるもの。DOM に依存しない。
 import type { ClipId, PlacementSummary, Track, View } from "../types";
 import type { GroupRow } from "./songGroup";
-import type { Moving } from "./songMove";
+import type { Moving } from "./songMoving";
 import { songTracks } from "./songSight";
 import { sourceWords, type SourceWords } from "./songSource";
 
