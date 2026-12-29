@@ -415,9 +415,12 @@ fn what_does_not_fit_is_refused_and_changes_nothing() {
         rack: Some(1),
         ..to
     };
-    let why = misfit(&mut app, &load("factory:Wide Room", 1, instead));
-    assert_eq!(why, Misfit::NotARack);
-    assert!(why.to_string().contains("rack-remove"), "{why}");
+    // デバイスのプリセットも、チェーンのプリセットも。
+    for name in ["factory:Wide Room", "factory:Acid Saw"] {
+        let why = misfit(&mut app, &load(name, 1, instead));
+        assert_eq!(why, Misfit::NotARack, "{name}");
+        assert!(why.to_string().contains("rack-remove"), "{why}");
+    }
     let why = misfit(&mut app, &load("swaying", HostRef::Master, to));
     assert_eq!(why, Misfit::NoLfoHere);
 

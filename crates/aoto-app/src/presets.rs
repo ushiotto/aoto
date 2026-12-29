@@ -328,24 +328,18 @@ fn misfit(preset: &Preset, place: Place, replaces: Option<Gone>) -> Option<Misfi
 /// `preset` が当たらないところ。同じ理由のものは、1 つにまとめる。
 fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
     let mut found: Vec<PresetMisfit> = Vec::new();
-    let mut add = |why: Misfit, host: Option<PresetHost>, gone: Option<Gone>| {
+    let mut add = |why: Misfit, host: Option<PresetHost>, part: Option<ChainPart>| {
         let reason = why.to_string();
-        let rack = matches!(gone, Some(Gone::Rack));
-        let part = match gone {
-            Some(Gone::Device(part)) => Some(part),
-            Some(Gone::Rack) | None => None,
-        };
         let (hosts, parts) = (Vec::from_iter(host), Vec::from_iter(part));
         match found.iter_mut().find(|it| it.reason == reason) {
             Some(same) => {
                 same.hosts.extend(hosts);
                 same.parts.extend(parts);
-                same.rack |= rack;
             }
             None => found.push(PresetMisfit {
                 hosts,
                 parts,
-                rack,
+                rack: false,
                 reason,
             }),
         }
@@ -365,12 +359,18 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
             None => fitting = fitting.or(Some(place)),
         }
     }
-    let parts = [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio];
-    for gone in parts.map(Gone::Device).into_iter().chain([Gone::Rack]) {
-        if let Some(why) = fitting.and_then(|place| misfit(preset, place, Some(gone))) {
-            add(why, None, Some(gone));
+    let instead = |gone| fitting.and_then(|place| misfit(preset, place, Some(gone)));
+    for part in [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio] {
+        if let Some(why) = instead(Gone::Device(part)) {
+            add(why, None, Some(part));
         }
     }
+    found.extend(instead(Gone::Rack).map(|why| PresetMisfit {
+        hosts: Vec::new(),
+        parts: Vec::new(),
+        rack: true,
+        reason: why.to_string(),
+    }));
     found
 }
 
