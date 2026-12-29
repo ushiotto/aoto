@@ -9,16 +9,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, SoundHome, Span, WavFormat, SAMPLE_BUDGET_BYTES};
+use aoto_app::{LibraryHome, SoundHome};
 use aoto_core::{
-    AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch,
-    MapTargetRef, MixParam, ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, MapTargetRef,
+    MixParam, ProjectView, Revision, SceneRef, TrackRef,
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
-    Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
-    Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    Expected, ExportClip, ExportFormat, ExportOrder, ExportWhat, Failure, FileIdentity, HandGrip,
+    ImportTarget, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, OutlinePart,
+    PresetSeen, PreviewChange, RateChoice, RecordState, Request, Response, Shown, SlotRef,
+    SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -635,12 +636,11 @@ enum CliError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error(transparent)]
-    Render(#[from] aoto_app::RenderError),
     #[error(
         "nothing to play: a project file does not store what is playing. \
          Say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE> (e.g. `aoto render out.wav --scene 1`), \
-         or render the song with --song"
+         render the song with --song, \
+         or render what the running app is playing with --live"
     )]
     NothingToPlay,
     #[error("--clip {track} {scene}: {source}")]
@@ -729,23 +729,22 @@ impl CliError {
     }
 }
 
-/// `render` の --scene / --clip を、起動の並びにする (--scene が先)。
-fn launches(scene: Option<SceneRef>, clip: &[String]) -> Result<Vec<Launch>, CliError> {
-    let mut launches: Vec<Launch> = scene.map(Launch::Scene).into_iter().collect();
+/// `render` の --clip の組。
+fn export_clips(clip: &[String]) -> Result<Vec<ExportClip>, CliError> {
     // clap が 2 つずつ受け取っているので、端数は出ない。
-    for pair in clip.as_chunks::<2>().0 {
-        let [track, scene] = pair;
+    let pairs = clip.as_chunks::<2>().0.iter();
+    let clips = pairs.map(|[track, scene]| {
         let invalid = |source| CliError::ClipSelector {
             track: track.clone(),
             scene: scene.clone(),
             source,
         };
-        launches.push(Launch::Clip {
+        Ok(ExportClip {
             track: track.parse::<TrackRef>().map_err(invalid)?,
             scene: scene.parse::<ClipRef>().map_err(invalid)?,
-        });
-    }
-    Ok(launches)
+        })
+    });
+    clips.collect()
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
@@ -766,12 +765,11 @@ struct Homes {
 /// `socket` は、--live のときに起動中のアプリを探す場所。
 fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
     let request = request(cli, std::io::stdin().lock())?;
-    // `source` は、プロジェクトが入っているファイル。
     // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
     let file = aoto_app::ProjectFile::at(&cli.project)
         .with_library(homes.library)
         .with_sounds(homes.sounds);
-    let (shown, source) = if cli.live {
+    let shown = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?, &mut show_progress)?;
         if let Some(audio) = answer.audio {
             // 受け付けられたのに開けなかった設定は、成功として返さない (設定は変わっていない)。
@@ -780,12 +778,11 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
             }
             return Ok(serde_json::to_string_pretty(&audio)?);
         }
-        let source = answer.path.clone();
-        (Shown::from(answer), source)
+        Shown::from(answer)
     } else {
         let answer = run_file(&file, &request)?;
         let files = aoto_ipc::AssetAnswer::from(&answer);
-        let shown = Shown {
+        Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             reductions: Vec::new(),
             dropped_envelopes: answer.dropped_envelopes,
@@ -807,62 +804,10 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
             recovered: None,
             job: None,
             files,
-        };
-        (shown, Some(file.path().to_owned()))
+        }
     };
-    let view = &shown.view;
-    if let Action::Render {
-        out,
-        scene,
-        clip,
-        song,
-        tail,
-        bars,
-        click,
-        seed,
-        sample_rate,
-        format,
-    } = &cli.action
-    {
-        let launches = launches(*scene, clip)?;
-        let runtime = match (launches.is_empty(), cli.live) {
-            // 曲は、起動したものを見ない。
-            _ if *song => Runtime::default(),
-            // 起動中のアプリで、いま鳴っているもの。
-            (true, true) => view.runtime.clone(),
-            (true, false) => return Err(CliError::NothingToPlay),
-            (false, _) => Runtime::launching(&view.project, &launches)?,
-        };
-        let runtime = match seed {
-            Some(seed) => runtime.with_follow_seed(*seed),
-            None => runtime,
-        };
-        let order = aoto_app::Rendering {
-            out,
-            span: if *song {
-                Span::Song { tail: *tail }
-            } else {
-                Span::Launched { bars: *bars }
-            },
-            click: *click,
-            sample_rate: *sample_rate,
-            format: match format {
-                Encoding::F32 => WavFormat::F32,
-                Encoding::I24 => WavFormat::I24,
-                Encoding::I16 => WavFormat::I16,
-            },
-        };
-        // 起動中のアプリの音も、ファイルから読み直す: 音そのものは、アプリからは受け取らない。
-        let folder = shown.files.asset_folder.as_deref().map(Path::new);
-        let sounds = aoto_app::gather(&view.project, folder, SAMPLE_BUDGET_BYTES);
-        let from = (&view.project, source.as_deref());
-        let done = order.write(aoto_app::Disk, from, &runtime, sounds.samples())?;
-        return Ok(serde_json::to_string_pretty(&Rendered {
-            stats: done.stats,
-            // 起動したクリップの書き出しは、いつも小節の長さで切る (並べて回すため) ので、知らせない。
-            cut_off_db: done.cut_off_db.filter(|_| *song),
-            samples: sounds.states(),
-        })?);
+    if let Some(report) = &shown.files.exported {
+        return Ok(serde_json::to_string_pretty(report)?);
     }
     Ok(serde_json::to_string_pretty(&Answered::of(shown))?)
 }
@@ -895,19 +840,6 @@ impl Answered {
             driven,
         }
     }
-}
-
-/// 書き出しの結果。
-#[derive(serde::Serialize)]
-struct Rendered<'a> {
-    #[serde(flatten)]
-    stats: aoto_app::RenderStats,
-    /// 曲が音の途中で切れているとき: 終わりのピーク (dBFS)。`--tail` を足すと、余韻まで入る。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cut_off_db: Option<f64>,
-    /// サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    samples: &'a [aoto_ipc::SampleState],
 }
 
 impl PresetAction {
@@ -1107,7 +1039,46 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             moves: serde_json::from_str(moves).map_err(CliError::Moves)?,
             expected,
         },
-        Action::Show | Action::Render { .. } => Request::Show,
+        Action::Show => Request::Show,
+        Action::Render {
+            out,
+            scene,
+            clip,
+            song,
+            tail,
+            bars,
+            click,
+            seed,
+            sample_rate,
+            format,
+        } => {
+            let clips = export_clips(clip)?;
+            let what = match (song, scene, clips.is_empty()) {
+                (true, ..) => ExportWhat::Song { tail: *tail },
+                // 起動中のアプリで、いま鳴っているもの。
+                (_, None, true) if cli.live => ExportWhat::Playing { bars: *bars },
+                (_, None, true) => return Err(CliError::NothingToPlay),
+                (_, scene, _) => ExportWhat::Launched {
+                    scene: *scene,
+                    clips,
+                    bars: *bars,
+                },
+            };
+            Request::Export {
+                order: ExportOrder {
+                    out: out.clone(),
+                    what,
+                    click: *click,
+                    seed: *seed,
+                    sample_rate: *sample_rate,
+                    format: match format {
+                        Encoding::F32 => ExportFormat::F32,
+                        Encoding::I24 => ExportFormat::I24,
+                        Encoding::I16 => ExportFormat::I16,
+                    },
+                },
+            }
+        }
         Action::AssetImport {
             path,
             track,
@@ -1338,6 +1309,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             seen,
             expected,
         },
+        Request::Export { order } => Request::Export {
+            order: ExportOrder {
+                out: absolute(&order.out)?,
+                ..order
+            },
+        },
         Request::AssetCollect { folder, expected } => Request::AssetCollect {
             folder: absolute(&folder)?,
             expected,
@@ -1473,10 +1450,12 @@ fn run_live(
 
 /// 仕事 `job` がまだ進んでいれば、その進み具合の行。音のフォルダを調べる仕事と、見つけた音を読む仕事は、ほかの仕事と並んで進む。
 fn still_going(answer: &Answer, job: JobId) -> Option<String> {
-    let AssetAnswer { scan, read, .. } = &*answer.files;
-    [answer.job.as_deref(), scan.as_ref(), read.as_ref()]
-        .into_iter()
-        .flatten()
+    let AssetAnswer {
+        scan, read, export, ..
+    } = &*answer.files;
+    let beside = [scan, read, export].into_iter().flatten();
+    (answer.job.as_deref().into_iter())
+        .chain(beside)
         .find(|now| now.id == job && now.state != JobState::Done)
         .map(progress_line)
 }
@@ -2207,6 +2186,7 @@ mod tests {
             );
             let name = match &entry["request"]["command"]["type"] {
                 serde_json::Value::String(kind) => kind.replace('_', "-"),
+                _ if entry["request"]["op"] == "export" => "render".to_owned(),
                 _ => entry["request"]["op"]
                     .as_str()
                     .expect("op")
@@ -2214,11 +2194,10 @@ mod tests {
             };
             seen.insert(name);
         }
-        // render は画面に無い (書き出すだけで、アプリの状態を変えない)。
         let missing: Vec<String> = Cli::command()
             .get_subcommands()
             .map(|sub| sub.get_name().to_owned())
-            .filter(|name| name != "render" && !seen.contains(name))
+            .filter(|name| !seen.contains(name))
             .collect();
         assert!(
             missing.is_empty(),
@@ -2388,35 +2367,15 @@ mod tests {
         }
     }
 
-    /// 起動中のアプリの代わり。どの依頼にも `answer` を返し、届いた依頼を覚える。
-    struct MockApp {
-        socket: PathBuf,
-        requests: std::sync::Arc<std::sync::Mutex<Vec<Request>>>,
-        _server: aoto_ipc::Server,
-    }
-
-    impl MockApp {
-        fn answering(name: &str, answer: Answer) -> Self {
-            let socket = temp(name).with_extension("sock");
-            let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let server = aoto_ipc::serve(&socket, {
-                let requests = std::sync::Arc::clone(&requests);
-                move |request| {
-                    requests.lock().expect("lock").push(request);
-                    Response::ok(answer.clone())
-                }
-            })
-            .expect("serve");
-            Self {
-                socket,
-                requests,
-                _server: server,
-            }
-        }
-
-        fn requests(&self) -> Vec<Request> {
-            self.requests.lock().expect("lock").clone()
-        }
+    /// `project` を開いた、本物のアプリ (音声デバイスは持たない)。
+    fn app_with(name: &str, project: &Path) -> parity::LiveApp {
+        let app = parity::LiveApp::start(temp(name).with_extension("sock"));
+        let open = Request::Open {
+            path: project.to_owned(),
+            expected: Expected::NOTHING,
+        };
+        app.app.lock().expect("lock").execute(&open).expect("open");
+        app
     }
 
     /// `project` を開いたアプリの答え (何も鳴っていない)。
@@ -2732,12 +2691,9 @@ mod tests {
         assert!((-20.0..0.0).contains(&peak), "{peak}");
         let sound = std::fs::read(&wav).expect("wav");
 
-        // 起動中のアプリの、保存していない文書でも (フォルダは、答えにあるもの)。
+        // 起動中のアプリに頼んでも、同じ。
         let folder = dir.join("song.aoto.assets");
-        let mut answer = opened(&project);
-        answer.path = None;
-        answer.files.asset_folder = Some(folder.to_string_lossy().into_owned());
-        let app = MockApp::answering("render-sample", answer);
+        let app = app_with("render-sample", &project);
         let live = run_with(&cli(true, &render), &app.socket).expect("live render");
         assert_eq!(json(live), from_file);
         assert_eq!(std::fs::read(&wav).expect("wav"), sound);
@@ -2768,7 +2724,7 @@ mod tests {
         let roundabout = dir.join("sub").join("..").join("song.aoto");
         let elsewhere = dir.join("out.wav");
 
-        let app = MockApp::answering("render-over", opened(&project));
+        let app = app_with("render-over", &project);
         let render = |is_live: bool, out: &Path| {
             let out = out.to_string_lossy();
             let args = ["render", &*out, "--scene", "3", "--bars", "0.01"];
@@ -2811,11 +2767,6 @@ mod tests {
             assert_eq!(&std::fs::read(&elsewhere).expect("wav")[..4], b"RIFF");
             assert_eq!(std::fs::read(&project).expect("read"), saved);
         }
-        // アプリには、見せてもらっただけ。
-        assert!(app
-            .requests()
-            .iter()
-            .all(|request| *request == Request::Show));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2861,11 +2812,14 @@ mod tests {
 
         // 起動中のアプリで鳴っているものは、鳴っている演奏と同じになるよう、省けばアプリの種。渡せば、それ。
         // 場面を選んだ書き出しは、アプリが鳴らしているものとは別なので、アプリに頼んでも、省けば 0。
-        let mut answer = opened(&project);
-        let launched = [aoto_core::Launch::Scene(1.into())];
-        let runtime = Runtime::launching(&answer.view.project, &launched).expect("launch");
-        answer.view.runtime = runtime.with_follow_seed(7);
-        let app = MockApp::answering("render-seed", answer);
+        let app = app_with("render-seed", &project);
+        for command in [
+            Command::FollowSetSeed { seed: 7 },
+            Command::SceneLaunch { scene: 1.into() },
+        ] {
+            let mut app = app.app.lock().expect("lock");
+            app.execute(&Request::dispatch(command)).expect("launch");
+        }
         let live_render = |more: &[&str]| {
             let args = [&["render", &wav, "--bars", "4"][..], more].concat();
             run_with(&live(&args), &app.socket).expect("render");
@@ -2903,13 +2857,8 @@ mod tests {
             gesture: None,
             action: parse(args),
         };
-        let mut session = aoto_core::Session::default();
         for args in SETUP {
             run(&file(args)).expect("setup");
-            let Action::Command(command) = parse(args) else {
-                panic!("{args:?}");
-            };
-            session.dispatch(&command).expect("setup");
         }
         let saved = std::fs::read(&project).expect("project");
         let wav_arg = wav.to_string_lossy().into_owned();
@@ -2949,31 +2898,15 @@ mod tests {
         assert_eq!(of(&["--scene", "1", "--clip", "1", "1"]), scene_1);
 
         // 起動中のアプリ (シーン 1 を再生中) に対して。
-        session
-            .dispatch(&Command::SceneLaunch { scene: 1.into() })
+        run(&file(&["clip-set-launch-mode", "1", "1", "trigger"])).expect("trigger");
+        let app = app_with("render-order", &project);
+        let launch = Request::dispatch(Command::SceneLaunch { scene: 1.into() });
+        let playing = app
+            .app
+            .lock()
+            .expect("lock")
+            .execute(&launch)
             .expect("launch");
-        let app = MockApp::answering(
-            "render-order",
-            Answer {
-                playhead: aoto_ipc::Playhead::AT_START,
-                reductions: Vec::new(),
-                dropped_envelopes: Vec::new(),
-                dropped_macro_targets: Vec::new(),
-                view: session.view(),
-                path: None,
-                dirty: false,
-                document: DocumentId::named(b"mock"),
-                sequence: 0,
-                recovery: Vec::new(),
-                recovery_bytes: 0,
-                protection: aoto_ipc::Protection::Protected,
-                recovered: None,
-                audio: None,
-                job: None,
-                started: None,
-                files: Box::default(),
-            },
-        );
         let on_app = |selection: &[&str]| rendered(&live, &app.socket, selection);
         // 指さなければ、いま鳴っているもの。
         assert_eq!(on_app(&[]), scene_1);
@@ -2981,8 +2914,12 @@ mod tests {
         assert_eq!(on_app(&["--scene", "2"]), scene_2);
         assert_eq!(on_app(&["--clip", "2", "1"]), lead);
         assert_eq!(on_app(&["--scene", "1", "--clip", "1", "2"]), b_and_lead);
-        // アプリの再生は変えない (見せてもらうだけ)。
-        assert_eq!(app.requests(), vec![Request::Show; 4]);
+        // アプリの再生は変えない。
+        let now = app.app.lock().expect("lock").view();
+        assert_eq!(
+            (now.runtime, now.sequence),
+            (playing.runtime, playing.sequence)
+        );
         let _ = std::fs::remove_file(&project);
         let _ = std::fs::remove_file(&wav);
     }
@@ -3137,11 +3074,11 @@ mod tests {
         }
         let session = aoto_file::load(&project).expect("load");
         let launched = [aoto_core::Launch::Scene(1.into())];
-        let runtime = Runtime::launching(session.project(), &launched).expect("launch");
+        let runtime = aoto_core::Runtime::launching(session.project(), &launched).expect("launch");
         for (name, format) in [
-            ("f32", WavFormat::F32),
-            ("i24", WavFormat::I24),
-            ("i16", WavFormat::I16),
+            ("f32", Format::F32),
+            ("i24", Format::I24),
+            ("i16", Format::I16),
         ] {
             let mut own = std::io::Cursor::new(Vec::new());
             let mut writer = WavWriter::new(&mut own, 2, 44_100, format).expect("header");

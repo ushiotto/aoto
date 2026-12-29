@@ -36,6 +36,35 @@ use proptest::prelude::*;
 
 use super::*;
 
+/// 書き出しの行 (`aoto` のあと)。
+fn export_words(order: &ExportOrder) -> Vec<String> {
+    let mut rest = words(&["render", &order.out.to_string_lossy()]);
+    match &order.what {
+        ExportWhat::Playing { bars } => rest.push(format!("--bars={bars}")),
+        ExportWhat::Launched { scene, clips, bars } => {
+            rest.push(format!("--bars={bars}"));
+            rest.extend(scene.map(|scene| format!("--scene={scene}")));
+            for clip in clips {
+                let (track, scene) = (clip.track.to_string(), clip.scene.to_string());
+                rest.extend(["--clip".to_owned(), track, scene]);
+            }
+        }
+        ExportWhat::Song { tail } => {
+            rest.extend(["--song".to_owned(), format!("--tail={tail}")]);
+        }
+    }
+    rest.extend(order.seed.map(|seed| format!("--seed={seed}")));
+    rest.extend(order.click.then(|| "--click".to_owned()));
+    rest.push(format!("--sample-rate={}", order.sample_rate));
+    let format = match order.format {
+        ExportFormat::F32 => "f32",
+        ExportFormat::I24 => "i24",
+        ExportFormat::I16 => "i16",
+    };
+    rest.push(format!("--format={format}"));
+    rest
+}
+
 /// 番号で指した、ラックのチェーン。
 fn within(rack: usize, chain: usize) -> ChainPlace {
     ChainPlace::Within {
@@ -258,6 +287,7 @@ fn arguments(request: &Request) -> Vec<String> {
             let path = path.to_str().expect("a path");
             words(&["sound-outline", path, "--seen", &seen.0])
         }
+        Request::Export { order } => export_words(order),
         Request::SoundPlay { path, seen, over } => {
             let mut rest = words(&["sound-play", path.to_str().expect("a path")]);
             rest.extend(seen.iter().map(|seen| format!("--seen={}", seen.0)));
@@ -1219,9 +1249,9 @@ impl aoto_app::Sound for FakeAudio {
 
 /// 起動中のアプリの代わり。アプリ本体 (`apps/desktop/src-tauri` の `serve_cli`) と同じつなぎ方で、
 /// 届いた依頼を `App::execute` に渡す。ウィンドウも音声デバイスも持たない。
-struct LiveApp {
-    socket: PathBuf,
-    app: Arc<Mutex<App>>,
+pub(super) struct LiveApp {
+    pub(super) socket: PathBuf,
+    pub(super) app: Arc<Mutex<App>>,
     _server: aoto_ipc::Server,
 }
 
@@ -1241,8 +1271,17 @@ impl aoto_app::Worker for Channel {
     }
 }
 
+/// 書き出しを、進めるスレッドに渡す。
+struct Exports(std::sync::mpsc::Sender<aoto_app::Exporting>);
+
+impl aoto_app::Exporter for Exports {
+    fn start(&mut self, export: aoto_app::Exporting) -> Result<(), String> {
+        self.0.send(export).map_err(|error| error.to_string())
+    }
+}
+
 impl LiveApp {
-    fn start(socket: PathBuf) -> Self {
+    pub(super) fn start(socket: PathBuf) -> Self {
         let app = App::with_sound(Session::default(), FakeAudio::default());
         Self::serving(socket, app)
     }
@@ -1251,7 +1290,22 @@ impl LiveApp {
         // 仕事を進めるスレッド (アプリ本体と同じ形)。比べる相手 (`direct`) は、依頼の中で続けて行う:
         // 書き出すものもディスクも同じなら、仕事にしたことは、CLI からは見えない。
         let (jobs, works) = std::sync::mpsc::channel();
-        let live = Self::with_works(socket, app.with_worker(Channel(jobs)));
+        let (exports, orders) = std::sync::mpsc::channel();
+        let app = app
+            .with_worker(Channel(jobs))
+            .with_exporter(Exports(exports));
+        let live = Self::with_works(socket, app);
+        std::thread::spawn({
+            let app = Arc::downgrade(&live.app);
+            move || {
+                for order in orders {
+                    let order: aoto_app::Exporting = order;
+                    let done = order.run();
+                    let Some(app) = app.upgrade() else { return };
+                    let _ = app.lock().expect("lock").execute(done);
+                }
+            }
+        });
         std::thread::spawn({
             let app = Arc::downgrade(&live.app);
             move || {
@@ -1470,6 +1524,12 @@ impl Side {
             Request::SoundOutline { path, seen } => Request::SoundOutline {
                 path: self.dir.join(path),
                 seen: self.sound_seen(path, seen),
+            },
+            Request::Export { order } => Request::Export {
+                order: ExportOrder {
+                    out: self.dir.join(&order.out),
+                    ..order.clone()
+                },
             },
             Request::SoundPlay { path, seen, over } => Request::SoundPlay {
                 path: self.dir.join(path),
@@ -1895,6 +1955,11 @@ impl Rig {
                 let output = serde_json::to_string_pretty(&answer.audio).expect("json");
                 Ok(neutral(&self.direct_side, &output, direct_document))
             }
+            // 書き出しには、その結果だけを書き出す。
+            Response::Ok(answer) if answer.files.exported.is_some() => {
+                let output = serde_json::to_string_pretty(&answer.files.exported).expect("json");
+                Ok(neutral(&self.direct_side, &output, direct_document))
+            }
             Response::Ok(answer) => {
                 let shown = Answered::of(Shown::from(*answer));
                 let output = serde_json::to_string_pretty(&shown).expect("json");
@@ -1924,6 +1989,7 @@ impl Rig {
             FIX
         );
         let live_view = self.live.app().view();
+        let is_export = matches!(request, Request::Export { .. });
         let is_audio = matches!(
             request,
             Request::AudioStatus
@@ -1951,6 +2017,10 @@ impl Rig {
                 prop_assert!(json.get("status").is_some(), "{}", output);
                 prop_assert!(json.get("project").is_none(), "{}", output);
             }
+        } else if is_export && from_cli.is_ok() {
+            // 書き出しは、文書も通し番号も変えない。
+            prop_assert_eq!(&on_live_now, &before.0, "aoto --live {:?}", arguments);
+            prop_assert_eq!(&live_view, &before.3, "aoto --live {:?}", arguments);
         } else if let Ok(output) = &from_cli {
             // CLI が書き出す文書の名前と通し番号は、アプリのいまのもの。
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
@@ -2012,7 +2082,14 @@ impl Rig {
                 .expect_err("ファイルに対して実行できてしまいました");
             prop_assert!(error.contains("--live"), "{:?}: {}", arguments, error);
         }
-        if let Ok(output) = &from_file {
+        if is_export {
+            // どちらも、同じバイト列を書く。
+            let out = Path::new(aoto_ipc::strategies::EXPORT_OUT);
+            if from_file.is_ok() {
+                let written = self.file_side.files().remove(out);
+                prop_assert!(written == live_files.get(out).cloned(), "{:?}", arguments);
+            }
+        } else if let Ok(output) = &from_file {
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
             prop_assert_eq!(
                 &json["document"],
@@ -2033,6 +2110,13 @@ impl Rig {
                         | Request::JobStatus { .. }
                         | Request::TakeStatus { .. }
                         | Request::TakeList
+                        // ファイルでは、何も鳴っていない。
+                        | Request::Export {
+                            order: ExportOrder {
+                                what: ExportWhat::Playing { .. },
+                                ..
+                            }
+                        }
                 ) =>
             {
                 let error = from_file
@@ -2149,6 +2233,7 @@ impl Rig {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::Export { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
@@ -2202,6 +2287,7 @@ fn variant(request: &Request) -> String {
         Request::SoundScan { .. } => "sound-scan".to_owned(),
         Request::SoundSearch { .. } => "sound-search".to_owned(),
         Request::SoundOutline { .. } => "sound-outline".to_owned(),
+        Request::Export { .. } => "render".to_owned(),
         Request::PresetLoad { .. } => "preset-load".to_owned(),
         Request::PresetRename { .. } => "preset-rename".to_owned(),
         Request::PresetDelete { .. } => "preset-delete".to_owned(),
@@ -3087,6 +3173,7 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::TrackRemove { track: loops }),
         ok(Command::AssetRemove { asset: 1.into() }),
         ok(Command::ClipLaunch { track, scene: clip }),
+        (export(ExportWhat::Playing { bars: 0.02 }), true),
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
         ok(Command::TrackStopNow { track }),
@@ -3781,6 +3868,9 @@ fn table() -> Vec<(Request, bool)> {
         (sound_search("hat", Some("listed-now")), false),
         (sound_search("", Some("0")), false),
         (sound_outline("0"), false),
+        (export(ExportWhat::Song { tail: -1.0 }), false),
+        (export(launched(9)), false),
+        (export(launched(1)), true),
         (sound_outline("listed-now"), true),
         // 2 度めは、控えてあるもの。
         (sound_outline("listed-now"), true),
@@ -3850,6 +3940,27 @@ fn sound_search(words: &str, after: Option<&str>) -> Request {
         },
         limit: Some(1),
         after: after.map(|after| SoundCursor(after.to_owned())),
+    }
+}
+
+fn launched(scene: usize) -> ExportWhat {
+    ExportWhat::Launched {
+        scene: Some(scene.into()),
+        clips: Vec::new(),
+        bars: 0.02,
+    }
+}
+
+fn export(what: ExportWhat) -> Request {
+    Request::Export {
+        order: ExportOrder {
+            out: aoto_ipc::strategies::EXPORT_OUT.into(),
+            what,
+            click: false,
+            seed: None,
+            sample_rate: 8_000,
+            format: ExportFormat::I24,
+        },
     }
 }
 
@@ -4079,6 +4190,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
         | Request::SoundPlaySet { .. }
@@ -4180,11 +4292,9 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
             passed.insert(variant(&request));
         }
     }
-    // render は依頼ではない (`show` で見せてもらって、CLI が書き出す)。
     let every: BTreeSet<String> = Cli::command()
         .get_subcommands()
         .map(|sub| sub.get_name().to_owned())
-        .filter(|name| name != "render")
         // 通るのは仕事が進んでいるあいだだけ: `a_job_can_be_seen_and_cancelled_from_another_command`。
         .filter(|name| !name.starts_with("job-"))
         // 音を読み込んだアプリにだけある: `the_outline_of_a_loaded_sound_is_printed`。

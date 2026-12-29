@@ -6,9 +6,10 @@ use std::fs::File;
 use std::io::{Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
+use std::sync::Arc;
 
 use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Export, ExportError, Files, Replace};
+use aoto_file::{Dir, Disk, Export, ExportError, Files, Progress, Replace};
 use proptest::prelude::*;
 
 use super::faults::{Fault, Faulty, Folder};
@@ -243,6 +244,51 @@ fn a_file_changed_meanwhile_is_left_alone() {
     std::fs::remove_file(&path).expect("remove");
     assert!(matches!(own.finish(), Err(ExportError::Changed { .. })));
     assert_eq!(only_output(&folder), None);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// どこでやめても、書き終わったあとでやめても、前のファイルだけが残る。置いたあとは、やめられない。
+    /// 進み具合は、合計を超えず、終わりには合計になる。
+    #[test]
+    fn a_cancel_at_any_write_leaves_the_old_file(stop in 0usize..12, is_there in any::<bool>()) {
+        let folder = Folder::new("export-cancel");
+        let path = folder.dir.join("out.wav");
+        let old = is_there.then(|| OLD.to_vec());
+        if let Some(old) = &old {
+            std::fs::write(&path, old).expect("old");
+        }
+        let progress = Arc::new(Progress::default());
+        let export = Export::begin(Disk, &path, None, 80).expect("begin");
+        let mut export = export.watched_by(Arc::clone(&progress), 80);
+        for at in 0..8 {
+            prop_assert_eq!(progress.bytes(), (at * 10, Some(80)));
+            if at == stop as u64 {
+                prop_assert!(progress.cancel());
+                prop_assert!(export.write_all(&[7; 10]).is_err());
+                break;
+            }
+            export.write_all(&[7; 10]).expect("write");
+        }
+        if stop >= 8 {
+            export.seek(SeekFrom::Start(0)).expect("seek");
+            export.write_all(&[7; 10]).expect("the head again");
+            prop_assert_eq!(progress.bytes(), (80, Some(80)));
+        }
+        if stop == 8 {
+            prop_assert!(progress.cancel());
+        }
+        let done = export.finish();
+        if stop <= 8 {
+            prop_assert!(matches!(done, Err(ExportError::Cancelled)));
+            prop_assert_eq!(only_output(&folder), old);
+        } else {
+            prop_assert!(done.is_ok());
+            prop_assert!(!progress.cancel(), "置いたあとで、やめたと言った");
+            prop_assert_eq!(only_output(&folder), Some(vec![7; 80]));
+        }
+    }
 }
 
 #[test]

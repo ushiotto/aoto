@@ -20,15 +20,16 @@ use aoto_ipc::{
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId,
-    JobKind, JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState,
-    MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
-    Protection, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork,
-    Request, Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor,
-    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
-    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
-    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportWhat, Failure,
+    FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId, JobKind, JobState,
+    LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
+    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
+    PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
+    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
+    Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor, SoundDepth,
+    SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage,
+    SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -379,6 +380,18 @@ fn asset_answer(full: bool) -> AssetAnswer {
         sounds: full.then(|| Box::new(sounds())),
         scan: full.then(|| job(true)),
         read: full.then(|| job(true)),
+        export: full.then(|| job(true)),
+        exported: full.then(|| {
+            Box::new(ExportReport {
+                frames: 1,
+                seconds: 0.5,
+                peak_db: Some(0.5),
+                rms_db: None,
+                samples_over_0db: 1,
+                cut_off_db: Some(0.5),
+                samples: Vec::new(),
+            })
+        }),
         assets: states
             .into_iter()
             .filter(|_| full)
@@ -964,6 +977,19 @@ fn samples() -> Vec<String> {
             path: "a".into(),
             seen: SoundSeen(String::new()),
         },
+        export(ExportWhat::Playing { bars: 0.5 }, ExportFormat::F32),
+        export(
+            ExportWhat::Launched {
+                scene: Some(1.into()),
+                clips: vec![ExportClip {
+                    track: 1.into(),
+                    scene: 1.into(),
+                }],
+                bars: 0.5,
+            },
+            ExportFormat::I24,
+        ),
+        export(ExportWhat::Song { tail: 0.5 }, ExportFormat::I16),
         Request::SoundPlay {
             path: "a".into(),
             seen: None,
@@ -1074,7 +1100,8 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 23] = [
+const WIRE_ROOTS: [&str; 24] = [
+    "ExportReport",
     "Request",
     "ProjectView",
     "Playhead",
@@ -1142,6 +1169,19 @@ fn bindings() -> Vec<String> {
         );
     }
     lines
+}
+
+fn export(what: ExportWhat, format: ExportFormat) -> Request {
+    Request::Export {
+        order: ExportOrder {
+            out: "a".into(),
+            what,
+            click: true,
+            seed: Some(1),
+            sample_rate: 1,
+            format,
+        },
+    }
 }
 
 /// FNV-1a (64 ビット)。
