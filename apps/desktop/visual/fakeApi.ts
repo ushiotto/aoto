@@ -171,7 +171,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 function performed(request: Request): Promise<Outcome> {
   const current = stage();
   if (request.op === "show") return Promise.resolve({ ok: true, view: given(current) });
-  if (request.op === "clip_detail" || request.op === "sample_outline")
+  if (request.op === "clip_detail" || request.op === "line_detail" || request.op === "sample_outline")
     return refuse("rejected", `${request.op} は、read で送ってください。`);
   current.received.push(request);
   if (isJob(request)) {
@@ -216,6 +216,8 @@ const fake: typeof Api = {
     await window.aotoHoldRead?.();
     return kept;
   },
+  // 線を開く欄は、まだない (#50)。
+  readLine: () => Promise.reject(new Error("撮影では、曲の時間の線は開きません。")),
   read: (request) => Promise.resolve(readBy(stage(), request)),
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
@@ -240,6 +242,7 @@ export const {
   onCloseRequested,
   execute,
   readClip,
+  readLine,
   read,
   pickFileToOpen,
   pickFileToSave,

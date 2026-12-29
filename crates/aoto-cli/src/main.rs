@@ -519,6 +519,13 @@ enum Action {
         /// シーンの番号 (1 始まり) か id:<n>、または clip:<n>
         scene: ClipRef,
     },
+    /// 曲の時間に沿った線 1 つの点の全部を、`line_detail` に表示する。何も変えない
+    LineDetail {
+        /// トラックの番号 (1 始まり) か id:<n>
+        track: TrackRef,
+        /// 何を動かす線か (envelope-set と同じ書き方)
+        target: aoto_core::EnvelopeTargetRef,
+    },
     /// (--live のみ) 進んでいる仕事 (音声ファイルの取り込みなど) か、最近終わった仕事の結果を見る。何も変えない。
     /// 終わっていれば、その仕事を始めたコマンドと同じ結果と終了コードになる。その結果がどの文書の、どの状態のものかは
     /// `result_of` (ほかの項目は、いま開いている文書のもの)
@@ -1058,6 +1065,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             | Action::AssetUnused
             | Action::SampleOutline { .. }
             | Action::ClipDetail { .. }
+            | Action::LineDetail { .. }
             | Action::JobStatus { .. }
             | Action::JobCancel { .. }
             | Action::AudioStatus
@@ -1202,6 +1210,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         Action::ClipDetail { track, scene } => Request::ClipDetail {
             track: *track,
             scene: *scene,
+        },
+        Action::LineDetail { track, target } => Request::LineDetail {
+            track: *track,
+            target: *target,
         },
         Action::AssetPurge => Request::AssetPurge { expected },
         Action::AssetRestore { folder } => Request::AssetRestore {
@@ -1417,6 +1429,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
         | Request::Dispatch { .. }

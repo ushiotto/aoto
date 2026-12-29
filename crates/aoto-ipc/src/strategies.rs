@@ -42,6 +42,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -400,6 +401,8 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
         1 => (0_usize..4, 0_usize..4)
             .prop_map(|(track, scene)| Request::ClipDetail { track: track.into(), scene: scene.into() }),
+        1 => (0_usize..4, prop_oneof![Just("track_mix/pan"), Just("track_mix/volume_db"), Just("device_param/1/cutoff_hz")])
+            .prop_map(|(track, target)| Request::LineDetail { track: track.into(), target: target.parse().expect("a target") }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
 }

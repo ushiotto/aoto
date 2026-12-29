@@ -73,6 +73,7 @@ fn index(request: &Request) -> usize {
         Request::SoundPlaySet { .. } => 50,
         Request::ClipDetail { .. } => 51,
         Request::Export { .. } => 52,
+        Request::LineDetail { .. } => 53,
     }
 }
 
@@ -86,6 +87,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters

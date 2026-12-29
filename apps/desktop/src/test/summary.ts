@@ -21,6 +21,7 @@ import type {
   TrackId,
   View,
 } from "../types";
+import { lineOf } from "./linesSent";
 
 const CONTENT: unique symbol = Symbol("content");
 type Kept<Summary> = Summary & { [CONTENT]: Clip };
@@ -91,12 +92,6 @@ function placedOf(own: Placement | PlacementSummary): PlacementSummary {
   const clip = { ...rest, ...(envelopes && { lines: envelopes.map(({ target }) => target) }) };
   return { start: own.start, end: own.end, offset: own.offset, clip };
 }
-
-/** 曲の時間の線の要約: 先と、点の数。もう要約なら、そのまま。 */
-const lineOf = ({ target, points }: Envelope | LineSummary): LineSummary => ({
-  target,
-  points: typeof points === "number" ? points : points.length,
-});
 
 /** 要約にする前のトラック。クリップも、曲も、線も、もう要約でもよい。 */
 type GivenTrack = Omit<Track, "clips" | "song" | "lines"> & {

@@ -465,6 +465,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AssetImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
@@ -555,6 +556,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -615,6 +617,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -1683,9 +1686,10 @@ proptest! {
             let report = view.asset_report.clone();
             // 開いたクリップの中身も、頼んだ答えにだけ付く。
             let detail = view.clip_detail.clone();
+            let line = view.line_detail.clone();
             let exported = view.exported.clone();
             let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, exported: None, ..view
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, ..view
             };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
@@ -1725,6 +1729,7 @@ proptest! {
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
                 | Request::ClipDetail { .. }
+                | Request::LineDetail { .. }
                 | Request::AssetPurge { .. }
                 | Request::AssetRestore { .. }
                 | Request::AssetCollect { .. }
@@ -1786,6 +1791,11 @@ proptest! {
                 Request::ClipDetail { track, scene } => {
                     let (_, clip) = session.project().clip(*track, *scene).expect("a clip");
                     prop_assert_eq!(detail.as_deref(), Some(clip));
+                }
+                Request::LineDetail { track, target } => {
+                    let (own, found) = session.project().song_line(*track, *target).expect("a line");
+                    let line = line.expect("a line");
+                    prop_assert_eq!((line.track, &line.line), (own.id, found));
                 }
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {
@@ -2054,6 +2064,7 @@ proptest! {
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
                     | Request::ClipDetail { .. }
+                    | Request::LineDetail { .. }
                     | Request::AudioStatus
                     | Request::AudioDevices
                     | Request::Meters
@@ -2301,6 +2312,7 @@ impl Workspace {
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }

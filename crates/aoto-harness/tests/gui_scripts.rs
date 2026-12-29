@@ -13,10 +13,11 @@ use std::path::PathBuf;
 use aoto_core::{
     driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceId,
     DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
-    LaunchQuantize, LfoShape, MacroRef, MapControl, MapSource, MapTarget, MapTargetRef, MixParam,
-    Override, ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape,
-    ScaleRoot, ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
+    LaunchQuantize, LfoShape, LineHome, MacroRef, MapControl, MapSource, MapTarget, MapTargetRef,
+    MixParam, Override, ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate,
+    SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState, SongPosition, SourceKind, Track,
+    TrackRef, TrackSource, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK,
+    MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -1551,6 +1552,25 @@ fn driven_cases() -> String {
         "device_param/3/crush_bits",
         "3.99999994:8:hold",
     ));
+    // 曲の時間の線: クリップと同じ先、クリップに無い先、クリップの鳴らないトラック、リターン。
+    setup.push(Command::ReturnAdd {
+        name: "Delay".into(),
+    });
+    let last = session.project().tracks.len() + 1;
+    for (track, target) in [
+        (2, "track_mix/volume_db"),
+        (2, "device_param/3/crush_bits"),
+        (3, "track_mix/pan"),
+        (4, "track_mix/pan"),
+        (last, "track_mix/volume_db"),
+    ] {
+        setup.push(Command::EnvelopeSet {
+            track: track.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("target"),
+            points: vec!["2000:0:hold".parse().expect("a point")],
+        });
+    }
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1575,16 +1595,42 @@ fn driven_cases() -> String {
             .expect("target"),
         launch: 1,
     };
+    let source = |track: usize, source| TrackSource {
+        track: project.tracks[track - 1].id,
+        source,
+        next: Some(SourceKind::Session),
+        target: None,
+    };
     let phases = [SlotPhase::Playing, SlotPhase::Queued, SlotPhase::Stopping];
     let rows: Vec<String> = [true, false]
         .into_iter()
-        .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new())))
-        .chain([(true, SlotPhase::Playing, vec![by_hand])])
-        .map(|(rolling, phase, overrides)| {
+        .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new(), Vec::new())))
+        .chain([
+            (true, SlotPhase::Playing, vec![by_hand], Vec::new()),
+            // 曲から離れたトラックの、曲の線は、何も動かさない。離れるのを待っているあいだは、まだ動かす。
+            (
+                true,
+                SlotPhase::Playing,
+                Vec::new(),
+                vec![
+                    source(2, SourceKind::Session),
+                    source(3, SourceKind::Stopped),
+                    source(4, SourceKind::Song),
+                ],
+            ),
+            (
+                false,
+                SlotPhase::Playing,
+                vec![by_hand],
+                vec![source(4, SourceKind::Stopped)],
+            ),
+        ])
+        .map(|(rolling, phase, overrides, sources)| {
             let playhead = Playhead {
                 rolling,
                 slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
                 overrides,
+                sources,
                 ..Playhead::of(project, session.runtime(), None)
             };
             let driven: Vec<Value> = driven_values(
