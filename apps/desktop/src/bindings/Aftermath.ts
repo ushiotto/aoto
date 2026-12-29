@@ -2,6 +2,7 @@
 import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { DroppedMacroTarget } from "./DroppedMacroTarget";
 import type { DroppedMapping } from "./DroppedMapping";
+import type { PadCount } from "./PadCount";
 import type { StayedTargets } from "./StayedTargets";
 
 /**
@@ -23,4 +24,12 @@ dropped_mappings?: Array<DroppedMapping>,
 /**
  * ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。
  */
-stayed_targets?: Array<StayedTargets>, };
+stayed_targets?: Array<StayedTargets>, 
+/**
+ * 別の音源を選んでいて見えなかったのに、消えたドラムのパッドの数。
+ */
+dropped_pads?: Array<PadCount>, 
+/**
+ * パッドを足して音源をドラムにしたら、前に作ったパッドも戻ったトラックの、いまの数 (足した 1 枚も入れて)。
+ */
+returned_pads?: Array<PadCount>, };

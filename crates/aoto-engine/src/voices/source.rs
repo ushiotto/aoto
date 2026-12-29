@@ -92,6 +92,8 @@ impl Source {
             Instrument::Saw => Self::Saw,
             Instrument::Kick => Self::Kick,
             Instrument::Hat => Self::Hat,
+            // パッドの音は、まだ鳴らない: 音のないサンプラーと同じ。
+            Instrument::Drums => Self::Sampler(None),
             Instrument::Sampler => {
                 let asset = track.sample().and_then(|id| project.asset(id.into()).ok());
                 let sample = asset.and_then(|asset| samples.get(&asset.source));

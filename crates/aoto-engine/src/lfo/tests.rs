@@ -325,7 +325,7 @@ fn knob(own: &Aim, place: f64) -> Command {
     match target(own.to) {
         EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
             track: 1.into(),
-            device,
+            device: device.into(),
             param,
             value: ParamValue::Number(value),
         },

@@ -27,6 +27,8 @@ import type { Monitor } from "./Monitor";
 import type { NewNote } from "./NewNote";
 import type { NoteId } from "./NoteId";
 import type { NotesRef } from "./NotesRef";
+import type { PadId } from "./PadId";
+import type { ParamHome } from "./ParamHome";
 import type { ParamId } from "./ParamId";
 import type { ParamValue } from "./ParamValue";
 import type { PlacementRef } from "./PlacementRef";
@@ -50,7 +52,35 @@ chain?: ChainPlace, } | { "type": "device_remove", track: Host<Ref<TrackId>>, de
  * 置く先のラックのチェーン (RACK.CHAIN。`1.2`、`id:30.id:31`) か、ラックの外へ出す `none`。position は、その先の範囲の中。省くと、
  * いまいるチェーンのまま (その外の位置は断る)
  */
-chain?: ChainPlace, } | { "type": "device_set_bypass", track: Host<Ref<TrackId>>, device: Ref<DeviceId>, bypassed: boolean, } | { "type": "device_set_param", track: Host<Ref<TrackId>>, device: Ref<DeviceId>, param: ParamId, value: ParamValue, } | { "type": "device_set_key", track: Host<Ref<TrackId>>, device: Ref<DeviceId>, source: Ref<TrackId> | null, } | { "type": "track_set_mix", track: Ref<TrackId>, param: MixParam, value: number, } | { "type": "track_set_mute", track: Ref<TrackId>, muted: boolean, } | { "type": "track_set_solo", track: Ref<TrackId>, soloed: boolean, } | { "type": "track_set_arm", track: Ref<TrackId>, armed: boolean, } | { "type": "track_set_monitor", track: Ref<TrackId>, monitor: Monitor, } | { "type": "master_set_volume", volume_db: number, } | { "type": "track_stop", track: Ref<TrackId>, } | { "type": "track_stop_now", track: Ref<TrackId>, } | { "type": "track_set_sample", track: Ref<TrackId>, asset: Ref<AssetId>, } | { "type": "track_clear_sample", track: Ref<TrackId>, } | { "type": "scene_add", name: string, } | { "type": "scene_launch", scene: Ref<SceneId>, } | { "type": "clip_set", track: Ref<TrackId>, scene: Ref<SceneId>, name: string, } | { "type": "clip_set_audio", track: Ref<TrackId>, scene: Ref<SceneId>, asset: Ref<AssetId>, name: string | null, } | { "type": "clip_set_region", track: Ref<TrackId>, scene: ClipRef, start: number, end: number, } | { "type": "clip_set_start", track: Ref<TrackId>, scene: ClipRef, frame: number, } | { "type": "clip_set_loop", track: Ref<TrackId>, scene: ClipRef, start: number, end: number, } | { "type": "clip_set_loop_enabled", track: Ref<TrackId>, scene: ClipRef, enabled: boolean, } | { "type": "clip_set_sound", track: Ref<TrackId>, scene: ClipRef, param: ClipParam, value: number, } | { "type": "clip_set_warp", track: Ref<TrackId>, scene: ClipRef, enabled: boolean, } | { "type": "clip_set_warp_tempo", track: Ref<TrackId>, scene: ClipRef, bpm: number, } | { "type": "clip_set_warp_bars", track: Ref<TrackId>, scene: ClipRef, bars: number, } | { "type": "clip_scale_warp", track: Ref<TrackId>, scene: ClipRef, by: WarpScale, } | { "type": "warp_marker_add", track: Ref<TrackId>, scene: ClipRef, frame: number, beat: number | null, } | { "type": "warp_marker_move", track: Ref<TrackId>, scene: ClipRef, marker: number, frame: number, beat: number, } | { "type": "warp_marker_remove", track: Ref<TrackId>, scene: ClipRef, marker: number, } | { "type": "clip_clear", track: Ref<TrackId>, scene: ClipRef, } | { "type": "clip_move", track: Ref<TrackId>, scene: ClipRef, to_track: Ref<TrackId>, to_scene: Ref<SceneId>, } | { "type": "clip_copy", track: Ref<TrackId>, scene: ClipRef, to_track: Ref<TrackId>, to_scene: Ref<SceneId>, } | { "type": "clip_duplicate", track: Ref<TrackId>, scene: ClipRef, } | { "type": "clip_set_length", track: Ref<TrackId>, scene: ClipRef, beats: number, } | { "type": "envelope_set", track: Host<Ref<TrackId>>, scene: LineHome<ClipRef>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, 
+chain?: ChainPlace, } | { "type": "device_set_bypass", track: Host<Ref<TrackId>>, device: Ref<DeviceId>, bypassed: boolean, } | { "type": "device_set_param", track: Host<Ref<TrackId>>, device: ParamHome, param: ParamId, value: ParamValue, } | { "type": "device_set_key", track: Host<Ref<TrackId>>, device: Ref<DeviceId>, source: Ref<TrackId> | null, } | { "type": "track_set_mix", track: Ref<TrackId>, param: MixParam, value: number, } | { "type": "track_set_mute", track: Ref<TrackId>, muted: boolean, } | { "type": "track_set_solo", track: Ref<TrackId>, soloed: boolean, } | { "type": "track_set_arm", track: Ref<TrackId>, armed: boolean, } | { "type": "track_set_monitor", track: Ref<TrackId>, monitor: Monitor, } | { "type": "master_set_volume", volume_db: number, } | { "type": "track_stop", track: Ref<TrackId>, } | { "type": "track_stop_now", track: Ref<TrackId>, } | { "type": "track_set_sample", track: Ref<TrackId>, asset: Ref<AssetId>, } | { "type": "track_clear_sample", track: Ref<TrackId>, } | { "type": "pad_add", track: Ref<TrackId>, 
+/**
+ * 鳴らすノート番号 (0 から 127)
+ */
+note: number, asset?: Ref<AssetId>, 
+/**
+ * 鳴る強さの下の端 (1 から 127)。省くと 1
+ */
+low?: number, 
+/**
+ * 鳴る強さの上の端 (1 から 127)。省くと 127。同じノートに、強さの重ならないパッドを、いくつでも並べられる
+ */
+high?: number, 
+/**
+ * 名前。省くと、音の名前 (音もなければ空)
+ */
+name?: string, } | { "type": "pad_remove", track: Ref<TrackId>, pad: Ref<PadId>, } | { "type": "pads_clear", track: Ref<TrackId>, } | { "type": "pad_rename", track: Ref<TrackId>, pad: Ref<PadId>, name: string, } | { "type": "pad_set_keys", track: Ref<TrackId>, pad: Ref<PadId>, 
+/**
+ * 鳴らすノート番号 (0 から 127)
+ */
+note: number, 
+/**
+ * 鳴る強さの下の端 (1 から 127)。省くと、いまのまま
+ */
+low?: number, 
+/**
+ * 鳴る強さの上の端 (1 から 127)。省くと、いまのまま
+ */
+high?: number, } | { "type": "pad_set_sample", track: Ref<TrackId>, pad: Ref<PadId>, asset: Ref<AssetId> | null, } | { "type": "scene_add", name: string, } | { "type": "scene_launch", scene: Ref<SceneId>, } | { "type": "clip_set", track: Ref<TrackId>, scene: Ref<SceneId>, name: string, } | { "type": "clip_set_audio", track: Ref<TrackId>, scene: Ref<SceneId>, asset: Ref<AssetId>, name: string | null, } | { "type": "clip_set_region", track: Ref<TrackId>, scene: ClipRef, start: number, end: number, } | { "type": "clip_set_start", track: Ref<TrackId>, scene: ClipRef, frame: number, } | { "type": "clip_set_loop", track: Ref<TrackId>, scene: ClipRef, start: number, end: number, } | { "type": "clip_set_loop_enabled", track: Ref<TrackId>, scene: ClipRef, enabled: boolean, } | { "type": "clip_set_sound", track: Ref<TrackId>, scene: ClipRef, param: ClipParam, value: number, } | { "type": "clip_set_warp", track: Ref<TrackId>, scene: ClipRef, enabled: boolean, } | { "type": "clip_set_warp_tempo", track: Ref<TrackId>, scene: ClipRef, bpm: number, } | { "type": "clip_set_warp_bars", track: Ref<TrackId>, scene: ClipRef, bars: number, } | { "type": "clip_scale_warp", track: Ref<TrackId>, scene: ClipRef, by: WarpScale, } | { "type": "warp_marker_add", track: Ref<TrackId>, scene: ClipRef, frame: number, beat: number | null, } | { "type": "warp_marker_move", track: Ref<TrackId>, scene: ClipRef, marker: number, frame: number, beat: number, } | { "type": "warp_marker_remove", track: Ref<TrackId>, scene: ClipRef, marker: number, } | { "type": "clip_clear", track: Ref<TrackId>, scene: ClipRef, } | { "type": "clip_move", track: Ref<TrackId>, scene: ClipRef, to_track: Ref<TrackId>, to_scene: Ref<SceneId>, } | { "type": "clip_copy", track: Ref<TrackId>, scene: ClipRef, to_track: Ref<TrackId>, to_scene: Ref<SceneId>, } | { "type": "clip_duplicate", track: Ref<TrackId>, scene: ClipRef, } | { "type": "clip_set_length", track: Ref<TrackId>, scene: ClipRef, beats: number, } | { "type": "envelope_set", track: Host<Ref<TrackId>>, scene: LineHome<ClipRef>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, 
 /**
  * 点 (拍の順)。1 つは要る
  */

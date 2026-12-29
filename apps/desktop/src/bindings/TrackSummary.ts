@@ -3,6 +3,7 @@ import type { ClipSummary } from "./ClipSummary";
 import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
 import type { LineSummary } from "./LineSummary";
+import type { Pad } from "./Pad";
 import type { Rack } from "./Rack";
 import type { SongSummary } from "./SongSummary";
 import type { Strip } from "./Strip";
@@ -13,7 +14,7 @@ import type { TrackSend } from "./TrackSend";
 /**
  * [`Track`] の、クリップを要約にしたもの。
  */
-export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, strip: Strip, clips: Array<ClipSummary | null>, lfos?: Array<Lfo>, 
+export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, pads?: Array<Pad>, strip: Strip, clips: Array<ClipSummary | null>, lfos?: Array<Lfo>, 
 /**
  * 曲に配置があるときだけ。
  */
