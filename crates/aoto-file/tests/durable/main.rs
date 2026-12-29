@@ -11,6 +11,7 @@ mod export;
 mod faults;
 mod journal;
 mod library;
+mod made;
 mod save;
 mod sounds;
 mod sounds_outlines;

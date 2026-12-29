@@ -1348,3 +1348,24 @@ fn history_stays_under_the_byte_budget_by_dropping_the_oldest_entries() {
     assert_eq!(differ(&bytes(&s), &newest), None);
     s.validate_history().expect("捨てたあとの履歴も検査を通る");
 }
+
+/// 履歴のない写しに当てた編集は、もとに当てたものと、ID まで同じプロジェクトになる。履歴だけがない。
+#[test]
+fn a_copy_without_the_history_takes_the_same_edits() {
+    let mut own = Session::demo();
+    let add = |name: &str| Command::TrackAdd {
+        name: name.to_owned(),
+    };
+    for command in [add("A"), add("B"), Command::Undo] {
+        own.dispatch(&command).expect("an edit");
+    }
+    let mut copy = own.without_history();
+    assert_eq!((copy.undo_depth(), copy.redo_depth()), (0, 0));
+    assert_eq!(copy.position(), own.position());
+    for session in [&mut own, &mut copy] {
+        session.dispatch(&add("C")).expect("an edit");
+    }
+    assert_eq!(copy.project(), own.project());
+    assert_eq!(copy.position(), own.position());
+    assert_eq!((copy.undo_depth(), own.undo_depth()), (1, 2));
+}

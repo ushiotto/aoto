@@ -119,6 +119,8 @@
 //! ```
 
 mod answering;
+mod bounce_lines;
+mod bounces;
 mod document;
 mod exports;
 mod imports;
@@ -162,19 +164,21 @@ use aoto_file::{
 pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, ExportReport, Failure, FileIdentity, Heard,
-    ImportTarget, Imported, Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind,
-    MidiInputs, OutlinePart, Playhead, PlayheadChange, PresetDone, PresetReport, PreviewChange,
-    Protection, ProtectionChange, QuarantinedAssets, RecordingChange, Reduction, Refusal, Request,
-    RequestClass, Response, ResultOf, SampleOutline, SlotRef, SoundReport, SoundSeen, TakeList,
-    View,
+    AudioRefusal, AudioReport, BounceOrder, BounceReport, DocumentId, ExportReport, Failure,
+    FileIdentity, Heard, ImportTarget, Imported, Job, JobId, JobKind, JobState, KeptReason,
+    LeftAsset, LeftBehind, MidiInputs, OutlinePart, Playhead, PlayheadChange, PresetDone,
+    PresetReport, PreviewChange, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
+    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
+    SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
+use bounces::Bouncing;
 
 /// 書き出す WAV の形式。
 pub use aoto_audiofile::Format as WavFormat;
 /// 書き出した音の要約。
 pub use aoto_engine::Stats as RenderStats;
+pub use bounces::BounceError;
 pub use document::{file_document, Document, ProjectFile};
 pub use exports::{
     Exported, Exporter, Exporting, RenderError, Rendered, Rendering, Span, EXPORT_RATES,
@@ -344,6 +348,9 @@ pub enum Error {
          Until it answers, no sound can be searched (restarting the app helps too). Everything else goes on"
     )]
     IndexNotAnswering,
+    /// トラックの音を、新しいトラックにできなかった。
+    #[error(transparent)]
+    Bounce(#[from] BounceError),
     /// 音を書き出せなかった。
     #[error(transparent)]
     Render(#[from] RenderError),
@@ -663,6 +670,8 @@ struct AssetWork {
     sounds: Option<Box<SoundReport>>,
     /// 書き出しの結果。
     exported: Option<Box<ExportReport>>,
+    /// バウンスの結果。
+    bounced: Option<Box<BounceReport>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
@@ -1169,6 +1178,7 @@ impl App {
             read: self.read(),
             export: self.export(),
             exported: None,
+            bounced: None,
             started: None,
             result_of: None,
             recording: self.recordings.shown(),
@@ -1401,6 +1411,22 @@ impl App {
             Commit::Import { landing },
             Plan::Import { folder, path, seen },
         )
+    }
+
+    /// トラックの音を書き出して、新しいオーディオトラックにする仕事を始める。足せないと分かっているときは、鳴らさない。
+    fn bounce(&mut self, request: &Request, order: &BounceOrder) -> Result<Begun, Error> {
+        let rate = order.sample_rate.or_else(|| {
+            let report = self.sound.audio(AudioAsk::Status, &self.document).ok()?;
+            Some(report.status.stream?.sample_rate)
+        });
+        let session = self.document.session();
+        let bouncing = Bouncing::of(session, order, rate.unwrap_or(bounces::DEFAULT_RATE))?;
+        let performance = bouncing.perform(session.project(), |own| self.sounds_of(own))?;
+        let plan = Plan::Bounce {
+            folder: self.asset_folder()?,
+            performance: Box::new(performance),
+        };
+        self.begin(request, Commit::Bounce(Box::new(bouncing)), plan)
     }
 
     /// なくなった・書き換えられた音声ファイルを戻す仕事を始める (`replace` なら、違う中身に替える)。
@@ -1790,6 +1816,16 @@ impl App {
                 self.edit_together(commands)?;
                 work.imported = landing.landed(self.document.session().project());
             }
+            (Commit::Bounce(bouncing), Prepared::Bounce(source, ready, heard)) => {
+                // 断るなら、ファイルを置く前に。
+                let session = self.document.session();
+                bouncing.rehearse(session, &source, &heard.rests)?;
+                let commands = bouncing.commands(session.project(), &source, &heard.rests);
+                ready.commit(&self.asset_folder()?)?;
+                self.edit_together(commands)?;
+                let report = bouncing.report(self.document.session().project(), &heard);
+                work.bounced = report.map(Box::new);
+            }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
                 let now = self.document.session().project().asset(asset.into())?;
@@ -2174,6 +2210,7 @@ impl App {
                 (document.session().revision() != *replacing).then_some(Stopped::Edited)
             }
             Commit::Import { landing } => landing.overtaken(project),
+            Commit::Bounce(bouncing) => bouncing.overtaken(project),
             Commit::Take {
                 slot: (track, scene),
                 ..
@@ -2487,6 +2524,7 @@ impl App {
             read: view.read,
             export: view.export,
             exported: view.exported,
+            bounced: view.bounced,
             ..self.view()
         }
     }
@@ -2623,6 +2661,10 @@ impl App {
             } => {
                 self.may_begin(*expected)?;
                 begun = self.import(request, path, *into, seen.as_ref())?;
+            }
+            Request::Bounce { order, expected } => {
+                self.may_begin(*expected)?;
+                begun = self.bounce(request, order)?;
             }
             Request::AssetLocate {
                 asset,
@@ -2990,6 +3032,7 @@ impl App {
             presets: work.presets.clone(),
             sounds: work.sounds.clone(),
             exported: work.exported.clone(),
+            bounced: work.bounced.clone(),
             ..self.view()
         }
     }
@@ -3203,6 +3246,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::Batch { .. }
         | Request::Touch { .. }
         | Request::AssetImport { .. }
+        | Request::Bounce { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }
         | Request::PresetLoad { .. }
@@ -3219,6 +3263,7 @@ fn may_mend_samples(request: &Request) -> bool {
         request,
         Request::AssetVerify
             | Request::AssetImport { .. }
+            | Request::Bounce { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::AssetRestore { .. }

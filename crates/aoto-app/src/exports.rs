@@ -24,7 +24,7 @@ use aoto_pcm::Samples;
 use crate::jobs::{Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::level::{self, Measured, Take, NORMALIZE_PEAKS};
-use crate::samples::{gather, SAMPLE_BUDGET_BYTES};
+use crate::samples::{gather, Gathered, SAMPLE_BUDGET_BYTES};
 use crate::stems;
 use crate::{App, AssetWork, Begun, Error};
 
@@ -360,7 +360,7 @@ pub trait Exporter: Send {
 }
 
 /// 鳴らす音の出どころ。
-enum Sounds {
+pub(crate) enum Sounds {
     /// アプリがもう読んであるもの。
     Lent(Samples, Vec<SampleState>),
     /// 読んでいないものがある (か、読まないアプリ)。このフォルダから、読み直す。
@@ -411,6 +411,19 @@ const fn span(what: &ExportWhat) -> Span {
     }
 }
 
+impl Sounds {
+    /// `project` の音をそろえる。返す [`Gathered`] は、鳴らし終わるまで持つもの。
+    pub(crate) fn ready(self, project: &Project) -> (Samples, Vec<SampleState>, Option<Gathered>) {
+        match self {
+            Self::Lent(samples, states) => (samples, states, None),
+            Self::Folder(folder) => {
+                let own = gather(project, folder.as_deref(), SAMPLE_BUDGET_BYTES);
+                (own.samples().clone(), own.states().to_vec(), Some(own))
+            }
+        }
+    }
+}
+
 impl Exporting {
     /// どの仕事か。
     #[must_use]
@@ -430,13 +443,7 @@ impl Exporting {
     }
 
     fn write(self) -> Result<ExportReport, Error> {
-        let (samples, states, _gathered) = match self.sounds {
-            Sounds::Lent(samples, states) => (samples, states, None),
-            Sounds::Folder(folder) => {
-                let own = gather(&self.project, folder.as_deref(), SAMPLE_BUDGET_BYTES);
-                (own.samples().clone(), own.states().to_vec(), Some(own))
-            }
-        };
+        let (samples, states, _gathered) = self.sounds.ready(&self.project);
         let rendering = Rendering {
             out: &self.order.out,
             span: span(&self.order.what),
@@ -532,6 +539,17 @@ impl App {
         })
     }
 
+    /// `project` (いまの文書のものか、その写し) を鳴らす音の出どころ。
+    pub(crate) fn sounds_of(&self, project: &Project) -> Sounds {
+        let states = self.library.states(project, self.document.samples());
+        let is_ready = |own: &SampleState| own.state == SampleStatus::Ready;
+        if !states.is_empty() && states.iter().all(is_ready) {
+            return Sounds::Lent(self.document.samples().clone(), states);
+        }
+        let folder = self.asset_folder().ok();
+        Sounds::Folder(folder.map(|folder| folder.path().clone()))
+    }
+
     /// 書き出しを始める。長さと形は、始める前に確かめる。
     pub(crate) fn start_export(
         &mut self,
@@ -555,14 +573,7 @@ impl App {
         };
         rendering.size(project)?;
         aoto_file::save::check_destination(&order.out, self.recovery_area.as_deref())?;
-        let states = self.library.states(project, self.document.samples());
-        let is_ready = |own: &SampleState| own.state == SampleStatus::Ready;
-        let sounds = if !states.is_empty() && states.iter().all(is_ready) {
-            Sounds::Lent(self.document.samples().clone(), states)
-        } else {
-            let folder = self.asset_folder().ok();
-            Sounds::Folder(folder.map(|folder| folder.path().clone()))
-        };
+        let sounds = self.sounds_of(project);
         let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
         let export = Exporting {

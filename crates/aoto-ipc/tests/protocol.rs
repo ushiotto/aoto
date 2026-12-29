@@ -20,18 +20,18 @@ use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
-    BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, Failure,
-    FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId, JobKind, JobState,
-    LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
-    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
-    PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
-    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
-    Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor, SoundDepth,
-    SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage,
-    SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport,
-    StemSilence, StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
-    UnreadableTake, PROTOCOL_VERSION,
+    BounceOrder, BounceReport, BounceWhat, BufferChoice, BufferRange, ChannelPair, DeviceChoice,
+    DocumentId, EditCount, Envelope, Expected, ExportClip, ExportFormat, ExportOrder, ExportReport,
+    ExportTail, ExportWhat, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello,
+    ImportTarget, Job, JobId, JobKind, JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs,
+    MidiPort, MidiPortState, MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit,
+    PresetReport, PresetSeen, PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings,
+    PreviewSound, PreviewState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording,
+    Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef,
+    SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex,
+    SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen,
+    SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -383,6 +383,21 @@ fn asset_answer(full: bool) -> AssetAnswer {
         scan: full.then(|| job(true)),
         read: full.then(|| job(true)),
         export: full.then(|| job(true)),
+        bounced: full.then(|| {
+            let demo = aoto_core::Session::demo();
+            let (track, scene) = (demo.project().tracks[0].id, demo.project().scenes[0].id);
+            Box::new(BounceReport {
+                asset,
+                track,
+                scene: Some(scene),
+                sample_rate: 1,
+                frames: 1,
+                peak_db: Some(0.5),
+                samples_over_0db: 1,
+                cut_off_db: Some(0.5),
+                follow_left: true,
+            })
+        }),
         exported: full.then(|| {
             Box::new(ExportReport {
                 frames: 1,
@@ -1040,6 +1055,15 @@ fn samples() -> Vec<String> {
         tailed(ExportTail::Seconds { seconds: 0.5 }),
         tailed(ExportTail::Silent { limit: 0.5 }),
         split(export(ExportWhat::SONG, ExportFormat::I16)),
+        bounce(BounceWhat::Song, None),
+        bounce(
+            BounceWhat::Clip {
+                scene: 0.into(),
+                turns: 1,
+                settled: true,
+            },
+            Some(1),
+        ),
         Request::SoundPlay {
             path: "a".into(),
             seen: None,
@@ -1150,7 +1174,8 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 24] = [
+const WIRE_ROOTS: [&str; 25] = [
+    "BounceReport",
     "ExportReport",
     "Request",
     "ProjectView",
@@ -1245,6 +1270,18 @@ fn split(mut request: Request) -> Request {
         order.dither = true;
     }
     request
+}
+
+const fn bounce(what: BounceWhat, sample_rate: Option<u32>) -> Request {
+    Request::Bounce {
+        order: BounceOrder {
+            track: aoto_core::Ref::Position(0),
+            what,
+            replace: true,
+            sample_rate,
+        },
+        expected: Expected::NOTHING,
+    }
 }
 
 fn tailed(tail: ExportTail) -> Request {

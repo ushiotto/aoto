@@ -57,6 +57,7 @@ use aoto_file::{
 };
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request, SoundReport};
 
+use crate::bounces::{Bouncing, Heard, Performance};
 use crate::imports::Landing;
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, sounds, AssetWork, Error};
@@ -156,6 +157,11 @@ pub(crate) enum Plan {
     },
     /// 置いてあるテイクの記録を、すべて読む。
     ListTakes { takes: Takes },
+    /// トラックの音を鳴らして書く。
+    Bounce {
+        folder: AssetFolder,
+        performance: Box<Performance>,
+    },
 }
 
 /// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
@@ -195,6 +201,7 @@ pub(crate) enum Prepared {
     Library(Box<PresetReport>),
     Sounds(Box<SoundReport>),
     Preset(Box<PresetReady>),
+    Bounce(AssetSource, Ready<Disk>, Heard),
 }
 
 /// 取り込む準備のできたテイク。
@@ -335,6 +342,13 @@ impl Plan {
             Self::Preset { home, name, folder } => {
                 Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
             }
+            Self::Bounce {
+                folder,
+                performance,
+            } => {
+                let (source, ready, heard) = performance.write(task, &folder)?;
+                Prepared::Bounce(source, ready, heard)
+            }
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
@@ -350,6 +364,7 @@ impl Plan {
 
 /// 確定ですること。頼まれたときに決まり、`App` が持つ (準備するスレッドには渡らない)。
 pub(crate) enum Commit {
+    Bounce(Box<Bouncing>),
     Import {
         landing: Landing,
     },
@@ -392,6 +407,7 @@ pub(crate) enum Commit {
 impl Commit {
     fn kind(&self) -> JobKind {
         match self {
+            Self::Bounce(_) => JobKind::Bounce,
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
@@ -431,6 +447,10 @@ pub enum Stopped {
         "another sound or instrument was chosen for its track meanwhile, so nothing was added"
     )]
     SamplerChanged,
+    #[error(
+        "the track was edited meanwhile, and replacing it would have thrown that edit away, so nothing was changed"
+    )]
+    SourceEdited,
     #[error("the scene it was for was removed, so nothing was added")]
     SceneLost,
     #[error("there is no room for another track any more, so nothing was added")]

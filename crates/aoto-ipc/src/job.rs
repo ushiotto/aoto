@@ -102,6 +102,8 @@ pub enum JobKind {
     Outline,
     /// 音を書き出す。ほかのどの仕事とも並んで進む ([`View::export`])。
     Export,
+    /// トラックの音を書き出して、新しいオーディオトラックにする。
+    Bounce,
 }
 
 impl JobKind {
@@ -126,6 +128,7 @@ impl JobKind {
             Self::Scan => "scan",
             Self::Outline => "outline",
             Self::Export => "export",
+            Self::Bounce => "bounce",
         }
     }
 }

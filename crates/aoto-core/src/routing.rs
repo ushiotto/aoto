@@ -712,6 +712,11 @@ impl Project {
     }
 }
 
+/// `track` と、`track` に音が着くもの (中身・送り元・鍵。そのまた先も)。
+pub(crate) fn feeding(project: &Project, track: TrackId) -> Vec<TrackId> {
+    Graph::of(project).around(track, false)
+}
+
 /// `track` の音が次に入るもの (マスターを除く)。
 fn targets(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
     track

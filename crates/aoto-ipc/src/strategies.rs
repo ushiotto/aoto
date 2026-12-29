@@ -10,10 +10,10 @@ use aoto_core::{EnvelopeTargetRef, MixParam, ParamId, ParamValue, Revision, Song
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, ExportClip,
-    ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove, ImportTarget,
-    InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request, SlotRef,
-    SoundQuery,
+    AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
+    Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
+    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
+    SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -70,6 +70,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Recover { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
         | Request::AssetImport { expected, .. }
+        | Request::Bounce { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::AssetRestore { expected, .. }
@@ -402,6 +403,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
                 expected,
             },
         ),
+        1 => bounce(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -665,6 +667,32 @@ pub fn export() -> impl Strategy<Value = Request> {
                 }
             },
         )
+}
+
+/// トラックの音を新しいトラックにする依頼。曲か、スロットのクリップ。いちばん低いレートで、短く済ませる。
+fn bounce() -> impl Strategy<Value = Request> {
+    let what = prop_oneof![
+        Just(BounceWhat::Song),
+        (0_usize..3, 0_u16..3, any::<bool>()).prop_map(|(scene, turns, settled)| {
+            BounceWhat::Clip {
+                scene: scene.into(),
+                turns,
+                settled,
+            }
+        }),
+    ];
+    let rate = prop::sample::select(vec![Some(8_000), Some(1), None]);
+    (0_usize..4, what, any::<bool>(), rate, expected()).prop_map(
+        |(track, what, replace, sample_rate, expected)| Request::Bounce {
+            order: BounceOrder {
+                track: track.into(),
+                what,
+                replace,
+                sample_rate,
+            },
+            expected,
+        },
+    )
 }
 
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す

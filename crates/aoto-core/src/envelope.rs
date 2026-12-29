@@ -228,6 +228,20 @@ impl<D: fmt::Display, T: fmt::Display> fmt::Display for EnvelopeTarget<D, T> {
     }
 }
 
+/// 同じ先を、ID で指す。
+impl From<Automated> for EnvelopeTargetRef {
+    fn from(target: Automated) -> Self {
+        match target {
+            EnvelopeTarget::DeviceParam { device, param } => Self::DeviceParam {
+                device: device.into(),
+                param,
+            },
+            EnvelopeTarget::TrackMix { param } => Self::TrackMix { param },
+            EnvelopeTarget::SendLevel { to } => Self::SendLevel { to: to.into() },
+        }
+    }
+}
+
 impl FromStr for EnvelopeTargetRef {
     type Err = InvalidSelector;
 
