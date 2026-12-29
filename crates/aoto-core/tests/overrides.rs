@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     driven_values, ActiveReport, Automated, ClipOrigin, Command, DeviceKind, EnvelopeTargetRef,
-    Host, HostRef, LaneReport, LaunchReport, MacroRef, MixParam, ParamId, ParamValue, Ref,
-    ResumeScope, Session,
+    Host, HostRef, LaneReport, LaunchAction, LaunchReport, LineHome, MacroRef, MixParam, ParamId,
+    ParamValue, Ref, ResumeScope, Session, SongPosition,
 };
 use proptest::prelude::*;
 
@@ -112,15 +112,22 @@ fn resume(of: Option<(usize, Option<&str>)>) -> Command {
 
 /// エンジンが、いまある依頼をすべて当てた報告。
 fn caught_up(s: &Session) -> LaunchReport {
-    let lanes = s.runtime().playing().into_iter().map(|own| LaneReport {
-        track: own.track,
-        active: Some(ActiveReport {
-            launch: own.launch,
-            origin: ClipOrigin::SONG_START,
-            moved: None,
-        }),
-        song: None,
-        queued: None,
+    // 1 度も頼まれていないトラックは、報告に出ない: 曲を鳴らしている。
+    let tracks = s.project().tracks.iter();
+    let lanes = tracks.filter_map(|track| {
+        let last = s.runtime().requests_of(track.id).last()?;
+        let mut playing = s.runtime().playing().into_iter();
+        let active = playing.find(|own| own.track == track.id);
+        Some(LaneReport {
+            track: track.id,
+            active: active.map(|own| ActiveReport {
+                launch: own.launch,
+                origin: ClipOrigin::SONG_START,
+                moved: None,
+            }),
+            song: (last.action == LaunchAction::Return).then_some(last.launch),
+            queued: None,
+        })
     });
     LaunchReport {
         applied: s.runtime().launches(),
@@ -403,7 +410,7 @@ fn an_overridden_value_is_not_driven_and_the_file_does_not_know() {
     run(&mut s, &turn(1, PAN, 0.1));
     let track = &s.project().tracks[0];
     let sounding = (track.id, track.clips[0].as_ref().expect("clip").id);
-    let driven = driven_values(s.project(), [sounding], s.runtime().overrides());
+    let driven = driven_values(s.project(), [sounding], |_| false, s.runtime().overrides());
     let targets: Vec<Automated> = driven.iter().map(|own| own.target).collect();
     assert_eq!(targets.len(), TARGETS.len() - 1);
     assert!(!targets.contains(&Automated::TrackMix {
@@ -457,8 +464,114 @@ fn an_override_waits_for_an_engine_that_has_not_caught_up() {
     assert_eq!(shown(&s), both);
 }
 
+/// 曲の時間の線。
+fn along(track: usize, to: &str) -> Command {
+    let mut command = draw(track, 1, to);
+    if let Command::EnvelopeSet { scene, .. } = &mut command {
+        *scene = LineHome::Song;
+    }
+    command
+}
+
+fn back(track: Option<usize>) -> Command {
+    Command::ArrangeReturn {
+        track: track.map(Into::into),
+        now: true,
+    }
+}
+
+/// 線は、止まっていても、配置のすき間でも動かしている。だから、いつ触っても手のもので、起動が挟まるか、戻すまで続く。
+#[test]
+fn a_line_along_the_song_is_taken_over_even_while_stopped() {
+    let mut s = session();
+    for command in [along(1, PAN), draw(1, 1, VOLUME), turn(1, PAN, 0.1)] {
+        run(&mut s, &command);
+    }
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+    // 線のない値は、手のものにならない。
+    run(&mut s, &turn(1, VOLUME, -3.0));
+    run(&mut s, &Command::TransportStart);
+    settle(&mut s);
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+    // 起動したクリップを鳴らしているあいだ、曲の線は何も動かさない。
+    run(&mut s, &launch(1, 1));
+    settle(&mut s);
+    run(&mut s, &turn(1, PAN, 0.2));
+    assert_eq!(shown(&s), []);
+    run(&mut s, &back(Some(1)));
+    settle(&mut s);
+    run(&mut s, &turn(1, PAN, 0.3));
+    assert_eq!(shown(&s), [(1, id(&s, 1, PAN))]);
+    run(&mut s, &back(Some(1)));
+    settle(&mut s);
+    assert_eq!(shown(&s), []);
+}
+
+/// リターンは、曲から離れない: 手は、線に戻すか、すべてを曲に戻すまで。ほかのトラックだけを戻しても、続く。
+#[test]
+fn a_return_keeps_the_hand_until_everything_goes_back_to_the_song() {
+    let ends = [
+        resume(None),
+        resume(Some((3, None))),
+        resume(Some((3, Some(PAN)))),
+        back(None),
+    ];
+    for end in ends {
+        let mut s = session();
+        for command in [along(3, PAN), turn(3, PAN, 0.1), back(Some(1))] {
+            run(&mut s, &command);
+            settle(&mut s);
+        }
+        assert_eq!(shown(&s), [(3, id(&s, 3, PAN))], "{end:?}");
+        run(&mut s, &end);
+        assert_eq!(shown(&s), [], "{end:?}");
+        assert_eq!(s.runtime().hands().count(), 0, "{end:?}");
+    }
+}
+
+/// 動いている値は、クリップの線、曲の線の順。曲の線には、クリップがない。手で触れば、どちらでもなくなる。
+#[test]
+fn lines_along_the_song_drive_where_no_clip_does() {
+    let mut s = playing();
+    for command in [along(1, PAN), along(3, VOLUME)] {
+        run(&mut s, &command);
+    }
+    let track = &s.project().tracks[0];
+    let (first, clip) = (track.id, track.clips[0].as_ref().expect("clip").id);
+    let driven = |s: &Session, playing: &[_], on: bool| -> Vec<_> {
+        let playing = playing.iter().copied();
+        let on_the_song = |own| on || own != first;
+        let found = driven_values(s.project(), playing, on_the_song, s.runtime().overrides());
+        let own = found
+            .iter()
+            .filter(|own| own.target == id(s, 1, PAN) || own.track != first);
+        own.map(|own| (own.track, own.clip)).collect()
+    };
+    let third = s.project().tracks[2].id;
+    assert_eq!(
+        driven(&s, &[(first, clip)], true),
+        [(first, Some(clip)), (third, None)]
+    );
+    assert_eq!(driven(&s, &[], true), [(first, None), (third, None)]);
+    assert_eq!(driven(&s, &[], false), [(third, None)]);
+    run(&mut s, &turn(3, VOLUME, -3.0));
+    assert_eq!(driven(&s, &[], true), [(first, None)]);
+}
+
+/// トラックがいま鳴らしているもの。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum On {
+    Song(u64),
+    Clip(u64, usize),
+    Nothing,
+}
+
 #[derive(Debug, Clone)]
 enum Deed {
+    Along(usize, usize),
+    ClearSong(usize, usize),
+    Place(usize, usize),
+    Return(Option<usize>),
     Draw(usize, usize, usize),
     Clear(usize, usize, usize),
     Turn(usize, usize, f32),
@@ -473,13 +586,19 @@ enum Deed {
 
 fn deed() -> impl Strategy<Value = Deed> {
     let (track, scene, to) = (|| 1usize..3, || 1usize..3, || 0..3usize);
+    // 3 は、リターン。
+    let any_track = || 1usize..4;
     prop_oneof![
+        3 => (any_track(), to()).prop_map(|(a, b)| Deed::Along(a, b)),
+        1 => (any_track(), to()).prop_map(|(a, b)| Deed::ClearSong(a, b)),
+        2 => (track(), scene()).prop_map(|(a, b)| Deed::Place(a, b)),
+        2 => prop::option::of(any_track()).prop_map(Deed::Return),
         3 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Draw(a, b, c)),
         1 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Clear(a, b, c)),
-        6 => (track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
+        6 => (any_track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
         3 => (track(), scene()).prop_map(|(a, b)| Deed::Launch(a, b)),
         1 => track().prop_map(Deed::Stop),
-        1 => prop::option::of((track(), prop::option::of(to()))).prop_map(Deed::Resume),
+        1 => prop::option::of((any_track(), prop::option::of(to()))).prop_map(Deed::Resume),
         4 => Just(Deed::Settle),
         1 => any::<bool>().prop_map(Deed::Transport),
         1 => Just(Deed::Undo),
@@ -489,6 +608,19 @@ fn deed() -> impl Strategy<Value = Deed> {
 
 fn command(deed: &Deed) -> Option<Command> {
     Some(match *deed {
+        Deed::Along(track, to) => along(track, TARGETS[to]),
+        Deed::ClearSong(track, to) => Command::EnvelopeClear {
+            track: track.into(),
+            scene: LineHome::Song,
+            target: target(TARGETS[to]),
+        },
+        Deed::Place(track, scene) => Command::ArrangeAdd {
+            track: track.into(),
+            scene: scene.into(),
+            start: SongPosition::Beats(scene as f64 * 8.0),
+            length: None,
+        },
+        Deed::Return(track) => back(track),
         Deed::Draw(track, scene, to) => draw(track, scene, TARGETS[to]),
         Deed::Clear(track, scene, to) => Command::EnvelopeClear {
             track: track.into(),
@@ -516,21 +648,30 @@ proptest! {
     #[test]
     fn overrides_are_what_a_simple_reference_says(deeds in prop::collection::vec(deed(), 1..50)) {
         let mut s = session();
-        // トラックごとに、鳴っている (世代、シーン)。
-        let mut sounding: BTreeMap<usize, (u64, usize)> = BTreeMap::new();
+        // トラックごとに、鳴らしているもの。
+        let mut sounding = BTreeMap::from([1, 2, 3].map(|track| (track, On::Song(0))));
         // (トラック、先) ごとに、どの起動のあいだか。
         let mut by_hand: BTreeMap<(usize, usize), u64> = BTreeMap::new();
         // トラックごとに、最後に頼んだもの。
-        let mut asked: BTreeMap<usize, Option<(u64, usize)>> = BTreeMap::new();
+        let mut asked: BTreeMap<usize, On> = BTreeMap::new();
         // 用意したところより前へは、戻さない (鳴っているクリップが消える)。
         let mut depth = 0;
         for deed in &deeds {
             if matches!(deed, Deed::Undo) && depth == 0 {
                 continue;
             }
-            let has = |s: &Session, track: usize, scene: usize, to: usize| {
-                let clip = s.project().tracks[track - 1].clips[scene - 1].as_ref();
-                clip.is_some_and(|clip| clip.envelope(id(s, track, TARGETS[to])).is_some())
+            // クリップの線、置いたクリップの線、曲の線。リターンにない先は、どれでもない。
+            let lines = |s: &Session, track: usize, to: usize| {
+                let own = &s.project().tracks[track - 1];
+                let Ok(to) = s.project().envelope_target(track.into(), target(TARGETS[to])) else {
+                    return ([false; 2], false, false);
+                };
+                let scenes = [0, 1].map(|scene| {
+                    let clip = own.clips.get(scene).and_then(Option::as_ref);
+                    clip.is_some_and(|clip| clip.envelope(to).is_some())
+                });
+                let placed = own.song.iter().any(|own| own.clip.envelope(to).is_some());
+                (scenes, placed, own.lines.iter().any(|line| line.target == to))
             };
             let done = if let Some(command) = command(deed) {
                 s.dispatch(&command).is_ok()
@@ -540,32 +681,50 @@ proptest! {
             };
             match deed {
                 Deed::Undo if done => depth -= 1,
-                Deed::Redo | Deed::Draw(..) | Deed::Clear(..) | Deed::Turn(..) if done => depth += 1,
+                Deed::Redo
+                | Deed::Draw(..)
+                | Deed::Clear(..)
+                | Deed::Along(..)
+                | Deed::ClearSong(..)
+                | Deed::Place(..)
+                | Deed::Turn(..) if done => depth += 1,
                 _ => {}
             }
             match *deed {
                 _ if !done => {}
                 Deed::Turn(track, to, _) => {
-                    let own = sounding.get(&track).filter(|(_, scene)| has(&s, track, *scene, to));
-                    if let Some((launch, _)) = own.filter(|_| s.runtime().transport().playing()) {
-                        by_hand.insert((track, to), *launch);
-                    }
+                    let rolling = s.runtime().transport().playing();
+                    let (scenes, placed, along) = lines(&s, track, to);
+                    let launch = match sounding[&track] {
+                        On::Song(launch) if along || rolling && placed => Some(launch),
+                        On::Clip(launch, scene) if rolling && scenes[scene - 1] => Some(launch),
+                        _ => None,
+                    };
+                    by_hand.extend(launch.map(|launch| ((track, to), launch)));
                 }
                 Deed::Launch(track, scene) => {
-                    asked.insert(track, Some((s.runtime().launches(), scene)));
+                    asked.insert(track, On::Clip(s.runtime().launches(), scene));
                 }
                 Deed::Stop(track) => {
-                    asked.insert(track, None);
+                    asked.insert(track, On::Nothing);
                 }
-                Deed::Settle => {
-                    for (track, asked) in std::mem::take(&mut asked) {
-                        match asked {
-                            Some(own) => drop(sounding.insert(track, own)),
-                            None => drop(sounding.remove(&track)),
+                Deed::Return(track) => {
+                    // もう頼んであって、手のものもなければ、もう一度は頼まない。
+                    for own in [1, 2] {
+                        let last = asked.get(&own).unwrap_or(&sounding[&own]);
+                        let same = matches!(last, On::Song(launch) if *launch > 0);
+                        let is_by_hand = by_hand.keys().any(|(track, _)| *track == own);
+                        if track.is_none_or(|track| track == own) && (is_by_hand || !same) {
+                            asked.insert(own, On::Song(s.runtime().launches()));
                         }
                     }
-                    by_hand.retain(|(track, _), launch| {
-                        sounding.get(track).is_some_and(|(own, _)| own == launch)
+                    by_hand.retain(|(own, _), _| track.is_some() || *own != 3);
+                }
+                Deed::Settle => {
+                    sounding.append(&mut asked);
+                    by_hand.retain(|(track, _), launch| match sounding[track] {
+                        On::Song(own) | On::Clip(own, _) => own == *launch,
+                        On::Nothing => false,
                     });
                 }
                 Deed::Resume(None) => by_hand.clear(),
@@ -574,11 +733,17 @@ proptest! {
                 }),
                 _ => {}
             }
-            by_hand.retain(|(track, to), _| has(&s, *track, 1, *to) || has(&s, *track, 2, *to));
+            by_hand.retain(|(track, to), _| {
+                let (scenes, placed, along) = lines(&s, *track, *to);
+                scenes.contains(&true) || placed || along
+            });
             let mut found: Vec<_> = s.runtime().overrides().iter().map(|own| {
                 let tracks = &s.project().tracks;
                 let track = tracks.iter().position(|track| track.id == own.track).expect("track") + 1;
-                let to = (0..3).find(|to| id(&s, track, TARGETS[*to]) == own.target).expect("target");
+                let to = (0..3).find(|to| {
+                    let to = s.project().envelope_target(track.into(), target(TARGETS[*to]));
+                    to.is_ok_and(|to| to == own.target)
+                }).expect("target");
                 ((track, to), own.launch)
             }).collect();
             found.sort_unstable();

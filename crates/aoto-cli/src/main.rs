@@ -881,7 +881,7 @@ struct Answered {
     /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cut_clips: Vec<aoto_core::CutClip>,
-    /// 鳴らすことになっているクリップのエンベロープが動かす値と、そのあいだ聞こえない、つまみの値。
+    /// 鳴らすことになっているクリップのエンベロープか、曲の線が動かす値と、そのあいだ聞こえない、つまみの値。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     driven: Vec<aoto_core::DrivenValue>,
 }
@@ -893,6 +893,7 @@ impl Answered {
         let driven = aoto_core::driven_values(
             &shown.view.project,
             playhead.sounding(),
+            |track| playhead.is_on_the_song(track),
             &playhead.overrides,
         );
         Self {
