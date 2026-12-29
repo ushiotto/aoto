@@ -207,3 +207,6 @@ export function hold() {
     await settled();
   };
 }
+
+/** 下の帯の、いちばん新しい編集があとに残したことのことわり。 */
+export const aftermath = () => document.querySelector(".status .aftermath")?.textContent;

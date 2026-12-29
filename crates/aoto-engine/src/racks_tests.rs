@@ -345,6 +345,92 @@ fn making_and_undoing_a_rack_by_commands_is_not_heard() {
     }
 }
 
+/// チェーンの複製は、ミュートを外すまで聞こえない: 鳴っている途中でも、止めたあとの余韻の途中でも、1 ビットも変わらない。
+#[test]
+fn duplicating_a_chain_is_not_heard_while_it_is_muted() {
+    for host in HOSTS {
+        let effects = [
+            insert(host, 1, DeviceKind::Saturator),
+            insert(host, 2, DeviceKind::Reverb),
+            set(host, 2, ParamId::ReverbMix, 0.5),
+            whole(host, 1, 2),
+        ];
+        let before = run(&stage(), &effects);
+        let stop = |own: &Session| run(own, &[Command::TransportStop]);
+        let twice = |own: &Session| run(own, &[twin(host)]);
+        // 前は、鳴っている途中で。あとは、余韻の途中で。
+        let cases = [
+            [before.clone(), twice(&before), stop(&twice(&before))],
+            [before.clone(), stop(&before), twice(&stop(&before))],
+        ];
+        let heard = |states: &[Session; 3]| {
+            let plans = states.each_ref().map(|own| plan(own, &[]));
+            let mut engine = Engine::new(SR);
+            let mut sound = vec![0.0; 2 * 160 * 120];
+            for (block, out) in sound.chunks_mut(2 * 160).enumerate() {
+                engine.render(&plans[block / 40], out);
+            }
+            bits(&sound)
+        };
+        let untouched = [
+            [before.clone(), before.clone(), stop(&before)],
+            [before.clone(), stop(&before), stop(&before)],
+        ];
+        for (at, (case, plain)) in cases.iter().zip(&untouched).enumerate() {
+            let wanted = heard(plain);
+            let tail = &wanted[2 * 160 * 85..2 * 160 * 95];
+            assert!(
+                tail.iter().any(|x| f32::from_bits(*x).abs() > 1e-5),
+                "{host:?}: 余韻がない"
+            );
+            assert!(heard(case) == wanted, "{host:?}: {at}");
+        }
+    }
+}
+
+/// ミュートを外した複製は、もとと同じ音を足す: ちょうど 2 倍 (+6.02 dB)。でたらめや、勝手に回り続けるものがなければ。
+#[test]
+fn an_unmuted_copy_doubles_the_sound_exactly() {
+    let host = Host::Master;
+    let effects = [
+        insert(host, 1, DeviceKind::Saturator),
+        set(host, 1, ParamId::SatDriveDb, 9.0),
+        insert(host, 2, DeviceKind::Reverb),
+        whole(host, 1, 2),
+    ];
+    let one = run(&stage(), &effects);
+    let muted = Command::RackChainSetMute {
+        track: number(host),
+        rack: 1.into(),
+        chain: 2.into(),
+        muted: false,
+    };
+    let two = run(&one, &[twin(host), muted]);
+    let (one, two) = [&one, &two]
+        .map(|own| sound(&plan(own, &[]), FRAMES))
+        .into();
+    let doubled: Vec<f32> = one.iter().map(|x| 2.0 * x).collect();
+    assert!(bits(&two) == bits(&doubled), "{}", apart(&two, &doubled));
+}
+
+/// `host` のエフェクトの、`first` から `last` まで (0 始まり) をラックにする。
+fn whole(host: Host<usize>, first: usize, last: usize) -> Command {
+    Command::RackGroup {
+        track: number(host),
+        first: position(host, first).into(),
+        last: position(host, last).into(),
+    }
+}
+
+/// `host` のラック 1 のチェーン 1 を複製する。
+fn twin(host: Host<usize>) -> Command {
+    Command::RackChainDuplicate {
+        track: number(host),
+        rack: 1.into(),
+        chain: 1.into(),
+    }
+}
+
 /// 遅れるだけの道に分けて、半分ずつ足せば、もとの音。どの持ち主にラックがあっても、ほかのトラックは同じフレームまで待ち、
 /// 値を動かす線と LFO も一緒に遅れる。
 #[test]

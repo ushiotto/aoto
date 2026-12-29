@@ -220,6 +220,19 @@ pub(crate) fn dropped(changes: &[Change]) -> Vec<DroppedMacroTarget> {
     found
 }
 
+impl Rack {
+    /// マクロ `id` の呼び名: 名前か、なければ、画面と同じ `M2` (番号は 1 始まり)。
+    pub(crate) fn caption(&self, id: MacroId) -> Option<String> {
+        let mut all = (1..).zip(&self.macros);
+        let (number, own) = all.find(|(_, own)| own.id == id)?;
+        Some(if own.name.is_empty() {
+            format!("M{number}")
+        } else {
+            own.name.clone()
+        })
+    }
+}
+
 /// `racks` の中で、`target` を回すマクロ。
 pub(crate) fn turning(racks: &[Rack], target: Automated) -> Option<&Macro> {
     let Automated::DeviceParam { device, param } = target else {

@@ -6,6 +6,7 @@ import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { DroppedMacroTarget } from "./DroppedMacroTarget";
+import type { DroppedMapping } from "./DroppedMapping";
 import type { ExportReport } from "./ExportReport";
 import type { Imported } from "./Imported";
 import type { Job } from "./Job";
@@ -29,6 +30,7 @@ import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
 import type { SoundReport } from "./SoundReport";
+import type { StayedTargets } from "./StayedTargets";
 import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
 
@@ -75,16 +77,6 @@ playhead: Playhead,
  * ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
  */
 reductions?: Array<Reduction>, 
-/**
- * クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。文書のいちばん新しい
- * 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
- */
-dropped_envelopes?: Array<DroppedEnvelope>, 
-/**
- * デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。文書のいちばん新しい編集のぶんだけで、次の編集で消える。
- * なければ、項目ごと出ない。
- */
-dropped_macro_targets?: Array<DroppedMacroTarget>, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */
@@ -229,4 +221,20 @@ export?: Job,
 /**
  * 終わった `export` の結果。ほかの依頼への答えには無い。
  */
-exported?: ExportReport, };
+exported?: ExportReport, 
+/**
+ * クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。
+ */
+dropped_envelopes?: Array<DroppedEnvelope>, 
+/**
+ * デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。
+ */
+dropped_macro_targets?: Array<DroppedMacroTarget>, 
+/**
+ * 先 (トラック・デバイス・センド・マクロ) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
+ */
+dropped_mappings?: Array<DroppedMapping>, 
+/**
+ * ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。
+ */
+stayed_targets?: Array<StayedTargets>, };

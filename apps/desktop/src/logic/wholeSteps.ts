@@ -32,6 +32,7 @@ export const WHOLE_STEPS = {
   placements_remove: "once",
   // ラック。チェーンの音量だけは、続けて動かす (src/logic/gesture.ts)。
   rack_chain_add: "once",
+  rack_chain_duplicate: "once",
   rack_chain_remove: "once",
   rack_chain_rename: "once",
   rack_chain_set_mute: "once",

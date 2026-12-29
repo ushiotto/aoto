@@ -10,6 +10,8 @@ export const RACK_EXAMPLES: Command[] = [
   { type: "rack_move", track: "master", rack: { id: 30 }, position: 1 },
   { type: "rack_chain_add", track: 1, rack: 1, name: null },
   { type: "rack_chain_add", track: { id: 7 }, rack: { id: 30 }, name: "Wet side" },
+  { type: "rack_chain_duplicate", track: 1, rack: 1, chain: 2 },
+  { type: "rack_chain_duplicate", track: "master", rack: { id: 30 }, chain: { id: 31 } },
   { type: "rack_chain_remove", track: 1, rack: 1, chain: 2 },
   { type: "rack_chain_rename", track: 1, rack: 1, chain: { id: 31 }, name: "-6 dB Dry" },
   { type: "rack_chain_set_gain", track: 1, rack: 1, chain: 2, gain_db: -6.5 },

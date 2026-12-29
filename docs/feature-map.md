@@ -719,6 +719,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 1 チェーン 1 <chain> の音量` | ダブルクリックか Enter で入力、Enter | `rack_chain_set_gain` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 1 チェーン 1 <chain> の音量` | ⌥ クリック | `rack_chain_set_gain` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools | button | `<track> ラック 1 チェーン 1 <chain> の名前を変える` | クリックして入力、Enter | `rack_chain_rename` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 1 チェーン 1 <chain> を複製する` | クリック | `rack_chain_duplicate` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › EffectAdd | combobox | `<track> ラック 1 チェーン 1 <chain> にエフェクトを足す` | 選択 | `device_insert` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 1 チェーン 1 <chain> を消す` | クリック (いまは押せない) | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を並べ替える` | 上下にドラッグ | `rack_move` |
@@ -738,6 +739,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 2 チェーン 1 (名前なし) の音量` | ダブルクリックか Enter で入力、Enter | `rack_chain_set_gain` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 2 チェーン 1 (名前なし) の音量` | ⌥ クリック | `rack_chain_set_gain` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools | button | `<track> ラック 2 チェーン 1 (名前なし) の名前を変える` | クリックして入力、Enter | `rack_chain_rename` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 2 チェーン 1 (名前なし) を複製する` | クリック | `rack_chain_duplicate` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › EffectAdd | combobox | `<track> ラック 2 チェーン 1 (名前なし) にエフェクトを足す` | 選択 | `device_insert` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 2 チェーン 1 (名前なし) を消す` | クリックして Yes | `rack_chain_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 2 チェーン 1 (名前なし) を消す` | クリックして No | — (画面の中だけ) |

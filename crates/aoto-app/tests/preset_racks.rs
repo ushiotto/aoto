@@ -314,11 +314,14 @@ fn macros_come_back_where_they_were_even_off_their_targets() {
     let mut app = work.app(onto);
     let before = project(&app);
     let depth = app.document().session().undo_depth();
-    run(&mut app, &load("turned", 1));
+    let view = run(&mut app, &load("turned", 1));
     let after = project(&app);
     let now = &after.tracks[0];
     assert_eq!(look(&now.devices, &now.racks), saved);
     assert_eq!((before.mappings.len(), after.mappings.len()), (1, 0));
+    let told = &view.aftermath.dropped_mappings;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].target, before.mappings[0].target);
     assert_eq!(app.document().session().undo_depth(), depth + 1);
     run(&mut app, &Request::dispatch(Command::Undo));
     assert_eq!(project(&app), before);

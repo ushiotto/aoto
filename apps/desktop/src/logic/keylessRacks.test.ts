@@ -10,6 +10,7 @@ test("the operations on a rack are complete rows, one for each command; opening 
     ["rack_move", { commands: ["rack_move"] }],
     ["rack_remove", { commands: ["rack_remove"] }],
     ["rack_chain_add", { commands: ["rack_chain_add"] }],
+    ["rack_chain_duplicate", { commands: ["rack_chain_duplicate"] }],
     ["rack_chain_remove", { commands: ["rack_chain_remove"] }],
     ["rack_chain_rename", { commands: ["rack_chain_rename"] }],
     ["rack_chain_mute", { commands: ["rack_chain_set_mute"] }],

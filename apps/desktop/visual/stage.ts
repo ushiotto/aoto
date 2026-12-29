@@ -2,7 +2,7 @@
 import type {
   AudioReport,
   Command,
-  DroppedMacroTarget,
+  Aftermath,
   Meter,
   Meters,
   Playhead,
@@ -31,7 +31,7 @@ export type Step =
       refused_routes?: RefusedRoutes[];
       refused_adds?: RefusedAdd[];
       refused_keys?: RefusedKeys[];
-      dropped_macro_targets?: DroppedMacroTarget[];
+      aftermath?: Aftermath;
     }
   | { command: Command; error: string };
 
@@ -47,8 +47,8 @@ export interface Script {
   /** いまは足せない役割と、アプリが断る理由。なければ、項目ごと無い。 */
   refused_adds?: RefusedAdd[];
   refused_keys?: RefusedKeys[];
-  /** いちばん新しい編集で、マクロが失った先。なければ、項目ごと無い。 */
-  dropped_macro_targets?: DroppedMacroTarget[];
+  /** いちばん新しい編集が、あとに残したこと。なければ、項目ごと無い。 */
+  aftermath?: Aftermath;
   /** 再生位置 (音声の流れのないアプリが答えるもの: 命じた位置で、時刻がないので、画面は時間で進めない)。 */
   playhead: Playhead;
   /** 台本の最後の状態を 0.5 秒鳴らしたときのメーター (エンジンが測ったもの。dB は整数に丸めてある)。 */

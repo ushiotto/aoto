@@ -1,0 +1,157 @@
+// いちばん新しい編集が、頼まれたことのほかに起こしたこと (Rust の `Aftermath`) の、画面の言葉。下の帯に 1 行で出す: 何かがいなくなった場所は、
+// もう画面にないかもしれない。どれも「何がいくつどうなった: だれの何」の形で、次の編集 (Undo を含む) で、答えごと消える。
+import type { Aftermath, DroppedMapping, MixParam, Project, TrackId } from "../types";
+import { masterOf } from "./host";
+import type { LaneTarget } from "./laneScale";
+import { captionOf, paramText } from "./macros";
+import { sourceText } from "./mapWords";
+
+/** 1 種類に並べる名前の数。残りは、いくつあるかだけを言う。 */
+const SHOWN = 3;
+
+interface Told {
+  /** 何がいくつ、どうなったか。帯に入りきらないと後ろから欠けるので、名前より前に置く。 */
+  what: string;
+  names: readonly string[];
+}
+
+/** `items` の名前。続けて同じもの (`who`) が持っていれば、1 度だけ言う。 */
+function named<T>(items: readonly T[], what: (item: T) => string, who?: (item: T) => string): string[] {
+  const shown = items.slice(0, SHOWN);
+  const owners = who ? [...new Set(shown.map((item) => who(item)))] : [""];
+  const lists = owners.map((owner) => {
+    const own = shown.filter((item) => (who?.(item) ?? "") === owner).map((item) => what(item));
+    return `${owner === "" ? "" : `${owner}: `}${own.join("、")}`;
+  });
+  return items.length > SHOWN ? [...lists, `ほか ${items.length - SHOWN}`] : lists;
+}
+
+/** 種類 1 つぶん。何もなければ、何も言わない。 */
+const tell = <T>(items: readonly T[], what: string, ...names: [(item: T) => string, ((item: T) => string)?]): Told[] =>
+  items.length === 0 ? [] : [{ what, names: named(items, ...names) }];
+
+const MIX: Readonly<Record<MixParam, string>> = { volume_db: "音量", pan: "パン" };
+
+const trackName = ({ tracks }: Project, id: TrackId): string => tracks.find((track) => track.id === id)?.name ?? "";
+
+function lineText(project: Project, target: LaneTarget): string {
+  switch (target.type) {
+    case "device_param":
+      return paramText(target.param);
+    case "track_mix":
+      return MIX[target.param];
+    case "send_level":
+      return `→ ${trackName(project, target.to)}`;
+    default:
+      return target satisfies never;
+  }
+}
+
+/** 消えた先の名前。トラックとマクロとリターンの名前は、もう画面では引けないので、答えが持ってくる。 */
+function goneText(project: Project, { target, track, name }: DroppedMapping): string {
+  const on = track ?? masterOf(project).name;
+  switch (target.type) {
+    case "device_param":
+      return `${on} · ${paramText(target.param)}`;
+    case "track_mix":
+      return `${on} · ${MIX[target.param]}`;
+    case "send_level":
+      return `${on} → ${name ?? ""}`;
+    case "macro":
+      return `${on} · ${name ?? ""}`;
+    case "clip_launch":
+      return `${on} · クリップ`;
+    case "track_stop":
+      return `${on} · クリップを止める`;
+    case "track_arm":
+      return `${on} · R`;
+    case "track_mute":
+      return `${on} · ミュート`;
+    case "track_solo":
+      return `${on} · ソロ`;
+    case "scene_launch":
+      return "シーン";
+    case "master_volume":
+      return `${on} · 音量`;
+    case "play_stop":
+    case "transport_start":
+    case "transport_stop":
+      return "再生";
+    default:
+      return target satisfies never;
+  }
+}
+
+const racksOf = (project: Project) => [...project.tracks, masterOf(project)].flatMap(({ racks = [] }) => racks);
+
+type Seen = Aftermath & { project: Project };
+type Kind = keyof Aftermath;
+
+/** なくしたもの (Undo で戻る)。種類を足したら、ここか {@link KEPT} に書くまで型が通らない。 */
+const LOST: Readonly<Record<Exclude<Kind, "stayed_targets">, (seen: Seen) => readonly Told[]>> = {
+  dropped_envelopes: ({ project, dropped_envelopes: lost = [] }) =>
+    tell(
+      lost,
+      `先のない線 ${lost.length} 本が外れた`,
+      ({ target }) => lineText(project, target),
+      ({ track }) => `${trackName(project, track)} のクリップ`,
+    ),
+  dropped_macro_targets: ({ project, dropped_macro_targets: lost = [] }) => {
+    const all = racksOf(project).flatMap(({ macros = [] }) =>
+      macros.map((one, index) => [one.id, captionOf(one, index)] as const),
+    );
+    const captions = new Map(all);
+    return tell(
+      lost,
+      `マクロの先 ${lost.length} 個が外れた`,
+      ({ param }) => paramText(param),
+      ({ macro }) => captions.get(macro) ?? "マクロ",
+    );
+  },
+  dropped_mappings: ({ project, dropped_mappings: lost = [] }) =>
+    tell(
+      lost,
+      `MIDI の割り当て ${lost.length} 個が消えた`,
+      (own) => `${sourceText(own.source)} (${goneText(project, own)})`,
+    ),
+};
+
+/** もとに残したもの (なくしてはいない)。 */
+const KEPT: Readonly<Record<Extract<Kind, "stayed_targets">, (seen: Seen) => readonly Told[]>> = {
+  stayed_targets: ({ project, stayed_targets: stayed = [] }) => {
+    const chains = racksOf(project).flatMap((rack) => rack.chains);
+    const names = new Map(chains.map(({ id, name }) => [id, name] as const));
+    const total = stayed.reduce((sum, own) => sum + own.envelopes + own.lfo_targets + own.mappings, 0);
+    return tell(
+      stayed,
+      `もとのチェーンに ${total} 個を残した`,
+      ({ envelopes, lfo_targets, mappings }) =>
+        (
+          [
+            ["エンベロープ", envelopes],
+            ["LFO", lfo_targets],
+            ["MIDI の割り当て", mappings],
+          ] as const
+        )
+          .filter(([, count]) => count > 0)
+          .map(([kind, count]) => `${kind} ${count}`)
+          .join("、"),
+      ({ chain }) => {
+        const name = names.get(chain) ?? "";
+        return name === "" ? "チェーンの写し" : `${name} の写し`;
+      },
+    );
+  },
+};
+
+const said = (told: readonly Told[]) => told.map(({ what }) => what).join("、");
+
+/** 下の帯に出す 1 行: 起きたことと数がすべて先、名前はあと。何も起きていなければ null。 */
+export function aftermathText(seen: Seen): string | null {
+  const lost = Object.values(LOST).flatMap((of) => of(seen));
+  const kept = Object.values(KEPT).flatMap((of) => of(seen));
+  const all = [...lost, ...kept];
+  if (all.length === 0) return null;
+  const heads = [lost.length > 0 ? `${said(lost)} (⌘Z で戻る)` : "", said(kept)].filter((head) => head !== "");
+  return `${heads.join("、")}: ${all.flatMap(({ names }) => names).join("、")}`;
+}

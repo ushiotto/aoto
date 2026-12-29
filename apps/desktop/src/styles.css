@@ -813,13 +813,6 @@ button[aria-disabled="true"] {
   border: var(--bw) solid var(--dim);
 }
 
-.macro-loss {
-  display: block;
-  padding: 4px 8px;
-  font-size: 11px;
-  background: var(--warn);
-}
-
 .dial.typing {
   border-color: var(--accent);
 }

@@ -84,7 +84,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 25] = [
+const WIRE_ROOTS: [&str; 24] = [
     "ExportReport",
     "Request",
     "ProjectView",
@@ -107,8 +107,7 @@ const WIRE_ROOTS: [&str; 25] = [
     "TakeResult",
     "TakeList",
     "PresetReport",
-    "DroppedEnvelope",
-    "DroppedMacroTarget",
+    "Aftermath",
     "SoundReport",
 ];
 
@@ -324,8 +323,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),
         reductions: Vec::new(),
-        dropped_envelopes: Vec::new(),
-        dropped_macro_targets: Vec::new(),
+        aftermath: aoto_core::Aftermath::default(),
         refused_adds: Vec::new(),
         job: None,
         started: None,

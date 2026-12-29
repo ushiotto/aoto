@@ -686,8 +686,7 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
-            dropped_envelopes: Vec::new(),
-            dropped_macro_targets: Vec::new(),
+            aftermath: aoto_core::Aftermath::default(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -724,14 +723,24 @@ fn samples() -> Vec<String> {
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
-            dropped_envelopes: vec![serde_json::from_value(serde_json::json!({
-                "clip": 1, "track": 2, "target": { "type": "track_mix", "param": "pan" },
+            aftermath: serde_json::from_value(serde_json::json!({
+                "dropped_envelopes": [
+                    { "clip": 1, "track": 2, "target": { "type": "track_mix", "param": "pan" } },
+                ],
+                "dropped_macro_targets": [
+                    { "track": "master", "rack": 3, "macro": 4, "device": 5, "param": "gain_db" },
+                ],
+                "dropped_mappings": [{
+                    "source": { "input": null, "channel": 1, "control": { "cc": 74 } },
+                    "target": { "type": "macro", "track": "master", "macro": 4 },
+                    "track": null,
+                    "name": "M1",
+                }],
+                "stayed_targets": [
+                    { "track": "master", "rack": 3, "chain": 6, "envelopes": 1, "lfo_targets": 2, "mappings": 3 },
+                ],
             }))
-            .expect("a dropped envelope")],
-            dropped_macro_targets: vec![serde_json::from_value(serde_json::json!({
-                "track": "master", "rack": 3, "macro": 4, "device": 5, "param": "gain_db",
-            }))
-            .expect("a dropped target")],
+            .expect("an aftermath"),
             view: Session::default().view(),
             path: None,
             dirty: false,
@@ -1141,7 +1150,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 25] = [
+const WIRE_ROOTS: [&str; 24] = [
     "ExportReport",
     "Request",
     "ProjectView",
@@ -1164,8 +1173,7 @@ const WIRE_ROOTS: [&str; 25] = [
     "TakeResult",
     "TakeList",
     "PresetReport",
-    "DroppedEnvelope",
-    "DroppedMacroTarget",
+    "Aftermath",
     "SoundReport",
 ];
 
