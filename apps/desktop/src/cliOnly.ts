@@ -8,6 +8,9 @@ const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元�
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 
+/** 演奏を曲に録る。 */
+const PERFORMANCE = "演奏を曲に録るボタンと、録っている印は、まだない (GitHub の issue 51 の、次の段)";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
@@ -33,6 +36,9 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
+  song_record_cancel: PERFORMANCE,
+  song_record_start: PERFORMANCE,
+  song_record_stop: PERFORMANCE,
   sound_folders:
     "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
   take_status:

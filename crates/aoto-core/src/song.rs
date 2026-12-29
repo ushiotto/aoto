@@ -452,7 +452,7 @@ fn rests(under: &Placement, holes: &[Span]) -> Vec<Span> {
 /// `song` の `holes` (始まりの順で、重ならない) を空ける。
 ///
 /// 残りが 1 つなら、クリップもノートも、もとの ID のまま。いくつかに分かれるなら、いちばん左が ID を受け継ぎ、ほかには新しい ID を振る。
-fn clear<'a>(
+pub(crate) fn clear<'a>(
     song: impl IntoIterator<Item = &'a Placement>,
     holes: &[Span],
     ids: &mut IdAllocator,
@@ -542,7 +542,7 @@ impl Clip {
     }
 
     /// クリップの中身の数 ([`MAX_PARTS`])。
-    fn parts(&self) -> usize {
+    pub(crate) fn parts(&self) -> usize {
         let points = self.envelopes.iter().map(|own| own.points.len());
         let warp = self.audio().and_then(|audio| audio.warp.as_ref());
         self.notes().len() + points.sum::<usize>() + warp.map_or(0, |warp| warp.markers.len())

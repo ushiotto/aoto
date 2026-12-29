@@ -70,6 +70,7 @@ const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   write_failed: "ディスクに書けなくなったので、そこで終わりました",
   too_long: "1 本の長さの上限に来たので、そこで終わりました",
   crowded: "曲の折り返しが多すぎたので、そこで終わりました",
+  song_full: "曲がいっぱいになったので、そこで終わりました",
   quit: "アプリを終えたので、そこで終わりました",
 };
 

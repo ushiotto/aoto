@@ -36,7 +36,7 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Drawn, Position, Session};
+use aoto_core::{Command, Drawn, Performed, Position, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -154,6 +154,8 @@ pub enum Entry {
     },
     /// つまみの動きを書いた線 ([`Session::draw`])。
     Draw { lines: Vec<Drawn> },
+    /// 曲に並べた演奏 ([`Session::perform`])。
+    Perform { performed: Vec<Performed> },
 }
 
 impl Entry {
@@ -166,6 +168,7 @@ impl Entry {
                 session.transact(commands, None, gesture.as_deref())
             }
             Self::Draw { lines } => session.draw(lines),
+            Self::Perform { performed } => session.perform(performed).map(|_| ()),
         }
     }
 }
