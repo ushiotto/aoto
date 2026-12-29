@@ -2,7 +2,7 @@
 import { act, fireEvent } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { PresetEntry } from "../types";
-import { external, seen } from "./appHarness";
+import { external, holdNextAnswer, seen } from "./appHarness";
 import { CHAIN, panel as chainPanel, settled } from "./chainHarness";
 import { present } from "./present";
 import {
@@ -106,17 +106,22 @@ test.each([
   expect(panel().getByRole("alert").textContent).toContain("ほかで変わりました");
 });
 
-test("what was done to a rack is not told in the panel of the chain, nor of another rack", async () => {
+test.each([
+  ["of the chain", () => chainPanel().getByRole("button", { name: "Bass のチェーンのプリセット" })],
+  ["of another rack", () => pre(1)],
+])("a late answer about a rack is not told in the panel %s", async (_where, opener) => {
   await openRack(2);
+  const deliver = holdNextAnswer();
   await click("Push を当てる");
-  expect(panel().getByRole("status").textContent).toContain("「Push」を当てました");
   await click("プリセットの欄を閉じる");
-  await press("Bass のチェーンのプリセット");
-  expect(panel().queryByRole("status")).toBeNull();
-  await click("プリセットの欄を閉じる");
-  fireEvent.click(pre(1));
+  fireEvent.click(opener());
+  await act(async () => {
+    deliver();
+    await Promise.resolve();
+  });
   await settled();
-  expect(panel().queryByRole("status")).toBeNull();
+  expect(loads()).toHaveLength(1);
+  expect(panel().queryByText(/当てました/u)).toBeNull();
 });
 
 test("a change in another rack does not stop it", async () => {
