@@ -3088,6 +3088,13 @@ mod tests {
         let level = |own: &serde_json::Value| own["rms_db"].as_f64().expect("a level");
         assert!(level(&lined) < level(&song) - 6.0, "{lined} {song}");
         assert!(faded != placed);
+        // つまみの値が聞こえないことを、`show` が言う。クリップの線ではないので、`clip` はない。
+        let shown = run(&cli(&["show"])).expect("show");
+        let shown: serde_json::Value = serde_json::from_str(&shown).expect("json");
+        let driven = shown["driven"].as_array().expect("driven");
+        assert_eq!(driven.len(), 1, "{shown}");
+        assert_eq!(driven[0]["stored"], 0.0);
+        assert!(driven[0].get("clip").is_none());
         // ステムにも、同じ線が入る。
         let folder = format!("{wav}-stems");
         let stems = run(&cli(&["render", &folder, "--song", "--stems"])).expect("stems");

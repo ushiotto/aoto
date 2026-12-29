@@ -947,3 +947,53 @@ fn lines_along_the_song_move_every_strip_and_hold_when_the_song_stops() {
     assert!(fading > 1.0, "{fading}");
     assert!(after < rested * 1e-4, "{after} {rested}");
 }
+
+/// 曲の線が閉じているリターンも、手で上げれば聞こえ、すべてを曲に戻せば、また閉じる。止まっているあいだに触っても同じ。
+#[test]
+fn a_hand_on_a_return_is_heard_until_everything_goes_back_to_the_song() {
+    for stopped_first in [false, true] {
+        let mut s = band();
+        let volume = |track: usize, value: f32| Command::TrackSetMix {
+            track: track.into(),
+            param: MixParam::VolumeDb,
+            value,
+        };
+        let place = Command::ArrangeAdd {
+            track: 2.into(),
+            scene: 1.into(),
+            start: at(0.0),
+            length: Some(64.0),
+        };
+        run(
+            &mut s,
+            &[back(), place, along(3, "track_mix/volume_db", "0:-70:hold")],
+        );
+        let mut engine = Engine::playing(SR, Play::Song);
+        let mut part = |s: &Session| {
+            let mut out = vec![0.0f32; 24_000];
+            // つなぎと余韻のぶんを、読み捨てる。
+            engine.render(&plan(s), &mut out);
+            engine.render(&plan(s), &mut out);
+            out
+        };
+        // 送る側の音は変わらないので、リターンが開いたぶんだけ大きくなる。
+        let level = |own: &[f32]| own.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        if stopped_first {
+            run(
+                &mut s,
+                &[
+                    Command::TransportStop,
+                    volume(3, 6.0),
+                    Command::TransportStart,
+                ],
+            );
+        }
+        let first = level(&part(&s));
+        run(&mut s, &[volume(3, 6.0)]);
+        let by_hand = level(&part(&s));
+        run(&mut s, &[back()]);
+        let again = level(&part(&s));
+        assert!(by_hand > again * 1.05, "{by_hand} {again}");
+        assert_eq!(first > again * 1.05, stopped_first, "{first} {again}");
+    }
+}
