@@ -1,5 +1,5 @@
-// つまみの持ち主の名前: デバイス、センド、ラックのチェーン、オーディオクリップ。文書の中で 1 つに決まる。
-import type { ClipId, DeviceId, RackChainId, TrackId } from "../types";
+// つまみの持ち主の名前: デバイス、センド、ラックのチェーンとマクロ、オーディオクリップ。文書の中で 1 つに決まる。
+import type { ClipId, DeviceId, MacroId, RackChainId, TrackId } from "../types";
 
 /** センドの名前 (`send:<送り元>:<宛先>`)。宛先 1 つにつき、センドは 1 つ。 */
 export type SendKey = `send:${TrackId}:${TrackId}`;
@@ -10,8 +10,11 @@ export type ClipKey = `clip:${ClipId}`;
 /** ラックのチェーンの名前。 */
 export type ChainKey = `chain:${RackChainId}`;
 
+/** ラックのマクロの名前。 */
+export type MacroKey = `macro:${MacroId}`;
+
 /** つまみの持ち主。文書の中で 1 つに決まる。 */
-export type Owner = DeviceId | SendKey | ChainKey | ClipKey;
+export type Owner = DeviceId | SendKey | ChainKey | MacroKey | ClipKey;
 
 export const clipKey = (clip: ClipId): ClipKey => `clip:${clip}`;
 /** `owner` がオーディオクリップなら、その ID。 */
@@ -21,6 +24,7 @@ export function clipOwner(owner: Owner): ClipId | null {
 }
 
 export const chainKey = (chain: RackChainId): ChainKey => `chain:${chain}`;
+export const macroKey = (macro: MacroId): MacroKey => `macro:${macro}`;
 
 export const sendKey = (from: TrackId, to: TrackId): SendKey => `send:${from}:${to}`;
 
@@ -31,6 +35,8 @@ export function parseOwner(text: string): Owner | null {
   if (clip !== undefined) return clipKey(Number(clip));
   const { chain } = /^chain:(?<chain>\d+)$/u.exec(text)?.groups ?? {};
   if (chain !== undefined) return chainKey(Number(chain));
+  const { macro } = /^macro:(?<macro>\d+)$/u.exec(text)?.groups ?? {};
+  if (macro !== undefined) return macroKey(Number(macro));
   const { from, to } = /^send:(?<from>\d+):(?<to>\d+)$/u.exec(text)?.groups ?? {};
   return from === undefined || to === undefined ? null : sendKey(Number(from), Number(to));
 }

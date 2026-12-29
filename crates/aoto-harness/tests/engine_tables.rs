@@ -11,6 +11,8 @@
 //!   `clip_slopes`)、鳴らしきるのに要る拍 (`AudioClip::beats`)。画面の式は `apps/desktop/src/logic/clipWave.ts`。
 //! - `LFO_SWINGS.ts` — LFO が揺らした値 (`aoto_engine::swung`): 形・ずらし・種・量の足し算・目盛り・範囲の端。画面の帯と印の式
 //!   (`apps/desktop/src/logic/lfoWave.ts`) を、`lfoWave.test.ts` が突き合わせる。
+//! - `MACRO_REACHES.ts` — マクロの位置ごとの、先の値 (`aoto_core::MacroTarget::at`)。画面の式 (`apps/desktop/src/logic/macroKnobs.ts` の
+//!   `reached`) を、`src/test/macroReaches.test.ts` が突き合わせる。
 //! - `SAMPLE_JOIN.ts` — そのつなぎ方を分ける長さ (画面の式が読む)。
 //! - `OUTLINE_LIMIT.ts` — 波形の絵 1 枚の、点の数の上限 (画面が、細かい絵を尋ねるとき)。
 //! - `WARP_JOIN.ts` — 伸び縮みさせるループのつなぎ方を決める長さ (画面の式が読む)。
@@ -25,6 +27,8 @@
 
 #![cfg(test)]
 
+#[path = "engine_tables/macro_reaches.rs"]
+mod macro_reaches;
 #[path = "engine_tables/song_cuts.rs"]
 mod song_cuts;
 
@@ -34,7 +38,7 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_RACKS_PER_HOST, WARP_TEMPOS,
+    MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -713,11 +717,11 @@ fn chain_parts() -> String {
     )
 }
 
-/// ラックとチェーンの数の上限。
+/// ラックとチェーンとマクロの数の上限。
 fn rack_limits() -> String {
     format!(
-        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数 (ラック 1 つに) の上限。Rust の `MAX_RACKS_PER_HOST` と `MAX_CHAINS_PER_RACK` の写し。 */\n\
-         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK} }} as const;\n",
+        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数とマクロの数 (どちらもラック 1 つに) と、マクロ 1 つの先の数の上限。Rust の `MAX_RACKS_PER_HOST`、`MAX_CHAINS_PER_RACK`、`MAX_MACROS_PER_RACK`、`MAX_MACRO_TARGETS` の写し。 */\n\
+         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK}, macros: {MAX_MACROS_PER_RACK}, targets: {MAX_MACRO_TARGETS} }} as const;\n",
         header(),
     )
 }
@@ -1128,6 +1132,7 @@ fn export_bindings_engine_tables() {
         ("SAMPLE_REGIONS.ts", sample_regions()),
         ("CLIP_REGIONS.ts", clip_regions()),
         ("LFO_SWINGS.ts", lfo_swings()),
+        ("MACRO_REACHES.ts", macro_reaches::macro_reaches(header())),
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
         ("RACK_LIMITS.ts", rack_limits()),

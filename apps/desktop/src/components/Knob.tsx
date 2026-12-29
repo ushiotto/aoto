@@ -19,6 +19,8 @@ export interface Shown {
   label: string;
   /** 割り当ての先としての名前。MIDI で動かせない値 (オーディオクリップ) には、ない。 */
   map?: ScreenTarget | undefined;
+  /** 回す先が、つまみの位置からずれていれば、そのこと (値の頭に「≠」を出し、文は、ツールチップと読み上げに足す)。 */
+  drift?: string | undefined;
 }
 interface Props extends Shown {
   ref: RefObject<HTMLDivElement | null>;
@@ -30,11 +32,12 @@ interface Props extends Shown {
 const TRAVEL = 200;
 
 /** 数の値のつまみの、打ち込んでいないときの姿。 */
-export function Knob({ ref, param, caption, value, label, map, turning, edit, reset }: Props) {
+export function Knob({ ref, param, caption, value, label, map, drift = "", turning, edit, reset }: Props) {
   const target = useKeyTarget({ edit });
   const shown = showParam(param, value);
   const driven = useDriven(map);
   const { min, max } = spokenRange(param);
+  const say = (text: string) => driven.say(drift === "" ? text : `${text}。${drift}`);
   return (
     <div
       ref={ref}
@@ -46,8 +49,8 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={exact(value)}
-      aria-valuetext={driven.say(shown.full)}
-      title={driven.say(`${label}: ${shown.full} — ドラッグ (⇧ で細かく)、ダブルクリックで入力、⌥ クリックで既定値`)}
+      aria-valuetext={say(shown.full)}
+      title={say(`${label}: ${shown.full} — ドラッグ (⇧ で細かく)、ダブルクリックで入力、⌥ クリックで既定値`)}
       onPointerDown={(e) => {
         if (e.altKey) reset();
         else turning.begin(e, [param], (at) => [at.clientX / TRAVEL]);
@@ -62,8 +65,11 @@ export function Knob({ ref, param, caption, value, label, map, turning, edit, re
     >
       <span className="dial-fill" style={{ width: fillOf(param, value) }} />
       {driven.swing && <SwingMark swing={driven.swing} value={value} />}
-      <span className="dial-name">{caption}</span>
-      <span className={driven.classOf("dial-value")}>{shown.text}</span>
+      <span className="dial-name">
+        {caption}
+        {driven.macro !== undefined && <span className="macro-mark">{driven.macro}</span>}
+      </span>
+      <span className={driven.classOf("dial-value")}>{drift === "" ? shown.text : `≠ ${shown.text}`}</span>
     </div>
   );
 }

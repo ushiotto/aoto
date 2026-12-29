@@ -7,11 +7,12 @@ import { resetKnobs, stepKnob } from "./knobAction";
 import { crossDevice } from "./rackMoves";
 import type { Direction } from "./trackCommands";
 
-/** つまみのキーが送る Command: デバイスの値、センドの量、ラックのチェーンの音量、オーディオクリップの値。 */
+/** つまみのキーが送る Command: デバイスの値、センドの量、ラックのチェーンの音量、マクロの位置、オーディオクリップの値。 */
 export const KNOB_COMMANDS = [
   "device_set_param",
   "send_set",
   "rack_chain_set_gain",
+  "macro_set",
   "clip_set_region",
   "clip_set_start",
   "clip_set_loop",

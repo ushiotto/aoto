@@ -5,7 +5,7 @@ import { drives, nameOf, soundingIn } from "./driven";
 import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
-import { percentEdit } from "./lfo";
+import { percentEdit } from "./percent";
 import { levelAt, reachOf, swungAt, travelOf, type Pull, type Travel } from "./lfoWave";
 import type { Moment } from "./playhead";
 

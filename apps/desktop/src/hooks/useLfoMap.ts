@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { Action } from "../logic/action";
 import { addTarget, addTargetRefusal, lfosOf, targetGroups } from "../logic/lfo";
-import { endedText, type Mode } from "../logic/pressOwner";
+import { askedOf, endedText } from "../logic/pressOwner";
 import type { LfoId, Track, View } from "../types";
 import { PRESSES, useChooser, usePressOwner } from "./usePresses";
 
@@ -14,11 +14,9 @@ export interface LfoMap {
   ended: string;
 }
 
-/** 先を選ぶことにした LFO (MIDI の割り当てが終わるのを、待っているあいだも)。 */
-function askedOf(mode: Mode): LfoId | null {
-  if (mode.kind === "ending") return mode.next;
-  return mode.kind === "lfo" ? mode.lfo : null;
-}
+const start = (lfo: LfoId) => {
+  PRESSES.startMap({ kind: "lfo", lfo });
+};
 
 /**
  * 「Map」: 押しているあいだ、このトラックのつまみを押すと、その LFO の先になる。もう動かしているつまみなら、何も変えずに終えて、その札へ移る。
@@ -32,19 +30,25 @@ export function useLfoMap(
 ): LfoMap {
   const owning = usePressOwner();
   const { mode } = owning;
-  const asked = askedOf(mode);
+  const begun = askedOf(mode);
+  const asked = begun?.kind === "lfo" ? begun.lfo : null;
   const found = lfosOf(track).find(({ id }) => id === asked);
   const lfo = found !== undefined && addTargetRefusal(found) === null ? found : undefined;
   const options = lfo === undefined ? [] : targetGroups(project, track, lfo).flatMap((group) => group.options);
   const names = options.map(({ map }) => map).join(" ");
   const gone = asked !== null && lfo === undefined;
   useEffect(() => {
-    if (gone) PRESSES.leaveLfo();
+    if (gone) PRESSES.leaveMap("lfo");
   }, [gone]);
   useEffect(() => {
     if (mode.kind === "lfo") PRESSES.offer(new Set(names.split(" ")));
   }, [mode, names]);
-  useEffect(() => PRESSES.leaveLfo, []);
+  useEffect(
+    () => () => {
+      PRESSES.leaveMap("lfo");
+    },
+    [],
+  );
   useChooser("lfo", (name) => {
     const option = options.find(({ map }) => map === name);
     if (option === undefined || lfo === undefined) return;
@@ -53,5 +57,5 @@ export function useLfoMap(
       reveal(lfo.id, option.key);
     } else run(addTarget({ track: track.id, lfo: lfo.id }, option.target));
   });
-  return { mapping: lfo?.id ?? null, start: PRESSES.startLfo, stop: PRESSES.stop, ended: endedText(owning, "lfo") };
+  return { mapping: lfo?.id ?? null, start, stop: PRESSES.stop, ended: endedText(owning, "lfo") };
 }

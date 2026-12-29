@@ -3,6 +3,7 @@
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
 import { clipName, lfoName, lineName } from "./gestureNames";
+import { macroKey } from "./owner";
 import type { Believed } from "./request";
 import { WHOLE_STEPS } from "./wholeSteps";
 
@@ -163,6 +164,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "rack_chain_set_gain") return `chain:${command.chain.id}`;
+  if (command.type === "macro_set") return macroKey(command.macro.id);
   if (command.type === "master_set_volume") return "master";
   if (command.type === "metronome_set_level") return "click";
   if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")
