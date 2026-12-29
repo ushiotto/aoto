@@ -956,7 +956,7 @@ commands! {
     }
     Mappings {
         /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
-        /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`。
+        /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`、`macro/<track>/<rack>.<macro>` (ラックのマクロ。回すと macro-set と同じ)。
         /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
         MappingAdd {
             source: MapSource,

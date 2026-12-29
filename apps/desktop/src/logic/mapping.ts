@@ -8,6 +8,7 @@ import type { Texts } from "./draft";
 import { mappables, pointing } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { exact, unitText } from "./paramValue";
+import { fromPercent, percentEdit } from "./percent";
 import { noteName } from "./rollMath";
 
 /** 出どころ (`ch1 CC74`、`ch10 C1`)。決まった入力だけなら、入力の名前 (分からなければ ID) も。 */
@@ -32,21 +33,27 @@ export interface RangeShown {
   to: number;
   /** 値の単位 (なければ空)。 */
   unit: string;
+  /** 値は割合で、% で見せて打つ (マクロの位置)。 */
+  percent: boolean;
   /** 欄の説明。選ぶパラメータなら、番号の読み方。 */
   hint: string;
 }
 
+const unitOf = (target: Mapping["target"]): Unit =>
+  target.type === "device_param"
+    ? descriptor(target.param).unit
+    : MIX_PARAMETERS[target.type === "track_mix" ? target.param : "volume_db"].unit;
+
 function rangeOf({ target, range }: Mapping): RangeShown | null {
   if (range === null) return null;
   const choices = target.type === "device_param" ? choicesOf(target.param) : [];
-  const unit: Unit =
-    target.type === "device_param"
-      ? descriptor(target.param).unit
-      : MIX_PARAMETERS[target.type === "track_mix" ? target.param : "volume_db"].unit;
+  const percent = target.type === "macro";
+  const shown = (value: number) => (percent ? Number(percentEdit(value)) : exact(value));
   return {
-    from: exact(range.from),
-    to: exact(range.to),
-    unit: unitText(unit),
+    from: shown(range.from),
+    to: shown(range.to),
+    unit: percent ? "%" : unitText(unitOf(target)),
+    percent,
     hint:
       choices.length === 0
         ? "つまみの左端と右端の値。左のほうを大きくすると、逆向き"
@@ -117,8 +124,9 @@ export function typedRange(
   return (project) => {
     const now = project.mappings?.find((mapping) => mapping.id === id)?.range;
     if (!now) return null;
-    const from = texts.from === undefined ? now.from : Number(texts.from);
-    const to = texts.to === undefined ? now.to : Number(texts.to);
+    const read = (value: number) => (range?.percent === true ? fromPercent(value) : value);
+    const from = texts.from === undefined ? now.from : read(low);
+    const to = texts.to === undefined ? now.to : read(high);
     return { type: "mapping_set_range", mapping: { id }, from, to };
   };
 }

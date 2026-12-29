@@ -22,14 +22,19 @@ struct Grip {
     moved: u64,
 }
 
+/// 先と、それを動かすコマンド。
+type Sent = (MappedTo, Command);
+/// 先と、つまみが通った値と、その時刻。
+type Trail = (MappedTo, Vec<(u64, ParamValue)>);
+
 /// 1 度の回し。
 #[derive(Debug)]
 struct Turn {
     gesture: String,
     /// 回しているつまみと、最後に動いたとき。
     holds: Vec<(Hold, u64)>,
-    /// この回しで動かした先と、いちばん新しいコマンド。
-    commands: Vec<(MappedTo, Command)>,
+    /// この回しで動かした先と、いちばん新しいコマンド。動いた順。
+    commands: Vec<Sent>,
     /// この回しの、最後の編集のあとの revision。
     revision: Revision,
 }
@@ -67,49 +72,83 @@ impl Turn {
         }
     }
 
-    /// 先 `target` の、いちばん新しいコマンドにする。
+    /// 先 `target` の、いちばん新しいコマンドにする。並びは、動いた順: マクロと、その先の両方を回していれば、あとに動いたほうが残る。
     fn put(&mut self, target: MappedTo, command: Command) {
-        match self.commands.iter_mut().find(|(own, _)| *own == target) {
-            Some((_, own)) => *own = command,
-            None => self.commands.push((target, command)),
-        }
+        self.commands.retain(|(own, _)| *own != target);
+        self.commands.push((target, command));
     }
 
-    /// この回しで動かした先を、すべて、いまの値にする依頼。
-    fn request(&self) -> Request {
-        let commands = self.commands.iter().map(|(_, command)| command.clone());
-        request_of(commands.collect(), Some(self.gesture.clone()))
-    }
-
-    /// 同じ依頼。つまみの動きを書くことになっていれば、`trails` (先と、途中の値と、その時刻) も言う。`now` は、同じ時計のいま。
-    fn told(&self, app: &App, trails: &[(MappedTo, Vec<(u64, ParamValue)>)], now: u64) -> Request {
+    /// この回しで動かした先を、すべて、いまの値にする依頼。`fresh` は、いま動いたもの。つまみの動きを書くことになっていれば、`trails`
+    /// (先と、途中の値と、その時刻) も言う。`now` は、同じ時計のいま。
+    fn requests(&self, app: &App, fresh: &[Sent], trails: &[Trail], now: u64) -> Vec<Request> {
         let Some(unix_ms) = app.writing_clock() else {
-            return self.request();
+            let commands = commands_of(&self.commands);
+            return vec![request_of(commands, Some(self.gesture.clone()))];
         };
-        let moves = trails.iter().flat_map(|(target, trail)| {
-            let mut commands = self.commands.iter();
-            let command = commands.position(|(own, _)| own == target);
-            trail.iter().filter_map(move |(at, value)| {
-                Some(HandMove {
-                    command: command? + 1,
-                    at: unix_ms.saturating_sub(now.saturating_sub(*at) / 1_000_000),
-                    value: *value,
-                })
-            })
+        let clock = |at: u64| unix_ms.saturating_sub(now.saturating_sub(at) / 1_000_000);
+        let session = app.document().session();
+        let fits = |sent: &[Sent]| session.check_hands(&commands_of(sent)).is_ok();
+        if fits(&self.commands) {
+            return vec![self.touch(&self.commands, trails, 0, clock)];
+        }
+        // 書く手は、同じ値を 2 度は動かせない: マクロと、その先は、動いた順に、別の依頼にする。いま動いていないものは送らない
+        // (もう 1 度送ると、その値が、いまの動きとして線に残る)。
+        let mut parts: Vec<Vec<Sent>> = Vec::new();
+        for own in fresh {
+            let mut joined = parts.last().cloned().unwrap_or_default();
+            joined.push(own.clone());
+            if fits(&joined) {
+                parts.pop();
+                parts.push(joined);
+            } else {
+                parts.push(vec![own.clone()]);
+            }
+        }
+        let mut since = 0;
+        let requests = parts.iter().map(|part| {
+            let request = self.touch(part, trails, since, clock);
+            let own = trails.iter();
+            let own = own.filter(|(target, _)| part.iter().any(|(own, _)| own == target));
+            let ends = own.filter_map(|(_, trail)| Some(trail.last()?.0));
+            since = ends.fold(since, u64::max);
+            request
         });
+        requests.collect()
+    }
+
+    /// `sent` を、手の動きとして。`since` より前の動きは言わない: 前の依頼が、同じ値を、そこまで書いている。
+    fn touch(
+        &self,
+        sent: &[Sent],
+        trails: &[Trail],
+        since: u64,
+        clock: impl Fn(u64) -> u64,
+    ) -> Request {
+        let mut moves = Vec::new();
+        for (target, trail) in trails {
+            let Some(command) = sent.iter().position(|(own, _)| own == target) else {
+                continue;
+            };
+            let trail = trail.iter().filter(|(at, _)| *at >= since);
+            moves.extend(trail.map(|(at, value)| HandMove {
+                command: command + 1,
+                at: clock(*at),
+                value: *value,
+            }));
+        }
         Request::Touch {
             gesture: self.gesture.clone(),
             // つまみから手を離したことは、届かない。
             grip: aoto_ipc::HandGrip::Loose,
-            commands: self
-                .commands
-                .iter()
-                .map(|(_, command)| command.clone())
-                .collect(),
-            moves: moves.collect(),
+            commands: commands_of(sent),
+            moves,
             expected: Expected::NOTHING,
         }
     }
+}
+
+fn commands_of(sent: &[Sent]) -> Vec<Command> {
+    sent.iter().map(|(_, command)| command.clone()).collect()
 }
 
 /// `commands` を、1 つの依頼で。
@@ -178,7 +217,8 @@ impl Operator {
         &self.waiting
     }
 
-    /// 取り出したものを、届いた順に当てる。1 つ ([`Step`]) が、多くても依頼 1 つになる。
+    /// 取り出したものを、届いた順に当てる。1 つ ([`Step`]) が、多くても依頼 1 つになる (書きながら、マクロとその先を
+    /// 一緒に回したときだけは、いくつか)。
     pub fn run(&mut self, portion: Portion<'_>) -> Ran {
         let Portion {
             app,
@@ -246,9 +286,9 @@ impl Operator {
         // 同じ先を動かすつまみが 2 つあれば、あとに届いたほうが残る。
         moves.sort_by_key(|own| own.arrived);
         let writes = app.writing_clock().is_some();
-        let mut fresh: Vec<(MappedTo, Command, bool)> = Vec::new();
+        let mut fresh: Vec<(Sent, bool)> = Vec::new();
         let mut caught: Vec<(&Move, ParamValue)> = Vec::new();
-        let mut trails: Vec<(MappedTo, Vec<(u64, ParamValue)>)> = Vec::new();
+        let mut trails: Vec<Trail> = Vec::new();
         for own in &moves {
             let mapping = own.aim.mapping();
             let current = mapping.current(app.document().session().project());
@@ -274,14 +314,15 @@ impl Operator {
                 // 動いて戻ったことも、書くことになっていれば、動き。
                 let went = writes && trail.iter().any(|(_, passed)| *passed != current);
                 trails.push((mapping.target, trail));
-                fresh.retain(|(target, ..)| *target != mapping.target);
-                fresh.push((mapping.target, command, value != current || went));
+                fresh.retain(|((target, _), _)| *target != mapping.target);
+                fresh.push(((mapping.target, command), value != current || went));
                 caught.push((own, value));
             }
         }
         let revision = app.document().session().revision();
         let turned: Vec<&Move> = caught.iter().map(|(own, _)| *own).collect();
-        let changes = fresh.iter().any(|(.., changes)| *changes);
+        let changes = fresh.iter().any(|(_, changes)| *changes);
+        let fresh: Vec<Sent> = fresh.into_iter().map(|(sent, _)| sent).collect();
         let goes_on = |turn: &Turn| turn.goes_on(&turned, revision);
         if changes {
             let mut turn = self.turn.take().filter(goes_on).unwrap_or_else(|| {
@@ -293,12 +334,13 @@ impl Operator {
                     revision,
                 }
             });
-            for (target, command, _) in fresh {
-                turn.put(target, command);
+            for (target, command) in &fresh {
+                turn.put(*target, command.clone());
             }
-            let request = turn.told(app, &trails, now);
-            if !ran.record(app, request, None) {
-                return;
+            for request in turn.requests(app, &fresh, &trails, now) {
+                if !ran.record(app, request, None) {
+                    return;
+                }
             }
             turn.revision = app.document().session().revision();
             for own in turned {
