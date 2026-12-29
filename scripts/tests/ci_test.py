@@ -529,7 +529,7 @@ class Disk(unittest.TestCase):
         for free in [0, 14]:
             code, said = self.check(free, used=97)
             self.assertEqual(code, 1)
-            for part in [f" {free} GB", "97 GB", "cargo clean"]:
+            for part in [f" {free} GB", "97 GB", "cargo clean --profile fast", "--profile dev"]:
                 self.assertIn(part, said)
 
     def test_a_large_target_is_only_mentioned(self):
