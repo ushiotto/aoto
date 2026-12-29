@@ -15,11 +15,11 @@ use aoto_core::{
     MixParam, ProjectView, RackRef, Revision, SceneRef, SongPosition, TrackRef,
 };
 use aoto_ipc::{
-    Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
-    Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FileIdentity,
-    HandGrip, ImportTarget, InputChange, InputChannels, Job, JobId, JobState, MidiInputs,
-    OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState, Request, Response, Shown,
-    SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    Answer, AssetAnswer, AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair,
+    DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
+    ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
+    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
+    Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -469,6 +469,37 @@ enum Action {
         /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
         #[arg(long, value_name = "SEEN")]
         seen: Option<SoundSeen>,
+    },
+    /// トラックの音を書き出して、新しいオーディオトラック (いちばん後ろ) にする。何で鳴らすかは、--song (曲) か、SCENE (スロットのクリップ)
+    ///
+    /// 書くのは、デバイスチェーンを出た音 (ストリップの前、32 bit 浮動小数。0 dB を超えたところも残る)。ほかのトラックを鍵にしたコンプレッサーも効いている。
+    /// 新しいトラックは、音量・パン・行き先・センドと、それを動かす線と LFO を受け継ぐので、あとから直せる。もとのトラックはミュートして残し
+    /// (ストリップの前からのセンドは、あとからに替える。ミュートしても鳴るため)、MIDI の割り当ても、もとに残る。Undo 1 回で全部戻る (書いたファイルは残る)。
+    /// クリップは、いまのテンポのワープ: テンポを変えなければ、書いた音がそのまま鳴る。
+    ///
+    /// 結果は JSON の "bounced"。断るもの: リターンとグループ、曲に何もないトラック、無音、トラックの音量・パン・センドを動かす線のある曲のクリップ
+    #[command(group(clap::ArgGroup::new("sound").args(["scene", "song"]).required(true)))]
+    Bounce {
+        /// トラック (番号か id:<n>)
+        track: TrackRef,
+        /// 鳴らすクリップのシーン (番号か id:<n>)。鍵になるトラックは、同じシーンのクリップを鳴らす
+        scene: Option<SceneRef>,
+        /// 曲の、そのトラックの配置を、頭から、余韻が鳴り終わるまで (60 秒まで)
+        #[arg(long)]
+        song: bool,
+        /// クリップを何周ぶん書くか (1〜64)。無音から鳴らし、終わりの余韻は入らない
+        #[arg(long, value_name = "N", conflicts_with = "song", default_value_t = 1)]
+        turns: u16,
+        /// --turns の最後の 1 周だけを書く。前の周の余韻が重なっているので、つなぎめなく回る (例: --turns 4 --settled)。
+        /// 確率のあるノートや、時間で回る (hz の) LFO があれば、周ごとに違うので、書くのは、そのうちの 1 回
+        #[arg(long, conflicts_with = "song")]
+        settled: bool,
+        /// もとのトラックを、同じ段で消す。ほかのトラックの鍵になっていれば断る
+        #[arg(long)]
+        replace: bool,
+        /// 省くと、起動中のアプリの出力のレート (--live なしか、動いていなければ 48000)。使ったレートは、結果の "sample_rate"
+        #[arg(long, value_name = "HZ")]
+        sample_rate: Option<u32>,
     },
     /// なくなった・書き換えられた音声ファイルを、PATH のファイルから戻す。中身が同じファイルだけを受け付ける
     AssetLocate {
@@ -1153,6 +1184,27 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 },
             }
         }
+        Action::Bounce {
+            track,
+            scene,
+            song: _,
+            turns,
+            settled,
+            replace,
+            sample_rate,
+        } => Request::Bounce {
+            order: BounceOrder {
+                track: *track,
+                what: scene.map_or(BounceWhat::Song, |scene| BounceWhat::Clip {
+                    scene,
+                    turns: *turns,
+                    settled: *settled,
+                }),
+                replace: *replace,
+                sample_rate: *sample_rate,
+            },
+            expected,
+        },
         Action::AssetImport {
             path,
             track,
@@ -1413,6 +1465,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::JobStatus { .. }
         | Request::JobCancel { .. }
         | Request::AssetVerify
+        | Request::Bounce { .. }
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }

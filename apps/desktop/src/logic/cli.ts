@@ -10,6 +10,7 @@ import type {
   ResumeScope,
   SlotRef,
 } from "../types";
+import { bouncePlaces, bounceWords } from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
@@ -177,6 +178,8 @@ export function requestToCli(request: Request): string {
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
+    case "bounce":
+      return liveLine("bounce", bouncePlaces(request.order), optionWords(request), bounceWords(request.order));
     case "export":
       return liveLine("render", [request.order.out], [], exportWords(request.order));
     case "job_cancel":

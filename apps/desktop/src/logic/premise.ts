@@ -219,6 +219,8 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "preset_rename":
     case "preset_delete":
     case "library_set":
+    // トラックとシーンは ID で指し、もう無ければ、アプリが断る。
+    case "bounce":
       return null;
     default:
       return aim satisfies never;

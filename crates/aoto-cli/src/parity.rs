@@ -37,6 +37,25 @@ use proptest::prelude::*;
 use super::*;
 
 /// 書き出しの行 (`aoto` のあと)。
+fn bounce_words(order: &BounceOrder) -> Vec<String> {
+    let mut line = vec!["bounce".to_owned(), order.track.to_string()];
+    match &order.what {
+        BounceWhat::Song => line.push("--song".to_owned()),
+        BounceWhat::Clip {
+            scene,
+            turns,
+            settled,
+        } => {
+            line.extend([scene.to_string(), format!("--turns={turns}")]);
+            line.extend(settled.then(|| "--settled".to_owned()));
+        }
+    }
+    line.extend(order.replace.then(|| "--replace".to_owned()));
+    let rate = order.sample_rate.map(|hz| format!("--sample-rate={hz}"));
+    line.extend(rate);
+    line
+}
+
 fn export_words(order: &ExportOrder) -> Vec<String> {
     let mut rest = words(&["render", &order.out.to_string_lossy()]);
     match &order.what {
@@ -233,6 +252,7 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = words.chain([journal.as_str()]);
             with(expected, &None, words.map(str::to_owned).collect())
         }
+        Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
         Request::AssetImport {
             path,
             into,
@@ -1588,6 +1608,7 @@ impl Side {
             | Request::JobStatus { .. }
             | Request::JobCancel { .. }
             | Request::AssetVerify
+            | Request::Bounce { .. }
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
@@ -2224,6 +2245,7 @@ impl Rig {
             }
             Request::Show
             | Request::AssetImport { .. }
+            | Request::Bounce { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }
@@ -2303,6 +2325,7 @@ fn variant(request: &Request) -> String {
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
+        Request::Bounce { .. } => "bounce".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
@@ -2425,11 +2448,27 @@ fn table() -> Vec<(Request, bool)> {
         length: 1.0,
         velocity: 100,
     };
+    let scene_add = || Command::SceneAdd {
+        name: "S".to_owned(),
+    };
+    let clip_set = || Command::ClipSet {
+        track,
+        scene: 1.into(),
+        name: "C".to_owned(),
+    };
     let audio_set = |change| Request::audio_set(change);
     vec![
         (new(), true),
         (save(None), false),
         (Request::Show, true),
+        // トラックの音を新しいトラックにする。曲には何もないので、曲は断られる。
+        (Request::dispatch(scene_add()), true),
+        (Request::dispatch(bass()), true),
+        (Request::dispatch(clip_set()), true),
+        (Request::dispatch(note_add()), true),
+        (bounce(BounceWhat::Song), false),
+        (bounce(BOUNCED), true),
+        (new(), true),
         // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
         (Request::AudioStatus, true),
         (Request::AudioDevices, true),
@@ -4048,6 +4087,24 @@ fn sound_search(words: &str, after: Option<&str>) -> Request {
     }
 }
 
+const BOUNCED: BounceWhat = BounceWhat::Clip {
+    scene: aoto_core::Ref::Position(1),
+    turns: 2,
+    settled: true,
+};
+
+fn bounce(what: BounceWhat) -> Request {
+    Request::Bounce {
+        order: BounceOrder {
+            track: 1.into(),
+            what,
+            replace: false,
+            sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
 fn launched(scene: usize) -> ExportWhat {
     ExportWhat::Launched {
         scene: Some(scene.into()),
@@ -4343,6 +4400,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
+        | Request::Bounce { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }

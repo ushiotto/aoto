@@ -2,6 +2,7 @@
 import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
+import type { BounceReport } from "./BounceReport";
 import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
@@ -224,4 +225,8 @@ export?: Job,
 /**
  * 終わった `export` の結果。ほかの依頼への答えには無い。
  */
-exported?: ExportReport, };
+exported?: ExportReport, 
+/**
+ * 終わった `bounce` の結果。ほかの依頼への答えには無い。
+ */
+bounced?: BounceReport, };

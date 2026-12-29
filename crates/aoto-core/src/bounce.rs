@@ -60,13 +60,14 @@ impl Project {
 }
 
 impl Track {
-    /// `keeps` の選ぶ先のほかを動かす、線と LFO の量を外す。
+    /// `keeps` の選ぶ先のほかを動かす、線 (クリップのものも、曲のものも) と LFO の量を外す。
     fn keep_moving(&mut self, keeps: impl Fn(&Automated) -> bool) {
         let slots = self.clips.iter_mut().flatten();
         let song = self.song.iter_mut().map(|it| &mut it.clip);
         for clip in slots.chain(song) {
             clip.envelopes.retain(|own| keeps(&own.target));
         }
+        self.lines.retain(|own| keeps(&own.target));
         for lfo in &mut self.lfos {
             lfo.targets.retain(|own| keeps(&own.target));
         }

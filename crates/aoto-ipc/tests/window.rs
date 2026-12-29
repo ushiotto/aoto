@@ -310,6 +310,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         read: None,
         export: None,
         exported: None,
+        bounced: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

@@ -9,8 +9,8 @@
 
 use aoto_core::{
     AssetSource, Automated, Beats, Clip, Command, CommandError, EnvelopePoint, Identity, Launch,
-    MixParam, ParamValue, PointShape, Project, Runtime, SceneId, SceneRef, Session, SongPosition,
-    Track, TrackId, TrackRef, MAX_CLIP_BEATS, MIN_PLACEMENT,
+    LineHomeRef, MixParam, ParamValue, PointShape, Project, Runtime, SceneId, SceneRef, Session,
+    SongPosition, Track, TrackId, TrackRef, MAX_CLIP_BEATS, MIN_PLACEMENT,
 };
 use aoto_engine::{
     frame_of, render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats,
@@ -293,7 +293,7 @@ impl Bouncing {
 
     /// 書いた音 `made` を `project` に足す編集。1 つのまとまりとして実行する。
     ///
-    /// ストリップ・行き先・センドと、それを動かす LFO は、いまのもの: 鳴らしているあいだに動かしたフェーダーも、新しいトラックに写る。
+    /// ストリップ・行き先・センドと、それを動かす曲の線と LFO は、いまのもの: 鳴らしているあいだに動かしたフェーダーも、新しいトラックに写る。
     pub(crate) fn commands(&self, project: &Project, made: &AssetSource) -> Vec<Command> {
         let now = project.tracks.iter().find(|it| it.id == self.source.id);
         let now = now.unwrap_or(&self.source);
@@ -336,7 +336,7 @@ impl Bouncing {
                 };
                 let lines = clip.envelopes.iter().filter(|own| is_here(&own.target));
                 all.extend(lines.map(|own| Command::EnvelopeSet {
-                    track,
+                    track: track.into(),
                     scene: scene.into(),
                     target: own.target.into(),
                     points: written_out(&own.points, clip.period(), turns),
@@ -500,7 +500,7 @@ fn is_no_key(project: &Project, source: TrackId) -> Result<(), BounceError> {
     }
 }
 
-/// `own` のストリップ・行き先・センドと、それを動かす LFO を、新しいトラック `track` に写す編集。
+/// `own` のストリップ・行き先・センドと、それを動かす曲の線と LFO を、新しいトラック `track` に写す編集。
 fn strip(own: &Track, track: TrackRef) -> Vec<Command> {
     let mut all = vec![
         Command::TrackSetMix {
@@ -540,6 +540,13 @@ fn strip(own: &Track, track: TrackRef) -> Vec<Command> {
         });
     }
     let of_strip = |target: &Automated| !matches!(target, Automated::DeviceParam { .. });
+    let lines = own.lines.iter().filter(|own| of_strip(&own.target));
+    all.extend(lines.map(|own| Command::EnvelopeSet {
+        track: track.into(),
+        scene: LineHomeRef::Song,
+        target: own.target.into(),
+        points: own.points.to_vec(),
+    }));
     let moving = own.lfos.iter().map(|lfo| {
         let targets = lfo.targets.iter().filter(|it| of_strip(&it.target));
         (lfo, targets.collect::<Vec<_>>())

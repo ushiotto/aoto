@@ -9,9 +9,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
-    Command, CommandError, DeviceKind, EnvelopePoint, EnvelopeTarget, Instrument, Launch,
-    LaunchQuantize, LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, Project, Runtime,
-    Session, TrackRef,
+    AssetSource, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, Identity, Instrument,
+    Launch, LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue,
+    PointShape, Project, Runtime, Session,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -295,7 +295,7 @@ fn heard(app: &App, track: usize, scene: Option<usize>, frames: usize) -> Sound 
 }
 
 /// `after` の、足したトラックのチェーンを出た音は、もとのトラックのものと 1 ビットも違わない。ミックスも、丸めのほかは違わない: エンジンの中は f64 で、
-/// 書いた音は f32 なので、最後の桁が動く。足す順も、トラックの並びで変わる。
+/// 書いた音は f32 なので、最後の桁が動く。足す順も、トラックの並びで変わる。周をまたぐ線は、終わりの 1 tick 手前で切ってある。
 fn assert_same(name: &str, before: &Sound, after: &Sound) {
     let bits = |own: &Sound| own.chain.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let (one, other) = (bits(before), bits(after));
@@ -306,7 +306,7 @@ fn assert_same(name: &str, before: &Sound, after: &Sound) {
         "{name}"
     );
     let (gap, at) = worst(&before.mix, &after.mix);
-    assert!(gap < 5e-7, "{name}: {gap} at {at}");
+    assert!(gap < 1e-6, "{name}: {gap} at {at}");
     assert!(before.chain.iter().any(|x| x.abs() > 0.05), "{name}");
 }
 
@@ -390,9 +390,12 @@ fn a_bounced_clip_sounds_like_its_turns() {
     assert_same("3 turns", &before, &heard(&app, own, Some(1), three));
 
     // 3 周めだけ。前の 2 周の余韻が入っているので、1 周めとは違う。
-    app.execute(&Request::from(Command::Undo)).expect("undo");
+    app.execute(&Request::dispatch(Command::Undo))
+        .expect("undo");
     let (_, settled) = bounce(&mut app, order(turns(3, true)));
-    assert_eq!(settled.frames, frames(2.0) as u64 + u64::from(SR / 100));
+    // 周の頭も終わりも、フレームの途中。
+    let whole = frames(2.0) as u64 + u64::from(SR / 100);
+    assert!((whole..=whole + 1).contains(&settled.frames));
     let lap = frames(2.0);
     let after = heard(&app, own, Some(1), lap);
     let from = frames(4.0);
@@ -403,4 +406,293 @@ fn a_bounced_clip_sounds_like_its_turns() {
     };
     assert!(near(0).min(near(1)) < 1e-6, "{} {}", near(0), near(1));
     assert!(worst(&before.chain[..lap * 2], &after.chain).0 > 0.001);
+}
+
+struct Queue(Sender<Work>);
+
+impl Worker for Queue {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.0.send(work).map_err(|error| error.to_string())
+    }
+}
+
+/// 仕事を手で進めるアプリ。
+fn by_hand(folder: &Folder, session: Session) -> (App, Receiver<Work>) {
+    let (queue, works) = channel();
+    (folder.app(session).with_worker(Queue(queue)), works)
+}
+
+/// 足したトラックは、ストリップ・行き先・センドと、それを動かすものを受け継ぐ。もとはミュートになり、Undo 1 回で、全部もとに戻る。ファイルは残る。
+#[test]
+fn the_new_track_takes_over_the_strip_in_one_step() {
+    let mut session = band();
+    let volume = EnvelopeTarget::TrackMix {
+        param: MixParam::VolumeDb,
+    };
+    let point = |beat, value| EnvelopePoint {
+        beat,
+        value: ParamValue::Number(value),
+        shape: PointShape::Linear,
+    };
+    run(
+        &mut session,
+        [
+            Command::SendSetPre {
+                track: SOURCE.into(),
+                to: RETURN.into(),
+                pre: true,
+            },
+            Command::EnvelopeSet {
+                track: SOURCE.into(),
+                scene: LineHomeRef::Song,
+                target: volume,
+                points: vec![point(0.0, -9.0), point(8.0, 0.0)],
+            },
+        ],
+    );
+    let folder = Folder::new();
+    let mut app = folder.app(session);
+    let before = app.view().project;
+    let (view, report) = bounce(&mut app, order(BounceWhat::Song));
+    assert_eq!((report.sample_rate, report.scene), (SR, None));
+    let tracks = &view.project.tracks;
+    let (source, own) = (&tracks[SOURCE - 1], &tracks[tracks.len() - 1]);
+    let old = &before.tracks[SOURCE - 1];
+    assert_eq!((source.strip.muted, own.strip.muted), (true, false));
+    assert_eq!((own.strip.volume_db, own.strip.pan), (-4.5, 0.3));
+    assert_eq!((own.output, &own.sends), (old.output, &old.sends));
+    assert_eq!(own.lines, old.lines);
+    assert_eq!(own.lfos[0].targets, old.lfos[0].targets);
+    assert_eq!(
+        (own.lfos[0].phase, own.lfos[0].rate),
+        (0.2, old.lfos[0].rate)
+    );
+    assert_eq!((own.clips.iter().flatten().count(), own.song.len()), (0, 1));
+    // ストリップの前からのセンドは、ミュートしても鳴るので、もとのほうは、あとからにする。
+    assert_eq!((source.sends[0].pre, own.sends[0].pre), (false, true));
+    assert_eq!(folder.sounds(), 1);
+
+    let view = app
+        .execute(&Request::dispatch(Command::Undo))
+        .expect("undo");
+    assert_eq!(view.project, before);
+    assert_eq!(folder.sounds(), 1, "取り込みと同じ: ファイルは残る");
+}
+
+#[test]
+fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
+    let song = BounceWhat::Song;
+    let of = |track: usize, what| BounceOrder {
+        track: track.into(),
+        ..order(what)
+    };
+    for track in [RETURN, GROUP] {
+        let error = refused(band(), of(track, song));
+        assert!(
+            matches!(error, Error::Bounce(BounceError::NoClips { .. })),
+            "{error}"
+        );
+    }
+    let mut empty = band();
+    run(
+        &mut empty,
+        [
+            Command::TrackAdd {
+                name: "Empty".to_owned(),
+            },
+            Command::ClipSet {
+                track: 5.into(),
+                scene: 1.into(),
+                name: "No notes".to_owned(),
+            },
+        ],
+    );
+    let error = refused(empty.clone(), of(5, song));
+    assert!(
+        matches!(error, Error::Bounce(BounceError::EmptySong)),
+        "{error}"
+    );
+    let error = refused(empty, of(5, turns(1, false)));
+    assert!(
+        matches!(error, Error::Bounce(BounceError::Silent)),
+        "{error}"
+    );
+    for wrong in [0, 65] {
+        let error = refused(band(), order(turns(wrong, false)));
+        assert!(
+            matches!(error, Error::Bounce(BounceError::Turns { .. })),
+            "{error}"
+        );
+    }
+    let mut long = band();
+    let stretch = Command::ClipSetLength {
+        track: SOURCE.into(),
+        scene: 1.into(),
+        beats: 600.0,
+    };
+    run(&mut long, [stretch]);
+    let error = refused(long, order(turns(2, false)));
+    assert!(
+        matches!(error, Error::Bounce(BounceError::TooLong { .. })),
+        "{error}"
+    );
+    let key = BounceOrder {
+        replace: true,
+        ..of(KICK, song)
+    };
+    let error = refused(band(), key).to_string();
+    assert!(error.contains("on Bass."), "{error}");
+    let slow = BounceOrder {
+        sample_rate: Some(1),
+        ..order(song)
+    };
+    let error = refused(band(), slow);
+    assert!(
+        matches!(error, Error::Bounce(BounceError::SampleRate)),
+        "{error}"
+    );
+
+    // 曲のクリップの線がストリップを動かすなら、クリップの名前を挙げて断る。スロットのクリップの線は、かまわない。
+    let mut moved = band();
+    let line = |scene: LineHomeRef| Command::EnvelopeSet {
+        track: SOURCE.into(),
+        scene,
+        target: EnvelopeTarget::TrackMix {
+            param: MixParam::Pan,
+        },
+        points: vec![EnvelopePoint {
+            beat: 0.0,
+            value: ParamValue::Number(0.0),
+            shape: PointShape::Linear,
+        }],
+    };
+    let placed = moved.project().tracks[SOURCE - 1].song[0].clip.id;
+    run(&mut moved, [line(ClipRef::from(placed).into())]);
+    let error = refused(moved, order(song)).to_string();
+    assert!(error.contains(&format!("clip:{placed} (C)")), "{error}");
+}
+
+/// やめても、確定できなくなっても、何も残さない。鳴らしているあいだの編集は、残る。
+#[test]
+fn a_bounce_that_ends_early_leaves_nothing() {
+    let replace = BounceOrder {
+        replace: true,
+        ..order(BounceWhat::Song)
+    };
+    let remove = |track: usize| Command::TrackRemove {
+        track: track.into(),
+    };
+    let cases = [
+        (
+            order(BounceWhat::Song),
+            remove(SOURCE),
+            Some(Stopped::TrackLost),
+        ),
+        (
+            replace,
+            mix(SOURCE, MixParam::Pan, 0.0),
+            Some(Stopped::SourceEdited),
+        ),
+        (replace, mix(KICK, MixParam::Pan, 0.1), None),
+        (
+            order(BounceWhat::Song),
+            mix(SOURCE, MixParam::Pan, 0.0),
+            None,
+        ),
+        // センドの先が消えても、いまのトラックを写すので、確定できる。
+        (order(BounceWhat::Song), remove(RETURN), None),
+    ];
+    for (order, edit, stopped) in cases {
+        let folder = Folder::new();
+        let (mut app, works) = by_hand(&folder, band());
+        app.execute(&asked(order)).expect("begun");
+        let work = works.recv().expect("the work");
+        let edited = app.execute(&Request::dispatch(edit)).expect("the edit");
+        let finished = work.run();
+        let ended = app.execute(finished);
+        assert_eq!(folder.sounds(), usize::from(stopped.is_none()), "{order:?}");
+        if stopped.is_some() {
+            let Err(Error::Job(why)) = ended else {
+                panic!("{order:?} went through")
+            };
+            assert!(
+                matches!(&*why, Error::Cancelled { why } if Some(*why) == stopped),
+                "{order:?}: {why:?}"
+            );
+            assert_eq!(app.view().project, edited.project);
+        } else {
+            let view = ended.expect("the bounce");
+            let own = &view.project.tracks[view.project.tracks.len() - 1];
+            assert_eq!(view.bounced.expect("a report").track, own.id);
+        }
+    }
+
+    let folder = Folder::new();
+    let (mut app, works) = by_hand(&folder, band());
+    app.execute(&asked(order(BounceWhat::Song))).expect("begun");
+    app.execute(&Request::JobCancel { job: None })
+        .expect("cancel");
+    let finished = works.recv().expect("the work").run();
+    assert!(app.execute(finished).is_err());
+    assert_eq!((app.view().project.tracks.len(), folder.sounds()), (4, 0));
+}
+
+/// クリップの長さの上限 (1,024 拍) をまたぐ音。2 つめの配置は、同じアセットの続きを、つなぎめなく鳴らす。レートを省けば、48,000。
+#[test]
+fn a_long_song_becomes_placements_of_one_sound() {
+    let mut session = band();
+    run(
+        &mut session,
+        [
+            Command::TempoSet { bpm: 960.0 },
+            arrange(SOURCE, 1_020.0, 9.0),
+        ],
+    );
+    let folder = Folder::new();
+    let mut app = folder.app(session);
+    let length = 1_040 * 3_000;
+    let before = heard(&app, SOURCE, None, length);
+    let wanted = BounceOrder {
+        sample_rate: None,
+        ..order(BounceWhat::Song)
+    };
+    let (view, report) = bounce(&mut app, wanted);
+    assert_eq!(report.sample_rate, 48_000);
+    let own = view.project.tracks.len();
+    let song = &view.project.tracks[own - 1].song;
+    let starts: Vec<f64> = song.iter().map(|own| own.start.to_f64()).collect();
+    assert_eq!((starts, view.project.assets.len()), (vec![0.0, 1_024.0], 1));
+    let after = heard(&app, own, None, length);
+    let (gap, at) = worst(&before.chain, &after.chain);
+    assert!(gap < 1e-6, "{gap} at {at}");
+    assert!(before.chain[1_024 * 3_000 * 2..]
+        .iter()
+        .any(|x| x.abs() > 0.05));
+}
+
+/// 使う音が読めなければ、無音を焼き込まずに、名前を挙げて断る。
+#[test]
+fn a_sound_that_cannot_be_read_is_not_bounced_as_silence() {
+    let mut session = band();
+    let lost = AssetSource {
+        name: "lost.wav".to_owned(),
+        content: Identity::from_digest(1_044, [7; 32]),
+        channels: 1,
+        sample_rate: SR,
+        frames: 500,
+    };
+    run(
+        &mut session,
+        [
+            Command::AssetAdd {
+                source: Box::new(lost),
+            },
+            Command::TrackSetSample {
+                track: SOURCE.into(),
+                asset: 1.into(),
+            },
+        ],
+    );
+    let error = refused(session, order(BounceWhat::Song)).to_string();
+    assert!(error.contains("lost.wav"), "{error}");
 }
