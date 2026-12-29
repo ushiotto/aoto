@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { SONG_CUTS } from "../test/songCuts";
+import { painted } from "../test/songBrush";
 import { placement } from "../test/songRoll";
-import { cutBy, cutText, lostIn } from "./songCut";
+import { cutBy, cutsBy, cutText, lostIn } from "./songCut";
 
 type Row = (typeof SONG_CUTS)[number];
 const songOf = ({ song }: Row) => song.map(([from, until], at) => placement(at, from, until));
@@ -36,15 +37,15 @@ test("what is lost is the rest of it, with a remainder too short to stay", () =>
   const song = [placement(1, 0, 4), placement(2, 4, 8), placement(3, 8, 12)];
   const lost = (start: number, end: number) =>
     cutBy(song, null, { start, end }).map((cut) => [cut.own.clip.id, cut.lost]);
-  expect(lost(1, 2)).toEqual([[1, { start: 1, end: 2 }]]);
+  expect(lost(1, 2)).toEqual([[1, [{ start: 1, end: 2 }]]]);
   // 1 の頭に残る 1/32 拍は、短すぎて一緒に消える。
   expect(lost(1 / 32, 9)).toEqual([
-    [1, { start: 0, end: 4 }],
-    [2, { start: 4, end: 8 }],
-    [3, { start: 8, end: 9 }],
+    [1, [{ start: 0, end: 4 }]],
+    [2, [{ start: 4, end: 8 }]],
+    [3, [{ start: 8, end: 9 }]],
   ]);
   // 終わりに残る 1/32 拍も。
-  expect(lost(1, 4 - 1 / 32)).toEqual([[1, { start: 1, end: 4 }]]);
+  expect(lost(1, 4 - 1 / 32)).toEqual([[1, [{ start: 1, end: 4 }]]]);
   expect(lost(12, 20)).toEqual([]);
 });
 
@@ -69,3 +70,31 @@ test("what is lost is drawn in one piece where no gap would be seen, and only wh
   ]);
   expect(lostIn(cuts, { start: 100, end: 116 }, 64)).toEqual([]);
 });
+
+const hole = (start: number, end: number) => ({ start, end });
+const HOLES = [
+  [hole(1, 2), hole(3, 3.5)],
+  [hole(0, 1), hole(1, 2), hole(2, 4.5)],
+  [hole(1 / 32, 1), hole(1 + 1 / 32, 7), hole(8, 9), hole(10, 11 + 31 / 32)],
+  [hole(3, 13), hole(19, 20), hole(24, 30)],
+  [hole(5, 6), hole(13, 20)],
+];
+
+test.each(HOLES.flatMap((holes) => [[], [3], [1, 4]].map((held) => ({ holes, held }))))(
+  "several holes at once cut what a brush would, and leave what is held: $holes, $held",
+  ({ holes, held }) => {
+    const song = [
+      placement(1, 0, 4),
+      placement(2, 4, 5),
+      placement(3, 6, 12),
+      placement(4, 12, 13),
+      placement(5, 20, 24),
+    ];
+    const cuts = cutsBy(song, new Set(held), holes);
+    const touched = song
+      .filter(({ clip }) => !held.includes(clip.id))
+      .filter(({ start, end }) => holes.some((one) => one.start < end && one.end > start));
+    expect(cuts.map(({ own }) => own.clip.id)).toEqual(touched.map(({ clip }) => clip.id));
+    expect(cuts.map(({ left }) => left)).toEqual(touched.map((own) => painted(own, holes)));
+  },
+);
