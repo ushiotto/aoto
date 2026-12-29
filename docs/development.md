@@ -198,6 +198,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 曲の配置を選ぶと、そのクリップだけが開いて編集できる。描いてある箱だけを押せ、キーで選んだものは必ず見えるところに出る。マス目のキーは配置に効かない。消えたら欄を閉じ、フォーカスは曲に残る | `src/logic/songPick.test.ts` (ランダムな曲・範囲・幅)、`src/logic/chosenPlacement.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
 | 開いている配置の再生位置の線は、曲の位置と `start - offset` から決まり、配置が鳴っているあいだだけ出る | `src/logic/songProgress.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
 | 下の欄のどのボタンも、同じクリップなら、スロットからでも配置からでも同じものを送る | `src/test/placementPanel.test.tsx` | 3 |
+| 曲の配置を引いているあいだに見せる「切られるもの」は、離すとアプリが本当に切るもの。見せていないところへは置かない | `aoto-harness/tests/engine_tables/song_cuts.rs` (コマンドの答えの表)、`src/logic/songCut.test.ts`、`src/logic/songLaid.test.ts`、`src/logic/premiseSong.test.ts`、`src/test/appSongMove.test.tsx` | 3 |
+| 曲の配置の端は、見えていて、掴めるところでだけ引ける。もう片方の端を越えない。Delete を続けて押しても、同じものを 2 度消さず、隣へ進む | `src/logic/songMove.test.ts`、`src/logic/songPick.test.ts`、`src/test/appSongEdit.test.tsx`、`visual/songHand.spec.ts` | 3 |
+| 曲の配置をキーで直して何かを失うなら、1 回めは見せるだけ。押しっぱなしは 2 度めに数えず、ほかのキー・フォーカス・選択・曲が替わると、待つのをやめる。見せていないものは、送る直前にできていても切らない | `src/logic/songKeyEdit.test.ts`、`src/logic/songKeyPlace.test.ts`、`src/test/appSongKeys.test.tsx`、`src/test/unfinished.test.tsx` | 3 |
 | 曲に置くのは、曲全体の終わりの小節の頭だけ。続けて押せば重ならずに並び、終わりが変わっていれば送らない。置けないときはわけを言う | `src/logic/songPut.test.ts` (ランダムな曲と拍子)、`src/test/appSongPut.test.tsx` | 3 |
 | いちばん長い名前でも、シーンの 2 つのボタンは欠けず、開いたクリップの帯のボタンは窓に収まる | `visual/scenePut.spec.ts` | 4 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
@@ -206,6 +209,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
+| 日本語の文を JSX の行の折り返しで切らない (画面では空白になる)。1 つの文字列の定数にする | lint `aoto/no-broken-text` | 2 |
 | フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | テストは、画面が描き終わる前に読まない。`user.*`・`findBy*`・`waitFor` は、React の仕事が残らず片付いてから返る | `src/test/reactWork.ts` (`setup.ts` が Testing Library に渡す)、`reactWork.test.ts` | 3 |

@@ -1,5 +1,6 @@
 // 曲の画面で、配置を選ぶこと: 押したところの配置、キーで隣へ、選んだものを見えるようにする。DOM に依存しない。
 import type { ClipId, PlacementSummary, Project, Track } from "../types";
+import type { ScreenCommand } from "./action";
 import { isPlaced, type Chosen, type Placed } from "./slots";
 import { placementIn } from "./clips";
 import { firstAfter, NAMED, NARROW } from "./songBlocks";
@@ -14,7 +15,7 @@ export interface Frame {
 
 /** 1 拍の幅 (px)。 */
 const scaleOf = ({ seen, width }: Frame): number => width / widthOf(seen);
-const lengthOf = ({ start, end }: PlacementSummary): number => end - start;
+const lengthOf = ({ start, end }: Sight): number => end - start;
 
 /** `x` (px) に描いてある配置。何も無いか、狭くて帯にまとまっているものなら null (どれを押したのか、見えていない)。 */
 export function placementAt(song: readonly PlacementSummary[], frame: Frame, x: number): ClipId | null {
@@ -68,8 +69,28 @@ export function stepFrom(project: Project, chosen: Chosen | null, step: Step, se
   return other === undefined ? null : pick(other, nearest(songOf(other), own.start));
 }
 
+/** 選んでいる配置を消したあとに選ぶもの: 同じトラックの次の配置、無ければ前。`going` (消すと送って、答えを待っているもの) は飛ばす。ほかに無ければ null。 */
+export function besidePicked(project: Project, chosen: Chosen | null, going: ReadonlySet<ClipId>): Placed | null {
+  const now = pickedIn(project, chosen);
+  if (now === null) return null;
+  const song = songOf(now.track);
+  const at = song.indexOf(now.own);
+  const stays = ({ clip }: PlacementSummary) => !going.has(clip.id);
+  return pick(
+    now.track,
+    song.slice(at + 1).find((own) => stays(own)) ?? song.slice(0, at).findLast((own) => stays(own)),
+  );
+}
+
+/** 配置を、曲から消す。 */
+export const removePlacement = ({ track, clip }: Placed): ScreenCommand => ({
+  type: "arrange_remove",
+  track: { id: track },
+  placement: { clip },
+});
+
 /** 配置 `own` が 1 つの箱として見える範囲。もう読めるだけ見えていれば、そのまま。帯にまとまる狭さなら、名前の出る幅まで拡大する。 */
-export function framing(own: PlacementSummary, { seen, width }: Frame, whole: number): Sight {
+export function framing(own: Sight, { seen, width }: Frame, whole: number): Sight {
   const scale = scaleOf({ seen, width });
   const long = lengthOf(own);
   const isBox = long * scale >= NARROW;

@@ -35,17 +35,17 @@ import {
   sameSend,
   sceneThere,
 } from "./premiseParts";
+import { holdsSong, isSong, type SongCommand } from "./premiseSong";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
-/** 曲の配置と曲への戻し、いくつものノートの編集。まだ画面から送らない (src/cliOnly.ts)。 */
-type Unsent = Extract<SentCommand, { placement: unknown } | { now: unknown } | { notes: unknown }>;
-const isUnsent = (command: SentCommand): command is Unsent =>
-  ["placement", "now", "notes"].some((key) => key in command);
+/** 曲への戻しと、いくつものノートの編集。 */
+type Unsent = Extract<SentCommand, { now: unknown } | { notes: unknown }>;
+const isUnsent = (command: SentCommand): command is Unsent => ["now", "notes"].some((key) => key in command);
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, ApartCommand | RackCommand>, between: Between): boolean {
+function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCommand>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -163,6 +163,7 @@ export const checkedRequest = (
   commands.every((command) => {
     const between = { seen: seen.project, now: base.project };
     if (isRack(command)) return holdsRack(command, between);
+    if (isSong(command)) return holdsSong(command, between);
     if (!laneThere(command, base.project)) return false;
     return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })

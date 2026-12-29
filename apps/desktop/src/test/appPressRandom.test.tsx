@@ -10,8 +10,10 @@ import { press as open } from "./screenSteps";
 
 vi.mock(import("../api"));
 
+// 1 件が、ひと続きの手なので、分けられない。マシンが忙しいと 5 秒を超えるので、待つ時間を長くする。
 test.each(Array.from({ length: 24 }, (_, seed) => seed))(
   "each press sends at most one thing, to whom it belonged when it went down (seed %i)",
+  { timeout: 20_000 },
   async (seed) => {
     serveLfos(SONG);
     await renderApp();

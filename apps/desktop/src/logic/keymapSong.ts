@@ -130,4 +130,17 @@ export const SONGS = [
     ["arrange_return"],
     TAB_THEN_ENTER,
   ),
+  pointer("scene_to_song", "シーンを、曲の終わりに置く", ["arrange_scene"], TAB_THEN_ENTER),
+  pointer(
+    "placement_offset",
+    "開いている曲の配置で、中身の何拍めから鳴らすかを決める",
+    ["arrange_offset"],
+    "Tab で欄へ移って打つ",
+  ),
+  pointer(
+    "placement_move",
+    "曲に置いたものを、ドラッグで動かす。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
+    ["arrange_move", "arrange_trim"],
+    "配置を選んで、⌥ と矢印 (端は、⇧ も)",
+  ),
 ] as const satisfies readonly Operation[];

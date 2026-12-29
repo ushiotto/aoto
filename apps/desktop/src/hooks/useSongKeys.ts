@@ -5,9 +5,23 @@ import type { View } from "../types";
 import { useKeyTarget } from "./useKeyTarget";
 import { usePlaceNow } from "./usePlayhead";
 import type { SongHand } from "./useSongHand";
+import { useSongEdit, type SongEdit } from "./useSongEdit";
 import { useSongPick, type Choosing, type SongPick } from "./useSongPick";
 
 export type { Choosing } from "./useSongPick";
+
+const EDITS = [
+  "duplicate",
+  "move_back",
+  "move_next",
+  "move_up",
+  "move_down",
+  "start_back",
+  "start_next",
+  "end_back",
+  "end_next",
+] as const;
+const editing = (edit: SongEdit["edit"]) => Object.fromEntries(EDITS.map((name) => [name, edit(name)]));
 
 /** 曲の画面が引き受けるキーの操作: 拡大・縮小・全体と、前・次の線への頭出しと、配置を選ぶこと。頭出しは、続けて押せば、答えを待たずに線 1 つずつ進む。曲の終わりで止まる。 */
 export function useSongKeys(
@@ -16,8 +30,9 @@ export function useSongKeys(
   hand: SongHand,
   box: RefObject<HTMLElement | null>,
   run: (action: Action) => void,
-): { pick: SongPick; target: ReturnType<typeof useKeyTarget> } {
-  const pick = useSongPick(view, choice, hand, box);
+): { pick: SongPick; edit: SongEdit; target: ReturnType<typeof useKeyTarget> } {
+  const pick = useSongPick(view, choice, hand, box, run);
+  const edit = useSongEdit(view, choice, pick, hand, box, run);
   const { seen, width, end, reveal } = hand;
   const now = usePlaceNow(view);
   /** 頭出しを送って、まだ答えの来ていない、いちばん新しい位置。 */
@@ -48,8 +63,21 @@ export function useSongKeys(
     pick_next: pick.step("next"),
     pick_up: pick.step("up"),
     pick_down: pick.step("down"),
-    // 選んでいるあいだだけ、Enter と Escape を引き受ける。
-    ...(pick.own !== null && { commit: pick.open, cancel: pick.giveUp }),
+    pressed: edit.pressed,
+    // 選んでいるあいだだけ、選んだものを直すキーと、Enter と Escape を引き受ける。
+    ...(pick.own !== null && {
+      ...editing(edit.edit),
+      commit: pick.open,
+      remove: pick.remove,
+      split: () => {
+        // 鳴っているあいだは、押したときの拍。
+        edit.split(now().beats);
+      },
+      cancel: () => {
+        // 待っているものがあれば、消えるのはそれだけ。
+        if (!edit.dropped()) pick.giveUp();
+      },
+    }),
   });
-  return { pick, target };
+  return { pick, edit, target };
 }

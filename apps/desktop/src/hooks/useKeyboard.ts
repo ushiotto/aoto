@@ -98,7 +98,7 @@ export function useKeyboard(wiring: Wiring): void {
     }
     if (event.key === "Alt") KEY_TARGETS.option(true);
     showKeptFocus();
-    KEY_TARGETS.pressed(event.key, targetsOn(path));
+    KEY_TARGETS.pressed(event.key, targetsOn(path), event.repeat);
     const focus = focusOf(path, wiring.modal, KEY_TARGETS);
     const there = inRoll(focus.area) ? wiring.roll : wiring;
     const resolved = resolve(event, focus, { ...wiring, view: there.view, clipboard });

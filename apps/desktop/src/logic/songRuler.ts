@@ -33,11 +33,12 @@ export interface RulerHold {
   fine: boolean;
 }
 
-const beatAt = (x: number, { seen, width }: Scale): number =>
+/** `x` (px) の拍。端より外は、端。 */
+export const beatAt = (x: number, { seen, width }: Scale): number =>
   placeAt(seen, Math.max(0, Math.min(1, x / Math.max(1, width))));
-const lineNear = (beat: number, step: number): number => Math.max(0, Math.round(beat / step) * step);
+export const lineNear = (beat: number, step: number): number => Math.max(0, Math.round(beat / step) * step);
 /** 線の間。`fine` なら、いつも 1 拍。 */
-const stepOf = ({ seen, width, signature }: Scale, fine: boolean): number =>
+export const stepOf = ({ seen, width, signature }: Scale, fine: boolean): number =>
   fine ? 4 / signature.denominator : markStep(seen, width, signature);
 
 /** `x` (px) を押した。 */

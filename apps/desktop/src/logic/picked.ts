@@ -1,6 +1,7 @@
 // 画面だけの「選んでいるもの」: 開いているスロット、持っているクリップ、右の欄の持ち主。DOM に依存しない。
-import type { Project, View } from "../types";
+import type { Project, Track, View } from "../types";
 import { lacks } from "./clipContent";
+import { placementIn } from "./clips";
 import { stillLifted, type Lifted } from "./clipMoves";
 import {
   isPlaced,
@@ -11,7 +12,7 @@ import {
   slotOf,
   type Chosen,
   type HostId,
-  type Slot,
+  type Placed,
 } from "./slots";
 
 /** 帯の音作りのつまみを、たたんでいるか。すべてのトラックで 1 つ (ミキサーの行を、どの列でも同じ高さに並べる)。中身は hooks/useStripFold.ts。 */
@@ -47,10 +48,18 @@ export type PickEvent =
   | { kind: "chain"; host: HostId | null; face?: PanelFace }
   | { kind: "song"; open: boolean };
 
+/** 選んでいる配置が、別のトラックへ移っていれば、そこ。もとのトラックにあるか、どこにも無ければ null。 */
+function placedElsewhere({ track, clip }: Placed, { tracks }: Project): Placed | null {
+  const has = (one: Track | undefined) => one !== undefined && placementIn(one, clip) !== undefined;
+  // ほとんどいつも、もとのトラックにある: そこだけ見て終わる。
+  if (has(tracks.find(({ id }) => id === track))) return null;
+  const now = tracks.find((one) => has(one));
+  return now ? { track: now.id, clip } : null;
+}
+
 /** 選んでいたクリップが、`before` から `project` までのあいだに移った先。移っていなければ null。 */
-function movedTo(selected: Chosen | null, before: Project, project: Project): Slot | null {
-  // 配置は、クリップの ID で指しているので、動いても選び直さない。
-  if (isPlaced(selected)) return null;
+function movedTo(selected: Chosen | null, before: Project, project: Project): Chosen | null {
+  if (isPlaced(selected)) return placedElsewhere(selected, project);
   const clip = selected && slotAt(before, selected)?.slot.clip;
   if (!selected || !clip || slotAt(project, selected)?.slot.clip?.id === clip.id) return null;
   return slotOf(project, clip.id);

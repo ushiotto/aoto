@@ -139,8 +139,8 @@ const idIn = (values: readonly (string | null | undefined)[]): number | null => 
 export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", () => void>> {
   /** Option を押した・放した (途中のドラッグが、移すと写すを替える)。操作ではないので、表には載らない。 */
   option?: (held: boolean) => void;
-  /** この部品の中で、キーが押された (変換中のものも)。操作ではないので、表には載らない。 */
-  pressed?: (key: string) => void;
+  /** この部品の中で、キーが押された (変換中のものも)。`held` は、押しっぱなしの繰り返し。操作ではないので、表には載らない。 */
+  pressed?: (key: string, held: boolean) => void;
   /** 選んでいるエンベロープの点。点を動かすキーは、これを動かす。 */
   picked?: () => PickedPoints | null;
   /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
@@ -187,7 +187,7 @@ export interface KeyTargets {
   /** Option を押した・放した。聞いている部品すべてに知らせる。 */
   option: (held: boolean) => void;
   /** `path` の上の部品に、押されたキーを知らせる。 */
-  pressed: (key: string, path: readonly string[]) => void;
+  pressed: (key: string, path: readonly string[], held?: boolean) => void;
 }
 
 export function createKeyTargets(): KeyTargets {
@@ -228,8 +228,8 @@ export function createKeyTargets(): KeyTargets {
     option(held) {
       for (const { handlers } of declared.slice()) handlers().option?.(held);
     },
-    pressed(key, path) {
-      for (const id of path) declaredAs(id)?.pressed?.(key);
+    pressed(key, path, held = false) {
+      for (const id of path) declaredAs(id)?.pressed?.(key, held);
     },
   };
 }
