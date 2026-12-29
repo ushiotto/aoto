@@ -12,12 +12,12 @@ use crate::{
     AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ChainPlace, ClipId, ClipParam,
     ClipRef, Command, CommandError, Device, DeviceId, DeviceKind, DeviceRef, EmptySlots,
     EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef,
-    Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroTarget,
-    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
-    NewNote, NoteId, NoteRef, NotesRef, ParamId, ParamValue, PlacementRef, PlacementsRef,
-    PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range,
-    Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
-    LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroId,
+    MacroRef, MacroTarget, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
+    MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef, ParamId, ParamValue, PlacementRef,
+    PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId,
+    RackRef, Range, Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef,
+    WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -277,6 +277,7 @@ pub fn edit() -> impl Strategy<Value = Command> {
         2 => lfos().boxed(),
         2 => arrangement().boxed(),
         2 => racking().boxed(),
+        2 => macro_command().boxed(),
         1 => crossing().boxed(),
         2 => several_notes().boxed(),
     ]
@@ -1068,7 +1069,7 @@ pub const fn needs_lfos(command: &Command) -> bool {
     )
 }
 
-/// ラック (ファイルの版 28 から) のコマンドか。古い版の形にするテストが、除くために使う。
+/// ラック (ファイルの版 28 から) と、その中のマクロ (版 29 から) のコマンドか。古い版の形にするテストが、除くために使う。
 #[must_use]
 pub const fn needs_racks(command: &Command) -> bool {
     matches!(
@@ -1081,6 +1082,11 @@ pub const fn needs_racks(command: &Command) -> bool {
             | Command::RackChainRename { .. }
             | Command::RackChainSetGain { .. }
             | Command::RackChainSetMute { .. }
+            | Command::MacroAdd { .. }
+            | Command::MacroRemove { .. }
+            | Command::MacroRename { .. }
+            | Command::MacroMap { .. }
+            | Command::MacroUnmap { .. }
             | Command::DeviceInsert { chain: Some(_), .. }
             | Command::DeviceMove { chain: Some(_), .. }
     )
@@ -1557,6 +1563,55 @@ pub fn racking() -> impl Strategy<Value = Command> {
         2 => (host(), rack(), chain(), any::<bool>()).prop_map(|(track, rack, chain, muted)| {
             Command::RackChainSetMute { track, rack, chain, muted }
         }).boxed(),
+    ]
+}
+
+/// マクロを足す・消す・名前を変える・先を足す・外す編集。ないものと、先になれないパラメータと、範囲の外の値も出る。
+pub fn macro_command() -> impl Strategy<Value = Command> {
+    let host =
+        || prop_oneof![6 => (1usize..=3).prop_map(HostRef::from), 2 => Just(Host::Master)].boxed();
+    let rack = || {
+        prop_oneof![9 => (0usize..4).prop_map(RackRef::from), 1 => selector::<RackId>(4)].boxed()
+    };
+    let own = || {
+        let number = prop_oneof![9 => (0usize..4).prop_map(Ref::from), 1 => selector::<MacroId>(4)];
+        let within =
+            (rack(), number).prop_map(|(rack, r#macro)| MacroRef::Within { rack, r#macro });
+        let id = (0u64..60).prop_map(|id| MacroRef::Id {
+            id: MacroId::from_raw(id),
+        });
+        prop_oneof![9 => within, 1 => id].boxed()
+    };
+    let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("n".repeat(256))].boxed();
+    let device = || (1usize..10).prop_map(DeviceRef::from).boxed();
+    let param = || {
+        // トラックに、はじめからあるエフェクトのもの。当たりやすくする。
+        let usual: Vec<ParamId> = ParamId::all()
+            .filter(|own| own.descriptor().automation == Automation::Linear)
+            .filter(|own| LEGACY_CHAIN.contains(&own.descriptor().device))
+            .collect();
+        let any: Vec<ParamId> = ParamId::all().collect();
+        prop_oneof![3 => prop::sample::select(usual), 1 => prop::sample::select(any)].boxed()
+    };
+    let end = || {
+        // JSON では、NaN と無限大は「書いていない」になる (`tests/macro_commands.rs` で確かめる)。
+        let odd = prop::sample::select(vec![0.0f32, -0.0, 1.0, 1.0e6]);
+        prop::option::of(prop_oneof![2 => 0.0f32..1.0, 1 => odd]).boxed()
+    };
+    prop_oneof![
+        3 => (host(), rack(), prop::option::of(name()))
+            .prop_map(|(track, rack, name)| Command::MacroAdd { track, rack, name }),
+        2 => (host(), own()).prop_map(|(track, r#macro)| Command::MacroRemove { track, r#macro }),
+        2 => (host(), own(), name())
+            .prop_map(|(track, r#macro, name)| Command::MacroRename { track, r#macro, name }),
+        6 => (host(), own(), device(), param(), end(), end()).prop_map(
+            |(track, r#macro, device, param, from, to)| Command::MacroMap {
+                track, r#macro, device, param, from, to,
+            }
+        ),
+        2 => (host(), own(), device(), param()).prop_map(|(track, r#macro, device, param)| {
+            Command::MacroUnmap { track, r#macro, device, param }
+        }),
     ]
 }
 

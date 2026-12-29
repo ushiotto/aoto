@@ -70,9 +70,9 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MacroId, MappingId, MappingRef, NoteId, NoteRef, PlacementRef,
-    RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef, TrackId,
-    TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, MacroId, MacroRef, MappingId, MappingRef, NoteId, NoteRef,
+    PlacementRef, RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef,
+    TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
@@ -82,7 +82,8 @@ pub use lfo::{
     MAX_LFO_TARGETS,
 };
 pub use macros::{
-    Macro, MacroTarget, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    DroppedMacroTarget, Macro, MacroTarget, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES,
+    MAX_MACRO_TARGETS,
 };
 pub use mapping::{
     control_of, share_of, MapControl, MapRange, MapSource, MapTarget, MapTargetRef, MappedTo,

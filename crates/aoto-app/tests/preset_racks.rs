@@ -230,6 +230,11 @@ fn a_load_does_not_overwrite_the_mix_of_a_rack_that_changed_while_it_was_read() 
             chain,
             name: "x".to_owned(),
         },
+        Command::MacroAdd {
+            track,
+            rack,
+            name: None,
+        },
     ];
     let mut device = load("factory:Wide Room", 2);
     let Request::PresetLoad { replaces, .. } = &mut device else {
@@ -294,4 +299,24 @@ fn macros_are_never_dropped_silently_when_a_chain_is_saved() {
     assert_eq!(project(&app).tracks[1].racks, []);
     run(&mut app, &Request::dispatch(Command::Undo));
     assert_eq!(project(&app), before);
+
+    // `macro-add` で足しただけの、先のないマクロも同じ。消せば、保存できる。
+    let mut own = session(1, 4);
+    RackSeed::of(1, 0, &[1]).place(&mut own).expect("rack");
+    let mut app = work.app(own);
+    let rack = project(&app).tracks[1].racks[0].id;
+    let add = Command::MacroAdd {
+        track: 2.into(),
+        rack: 1.into(),
+        name: None,
+    };
+    run(&mut app, &Request::dispatch(add));
+    let error = app.execute(&save("added", 2)).expect_err("refused");
+    let why = RackError::MacrosInChainPreset { rack };
+    assert!(
+        matches!(&error, Error::Command(CommandError::Rack(own)) if *own == why),
+        "{error}"
+    );
+    run(&mut app, &Request::dispatch(Command::Undo));
+    run(&mut app, &save("added", 2));
 }
