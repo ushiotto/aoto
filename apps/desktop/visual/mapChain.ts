@@ -138,7 +138,7 @@ async function openRouting(page: Page, state: Script) {
 export function routingSurveys(state: Script): Survey[] {
   return [
     controlSurvey("routing-rows", (page) => open(page, state, { lenient: true }), ".route-open"),
-    controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS})`),
+    controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS}), .chain-add`),
   ];
 }
 

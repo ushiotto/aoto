@@ -78,6 +78,8 @@ async function pressed(name: string, index: number): Promise<string[]> {
   if (element === undefined) throw new Error(`${name}: ボタン ${index} がありません`);
   const before = requests().length;
   const may = allowed(operationOf(element));
+  // 本物のブラウザでは、inert の中 (ダイアログのうしろ) は押せず、フォーカスも置けない。jsdom は守らないので、送るものだけを見る。
+  const isReachable = element.closest("[inert]") === null;
   // ブラウザは、押したボタンにフォーカスを置く。押して自分が消えても、フォーカスは画面に残る。
   act(() => {
     element.focus();
@@ -85,7 +87,7 @@ async function pressed(name: string, index: number): Promise<string[]> {
   fireEvent.click(element);
   // 選んでもらう (保存先など) のあとに続く依頼まで、出そろうのを待つ。
   await act(tick);
-  const lost = document.activeElement === document.body;
+  const lost = isReachable && document.activeElement === document.body;
   const strangers = requests()
     .slice(before)
     .map((request) => (request.op === "dispatch" ? request.command.type : request.op))

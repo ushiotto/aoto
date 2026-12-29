@@ -3572,6 +3572,12 @@ body.mapping [data-map],
   gap: 8px;
 }
 
+.export-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .export-row > .dim:first-child {
   width: 84px;
 }
@@ -3581,7 +3587,7 @@ body.mapping [data-map],
   background: var(--accent);
 }
 
-/* 書き出しの結果の帯。片づけるまで、下の帯の上に出る。 */
+/* 書き出しとバウンスの結果の帯。片づけるまで、下の帯の上に出る。 */
 .export-news {
   flex: none;
   display: flex;

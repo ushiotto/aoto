@@ -26,7 +26,7 @@ pub(super) fn settle_report(report: &mut Value) {
     }
 }
 
-fn dispatch(app: &mut App, command: Command) {
+pub(super) fn dispatch(app: &mut App, command: Command) {
     let expected = expecting(&app.view());
     run(
         app,

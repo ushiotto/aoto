@@ -1,15 +1,17 @@
-// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のものと、曲の画面、音の書き出し。
+// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のものと、曲の画面、音の書き出し、バウンス。
 import { act, fireEvent } from "@testing-library/react";
 import { external } from "./appHarness";
 import { recordingBecomes } from "./recordingHarness";
 import { kept, monitored, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
 import { button, dialog, press, shown } from "./screenSteps";
+import { BOUNCE_SCREENS } from "./bounceScreens";
 import { EXPORT_SCREENS } from "./exportScreens";
 import { SONG_SCREENS } from "./songScreens";
 
 export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
   ...SONG_SCREENS,
   ...EXPORT_SCREENS,
+  ...BOUNCE_SCREENS,
   "the input for recording": async () => {
     await press("音声の設定");
     await press("Input");
