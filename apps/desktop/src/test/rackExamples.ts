@@ -27,6 +27,7 @@ export const RACK_EXAMPLES: Command[] = [
     to: 0,
   },
   { type: "macro_unmap", track: 1, macro: { rack: { id: 30 }, macro: 1 }, device: 5, param: "gain_db" },
+  { type: "macro_set", track: 1, macro: { rack: 1, macro: 1 }, value: 0.25 },
   // 置く先のチェーン。書かないこと (いまのチェーンのまま) と、外へ出す "none" は、違う行になる。
   { type: "device_insert", track: 1, position: 4, kind: "eq", chain: { rack: 1, chain: 2 } },
   { type: "device_insert", track: 1, position: 4, kind: "eq", chain: "none" },

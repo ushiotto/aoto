@@ -1042,6 +1042,11 @@ fn command_arguments(command: &Command) -> Vec<String> {
             "macro-unmap",
             vec![s(track), s(r#macro), s(device), s(param)],
         ),
+        Command::MacroSet {
+            track,
+            r#macro,
+            value,
+        } => ("macro-set", vec![s(track), s(r#macro), s(value)]),
         Command::LfoAdd { track, shape, rate } => ("lfo-add", vec![s(track), s(shape), s(rate)]),
         Command::LfoRemove { track, lfo } => ("lfo-remove", vec![s(track), s(lfo)]),
         Command::LfoSetShape { track, lfo, shape } => {
@@ -3347,6 +3352,16 @@ fn table() -> Vec<(Request, bool)> {
             param: ParamId::GainDb,
             from: None,
             to: None,
+        }),
+        ok(Command::MacroSet {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            value: 0.25,
+        }),
+        no(Command::MacroSet {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            value: -0.5,
         }),
         ok(Command::MacroUnmap {
             track: Host::Master,

@@ -9,5 +9,6 @@ mod again;
 mod cases;
 mod expected;
 mod found;
+mod macros;
 mod model;
 mod rig;

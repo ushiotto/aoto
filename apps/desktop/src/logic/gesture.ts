@@ -65,6 +65,7 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   master_set_volume: "steps",
   send_set: "steps",
   rack_chain_set_gain: "steps",
+  macro_set: "steps",
   send_set_pre: "once",
   send_remove: "once",
   track_set_output: "once",

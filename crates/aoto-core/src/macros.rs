@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::Device;
+use crate::envelope::Automated;
 use crate::history::Change;
 use crate::ids::{DeviceId, Host, MacroId, RackId, TrackId};
 use crate::mapping::{Dial, MapRange};
@@ -151,6 +152,18 @@ impl Macro {
         Ok(())
     }
 
+    /// つまみの位置にできる値か (決まり 2)。
+    ///
+    /// # Errors
+    ///
+    /// 0 から 1 ではないとき (NaN も)。
+    pub(crate) fn check_value(&self, value: f32) -> Result<(), RackError> {
+        if (0.0..=1.0).contains(&value) {
+            return Ok(());
+        }
+        Err(RackError::MacroValue { id: self.id })
+    }
+
     /// 先を 1 つ外す。
     ///
     /// # Errors
@@ -207,6 +220,30 @@ pub(crate) fn dropped(changes: &[Change]) -> Vec<DroppedMacroTarget> {
     found
 }
 
+/// `racks` の中で、`target` を回すマクロ。
+pub(crate) fn turning(racks: &[Rack], target: Automated) -> Option<&Macro> {
+    let Automated::DeviceParam { device, param } = target else {
+        return None;
+    };
+    let turns = |own: &MacroTarget| (own.device, own.param) == (device, param);
+    let mut macros = racks.iter().flat_map(|own| &own.macros);
+    macros.find(|own| own.targets.iter().any(turns))
+}
+
+/// 表の違いが、マクロの位置だけなら、動いたマクロと、前と後の位置。ほかも違えば `None`。
+pub(crate) fn only_turned(before: &[Rack], after: &[Rack]) -> Option<Vec<(MacroId, f32, f32)>> {
+    let mut same = before.to_vec();
+    let mut moved = Vec::new();
+    let news = after.iter().flat_map(|own| &own.macros);
+    for (own, new) in same.iter_mut().flat_map(|own| &mut own.macros).zip(news) {
+        if own.id == new.id && !own.value.same_bits(&new.value) {
+            moved.push((own.id, own.value, new.value));
+            own.value = new.value;
+        }
+    }
+    (same == after).then_some(moved)
+}
+
 impl MacroTarget {
     /// マクロの位置が `value` (0 から 1) のときの、先の値。つまみの目盛りの上で、まっすぐ動く (MIDI の割り当てと同じ)。
     #[must_use]
@@ -247,9 +284,7 @@ pub(crate) fn check(rack: &Rack, devices: &[Device]) -> Result<(), RackError> {
         if own.name.len() > MAX_MACRO_NAME_BYTES {
             return Err(RackError::LongMacroName { id });
         }
-        if !(0.0..=1.0).contains(&own.value) {
-            return Err(RackError::MacroValue { id });
-        }
+        own.check_value(own.value)?;
         let mut before = None;
         for target in &own.targets {
             let place = target.order();

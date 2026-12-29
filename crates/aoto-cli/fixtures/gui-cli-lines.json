@@ -3509,6 +3509,21 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "macro_set",
+        "track": 1,
+        "macro": {
+          "rack": 1,
+          "macro": 1
+        },
+        "value": 0.25
+      }
+    },
+    "line": "aoto --live macro-set 1 1.1 0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_insert",
         "track": 1,
         "position": 4,
@@ -6944,6 +6959,23 @@
       "expected_revision": 12
     },
     "line": "aoto --live macro-unmap 1 id:30.1 5 gain_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "macro_set",
+        "track": 1,
+        "macro": {
+          "rack": 1,
+          "macro": 1
+        },
+        "value": 0.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live macro-set 1 1.1 0.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

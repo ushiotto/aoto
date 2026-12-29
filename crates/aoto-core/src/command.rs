@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
-use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
+use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MacroRef, MappingRef,
@@ -14,7 +14,7 @@ use crate::lfo::{LfoError, LfoRate, LfoShape};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::notes::{NewNote, NotesRef, QuantizeGrid};
-use crate::overrides::ResumeScope;
+use crate::overrides::{macro_share, ResumeScope};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::Location;
 use crate::racks::RackError;
@@ -889,6 +889,14 @@ commands! {
             device: DeviceRef,
             param: ParamId,
         },
+        /// マクロを回す。value は、つまみの位置 (0 から 1)。先の値は、どれも、それぞれの範囲のその位置になる (device-set-param で 1 つずつ
+        /// 回したのと同じ。前に先を直に回していても、マクロの位置に合う)
+        MacroSet {
+            track: HostRef,
+            r#macro: MacroRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            value: f32,
+        },
     }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
@@ -1137,6 +1145,7 @@ impl Command {
             | Self::MacroRename { .. }
             | Self::MacroMap { .. }
             | Self::MacroUnmap { .. }
+            | Self::MacroSet { .. }
             | Self::LfoAdd { .. }
             | Self::LfoRemove { .. }
             | Self::LfoSetShape { .. }
@@ -1196,7 +1205,7 @@ impl Command {
         }
     }
 
-    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量)。
+    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量、マクロ)。
     #[must_use]
     pub const fn turns_a_knob(&self) -> bool {
         matches!(
@@ -1205,7 +1214,26 @@ impl Command {
                 | Self::TrackSetMix { .. }
                 | Self::SendSet { .. }
                 | Self::MasterSetVolume { .. }
+                | Self::MacroSet { .. }
         )
+    }
+
+    /// つまみを動かすコマンドの、途中の値 (`HandMove`) として、`value` が通るか。同じコマンドが取る値と、いつも同じ。値だけで決まるので、
+    /// 手のない (線を書かない) マスターのつまみも、先のないマクロも、ほかと同じく断る。つまみを動かさないコマンドなら、何も確かめない。
+    ///
+    /// # Errors
+    ///
+    /// そのつまみが取れない値のとき。
+    pub fn check_move(&self, value: ParamValue) -> Result<(), CommandError> {
+        match self {
+            Self::DeviceSetParam { param, .. } => Ok(param.descriptor().check(value)?),
+            Self::TrackSetMix { param, .. } => mix_value(*param, value).map(drop),
+            Self::SendSet { .. } | Self::MasterSetVolume { .. } => {
+                mix_value(MixParam::VolumeDb, value).map(drop)
+            }
+            Self::MacroSet { .. } => macro_share(value).map(drop),
+            _ => Ok(()),
+        }
     }
 
     /// 編集 (プロジェクトを変える) か、再生 (再生の状態だけを変える) か。
