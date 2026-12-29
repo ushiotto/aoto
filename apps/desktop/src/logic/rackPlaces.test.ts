@@ -7,7 +7,7 @@ import type { Action } from "./action";
 import { drop, hover, lift, type LaneBox, type LineBox } from "./chainDrag";
 import { shiftDevice } from "./devices";
 import type { ChainHost } from "./host";
-import { crossDevice } from "./rackMoves";
+import { crossDevice, shiftRack } from "./rackMoves";
 import { linesOf } from "./racks";
 
 /** 送る Command の行き先: 書いていなければ `own`、外なら `none`、チェーンならその ID。何も送らないなら undefined。 */
@@ -88,6 +88,53 @@ test("an arrow goes to the nearest place in the own chain", () => {
         places.findLast((place) => place < at + 1),
         places.find((place) => place > at + 1),
       ]),
+    );
+  }
+});
+
+/** ラックをまるごと動かす Command の位置。何も送らないなら undefined。 */
+function rackPlace(action: Action | null, song: Project, rack: Rack): number | undefined {
+  const command = action && commandOf(action, song);
+  if (command === null || command === undefined) return undefined;
+  expect(command).toMatchObject({ type: "rack_move", track: { id: 10 }, rack: { id: rack.id } });
+  return command.type === "rack_move" ? command.position : undefined;
+}
+
+/** `rack` を掴み、どの高さで離しても届く位置の、すべて。 */
+function rackReach(rack: Rack, host: ChainHost, song: Project): number[] {
+  const { lines, height } = layOut(host);
+  const drag = lift(rack, host);
+  const places = Array.from({ length: height / 5 + 5 }, (_, step) =>
+    rackPlace(drag && drop(hover(drag, step * 5 - 10, lines)), song, rack),
+  );
+  return [...new Set(places.filter((place) => place !== undefined))].toSorted((a, b) => a - b);
+}
+
+test("a rack is dragged to every place the model accepts, and to no other", () => {
+  expect(RACK_PLACES.flatMap(({ moves }) => moves.flat()).length).toBeGreaterThan(30);
+  for (const { devices, racks, moves } of RACK_PLACES) {
+    const { host, song } = songWith(devices, racks);
+    expect(
+      racks.map((rack) => rackReach(rack, host, song)),
+      JSON.stringify(racks),
+    ).toEqual(moves);
+  }
+});
+
+test("an arrow takes a rack to the nearest place on either side", () => {
+  for (const { devices, racks, moves } of RACK_PLACES) {
+    const { host, song } = songWith(devices, racks);
+    const now = linesOf(host).flatMap((line) =>
+      line.rack === null ? [] : [host.devices.findIndex(({ id }) => id === line.lead) + 1],
+    );
+    expect(
+      racks.map((rack) => [-1, 1].map((way) => rackPlace(shiftRack(rack.id, way === 1 ? 1 : -1), song, rack))),
+      JSON.stringify(racks),
+    ).toEqual(
+      moves.map((places, at) => {
+        const own = now[at] ?? 0;
+        return [places.findLast((place) => place < own), places.find((place) => place > own)];
+      }),
     );
   }
 });

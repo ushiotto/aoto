@@ -701,6 +701,7 @@
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `フォルダを選ぶ…` | クリック | `library_set` `preset_list` |
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `既定に戻す` | クリック | `library_set` `preset_list` |
 | (ウィンドウ全体) | (キー) | `⇧⌘↑ / ⇧⌘↓` | ラックの隣のデバイスにフォーカスを置いて押す | `device_move` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を並べ替える` | 上下にドラッグ | `rack_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にチェーンを足す` | クリック | `rack_chain_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 をほどく` | クリック | `rack_ungroup` |
@@ -718,6 +719,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools | button | `<track> ラック 1 チェーン 1 <chain> の名前を変える` | クリックして入力、Enter | `rack_chain_rename` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › EffectAdd | combobox | `<track> ラック 1 チェーン 1 <chain> にエフェクトを足す` | 選択 | `device_insert` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 1 チェーン 1 <chain> を消す` | クリック (いまは押せない) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を並べ替える` | 上下にドラッグ | `rack_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にチェーンを足す` | クリック | `rack_chain_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 をほどく` | クリック (いまは押せない) | — (画面の中だけ) |

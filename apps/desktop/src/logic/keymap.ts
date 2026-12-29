@@ -113,11 +113,11 @@ const TABLE = [
   },
   {
     id: "device_shift",
-    label: "フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす",
+    label: "フォーカスのあるデバイスか、見出しにフォーカスのあるラックを、1 つ前・1 つうしろへ動かす",
     chords: [cmd("ArrowUp"), cmd("ArrowDown")],
     areas: ["chain"],
     repeat: true,
-    produces: { kind: "actions", commands: ["device_move"], build: nudgeDevice },
+    produces: { kind: "actions", commands: ["device_move", "rack_move"], build: nudgeDevice },
   },
   {
     id: "device_cross",

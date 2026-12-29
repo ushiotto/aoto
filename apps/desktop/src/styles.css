@@ -301,7 +301,6 @@ button[aria-disabled="true"] {
   height: 22px;
   display: flex;
   align-items: center;
-  padding-left: 8px;
   font-size: 11px;
 }
 
@@ -330,7 +329,7 @@ button[aria-disabled="true"] {
 }
 
 .rack-head.refusing {
-  padding-right: 8px;
+  padding: 0 8px;
   color: var(--ink);
   background: var(--warn);
 }
@@ -498,7 +497,12 @@ button[aria-disabled="true"] {
   text-decoration: line-through;
 }
 
-.device-head .device-grip {
+.rack-head .rack-grip {
+  padding: 0 8px;
+}
+
+.device-head .device-grip,
+.rack-head .rack-grip {
   cursor: grab;
   touch-action: none;
 }
