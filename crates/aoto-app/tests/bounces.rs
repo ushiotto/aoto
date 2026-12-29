@@ -819,7 +819,8 @@ proptest! {
     fn any_song_sounds_the_same_when_bounced(own in drawn()) {
         let folder = Folder::new();
         let mut app = folder.app(song_of(&own));
-        let length = frames(20.0);
+        let end: u8 = own.placed.iter().map(|(gap, length, _)| gap + length).sum();
+        let length = frames(f64::from(end) / 4.0 + 1.0);
         let before = heard(&app, SOURCE, None, length);
         let asked = asked(BounceOrder { replace: own.replace, ..order(BounceWhat::Song) });
         let view = match app.execute(&asked) {
