@@ -196,7 +196,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "song_record_stop", 
+expected_revision?: Revision, } | { "op": "song_record_stop", turn?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -204,7 +204,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "song_record_cancel", 
+expected_revision?: Revision, } | { "op": "song_record_cancel", turn?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

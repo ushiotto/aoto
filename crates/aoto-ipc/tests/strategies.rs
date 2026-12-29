@@ -124,8 +124,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
         | Request::SongRecordStart { expected }
-        | Request::SongRecordStop { expected }
-        | Request::SongRecordCancel { expected }
+        | Request::SongRecordStop { expected, .. }
+        | Request::SongRecordCancel { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }

@@ -5,6 +5,10 @@
  */
 export type SongRecording = { 
 /**
+ * どの演奏か。アプリが起きてからの番号 (1 始まり)。
+ */
+turn: number, 
+/**
  * 録り始めた拍。曲が動き出すのを待っているあいだは、項目ごと出ない。
  */
 began?: number, 

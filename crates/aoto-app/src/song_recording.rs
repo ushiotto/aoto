@@ -21,6 +21,8 @@ const MARKS_AT_ONCE: usize = 64;
 #[derive(Default)]
 pub(crate) struct Performing {
     live: Option<(DocumentId, Performance)>,
+    /// いまのか、最後に録った演奏の番号 ([`SongRecording::turn`])。
+    turn: u32,
     /// 録り始めたことを、画面に知らせたか。
     told: bool,
     last: Option<SongRecorded>,
@@ -40,9 +42,20 @@ impl Performing {
     pub(crate) fn shown(&self) -> Option<SongRecording> {
         let (_, own) = self.live.as_ref()?;
         Some(SongRecording {
+            turn: self.turn,
             began: song_beats(own.began()),
             clips: own.clips(),
         })
+    }
+
+    /// 頼まれた演奏 `turn` を、いま録っているか。書いていなければ、どれでもよい。
+    pub(crate) fn check(&self, turn: Option<u32>) -> Result<(), Error> {
+        let now = self.turn;
+        match (turn, self.is_live()) {
+            (_, false) => Err(Error::NotRecording),
+            (Some(turn), true) if turn != now => Err(Error::OtherPerformance { turn, now }),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) const fn last(&self) -> Option<&SongRecorded> {
@@ -51,9 +64,10 @@ impl Performing {
 }
 
 /// まだ何も並べていない、`own` の結果。`why` は、終わりの印がないときの理由。
-fn result(document: DocumentId, own: &Performance, why: TakeEnd) -> SongRecorded {
+fn result(turn: u32, document: DocumentId, own: &Performance, why: TakeEnd) -> SongRecorded {
     let (to, end) = own.ended().map_or((None, why), |(at, why)| (Some(at), why));
     SongRecorded {
+        turn,
         document,
         end,
         from: song_beats(own.began()),
@@ -79,6 +93,7 @@ impl App {
         self.sound.start_performance(&self.document)?;
         self.performing.live = Some((self.document.id(), Performance::default()));
         self.performing.told = false;
+        self.performing.turn = self.performing.turn.saturating_add(1);
         Ok(())
     }
 
@@ -121,7 +136,7 @@ impl App {
         };
         let _ = self.sound.end_performance(end);
         if let Some((document, own)) = self.performing.live.take() {
-            self.performing.last = Some(result(document, &own, end));
+            self.performing.last = Some(result(self.performing.turn, document, &own, end));
         }
         true
     }
@@ -136,7 +151,10 @@ impl App {
         let expected = Expected::NOTHING;
         let told = if let Some(end) = end {
             self.settle_performance(end);
-            Request::SongRecordStop { expected }
+            Request::SongRecordStop {
+                turn: Some(self.performing.turn),
+                expected,
+            }
         } else if self.performing.has_begun() && !self.performing.told {
             self.performing.told = true;
             Request::SongRecordStart { expected }
@@ -189,7 +207,7 @@ impl App {
         };
         // 音声の側にも、終わったと伝える (曲がいっぱいのときは、まだ終わっていない)。
         let _ = self.sound.end_performance(why);
-        let mut result = result(document, &own, why);
+        let mut result = result(self.performing.turn, document, &own, why);
         let performed = own.performed(self.document.session().project());
         if !performed.is_empty() {
             match self.lay(performed) {

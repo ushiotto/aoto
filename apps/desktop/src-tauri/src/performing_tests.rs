@@ -7,7 +7,10 @@ use aoto_ipc::SongRecorded;
 use super::*;
 
 const START: Request = Request::SongRecordStart { expected: ANY };
-const STOP: Request = Request::SongRecordStop { expected: ANY };
+const STOP: Request = Request::SongRecordStop {
+    turn: None,
+    expected: ANY,
+};
 /// 1 拍 (120 BPM) のブロック数。
 const BEAT: usize = 50;
 
@@ -148,12 +151,19 @@ fn whatever_ends_the_performance_keeps_what_was_played() {
         studio.launch(1);
         studio.perform(BEAT * 2);
         studio.run(&request);
-        assert_eq!(studio.perform(10), std::slice::from_ref(&STOP), "{name}");
+        let told = Request::SongRecordStop {
+            turn: Some(1),
+            expected: ANY,
+        };
+        assert_eq!(studio.perform(10), [told], "{name}");
         let result = studio.performed();
         assert_eq!((result.end, result.placed), (end, 1), "{name}");
         assert_eq!(studio.song(), placed(&[("A", 0.0, 2.0)]), "{name}");
         studio.run(&START);
-        studio.run(&Request::SongRecordCancel { expected: ANY });
+        studio.run(&Request::SongRecordCancel {
+            turn: None,
+            expected: ANY,
+        });
         assert_eq!(studio.song().len(), 1, "{name}");
     }
 }

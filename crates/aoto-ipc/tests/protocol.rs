@@ -376,11 +376,13 @@ fn asset_answer(full: bool) -> AssetAnswer {
     let (recording, take, takes) = recordings();
     AssetAnswer {
         song_recording: full.then_some(SongRecording {
+            turn: 0,
             began: Some(0.0),
             clips: 0,
         }),
         song_recorded: full.then(|| {
             Box::new(SongRecorded {
+                turn: 0,
                 document: DocumentId::named(b""),
                 end: TakeEnd::SongFull,
                 from: Some(0.0),
@@ -949,8 +951,14 @@ fn samples() -> Vec<String> {
             expected,
         },
         Request::SongRecordStart { expected },
-        Request::SongRecordStop { expected },
-        Request::SongRecordCancel { expected },
+        Request::SongRecordStop {
+            turn: Some(0),
+            expected,
+        },
+        Request::SongRecordCancel {
+            turn: Some(0),
+            expected,
+        },
         Request::TakeStatus {
             take: String::new(),
         },

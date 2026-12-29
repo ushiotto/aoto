@@ -593,8 +593,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
         | Request::SongRecordStart { expected }
-        | Request::SongRecordStop { expected }
-        | Request::SongRecordCancel { expected }
+        | Request::SongRecordStop { expected, .. }
+        | Request::SongRecordCancel { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -660,8 +660,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
         | Request::SongRecordStart { expected: slot }
-        | Request::SongRecordStop { expected: slot }
-        | Request::SongRecordCancel { expected: slot }
+        | Request::SongRecordStop { expected: slot, .. }
+        | Request::SongRecordCancel { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -1616,7 +1616,7 @@ proptest! {
                         _ => FailureKind::Rejected,
                     },
                     Error::NotArmed { .. } => FailureKind::NotArmed,
-                    Error::NotRecording | Error::OtherRecording { .. } => FailureKind::NotRecording,
+                    Error::NotRecording | Error::OtherRecording { .. } | Error::OtherPerformance { .. } => FailureKind::NotRecording,
                     Error::UnknownTake { .. }
                     | Error::Take(aoto_file::takes::TakeError::NoSuchTake { .. }) => {
                         FailureKind::NoSuchTake

@@ -21,9 +21,14 @@ export function recordingLine(request: RecordingRequest): string {
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "song_record_start":
+      return liveLine("song-record-start", [], optionWords(request));
     case "song_record_stop":
     case "song_record_cancel":
-      return liveLine(request.op.replaceAll("_", "-"), [], optionWords(request));
+      return liveLine(
+        request.op.replaceAll("_", "-"),
+        request.turn === undefined ? [] : [String(request.turn)],
+        optionWords(request),
+      );
     case "monitor_listen":
       return liveLine("monitor-listen", [String(request.listening)], optionWords(request), turnWords(request.turn));
     case "take_list":

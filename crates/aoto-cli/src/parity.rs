@@ -309,9 +309,15 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::SongRecordStart { expected } => {
             with(expected, &None, words(&["song-record-start"]))
         }
-        Request::SongRecordStop { expected } => with(expected, &None, words(&["song-record-stop"])),
-        Request::SongRecordCancel { expected } => {
-            with(expected, &None, words(&["song-record-cancel"]))
+        Request::SongRecordStop { turn, expected } => {
+            let line = std::iter::once("song-record-stop".to_owned());
+            let turn = turn.map(|turn| turn.to_string());
+            with(expected, &None, line.chain(turn).collect())
+        }
+        Request::SongRecordCancel { turn, expected } => {
+            let line = std::iter::once("song-record-cancel".to_owned());
+            let turn = turn.map(|turn| turn.to_string());
+            with(expected, &None, line.chain(turn).collect())
         }
         Request::PresetList => words(&["preset-list"]),
         Request::SoundFolders => words(&["sound-folders"]),
@@ -4223,12 +4229,14 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (
             Request::SongRecordStop {
+                turn: None,
                 expected: Expected::NOTHING,
             },
             false,
         ),
         (
             Request::SongRecordCancel {
+                turn: None,
                 expected: Expected::NOTHING,
             },
             false,
@@ -4620,8 +4628,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
         | Request::SongRecordStart { expected: slot }
-        | Request::SongRecordStop { expected: slot }
-        | Request::SongRecordCancel { expected: slot }
+        | Request::SongRecordStop { expected: slot, .. }
+        | Request::SongRecordCancel { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -5805,7 +5813,9 @@ fn a_performance_is_laid_in_the_song_from_the_command_line() {
     assert!(started["song_recording"].is_object(), "{started}");
     let refused = run(&["song-record-start"]).expect_err("a second one");
     assert!(refused.contains("song-record-stop"), "{refused}");
-    let stopped = ok(&["song-record-stop"]);
+    let refused = run(&["song-record-stop", "7"]).expect_err("another one");
+    assert!(refused.contains("performance 7"), "{refused}");
+    let stopped = ok(&["song-record-stop", "1"]);
     assert_eq!(stopped["song_recorded"]["placed"], 1);
     assert_eq!(stopped["song_recorded"]["end"], "asked");
     assert_eq!(stopped["song_recording"], serde_json::Value::Null);

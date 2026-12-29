@@ -9,6 +9,8 @@ use crate::DocumentId;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SongRecording {
+    /// どの演奏か。アプリが起きてからの番号 (1 始まり)。
+    pub turn: u32,
     /// 録り始めた拍。曲が動き出すのを待っているあいだは、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -21,6 +23,8 @@ pub struct SongRecording {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SongRecorded {
+    /// どの演奏か ([`SongRecording::turn`])。
+    pub turn: u32,
     /// 録った文書。
     pub document: DocumentId,
     /// 終わった理由。

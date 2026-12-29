@@ -151,9 +151,15 @@ enum TakeAction {
     /// トラックは起動したもののままなので、曲を聞くには arrange-return。
     /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこまでが並ぶ。並べられなければ (曲の上限)、理由を言って失敗し、曲は変わらない。並ぶまでは、保存していない変更があるのと同じ
     /// (new と open は一緒に捨て、quit は --discard なしでは断る)
-    SongRecordStop,
+    SongRecordStop {
+        /// 終える演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
+        turn: Option<u32>,
+    },
     /// (--live のみ) 録っている演奏を捨てる。曲は変わらない
-    SongRecordCancel,
+    SongRecordCancel {
+        /// 捨てる演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
+        turn: Option<u32>,
+    },
     /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
     /// 覚えているのは、最近の 16 個だけ
     TakeStatus {
@@ -1112,8 +1118,14 @@ impl TakeAction {
                 expected,
             },
             TakeAction::SongRecordStart => Request::SongRecordStart { expected },
-            TakeAction::SongRecordStop => Request::SongRecordStop { expected },
-            TakeAction::SongRecordCancel => Request::SongRecordCancel { expected },
+            TakeAction::SongRecordStop { turn } => Request::SongRecordStop {
+                turn: *turn,
+                expected,
+            },
+            TakeAction::SongRecordCancel { turn } => Request::SongRecordCancel {
+                turn: *turn,
+                expected,
+            },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
             TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
@@ -2795,7 +2807,7 @@ mod tests {
     fn a_performance_that_could_not_be_laid_is_a_failure() {
         let mut answer = opened(&temp("not-laid"));
         let mut result = serde_json::json!({
-            "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
+            "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
             "placed": 0, "from_copies": 0, "left_out": 0, "changed": false,
         });
         let mut with = |result: &serde_json::Value| {

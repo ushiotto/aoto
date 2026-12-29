@@ -3,8 +3,8 @@ import { isRecordingRequest, recordingLine } from "./cliRecording";
 
 test("recording a performance is asked with the words of the CLI", () => {
   expect(recordingLine({ op: "song_record_start" })).toBe("aoto --live song-record-start");
-  expect(recordingLine({ op: "song_record_stop", expected_revision: 3 })).toBe(
-    "aoto --live song-record-stop --expected-revision 3",
+  expect(recordingLine({ op: "song_record_stop", turn: 2, expected_revision: 3 })).toBe(
+    "aoto --live song-record-stop 2 --expected-revision 3",
   );
   expect(recordingLine({ op: "song_record_cancel" })).toBe("aoto --live song-record-cancel");
 });

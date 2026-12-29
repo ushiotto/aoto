@@ -306,6 +306,9 @@ pub enum Error {
     /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。
     #[error("take {take} is no longer being recorded. Another recording is under way (take {now}), and it goes on")]
     OtherRecording { take: String, now: String },
+    /// 終える・捨てるよう頼まれた演奏は、もう終わっていて、別の演奏を録っている。
+    #[error("performance {turn} is no longer being recorded. Another one is under way (performance {now}), and it goes on")]
+    OtherPerformance { turn: u32, now: u32 },
     /// 書く先がないので、録音できない・テイクを扱えない。
     #[error("takes are kept in the folder for unsaved work, and it cannot be used ({0})")]
     NoTakes(String),
@@ -2893,12 +2896,14 @@ impl App {
                 self.document.expect(*expected)?;
                 self.start_performance()?;
             }
-            Request::SongRecordStop { expected } => {
+            Request::SongRecordStop { turn, expected } => {
                 self.document.expect(*expected)?;
+                self.performing.check(*turn)?;
                 self.stop_performance(TakeEnd::Asked)?;
             }
-            Request::SongRecordCancel { expected } => {
+            Request::SongRecordCancel { turn, expected } => {
                 self.document.expect(*expected)?;
+                self.performing.check(*turn)?;
                 self.cancel_performance()?;
             }
             Request::TakeStatus { take } => {
@@ -3526,7 +3531,10 @@ fn failure(error: &Error) -> Failure {
         Error::AlreadyRecording { .. } | Error::AlreadyRecordingTheSong
     ) {
         Failure::AlreadyRecording { message }
-    } else if matches!(error, Error::NotRecording | Error::OtherRecording { .. }) {
+    } else if matches!(
+        error,
+        Error::NotRecording | Error::OtherRecording { .. } | Error::OtherPerformance { .. }
+    ) {
         Failure::NotRecording { message }
     } else if matches!(
         error,

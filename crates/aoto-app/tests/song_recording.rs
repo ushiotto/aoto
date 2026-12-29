@@ -164,8 +164,14 @@ impl Stage {
 }
 
 const START: Request = Request::SongRecordStart { expected: ANY };
-const STOP: Request = Request::SongRecordStop { expected: ANY };
-const CANCEL: Request = Request::SongRecordCancel { expected: ANY };
+const STOP: Request = Request::SongRecordStop {
+    turn: None,
+    expected: ANY,
+};
+const CANCEL: Request = Request::SongRecordCancel {
+    turn: None,
+    expected: ANY,
+};
 
 const fn dispatch(command: Command) -> Request {
     Request::Dispatch {
@@ -213,7 +219,13 @@ fn an_end_of_its_own_lays_what_was_played_and_tells_the_window() {
         let mut stage = Stage::rolling();
         stage.hear(3.0, Marked::Ended(why));
         let (view, told) = stage.app.tend_performance().expect("told");
-        assert_eq!(told, STOP);
+        assert_eq!(
+            told,
+            Request::SongRecordStop {
+                turn: Some(1),
+                expected: ANY
+            }
+        );
         assert_eq!(result(view).end, why);
         assert_eq!(stage.song(), [(0.0, 3.0)]);
         assert!(matches!(stage.ask(&STOP), Err(Error::NotRecording)));
@@ -403,4 +415,43 @@ fn a_performance_that_no_longer_fits_says_so_and_changes_nothing() {
     assert_eq!((result.placed, result.changed), (0, false));
     assert_eq!(stage.app.document().session().revision(), revision);
     assert_eq!(stage.song(), []);
+}
+
+/// 見ていた演奏が終わって、別の演奏になっていたら、終えも捨てもしない。
+#[test]
+fn another_performance_is_neither_ended_nor_thrown_away() {
+    let mut stage = Stage::rolling();
+    let first = Some(1);
+    let stopped = stage.ask(&Request::SongRecordStop {
+        turn: first,
+        expected: ANY,
+    });
+    assert_eq!(result(stopped.expect("stopped")).turn, 1);
+    let view = stage.ask(&START).expect("a second one");
+    assert_eq!(view.song_recording.expect("recording").turn, 2);
+    for late in [
+        Request::SongRecordStop {
+            turn: first,
+            expected: ANY,
+        },
+        Request::SongRecordCancel {
+            turn: first,
+            expected: ANY,
+        },
+    ] {
+        let refused = stage.ask(&late);
+        assert!(matches!(
+            refused,
+            Err(Error::OtherPerformance { turn: 1, now: 2 })
+        ));
+    }
+    let second = Request::SongRecordCancel {
+        turn: Some(2),
+        expected: ANY,
+    };
+    assert!(stage
+        .ask(&second)
+        .expect("cancelled")
+        .song_recording
+        .is_none());
 }

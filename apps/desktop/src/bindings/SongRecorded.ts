@@ -7,6 +7,10 @@ import type { TakeEnd } from "./TakeEnd";
  */
 export type SongRecorded = { 
 /**
+ * どの演奏か ([`SongRecording::turn`])。
+ */
+turn: number, 
+/**
  * 録った文書。
  */
 document: DocumentId, 

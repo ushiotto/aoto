@@ -80,8 +80,8 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
         | Request::SongRecordStart { expected }
-        | Request::SongRecordStop { expected }
-        | Request::SongRecordCancel { expected }
+        | Request::SongRecordStop { expected, .. }
+        | Request::SongRecordCancel { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -450,8 +450,10 @@ pub fn recording() -> impl Strategy<Value = Request> {
         1 => (proptest::option::of(take.clone()), expected())
             .prop_map(|(take, expected)| Request::RecordStop { take, expected }),
         1 => expected().prop_map(|expected| Request::SongRecordStart { expected }),
-        1 => expected().prop_map(|expected| Request::SongRecordStop { expected }),
-        1 => expected().prop_map(|expected| Request::SongRecordCancel { expected }),
+        1 => (proptest::option::of(any::<u32>()), expected())
+            .prop_map(|(turn, expected)| Request::SongRecordStop { turn, expected }),
+        1 => (proptest::option::of(any::<u32>()), expected())
+            .prop_map(|(turn, expected)| Request::SongRecordCancel { turn, expected }),
         1 => (take.clone(), some_slot, expected())
             .prop_map(|(take, slot, expected)| Request::TakeRecover { take, slot, expected }),
         1 => (take, expected()).prop_map(|(take, expected)| Request::TakeDiscard { take, expected }),

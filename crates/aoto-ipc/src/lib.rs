@@ -448,14 +448,22 @@ pub enum Request {
     /// 演奏を録るのを、いま終えて、曲に並べる。1 つの編集で、Undo 1 回で戻る。結果は、この答えの [`View::song_recorded`] にある。
     /// 演奏した範囲にあった配置は切られる。止めていたところは空く。ループしていたら、最後の周が残る。トラックは、起動したもののまま。
     ///
+    /// `turn` があれば、終えるのはその演奏だけ ([`SongRecording::turn`]): もう終わって、別の演奏を録っていたら断る。
+    ///
     /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこで終わって並ぶ。録り始めてから並ぶまでは、保存していない
     /// 変更がある ([`View::dirty`]): 別の文書にすると、ほかの変更と一緒に捨て、アプリを終えるのは、`discard` を付けなければ断る。
     SongRecordStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        turn: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },
-    /// 録っている演奏を捨てる。曲は変わらない。
+    /// 録っている演奏を捨てる。曲は変わらない。`turn` は [`Request::SongRecordStop`] と同じ。
     SongRecordCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        turn: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },
