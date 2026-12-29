@@ -9,7 +9,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aoto_audiofile::{Format, WavWriter};
+use aoto_audiofile::Format;
 use aoto_core::{Beats, CommandError, Launch, Project, Runtime, SongPosition};
 use aoto_engine::{
     frame_of, render_extent, song_end, song_frames, Export, Extent, Piece, Play, Stats, Tail,
@@ -23,8 +23,9 @@ use aoto_pcm::Samples;
 
 use crate::jobs::{Disk, Line, Stopped};
 use crate::lane::Asked;
+use crate::level::{self, Measured, Take, NORMALIZE_PEAKS};
 use crate::samples::{gather, SAMPLE_BUDGET_BYTES};
-use crate::stems::{self, Measured};
+use crate::stems;
 use crate::{App, AssetWork, Begun, Error};
 
 /// 書き出せるサンプルレート。
@@ -72,6 +73,14 @@ pub enum RenderError {
         path.display()
     )]
     StemsNeedFolder { path: PathBuf },
+    #[error(
+        "the peak to normalize to must be between {} and {} dBFS",
+        NORMALIZE_PEAKS.start(),
+        NORMALIZE_PEAKS.end()
+    )]
+    Peak,
+    #[error("dither is for the rounding to 24 or 16 bit, and 32-bit float is not rounded. Choose --format i24 or i16, or leave out --dither")]
+    FloatDither,
     #[error("sample rate must be between {} and {}", EXPORT_RATES.start(), EXPORT_RATES.end())]
     SampleRate,
     #[error(transparent)]
@@ -105,12 +114,19 @@ pub struct Rendering<'a> {
     pub format: Format,
     /// トラックごとのファイルも書くか。`out` は、新しく作るフォルダになる。
     pub stems: bool,
+    /// ミックスのサンプルのピークを、この大きさ (dBFS) にする。ステムにも、同じゲインを掛ける。
+    pub normalize: Option<f64>,
+    /// 24・16 ビットへの丸めに、ディザー (TPDF) を掛けるか。
+    pub dither: bool,
 }
 
 /// 書き出した音の要約。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rendered {
+    /// ファイルに入れた音のもの (正規化のあと)。
     pub stats: Stats,
+    /// 正規化で掛けたゲイン (dB)。頼んでいなければ `None`。
+    pub gain_db: Option<f64>,
     /// 音の途中で切れたとき: 終わりの 10 ミリ秒のピーク (dBFS)。
     pub cut_off_db: Option<f64>,
     /// トラックの並び順の、ステムの要約。頼んでいなければ、空。
@@ -245,6 +261,15 @@ impl Rendering<'_> {
         if !EXPORT_RATES.contains(&self.sample_rate) {
             return Err(RenderError::SampleRate);
         }
+        if self
+            .normalize
+            .is_some_and(|peak| !NORMALIZE_PEAKS.contains(&peak))
+        {
+            return Err(RenderError::Peak);
+        }
+        if self.dither && matches!(self.format, Format::F32) {
+            return Err(RenderError::FloatDither);
+        }
         let extent = self.span.extent(project, self.sample_rate, self.tail)?;
         let frames = extent.most();
         #[expect(clippy::cast_precision_loss, reason = "エラーの文に書く秒数")]
@@ -291,9 +316,12 @@ impl Rendering<'_> {
         let each = self.format.frame_bytes(CHANNELS);
         let ahead = |frames: usize| each.saturating_mul(frames as u64);
         let file = file.over(before)?;
-        let file = file.watched_by(Arc::clone(progress), bytes, ahead(extent.from));
-        let mut writer = WavWriter::new(file, CHANNELS, self.sample_rate, self.format)?;
-        let mut ending = Ending::of(extent.most(), self.sample_rate);
+        let first = ahead(level::measured_frames(self, &extent));
+        let before = first.saturating_add(ahead(extent.from));
+        let file = file.watched_by(Arc::clone(progress), bytes, before);
+        let sound = (project, runtime, samples);
+        let gain = level::measure(self, sound, extent, progress, ahead)?;
+        let mut take = Take::new(file, self, &extent, gain, self.dither.then_some(0))?;
         let export = self.export(samples);
         let write = |piece: Piece<'_>| match piece {
             Piece::Passed(_) if progress.is_cancelled() => {
@@ -304,16 +332,15 @@ impl Rendering<'_> {
                 Ok(())
             }
             Piece::Stem { .. } => Ok(()),
-            Piece::Heard(samples) => {
-                ending.add(samples);
-                Ok(writer.write(samples)?)
-            }
+            Piece::Heard(samples) => take.write(samples),
         };
-        let stats = render_extent(project, runtime, self.sample_rate, extent, export, write)?;
-        writer.finish()?.finish()?;
+        render_extent(project, runtime, self.sample_rate, extent, export, write)?;
+        let (file, (stats, cut_off_db)) = take.finish()?;
+        file.finish()?;
         Ok(Rendered {
             stats,
-            cut_off_db: ending.cut_off_db(),
+            gain_db: gain.map(level::Gain::db),
+            cut_off_db,
             stems: Vec::new(),
         })
     }
@@ -418,6 +445,8 @@ impl Exporting {
             sample_rate: self.order.sample_rate,
             format: wav(self.order.format),
             stems: self.order.stems,
+            normalize: self.order.normalize,
+            dither: self.order.dither,
         };
         let from = (&self.project, self.source.as_deref());
         let done = rendering.write(
@@ -443,6 +472,7 @@ impl Exporting {
             peak_db: done.stats.peak_db,
             rms_db: done.stats.rms_db,
             samples_over_0db: done.stats.samples_over_0db as u64,
+            gain_db: done.gain_db,
             cut_off_db: done.cut_off_db.filter(|_| whole),
             samples: states,
             stems: (self.order.stems).then(|| stems::report(&self.project, done.stems, whole)),
@@ -520,8 +550,11 @@ impl App {
             sample_rate: order.sample_rate,
             format: wav(order.format),
             stems: order.stems,
+            normalize: order.normalize,
+            dither: order.dither,
         };
         rendering.size(project)?;
+        aoto_file::save::check_destination(&order.out, self.recovery_area.as_deref())?;
         let states = self.library.states(project, self.document.samples());
         let is_ready = |own: &SampleState| own.state == SampleStatus::Ready;
         let sounds = if !states.is_empty() && states.iter().all(is_ready) {

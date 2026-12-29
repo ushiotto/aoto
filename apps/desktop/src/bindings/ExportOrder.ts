@@ -26,4 +26,12 @@ seed?: number, sample_rate: number, format: ExportFormat,
 /**
  * ミックスのほかに、トラック (リターンとグループも) を 1 本ずつのファイルにするか。
  */
-stems?: boolean, };
+stems?: boolean, 
+/**
+ * ミックスのサンプルのピークを、この大きさ (-60〜0 dBFS) にする。ステムにも、同じゲインを掛ける。省くと、大きさを変えない。
+ */
+normalize?: number, 
+/**
+ * `i24`・`i16` への丸めに、ディザー (TPDF) を掛けるか。`f32` では断る。
+ */
+dither?: boolean, };

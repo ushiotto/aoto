@@ -22,6 +22,12 @@ export function exportSurveys(state: Script): Survey[] {
     };
   return [
     controlSurvey("export", opened("exports"), FIELD, 1),
+    controlSurvey(
+      "export-level",
+      opened("exports", DEEP, "ピークをそろえる"),
+      "[data-operation=export_dither], .export-row:nth-child(4) input",
+      1,
+    ),
     controlSurvey("export-song", opened("exports", ...SONG), ".export-row input, .export-row:nth-child(2) button", 1),
     controlSurvey(
       "export-seconds",

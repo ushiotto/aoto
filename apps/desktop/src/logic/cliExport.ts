@@ -45,4 +45,6 @@ export const exportWords = (order: ExportOrder): string[] => [
   `--sample-rate=${order.sample_rate}`,
   `--format=${order.format}`,
   ...(order.stems === true ? ["--stems"] : []),
+  ...(order.normalize === undefined ? [] : [`--normalize=${order.normalize}`]),
+  ...(order.dither === true ? ["--dither"] : []),
 ];
