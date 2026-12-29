@@ -802,8 +802,8 @@ fn a_move_after_a_seek_and_before_the_sound_broke_off_is_where_the_seek_went() {
     assert!(close(rig.at(PAN, 0.1), 0.0));
 }
 
-/// 止める・動かし直す・頭出しする依頼は、触っているものを、その前に書いて終わらせる。それより前に動いて、あとから届いたものは、画面からでも
-/// MIDI からでも、書かずに、そう言う。
+/// 止める・動かし直す・頭出しする依頼は、触っているものを、その前に書いて終わらせる。それより前に動いて、あとから届いたものは、書かずに、
+/// そう言う。MIDI のつまみの、もう届いて待っていた動きは、その前に当てるので、書く。
 #[test]
 fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
     let seek = Command::TransportSeek {
@@ -815,7 +815,34 @@ fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
         (Command::TransportStart, false),
         (seek, false),
     ] {
-        for (by_midi, wait) in [(false, 0), (false, 10), (true, 0), (true, 10)] {
+        for wait in [0, 10] {
+            let mut rig = Rig::new(4.0);
+            rig.run(Command::EnvelopeArm { armed: true });
+            rig.run(launch(1));
+            rig.play(300);
+            rig.turn_now("a", 0.0);
+            rig.play(100);
+            rig.turn_now("a", 0.5);
+            rig.play(50);
+            let moved = rig.now();
+            rig.play(10);
+            rig.run(deed.clone());
+            rig.play(wait);
+            rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, 0.9)]);
+            let reason = if stops && wait > 0 {
+                WriteRefusalReason::Stopped
+            } else {
+                WriteRefusalReason::Late
+            };
+            assert_eq!(rig.refusals(), [(reason, Some(PAN))], "{deed:?}");
+            rig.play(1_000);
+            // 止める前に届いていたところまで。
+            assert!(rig
+                .at(PAN, 0.89)
+                .is_some_and(|own| (0.49..0.52).contains(&own)));
+            assert!(close(rig.at(PAN, 0.96), 0.0));
+        }
+        for wait in [10, 40, 200] {
             let mut rig = Rig::new(4.0);
             rig.run(Command::MappingAdd {
                 source: aoto_core::MapSource {
@@ -832,42 +859,24 @@ fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
             rig.run(launch(1));
             rig.play(300);
             let mut midi = Midi::default();
-            if by_midi {
-                midi.send(&mut rig, 64, true);
-            } else {
-                rig.turn_now("a", 0.0);
-            }
+            midi.send(&mut rig, 64, true);
             rig.play(100);
-            if by_midi {
-                midi.send(&mut rig, 96, true);
-            } else {
-                rig.turn_now("a", 0.5);
-            }
+            midi.send(&mut rig, 96, true);
             rig.play(50);
-            let moved = rig.now();
-            if by_midi {
-                midi.send(&mut rig, 120, false);
-            }
-            rig.play(10);
-            rig.run(deed.clone());
+            midi.send(&mut rig, 120, false);
             rig.play(wait);
-            if by_midi {
-                midi.apply(&mut rig);
-            } else {
-                rig.hand("a", HandGrip::Held, MixParam::Pan, &[(moved, 0.9)]);
-            }
-            let reason = if stops && wait > 0 {
-                WriteRefusalReason::Stopped
-            } else {
-                WriteRefusalReason::Late
-            };
-            assert_eq!(rig.refusals(), [(reason, Some(PAN))], "{deed:?} {by_midi}");
+            midi.end(&mut rig, deed.clone());
+            assert_eq!(rig.refusals(), [], "{deed:?} {wait}");
+            // 止めたあとの動きは、書かない。
+            rig.play(20);
+            midi.send(&mut rig, 10, true);
             rig.play(1_000);
-            // 止める前に届いていたところまで。
-            assert!(rig
-                .at(PAN, 0.89)
-                .is_some_and(|own| (0.49..0.52).contains(&own)));
-            assert!(close(rig.at(PAN, 0.96), 0.0));
+            let highest = f64::from(120_u8) / 127.0 * 2.0 - 1.0;
+            assert!(
+                close(rig.at(PAN, 0.9 + 0.001), highest),
+                "{deed:?} {wait}: {:?}",
+                rig.at(PAN, 0.901)
+            );
         }
     }
 }

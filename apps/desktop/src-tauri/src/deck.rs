@@ -15,12 +15,13 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use aoto_app::surface::{Due, Input, Operator, Surface};
+use aoto_app::surface::{Due, Input, Operator, Portion, Surface};
+use aoto_app::App;
 use aoto_core::MidiMessage;
 use aoto_ipc::{Numbered, Request};
 use tauri::Manager;
 
-use crate::AppState;
+use crate::{AppState, Held};
 
 /// 値を当てる間隔。画面の 1 コマぶん: これより細かくしても、見えず、エンジンが値をならすので聞こえもしない。
 pub const VALUES_EVERY: Duration = Duration::from_millis(16);
@@ -117,6 +118,24 @@ pub struct Hand {
     operator: Mutex<Operator>,
 }
 
+/// 当て終えたこと。
+#[must_use = "通らなかった理由を、錠を放してから知らせる"]
+pub struct Applied {
+    /// 続きを当ててよいか。
+    room: bool,
+    failed: Vec<aoto_app::Error>,
+}
+
+impl Applied {
+    /// 通らなかった理由を知らせて、続きを当ててよいかを返す。`App` の錠を放してから呼ぶ。
+    pub fn told(self) -> bool {
+        for error in self.failed {
+            crate::report(format_args!("a MIDI mapping did nothing: {error}"));
+        }
+        self.room
+    }
+}
+
 impl AppState {
     /// たまったものを、いまの文書に当てる。通った依頼は、画面に知らせるまで [`Deck`] に残る。知らせがたまりすぎたら、残りは
     /// 当てるスレッドが続ける。
@@ -132,13 +151,34 @@ impl AppState {
     /// `App` を 1 度持って、`steps` 個までを当てる。まだ当ててよければ真。
     fn play_some(&self, steps: usize) -> bool {
         let mut app = self.app();
+        let ran = self.apply(&mut app, |surface, app, now| {
+            Some(surface.take(app, steps, now))
+        });
+        drop(app);
+        ran.is_none_or(Applied::told)
+    }
+
+    /// 再生位置を動かす依頼 `request` を実行する前に、もう届いているつまみの動きを当てる ([`App::after_moves`])。当てたなら、`request` の
+    /// 代わりに実行するものを返す。届くのを待つことはない。
+    pub fn play_before(&self, app: &mut Held, request: &Request) -> Option<(Request, Applied)> {
+        let after = app.after_moves(request)?;
+        let applied = self.apply(app, Surface::take_turn)?;
+        Some((after, applied))
+    }
+
+    /// `take` が取り出したものを、`app` に当てる。
+    fn apply(
+        &self,
+        app: &mut Held,
+        take: impl for<'a> FnOnce(&mut Surface, &'a mut App, u64) -> Option<Portion<'a>>,
+    ) -> Option<Applied> {
         let mut operator = self
             .hand
             .operator
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let now = self.deck.now();
-        let portion = self.deck.with(|surface| surface.take(&mut app, steps, now));
+        let portion = self.deck.with(|surface| take(surface, app, now))?;
         let ran = operator.run(portion);
         // `app` を放す前に、当てた順に番号を付ける。
         let done = app.number(ran.done);
@@ -149,12 +189,10 @@ impl AppState {
             inside.done.len() < MAX_NOTICES
         };
         self.deck.wake.notify_one();
-        drop(operator);
-        drop(app);
-        for error in ran.failed {
-            crate::report(format_args!("a MIDI mapping did nothing: {error}"));
-        }
-        room
+        Some(Applied {
+            room,
+            failed: ran.failed,
+        })
     }
 }
 

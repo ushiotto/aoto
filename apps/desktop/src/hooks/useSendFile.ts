@@ -4,7 +4,7 @@ import { createJobs, type JobDeps, type Jobs } from "../logic/jobs";
 import { createLine, joined, type Line } from "../logic/line";
 import type { Delivery, Outbox } from "../logic/outbox";
 import type { Stated } from "../logic/premise";
-import type { View } from "../types";
+import type { JobId, View } from "../types";
 
 interface Wiring extends JobDeps {
   outbox: Pick<Outbox, "send" | "pending" | "idle">;
@@ -20,8 +20,13 @@ export interface SendFile {
   pressed: Pick<Outbox, "pending" | "idle">;
   /** `ms` ミリ秒たったら呼ぶ (画面が消えたら、やめる)。 */
   after: JobDeps["after"];
-  /** `counted` が偽なら、窓を閉じる前に待つ数に入れない (頼んだ操作のほうで数えている)。 */
-  sendFile: (confirmed: View, request: Stated | null, counted?: boolean) => Promise<Delivery>;
+  /** `counted` が偽なら、窓を閉じる前に待つ数に入れない (頼んだ操作のほうで数えている)。仕事になったら、その名前を `begun` に渡す。 */
+  sendFile: (
+    confirmed: View,
+    request: Stated | null,
+    counted?: boolean,
+    begun?: (job: JobId) => void,
+  ) => Promise<Delivery>;
   /** 依頼が仕事を始めていたら、終わりまで待って、その結果を依頼の結果にする。 */
   settled: Jobs["settled"];
   /** 画面が始めた仕事が終わった、という知らせを渡すところ。 */
@@ -39,7 +44,12 @@ export function useSendFile({ execute, after, outbox, editor, show }: Wiring): S
   const [pressed] = useState(() => joined(outbox, line));
   const [jobs] = useState(() => createJobs({ execute, after }));
   const sendFile = useCallback(
-    async (confirmed: View, request: Stated | null, counted = true): Promise<Delivery> => {
+    async (
+      confirmed: View,
+      request: Stated | null,
+      counted = true,
+      begun?: (job: JobId) => void,
+    ): Promise<Delivery> => {
       // 保存・開く・新規を頼んだら、続いていたジェスチャーは終わり (答えを待たない)。終えないと、保存の直後に同じつまみを
       // 動かしたとき、保存した状態が、まとめた段の途中に埋もれる (Undo で保存した状態に戻れなくなる)。
       // アプリも、保存が通ったらジェスチャーを切る (CLI の保存でも同じ)。
@@ -47,7 +57,7 @@ export function useSendFile({ execute, after, outbox, editor, show }: Wiring): S
       if (request === null) return { sent: false };
       const answered = await outbox.send(confirmed, () => request, true, counted);
       editor.answered(answered);
-      const delivery = await jobs.settled(answered);
+      const delivery = await jobs.settled(answered, begun);
       if (delivery !== answered && delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
       show(delivery);
       return delivery;

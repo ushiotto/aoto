@@ -5,6 +5,7 @@ import {
   INITIAL_SESSION,
   sessionReducer,
   type AudioNotice,
+  type BounceNotice,
   type ListNotice,
   type RecordingNotice,
   type PanelFace,
@@ -24,7 +25,7 @@ import { useViewSync } from "./useViewSync";
 
 /** 画面だけの、選ぶ・持つ・開く。 */
 interface Picking {
-  /** トラックかマスターの欄の、その面を開く (null なら閉じる)。 */
+  /** トラックかマスターの欄の、その面を開く (null なら閉じる)。面を書かなければ、最後に見ていた面。 */
   showChain: (host: HostId | null, face?: PanelFace) => void;
   /** 曲の画面か、セッションの画面を開く。 */
   showSong: (open: boolean) => void;
@@ -54,7 +55,7 @@ export interface DocumentSession
     begun?: (job: JobId) => void,
   ) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
-  notice: (event: AudioNotice | ListNotice | RecordingNotice) => void;
+  notice: (event: AudioNotice | ListNotice | BounceNotice | RecordingNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
   failed: (error: string) => void;
 }
@@ -71,8 +72,8 @@ const picking = (emit: (event: SessionEvent) => void): Picking => ({
   lift: (lifted) => {
     emit({ kind: "lifted", lifted });
   },
-  showChain: (host, face = "devices") => {
-    emit({ kind: "chain", host, face });
+  showChain: (host, face) => {
+    emit({ kind: "chain", host, ...(face !== undefined && { face }) });
   },
   showSong: (open) => {
     emit({ kind: "song", open });

@@ -2,6 +2,8 @@ import type { ComponentProps } from "react";
 import { type MeterFeed, useMeter } from "../hooks/useMeters";
 import type { ChainHost } from "../logic/host";
 import { keyArea } from "../logic/keyFocus";
+import type { Track, View } from "../types";
+import { BounceButton } from "./BounceButton";
 import { DevicesFace } from "./DevicesFace";
 import { OpButton } from "./OpButton";
 import { RoutingFace } from "./RoutingFace";
@@ -10,6 +12,8 @@ interface Props extends ComponentProps<typeof DevicesFace> {
   face: PanelFace;
   /** 面を替える (null なら、欄を閉じる)。 */
   show: (face: PanelFace | null) => void;
+  /** トラックをバウンスするダイアログを開く。 */
+  bounce: (track: Track, seen: View) => void;
 }
 
 const FACES = [
@@ -23,7 +27,7 @@ type PanelFace = (typeof FACES)[number]["face"];
  * 行き先の面はない。
  * 画面の右に置く: 窓が低いとき、下にはピアノロールと分け合う高さが残らない。
  */
-export function TrackPanel({ face: chosen, show, ...devices }: Props) {
+export function TrackPanel({ face: chosen, show, bounce, ...devices }: Props) {
   const { view, host, meters, run, grasp } = devices;
   const track = view.project.tracks.find(({ id }) => id === host.id);
   const face = track ? chosen : "devices";
@@ -65,7 +69,15 @@ export function TrackPanel({ face: chosen, show, ...devices }: Props) {
       {face === "devices" || !track ? (
         <DevicesFace {...devices} />
       ) : (
-        <RoutingFace view={view} track={track} run={run} grasp={grasp} />
+        <>
+          <RoutingFace view={view} track={track} run={run} grasp={grasp} />
+          <BounceButton
+            track={track}
+            bounce={() => {
+              bounce(track, view);
+            }}
+          />
+        </>
       )}
     </section>
   );

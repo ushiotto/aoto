@@ -55,6 +55,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
           run={run}
           grasp={grasp}
           closeBrowser={closeBrowser}
+          bounce={session.bounces.ask}
           show={(face) => {
             showChain(face === null ? null : (chained?.id ?? null), face ?? undefined);
           }}

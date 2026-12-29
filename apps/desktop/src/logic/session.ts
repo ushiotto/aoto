@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import type { AudioReport, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
 import {
@@ -12,12 +12,12 @@ import {
   type AudioSeen,
 } from "./audio";
 import { requestToCli } from "./cli";
-import { NO_DIALOGS, type Dialogs, type ListNotice } from "./dialogs";
+import { NO_DIALOGS, stillOpen, type BounceNotice, type Dialogs, type ListNotice } from "./dialogs";
 import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
 export type { AudioNotice } from "./audio";
-export type { ListNotice } from "./dialogs";
+export type { BounceNotice, ListNotice } from "./dialogs";
 export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
 export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
@@ -54,6 +54,8 @@ export interface SessionState extends Dialogs, Picked, Aside {
   takeList: boolean;
   /** 音を書き出すダイアログを開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
   exportOpen: boolean;
+  /** バウンスのダイアログを開いているトラック。開いていなければ null。画面だけの状態。別の文書に替わるか、トラックが消えたら、閉じる。 */
+  bouncing: TrackId | null;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
   heard: Heard | null;
   /** この起動のあいだに片づけた録音の結果 (テイクの名前)。あとから届いた知らせで、前に片づけたものが戻ってこない。新しいものから 64 個。 */
@@ -81,6 +83,7 @@ export const INITIAL_SESSION: SessionState = {
   browser: false,
   takeList: false,
   exportOpen: false,
+  bouncing: null,
   heard: null,
   putAway: [],
   ...NO_DIALOGS,
@@ -102,6 +105,7 @@ export type SessionEvent =
   | { kind: "moved"; change: PlayheadChange }
   | PickEvent
   | ListNotice
+  | BounceNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
   | ({ kind: "job" } & Pick<Aside, "job" | "scan" | "exporting">)
@@ -120,10 +124,9 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   if (!isNewer(view, state.view)) return state;
   const sameDocument = state.view?.document === view.document;
   const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
-  const assetList = sameDocument && state.assetList;
-  const exportOpen = sameDocument && state.exportOpen;
+  const open = stillOpen(state, view.project, sameDocument);
   const checked = stillChecked(state.checked, state.view, view);
-  return { ...state, view: corrected(view, state.moved), last, ...picked, assetList, exportOpen, checked };
+  return { ...state, view: corrected(view, state.moved), last, ...picked, ...open, checked };
 }
 
 /**
@@ -229,6 +232,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, takeList: event.open };
     case "export":
       return { ...state, exportOpen: event.open };
+    case "bounce":
+      return { ...state, bouncing: event.track };
     case "recording":
       return state;
     case "put_away":
