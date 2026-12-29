@@ -161,16 +161,19 @@ pub struct DroppedEnvelope {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DrivenValue {
     pub track: TrackId,
-    pub clip: ClipId,
+    /// 動かしているクリップ。曲の線 ([`Track::lines`]) なら、項目ごと出ない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
     pub target: Automated,
     pub stored: ParamValue,
 }
 
-/// 鳴っているクリップ `playing` (トラックとクリップ) のエンベロープが、いま動かしている値。手で上書きしたもの
-/// (`overrides`) は、入らない。
+/// 鳴っているクリップ `playing` (トラックとクリップ) のエンベロープと、曲を鳴らしているトラック (`on_the_song`) の曲の線が、いま
+/// 動かしている値。どちらにもある先は、クリップのもの。手で上書きしたもの (`overrides`) は、入らない。
 pub fn driven_values(
     project: &Project,
     playing: impl IntoIterator<Item = (TrackId, ClipId)>,
+    on_the_song: impl Fn(TrackId) -> bool,
     overrides: &[Override],
 ) -> Vec<DrivenValue> {
     let mut driven = Vec::new();
@@ -188,11 +191,27 @@ pub fn driven_values(
             if let Some(stored) = track.stored(envelope.target) {
                 driven.push(DrivenValue {
                     track: track_id,
-                    clip: clip_id,
+                    clip: Some(clip_id),
                     target: envelope.target,
                     stored,
                 });
             }
+        }
+    }
+    let songs = project.tracks.iter().filter(|own| on_the_song(own.id));
+    for (track, line) in songs.flat_map(|own| own.lines.iter().map(move |line| (own, line))) {
+        let own = (track.id, line.target);
+        let by_clip = driven.iter().any(|one| (one.track, one.target) == own);
+        if by_clip || overrides.iter().any(|one| (one.track, one.target) == own) {
+            continue;
+        }
+        if let Some(stored) = track.stored(line.target) {
+            driven.push(DrivenValue {
+                track: track.id,
+                clip: None,
+                target: line.target,
+                stored,
+            });
         }
     }
     driven
