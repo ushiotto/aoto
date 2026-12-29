@@ -8,17 +8,19 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
 use aoto_app::{
-    Acknowledged, App, AudioAsk, Document, Error, Exporter, Exporting, RenderError, Sound,
+    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporter, Exporting, RenderError,
+    Rendering, Sound, Span, WavFormat,
 };
 use aoto_core::{
     ActiveReport, Beats, ClipOrigin, Command, Identity, LaneReport, LaunchMode, LaunchReport,
-    SceneRef, Session,
+    Runtime, SceneRef, Session, SongPosition,
 };
-use aoto_file::{ExportError, Identify as _};
+use aoto_file::{Before, ExportError, Identify as _, Progress};
 use aoto_ipc::{
-    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportWhat, FileIdentity, Heard, JobId,
-    JobKind, JobState, Request,
+    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportTail, ExportWhat, FileIdentity,
+    Heard, JobId, JobKind, JobState, Request,
 };
+use aoto_pcm::Samples;
 
 struct Thread(Sender<Exporting>);
 
@@ -151,9 +153,14 @@ impl Rig {
     }
 
     fn start(&mut self, what: ExportWhat) -> Result<JobId, Error> {
+        self.start_with(what, ExportTail::NONE)
+    }
+
+    fn start_with(&mut self, what: ExportWhat, tail: ExportTail) -> Result<JobId, Error> {
         let order = ExportOrder {
             out: self.out(),
             what,
+            tail,
             click: false,
             seed: None,
             sample_rate: 8_000,
@@ -288,7 +295,7 @@ fn a_wrong_order_is_refused_before_it_starts() {
     for what in [
         ExportWhat::Playing { bars: 0.0 },
         ExportWhat::Playing { bars: 1.0e9 },
-        ExportWhat::Song { tail: 0.0 },
+        ExportWhat::SONG,
         scene(9),
     ] {
         assert!(rig.start(what.clone()).is_err(), "{what:?}");
@@ -296,6 +303,112 @@ fn a_wrong_order_is_refused_before_it_starts() {
         assert!(rig.works.try_recv().is_err());
     }
     assert_eq!(rig.files(), [""; 0]);
+}
+
+/// トラック 1 の `beats` 拍の曲。
+fn placed(rig: &mut Rig, beats: f64) {
+    rig.run(Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: SongPosition::START,
+        length: Some(beats),
+    });
+}
+
+/// 曲の、`from` からの範囲。
+fn from(from: f64) -> ExportWhat {
+    ExportWhat::Song {
+        from: Some(SongPosition::Beats(from)),
+        to: None,
+    }
+}
+
+/// 範囲と余韻の誤りも、始める前に分かる。
+#[test]
+fn a_wrong_range_or_tail_is_refused_before_it_starts() {
+    let mut rig = Rig::new("wrong-range");
+    placed(&mut rig, 4.0);
+    let seconds = |seconds| ExportTail::Seconds { seconds };
+    let silent = |limit| ExportTail::Silent { limit };
+    for (what, tail) in [
+        (from(4.0), ExportTail::NONE),
+        (from(-1.0), ExportTail::NONE),
+        (from(f64::NAN), ExportTail::NONE),
+        (ExportWhat::SONG, seconds(-1.0)),
+        (ExportWhat::SONG, silent(f64::NAN)),
+        (ExportWhat::SONG, silent(1.0e9)),
+        (scene(1), seconds(f64::INFINITY)),
+    ] {
+        let refused = rig.start_with(what.clone(), tail);
+        assert!(
+            matches!(refused, Err(Error::Render(_))),
+            "{what:?} {tail:?}"
+        );
+        assert!(rig.app.export().is_none());
+    }
+    assert_eq!(rig.files(), [""; 0]);
+    rig.start_with(from(3.0), silent(1.0)).expect("started");
+}
+
+/// 終わりの拍がフレームの途中に来るテンポでも、余韻に、折り返した次の回の頭は混ざらない。
+#[test]
+fn the_next_round_of_a_loop_never_leaks_into_the_tail() {
+    let mut rig = Rig::new("leak");
+    rig.run(Command::TempoSet { bpm: 124.0 });
+    let what = ExportWhat::Launched {
+        scene: Some(1.into()),
+        clips: Vec::new(),
+        bars: 1.0,
+    };
+    let tail = ExportTail::Silent { limit: 1.0 };
+    rig.start_with(what, tail).expect("started");
+    let done = rig.works.recv().expect("the work").run();
+    rig.app.execute(done).expect("written");
+    // 8 kHz の 4 拍は 15,483.87 フレーム: 次の回は、15,483 フレームめに始まる。
+    let sound = std::fs::read(rig.out()).expect("the file").split_off(44);
+    let (frames, _) = sound.as_chunks::<8>();
+    assert!(frames.len() >= 15_484);
+    assert!(frames[..8_000].iter().any(|frame| *frame != [0; 8]));
+    assert!(frames[15_483..].iter().all(|frame| *frame == [0; 8]));
+}
+
+/// 書き始める前の、鳴らして捨てるところも、進み具合に数える。やめると言われたら、書くところまで行かずに、そこで止まる。
+#[test]
+fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
+    let mut rig = Rig::new("range");
+    let old = rig.export(scene(2));
+    placed(&mut rig, 20.0);
+    let session = rig.app.document().session();
+    let out = rig.out();
+    let render = |progress: &Arc<Progress>| {
+        let order = Rendering {
+            out: &out,
+            span: Span::Song {
+                from: Some(SongPosition::Beats(19.0)),
+                to: None,
+            },
+            tail: ExportTail::NONE,
+            click: false,
+            sample_rate: 8_000,
+            format: WavFormat::F32,
+        };
+        let (from, before) = ((session.project(), None), Before::at(&out));
+        let runtime = Runtime::default();
+        order.write(Disk, from, &runtime, &Samples::NONE, (progress, before))
+    };
+    let progress = Arc::new(Progress::default());
+    assert!(progress.cancel());
+    let refused = render(&progress).expect_err("cancelled");
+    assert!(matches!(refused, RenderError::File(ExportError::Cancelled)));
+    // 120 BPM・8 kHz の 1 拍は 4,000 フレーム、1 フレームは 8 バイト。
+    let total = 20 * 4_000 * 8 + 44;
+    assert_eq!(progress.bytes(), (0, Some(total)));
+    assert!(std::fs::read(&out).expect("the file") == old);
+    assert_eq!(rig.files(), ["out.wav"]);
+
+    let progress = Arc::new(Progress::default());
+    assert_eq!(render(&progress).expect("written").stats.frames, 4_000);
+    assert_eq!(progress.bytes(), (total, Some(total)));
 }
 
 /// #282: A を押し、toggle の B、もう一度 B。A が待っていただけなら、何も鳴らない。もう鳴っていたなら、A が鳴り続ける。

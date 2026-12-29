@@ -487,14 +487,42 @@
         "out": "/Volumes/Mixes/a b.wav",
         "what": {
           "type": "song",
-          "tail": 2.5
+          "from": 16,
+          "to": {
+            "bar": 9,
+            "beat": 1,
+            "tick": 0
+          }
+        },
+        "tail": {
+          "type": "seconds",
+          "seconds": 2.5
         },
         "click": false,
         "sample_rate": 48000,
         "format": "f32"
       }
     },
-    "line": "aoto --live render --song --tail=2.5 --sample-rate=48000 --format=f32 '/Volumes/Mixes/a b.wav'"
+    "line": "aoto --live render --song --from=16 --to=9:1:0 --tail=2.5 --sample-rate=48000 --format=f32 '/Volumes/Mixes/a b.wav'"
+  },
+  {
+    "request": {
+      "op": "export",
+      "order": {
+        "out": "/Volumes/Mixes/song.wav",
+        "what": {
+          "type": "song"
+        },
+        "tail": {
+          "type": "silent",
+          "limit": 60
+        },
+        "click": false,
+        "sample_rate": 48000,
+        "format": "f32"
+      }
+    },
+    "line": "aoto --live render --song --tail=silent --tail-limit=60 --sample-rate=48000 --format=f32 /Volumes/Mixes/song.wav"
   },
   {
     "request": {

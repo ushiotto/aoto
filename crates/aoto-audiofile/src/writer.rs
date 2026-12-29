@@ -34,7 +34,9 @@ impl Format {
         u64::from(MOST_BYTES) / self.frame_bytes(channels).max(1)
     }
 
-    fn frame_bytes(self, channels: u16) -> u64 {
+    /// 1 フレームの大きさ (バイト)。
+    #[must_use]
+    pub fn frame_bytes(self, channels: u16) -> u64 {
         u64::from(channels) * u64::from(self.bits() / 8)
     }
 }

@@ -81,7 +81,7 @@ fn crossing() -> Session {
 }
 
 /// 入場、途中からの入場、終わり、空白、声の続く境、線だけが替わる境を、エフェクトとアルペジエーターのあるトラックで、トラックごとに
-/// ずらして通る。
+/// ずらして通り、止まる。
 #[test]
 fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
     let song = crossing();
@@ -89,7 +89,9 @@ fn a_song_crosses_its_boundaries_without_allocating_or_freeing() {
         play: Play::Song,
         ..Export::PLAIN
     };
-    let mut own = Offline::new(song.project(), song.runtime(), 48_000, export);
+    // 終わりで、ブロックの途中から、すべてのトラックを止める。
+    let (project, runtime) = (song.project(), song.runtime());
+    let mut own = Offline::stopping(project, runtime, 48_000, export, Some(120_001));
     let mut out = vec![0.0f32; 2 * 128];
     let (mut heard, mut crossed) = (0, 0);
     for _ in 0..1_000 {

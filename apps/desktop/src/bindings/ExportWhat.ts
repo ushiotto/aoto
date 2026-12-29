@@ -2,8 +2,9 @@
 import type { ExportClip } from "./ExportClip";
 import type { Ref } from "./Ref";
 import type { SceneId } from "./SceneId";
+import type { SongPosition } from "./SongPosition";
 
 /**
  * 何を、どれだけ鳴らすか。長さの `bars` は、プロジェクトの拍子の小節。
  */
-export type ExportWhat = { "type": "playing", bars: number, } | { "type": "launched", scene?: Ref<SceneId>, clips?: Array<ExportClip>, bars: number, } | { "type": "song", tail: number, };
+export type ExportWhat = { "type": "playing", bars: number, } | { "type": "launched", scene?: Ref<SceneId>, clips?: Array<ExportClip>, bars: number, } | { "type": "song", from?: SongPosition, to?: SongPosition, };

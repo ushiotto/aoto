@@ -13,6 +13,7 @@ use aoto_app::{Disk, Rendering, Span, WavFormat};
 use aoto_core::{Command, Session};
 use aoto_file::removal::Permit;
 use aoto_file::{Before, Dir, Files, Replace};
+use aoto_ipc::ExportTail;
 use aoto_pcm::Samples;
 use cap::Cap;
 
@@ -82,6 +83,7 @@ fn an_hour_takes_no_more_memory_than_ten_seconds() {
         let order = Rendering {
             out: &out,
             span: Span::Launched { bars },
+            tail: ExportTail::NONE,
             click: false,
             sample_rate: 8_000,
             format: WavFormat::F32,
