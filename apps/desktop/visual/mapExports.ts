@@ -1,4 +1,4 @@
-// 機能地図 (docs/feature-map.md) の、音を書き出すダイアログと、その結果の帯の行。部品 1 つごとに、開き直して調べる。
+// 機能地図 (docs/feature-map.md) の、音を書き出すダイアログと、トラックをバウンスするダイアログと、その結果の帯の行。部品 1 つごとに、開き直して調べる。
 import type { Page } from "@playwright/test";
 import { open, pressAll } from "./app";
 import { controlSurvey } from "./mapChain";
@@ -13,6 +13,9 @@ const SONG: Press[] = [
 ];
 const DEEP: Press = { list: "形式", option: "24 bit" };
 
+/** 台本にある、バウンスの注文。 */
+const REPLACED: Press[] = ["最後の 1 周だけ", "もとのトラックを消す", "バウンス"];
+
 export function exportSurveys(state: Script): Survey[] {
   const opened =
     (dialogs: "exports" | "exports_blocked", ...presses: Press[]) =>
@@ -20,7 +23,15 @@ export function exportSurveys(state: Script): Survey[] {
       await open(page, state, { lenient: true, dialogs });
       await pressAll(page, ["音を書き出す", ...presses]);
     };
+  const bouncing =
+    (...presses: Press[]) =>
+    async (page: Page) => {
+      await open(page, state, { lenient: true, dialogs: "bounces" });
+      await pressAll(page, ["Bass のデバイスチェーン", "行き先の面", "Bass をバウンスする", ...presses]);
+    };
   return [
+    controlSurvey("bounce", bouncing(), FIELD, 1),
+    controlSurvey("bounce-done", bouncing(...REPLACED), ".export-news button", 1),
     controlSurvey("export", opened("exports"), FIELD, 1),
     controlSurvey(
       "export-level",

@@ -3572,6 +3572,12 @@ body.mapping [data-map],
   gap: 8px;
 }
 
+.export-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .export-row > .dim:first-child {
   width: 84px;
 }
@@ -3581,7 +3587,7 @@ body.mapping [data-map],
   background: var(--accent);
 }
 
-/* 書き出しの結果の帯。片づけるまで、下の帯の上に出る。 */
+/* 書き出しとバウンスの結果の帯。片づけるまで、下の帯の上に出る。 */
 .export-news {
   flex: none;
   display: flex;
@@ -3921,6 +3927,28 @@ body.mapping [data-map],
 
 .song-head > :first-child {
   flex: 1;
+}
+
+/* トラックの名前。押すと、右の欄が開く。 */
+.song-track {
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.song-track:active {
+  background: none;
+}
+
+.song-track[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+.song-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* 音の出所と、待っているもの。2 段にして、トラックの名前の幅を残す。 */

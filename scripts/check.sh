@@ -20,7 +20,7 @@
 #   frontend  フロントエンドの検査 (apps/desktop)
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
-#   desktop-types  アプリ本体が、テストまで型の検査を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
+#   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
 #             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
@@ -213,7 +213,7 @@ run() {
       step "desktop-types"
       # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない。
       mkdir -p apps/desktop/dist
-      cargo check -p aoto-desktop --tests --locked
+      cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
       ;;
     bench)
       step "bench"
