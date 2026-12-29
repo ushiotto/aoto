@@ -37,6 +37,16 @@ export const RACK_SHOTS: Shot[] = [
     },
   },
   {
+    name: "chain-rack-carrying",
+    shows: "2 つめのラックを、はじめのラックの上まで運んでいる。離すと、その前に入る。中のチェーンは、行き先にならない",
+    script: "chain_racks",
+    chain: {
+      track: "Kick",
+      device: "1 Source",
+      holds: { device: "Kick ラック 2", over: "Kick ラック 1 チェーン 1 Clean" },
+    },
+  },
+  {
     name: "chain-rack-refusing",
     shows: "鍵のあるコンプレッサーを掴んでいる。ラックの見出しが、入れられないわけを言う",
     script: "chain_racks_refusing",

@@ -2,14 +2,14 @@ import type { Action } from "../logic/action";
 import { drop, hover, lift, liveChainDrag, type ChainDrag, type LaneBox, type LineBox } from "../logic/chainDrag";
 import type { ChainHost } from "../logic/host";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
-import type { Device, DeviceId } from "../types";
+import type { Device, DeviceId, Rack } from "../types";
 import { useBound } from "./useBound";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export interface ChainDragging {
   /** 並べ替えのドラッグ。していなければ null。 */
   drag: ChainDrag | null;
-  begin: (e: Pointer, device: Device) => void;
+  begin: (e: Pointer, held: Device | Rack) => void;
   handlers: HoldHandlers;
 }
 
@@ -38,8 +38,9 @@ const linesAround = (from: Element): LineBox[] =>
   }));
 
 /**
- * デバイスの並べ替えのドラッグ。離したときに 1 コマンドだけ送る。途中でチェーンの並びかラックが変わったら・Escape・
- * ダイアログ・ポインターを失った・窓がうしろに回ったときは、何も送らずに終わる。`moved` は、動かしたものが画面に出たときに呼ぶ。
+ * デバイスとラックの並べ替えのドラッグ。離したときに 1 コマンドだけ送る。途中でチェーンの並びかラックが変わったら・Escape・
+ * ダイアログ・ポインターを失った・窓がうしろに回ったときは、何も送らずに終わる。`moved` は、動かしたデバイスが画面に
+ * 出たときに呼ぶ (ラックは、開いているチェーンも変わらない)。
  */
 export function useChainDrag(
   host: ChainHost,
@@ -62,7 +63,7 @@ export function useChainDrag(
       run({
         alone: move,
         passed: () => {
-          moved(drag.device);
+          if (drag.rack === null) moved(drag.device);
         },
       });
     },
@@ -72,8 +73,8 @@ export function useChainDrag(
 
   return {
     drag,
-    begin: (e, device) => {
-      const lifted = e.button === 0 ? lift(device, host) : null;
+    begin: (e, held) => {
+      const lifted = e.button === 0 ? lift(held, host) : null;
       if (lifted !== null && take(e)) setHeld(lifted);
     },
     handlers,

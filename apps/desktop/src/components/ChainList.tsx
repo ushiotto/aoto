@@ -78,7 +78,7 @@ export function ChainList({
             host={host}
             line={line}
             opened={opened?.id}
-            drag={drag}
+            dragging={dragging}
             dropped={view.dropped_macro_targets ?? []}
             guest={guest}
             lane={lane}
