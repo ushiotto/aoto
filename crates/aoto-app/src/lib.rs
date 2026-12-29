@@ -150,9 +150,9 @@ use std::time::Duration;
 
 pub use answering::STUCK_AFTER;
 use aoto_core::{
-    whole_beats, AssetRef, BandSwitch, ClipId, Command, CommandClass, CommandError, FrameSpan,
-    Instrument, LaunchReport, MappedTo, MidiMessage, PadId, PadRef, Position, ProjectView, SceneId,
-    SceneRef, Session, TakeEnd, Track, TrackId, TrackRef,
+    asset_file_name, whole_beats, AssetRef, BandSwitch, ClipContent, ClipId, ClipRef, Command,
+    CommandClass, CommandError, FrameSpan, Instrument, LaunchReport, MappedTo, MidiMessage, PadId,
+    PadRef, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, Track, TrackId, TrackRef,
 };
 use aoto_engine::marks::PlayedMark;
 use aoto_file::assets::{self, Located, Ready};
@@ -192,7 +192,7 @@ use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
-pub use plays::{Play, Pulse, Vigil};
+pub use plays::{HearError, Play, Pulse, Vigil};
 pub use presets::Misfit;
 use presets::{Act, Part, Spot};
 pub use reads::{Read, ReadDone, Reader};
@@ -365,6 +365,9 @@ pub enum Error {
     /// クリップを切れなかった。
     #[error(transparent)]
     Slice(#[from] SliceError),
+    /// クリップの音の一部を聞けなかった。
+    #[error(transparent)]
+    Hear(#[from] HearError),
     /// 音を書き出せなかった。
     #[error(transparent)]
     Render(#[from] RenderError),
@@ -1109,6 +1112,28 @@ impl App {
             pad: pad.id,
             velocity,
         })
+    }
+
+    /// クリップの音の、フレーム `start` から `end` の手前までを読む仕事 ([`Request::ClipHear`])。
+    fn part_to_hear(
+        &self,
+        track: TrackRef,
+        scene: SceneRef,
+        (start, end): (u64, u64),
+    ) -> Result<Play, Error> {
+        let project = self.document.session().project();
+        let (_, clip) = project.clip(track, ClipRef::from(scene))?;
+        let ClipContent::Audio(audio) = &clip.content else {
+            return Err(HearError::Notes.into());
+        };
+        let source = &project.asset(audio.asset.into())?.source;
+        let frames = source.frames;
+        if start >= end || start >= frames {
+            return Err(HearError::Nothing { start, end, frames }.into());
+        }
+        let folder = self.asset_folder()?.path();
+        let path = folder.join(asset_file_name(&source.content));
+        Ok(Play::new(&self.files, &path, None).only(start..end))
     }
 
     /// 録音しているか、録り終えたものを入れている途中か。アプリ本体が、終える前に待つのに使う。
@@ -2858,6 +2883,21 @@ impl App {
                 let play = Play::new(&self.files, path, seen.as_ref());
                 audio = Some(self.sound.play(play, *over, &self.document)?);
             }
+            Request::ClipHear {
+                track,
+                scene,
+                start,
+                end,
+                over,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                if self.is_recording() {
+                    return Err(AudioRefusal::recording().into());
+                }
+                let play = self.part_to_hear(*track, *scene, (*start, *end))?;
+                audio = Some(self.sound.play(play, *over, &self.document)?);
+            }
             Request::PadPlay {
                 track,
                 pad,
@@ -3367,6 +3407,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
         | Request::PadPlay { .. }
+        | Request::ClipHear { .. }
         | Request::MonitorListen { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop

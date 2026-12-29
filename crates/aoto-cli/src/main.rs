@@ -617,6 +617,24 @@ enum AudioAction {
         #[arg(long, value_name = "N", default_value_t = 100)]
         velocity: u8,
     },
+    /// (--live のみ) オーディオクリップの音の一部を聞く (切る前のスライス)。**起動中のアプリが、スピーカーから音を出す**。何も変えない。
+    /// 音声ファイルのままの音 (もとの高さと速さ) が、試し聞きの大きさ (sound-play-set) で鳴る: クリップの音量・高さ・ワープも、
+    /// トラックの加工も通らない。音を読み込んでいなくても鳴る。止めるのは sound-stop。フレームは clip-slice --dry-run の答えのもの
+    ClipHear {
+        /// トラック (番号か id:<n>)
+        track: TrackRef,
+        /// クリップのシーン (番号か id:<n>)
+        scene: SceneRef,
+        /// 音声ファイルの、このフレームから
+        #[arg(long, value_name = "FRAME")]
+        start: u64,
+        /// このフレームの手前まで
+        #[arg(long, value_name = "FRAME")]
+        end: u64,
+        /// 0 dBFS を超えるところがあっても、止めずに鳴らす
+        #[arg(long)]
+        over: bool,
+    },
 }
 
 /// サブコマンドのすべて。clap は enum 1 つを 1 つの関数で組み立て、最適化しないビルドでは、その枠が variant と引数の数だけ大きくなるので、
@@ -1365,6 +1383,20 @@ impl AudioAction {
                 turn: *turn,
                 expected,
             },
+            Self::ClipHear {
+                track,
+                scene,
+                start,
+                end,
+                over,
+            } => Request::ClipHear {
+                track: *track,
+                scene: *scene,
+                start: *start,
+                end: *end,
+                over: *over,
+                expected,
+            },
             Self::PadPlay {
                 track,
                 pad,
@@ -1699,6 +1731,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
         | Request::PadPlay { .. }
+        | Request::ClipHear { .. }
         | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }

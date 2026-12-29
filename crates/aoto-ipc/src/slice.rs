@@ -40,8 +40,14 @@ pub struct SliceCut {
     /// 音声ファイルのフレーム。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frame: u64,
-    /// パッドのノート番号。
-    pub note: u8,
+    /// パッドのノート番号。パッドの数の上限から先の切れ目には、ない (尋ねたときだけ。そのままでは切れない)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note: Option<u8>,
+    /// いつも切れるところ (鳴り始めと、ループの頭)。頼み方では外せない。
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub fixed: bool,
 }
 
 /// [`crate::Request::ClipSlice`] の結果。
@@ -53,6 +59,11 @@ pub struct SliceReport {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub track: Option<TrackId>,
     pub scene: SceneId,
+    /// 切れるところ: 音声ファイルのフレーム `start` から、`end` の手前まで。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub start: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub end: u64,
     /// 頭から順に。
     pub cuts: Vec<SliceCut>,
     /// このシーンを起動すると、もとのクリップも一緒に鳴って、2 重に聞こえるか (もとのトラックをミュートしていなければ、真)。

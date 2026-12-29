@@ -429,7 +429,20 @@ fn asset_answer(full: bool) -> AssetAnswer {
             Box::new(SliceReport {
                 track: Some(track),
                 scene,
-                cuts: vec![SliceCut { frame: 1, note: 1 }],
+                start: 0,
+                end: 2,
+                cuts: vec![
+                    SliceCut {
+                        frame: 1,
+                        note: Some(1),
+                        fixed: true,
+                    },
+                    SliceCut {
+                        frame: 1,
+                        note: None,
+                        fixed: false,
+                    },
+                ],
                 doubled: true,
             })
         }),
@@ -1144,6 +1157,14 @@ fn samples() -> Vec<String> {
             track: 0.into(),
             pad: 0.into(),
             velocity: 1,
+            expected,
+        },
+        Request::ClipHear {
+            track: 0.into(),
+            scene: 0.into(),
+            start: 0,
+            end: 1,
+            over: true,
             expected,
         },
         Request::SoundStop,

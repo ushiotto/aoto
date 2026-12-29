@@ -163,6 +163,13 @@ impl<F: Files + ?Sized> Read for Metered<'_, F> {
     }
 }
 
+/// 飛ばしたところは、読んだ数に入れない (分け前は、手放すときに済んだことになる)。
+impl<F: ?Sized> std::io::Seek for Metered<'_, F> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

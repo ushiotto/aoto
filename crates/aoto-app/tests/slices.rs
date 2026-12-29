@@ -580,10 +580,125 @@ fn the_slices_of_a_warped_clip_stay_on_their_beats_at_any_tempo() {
         let played = notes(&desk.project().tracks[1]);
         assert_eq!(played.len(), 10);
         for (note, cut) in played.iter().zip(&report.cuts) {
-            assert_eq!(note.pitch, cut.note);
+            assert_eq!(Some(note.pitch), cut.note);
             let late = on_beat(cut.frame) - note.start;
             // 1 tick より近い。
             assert!((-1e-9..2e-7).contains(&late), "{bpm}: {cut:?} {note:?}");
+        }
+    }
+}
+
+/// パッドの数より多い切れ目は、切れないが、尋ねれば、すべて答える: 見て、減らせるように。
+#[test]
+fn too_many_slices_are_shown_but_not_made() {
+    let mut desk = Desk::with(48_000, 120.0);
+    let by = SliceBy::Grid { beats: 1.0 / 32.0 };
+    let before = desk.app.document().clone();
+    let asked = desk.run(&slice(by.clone(), true)).sliced.expect("shown");
+    assert_eq!((asked.cuts.len(), asked.track), (128, None));
+    let notes: Vec<_> = asked.cuts.iter().map(|cut| cut.note).collect();
+    let pads: Vec<_> = (36..100).map(Some).collect();
+    assert_eq!(notes[..64], pads);
+    assert!(notes[64..].iter().all(Option::is_none));
+    let error = desk.app.execute(&slice(by, false)).expect_err("refused");
+    assert!(
+        matches!(error, Error::Slice(SliceError::TooMany { found: 128 })),
+        "{error}"
+    );
+    assert_eq!(desk.app.document(), &before);
+    // 64 本まで減らせば、切れる。
+    let frames: Vec<u64> = asked.cuts[64..].iter().map(|cut| cut.frame).collect();
+    let made = desk.slice(SliceBy::At {
+        frames: frames[..63].to_vec(),
+    });
+    assert_eq!(made.cuts.len(), 64);
+}
+
+/// 見えている線のままで切れば、尋ねたとおりになる。線の場所で頼んでも、切り方で頼んでも、同じ曲。
+#[test]
+fn what_was_asked_is_what_is_cut_either_way() {
+    for by in [SliceBy::Hits, SliceBy::Grid { beats: 0.5 }] {
+        let mut desk = Desk::with(44_100, 120.0);
+        desk.edit(Command::ClipSetLoop {
+            track: 1.into(),
+            scene: 1.into(),
+            start: 30_000,
+            end: 80_000,
+        });
+        let asked = desk.run(&slice(by.clone(), true)).sliced.expect("shown");
+        let fixed = asked.cuts.iter().filter(|cut| cut.fixed);
+        let fixed: Vec<u64> = fixed.map(|cut| cut.frame).collect();
+        assert_eq!(fixed, [0]);
+        let made = desk.slice(by);
+        assert_eq!(made.cuts, asked.cuts);
+        let cut = desk.project().clone();
+        desk.run(&Request::dispatch(Command::Undo));
+        let frames = asked.cuts.iter().map(|cut| cut.frame).collect();
+        desk.slice(SliceBy::At { frames });
+        let plain = |project: &Project| {
+            let own = project.tracks.last().expect("a track").clone();
+            let sounds: Vec<_> = own
+                .pads
+                .iter()
+                .map(|pad| format!("{:?} {:?}", pad.settings, pad.sampler))
+                .collect();
+            {
+                let own = notes(&own).iter();
+                let own = own.map(|own| (own.pitch, own.start, own.length, own.velocity));
+                (sounds, own.collect::<Vec<_>>())
+            }
+        };
+        assert_eq!(plain(desk.project()), plain(&cut));
+    }
+}
+
+/// 答えの `start` から `end` の手前まで、どこでも切れて、鳴る。そこから先の線は、鳴らない。外せない線は、答えに出る。
+#[test]
+fn a_cut_inside_the_room_is_always_heard() {
+    let mut desk = Desk::with(48_000, 120.0);
+    for (beats, looped, end, fixed) in [
+        (4.0, false, 96_000, vec![0]),
+        (1.0, false, 24_000, vec![0]),
+        (0.3, false, 7_200, vec![0]),
+        (4.0, true, 60_000, vec![0, 20_000]),
+        (1.0, true, 24_000, vec![0]),
+    ] {
+        desk.length(beats);
+        for command in [
+            Command::ClipSetLoop {
+                track: 1.into(),
+                scene: 1.into(),
+                start: 20_000,
+                end: 60_000,
+            },
+            Command::ClipSetLoopEnabled {
+                track: 1.into(),
+                scene: 1.into(),
+                enabled: looped,
+            },
+        ] {
+            desk.edit(command);
+        }
+        let mut ask = |frame: u64| {
+            let by = SliceBy::At {
+                frames: vec![frame],
+            };
+            *desk.run(&slice(by, true)).sliced.expect("shown")
+        };
+        let shown = ask(end - 1);
+        assert_eq!((shown.start, shown.end), (0, end), "{beats} {looped}");
+        assert!(shown.cuts.iter().any(|cut| cut.frame == end - 1));
+        let own = shown.cuts.iter().filter(|cut| cut.fixed);
+        let own: Vec<u64> = own.map(|cut| cut.frame).collect();
+        // ループの頭まで鳴らないクリップでは、頭の線もない。
+        let heard: Vec<u64> = fixed.into_iter().collect();
+        assert_eq!(
+            own.iter().filter(|at| heard.contains(at)).count(),
+            heard.len(),
+            "{own:?}"
+        );
+        if end < 60_000 {
+            assert!(ask(end).cuts.iter().all(|cut| cut.frame != end));
         }
     }
 }
@@ -595,8 +710,13 @@ fn what_cannot_be_sliced_is_refused_and_changes_nothing() {
     // 切るところを言えば、読み込んでいなくても切れる。
     desk.slice(SliceBy::Grid { beats: 1.0 });
     let mut desk = Desk::with(48_000, 120.0);
-    let many = desk.refused(SliceBy::Grid { beats: 1.0 / 32.0 });
-    assert!(matches!(many, SliceError::TooMany { found: 128 }), "{many}");
+    let many = desk.refused(SliceBy::At {
+        frames: (1..1_100).collect(),
+    });
+    assert!(
+        matches!(many, SliceError::TooMany { found: 1_100 }),
+        "{many}"
+    );
     for beats in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-9] {
         let grid = desk.refused(SliceBy::Grid { beats });
         assert!(matches!(grid, SliceError::Grid { .. }), "{grid}");
