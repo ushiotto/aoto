@@ -1442,8 +1442,8 @@ impl Change {
             ) => {
                 let (from, to) = direction.pick(before, after);
                 let target = device_by_id(project, *track_id, *device_id)?;
-                match &mut target.settings {
-                    DeviceSettings::Compressor { key, .. } if key == from => *key = *to,
+                match target.settings.key_mut() {
+                    Some(key) if key == from => *key = *to,
                     _ => {
                         return Err(broken(format!(
                             "the key of device {device_id} of {} is not the one that was recorded",
@@ -1453,9 +1453,7 @@ impl Change {
                 }
                 keep_routed(project, |project| {
                     let target = device_by_id(project, *track_id, *device_id);
-                    if let Ok(DeviceSettings::Compressor { key, .. }) =
-                        target.map(|device| &mut device.settings)
-                    {
+                    if let Some(key) = target.ok().and_then(|device| device.settings.key_mut()) {
                         *key = *from;
                     }
                 })

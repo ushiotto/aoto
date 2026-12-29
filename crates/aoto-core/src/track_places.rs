@@ -13,7 +13,6 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::command::CommandError;
-use crate::devices::DeviceSettings;
 use crate::difference::relies_on;
 use crate::envelope::{order, Automated, Envelope};
 use crate::history::{broken, Change};
@@ -160,7 +159,7 @@ impl Twins {
         copy.sends.sort_by_key(|own| own.to);
         for own in &mut copy.devices {
             own.id = self.of(own.id);
-            if let DeviceSettings::Compressor { key, .. } = &mut own.settings {
+            if let Some(key) = own.settings.key_mut() {
                 *key = key.map(|from| self.of(from));
             }
         }

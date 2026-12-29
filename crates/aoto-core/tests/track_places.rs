@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use aoto_core::strategies::{any_command, track_places};
-use aoto_core::{Command, CommandError, Project, Session, Track, TrackId};
+use aoto_core::{Command, CommandError, DeviceKind, Project, Session, Track, TrackId};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -508,4 +508,42 @@ fn a_group_that_does_not_fit_whole_leaves_nothing() {
     );
     session.dispatch(&duplicate(3)).expect("four fit");
     assert_eq!(session.project().tracks.len(), 64);
+}
+
+/// 鍵を持てるデバイスは、どの種類でも、グループの中の鍵が写しを指す。
+#[test]
+fn every_kind_of_device_takes_its_key_along() {
+    let mut keyed = 0;
+    for kind in DeviceKind::ALL {
+        let mut session = Session::default();
+        run(
+            &mut session,
+            vec![
+                json!({"type": "track_add", "name": "one"}),
+                json!({"type": "track_add", "name": "two"}),
+                json!({"type": "group_add", "name": "group"}),
+                json!({"type": "track_set_output", "track": 1, "group": 3}),
+                json!({"type": "track_set_output", "track": 2, "group": 3}),
+            ],
+        );
+        let insert = json!({"type": "device_insert", "track": 1, "position": 6, "kind": kind});
+        let key = json!({"type": "device_set_key", "track": 1, "device": 6, "source": 2});
+        if session.dispatch(&command(insert)).is_err() || session.dispatch(&command(key)).is_err() {
+            continue;
+        }
+        keyed += 1;
+        session.dispatch(&duplicate(3)).expect("room for a copy");
+        let tracks = &session.project().tracks;
+        assert_eq!(
+            tracks[0].devices[5].settings.key(),
+            Some(tracks[1].id),
+            "{kind:?}"
+        );
+        assert_eq!(
+            tracks[3].devices[5].settings.key(),
+            Some(tracks[4].id),
+            "{kind:?}"
+        );
+    }
+    assert!(keyed > 0);
 }
