@@ -15,7 +15,7 @@
 //! 確保しない。頼まれていなければ、エンジンは分岐のほかに何もしない。
 
 use aoto_core::{Beats, ClipId, ClipOrigin, SampleFrame, SampleRate, TakeEnd, TrackId};
-use aoto_core::{Generation, MAX_BPM, MAX_TRACKS, MIN_FOLLOW};
+use aoto_core::{Bpm, Generation, TempoClock, MAX_BPM, MAX_TRACKS, MIN_FOLLOW};
 
 use crate::launch::{Lane, Source};
 use crate::plan::TrackPlan;
@@ -33,10 +33,10 @@ pub const MARKED_FRAMES: usize = 4096;
 /// 足りなくなったら (もっと長いブロック)、最後の 1 つは終わりの印 ([`TakeEnd::Crowded`]): 黙って落とすことはない。
 #[must_use]
 pub fn most_marks(rate: SampleRate) -> usize {
-    let shortest = f64::from(rate.hz()) * 60.0 / MAX_BPM * MIN_FOLLOW.to_f64();
-    // 短くても 8 kHz で 120 フレーム。
-    let shortest = (shortest as usize).max(1);
-    let times = MARKED_FRAMES.div_ceil(shortest) + 1;
+    // 端数は切り捨て: 短く見れば、多めに数える。8 kHz でも 120 フレーム。
+    let shortest = TempoClock::constant(Bpm::clamped(MAX_BPM), rate).frame_at(MIN_FOLLOW);
+    let shortest = usize::try_from(shortest.get()).unwrap_or(MARKED_FRAMES);
+    let times = MARKED_FRAMES.div_ceil(shortest.max(1)) + 1;
     // 始まりと終わりの印。
     (MAX_TRACKS + 1) * times + 3 * MAX_TRACKS + 2
 }
