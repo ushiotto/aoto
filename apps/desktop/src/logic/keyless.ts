@@ -14,6 +14,7 @@ import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport
 /** メトロノームの設定の欄にあるボタンへの行き方。 */
 const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
 /** フォローアクションの欄にある部品への行き方。 */
+const IN_SCENE_FOLLOW = `シーンの行の「»」を開き、${TAB_THEN_ENTER}`;
 const IN_FOLLOW_PANEL = `ピアノロールの「Follow…」を開き、${TAB_THEN_ENTER}`;
 
 /** トラックの行き先の面にあるボタンへの行き方。 */
@@ -97,6 +98,14 @@ export const KEYLESS = [
   ),
   pointer("follow_chance", "フォローアクション A になる割合を変える", ["clip_set_follow"], IN_FOLLOW_PANEL),
   pointer("follow_count", "フォローアクションの間隔を変える", ["clip_set_follow"], IN_FOLLOW_PANEL),
+  pointer(
+    "scene_follow_settings",
+    "起動した行が決めた長さだけ鳴ったあとにすること (行のフォローアクション) を選ぶ",
+    ["scene_set_follow", "scene_clear_follow"],
+    "シーンの行の「»」を開き、選択欄へ Tab で移り、矢印で選ぶ",
+  ),
+  pointer("scene_follow_chance", "行のフォローアクション A になる割合を変える", ["scene_set_follow"], IN_SCENE_FOLLOW),
+  pointer("scene_follow_count", "行のフォローアクションの間隔を変える", ["scene_set_follow"], IN_SCENE_FOLLOW),
   pointer("loop_range", "ループの範囲を変える", ["loop_set"], "範囲の入力欄へ Tab で移り、書いて Enter"),
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
@@ -183,6 +192,7 @@ export const KEYLESS = [
   ),
   screenOnly("audio_open", "音声の出力の設定を見せる", "見せる面を選ぶだけで、設定は変えない"),
   screenOnly("click_open", "メトロノームの設定の欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
+  screenOnly("scene_follow_open", "行のフォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("follow_open", "フォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly(
     "chain_open",

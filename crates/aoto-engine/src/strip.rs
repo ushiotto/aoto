@@ -36,8 +36,9 @@ use aoto_core::{Automated, MixParam, SampleRate, Smoothing};
 
 use crate::chain::{db_to_gain, Frame, Smoothed};
 use crate::envelope::{
-    coast, glide, Cursor, Drive, Motion, Pace, Page, Reading, Trail, RUN, SHORTEST,
+    coast, glide, Cursor, Drive, Motion, Pace, Page, Reading, TrackLanes, Trail, RUN, SHORTEST,
 };
+use crate::plan::RenderPlan;
 use crate::route::SWITCH;
 
 /// 門 (ミュートとソロ) が開く・閉じるのにかかる時間。
@@ -199,6 +200,17 @@ impl Strip {
         }
     }
 
+    /// 読む線がない: 前に読んだ計画のことは忘れる。
+    fn unhook(&mut self) {
+        self.faders.iter_mut().for_each(Cursor::forget);
+    }
+
+    /// 音量の線の読み方が、いままでと同じか: 前のフレームで読んだ値も、読むところも。
+    fn keeps(&self, lanes: &TrackLanes, late: u32) -> bool {
+        let [volume, _] = &self.faders;
+        volume.keeps(lanes) && (self.fresh || self.reading.aims_at(late))
+    }
+
     /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
     pub(crate) fn settle(&mut self, plan: &StripPlan, rate: SampleRate) {
         let gate = if plan.audible { 1.0 } else { 0.0 };
@@ -253,6 +265,12 @@ impl Strip {
         }
         self.tune();
         self
+    }
+
+    /// 音量を、線か LFO が動かしているか。
+    const fn is_driven(&self) -> bool {
+        let [volume, _] = &self.faders;
+        volume.is_driven()
     }
 
     /// 時計を読むところを、`late` フレーム前へ向かわせる。
@@ -420,6 +438,17 @@ pub(crate) fn scale(frame: &mut Frame, gains: Frame) {
     }
 }
 
+/// マスターの値を合わせるとき、鳴っているものがあるか。なければ、何が起きたところか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quiet {
+    /// 鳴っている。
+    Sounding,
+    /// 無音で、計画が替わっただけ。
+    Replaced,
+    /// 無音で、曲の位置か、鳴らすクリップが替わった。
+    Moved,
+}
+
 /// マスターの音量。鳴っているものがないときに動かした値は、向かう途中なしで効く (トラックのストリップと同じ:
 /// 次の音の鳴り始めが、前の音量から滑ってこない)。
 pub(crate) struct Master {
@@ -448,12 +477,25 @@ impl Master {
         self.fader.clear();
     }
 
-    /// 計画が替わったブロックの先頭で、値を `volume_db` へ向かわせる。`silent` なら (鳴っているものがない)、
+    /// 計画が替わったブロックの先頭で、値を `plan` のものへ向かわせる。鳴っているものがなければ ([`Quiet`])、
     /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。線が動かしている値は、つまみでは動かない。
-    pub(crate) fn settle(&mut self, volume_db: f32, rate: SampleRate, silent: bool) {
-        if silent {
-            self.fader.renew(volume_db);
+    pub(crate) fn settle(&mut self, plan: &RenderPlan, rate: SampleRate, quiet: Quiet) {
+        let volume_db = plan.master_db();
+        match quiet {
+            Quiet::Sounding => {}
+            // 線の値がいままでと同じなら、線の飛んだところをつないでいる途中も、そのまま続ける: 中身が同じ計画がもう 1 度
+            // 届いただけで、つなぎを飛ばさない。
+            Quiet::Replaced if self.fader.keeps(plan.master_lanes(), plan.mixed_after()) => {
+                if !self.fader.is_driven() {
+                    self.fader.volume_db.aim(volume_db, 0);
+                }
+            }
+            Quiet::Replaced | Quiet::Moved => self.fader.renew(volume_db),
         }
+        self.steer(volume_db, rate);
+    }
+
+    fn steer(&mut self, volume_db: f32, rate: SampleRate) {
         self.fader.settle(&Self::plan(volume_db), rate);
         // 音が着くまでの遅れは、時計の側が知っている ([`crate::envelope::Score`])。
         self.fader.begin(u32::MAX);
@@ -476,6 +518,7 @@ impl Master {
             self.gain = db_to_gain(self.fader.volume_db.current());
             return;
         }
+        self.fader.unhook();
         self.fader.skip(out.len(), late, mix.rate);
         let mut frames = out.iter_mut();
         while self.fader.volume_db.ramping() {
@@ -608,12 +651,12 @@ mod tests {
     #[test]
     fn the_master_scales_without_a_ceiling_and_leaves_zero_db_alone() {
         let mut master = Master::FREE;
-        master.settle(0.0, RATE, false);
+        master.steer(0.0, RATE);
         let mut sum = [3.5f32, -7.25, 1e-3, f32::MIN_POSITIVE];
         unlined(&mut master, &mut sum);
         assert_eq!(sum, [3.5, -7.25, 1e-3, f32::MIN_POSITIVE]);
         master.clear();
-        master.settle(6.0, RATE, false);
+        master.steer(6.0, RATE);
         unlined(&mut master, &mut sum);
         assert!((f64::from(sum[0]) - 3.5 * db_to_gain(6.0)).abs() < 1e-6);
         assert!(sum[1] < -14.0);
@@ -623,10 +666,10 @@ mod tests {
     fn the_master_ramps_the_same_way_however_the_blocks_are_cut() {
         let run = |sizes: &[usize]| {
             let mut master = Master::FREE;
-            master.settle(0.0, RATE, false);
+            master.steer(0.0, RATE);
             let mut heard = Vec::new();
             for size in sizes {
-                master.settle(-6.0, RATE, false);
+                master.steer(-6.0, RATE);
                 let mut block = vec![1.0f32; size * 2];
                 unlined(&mut master, &mut block);
                 heard.extend(block);

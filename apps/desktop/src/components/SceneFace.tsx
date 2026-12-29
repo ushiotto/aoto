@@ -1,31 +1,30 @@
+import type { ComponentProps } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { SceneWork } from "../hooks/useSceneWork";
-import type { Action } from "../logic/action";
 import { renameScene } from "../logic/sceneEdit";
-import type { Project, Scene } from "../types";
+import type { SceneId } from "../types";
 import { OpButton } from "./OpButton";
 import { SceneButtons } from "./SceneButtons";
 import { EditInput } from "./TextFields";
 
-interface Props {
-  project: Project;
-  scene: Scene;
+interface Props extends Pick<ComponentProps<typeof SceneButtons>, "project" | "scene" | "run" | "ask" | "phase"> {
   number: number;
   work: SceneWork;
-  run: (action: Action) => void;
   /** 名前を書き換え中か。 */
   renaming: boolean;
   setRenaming: (renaming: boolean) => void;
   /** 書き換えを、自分で終えた。フォーカスは、番号に戻る。 */
   end: () => void;
-  ask: () => void;
+  followed: boolean;
+  toggleFollow: (id: SceneId) => void;
 }
 
 /**
  * 消してよいか尋ねていないときの、シーンの行。番号が、行のつまみ: ドラッグで並べ替え、ダブルクリックか Enter / F2 で名前を変える。
  * 名前は、押すと鳴るボタンなので、書き換えの入口にはしない (ダブルクリックで 2 度鳴る)。
  */
-export function SceneFace({ project, scene, number, work, run, renaming, setRenaming, end, ask }: Props) {
+export function SceneFace({ scene, number, work, renaming, setRenaming, end, followed, toggleFollow, ...rest }: Props) {
+  const { run } = rest;
   const rename = () => {
     setRenaming(true);
   };
@@ -62,7 +61,14 @@ export function SceneFace({ project, scene, number, work, run, renaming, setRena
           }}
         />
       ) : (
-        <SceneButtons project={project} scene={scene} run={run} ask={ask} />
+        <SceneButtons
+          {...rest}
+          scene={scene}
+          followed={followed}
+          follow={() => {
+            toggleFollow(scene.id);
+          }}
+        />
       )}
     </>
   );

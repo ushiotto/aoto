@@ -125,6 +125,7 @@ mod document;
 mod exports;
 mod imports;
 mod jobs;
+mod knobs;
 mod lane;
 mod level;
 pub mod performance;
@@ -1423,8 +1424,8 @@ impl App {
                     (self.document).transact(commands, gesture.as_deref(), &launches)?;
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
-                (Entry::Perform { performed }, _) => {
-                    self.document.perform(performed, &launches)?;
+                (Entry::Perform { performed, lines }, _) => {
+                    self.document.perform(performed, lines, &launches)?;
                 }
             }
             Ok(())
@@ -2883,6 +2884,7 @@ impl App {
                 };
                 let since = self.change(*expected, entry, pressed)?;
                 let touching = Touching::now(gesture.as_deref(), std::slice::from_ref(command));
+                self.turn_knobs(touching, since);
                 self.after_touching(touching, since, heard.as_ref());
             }
             Request::Batch {
@@ -2896,6 +2898,7 @@ impl App {
                 };
                 let since = self.change(*expected, entry, None)?;
                 let touching = Touching::now(gesture.as_deref(), commands);
+                self.turn_knobs(touching, since);
                 self.after_touching(touching, since, heard.as_ref());
             }
             Request::Touch {
@@ -2922,6 +2925,7 @@ impl App {
                     moves,
                     commands,
                 };
+                self.turn_knobs(touching, since);
                 self.after_touching(touching, since, heard.as_ref());
             }
             Request::New { expected } => {

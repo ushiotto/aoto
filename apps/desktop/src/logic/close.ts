@@ -7,7 +7,7 @@ import type { Laid } from "./performing";
 import { drained, newOperation, within, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
 import { READ_WAIT_MS, whyNot } from "./refusal";
-import { stated, type Stated } from "./premise";
+import { stated, type Stated } from "./premiseFiles";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 
 /**

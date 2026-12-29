@@ -11,6 +11,7 @@ use aoto_core::{
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
+use proptest::prelude::*;
 
 const SR: u32 = 48_000;
 
@@ -356,5 +357,86 @@ fn a_hand_on_the_master_sounds_like_the_knob_until_the_line_comes_back() {
             close(&on_line, part(48_000 + settled, 72_000));
             assert!(apart(&on_line, &by_hand) > 0.05, "{late} {to:?}");
         }
+    }
+}
+
+/// `session` を曲で `frames` フレーム鳴らす。`sizes` を順に使って切り、`again` なら、ブロックごとに計画を作り直して渡す。
+fn cut(session: &Session, frames: usize, sizes: &[usize], again: bool) -> Vec<f32> {
+    let plan = || RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let mut engine = Engine::playing(SR, Play::Song);
+    let mut out = vec![0.0; frames * 2];
+    let (mut rest, mut held) = (out.as_mut_slice(), plan());
+    for size in sizes.iter().cycle() {
+        if rest.is_empty() {
+            break;
+        }
+        let (block, later) = rest.split_at_mut((size * 2).min(rest.len()));
+        if again {
+            held = plan();
+        }
+        engine.render(&held, block);
+        rest = later;
+    }
+    out
+}
+
+fn first_difference(one: &[f32], other: &[f32]) -> Option<usize> {
+    let same = |(a, b): (&f32, &f32)| a.to_bits() != b.to_bits();
+    one.iter().zip(other).position(same).map(|at| at / 2)
+}
+
+/// 鳴っているクリップの無音のところで、マスターの線が飛び、そこからノートが鳴る。飛んだフレームに中身が同じ計画が届いても、飛びのつなぎは、
+/// 同じだけかかる (配置の頭なら、計画が届かなくても、つながずに新しい値から鳴る)。
+#[test]
+fn a_jump_of_the_master_in_silence_is_joined_the_same_when_equal_plans_arrive() {
+    let quiet = band(false, 0.5, &[(0.0, 4.0)]);
+    let stage = drawn(quiet, &[Host::Master], To::Volume, "0:-1:hold 0.5:-12:hold");
+    let once = cut(&stage, 24_000, &[480], false);
+    assert!(once[..2 * 12_000].iter().all(|own| *own == 0.0));
+    assert!(once[2 * 12_000..].iter().any(|own| *own != 0.0));
+    let again = cut(&stage, 24_000, &[480], true);
+    assert_eq!(first_difference(&once, &again), None);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// 中身が同じ計画に、ブロックごとに取り替えても、取り替えなかったときと 1 ビットも違わない。マスターの線 (音量か、ゲイン) があり、曲の
+    /// ところどころが無音で、手が触っていても、線のないマスターでも同じ。
+    #[test]
+    fn equal_plans_change_nothing_along_a_line_of_the_master(
+        late in any::<bool>(),
+        on_volume in any::<bool>(),
+        note in prop::sample::select(&[0.0, 0.25, 0.5, 1.75]),
+        places in prop::collection::vec((0_u32..4, 1_u32..8), 1..4),
+        points in prop::collection::btree_map(0_u32..16, (-24_i32..=6, any::<bool>()), 0..12),
+        hand in prop::bool::weighted(0.25),
+        // 拍に揃うブロックも: 計画が、線の飛ぶちょうどのフレームに届く。
+        sizes in prop_oneof![
+            prop::sample::select(&[60_usize, 480, 1_000]).prop_map(|size| vec![size]),
+            prop::collection::vec(1_usize..2_000, 1..6),
+        ],
+    ) {
+        let mut from = 0;
+        let places: Vec<_> = places.iter().map(|(gap, length)| {
+            let start = from + gap;
+            from = start + length;
+            (f64::from(start) / 2.0, f64::from(*length) / 2.0)
+        }).collect();
+        let to = if on_volume { To::Volume } else { To::Gain };
+        let mut stage = band(late, note, &places);
+        if !points.is_empty() {
+            let points: Vec<_> = points.iter().map(|(at, (value, hold))| {
+                let shape = if *hold { ":hold" } else { "" };
+                format!("{}:{value}{shape}", f64::from(*at) / 4.0)
+            }).collect();
+            stage = drawn(stage, &[Host::Master], to, &points.join(" "));
+        }
+        if hand {
+            run(&mut stage, &[Command::MasterSetVolume { volume_db: -9.0 }]);
+        }
+        let once = cut(&stage, 150_000, &sizes, false);
+        let again = cut(&stage, 150_000, &sizes, true);
+        prop_assert_eq!(first_difference(&once, &again), None);
     }
 }

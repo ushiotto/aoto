@@ -200,9 +200,10 @@ impl Document {
     pub(crate) fn perform(
         &mut self,
         performed: &[Performed],
+        lines: &[Drawn],
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
-        let run = |session: &mut Session| session.perform(performed).map(|_| ());
+        let run = |session: &mut Session| session.perform(performed, lines).map(|_| ());
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }

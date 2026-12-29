@@ -2369,6 +2369,23 @@ button[aria-disabled="true"] {
   font-weight: 700;
 }
 
+/* 進んでいる行と、境界を待っている行。塗りつぶしは、鳴っているクリップだけのもの。 */
+.scene.row-playing {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 4px 0 0 0 var(--accent);
+}
+
+.scene.row-queued {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.scene-follow.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .scene-put {
   flex: none;
   height: auto;
@@ -2378,6 +2395,7 @@ button[aria-disabled="true"] {
 
 /* 番号は、行のつまみ: ドラッグで並べ替え、ダブルクリックで名前を変える。 */
 .scene-number,
+.scene-follow,
 .scene-remove {
   width: 20px;
   height: auto;
@@ -3414,6 +3432,26 @@ body.mapping [data-map],
 
 .follow-panel strong {
   width: 5ch;
+}
+
+/* シーンのフォローアクションの欄は、マス目の下の 1 行。 */
+.scene-follow-panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-top: var(--bw) solid var(--ink);
+  background: var(--panel);
+}
+
+.scene-follow-panel > strong.fit {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 16ch;
+}
+
+.scene-follow-panel > .panel-close {
+  margin-left: auto;
 }
 
 .click-panel {

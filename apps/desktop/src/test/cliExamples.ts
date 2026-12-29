@@ -162,6 +162,27 @@ export const LAUNCH_EXAMPLES: Command[] = [
     chance_b: 1,
   },
   { type: "clip_clear_follow", track: { id: 7 }, scene: { clip: 9 } },
+  {
+    type: "scene_set_follow",
+    scene: { id: 5 },
+    count: 8,
+    unit: "bars",
+    a: { type: "scene", scene: { id: 6 } },
+    chance_a: 70,
+    b: { type: "previous" },
+    chance_b: 30,
+  },
+  {
+    type: "scene_set_follow",
+    scene: 1,
+    count: 3,
+    unit: "beats",
+    a: { type: "scene", scene: 3 },
+    chance_a: 0,
+    b: { type: "any" },
+    chance_b: 1,
+  },
+  { type: "scene_clear_follow", scene: 2 },
   { type: "follow_set_seed", seed: 7 },
 ];
 

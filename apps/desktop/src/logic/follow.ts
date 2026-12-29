@@ -12,29 +12,14 @@ import type {
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { ClipTarget } from "./rollDrag";
+import { movedChance, PLAIN_LABELS, PLAINS, wordsOf, type Plain } from "./followDeeds";
 import type { Direction } from "./trackCommands";
 
 export const FOLLOW_UNITS = ["loops", "beats", "bars"] as const;
 export const FOLLOW_UNIT_LABELS: Readonly<Record<FollowUnit, string>> = { loops: "回", beats: "拍", bars: "小節" };
 
-type Plain = Exclude<FollowDeed<ClipId>["type"], "clip">;
 /** 欄で選べるもの。クリップの名指しは `clip:17`。 */
 export type DeedChoice = Plain | `clip:${number}`;
-/** フォローアクションがないこと。A の欄だけにある。 */
-export type ActionChoice = "none" | DeedChoice;
-
-const PLAIN: Readonly<Record<Plain, string>> = {
-  nothing: "続ける",
-  again: "頭から",
-  stop: "止める",
-  next: "次へ",
-  previous: "前へ",
-  first: "最初へ",
-  last: "最後へ",
-  any: "どれか",
-  other: "ほかのどれか",
-};
-const PLAINS = ["nothing", "again", "stop", "next", "previous", "first", "last", "any", "other"] as const;
 
 /** 選択肢 1 つ。 */
 interface Option {
@@ -45,7 +30,7 @@ interface Option {
 
 /** すること。決まったもののあとに、同じトラックのクリップが、シーンの順に並ぶ。 */
 const optionsOf = (track: Track): Option[] => [
-  ...PLAINS.map((type) => ({ value: type, label: PLAIN[type], deed: { type } })),
+  ...PLAINS.map((type) => ({ value: type, label: PLAIN_LABELS[type], deed: { type } })),
   ...track.clips.flatMap((clip, index): Option[] =>
     clip === null
       ? []
@@ -63,23 +48,14 @@ const optionsOf = (track: Track): Option[] => [
 /** 欄に出す選択肢と、その名前。 */
 export function deedChoices(track: Track): { options: DeedChoice[]; labels: Record<DeedChoice, string> } {
   const all = optionsOf(track);
-  const labels: Record<DeedChoice, string> = { ...PLAIN };
+  const labels: Record<DeedChoice, string> = { ...PLAIN_LABELS };
   for (const { value, label } of all) labels[value] = label;
   return { options: all.map(({ value }) => value), labels };
 }
 
-const choiceOf = (deed: FollowDeed<ClipId>): DeedChoice => (deed.type === "clip" ? `clip:${deed.clip}` : deed.type);
-
 /** 欄がいま選んでいるもの。 */
-export const actionChoice = (follow: FollowAction | undefined): ActionChoice =>
-  follow === undefined ? "none" : choiceOf(follow.a);
-export const otherChoice = (follow: FollowAction): DeedChoice => choiceOf(follow.b);
-
-/** A になる割合 (%)。 */
-export const chanceOf = ({ chance_a: a, chance_b: b }: FollowAction): number => Math.round((100 * a) / (a + b));
-
-/** 割合の 1 段 (%)。 */
-const CHANCE_STEP = 10;
+export const choiceOf = (deed: FollowDeed<ClipId>): DeedChoice =>
+  deed.type === "clip" ? `clip:${deed.clip}` : deed.type;
 
 /** 何も決めていないクリップに、することを選んだときの、残りの値: 1 回ごとに、いつも A。 */
 const NEW: FollowAction = {
@@ -149,12 +125,7 @@ export const stepFollowCount = (target: ClipTarget, direction: Direction): Inten
 
 /** A になる割合を 10 % 動かす (0 % から 100 % まで。端の外へは、送らない)。CLI の重みは、合わせて 100 になる 2 つの数で送る。 */
 export const stepFollowChance = (target: ClipTarget, direction: Direction): Intent =>
-  changed(target, (now) => {
-    const from = chanceOf(now) / CHANCE_STEP;
-    // 10 の倍数でなければ、まず動かす向きの、隣の倍数へ。
-    const to = (direction > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1) * CHANCE_STEP;
-    return to < 0 || to > 100 ? null : { chance_a: to, chance_b: 100 - to };
-  });
+  changed(target, (now) => movedChance(now, direction));
 
 /** スロットの説明に足す言葉。フォローアクションがなければ空。 */
 export function followWords(track: Track, clip: Clip | ClipSummary): string {
@@ -162,10 +133,5 @@ export function followWords(track: Track, clip: Clip | ClipSummary): string {
   if (follow === undefined) return "";
   const { labels } = deedChoices(track);
   const named = (deed: FollowDeed<ClipId>) => labels[choiceOf(deed)];
-  const chance = chanceOf(follow);
-  const deeds = [
-    ...(chance > 0 ? [`${named(follow.a)}${chance < 100 ? ` ${chance}%` : ""}`] : []),
-    ...(chance < 100 ? [`${named(follow.b)}${chance > 0 ? ` ${100 - chance}%` : ""}`] : []),
-  ];
-  return `${follow.count} ${FOLLOW_UNIT_LABELS[follow.unit]}ごとに ${deeds.join(" / ")}`;
+  return wordsOf(follow, FOLLOW_UNIT_LABELS, [named(follow.a), named(follow.b)]);
 }

@@ -100,6 +100,8 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
   clip_set_follow: "once",
   clip_clear_follow: "once",
+  scene_set_follow: "once",
+  scene_clear_follow: "once",
   audio_track_add: "once",
   clip_set_audio: "once",
   clip_set_region: "steps",
