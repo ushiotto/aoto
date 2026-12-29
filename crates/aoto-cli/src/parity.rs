@@ -3287,6 +3287,8 @@ fn table() -> Vec<(Request, bool)> {
             beat: 3.0,
             value: aoto_core::ParamValue::Number(-6.0),
         }),
+        (line_detail("track_mix/volume_db"), true),
+        (line_detail("track_mix/pan"), false),
         ok(Command::EnvelopeRemovePoint {
             track: track.into(),
             scene: LineHome::Song,
@@ -4283,6 +4285,13 @@ fn envelope_set(target: &str, points: &str) -> Command {
         scene: 1.into(),
         target: target.parse().expect("target"),
         points: points.collect(),
+    }
+}
+
+fn line_detail(target: &str) -> Request {
+    Request::LineDetail {
+        track: 1.into(),
+        target: target.parse().expect("target"),
     }
 }
 

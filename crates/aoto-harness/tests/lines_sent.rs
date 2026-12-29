@@ -142,6 +142,12 @@ fn only_the_open_line_is_sent_and_only_when_it_changed() {
     assert_eq!(points(&sender.run(draw(1, VOLUME, 5, -1.0))), None);
     assert_eq!(points(&sender.run(draw(2, PAN, 5, -1.0))), None);
     assert_eq!(points(&sender.run(draw(1, PAN, 3, -0.5))), Some(3));
+    assert_eq!(
+        points(&sender.run(pan(1, 0.25))),
+        None,
+        "渡したものは、もう付かない"
+    );
+    assert_eq!(points(&sender.run(Command::Undo)), None, "戻ったのは、パン");
     assert_eq!(points(&sender.run(Command::Undo)), Some(2));
     assert_eq!(points(&sender.run(clear(1, PAN))), None);
     assert_eq!(points(&sender.run(Command::Undo)), Some(2));

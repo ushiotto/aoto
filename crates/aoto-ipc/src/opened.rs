@@ -96,6 +96,15 @@ impl Changes {
 
     /// 変わった曲の時間の線に、番号を付ける。
     fn follow_lines(&mut self, before: &Project, now: &Project, revision: Revision) {
+        // たいていは、どの線もそのまま。変わったものがあるときだけ、場所で探す。
+        let mut beside = lines(before);
+        let same = |(at, line)| {
+            let old = beside.next();
+            old.is_some_and(|(was, old)| was == at && is_same_line(old, line))
+        };
+        if lines(now).all(same) && beside.next().is_none() {
+            return;
+        }
         let old: HashMap<LineAt, &Envelope> = lines(before).collect();
         let here: HashSet<LineAt> = lines(now).map(|(at, _)| at).collect();
         let changed: Vec<LineAt> = lines(now)
@@ -411,5 +420,49 @@ impl Opened {
         }
         let songs = self.unsent_songs(&view);
         view.opening((open, line), songs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Command, LineHome, Session};
+
+    use super::*;
+
+    /// 消えた線の番号は、残さない。線を描いては消しても、覚えは増えず、残った線の番号も動かない。
+    #[test]
+    fn the_number_of_a_line_that_is_gone_is_not_kept() {
+        let mut session = Session::default();
+        let mut run = |command: Command| {
+            session.dispatch(&command).expect("ran");
+            session.project().clone()
+        };
+        let before = run(Command::TrackAdd { name: "a".into() });
+        let set = |target: &str| Command::EnvelopeSet {
+            track: 1.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("a target"),
+            points: vec!["0:-1".parse().expect("a point")],
+        };
+        let one = run(set("track_mix/pan"));
+        let two = run(set("track_mix/volume_db"));
+        let mut changes = Changes::since(Revision::default());
+        changes.follow(&before, &one, Revision::from(1));
+        changes.follow(&one, &two, Revision::from(2));
+        let places: Vec<LineAt> = lines(&two).map(|(at, _)| at).collect();
+        let numbers = |changes: &Changes| {
+            places
+                .iter()
+                .map(|at| changes.of_line(*at))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(&changes), [1.into(), 2.into()]);
+        changes.follow(&two, &one, Revision::from(3));
+        assert_eq!(
+            (changes.lines.len(), changes.of_line(places[0])),
+            (1, 1.into())
+        );
+        changes.follow(&one, &before, Revision::from(4));
+        assert!(changes.lines.is_empty());
     }
 }

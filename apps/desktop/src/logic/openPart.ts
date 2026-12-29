@@ -101,7 +101,8 @@ export function createOpenPart<Held extends Dated>(
   /** 開いているものを読む。読めなくても、開いていて中身が無いあいだは、間をあけて読み直す。 */
   const start = (key: string, tries = 0) => {
     stop();
-    const answer = wanted && wanted.part.read(wanted.view);
+    if (wanted === null) return;
+    const answer = wanted.part.read(wanted.view);
     if (answer === null) return;
     let cancel: () => void = nothing;
     const own = {

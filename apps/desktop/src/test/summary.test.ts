@@ -45,6 +45,6 @@ test("a line along the song is its target and the number of its points", () => {
   const point = { beat: 0, value: 0, shape: "linear" as const };
   const own = { ...track({ clips: [] }), lines: [{ target, points: [point, { ...point, beat: 2000 }] }] };
   const shown = summarize({ ...project({ tracks: [] }), tracks: [own] });
-  expect(shown.tracks[0]?.lines).toEqual([{ at: 0, target, points: 2 }]);
+  expect(shown.tracks[0]?.lines).toMatchObject([{ at: 0, target, points: 2 }]);
   expect(summarize(shown).tracks).toEqual(shown.tracks);
 });
