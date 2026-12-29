@@ -1130,7 +1130,7 @@ impl Reference {
                 let gone = |id: usize| struck[id].0 == source;
                 self.drop(|own| matches!(own, Origin::Key(id) if gone(id)));
             }
-            LiveDeed::ReleaseAll => panic!("使わない"),
+            LiveDeed::ReleaseAll | LiveDeed::Pad { .. } => panic!("使わない"),
             LiveDeed::Message { source, message } => match message {
                 MidiMessage::NoteOn {
                     channel,

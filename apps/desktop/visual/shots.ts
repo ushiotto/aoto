@@ -40,6 +40,8 @@ export interface Shot {
   song?: SongAct;
   /** そのあと、開いているクリップのノートを選ぶ。何も送らない。 */
   notes?: NoteAct;
+  /** `dialogs` のあと、ドラムのマス目の、この名前のマスを選ぶ。何も送らない。 */
+  pad?: string;
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
   /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
@@ -48,8 +50,8 @@ export interface Shot {
   hears?: keyof typeof AUDIO_SCRIPTS;
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
-  /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットの上まで運んだところを撮る (離さない)。何も送らない。 */
-  carries?: { from: string | { sound: string }; to: string };
+  /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットか、ドラムのマスの上まで運んだところを撮る (離さない)。何も送らない。 */
+  carries?: { from: string | { sound: string }; to: string | { pad: string } };
   /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
   seen?: Readonly<Record<string, number>>;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */

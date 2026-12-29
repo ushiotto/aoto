@@ -270,6 +270,34 @@ impl Project {
         Ok((own, found))
     }
 
+    /// `track` の、名指したパッド。
+    ///
+    /// # Errors
+    ///
+    /// トラックかパッドがないとき、音源を持たないとき。
+    pub fn find_pad(&self, track: TrackRef, pad: PadRef) -> Result<(TrackId, &Pad), CommandError> {
+        self.pad(track, pad).map(|(track, pad)| (track.id, pad))
+    }
+
+    /// `note` のパッドを 1 枚足せる ([`Command::PadAdd`]) トラック。ファイルを写す前に確かめるためのもの。
+    ///
+    /// # Errors
+    ///
+    /// トラックがないとき、音源を持たないとき、もう足せないとき、そのノートで鳴るパッドがあるとき。
+    pub fn track_for_new_pad(&self, track: TrackRef, note: u8) -> Result<TrackId, CommandError> {
+        // 仮の 1 枚で、本物を足すときと同じ検査を通す。ID は、断りの言葉にも、結果にも出ない。
+        let mut ids = IdAllocator::after(None);
+        let new = NewPad {
+            note,
+            asset: None,
+            low: None,
+            high: None,
+            name: None,
+        };
+        self.pad_added(track, new, &mut ids)?;
+        Ok(self.track(track)?.id)
+    }
+
     /// パッドを足して、音源をドラムにする変更。
     pub(crate) fn pad_added(
         &self,

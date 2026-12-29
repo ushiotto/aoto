@@ -148,6 +148,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_racks", racked()?),
         ("sampler_riff", sampled()?),
         ("drum_kit", drummed()?),
+        ("choked_hats", choked()?),
         ("audio_loops", looped()?),
         ("audio_warped", warped()?),
     ])
@@ -824,6 +825,82 @@ fn drummed() -> Result<Session, BuildError> {
     session(Session::default(), &commands)
 }
 
+/// ドラム 1 トラック: 開いたハイハットを、閉じたものが止める。同じフレームで弾いたもの、もう離したもの、別の組と、組のないもの。
+fn choked() -> Result<Session, BuildError> {
+    let track = || 1.into();
+    let mut commands = Sound::ALL
+        .map(|sound| Command::AssetAdd {
+            source: Box::new(sound.source()),
+        })
+        .to_vec();
+    commands.extend([
+        Command::TrackAdd {
+            name: "Kit".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::ClipSet {
+            track: track(),
+            scene: 1.into(),
+            name: "Hats".to_owned(),
+        },
+    ]);
+    // ノート、音、組。
+    let pads = [(36, 2, 0), (42, 1, 1), (46, 2, 1), (49, 2, 2)];
+    for (pad, (note, asset, group)) in (1..).zip(pads) {
+        let turn = |param, value| Command::DeviceSetParam {
+            track: 1.into(),
+            device: ParamHome::Pad { pad: pad.into() },
+            param,
+            value,
+        };
+        commands.extend([
+            Command::PadAdd {
+                track: track(),
+                note,
+                asset: Some(asset.into()),
+                low: None,
+                high: None,
+                name: None,
+            },
+            turn(ParamId::PadChoke, group.into()),
+        ]);
+        if note == 46 {
+            commands.extend([
+                turn(ParamId::SmpMode, SampleMode::Gated.into()),
+                turn(ParamId::SmpLoop, BandSwitch::Enabled.into()),
+                turn(ParamId::SmpReleaseMs, 900.0.into()),
+            ]);
+        }
+    }
+    let hits = [
+        (46, 0.0, 0.25, 110),
+        (49, 0.25, 0.25, 70),
+        (42, 0.5, 0.25, 90),
+        (36, 1.0, 0.25, 110),
+        (46, 1.0, 1.0, 100),
+        (42, 1.0 + 1.0 / 3.0, 0.25, 80),
+        (42, 2.0, 0.25, 100),
+        (46, 2.0, 0.5, 100),
+        (46, 2.75, 0.25, 90),
+        (42, 3.0, 0.25, 90),
+        (42, 3.25, 0.25, 60),
+    ];
+    commands.extend(
+        hits.map(|(pitch, start, length, velocity)| Command::NoteAdd {
+            track: track(),
+            scene: 1.into(),
+            pitch,
+            start,
+            length,
+            velocity,
+        }),
+    );
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    session(Session::default(), &commands)
+}
+
 /// オーディオクリップ 3 本: 途中から始めてループで回し続けるもの、2 オクターブ下げてフェードで出入りするもの、短い長さで何度も
 /// 頭に戻るもの (音の途中で切る)。サンプルは [`Sound`]。
 fn looped() -> Result<Session, BuildError> {
@@ -1300,6 +1377,45 @@ pub fn all_voices_sampled(pitch: u8, loop_end: f32) -> Result<Session, BuildErro
         });
         commands.push(Command::tune(track, ParamId::SmpLoop, BandSwitch::Enabled));
         commands.push(Command::tune(track, ParamId::SmpLoopEnd, loop_end));
+    }
+    session(stress, &commands)
+}
+
+/// 上限の数のドラムのトラックが、1/8 拍ごとに、同じフレームで、[`VOICES_PER_TRACK`] 枚の別のパッドを打つもの。どのパッドも、
+/// 自分の前の打音を消すので、止めあうかどうかを、鳴っている音のすべてと、弾いた音のすべてについて見る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_striking_pads() -> Result<Session, BuildError> {
+    let step = 0.125;
+    let stress = every_track_playing(Stress::FULL, |_| {
+        let strikes = std::iter::successors(Some(0.0), |start| Some(start + step));
+        let strikes = strikes.take_while(|start| *start < STRESS_CLIP_BEATS);
+        let crowd = |start| {
+            let pitches = (0_u8..).take(VOICES_PER_TRACK);
+            pitches.map(move |pitch| Tone {
+                pitch,
+                start,
+                length: step,
+                velocity: 100,
+            })
+        };
+        strikes.flat_map(crowd).collect()
+    })?;
+    let mut commands = vec![Command::AssetAdd {
+        source: Box::new(Sound::Hit.source()),
+    }];
+    for track in 1..=MAX_TRACKS {
+        let notes = (0_u8..).take(VOICES_PER_TRACK);
+        commands.extend(notes.map(|note| Command::PadAdd {
+            track: track.into(),
+            note,
+            asset: Some(1.into()),
+            low: None,
+            high: None,
+            name: None,
+        }));
     }
     session(stress, &commands)
 }

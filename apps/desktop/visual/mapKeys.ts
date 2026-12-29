@@ -42,11 +42,12 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
   lfo: { selector: ".lfo-target [role=slider]", gesture: "LFO の量か始まりのつまみにフォーカスを置いて押す" },
   browser: { selector: ".sound-list", gesture: "見つけた音の一覧で押す" },
+  pads: { selector: ".pad-grid", gesture: "パッドのマス目で押す" },
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
 /** 欄を開いて、別に調べる場所。 */
-const OWN = ["chain", "lane", "clip", "warp", "lfo", "browser", "song"] as const;
+const OWN = ["chain", "lane", "clip", "warp", "lfo", "browser", "pads", "song"] as const;
 type Own = (typeof OWN)[number];
 
 /**

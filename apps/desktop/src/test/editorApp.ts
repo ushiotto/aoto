@@ -68,9 +68,10 @@ function change(song: Project, command: SentCommand): Project {
     command.type === "device_set_bypass"
       ? { bypassed: command.bypassed }
       : { [command.param]: typeof command.value === "number" ? Math.fround(command.value) : command.value };
+  const home = "pad" in command.device ? null : command.device.id;
   const tracks = song.tracks.map((one) => ({
     ...one,
-    devices: one.devices.map((device) => (device.id === command.device.id ? { ...device, ...fields } : device)),
+    devices: one.devices.map((device) => (device.id === home ? { ...device, ...fields } : device)),
   }));
   return { ...song, tracks };
 }
@@ -146,7 +147,12 @@ export function editorApp(problems: string[], tell: (changed: View) => void) {
         return last === undefined ? refused("rejected") : advance(last.before, null);
       }
       const own = commands.flatMap((command) => screenCommand(command));
-      if (own.some((command) => "device" in command && findDevice(song, command.device.id) === null))
+      if (
+        own.some(
+          (command) =>
+            "device" in command && !("pad" in command.device) && findDevice(song, command.device.id) === null,
+        )
+      )
         return refused("rejected");
       for (const name of origin?.touches ?? []) {
         if ((foreign.get(name) ?? 0) > (origin?.saw ?? 0)) problems.push(`overwrote someone else's ${name}`);

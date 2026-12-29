@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
+use aoto_core::PadRef;
 use aoto_core::{EnvelopeTargetRef, MixParam, ParamId, ParamValue, Revision, SongPosition};
 use proptest::prelude::*;
 
@@ -76,6 +77,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetRestore { expected, .. }
         | Request::AssetPurge { expected }
         | Request::MidiLearn { expected, .. }
+        | Request::PadPlay { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
@@ -328,9 +330,22 @@ pub fn audio() -> impl Strategy<Value = Request> {
         1 => (any::<bool>(), prop::option::of(0u32..3), expected())
             .prop_map(|(listening, turn, expected)| Request::MonitorListen { listening, turn, expected }),
         2 => play(),
+        2 => pad_play(),
         1 => Just(Request::SoundStop),
         2 => preview_change().prop_map(|change| Request::SoundPlaySet { change }),
     ]
+}
+
+fn pad_play() -> impl Strategy<Value = Request> {
+    let velocity = prop::sample::select(vec![0, 1, 100, 127, 128]);
+    (0_usize..4, 0_usize..4, velocity, expected()).prop_map(|(track, pad, velocity, expected)| {
+        Request::PadPlay {
+            track: track.into(),
+            pad: pad.into(),
+            velocity,
+            expected,
+        }
+    })
 }
 
 fn play() -> impl Strategy<Value = Request> {
@@ -375,13 +390,18 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn into() -> impl Strategy<Value = Option<ImportTarget>> {
-    let at = (0_u8..3, 0_usize..4, 0_usize..4);
-    prop::option::of(at.prop_map(|(kind, track, scene)| {
-        let (track, scene) = (track.into(), scene.into());
+    let at = (0_u8..5, 0_usize..4, 0_usize..4);
+    prop::option::of(at.prop_map(|(kind, track, place)| {
+        let (track, scene) = (track.into(), place.into());
         match kind {
             0 => ImportTarget::Slot { track, scene },
             1 => ImportTarget::Sampler { track },
-            _ => ImportTarget::NewAudioTrack { scene },
+            2 => ImportTarget::NewAudioTrack { scene },
+            3 => ImportTarget::Pad {
+                track,
+                pad: PadRef::Position(place),
+            },
+            _ => ImportTarget::NewPad { track, note: 36 },
         }
     }))
 }

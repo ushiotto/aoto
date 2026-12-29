@@ -453,6 +453,10 @@ pub enum Stopped {
     SourceEdited,
     #[error("the scene it was for was removed, so nothing was added")]
     SceneLost,
+    #[error("the pad it was for was removed, so nothing was added")]
+    PadLost,
+    #[error("there is no room for its pad any more (the track is full, or another pad plays that note), so nothing was added")]
+    PadTaken,
     #[error("there is no room for another track any more, so nothing was added")]
     TracksFull,
     #[error("the device chain it was for was changed or removed, so the preset was not loaded")]

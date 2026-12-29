@@ -13,6 +13,7 @@ export type Area =
   | "warp"
   | "lfo"
   | "browser"
+  | "pads"
   | "chain"
   | "dialog";
 

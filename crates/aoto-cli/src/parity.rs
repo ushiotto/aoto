@@ -148,6 +148,20 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = ["monitor-listen".to_owned(), listening.to_string()];
             with(expected, &None, words.into_iter().chain(turn).collect())
         }
+        Request::PadPlay {
+            track,
+            pad,
+            velocity,
+            expected,
+        } => {
+            let words = ["pad-play".to_owned(), track.to_string(), pad.to_string()];
+            let velocity = format!("--velocity={velocity}");
+            with(
+                expected,
+                &None,
+                words.into_iter().chain([velocity]).collect(),
+            )
+        }
         Request::MidiLearn {
             target,
             only,
@@ -272,6 +286,12 @@ fn arguments(request: &Request) -> Vec<String> {
                 Some(ImportTarget::Sampler { track }) => vec![format!("--sampler={track}")],
                 Some(ImportTarget::NewAudioTrack { scene }) => {
                     vec!["--new-track".to_owned(), format!("--scene={scene}")]
+                }
+                Some(ImportTarget::Pad { track, pad }) => {
+                    vec![format!("--drums={track}"), format!("--pad={pad}")]
+                }
+                Some(ImportTarget::NewPad { track, note }) => {
+                    vec![format!("--drums={track}"), format!("--note={note}")]
                 }
             });
             if let Some(seen) = seen {
@@ -1225,6 +1245,7 @@ impl aoto_app::Sound for FakeAudio {
         match ask {
             aoto_app::AudioAsk::Status
             | aoto_app::AudioAsk::Hush
+            | aoto_app::AudioAsk::Pad { .. }
             | aoto_app::AudioAsk::Devices
             | aoto_app::AudioAsk::Meters
             | aoto_app::AudioAsk::Midi(
@@ -1681,6 +1702,7 @@ impl Side {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::PadPlay { .. }
             | Request::MonitorListen { .. }
             | Request::SoundStop
             | Request::SoundPlaySet { .. }
@@ -2099,6 +2121,7 @@ impl Rig {
                 | Request::MidiSet { .. }
                 | Request::MidiSend { .. }
                 | Request::MidiLearn { .. }
+                | Request::PadPlay { .. }
                 | Request::MonitorListen { .. }
                 | Request::SoundPlay { .. }
                 | Request::SoundStop
@@ -2326,6 +2349,7 @@ impl Rig {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::PadPlay { .. }
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop
@@ -2421,6 +2445,7 @@ fn variant(request: &Request) -> String {
         Request::MidiSet { .. } => "midi-set".to_owned(),
         Request::MidiSend { .. } => "midi-send".to_owned(),
         Request::MidiLearn { .. } => "midi-learn".to_owned(),
+        Request::PadPlay { .. } => "pad-play".to_owned(),
         Request::MonitorListen { .. } => "monitor-listen".to_owned(),
         Request::SoundPlay { .. } => "sound-play".to_owned(),
         Request::SoundStop => "sound-stop".to_owned(),
@@ -2771,11 +2796,15 @@ fn table() -> Vec<(Request, bool)> {
             pad: 2.into(),
             asset: Some(1.into()),
         }),
+        (pad_play(track, 2, 100), true),
+        (pad_play(track, 2, 128), false),
         ok(Command::PadSetSample {
             track,
             pad: 2.into(),
             asset: None,
         }),
+        // 音のないパッド。
+        (pad_play(track, 2, 100), false),
         ok(Command::DeviceSetParam {
             track: track.into(),
             device: aoto_core::PadRef::Position(2).into(),
@@ -4460,6 +4489,15 @@ fn take_discard(take: &str) -> Request {
     }
 }
 
+fn pad_play(track: aoto_core::TrackRef, pad: usize, velocity: u8) -> Request {
+    Request::PadPlay {
+        track,
+        pad: pad.into(),
+        velocity,
+        expected: Expected::NOTHING,
+    }
+}
+
 fn import(name: &str) -> Request {
     Request::AssetImport {
         path: name.into(),
@@ -4609,6 +4647,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Batch { expected: slot, .. }
         | Request::Touch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
+        | Request::PadPlay { expected: slot, .. }
         | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }

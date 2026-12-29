@@ -2,6 +2,7 @@
 // DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ。
 import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
+import type { PadPlace } from "./foundPads";
 import { clipIn, isNoteClip } from "./clips";
 import { isSelected, slotAt, type Slot } from "./slots";
 
@@ -42,6 +43,8 @@ export type Hold = Grip | ClipDrag;
 export interface Pointing {
   point: Point;
   over: Slot | null;
+  /** その下の、ドラムのパッドのマス。クリップは、そこには置けない。 */
+  pad?: PadPlace | null;
   copying: boolean;
 }
 

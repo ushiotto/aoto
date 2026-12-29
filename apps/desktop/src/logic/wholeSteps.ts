@@ -27,6 +27,13 @@ export const WHOLE_STEPS = {
   notes_remove: "once",
   notes_stretch: "once",
   notes_velocity: "once",
+  // ドラムのパッド: 足す・消す・名前・ノートと強さ・音は、どれも 1 回が 1 段 (値は、ほかの音作りの値と同じ `device_set_param`)。
+  pad_add: "once",
+  pad_remove: "once",
+  pad_rename: "once",
+  pad_set_keys: "once",
+  pad_set_sample: "once",
+  pads_clear: "once",
   // いくつもの配置をまとめて。続けて動かすもの (placements_move) は、gesture.ts。
   placements_copy: "once",
   placements_remove: "once",

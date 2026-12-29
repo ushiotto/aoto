@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use aoto_core::{
-    AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Project, SceneId, TrackId,
-    TrackRole, MAX_ASSET_NAME_BYTES,
+    AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId, Project,
+    SceneId, TrackId, TrackRole, MAX_ASSET_NAME_BYTES,
 };
 use aoto_ipc::{ImportTarget, Imported};
 
@@ -23,6 +23,10 @@ pub(crate) enum Landing {
     Sampler(TrackId, Option<Playing>),
     /// 新しいオーディオトラックの、このシーン。トラックの名前 ([`track_name`]) も。
     NewAudioTrack(SceneId, Option<String>),
+    /// このドラムのパッドの音。頼まれたときの音と音源のままなら。
+    Pad(TrackId, PadId, Option<Playing>),
+    /// このトラックの、このノートの新しいパッド。頼まれたときの音源のままなら。
+    NewPad(TrackId, u8, Option<Playing>),
 }
 
 /// トラックの音源が鳴らすもの。写しているあいだに替わっていたら、あとから選んだほうを残す。つまみの値は、入れても変わらないので、見ない。
@@ -34,6 +38,14 @@ pub(crate) struct Playing {
 }
 
 impl Playing {
+    /// ドラムのパッド `pad` が鳴らすもの。
+    fn of_pad(project: &Project, track: TrackId, pad: &Pad) -> Option<Self> {
+        Some(Self {
+            sample: pad.sample,
+            ..Self::of(project, track)?
+        })
+    }
+
     fn of(project: &Project, track: TrackId) -> Option<Self> {
         let track = project.tracks.iter().find(|it| it.id == track)?;
         let source = track.source()?;
@@ -65,14 +77,22 @@ impl Landing {
             Some(ImportTarget::NewAudioTrack { scene }) => {
                 Self::NewAudioTrack(project.scene_for_new_audio_track(scene)?, track_name(path))
             }
+            Some(ImportTarget::Pad { track, pad }) => {
+                let (track, pad) = project.find_pad(track, pad)?;
+                Self::Pad(track, pad.id, Playing::of_pad(project, track, pad))
+            }
+            Some(ImportTarget::NewPad { track, note }) => {
+                let track = project.track_for_new_pad(track, note)?;
+                Self::NewPad(track, note, Playing::of(project, track))
+            }
         })
     }
 
     /// 入れるのに要る、新しい ID の数。
     pub(crate) const fn new_ids(&self) -> usize {
         match self {
-            Self::Assets | Self::Sampler(..) => 1,
-            Self::Slot(..) => 2,
+            Self::Assets | Self::Sampler(..) | Self::Pad(..) => 1,
+            Self::Slot(..) | Self::NewPad(..) => 2,
             Self::NewAudioTrack(..) => 3,
         }
     }
@@ -97,6 +117,22 @@ impl Landing {
                     Err(_) => Some(Stopped::TracksFull),
                 }
             }
+            Self::Pad(track, pad, playing) => {
+                match project.find_pad((*track).into(), (*pad).into()) {
+                    Ok((track, pad)) if Playing::of_pad(project, track, pad) == *playing => None,
+                    Ok(_) => Some(Stopped::SamplerChanged),
+                    Err(CommandError::NoSuchTrack(_)) => Some(Stopped::TrackLost),
+                    Err(_) => Some(Stopped::PadLost),
+                }
+            }
+            Self::NewPad(track, note, playing) => {
+                match project.track_for_new_pad((*track).into(), *note) {
+                    Ok(track) if Playing::of(project, track) == *playing => None,
+                    Ok(_) => Some(Stopped::SamplerChanged),
+                    Err(CommandError::NoSuchTrack(_)) => Some(Stopped::TrackLost),
+                    Err(_) => Some(Stopped::PadTaken),
+                }
+            }
         }
     }
 
@@ -106,13 +142,29 @@ impl Landing {
         let (track, scene) = match self {
             Self::Assets => (None, None),
             Self::Slot(track, scene) => (Some(*track), Some(*scene)),
-            Self::Sampler(track, _) => (Some(*track), None),
+            Self::Sampler(track, _) | Self::Pad(track, ..) | Self::NewPad(track, ..) => {
+                (Some(*track), None)
+            }
             Self::NewAudioTrack(scene, _) => (Some(project.tracks.last()?.id), Some(*scene)),
+        };
+        let pad = match self {
+            Self::Pad(_, pad, _) => Some(*pad),
+            Self::NewPad(track, note, _) => {
+                let track = project.tracks.iter().find(|own| own.id == *track)?;
+                // 足すときに、そのノートの強さはすべて空いていた。
+                track
+                    .pads
+                    .iter()
+                    .find(|pad| pad.note == *note)
+                    .map(|pad| pad.id)
+            }
+            Self::Assets | Self::Slot(..) | Self::Sampler(..) | Self::NewAudioTrack(..) => None,
         };
         Some(Imported {
             asset,
             track,
             scene,
+            pad,
         })
     }
 
@@ -131,6 +183,19 @@ impl Landing {
             Self::Sampler(track, _) => vec![Command::TrackSetSample {
                 track: track.into(),
                 asset,
+            }],
+            Self::Pad(track, pad, _) => vec![Command::PadSetSample {
+                track: track.into(),
+                pad: pad.into(),
+                asset: Some(asset),
+            }],
+            Self::NewPad(track, note, _) => vec![Command::PadAdd {
+                track: track.into(),
+                note,
+                asset: Some(asset),
+                low: None,
+                high: None,
+                name: None,
             }],
             Self::NewAudioTrack(scene, name) => vec![
                 Command::AudioTrackAdd {

@@ -87,6 +87,13 @@
 | 1 ページ前の音を選ぶ | PageUp | 見つけた音 | — |
 | 選んだ音を、取り込まずに鳴らす (鳴っているあいだは、頭から) | → | 見つけた音 | `aoto --live sound-play <PATH> --seen <SEEN> [--over]` |
 | 鳴らしている音を止める | ← | 見つけた音 | `aoto --live sound-stop` |
+| 右のパッドを選ぶ | → | ドラムのパッド | — |
+| 左のパッドを選ぶ | ← | ドラムのパッド | — |
+| 上のパッドを選ぶ | ↑ | ドラムのパッド | — |
+| 下のパッドを選ぶ | ↓ | ドラムのパッド | — |
+| 高いほうの 16 個を見せる | PageUp | ドラムのパッド | — |
+| 低いほうの 16 個を見せる | PageDown | ドラムのパッド | — |
+| 選んだパッドを消す | ⌫ / ⌦ | ドラムのパッド | `aoto --live pad-remove` |
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -96,7 +103,7 @@
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
 | 音を書き出すダイアログを開く (Esc で閉じる) | ⇧⌘E | どこでも | — |
 | やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる | Esc | どこでも・ダイアログ | — |
-| 名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く | Enter | どこでも・ダイアログ | — |
+| 名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く。パッドの上では、鳴らす | Enter | どこでも・ダイアログ | — |
 | トラック名の上で名前を、つまみの上で値を書き換える | F2 | どこでも | — |
 | ダイアログの次のボタンか欄へ | Tab | ダイアログ | — |
 | ダイアログの前のボタンか欄へ | ⇧Tab | ダイアログ | — |
@@ -211,6 +218,12 @@
 | 見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN> / aoto --live sound-play <PATH> --seen <SEEN> / aoto --live sound-stop` |
 | 選んだ音の波形を、もう 1 度読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
 | 見つけた音を、名前の出ている行き先へ取り込む (音を探す欄で音を選び、Tab でボタンへ移り、Enter か Space) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>]` |
+| パッドを選ぶ (鳴らさない) | — | Tab でボタンへ移り、Enter か Space | — |
+| 選んだパッドを、トラックを通して 1 度鳴らす (マス目の上では Enter) | — | Tab でボタンへ移り、Enter か Space | `aoto --live pad-play <TRACK> <PAD>` |
+| 選んだ空のマスに、パッドを足す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-add` |
+| パッドの名前・鳴らすノート・強さの範囲を変える | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-rename / aoto --live pad-set-keys` |
+| パッドの音を選ぶ・外す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-set-sample` |
+| パッドをすべて消す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pads-clear` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
 | 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |

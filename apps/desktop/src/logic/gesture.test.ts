@@ -75,9 +75,7 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     expect(variant).toMatch(
       /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^arrange_(move|trim)$|^placements_move$/u,
     );
-  // 画面から送れないもの (ドラムのパッド: src/logic/action.ts の PadCommand) は、表にない。
-  const sent = commandVariants().filter((variant) => !/^pads?_/u.test(variant));
-  expect(new Set(Object.keys(STEPPED))).toEqual(new Set(sent));
+  expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
 
 test("steps on the same control in quick succession share one key", () => {

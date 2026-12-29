@@ -57,8 +57,8 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{
     Aftermath, AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
-    EnvelopeTargetRef, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView, RackRef,
-    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
+    EnvelopeTargetRef, FrameSpan, HostRef, Identity, MapTargetRef, PadId, PadRef, ProjectView,
+    RackRef, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
     TrackRef,
 };
 use serde::{Deserialize, Serialize};
@@ -136,6 +136,19 @@ pub enum ImportTarget {
     Sampler { track: TrackRef },
     /// オーディオトラックを、いちばん後ろに足して、そのシーンに鳴らすクリップを置く。名前は、拡張子を除いたファイルの名前。
     NewAudioTrack { scene: SceneRef },
+    /// ドラムのパッドの音にする (`pad_set_sample`)。前の音はこれに替わる。
+    Pad { track: TrackRef, pad: PadRef },
+    /// ノート `note` で鳴るパッドを足す (`pad_add`)。トラックの音源はドラムに替わる。
+    NewPad { track: TrackRef, note: u8 },
+}
+
+/// [`Request::PadPlay`] の、省いたときの値。
+struct PadPlayDefaults;
+
+impl PadPlayDefaults {
+    const fn velocity() -> u8 {
+        100
+    }
 }
 
 /// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
@@ -604,6 +617,23 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// ドラムのパッドを、起動中のアプリの出力で 1 度鳴らす。**スピーカーから音が出る**。文書は変わらず、クリップにも、録っているノートにも
+    /// 入らない。
+    ///
+    /// 名指したパッドが、トラックの加工と音量を通って鳴る: 録音の対象でなくても、曲が止まっていてもよく、ノートのデバイスは通らない。ほかの
+    /// 打音と同じに、同じパッドとグループの音を止める。`pad_mode` が押さえているあいだだけのパッドは、250 ms で離す。
+    ///
+    /// 鳴らないパッド (ミュート、音がない、読み込めていない、音源がドラムでない) は [`AudioRefusalReason::PadSilent`]、出力が動いていないとき
+    /// は [`AudioRefusalReason::NotPlaying`] で断る。トラックの音量やミュートは、曲を聞くときと同じに効く。
+    PadPlay {
+        track: TrackRef,
+        pad: PadRef,
+        /// 強さ (1 から 127)。
+        #[serde(default = "PadPlayDefaults::velocity")]
+        velocity: u8,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// 取り込んでいない音を、起動中のアプリの出力で鳴らす (試し聞き)。**スピーカーから音が出る**。答えは待たせずに返り、どうなったかは
     /// [`AudioStatus::preview`] に出る。音のファイルは読むだけで、文書も、書き出しも、録音も、マスターのメーターも変わらない。
     ///
@@ -800,6 +830,7 @@ impl Request {
             | Self::MidiSet { .. }
             | Self::MidiSend { .. }
             | Self::MidiLearn { .. }
+            | Self::PadPlay { .. }
             | Self::MonitorListen { .. }
             | Self::SoundPlay { .. }
             | Self::SoundStop
@@ -2258,6 +2289,10 @@ pub struct Imported {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub scene: Option<SceneId>,
+    /// 音を入れたドラムのパッド (足したものも)。パッドでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pad: Option<PadId>,
 }
 
 /// 仕事が終わったときの、文書と場所と revision。
