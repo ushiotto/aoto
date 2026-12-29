@@ -22,7 +22,7 @@ use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipId, ClipParam, ClipRef, CommandClass, DeviceKind,
     Distortion, EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument,
-    LaunchMode, LaunchQuantize, MixParam, NotesRef, ParamId, PlacementsRef, QuantizeGrid,
+    LaunchMode, LaunchQuantize, LineHome, MixParam, NotesRef, ParamId, PlacementsRef, QuantizeGrid,
     ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
 };
 use aoto_file::sounds::Query;
@@ -3267,29 +3267,57 @@ fn table() -> Vec<(Request, bool)> {
         ok(envelope_set("track_mix/volume_db", "0:-12 2:0:hold 9:-3")),
         no(envelope_set("track_mix/volume_db", "2:0 1:0")),
         no(envelope_set("device_param/1/instrument", "0:kick:hold")),
+        ok(song_line(1.into(), "0:-12 2000:0:hold")),
+        no(song_line(1.into(), "")),
+        no(song_line(HostRef::Master, "0:0")),
         ok(Command::EnvelopeSetPoint {
-            track,
-            scene: clip,
-            target: "track_mix/pan".parse().expect("target"),
-            point: "1:-0.5".parse().expect("point"),
+            track: track.into(),
+            scene: LineHome::Song,
+            target: "track_mix/volume_db".parse().expect("target"),
+            point: "1:-3".parse().expect("point"),
         }),
         ok(Command::EnvelopeMovePoint {
-            track,
-            scene: clip,
+            track: track.into(),
+            scene: LineHome::Song,
             target: "track_mix/volume_db".parse().expect("target"),
             point: 1,
             beat: 3.0,
             value: aoto_core::ParamValue::Number(-6.0),
         }),
         ok(Command::EnvelopeRemovePoint {
-            track,
-            scene: clip,
+            track: track.into(),
+            scene: LineHome::Song,
             target: "track_mix/volume_db".parse().expect("target"),
             point: 1,
         }),
         ok(Command::EnvelopeClear {
-            track,
-            scene: clip,
+            track: track.into(),
+            scene: LineHome::Song,
+            target: "track_mix/volume_db".parse().expect("target"),
+        }),
+        ok(Command::EnvelopeSetPoint {
+            track: track.into(),
+            scene: clip.into(),
+            target: "track_mix/pan".parse().expect("target"),
+            point: "1:-0.5".parse().expect("point"),
+        }),
+        ok(Command::EnvelopeMovePoint {
+            track: track.into(),
+            scene: clip.into(),
+            target: "track_mix/volume_db".parse().expect("target"),
+            point: 1,
+            beat: 3.0,
+            value: aoto_core::ParamValue::Number(-6.0),
+        }),
+        ok(Command::EnvelopeRemovePoint {
+            track: track.into(),
+            scene: clip.into(),
+            target: "track_mix/volume_db".parse().expect("target"),
+            point: 1,
+        }),
+        ok(Command::EnvelopeClear {
+            track: track.into(),
+            scene: clip.into(),
             target: "track_mix/volume_db".parse().expect("target"),
         }),
         ok(Command::LfoAdd {
@@ -4254,6 +4282,17 @@ fn envelope_set(target: &str, points: &str) -> Command {
         scene: 1.into(),
         target: target.parse().expect("target"),
         points: points.collect(),
+    }
+}
+
+/// 曲の時間の、音量の線を置く。
+fn song_line(track: HostRef, points: &str) -> Command {
+    let points = points.split_whitespace();
+    Command::EnvelopeSet {
+        track,
+        scene: LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("target"),
+        points: points.map(|own| own.parse().expect("point")).collect(),
     }
 }
 

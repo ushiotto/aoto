@@ -15,6 +15,11 @@ peak_db: number | null, rms_db: number | null, samples_over_0db: number,
  */
 cut_off_db?: number, 
 /**
+ * 曲の時間の線 ([`aoto_core::Track::lines`]) のうち、書き出した音に入っていないものの数 (いまのエンジンは、まだどれも鳴らさない)。
+ * なければ、項目ごと出ない。
+ */
+silent_song_lines?: number, 
+/**
  * サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
  */
 samples?: Array<SampleState>, 

@@ -115,7 +115,7 @@ fn orders(act: &Act) -> Vec<Command> {
                 format!("{}:{value}:hold", f64::from(place) / 40_000.0)
             });
             vec![Command::EnvelopeSet {
-                track,
+                track: track.into(),
                 scene: (*scene).into(),
                 target: target(to),
                 points: points(&words.collect::<Vec<_>>().join(" ")),

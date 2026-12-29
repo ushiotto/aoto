@@ -656,6 +656,110 @@ impl FromStr for HostRef {
     }
 }
 
+/// 線 ([`crate::Envelope`]) の持ち主: トラックの曲の時間か、クリップ。`C` は、クリップの指し方。
+///
+/// 線のコマンドの `scene` だけが、これで指す: ほかのコマンドに `song` は書けない。JSON では `"song"` か、クリップの指し方そのまま
+/// (`3`、`{"id": 9}`、`{"clip": 17}`)。CLI では `song`、`3`、`id:9`、`clip:17`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, type = "\"song\" | C", bound = "C: ts_rs::TS")
+)]
+pub enum LineHome<C> {
+    /// 曲の時間 ([`crate::Track::lines`])。
+    Song,
+    Clip(C),
+}
+
+/// [`LineHome`] の、JSON での形。
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "\"song\", a 1-based scene number, {\"id\": <n>} for a scene id, or {\"clip\": <n>} for a clip id"
+)]
+enum LineHomeForm<C> {
+    /// `"song"`。ほかの綴り (`{"song": null}`) は受け取らない。
+    Song(SongWord),
+    Clip(C),
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct SongWord;
+
+impl TryFrom<String> for SongWord {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "song" {
+            Ok(Self)
+        } else {
+            Err("expected \"song\"")
+        }
+    }
+}
+
+impl<'de, C: Deserialize<'de>> Deserialize<'de> for LineHome<C> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match LineHomeForm::deserialize(deserializer)? {
+            LineHomeForm::Song(SongWord) => Self::Song,
+            LineHomeForm::Clip(clip) => Self::Clip(clip),
+        })
+    }
+}
+
+impl<C: Serialize> Serialize for LineHome<C> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Song => serializer.serialize_str("song"),
+            Self::Clip(clip) => clip.serialize(serializer),
+        }
+    }
+}
+
+/// 線の持ち主の指し方 (トラックの中で)。
+pub type LineHomeRef = LineHome<ClipRef>;
+
+impl<C> LineHome<C> {
+    /// クリップなら、その指し方。
+    pub fn clip(self) -> Option<C> {
+        match self {
+            Self::Song => None,
+            Self::Clip(clip) => Some(clip),
+        }
+    }
+}
+
+impl<C: fmt::Display> fmt::Display for LineHome<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Song => f.write_str("song"),
+            Self::Clip(clip) => write!(f, "{clip}"),
+        }
+    }
+}
+
+impl<T: Into<ClipRef>> From<T> for LineHomeRef {
+    fn from(clip: T) -> Self {
+        Self::Clip(clip.into())
+    }
+}
+
+impl FromStr for LineHomeRef {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "song" {
+            return Ok(Self::Song);
+        }
+        let forms = "a scene as a 1-based number or id:<n>, a clip as clip:<n>, or song";
+        let clip = text.parse::<ClipRef>();
+        clip.map(Self::Clip)
+            .map_err(|_| InvalidSelector::expected(forms, text))
+    }
+}
+
 /// 次に配る ID。[`crate::Session`] が 1 つだけ持ち、保存される。Undo しても戻らない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct IdAllocator(u64);

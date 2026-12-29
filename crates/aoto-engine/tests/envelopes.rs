@@ -814,7 +814,7 @@ fn swing(rate: u32, param: ParamId, ends: &[ParamValue], shape: PointShape) -> f
         &mut s,
         &[
             Command::EnvelopeSet {
-                track,
+                track: track.into(),
                 scene: 1.into(),
                 target: target.parse().unwrap(),
                 points: (0..4_000).map(at).collect(),
