@@ -8,8 +8,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Error, LibraryHome, Misfit, Work, Worker};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    ChainPlace, Command, CommandError, Device, DeviceKind, DeviceSettings, HostRef, Project, Rack,
-    RackError, RackPlan, Session,
+    ChainPlace, Command, Device, DeviceKind, DeviceSettings, HostRef, ParamValue, Project, Rack,
+    RackPlan, Session,
 };
 use aoto_ipc::{Expected, FailureKind, Request, View};
 
@@ -235,15 +235,24 @@ fn a_load_does_not_overwrite_the_mix_of_a_rack_that_changed_while_it_was_read() 
             rack,
             name: None,
         },
+        Command::MacroSet {
+            track,
+            r#macro: "1.1".parse().expect("macro"),
+            value: 0.75,
+        },
     ];
     let mut device = load("factory:Wide Room", 2);
     let Request::PresetLoad { replaces, .. } = &mut device else {
         panic!("a load")
     };
-    *replaces = Some(2.into());
+    // マクロの先 (2) ではないもの: 置き換えるデバイスの値が変わっていれば、当てない。
+    *replaces = Some(3.into());
     for (request, lands) in [(load("factory:Acid Saw", 2), false), (device, true)] {
         for change in &changes {
-            let (mut app, works) = work.working(full());
+            let mut own = session(1, 4);
+            let seed = RackSeed::of(1, 0, &[1, 1]).mixed(&[(0.0, false), (0.0, true)]);
+            seed.turned(&[1]).place(&mut own).expect("rack");
+            let (mut app, works) = work.working(own);
             run(&mut app, &request);
             let finished = works.recv().expect("work").run();
             run(&mut app, &Request::dispatch(change.clone()));
@@ -258,65 +267,59 @@ fn a_load_does_not_overwrite_the_mix_of_a_rack_that_changed_while_it_was_read() 
     }
 }
 
-/// マクロのあるラックは、チェーンのプリセットにならない: 黙ってマクロを落とさず、わけと、代わりにできることを言う。デバイス 1 つの保存と、
-/// マクロのあるチェーンを置き換えるのは、できる。Undo は、マクロも ID まで戻す。
+/// マクロも、位置と範囲ごと戻る。先とずれていたものは、ずれたまま。1 段で、Undo は、前のマクロと、それを指す MIDI の割り当てまで戻す。
 #[test]
-fn macros_are_never_dropped_silently_when_a_chain_is_saved() {
+fn macros_come_back_where_they_were_even_off_their_targets() {
     let work = Workspace::new("macros");
     let mut own = session(1, 4);
-    // マクロは 2 つめのラックにだけある。
+    // Gain と Drive は 1 つめ、Filter と Gain は 2 つめのラック。
     for seed in [
-        RackSeed::of(1, 0, &[1]),
-        RackSeed::of(1, 1, &[2]).turned(&[2, 0]),
+        RackSeed::of(1, 0, &[1, 1]).turned(&[2, 0]),
+        RackSeed::of(1, 2, &[2]).turned(&[3]),
     ] {
         seed.place(&mut own).expect("rack");
     }
     let mut app = work.app(own);
-    let before = app.document().clone();
-    let rack = project(&app).tracks[1].racks[1].id;
-    let error = app.execute(&save("turned", 2)).expect_err("refused");
-    let why = RackError::MacrosInChainPreset { rack };
-    assert!(
-        matches!(&error, Error::Command(CommandError::Rack(own)) if *own == why),
-        "{error}"
-    );
-    assert!(error.to_string().contains("save the devices"), "{error}");
-    assert_eq!(app.document(), &before);
-
-    let mut one = save("one", 2);
-    let Request::PresetSave { device, .. } = &mut one else {
-        panic!("a save")
+    run(&mut app, &save("turned", 2));
+    let own = &project(&app).tracks[1];
+    let saved = look(&own.devices, &own.racks);
+    let counts: Vec<Vec<usize>> = (saved.1.iter())
+        .map(|own| own.macros.iter().map(|own| own.targets.len()).collect())
+        .collect();
+    assert_eq!(counts, [vec![2, 0], vec![3]]);
+    let off = |project: &Project, track: usize| {
+        let track = &project.tracks[track];
+        let macros = track.racks.iter().flat_map(|own| &own.macros);
+        let targets = macros.flat_map(|own| own.targets.iter().map(|aim| (own.value, *aim)));
+        targets
+            .filter(|(at, aim)| {
+                let device = track.devices.iter().find(|own| own.id == aim.device);
+                let now = device.and_then(|own| own.settings.get(aim.param));
+                now != Some(ParamValue::Number(aim.at(*at)))
+            })
+            .count()
     };
-    *device = Some(3.into());
-    run(&mut app, &one);
-    let listed = run(&mut app, &Request::PresetList).presets.expect("report");
-    let listed = listed.presets.expect("a list");
-    assert!(listed.iter().any(|own| own.name == "one"));
-    assert!(!listed.iter().any(|own| own.name == "turned"));
+    assert!(off(&project(&app), 1) > 0, "a macro off its target");
 
+    let mut onto = session(0, 3);
+    let seed = RackSeed::of(0, 0, &[2]).turned(&[1]);
+    seed.place(&mut onto).expect("rack");
+    let mapping = Command::MappingAdd {
+        source: "1/cc/20".parse().expect("source"),
+        target: "macro/1/1.1".parse().expect("target"),
+    };
+    onto.dispatch(&mapping).expect("mapping");
+    let mut app = work.app(onto);
     let before = project(&app);
-    run(&mut app, &load("factory:Acid Saw", 2));
-    assert_eq!(project(&app).tracks[1].racks, []);
+    let depth = app.document().session().undo_depth();
+    run(&mut app, &load("turned", 1));
+    let after = project(&app);
+    let now = &after.tracks[0];
+    assert_eq!(look(&now.devices, &now.racks), saved);
+    assert_eq!((before.mappings.len(), after.mappings.len()), (1, 0));
+    assert_eq!(app.document().session().undo_depth(), depth + 1);
     run(&mut app, &Request::dispatch(Command::Undo));
     assert_eq!(project(&app), before);
-
-    // `macro-add` で足しただけの、先のないマクロも同じ。消せば、保存できる。
-    let mut own = session(1, 4);
-    RackSeed::of(1, 0, &[1]).place(&mut own).expect("rack");
-    let mut app = work.app(own);
-    let rack = project(&app).tracks[1].racks[0].id;
-    let add = Command::MacroAdd {
-        track: 2.into(),
-        rack: 1.into(),
-        name: None,
-    };
-    run(&mut app, &Request::dispatch(add));
-    let error = app.execute(&save("added", 2)).expect_err("refused");
-    let why = RackError::MacrosInChainPreset { rack };
-    assert!(
-        matches!(&error, Error::Command(CommandError::Rack(own)) if *own == why),
-        "{error}"
-    );
-    run(&mut app, &Request::dispatch(Command::Undo));
-    run(&mut app, &save("added", 2));
+    run(&mut app, &Request::dispatch(Command::Redo));
+    assert_eq!(project(&app), after);
 }

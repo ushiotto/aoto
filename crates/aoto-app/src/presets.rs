@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use aoto_core::{
     rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
     CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
-    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackError, RackId,
-    RackPlan, Track, TrackId, TrackRef, TrackRole,
+    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan,
+    Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -33,7 +33,7 @@ use aoto_ipc::{
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
-use crate::preset_racks::{seat, Seat};
+use crate::preset_racks::{seat, turn, Seat};
 use crate::Error;
 
 /// プリセットを当てられない理由。何も変えていない。
@@ -453,10 +453,6 @@ pub(crate) fn snapshot(
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
     }
     let racks = racks(project, owner);
-    // 黙って落とすと、プリセットを当てたときに、つまみがなくなったことに気づけない。
-    if let Some(own) = racks.iter().find(|own| !own.macros.is_empty()) {
-        return Err(RackError::MacrosInChainPreset { rack: own.id }.into());
-    }
     let racks = RackPlan::of(devices, racks);
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
@@ -625,6 +621,11 @@ pub(crate) fn edits(
                     }
                 }
             }
+            // 先が、どれも入ってから。
+            turn(&mut edits, host, wanted_racks, |device, param| {
+                let own = wanted.get(device.checked_sub(1)?)?;
+                own.settings.get(param)
+            });
             if let Host::Track(track) = host {
                 sway(
                     &mut edits,
@@ -854,13 +855,17 @@ mod tests {
     #[test]
     fn a_load_refused_at_any_step_changes_nothing() {
         let mut session = Session::demo();
-        let seed = RackSeed::of(0, 0, &[0, 2, 1]);
+        let seed = RackSeed::of(0, 0, &[0, 2, 1]).turned(&[2, 0]);
         seed.place(&mut session).expect("rack");
         let (preset, _) = snapshot(session.project(), 1.into(), None).expect("a chain");
         let spot = Spot::find(session.project(), 1.into(), None, None, None).expect("a spot");
         let edits = edits(session.project(), &spot, &preset, None).expect("edits");
         let grouped = |own: &Command| matches!(own, Command::RackGroup { .. });
         assert!(edits.iter().any(grouped));
+        let turned = edits
+            .iter()
+            .filter(|own| matches!(own, Command::MacroSet { .. }));
+        assert_eq!(turned.count(), 2);
         for step in 0..=edits.len() {
             let mut broken = edits.clone();
             broken.insert(step, remove(1.into(), spot.chain[0].id));
