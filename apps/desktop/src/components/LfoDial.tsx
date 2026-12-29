@@ -1,7 +1,8 @@
 import { useLfoDial } from "../hooks/useLfoDial";
 import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
-import { dialFill, leastOf, partText, percentEdit, type LfoPart } from "../logic/lfo";
+import { dialFill, leastOf, partText, type LfoPart } from "../logic/lfo";
+import { percentEdit } from "../logic/percent";
 import { EditInput } from "./TextFields";
 
 interface Props {

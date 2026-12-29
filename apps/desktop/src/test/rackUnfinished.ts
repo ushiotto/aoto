@@ -2,7 +2,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { CHAIN, settled } from "./chainHarness";
 import { project, track } from "./fixtures";
-import { chainOfRack, rackOf } from "./rackFixtures";
+import { chainOfRack, macroOf, rackOf } from "./rackFixtures";
 import type { Rack } from "../types";
 import type { Unfinished } from "./unfinishedCases";
 
@@ -10,6 +10,7 @@ const [, drive, crush, filter] = CHAIN.map(({ id }) => id);
 const rack = rackOf(70, chainOfRack(71, [drive ?? 0]), chainOfRack(72, [crush ?? 0]));
 const withRacks = (racks: Rack[]) =>
   project({ tracks: [track({ devices: [...CHAIN], racks }), track({ id: 11, name: "Drums" })] });
+const withMacro = withRacks([{ ...rack, macros: [macroOf(78)] }]);
 const song = (racked: boolean) => withRacks(racked ? [rack] : []);
 
 /** 欄を開いて、`name` のボタンを押す。 */
@@ -79,5 +80,20 @@ export const RACK_CASES: Unfinished[] = [
     trace: ".chain-name-input",
     from: song(true),
     gone: withRacks([rackOf(70, chainOfRack(72, [crush ?? 0]))]),
+  },
+  {
+    what: "a new name of a macro, in its drawer",
+    owner: "hooks/useMacroWork.ts",
+    begin: async () => {
+      await press("Bass ラック 1 マクロ 1 の設定", "Bass ラック 1 マクロ 1 の名前を変える");
+      const field = screen.getByRole("textbox", { name: "Bass ラック 1 マクロ 1 の新しい名前" });
+      fireEvent.change(field, { target: { value: "Push" } });
+      return () => {
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Enter" });
+      };
+    },
+    trace: ".macro-drawer",
+    from: withMacro,
+    gone: song(true),
   },
 ];

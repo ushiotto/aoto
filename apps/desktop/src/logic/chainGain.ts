@@ -1,16 +1,25 @@
-// ラックのチェーンの音量を、つまみの値として読み書きする (src/logic/knobs.ts の一部)。センドの量と同じ目盛りで動く。
+// ラックのチェーンの音量と、センドの量を、つまみの値として読み書きする (src/logic/knobs.ts の一部)。どちらも同じ目盛りで動く。
 import type { Project, Rack, RackChain } from "../types";
 import { hostsOf } from "./host";
 import type { Knobs } from "./knobs";
-import { chainKey, type Owner } from "./owner";
+import { chainKey, sendKey, type Owner } from "./owner";
 import { setChainGain } from "./rackEdit";
 import { racksOf } from "./racks";
+import { setSend } from "./routing";
 
 /** 量が 1 つだけのもの (センドとチェーン) のつまみ。 */
-export const levelKnobs = (level: number, set: (value: number) => ReturnType<Knobs["set"]>): Knobs => ({
+const levelKnobs = (level: number, set: (value: number) => ReturnType<Knobs["set"]>): Knobs => ({
   read: (param) => (param === "level_db" ? level : undefined),
   set: (_param, value) => set(value),
 });
+
+export function sendKnobs(project: Project, owner: Owner): Knobs | null {
+  for (const track of project.tracks) {
+    const send = track.sends.find(({ to }) => sendKey(track.id, to) === owner);
+    if (send !== undefined) return levelKnobs(send.level_db, (value) => setSend(track.id, send.to, value));
+  }
+  return null;
+}
 
 export function chainKnobs(project: Project, owner: Owner): Knobs | null {
   for (const host of hostsOf(project))

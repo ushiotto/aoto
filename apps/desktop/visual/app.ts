@@ -50,6 +50,7 @@ export async function open(
       playhead: script.playhead,
       refused_routes: script.refused_routes ?? [],
       refused_adds: script.refused_adds ?? [],
+      dropped_macro_targets: script.dropped_macro_targets ?? [],
       refused_keys: script.refused_keys ?? [],
       path,
       dirty,

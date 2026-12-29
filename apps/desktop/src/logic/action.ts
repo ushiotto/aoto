@@ -29,6 +29,9 @@ type TargetField =
   | "to_track"
   | "to_scene";
 
+/** マクロは、持ち主の中で ID で指す (`1.2` のような番号の組は、並びが変わると別のものを指す)。 */
+type MacroById<R> = Extract<R, { id: unknown }>;
+
 /** 対象の並び (`notes`)。「すべて」も指せない: 見ていないノート (だれかが足したばかりのもの) まで動く。 */
 type ListedById<L> = L extends readonly (infer R)[] ? ById<R>[] : never;
 
@@ -36,11 +39,13 @@ type ListedById<L> = L extends readonly (infer R)[] ? ById<R>[] : never;
 type Addressed<C> = {
   [K in keyof C]: K extends "notes"
     ? ListedById<C[K]>
-    : K extends TargetField
-      ? ById<C[K]>
-      : K extends "target" | "scope"
-        ? AddressedEach<C[K]>
-        : C[K];
+    : K extends "macro"
+      ? MacroById<C[K]>
+      : K extends TargetField
+        ? ById<C[K]>
+        : K extends "target" | "scope"
+          ? AddressedEach<C[K]>
+          : C[K];
 };
 type AddressedEach<C> = C extends unknown ? Addressed<C> : never;
 

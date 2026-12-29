@@ -684,6 +684,106 @@ button[aria-disabled="true"] {
   cursor: text;
 }
 
+/* マクロ: つまみを 1 段に 4 つ。幅が狭いので、名前を上、位置を下に置く。 */
+.rack-macros {
+  border-top: var(--bw) solid var(--ink);
+}
+
+.macro-knobs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  padding: var(--gap);
+}
+
+.macro {
+  display: flex;
+}
+
+.macro .dial {
+  height: 38px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+
+.macro .dial-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.macro .dial-input {
+  width: 100%;
+  flex: none;
+}
+
+.macro-more {
+  width: 18px;
+  height: 38px;
+  flex: none;
+  padding: 0;
+  border-left: 0;
+}
+
+.macro-more[aria-expanded="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.macro-drawer {
+  margin: 0 var(--gap) var(--gap);
+  background: var(--panel2);
+  border: var(--bw) solid var(--ink);
+}
+
+.macro-targets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.macro-line {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.macro-line > button {
+  height: 100%;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+}
+
+.macro-line > .macro-name {
+  flex: 1;
+  text-align: left;
+  text-transform: none;
+}
+
+.macro-target {
+  flex: 1;
+  padding-left: 8px;
+}
+
+.macro-empty {
+  margin: 0;
+  padding: 0 8px 6px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.macro-loss {
+  display: block;
+  padding: 4px 8px;
+  font-size: 11px;
+  background: var(--warn);
+}
+
 .dial.typing {
   border-color: var(--accent);
 }

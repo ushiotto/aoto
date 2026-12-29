@@ -4,6 +4,7 @@ import type { Intent, ScreenCommand } from "./action";
 import { valuesOf, laneKey, partIn, pointingAt, storedIn } from "./lane";
 import { plain, scaleOf, type LaneTarget } from "./laneScale";
 import { barOf } from "./lfoRate";
+import { percentEdit, typedPercent } from "./percent";
 import { targetText } from "./mapWords";
 import type { Direction } from "./trackCommands";
 
@@ -101,16 +102,10 @@ export const stepPart =
     return now === null ? null : setPart(at, partAt(at, now + direction * (fine ? 0.01 : 0.05), true))(project);
   };
 
-/** 打ち込む欄にはじめに入れる文字と、値の読み (%)。 */
-export const percentEdit = (value: number): string => String(Number((value * 100).toFixed(2)));
 export const partText = ({ part }: LfoPart, value: number): string =>
   `${part === "depth" && value > 0 ? "+" : ""}${percentEdit(value)} %`;
-/** 打った % を値にする。読めなければ null。範囲の外は、直さずに返す (アプリが理由を言って断る)。 */
-export function typedPart(typed: string): number | null {
-  const text = typed.replace(/%\s*$/u, "").trim();
-  const value = text === "" ? Number.NaN : Number(text);
-  return Number.isFinite(value) ? Number((value / 100).toFixed(6)) : null;
-}
+/** 打った % を値にする。読めなければ null。 */
+export const typedPart = typedPercent;
 
 /** 先を足す。もう動かしていれば、何も変えない。 */
 export const addTarget =

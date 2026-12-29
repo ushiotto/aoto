@@ -161,6 +161,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     playhead: next.playhead,
     refused_routes: next.refused_routes ?? [],
     refused_adds: next.refused_adds ?? [],
+    dropped_macro_targets: next.dropped_macro_targets ?? [],
     refused_keys: next.refused_keys ?? [],
     dirty: current.view.dirty || edited,
   });

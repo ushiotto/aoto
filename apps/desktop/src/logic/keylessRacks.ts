@@ -10,4 +10,9 @@ export const RACKS = [
   pointer("rack_chain_rename", "ラックのチェーンの名前を変える", ["rack_chain_rename"], TAB_THEN_ENTER),
   pointer("rack_chain_mute", "ラックのチェーンをミュートする・戻す", ["rack_chain_set_mute"], TAB_THEN_ENTER),
   screenOnly("rack_chain_open", "ラックのチェーンを開く・たたむ", "見せるデバイスを選ぶだけで、中身は変えない"),
+  pointer("macro_add", "ラックにマクロを足す", ["macro_add"], TAB_THEN_ENTER),
+  pointer("macro_remove", "マクロを消す", ["macro_remove"], TAB_THEN_ENTER),
+  pointer("macro_rename", "マクロの名前を変える", ["macro_rename"], TAB_THEN_ENTER),
+  pointer("macro_unmap", "マクロの先を外す", ["macro_unmap"], TAB_THEN_ENTER),
+  screenOnly("macro_open", "マクロの設定を開く・たたむ", "見せるものを選ぶだけで、中身は変えない"),
 ] as const;

@@ -67,7 +67,8 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     return [{ gesture: "クリック (いまは押せない)", act: () => element.click({ force: true }) }];
   if (["device-remove", "rack-remove", "chain-remove"].some((name) => classes.includes(name)))
     return removeGestures(element);
-  if (classes.includes("chain-name")) return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
+  if (["chain-name", "macro-name"].some((name) => classes.includes(name)))
+    return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
   if (role === "combobox") {
     const other = await element.evaluate((node) =>
@@ -93,6 +94,9 @@ async function openDevice(page: Page, state: Script, index: number) {
  * `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。押すと画面が変わって、ほかの部品を操作できなくなる
  * ものは、`size` を 1 にする (1 つごとに開き直す)。
  */
+/** マクロの先の名前 (`… マクロ 1 Push から 4 Filter Cutoff を外す` の `4 Filter Cutoff`)。 */
+const MACRO_TARGET = /(?<= マクロ .+ から) .+ (?=を外す$)/u;
+
 export const controlSurvey = (
   id: string,
   opened: (page: Page) => Promise<void>,
@@ -106,7 +110,8 @@ export const controlSurvey = (
     const found = page.locator(selector);
     return Array.from({ length: await found.count() }, (_, index) => async () => {
       const element = found.nth(index);
-      const control = await describeControl(element);
+      const described = await describeControl(element);
+      const control = { ...described, name: described.name.replace(MACRO_TARGET, " <target> ") };
       const rows: Row[] = [];
       for (const { gesture, act } of await gesturesOf(element, control.role)) {
         await takeReceived(page);

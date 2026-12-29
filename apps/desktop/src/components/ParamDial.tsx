@@ -2,7 +2,7 @@ import { useBound } from "../hooks/useBound";
 import { useLanding } from "../hooks/useLanding";
 import { sameHeld, type Held } from "../logic/held";
 import { resetKnobs, setKnob, type KnobAction } from "../logic/knobAction";
-import { exact, parseParam } from "../logic/paramValue";
+import { editText, parseParam } from "../logic/paramValue";
 import { Knob, type Shown } from "./Knob";
 import { EditInput } from "./TextFields";
 
@@ -36,7 +36,7 @@ export function ParamDial({ param, caption, value, turning, label, map, run }: P
         <EditInput
           className="dial-input"
           label={`${label} の新しい値`}
-          text={String(exact(value))}
+          text={editText(param, value)}
           onCancel={end}
           onLeave={leave}
           onCommit={(typed) => {

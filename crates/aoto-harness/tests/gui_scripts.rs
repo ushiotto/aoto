@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use aoto_core::{
     driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceId,
     DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
-    LaunchQuantize, LfoShape, MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override,
-    ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot,
-    ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef, MAX_DEVICES_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    LaunchQuantize, LfoShape, MacroRef, MapControl, MapSource, MapTarget, MapTargetRef, MixParam,
+    Override, ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape,
+    ScaleRoot, ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -564,6 +564,81 @@ fn chain_racks_refusing() -> Vec<Command> {
     commands
 }
 
+/// `track` の `rack` 番めのラックに、名前 `name` で、先 `targets` (デバイスの番号、パラメータ、範囲) を回すマクロ `number` を足し、`at` まで回す。
+fn macro_of(
+    track: Host<TrackRef>,
+    rack: usize,
+    (number, name, at): (usize, &str, f32),
+    targets: &[(usize, ParamId, f32, f32)],
+) -> Vec<Command> {
+    let own = MacroRef::Within {
+        rack: rack.into(),
+        r#macro: number.into(),
+    };
+    let mut commands = vec![Command::MacroAdd {
+        track,
+        rack: rack.into(),
+        name: (!name.is_empty()).then(|| name.to_owned()),
+    }];
+    commands.extend(
+        targets
+            .iter()
+            .map(|(device, param, from, to)| Command::MacroMap {
+                track,
+                r#macro: own,
+                device: (*device).into(),
+                param: *param,
+                from: Some(*from),
+                to: Some(*to),
+            }),
+    );
+    commands.push(Command::MacroSet {
+        track,
+        r#macro: own,
+        value: at,
+    });
+    commands
+}
+
+/// [`chain_racks`] のはじめのラックに、マクロが 3 つ: 先が 3 つのもの、長い名前のもの、名前も先もないもの。
+fn chain_rack_macros() -> Vec<Command> {
+    let track = Host::Track(1.into());
+    let mut commands = chain_racks();
+    commands.extend(macro_of(
+        track,
+        1,
+        (1, "Push", 0.44),
+        &[
+            (3, ParamId::DriveDb, 0.0, 24.0),
+            (5, ParamId::CutoffHz, 8_000.0, 200.0),
+            (5, ParamId::Resonance, 0.0, 0.6),
+        ],
+    ));
+    commands.extend(macro_of(track, 1, (2, "Darker and darker", 1.0), &[]));
+    commands.extend(macro_of(track, 1, (3, "", 0.0), &[]));
+    commands
+}
+
+/// [`chain_rack_macros`] の、先のあるデバイスを 1 つ消したところ。
+fn chain_rack_macros_dropped() -> Vec<Command> {
+    let mut commands = chain_rack_macros();
+    commands.push(Command::DeviceRemove {
+        track: Host::Track(1.into()),
+        device: 5.into(),
+    });
+    commands
+}
+
+/// 上限の数 (8 つ) のマクロ。
+fn chain_rack_macros_full() -> Vec<Command> {
+    let mut commands = chain_racks();
+    for number in 1..=MAX_MACROS_PER_RACK {
+        let at = (number - 1) as f32 / (MAX_MACROS_PER_RACK - 1) as f32;
+        commands.extend(macro_of(Host::Track(1.into()), 1, (number, "", at), &[]));
+    }
+    commands
+}
+
 /// 上限の数 (4 つ) のラックに、上限の数 (4 本) のチェーン。
 fn chain_racks_full() -> Vec<Command> {
     let track = Host::Track(1.into());
@@ -597,6 +672,12 @@ fn chain_racks_master() -> Vec<Command> {
     commands.extend(racked(track, 1, (1, 2), 2));
     commands.extend(rack_chain(track, 1, "Dry", 0.0, false));
     commands.extend(rack_chain(track, 2, "Crushed", -9.0, false));
+    commands.extend(macro_of(
+        track,
+        1,
+        (1, "Crush", 0.5),
+        &[(2, ParamId::CompThresholdDb, -10.0, -40.0)],
+    ));
     commands
 }
 
@@ -1151,6 +1232,9 @@ fn scripts() -> Vec<Script> {
         script("chain_racks", Session::demo()).setup(chain_racks()),
         script("chain_racks_refusing", Session::demo()).setup(chain_racks_refusing()),
         script("chain_racks_full", Session::demo()).setup(chain_racks_full()),
+        script("chain_rack_macros", Session::demo()).setup(chain_rack_macros()),
+        script("chain_rack_macros_full", Session::demo()).setup(chain_rack_macros_full()),
+        script("chain_rack_macros_dropped", Session::demo()).setup(chain_rack_macros_dropped()),
         script("chain_racks_master", Session::demo()).setup(chain_racks_master()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_delay", Session::demo()).setup(chain_delay()),
@@ -1173,8 +1257,16 @@ fn scripts() -> Vec<Script> {
             // ノートのデバイスと音源のうしろ。
             commands.extend(racked(Host::Track(1.into()), 1, (5, 5), 1));
             commands.extend(rack_chain(Host::Track(1.into()), 1, "<chain>", 0.0, false));
+            commands.extend(macro_of(
+                Host::Track(1.into()),
+                1,
+                (1, "<macro>", 0.5),
+                &[(5, ParamId::DriveDb, 0.0, 24.0)],
+            ));
             // チェーンを消せるのは、ほかにデバイスのあるチェーンがあるとき。
             commands.extend(racked(Host::Track(1.into()), 2, (6, 7), 2));
+            // 名前のないマクロ。
+            commands.extend(macro_of(Host::Track(1.into()), 2, (1, "", 0.0), &[]));
             commands
         }),
         // エンベロープの欄の部品: 線の引ける値と、選ぶ値。
@@ -1230,8 +1322,8 @@ fn scripts() -> Vec<Script> {
 
 const GENERATED: &str = "// This file was generated by crates/aoto-harness/tests/gui_scripts.rs (scripts/update-visual.sh). Do not edit this file manually.";
 
-/// つなげない行き先と、足せない役割と、その理由 (`aoto_ipc::View` と同じく、なければ項目ごと書かない)。
-fn refused_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> {
+/// つなげない行き先と、足せない役割と、その理由と、マクロが失った先 (`aoto_ipc::View` と同じく、なければ項目ごと書かない)。
+fn told_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> {
     let (routes, adds) = (
         session.project().refused_routes(),
         session.project().refused_adds(),
@@ -1240,7 +1332,9 @@ fn refused_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> 
     let keys = (!keys.is_empty()).then(|| ("refused_keys", json!(keys)));
     let routes = (!routes.is_empty()).then(|| ("refused_routes", json!(routes)));
     let adds = (!adds.is_empty()).then(|| ("refused_adds", json!(adds)));
-    routes.into_iter().chain(adds).chain(keys)
+    let dropped = session.dropped_macro_targets();
+    let dropped = (!dropped.is_empty()).then(|| ("dropped_macro_targets", json!(dropped)));
+    routes.into_iter().chain(adds).chain(keys).chain(dropped)
 }
 
 /// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。
@@ -1294,7 +1388,7 @@ fn to_text(script: &Script) -> String {
     let start = json!(session.project());
     let revision = session.revision();
     let runtime = json!(session.runtime());
-    let refused: Vec<String> = refused_in(&session)
+    let told: Vec<String> = told_in(&session)
         .map(|(name, value)| format!("  {name}: {value},\n"))
         .collect();
     let steps: Vec<String> = script
@@ -1311,7 +1405,7 @@ fn to_text(script: &Script) -> String {
                     "runtime": session.runtime(),
                     "playhead": playhead(&mut session),
                     });
-                    for (name, value) in refused_in(&session) {
+                    for (name, value) in told_in(&session) {
                         done[name] = value;
                     }
                     done
@@ -1325,7 +1419,7 @@ fn to_text(script: &Script) -> String {
         "{GENERATED}\nimport type {{ Script }} from \"../stage\";\n\n\
          export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n{}  playhead: {at_start},\n  meters: {},\n  steps: [\n{}  ],\n}};\n",
         json!(revision),
-        refused.concat(),
+        told.concat(),
         meters(&session),
         steps.concat()
     )

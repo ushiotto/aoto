@@ -34,7 +34,7 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_RACKS_PER_HOST, WARP_TEMPOS,
+    MAX_MACROS_PER_RACK, MAX_RACKS_PER_HOST, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -713,11 +713,11 @@ fn chain_parts() -> String {
     )
 }
 
-/// ラックとチェーンの数の上限。
+/// ラックとチェーンとマクロの数の上限。
 fn rack_limits() -> String {
     format!(
-        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数 (ラック 1 つに) の上限。Rust の `MAX_RACKS_PER_HOST` と `MAX_CHAINS_PER_RACK` の写し。 */\n\
-         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK} }} as const;\n",
+        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数とマクロの数 (どちらもラック 1 つに) の上限。Rust の `MAX_RACKS_PER_HOST`、`MAX_CHAINS_PER_RACK`、`MAX_MACROS_PER_RACK` の写し。 */\n\
+         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK}, macros: {MAX_MACROS_PER_RACK} }} as const;\n",
         header(),
     )
 }

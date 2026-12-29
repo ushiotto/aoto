@@ -76,6 +76,7 @@ export function ChainList({
             line={line}
             opened={opened?.id}
             drag={drag}
+            dropped={view.dropped_macro_targets ?? []}
             guest={guest}
             lane={lane}
             onPresets={intoRack}

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { registryProblems } from "./keyGuard";
 import { RACKS } from "./keylessRacks";
 
-test("the operations on a rack are complete rows, one for each command; opening a chain sends nothing", () => {
+test("the operations on a rack are complete rows, one for each command; opening a chain or a macro sends nothing", () => {
   expect(registryProblems(RACKS)).toEqual([]);
   expect(RACKS.map(({ id, produces }) => [id, produces])).toMatchObject([
     ["rack_group", { commands: ["rack_group"] }],
@@ -13,5 +13,10 @@ test("the operations on a rack are complete rows, one for each command; opening 
     ["rack_chain_rename", { commands: ["rack_chain_rename"] }],
     ["rack_chain_mute", { commands: ["rack_chain_set_mute"] }],
     ["rack_chain_open", { kind: "ui" }],
+    ["macro_add", { commands: ["macro_add"] }],
+    ["macro_remove", { commands: ["macro_remove"] }],
+    ["macro_rename", { commands: ["macro_rename"] }],
+    ["macro_unmap", { commands: ["macro_unmap"] }],
+    ["macro_open", { kind: "ui" }],
   ]);
 });

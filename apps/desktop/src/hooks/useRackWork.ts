@@ -6,6 +6,7 @@ import { membersOf, racksOf, spotByLine, type RackLine, type Spot } from "../log
 import type { Rack, RackChain, RackChainId } from "../types";
 import { useBound } from "./useBound";
 import { useLanding } from "./useLanding";
+import { useMacroWork, type MacroWork } from "./useMacroWork";
 
 /** 途中の仕事: 消してよいかの確認 (`devices` は、一緒に消えるデバイス) か、名前の書き換え。`chain` が null なら、ラックのこと。 */
 type Work = { doing: "asking"; chain: RackChainId | null; devices: string } | { doing: "naming"; chain: RackChainId };
@@ -45,6 +46,7 @@ export interface RackWork {
   rename: (chain: RackChain, typed: string) => void;
   add: () => void;
   ungroup: () => void;
+  macros: MacroWork;
 }
 
 /** ラック 1 つを直す。`land` は、ラックが消える・ほどけるときに、欄の中の隣へフォーカスを移す。`show` は、足したチェーンを開く。 */
@@ -58,6 +60,7 @@ export function useRackWork(
   const inside = useLanding<HTMLLIElement, string>((root, at) =>
     at === null ? null : root.querySelector<HTMLElement>(at),
   );
+  const macros = useMacroWork(host, rack, run, inside.land);
   const drop = (chain: RackChain) => {
     setWork(null);
     const at = rack.chains.indexOf(chain);
@@ -67,6 +70,7 @@ export function useRackWork(
   };
   return {
     root: inside.root,
+    macros,
     askingRack: work?.doing === "asking" && work.chain === null,
     askingChain: work?.doing === "asking" ? work.chain : null,
     naming: work?.doing === "naming" ? work.chain : null,
