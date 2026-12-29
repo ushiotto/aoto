@@ -40,6 +40,8 @@ mod parity;
         show とコマンドの結果の \"cut_clips\" は、音が鳴りきる前に頭へ戻るオーディオクリップ (なければ、出ない)。\n\
         クリップを別のトラックへ移した・写した結果の \"dropped_envelopes\" は、先がそこになくて置いてきたエンベロープ。\n\
         デバイスがラックからいなくなった結果の \"dropped_macro_targets\" は、マクロが失った先 (undo で戻る)。\n\
+        先のトラック・デバイス・センド・マクロを消した結果の \"dropped_mappings\" は、一緒に消えた MIDI の割り当てと、先の名前 (undo で戻る)。\n\
+        ラックのチェーンを複製した結果の \"stayed_targets\" は、もとのチェーンに残ったエンベロープ・LFO の先・MIDI の割り当ての数。\n\
         --live の結果の \"driven\" は、鳴っているクリップのエンベロープが動かしている値。そのあいだは、つまみの値 (\"stored\")\n\
         を変えても聞こえず、クリップが止まるか替わると、つまみの値に戻る。\n\
         show とコマンドの結果の \"document\" は、文書の名前 (--expected-document に書ける)。\n\
@@ -912,8 +914,7 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
         Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             reductions: Vec::new(),
-            dropped_envelopes: answer.dropped_envelopes,
-            dropped_macro_targets: answer.dropped_macro_targets,
+            aftermath: answer.aftermath,
             view: ProjectView {
                 revision: answer.revision,
                 project: answer.project.into_project(),
@@ -2591,8 +2592,7 @@ mod tests {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
-            dropped_envelopes: Vec::new(),
-            dropped_macro_targets: Vec::new(),
+            aftermath: aoto_core::Aftermath::default(),
             view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
             path: Some(project.to_owned()),
             dirty: false,

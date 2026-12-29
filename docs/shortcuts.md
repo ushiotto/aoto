@@ -150,6 +150,7 @@
 | ラックを、中のデバイスごと並べ替える (つまみをドラッグ) | — | ラックの見出しへ Tab で移り、⌘↑ / ⌘↓ | `aoto --live rack-move` |
 | ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-remove` |
 | ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-add` |
+| ラックのチェーンを、すぐ下に複製する (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-duplicate` |
 | ラックのチェーンを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-remove` |
 | ラックのチェーンの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-rename` |
 | ラックのチェーンをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-set-mute` |

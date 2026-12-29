@@ -78,8 +78,7 @@ impl State {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
-            dropped_envelopes: Vec::new(),
-            dropped_macro_targets: Vec::new(),
+            aftermath: aoto_core::Aftermath::default(),
             view: session.view(),
             path: None,
             dirty: false,
@@ -229,8 +228,7 @@ mod oracle {
             let sent = Response::ok(Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
                 reductions: Vec::new(),
-                dropped_envelopes: Vec::new(),
-                dropped_macro_targets: Vec::new(),
+                aftermath: aoto_core::Aftermath::default(),
                 view: self.0.view(),
                 path: None,
                 dirty: false,

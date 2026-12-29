@@ -1,0 +1,55 @@
+//! いちばん新しい編集が、頼まれたことのほかに起こしたこと: 外れたもの、置いてきたもの、もとに残ったもの。
+//!
+//! どれも、編集が通ったことに変わりはなく、Undo で戻る。ただ、頼んだ人の目の前では起きないので、答えで言う。
+//!
+//! 種類を足すには、[`Aftermath`] に項目を 1 つ足し、[`Aftermath::note`] か [`Aftermath::note_after`] で集める。答え・画面・CLI は、この値を
+//! まるごと運ぶので、ほかに足すところはない。画面の言葉 (`logic/aftermath.ts`) は、足すまで型が通らない。
+
+use serde::{Deserialize, Serialize};
+
+use crate::chain_copy::StayedTargets;
+use crate::command::Command;
+use crate::envelope::DroppedEnvelope;
+use crate::history::Change;
+use crate::macros::{self, DroppedMacroTarget};
+use crate::mapping::DroppedMapping;
+use crate::project::Project;
+
+/// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと。次の編集 (Undo を含む) で、すべて空になる。空の項目は、JSON に出ない。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(default)]
+pub struct Aftermath {
+    /// クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedEnvelope>>", optional))]
+    pub dropped_envelopes: Vec<DroppedEnvelope>,
+    /// デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMacroTarget>>", optional))]
+    pub dropped_macro_targets: Vec<DroppedMacroTarget>,
+    /// 先 (トラック・デバイス・センド・マクロ) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMapping>>", optional))]
+    pub dropped_mappings: Vec<DroppedMapping>,
+    /// ラックのチェーンを複製した編集で、もとのチェーンに残ったものの数 (エンベロープ・LFO の先・MIDI の割り当て)。複製 1 本に 1 つ。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<StayedTargets>>", optional))]
+    pub stayed_targets: Vec<StayedTargets>,
+}
+
+impl Aftermath {
+    /// これから `command` の変更 `planned` を当てる。`project` は、当てる前の姿: 消えるものの名前は、ここでしか分からない。
+    pub(crate) fn note(&mut self, project: &Project, command: &Command, planned: &[Change]) {
+        self.dropped_envelopes
+            .extend(project.envelopes_left_by(command));
+        self.dropped_macro_targets.extend(macros::dropped(planned));
+        self.dropped_mappings
+            .extend(project.mappings_lost_by(command, planned));
+    }
+
+    /// `command` を当てた。`project` は、当てたあとの姿。
+    pub(crate) fn note_after(&mut self, project: &Project, command: &Command) {
+        self.stayed_targets.extend(project.stayed(command));
+    }
+}

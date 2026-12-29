@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc bf12a4c09e1d6cf96606e452879bdf91b7630f289b7cac2eda8f37cdab82644a # shrinks to setup = [], c = LoopSet { start: Beats(NaN), end: Beats(0.0) }, clip_ids = false
+cc ff3b10b55787970d9297dd7f14eeced26f1d077673b150ba95dab2ab26009411 # shrinks to cmds = [RackChainDuplicate { track: Track(Position(1)), rack: Position(1), chain: Position(1) }]

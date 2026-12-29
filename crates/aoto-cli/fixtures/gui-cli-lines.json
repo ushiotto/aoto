@@ -3534,6 +3534,34 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "rack_chain_duplicate",
+        "track": 1,
+        "rack": 1,
+        "chain": 2
+      }
+    },
+    "line": "aoto --live rack-chain-duplicate 1 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_duplicate",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "chain": {
+          "id": 31
+        }
+      }
+    },
+    "line": "aoto --live rack-chain-duplicate master id:30 id:31"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "rack_chain_remove",
         "track": 1,
         "rack": 1,
@@ -7043,6 +7071,38 @@
       "expected_revision": 12
     },
     "line": "aoto --live rack-chain-add id:7 id:30 'Wet side' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_duplicate",
+        "track": 1,
+        "rack": 1,
+        "chain": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-duplicate 1 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_chain_duplicate",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "chain": {
+          "id": 31
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-chain-duplicate master id:30 id:31 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

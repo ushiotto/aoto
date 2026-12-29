@@ -703,6 +703,18 @@ impl Mapping {
 
 // ---- プロジェクトの中の割り当て ----
 
+/// 先と一緒に消えた、MIDI の割り当て 1 つ。先はもうないので、名前はここにしかない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct DroppedMapping {
+    pub source: MapSource,
+    pub target: MappedTo,
+    /// 先のあったトラックの名前。マスターなら null。
+    pub track: Option<String>,
+    /// マクロなら、その名前 (なければ、画面と同じ `M2`)。センドなら、リターンの名前。ほかは null。
+    pub name: Option<String>,
+}
+
 impl Project {
     /// `target` が指すものを ID にする。
     ///
@@ -778,6 +790,58 @@ impl Project {
             return Err(twice(&mapping.source));
         }
         Ok(())
+    }
+
+    /// `command` の変更 `planned` が、先と一緒に消す割り当て。自分から消すもの (`mapping-remove`) は、入らない。いまの姿は、当てる前のもの。
+    pub(crate) fn mappings_lost_by(
+        &self,
+        command: &Command,
+        planned: &[Change],
+    ) -> Vec<DroppedMapping> {
+        if matches!(command, Command::MappingRemove { .. }) {
+            return Vec::new();
+        }
+        let lost = planned.iter().filter_map(|change| match change {
+            Change::MappingRemoved { value, .. } => Some(self.farewell(value)),
+            _ => None,
+        });
+        lost.collect()
+    }
+
+    /// これから消える割り当て `mapping` を、名前と一緒に。
+    fn farewell(&self, mapping: &Mapping) -> DroppedMapping {
+        let track = |id: TrackId| self.track(id.into()).ok();
+        let called = |id: TrackId| track(id).map(|own| own.name.clone());
+        let host = |own: Host<TrackId>| own.track().and_then(called);
+        let (on, name) = match mapping.target {
+            MapTarget::DeviceParam { track, .. } => (host(track), None),
+            MapTarget::Macro { track: on, r#macro } => {
+                let racks = match on.track() {
+                    Some(id) => track(id).map(|own| own.racks.as_slice()),
+                    None => Some(self.master.racks.as_slice()),
+                };
+                let mut all = racks.unwrap_or_default().iter();
+                (host(on), all.find_map(|rack| rack.caption(r#macro)))
+            }
+            MapTarget::SendLevel { track, to } => (called(track), called(to)),
+            MapTarget::TrackMix { track, .. }
+            | MapTarget::ClipLaunch { track, .. }
+            | MapTarget::TrackStop { track }
+            | MapTarget::TrackArm { track }
+            | MapTarget::TrackMute { track }
+            | MapTarget::TrackSolo { track } => (called(track), None),
+            MapTarget::MasterVolume
+            | MapTarget::SceneLaunch { .. }
+            | MapTarget::PlayStop
+            | MapTarget::TransportStart
+            | MapTarget::TransportStop => (None, None),
+        };
+        DroppedMapping {
+            source: mapping.source.clone(),
+            target: mapping.target,
+            track: on,
+            name,
+        }
     }
 
     /// `gone` を指す割り当てを消す変更。指す先を消す変更の、前に並べる (Undo は逆順なので、先が戻ってから戻る)。

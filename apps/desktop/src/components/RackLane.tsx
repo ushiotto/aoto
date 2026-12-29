@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { LANE_ATTRIBUTE } from "../hooks/useChainDrag";
-import { chainRemoveRefusal } from "../logic/rackEdit";
+import { chainRemoveRefusal, duplicateRefusal } from "../logic/rackEdit";
 import type { Lane } from "../logic/presetTrail";
 import { emptyText } from "../logic/racks";
 import type { DeviceId } from "../types";
@@ -27,7 +27,14 @@ export function RackLane({ dropLast, card, grasp, onAdded, onPresets, ...head }:
     <li className={dropLast ? "drop-into" : undefined} {...{ [LANE_ATTRIBUTE]: chain.id }}>
       <ChainRowHead {...head} />
       {open && (
-        <ChainTools row={row} whyKept={chainRemoveRefusal(rack, chain)} work={work} run={run} grasp={grasp}>
+        <ChainTools
+          row={row}
+          whyOne={duplicateRefusal(host, rack, chain)}
+          whyKept={chainRemoveRefusal(rack, chain)}
+          work={work}
+          run={run}
+          grasp={grasp}
+        >
           <EffectAdd
             host={host}
             chain={chain}
