@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 
 use aoto_core::{
-    driven_values, ActiveReport, Automated, ClipOrigin, Command, DeviceKind, EnvelopeTargetRef,
-    Host, HostRef, LaneReport, LaunchAction, LaunchReport, LineHome, MacroRef, MixParam, ParamId,
-    ParamValue, Ref, ResumeScope, Session, SongPosition,
+    driven_values, ActiveReport, Automated, Beats, ClipOrigin, Command, DeviceKind,
+    EnvelopeTargetRef, Host, HostRef, LaneReport, LaunchAction, LaunchQuantize, LaunchReport,
+    LineHome, MacroRef, MixParam, ParamId, ParamValue, Ref, ResumeScope, Session, SongPosition,
+    TrackId,
 };
 use proptest::prelude::*;
 
@@ -558,6 +559,22 @@ fn lines_along_the_song_drive_where_no_clip_does() {
     assert_eq!(driven(&s, &[], true), [(first, None)]);
 }
 
+/// エンジンが依頼をすべて受け取り、待たないものだけを当てた報告。境界を待つものは、`before` で鳴っていたものの上で待つ。
+fn received(s: &Session, before: &LaunchReport, fired: &BTreeMap<TrackId, u64>) -> LaunchReport {
+    let mut report = caught_up(s);
+    for lane in &mut report.lanes {
+        let last = s.runtime().requests_of(lane.track).last().expect("asked");
+        if last.quantize == LaunchQuantize::None || fired.get(&lane.track) == Some(&last.launch) {
+            continue;
+        }
+        let old = before.lanes.iter().find(|own| own.track == lane.track);
+        lane.active = old.and_then(|own| own.active);
+        lane.song = before.song_on(lane.track);
+        lane.queued = Some((last.launch, Beats::ZERO));
+    }
+    report
+}
+
 /// トラックがいま鳴らしているもの。
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum On {
@@ -571,14 +588,17 @@ enum Deed {
     Along(usize, usize),
     ClearSong(usize, usize),
     Place(usize, usize),
-    Return(Option<usize>),
+    Return(Option<usize>, bool),
     Draw(usize, usize, usize),
     Clear(usize, usize, usize),
     Turn(usize, usize, f32),
     Launch(usize, usize),
     Stop(usize),
     Resume(Option<(usize, Option<usize>)>),
+    /// 境界まで進んだ。
     Settle,
+    /// 受け取っただけで、境界はまだ。
+    Receive,
     Transport(bool),
     Undo,
     Redo,
@@ -592,14 +612,15 @@ fn deed() -> impl Strategy<Value = Deed> {
         3 => (any_track(), to()).prop_map(|(a, b)| Deed::Along(a, b)),
         1 => (any_track(), to()).prop_map(|(a, b)| Deed::ClearSong(a, b)),
         2 => (track(), scene()).prop_map(|(a, b)| Deed::Place(a, b)),
-        2 => prop::option::of(any_track()).prop_map(Deed::Return),
+        2 => (prop::option::of(any_track()), any::<bool>()).prop_map(|(a, b)| Deed::Return(a, b)),
         3 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Draw(a, b, c)),
         1 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Clear(a, b, c)),
         6 => (any_track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
         3 => (track(), scene()).prop_map(|(a, b)| Deed::Launch(a, b)),
         1 => track().prop_map(Deed::Stop),
         1 => prop::option::of((any_track(), prop::option::of(to()))).prop_map(Deed::Resume),
-        4 => Just(Deed::Settle),
+        3 => Just(Deed::Settle),
+        3 => Just(Deed::Receive),
         1 => any::<bool>().prop_map(Deed::Transport),
         1 => Just(Deed::Undo),
         1 => Just(Deed::Redo),
@@ -620,7 +641,10 @@ fn command(deed: &Deed) -> Option<Command> {
             start: SongPosition::Beats(scene as f64 * 8.0),
             length: None,
         },
-        Deed::Return(track) => back(track),
+        Deed::Return(track, now) => Command::ArrangeReturn {
+            track: track.map(Into::into),
+            now,
+        },
         Deed::Draw(track, scene, to) => draw(track, scene, TARGETS[to]),
         Deed::Clear(track, scene, to) => Command::EnvelopeClear {
             track: track.into(),
@@ -633,7 +657,7 @@ fn command(deed: &Deed) -> Option<Command> {
             track: track.into(),
         },
         Deed::Resume(of) => resume(of.map(|(track, to)| (track, to.map(|to| TARGETS[to])))),
-        Deed::Settle => return None,
+        Deed::Settle | Deed::Receive => return None,
         Deed::Transport(true) => Command::TransportStart,
         Deed::Transport(false) => Command::TransportStop,
         Deed::Undo => Command::Undo,
@@ -654,6 +678,10 @@ proptest! {
         let mut by_hand: BTreeMap<(usize, usize), u64> = BTreeMap::new();
         // トラックごとに、最後に頼んだもの。
         let mut asked: BTreeMap<usize, On> = BTreeMap::new();
+        // トラックごとに、曲へ戻す最後の依頼が、境界を待つものだったか。
+        let mut waits: BTreeMap<usize, bool> = BTreeMap::new();
+        // エンジンの最後の報告と、トラックごとに、そこまでに当てた依頼。
+        let (mut heard, mut fired) = (LaunchReport::default(), BTreeMap::new());
         // 用意したところより前へは、戻さない (鳴っているクリップが消える)。
         let mut depth = 0;
         for deed in &deeds {
@@ -676,7 +704,15 @@ proptest! {
             let done = if let Some(command) = command(deed) {
                 s.dispatch(&command).is_ok()
             } else {
-                settle(&mut s);
+                heard = match deed {
+                    Deed::Receive => received(&s, &heard, &fired),
+                    _ => caught_up(&s),
+                };
+                s.settle_launches(&heard, false);
+                for lane in heard.lanes.iter().filter(|lane| lane.queued.is_none()) {
+                    let last = s.runtime().requests_of(lane.track).last().expect("asked");
+                    fired.insert(lane.track, last.launch);
+                }
                 true
             };
             match deed {
@@ -708,20 +744,34 @@ proptest! {
                 Deed::Stop(track) => {
                     asked.insert(track, On::Nothing);
                 }
-                Deed::Return(track) => {
+                Deed::Return(track, now) => {
+                    let wait = !now && s.runtime().transport().playing();
                     // もう頼んであって、手のものもなければ、もう一度は頼まない。
                     for own in [1, 2] {
                         let last = asked.get(&own).unwrap_or(&sounding[&own]);
-                        let same = matches!(last, On::Song(launch) if *launch > 0);
+                        let same = matches!(last, On::Song(launch) if *launch > 0)
+                            && [false, wait].contains(&waits[&own]);
                         let is_by_hand = by_hand.keys().any(|(track, _)| *track == own);
                         if track.is_none_or(|track| track == own) && (is_by_hand || !same) {
                             asked.insert(own, On::Song(s.runtime().launches()));
+                            waits.insert(own, wait);
                         }
                     }
                     by_hand.retain(|(own, _), _| track.is_some() || *own != 3);
                 }
-                Deed::Settle => {
-                    sounding.append(&mut asked);
+                Deed::Settle | Deed::Receive => {
+                    let here = |track: usize| s.project().tracks[track - 1].id;
+                    let waiting = |track: usize| {
+                        let mut lanes = heard.lanes.iter();
+                        lanes.any(|lane| lane.track == here(track) && lane.queued.is_some())
+                    };
+                    for (track, own) in std::mem::take(&mut asked) {
+                        if waiting(track) {
+                            asked.insert(track, own);
+                        } else {
+                            sounding.insert(track, own);
+                        }
+                    }
                     by_hand.retain(|(track, _), launch| match sounding[track] {
                         On::Song(own) | On::Clip(own, _) => own == *launch,
                         On::Nothing => false,
