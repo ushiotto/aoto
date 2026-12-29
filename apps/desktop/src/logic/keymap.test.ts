@@ -188,7 +188,8 @@ test("in a dialog a held Enter or Space does not press the button; outside, the 
     expect(at(press(name, held), focus("dialog", "button")), name).toMatchObject({ effect: null });
     expect(at(press(name), focus("dialog", "button")), name).toBeNull();
     expect(at(press(name, held), focus("grid", "button")), name).toBeNull();
-    // スクロールする表の上の Space は、表のもの。
-    expect(at(press(name, held), focus("dialog")), name).toBeNull();
   }
+  // スクロールする表の上の Space は、表のもの。Enter は、打つ欄の確定だけに使う。
+  expect(at(press(" ", held), focus("dialog"))).toBeNull();
+  expect(at(press("Enter", held), focus("dialog"))).toEqual({ id: "confirm", effect: null });
 });

@@ -3413,7 +3413,7 @@ fn table() -> Vec<(Request, bool)> {
             track: Host::Master,
             rack: 1.into(),
         }),
-        // まるごと動かす。master には、ほかに何もないので、いまのところだけ。
+        // まるごと動かす。
         ok(Command::RackMove {
             track: Host::Master,
             rack: 1.into(),
@@ -3422,7 +3422,7 @@ fn table() -> Vec<(Request, bool)> {
         no(Command::RackMove {
             track: Host::Master,
             rack: 1.into(),
-            position: 2,
+            position: 20,
         }),
         // 挿す、チェーンをまたぐ、外へ出す。最後の 1 つは出せない。書かなければ、いまのチェーンから出ない。
         ok(Command::DeviceInsert {

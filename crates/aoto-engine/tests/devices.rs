@@ -758,7 +758,7 @@ fn moving_a_rack_does_not_reset_any_state() {
     let moved = to(&before, 3);
     let kinds = |session: &Session| -> Vec<_> {
         let own = session.project().tracks[0].devices.iter();
-        own.map(|own| own.kind()).collect()
+        own.map(aoto_core::Device::kind).collect()
     };
     assert_eq!(kinds(&before)[2], DeviceKind::Gain);
     assert_eq!(kinds(&moved)[5], DeviceKind::Gain);
