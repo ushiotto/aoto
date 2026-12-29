@@ -3,14 +3,14 @@
 //! # 置き場所
 //!
 //! 割り当ては **プロジェクトの一部** ([`crate::Project::mappings`])。編集で足し引きし、Undo で戻り、ファイルに残る。
-//! 指す先が、どれもこのプロジェクトの ID (トラック、デバイス、シーン) だから: アプリの設定に置くと、別の曲を開いたとたんに
+//! 指す先が、どれもこのプロジェクトの ID (トラック、デバイス、シーン、マクロ) だから: アプリの設定に置くと、別の曲を開いたとたんに
 //! 意味を失う。Ableton Live も、割り当てをセットに保存する。指す先が消えれば割り当ても一緒に消え、Undo で一緒に戻る。
 //!
 //! # 出どころ ([`MapSource`]) と先 ([`MapTarget`])
 //!
 //! | 先 | CC | ノート |
 //! | --- | --- | --- |
-//! | 値 (パラメータ、音量、パン、センド、マスター) | 0 から 127 を、範囲 ([`MapRange`]) に広げる | 割り当てられない |
+//! | 値 (パラメータ、音量、パン、センド、マスター、ラックのマクロ) | 0 から 127 を、範囲 ([`MapRange`]) に広げる | 割り当てられない |
 //! | 操作 (起動、停止、再生、アーム、ミュート、ソロ) | 64 以上になったとき | 押したとき |
 //!
 //! 出どころは、同じものをいくつの先に割り当ててもよい (1 つのつまみで 2 つを動かせる)。同じ組をもう 1 度は、断る。
@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::command::{Command, CommandError};
 use crate::history::Change;
 use crate::ids::{
-    DeviceId, DeviceRef, Host, InvalidSelector, MappingId, SceneId, SceneRef, TrackId, TrackRef,
+    DeviceId, DeviceRef, Host, InvalidSelector, MacroId, MacroRef, MappingId, SceneId, SceneRef,
+    TrackId, TrackRef,
 };
 use crate::midi::MidiMessage;
 use crate::mixer::MixParam;
@@ -87,15 +88,15 @@ impl PartialEq for MapRange {
     }
 }
 
-/// 割り当ての先。`T` / `D` / `S` は、トラック・デバイス・シーンの指し方: プロジェクトの中では ID、コマンドでは番号か ID。
+/// 割り当ての先。`T` / `D` / `S` / `M` は、トラック・デバイス・シーン・マクロの指し方: プロジェクトの中では ID、コマンドでは番号か ID。
 ///
 /// `/` で区切って書く (CLI): `device_param/1/3/cutoff_hz`、`device_param/master/1/lim_ceiling_db`、`track_mix/1/pan`、`send_level/1/7`、`master_volume`、
 /// `clip_launch/1/2` (トラック / シーン)、`scene_launch/2`、`track_stop/1`、`play_stop`、`transport_start`、`transport_stop`、
-/// `track_arm/1`、`track_mute/1`、`track_solo/1`。
+/// `track_arm/1`、`track_mute/1`、`track_solo/1`、`macro/1/1.2` (ラック 1 のマクロ 2)、`macro/master/id:30`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MapTarget<T, D, S> {
+pub enum MapTarget<T, D, S, M> {
     /// デバイスのパラメータ。マスターのデバイスなら、`track` は `master`。
     DeviceParam {
         track: Host<T>,
@@ -114,6 +115,11 @@ pub enum MapTarget<T, D, S> {
     },
     /// マスターの音量。
     MasterVolume,
+    /// ラックのマクロの位置 (0 から 1)。回すと、`macro-set` と同じく、先のすべてが動く。先のないマクロにも割り当てられる。
+    Macro {
+        track: Host<T>,
+        r#macro: M,
+    },
     /// スロットのクリップの起動。クリップではなくスロットを指すので、クリップを置き換えても続く。空なら、トラックを止める
     /// (画面でスロットを押したのと同じ)。
     ClipLaunch {
@@ -147,9 +153,9 @@ pub enum MapTarget<T, D, S> {
 }
 
 /// プロジェクトの中の割り当ての先 (ID で指す)。
-pub type MappedTo = MapTarget<TrackId, DeviceId, SceneId>;
+pub type MappedTo = MapTarget<TrackId, DeviceId, SceneId, MacroId>;
 /// コマンドの中の割り当ての先 (番号か ID で指す)。
-pub type MapTargetRef = MapTarget<TrackRef, DeviceRef, SceneRef>;
+pub type MapTargetRef = MapTarget<TrackRef, DeviceRef, SceneRef, MacroRef>;
 
 /// 割り当て 1 つ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,11 +301,12 @@ pub fn share_of(value: u8) -> f64 {
     }
 }
 
-/// 値の先の、値の決まり。デバイスのパラメータか、ストリップ (センドとマスターも、ストリップの音量と同じ)。
+/// 値の先の、値の決まり。デバイスのパラメータか、ストリップ (センドとマスターも、ストリップの音量と同じ) か、マクロの位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dial {
     Param(ParamId),
     Mix(MixParam),
+    Macro,
 }
 
 impl Dial {
@@ -311,6 +318,7 @@ impl Dial {
                 let (from, to) = (descriptor.min, descriptor.max);
                 (descriptor.scaling, MapRange { from, to }, false)
             }
+            Self::Macro => (Scaling::Linear, MapRange { from: 0.0, to: 1.0 }, false),
             Self::Param(param) => {
                 let descriptor = param.descriptor();
                 let (from, to, whole) = match descriptor.range {
@@ -387,12 +395,13 @@ impl Dial {
 
 // ---- 先 ----
 
-impl<T, D, S> MapTarget<T, D, S> {
+impl<T, D, S, M> MapTarget<T, D, S, M> {
     fn dial(&self) -> Option<Dial> {
         match self {
             Self::DeviceParam { param, .. } => Some(Dial::Param(*param)),
             Self::TrackMix { param, .. } => Some(Dial::Mix(*param)),
             Self::SendLevel { .. } | Self::MasterVolume => Some(Dial::Mix(MixParam::VolumeDb)),
+            Self::Macro { .. } => Some(Dial::Macro),
             Self::ClipLaunch { .. }
             | Self::SceneLaunch { .. }
             | Self::TrackStop { .. }
@@ -420,6 +429,7 @@ impl<T, D, S> MapTarget<T, D, S> {
             | Self::TrackMix { .. }
             | Self::SendLevel { .. }
             | Self::MasterVolume
+            | Self::Macro { .. }
             | Self::ClipLaunch { .. }
             | Self::SceneLaunch { .. }
             | Self::TrackStop { .. }
@@ -444,12 +454,13 @@ impl<T, D, S> MapTarget<T, D, S> {
     }
 
     /// 指し方を読み替える。
-    fn resolve<T2, D2, S2, E>(
+    fn resolve<T2, D2, S2, M2, E>(
         self,
         track: impl Fn(T) -> Result<T2, E>,
         device: impl FnOnce(D) -> Result<D2, E>,
         scene: impl FnOnce(S) -> Result<S2, E>,
-    ) -> Result<MapTarget<T2, D2, S2>, E> {
+        knob: impl FnOnce(M) -> Result<M2, E>,
+    ) -> Result<MapTarget<T2, D2, S2, M2>, E> {
         Ok(match self {
             Self::DeviceParam {
                 track: on,
@@ -469,6 +480,10 @@ impl<T, D, S> MapTarget<T, D, S> {
                 to: track(to)?,
             },
             Self::MasterVolume => MapTarget::MasterVolume,
+            Self::Macro { track: on, r#macro } => MapTarget::Macro {
+                track: on.resolve(track)?,
+                r#macro: knob(r#macro)?,
+            },
             Self::ClipLaunch {
                 track: on,
                 scene: at,
@@ -492,8 +507,12 @@ impl MappedTo {
     /// 同じものを、コマンドの指し方で。
     #[must_use]
     pub fn by_id(self) -> MapTargetRef {
-        let named: Result<MapTargetRef, std::convert::Infallible> =
-            self.resolve(|id| Ok(id.into()), |id| Ok(id.into()), |id| Ok(id.into()));
+        let named: Result<MapTargetRef, std::convert::Infallible> = self.resolve(
+            |id| Ok(id.into()),
+            |id| Ok(id.into()),
+            |id| Ok(id.into()),
+            |id| Ok(MacroRef::Id { id }),
+        );
         match named {
             Ok(named) => named,
         }
@@ -533,7 +552,7 @@ impl Mapping {
                 }
                 Range::Number { .. } => return None,
             },
-            (_, Dial::Mix(_)) => return None,
+            (_, Dial::Mix(_) | Dial::Macro) => return None,
         };
         Some(dial.share(range, number))
     }
@@ -562,6 +581,13 @@ impl Mapping {
                 Some(ParamValue::Number(track(on)?.send_to(to)?.level_db))
             }
             MapTarget::MasterVolume => Some(ParamValue::Number(project.master.volume_db)),
+            MapTarget::Macro {
+                track: on,
+                r#macro: id,
+            } => {
+                let found = project.find_macro(on.into(), MacroRef::Id { id }).ok()?;
+                Some(ParamValue::Number(found.value))
+            }
             _ => None,
         }
     }
@@ -593,6 +619,11 @@ impl Mapping {
             },
             MapTarget::MasterVolume => Command::MasterSetVolume {
                 volume_db: number()?,
+            },
+            MapTarget::Macro { track, r#macro: id } => Command::MacroSet {
+                track: track.into(),
+                r#macro: MacroRef::Id { id },
+                value: number()?,
             },
             _ => return None,
         })
@@ -646,7 +677,8 @@ impl Mapping {
             MapTarget::DeviceParam { .. }
             | MapTarget::TrackMix { .. }
             | MapTarget::SendLevel { .. }
-            | MapTarget::MasterVolume => return None,
+            | MapTarget::MasterVolume
+            | MapTarget::Macro { .. } => return None,
         })
     }
 
@@ -709,7 +741,13 @@ impl Project {
             let found = self.scenes.get(index);
             Ok(found.ok_or(CommandError::NoSuchScene(scene))?.id)
         };
-        let resolved = target.resolve(track, device, scene)?;
+        let knob = |own: MacroRef| {
+            let MapTarget::Macro { track, .. } = target else {
+                return Err(invalid("this target has no macro"));
+            };
+            Ok(self.find_macro(track, own)?.id)
+        };
+        let resolved = target.resolve(track, device, scene, knob)?;
         if let MapTarget::SendLevel { track: from, to } = resolved {
             let sends = self.track(from.into())?.send_to(to);
             sends.ok_or(RoutingError::NoSuchSend { from, to })?;
@@ -778,7 +816,8 @@ const PARAM_FORMS: &str =
 
 const TARGET_FORMS: &str = "a target like device_param/<track|master>/<device>/<param>, track_mix/<track>/<volume_db|pan>, \
      send_level/<track>/<to>, master_volume, clip_launch/<track>/<scene>, scene_launch/<scene>, track_stop/<track>, \
-     play_stop, transport_start, transport_stop, track_arm/<track>, track_mute/<track> or track_solo/<track>";
+     play_stop, transport_start, transport_stop, track_arm/<track>, track_mute/<track>, track_solo/<track> \
+     or macro/<track|master>/<rack>.<macro>";
 
 impl fmt::Display for MapTargetRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -791,6 +830,7 @@ impl fmt::Display for MapTargetRef {
             Self::TrackMix { track, param } => write!(f, "track_mix/{track}/{param}"),
             Self::SendLevel { track, to } => write!(f, "send_level/{track}/{to}"),
             Self::MasterVolume => f.write_str("master_volume"),
+            Self::Macro { track, r#macro } => write!(f, "macro/{track}/{macro}"),
             Self::ClipLaunch { track, scene } => write!(f, "clip_launch/{track}/{scene}"),
             Self::SceneLaunch { scene } => write!(f, "scene_launch/{scene}"),
             Self::TrackStop { track } => write!(f, "track_stop/{track}"),
@@ -831,6 +871,10 @@ impl FromStr for MapTargetRef {
                 to: to.parse()?,
             },
             ["master_volume"] => Self::MasterVolume,
+            ["macro", track, own] => Self::Macro {
+                track: track.parse()?,
+                r#macro: own.parse()?,
+            },
             ["clip_launch", track, scene] => Self::ClipLaunch {
                 track: track.parse()?,
                 scene: scene.parse()?,

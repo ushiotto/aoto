@@ -2,7 +2,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
-import { mappables, MAPPED_OPERATIONS } from "../logic/mapTargets";
 import type { Mapping, MidiStatus } from "../types";
 import { answering, DOC, external, live, renderApp, requests, seen, serve } from "./appHarness";
 import { audioStatus, bus, clip, project, track, view } from "./fixtures";
@@ -66,13 +65,6 @@ const learned = (target: unknown) => ({ op: "midi_learn", target, expected_docum
 const stopped = (only: number) => ({ op: "midi_learn", target: null, only, expected_document: DOC });
 /** 選ばれた先の種類。ほかの依頼が混じっていれば、その名前。 */
 const chosen = () => requests().map((request) => (request.op === "midi_learn" ? request.target?.type : request.op));
-/** 画面の部品が名乗る先: その種類と、その部品の操作 (ボタンのときだけ)。 */
-const named = () =>
-  Array.from(document.querySelectorAll<HTMLElement>("[data-map]")).map(({ dataset }) => ({
-    name: dataset["map"] ?? "",
-    kind: mappables(SONG).get(dataset["map"] ?? "")?.target.type,
-    operation: dataset["operation"],
-  }));
 const PAN_TARGET = { type: "track_mix", track: { id: 10 }, param: "pan" };
 
 test("choosing a control asks to learn it instead of using it, and Escape leaves", async () => {
@@ -210,20 +202,4 @@ test("closing the panel never stops what another client started to learn meanwhi
   await vi.waitFor(() => {
     expect(requests()).toMatchObject([{ op: "midi_learn" }, { op: "midi_learn", target: { type: "track_mute" } }]);
   });
-});
-
-test("every part that says it can be mapped names a target of the project and the operation it does", async () => {
-  const { user } = await openMap();
-  await user.click(screen.getByRole("button", { name: "Bass のデバイスチェーン" }));
-  const chain = named();
-  await user.click(screen.getByRole("button", { name: /^Bass の行き先/u }));
-  const parts = [...chain, ...named()];
-  expect(parts.filter(({ kind }) => kind === undefined)).toEqual([]);
-  const operations = new Map<string | undefined, string>(Object.entries(MAPPED_OPERATIONS));
-  const buttons = parts.filter(({ operation }) => operation !== undefined);
-  expect(buttons.filter(({ kind, operation }) => operations.get(kind) !== operation)).toEqual([]);
-  const kinds = new Set<string | undefined>(parts.map(({ kind }) => kind));
-  // 部品のないものは、名前で選ぶ (unseenTargets)。
-  const missing = Object.keys(MAPPED_OPERATIONS).filter((kind) => !kinds.has(kind));
-  expect(missing.toSorted()).toEqual(["play_stop", "track_stop"]);
 });

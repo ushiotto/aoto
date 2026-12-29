@@ -4,6 +4,7 @@ import type {
   EnvelopePoint,
   EnvelopeTarget,
   Host,
+  MacroRef,
   MapSource,
   MapTarget,
   Ref,
@@ -12,9 +13,13 @@ import type {
 } from "../types";
 
 /** 割り当ての先。番号でも ID でも指せる (CLI から来たもの)。 */
-export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>;
+export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef>;
 
 const refText = (ref: Host<Ref<number>>): string => (typeof ref === "object" ? `id:${ref.id}` : String(ref));
+
+/** `1.2` か `id:30`。 */
+const macroText = (macro: MacroRef): string =>
+  "id" in macro ? refText(macro) : `${refText(macro.rack)}.${refText(macro.macro)}`;
 
 /** `device_param/id:7/id:12/cutoff_hz` のような、割り当ての先の書き方。 */
 export function targetText(target: AnyTarget): string {
@@ -25,6 +30,8 @@ export function targetText(target: AnyTarget): string {
       return [target.type, refText(target.track), target.param].join("/");
     case "send_level":
       return [target.type, refText(target.track), refText(target.to)].join("/");
+    case "macro":
+      return [target.type, refText(target.track), macroText(target.macro)].join("/");
     case "clip_launch":
       return [target.type, refText(target.track), refText(target.scene)].join("/");
     case "scene_launch":

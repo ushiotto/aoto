@@ -2,7 +2,7 @@
 
 pub use std::sync::{Arc, Mutex};
 
-pub use aoto_app::surface::{Input, Operator, Sight, Surface};
+pub use aoto_app::surface::{Input, Operator, Ran, Sight, Surface};
 pub use aoto_app::{
     Acknowledged, App, AudioAsk, Document, Sound, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS,
 };
@@ -482,26 +482,39 @@ pub struct Midi {
 impl Midi {
     /// `value` が届いた。`apply` なら、待っているものと一緒に当てる。
     pub fn send(&mut self, rig: &mut Rig, value: u8, apply: bool) {
-        let ns = (rig.now() - EPOCH) * 1_000_000;
-        self.surface.follow(&Sight::of(rig.app.document()));
-        let message = MidiMessage::Control {
-            channel: 0,
-            controller: 20,
-            value,
-        };
-        self.surface.receive(&Input::INJECTED, None, ns, message);
+        self.turn(rig, 20, value);
         if apply {
             self.apply(rig);
         }
     }
 
-    /// 待っているものを、いま当てる。
+    /// つまみ `controller` に、`value` が届いた。
+    pub fn turn(&mut self, rig: &mut Rig, controller: u8, value: u8) {
+        let ns = (rig.now() - EPOCH) * 1_000_000;
+        self.surface.follow(&Sight::of(rig.app.document()));
+        let message = MidiMessage::Control {
+            channel: 0,
+            controller,
+            value,
+        };
+        self.surface.receive(&Input::INJECTED, None, ns, message);
+    }
+
+    /// 待っているものを、いま当てる。1 つも断られない。
     pub fn apply(&mut self, rig: &mut Rig) {
+        let ran = self.run(rig);
+        assert!(ran.failed.is_empty(), "{:?}", ran.failed);
+    }
+
+    /// 待っているものを、いま当てる。
+    pub fn run(&mut self, rig: &mut Rig) -> Ran {
         let ns = (rig.now() - EPOCH) * 1_000_000;
         self.surface.follow(&Sight::of(rig.app.document()));
         let portion = self.surface.take(&mut rig.app, usize::MAX, ns);
         let ran = self.operator.run(portion);
-        assert!(ran.failed.is_empty(), "{:?}", ran.failed);
+        // アプリ本体では、依頼が通るたびに写す: 自分が変えた先は、つかんだまま。
+        self.surface.follow(&Sight::of(rig.app.document()));
         self.surface.settle(&self.operator);
+        ran
     }
 }

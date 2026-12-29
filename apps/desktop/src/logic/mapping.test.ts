@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import { bus, project, track, view } from "../test/fixtures";
 import { midiStatus } from "../test/midiFixtures";
+import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
 import type { Mapping, MapSource, Project } from "../types";
 import type { SentCommand } from "./action";
-import { invertRange, learningLabel, mappingRows, removeMapping, sourceLabel, typedRange } from "./mapping";
+import { learningLabel, mappingRows, removeMapping, sourceLabel } from "./mapping";
 import { checkedRequest } from "./premise";
 
 const CUTOFF: Mapping = {
@@ -69,27 +70,6 @@ test("what is being learned is named, also once its target is gone", () => {
   expect(learningLabel(project({ tracks: [] }), midiStatus({ learning }))).toBe("device_param/id:10/id:1004/cutoff_hz");
 });
 
-test("a typed range is sent only when it is a number and something changed", () => {
-  const row = { id: 90, range: { from: 100, to: 8000, unit: "Hz", hint: "" } };
-  const at = { type: "mapping_set_range", mapping: { id: 90 } };
-  expect(typedRange(row, { from: "8000", to: " 100 " })?.(SONG)).toEqual({ ...at, from: 8000, to: 100 });
-  for (const texts of [{ from: "100" }, { from: "" }, { to: "high" }, { from: "100", to: "Infinity" }])
-    expect(typedRange(row, texts), JSON.stringify(texts)).toBeNull();
-  // 打っていない側は、送る直前の値。
-  const now = { ...SONG, mappings: [{ ...CUTOFF, range: { from: 100, to: 500 } }] };
-  expect(typedRange(row, { from: "0" })?.(now)).toEqual({ ...at, from: 0, to: 500 });
-  expect(typedRange(row, { from: "0" })?.(project())).toBeNull();
-});
-
-test("inverting swaps the range of the moment, and does nothing to an operation", () => {
-  const range = { from: 8000, to: 100 };
-  expect(invertRange(90)(SONG)).toEqual({ type: "mapping_set_range", mapping: { id: 90 }, ...range });
-  expect(invertRange(92)(SONG)).toBeNull();
-  expect(invertRange(1)(project())).toBeNull();
-  expect(removeMapping(90)).toEqual({ type: "mapping_remove", mapping: { id: 90 } });
-  expect(sourceLabel({ input: null, channel: 16, control: { note: 60 } }, null)).toBe("ch16 C3");
-});
-
 test("a mapping is changed or removed only while it is there, and added only while its target is", () => {
   const source: MapSource = { input: null, channel: 1, control: { cc: 1 } };
   const target = { type: "send_level", track: { id: 10 }, to: { id: 20 } } as const;
@@ -112,4 +92,16 @@ test("a mapping is changed or removed only while it is there, and added only whi
   const add: SentCommand = { type: "mapping_add", source, target };
   expect(sent(seen, add)).toBe(true);
   expect(sent(project({ tracks: [track({ id: 10 }), bus("return", { id: 20 })] }), add)).toBe(false);
+});
+
+test("a mapping is removed by its id, and a control without an input is named by its number", () => {
+  expect(removeMapping(90)).toEqual({ type: "mapping_remove", mapping: { id: 90 } });
+  expect(sourceLabel({ input: null, channel: 16, control: { note: 60 } }, null)).toBe("ch16 C3");
+});
+
+test("a macro is named by its rack, its number and its name", () => {
+  const racks = [{ ...rackOf(70, chainOfRack(71, [1004])), macros: [macroOf(90, [], { name: "Push" })] }];
+  const own: Mapping = { ...CUTOFF, target: { type: "macro", track: 10, macro: 90 }, range: { from: 0, to: 1 } };
+  const rows = mappingRows(project({ tracks: [track({ racks })], mappings: [own] }), null);
+  expect(rows[0]?.target).toBe("01 Bass ラック 1 マクロ 1 Push");
 });

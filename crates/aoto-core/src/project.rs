@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::assets::{asset_uses, check_asset_count, check_unused, dangling, Asset, AssetSource};
@@ -1132,7 +1132,7 @@ impl Project {
         let gone = self.with_members(target.id);
         let mut changes = self.unmapped(|mapped| match mapped {
             MapTarget::SendLevel { track, to } => gone.contains(track) || *to == target.id,
-            MapTarget::DeviceParam { track, .. } => {
+            MapTarget::DeviceParam { track, .. } | MapTarget::Macro { track, .. } => {
                 track.track().is_some_and(|track| gone.contains(&track))
             }
             MapTarget::TrackMix { track, .. }
@@ -1573,11 +1573,13 @@ impl Project {
         let mut after = chain.racks.to_vec();
         after.get_mut(index).map_or(Ok(()), edit)?;
         check_racks(chain.devices, &after)?;
-        Ok(vec![Change::Racks {
+        let mut changes = self.unmapped_with(&chain, &[], &after);
+        changes.push(Change::Racks {
             track_id: chain.id,
             before: chain.racks.to_vec(),
             after,
-        }])
+        });
+        Ok(changes)
     }
 
     /// ラックのチェーン 1 本の、名前・音量・ミュートを `edit` で書き換える変更。
@@ -1595,12 +1597,31 @@ impl Project {
         })
     }
 
+    /// `chain` からデバイス `gone` が抜け、ラックの表が `after` になるときに、先がいなくなる MIDI の割り当てを消す変更。
+    fn unmapped_with(&self, chain: &Chain<'_>, gone: &[DeviceId], after: &[Rack]) -> Vec<Change> {
+        let knobs = |racks: &[Rack]| -> HashSet<MacroId> {
+            let all = racks.iter().flat_map(|rack| &rack.macros);
+            all.map(|own| own.id).collect()
+        };
+        let (before, left) = (knobs(chain.racks), knobs(after));
+        self.unmapped(|mapped| match mapped {
+            MapTarget::DeviceParam { device, .. } => gone.contains(device),
+            MapTarget::Macro { r#macro, .. } => before.contains(r#macro) && !left.contains(r#macro),
+            _ => false,
+        })
+    }
+
+    /// `chain` のラックの表を `after` にする変更。いなくなるマクロを指していた MIDI の割り当ても、同じ段で外す。
+    fn rerack(&self, chain: &Chain<'_>, after: Vec<Rack>) -> Vec<Change> {
+        let mut changes = self.unmapped_with(chain, &[], &after);
+        changes.extend(chain.rerack(after));
+        changes
+    }
+
     /// `chain` から、デバイス `gone` (チェーンの順) を抜き、ラックの表を `after` にする変更。抜けるデバイスを指していた MIDI の割り当て・
     /// エンベロープ・LFO の先も、同じ段で外す。
     fn emptied(&self, chain: &Chain<'_>, gone: &[DeviceId], after: Vec<Rack>) -> Vec<Change> {
-        let mut changes = self.unmapped(
-            |mapped| matches!(mapped, MapTarget::DeviceParam { device, .. } if gone.contains(device)),
-        );
+        let mut changes = self.unmapped_with(chain, gone, &after);
         if let Host::Track(track_id) = chain.id {
             changes.extend(self.unautomated(
                 track_id,
@@ -1985,7 +2006,8 @@ impl Project {
                     device: *position,
                     value: Device::new(id, *kind),
                 };
-                Ok([added].into_iter().chain(chain.rerack(after)).collect())
+                let changes = self.rerack(&chain, after);
+                Ok([added].into_iter().chain(changes).collect())
             }
             Command::DeviceRemove { track, device } => {
                 let (chain, _, value) = self.effect_position(*track, *device)?;
@@ -2030,7 +2052,11 @@ impl Project {
                     from: index + 1,
                     to: *position,
                 }];
-                changes.extend(racks.and_then(|after| chain.rerack(after)));
+                changes.extend(
+                    racks
+                        .into_iter()
+                        .flat_map(|after| self.rerack(&chain, after)),
+                );
                 Ok(changes)
             }
             Command::DeviceSetBypass {
@@ -2740,13 +2766,13 @@ impl Project {
                 let (chain, first, _) = self.device_position(*track, *first)?;
                 let (_, last, _) = self.device_position(*track, *last)?;
                 let after = racks::grouped(chain.devices, chain.racks, (first, last), ids)?;
-                Ok(chain.rerack(after).into_iter().collect())
+                Ok(self.rerack(&chain, after))
             }
             Command::RackUngroup { track, rack } => {
                 let (chain, index) = self.rack_position(*track, *rack)?;
                 let mut after = chain.racks.to_vec();
                 racks::check_loose(&after.remove(index))?;
-                Ok(chain.rerack(after).into_iter().collect())
+                Ok(self.rerack(&chain, after))
             }
             Command::RackRemove { track, rack } => {
                 let (chain, index) = self.rack_position(*track, *rack)?;
