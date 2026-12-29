@@ -335,8 +335,10 @@ fn a_sampler_plays_on_through_a_move_and_plays_a_copy_alike() {
     assert_same("copied", &copied, &still);
 }
 
-/// シーンの並びを変える編集。順で選ぶフォローアクションがなければ、どれも、鳴っている音に関わらない。
-fn rearranging() -> impl Strategy<Value = Command> {
+/// シーンの並びを変える編集。順で選ぶフォローアクションがなければ、どれも、鳴っている音に関わらない。`copies` なら、複製も。
+///
+/// 複製は、くじを引く曲では、次の起動のくじを変える: クリップが増えると起動の世代が進み、くじは世代から引く (`clip-duplicate` と同じ)。
+fn rearranging(copies: bool) -> impl Strategy<Value = Command> {
     let row = || 1_usize..5;
     let name = || "x".to_owned();
     prop_oneof![
@@ -346,13 +348,15 @@ fn rearranging() -> impl Strategy<Value = Command> {
         }),
         1 => row().prop_map(move |position| Command::SceneInsert { position, name: name() }),
         1 => row().prop_map(move |scene| Command::SceneRename { scene: scene.into(), name: name() }),
-        1 => row().prop_map(|scene| Command::SceneDuplicate { scene: scene.into() }),
+        u32::from(copies) * 2 => row().prop_map(|scene| Command::SceneDuplicate {
+            scene: scene.into(),
+        }),
         2 => Just(Command::Undo),
     ]
 }
 
-/// 名指しと「もう一度」で移り続け、別のシーンも待っている曲。
-fn restless() -> Vec<Command> {
+/// 名指しで移り続ける曲。`dice` なら、くじで「もう一度」にもなる。
+fn restless(dice: bool) -> Vec<Command> {
     let deed = |scene: usize| FollowDeed::Clip { clip: at(scene) };
     let mut commands = vec![Command::LaunchSetQuantize {
         quantize: LaunchQuantize::Quarter,
@@ -364,9 +368,9 @@ fn restless() -> Vec<Command> {
             count: 1,
             unit: FollowUnit::Beats,
             a: deed(other),
-            chance_a: 60,
+            chance_a: if dice { 60 } else { 100 },
             b: FollowDeed::Again,
-            chance_b: 40,
+            chance_b: if dice { 40 } else { 0 },
         });
     }
     // 曲も鳴らす: もう 1 本のトラックに置く。
@@ -374,7 +378,7 @@ fn restless() -> Vec<Command> {
     commands.push(Command::ArrangeAdd {
         track: 3.into(),
         scene: at(1),
-        start: 0.0,
+        start: aoto_core::SongPosition::Beats(0.0),
         length: Some(8.0),
     });
     commands
@@ -383,41 +387,50 @@ fn restless() -> Vec<Command> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    /// シーンをいつ、何度動かしても、鳴っているもの・待っているもの・これから移る先の音が、1 ビットも変わらない。
+    /// シーンをいつ、何度動かしても、鳴っているもの・待っているもの・これから移る先の音が、1 ビットも変わらない。くじの当たりも。
     #[test]
     fn rearranging_scenes_changes_no_sound(
-        edits in prop::collection::vec((rearranging(), 1_usize..30_000), 1..10),
+        edits in prop::collection::vec((rearranging(false), 1_usize..30_000), 1..10),
     ) {
-        let first = [restless(), vec![Command::SceneLaunch { scene: 1.into() }]].concat();
-        let listen = |edited: bool| {
-            let mut studio = studio();
-            studio.run(&first);
-            let id = studio.session.project().scenes[1].id;
-            let mut engine = Engine::new(SR);
-            let mut heard = Vec::new();
-            // 編集が、上の支度まで取り消さないように。
-            let floor = studio.session.undo_depth();
-            for (number, (edit, frames)) in edits.iter().enumerate() {
-                if edited && (*edit != Command::Undo || studio.session.undo_depth() > floor) {
-                    let _ = studio.session.dispatch(edit);
-                }
-                // 途中で、もう 1 つの行も起動する。どこへ動いていても、同じ行を。
-                if number == 3 {
-                    studio.run(&[Command::SceneLaunch { scene: id.into() }]);
-                }
-                let mut out = vec![0.0_f32; frames * STEREO];
-                engine.render(&studio.plan(), &mut out);
-                heard.extend(out);
-            }
-            let mut out = vec![0.0_f32; 3 * BEAT * STEREO];
-            engine.render(&studio.plan(), &mut out);
-            heard.extend(out);
-            heard
-        };
-        let still = listen(false);
+        let still = listen(&edits, true, false);
         prop_assert!(is_heard(&still));
-        assert_same("scenes", &listen(true), &still);
+        assert_same("scenes", &listen(&edits, true, true), &still);
     }
+
+    /// くじを引かなければ、複製しても同じ。
+    #[test]
+    fn duplicating_scenes_changes_no_sound(
+        edits in prop::collection::vec((rearranging(true), 1_usize..30_000), 1..10),
+    ) {
+        assert_same("scenes", &listen(&edits, false, true), &listen(&edits, false, false));
+    }
+}
+
+/// 1 行めを起動し、`edits` のフレーム数ずつ鳴らす。`edited` なら、その前に編集する。4 つめで、2 行めだったシーンも起動する。
+fn listen(edits: &[(Command, usize)], dice: bool, edited: bool) -> Vec<f32> {
+    let mut studio = studio();
+    studio.run(&restless(dice));
+    studio.run(&[Command::SceneLaunch { scene: 1.into() }]);
+    let second = studio.session.project().scenes[1].id;
+    let mut engine = Engine::new(SR);
+    let mut heard = Vec::new();
+    // 編集の Undo が、上の支度まで取り消さないように。
+    let floor = studio.session.undo_depth();
+    let last = [(Command::Undo, 3 * BEAT)];
+    for (number, (edit, frames)) in edits.iter().chain(&last).enumerate() {
+        if edited && (*edit != Command::Undo || studio.session.undo_depth() > floor) {
+            // 並びの外の番号は、断られてよい。
+            let _ = studio.session.dispatch(edit);
+        }
+        if number == 3 {
+            let scene = second.into();
+            studio.run(&[Command::SceneLaunch { scene }]);
+        }
+        let mut out = vec![0.0_f32; frames * STEREO];
+        engine.render(&studio.plan(), &mut out);
+        heard.extend(out);
+    }
+    heard
 }
 
 /// 鳴っている行を消すと、その行のクリップを 1 つずつ消したのと同じ音で終わり、Undo では鳴り出さない。
