@@ -1,4 +1,4 @@
-// クリップかシーンをドラッグで運んでいる途中と、シーンを消す前の問いを撮る状態 (visual/shots.ts の一覧に入る)。
+// クリップかシーンかトラックをドラッグで運んでいる途中と、シーンを消す前の問いを撮る状態 (visual/shots.ts の一覧に入る)。
 import type { Shot } from "./shots";
 
 export const CARRY_SHOTS: Shot[] = [
@@ -19,6 +19,12 @@ export const CARRY_SHOTS: Shot[] = [
     shows: "シーン Drop を、上へ運んでいる。元の行は薄く、入る場所に線が出る",
     script: "demo",
     carries: { from: "シーン 3 Drop の名前を変える・動かす", to: "シーン 1 Intro の名前を変える・動かす" },
+  },
+  {
+    name: "track-carried",
+    shows: "Lead の列を、左へ運んでいる。元の列は薄く、入る場所に線が出る",
+    script: "demo",
+    carries: { from: "Lead の名前を変える", to: "Kick の名前を変える" },
   },
   {
     name: "scene-asking",

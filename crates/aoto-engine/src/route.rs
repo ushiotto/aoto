@@ -4,7 +4,7 @@
 //!
 //! 制御側 ([`compile`]) が、出力とセンドの道 ([`EdgePlan`]) から「音の来るものが先」の並びを作り、計画のトラックをその順に置く。
 //! 道の先は、いつも並びの後ろにある。音声スレッドは、並びを頭から 1 度なぞるだけ: 再帰も、探すこともしない。
-//! リターンもグループもなければ、並びはプロジェクトの順のまま。
+//! リターンもグループもなければ、並びは ID の順 (並べ替えたことがなければ、プロジェクトの順) のまま。
 //!
 //! # 遅れをそろえる
 //!
@@ -274,8 +274,14 @@ pub(crate) fn compile(
     let mut leaves = vec![0u32; tracks.len()];
     let mut delays = vec![Vec::new(); tracks.len()];
     let mut done = vec![false; tracks.len()];
-    // 待つもののないトラックのうち、プロジェクトの順でいちばん前のもの。
-    while let Some(next) = (0..tracks.len())
+    // 待つもののないトラックのうち、ID のいちばん小さいもの。場所で選ばない: ここの順に足し合わせるので、トラックを並べ替える
+    // だけで、小数の足し算の順が変わり、音の最後のビットが変わってしまう。ID は作った順に大きくなり、トラックは末尾に足されるので、
+    // 並べ替えたことのないプロジェクトでは、場所の順と同じ (`aoto-core/tests/track_order.rs`)。
+    let mut by_id: Vec<usize> = (0..tracks.len()).collect();
+    by_id.sort_by_key(|index| tracks.get(*index).map(|track| track.id));
+    while let Some(next) = by_id
+        .iter()
+        .copied()
         .find(|index| waiting.get(*index) == Some(&0) && done.get(*index) == Some(&false))
     {
         if let Some(done) = done.get_mut(next) {

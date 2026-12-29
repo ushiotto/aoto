@@ -635,6 +635,28 @@ impl DeviceSettings {
         }
     }
 
+    /// [`Self::key`] の置き場所。鍵のないデバイスなら `None`。鍵を書き換えるところは、どれもここを通す: 鍵のあるデバイスが増えても、
+    /// 複製・削除・取り消しのどれかだけが取り残されることはない。
+    pub(crate) const fn key_mut(&mut self) -> Option<&mut Option<TrackId>> {
+        match self {
+            Self::Compressor { key, .. } => Some(key),
+            Self::Instrument { .. }
+            | Self::Drive { .. }
+            | Self::Crush { .. }
+            | Self::Filter { .. }
+            | Self::Gain { .. }
+            | Self::Eq(_)
+            | Self::Delay(_)
+            | Self::Reverb(_)
+            | Self::Chorus(_)
+            | Self::Limiter(_)
+            | Self::Scale(_)
+            | Self::Chord(_)
+            | Self::Arpeggiator(_)
+            | Self::Saturator { .. } => None,
+        }
+    }
+
     /// `param` の値。このデバイスにないパラメータなら `None`。
     #[must_use]
     pub fn get(&self, param: ParamId) -> Option<ParamValue> {

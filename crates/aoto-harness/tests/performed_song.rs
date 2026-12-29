@@ -4,8 +4,8 @@
 
 use aoto_app::performance::Performance;
 use aoto_core::{
-    Command, CommandError, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session,
-    SongPosition, MIN_PLACEMENT, TICKS_PER_BEAT,
+    Beats, Command, CommandError, FollowDeed, FollowUnit, Generation, LaunchQuantize, Performed,
+    Session, SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::record::AskedAt;
@@ -16,6 +16,8 @@ const SR: u32 = 48_000;
 const BEAT: usize = 24_000;
 const TRACKS: usize = 2;
 const SCENES: usize = 3;
+/// クリップを消してから、音がすっかり消えるまで (リリースの 5 ms)。
+const TAIL: usize = 240;
 
 fn launch(track: usize, scene: usize) -> Command {
     Command::ClipLaunch {
@@ -73,9 +75,33 @@ fn band() -> Session {
     session.without_history()
 }
 
-/// `steps` をそれぞれのフレームでしながら鳴らした音と、並べたあとの文書。音は、短すぎて曲に置けないもの (`MIN_PLACEMENT`) が鳴り始めるまで:
-/// その余韻は、曲にはない。
-fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
+/// 1/16 拍 (配置の長さの下限) に届かずに終わったクリップの、鳴り始めと終わりのフレーム。曲には置けない (`aoto-core/src/performed.rs`)。
+fn too_short(performed: &[Performed]) -> Vec<(usize, usize)> {
+    let all = performed.iter().flat_map(|own| &own.stretches);
+    let played = all.filter(|own| own.clip.is_some());
+    let frame = |at: Beats| {
+        let frames = at.ticks() * BEAT as u64;
+        usize::try_from((frames + TICKS_PER_BEAT / 2) / TICKS_PER_BEAT).expect("a short song")
+    };
+    let frames = played.map(|own| (frame(own.start), frame(own.end)));
+    frames
+        .filter(|(start, end)| end - start < BEAT / 16)
+        .collect()
+}
+
+/// 演奏と曲が、1 ビットも違わないか。違ってよいのは、短すぎて置けなかったクリップと、その余韻のあいだだけ。
+fn differs(sound: &[f32], song: &[f32], short: &[(usize, usize)]) -> Option<(usize, f32, f32)> {
+    let left_out = |at: usize| {
+        let mut all = short.iter();
+        all.any(|(start, end)| (*start..end + TAIL).contains(&at))
+    };
+    let pairs = sound.iter().zip(song).enumerate();
+    let mut pairs = pairs.filter(|(at, (a, b))| a.to_bits() != b.to_bits() && !left_out(at / 2));
+    pairs.next().map(|(at, (a, b))| (at / 2, *a, *b))
+}
+
+/// `steps` をそれぞれのフレームでしながら鳴らした音と、並べたあとの文書と、短すぎて置けなかったもの。
+fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session, Vec<(usize, usize)>) {
     let mut session = band();
     session.dispatch(&Command::TransportStart).expect("start");
     let mut engine = Engine::playing(SR, Play::Song);
@@ -116,13 +142,10 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
         .for_each(|mark| performance.hear(mark));
     assert!(performance.ended().is_some());
     let performed = performance.performed(session.project());
-    let stretches = performed.iter().flat_map(|own| &own.stretches);
-    let short = stretches.filter(|own| own.clip.is_some());
-    let short = short.filter(|own| own.end.checked_sub(own.start) < Some(MIN_PLACEMENT));
-    if let Some(from) = short.map(|own| own.start).min() {
-        let frame = from.ticks() * BEAT as u64 / TICKS_PER_BEAT;
-        sound.truncate(usize::try_from(frame).expect("small") * 2);
-    }
+    let short = too_short(&performed);
+    // 置けなかったものは、短すぎた区間だけで、どれも、そう報告される。
+    let laying = session.project().would_lay(&performed).expect("would lay");
+    assert_eq!(laying.left_out, short.len(), "{performed:?}");
     if !performed.is_empty() {
         // 曲が空のトラックを止めただけなら、変えるものがない。
         match session.perform(&performed, &[]) {
@@ -131,7 +154,7 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
         }
         session.project().validate().expect("valid");
     }
-    (sound, session)
+    (sound, session, short)
 }
 
 /// 曲だけを、頭から鳴らした音。
@@ -188,6 +211,9 @@ fn any_step() -> impl Strategy<Value = Command> {
             .prop_map(|(scene, position)| Command::SceneMove { scene: scene.into(), position }),
         1 => (1..=SCENES).prop_map(|scene| Command::SceneRemove { scene: scene.into() }),
         1 => (1..=SCENES).prop_map(|scene| Command::SceneDuplicate { scene: scene.into() }),
+        // トラックを動かす (#369)。複製は、足したトラックが曲の頭から鳴るので、音は比べられない。
+        1 => (1..=TRACKS, 1..=TRACKS)
+            .prop_map(|(track, position)| Command::TrackMove { track: track.into(), position }),
         1 => Just(Command::Undo),
     ]
 }
@@ -205,7 +231,8 @@ fn a_launched_clip_sounds_the_same_from_the_song() {
         (2 * BEAT + 100, launch(1, 1)),
         (5 * BEAT + 100, Command::TrackStop { track: 2.into() }),
     ];
-    let (sound, session) = perform(&steps, 8 * BEAT);
+    let (sound, session, short) = perform(&steps, 8 * BEAT);
+    assert_eq!(short, []);
     assert!(sound.iter().any(|x| *x != 0.0));
     assert_eq!(first_difference(&sound, &song(&session, 8 * BEAT)), None);
 }
@@ -234,7 +261,8 @@ fn rows_changed_during_the_performance_lay_what_sounded() {
         (7 * BEAT + 100, Command::SceneRemove { scene: 2.into() }),
         (8 * BEAT + 100, Command::SceneRemove { scene: 2.into() }),
     ];
-    let (sound, session) = perform(&steps, 10 * BEAT);
+    let (sound, session, short) = perform(&steps, 10 * BEAT);
+    assert_eq!(short, []);
     assert_eq!(first_difference(&sound, &song(&session, 10 * BEAT)), None);
     let project = session.project();
     let laid = |track: usize| -> Vec<&str> {
@@ -245,6 +273,46 @@ fn rows_changed_during_the_performance_lay_what_sounded() {
     assert_eq!(laid(0), ["2", "1", "2", "2", "2"]);
     assert_eq!(laid(1), ["3"]);
     assert_eq!(project.scenes.len(), 2);
+}
+
+/// 1/16 拍 (1,500 フレーム) に 1 フレームでも足りずに消えたクリップは、置けず、そう報告される。届いていれば、同じ音が残る。
+/// 鳴っているものを消すどの操作でも、境は同じ。次の拍を待つ操作では、短くならない。
+#[test]
+fn only_a_blip_shorter_than_a_placement_is_left_out() {
+    let track = aoto_core::TrackRef::from(1);
+    let cuts = [
+        Command::ClipClear {
+            track,
+            scene: 1.into(),
+        },
+        Command::SceneRemove { scene: 1.into() },
+        Command::TrackStopNow { track },
+    ];
+    let waits = [Command::TrackStop { track }, launch(1, 2)];
+    let play = |after: usize, what: &Command| {
+        let quantize = LaunchQuantize::Quarter;
+        let steps = [
+            (0, Command::LaunchSetQuantize { quantize }),
+            (4 * BEAT + 1, launch(1, 1)),
+            (5 * BEAT + after, what.clone()),
+        ];
+        let (sound, session, short) = perform(&steps, 12 * BEAT);
+        (sound, song(&session, 12 * BEAT), short)
+    };
+    for what in &cuts {
+        for after in [1, 100, 1_499] {
+            let (sound, song, short) = play(after, what);
+            assert_eq!(short, [(5 * BEAT, 5 * BEAT + after)], "{what:?}");
+            assert!(first_difference(&sound, &song).is_some(), "{what:?}");
+            assert_eq!(differs(&sound, &song, &short), None, "{what:?}");
+        }
+    }
+    let long = cuts.iter().flat_map(|what| [(1_500, what), (3_000, what)]);
+    for (after, what) in long.chain(waits.iter().map(|what| (1, what))) {
+        let (sound, song, short) = play(after, what);
+        assert_eq!(short, [], "{what:?}");
+        assert_eq!(first_difference(&sound, &song), None, "{what:?}");
+    }
 }
 
 /// ループしたら、最後の周が残る。前の周の余韻が消えたあとは、最後の周と同じ音。
@@ -266,14 +334,15 @@ fn the_last_turn_of_a_loop_is_what_the_song_keeps() {
         (4 * BEAT + 100, launch(1, 3)),
         (6 * BEAT + 100, Command::TrackStop { track: 2.into() }),
     ];
-    let (sound, session) = perform(&steps, 8 * BEAT);
+    let (sound, session, short) = perform(&steps, 8 * BEAT);
+    assert_eq!(short, []);
     let last = &sound[2 * 5 * BEAT..];
     assert!(last.iter().any(|x| *x != 0.0));
     let song = song(&session, 4 * BEAT);
     assert_eq!(first_difference(last, &song[2 * BEAT..]), None);
 }
 
-/// 境の 1 フレームだけ鳴ったクリップは、短すぎて置けない。余韻は曲に入らず、その手前までは同じ音。
+/// 境の 1 フレームだけ鳴ったクリップは、短すぎて置けない。余韻は曲に入らず、そのほかは同じ音。
 #[test]
 fn a_clip_that_sounded_for_one_frame_is_left_out_with_its_tail() {
     let quarter = LaunchQuantize::Quarter;
@@ -300,9 +369,9 @@ fn a_clip_that_sounded_for_one_frame_is_left_out_with_its_tail() {
             },
         ),
     ];
-    let (sound, session) = perform(&steps, 12 * BEAT);
-    assert_eq!(sound.len(), 4 * BEAT * 2);
-    assert_eq!(first_difference(&sound, &song(&session, 12 * BEAT)), None);
+    let (sound, session, short) = perform(&steps, 12 * BEAT);
+    assert_eq!(short, [(4 * BEAT, 4 * BEAT + 1)]);
+    assert_eq!(differs(&sound, &song(&session, 12 * BEAT), &short), None);
 }
 
 proptest! {
@@ -315,7 +384,7 @@ proptest! {
         let mut steps = steps;
         steps.sort_by_key(|(at, _)| *at);
         steps.insert(0, (0, Command::LaunchSetQuantize { quantize: LaunchQuantize::Quarter }));
-        let (sound, session) = perform(&steps, 12 * BEAT);
-        prop_assert_eq!(first_difference(&sound, &song(&session, 12 * BEAT)), None);
+        let (sound, session, short) = perform(&steps, 12 * BEAT);
+        prop_assert_eq!(differs(&sound, &song(&session, 12 * BEAT), &short), None);
     }
 }

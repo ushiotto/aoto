@@ -1,0 +1,74 @@
+// ファイルを扱う依頼は、押したときに見ていた文書と相手が、送る直前にもそのままのときだけ送る。
+import { expect, test } from "vitest";
+import { samplerDevice } from "../test/samplerFixture";
+import { project, track, view } from "../test/fixtures";
+import type { Project } from "../types";
+import type { Source } from "./sampler";
+import { objection, stated, type Aim } from "./premiseFiles";
+
+const asset = (sha256: string) => ({
+  id: 70,
+  source: { name: "a.wav", content: { bytes: 1, sha256 }, channels: 1, sample_rate: 48_000, frames: 1 },
+});
+/** 音 `sample` (アセット 70 の中身は `content`) を鳴らすサンプラー。 */
+const playing = (sample: number | null, content = "a", device: Partial<Source> = {}): Project => ({
+  ...project({ tracks: [track({ id: 10, devices: [samplerDevice(sample, device)] })] }),
+  // 71 は、70 と同じ中身。
+  assets: [asset(content), { ...asset("a"), id: 71 }],
+});
+
+const JOURNAL = "00000000000000c1.0";
+const LEFT = {
+  journal: JOURNAL,
+  path: null,
+  bytes: 1,
+  modified_ms: 0,
+  current: false,
+} as const;
+const FILES = view({ project: playing(70), recovery: [LEFT] });
+const ON_DOCUMENT: Aim[] = [
+  { op: "new" },
+  { op: "open" },
+  { op: "save" },
+  { op: "quit", discard: false },
+  { op: "recover", journal: JOURNAL },
+  { op: "recovery_discard", journal: JOURNAL },
+  { op: "asset_import" },
+  { op: "asset_locate", asset: { id: 70 } },
+  { op: "asset_verify" },
+  { op: "asset_unused" },
+  { op: "asset_purge" },
+  { op: "asset_restore" },
+  { op: "asset_collect", folder: "/tmp" },
+  { op: "take_discard", take: JOURNAL },
+  { op: "preset_save", name: "Bass", track: 1 },
+  { op: "preset_load", name: "Bass", track: 1 },
+  { op: "preset_rename", seen: "a1", from: "Bass", to: "Low" },
+  { op: "preset_delete", seen: "a1", name: "Bass" },
+  { op: "library_set", folder: null },
+  { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false } },
+];
+
+test.each(ON_DOCUMENT)("$op is about the document that was seen, not about a copy with the same names", (aim) => {
+  expect(objection(aim, FILES, { ...FILES, revision: 9 })).toBeNull();
+  expect(objection(aim, FILES, { ...FILES, document: "00000000000000a1.7" })).toContain("別の文書");
+});
+
+test("a file request also needs its target: the same content under the same number, the work still left", () => {
+  const locate: Aim = { op: "asset_locate", asset: { id: 70 } };
+  expect(objection(locate, FILES, { ...FILES, project: playing(70, "b") })).toContain("別の中身");
+  expect(objection(locate, FILES, { ...FILES, project: { ...playing(70), assets: [] } })).toContain("別の中身");
+  // 番号では、何を見ていたかが分からない。
+  expect(objection({ op: "asset_locate", asset: 1 }, FILES, FILES)).not.toBeNull();
+  const { recovery: _, ...none } = FILES;
+  for (const op of ["recover", "recovery_discard"] as const) {
+    expect(objection({ op, journal: JOURNAL }, FILES, none)).toContain("残っていません");
+    expect(objection({ op, journal: JOURNAL }, none, FILES)).toContain("残っていません");
+  }
+});
+
+test("only a request whose premises hold can be sent as stated", () => {
+  const request = { op: "asset_import", path: "/tmp/a.wav" } as const;
+  expect(stated(request, FILES, FILES)).toBe(request);
+  expect(stated(request, FILES, { ...FILES, document: "00000000000000a1.7" })).toBeNull();
+});

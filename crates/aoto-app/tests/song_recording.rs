@@ -254,6 +254,30 @@ fn a_clip_deleted_while_recording_is_laid_from_its_copy() {
     assert_eq!(stage.song(), [(0.0, 4.0)]);
 }
 
+/// 録っているあいだにトラックを動かし、複製しても (#369)、鳴ったトラックの曲に並ぶ。
+#[test]
+fn a_performance_follows_its_track() {
+    let mut stage = Stage::new();
+    let own = stage.track();
+    stage.ask(&START).expect("started");
+    stage.hear(0.0, Marked::Began);
+    stage.launch(0.0, stage.clip(1));
+    stage.edit(Command::TrackDuplicate { track: own.into() });
+    let view = stage.ask(&Request::Show).expect("shown");
+    let last = view.project.tracks.len();
+    stage.edit(Command::TrackMove {
+        track: own.into(),
+        position: last,
+    });
+    stage.at(4.0);
+    let view = stage.ask(&STOP).expect("stopped");
+    let laid = &view.project.tracks;
+    let songs = laid.iter().map(|it| (it.id == own, it.song.len()));
+    let songs: Vec<_> = songs.filter(|(_, count)| *count > 0).collect();
+    assert_eq!(songs, [(true, 1)]);
+    assert_eq!(laid[last - 1].id, own);
+}
+
 /// やめたら、何も変わらない。始まらないまま終えても、同じ。
 #[test]
 fn cancelling_or_never_beginning_changes_nothing() {

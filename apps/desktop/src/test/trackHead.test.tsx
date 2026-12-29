@@ -2,17 +2,27 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import type { ComponentProps } from "react";
 import { TrackHead } from "../components/TrackHead";
+import { useTrackOrder } from "../hooks/useTrackDrag";
+import { useTrackWork } from "../hooks/useTrackWork";
 import type { Action } from "../logic/action";
-import { bus, track } from "./fixtures";
+import { bus, project, track, view } from "./fixtures";
 import { Keys } from "./keys";
+
+/** 並びは 1 本だけの見出し (並べ替えと複製は、src/test/trackPlaces.test.tsx)。 */
+function Head(props: Omit<ComponentProps<typeof TrackHead>, "work">) {
+  const alone = view({ project: project({ tracks: [track({ id: props.track.id })] }) });
+  const { work } = useTrackWork(alone.project, useTrackOrder(alone, props.run), props.run);
+  return <TrackHead {...props} work={work} />;
+}
 
 /** 2 番めのトラック "Drums" (ID 11) の見出しを描く。 */
 function renderHead() {
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <TrackHead track={track({ id: 11, name: "Drums" })} number={2} inside={[]} run={run} />
+      <Head track={track({ id: 11, name: "Drums" })} number={2} inside={[]} run={run} />
     </Keys>,
   );
   return { run, user: userEvent.setup() };
@@ -126,10 +136,11 @@ test("removing a group says that its members go too, and how many", async () => 
   const run = vi.fn<(action: Action) => void>();
   render(
     <Keys>
-      <TrackHead
+      <Head
         track={bus("group", { id: 14, name: "Band" })}
         number={3}
         inside={[1, 2, 3, 4].map((id) => track({ id, name: `T${id}` }))}
+
         run={run}
       />
     </Keys>,
