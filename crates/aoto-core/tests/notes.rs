@@ -87,6 +87,9 @@ impl Stage {
         let before = project(&self.session);
         self.run(command);
         let after = project(&self.session);
+        if after == before {
+            return; // 何も変えない編集は、段にならない。
+        }
         self.run(&Command::Undo);
         assert_eq!(project(&self.session), before);
         self.run(&Command::Redo);
@@ -329,12 +332,15 @@ proptest! {
             singles.reverse(); // うしろから消す: 履歴の並びまで同じになる。
         }
         let mut other = stage.session.clone();
+        let before = other.project().clone();
         let passed = singles.is_some_and(|singles| other.transact(&singles, None, None).is_ok());
         let command = edit.on(stage.scene, notes);
         if passed {
             stage.there_and_back(&command);
-            other.dispatch(&Command::Undo).expect("undo");
-            other.dispatch(&Command::Redo).expect("redo");
+            if other.project() != &before {
+                other.dispatch(&Command::Undo).expect("undo");
+                other.dispatch(&Command::Redo).expect("redo");
+            }
             prop_assert_eq!(json(&stage.session), json(&other));
         } else {
             stage.refused(&command);
@@ -792,7 +798,8 @@ proptest! {
         prop_assume!(done > 0);
         let after = project(&stage);
         prop_assert_eq!(&after, &project(&apart));
-        prop_assert_eq!(stage.session.undo_depth(), depth + 1);
+        prop_assert_eq!(stage.session.undo_depth(), depth + usize::from(after != before));
+        prop_assume!(after != before);
         // 保存して開いた履歴でも同じ。
         let mut stage = Stage { session: serde_json::from_str(&json(&stage.session)).expect("session"), scene: stage.scene };
         stage.run(&Command::Undo);

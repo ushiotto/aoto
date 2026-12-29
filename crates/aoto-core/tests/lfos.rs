@@ -498,12 +498,12 @@ proptest! {
     ) {
         let mut session = Session::demo();
         let start = session.project().clone();
-        let mut done = 0;
+        let depth = session.undo_depth();
         for command in &commands {
-            done += usize::from(session.dispatch(command).is_ok());
+            let _ = session.dispatch(command);
             prop_assert_eq!(session.project().validate(), Ok(()));
         }
-        for _ in 0..done {
+        while session.undo_depth() > depth {
             session.dispatch(&Command::Undo).unwrap();
         }
         prop_assert_eq!(session.project(), &start);
