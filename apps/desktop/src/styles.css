@@ -4141,6 +4141,7 @@ body.mapping [data-map],
 }
 
 .song-line .lane-plot {
+  isolation: isolate;
   overflow: hidden;
   border: 0;
   background-image: none;
@@ -4150,13 +4151,11 @@ body.mapping [data-map],
   outline-offset: -2px;
 }
 
-.song-line .lane-plot svg {
-  position: relative;
-}
-
+/* 線にも、フォーカスの枠にも、重ならない。 */
 .song-line-back {
   position: absolute;
   inset: 0;
+  z-index: -1;
   pointer-events: none;
 }
 
