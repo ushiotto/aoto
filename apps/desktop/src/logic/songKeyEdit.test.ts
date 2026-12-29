@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import { clip, view } from "../test/fixtures";
+import { view } from "../test/fixtures";
 import { SCALE } from "../test/songGrip";
+import { withLine } from "../test/songLines";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
 import type { Project } from "../types";
@@ -55,9 +56,10 @@ test("it is harmless only when nothing is cut and no line can go; a copy cuts, b
     true,
     false,
   ]);
-  // 別のトラックへ: 中身が届いていなければ、線があるかもしれない。
-  expect(aim(3, "move_down")?.harmless).toBe(false);
-  expect(aim(3, "move_down", { ...SONG, open: clip({ id: 3 }) })?.harmless).toBe(true);
+  // 別のトラックへ: 消える線があるときだけ。
+  expect(aim(3, "move_down")?.harmless).toBe(true);
+  expect(aim(3, "move_down", withLine(SONG, 3))?.harmless).toBe(false);
+  expect(harmlessly({ clip: 3 }, "move_down", SCALE)(withLine(SONG, 3))).toBeNull();
 });
 
 test("a harmless one is made from the song at the moment it is sent, and never cuts", () => {

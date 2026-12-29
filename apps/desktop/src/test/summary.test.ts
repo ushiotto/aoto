@@ -27,12 +27,15 @@ test("the content of a clip is in the project only while that clip is open", () 
 });
 
 test("a clip in the song is a summary too, and can be the open one", () => {
-  const placed = clip({ id: 60 });
+  const target = { type: "track_mix" as const, param: "pan" as const };
+  const placed = clip({ id: 60, envelopes: [{ target, points: [{ beat: 0, value: 0, shape: "linear" }] }] });
   const song = [{ start: 4, end: 12, offset: 1, stem: 50, clip: placed }];
   const whole = { ...project({ tracks: [] }), tracks: [{ ...track({ clips: [] }), clips: [], song }] };
   const shown = summarize(whole, 60);
   expect(shown.open).toEqual(placed);
   const own = shown.tracks[0]?.song?.placements?.[0];
   expect(own).toMatchObject({ start: 4, end: 12, offset: 1, clip: { id: 60, notes: placed.notes.length } });
+  expect(own?.clip.lines).toEqual([target]);
+  expect(own?.clip).not.toHaveProperty("envelopes");
   expect(own).not.toHaveProperty("stem");
 });

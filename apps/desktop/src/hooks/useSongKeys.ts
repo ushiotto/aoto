@@ -1,14 +1,11 @@
 import { useRef, type RefObject } from "react";
-import type { Action } from "../logic/action";
 import { lineBeside, seekTo } from "../logic/songRuler";
-import type { View } from "../types";
+import { chose, everyPlaced } from "../logic/songChoice";
 import { useKeyTarget } from "./useKeyTarget";
 import { usePlaceNow } from "./usePlayhead";
-import type { SongHand } from "./useSongHand";
+import type { SongWork } from "./useSongChoice";
 import { useSongEdit, type SongEdit } from "./useSongEdit";
-import { useSongPick, type Choosing, type SongPick } from "./useSongPick";
-
-export type { Choosing } from "./useSongPick";
+import { useSongPick, type SongPick } from "./useSongPick";
 
 const EDITS = [
   "duplicate",
@@ -25,14 +22,12 @@ const editing = (edit: SongEdit["edit"]) => Object.fromEntries(EDITS.map((name) 
 
 /** 曲の画面が引き受けるキーの操作: 拡大・縮小・全体と、前・次の線への頭出しと、配置を選ぶこと。頭出しは、続けて押せば、答えを待たずに線 1 つずつ進む。曲の終わりで止まる。 */
 export function useSongKeys(
-  view: View,
-  choice: Choosing,
-  hand: SongHand,
+  work: SongWork,
   box: RefObject<HTMLElement | null>,
-  run: (action: Action) => void,
 ): { pick: SongPick; edit: SongEdit; target: ReturnType<typeof useKeyTarget> } {
+  const { view, choice, hand, run } = work;
   const pick = useSongPick(view, choice, hand, box, run);
-  const edit = useSongEdit(view, choice, pick, hand, box, run);
+  const edit = useSongEdit(work, pick, box);
   const { seen, width, end, reveal } = hand;
   const now = usePlaceNow(view);
   /** 頭出しを送って、まだ答えの来ていない、いちばん新しい位置。 */
@@ -64,11 +59,15 @@ export function useSongKeys(
     pick_up: pick.step("up"),
     pick_down: pick.step("down"),
     pressed: edit.pressed,
+    select_all: () => {
+      const all = everyPlaced(view.project);
+      if (all.length > 0) choice.choose(chose(all, choice.selected));
+    },
     // 選んでいるあいだだけ、選んだものを直すキーと、Enter と Escape を引き受ける。
     ...(pick.own !== null && {
       ...editing(edit.edit),
       commit: pick.open,
-      remove: pick.remove,
+      remove: edit.remove,
       split: () => {
         // 鳴っているあいだは、押したときの拍。
         edit.split(now().beats);

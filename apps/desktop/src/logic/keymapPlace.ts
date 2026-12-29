@@ -19,20 +19,44 @@ const sideways = (held: Omit<Chord, "key">): Chord[] => [
 
 export const PLACE_KEYS = [
   {
+    id: "placement_all",
+    label:
+      "曲の配置をすべて選ぶ (見えていないトラックのものも。ポインターなら、⇧ か ⌘ を押しながら押して足す・外す、空いたところから囲む)",
+    chords: [cmd("a")],
+    areas: ["song"],
+    repeat: false,
+    produces: {
+      kind: "ui",
+      reason: "選択は画面だけの状態 (CLI は、配置を clip:<id> の並びか all で直に指す)",
+      build: local("select_all"),
+    },
+  },
+  {
     id: "placement_remove",
-    label: "選んだ配置を、曲から消す (選択は、次の配置へ)",
+    label: "選んだ配置を、曲から消す (1 つなら、選択は次の配置へ。いくつもなら、全部)",
     chords: DELETE,
     areas: ["song"],
     repeat: false,
-    produces: { kind: "pointer", commands: ["arrange_remove"], how: ON_PLACE, build: local("remove") },
+    produces: {
+      kind: "pointer",
+      commands: ["arrange_remove", "placements_remove"],
+      how: ON_PLACE,
+      build: local("remove"),
+    },
   },
   {
     id: "placement_duplicate",
-    label: "選んだ配置を、すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    label:
+      "選んだ配置を (いくつもなら、まとめて) すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
     chords: [cmd("d")],
     areas: ["song"],
     repeat: false,
-    produces: { kind: "pointer", commands: ["arrange_duplicate"], how: ON_PLACE, build: local("duplicate") },
+    produces: {
+      kind: "pointer",
+      commands: ["arrange_duplicate", "placements_copy"],
+      how: ON_PLACE,
+      build: local("duplicate"),
+    },
   },
   {
     id: "placement_split",
@@ -44,13 +68,14 @@ export const PLACE_KEYS = [
   },
   {
     id: "placement_step",
-    label: "選んだ配置を、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    label:
+      "選んだ配置を (いくつもなら、まとめて)、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
     chords: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].map((arrow) => option(arrow)),
     areas: ["song"],
     repeat: true,
     produces: {
       kind: "pointer",
-      commands: ["arrange_move"],
+      commands: ["arrange_move", "placements_move"],
       how: ON_PLACE,
       build: towards({ ArrowLeft: "move_back", ArrowRight: "move_next", ArrowUp: "move_up", ArrowDown: "move_down" }),
     },

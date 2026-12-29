@@ -40,6 +40,8 @@ export interface Pointed extends Point {
   fine: boolean;
   /** 見えているところの、下の端か: 言葉は、行の上に出す。 */
   low: boolean;
+  /** ⌥ を押しているか: 動かさずに、写す。端を掴んでいるときは、見ない。 */
+  copies?: boolean;
 }
 
 /** いま離したら決まること。 */
@@ -116,21 +118,13 @@ export function landingOf(hold: PlaceHold, tracks: readonly Track[], scale: Scal
 }
 
 /** `to` まで引いたときの、始まりと終わり。端を引いても、線 1 つぶんより短くはならない。 */
-function spanTo({ own, at, edge }: PlaceHold, to: Pointed, scale: Scale): Sight {
+export function spanTo({ own, at, edge }: PlaceHold, to: Pointed, scale: Scale): Sight {
   const step = stepOf(scale, to.fine);
   const { start, end } = own;
   const line = lineNear((edge === "end" ? end : start) + beatAt(to.x, scale) - at.beat, step);
   if (edge === null) return { start: line, end: line + end - start };
   if (edge === "start") return { start: Math.max(0, Math.min(line, (Math.ceil(end / step) - 1) * step)), end };
   return { start, end: Math.max(line, (Math.floor(start / step) + 1) * step) };
-}
-
-/** 動かしている配置の行き先に、見せるもの。 */
-export interface Moving extends Landing {
-  words: string | null;
-  /** 行き先の行 (0 始まり) と、それが見えているところの下の端か。 */
-  row: number;
-  low: boolean;
 }
 
 export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>
