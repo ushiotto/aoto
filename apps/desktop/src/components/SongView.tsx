@@ -1,7 +1,6 @@
 import type { LineDesk } from "../hooks/useSongLine";
 import { useSongWindow, type SongDesk } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
-import type { HostId } from "../logic/slots";
 import { SongLinePanel } from "./SongLinePanel";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
@@ -14,11 +13,7 @@ const EMPTY =
   "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
   "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
 
-interface Props extends SongDesk, Pick<LineDesk, "unread"> {
-  /** 右の欄を開いているトラックか、マスター。閉じていれば null。 */
-  host: HostId | null;
-  showChain: (host: HostId | null) => void;
-}
+type Props = SongDesk & Pick<LineDesk, "unread" | "host" | "showChain">;
 
 /**
  * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。いくつも選ぶのは、⇧ か ⌘ を押しながら押すか、空いたところから囲む。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
@@ -68,7 +63,11 @@ export function SongView({ unread, host, showChain, ...props }: Props) {
         </div>
       </main>
       {line.open && (
-        <SongLinePanel {...{ view, line, selected, unread, showLine, bands, run }} hand={hand} close={door.toggle} />
+        <SongLinePanel
+          {...{ view, line, selected, unread, showLine, bands, run, host, showChain }}
+          hand={hand}
+          close={door.toggle}
+        />
       )}
     </>
   );

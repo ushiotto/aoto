@@ -266,6 +266,16 @@ fn refusals_say_why_and_the_knob_still_moves() {
     assert_eq!(rig.refused(), Some(WriteRefusalReason::NoClip));
     rig.run(Command::MasterSetVolume { volume_db: -3.0 });
     assert_eq!(rig.refused(), Some(WriteRefusalReason::Master));
+    // 曲の時間の線があれば、書かなくても、手のものにはなる。
+    rig.run(Command::EnvelopeSet {
+        track: aoto_core::Host::Master,
+        scene: aoto_core::LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("target"),
+        points: vec!["0:0".parse().expect("point")],
+    });
+    rig.run(Command::MasterSetVolume { volume_db: -4.0 });
+    assert_eq!(rig.refused(), Some(WriteRefusalReason::Master));
+    assert_eq!(rig.by_hand(), [aoto_core::Host::Master]);
     let synth = rig.project().tracks[1].devices[0];
     let own = synth.kind().params().iter().copied().find(|param| {
         param.descriptor().automation == aoto_core::Automation::Never

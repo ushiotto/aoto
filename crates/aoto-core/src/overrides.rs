@@ -31,6 +31,7 @@ use crate::envelope::{line_to, Automated, EnvelopeTarget, EnvelopeTargetRef};
 use crate::ids::{ClipId, Host, HostRef, ParamHome, TrackId};
 use crate::launch::ClipOrigin;
 use crate::macros::MacroTarget;
+use crate::mixer::MixParam;
 use crate::parameters::ParamValue;
 use crate::project::{Clip, Project};
 use crate::runtime::LaunchReport;
@@ -120,7 +121,7 @@ pub struct Sounding {
 pub struct Hand {
     /// 並びの何番めのコマンドか (0 始まり)。
     pub command: usize,
-    pub track: TrackId,
+    pub track: Host<TrackId>,
     pub target: Automated,
     pub before: ParamValue,
     /// 動かしたか。まとめて送られた編集で、値が前と同じものは、偽 (途中で動いて、戻ったのかもしれない)。
@@ -145,7 +146,7 @@ impl Hand {
 
     /// `project` での値が、触る前と違うか。
     pub(crate) fn moved_in(&self, project: &Project) -> bool {
-        stored(project, self.track, self.target) != Some(self.before)
+        project.stored(self.track, self.target) != Some(self.before)
     }
 }
 
@@ -163,21 +164,12 @@ pub(crate) fn macro_share(value: ParamValue) -> Result<f32, CommandError> {
     }
 }
 
-fn stored(project: &Project, track: TrackId, target: Automated) -> Option<ParamValue> {
-    let mut tracks = project.tracks.iter();
-    tracks.find(|own| own.id == track)?.stored(target)
-}
-
 /// `command` が書く、エンベロープの先になる値。マクロなら、先の数だけある。`project` は、`command` の前のもの。
 pub(crate) fn hands_of(project: &Project, index: usize, command: &Command) -> Vec<Hand> {
     let Command::MacroSet { track, r#macro, .. } = *command else {
         return hand_of(project, index, command).into_iter().collect();
     };
-    // マスターの値は、エンベロープの先にならない。
-    let Host::Track(number) = track else {
-        return Vec::new();
-    };
-    let (Ok(own), Ok(host)) = (project.find_macro(track, r#macro), project.track(number)) else {
+    let (Ok(own), Ok(host)) = (project.find_macro(track, r#macro), project.chain(track)) else {
         return Vec::new();
     };
     let hand = |through: &MacroTarget| {
@@ -189,7 +181,7 @@ pub(crate) fn hands_of(project: &Project, index: usize, command: &Command) -> Ve
             command: index,
             track: host.id,
             target,
-            before: host.stored(target)?,
+            before: project.stored(host.id, target)?,
             moved: true,
             through: Some(*through),
         })
@@ -200,18 +192,26 @@ pub(crate) fn hands_of(project: &Project, index: usize, command: &Command) -> Ve
 fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
     let (track, target) = match *command {
         Command::DeviceSetParam {
-            track: Host::Track(track),
+            track,
             device: ParamHome::Device(device),
             param,
             ..
         } => (track, EnvelopeTarget::DeviceParam { device, param }),
-        Command::TrackSetMix { track, param, .. } => (track, EnvelopeTarget::TrackMix { param }),
-        Command::SendSet { track, to, .. } => (track, EnvelopeTarget::SendLevel { to }),
+        Command::TrackSetMix { track, param, .. } => {
+            (Host::Track(track), EnvelopeTarget::TrackMix { param })
+        }
+        Command::MasterSetVolume { .. } => {
+            let param = MixParam::VolumeDb;
+            (Host::Master, EnvelopeTarget::TrackMix { param })
+        }
+        Command::SendSet { track, to, .. } => {
+            (Host::Track(track), EnvelopeTarget::SendLevel { to })
+        }
         _ => return None,
     };
-    let target = project.envelope_target(track, target).ok()?;
-    let track = project.track(track).ok()?.id;
-    let before = stored(project, track, target)?;
+    let target = project.line_target(track, target).ok()?;
+    let track = project.chain(track).ok()?.id;
+    let before = project.stored(track, target)?;
     Some(Hand {
         command: index,
         track,
@@ -233,28 +233,35 @@ pub(crate) fn take_over(
     rolling: bool,
 ) {
     for &Hand { track, target, .. } in hands {
-        let Some(own) = project.tracks.iter().find(|own| own.id == track) else {
-            continue;
-        };
         let drives = |clip: &Clip| {
             let envelope = clip.envelope(target);
             envelope.is_some_and(|own| own.sounds_in(clip.length_beats))
         };
-        let playing = sounding.iter().find(|own| own.track == track);
-        let (launch, by_line) = match (playing, song(track)) {
-            (Some(playing), _) => {
-                let mut clips = own.clips.iter().flatten();
-                let clip = clips.find(|clip| clip.id == playing.clip);
-                (playing.launch, rolling && clip.is_some_and(drives))
+        let along = || line_to(project.lines_of(track).unwrap_or_default(), target).is_some();
+        let (launch, by_line) = match track {
+            // 曲から離れないので、世代は、いつもはじめのもの ([`settle`])。
+            Host::Master => (0, along()),
+            Host::Track(id) => {
+                let Some(own) = project.tracks.iter().find(|own| own.id == id) else {
+                    continue;
+                };
+                let playing = sounding.iter().find(|own| own.track == id);
+                match (playing, song(id)) {
+                    (Some(playing), _) => {
+                        let mut clips = own.clips.iter().flatten();
+                        let clip = clips.find(|clip| clip.id == playing.clip);
+                        (playing.launch, rolling && clip.is_some_and(drives))
+                    }
+                    (None, Some(launch)) => {
+                        let placed = || rolling && own.song.iter().any(|own| drives(&own.clip));
+                        (launch, along() || placed())
+                    }
+                    (None, None) => continue,
+                }
             }
-            (None, Some(launch)) => {
-                let placed = || rolling && own.song.iter().any(|own| drives(&own.clip));
-                (launch, own.line(target).is_some() || placed())
-            }
-            (None, None) => continue,
         };
         let entry = Override {
-            track: Host::Track(track),
+            track,
             target,
             launch,
         };
