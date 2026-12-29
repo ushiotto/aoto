@@ -81,10 +81,3 @@ export const framedIn = (project: Project, { rows, start, end }: Framed): Placed
         .filter((own) => own.start < end && own.end > start)
         .map(({ clip }) => ({ track: track.id, clip: clip.id })),
     );
-
-/** 選んだものの、トラックごとのクリップ。 */
-export function byTrack(chosen: readonly Placed[]): Map<TrackId, Set<ClipId>> {
-  const all = new Map<TrackId, Set<ClipId>>();
-  for (const { track, clip } of chosen) all.set(track, (all.get(track) ?? new Set()).add(clip));
-  return all;
-}

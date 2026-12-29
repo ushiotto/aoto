@@ -32,6 +32,13 @@ const held = (page: Page, key: string, act: (page: Page) => Promise<unknown>) =>
   await page.keyboard.up(key);
 };
 
+/** 配置をすべて選んでからの手つき。 */
+const onAll = (page: Page, act: (page: Page) => Promise<unknown>) => async () => {
+  await page.locator(SONG).focus();
+  await page.keyboard.press("Meta+a");
+  await act(page);
+};
+
 /** 配置の上の手つき。押すと、選んで下の欄に開く。 */
 async function placementRows(page: Page) {
   const own = page.locator(".song-name").first();
@@ -43,6 +50,12 @@ async function placementRows(page: Page) {
     { ...place, gesture: "クリック", act: () => own.click() },
     { ...place, gesture: "ドラッグ", act: drag(from, 200, 0) },
     { ...place, gesture: "⌥ を押しながらドラッグ", act: held(page, "Alt", drag(from, 400, 0)) },
+    { ...place, gesture: "⌘A ですべて選んでドラッグ", act: onAll(page, drag(from, 200, 0)) },
+    {
+      ...place,
+      gesture: "⌘A ですべて選んで Delete",
+      act: onAll(page, () => page.keyboard.press("Delete")),
+    },
     { ...place, gesture: "端をドラッグ", act: drag({ x: box.x + 2, y: from.y }, 100, 0) },
     {
       component: "PlaceOffset",
