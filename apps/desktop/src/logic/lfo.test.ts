@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { transport } from "../test/fixtures";
 import { CUTOFF, HOLD, lfo, lfoSong, lfoTrack, PAN } from "../test/lfoFixtures";
-import { laneKey } from "./lane";
+import { laneKey } from "./laneValues";
 import {
   addLfo,
   addLfoRefusal,

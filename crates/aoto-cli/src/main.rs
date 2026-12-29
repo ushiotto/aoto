@@ -983,7 +983,7 @@ impl Answered {
         let playhead = &shown.playhead;
         let driven = aoto_core::driven_values(
             &shown.view.project,
-            playhead.sounding(),
+            playhead.sounding(&shown.view.project),
             |track| playhead.is_on_the_song(track),
             &playhead.overrides,
         );

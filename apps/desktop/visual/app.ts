@@ -9,6 +9,7 @@ import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Scrip
 
 export { takeReceived } from "./pointer";
 export { actOnSong } from "./songActs";
+export { takePicture } from "./picture";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */

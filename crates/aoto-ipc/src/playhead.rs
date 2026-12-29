@@ -111,12 +111,23 @@ impl Playhead {
         writing: None,
     };
 
-    /// いま音を出しているクリップと、そのトラック。起動を待っているだけのものは入らず、止まるのを待っているものは入る。曲が
+    /// いま音を出しているクリップと、そのトラック: 起動したものと、曲を鳴らしているトラックの、いまの拍の配置。起動を待っているだけのものは入らず、止まるのを待っているものは入る。曲が
     /// 動いていなければ (カウントインのあいだも)、何もない。
-    pub fn sounding(&self) -> impl Iterator<Item = (TrackId, ClipId)> + '_ {
+    pub fn sounding<'a>(
+        &'a self,
+        project: &'a Project,
+    ) -> impl Iterator<Item = (TrackId, ClipId)> + 'a {
         let slots = self.slots.iter().filter(|_| self.rolling);
         let slots = slots.filter(|slot| slot.phase != SlotPhase::Queued);
-        slots.map(|slot| (slot.track, slot.clip))
+        let slots = slots.map(|slot| (slot.track, slot.clip));
+        let at = Beats::from_f64(self.beats).ok().filter(|_| self.rolling);
+        let tracks = project.tracks.iter();
+        let placed = tracks.filter_map(move |track| {
+            let own = track.placement_at(at?)?;
+            self.is_on_the_song(track.id)
+                .then_some((track.id, own.clip.id))
+        });
+        slots.chain(placed)
     }
 
     /// `track` が曲を鳴らしているか。曲が止まっていても、曲の線 ([`aoto_core::Track::lines`]) は値を動かしている。
@@ -166,6 +177,8 @@ impl Playhead {
 
 #[cfg(test)]
 mod tests {
+    use aoto_core::{Command, SongPosition};
+
     use super::*;
 
     /// 線のあるクリップが鳴っているあいだに、次のクリップを予約しても、鳴っているのは前のほう。カウントインのあいだは、何も鳴らない。
@@ -188,10 +201,69 @@ mod tests {
                 slots: vec![slot(clips[0], phase), slot(clips[1], SlotPhase::Queued)],
                 ..Playhead::AT_START
             };
-            let sounding: Vec<_> = playhead.sounding().collect();
+            let sounding: Vec<_> = playhead.sounding(&project).collect();
             assert_eq!(sounding, [(track.id, clips[0])]);
             playhead.rolling = false;
-            assert_eq!(playhead.sounding().count(), 0);
+            assert_eq!(playhead.sounding(&project).count(), 0);
+        }
+    }
+
+    /// 曲を鳴らしているトラックでは、いまの拍の配置も鳴っている。同じ先に曲の線もあれば、動かしているのは配置の中の線。
+    #[test]
+    fn a_placement_under_the_position_sounds_and_its_line_comes_first() {
+        let mut session = aoto_core::Session::demo();
+        let line = |scene: aoto_core::LineHome<aoto_core::ClipRef>| Command::EnvelopeSet {
+            track: 2.into(),
+            scene,
+            target: "track_mix/pan".parse().expect("a target"),
+            points: vec!["0:0.5".parse().expect("a point")],
+        };
+        let place = |start| Command::ArrangeAdd {
+            track: 2.into(),
+            scene: 2.into(),
+            start: SongPosition::Beats(start),
+            length: Some(4.0),
+        };
+        // 2 つは、すき間なく並ぶ。
+        for command in [
+            line(2.into()),
+            line(aoto_core::LineHome::Song),
+            place(4.0),
+            place(8.0),
+        ] {
+            session.dispatch(&command).expect("command");
+        }
+        let project = session.project();
+        let track = &project.tracks[1];
+        let [first, second] = [0, 1].map(|at| Some(track.song[at].clip.id));
+        // 動かしているもの: 配置のクリップか、曲の線 (None)。
+        let heard = |beats, rolling, source| {
+            let playhead = Playhead {
+                beats,
+                rolling,
+                sources: vec![TrackSource {
+                    track: track.id,
+                    source,
+                    next: None,
+                    target: None,
+                }],
+                ..Playhead::AT_START
+            };
+            let on_the_song = |own| playhead.is_on_the_song(own);
+            let playing = playhead.sounding(project);
+            let driven = aoto_core::driven_values(project, playing, on_the_song, &[]);
+            driven.iter().map(|own| own.clip).collect::<Vec<_>>()
+        };
+        for (beats, clip) in [
+            (3.99, None),
+            (4.0, first),
+            (7.99, first),
+            (8.0, second),
+            (12.0, None),
+        ] {
+            assert_eq!(heard(beats, true, SourceKind::Song), [clip], "{beats}");
+            assert_eq!(heard(beats, false, SourceKind::Song), [None], "{beats}");
+            assert_eq!(heard(beats, true, SourceKind::Session), [], "{beats}");
         }
     }
 }

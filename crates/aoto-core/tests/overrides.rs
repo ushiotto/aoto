@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use aoto_core::{
     driven_values, ActiveReport, Automated, Beats, ClipOrigin, Command, DeviceKind,
     EnvelopeTargetRef, Host, HostRef, LaneReport, LaunchAction, LaunchQuantize, LaunchReport,
-    LineHome, MacroRef, MixParam, ParamId, ParamValue, Ref, ResumeScope, Session, SongPosition,
-    TrackId,
+    LineHome, MacroRef, MixParam, Override, ParamId, ParamValue, Ref, ResumeScope, Session,
+    SongPosition, TrackId,
 };
 use proptest::prelude::*;
 
@@ -530,6 +530,131 @@ fn a_return_keeps_the_hand_until_everything_goes_back_to_the_song() {
     }
 }
 
+/// マスターのところ。
+fn on_master(mut command: Command) -> Command {
+    match &mut command {
+        Command::EnvelopeSet { track, .. } | Command::EnvelopeClear { track, .. } => {
+            *track = Host::Master;
+        }
+        Command::DeviceSetParam { track, .. } => *track = Host::Master,
+        Command::TrackSetMix { value, .. } => {
+            let volume_db = *value;
+            return Command::MasterSetVolume { volume_db };
+        }
+        other => panic!("{other:?}"),
+    }
+    command
+}
+
+fn resume_master(to: Option<&str>) -> Command {
+    let track = Host::Master;
+    let scope = match to {
+        None => ResumeScope::Track { track },
+        Some(to) => ResumeScope::Value {
+            track,
+            target: target(to),
+        },
+    };
+    Command::EnvelopeResume { scope }
+}
+
+/// マスターも、曲から離れない: 音量・デバイス・マクロのどれで触っても手のもので、止まっていても、起動や停止が挟まっても、ほかのトラックだけを
+/// 曲に戻しても続く。線に戻すか、すべてを曲に戻せば終わり、そのあとにまた触っても、同じ。
+#[test]
+fn a_hand_on_the_master_stays_until_the_master_or_everything_goes_back() {
+    const GAIN: &str = "device_param/1/gain_db";
+    let mut stage = session();
+    let track = Host::Master;
+    for command in [
+        Command::DeviceInsert {
+            track,
+            position: 1,
+            kind: DeviceKind::Gain,
+            chain: None,
+        },
+        Command::RackGroup {
+            track,
+            first: 1.into(),
+            last: 1.into(),
+        },
+        Command::MacroAdd {
+            track,
+            rack: 1.into(),
+            name: None,
+        },
+        Command::MacroMap {
+            track,
+            r#macro: MacroRef::Within {
+                rack: 1.into(),
+                r#macro: 1.into(),
+            },
+            device: 1.into(),
+            param: ParamId::GainDb,
+            from: Some(-12.0),
+            to: Some(0.0),
+        },
+    ] {
+        run(&mut stage, &command);
+    }
+    let volume = Command::MasterSetVolume { volume_db: -3.0 };
+    let gain = Command::DeviceSetParam {
+        track,
+        device: 1.into(),
+        param: ParamId::GainDb,
+        value: ParamValue::Number(-5.0),
+    };
+    let by_macro = Command::MacroSet {
+        track,
+        r#macro: MacroRef::Within {
+            rack: 1.into(),
+            r#macro: 1.into(),
+        },
+        value: 0.25,
+    };
+    // 線のない値は、手のものにならない。
+    for hand in [&volume, &gain, &by_macro] {
+        let mut s = stage.clone();
+        run(&mut s, hand);
+        assert_eq!(s.runtime().overrides(), [], "{hand:?}");
+    }
+    for (hand, to) in [(&volume, VOLUME), (&gain, GAIN), (&by_macro, GAIN)] {
+        let mut s = stage.clone();
+        for to in [VOLUME, GAIN] {
+            run(&mut s, &on_master(along(1, to)));
+        }
+        let own = s.project().line_target(Host::Master, target(to));
+        let by_hand = [Override {
+            track: Host::Master,
+            target: own.expect("target"),
+            launch: 0,
+        }];
+        for end in [
+            resume(None),
+            resume_master(None),
+            resume_master(Some(to)),
+            back(None),
+        ] {
+            run(&mut s, hand);
+            assert_eq!(s.runtime().overrides(), by_hand, "{hand:?} {end:?}");
+            for between in [
+                Command::TransportStart,
+                launch(1, 1),
+                launch(2, 1),
+                back(Some(1)),
+                Command::TransportStop,
+            ] {
+                run(&mut s, &between);
+                settle(&mut s);
+                assert_eq!(s.runtime().overrides(), by_hand, "{hand:?} {between:?}");
+            }
+            // 戻ったと言えるのは、頼んだとき。エンジンに渡すものも残らない。
+            run(&mut s, &end);
+            assert_eq!(s.runtime().hands().count(), 0, "{hand:?} {end:?}");
+            settle(&mut s);
+        }
+    }
+}
+
 /// 動いている値は、クリップの線、曲の線の順。曲の線には、クリップがない。手で触れば、どちらでもなくなる。
 #[test]
 fn lines_along_the_song_drive_where_no_clip_does() {
@@ -607,18 +732,35 @@ enum Deed {
     Redo,
 }
 
+/// くじ引きでの、マスターの番号。
+const MASTER: usize = 4;
+
+/// `track` が [`MASTER`] なら、マスターのところ。
+fn there(track: usize, command: Command) -> Command {
+    if track == MASTER {
+        on_master(command)
+    } else {
+        command
+    }
+}
+
 fn deed() -> impl Strategy<Value = Deed> {
     let (track, scene, to) = (|| 1usize..3, || 1usize..3, || 0..3usize);
-    // 3 は、リターン。
-    let any_track = || 1usize..4;
+    // 3 は、リターン。4 は、マスター。
+    let any_track = || 1usize..=MASTER;
+    let returned = || prop::option::of(1usize..MASTER);
     prop_oneof![
         3 => (any_track(), to()).prop_map(|(a, b)| Deed::Along(a, b)),
         1 => (any_track(), to()).prop_map(|(a, b)| Deed::ClearSong(a, b)),
         2 => (track(), scene()).prop_map(|(a, b)| Deed::Place(a, b)),
-        2 => (prop::option::of(any_track()), any::<bool>()).prop_map(|(a, b)| Deed::Return(a, b)),
+        2 => (returned(), any::<bool>()).prop_map(|(a, b)| Deed::Return(a, b)),
         3 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Draw(a, b, c)),
         1 => (track(), scene(), to()).prop_map(|(a, b, c)| Deed::Clear(a, b, c)),
-        6 => (any_track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| Deed::Turn(a, b, c)),
+        6 => (any_track(), to(), -1.0f32..1.0).prop_map(|(a, b, c)| {
+            // マスターには、パンのつまみがない。
+            let to = if a == MASTER && b == 1 { 0 } else { b };
+            Deed::Turn(a, to, c)
+        }),
         3 => (track(), scene()).prop_map(|(a, b)| Deed::Launch(a, b)),
         1 => track().prop_map(Deed::Stop),
         1 => prop::option::of((any_track(), prop::option::of(to()))).prop_map(Deed::Resume),
@@ -632,12 +774,15 @@ fn deed() -> impl Strategy<Value = Deed> {
 
 fn command(deed: &Deed) -> Option<Command> {
     Some(match *deed {
-        Deed::Along(track, to) => along(track, TARGETS[to]),
-        Deed::ClearSong(track, to) => Command::EnvelopeClear {
-            track: track.into(),
-            scene: LineHome::Song,
-            target: target(TARGETS[to]),
-        },
+        Deed::Along(track, to) => there(track, along(track, TARGETS[to])),
+        Deed::ClearSong(track, to) => {
+            let clear = Command::EnvelopeClear {
+                track: track.into(),
+                scene: LineHome::Song,
+                target: target(TARGETS[to]),
+            };
+            there(track, clear)
+        }
         Deed::Place(track, scene) => Command::ArrangeAdd {
             track: track.into(),
             scene: scene.into(),
@@ -654,11 +799,12 @@ fn command(deed: &Deed) -> Option<Command> {
             scene: scene.into(),
             target: target(TARGETS[to]),
         },
-        Deed::Turn(track, to, value) => turn(track, TARGETS[to], value),
+        Deed::Turn(track, to, value) => there(track, turn(track, TARGETS[to], value)),
         Deed::Launch(track, scene) => launch(track, scene),
         Deed::Stop(track) => Command::TrackStop {
             track: track.into(),
         },
+        Deed::Resume(Some((MASTER, to))) => resume_master(to.map(|to| TARGETS[to])),
         Deed::Resume(of) => resume(of.map(|(track, to)| (track, to.map(|to| TARGETS[to])))),
         Deed::Settle | Deed::Receive => return None,
         Deed::Transport(true) => Command::TransportStart,
@@ -676,7 +822,7 @@ proptest! {
     fn overrides_are_what_a_simple_reference_says(deeds in prop::collection::vec(deed(), 1..50)) {
         let mut s = session();
         // トラックごとに、鳴らしているもの。
-        let mut sounding = BTreeMap::from([1, 2, 3].map(|track| (track, On::Song(0))));
+        let mut sounding = BTreeMap::from([1, 2, 3, MASTER].map(|track| (track, On::Song(0))));
         // (トラック、先) ごとに、どの起動のあいだか。
         let mut by_hand: BTreeMap<(usize, usize), u64> = BTreeMap::new();
         // トラックごとに、最後に頼んだもの。
@@ -693,6 +839,11 @@ proptest! {
             }
             // クリップの線、置いたクリップの線、曲の線。リターンにない先は、どれでもない。
             let lines = |s: &Session, track: usize, to: usize| {
+                if track == MASTER {
+                    let to = s.project().line_target(Host::Master, target(TARGETS[to]));
+                    let mut own = s.project().master.lines.iter();
+                    return ([false; 2], false, own.any(|line| Ok(line.target) == to));
+                }
                 let own = &s.project().tracks[track - 1];
                 let Ok(to) = s.project().envelope_target(track.into(), target(TARGETS[to])) else {
                     return ([false; 2], false, false);
@@ -760,7 +911,7 @@ proptest! {
                             waits.insert(own, wait);
                         }
                     }
-                    by_hand.retain(|(own, _), _| track.is_some() || *own != 3);
+                    by_hand.retain(|(own, _), _| track.is_some() || *own < 3);
                 }
                 Deed::Settle | Deed::Receive => {
                     let here = |track: usize| s.project().tracks[track - 1].id;
@@ -791,10 +942,14 @@ proptest! {
                 scenes.contains(&true) || placed || along
             });
             let mut found: Vec<_> = s.runtime().overrides().iter().map(|own| {
-                let tracks = &s.project().tracks;
-                let track = tracks.iter().position(|track| Host::Track(track.id) == own.track).expect("track") + 1;
+                let mut tracks = s.project().tracks.iter();
+                let track = match own.track {
+                    Host::Master => MASTER,
+                    Host::Track(id) => tracks.position(|own| own.id == id).expect("track") + 1,
+                };
+                let host = if track == MASTER { Host::Master } else { track.into() };
                 let to = (0..3).find(|to| {
-                    let to = s.project().envelope_target(track.into(), target(TARGETS[*to]));
+                    let to = s.project().line_target(host, target(TARGETS[*to]));
                     to.is_ok_and(|to| to == own.target)
                 }).expect("target");
                 ((track, to), own.launch)

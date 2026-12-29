@@ -1,6 +1,6 @@
 // 配置を置くと失うものを、言葉で。DOM に依存しない。
 import type { PlacementSummary, Track } from "../types";
-import { storedIn } from "./lane";
+import { storedIn } from "./laneValues";
 import { cutText } from "./songCut";
 import type { Landing, PlaceHold } from "./songMove";
 

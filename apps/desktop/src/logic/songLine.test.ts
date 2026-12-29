@@ -3,7 +3,7 @@ import { playhead, project, track, view } from "../test/fixtures";
 import { CUTOFF, PAN, VOLUME } from "../test/laneFixtures";
 import { present } from "../test/present";
 import { lined } from "../test/songLineRole";
-import { laneKey } from "./lane";
+import { laneKey } from "./laneValues";
 import { bandsOf, LINE_CLOSED, lineBands, lineChanged, lineView, lineWanted, whyResting } from "./songLine";
 import { songRows } from "./songRows";
 
@@ -24,7 +24,8 @@ test("the track is the kept one, or that of the chosen placement, or the first",
   expect(shown(OPEN, { track: 11, clip: 62 })).toBe("Lead");
   expect(shown({ ...OPEN, track: 10 }, { track: 11, clip: 62 })).toBe("Bass");
   expect(shown({ ...OPEN, track: 99 }, { track: 11, clip: 62 })).toBe("Lead");
-  expect(lineView(project({ tracks: [] }), OPEN, null)).toBeNull();
+  expect(shown({ ...OPEN, track: "master" }, { track: 11, clip: 62 })).toBe("Master");
+  expect(lineView(project({ tracks: [] }), OPEN, null)?.track.name).toBe("Master");
 });
 
 test("each track keeps its own value, and a value that is not there is the volume", () => {
@@ -77,6 +78,12 @@ test("a line rests while its track is away from the song, and under a placement 
   const away = (source: "session" | "song") => on({ sources: [{ track: 10, source, next: null, target: null }] });
   expect(whyResting(away("session"), pan, 4)).toMatch(/^曲から離れています/u);
   expect(whyResting(away("song"), pan, 4)).toBeNull();
+  // マスターは、曲から離れず、配置もない。
+  const line = [{ at: 0, target: VOLUME, points: 1 }];
+  const master = { ...SONG, master: { ...SONG.master, lines: line } };
+  const fade = present(lineView(master, { ...OPEN, track: "master" }, null));
+  expect(fade.value).toMatchObject({ target: VOLUME, name: "音量" });
+  expect(whyResting(away("session"), fade, 8)).toBeNull();
   // 線の無い値には、言うことがない。
   expect(whyResting(away("session"), present(lineView(SONG, OPEN, null)), 4)).toBeNull();
   expect(track().lines).toBeUndefined();

@@ -3,7 +3,8 @@ import { PARAMETERS } from "../parameters";
 import { audioClip } from "../test/clipFixtures";
 import { clip } from "../test/fixtures";
 import { at, CUTOFF, CUTOFF_KEY, drawn, laneFor, PAN, SEND, VOLUME } from "../test/laneFixtures";
-import { laneGroups, laneKey, laneNow, laneOf, laneTitle, pointingAt, pointsAt } from "./lane";
+import { laneGroups, laneNow, laneOf, laneTitle, pointsAt } from "./lane";
+import { laneKey } from "./laneValues";
 
 const song = drawn([{ target: CUTOFF, points: [at(0, 200), at(6, 800)] }]);
 const [own] = song.tracks;
@@ -56,10 +57,7 @@ test("a lane ends with its clip, its device and its send", () => {
   expect(laneOf(song, own, open, null)).toBeNull();
 });
 
-test("a command points by ID, and a clip without envelopes has no points", () => {
-  expect(pointingAt(CUTOFF)).toEqual({ ...CUTOFF, device: { id: 1004 } });
-  expect(pointingAt(SEND)).toEqual({ type: "send_level", to: { id: 20 } });
-  expect(pointingAt(PAN)).toEqual(PAN);
+test("a clip without envelopes has no points", () => {
   expect(pointsAt(null, laneKey(PAN))).toEqual([]);
   expect(pointsAt(clip(), laneKey(PAN))).toEqual([]);
   expect([laneTitle(clip()), laneTitle(open)]).toEqual(["Env…", "Env… (1)"]);
