@@ -189,8 +189,31 @@ pub(crate) fn choke(clip: &mut Pool, keys: &mut Pool, tuning: &Tuning) {
     };
     clip.gather(false, &mut hits);
     keys.gather(true, &mut hits);
+    join(clip, keys, &hits);
     clip.hush(false, &hits, tuning);
     keys.hush(true, &hits, tuning);
+}
+
+/// 鳴り始める音のうち、止められないものが、鳴っている隣のスライスの続きなら、引き継がせる。引き継がれた音は、そこで終わる。
+fn join(clip: &mut Pool, keys: &mut Pool, hits: &Hits) {
+    for hit in hits.list.iter().take(hits.count).flatten() {
+        if hits.cut(*hit, true) {
+            continue;
+        }
+        let own = if hit.keys { &mut *keys } else { &mut *clip };
+        let slot = own.slots.get_mut(usize::from(hit.slot));
+        // 自分の置き場から出しておくあいだは、相手に選ばれない。
+        let Some(mut voice) = slot.and_then(|slot| slot.voice.take()) else {
+            continue;
+        };
+        if !clip.hand_over(&mut voice) {
+            keys.hand_over(&mut voice);
+        }
+        let own = if hit.keys { &mut *keys } else { &mut *clip };
+        if let Some(slot) = own.slots.get_mut(usize::from(hit.slot)) {
+            slot.voice = Some(voice);
+        }
+    }
 }
 
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
@@ -398,6 +421,26 @@ impl Pool {
                 hits.count += 1;
             }
         }
+    }
+
+    /// もう鳴っている発音のうち、`next` がその続きになるものを、`next` に引き継いで終わらせる。引き継いだかを返す。
+    fn hand_over(&mut self, next: &mut Voice) -> bool {
+        let mut bits = self.voiced;
+        while bits != 0 {
+            let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            self.work += 1;
+            let slot = self.slots.get(usize::from(index));
+            let slot = slot.filter(|slot| !slot.fresh);
+            let before = slot.and_then(|slot| slot.voice.as_ref());
+            if before.is_some_and(|before| next.follow(before)) {
+                self.finish(index);
+                return true;
+            }
+        }
+        false
     }
 
     /// `hits` に止められる発音を、消す。まだ鳴っていないものは、鳴らさない。
