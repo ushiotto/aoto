@@ -341,82 +341,9 @@ enum SoundAction {
     },
 }
 
+/// 文書と音声ファイル、その中身を読むこと、それが仕事になったもの。
 #[derive(Debug, PartialEq, Subcommand)]
-enum Action {
-    /// 現在のプロジェクトを JSON で表示する (状態は変えない)
-    Show,
-    /// クリップか曲を、頭 (拍 0) から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
-    /// 起動中のアプリの再生位置 (頭出し・停止) は、書き出しに影響しない。
-    /// 何を鳴らすかは --scene / --clip か --song で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
-    /// --live で --scene も --clip も付けなければ、起動中のアプリで起動してあるクリップを書き出す。アプリで曲を鳴らしているトラックは
-    /// 無音になる (曲を書き出すのは --song)
-    Render {
-        /// 出力先の .wav
-        out: PathBuf,
-        /// このシーンの行を鳴らす (scene-launch と同じ。その行にクリップがないトラックは鳴らない)
-        #[arg(long, value_name = "SCENE")]
-        scene: Option<SceneRef>,
-        /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
-        #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
-        clip: Vec<String>,
-        /// 曲 (すべてのトラックの、arrange-add で置いた配置) を、頭から最後の配置の終わりまで鳴らす。
-        /// スロットのクリップと、トランスポートのループは入らない
-        #[arg(long, conflicts_with_all = ["scene", "clip", "bars", "seed"])]
-        song: bool,
-        /// (--song のみ) 書き出し始める位置 (拍か、小節:拍)。頭から鳴らして切り出すので、全部を書き出して切ったものと同じ音になる
-        // `requires` だけでは足りない: clap は、`--song` と両立しないものがあると、`--song` がなくても通す。
-        #[arg(long, value_name = "POSITION", requires = "song",
-              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
-        from: Option<SongPosition>,
-        /// (--song のみ) 書き出し終える位置 (拍か、小節:拍)。そこで始まるものは入らない。省くと、最後の配置の終わり
-        #[arg(long, value_name = "POSITION", requires = "song",
-              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
-        to: Option<SongPosition>,
-        /// 終わりのあとに、余韻のために足す秒数か、silent (余韻が鳴り終わるまで)。
-        /// 足すときは、終わりですべてのトラックを止める (track-stop-now と同じ): 折り返した次の回も、--to のあとの配置も鳴らない。
-        /// 曲か、余韻を足した書き出しが、音の途中で切れたら、JSON の `cut_off_db` に、終わりの 10 ミリ秒のピーク (dBFS) が出る
-        /// (-60 dBFS を超えるときだけ)
-        #[arg(long, value_name = "SECONDS|silent", default_value = "0")]
-        tail: TailLength,
-        /// (--tail silent のみ) 鳴りやまないとき (フィードバック 100 % 以上のディレイなど) に切る、終わりからの秒数。省くと 60
-        #[arg(long, value_name = "SECONDS")]
-        tail_limit: Option<f64>,
-        /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける。
-        /// この長さちょうどで、1 拍めから始まる: 遅れるデバイスがあっても頭に無音は入らず、終わりも欠けない。
-        /// 終わりで鳴っている音や、フィルターなどの余韻のために長くするには、--tail を付ける
-        #[arg(long, default_value_t = 4.0)]
-        bars: f64,
-        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)。
-        /// クリックは、マスターのデバイスのあとで足す: 最後にリミッターを挿していても、そのぶんだけ天井を超えうる
-        #[arg(long)]
-        click: bool,
-        /// フォローアクションの選び方の種。同じ種なら、いつも同じ演奏になる。省くと 0 (起動中のアプリでいま鳴っているものを
-        /// 書き出すときは、アプリの種)
-        #[arg(long)]
-        seed: Option<u32>,
-        #[arg(long, default_value_t = 48_000)]
-        sample_rate: u32,
-        /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
-        #[arg(long, value_enum, default_value = "f32")]
-        format: Encoding,
-        /// トラック・リターン・グループを、1 本ずつのファイルにもする。OUT は新しく作るフォルダになり (何かあれば断る)、`00 Master.wav` (ミックス) と、
-        /// `01 <名前>.wav` からの番号つきのファイルが入る。どれも同じ長さで、頭がそろっている。取り出すのはトラックの音量・パン・ミュート・ソロの
-        /// あとなので、ミュートか、ほかのソロで聞こえないトラックは、無音のファイルになる (JSON の `silenced`)。
-        /// JSON の `group` のないステムを足すと、マスターに入る音になる (f32 のときだけ。足す順による丸めの差は残りうる。i24/i16 では、丸めと、0 dB を超えた
-        /// ぶんの差も出る)。`mastered` が true なら、マスターの音量かデバイスのぶん、ミックスとは違う。クリック (--click) が入るのは、ミックスだけ
-        #[arg(long)]
-        stems: bool,
-        /// ミックスのピークを、この大きさ (-60〜0 dBFS) にする: 全体に、同じゲインを 1 つ掛ける (上げも下げもし、形は変えない)。
-        /// 2 度鳴らして、1 度めに測る。見るのはサンプルの値で、サンプルのあいだのピークは、これを超えうる。
-        /// JSON の `gain_db` が、掛けたゲイン。ピーク・RMS・0 dB を超えた数・`cut_off_db` は、どれも掛けたあとの値。無音なら、何も変えない。
-        /// --stems なら、どのファイルにも、ミックスから決めた同じゲインを掛ける。ステムだけが 0 dB を超えることがあり、i24/i16 では切れるので、f32 を勧める
-        #[arg(long, value_name = "DB", allow_negative_numbers = true)]
-        normalize: Option<f64>,
-        /// (--format i24 か i16 のみ) 丸めの前に、最下位ビットの大きさの雑音 (TPDF ディザー) を足す。小さい音のひずみが、一様な雑音になる。
-        /// 同じ注文なら、いつも同じファイルになる。ミュートかソロで無音のステムには足さない
-        #[arg(long)]
-        dither: bool,
-    },
+enum FileAction {
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
     /// (--live のみ) 起動中のアプリでプロジェクトファイルを開く。保存していない変更は捨てる
@@ -553,28 +480,11 @@ enum Action {
         /// 隔離のフォルダの名前 (asset-unused の "quarantine" に出る)。省くと、すべて
         folder: Option<String>,
     },
-    /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
-    /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
-    /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
-    /// `aoto batch '[{"type":"track_add","name":"Bass"},{"type":"device_set_param","track":1,"device":5,"param":"gain_db","value":-6}]'`
-    Batch {
-        /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
-        commands: Option<String>,
-    },
-    /// 手でつまみを動かす。編集は batch と同じで、envelope-arm true のあいだは、その動きを、鳴っているクリップのエンベロープに書く
-    /// (書くのは放したとき。同じ --gesture の動きと合わせて、Undo 1 回で戻る)。GRIP は held (掴んでいる。released まで)、loose
-    /// (しばらく動かなければ、放したことになる)、released:<時刻>。時刻は、どれも UNIX 時刻のミリ秒:
-    /// `aoto --live --gesture sweep touch held '[{"type":"track_set_mix","track":1,"param":"pan","value":0.5}]' '[{"command":1,"at":1800000000000,"value":0.5}]'`
-    /// ふつうの device-set-param などは、いま動かした loose と同じ
-    Touch {
-        grip: HandGrip,
-        /// 動かすコマンドの JSON の配列。つまみを動かすコマンドだけで、同じつまみは 1 度だけ。省くと、放したことだけを伝える
-        #[arg(default_value = "[]")]
-        commands: String,
-        /// 途中の動きの JSON の配列: コマンドの番号 (1 始まり)、動かした時刻、値。省くと、いま動いたことになる
-        #[arg(default_value = "[]")]
-        moves: String,
-    },
+}
+
+/// 音声と MIDI の入出力。録ったテイク、プリセット、見つけた音も、ここに並ぶ。
+#[derive(Debug, PartialEq, Subcommand)]
+enum AudioAction {
     /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数・左右を出している組、
     /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
     AudioStatus,
@@ -662,6 +572,112 @@ enum Action {
         #[arg(long, value_name = "NUMBER")]
         only: Option<u32>,
     },
+}
+
+/// サブコマンドのすべて。clap は enum 1 つを 1 つの関数で組み立て、最適化しないビルドでは、その枠が variant と引数の数だけ大きくなるので、
+/// 組に分けてある (`the_whole_cli_is_built_and_read_in_a_small_stack`)。並びは `--help` の並び。
+#[derive(Debug, PartialEq, Subcommand)]
+enum Action {
+    /// 現在のプロジェクトを JSON で表示する (状態は変えない)
+    Show,
+    /// クリップか曲を、頭 (拍 0) から WAV (ステレオ) に書き出し、音量の要約を JSON で返す。
+    /// 起動中のアプリの再生位置 (頭出し・停止) は、書き出しに影響しない。
+    /// 何を鳴らすかは --scene / --clip か --song で指す (プロジェクトファイルは、何が鳴っているかを持たない)。
+    /// --live で --scene も --clip も付けなければ、起動中のアプリで起動してあるクリップを書き出す。アプリで曲を鳴らしているトラックは
+    /// 無音になる (曲を書き出すのは --song)
+    Render {
+        /// 出力先の .wav
+        out: PathBuf,
+        /// このシーンの行を鳴らす (scene-launch と同じ。その行にクリップがないトラックは鳴らない)
+        #[arg(long, value_name = "SCENE")]
+        scene: Option<SceneRef>,
+        /// このクリップを鳴らす (clip-launch と同じ)。何度でも書ける。--scene のあとに適用する
+        #[arg(long, num_args = 2, value_names = ["TRACK", "SCENE"], action = clap::ArgAction::Append)]
+        clip: Vec<String>,
+        /// 曲 (すべてのトラックの、arrange-add で置いた配置) を、頭から最後の配置の終わりまで鳴らす。
+        /// スロットのクリップと、トランスポートのループは入らない
+        #[arg(long, conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        song: bool,
+        /// (--song のみ) 書き出し始める位置 (拍か、小節:拍)。頭から鳴らして切り出すので、全部を書き出して切ったものと同じ音になる
+        // `requires` だけでは足りない: clap は、`--song` と両立しないものがあると、`--song` がなくても通す。
+        #[arg(long, value_name = "POSITION", requires = "song",
+              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        from: Option<SongPosition>,
+        /// (--song のみ) 書き出し終える位置 (拍か、小節:拍)。そこで始まるものは入らない。省くと、最後の配置の終わり
+        #[arg(long, value_name = "POSITION", requires = "song",
+              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        to: Option<SongPosition>,
+        /// 終わりのあとに、余韻のために足す秒数か、silent (余韻が鳴り終わるまで)。
+        /// 足すときは、終わりですべてのトラックを止める (track-stop-now と同じ): 折り返した次の回も、--to のあとの配置も鳴らない。
+        /// 曲か、余韻を足した書き出しが、音の途中で切れたら、JSON の `cut_off_db` に、終わりの 10 ミリ秒のピーク (dBFS) が出る
+        /// (-60 dBFS を超えるときだけ)
+        #[arg(long, value_name = "SECONDS|silent", default_value = "0")]
+        tail: TailLength,
+        /// (--tail silent のみ) 鳴りやまないとき (フィードバック 100 % 以上のディレイなど) に切る、終わりからの秒数。省くと 60
+        #[arg(long, value_name = "SECONDS")]
+        tail_limit: Option<f64>,
+        /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける。
+        /// この長さちょうどで、1 拍めから始まる: 遅れるデバイスがあっても頭に無音は入らず、終わりも欠けない。
+        /// 終わりで鳴っている音や、フィルターなどの余韻のために長くするには、--tail を付ける
+        #[arg(long, default_value_t = 4.0)]
+        bars: f64,
+        /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)。
+        /// クリックは、マスターのデバイスのあとで足す: 最後にリミッターを挿していても、そのぶんだけ天井を超えうる
+        #[arg(long)]
+        click: bool,
+        /// フォローアクションの選び方の種。同じ種なら、いつも同じ演奏になる。省くと 0 (起動中のアプリでいま鳴っているものを
+        /// 書き出すときは、アプリの種)
+        #[arg(long)]
+        seed: Option<u32>,
+        #[arg(long, default_value_t = 48_000)]
+        sample_rate: u32,
+        /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
+        #[arg(long, value_enum, default_value = "f32")]
+        format: Encoding,
+        /// トラック・リターン・グループを、1 本ずつのファイルにもする。OUT は新しく作るフォルダになり (何かあれば断る)、`00 Master.wav` (ミックス) と、
+        /// `01 <名前>.wav` からの番号つきのファイルが入る。どれも同じ長さで、頭がそろっている。取り出すのはトラックの音量・パン・ミュート・ソロの
+        /// あとなので、ミュートか、ほかのソロで聞こえないトラックは、無音のファイルになる (JSON の `silenced`)。
+        /// JSON の `group` のないステムを足すと、マスターに入る音になる (f32 のときだけ。足す順による丸めの差は残りうる。i24/i16 では、丸めと、0 dB を超えた
+        /// ぶんの差も出る)。`mastered` が true なら、マスターの音量かデバイスのぶん、ミックスとは違う。クリック (--click) が入るのは、ミックスだけ
+        #[arg(long)]
+        stems: bool,
+        /// ミックスのピークを、この大きさ (-60〜0 dBFS) にする: 全体に、同じゲインを 1 つ掛ける (上げも下げもし、形は変えない)。
+        /// 2 度鳴らして、1 度めに測る。見るのはサンプルの値で、サンプルのあいだのピークは、これを超えうる。
+        /// JSON の `gain_db` が、掛けたゲイン。ピーク・RMS・0 dB を超えた数・`cut_off_db` は、どれも掛けたあとの値。無音なら、何も変えない。
+        /// --stems なら、どのファイルにも、ミックスから決めた同じゲインを掛ける。ステムだけが 0 dB を超えることがあり、i24/i16 では切れるので、f32 を勧める
+        #[arg(long, value_name = "DB", allow_negative_numbers = true)]
+        normalize: Option<f64>,
+        /// (--format i24 か i16 のみ) 丸めの前に、最下位ビットの大きさの雑音 (TPDF ディザー) を足す。小さい音のひずみが、一様な雑音になる。
+        /// 同じ注文なら、いつも同じファイルになる。ミュートかソロで無音のステムには足さない
+        #[arg(long)]
+        dither: bool,
+    },
+    #[command(flatten)]
+    File(FileAction),
+    /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
+    /// (1 つでも通らなければ、何も変わらない)。COMMANDS は、コマンドの JSON の配列。
+    /// 形は --live の依頼と同じで、`type` がサブコマンド名 (`-` を `_` に)、ほかは引数の名前:
+    /// `aoto batch '[{"type":"track_add","name":"Bass"},{"type":"device_set_param","track":1,"device":5,"param":"gain_db","value":-6}]'`
+    Batch {
+        /// コマンドの JSON の配列。省略するか `-` にすると、標準入力から読む
+        commands: Option<String>,
+    },
+    /// 手でつまみを動かす。編集は batch と同じで、envelope-arm true のあいだは、その動きを、鳴っているクリップのエンベロープに書く
+    /// (書くのは放したとき。同じ --gesture の動きと合わせて、Undo 1 回で戻る)。GRIP は held (掴んでいる。released まで)、loose
+    /// (しばらく動かなければ、放したことになる)、released:<時刻>。時刻は、どれも UNIX 時刻のミリ秒:
+    /// `aoto --live --gesture sweep touch held '[{"type":"track_set_mix","track":1,"param":"pan","value":0.5}]' '[{"command":1,"at":1800000000000,"value":0.5}]'`
+    /// ふつうの device-set-param などは、いま動かした loose と同じ
+    Touch {
+        grip: HandGrip,
+        /// 動かすコマンドの JSON の配列。つまみを動かすコマンドだけで、同じつまみは 1 度だけ。省くと、放したことだけを伝える
+        #[arg(default_value = "[]")]
+        commands: String,
+        /// 途中の動きの JSON の配列: コマンドの番号 (1 始まり)、動かした時刻、値。省くと、いま動いたことになる
+        #[arg(default_value = "[]")]
+        moves: String,
+    },
+    #[command(flatten)]
+    Audio(AudioAction),
     #[command(flatten)]
     Command(Command),
 }
@@ -1060,6 +1076,178 @@ impl TakeAction {
     }
 }
 
+impl FileAction {
+    /// 前提の付けようがない: 読むだけか、文書によらない。
+    fn reads(&self) -> bool {
+        matches!(
+            self,
+            Self::AssetVerify
+                | Self::AssetUnused
+                | Self::SampleOutline { .. }
+                | Self::ClipDetail { .. }
+                | Self::LineDetail { .. }
+                | Self::JobStatus { .. }
+                | Self::JobCancel { .. }
+        )
+    }
+
+    fn request(&self, expected: Expected) -> Request {
+        match self {
+            Self::AssetImport {
+                path,
+                track,
+                scene,
+                new_track,
+                sampler,
+                seen,
+            } => Request::AssetImport {
+                path: path.clone(),
+                into: match (*sampler, *track, *scene) {
+                    (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
+                    (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
+                    (None, None, Some(scene)) if *new_track => {
+                        Some(ImportTarget::NewAudioTrack { scene })
+                    }
+                    _ => None,
+                },
+                seen: seen.clone(),
+                expected,
+            },
+            Self::AssetLocate {
+                asset,
+                path,
+                replace,
+            } => Request::AssetLocate {
+                asset: *asset,
+                path: path.clone(),
+                replace: *replace,
+                expected,
+            },
+            Self::AssetVerify => Request::AssetVerify,
+            Self::AssetUnused => Request::AssetUnused,
+            Self::SampleOutline {
+                asset,
+                start,
+                end,
+                points,
+            } => Request::SampleOutline {
+                asset: *asset,
+                part: start.zip(*end).map(|(start, end)| OutlinePart {
+                    start,
+                    end,
+                    points: points.unwrap_or(1024),
+                }),
+            },
+            Self::ClipDetail { track, scene } => Request::ClipDetail {
+                track: *track,
+                scene: *scene,
+            },
+            Self::LineDetail { track, target } => Request::LineDetail {
+                track: *track,
+                target: *target,
+            },
+            Self::AssetPurge => Request::AssetPurge { expected },
+            Self::AssetRestore { folder } => Request::AssetRestore {
+                folder: folder.clone(),
+                expected,
+            },
+            Self::AssetCollect { folder } => Request::AssetCollect {
+                folder: folder.clone(),
+                expected,
+            },
+            Self::JobStatus { job } => Request::JobStatus { job: *job },
+            Self::JobCancel { job } => Request::JobCancel { job: *job },
+            Self::New => Request::New { expected },
+            Self::Open { path } => Request::Open {
+                path: path.clone(),
+                expected,
+            },
+            Self::Save { path, overwrite } => Request::Save {
+                path: path.clone(),
+                overwrite: overwrite.clone(),
+                expected,
+            },
+            Self::Recover { journal, force } => Request::Recover {
+                journal: *journal,
+                force: *force,
+                expected,
+            },
+            Self::RecoveryDiscard { journal } => Request::RecoveryDiscard {
+                journal: *journal,
+                expected,
+            },
+            Self::Quit { discard } => Request::Quit {
+                discard: *discard,
+                expected,
+            },
+        }
+    }
+}
+
+impl AudioAction {
+    /// 前提の付けようがない: 読むだけか、文書によらない。
+    fn reads(&self) -> bool {
+        matches!(
+            self,
+            Self::AudioStatus
+                | Self::AudioDevices
+                | Self::Meters
+                | Self::AudioSet { .. }
+                | Self::AudioRestart
+                | Self::MidiStatus
+                | Self::MidiSet { .. }
+                | Self::MidiSend { .. }
+                | Self::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
+                | Self::Preset(PresetAction::PresetList)
+                | Self::Sound(SoundAction::Folders | SoundAction::Search { .. })
+        )
+    }
+
+    fn request(&self, expected: Expected) -> Result<Request, CliError> {
+        Ok(match self {
+            Self::AudioStatus => Request::AudioStatus,
+            Self::AudioDevices => Request::AudioDevices,
+            Self::Meters => Request::Meters,
+            Self::AudioSet {
+                device,
+                sample_rate,
+                buffer,
+                channels,
+                input,
+                input_channels,
+                record_offset,
+            } => Request::audio_set(AudioChange {
+                device: device.clone(),
+                sample_rate: *sample_rate,
+                buffer: *buffer,
+                pair: *channels,
+                input: InputChange {
+                    device: input.clone(),
+                    channels: *input_channels,
+                    offset_frames: *record_offset,
+                },
+            }),
+            Self::Take(action) => action.request(expected),
+            Self::Preset(action) => action.request(expected)?,
+            Self::Sound(action) => action.request(expected)?,
+            Self::AudioRestart => Request::audio_restart(),
+            Self::MidiStatus => Request::MidiStatus,
+            Self::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
+            Self::MidiSend { bytes } => Request::midi_send(bytes.clone()),
+            Self::MonitorListen { listening, turn } => Request::MonitorListen {
+                listening: *listening,
+                turn: *turn,
+                expected,
+            },
+            Self::MidiLearn { target, only } => Request::MidiLearn {
+                target: target.0,
+                only: *only,
+                expected,
+            },
+        })
+    }
+}
+
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
 /// `input` は、`batch` がコマンドを読む標準入力。
 fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
@@ -1067,29 +1255,12 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         document: cli.expected_document,
         revision: cli.expected_revision,
     };
-    let reads = matches!(
-        cli.action,
-        Action::Show
-            | Action::Render { .. }
-            | Action::AssetVerify
-            | Action::AssetUnused
-            | Action::SampleOutline { .. }
-            | Action::ClipDetail { .. }
-            | Action::LineDetail { .. }
-            | Action::JobStatus { .. }
-            | Action::JobCancel { .. }
-            | Action::AudioStatus
-            | Action::AudioDevices
-            | Action::Meters
-            | Action::AudioSet { .. }
-            | Action::AudioRestart
-            | Action::MidiStatus
-            | Action::MidiSet { .. }
-            | Action::MidiSend { .. }
-            | Action::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
-            | Action::Preset(PresetAction::PresetList)
-            | Action::Sound(SoundAction::Folders | SoundAction::Search { .. })
-    );
+    let reads = match &cli.action {
+        Action::Show | Action::Render { .. } => true,
+        Action::File(action) => action.reads(),
+        Action::Audio(action) => action.reads(),
+        _ => false,
+    };
     if expected != Expected::NOTHING && reads {
         return Err(CliError::NothingToExpect);
     }
@@ -1176,132 +1347,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 },
             }
         }
-        Action::AssetImport {
-            path,
-            track,
-            scene,
-            new_track,
-            sampler,
-            seen,
-        } => Request::AssetImport {
-            path: path.clone(),
-            into: match (*sampler, *track, *scene) {
-                (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
-                (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
-                (None, None, Some(scene)) if *new_track => {
-                    Some(ImportTarget::NewAudioTrack { scene })
-                }
-                _ => None,
-            },
-            seen: seen.clone(),
-            expected,
-        },
-        Action::AssetLocate {
-            asset,
-            path,
-            replace,
-        } => Request::AssetLocate {
-            asset: *asset,
-            path: path.clone(),
-            replace: *replace,
-            expected,
-        },
-        Action::AssetVerify => Request::AssetVerify,
-        Action::AssetUnused => Request::AssetUnused,
-        Action::SampleOutline {
-            asset,
-            start,
-            end,
-            points,
-        } => Request::SampleOutline {
-            asset: *asset,
-            part: start.zip(*end).map(|(start, end)| OutlinePart {
-                start,
-                end,
-                points: points.unwrap_or(1024),
-            }),
-        },
-        Action::ClipDetail { track, scene } => Request::ClipDetail {
-            track: *track,
-            scene: *scene,
-        },
-        Action::LineDetail { track, target } => Request::LineDetail {
-            track: *track,
-            target: *target,
-        },
-        Action::AssetPurge => Request::AssetPurge { expected },
-        Action::AssetRestore { folder } => Request::AssetRestore {
-            folder: folder.clone(),
-            expected,
-        },
-        Action::AssetCollect { folder } => Request::AssetCollect {
-            folder: folder.clone(),
-            expected,
-        },
-        Action::JobStatus { job } => Request::JobStatus { job: *job },
-        Action::JobCancel { job } => Request::JobCancel { job: *job },
-        Action::New => Request::New { expected },
-        Action::Open { path } => Request::Open {
-            path: path.clone(),
-            expected,
-        },
-        Action::Save { path, overwrite } => Request::Save {
-            path: path.clone(),
-            overwrite: overwrite.clone(),
-            expected,
-        },
-        Action::Recover { journal, force } => Request::Recover {
-            journal: *journal,
-            force: *force,
-            expected,
-        },
-        Action::RecoveryDiscard { journal } => Request::RecoveryDiscard {
-            journal: *journal,
-            expected,
-        },
-        Action::Quit { discard } => Request::Quit {
-            discard: *discard,
-            expected,
-        },
-        Action::AudioStatus => Request::AudioStatus,
-        Action::AudioDevices => Request::AudioDevices,
-        Action::Meters => Request::Meters,
-        Action::AudioSet {
-            device,
-            sample_rate,
-            buffer,
-            channels,
-            input,
-            input_channels,
-            record_offset,
-        } => Request::audio_set(AudioChange {
-            device: device.clone(),
-            sample_rate: *sample_rate,
-            buffer: *buffer,
-            pair: *channels,
-            input: InputChange {
-                device: input.clone(),
-                channels: *input_channels,
-                offset_frames: *record_offset,
-            },
-        }),
-        Action::Take(action) => action.request(expected),
-        Action::Preset(action) => action.request(expected)?,
-        Action::Sound(action) => action.request(expected)?,
-        Action::AudioRestart => Request::audio_restart(),
-        Action::MidiStatus => Request::MidiStatus,
-        Action::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),
-        Action::MidiSend { bytes } => Request::midi_send(bytes.clone()),
-        Action::MonitorListen { listening, turn } => Request::MonitorListen {
-            listening: *listening,
-            turn: *turn,
-            expected,
-        },
-        Action::MidiLearn { target, only } => Request::MidiLearn {
-            target: target.0,
-            only: *only,
-            expected,
-        },
+        Action::File(action) => action.request(expected),
+        Action::Audio(action) => action.request(expected)?,
     })
 }
 
@@ -1930,8 +1977,9 @@ mod tests {
         const KIB: usize = 1024;
         eprintln!(
             "このテストが stack overflow で落ちたら、1 つの enum のサブコマンドが多すぎます。\
-             crates/aoto-core/src/command.rs の commands! の、いちばん大きい組を 2 つに分けてください \
-             (スタックは増やさない)。"
+             いちばん大きい組を、意味の切れ目で 2 つに分けてください (スタックは増やさない)。組があるのは 2 か所: \
+             crates/aoto-cli/src/main.rs の Action・FileAction・AudioAction などと、\
+             crates/aoto-core/src/command.rs の commands!。"
         );
         let small = std::thread::Builder::new().stack_size(KIB << 10);
         let built = small.spawn(|| {
@@ -2311,22 +2359,22 @@ mod tests {
     fn file_actions_need_the_running_app() {
         assert_eq!(
             parse(&["save"]),
-            Action::Save {
+            Action::File(FileAction::Save {
                 path: None,
                 overwrite: None
-            }
+            })
         );
         // 上書きは、置き換える版の指紋を書く。「何があっても」という書き方はない。
         let identity = format!("sha256:{}:1234", "ab".repeat(32));
         assert_eq!(
             parse(&["save", "--overwrite", &identity, "song.aoto"]),
-            Action::Save {
+            Action::File(FileAction::Save {
                 path: Some(PathBuf::from("song.aoto")),
                 overwrite: Some(FileIdentity {
                     bytes: 1234,
                     sha256: "ab".repeat(32)
                 })
-            }
+            })
         );
         for bad in [
             &["save", "--overwrite"][..],
@@ -2339,15 +2387,18 @@ mod tests {
         }
         assert_eq!(
             parse(&["open", "song.aoto"]),
-            Action::Open {
+            Action::File(FileAction::Open {
                 path: PathBuf::from("song.aoto")
-            }
+            })
         );
         let path = std::env::temp_dir().join(format!("aoto-nolive-{}.aoto", std::process::id()));
-        assert_eq!(parse(&["quit"]), Action::Quit { discard: false });
+        assert_eq!(
+            parse(&["quit"]),
+            Action::File(FileAction::Quit { discard: false })
+        );
         assert_eq!(
             parse(&["quit", "--discard"]),
-            Action::Quit { discard: true }
+            Action::File(FileAction::Quit { discard: true })
         );
         for args in [
             &["new"][..],
