@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl, type Control } from "./controls";
-import { drag } from "./mapChain";
+import { drag } from "./mapActs";
 import { keyRows, type Gesture } from "./mapKeys";
 import type { Survey } from "./mapParts";
 import { gesturesOf } from "./mapSession";
