@@ -1,6 +1,6 @@
 # 書き出した音の、サンプルのビット列のハッシュ。1 行は「OS-CPU 名前 FNV-1a (64 bit)」。
 # 手で書き換えない: 手元の環境は scripts/update-golden.sh が、CI の環境は scripts/update-golden.sh --from-ci が書き直す
-# (落ちた 2 つのジョブ、linux の test (2/4) と Intel の Mac の desktop の、両方が終わってから 1 度)。
+# (落ちた 2 つのジョブ、linux の test (4 組のどれか。テストが増えると移る) と Intel の Mac の desktop の、両方が終わってから 1 度)。
 #
 # macos-aarch64: 手元で記録した。CI (macos-latest) の desktop ジョブでも同じ値。
 # linux-x86_64:  be47388 を CI (ubuntu-latest) で動かして出た行。`demo_eq_saturator` は、遅れをそろえた #115 の CI で確かめた値。17 個のうち 16 個は macos-aarch64 と同じ値で、
@@ -34,6 +34,7 @@ linux-x86_64 v5-early/scene-2 64212afe8f7f0671
 linux-x86_64 v5-history/scene-1 7a3e8024d02edb55
 linux-x86_64 v5-history/scene-2 b928f2d0e7a08325
 linux-x86_64 v5-history/scene-3 ef1fb7cfe5793e5d
+linux-x86_64 choked_hats 43f54666a17cb805
 macos-x86_64 audio_loops ada8e4ffe4e54980
 macos-x86_64 audio_warped 9d44328dd9b79081
 macos-x86_64 demo_compressor_limiter b66b91eb3d8724d1
@@ -62,6 +63,7 @@ macos-x86_64 v5-early/scene-2 64212afe8f7f0671
 macos-x86_64 v5-history/scene-1 7a3e8024d02edb55
 macos-x86_64 v5-history/scene-2 b928f2d0e7a08325
 macos-x86_64 v5-history/scene-3 ef1fb7cfe5793e5d
+macos-x86_64 choked_hats 43f54666a17cb805
 macos-aarch64 demo_drop 7a584cd065f89911
 macos-aarch64 demo_shaped 3dfc83f1aecd2cb1
 macos-aarch64 solo_saw 50fb6613be252489

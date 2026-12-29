@@ -57,7 +57,7 @@ def main() -> int:
     if short:
         print(
             f"error: まだ記録の足りない環境があります: {', '.join(short)}。"
-            "linux は test (2/4)、Intel の Mac は desktop が終わってから、もう 1 度実行してください。",
+            "linux は test の 4 組、Intel の Mac は desktop が終わってから、もう 1 度実行してください。",
             file=sys.stderr,
         )
         return 1

@@ -6,7 +6,7 @@
 #   scripts/update-golden.sh                   この環境のもの
 #   scripts/update-golden.sh --from-ci [実行]  ほかの環境のビットの記録を、CI の落ちたジョブのログから (既定は、いまの commit の CI)
 #
-# 音を足しても変えても、ビットの記録は 2 つの CI のジョブのぶんが要る (linux は test (2/4)、Intel の Mac は desktop)。
+# 音を足しても変えても、ビットの記録は 2 つの CI のジョブのぶんが要る (linux は test の 4 組のどれか、Intel の Mac は desktop)。
 # **両方が終わってから**、1 度だけ --from-ci を実行して push すれば、CI は 1 回の追加で済む。
 set -eu
 cd "$(dirname "$0")/.."

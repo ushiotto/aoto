@@ -958,5 +958,62 @@ class ConflictMarks(unittest.TestCase):
         self.assertEqual(self.check(mark, "--cached", staged="直した\n").returncode, 0)
 
 
+class Bits(unittest.TestCase):
+    """音のビットの記録は、落ちたジョブのログから取る。どのジョブに出た行でもよい: テストを足すと、test の組は移る。"""
+
+    HOME = "# 説明\nmacos-aarch64 kick 00000000000000aa\nmacos-aarch64 hats 00000000000000bb\n"
+    KICKS = "linux-x86_64 kick 00000000000000aa\nmacos-x86_64 kick 00000000000000aa\n"
+
+    @staticmethod
+    def rows(job, platform, **bits):
+        head = f"{job}\tUNKNOWN STEP\t2026-12-29T16:55:19.2233060Z"
+        return "".join(f"{head}     {platform} {name} {value}\n" for name, value in bits.items())
+
+    def take(self, log):
+        with tempfile.TemporaryDirectory() as directory:
+            bits = Path(directory, "bits.txt")
+            bits.write_text(self.HOME + self.KICKS, encoding="utf-8")
+            answer = subprocess.run(
+                ["python3", ROOT / "scripts/ci-bits.py", bits], input=log, capture_output=True, text=True
+            )
+            return answer, bits.read_text(encoding="utf-8")
+
+    def test_the_rows_are_found_in_whichever_job_they_are(self):
+        both = {"kick": "00000000000000aa", "hats": "00000000000000cc"}
+        for shard in ("1/4", "2/4", "3/4", "4/4"):
+            with self.subTest(shard=shard):
+                log = "ci-ok\tRun\t落ちた\n" + self.rows("desktop", "macos-x86_64", **both)
+                answer, bits = self.take(log + self.rows(f"test ({shard})", "linux-x86_64", **both))
+                self.assertEqual(answer.returncode, 0, answer.stderr)
+                self.assertEqual(
+                    bits,
+                    self.HOME
+                    + "linux-x86_64 kick 00000000000000aa\nlinux-x86_64 hats 00000000000000cc\n"
+                    + "macos-x86_64 kick 00000000000000aa\nmacos-x86_64 hats 00000000000000cc\n",
+                )
+
+    def test_a_platform_whose_job_has_not_ended_is_named(self):
+        answer, bits = self.take(self.rows("test (3/4)", "linux-x86_64", kick="0" * 16, hats="1" * 16))
+        self.assertEqual(answer.returncode, 1)
+        self.assertIn("macos-x86_64", answer.stderr)
+        self.assertIn(f"linux-x86_64 hats {'1' * 16}", bits)
+
+    def test_a_cut_or_contradicting_log_changes_nothing(self):
+        cut = self.rows("test (3/4)", "linux-x86_64", hats="1" * 16)
+        two = self.rows("test (3/4)", "linux-x86_64", kick="0" * 16, hats="1" * 16)
+        for log in (cut, two + self.rows("test (4/4)", "linux-x86_64", hats="2" * 16)):
+            answer, bits = self.take(log)
+            self.assertEqual((answer.returncode, bits), (1, self.HOME + self.KICKS))
+
+    def test_no_message_names_a_shard(self):
+        for path in (
+            "scripts/ci-bits.py",
+            "scripts/update-golden.sh",
+            "crates/aoto-harness/tests/migrated_audio.rs",
+            "crates/aoto-harness/tests/migrated/bits.txt",
+        ):
+            self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), r"test \(\d/\d\)", path)
+
+
 if __name__ == "__main__":
     unittest.main()
