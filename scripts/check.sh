@@ -218,6 +218,8 @@ run() {
   esac
 }
 
+./scripts/check-disk.sh
+
 if [ "${1-}" = fast ]; then
   shift
   run_fast "$@"
