@@ -81,6 +81,9 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::MonitorListen { expected, .. }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
+        | Request::SongRecordStart { expected }
+        | Request::SongRecordStop { expected, .. }
+        | Request::SongRecordCancel { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -466,6 +469,11 @@ pub fn recording() -> impl Strategy<Value = Request> {
             .prop_map(|(slot, expected)| Request::RecordStart { slot, expected }),
         1 => (proptest::option::of(take.clone()), expected())
             .prop_map(|(take, expected)| Request::RecordStop { take, expected }),
+        1 => expected().prop_map(|expected| Request::SongRecordStart { expected }),
+        1 => (proptest::option::of(any::<u32>()), expected())
+            .prop_map(|(turn, expected)| Request::SongRecordStop { turn, expected }),
+        1 => (proptest::option::of(any::<u32>()), expected())
+            .prop_map(|(turn, expected)| Request::SongRecordCancel { turn, expected }),
         1 => (take.clone(), some_slot, expected())
             .prop_map(|(take, slot, expected)| Request::TakeRecover { take, slot, expected }),
         1 => (take, expected()).prop_map(|(take, expected)| Request::TakeDiscard { take, expected }),
@@ -713,6 +721,37 @@ fn bounce() -> impl Strategy<Value = Request> {
             expected,
         },
     )
+}
+
+/// 通るバウンスのあとに、`paths` のどこかか、いまのファイルへの保存が続く。バウンスした音が、ディスクに届く道。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn bounced_and_saved(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Request>> {
+    let order = (0_usize..2, 0_usize..2, any::<bool>()).prop_map(|(track, scene, replace)| {
+        let order = BounceOrder {
+            track: track.into(),
+            what: BounceWhat::Clip {
+                scene: scene.into(),
+                turns: 1,
+                settled: false,
+            },
+            replace,
+            sample_rate: Some(8_000),
+        };
+        let expected = Expected::NOTHING;
+        Request::Bounce { order, expected }
+    });
+    let save = prop::option::of(prop::sample::select(paths)).prop_map(|path| Request::Save {
+        path,
+        overwrite: None,
+        expected: Expected::NOTHING,
+    });
+    (order, save.clone(), prop::option::of(save)).prop_map(|(bounce, first, again)| {
+        let saves = std::iter::once(first).chain(again);
+        std::iter::once(bounce).chain(saves).collect()
+    })
 }
 
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す

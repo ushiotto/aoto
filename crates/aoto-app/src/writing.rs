@@ -582,7 +582,7 @@ impl App {
     /// 保存していない変更があるか。触っていて、まだ書いていないものも数える。
     #[must_use]
     pub fn dirty(&self) -> bool {
-        self.document.dirty() || !self.writer.passes.is_empty()
+        self.document.dirty() || !self.writer.passes.is_empty() || self.performing.has_begun()
     }
 
     /// 書いた線を変えるのに、その線を見ていない依頼を断る。コマンドは順に実行されるので、それぞれが出会う線で見る: 前のコマンドが

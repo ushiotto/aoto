@@ -89,7 +89,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 25] = [
+const WIRE_ROOTS: [&str; 27] = [
     "BounceReport",
     "ExportReport",
     "Request",
@@ -110,6 +110,8 @@ const WIRE_ROOTS: [&str; 25] = [
     "ResultOf",
     "Job",
     "Recording",
+    "SongRecording",
+    "SongRecorded",
     "TakeResult",
     "TakeList",
     "PresetReport",
@@ -307,6 +309,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
         audio: None,
+        song_recording: None,
+        song_recorded: None,
         recording: None,
         take: None,
         takes: None,

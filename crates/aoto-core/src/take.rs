@@ -50,6 +50,8 @@ pub enum TakeEnd {
     TooLong,
     /// 1 度に鳴らしたところに、境が多すぎた (エンジンの印の置き場より多い)。
     Crowded,
+    /// 演奏を曲に録っていて、曲の配置かクリップの中身の数の上限に来た。
+    SongFull,
     /// アプリを終えた。
     Quit,
 }
@@ -69,6 +71,7 @@ impl TakeEnd {
             Self::WriteFailed => "write_failed",
             Self::TooLong => "too_long",
             Self::Crowded => "crowded",
+            Self::SongFull => "song_full",
             Self::Quit => "quit",
         }
     }

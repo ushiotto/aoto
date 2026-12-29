@@ -22,6 +22,10 @@ use super::preferences::Preferences;
 use super::tests::handle;
 use super::{closing, tell_recording, AppState};
 
+/// 演奏を曲に録るテスト。
+#[path = "performing_tests.rs"]
+mod performing;
+
 /// 入力を聞くテスト。
 #[path = "listen_tests.rs"]
 mod listen;

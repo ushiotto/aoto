@@ -3,4 +3,4 @@
 /**
  * 録音が終わった理由。
  */
-export type TakeEnd = "asked" | "punched_out" | "transport_stopped" | "moved" | "document_replaced" | "output_lost" | "input_lost" | "write_failed" | "too_long" | "crowded" | "quit";
+export type TakeEnd = "asked" | "punched_out" | "transport_stopped" | "moved" | "document_replaced" | "output_lost" | "input_lost" | "write_failed" | "too_long" | "crowded" | "song_full" | "quit";

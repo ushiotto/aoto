@@ -141,6 +141,25 @@ enum TakeAction {
         /// 終える録音のテイクの名前 (record-start が返す "recording" の "take")。書かなければ、いま進んでいる録音
         take: Option<String>,
     },
+    /// (--live のみ) 演奏を曲に録り始める: 起動・停止・フォローアクションで替わっていくものを、鳴ったとおりに曲 (SONG) の配置にする。
+    /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` や clip-launch)。動いていれば、いまから。
+    /// 起動してあるものは途中から入り、曲を鳴らし続けたトラックには触らない。入力の録音 (record-start) とは、同時にできない。
+    /// いまの様子は show の `"song_recording"`
+    SongRecordStart,
+    /// (--live のみ) 演奏を録るのを、いま終えて、曲に並べる (Undo 1 回で戻る)。結果は `"song_recorded"`: 置いた数 (placed)、置けなかった数
+    /// (`left_out`)、範囲 (from と to の拍)、終わった理由 (end)。演奏した範囲にあった配置は切られ、止めていたところは空く。ループしていたら、最後の周が残る。
+    /// トラックは起動したもののままなので、曲を聞くには arrange-return。
+    /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこまでが並ぶ。並べられなければ (曲の上限)、理由を言って失敗し、曲は変わらない。並ぶまでは、保存していない変更があるのと同じ
+    /// (new と open は一緒に捨て、quit は --discard なしでは断る)
+    SongRecordStop {
+        /// 終える演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
+        turn: Option<u32>,
+    },
+    /// (--live のみ) 録っている演奏を捨てる。曲は変わらない
+    SongRecordCancel {
+        /// 捨てる演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
+        turn: Option<u32>,
+    },
     /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
     /// 覚えているのは、最近の 16 個だけ
     TakeStatus {
@@ -777,7 +796,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / record-start / record-stop / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / record-start / record-stop / song-record-start / song-record-stop / song-record-cancel / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -790,6 +809,11 @@ enum CliError {
          stopped for the attempt: it was reopened with the previous settings, or is being retried (see \"audio\")"
     )]
     AudioReverted(Box<aoto_ipc::AudioReport>),
+    /// 演奏は終わったが、曲に並べられなかった。
+    #[error(
+        "the performance is over, but it was NOT laid in the song, which has not changed: {0}"
+    )]
+    NotLaid(String),
     #[error(
         "--expected-revision and --expected-document go with a command that changes something \
          (not with show or render, which only read, nor with the audio-* settings, which are not part of a document)"
@@ -1114,6 +1138,15 @@ impl TakeAction {
             },
             TakeAction::RecordStop { take } => Request::RecordStop {
                 take: take.clone(),
+                expected,
+            },
+            TakeAction::SongRecordStart => Request::SongRecordStart { expected },
+            TakeAction::SongRecordStop { turn } => Request::SongRecordStop {
+                turn: *turn,
+                expected,
+            },
+            TakeAction::SongRecordCancel { turn } => Request::SongRecordCancel {
+                turn: *turn,
                 expected,
             },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
@@ -1618,6 +1651,9 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
@@ -1663,6 +1699,7 @@ fn run_live(
     match request {
         Request::RecordStart { .. } => return follow_take(&ask, answer, progress, Until::Begun),
         Request::RecordStop { .. } => return follow_take(&ask, answer, progress, Until::Settled),
+        Request::SongRecordStop { .. } => return laid(answer),
         _ => {}
     }
     let Some(job) = answer.started else {
@@ -1727,6 +1764,15 @@ enum Until {
 /// 録音 `answer.recording` が、`until` まで進むのを待つ。入力を使えずに終わったら、その断りにする。
 /// 途中で止められても (Ctrl-C)、録音は進む。
 ///
+/// 演奏を曲に並べた答え。並べられなかったら、失敗にする。
+fn laid(answer: Answer) -> Result<Answer, CliError> {
+    let result = answer.files.song_recorded.as_ref();
+    match result.and_then(|result| result.problem.clone()) {
+        Some(problem) => Err(CliError::NotLaid(problem)),
+        None => Ok(answer),
+    }
+}
+
 /// 結果は、いつもテイクの名前で尋ねる。ほかの人が次の録音を始めていても、別の録音の結果を返さない。アプリがその名前を忘れていたら、
 /// 結果は分からない。
 fn follow_take(
@@ -1941,6 +1987,9 @@ fn failure_report(error: &CliError) -> (String, u8) {
             "audio".to_owned(),
             serde_json::to_value(audio).unwrap_or_default(),
         );
+    }
+    if let CliError::NotLaid(_) = error {
+        report.insert("kind".to_owned(), "not_laid".into());
     }
     if let CliError::App(failure) = error {
         // 断りの JSON は `{"kind": …, ほかの項目}`。文 (`message`) は `error` に入っているので、写さない。
@@ -2800,6 +2849,29 @@ mod tests {
             Err(CliError::App(Failure::Audio { .. }))
         ));
         assert!(settled(&result(0, false)).is_ok());
+    }
+
+    /// 演奏を曲に並べられなかった `song-record-stop` は、成功に見えない。
+    #[test]
+    fn a_performance_that_could_not_be_laid_is_a_failure() {
+        let mut answer = opened(&temp("not-laid"));
+        let mut result = serde_json::json!({
+            "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
+            "placed": 0, "from_copies": 0, "left_out": 0, "changed": false, "revision": 0,
+        });
+        let mut with = |result: &serde_json::Value| {
+            answer.files.song_recorded =
+                Some(serde_json::from_value(result.clone()).expect("a result"));
+            laid(answer.clone())
+        };
+        assert!(with(&result).is_ok());
+        result["problem"] = "the song is full".into();
+        let error = with(&result).expect_err("not laid");
+        let (line, code) = failure_report(&error);
+        assert_eq!(code, EXIT_FAILED);
+        let line: serde_json::Value = serde_json::from_str(&line).expect("json");
+        assert_eq!(line["kind"], "not_laid");
+        assert!(line["error"].to_string().contains("the song is full"));
     }
 
     /// 結果を聞けなかったら、「分からない」(終了コード 3) と、どの録音かを言う。別の録音の結果で済ませない。

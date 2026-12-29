@@ -56,7 +56,7 @@ use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::monitor::Ear;
 use aoto_engine::plan::{RenderPlan, Stamp};
 use aoto_engine::preview::{preview, Booth, Stage};
-use aoto_engine::record::RecordOrder;
+use aoto_engine::record::{AskedAt, RecordOrder};
 use aoto_engine::transport::{Applied, Resume};
 use aoto_engine::{Engine, Play};
 use aoto_ipc::ChannelPair;
@@ -65,6 +65,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::consent::{Consent, Watch};
 use crate::live::{Inbox, Moment, CAPACITY};
+use crate::scroll::Scroll;
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
@@ -283,20 +284,61 @@ enum Errand {
     Release,
     /// この番号が通るあいだ、入力の音を聞く。やめる頼みは、ない: 通らなくなったことは、自分で見る ([`Watch`])。
     Listen(Consent, Ear),
+    /// 演奏の印を、この列に書く。終わりの印を書いたら、返す。
+    Mark(AskedAt, Scroll),
+    /// 演奏の印をやめて、列を返す。終わりの印は書かない。
+    CancelMarking,
 }
 
 /// 1 度の録音で送る頼みの数 (始める・終える・返す) と、1 度聞くあいだに送る数 (聞く)。終える・返すを送るのは、始めるを送った
-/// 録音だけで、返ってくるまで、次の録音も、次に聞くのも始まらないので、列はあふれない。
-const ERRANDS: usize = 4;
+/// 録音だけで、返ってくるまで、次の録音も、次に聞くのも始まらないので、列はあふれない。演奏の印も同じ: 返ってくるまで次は始めず、
+/// 送るのは、多くて 2 つ (始める・やめる)。
+const ERRANDS: usize = 6;
 
 /// 録音とモニターの、制御側の口。流れ 1 つに 1 つ。
 pub struct Desk {
     errands: Producer<Errand>,
     sides: Consumer<OutputSide>,
     ears: Consumer<Ear>,
+    scrolls: Consumer<Scroll>,
+    marking: Marking,
+}
+
+/// 演奏の印の列を渡してから、返ってくるまで。同じ頼みは 1 度しか送らない: 送り直しで、録音の頼みの入るところをなくさない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Marking {
+    No,
+    Asked,
+    Cancelled,
 }
 
 impl Desk {
+    /// 演奏の印を頼む。前の列が返ってきていないか、送れなければ `false` (何も頼んでいない)。
+    #[must_use]
+    pub fn mark(&mut self, asked: AskedAt, scroll: Scroll) -> bool {
+        self.reclaim_scroll();
+        if self.marking != Marking::No || self.errands.push(Errand::Mark(asked, scroll)).is_err() {
+            return false;
+        }
+        self.marking = Marking::Asked;
+        true
+    }
+
+    pub fn cancel_marking(&mut self) {
+        if self.marking == Marking::Asked {
+            self.marking = Marking::Cancelled;
+            let _ = self.errands.push(Errand::CancelMarking);
+        }
+    }
+
+    /// 返ってきた列を、ここで解放する。
+    pub fn reclaim_scroll(&mut self) {
+        while let Ok(scroll) = self.scrolls.pop() {
+            drop(scroll);
+            self.marking = Marking::No;
+        }
+    }
+
     /// 録音を頼む。
     ///
     /// # Errors
@@ -352,6 +394,9 @@ struct Tap {
     /// いま通る番号。
     watch: Watch,
     ears: Producer<Ear>,
+    /// 演奏の印を書く列。
+    scroll: Option<Scroll>,
+    scrolls: Producer<Scroll>,
 }
 
 impl Tap {
@@ -362,7 +407,8 @@ impl Tap {
             let held = match errand {
                 Errand::Begin(..) => self.side.is_some(),
                 Errand::Listen(..) => self.ear.is_some(),
-                Errand::Stop | Errand::Release => false,
+                Errand::Mark(..) => self.scroll.is_some(),
+                Errand::Stop | Errand::Release | Errand::CancelMarking => false,
             };
             if held {
                 return;
@@ -379,6 +425,14 @@ impl Tap {
                     self.give_back();
                 }
                 Ok(Errand::Listen(consent, ear)) => self.ear = Some((consent, ear)),
+                Ok(Errand::Mark(asked, scroll)) => {
+                    engine.mark_played(asked);
+                    self.scroll = Some(scroll);
+                }
+                Ok(Errand::CancelMarking) => {
+                    engine.cancel_marking();
+                    self.give_scroll_back();
+                }
                 Err(_) => return,
             }
         }
@@ -411,6 +465,26 @@ impl Tap {
         held
     }
 
+    /// 最後のブロックの演奏の印を、列に書く。終わったら返す。
+    fn write_marks(&mut self, engine: &mut Engine) {
+        let Some(scroll) = &mut self.scroll else {
+            return;
+        };
+        if engine.played_marks().iter().any(|mark| scroll.write(mark)) {
+            // 列が足りなくて終えたときは、エンジンはまだ続けるつもりでいる。
+            engine.cancel_marking();
+            self.give_scroll_back();
+        }
+    }
+
+    fn give_scroll_back(&mut self) {
+        if let Some(scroll) = self.scroll.take() {
+            if let Err(rtrb::PushError::Full(scroll)) = self.scrolls.push(scroll) {
+                self.scroll = Some(scroll);
+            }
+        }
+    }
+
     /// 持っていたものを返す。
     fn give_back(&mut self) {
         if let Some(side) = self.side.take() {
@@ -425,6 +499,7 @@ impl Tap {
         let (errands, received) = RingBuffer::new(ERRANDS);
         let (back, sides) = RingBuffer::new(1);
         let (ears, left) = RingBuffer::new(1);
+        let (scrolls, written) = RingBuffer::new(1);
         let tap = Self {
             errands: received,
             side: None,
@@ -432,11 +507,15 @@ impl Tap {
             ear: None,
             watch,
             ears,
+            scroll: None,
+            scrolls,
         };
         let desk = Desk {
             errands,
             sides,
             ears: left,
+            scrolls: written,
+            marking: Marking::No,
         };
         (tap, desk)
     }
@@ -668,6 +747,7 @@ impl Renderer {
                     side.edge(edge);
                 }
             }
+            core.tap.write_marks(&mut core.engine);
             for (src, dst) in buf
                 .as_chunks::<2>()
                 .0

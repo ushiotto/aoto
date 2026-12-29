@@ -1,5 +1,5 @@
 // キーの登録簿 (src/logic/keymap.ts) の検査。表の間違いを、直し方つきの文にする (src/test/keymap.test.ts が使う)。
-import { FILE_CLI } from "./cli";
+import { FILE_CLI } from "./cliFiles";
 import { hasCliLine } from "./cliOrder";
 import { AREA_NAMES, formatChord } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
@@ -77,7 +77,7 @@ export function registryProblems(operations: readonly Declared[]): string[] {
     } else if (produces.kind === "file") {
       if (!Object.hasOwn(FILE_CLI, produces.action)) {
         problems.push(
-          `${operation.id}: ファイル操作 ${produces.action} に、CLI の行がありません。src/logic/cli.ts の FILE_CLI に足してください。`,
+          `${operation.id}: ファイル操作 ${produces.action} に、CLI の行がありません。src/logic/cliFiles.ts の FILE_CLI に足してください。`,
         );
       }
     } else if (produces.kind === "request") {
