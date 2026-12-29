@@ -298,6 +298,8 @@ pub struct Lane {
     pub next: Option<Beats>,
     /// 曲のどこを鳴らしているか ([`crate::song`])。計画と位置から決まるので、報告には入れない。
     pub(crate) song: Spot,
+    /// 依頼かフォローアクションで、いまの出所に替わった拍。替わったフレームでだけ見る ([`crate::marks`]) ので、報告には入れない。
+    pub(crate) since: Beats,
 }
 
 /// 止まっていて、何も待っていない ([`crate::Engine::new`] のエンジンの、はじめの状態)。
@@ -315,6 +317,7 @@ impl Lane {
             queued: None,
             next: None,
             song: Spot::NOWHERE,
+            since: Beats::ZERO,
         }
     }
 
@@ -360,6 +363,8 @@ impl Lane {
         let deed = planned.action.choose(draw);
         let to = follow(deed, own, &cell.group, draw, |clip| track.cells.place(clip));
         let step = active.step.saturating_add(1);
+        let since = u64::try_from(active.origin.after(next)).unwrap_or(0);
+        self.since = Beats::from_ticks(since);
         let fired = match to {
             Followed::Stay => {
                 self.source = Source::Session(Active {
@@ -523,7 +528,7 @@ impl Lane {
     /// 依頼 `entry` が、拍 `beat` で起きる。`position` は、いまの曲の拍: それより前のフォローアクションは、済んだことにする。
     /// 曲に戻す依頼は、曲を鳴らさないエンジン (`home` が止めたもの。起動したものだけの書き出し) では、止めるのと同じ。
     fn fire(&mut self, entry: &PlannedLaunch, beat: Beats, position: Beats, home: Source) {
-        self.queued = None;
+        (self.queued, self.since) = (None, beat);
         let origin = ClipOrigin::at(beat);
         self.source = match entry.deed {
             Deed::Start(_) => Source::Session(Active {
