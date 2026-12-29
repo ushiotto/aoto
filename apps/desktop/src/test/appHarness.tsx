@@ -65,6 +65,8 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onProtectionChanged).mockImplementation(subscribed("onProtectionChanged"));
   vi.mocked(api.onJobChanged).mockImplementation(subscribed("onJobChanged"));
   vi.mocked(api.onRecordingChanged).mockImplementation(subscribed("onRecordingChanged"));
+  vi.mocked(api.onPerformanceChanged).mockImplementation(subscribed("onPerformanceChanged"));
+  vi.mocked(api.wantPerformance).mockResolvedValue();
   vi.mocked(api.onJobEnded).mockImplementation(subscribed("onJobEnded"));
   vi.mocked(api.onSamplesChanged).mockImplementation(subscribed("onSamplesChanged"));
 }

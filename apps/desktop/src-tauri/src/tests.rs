@@ -1225,11 +1225,13 @@ fn only_the_explicit_button_quits_an_unresponsive_window_and_the_question_says_w
 
 /// イベントの名前は、画面とアプリで同じ。
 #[test]
-fn the_window_and_the_app_use_the_same_event_names_for_closing() {
+fn the_window_and_the_app_use_the_same_event_names() {
     let api = include_str!("../../src/api.ts");
     for name in [
         super::closing::CLOSE_REQUESTED,
         super::closing::CLOSE_ACKNOWLEDGED,
+        super::performing::PERFORMANCE_CHANGED,
+        super::performing::PERFORMANCE_WANTED,
     ] {
         assert!(
             api.contains(&format!("\"{name}\"")),

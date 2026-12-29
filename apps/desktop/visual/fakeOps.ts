@@ -1,6 +1,7 @@
 // 画面の依頼を、偽のアプリ (fakeApi.ts) の答え方で分ける。
 import type { ClipRequest, LineRequest, ReadRequest } from "../src/logic/request";
 import type { Request } from "../src/types";
+import type { WholeView } from "./stage";
 
 export type AudioRequest = Extract<
   Request,
@@ -76,3 +77,13 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
 ]);
 export const isJob = (request: Exclude<Request, OwnRead>): request is JobRequest => JOB_OPS.has(request.op);
 export const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
+
+/** 尋ねるか、聞くだけの依頼。何も変えないので、見ていた文書だけを添える。 */
+const asksOnly = (request: DocumentRequest) =>
+  request.op === "clip_hear" || (request.op === "clip_slice" && request.order.dry_run === true);
+
+/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。変える依頼には、必ず両方が付いている。 */
+export function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {
+  if (asksOnly(request)) return request.expected_document === view.document;
+  return request.expected_document === view.document && request.expected_revision === view.revision;
+}

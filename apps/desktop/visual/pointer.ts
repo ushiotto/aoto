@@ -12,3 +12,10 @@ export async function grabAndMove(page: Page, [x, y]: readonly [number, number],
   await page.mouse.down();
   await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
 }
+
+/** 運べるもの (スロットのクリップか、一覧の見つけた音) と、行き先 (スロットか、ドラムのマス)。 */
+export const grippable = (page: Page, from: string | { sound: string } | { pad: string }) => {
+  if (typeof from === "string") return page.getByRole("button", { name: from, exact: true });
+  if ("pad" in from) return page.getByRole("option", { name: from.pad, exact: true });
+  return page.getByRole("option", { name: from.sound });
+};

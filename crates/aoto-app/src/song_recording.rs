@@ -9,7 +9,10 @@
 
 use aoto_core::{CommandError, Laying, Performed, Revision, TakeEnd};
 use aoto_engine::marks::{Marked, PlayedMark};
-use aoto_ipc::{song_beats, DocumentId, Expected, Request, SongRecorded, SongRecording, View};
+use aoto_ipc::{
+    song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, Request, SongRecorded,
+    SongRecording, View,
+};
 
 use crate::performance::Performance;
 use crate::{App, Entry, Error};
@@ -25,6 +28,9 @@ pub(crate) struct Performing {
     turn: u32,
     /// 録り始めたことを、画面に知らせたか。
     told: bool,
+    /// この演奏で、画面に最後に送った中身と、その番号 ([`App::performance_change`])。
+    shown: Vec<PerformedTrack>,
+    number: u32,
     last: Option<SongRecorded>,
 }
 
@@ -99,6 +105,8 @@ impl App {
         self.sound.start_performance(&self.document)?;
         self.performing.live = Some((self.document.id(), Performance::default()));
         self.performing.told = false;
+        self.performing.shown = Vec::new();
+        self.performing.number = 0;
         self.performing.turn = self.performing.turn.saturating_add(1);
         Ok(())
     }
@@ -175,6 +183,39 @@ impl App {
         };
         self.sequence = self.sequence.saturating_add(1);
         Some((self.view(), told))
+    }
+
+    /// 録っている演奏の、前に送ってから替わったところ。なければ `None`。`whole` なら (画面が開き直した、知らせを取りこぼした)、すべて。
+    pub fn performance_change(&mut self, whole: bool) -> Option<PerformanceChange> {
+        let Performing {
+            live,
+            turn,
+            shown,
+            number,
+            ..
+        } = &mut self.performing;
+        let (document, own) = live.as_ref().filter(|(_, own)| own.began().is_some())?;
+        let now = own.tracks();
+        let whole = whole || *number == 0;
+        let before = std::mem::replace(shown, now.clone());
+        let tracks: Vec<PerformedTrack> = if whole {
+            now
+        } else {
+            now.into_iter()
+                .filter(|own| !before.contains(own))
+                .collect()
+        };
+        if tracks.is_empty() && !whole {
+            return None;
+        }
+        *number = number.saturating_add(1);
+        Some(PerformanceChange {
+            document: *document,
+            turn: *turn,
+            number: *number,
+            whole,
+            tracks,
+        })
     }
 
     /// 印を聞く。返すのは、終わった理由。曲に入りきらなくなる印の手前で終える。

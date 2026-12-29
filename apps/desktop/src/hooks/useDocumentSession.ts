@@ -41,6 +41,8 @@ interface Picking {
 export interface DocumentSession
   extends SessionState, Picking, FileActions, Omit<Edits, "shown">, Pick<SendFile, "sendFile" | "line" | "after"> {
   roll: Roll;
+  /** 録っている演奏の、曲に並ぶことになるもの。 */
+  performed: ReturnType<typeof useViewSync>;
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /**
@@ -59,11 +61,6 @@ export interface DocumentSession
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
   failed: (error: string) => void;
 }
-
-/** 新しいものを読む (結果は、読むほうが画面に出す)。 */
-const start = (read: () => Promise<unknown>) => () => {
-  void read();
-};
 
 const picking = (emit: (event: SessionEvent) => void): Picking => ({
   select: (at) => {
@@ -117,10 +114,12 @@ export function useDocumentSession(): DocumentSession {
 
   const { run, grasp, shown, roll } = useEdits(state, parts, { hand, editor, show });
 
-  const { sendFile, line, pressed, settled, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
+  const { sendFile, aside, line, pressed, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  useViewSync(state.job ?? state.scan ?? state.exporting, {
-    load: start(read),
+  const performed = useViewSync(state.job ?? state.scan ?? state.exporting, {
+    load() {
+      void read();
+    },
     onExternal: ({ request, ...change }) => {
       const seen = arrived(change.view);
       editor.heard(seen, request);
@@ -160,6 +159,7 @@ export function useDocumentSession(): DocumentSession {
     after,
     read,
     send: sendFile,
+    aside,
     show: (change) => {
       emit({ kind: "dialog", change });
     },
@@ -168,20 +168,9 @@ export function useDocumentSession(): DocumentSession {
 
   const [picks] = useState(() => picking(emit));
 
-  const send = useCallback(
-    async (
-      build: (answered: View | null) => AsideRequest | null,
-      quiet = false,
-      begun?: (job: JobId) => void,
-    ): Promise<Delivery> => {
-      if (view === null) return { sent: false };
-      const delivery = await settled(await outbox.aside(build, quiet), begun);
-      // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
-      if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
-      show(delivery, quiet);
-      return delivery;
-    },
-    [view, outbox, editor, settled, show],
+  const send = useCallback<DocumentSession["send"]>(
+    (build, quiet, begun) => (view === null ? Promise.resolve({ sent: false }) : aside(build, quiet, begun)),
+    [view, aside],
   );
 
   return {
@@ -191,6 +180,7 @@ export function useDocumentSession(): DocumentSession {
     run,
     grasp,
     roll,
+    performed,
     ...picks,
     read,
     sendFile,

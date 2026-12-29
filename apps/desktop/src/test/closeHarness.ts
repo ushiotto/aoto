@@ -1,6 +1,7 @@
 // 窓を閉じる手順 (src/logic/close.ts) のテストが使う、アプリ役・依頼の列・時計。どれも、テストが決める。
 import { vi } from "vitest";
 import { createCloser, type CloseState } from "../logic/close";
+import type { Laid } from "../logic/performing";
 import type { Delivery, Pending, Tally } from "../logic/outbox";
 import type { Outcome } from "../logic/refusal";
 import type { DocumentRequest } from "../logic/request";
@@ -52,7 +53,10 @@ export function closeScene(current: View) {
   /** 保存の競合を選んでもらった結果 (保存できたら、そのあとの表示)。決めていなければ、保存しなかった。 */
   const resolveConflict = vi.fn<(seen: View, delivery: Delivery) => Promise<View | null>>(() => Promise.resolve(null));
   const takeOver = vi.fn<() => void>();
+  /** 録っている演奏を終えて並べた結果。決めていなければ、録っていない。 */
+  const lay = vi.fn<(seen: View) => Promise<Laid>>((seen) => Promise.resolve({ view: seen, problem: null }));
   const closer = createCloser({
+    lay,
     resolve: resolveConflict,
     takeOver,
     pending: () => pending,
@@ -103,6 +107,7 @@ export function closeScene(current: View) {
     }
   };
   return {
+    lay,
     ring,
     holdAnswers,
     app,

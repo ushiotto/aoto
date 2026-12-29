@@ -43,6 +43,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             line={session.songLine}
             unread={session.unread}
             showLine={session.showLine}
+            performed={session.performed}
           />
           <LowerPanel session={session} view={view} selected={selected} />
         </div>

@@ -1,15 +1,14 @@
+import type { ComponentProps } from "react";
 import type { SongHold } from "../hooks/useSongHold";
 import type { Action } from "../logic/action";
 import type { SongRowShown } from "../logic/songRows";
-import { NAMED } from "../logic/songBlocks";
-import { spansIn } from "../logic/songSight";
 import type { Sight } from "../logic/window";
 import { OpButton } from "./OpButton";
 import { ReturnButton } from "./ReturnButton";
 import { SongLane } from "./SongLane";
-import { SongMoving } from "./SongMoving";
+import { SongMarks } from "./SongMarks";
 
-interface Props extends SongRowShown {
+interface Props extends SongRowShown, Pick<ComponentProps<typeof SongMarks>, "view" | "performed"> {
   run: (action: Action) => void;
   selected: boolean;
   /** 右の欄が、このトラックのものか。 */
@@ -27,6 +26,8 @@ const NOTHING: readonly never[] = [];
 
 /** 曲の画面の、トラック 1 行: 名前 (押すと、右の欄が開く) と音の出所、その右に配置。曲から離れているトラックは、薄い行と、言葉の両方で分かる。 */
 export function SongRow({
+  view,
+  performed,
   track,
   words,
   run,
@@ -73,13 +74,7 @@ export function SongRow({
         {...hold.handlers}
       >
         <SongLane song={song === undefined ? NOTHING : song.placements} name={name} seen={seen} width={width} />
-        {spansIn(seen, width, chosen, NAMED).map((span) => (
-          <span key={span.left} className="song-chosen" style={span} />
-        ))}
-        {spansIn(seen, width, lifted, NAMED).map((span) => (
-          <span key={span.left} className="song-lifted" style={span} />
-        ))}
-        {moving && <SongMoving moving={moving} seen={seen} width={width} />}
+        <SongMarks {...{ view, track, performed, seen, width, chosen, lifted, moving }} />
       </div>
     </div>
   );

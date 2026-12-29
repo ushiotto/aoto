@@ -1,16 +1,18 @@
+import type { ComponentProps } from "react";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import { MAP_START, MAP_STOP } from "../logic/mapTargets";
 import { START, STOP } from "../logic/transport";
+import { PerformControls } from "./PerformControls";
 import { OpButton } from "./OpButton";
 
-interface Props {
-  playing: boolean;
+export interface PlayProps extends ComponentProps<typeof PerformControls> {
   run: (action: Action) => void;
 }
 
-/** 再生と停止。 */
-export function PlayButtons({ playing, run }: Props) {
+/** 再生と停止と、演奏を曲に録るボタン。 */
+export function PlayButtons({ run, ...performance }: PlayProps) {
+  const { playing } = performance.view.runtime.transport;
   return (
     <>
       <OpButton
@@ -37,6 +39,7 @@ export function PlayButtons({ playing, run }: Props) {
       >
         Stop
       </OpButton>
+      <PerformControls {...performance} />
     </>
   );
 }

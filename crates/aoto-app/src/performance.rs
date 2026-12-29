@@ -13,6 +13,7 @@ use aoto_core::{
     Beats, Clip, ClipId, Performed, PerformedClip, PerformedStretch, Project, TakeEnd, TrackId,
 };
 use aoto_engine::marks::{Marked, Played, PlayedMark};
+use aoto_ipc::{PerformedNow, PerformedSpan, PerformedTrack};
 
 /// 書く区間 1 つに、置くもの。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +119,40 @@ impl Performance {
                 self.ended = Some((mark.beat, why));
             }
         }
+    }
+
+    /// 画面に出す形で、演奏したトラックのすべて。
+    #[must_use]
+    pub fn tracks(&self) -> Vec<PerformedTrack> {
+        let clip_of = |what: Laid| match what {
+            Laid::Rest => None,
+            Laid::Clip { clip, .. } => Some(clip),
+        };
+        let now_of = |track: &TrackId| {
+            let Sounding { since, now } = self.now.get(track)?;
+            let clip = match now {
+                Played::Song => return None,
+                Played::Stopped => None,
+                Played::Clip { clip, .. } => Some(*clip),
+            };
+            let start = since.to_f64();
+            Some(PerformedNow { start, clip })
+        };
+        let all: BTreeSet<&TrackId> = self.now.keys().chain(self.laid.keys()).collect();
+        let each = all.into_iter().map(|track| {
+            let laid = self.laid.get(track).into_iter().flatten();
+            let spans = laid.map(|own| PerformedSpan {
+                start: own.start.to_f64(),
+                end: own.end.to_f64(),
+                clip: clip_of(own.what),
+            });
+            PerformedTrack {
+                track: *track,
+                spans: spans.collect(),
+                now: now_of(track),
+            }
+        });
+        each.collect()
     }
 
     /// 並べるクリップの数。

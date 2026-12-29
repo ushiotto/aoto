@@ -3,6 +3,7 @@ import {
   onExternalChange,
   onJobChanged,
   onJobEnded,
+  onPerformanceChanged,
   onPlayheadMoved,
   onProtectionChanged,
   onRecordingChanged,
@@ -19,6 +20,7 @@ import type {
   SentView,
 } from "../types";
 import { useJobWatch } from "./useJobWatch";
+import { usePerformedFeed, type PerformedFeed } from "./usePerformed";
 
 interface Handlers {
   /** いまの状態を読む。 */
@@ -51,8 +53,11 @@ export const RESUBSCRIBE_MS = 2000;
  *
  * 購読できなくても、いまの状態は読み、画面は使える。購読は、できるまで試し続け、できたら読み直す: 諦めると、進んでいる仕事が
  * 画面に出ず、やめられない。`job` (いま出している仕事) の知らせが途絶えたときも、読み直す。
+ *
+ * 録っている演奏の中身だけは、描き直しが画面全体に及ばないよう、返す置き場に入れる。購読したら、その全体も頼む。
  */
-export function useViewSync(job: Job | null, handlers: Handlers): void {
+export function useViewSync(job: Job | null, handlers: Handlers): PerformedFeed {
+  const performed = usePerformedFeed();
   const load = useEffectEvent(handlers.load);
   useJobWatch(job, handlers.load);
   const onExternal = useEffectEvent(handlers.onExternal);
@@ -80,6 +85,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
       await Promise.all(wanted.map((one) => each(one)));
       if (unmounted) return;
       load();
+      performed.want();
       if (failed.length > 0) retry = setTimeout(() => void subscribe(failed), RESUBSCRIBE_MS);
     };
     void subscribe([
@@ -88,6 +94,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
       () => onProtectionChanged(onProtection),
       () => onJobChanged(onJob),
       () => onRecordingChanged(onRecording),
+      () => onPerformanceChanged(performed.hear),
       () => onJobEnded(onJobEnd),
       () => onSamplesChanged(onSamples),
     ]);
@@ -96,5 +103,6 @@ export function useViewSync(job: Job | null, handlers: Handlers): void {
       clearTimeout(retry);
       for (const stop of stops) stop();
     };
-  }, []);
+  }, [performed]);
+  return performed;
 }

@@ -2,7 +2,8 @@
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import { aftermathOf } from "./stepAftermath";
-import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
+import { isAudio, expectsCurrent, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
+import { performances } from "./fakePerformances";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
@@ -46,16 +47,6 @@ function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
   hearMeters(metersNow(current));
   return Promise.resolve({ ok: true, view: given(current.view) });
-}
-
-/** 尋ねるか、聞くだけの依頼。何も変えないので、見ていた文書だけを添える。 */
-const asksOnly = (request: DocumentRequest) =>
-  request.op === "clip_hear" || (request.op === "clip_slice" && request.order.dry_run === true);
-
-/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。変える依頼には、必ず両方が付いている。 */
-function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {
-  if (asksOnly(request)) return request.expected_document === view.document;
-  return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
 const replaces = (request: Request) => request.op === "new" || request.op === "open" || request.op === "recover";
@@ -194,6 +185,7 @@ const fake: typeof Api = {
     return Promise.resolve(() => {});
   },
   onRecordingChanged: () => Promise.resolve(() => {}),
+  ...performances,
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
@@ -233,6 +225,8 @@ export const {
   onJobChanged,
   onJobEnded,
   onRecordingChanged,
+  onPerformanceChanged,
+  wantPerformance,
   onSamplesChanged,
   onMeters,
   onCloseRequested,

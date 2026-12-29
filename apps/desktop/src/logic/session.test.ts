@@ -142,9 +142,9 @@ test("the shortcut list and the close flow are screen state that survives a new 
   expect(sessionReducer(listed, { kind: "shortcuts", open: false }).shortcuts).toBe(false);
   const asking = sessionReducer(listed, {
     kind: "dialog",
-    change: { closing: { phase: "confirm", path: null, error: null } },
+    change: { closing: { phase: "confirm", path: null, dirty: true, error: null } },
   });
-  expect(asking.closing).toEqual({ phase: "confirm", path: null, error: null });
+  expect(asking.closing).toEqual({ phase: "confirm", path: null, dirty: true, error: null });
   expect(asking.shortcuts).toBe(true);
   expect(INITIAL_SESSION.closing).toEqual({ phase: "idle" });
 });

@@ -38,6 +38,7 @@
 | Workspace › TopBar › BarButton | button | `+ Scene` | クリック | `scene_add` |
 | Workspace › Transport › PlayButtons | button | `再生` | クリック | `transport_start` |
 | Workspace › Transport › PlayButtons | button | `停止` | クリック | `transport_stop` |
+| Workspace › Transport › PlayButtons › PerformControls › WhyButton | button | `曲に録る` | クリック | `song_record_start` `song_record_stop` |
 | Workspace › Transport › Signature | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
 | Workspace › Transport › Signature | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
 | Workspace › Transport › Signature › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
@@ -978,9 +979,13 @@
 | Workspace › Footer › LearnBar › Bar | button | `やめる` | クリック | `midi_learn` `midi_status` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン7 録音中` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音の対象` | クリック | `track_set_arm` |
-| Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
-| Workspace › Footer › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
-| Workspace › Footer › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Footer › RecordingBars › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
+| Workspace › Footer › RecordingBars › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
+| Workspace › Footer › RecordingBars › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Footer › RecordingBars › PerformanceBar › Progress | button | `捨てる` | クリック | `song_record_cancel` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `取り消す` | クリック | `undo` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `曲を聞く` | クリック | `arrange_return` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `演奏の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Choice | combobox | `書くもの` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Pick | combobox | `クリップ` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › NumberField › ValueInput | textbox | `鳴らす周の数` | 入力して Enter | — (画面の中だけ) |
