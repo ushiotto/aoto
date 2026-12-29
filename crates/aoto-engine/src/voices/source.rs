@@ -6,13 +6,14 @@
 
 use std::f64::consts::TAU;
 
-use aoto_core::{Instrument, Pad, Project, SampleRate, Track, TICKS_PER_BEAT};
+use aoto_core::{Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
 use super::kernel::Kernels;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
 use crate::chain::Frame;
+use crate::live::TAP_SECONDS;
 use crate::plan::PlannedNote;
 use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform};
@@ -54,6 +55,7 @@ pub struct Tuning {
     increments: Vec<f64>,
     attack_frames: u32,
     release_frames: u32,
+    tap_frames: u32,
     /// 横取りされた発音を消すフレーム数 ([`super::STEAL_FADE_SECONDS`])。
     pub(super) fade_frames: u32,
     /// キックの、最初の 1 フレームの音程の上乗せ (基音の位相の進みの何倍か) と、その減り方、音量の減り方。
@@ -118,6 +120,17 @@ fn hit<'a>(drums: &'a [Drum], note: &PlannedNote) -> Option<&'a Patch> {
 }
 
 impl Source {
+    /// ドラムのパッド `pad` の音作り。鳴らないパッド (ミュート、音がない) と、ドラムでない音源には、ない。
+    pub(crate) fn pad(&self, pad: PadId) -> Option<&Patch> {
+        let Self::Drums(drums) = self else {
+            return None;
+        };
+        let patches = drums.iter().map(|drum| &drum.patch);
+        patches
+            .into_iter()
+            .find(|patch| patch.pad().is_some_and(|own| own.is(pad)))
+    }
+
     /// 弾くと、前の音を止めるもの: ドラムの、鳴らせるパッドすべて。ドラムでなければ、ない。
     pub(crate) fn chokes(&self) -> Vec<Choke> {
         let Self::Drums(drums) = self else {
@@ -193,6 +206,11 @@ fn frames(seconds: f64, sample_rate: f64) -> u32 {
 }
 
 impl Tuning {
+    /// 聞くために鳴らしたパッドを、押さえておくフレーム数 ([`crate::live`])。
+    pub(crate) fn tap_frames(&self) -> u64 {
+        u64::from(self.tap_frames.max(1))
+    }
+
     #[must_use]
     pub fn new(rate: SampleRate) -> Self {
         let sample_rate = f64::from(rate.hz());
@@ -205,6 +223,7 @@ impl Tuning {
                 .collect(),
             attack_frames: frames(ATTACK_SECONDS, sample_rate),
             release_frames: frames(RELEASE_SECONDS, sample_rate),
+            tap_frames: frames(TAP_SECONDS, sample_rate),
             fade_frames: frames(super::STEAL_FADE_SECONDS, sample_rate).max(1),
             // 周波数 base * (1 + R * exp(-t / S)) を 1 フレームぶん積分したものが、位相の進み。
             kick_sweep: KICK_SWEEP_RATIO
@@ -622,6 +641,11 @@ impl Voice {
             // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
             Source::Reel(_) => return None,
         })
+    }
+
+    /// ドラムのパッド `patch` を、`note` の強さで鳴らし始める。
+    pub(super) fn tapped(patch: &Patch, note: &PlannedNote, tuning: &Tuning) -> Option<Self> {
+        Self::sampler(Some(patch), note, tuning, 0)
     }
 
     fn sampler(

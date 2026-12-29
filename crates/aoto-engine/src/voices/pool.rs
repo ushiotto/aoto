@@ -6,7 +6,7 @@ use super::reel::Reel;
 use super::sampler::PadStrike;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
-use crate::live::{Group, Strike, KEYS};
+use crate::live::{Group, Strike, KEYS, TAPS};
 use crate::notes::{Marks, Tone};
 use crate::plan::{ClipPlan, PlannedNote};
 
@@ -236,7 +236,7 @@ impl Pool {
 
     /// 弾いた音 ([`crate::live`]) のためのプール。添字は鍵の表の場所、発音の拍の代わりは [`Strike::tag`]。
     pub(crate) fn played() -> Self {
-        Self::holding(KEYS)
+        Self::holding(KEYS + TAPS)
     }
 
     /// `notes` 個のノートを押さえられるプール。
@@ -652,6 +652,20 @@ impl Pool {
                 voice,
                 tuning,
             );
+        }
+    }
+
+    /// ドラムのパッド `patch` を、強さ `velocity` で、次に書くフレームから鳴らす。離すのは、鍵と同じ [`note_off`](Self::note_off)。
+    pub(crate) fn tap(
+        &mut self,
+        (index, tag): (usize, u64),
+        patch: &Patch,
+        velocity: u8,
+        tuning: &Tuning,
+    ) {
+        let note = PlannedNote { velocity, ..PLAYED };
+        if let Some(voice) = Voice::tapped(patch, &note, tuning) {
+            self.hold((index, Cause::Note), &note, tag, voice, tuning);
         }
     }
 

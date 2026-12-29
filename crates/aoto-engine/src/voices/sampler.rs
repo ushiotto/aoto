@@ -53,6 +53,10 @@ impl PadStrike {
         self.pad == earlier.pad || (self.group > 0 && self.group == earlier.group)
     }
 
+    pub(super) fn is(self, pad: PadId) -> bool {
+        self.pad == pad
+    }
+
     /// 止めあうもののまとまり: 組か、組がなければ、そのパッドだけ。
     pub(crate) fn circle(self) -> (u8, Option<PadId>) {
         (self.group, (self.group == 0).then_some(self.pad))

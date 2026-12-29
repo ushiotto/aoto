@@ -965,6 +965,7 @@ impl Model {
     fn apply(&mut self, deed: LiveDeed) {
         match deed {
             LiveDeed::ReleaseAll => *self = Self::default(),
+            LiveDeed::Pad { .. } => panic!("使わない"),
             LiveDeed::Release(gone) => {
                 self.keys.retain(|((source, ..), _)| *source != gone.0);
                 self.pedals.retain(|_, source| *source != gone.0);
