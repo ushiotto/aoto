@@ -100,12 +100,12 @@ impl FromStr for PlacementsRef {
         if text.is_empty() {
             return Ok(Self::These(Vec::new())); // 書けるが、実行すると断られる ([`CommandError::NoPlacementsNamed`])。
         }
-        let own = text.split(',').map(|word| match word.parse() {
-            Ok(PlacementRef::Clip { clip }) => Ok(clip),
-            _ => {
-                let forms = "placements as clip:<n> separated by commas, or all";
-                Err(InvalidSelector::expected(forms, text))
-            }
+        let forms = "placements as clip:<n> separated by commas, or all";
+        let own = text.split(',').map(|word| {
+            let Ok(PlacementRef::Clip { clip }) = word.parse() else {
+                return Err(InvalidSelector::expected(forms, text));
+            };
+            Ok(clip)
         });
         own.collect::<Result<_, _>>().map(Self::These)
     }

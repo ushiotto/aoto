@@ -866,7 +866,7 @@ fn a_full_song_moves_as_a_whole() {
     session.transact(&many, None, None).expect("many");
     let steps = session.undo_depth();
     run(&mut session, &[all_by(0.25, 0), all_by(-0.25, 1)]);
-    assert!(song(&session).is_empty());
+    assert_eq!(song(&session), []);
     assert_eq!(spans_of(&session, 2).len(), MAX_PLACEMENTS);
     assert_eq!(spans_of(&session, 2)[1], (1.0, 2.0, 0.0));
     assert_eq!(session.undo_depth(), steps + 2);
