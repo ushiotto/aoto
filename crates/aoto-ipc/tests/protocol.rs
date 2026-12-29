@@ -29,8 +29,9 @@ use aoto_ipc::{
     QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
     Response, ResultOf, SampleState, SampleStatus, SlotRef, SoundCount, SoundCursor, SoundDepth,
     SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage,
-    SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StoredTake,
-    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport,
+    StemSilence, StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult,
+    UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -392,6 +393,15 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 cut_off_db: Some(0.5),
                 silent_song_lines: 1,
                 samples: Vec::new(),
+                stems: Some(StemsReport {
+                    mix: String::new(),
+                    files: vec![
+                        stem(None),
+                        stem(Some(StemSilence::Muted)),
+                        stem(Some(StemSilence::Solo)),
+                    ],
+                    mastered: true,
+                }),
             })
         }),
         assets: states
@@ -1005,6 +1015,7 @@ fn samples() -> Vec<String> {
         ),
         tailed(ExportTail::Seconds { seconds: 0.5 }),
         tailed(ExportTail::Silent { limit: 0.5 }),
+        split(export(ExportWhat::SONG, ExportFormat::I16)),
         Request::SoundPlay {
             path: "a".into(),
             seen: None,
@@ -1186,6 +1197,30 @@ fn bindings() -> Vec<String> {
     lines
 }
 
+fn one() -> aoto_core::TrackId {
+    serde_json::from_str("1").expect("an id")
+}
+
+fn stem(silenced: Option<StemSilence>) -> StemReport {
+    StemReport {
+        file: String::new(),
+        track: one(),
+        group: silenced.map(|_| one()),
+        silenced,
+        peak_db: Some(0.5),
+        rms_db: None,
+        samples_over_0db: 1,
+        cut_off_db: silenced.map(|_| 0.5),
+    }
+}
+
+fn split(mut request: Request) -> Request {
+    if let Request::Export { order } = &mut request {
+        order.stems = true;
+    }
+    request
+}
+
 fn tailed(tail: ExportTail) -> Request {
     let mut request = export(ExportWhat::SONG, ExportFormat::I16);
     if let Request::Export { order } = &mut request {
@@ -1204,6 +1239,7 @@ fn export(what: ExportWhat, format: ExportFormat) -> Request {
             seed: Some(1),
             sample_rate: 1,
             format,
+            stems: false,
         },
     }
 }

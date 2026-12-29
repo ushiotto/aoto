@@ -4,21 +4,21 @@ import { request } from "./keyPress";
 export const PRESETS = [
   request(
     "presets_open",
-    "チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄)",
+    "チェーンかデバイスかラックの、プリセットの一覧を読む (デバイスチェーンの欄)",
     ["preset_list"],
     "aoto --live preset-list",
   ),
   request(
     "preset_load",
-    "プリセットを、チェーンかデバイスに当てる・ラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない)",
+    "プリセットを、チェーンかデバイスかラックに当てる・チェーンの末尾かラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない)",
     ["preset_load"],
-    "aoto --live preset-load [--replaces <DEVICE> | --chain <RACK.CHAIN>] <NAME> <TRACK>",
+    "aoto --live preset-load [--replaces <DEVICE> | --replaces-rack <RACK> | --chain <none | RACK.CHAIN>] <NAME> <TRACK>",
   ),
   request(
     "preset_save",
-    "いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから)",
+    "いまのチェーンかデバイスかラックを、プリセットとして保存する (同じ名前があれば、尋ねてから)",
     ["preset_save"],
-    "aoto --live preset-save [--device <DEVICE>] [--overwrite <SEEN>] <NAME> <TRACK>",
+    "aoto --live preset-save [--device <DEVICE> | --rack <RACK>] [--overwrite <SEEN>] <NAME> <TRACK>",
   ),
   request(
     "preset_rename",

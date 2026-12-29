@@ -456,6 +456,9 @@ struct Note {
     /// 入れ替えたあとは、これが書きかけの名前にある。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaces: Option<Identity>,
+    /// ある行は、書きかけのフォルダと、その中に作る名前 ([`crate::bundle`])。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<String>,
 }
 
 /// 書き留めの形の名前。
@@ -592,6 +595,13 @@ impl WriteLock {
             {
                 continue;
             }
+            if !note.parts.is_empty() {
+                let folder = (temporary.as_os_str(), (note.device, note.inode));
+                let aside = |attempt| place.other_version(attempt);
+                removal::stale_bundle(files, &place.dir, folder, &note.parts, aside)
+                    .map_err(FileError::io(&shown))?;
+                continue;
+            }
             if let Some(content) = note.replaces {
                 match place.holding(files, &temporary, content) {
                     Some(stamp) => left.push((temporary, stamp)),
@@ -629,6 +639,26 @@ impl WriteLock {
         Self::note_line(held, files, place, notes, draft.name(), &made, None)
     }
 
+    /// 書きかけのフォルダ (名前と、デバイスと i ノード) を作ったことと、その中に作る名前 `parts` を、`notes` に書き足す。
+    pub(crate) fn note_folder(
+        held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+        notes: &mut Notes,
+        (temporary, (device, inode)): (&OsStr, (u64, u64)),
+        parts: &[String],
+    ) -> std::io::Result<()> {
+        let note = Note {
+            format: NOTE_FORMAT.to_owned(),
+            temporary: temporary.to_string_lossy().into_owned(),
+            device,
+            inode,
+            replaces: None,
+            parts: parts.to_vec(),
+        };
+        Self::write_note(held, files, place, notes, &note)
+    }
+
     /// 書きかけ `temporary` が、いま保存先にある `seen` と入れ替わることを、`notes` に書き足す。
     fn note_swap(
         held: &Self,
@@ -643,7 +673,7 @@ impl WriteLock {
     }
 
     fn note_line(
-        _held: &Self,
+        held: &Self,
         files: &(impl Files + ?Sized),
         place: &Place,
         notes: &mut Notes,
@@ -658,8 +688,19 @@ impl WriteLock {
             device,
             inode,
             replaces,
+            parts: Vec::new(),
         };
-        let mut line = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
+        Self::write_note(held, files, place, notes, &note)
+    }
+
+    fn write_note(
+        _held: &Self,
+        files: &(impl Files + ?Sized),
+        place: &Place,
+        notes: &mut Notes,
+        note: &Note,
+    ) -> std::io::Result<()> {
+        let mut line = serde_json::to_vec(note).map_err(std::io::Error::other)?;
         line.push(b'\n');
         if notes.0.is_none() {
             let name = place.note_name();

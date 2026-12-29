@@ -399,6 +399,13 @@ enum Action {
         /// PCM (i24/i16) は範囲外をクリップする。統計は変換前の値
         #[arg(long, value_enum, default_value = "f32")]
         format: Encoding,
+        /// トラック・リターン・グループを、1 本ずつのファイルにもする。OUT は新しく作るフォルダになり (何かあれば断る)、`00 Master.wav` (ミックス) と、
+        /// `01 <名前>.wav` からの番号つきのファイルが入る。どれも同じ長さで、頭がそろっている。取り出すのはトラックの音量・パン・ミュート・ソロの
+        /// あとなので、ミュートか、ほかのソロで聞こえないトラックは、無音のファイルになる (JSON の `silenced`)。
+        /// JSON の `group` のないステムを足すと、マスターに入る音になる (f32 のときだけ。足す順による丸めの差は残りうる。i24/i16 では、丸めと、0 dB を超えた
+        /// ぶんの差も出る)。`mastered` が true なら、マスターの音量かデバイスのぶん、ミックスとは違う。クリック (--click) が入るのは、ミックスだけ
+        #[arg(long)]
+        stems: bool,
     },
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
@@ -1112,6 +1119,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             seed,
             sample_rate,
             format,
+            stems,
         } => {
             let clips = export_clips(clip)?;
             let what = match (song, scene, clips.is_empty()) {
@@ -1141,6 +1149,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                         Encoding::I24 => ExportFormat::I24,
                         Encoding::I16 => ExportFormat::I16,
                     },
+                    stems: *stems,
                 },
             }
         }
@@ -3076,6 +3085,13 @@ mod tests {
         let (lined, silent) = render(&["--song"]).expect("song");
         assert_eq!(lined["silent_song_lines"], 1);
         assert!(silent == placed);
+        // ステムを付けても、同じ数を、書き出し 1 つにつき 1 度。
+        let folder = format!("{wav}-stems");
+        let stems = run(&cli(&["render", &folder, "--song", "--stems"])).expect("stems");
+        let stems: serde_json::Value = serde_json::from_str(&stems).expect("json");
+        assert_eq!(stems["silent_song_lines"], 1);
+        assert!(stems["stems"]["files"].is_array(), "{stems}");
+        std::fs::remove_dir_all(&folder).expect("clean up");
         let (scene, _) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
         assert!([&scene, &song]
             .iter()

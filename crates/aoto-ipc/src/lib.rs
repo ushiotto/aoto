@@ -69,7 +69,10 @@ pub use audio::{
     InputChannels, InputDevice, InputSettings, MonitorState, Monitoring, NotAPair, NotAnInput,
     RateChoice,
 };
-pub use export::{ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat};
+pub use export::{
+    ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, StemReport,
+    StemSilence, StemsReport,
+};
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };

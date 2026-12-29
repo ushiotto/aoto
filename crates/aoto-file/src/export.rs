@@ -27,7 +27,7 @@ use crate::temporary::Draft;
 use crate::{moves, FileError, Files, Progress};
 
 /// 書き留めの名前の、書き出し先の名前のうしろに付く部分。
-const NOTE: &str = ".export.aoto-note";
+pub(crate) const NOTE: &str = ".export.aoto-note";
 
 /// 書き留めを取り合ったとき、いくつまでやり直すか。
 const ATTEMPTS: u32 = 64;
@@ -68,6 +68,11 @@ pub enum ExportError {
         path.display()
     )]
     NotDurable { path: PathBuf, source: Error },
+    #[error(
+        "{}: something is already there, and stems are only written to a new folder. Choose another output folder",
+        path.display()
+    )]
+    Exists { path: PathBuf },
     #[error("the render was cancelled. Nothing was changed")]
     Cancelled,
 }
@@ -103,10 +108,34 @@ pub struct Export<F: Files> {
 
 /// 進み具合を見せ、やめる合図を聞くもの ([`Export::watched_by`])。
 #[derive(Debug)]
-struct Watched {
+pub(crate) struct Watched {
     progress: Arc<Progress>,
     /// まだ書いていないバイト数。頭を直すときに書き直すぶんは、数えない。
     left: u64,
+}
+
+impl Watched {
+    pub(crate) fn new(progress: &Arc<Progress>, left: u64) -> Self {
+        Self {
+            progress: Arc::clone(progress),
+            left,
+        }
+    }
+
+    /// 書く前に: やめると言われていたら、失敗する。
+    pub(crate) fn check(own: Option<&Self>) -> std::io::Result<()> {
+        match own {
+            Some(own) if own.progress.is_cancelled() => Err(Error::other("cancelled")),
+            _ => Ok(()),
+        }
+    }
+
+    /// `bytes` バイト書いた。
+    pub(crate) fn wrote(&mut self, bytes: usize) {
+        let new = self.left.min(bytes as u64);
+        self.left = self.left.saturating_sub(new);
+        self.progress.advance(new);
+    }
 }
 
 /// 2 つのパスが同じファイルを指すか。シンボリックリンクとハードリンクもたどる。
@@ -126,7 +155,7 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// `place` へ書き出す権利を取り、落ちた書き手の残りを片付ける。返すのは、排他と、新しく作った書き留め。
-fn claim(files: &impl Files, place: &Place) -> Result<(WriteLock, Notes), ExportError> {
+pub(crate) fn claim(files: &impl Files, place: &Place) -> Result<(WriteLock, Notes), ExportError> {
     let name = place.note_name();
     let io = || FileError::io_at(place.path());
     for _ in 0..ATTEMPTS {
@@ -281,10 +310,7 @@ impl<F: Files> Export<F> {
     #[must_use]
     pub fn watched_by(mut self, progress: Arc<Progress>, total: u64, ahead: u64) -> Self {
         progress.expect(total.saturating_add(ahead));
-        self.watched = Some(Watched {
-            progress,
-            left: total,
-        });
+        self.watched = Some(Watched::new(&progress, total));
         self
     }
 
@@ -330,16 +356,10 @@ impl<F: Files> Export<F> {
 
 impl<F: Files> Write for Export<F> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if let Some(own) = &self.watched {
-            if own.progress.is_cancelled() {
-                return Err(Error::other("cancelled"));
-            }
-        }
+        Watched::check(self.watched.as_ref())?;
         self.draft.write(&self.files, bytes)?;
         if let Some(own) = &mut self.watched {
-            let new = own.left.min(bytes.len() as u64);
-            own.left = own.left.saturating_sub(new);
-            own.progress.advance(new);
+            own.wrote(bytes.len());
         }
         Ok(bytes.len())
     }

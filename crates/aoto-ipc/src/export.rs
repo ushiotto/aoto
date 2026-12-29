@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aoto_core::{ClipRef, SceneRef, SongPosition, TrackRef};
+use aoto_core::{ClipRef, SceneRef, SongPosition, TrackId, TrackRef};
 use serde::{Deserialize, Serialize};
 
 use crate::SampleState;
@@ -11,7 +11,7 @@ use crate::SampleState;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ExportOrder {
-    /// 書き出す先 (WAV)。あれば置き換える。
+    /// 書き出す先 (WAV)。あれば置き換える。`stems` なら、新しく作るフォルダ (何かあれば断る)。
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub out: PathBuf,
     pub what: ExportWhat,
@@ -28,6 +28,18 @@ pub struct ExportOrder {
     pub seed: Option<u32>,
     pub sample_rate: u32,
     pub format: ExportFormat,
+    /// ミックスのほかに、トラック (リターンとグループも) を 1 本ずつのファイルにするか。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub stems: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde の skip_serializing_if が参照を渡す"
+)]
+const fn is_false(own: &bool) -> bool {
+    !*own
 }
 
 /// 何を、どれだけ鳴らすか。長さの `bars` は、プロジェクトの拍子の小節。
@@ -149,4 +161,56 @@ pub struct ExportReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]
     pub samples: Vec<SampleState>,
+    /// トラックごとのファイル。頼んだとき ([`ExportOrder::stems`]) だけ。上の値は、ミックスのもの。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub stems: Option<StemsReport>,
+}
+
+/// 書き出したステム。どれも、ミックスと同じ長さで、曲の同じところから始まる。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct StemsReport {
+    /// フォルダの中の、ミックスのファイル。
+    pub mix: String,
+    /// プロジェクトのトラックの並び順。
+    pub files: Vec<StemReport>,
+    /// マスターの音量かデバイスが音を変えるので、ステムを足しても、ミックスとは同じにならない。
+    pub mastered: bool,
+}
+
+/// ステム 1 つ。音量は、量子化する前のもの。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct StemReport {
+    /// フォルダの中の名前。
+    pub file: String,
+    pub track: TrackId,
+    /// 出力の先のグループ。その音は、グループのステムにも入っている。省けば、マスター: 足すとマスターに入る音になる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub group: Option<TrackId>,
+    /// 聞こえるとおりに書き出したので、無音なわけ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub silenced: Option<StemSilence>,
+    pub peak_db: Option<f64>,
+    pub rms_db: Option<f64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub samples_over_0db: u64,
+    /// [`ExportReport::cut_off_db`] と同じ。`silent` の余韻はミックスで終わりを決めるので、ミックスで打ち消し合う音は、ここだけに残りうる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cut_off_db: Option<f64>,
+}
+
+/// トラックの出力が閉じているわけ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum StemSilence {
+    /// ミュートしてある。
+    Muted,
+    /// ほかのトラックがソロ。
+    Solo,
 }

@@ -25,3 +25,9 @@ export function lineName(command: Extract<SentCommand, { type: "envelope_set" | 
 /** LFO の値の、合言葉での名前。LFO の ID は文書の中で 1 つなので、トラックは書かない。 */
 export const lfoName = (command: Extract<SentCommand, { type: "lfo_set_depth" | "lfo_set_phase" }>) =>
   `lfo:${command.lfo.id}${command.type === "lfo_set_phase" ? "" : `:${targetName(command.target)}`}`;
+
+/** 曲の配置の、合言葉での名前。動かすのと端を引くのは、別のもの。画面は、いつも配置を ID で指す。 */
+export function placeName({ type, track, placement }: Extract<SentCommand, { type: "arrange_move" | "arrange_trim" }>) {
+  const own = typeof placement === "object" ? placement.clip : `${track.id}-${placement}`;
+  return `${type === "arrange_move" ? "place" : "span"}:${own}`;
+}

@@ -13,10 +13,12 @@ interface Props {
   work: RackWork;
   /** ドラッグしているデバイスを、入れられない・外へ出せないわけ。なければ null。 */
   refusal: string | null;
+  /** このラックのプリセットの欄を開く。 */
+  onPresets: () => void;
 }
 
-/** ラックの見出し: 番号、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
-export function RackHead({ host, line, work, refusal }: Props) {
+/** ラックの見出し: 番号、プリセット、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
+export function RackHead({ host, line, work, refusal, onPresets }: Props) {
   const { rack, number } = line;
   if (work.askingRack)
     return (
@@ -38,6 +40,15 @@ export function RackHead({ host, line, work, refusal }: Props) {
   return (
     <div className="rack-head">
       <strong>Rack {number}</strong>
+      <OpButton
+        operation="presets_open"
+        className="rack-presets"
+        aria-label={`${name} のプリセット`}
+        title="このラックのプリセットを、試す・保存する"
+        onClick={onPresets}
+      >
+        Pre
+      </OpButton>
       <WhyButton
         operation="macro_add"
         className="macro-add"
