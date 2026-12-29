@@ -1,10 +1,11 @@
 // ラックのマクロの位置を、つまみの値として読み書きする (src/logic/knobs.ts の一部)。回しているあいだ、先のつまみも一緒に動いて見える。
 import type { Macro, MacroTarget, Project, Rack } from "../types";
+import { gaugeOf } from "./chain";
 import { hostsOf } from "./host";
 import type { Knobs, Values } from "./knobs";
 import { macrosOf, setMacro } from "./macros";
 import { macroKey, type Owner } from "./owner";
-import { positionOf, valueAt } from "./paramValue";
+import { exact } from "./paramValue";
 import { racksOf } from "./racks";
 
 function findMacro(project: Project, owner: Owner) {
@@ -26,10 +27,16 @@ export function macroKnobs(project: Project, owner: Owner): Knobs | null {
   );
 }
 
-/** マクロが `share` のところにあるときの、先の値。画面に出すだけのもの: 書く値は、アプリが決める (`MacroTarget::at`)。 */
+/**
+ * マクロが `share` のところにあるときの、先の値。式は Rust の `MacroTarget::at` と同じで、答えの表 (`MACRO_REACHES.ts`) と突き合わせる。
+ * 画面に出すだけのもの: 書く値は、アプリが決める。
+ */
 export function reached({ param, from, to }: MacroTarget, share: number): number {
-  const [low, high] = [positionOf(param, from), positionOf(param, to)];
-  return valueAt(param, low + (high - low) * share, true);
+  if (share <= 0) return from;
+  if (share >= 1) return to;
+  const [start, end, at] = [Math.fround(from), Math.fround(to), Math.fround(share)];
+  const logarithmic = gaugeOf(param).scaling === "logarithmic";
+  return exact(logarithmic ? start * (end / start) ** at : start + (end - start) * at);
 }
 
 /** `all` (古い順) のうち、マクロを回すもののすぐあとに、その先の値を足す。 */
