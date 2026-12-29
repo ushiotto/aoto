@@ -1,31 +1,18 @@
+import type { ComponentProps } from "react";
 import { useHeadMode } from "../hooks/useHeadMode";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { SCENE_ATTRIBUTE } from "../hooks/useSceneDrag";
-import type { SceneWork } from "../hooks/useSceneWork";
-import type { Action } from "../logic/action";
 import { keyArea } from "../logic/keyFocus";
 import { removeSceneAsk, rowOf } from "../logic/sceneEdit";
-import type { RowPhase } from "../logic/sceneFollow";
-import type { Project, Scene, SceneId } from "../types";
 import { RemoveConfirm } from "./RemoveConfirm";
 import { SceneFace } from "./SceneFace";
 
-interface Props {
-  project: Project;
-  scene: Scene;
-  /** 表示する番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
-  number: number;
-  work: SceneWork;
-  run: (action: Action) => void;
-  /** この行が進んでいるか、待っているか。 */
-  phase: RowPhase | null;
-  /** フォローアクションの欄が、このシーンのものか。 */
-  followed: boolean;
-  toggleFollow: (id: SceneId) => void;
-}
+/** `number` は、表示する番号 (1 始まり)。対象を指すのには使わない (ID で指す)。 */
+type Props = Omit<ComponentProps<typeof SceneFace>, "renaming" | "setRenaming" | "end" | "ask">;
 
 /** シーンの行。中のどこにフォーカスがあっても、キーはこのシーンに効く (src/logic/keymapScenes.ts)。 */
-export function SceneRow({ project, scene, number, work, run, phase, followed, toggleFollow }: Props) {
+export function SceneRow(props: Props) {
+  const { project, scene, work } = props;
   const clips = rowOf(project, scene.id);
   const { root, mode, setMode, end } = useHeadMode(clips);
   const ask = () => {
@@ -66,20 +53,13 @@ export function SceneRow({ project, scene, number, work, run, phase, followed, t
         />
       ) : (
         <SceneFace
-          project={project}
-          scene={scene}
-          number={number}
-          work={work}
-          run={run}
+          {...props}
           renaming={mode === "renaming"}
           setRenaming={(renaming) => {
             setMode(renaming ? "renaming" : "idle");
           }}
           end={back}
           ask={ask}
-          phase={phase}
-          followed={followed}
-          toggleFollow={toggleFollow}
         />
       )}
     </div>

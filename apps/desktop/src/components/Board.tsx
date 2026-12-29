@@ -1,13 +1,15 @@
 import type { ComponentProps } from "react";
 import { useKeptScroll } from "../hooks/useKeptScroll";
+import { useSceneFollow } from "../hooks/useSceneFollow";
 import { useSongSight } from "../hooks/useSongHand";
 import { chosenSlot, type Chosen } from "../logic/slots";
+import { SceneFollowPanel } from "./SceneFollowPanel";
 import { SessionGrid } from "./SessionGrid";
 import { SongView } from "./SongView";
 
 interface Props
   extends
-    Omit<ComponentProps<typeof SessionGrid>, "keep" | "selected" | "select">,
+    Omit<ComponentProps<typeof SessionGrid>, "keep" | "selected" | "select" | "followed" | "toggleFollow">,
     Pick<ComponentProps<typeof SongView>, "line" | "unread" | "showLine" | "performed"> {
   selected: Chosen | null;
   select: (at: Chosen | null) => void;
@@ -15,13 +17,22 @@ interface Props
   song: boolean;
 }
 
-/** 開いているほうの画面: トラックとシーンのマス目か、曲。どこを見ていたかは、どちらの画面のものも、ここが持つ (行って戻っても、同じところ)。 */
+/** 開いているほうの画面: トラックとシーンのマス目 (その下に、開いていれば、シーンのフォローアクションの欄) か、曲。どこを見ていたかは、どちらの画面のものも、ここが持つ (行って戻っても、同じところ)。 */
 export function Board({ song, selected, select, line, unread, showLine, performed, ...grid }: Props) {
   const sight = useSongSight();
   const rows = useKeptScroll();
   const cells = useKeptScroll();
   const { view, run, panel, showChain } = grid;
-  if (!song) return <SessionGrid {...grid} select={select} selected={chosenSlot(selected)} keep={cells} />;
+  const { scene, toggle, close } = useSceneFollow(view.project);
+  if (!song) {
+    const following = { followed: scene?.id ?? null, toggleFollow: toggle };
+    return (
+      <>
+        <SessionGrid {...grid} {...following} select={select} selected={chosenSlot(selected)} keep={cells} />
+        {scene && <SceneFollowPanel project={view.project} scene={scene} run={run} close={close} />}
+      </>
+    );
+  }
   const desk = { view, run, select, selected, sight, line, unread, showLine, showChain, performed };
   return <SongView {...desk} host={panel?.host ?? null} keep={rows} />;
 }

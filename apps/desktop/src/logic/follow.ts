@@ -132,6 +132,6 @@ export function followWords(track: Track, clip: Clip | ClipSummary): string {
   const { follow } = clip.launch;
   if (follow === undefined) return "";
   const { labels } = deedChoices(track);
-  const named = (deed: FollowDeed<ClipId>) => labels[choiceOf(deed)];
+  const named = (deed: FollowDeed<ClipId>) => labels[choiceOf(deed)] ?? "";
   return wordsOf(follow, FOLLOW_UNIT_LABELS, [named(follow.a), named(follow.b)]);
 }

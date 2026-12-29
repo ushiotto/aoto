@@ -1,16 +1,6 @@
 // シーンのフォローアクション (起動した行が決めた長さだけ鳴ったあとに、行ごとすること) を、画面から変えるときの Command と、画面での
 // 読み方。DOM に依存しない。
-import type {
-  Project,
-  Scene,
-  SceneDeed,
-  SceneFollow,
-  SceneFollowUnit,
-  SceneId,
-  SceneRef,
-  SlotPhase,
-  View,
-} from "../types";
+import type { Project, Ref, Scene, SceneDeed, SceneFollow, SceneFollowUnit, SceneId, SlotPhase, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { movedChance, PLAIN_LABELS, PLAINS, wordsOf, type Plain } from "./followDeeds";
 import type { Direction } from "./trackCommands";
@@ -24,7 +14,7 @@ export type SceneChoice = Plain | `scene:${number}`;
 interface Option {
   value: SceneChoice;
   label: string;
-  deed: SceneDeed<SceneRef>;
+  deed: SceneDeed<Ref<SceneId>>;
 }
 
 /** すること。決まったもののあとに、シーンが並ぶ。名前は重なってよいので、番号も出す。 */
@@ -59,12 +49,12 @@ const NEW: SceneFollow = {
   chance_b: 0,
 };
 
-const byRef = (deed: SceneDeed<SceneId>): SceneDeed<SceneRef> =>
+const byRef = (deed: SceneDeed<SceneId>): SceneDeed<Ref<SceneId>> =>
   deed.type === "scene" ? { type: "scene", scene: { id: deed.scene } } : deed;
 
 interface Written extends Omit<SceneFollow, "a" | "b"> {
-  a: SceneDeed<SceneRef>;
-  b: SceneDeed<SceneRef>;
+  a: SceneDeed<Ref<SceneId>>;
+  b: SceneDeed<Ref<SceneId>>;
 }
 
 /** 送る直前の中身から、変わったところだけを替えた設定を送る。シーンか、設定か、選んだシーンがもうなければ、送らない。 */
@@ -117,7 +107,8 @@ export const stepSceneChance = (id: SceneId, direction: Direction): Intent =>
 export function sceneFollowWords(project: Project, { follow }: Scene): string {
   if (follow === undefined) return "";
   const { labels } = sceneChoices(project);
-  return wordsOf(follow, SCENE_FOLLOW_UNIT_LABELS, [labels[choiceOf(follow.a)], labels[choiceOf(follow.b)]]);
+  const named = (deed: SceneDeed<SceneId>) => labels[choiceOf(deed)] ?? "";
+  return wordsOf(follow, SCENE_FOLLOW_UNIT_LABELS, [named(follow.a), named(follow.b)]);
 }
 
 /** 行は、止まるのを待たない (トラックごとに止まる)。 */

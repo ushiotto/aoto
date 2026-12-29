@@ -74,8 +74,9 @@ test("the choices name the scenes with their numbers, and the words say what wil
   ]);
 });
 
+const row = (scene: number, phase: RowState["phase"]): RowState => ({ scene, phase, origin: null, target: null });
+
 test("a row shows whether it runs or waits, and running wins", () => {
-  const row = (scene: number, phase: RowState["phase"]): RowState => ({ scene, phase, origin: null, target: null });
   const shown = view({});
   const playhead = { ...shown.playhead, rows: [row(1, "playing"), row(1, "queued"), row(2, "queued")] };
   expect([1, 2, 3].map((id) => rowPhase({ playhead }, id))).toEqual(["playing", "queued", null]);

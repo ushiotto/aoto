@@ -1642,6 +1642,9 @@ proptest::proptest! {
                 | Command::MappingSetSource { .. }
                 | Command::MappingSetRange { .. }
                 | Command::MappingRemove { .. }
+                // シーンのフォローアクションは、版 38 から。
+                | Command::SceneSetFollow { .. }
+                | Command::SceneClearFollow { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {
