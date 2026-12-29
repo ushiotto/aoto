@@ -20,7 +20,7 @@ interface Props {
 /** 演奏を曲に録っているあいだは、その進み。終わったら、結果の帯: 何が並んだか、頼まずに終わったなら、その理由。片づけるまで出す。 */
 export function PerformanceBar(props: Props) {
   const { song_recording: live } = props.view;
-  return live === undefined ? <Result {...props} /> : <Progress {...props} live={live} />;
+  return live === undefined ? <Ended {...props} /> : <Progress {...props} live={live} />;
 }
 
 function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
@@ -46,7 +46,7 @@ function Progress({ live, view, performing, performed }: Props & { live: SongRec
   );
 }
 
-function Result({ view, putAway, performing, run }: Props) {
+function Ended({ view, putAway, performing, run }: Props) {
   const { song_recorded: result, playhead } = view;
   const text = performedText(view, putAway);
   if (text === null || result === undefined) return null;

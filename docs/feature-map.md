@@ -947,10 +947,10 @@
 | Workspace › Footer › RecordingBars › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
 | Workspace › Footer › RecordingBars › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
 | Workspace › Footer › RecordingBars › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
-| Workspace › Transport › PlayButtons › PerformControls › Progress | button | `捨てる` | クリック | `song_record_cancel` |
-| Workspace › Footer › RecordingBars › PerformanceBar | button | `取り消す` | クリック | `undo` |
-| Workspace › Footer › RecordingBars › PerformanceBar | button | `曲を聞く` | クリック | `arrange_return` |
-| Workspace › Footer › RecordingBars › PerformanceBar | button | `演奏の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Footer › RecordingBars › PerformanceBar › Progress | button | `捨てる` | クリック | `song_record_cancel` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `取り消す` | クリック | `undo` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `曲を聞く` | クリック | `arrange_return` |
+| Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `演奏の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Choice | combobox | `書くもの` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Pick | combobox | `クリップ` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › NumberField › ValueInput | textbox | `鳴らす周の数` | 入力して Enter | — (画面の中だけ) |

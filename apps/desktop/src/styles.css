@@ -3420,7 +3420,11 @@ body.mapping [data-map],
   }
 
   .transport {
-    gap: 5px;
+    gap: 4px;
+  }
+
+  .transport button {
+    padding: 0 7px;
   }
 
   .position,
