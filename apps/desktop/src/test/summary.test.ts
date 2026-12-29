@@ -39,3 +39,12 @@ test("a clip in the song is a summary too, and can be the open one", () => {
   expect(own?.clip).not.toHaveProperty("envelopes");
   expect(own).not.toHaveProperty("stem");
 });
+
+test("a line along the song is its target and the number of its points", () => {
+  const target = { type: "track_mix" as const, param: "pan" as const };
+  const point = { beat: 0, value: 0, shape: "linear" as const };
+  const own = { ...track({ clips: [] }), lines: [{ target, points: [point, { ...point, beat: 2000 }] }] };
+  const shown = summarize({ ...project({ tracks: [] }), tracks: [own] });
+  expect(shown.tracks[0]?.lines).toEqual([{ target, points: 2 }]);
+  expect(summarize(shown).tracks).toEqual(shown.tracks);
+});

@@ -323,6 +323,10 @@ const LAST_VERSION_BEFORE_DEVICES: u64 = 4;
 /// 境に段の形が違う。どの段でも同じ状態を通ることは、`tests/song_moved.rs` が端から端まで比べる。
 const LAST_VERSION_MOVING_WHOLE_PLACEMENTS: u64 = 30;
 
+/// 値を変えない書き換え (前と後が同じ) を、段の中に残していた、最後の版 (#329)。前の版が書いた段は書き換えないので、そういう書き換えのある
+/// 見本 (音源を選び直さずにサンプルだけを替える) は、ここを境に段の中身が違う。
+const LAST_VERSION_KEEPING_IDLE_CHANGES: u64 = 32;
+
 /// ID を、JSON の中で現れた順の番号に振り直す (`next_id` はそのまま)。ID の振り方だけが違う 2 つのセッションは、同じ JSON になる。
 fn renumbered(session: &Value) -> Value {
     fn walk(value: &mut Value, seen: &mut BTreeMap<u64, u64>) {
@@ -369,6 +373,14 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
         let json = without_revision(session).to_string();
         json.contains("\"song_moved\"")
     };
+    let idles = |session: &Session| {
+        let json = without_revision(session);
+        ["undo", "redo"].iter().any(|side| {
+            let steps = json["history"][side].as_array().expect("steps").iter();
+            let mut changes = steps.flat_map(|step| step["changes"].as_array().expect("changes"));
+            changes.any(|own| own.get("before").is_some() && own["before"] == own["after"])
+        })
+    };
     let mut names = Vec::new();
     let mut groups = Vec::new();
     for (name, mut versions) in by_name {
@@ -379,10 +391,18 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
             groups.push(old);
             versions = new;
             names.push(name);
+        } else if versions.iter().any(|(.., session)| idles(session)) {
+            let (old, new) = versions
+                .into_iter()
+                .partition(|(_, version, _)| *version <= LAST_VERSION_KEEPING_IDLE_CHANGES);
+            groups.push(old);
+            versions = new;
+            assert!(!versions.iter().any(|(.., session)| idles(session)));
+            names.push(name);
         }
         groups.push(versions);
     }
-    assert_eq!(names, ["song"]);
+    assert_eq!(names, ["sampler", "song"]);
     for versions in &groups {
         // ID まで比べる相手: デバイスより前の版どうし、あとの版どうし。
         let last_like = |version: u64| {

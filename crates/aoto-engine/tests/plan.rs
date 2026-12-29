@@ -578,10 +578,10 @@ fn a_plan_equals_itself_whatever_an_lfo_or_a_line_moves() {
             value,
             shape: PointShape::Hold,
         });
-        let (track, scene) = (1.into(), 1.into());
+        let track = 1.into();
         let line = Command::EnvelopeSet {
-            track,
-            scene,
+            track: 1.into(),
+            scene: 1.into(),
             target,
             points: points.to_vec(),
         };

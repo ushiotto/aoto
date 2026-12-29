@@ -84,6 +84,7 @@ const samePointAt = (at: OnLine, beat: number, { seen, now }: Between): boolean 
 
 /** エンベロープと LFO の Command。LFO は ID で指すので、まだあれば足りる。点は番号で指すので、並びが見ていたままでなければ、別の点を指す。拍で指すものは、その拍が見ていたままなら足りる。 */
 export type LineCommand = Extract<SentCommand, { type: `envelope_${string}` | `lfo_${string}` }>;
+type PointCommand = Exclude<LineCommand, { type: "envelope_arm" | "envelope_resume" | `lfo_${string}` }>;
 export const isLine = (command: SentCommand): command is LineCommand => /^(?:envelope|lfo)_/u.test(command.type);
 export function holdsLine(command: LineCommand, between: Between): boolean {
   if (command.type === "envelope_arm") return true;
@@ -92,18 +93,20 @@ export function holdsLine(command: LineCommand, between: Between): boolean {
   if (command.type !== "envelope_resume") return holdsPoints(command, between);
   return command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined;
 }
-const holdsPoints = (
-  command: Exclude<LineCommand, { type: "envelope_arm" | "envelope_resume" | `lfo_${string}` }>,
-  between: Between,
-) =>
-  sameClip(command, between) &&
-  known(command, between) &&
+function holdsPoints(command: PointCommand, between: Between): boolean {
+  const { track, scene, target } = command;
+  // 曲の時間の線の点は、まだ画面に届かないので、見ていたままだとは言えない。
+  if (track === "master" || scene === "song") return false;
+  const at = { track, scene, target };
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
-  (command.type === "envelope_clear" ||
-    clipIn(between.now, command)?.length_beats === clipIn(between.seen, command)?.length_beats) &&
-  (command.type === "envelope_set_point"
-    ? samePointAt(command, command.point.beat, between)
-    : sameLine(command, between));
+  const [now, seen] = [between.now, between.seen].map((project) => clipIn(project, at)?.length_beats);
+  return (
+    sameClip(at, between) &&
+    known(at, between) &&
+    (command.type === "envelope_clear" || now === seen) &&
+    (command.type === "envelope_set_point" ? samePointAt(at, command.point.beat, between) : sameLine(at, between))
+  );
+}
 
 /** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */
 export const sameClipSound: Premise<InSlot> = (at, { seen, now }) => {

@@ -647,8 +647,8 @@ fn a_full_document_says_so_and_writes_nothing() {
         };
         let (track, scene) = (2.into(), 2.into());
         let line = |points: usize| Command::EnvelopeSet {
-            track,
-            scene,
+            track: 2.into(),
+            scene: 2.into(),
             target: PAN_REF,
             points: (0..points)
                 .map(|index| aoto_core::EnvelopePoint {
@@ -674,7 +674,7 @@ fn a_full_document_says_so_and_writes_nothing() {
             .collect();
         session.transact(&adds, None, None).expect("fill");
         let rest = aoto_core::MAX_PARTS - parts(&session) - room;
-        let last = aoto_core::ClipRef::from(session.project().tracks[1].song[0].clip.id);
+        let last = aoto_core::LineHomeRef::from(session.project().tracks[1].song[0].clip.id);
         let shorter = |points: usize| match line(points) {
             Command::EnvelopeSet {
                 track,

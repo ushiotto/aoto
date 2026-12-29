@@ -40,7 +40,7 @@ const loud = (over: number, format: ExportFormat): string =>
 export function exportNews(end: Exported | Unexported): ExportNews {
   if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, warnings: [end.why] };
   const { out, format, report } = end;
-  const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
+  const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, samples = [], silent_song_lines: lines = 0 } = report;
   const silent = samples.filter(({ state }) => state !== "ready").length;
   return {
     text: [
@@ -52,6 +52,7 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...(over > 0 ? [loud(over, format)] : []),
       ...(cut === undefined ? [] : [`終わりで音が切れています (${db(cut)})`]),
       ...(silent > 0 ? [`使えない音が ${silent} 個 (無音で書き出しました)`] : []),
+      ...(lines > 0 ? [`曲の時間の線が ${lines} 本 (まだ鳴らないので、入っていません)`] : []),
     ],
   };
 }
