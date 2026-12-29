@@ -22,6 +22,7 @@
 //! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
 //! - `BOUNCE_LIMITS.ts` — バウンスの周の数と、余韻を待つ長さの上限。
+//! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -40,8 +41,8 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST,
-    MAX_SONG_BEATS, WARP_TEMPOS,
+    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_PADS_PER_TRACK,
+    MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -739,6 +740,19 @@ fn bounce_limits() -> String {
     )
 }
 
+/// ドラムのパッドの数の上限と、聞くときの強さ (`pad_play` で省いたときのもの)。
+fn pad_limits() -> String {
+    let press = serde_json::json!({ "op": "pad_play", "track": 1, "pad": 1 });
+    let press = serde_json::from_value(press).expect("a press without its strength");
+    let aoto_ipc::Request::PadPlay { velocity, .. } = press else {
+        panic!("pad_play is no press of a pad: {press:?}");
+    };
+    format!(
+        "{}\n/** トラック 1 つのパッドの数の上限と、パッドを聞くときの強さ。Rust の `MAX_PADS_PER_TRACK` と、`pad_play` の既定の強さの写し。 */\nexport const PAD_LIMITS = {{ pads: {MAX_PADS_PER_TRACK}, velocity: {velocity} }} as const;\n",
+        header(),
+    )
+}
+
 /// 曲の時間の線の、点を置けるいちばんうしろ。
 fn song_limit() -> String {
     format!(
@@ -1158,6 +1172,7 @@ fn export_bindings_engine_tables() {
         ("CHAIN_PARTS.ts", chain_parts()),
         ("RACK_LIMITS.ts", rack_limits()),
         ("BOUNCE_LIMITS.ts", bounce_limits()),
+        ("PAD_LIMITS.ts", pad_limits()),
         ("SCALES.ts", scales()),
         ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),

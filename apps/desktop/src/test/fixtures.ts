@@ -63,7 +63,7 @@ const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed:
 type TrackParts = Partial<Omit<Track, "clips"> & Sound> & { clips?: Clips };
 export function track(overrides: TrackParts = {}): Track {
   const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...rest } = overrides;
-  const { role = "track", output = null, sends = [], racks, ...values } = rest;
+  const { role = "track", output = null, sends = [], racks, pads, ...values } = rest;
   const sound: Sound = {
     instrument: "saw",
     drive_db: 0,
@@ -106,6 +106,7 @@ export function track(overrides: TrackParts = {}): Track {
     strip: strip ?? STRIP,
     clips: summariesOf(clips),
     ...(racks === undefined ? {} : { racks }),
+    ...(pads === undefined ? {} : { pads }),
   };
 }
 

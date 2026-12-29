@@ -1,4 +1,5 @@
 import type { TakeActions } from "../hooks/useTakes";
+import type { PerformedFeed } from "../hooks/usePerformed";
 import type { MeterFeed } from "../hooks/useMeters";
 import { barText, lengthText, liveText } from "../logic/recordingText";
 import type { Action } from "../logic/action";
@@ -17,12 +18,16 @@ interface Props {
 }
 
 /** 録音の帯と、曲に録った演奏の結果の帯。 */
-export function RecordingBars({ run, ...bar }: Props & { run: (action: Action) => void }) {
+export function RecordingBars({
+  run,
+  performed,
+  ...bar
+}: Props & { run: (action: Action) => void; performed: PerformedFeed }) {
   const { view, putAway, takes } = bar;
   return (
     <>
       <RecordingBar {...bar} />
-      <PerformanceBar view={view} putAway={putAway} performing={takes.performing} run={run} />
+      <PerformanceBar view={view} putAway={putAway} performing={takes.performing} performed={performed} run={run} />
     </>
   );
 }

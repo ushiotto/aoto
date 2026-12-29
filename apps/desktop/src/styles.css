@@ -3292,15 +3292,10 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
-/* 演奏を曲に録っているあいだのボタンと、進み。 */
+/* 演奏を曲に録っているあいだのボタン。 */
 .transport .performing {
   color: var(--on-warn);
   background: var(--warn);
-}
-
-.performing-said {
-  flex: none;
-  font-size: 11px;
 }
 
 /* パンチの範囲と、メトロノームの設定を開くボタンと、その欄。欄は、うしろに並ぶものと入れ替わって、同じ場所に出る。 */
@@ -3362,6 +3357,7 @@ body.mapping [data-map],
 
 /* クリップのフォローアクションの欄。起動の設定と、そのうしろのボタンと入れ替わって、同じ場所に出る。 */
 .found-sound button.on,
+.pad-layers button.on,
 .roll-bar button.on,
 .warp-bar button.on {
   color: var(--on-accent);
@@ -3423,10 +3419,18 @@ body.mapping [data-map],
     padding: 0 8px;
   }
 
+  .transport {
+    gap: 5px;
+  }
+
   .position,
   .signature,
   .loop-range {
     margin: 0;
+  }
+
+  .position {
+    min-width: 11ch;
   }
 
   .wide-only {
@@ -3589,6 +3593,11 @@ body.mapping [data-map],
   gap: 8px;
 }
 
+.pad-keys > .dim {
+  flex: none;
+  font-size: 11px;
+}
+
 .export-row > .dim:first-child {
   width: 84px;
 }
@@ -3620,6 +3629,148 @@ body.mapping [data-map],
 /* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */
 .dialog-buttons button.apart {
   margin-right: auto;
+}
+
+/* ドラムのパッド: 4×4 のマス目、選んだマスの操作、そのパッドの値。 */
+.pad-kit,
+.pad-face {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pad-board,
+.pad-grid {
+  display: grid;
+  gap: var(--gap);
+}
+
+.pad-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pad-cell {
+  position: relative;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: 3px 4px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: left;
+  text-transform: none;
+  background: var(--clip);
+  border: var(--bw) solid var(--ink);
+}
+
+.pad-cell.empty {
+  background: none;
+  border-color: var(--grid-step);
+}
+
+.pad-cell[aria-selected="true"] {
+  border-color: var(--accent);
+  outline: var(--bw) solid var(--accent);
+}
+
+.pad-cell.landing {
+  background: var(--clip);
+  outline: 3px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+.pad-cell.refused {
+  outline: 3px dashed var(--warn);
+  outline-offset: -3px;
+}
+
+.pad-marks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.pad-cell.silent .fit {
+  color: var(--dim);
+}
+
+.pad-trouble {
+  position: absolute;
+  right: 4px;
+  top: 16px;
+  max-width: 100%;
+  font-size: 9px;
+  line-height: 10px;
+}
+
+.pad-pages,
+.pad-actions,
+.pad-layers,
+.pad-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.pad-pages {
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.pad-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.pad-layers {
+  flex-wrap: wrap;
+}
+
+.pad-pages button,
+.pad-actions button,
+.pad-layers button,
+.pad-kit > button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.pad-keys .range {
+  flex: 0 1 44px;
+  min-width: 0;
+}
+
+.pad-keys .range:first-child {
+  flex: 1 1 0;
+}
+
+/* 音を探す欄の中のマス目: 一覧に場所を残すので、1 マスは 1 行。鳴らないわけは、読み上げと、重ねると出る言葉で言う。 */
+.found-pads {
+  flex: none;
+  gap: var(--gap);
+}
+
+.found-pads .pad-pages .fit {
+  flex: 1;
+}
+
+.found-pads .pad-cell {
+  height: 26px;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+}
+
+.found-pads .pad-marks {
+  gap: 4px;
+}
+
+.found-pads .pad-trouble {
+  display: none;
 }
 
 .dialog-buttons button:focus-visible,
@@ -3993,7 +4144,7 @@ body.mapping [data-map],
   pointer-events: none;
 }
 
-/* 録っている演奏の、曲に並ぶことになるもの。枠だけで、下の配置は薄くなる (終えると切られる)。止めていたところは斜線。 */
+/* 録っている演奏の、曲に並ぶことになるもの。枠だけで、下の配置は隠れる (終えると切られる)。止めていたところは斜線。 */
 .song-performed {
   position: absolute;
   inset: 0;
@@ -4007,17 +4158,8 @@ body.mapping [data-map],
   bottom: 4px;
   padding: 0 5px;
   line-height: 18px;
-  isolation: isolate;
-  border: 1px solid var(--warn);
-}
-
-.performed-span::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
   background: var(--bg);
-  opacity: 0.85;
+  border: 1px solid var(--warn);
 }
 
 .performed-span.growing {

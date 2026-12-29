@@ -59,6 +59,7 @@ const WINDOW_ONLY: &[&str] = &[
     "CHAIN_PARTS",
     "RACK_LIMITS",
     "BOUNCE_LIMITS",
+    "PAD_LIMITS",
     "SCALES",
     "WARP_ROOMS",
     "SONG_CUTS",

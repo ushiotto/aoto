@@ -934,6 +934,60 @@
   },
   {
     "request": {
+      "op": "asset_import",
+      "path": "/tmp/hat.wav",
+      "into": {
+        "type": "pad",
+        "track": {
+          "id": 7
+        },
+        "pad": {
+          "id": 9
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-import /tmp/hat.wav --drums id:7 --pad id:9 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_import",
+      "path": "/tmp/-hat.wav",
+      "into": {
+        "type": "new_pad",
+        "track": 2,
+        "note": 0
+      }
+    },
+    "line": "aoto --live asset-import /tmp/-hat.wav --drums 2 --note 0"
+  },
+  {
+    "request": {
+      "op": "pad_play",
+      "track": {
+        "id": 7
+      },
+      "pad": {
+        "id": 9
+      },
+      "velocity": 100,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-play --velocity=100 id:7 id:9 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "pad_play",
+      "track": 2,
+      "pad": 64,
+      "velocity": 1
+    },
+    "line": "aoto --live pad-play --velocity=1 2 64"
+  },
+  {
+    "request": {
       "op": "midi_status"
     },
     "line": "aoto --live midi-status"

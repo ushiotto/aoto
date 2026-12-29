@@ -99,7 +99,7 @@ export const RECORDING_SHOTS: Shot[] = [
   },
   {
     name: "perform-live",
-    shows: "演奏を曲に録っている: ループの 2 周め。起動したクリップは枠、止めたトラックは斜線、下の配置は薄い",
+    shows: "演奏を曲に録っている: ループの 2 周め。起動したクリップは枠、止めたトラックは斜線、下の配置は隠れる",
     ...performed("perform_live"),
   },
   {

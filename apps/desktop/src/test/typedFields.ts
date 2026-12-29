@@ -5,7 +5,7 @@ import { audioClip } from "./clipFixtures";
 import { slot, song, warped } from "./clipHarness";
 import { project, transport } from "./fixtures";
 import { openLfos } from "./lfoScreens";
-import { RACK_SCREENS } from "./rackScreens";
+import { KICK_TRACK, RACK_SCREENS } from "./rackScreens";
 import { press } from "./screenSteps";
 import { summaryOf } from "./summary";
 import { BARS, TEMPO } from "./warpHarness";
@@ -15,7 +15,7 @@ const { launch: _, ...PLACED } = summaryOf(audioClip({ id: 70 }));
 const placements = [{ start: 0, end: 32, offset: 0, clip: PLACED }];
 export const SONG = project({
   ...WARPED,
-  tracks: WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, placements } })),
+  tracks: [...WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, placements } })), KICK_TRACK],
   mappings: [
     {
       id: 95,
@@ -42,6 +42,7 @@ const openPlaced = async () => {
   up(row, 100);
   await settled();
 };
+const openPads = () => press("Drums のデバイスチェーン");
 const openMacros = RACK_SCREENS["the device chain with racks"] ?? settled;
 /** 欄を使う部品と、開き方、欄の名前、断られる文字、いまの値。 */
 export const FIELDS = [
@@ -59,6 +60,9 @@ export const FIELDS = [
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
   { file: "PlaceOffset", open: openPlaced, name: "中身の始まり (拍)", typed: "200000000", shown: "0" },
   { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
+  { file: "PadKeys", open: openPads, name: /C1 Kick のノート$/u, typed: "100", shown: "36" },
+  { file: "PadKeys", open: openPads, name: /C1 Kick の強さの下限$/u, typed: "100", shown: "1" },
+  { file: "PadKeys", open: openPads, name: /C1 Kick の名前$/u, typed: "Boom", shown: "Kick" },
   {
     file: "MacroTargets",
     open: openMacros,

@@ -15,6 +15,7 @@ interface Props {
   audio: AudioStatus | null;
   meters: MeterFeed;
   assets: AssetActions;
+  hear: ComponentProps<typeof ChainList>["hear"];
   run: (action: Action) => void;
   grasp: Grasp;
   /** フォーカスを戻すときに、中を探す要素に付ける。 */
@@ -48,6 +49,7 @@ export function ChainFace({
   audio,
   meters,
   assets,
+  hear,
   run,
   grasp,
   root,
@@ -78,6 +80,7 @@ export function ChainFace({
         audio={audio}
         meters={meters}
         assets={assets}
+        hear={hear}
         run={run}
         grasp={grasp}
         open={setChosen}

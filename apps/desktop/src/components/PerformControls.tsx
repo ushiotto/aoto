@@ -1,59 +1,33 @@
-import { useClipsSoFar, type PerformedFeed } from "../hooks/usePerformed";
 import type { Performing } from "../hooks/usePerforming";
 import { tooltipOf } from "../logic/keyHelp";
-import { progressText, whyNotPerforming } from "../logic/performing";
-import type { SongRecording, View } from "../types";
-import { OpButton } from "./OpButton";
+import { whyNotPerforming } from "../logic/performing";
+import type { View } from "../types";
+import { WhyButton } from "./WhyButton";
 
 interface Props {
   view: View;
   performing: Performing;
-  performed: PerformedFeed;
 }
 
-/** 演奏を曲に録るボタン。録っているあいだは、押すと終えて並べ、横に進みと「捨てる」が出る。 */
-export function PerformControls({ view, performing, performed }: Props) {
+/** 演奏を曲に録るボタン。録っているあいだに押すと、終えて並べる。進みは、下の帯に出る (PerformanceBar)。 */
+export function PerformControls({ view, performing }: Props) {
   const { song_recording: live } = view;
-  const why = whyNotPerforming(view);
   // 始めるのも終えるのも、同じ場所の同じボタン: 押しても、フォーカスは動かない。
+  const operation = live === undefined ? "song_record_start" : "song_record_stop";
   return (
-    <>
-      <OpButton
-        operation={live === undefined ? "song_record_start" : "song_record_stop"}
-        className={live === undefined ? undefined : "performing"}
-        aria-pressed={live !== undefined}
-        disabled={why !== null}
-        title={why ?? tooltipOf(live === undefined ? "song_record_start" : "song_record_stop")}
-        onClick={() => {
-          if (live === undefined) performing.start(view);
-          else performing.stop(view, live);
-        }}
-      >
-        曲に録る
-      </OpButton>
-      {live !== undefined && <Progress live={live} view={view} performing={performing} performed={performed} />}
-    </>
-  );
-}
-
-function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
-  const clips = useClipsSoFar(performed, view);
-  return (
-    <>
-      <output className="performing-said fit">
-        {progressText(live, clips, view.project.transport.time_signature)}
-      </output>
-      {live.began !== undefined && (
-        <OpButton
-          operation="song_record_cancel"
-          title={tooltipOf("song_record_cancel")}
-          onClick={() => {
-            performing.drop(view, live);
-          }}
-        >
-          捨てる
-        </OpButton>
-      )}
-    </>
+    <WhyButton
+      operation={operation}
+      className={live === undefined ? undefined : "performing"}
+      aria-label="曲に録る"
+      aria-pressed={live !== undefined}
+      why={whyNotPerforming(view)}
+      title={tooltipOf(operation)}
+      onClick={() => {
+        if (live === undefined) performing.start(view);
+        else performing.stop(view, live);
+      }}
+    >
+      <span className="wide-only">曲に</span>録る
+    </WhyButton>
   );
 }

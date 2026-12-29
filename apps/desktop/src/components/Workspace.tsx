@@ -26,7 +26,7 @@ export function Workspace({ view, session }: Props) {
     <>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} song={session.song} showSong={session.showSong} />
-        <Transport view={view} run={run} performing={session.takes.performing} performed={session.performed} />
+        <Transport view={view} run={run} performing={session.takes.performing} />
 
         <Desk
           view={view}

@@ -35,7 +35,7 @@ async function performing(change = rolling()) {
 test("pressing starts, pressing again before the song moves ends the wait, and the focus stays on the button", async () => {
   serve(view({ project: STAGE }));
   const user = await renderApp();
-  answering((request) => (request.op === "song_record_start" ? { song_recording: { turn: 1, clips: 0 } } : {}));
+  answering({ song_recording: { turn: 1, clips: 0 } });
   await user.click(button("曲に録る"));
   expect(await screen.findByText("再生すると録りはじめます")).toBeDefined();
   expect(button("曲に録る").getAttribute("aria-pressed")).toBe("true");
@@ -55,6 +55,12 @@ test("while recording it says where it began and how many clips, and can throw t
   expect(screen.getByText("小節 1 から · 2 個")).toBeDefined();
   await user.click(button("捨てる"));
   expect(requests()).toEqual([{ op: "song_record_cancel", turn: 1, ...DOC }]);
+  // 帯ごと消えても、フォーカスは画面に残る。
+  performingBecomes(null);
+  expect(screen.queryByRole("region", { name: "演奏の録音" })).toBeNull();
+  await waitFor(() => {
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });
 
 test("the input and a performance are not recorded at once, and both buttons say why", async () => {
@@ -62,7 +68,7 @@ test("the input and a performance are not recorded at once, and both buttons say
   await renderApp();
   await openEmptySlot();
   recordingBecomes({ recording: recording() });
-  expect(button("曲に録る").disabled).toBe(true);
+  expect(button("曲に録る").getAttribute("aria-disabled")).toBe("true");
   expect(button("曲に録る").title).toContain("先に録音を終えて");
   recordingBecomes({});
   performingBecomes(live());
@@ -82,6 +88,13 @@ test("the song shows what will be laid: clips named, stopped stretches hatched, 
   expect(rest).toMatch(/^\/ 100px 2\d\d/u);
 });
 
+/** 伸びている枠の幅 (px)。 */
+const growing = () => {
+  const own = document.querySelector<HTMLElement>(".growing");
+  if (!own) throw new Error("伸びている枠がありません");
+  return Number(own.style.width.replace("px", ""));
+};
+
 test("only what grows is drawn again while the song moves; the placements are not", async () => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
   await performing();
@@ -92,7 +105,7 @@ test("only what grows is drawn again while the song moves; the placements are no
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    return Number.parseFloat(document.querySelector<HTMLElement>(".growing")?.style.width ?? "0");
+    return growing();
   });
   expect(new Set(widths).size).toBe(10);
   expect(widths).toEqual(widths.toSorted((a, b) => a - b));
@@ -125,16 +138,17 @@ test("nothing stays behind after the end, however it ended, and a late change do
   expect(spans()).toEqual([]);
 });
 
+const bar = () => screen.queryByRole("region", { name: "演奏の結果" });
+const undo = () => screen.queryByRole("button", { name: "取り消す" });
+
 test("the result offers undo only for this performance, listening to the song, and putting it away", async () => {
   const user = await performing();
   const away = { ...view().playhead, sources: [{ track: 10, source: "session" as const, next: null, target: null }] };
   performingBecomes(null, { revision: 1, dirty: true, song_recorded: recorded(), playhead: away });
-  const bar = () => screen.queryByRole("region", { name: "演奏の結果" });
   expect(bar()?.textContent).toContain("演奏を曲に並べました (3 個)");
   await user.click(button("曲を聞く"));
   expect(requests().at(-1)).toMatchObject({ command: { type: "arrange_return", track: null, now: false } });
-  const undo = () => within(bar() ?? document.body).queryByRole("button", { name: "取り消す" });
-  await user.click(undo() ?? document.body);
+  await user.click(button("取り消す"));
   expect(requests().at(-1)).toMatchObject({ command: { type: "undo" } });
   expect(bar()).toBeNull();
   // 並べたあとで何か編集していたら、Undo で戻るのは、その編集。

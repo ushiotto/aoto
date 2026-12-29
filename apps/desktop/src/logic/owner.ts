@@ -1,5 +1,5 @@
-// つまみやキーの対象の名前: デバイス、センド、ラックと、そのチェーンとマクロ、オーディオクリップ。文書の中で 1 つに決まる。
-import type { ClipId, DeviceId, MacroId, RackChainId, RackId, TrackId } from "../types";
+// つまみやキーの対象の名前: デバイス、ドラムのパッド、センド、ラックと、そのチェーンとマクロ、オーディオクリップ。文書の中で 1 つに決まる。
+import type { ClipId, DeviceId, MacroId, PadId, RackChainId, RackId, TrackId } from "../types";
 
 /** センドの名前 (`send:<送り元>:<宛先>`)。宛先 1 つにつき、センドは 1 つ。 */
 export type SendKey = `send:${TrackId}:${TrackId}`;
@@ -16,13 +16,23 @@ export type ChainKey = `chain:${RackChainId}`;
 /** ラックのマクロの名前。 */
 export type MacroKey = `macro:${MacroId}`;
 
+/** ドラムのパッドの名前。 */
+export type PadKey = `pad:${PadId}`;
+
 /** つまみの持ち主。文書の中で 1 つに決まる。 */
-export type Owner = DeviceId | SendKey | RackKey | ChainKey | MacroKey | ClipKey;
+export type Owner = DeviceId | SendKey | RackKey | ChainKey | MacroKey | ClipKey | PadKey;
 
 export const clipKey = (clip: ClipId): ClipKey => `clip:${clip}`;
 /** `owner` がオーディオクリップなら、その ID。 */
 export function clipOwner(owner: Owner): ClipId | null {
   const { id } = /^clip:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
+  return id === undefined ? null : Number(id);
+}
+
+export const padKey = (pad: PadId): PadKey => `pad:${pad}`;
+/** `owner` がドラムのパッドなら、その ID。 */
+export function padOwner(owner: Owner): PadId | null {
+  const { id } = /^pad:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
   return id === undefined ? null : Number(id);
 }
 
@@ -43,6 +53,8 @@ export function parseOwner(text: string): Owner | null {
   if (/^\d+$/u.test(text)) return Number(text);
   const { clip } = /^clip:(?<clip>\d+)$/u.exec(text)?.groups ?? {};
   if (clip !== undefined) return clipKey(Number(clip));
+  const { pad } = /^pad:(?<pad>\d+)$/u.exec(text)?.groups ?? {};
+  if (pad !== undefined) return padKey(Number(pad));
   const { rack } = /^rack:(?<rack>\d+)$/u.exec(text)?.groups ?? {};
   if (rack !== undefined) return rackKey(Number(rack));
   const { chain } = /^chain:(?<chain>\d+)$/u.exec(text)?.groups ?? {};

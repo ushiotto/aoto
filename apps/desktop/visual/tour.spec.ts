@@ -15,6 +15,7 @@ import {
   openChain,
   openRouting,
   pressAll,
+  pressQuietly,
 } from "./app";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
@@ -63,16 +64,9 @@ for (const shot of SHOTS) {
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
       await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
     }
-    if (shot.last !== undefined) {
-      await takeReceived(page);
-      await page.getByRole("button", { name: shot.last, exact: true }).click();
-      expect(await takeReceived(page)).toEqual([]);
-    }
+    if (shot.last !== undefined) await pressQuietly(page, shot.last);
     if (shot.chain) await openChain(page, shot.chain);
-    if (shot.maps !== undefined) {
-      await page.getByRole("button", { name: shot.maps, exact: true }).click();
-      expect(await takeReceived(page)).toEqual([]);
-    }
+    if (shot.maps !== undefined) await pressQuietly(page, shot.maps);
     if (shot.routing !== undefined) await openRouting(page, shot.routing);
     if (shot.preferences) {
       const steps = audioStepsOf(shot);
@@ -147,6 +141,7 @@ for (const shot of SHOTS) {
       );
       expect(asked).toHaveLength(DIALOG_SCRIPTS[shot.dialogs.script].steps.length - (left ?? 0));
     }
+    if (shot.pad !== undefined) await pressQuietly(page, { pad: shot.pad });
     if (shot.lane) await showLane(page, shot.lane);
     if (shot.marker !== undefined) await showMarker(page, shot.marker);
     if (shot.saveAs) {
@@ -169,9 +164,9 @@ for (const shot of SHOTS) {
       await takeReceived(page);
       await grippable(page, shot.carries.from).hover();
       await page.mouse.down();
-      await page.getByRole("button", { name: shot.carries.to, exact: true }).hover({ force: true });
+      await grippable(page, shot.carries.to).hover({ force: true });
       await expect(page.locator(".clip.lifted, .sound-row.carrying")).toHaveCount(1);
-      await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
+      await expect(page.locator(":is(.clip, .pad-cell):is(.landing, .refused)")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
     else if (shot.song) await actOnSong(page, shot.song);

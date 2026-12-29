@@ -26,7 +26,14 @@ export function Footer({ view, session, meters, browserOpener }: Props) {
       <MonitorBar view={view} status={session.audio.status} send={audio.send} />
       <ExportBar exports={session.exports} running={session.exporting} cancel={session.cancelJob} />
       <BounceBar view={view} bounces={session.bounces} />
-      <RecordingBars view={view} putAway={session.putAway} takes={takes} meters={meters} run={session.run} />
+      <RecordingBars
+        performed={session.performed}
+        view={view}
+        putAway={session.putAway}
+        takes={takes}
+        meters={meters}
+        run={session.run}
+      />
 
       <StatusBar
         status={session}

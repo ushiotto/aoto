@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { endRequest, performRequest, resultName } from "../logic/performing";
+import { dropRequest, layRequest, performRequest, resultName } from "../logic/performing";
 import type { Delivery } from "../logic/report";
 import type { PerformRequest } from "../logic/request";
 import type { SongRecorded, SongRecording, View } from "../types";
@@ -31,13 +31,13 @@ export function usePerforming({ send, notice }: Wiring): Performing {
   );
   const stop = useCallback(
     (view: View, live: SongRecording) => {
-      void send(() => endRequest("song_record_stop", view, live));
+      void send(() => layRequest(view, live));
     },
     [send],
   );
   const drop = useCallback(
     (view: View, live: SongRecording) => {
-      void send(() => endRequest("song_record_cancel", view, live));
+      void send(() => dropRequest(view, live));
     },
     [send],
   );

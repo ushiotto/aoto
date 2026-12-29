@@ -31,9 +31,10 @@ const after = (...changes: PerformanceChange[]) => {
     ({ held } = heard);
     return heard.missed;
   });
-  const now = (track: number) => held?.tracks.get(track)?.spans.at(-1)?.end;
+  const now = (own: number) => held?.tracks.get(own)?.spans.at(-1)?.end;
   return { missed, bass: now(10), lead: now(11), held };
 };
+const during = (own: { turn: number; began?: number }) => view({ song_recording: { clips: 0, ...own } });
 const WHOLE = change(1, { whole: true });
 
 test("changes in order replace only the tracks they name", () => {
@@ -59,10 +60,13 @@ test("what another performance or document played is not added to this one", () 
 
 test("only the performance the view says is being recorded is shown", () => {
   const { held } = after(WHOLE);
-  const during = (turn: number, began?: number) =>
-    view({ song_recording: { turn, clips: 0, ...(began !== undefined && { began }) } });
-  expect(performedNow(during(1, 0), held)).toBe(held);
-  for (const other of [view(), during(1), during(2, 0), { ...during(1, 0), document: "00000000000000a1.1" }])
+  expect(performedNow(during({ turn: 1, began: 0 }), held)).toBe(held);
+  for (const other of [
+    view(),
+    during({ turn: 1 }),
+    during({ turn: 2, began: 0 }),
+    { ...during({ turn: 1, began: 0 }), document: "00000000000000a1.1" },
+  ])
     expect(performedNow(other, held)).toBeNull();
 });
 
@@ -90,10 +94,10 @@ test("wide spans are drawn one by one with a name, narrow ones together", () => 
     span(8, 16, null),
     ...Array.from({ length: 200 }, (_, at) => span(16 + at / 16, 16 + (at + 1) / 16)),
   ];
-  const drawn = performedBlocks(spans, SEEN, (own) => (own === null ? "" : `C${own}`));
+  const drawn = performedBlocks(spans, SEEN, (own) => `C${own}`);
   expect(drawn.slice(0, 2)).toEqual([
     { left: 0, width: 200, name: "C1", rest: false },
-    { left: 200, width: 200, name: "", rest: true },
+    { left: 200, width: 200, name: "Cnull", rest: true },
   ]);
   expect(drawn.length).toBeLessThan(6);
 });

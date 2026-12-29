@@ -1,5 +1,5 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
-import type { Request, SongRecorded, SongRecording, TimeSignature, View } from "../types";
+import type { SongRecorded, SongRecording, TimeSignature, View } from "../types";
 import type { Delivery } from "./outbox";
 import type { BarText } from "./recordingText";
 import { ENDS } from "./recordingText";
@@ -13,12 +13,19 @@ export const performRequest = ({ document }: Pick<View, "document">): PerformReq
   expected_document: document,
 });
 
-/** 見ていた演奏 `turn` を、終えて並べる・捨てる依頼。もう終わって別の演奏を録っていたら、アプリが断る。 */
-export const endRequest = (
-  op: Extract<Request["op"], "song_record_stop" | "song_record_cancel">,
-  { document }: Pick<View, "document">,
-  { turn }: SongRecording,
-): PerformRequest => ({ op, turn, expected_document: document });
+/** 見ていた演奏 `turn` を、終えて並べる依頼。もう終わって別の演奏を録っていたら、アプリが断る。 */
+export const layRequest = ({ document }: Pick<View, "document">, { turn }: SongRecording): PerformRequest => ({
+  op: "song_record_stop",
+  turn,
+  expected_document: document,
+});
+
+/** 見ていた演奏 `turn` を、捨てる依頼。断られるときは、{@link layRequest} と同じ。 */
+export const dropRequest = ({ document }: Pick<View, "document">, { turn }: SongRecording): PerformRequest => ({
+  op: "song_record_cancel",
+  turn,
+  expected_document: document,
+});
 
 /** 拍 `beat` のある小節 (1 始まり)。 */
 const barAt = (beat: number, signature: TimeSignature) => Math.floor(beat / barOf(signature)) + 1;
@@ -38,6 +45,9 @@ function titleOf({ from, placed, changed, problem, end }: SongRecorded): string 
   if (!changed) return "曲は変わっていません";
   return placed === 0 ? "曲の、止めていたところを空けました" : `演奏を曲に並べました (${placed} 個)`;
 }
+
+/** 人が、そうなると分かっていてした終わり方: 注意の色にはしない。 */
+const WANTED: ReadonlySet<SongRecorded["end"]> = new Set<SongRecorded["end"]>(["asked", "transport_stopped"]);
 
 /** 結果を片づけたと覚えておく名前。テイクの名前とは、かぶらない。 */
 export const resultName = ({ turn }: SongRecorded) => `performance ${turn}`;
@@ -62,7 +72,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
     copies > 0 ? `${copies} 個は、録っているあいだに消えたので、鳴ったときの写しから置きました` : null,
     left > 0 ? `${left} 個は、短すぎるか、トラックか音がもう無いので、置いていません` : null,
   ].filter((note) => note !== null);
-  const troubled = !changed || left > 0 || ENDS[end] !== null;
+  const troubled = !changed || left > 0 || !WANTED.has(end);
   return {
     label: "演奏の結果",
     title: titleOf(result),
@@ -95,7 +105,7 @@ export async function layFirst(
 ): Promise<Laid> {
   const { song_recording: live } = view;
   if (live?.began === undefined) return { view, problem: null };
-  const delivery = await send(endRequest("song_record_stop", view, live));
+  const delivery = await send(layRequest(view, live));
   if (delivery.sent && delivery.outcome.ok) {
     const { view: laid } = delivery.outcome;
     return { view: laid, problem: problemOf(laid, live.turn) };

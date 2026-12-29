@@ -5,7 +5,8 @@ import { recording } from "../test/recordingScene";
 import type { SongRecorded, View } from "../types";
 import type { Delivery } from "./outbox";
 import {
-  endRequest,
+  dropRequest,
+  layRequest,
   isUndoable,
   layFirst,
   performedText,
@@ -36,7 +37,7 @@ const told = (change: Partial<SongRecorded>, over: Partial<View> = {}) =>
 
 test("a start names the document, an end also the performance that was seen", () => {
   expect(performRequest({ document })).toEqual({ op: "song_record_start", expected_document: document });
-  expect(endRequest("song_record_cancel", { document }, LIVE)).toEqual({
+  expect(dropRequest({ document }, LIVE)).toEqual({
     op: "song_record_cancel",
     turn: 3,
     expected_document: document,
@@ -71,6 +72,11 @@ test("an end that was not asked for, copies and what was left out are told", () 
     expect(text?.detail).toContain(part);
 });
 
+test("stopping the song is an ordinary end; one that nobody asked for draws attention", () => {
+  const looks = (["transport_stopped", "moved", "output_lost", "crowded"] as const).map((end) => told({ end })?.look);
+  expect(looks).toEqual(["done", "troubled", "troubled", "troubled"]);
+});
+
 test("a performance that is not in the song says so, with the reason", () => {
   expect(told({ changed: false, placed: 0, problem: "too many" })).toMatchObject({
     title: "演奏を曲に並べられませんでした",
@@ -95,15 +101,16 @@ test("another document hears only of a performance that was dropped for it", () 
   expect(told({ document: other, end: "document_replaced", changed: false })?.title).toContain("捨てました");
 });
 
+const undoableAt = (revision: number, change: Partial<SongRecorded> = {}) =>
+  isUndoable(view({ revision, song_recorded: recorded(change) }));
+
 test("undo is offered only while it would undo this performance", () => {
-  const at = (revision: number, change: Partial<SongRecorded> = {}) =>
-    isUndoable(view({ revision, song_recorded: recorded(change) }));
-  expect([at(5), at(6), at(5, { changed: false }), at(5, { document: "00000000000000a1.9" })]).toEqual([
-    true,
-    false,
-    false,
-    false,
-  ]);
+  expect([
+    undoableAt(5),
+    undoableAt(6),
+    undoableAt(5, { changed: false }),
+    undoableAt(5, { document: "00000000000000a1.9" }),
+  ]).toEqual([true, false, false, false]);
   expect(isUndoable(view())).toBe(false);
 });
 
@@ -130,7 +137,7 @@ test("leaving a document lays a performance that began, and sends nothing otherw
   expect(none.send).not.toHaveBeenCalled();
   const one = leaving({ song_recording: LIVE }, answered({ revision: 5, dirty: true, song_recorded: recorded() }));
   await expect(one.laid).resolves.toMatchObject({ view: { revision: 5, dirty: true }, problem: null });
-  expect(one.send).toHaveBeenCalledExactlyOnceWith(endRequest("song_record_stop", { document }, LIVE));
+  expect(one.send).toHaveBeenCalledExactlyOnceWith(layRequest({ document }, LIVE));
 });
 
 test("a performance that could not be laid or ended is a problem; one that ended by itself just before is not", async () => {
@@ -140,5 +147,6 @@ test("a performance that could not be laid or ended is a problem; one that ended
   const ended = leaving({ song_recording: LIVE }, refused, view({ song_recorded: recorded() }));
   await expect(ended.laid).resolves.toMatchObject({ problem: null });
   const stuck = leaving({ song_recording: LIVE }, refused, view({ song_recording: LIVE }));
-  await expect(stuck.laid).resolves.toMatchObject({ problem: expect.stringContaining("終えられませんでした") });
+  const { problem } = await stuck.laid;
+  expect(problem).toContain("終えられませんでした");
 });

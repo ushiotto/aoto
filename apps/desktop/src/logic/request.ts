@@ -82,8 +82,15 @@ export type PerformRequest = { expected_document: DocumentId } & (
   | (Extract<Request, { op: "song_record_stop" | "song_record_cancel" }> & { turn: number })
 );
 
+/**
+ * ドラムのパッドを 1 度鳴らす依頼。何も変えない。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (パッドは ID で指すので、
+ * 同じ文書の中で別のものを鳴らすことはない)。
+ */
+export type PadPlayRequest = Extract<Request, { op: "pad_play" }> & { expected_document: DocumentId };
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest | PerformRequest;
+export type AsideRequest =
+  OutsideRequest | LearnRequest | StopRequest | ListenRequest | PerformRequest | PadPlayRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
@@ -95,7 +102,17 @@ export type DocumentRequest = Exclude<
   | ReadRequest
   | ClipRequest
   | LineRequest
-  | { op: "midi_learn" | "record_stop" | `song_record_${string}` | "monitor_listen" | "dispatch" | "batch" | "touch" }
+  | {
+      op:
+        | "midi_learn"
+        | "record_stop"
+        | `song_record_${string}`
+        | "monitor_listen"
+        | "pad_play"
+        | "dispatch"
+        | "batch"
+        | "touch";
+    }
 >;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */

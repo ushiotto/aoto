@@ -1,51 +1,59 @@
-import type { AssetActions } from "../hooks/useAssets";
+import type { ComponentProps } from "react";
 import { useTurnOf, type Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { isEq, type ChainHost } from "../logic/devices";
-import { drumsNote, samplerIn } from "../logic/sampler";
+import { isEq, rowsOf, setParam, type ChainHost } from "../logic/devices";
+import { paramTarget } from "../logic/mapTargets";
 import type { AudioStatus, Device, View } from "../types";
 import { EqGraph } from "./EqGraph";
 import { KeyRow } from "./KeyRow";
 import { ParamRows } from "./ParamRows";
-import { SamplerFace } from "./SamplerFace";
+import { SourceFace } from "./SourceFace";
 
-interface Props {
+interface Props extends Pick<ComponentProps<typeof SourceFace>, "assets" | "hear"> {
   view: View;
   host: ChainHost;
   device: Device;
   /** 読み上げの名前の頭 (どのトラックの、どのデバイスか)。 */
   prefix: string;
   audio: AudioStatus | null;
-  assets: AssetActions;
   run: (action: Action) => void;
   grasp: Grasp;
 }
 
-/** 開いているデバイスのつまみ。その上に、EQ は曲線、コンプレッサーは鍵を選ぶ欄、サンプラーは選んだ音と波形が出る。 */
-export function DeviceBody({ view, host, device, prefix, audio, assets, run, grasp }: Props) {
+/** 開いているデバイスのつまみ。その上に、EQ は曲線、コンプレッサーは鍵を選ぶ欄、サンプラーは選んだ音と波形、ドラムはパッドが出る。 */
+export function DeviceBody({ view, host, device, prefix, audio, assets, hear, run, grasp }: Props) {
   const turning = useTurnOf(view.project, device.id, grasp);
-  const sampler = samplerIn(device);
   const track = view.project.tracks.find(({ id }) => id === host.id);
-  const drums = drumsNote(device, track?.pads);
   return (
     <div className="device-body">
       {isEq(device) && <EqGraph device={device} turning={turning} audio={audio} prefix={prefix} run={run} />}
       {device.kind === "compressor" && (
         <KeyRow view={view} host={host} device={device.id} source={device.key} prefix={prefix} run={run} />
       )}
-      {sampler !== null && track && (
-        <SamplerFace
+      {device.kind === "instrument" && track && (
+        <SourceFace
           view={view}
           track={track}
-          sampler={sampler}
+          source={device}
           assets={assets}
+          hear={hear}
           turning={turning}
           prefix={prefix}
           run={run}
+          grasp={grasp}
         />
       )}
-      {drums !== null && <p className="wave-note">{drums}</p>}
-      <ParamRows host={host} device={device} turning={turning} prefix={prefix} run={run} />
+      <ParamRows
+        owner={{
+          home: device,
+          set: (param, value) => setParam(host, device, param, value),
+          target: (param) => paramTarget(host, device, param),
+        }}
+        rows={rowsOf(device)}
+        turning={turning}
+        prefix={prefix}
+        run={run}
+      />
     </div>
   );
 }

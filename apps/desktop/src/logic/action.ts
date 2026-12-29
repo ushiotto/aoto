@@ -16,6 +16,7 @@ type TargetField =
   | "scene"
   | "note"
   | "device"
+  | "pad"
   | "to"
   | "group"
   | "asset"
@@ -35,11 +36,8 @@ type MacroById<R> = Extract<R, { id: unknown }>;
 /** 対象の並び (`notes`)。「すべて」も指せない: 見ていないノート (だれかが足したばかりのもの) まで動く。 */
 type ListedById<L> = L extends readonly (infer R)[] ? ById<R>[] : never;
 
-/**
- * ドラムのパッドの Command。画面にはまだ操作がないので (src/cliOnly.ts)、組み立てられない: 送る直前に何を確かめるか
- * (src/logic/premise.ts) を書くまで、部品から送れてはいけない。パッドのパラメータ (`device_set_param` の `pad`) も同じ。
- */
-type PadCommand = Extract<Command, { type: `pad_${string}` | "pads_clear" }>;
+/** パラメータの持ち主は、デバイスかパッド。パッドの中の `pad` も、ID で指す。 */
+type HomeById<R> = R extends { pad: infer P } ? { pad: ById<P> } : Exclude<R, number>;
 
 /** MIDI の割り当ての先と、エンベロープに戻すものは、中に対象の項目を持つ。 */
 type Addressed<C> = {
@@ -47,11 +45,13 @@ type Addressed<C> = {
     ? ListedById<C[K]>
     : K extends "macro"
       ? MacroById<C[K]>
-      : K extends TargetField
-        ? Exclude<ById<C[K]>, { pad: unknown }>
-        : K extends "target" | "scope"
-          ? AddressedEach<C[K]>
-          : C[K];
+      : K extends "device"
+        ? HomeById<C[K]>
+        : K extends TargetField
+          ? ById<C[K]>
+          : K extends "target" | "scope"
+            ? AddressedEach<C[K]>
+            : C[K];
 };
 type AddressedEach<C> = C extends unknown ? Addressed<C> : never;
 
@@ -62,8 +62,7 @@ type AddressedEach<C> = C extends unknown ? Addressed<C> : never;
  *
  * 画面から送るものすべて。部品やキーが直に作ってよいのは、そのうちの {@link ScreenCommand}。
  */
-export type SentCommand =
-  Exclude<Command, PadCommand> extends infer C ? (C extends Command ? Addressed<C> : never) : never;
+export type SentCommand = Command extends infer C ? (C extends Command ? Addressed<C> : never) : never;
 
 /** オーディオクリップの値を書き換える Command。どの音の値かを言えないので、部品は作れない: {@link KnobAction} だけが作る。 */
 type ClipValues = "clip_set_region" | "clip_set_start" | "clip_set_loop" | "clip_set_sound";

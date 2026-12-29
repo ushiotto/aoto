@@ -1501,7 +1501,7 @@ fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
     assert_eq!(engine.census().sounding, 0);
 }
 
-/// ドラムのパッドも同じ: 足され、音を替えられ、ミュートされ、消され、横取りされても、確保も解放もしない。
+/// ドラムのパッドも同じ: 足され、音を替えられ、ミュートされ、消され、横取りされ、止めあっても、確保も解放もしない。
 #[test]
 fn drum_pads_cost_the_callback_no_allocation_and_no_free() {
     use sampler_support::{sound, Studio, LAUNCH, SR};
@@ -1521,6 +1521,14 @@ fn drum_pads_cost_the_callback_no_allocation_and_no_free() {
         name: None,
     };
     studio.run(&(0..64).map(|note| add(note, asset)).collect::<Vec<_>>());
+    let group = |pad: usize| Command::DeviceSetParam {
+        track: 1.into(),
+        device: aoto_core::ParamHome::Pad { pad: pad.into() },
+        param: ParamId::PadChoke,
+        // 4 枚に 1 枚が、2 つの組のどちらか。すべてを組に入れると、止めあって発音が減り、横取りが起きない。
+        value: [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0][pad % 8].into(),
+    };
+    studio.run(&(1..=64).map(group).collect::<Vec<_>>());
     studio.run(&[LAUNCH]);
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(SR);
