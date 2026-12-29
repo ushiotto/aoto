@@ -13,10 +13,13 @@ interface Props {
   /** 曲から離れているトラックがあるか。 */
   away: boolean;
   run: (action: Action) => void;
+  /** 線の欄を開いているか。 */
+  lined: boolean;
+  toggleLine: () => void;
 }
 
-/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、すべてを曲に戻すボタン。 */
-export function SongZoom({ hand, view, away, run }: Props) {
+/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、すべてを曲に戻すボタン。 */
+export function SongZoom({ hand, view, away, run, lined, toggleLine }: Props) {
   return (
     <div className="song-zoom">
       <OpButton
@@ -41,6 +44,16 @@ export function SongZoom({ hand, view, away, run }: Props) {
         全体
       </OpButton>
       <ToPlayhead view={view} reveal={hand.reveal} />
+      <OpButton
+        className="song-tool"
+        operation="song_line"
+        aria-label="曲の線の欄"
+        aria-pressed={lined}
+        title={tooltipOf("song_line")}
+        onClick={toggleLine}
+      >
+        線
+      </OpButton>
       <ReturnAll away={away} run={run} />
     </div>
   );

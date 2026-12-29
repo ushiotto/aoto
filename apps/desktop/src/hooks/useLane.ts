@@ -55,7 +55,7 @@ export function useLane(
   const { drag, grab, handlers } = useLineDrag<Points, LaneDrag>({
     way,
     live: (held) => liveLaneDrag(held, lane),
-    to: (held, e, box) => dragLane(held, at(e), box, e.shiftKey),
+    to: (held, e, box) => dragLane(held, at(e), box, e.shiftKey, lane),
     drop: (last) => {
       if (last.picked === null) return add(addedBy(last));
       if (!last.moved && !extended.current) setChoice(choose(lane, last.grip, { from: choice }));

@@ -2,7 +2,7 @@
 // Command を 1 つだけ送る (はじめの 1 点でエンベロープができるときも、Undo の 1 段)。
 import type { ParamValue } from "../types";
 import type { Alone } from "./action";
-import type { Lane } from "./lane";
+import { sameLane, type Lane } from "./lane";
 import { choose, pickedBy, type Choice } from "./laneChoice";
 import { movePoints } from "./laneCommands";
 import { PLOT, yOf } from "./laneDrawing";
@@ -19,6 +19,7 @@ import {
   type PointSpan,
 } from "./lanePoints";
 import { DRAG_THRESHOLD } from "./rollMath";
+import { placeAt, shareAt } from "./window";
 
 interface At {
   x: number;
@@ -42,6 +43,8 @@ export interface LaneDrag extends PointSpan {
   /** 掴んだ 1 点の番号。 */
   grip: number;
   at: At;
+  /** 押したところの拍。動かすあいだに拡大しても、掴んだ点はポインターの下にある。 */
+  beat: number;
   moved: boolean;
   to: Points;
 }
@@ -54,14 +57,15 @@ const inside = (at: At, box: Box): At => ({
   x: at.x - box.x,
   y: box.height > 0 ? ((at.y - box.y) * PLOT.height) / box.height : 0,
 });
-const beatAt = (x: number, box: Box, length: number) => (box.width > 0 ? (x / box.width) * length : 0);
+const beatAt = (x: number, box: Box, { sight }: Pick<Lane, "sight">) =>
+  box.width > 0 ? placeAt(sight, x / box.width) : sight.start;
 const heightAt = (y: number) => 1 - (y - PLOT.pad) / (PLOT.height - 2 * PLOT.pad);
 
 /** 位置 `at` でいちばん近い、掴める点。なければ null。 */
-function hit({ points, length, scale }: Lane, at: At, box: Box): number | null {
+function hit({ points, length, scale, sight }: Lane, at: At, box: Box): number | null {
   let best: { index: number; away: number } | null = null;
   for (const [index, point] of points.slice(0, shownCount(points, length)).entries()) {
-    const [dx, dy] = [(point.beat / length) * box.width - at.x, yOf(scale.heightOf(point.value)) - at.y];
+    const [dx, dy] = [shareAt(sight, point.beat) * box.width - at.x, yOf(scale.heightOf(point.value)) - at.y];
     const away = Math.hypot(dx, dy);
     if (Math.abs(dx) <= REACH && Math.abs(dy) <= REACH && away < (best?.away ?? Infinity)) best = { index, away };
   }
@@ -71,7 +75,7 @@ function hit({ points, length, scale }: Lane, at: At, box: Box): number | null {
 /** 位置の下の、拍と値。線のすぐ上なら、線の値 (そこに足しても、音は変わらない)。 */
 export function under(lane: Lane, pointer: At, box: Box, fine: boolean): { beat: number; value: ParamValue } {
   const at = inside(pointer, box);
-  const beat = snapped(beatAt(at.x, box, lane.length), lane.length, fine);
+  const beat = snapped(beatAt(at.x, box, lane), lane.length, fine, lane.step);
   const line = lineAt(lane.points, beat, lane.scale, lane.length)?.value ?? lane.stored;
   const near = Math.abs(yOf(lane.scale.heightOf(line)) - at.y) <= REACH;
   return { beat, value: near ? line : lane.scale.valueAt(heightAt(at.y), fine) };
@@ -83,7 +87,7 @@ export function under(lane: Lane, pointer: At, box: Box, fine: boolean): { beat:
  */
 export function pressLane(lane: Lane, choice: Choice | null, pointer: At, box: Box, shift: boolean): LaneDrag | null {
   const { points, scale } = lane;
-  const start = { seen: lane, at: pointer, moved: false };
+  const start = { seen: lane, at: pointer, beat: beatAt(inside(pointer, box).x, box, lane), moved: false };
   const place = under(lane, pointer, box, shift);
   const near = hit(lane, inside(pointer, box), box);
   // 格子の同じところに、もう点があれば、それを掴む (上に重ねて、値を替えてしまわない)。
@@ -115,23 +119,27 @@ export function pressLane(lane: Lane, choice: Choice | null, pointer: At, box: B
 }
 
 /** 続けられるか: 同じクリップの同じレーンが開いていて、点もクリップの長さも、掴んだときのまま。 */
-export const liveLaneDrag = (drag: LaneDrag, { key, at, length, points }: Lane): LaneDrag | null =>
-  drag.seen.key === key &&
-  drag.seen.at.clip === at.clip &&
-  drag.seen.length === length &&
-  samePoints(drag.seen.points, points)
+export const liveLaneDrag = (drag: LaneDrag, lane: Lane): LaneDrag | null =>
+  sameLane(drag.seen, lane) && drag.seen.length === lane.length && samePoints(drag.seen.points, lane.points)
     ? drag
     : null;
 
-/** 動かした。時間は格子に合わせ (`fine` なら細かく)、少し動くまでは、上下にも動かない (選ぶだけの押しで、値を変えない)。 */
-export function dragLane(drag: LaneDrag, pointer: At, box: Box, fine: boolean): LaneDrag {
+/** 動かした。時間は格子に合わせ (`fine` なら細かく)、少し動くまでは、上下にも動かない (選ぶだけの押しで、値を変えない)。`now` は、いま見えている範囲と格子。 */
+export function dragLane(
+  drag: LaneDrag,
+  pointer: At,
+  box: Box,
+  fine: boolean,
+  now: Pick<Lane, "sight" | "step"> = drag.seen,
+): LaneDrag {
   const { scale, length } = drag.seen;
   const [dx, dy] = [pointer.x - drag.at.x, pointer.y - drag.at.y];
   const moved = drag.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD;
   if (!moved) return drag;
   const scaled = box.height > 0 ? (dy * PLOT.height) / box.height : 0;
   const by = {
-    beats: beatAt(dx, box, length),
+    beats: beatAt(inside(pointer, box).x, box, now) - drag.beat,
+    step: now.step,
     height: Math.abs(dy) < DRAG_THRESHOLD ? 0 : -scaled / (PLOT.height - 2 * PLOT.pad),
   };
   return { ...drag, moved, to: shifted(drag.from, drag, by, length, fine, scale) };

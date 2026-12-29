@@ -34,3 +34,13 @@ export function working<S extends Aside & { view: View | null }>(state: S, view:
 /** 画面の外から来た依頼 `request` のあとの状態。 */
 export const changedBy = <S extends Aside>(state: S, request: Request): S =>
   soundedBy(shelvedBy(state, request), request);
+
+/** 画面下部に出す、最後に実行した操作。 */
+export interface LastRun {
+  line: string;
+  /** CLI など画面の外から実行された */
+  external?: boolean;
+  error?: string;
+  /** この依頼の答えのせいで送らなかった、うしろで待っていた操作の数。 */
+  dropped?: number;
+}

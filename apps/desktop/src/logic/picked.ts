@@ -21,6 +21,9 @@ export interface StripFold {
   toggle: () => void;
 }
 
+import { LINE_CLOSED, lineChanged, type LineChange, type LineShown } from "./songLine";
+
+export type { LineChange } from "./songLine";
 export { landedAt, type Lifted } from "./clipMoves";
 export type { Chosen, HostId, Slot } from "./slots";
 
@@ -38,15 +41,25 @@ export interface Picked {
   face: PanelFace;
   /** 曲の画面を開いているか (いなければ、セッションの画面)。画面だけの状態。別の文書に替わったら、セッションに戻る。 */
   song: boolean;
+  /** 曲の画面の下の欄に開いている線。別の文書に替わったら、閉じる。 */
+  songLine: LineShown;
 }
 
-export const NOTHING_PICKED: Picked = { selected: null, lifted: null, chain: null, face: "devices", song: false };
+export const NOTHING_PICKED: Picked = {
+  selected: null,
+  lifted: null,
+  chain: null,
+  face: "devices",
+  song: false,
+  songLine: LINE_CLOSED,
+};
 
 export type PickEvent =
   | { kind: "selected"; at: Chosen | null }
   | { kind: "lifted"; lifted: Lifted | null }
   | { kind: "chain"; host: HostId | null; face?: PanelFace }
-  | { kind: "song"; open: boolean };
+  | { kind: "song"; open: boolean }
+  | { kind: "line"; change: LineChange };
 
 /** 選んでいる配置が、別のトラックへ移っていれば、そこ。もとのトラックにあるか、どこにも無ければ null。 */
 function placedElsewhere({ track, clip }: Placed, { tracks }: Project): Placed | null {
@@ -72,8 +85,8 @@ function movedTo(selected: Chosen | null, before: Project, project: Project): Ch
 export function pickedIn(picked: Picked, project: Project, before: Project | null): Picked {
   if (before === null) return { ...NOTHING_PICKED, face: picked.face };
   const at = movedTo(picked.selected, before, project);
-  const { selected, chain, face } = at === null ? picked : pick(picked, { kind: "selected", at });
-  return { selected, lifted: stillLifted(picked.lifted, project), chain, face, song: picked.song };
+  const { selected, chain, face, songLine } = at === null ? picked : pick(picked, { kind: "selected", at });
+  return { selected, lifted: stillLifted(picked.lifted, project), chain, face, song: picked.song, songLine };
 }
 
 /**
@@ -95,8 +108,10 @@ export function pick(picked: Picked, event: PickEvent): Picked {
     case "selected": {
       // 右の欄は、トラックのものなら、選んだトラックについていく (面は同じまま)。マスターの欄は、そのまま。
       const follows = typeof chain === "number" && event.at !== null ? event.at.track : chain;
-      const isSame = sameChosen(selected, event.at) && follows === chain;
-      return isSame ? picked : { ...picked, selected: event.at, chain: follows };
+      // 線の欄も、同じ。
+      const line = event.at === null ? picked.songLine : lineChanged(picked.songLine, { track: event.at.track });
+      const isSame = sameChosen(selected, event.at) && follows === chain && line === picked.songLine;
+      return isSame ? picked : { ...picked, selected: event.at, chain: follows, songLine: line };
     }
     case "lifted":
       return { ...picked, lifted: event.lifted };
@@ -104,6 +119,10 @@ export function pick(picked: Picked, event: PickEvent): Picked {
       return { ...picked, chain: event.host, face: event.face ?? face };
     case "song":
       return event.open === picked.song ? picked : { ...picked, song: event.open };
+    case "line": {
+      const line = lineChanged(picked.songLine, event.change);
+      return line === picked.songLine ? picked : { ...picked, songLine: line };
+    }
     default:
       return event satisfies never;
   }

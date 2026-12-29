@@ -1,4 +1,4 @@
-// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れとチェーンの中の部分・スケールの音・ループのつなぎ方を分ける長さ・ワープのもとのテンポの範囲・伸び縮みさせるループの重ね方・波形の絵の点の数の上限・ノートをそろえる格子・ラックとチェーンの数の上限は、ここからだけ読む。
+// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れとチェーンの中の部分・スケールの音・ループのつなぎ方を分ける長さ・ワープのもとのテンポの範囲・伸び縮みさせるループの重ね方・波形の絵の点の数の上限・ノートをそろえる格子・ラックとチェーンの数の上限・曲の限りは、ここからだけ読む。
 // 再生成: scripts/gen-types.sh
 export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";
 export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";
@@ -10,4 +10,5 @@ export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";
 export { SCALES } from "./bindings/SCALES";
 export { WARP_JOIN } from "./bindings/WARP_JOIN";
 export { MIN_PLACEMENT } from "./bindings/MIN_PLACEMENT";
+export { SONG_LIMIT } from "./bindings/SONG_LIMIT";
 export { WARP_TEMPOS } from "./bindings/WARP_TEMPOS";

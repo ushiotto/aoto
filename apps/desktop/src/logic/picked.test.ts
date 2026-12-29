@@ -3,13 +3,26 @@ import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { windowed } from "../test/summary";
 import { drawnIn, NOTHING_PICKED, pick, pickedIn, type Picked } from "./picked";
+import { LINE_CLOSED } from "./songLine";
 
 const at = { track: 11, scene: 2 };
 const lifted = { clip: 50, from: { track: 10, scene: 1 }, way: "move" } as const;
-const some: Picked = { selected: { track: 10, scene: 1 }, lifted, chain: 10, face: "routing", song: false };
+const some: Picked = {
+  selected: { track: 10, scene: 1 },
+  lifted,
+  chain: 10,
+  face: "routing",
+  song: false,
+  songLine: LINE_CLOSED,
+};
 
 test("the panel follows the selected track, but the panel of the master and a closed one stay", () => {
-  expect(pick(some, { kind: "selected", at })).toEqual({ ...some, selected: at, chain: 11 });
+  expect(pick(some, { kind: "selected", at })).toEqual({
+    ...some,
+    selected: at,
+    chain: 11,
+    songLine: { ...LINE_CLOSED, track: 11 },
+  });
   expect(pick({ ...some, chain: "master" }, { kind: "selected", at }).chain).toBe("master");
   expect(pick({ ...some, chain: null }, { kind: "selected", at }).chain).toBeNull();
 });
@@ -41,8 +54,15 @@ test("the selection follows the selected clip wherever it went, forward and back
     project({ tracks: [track({ clips: bass }), track({ id: 11, clips: drums })] });
   const [home, away] = [song([held, null], [null, null]), song([null, null], [null, held])];
   const there = pickedIn(some, away, home);
-  expect(there).toEqual({ selected: { track: 11, scene: 2 }, lifted: null, chain: 11, face: "routing", song: false });
-  expect(pickedIn(there, home, away)).toEqual({ ...some, lifted: null });
+  // 線の欄のトラックも、ついていく。
+  expect(there).toEqual({
+    ...some,
+    selected: { track: 11, scene: 2 },
+    lifted: null,
+    chain: 11,
+    songLine: { ...LINE_CLOSED, track: 11 },
+  });
+  expect(pickedIn(there, home, away)).toEqual({ ...some, lifted: null, songLine: { ...LINE_CLOSED, track: 10 } });
   // 消えた、空のスロットを選んでいた、別のクリップが動いた。
   expect(pickedIn(some, song([null, null], [null, null]), home).selected).toEqual(some.selected);
   const empty = { ...some, selected: { track: 10, scene: 2 } };
@@ -71,4 +91,15 @@ test("the song stays open through edits and choices, and another document opens 
   const { project: now } = view();
   expect(pickedIn(open, now, now).song).toBe(true);
   expect(pickedIn(open, now, null).song).toBe(false);
+});
+
+test("the line below the song keeps its track and value while it is closed, until another document", () => {
+  const open = pick(some, { kind: "line", change: { open: true } });
+  const shown = pick(open, { kind: "line", change: { track: 11, value: "track_mix/pan" } });
+  const closed = pick(shown, { kind: "line", change: { open: false } });
+  expect(closed.songLine).toEqual({ open: false, track: 11, values: new Map([[11, "track_mix/pan"]]) });
+  expect(pick(closed, { kind: "line", change: { open: false } })).toBe(closed);
+  const here = project({ tracks: [track()] });
+  expect(pickedIn(shown, here, here).songLine).toBe(shown.songLine);
+  expect(pickedIn(shown, here, null).songLine).toEqual(LINE_CLOSED);
 });

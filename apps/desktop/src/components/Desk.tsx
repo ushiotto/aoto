@@ -6,7 +6,7 @@ import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
 import { Board } from "./Board";
 import { DrivenBy } from "./DrivenBy";
-import { PianoRoll } from "./PianoRoll";
+import { LowerPanel } from "./LowerPanel";
 import { SidePanel } from "./SidePanel";
 
 interface Props extends Pick<ComponentProps<typeof Board>, "view" | "meters"> {
@@ -40,20 +40,11 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             select={select}
             lift={lift}
             showChain={showChain}
+            line={session.songLine}
+            unread={session.unread}
+            showLine={session.showLine}
           />
-          <div className="roll-place">
-            <PianoRoll
-              view={session.roll.view ?? view}
-              busy={session.roll.busy}
-              unopened={session.unopened}
-              selected={selected}
-              assets={session.assets}
-              takes={session.takes}
-              page={session.song ? "song" : "session"}
-              grasp={grasp}
-              run={session.roll.run}
-            />
-          </div>
+          <LowerPanel session={session} view={view} selected={selected} />
         </div>
         <SidePanel
           session={session}

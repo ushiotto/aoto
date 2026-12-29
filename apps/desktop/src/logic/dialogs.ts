@@ -25,3 +25,9 @@ export function topDialog({ closing, conflict, recovery }: Dialogs): keyof Dialo
 export const isModal = (
   state: Dialogs & { shortcuts: boolean; assetList: boolean; takeList: boolean; exportOpen: boolean },
 ): boolean => state.shortcuts || state.assetList || state.takeList || state.exportOpen || topDialog(state) !== null;
+
+/** 一覧と欄の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄、音の書き出し。 */
+export interface ListNotice {
+  kind: "shortcuts" | "assets" | "takes" | "browser" | "export";
+  open: boolean;
+}

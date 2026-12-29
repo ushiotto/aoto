@@ -1,8 +1,10 @@
 // テストのアプリ役が、曲の時間の線を、本物のアプリと同じ形で画面に渡すためのもの: 線は要約にし、点は、読まれた 1 つだけに付ける
 // (Rust の `aoto_ipc::Opened` と同じ決まり)。要約にした線は、もとの点を、画面のコードからは見えないところに持ち続ける。
 import { nameOf } from "../logic/driven";
-import type { LinePlace } from "../logic/openLine";
+import type { LinePlace } from "../logic/lineContent";
+import { targetText } from "../logic/mapWords";
 import type { Outcome } from "../logic/refusal";
+import type { LineRequest } from "../logic/request";
 import type { Envelope, LineDetail, LineSummary, View } from "../types";
 
 const POINTS: unique symbol = Symbol("points");
@@ -16,6 +18,9 @@ export function lineOf(line: Envelope | LineSummary): LineSummary {
   const kept: Kept = { at: 0, target: line.target, points: line.points.length, [POINTS]: line };
   return kept;
 }
+
+/** 要約にする前の線。 */
+export const wholeLine = (line: LineSummary): Envelope | undefined => (isKept(line) ? line[POINTS] : undefined);
 
 const linesIn = ({ project }: View) =>
   project.tracks.flatMap(({ id, lines = [] }) =>
@@ -66,8 +71,10 @@ export function createOpenedLines() {
       return giving(shown, given.name) ?? shown;
     },
     /** 画面が線を読んだ答え: その点を付けた表示。無ければ断る。 */
-    read(view: View, { track, target }: LinePlace): Outcome {
-      const shown = giving(numbered(view), nameOf(track, target));
+    read(view: View, asked: LinePlace | LineRequest): Outcome {
+      const name =
+        "op" in asked ? targetText({ ...asked.target, track: asked.track }) : nameOf(asked.track, asked.target);
+      const shown = giving(numbered(view), name);
       return shown === null
         ? { ok: false, refusal: { kind: "rejected", message: "no such line" } }
         : { ok: true, view: shown };

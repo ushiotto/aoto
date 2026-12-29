@@ -20,6 +20,7 @@ export interface Session
       | "roll"
       | "showChain"
       | "showSong"
+      | "showLine"
       | "runFile"
       | "chooseClose"
       | "chooseConflict"

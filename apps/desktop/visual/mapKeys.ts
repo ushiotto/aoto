@@ -37,6 +37,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
   clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
+  line: { selector: ".song-line .lane-plot", gesture: "曲の線の点を選んで押す" },
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
   lfo: { selector: ".lfo-target [role=slider]", gesture: "LFO の量か始まりのつまみにフォーカスを置いて押す" },
   browser: { selector: ".sound-list", gesture: "見つけた音の一覧で押す" },

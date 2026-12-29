@@ -6,6 +6,7 @@
 import { isNoteClip } from "../logic/clips";
 import { soundsIn } from "../logic/lanePoints";
 import type { Outcome, SentOutcome } from "../logic/refusal";
+import type { ClipRequest } from "../logic/request";
 import type {
   Clip,
   ClipId,
@@ -213,3 +214,6 @@ export function createSentSongs() {
       outcome.ok ? { ok: true, view: send(outcome.view, all) } : outcome,
   };
 }
+
+/** 依頼が ID で指すクリップ。 */
+export const clipOf = ({ scene }: ClipRequest) => (typeof scene === "object" && "clip" in scene ? scene.clip : null);
