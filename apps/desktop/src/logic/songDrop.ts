@@ -73,7 +73,7 @@ export function droppedAt(
 ): { to: ReturnType<typeof spotsOf>; alone: ScreenCommand; copies: boolean } | null {
   if (all !== null) {
     if (!sameAim(all, shown?.all ?? null) && !losesNothingAt(project, all)) return null;
-    return { to: spotsOf(project, all), alone: groupSent(project, all), copies: all.copies };
+    return { to: spotsOf(project, all), alone: groupSent(all), copies: all.copies };
   }
   if (one?.refusal !== null) return null;
   if (!sameLanding(one, shown?.one ?? null) && !losesNothing(hold, one)) return null;

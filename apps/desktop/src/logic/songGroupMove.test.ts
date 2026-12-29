@@ -32,8 +32,8 @@ test("the spots, the command and the words come from the same landing", () => {
     { track: 12, clip: 2, start: 24, end: 28 },
   ]);
   const placements = [{ clip: 1 }, { clip: 2 }];
-  expect(groupSent(SONG, down)).toEqual({ type: "placements_move", placements, beats: 16, tracks: 1 });
-  expect(groupSent(SONG, aim(4, 0, { copies: true }))).toMatchObject({ type: "placements_copy", beats: 4 });
+  expect(groupSent(down)).toEqual({ type: "placements_move", placements, beats: 16, tracks: 1 });
+  expect(groupSent(aim(4, 0, { copies: true }))).toMatchObject({ type: "placements_copy", beats: 4 });
   const beside = groupMoving(SONG, down, SECOND, { low: true, more: "終わり" });
   expect(beside).toMatchObject({ row: 2, start: 24, end: 28, low: true });
   expect(beside.words).toBe("2 個を動かす・1 つ下のトラックへ・終わり");

@@ -1,6 +1,7 @@
 // パラメータの値と、つまみの位置 (0 から 1)・画面の文字との変換。範囲・単位・目盛りは、どれも生成された表 (src/parameters.ts) から読む。
 import type { Unit } from "../types";
 import { clamp, descriptor, gaugeOf, isClipPlace, isDeviceParam, numberRange, type Gauged } from "./chain";
+import { percentEdit, typedPercent } from "./percent";
 import type { Direction } from "./trackCommands";
 
 /**
@@ -129,7 +130,12 @@ export interface Shown {
   full: string;
 }
 
+/** 打ち込む欄に、はじめに入れる文字。マクロの位置は % で打つ。 */
+export const editText = (param: Gauged, value: number): string =>
+  param === "share" ? percentEdit(value) : String(exact(value));
+
 export function showParam(param: Gauged, value: number): Shown {
+  if (param === "share") return { text: `${Math.round(value * 100)} %`, full: `${percentEdit(value)} %` };
   if (value === range(param).off) return { text: "off", full: "off" };
   const unit = UNITS[gaugeOf(param).unit];
   const withUnit = (number: number) => (unit === "" ? String(number) : `${number} ${unit}`);
@@ -143,6 +149,7 @@ export function showParam(param: Gauged, value: number): Shown {
  * 範囲の外の数は、直さずに返す: CLI と同じく、アプリが理由を言って断る。
  */
 export function parseParam(param: Gauged, typed: string): number | null {
+  if (param === "share") return typedPercent(typed);
   const text = typed.trim().toLowerCase();
   const { off } = range(param);
   if (text === "off") return off;

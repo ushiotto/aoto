@@ -1,5 +1,6 @@
 import type { RackWork } from "../hooks/useRackWork";
 import type { ChainHost } from "../logic/host";
+import { addMacroRefusal } from "../logic/macros";
 import { addRefusal, rackAsk, ungroupRefusal } from "../logic/rackEdit";
 import type { RackLine } from "../logic/racks";
 import { HeadConfirm } from "./HeadConfirm";
@@ -14,7 +15,7 @@ interface Props {
   refusal: string | null;
 }
 
-/** ラックの見出し: 番号、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
+/** ラックの見出し: 番号、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
 export function RackHead({ host, line, work, refusal }: Props) {
   const { rack, number } = line;
   if (work.askingRack)
@@ -37,6 +38,16 @@ export function RackHead({ host, line, work, refusal }: Props) {
   return (
     <div className="rack-head">
       <strong>Rack {number}</strong>
+      <WhyButton
+        operation="macro_add"
+        className="macro-add"
+        aria-label={`${name} にマクロを足す`}
+        title="マクロを足す。中のパラメータをいくつも、1 つのつまみで回す"
+        why={addMacroRefusal(rack)}
+        onClick={work.macros.add}
+      >
+        + macro
+      </WhyButton>
       <WhyButton
         operation="rack_chain_add"
         aria-label={`${name} にチェーンを足す`}

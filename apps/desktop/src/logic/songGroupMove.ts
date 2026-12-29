@@ -94,15 +94,8 @@ export function groupMoving(
   };
 }
 
-export const groupSent = (project: Project, { members, landing, copies }: GroupAim): ScreenCommand =>
-  groupCommand(
-    namedAs(
-      project,
-      members.map(({ own }) => ({ clip: own.clip.id })),
-    ),
-    landing.by,
-    copies,
-  );
+export const groupSent = ({ members, landing, copies }: GroupAim): ScreenCommand =>
+  groupCommand(namedAs(members.map(({ own }) => ({ clip: own.clip.id }))), landing.by, copies);
 
 /** どれが、どこへ行くか。写したものなら、もとのクリップの番号で言う。 */
 export function spotsOf(project: Project, { members, landing: { by } }: GroupAim): Spot[] {

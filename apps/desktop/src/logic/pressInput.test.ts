@@ -11,7 +11,7 @@ function mapping() {
     chosen.push(`${by} ${name}`);
   });
   const start = () => {
-    owner.startLfo(30);
+    owner.startMap({ kind: "lfo", lfo: 30 });
     owner.offer(new Set([PAN, CUTOFF]));
   };
   const key = (name: string, more: object = {}, on: "button" | "select" | null = null) =>

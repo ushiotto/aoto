@@ -58,9 +58,8 @@ test("the choice lives as long as the open one is in it, and what is gone does n
   expect(liveSeveral(several(1, 2), less, ONE)).toBeNull();
 });
 
-test("the whole song is named in one word", () => {
-  expect(namedAs(SONG, [ONE, TWO, THREE])).toBe("all");
-  expect(namedAs(SONG, [ONE, THREE])).toEqual([{ clip: 1 }, { clip: 3 }]);
+test("each one is named, also when all are chosen: what comes in between is not meant", () => {
+  expect(namedAs(everyPlaced(SONG))).toEqual([{ clip: 1 }, { clip: 2 }, { clip: 3 }]);
 });
 
 const rows = (from: number, to: number) => ({ from, to });

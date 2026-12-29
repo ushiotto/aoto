@@ -81,8 +81,8 @@ const CLIP_PLACES = {
 
 export type ClipPlace = keyof typeof CLIP_PLACES;
 export type ClipKnob = keyof typeof CLIP_VALUES | ClipPlace;
-/** つまみで動かせる値: デバイスのパラメータと、センドの量と、オーディオクリップの値。 */
-export type KnobParam = ParamId | "level_db" | ClipKnob;
+/** つまみで動かせる値: デバイスのパラメータと、センドの量と、ラックのマクロの位置 (`share`。0 から 1) と、オーディオクリップの値。 */
+export type KnobParam = ParamId | "level_db" | "share" | ClipKnob;
 /** 目盛りのある値: つまみの値と、ストリップのパン (帯の −/＋ とエンベロープで動く。つまみは、まだ無い)。 */
 export type Gauged = KnobParam | "pan";
 
@@ -91,7 +91,7 @@ export const isClipPlace = (name: string): name is ClipPlace => Object.hasOwn(CL
 export const isClipKnob = (name: string): name is ClipKnob => isClipValue(name) || isClipPlace(name);
 /** デバイスのパラメータか。 */
 export const isDeviceParam = (param: Gauged): param is ParamId =>
-  param !== "level_db" && param !== "pan" && !isClipKnob(param);
+  param !== "level_db" && param !== "share" && param !== "pan" && !isClipKnob(param);
 /** オーディオクリップの欄に並べるつまみと、その短い名前。 */
 export const CLIP_DIALS = Object.keys(CLIP_VALUES)
   .filter((name) => isClipValue(name))
@@ -106,6 +106,7 @@ export const CLIP_KNOBS: readonly ClipKnob[] = [
 export function gaugeOf(param: Gauged): Pick<ParamDescriptor, "unit" | "scaling" | "default"> {
   if (param === "pan") return MIX_PARAMETERS.pan;
   if (param === "level_db") return MIX_PARAMETERS.volume_db;
+  if (param === "share") return { unit: "none", scaling: "linear", default: 0 };
   if (isClipPlace(param)) return { unit: "none", scaling: "linear", default: CLIP_PLACES[param] };
   return isClipValue(param) ? CLIP_PARAMETERS[CLIP_VALUES[param]] : descriptor(param);
 }
@@ -116,7 +117,7 @@ export function numberRange(param: Gauged): { min: number; max: number; off: num
     const { min, max } = MIX_PARAMETERS[param === "pan" ? param : "volume_db"];
     return { min, max, off: null };
   }
-  if (isClipPlace(param)) return { min: 0, max: 1, off: null };
+  if (param === "share" || isClipPlace(param)) return { min: 0, max: 1, off: null };
   if (isClipValue(param)) {
     const { min, max } = CLIP_PARAMETERS[CLIP_VALUES[param]];
     return { min, max, off: null };

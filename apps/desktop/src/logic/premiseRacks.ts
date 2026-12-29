@@ -1,14 +1,17 @@
 // ラックの依頼が当てにしていること (src/logic/premise.ts)。
 import type { Project } from "../types";
 import type { SentCommand } from "./action";
+import { holdsMacro, isMacro, type MacroCommand } from "./premiseMacros";
 import { hostIn, type Between } from "./premiseParts";
 import { homeOf, membersOf, racksOf } from "./racks";
 
-export type RackCommand = Extract<SentCommand, { type: `rack_${string}` }>;
-export const isRack = (command: SentCommand): command is RackCommand => command.type.startsWith("rack_");
+type Racked = Extract<SentCommand, { type: `rack_${string}` }>;
+export type RackCommand = Racked | MacroCommand;
+export const isRack = (command: SentCommand): command is RackCommand =>
+  isMacro(command) || command.type.startsWith("rack_");
 
 /** 指しているチェーン (指していなければ、ラック) と、その中のデバイス。もう無ければ undefined。 */
-function aimedAt(project: Project, command: Exclude<RackCommand, { type: "rack_group" }>) {
+function aimedAt(project: Project, command: Exclude<Racked, { type: "rack_group" }>) {
   const host = hostIn(project, command.track);
   const rack = host && racksOf(host).find(({ id }) => id === command.rack.id);
   if (rack === undefined || !("chain" in command)) return rack && { devices: membersOf(rack) };
@@ -30,6 +33,7 @@ export function laneThere(command: SentCommand, now: Project): boolean {
 
 /** 指しているものが、まだある。消すなら、一緒に消えるデバイスも、確かめたものと同じ。くくるなら、デバイスがまだラックの外にある。 */
 export function holdsRack(command: RackCommand, { seen, now }: Between): boolean {
+  if (isMacro(command)) return holdsMacro(command, now);
   if (command.type === "rack_group") {
     const host = hostIn(now, command.track);
     return [command.first, command.last].every(

@@ -62,11 +62,8 @@ export function startingAt(project: Project, places: readonly { track: TrackId; 
 /** 同じ位置とみなす近さ (拍)。いちばん短い配置より、ずっと短い。 */
 const CLOSE = 1e-6;
 
-/** 依頼での指し方。曲の全部なら、名前を並べない。 */
-export function namedAs(project: Project, chosen: readonly Pick<Placed, "clip">[]): PlacementsRef {
-  if (chosen.length === everyPlaced(project).length) return "all";
-  return chosen.map(({ clip }) => ({ clip }));
-}
+/** 依頼での指し方。全部を選んでいても「すべて」とは書かない: そのあいだに足された、見ていないものまで動く。 */
+export const namedAs = (chosen: readonly Pick<Placed, "clip">[]): PlacementsRef => chosen.map(({ clip }) => ({ clip }));
 
 /** 囲み: 行 (0 始まり) と拍の範囲。 */
 export interface Framed {

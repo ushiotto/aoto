@@ -50,6 +50,7 @@ export async function open(
       playhead: script.playhead,
       refused_routes: script.refused_routes ?? [],
       refused_adds: script.refused_adds ?? [],
+      dropped_macro_targets: script.dropped_macro_targets ?? [],
       refused_keys: script.refused_keys ?? [],
       path,
       dirty,
@@ -151,7 +152,7 @@ export async function openChain(page: Page, chain: { track: string; device: stri
     });
     await expect(unfolded).toHaveCount(0);
   }
-  if (chain.press !== undefined) await panel.getByRole("button", { name: chain.press, exact: true }).click();
+  await pressAll(page, [chain.press ?? []].flat());
   expect(await takeReceived(page)).toEqual([]);
 }
 

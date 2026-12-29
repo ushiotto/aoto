@@ -55,7 +55,7 @@ export function useSongSeveral(
       ask(askGroup(view, name, aim, own, box.current));
       return;
     }
-    const alone = isHarmless ? groupHarmlessly({ chosen }, name, scale) : groupSent(project, aim);
+    const alone = isHarmless ? groupHarmlessly({ chosen }, name, scale) : groupSent(aim);
     run({ alone, ...(aim.copies && choice.copied(spotsOf(project, aim), show)) });
   };
 
@@ -68,7 +68,7 @@ export function useSongSeveral(
       choice.select(null);
       latest.mark(null);
       run({
-        alone: removeAll(project, chosen),
+        alone: removeAll(chosen),
         refused: () => {
           // そのあいだに別のものを選んでいたら、そのまま。
           if (latest.read() === null) choice.choose(back);

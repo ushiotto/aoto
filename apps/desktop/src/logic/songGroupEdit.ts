@@ -66,11 +66,11 @@ export const groupHarmlessly =
   (source: GroupSource, edit: GroupEdit, scale: Scale): Intent =>
   (project) => {
     const aim = keyAim(project, sourcesIn(project, source), edit, scale);
-    return aim === null || !losesNothingAt(project, aim) ? null : groupSent(project, aim);
+    return aim === null || !losesNothingAt(project, aim) ? null : groupSent(aim);
   };
 
 /** 選んだものすべてを、曲から消す。 */
-export const removeAll = (project: Project, chosen: readonly Placed[]): ScreenCommand => ({
+export const removeAll = (chosen: readonly Placed[]): ScreenCommand => ({
   type: "placements_remove",
-  placements: namedAs(project, chosen),
+  placements: namedAs(chosen),
 });

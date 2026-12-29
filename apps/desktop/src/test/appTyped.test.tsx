@@ -52,7 +52,7 @@ test.each(FIELDS)("$name of $file says what is there after a refusal, and takes 
   expect(requests()).toHaveLength(before + 2);
 });
 
-const PAIRED: ReadonlySet<string> = new Set(["LoopControls", "PunchControls", "MappingRange"]);
+const PAIRED: ReadonlySet<string> = new Set(["LoopControls", "PunchControls", "MappingRange", "MacroTargets"]);
 test.each(FIELDS.filter(({ file }) => !PAIRED.has(file)))(
   "$name of $file has nothing to be sent with it, so it says at once what is there",
   async (one) => {

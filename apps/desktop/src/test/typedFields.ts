@@ -5,6 +5,7 @@ import { audioClip } from "./clipFixtures";
 import { slot, song, warped } from "./clipHarness";
 import { project, transport } from "./fixtures";
 import { openLfos } from "./lfoScreens";
+import { RACK_SCREENS } from "./rackScreens";
 import { press } from "./screenSteps";
 import { summaryOf } from "./summary";
 import { BARS, TEMPO } from "./warpHarness";
@@ -41,6 +42,7 @@ const openPlaced = async () => {
   up(row, 100);
   await settled();
 };
+const openMacros = RACK_SCREENS["the device chain with racks"] ?? settled;
 /** 欄を使う部品と、開き方、欄の名前、断られる文字、いまの値。 */
 export const FIELDS = [
   { file: "LoopControls", open: settled, name: "ループの始まり", typed: "9:1", shown: "1:1:000" },
@@ -57,4 +59,11 @@ export const FIELDS = [
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
   { file: "PlaceOffset", open: openPlaced, name: "中身の始まり (拍)", typed: "200000000", shown: "0" },
   { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
+  {
+    file: "MacroTargets",
+    open: openMacros,
+    name: "Bass ラック 1 マクロ 1 が 100 % のときの 2 Drive Drive",
+    typed: "99",
+    shown: "24",
+  },
 ] as const;

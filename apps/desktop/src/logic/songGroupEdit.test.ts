@@ -4,7 +4,6 @@ import { withLine } from "../test/songLines";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
 import type { Project } from "../types";
-import { everyPlaced } from "./songChoice";
 import { membersOf } from "./songGroup";
 import { groupHarmlessly, isGroupEdit, keyAim, ONE_ONLY, removeAll, sourcesIn, type GroupEdit } from "./songGroupEdit";
 
@@ -58,7 +57,10 @@ test("a source that is not whole is nothing", () => {
 test("a harmless one is made from the song at that moment, and never loses anything", () => {
   const next = groupHarmlessly({ chosen: [A, B] }, "move_next", SCALE);
   expect(next(SONG)).toMatchObject({ type: "placements_move", beats: 3, tracks: 0 });
-  expect(next(songProject([placement(1, 4, 7)], [placement(2, 6, 10)]))).toMatchObject({ placements: "all", beats: 4 });
+  expect(next(songProject([placement(1, 4, 7)], [placement(2, 6, 10)]))).toMatchObject({
+    placements: [{ clip: 1 }, { clip: 2 }],
+    beats: 4,
+  });
   expect(next(songProject([placement(1, 1, 4), placement(5, 6, 8)], [placement(2, 3, 7)]))).toBeNull();
   expect(next(songProject([placement(1, 1, 4)], []))).toBeNull();
   const down = groupHarmlessly({ chosen: [A, B] }, "move_down", SCALE);
@@ -71,7 +73,6 @@ test("only what works on all at once is for several; an edge or a split says to 
   expect([ONE_ONLY.explained(SONG), ONE_ONLY.refusal(SONG)]).toEqual([null, expect.stringContaining("1 つだけ")]);
 });
 
-test("all are removed by name, or the whole song in one word", () => {
-  expect(removeAll(SONG, [A, B])).toEqual({ type: "placements_remove", placements: [{ clip: 1 }, { clip: 2 }] });
-  expect(removeAll(SONG, everyPlaced(SONG))).toEqual({ type: "placements_remove", placements: "all" });
+test("all are removed by name", () => {
+  expect(removeAll([A, B])).toEqual({ type: "placements_remove", placements: [{ clip: 1 }, { clip: 2 }] });
 });
