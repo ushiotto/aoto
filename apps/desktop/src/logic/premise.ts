@@ -9,8 +9,6 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Request, View } from "../types";
 import type { SentCommand } from "./action";
-import { mappables } from "./mapTargets";
-import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import {
   type Between,
@@ -28,14 +26,15 @@ import {
   sameClipSound,
   sendThere,
   mappingThere,
+  mappableThere,
   sameSound,
   sameSampler,
   sameAsset,
   members,
   sameSend,
-  sceneThere,
 } from "./premiseParts";
 import { holdsSong, isSong, type SongCommand } from "./premiseSong";
+import { holdsScene, isScene, type SceneCommand } from "./premiseScenes";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
@@ -45,7 +44,10 @@ type Unsent = Extract<SentCommand, { now: unknown } | { notes: unknown }>;
 const isUnsent = (command: SentCommand): command is Unsent => ["now", "notes"].some((key) => key in command);
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCommand>, between: Between): boolean {
+function holds(
+  command: Exclude<SentCommand, ApartCommand | RackCommand | SceneCommand | SongCommand>,
+  between: Between,
+): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
@@ -85,12 +87,6 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
     case "device_set_param":
       // 音の中の場所は、見ていた音の中でだけ意味がある。
       return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
-    case "scene_launch":
-    case "scene_rename":
-    case "scene_remove":
-    case "scene_move":
-    case "scene_duplicate":
-      return sceneThere(command, between);
     case "clip_set":
     case "clip_clear":
     case "clip_set_length":
@@ -114,7 +110,7 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
     case "clip_set_sound":
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
-      return mappables(now).has(targetText(command.target));
+      return mappableThere(command, between);
     case "mapping_set_source":
     case "mapping_set_range":
     case "mapping_remove":
@@ -124,8 +120,6 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
     case "audio_track_add":
     case "return_add":
     case "group_add":
-    case "scene_add":
-    case "scene_insert":
     case "tempo_set":
     case "time_signature_set":
     case "loop_set":
@@ -169,6 +163,7 @@ export const checkedRequest = (
     const between = { seen: seen.project, now: base.project };
     if (isRack(command)) return holdsRack(command, between);
     if (isSong(command)) return holdsSong(command, between);
+    if (isScene(command)) return holdsScene(command, between);
     if (!laneThere(command, base.project)) return false;
     return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })

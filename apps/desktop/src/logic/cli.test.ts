@@ -3,6 +3,7 @@ import { ASSET_COMMANDS, FILE_EXAMPLES, GROUPED_EXAMPLES, MAPPING_EXAMPLES, SEEN
 import { DEVICE_CHAIN_EXAMPLES } from "../test/deviceExamples";
 import { NOTES_EXAMPLES } from "../test/notesExamples";
 import { PAD_EXAMPLES } from "../test/padExamples";
+import { SCENE_EXAMPLES } from "../test/sceneExamples";
 import { commandVariants } from "../test/sources";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
@@ -59,7 +60,7 @@ const COMMANDS: Command[] = [
   ...PAD_EXAMPLES,
   ...MAPPING_EXAMPLES,
   { type: "track_stop", track: 6 },
-  { type: "scene_add", name: "Drop 2" },
+  ...SCENE_EXAMPLES,
   { type: "scene_launch", scene: 7 },
   { type: "clip_set", track: 1, scene: 2, name: "Clip 2" },
   { type: "clip_clear", track: 3, scene: 4 },

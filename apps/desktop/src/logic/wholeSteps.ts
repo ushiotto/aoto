@@ -40,4 +40,10 @@ export const WHOLE_STEPS = {
   rack_move: "once",
   rack_remove: "once",
   rack_ungroup: "once",
+  // シーンの並び。
+  scene_duplicate: "once",
+  scene_insert: "once",
+  scene_move: "once",
+  scene_remove: "once",
+  scene_rename: "once",
 } as const;

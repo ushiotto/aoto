@@ -1164,6 +1164,20 @@ fn a_bounce_that_ends_early_leaves_nothing() {
             mix(SOURCE, MixParam::Pan, 0.0),
             None,
         ),
+        // シーンの並びが変わっても、もとを消さないなら、同じシーンへ入る。消すシーンなら、入れる先がない。
+        (
+            order(turns(1, false)),
+            Command::SceneMove {
+                scene: 1.into(),
+                position: 2,
+            },
+            None,
+        ),
+        (
+            order(turns(1, false)),
+            Command::SceneRemove { scene: 1.into() },
+            Some(Stopped::SceneLost),
+        ),
         // センドの先が消えても、いまのトラックを写すので、確定できる。
         (order(BounceWhat::Song), remove(RETURN), None),
     ];
