@@ -16,6 +16,27 @@ impl Format {
             Self::I16 => 16,
         }
     }
+
+    /// `channels` チャンネルの音 `frames` フレームの、WAV ファイルの大きさ (バイト)。
+    /// # Errors
+    /// 1 つの WAV に入らない長さ。
+    pub fn file_bytes(self, channels: u16, frames: u64) -> Result<u64, Error> {
+        let sound = frames
+            .checked_mul(self.frame_bytes(channels))
+            .ok_or(Error::TooLarge)?;
+        checked_size(0, usize::try_from(sound).map_err(|_| Error::TooLarge)?)?;
+        Ok(HEADER_BYTES + sound + sound % 2)
+    }
+
+    /// 1 つの WAV に入る、いちばん長い音 (フレーム)。
+    #[must_use]
+    pub fn most_frames(self, channels: u16) -> u64 {
+        u64::from(MOST_BYTES) / self.frame_bytes(channels).max(1)
+    }
+
+    fn frame_bytes(self, channels: u16) -> u64 {
+        u64::from(channels) * u64::from(self.bits() / 8)
+    }
 }
 
 pub struct WavWriter<W: Write> {
@@ -26,11 +47,17 @@ pub struct WavWriter<W: Write> {
     seed: Option<u32>,
 }
 
+/// [`header`] の長さ。
+const HEADER_BYTES: u64 = 44;
+
+/// 1 つの WAV に入る音の、大きさの上限。
+const MOST_BYTES: u32 = u32::MAX - 44;
+
 fn checked_size(bytes: u32, extra: usize) -> Result<u32, Error> {
     let n = bytes
         .checked_add(u32::try_from(extra).map_err(|_| Error::TooLarge)?)
         .ok_or(Error::TooLarge)?;
-    if n > u32::MAX - 44 {
+    if n > MOST_BYTES {
         return Err(Error::TooLarge);
     }
     Ok(n)
@@ -163,4 +190,24 @@ fn riff_limit_includes_header_and_padding() {
         checked_size(u32::MAX - 44, 1),
         Err(Error::TooLarge)
     ));
+}
+
+#[test]
+fn the_longest_file_fits_and_one_frame_more_does_not() {
+    for format in [Format::F32, Format::I24, Format::I16] {
+        for channels in [1, 2] {
+            let most = format.most_frames(channels);
+            let bytes = format.file_bytes(channels, most).expect("fits");
+            assert!(u32::try_from(bytes).is_ok(), "{format:?} {bytes}");
+            assert!(matches!(
+                format.file_bytes(channels, most + 1),
+                Err(Error::TooLarge)
+            ));
+            let mut writer =
+                WavWriter::new(std::io::Cursor::new(Vec::new()), channels, 48_000, format).unwrap();
+            writer.write(&vec![0.5; 3 * usize::from(channels)]).unwrap();
+            let written = writer.finish().unwrap().into_inner().len();
+            assert_eq!(written as u64, format.file_bytes(channels, 3).unwrap());
+        }
+    }
 }

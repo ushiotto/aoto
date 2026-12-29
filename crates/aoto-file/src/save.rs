@@ -147,6 +147,9 @@ const LOCK_POLL: Duration = Duration::from_millis(2);
 /// 書き留めの長さの上限 (書きかけ 1 つで 150 バイトほど)。
 const NOTE_BYTES: u64 = 4 * 1024 * 1024;
 
+/// 書き留めの名前の、保存先の名前のうしろに付く部分。
+const NOTE_SUFFIX: &str = ".aoto-note";
+
 /// 書きかけの名前の、保存先の名前のうしろに付く部分の始まり。
 const TEMPORARY_MARK: &str = ".aoto-tmp-";
 
@@ -224,6 +227,8 @@ pub struct Place {
     name: OsString,
     /// エラーの文に出すパス。
     path: PathBuf,
+    /// 書き留めの名前の、うしろに付く部分。
+    note: &'static str,
 }
 
 /// 保存先にあったファイルの、中身の指紋と、読んだときの見た目。
@@ -246,6 +251,7 @@ impl Place {
             path: dir.shown(name),
             name: name.to_owned(),
             dir,
+            note: NOTE_SUFFIX,
         }
     }
 
@@ -268,7 +274,22 @@ impl Place {
         Ok(AssetFolder::beside(dir, &self.name))
     }
 
-    fn foreign(&self, name: &OsStr, problem: &str) -> FileError {
+    /// 書き留めを、`note` で終わる名前に置く。
+    pub(crate) fn with_note(self, note: &'static str) -> Self {
+        Self { note, ..self }
+    }
+
+    /// 書き留めの名前。
+    pub(crate) fn note_name(&self) -> OsString {
+        hidden(&self.name, self.note)
+    }
+
+    /// ここに、ほかの誰かが同時に書いた版を残しておく名前。
+    pub(crate) fn other_version(&self, attempt: u32) -> OsString {
+        other_version(&self.name, attempt)
+    }
+
+    pub(crate) fn foreign(&self, name: &OsStr, problem: &str) -> FileError {
         FileError::Foreign {
             path: self.dir.shown(name),
             problem: problem.to_owned(),
@@ -395,6 +416,7 @@ pub fn resolve(path: &Path) -> Result<Place, FileError> {
                 dir,
                 name,
                 path: shown,
+                note: NOTE_SUFFIX,
             });
         };
         if let Some(parent) = to.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -496,8 +518,20 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
 #[derive(Debug, Default)]
 pub(crate) struct Notes(Option<File>);
 
+impl Notes {
+    /// もう作ってある書き留め `file` に書き足す。
+    pub(crate) fn made(file: File) -> Self {
+        Self(Some(file))
+    }
+}
+
 // 書き留めを読み書きする 3 つは、排他を持っている証し (`&WriteLock`) を受け取る: 排他なしでは呼べない。
 impl WriteLock {
+    /// 排他を掛けてある `file` を持つ。
+    pub(crate) fn holding(file: File) -> Self {
+        Self { _held: file }
+    }
+
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
     /// この利用者が持っている、ほかに名前のないファイルだけ。書き留めも消す。
     ///
@@ -522,7 +556,7 @@ impl WriteLock {
         place: &Place,
         clear: impl FnOnce(Vec<(OsString, Stamp)>) -> std::io::Result<()>,
     ) -> Result<(), FileError> {
-        let name = hidden(&place.name, ".aoto-note");
+        let name = place.note_name();
         let shown = place.dir.shown(&name);
         let (file, found) = match place.dir.find(&name, None).map_err(FileError::io(&shown))? {
             Found::Missing => return Ok(()),
@@ -628,7 +662,7 @@ impl WriteLock {
         let mut line = serde_json::to_vec(&note).map_err(std::io::Error::other)?;
         line.push(b'\n');
         if notes.0.is_none() {
-            let name = hidden(&place.name, ".aoto-note");
+            let name = place.note_name();
             notes.0 = Some(files.create(&place.dir, &name, 0o600)?);
         }
         let Some(to) = &mut notes.0 else {
@@ -641,7 +675,7 @@ impl WriteLock {
     pub(crate) fn forget(_held: &Self, place: &Place, notes: &mut Notes) {
         let made = notes.0.take().map(|note| note.metadata());
         if let Some(Ok(made)) = made {
-            let name = hidden(&place.name, ".aoto-note");
+            let name = place.note_name();
             let _ = removal::note(&place.dir, &name, &Stamp::of(&made));
         }
     }
@@ -795,20 +829,20 @@ pub(crate) fn replace_when<E: From<FileError>>(
 }
 
 /// 書き終えた書きかけを、保存先に置くところ。
-struct Saving<'a, F: ?Sized> {
-    files: &'a F,
-    lock: &'a WriteLock,
-    place: &'a Place,
-    notes: Notes,
+pub(crate) struct Saving<'a, F: ?Sized> {
+    pub(crate) files: &'a F,
+    pub(crate) lock: &'a WriteLock,
+    pub(crate) place: &'a Place,
+    pub(crate) notes: Notes,
 }
 
 impl<F: Files + ?Sized> Saving<'_, F> {
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         WriteLock::forget(self.lock, self.place, &mut self.notes);
     }
 
     /// 書きかけを消す。書きかけが確かに消えたときだけ、書き留めも消す (消せなければ、次の書き手が片付ける)。
-    fn discard(&mut self, mine: &impl Own) {
+    pub(crate) fn discard(&mut self, mine: &impl Own) {
         let cleared = match removal::own_temporary(self.files, &self.place.dir, mine) {
             // 誰かが、書きかけの中に書いていた。その人のものかもしれないので、見える名前で残す。
             Ok(Cleared::Altered) => self.place.keep_other(self.files, mine.name()).is_ok(),
