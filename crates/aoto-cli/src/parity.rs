@@ -49,8 +49,17 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
                 rest.extend(["--clip".to_owned(), track, scene]);
             }
         }
-        ExportWhat::Song { tail } => {
-            rest.extend(["--song".to_owned(), format!("--tail={tail}")]);
+        ExportWhat::Song { from, to } => {
+            rest.push("--song".to_owned());
+            rest.extend(from.map(|from| format!("--from={from}")));
+            rest.extend(to.map(|to| format!("--to={to}")));
+        }
+    }
+    match order.tail {
+        tail if tail.is_none() => {}
+        ExportTail::Seconds { seconds } => rest.push(format!("--tail={seconds}")),
+        ExportTail::Silent { limit } => {
+            rest.extend(["--tail=silent".to_owned(), format!("--tail-limit={limit}")]);
         }
     }
     rest.extend(order.seed.map(|seed| format!("--seed={seed}")));
@@ -3902,7 +3911,7 @@ fn table() -> Vec<(Request, bool)> {
         (sound_search("hat", Some("listed-now")), false),
         (sound_search("", Some("0")), false),
         (sound_outline("0"), false),
-        (export(ExportWhat::Song { tail: -1.0 }), false),
+        (export(ExportWhat::SONG), false),
         (export(launched(9)), false),
         (export(launched(1)), true),
         (sound_outline("listed-now"), true),
@@ -3990,6 +3999,7 @@ fn export(what: ExportWhat) -> Request {
         order: ExportOrder {
             out: aoto_ipc::strategies::EXPORT_OUT.into(),
             what,
+            tail: ExportTail::NONE,
             click: false,
             seed: None,
             sample_rate: 8_000,

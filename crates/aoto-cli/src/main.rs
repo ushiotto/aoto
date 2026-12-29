@@ -12,14 +12,14 @@ use std::time::Duration;
 use aoto_app::{LibraryHome, SoundHome};
 use aoto_core::{
     AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, MapTargetRef,
-    MixParam, ProjectView, Revision, SceneRef, TrackRef,
+    MixParam, ProjectView, Revision, SceneRef, SongPosition, TrackRef,
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
-    Expected, ExportClip, ExportFormat, ExportOrder, ExportWhat, Failure, FileIdentity, HandGrip,
-    ImportTarget, InputChange, InputChannels, Job, JobId, JobState, MidiInputs, OutlinePart,
-    PresetSeen, PreviewChange, RateChoice, RecordState, Request, Response, Shown, SlotRef,
-    SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FileIdentity,
+    HandGrip, ImportTarget, InputChange, InputChannels, Job, JobId, JobState, MidiInputs,
+    OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState, Request, Response, Shown,
+    SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -355,15 +355,27 @@ enum Action {
         /// スロットのクリップと、トランスポートのループは入らない
         #[arg(long, conflicts_with_all = ["scene", "clip", "bars", "seed"])]
         song: bool,
-        /// (--song のみ) 最後の配置が終わったあとに、余韻のために足す秒数。
-        /// 足りずに音の途中で切れたら、JSON の `cut_off_db` に、終わりの 10 ミリ秒のピーク (dBFS) が出る (-60 dBFS を超えるときだけ)
+        /// (--song のみ) 書き出し始める位置 (拍か、小節:拍)。頭から鳴らして切り出すので、全部を書き出して切ったものと同じ音になる
         // `requires` だけでは足りない: clap は、`--song` と両立しないものがあると、`--song` がなくても通す。
-        #[arg(long, value_name = "SECONDS", default_value_t = 0.0, requires = "song",
+        #[arg(long, value_name = "POSITION", requires = "song",
               conflicts_with_all = ["scene", "clip", "bars", "seed"])]
-        tail: f64,
+        from: Option<SongPosition>,
+        /// (--song のみ) 書き出し終える位置 (拍か、小節:拍)。そこで始まるものは入らない。省くと、最後の配置の終わり
+        #[arg(long, value_name = "POSITION", requires = "song",
+              conflicts_with_all = ["scene", "clip", "bars", "seed"])]
+        to: Option<SongPosition>,
+        /// 終わりのあとに、余韻のために足す秒数か、silent (余韻が鳴り終わるまで)。
+        /// 足すときは、終わりですべてのトラックを止める (track-stop-now と同じ): 折り返した次の回も、--to のあとの配置も鳴らない。
+        /// 曲か、余韻を足した書き出しが、音の途中で切れたら、JSON の `cut_off_db` に、終わりの 10 ミリ秒のピーク (dBFS) が出る
+        /// (-60 dBFS を超えるときだけ)
+        #[arg(long, value_name = "SECONDS|silent", default_value = "0")]
+        tail: TailLength,
+        /// (--tail silent のみ) 鳴りやまないとき (フィードバック 100 % 以上のディレイなど) に切る、終わりからの秒数。省くと 60
+        #[arg(long, value_name = "SECONDS")]
+        tail_limit: Option<f64>,
         /// 書き出す長さ (プロジェクトの拍子の小節数)。ループが入っていれば、そのあいだ折り返し続ける。
         /// この長さちょうどで、1 拍めから始まる: 遅れるデバイスがあっても頭に無音は入らず、終わりも欠けない。
-        /// 終わりで鳴っている音や、フィルターなどの余韻のために、長くはならない
+        /// 終わりで鳴っている音や、フィルターなどの余韻のために長くするには、--tail を付ける
         #[arg(long, default_value_t = 4.0)]
         bars: f64,
         /// メトロノームを入れる (入れなければ、プロジェクトで入れてあっても書き出さない。カウントインは書き出さない)。
@@ -643,6 +655,8 @@ enum CliError {
          or render what the running app is playing with --live"
     )]
     NothingToPlay,
+    #[error("--tail-limit goes with --tail silent: any other tail has the length you give it")]
+    TailLimit,
     #[error("--clip {track} {scene}: {source}")]
     ClipSelector {
         track: String,
@@ -725,6 +739,38 @@ impl CliError {
         |source| Self::Io {
             path: path.to_owned(),
             source,
+        }
+    }
+}
+
+/// `render` の --tail。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TailLength {
+    Seconds(f64),
+    Silent,
+}
+
+impl std::str::FromStr for TailLength {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == "silent" {
+            return Ok(Self::Silent);
+        }
+        let seconds = text.parse().map(Self::Seconds);
+        seconds.map_err(|_| "give a number of seconds, or silent")
+    }
+}
+
+impl TailLength {
+    /// `limit` は --tail-limit。
+    fn within(self, limit: Option<f64>) -> Result<ExportTail, CliError> {
+        match (self, limit) {
+            (Self::Silent, limit) => Ok(ExportTail::Silent {
+                limit: limit.unwrap_or(ExportTail::LIMIT_SECONDS),
+            }),
+            (Self::Seconds(seconds), None) => Ok(ExportTail::Seconds { seconds }),
+            (Self::Seconds(_), Some(_)) => Err(CliError::TailLimit),
         }
     }
 }
@@ -1045,7 +1091,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             scene,
             clip,
             song,
+            from,
+            to,
             tail,
+            tail_limit,
             bars,
             click,
             seed,
@@ -1054,7 +1103,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         } => {
             let clips = export_clips(clip)?;
             let what = match (song, scene, clips.is_empty()) {
-                (true, ..) => ExportWhat::Song { tail: *tail },
+                (true, ..) => ExportWhat::Song {
+                    from: *from,
+                    to: *to,
+                },
                 // 起動中のアプリで、いま鳴っているもの。
                 (_, None, true) if cli.live => ExportWhat::Playing { bars: *bars },
                 (_, None, true) => return Err(CliError::NothingToPlay),
@@ -1068,6 +1120,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 order: ExportOrder {
                     out: out.clone(),
                     what,
+                    tail: tail.within(*tail_limit)?,
                     click: *click,
                     seed: *seed,
                     sample_rate: *sample_rate,
@@ -3017,6 +3070,32 @@ mod tests {
         assert_eq!(whole["frames"], 2 * 24_000 + 1 + 96_000);
         assert!(whole.get("cut_off_db").is_none(), "{whole}");
 
+        // 範囲は、全体の切り出し。つながる 2 つは、書き出しても、すき間も重なりもない (44 バイトの頭のうしろを比べる)。
+        let sound = |more: &[&str]| render(more).expect("a range").1.split_off(44);
+        let all = sound(&["--song"]);
+        let parts = [
+            sound(&["--song", "--to", "0.70001"]),
+            sound(&["--song", "--from", "0.70001", "--to", "1:2"]),
+            sound(&["--song", "--from", "1:2"]),
+        ];
+        assert!(parts.iter().all(|part| !part.is_empty()) && parts.concat() == all);
+
+        // 鳴り終わるまで。範囲の終わりで切れるはずの音も、折り返す次の回も、同じところで止まる。
+        let (rung, heard) = render(&["--song", "--to", "2", "--tail", "silent"]).expect("silent");
+        assert!(rung.get("cut_off_db").is_none(), "{rung}");
+        assert!(rung["frames"]
+            .as_u64()
+            .is_some_and(|own| (48_001..60_000).contains(&own)));
+        let bars = ["--scene", "1", "--bars", "0.5", "--tail"];
+        let bar = |tail| render(&[&bars[..], tail].concat()).expect("a bar");
+        assert!(
+            bar(&["silent"]).1 == heard,
+            "起動したものと、曲で、終わりが違う"
+        );
+        let (cut, _) = bar(&["silent", "--tail-limit", "0.001"]);
+        assert_eq!(cut["frames"], 48_000 + 48);
+        assert!(cut["cut_off_db"].as_f64().is_some(), "{cut}");
+
         let before = std::fs::read(&wav).expect("wav");
         for tail in ["-1", "nan", "inf"] {
             assert!(
@@ -3031,6 +3110,11 @@ mod tests {
             "{long}"
         );
         assert!(refused(&["--song", "--tail", "1e300"]).contains("4 GiB"));
+        assert!(refused(&["--song", "--tail", "silent", "--tail-limit=-1"]).contains("tail"));
+        assert!(refused(&["--song", "--tail", "1", "--tail-limit", "1"]).contains("silent"));
+        assert!(refused(&["--song", "--from", "3"]).contains("starts at 3 and ends at 2"));
+        assert!(refused(&["--song", "--from", "1", "--to", "1"]).contains("empty"));
+        assert!(refused(&["--song", "--from=-1"]).contains("position"));
         assert_eq!(std::fs::read(&wav).expect("wav"), before);
         // 曲と、起動するものは、一緒には頼めない。
         for more in [
@@ -3038,7 +3122,10 @@ mod tests {
             &["--song", "--clip", "1", "1"],
             &["--song", "--bars", "1"],
             &["--song", "--seed", "1"],
-            &["--scene", "1", "--tail", "1"],
+            &["--scene", "1", "--from", "1"],
+            &["--scene", "1", "--to", "1"],
+            &["--from", "1"],
+            &["--song", "--tail", "quiet"],
         ] {
             let args = [&["aoto", "render", "out.wav"][..], more].concat();
             assert!(Cli::try_parse_from(args).is_err(), "{more:?}");

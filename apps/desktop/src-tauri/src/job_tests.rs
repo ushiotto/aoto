@@ -9,8 +9,8 @@ use aoto_app::{Exporting, LibraryHome, Read, Scan, Search, SoundHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
-    AudioChange, Expected, ExportFormat, ExportOrder, ExportWhat, FailureKind, Job, JobKind,
-    JobState, RateChoice, Request, SampleStatus, SoundIndex, View,
+    AudioChange, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, FailureKind, Job,
+    JobKind, JobState, RateChoice, Request, SampleStatus, SoundIndex, View,
 };
 
 use objc2_foundation::{NSQualityOfService, NSThread};
@@ -595,6 +595,7 @@ fn an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end() {
                 clips: Vec::new(),
                 bars: 1.0,
             },
+            tail: ExportTail::NONE,
             click: true,
             seed: None,
             sample_rate: 8_000,

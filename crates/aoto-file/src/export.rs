@@ -277,9 +277,10 @@ impl<F: Files> Export<F> {
     }
 
     /// `progress` に、`total` バイトのうちどこまで書いたかを見せる。やめると言われたら、次に書くところで失敗し、置かない。
+    /// `ahead` は、書き始める前にする仕事を、書くバイト数に直したもの: 合計に足すだけで、進めるのは呼ぶ側 ([`Progress::advance`])。
     #[must_use]
-    pub fn watched_by(mut self, progress: Arc<Progress>, total: u64) -> Self {
-        progress.expect(total);
+    pub fn watched_by(mut self, progress: Arc<Progress>, total: u64, ahead: u64) -> Self {
+        progress.expect(total.saturating_add(ahead));
         self.watched = Some(Watched {
             progress,
             left: total,

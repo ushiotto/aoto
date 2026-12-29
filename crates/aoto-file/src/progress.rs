@@ -98,7 +98,7 @@ impl Progress {
     }
 
     /// 合計のうち、`bytes` バイトが済んだ。
-    pub(crate) fn advance(&self, bytes: u64) {
+    pub fn advance(&self, bytes: u64) {
         self.done.fetch_add(bytes, Ordering::SeqCst);
     }
 

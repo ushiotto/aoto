@@ -10,7 +10,7 @@ export type ExportReport = { frames: number, seconds: number,
  */
 peak_db: number | null, rms_db: number | null, samples_over_0db: number, 
 /**
- * 曲が音の途中で切れているとき: 終わりのピーク (dBFS)。
+ * 曲か、余韻を付けた書き出しが、音の途中で切れているとき: 終わりのピーク (dBFS)。
  */
 cut_off_db?: number, 
 /**

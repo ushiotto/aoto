@@ -16,6 +16,7 @@ pub mod chain;
 pub mod dsp;
 mod envelope;
 pub mod exchange;
+mod export;
 pub mod launch;
 mod lfo;
 pub mod live;
@@ -47,9 +48,11 @@ use aoto_core::{
     Monitor, NoteId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId,
     MAX_TRACKS,
 };
-use aoto_pcm::Samples;
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
+pub use export::{
+    render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
+};
 use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::SongClock;
@@ -63,7 +66,7 @@ use record::{At, RecordOrder, Recorder};
 use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
-pub use song::{song_frames, Play};
+pub use song::{frame_of, song_end, song_frames, Play};
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use strip::{Master, Mix, Paces, Strip};
 use timeline::Timeline;
@@ -673,6 +676,11 @@ impl Engine {
             let resting = |chain: &Chain| chain.is_at_rest() && chain.route.is_quiet();
             self.chains.iter().all(resting)
         }
+    }
+
+    /// [`is_silent`](Self::is_silent) で、メトロノームも鳴り終わっているか。止めたあとなら、この先はちょうど 0 しか出ない。
+    fn is_finished(&self) -> bool {
+        self.is_silent() && !self.metronome.is_sounding()
     }
 
     /// `plan` が持ってきたエフェクトの置き場を、自分のものにする。続けて鳴るデバイスの状態は引き継ぎ、それまでの置き場は
@@ -2126,126 +2134,6 @@ impl Levels {
             samples_over_0db: over,
         }
     }
-}
-
-/// 書き出しに入れるもの。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Export<'a> {
-    /// メトロノームを入れるか (プロジェクトの設定によらない)。
-    pub click: bool,
-    /// サンプラーが鳴らす音。ここにない音は、無音で書き出す。
-    pub samples: &'a Samples,
-    /// 何を鳴らすか。
-    pub play: Play,
-}
-
-impl Export<'static> {
-    /// メトロノームも、読み込んだ音もなし。
-    pub const PLAIN: Self = {
-        static NONE: Samples = Samples::NONE;
-        Self {
-            click: false,
-            samples: &NONE,
-            play: Play::Launched,
-        }
-    };
-}
-
-/// 書き出しのエンジンと、その計画 1 つ。曲を鳴らせるのは、ここだけ。
-///
-/// 音の遅れをそろえたぶん ([`RenderPlan::latency_frames`]) は、作るときに鳴らして捨ててある: 最初に書くのは、曲の頭の音。
-pub struct Offline {
-    engine: Engine,
-    // エンジンより後に捨てる: エンジンが借りたもの (ワープの写し) も残らない。
-    plan: RenderPlan,
-}
-
-impl Offline {
-    /// `runtime` は、鳴らすものが [`Play::Launched`] のときに、どのクリップか。
-    #[must_use]
-    pub fn new(project: &Project, runtime: &Runtime, sample_rate: u32, export: Export<'_>) -> Self {
-        let nothing = Runtime::default();
-        let runtime = match export.play {
-            Play::Launched => runtime,
-            Play::Song => &nothing,
-        };
-        let (first, samples) = (Generation::FIRST, export.samples);
-        let plan = RenderPlan::with_samples(first, project, runtime, samples, sample_rate);
-        let mut own = Self {
-            engine: Engine::playing(sample_rate, export.play),
-            plan: match export.play {
-                Play::Launched => plan,
-                Play::Song => plan.without_loop(),
-            }
-            .for_export(export.click),
-        };
-        let mut early = usize::try_from(own.plan.latency_frames()).unwrap_or(0);
-        let mut block = [0.; 4096];
-        while early > 0 {
-            let n = early.min(block.len() / 2);
-            own.fill(block.split_at_mut(n * 2).0);
-            early -= n;
-        }
-        own
-    }
-
-    /// 続きを `out` (ステレオ interleaved) に書く。確保しない。どう切って呼んでも、同じ音。
-    pub fn fill(&mut self, out: &mut [f32]) {
-        self.engine.render(&self.plan, out);
-    }
-
-    #[must_use]
-    pub const fn engine(&self) -> &Engine {
-        &self.engine
-    }
-}
-
-/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から一定長ずつ渡し、量子化前の音量を返す。
-/// トランスポートが止めてあっても、再生する。どこへ頭出ししてあっても、曲の頭から始める。プロジェクトのループが入っていれば、折り返す。カウントインは数えない。
-///
-/// 渡すのは、曲の `frames` フレームちょうど。音の遅れをそろえたぶん ([`RenderPlan::latency_frames`]) は、余分に鳴らして頭から落とす:
-/// 頭に無音が入らず、終わりも欠けない。音量は、渡したものだけを数える。
-/// # Errors
-/// 受け取り側のエラーで即座に中断する。
-pub fn render_blocks<E>(
-    project: &Project,
-    runtime: &Runtime,
-    sample_rate: u32,
-    frames: usize,
-    export: Export<'_>,
-    mut emit: impl FnMut(&[f32]) -> Result<(), E>,
-) -> Result<Stats, E> {
-    let mut own = Offline::new(project, runtime, sample_rate, export);
-    let mut levels = Levels::default();
-    let mut block = [0.; 4096];
-    let mut remaining = frames;
-    while remaining > 0 {
-        let n = remaining.min(block.len() / 2);
-        let (samples, _) = block.split_at_mut(n * 2);
-        own.fill(samples);
-        levels.add(samples);
-        emit(samples)?;
-        remaining -= n;
-    }
-    Ok(levels.stats(sample_rate))
-}
-
-/// `runtime` が鳴らしているクリップを、曲の頭 (拍 0) から `frames` フレームぶん書き出す (オフライン。メトロノームなし。
-/// [`render_blocks`] と同じもの)。
-#[must_use]
-pub fn render_offline(
-    project: &Project,
-    runtime: &Runtime,
-    sample_rate: u32,
-    frames: usize,
-) -> Vec<f32> {
-    let mut out = Vec::with_capacity(frames * 2);
-    let write = |block: &[f32]| {
-        out.extend_from_slice(block);
-        Ok::<_, std::convert::Infallible>(())
-    };
-    let Ok(_) = render_blocks(project, runtime, sample_rate, frames, Export::PLAIN, write);
-    out
 }
 
 #[cfg(test)]

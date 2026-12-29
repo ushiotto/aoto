@@ -66,7 +66,7 @@ impl Metronome {
     }
 
     /// 鳴っている音か、これから出てくる音があるか。
-    fn is_sounding(&self) -> bool {
+    pub(crate) fn is_sounding(&self) -> bool {
         self.click.is_sounding() || !self.line.is_quiet_for(self.tap.longest())
     }
 
