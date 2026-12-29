@@ -8,7 +8,7 @@ use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
 use aoto_core::{AssetId, AssetSource, Command, Identity, Session};
 use aoto_file::Identify;
 use aoto_ipc::{
-    ExportFormat, ExportOrder, ExportWhat, OutlinePart, Request, SampleStatus, View,
+    ExportFormat, ExportOrder, ExportTail, ExportWhat, OutlinePart, Request, SampleStatus, View,
     MAX_OUTLINE_POINTS,
 };
 use proptest::prelude::*;
@@ -1033,6 +1033,7 @@ fn an_export_borrows_the_sounds_the_app_has_read() {
                 clips: Vec::new(),
                 bars: 0.25,
             },
+            tail: ExportTail::NONE,
             click: false,
             seed: None,
             sample_rate: 48_000,

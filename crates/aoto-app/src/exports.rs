@@ -1,6 +1,6 @@
 //! 音の書き出し: 何を・どれだけ・どの形で ([`Rendering`]) を確かめ、鳴らし、WAV に書く ([`Rendering::write`])。
 //!
-//! 鳴らすのは [`aoto_engine::render_blocks`]、書き込みは [`aoto_file::Export`]。ここは、長さと大きさを決めて、両方をつなぐ。
+//! 鳴らすのは [`aoto_engine::render_extent`]、書き込みは [`aoto_file::Export`]。ここは、長さと大きさを決めて、両方をつなぐ。
 //! 使うメモリは、長さによらない: 音は 2,048 フレームずつ作って、そのつど書く。
 //!
 //! 長さの上限は、1 つの WAV に入る大きさ (4 GiB) だけ。書いてみて分かるのではなく、始める前に断る。
@@ -10,12 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aoto_audiofile::{Format, WavWriter};
-use aoto_core::{Launch, Project, Runtime};
-use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
+use aoto_core::{Beats, CommandError, Launch, Project, Runtime, SongPosition};
+use aoto_engine::{
+    frame_of, render_extent, song_end, song_frames, Export, Extent, Piece, Play, Stats, Tail,
+};
 use aoto_file::{Before, ExportError, Files, Progress};
 use aoto_ipc::{
-    ExportFormat, ExportOrder, ExportReport, ExportWhat, Job, JobId, JobKind, Request, SampleState,
-    SampleStatus, View,
+    ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, Job, JobId, JobKind, Request,
+    SampleState, SampleStatus, View,
 };
 use aoto_pcm::Samples;
 
@@ -40,8 +42,15 @@ const QUIET: f32 = 0.001;
 pub enum RenderError {
     #[error("render length must be above 0 seconds")]
     Length,
-    #[error("the tail must be 0 seconds or more")]
+    #[error("the tail and its limit must be 0 seconds or more")]
     Tail,
+    #[error(transparent)]
+    Position(#[from] CommandError),
+    #[error(
+        "the range is empty: it starts at {from} and ends at {to} (beats from the start of the song). \
+         Without --to, it ends where the last placement ends"
+    )]
+    EmptyRange { from: f64, to: f64 },
     #[error(
         "the song is empty: no track has a placement. \
          Put a clip into the song with `aoto arrange-add <TRACK> <SCENE> <START>`"
@@ -70,8 +79,11 @@ pub enum RenderError {
 pub enum Span {
     /// 起動したクリップを、この長さ (プロジェクトの拍子の小節)。
     Launched { bars: f64 },
-    /// 曲を、最後の配置の終わりまでと、そのあと `tail` 秒。
-    Song { tail: f64 },
+    /// 曲の、`from` (省くと頭) から `to` (省くと最後の配置の終わり) の手前まで。
+    Song {
+        from: Option<SongPosition>,
+        to: Option<SongPosition>,
+    },
 }
 
 /// 書き出しの注文。
@@ -79,6 +91,8 @@ pub enum Span {
 pub struct Rendering<'a> {
     pub out: &'a Path,
     pub span: Span,
+    /// 終わりのあとに足すもの。
+    pub tail: ExportTail,
     /// メトロノームを入れるか。
     pub click: bool,
     pub sample_rate: u32,
@@ -103,25 +117,73 @@ fn frame_count(seconds: f64, sample_rate: u32) -> usize {
     (seconds * f64::from(sample_rate)).round() as usize
 }
 
+/// 余韻の長さ (フレーム)。
+fn tail_frames(tail: ExportTail, sample_rate: u32) -> Result<Tail, RenderError> {
+    let (ExportTail::Seconds { seconds } | ExportTail::Silent { limit: seconds }) = tail;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(RenderError::Tail);
+    }
+    let frames = frame_count(seconds, sample_rate);
+    Ok(match tail {
+        ExportTail::Seconds { .. } => Tail::Frames(frames),
+        ExportTail::Silent { .. } => Tail::Silent { limit: frames },
+    })
+}
+
 impl Span {
-    /// 書き出すフレーム数。曲の終わりが半端なら、それを含むフレームまで。
-    fn frames(self, project: &Project, sample_rate: u32) -> Result<usize, RenderError> {
+    /// 書き出すところ。
+    ///
+    /// 位置は、それを含むフレーム: そこで始まるものは、そのフレームから鳴る。だから、つながる 2 つの範囲は、書き出しても、すき間も重なりもない。
+    /// 最後の配置の終わりだけは、半端なら、それを含むフレームまで入れる。
+    fn extent(
+        self,
+        project: &Project,
+        sample_rate: u32,
+        tail: ExportTail,
+    ) -> Result<Extent, RenderError> {
+        let tail = tail_frames(tail, sample_rate)?;
+        let frame =
+            |beat| usize::try_from(frame_of(project, beat, sample_rate)).unwrap_or(usize::MAX);
+        let signature = project.transport.time_signature;
         match self {
             Self::Launched { bars } => {
-                let bar = project.transport.time_signature.bar().to_f64();
-                let seconds = bars * bar * 60.0 / project.tempo;
+                let beats = bars * signature.bar().to_f64();
+                let seconds = beats * 60.0 / project.tempo;
                 if !seconds.is_finite() || seconds <= 0.0 {
                     return Err(RenderError::Length);
                 }
-                Ok(frame_count(seconds, sample_rate))
+                let until = frame_count(seconds, sample_rate);
+                // 折り返したクリップの頭は、終わりの拍を含むフレームで鳴る。数えきれない長さは、このあと断られる。
+                let end = Beats::from_f64(beats).map_or(until, frame);
+                Ok(Extent {
+                    from: 0,
+                    until,
+                    stop: end.min(until),
+                    tail,
+                })
             }
-            Self::Song { tail } => {
-                if !tail.is_finite() || tail < 0.0 {
-                    return Err(RenderError::Tail);
-                }
+            Self::Song { from, to } => {
                 let song = song_frames(project, sample_rate).ok_or(RenderError::EmptySong)?;
                 let song = usize::try_from(song).unwrap_or(usize::MAX);
-                Ok(song.saturating_add(frame_count(tail, sample_rate)))
+                let end = song_end(project).unwrap_or_default();
+                let read =
+                    |at: Option<SongPosition>| at.map(|at| at.resolve(signature)).transpose();
+                let (first, last) = (read(from)?.unwrap_or_default(), read(to)?);
+                let stop = frame(last.unwrap_or(end));
+                let until = last.map_or(song, |_| stop);
+                let from = frame(first);
+                if from >= until {
+                    return Err(RenderError::EmptyRange {
+                        from: first.to_f64(),
+                        to: last.unwrap_or(end).to_f64(),
+                    });
+                }
+                Ok(Extent {
+                    from,
+                    until,
+                    stop,
+                    tail,
+                })
             }
         }
     }
@@ -134,7 +196,7 @@ impl Span {
     }
 }
 
-/// 書き出しの終わり ([`ENDING_SECONDS`]) のピーク。
+/// 書き出しの終わり ([`ENDING_SECONDS`]) のピーク。いちばん長く書いたときの終わりを見るので、その前に鳴り終われば、切れていない。
 struct Ending {
     /// 終わりが始まるまでの、残りのサンプル数。
     before: usize,
@@ -163,12 +225,13 @@ impl Ending {
 }
 
 impl Rendering<'_> {
-    /// 書き出すフレーム数と、ファイルの大きさ (バイト)。
-    fn size(&self, project: &Project) -> Result<(usize, u64), RenderError> {
+    /// 書き出すところと、ファイルの大きさ (バイト)。鳴り終わるまで書くなら、いちばん長くて。
+    fn size(&self, project: &Project) -> Result<(Extent, u64), RenderError> {
         if !EXPORT_RATES.contains(&self.sample_rate) {
             return Err(RenderError::SampleRate);
         }
-        let frames = self.span.frames(project, self.sample_rate)?;
+        let extent = self.span.extent(project, self.sample_rate, self.tail)?;
+        let frames = extent.most();
         #[expect(clippy::cast_precision_loss, reason = "エラーの文に書く秒数")]
         let seconds = |frames: u64| frames as f64 / f64::from(self.sample_rate);
         let bytes = self.format.file_bytes(CHANNELS, frames as u64);
@@ -176,7 +239,7 @@ impl Rendering<'_> {
             seconds: seconds(frames as u64),
             most: seconds(self.format.most_frames(CHANNELS)),
         })?;
-        Ok((frames, bytes))
+        Ok((extent, bytes))
     }
 
     /// `project` を鳴らして、書き出す。`source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
@@ -193,27 +256,34 @@ impl Rendering<'_> {
         samples: &Samples,
         (progress, before): (&Arc<Progress>, Before),
     ) -> Result<Rendered, RenderError> {
-        let (frames, bytes) = self.size(project)?;
+        let (extent, bytes) = self.size(project)?;
         let file = aoto_file::Export::begin(files, self.out, source, bytes)?;
-        let file = file.over(before)?.watched_by(Arc::clone(progress), bytes);
+        // 手前を鳴らして捨てるのにも、書くのと同じだけかかる。
+        let each = self.format.frame_bytes(CHANNELS);
+        let ahead = |frames: usize| each.saturating_mul(frames as u64);
+        let file = file.over(before)?;
+        let file = file.watched_by(Arc::clone(progress), bytes, ahead(extent.from));
         let mut writer = WavWriter::new(file, CHANNELS, self.sample_rate, self.format)?;
-        let mut ending = Ending::of(frames, self.sample_rate);
+        let mut ending = Ending::of(extent.most(), self.sample_rate);
         let export = Export {
             click: self.click,
             samples,
             play: self.span.play(),
         };
-        let stats = render_blocks(
-            project,
-            runtime,
-            self.sample_rate,
-            frames,
-            export,
-            |samples| {
+        let write = |piece: Piece<'_>| match piece {
+            Piece::Passed(_) if progress.is_cancelled() => {
+                Err(RenderError::File(ExportError::Cancelled))
+            }
+            Piece::Passed(frames) => {
+                progress.advance(ahead(frames));
+                Ok(())
+            }
+            Piece::Heard(samples) => {
                 ending.add(samples);
-                writer.write(samples)
-            },
-        )?;
+                Ok(writer.write(samples)?)
+            }
+        };
+        let stats = render_extent(project, runtime, self.sample_rate, extent, export, write)?;
         writer.finish()?.finish()?;
         Ok(Rendered {
             stats,
@@ -283,7 +353,7 @@ const fn wav(format: ExportFormat) -> Format {
 const fn span(what: &ExportWhat) -> Span {
     match *what {
         ExportWhat::Playing { bars } | ExportWhat::Launched { bars, .. } => Span::Launched { bars },
-        ExportWhat::Song { tail } => Span::Song { tail },
+        ExportWhat::Song { from, to } => Span::Song { from, to },
     }
 }
 
@@ -316,6 +386,7 @@ impl Exporting {
         let rendering = Rendering {
             out: &self.order.out,
             span: span(&self.order.what),
+            tail: self.order.tail,
             click: self.order.click,
             sample_rate: self.order.sample_rate,
             format: wav(self.order.format),
@@ -335,15 +406,16 @@ impl Exporting {
             },
             error => error.into(),
         })?;
-        // 起動したクリップの書き出しは、いつも小節の長さで切る (並べて回すため) ので、知らせない。
-        let is_song = matches!(self.order.what, ExportWhat::Song { .. });
+        // 起動したクリップを、余韻なしで小節の長さに切るのは、並べて回すためなので、知らせない。
+        let whole =
+            matches!(self.order.what, ExportWhat::Song { .. }) || !self.order.tail.is_none();
         Ok(ExportReport {
             frames: done.stats.frames as u64,
             seconds: done.stats.seconds,
             peak_db: done.stats.peak_db,
             rms_db: done.stats.rms_db,
             samples_over_0db: done.stats.samples_over_0db as u64,
-            cut_off_db: done.cut_off_db.filter(|_| is_song),
+            cut_off_db: done.cut_off_db.filter(|_| whole),
             samples: states,
         })
     }
@@ -414,6 +486,7 @@ impl App {
         let rendering = Rendering {
             out: &order.out,
             span: span(&order.what),
+            tail: order.tail,
             click: order.click,
             sample_rate: order.sample_rate,
             format: wav(order.format),

@@ -6,13 +6,14 @@
 use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
-use aoto_core::{ParamValue, Revision};
+use aoto_core::{ParamValue, Revision, SongPosition};
 use proptest::prelude::*;
 
 use crate::{
     AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, ExportClip,
-    ExportFormat, ExportOrder, ExportWhat, HandGrip, HandMove, ImportTarget, InputChange, JobId,
-    MidiInputs, OutlinePart, PreviewChange, RateChoice, Request, SlotRef, SoundQuery,
+    ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove, ImportTarget,
+    InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request, SlotRef,
+    SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -553,6 +554,13 @@ pub const EXPORT_OUT: &str = "mix.wav";
 /// 書き出しの注文。通るものは短い (テストのたびに鳴らすので)。
 pub fn export() -> impl Strategy<Value = Request> {
     let bars = || prop::sample::select(vec![0.02, 0.1, 0.0, -1.0, 1.0e9]);
+    let position = || {
+        let some = prop::sample::select(vec![0.0, 0.5, 3.0, -1.0]).prop_map(SongPosition::Beats);
+        prop::option::of(prop_oneof![
+            2 => some,
+            1 => Just(SongPosition::Bar { bar: 1, beat: 2, tick: 0 }),
+        ])
+    };
     let clips = prop::collection::vec(
         (1usize..4, 1usize..4).prop_map(|(track, scene)| ExportClip {
             track: track.into(),
@@ -572,7 +580,13 @@ pub fn export() -> impl Strategy<Value = Request> {
                 bars,
             }),
         // 曲の長さは、置いてある配置で決まる。いちばん低いレートで、短く済ませる。
-        1 => prop::sample::select(vec![0.0, 0.25, -1.0]).prop_map(|tail| ExportWhat::Song { tail }),
+        2 => (position(), position()).prop_map(|(from, to)| ExportWhat::Song { from, to }),
+    ];
+    let seconds = || prop::sample::select(vec![0.0, 0.25, -1.0]);
+    let tail = prop_oneof![
+        2 => Just(ExportTail::NONE),
+        1 => seconds().prop_map(|seconds| ExportTail::Seconds { seconds }),
+        1 => seconds().prop_map(|limit| ExportTail::Silent { limit }),
     ];
     let format = prop::sample::select(vec![
         ExportFormat::F32,
@@ -581,23 +595,26 @@ pub fn export() -> impl Strategy<Value = Request> {
     ]);
     let rate = prop::sample::select(vec![8_000, 11_025, 1]);
     (
-        what,
+        (what, tail),
         any::<bool>(),
         prop::option::of(any::<u32>()),
         rate,
         format,
     )
-        .prop_map(|(what, click, seed, sample_rate, format)| Request::Export {
-            order: ExportOrder {
-                out: EXPORT_OUT.into(),
-                // 曲は、フォローアクションで選ばない。
-                seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
-                what,
-                click,
-                sample_rate,
-                format,
+        .prop_map(
+            |((what, tail), click, seed, sample_rate, format)| Request::Export {
+                order: ExportOrder {
+                    out: EXPORT_OUT.into(),
+                    // 曲は、フォローアクションで選ばない。
+                    seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
+                    what,
+                    tail,
+                    click,
+                    sample_rate,
+                    format,
+                },
             },
-        })
+        )
 }
 
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す

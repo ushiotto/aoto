@@ -345,6 +345,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | いま鳴っているものの書き出しは、始まる前に替わった起動を鳴らさない | `aoto-app/tests/exports.rs` の `what_is_playing_is_what_the_app_will_play` | 3 |
 | 書き出しのスレッドは、音声と画面より後に回る | `apps/desktop/src-tauri/src/job_tests.rs` の `the_export_runs_behind_the_other_threads` | 3 |
 | 書き出しに使うメモリは、10 秒でも 1 時間でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
+| 範囲の書き出しは、全部を書き出して切り出したものと 1 ビットも違わない。余韻を足すときの終わりは、アプリの `track-stop-now` と 1 ビットも違わず、鳴り終わったと言ったあとはちょうど 0 | `aoto-harness/tests/export_extent.rs` | 3 |
+| いちばん長い音の道 (22 段) は、段の数 × 余韻の上限で必ず鳴り終わる | `aoto-engine/tests/tails.rs` の `the_longest_path_ends_after_every_stage_has_had_its_limit` | 3 |
 | 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
@@ -519,7 +521,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 aoto render out.wav --bars 4 --scene 3            # シーン 3 の行を鳴らして書き出す
 aoto render out.wav --clip 2 3 --seed 7           # フォローアクションの選び方の種を決める (省くと 0。同じ種なら、同じ演奏)
 aoto render out.wav --clip 2 3 --clip 1 1         # クリップを 1 つずつ指す (何度でも。--scene と併用できる)
-aoto render out.wav --song --tail 2               # 曲 (arrange-add で置いた配置) を終わりまでと、余韻のための 2 秒
+aoto render out.wav --song --tail silent          # 曲 (arrange-add で置いた配置) を終わりまでと、余韻が鳴り終わるまで (秒数でもよい)
+aoto render out.wav --song --from 16 --to 9:1     # 曲の一部 (拍か、小節:拍)。全部を書き出して切り出したものと同じ音
 aoto --live render out.wav                        # 起動中のアプリで、いま鳴っているものを書き出す (音は出ない)
 ```
 
