@@ -43,7 +43,10 @@ test("choosing a pad, by hand or by key, sends nothing and makes no sound", asyn
   expect(chosen()).toBe("D1 Soft、2 枚");
   await user.keyboard("{ArrowUp}{ArrowLeft}{ArrowDown}");
   expect(chosen()).toBe("C#1 空");
-  await user.keyboard("{PageUp}{PageDown}{PageDown}{PageUp}");
+  // めくっても、選んでいるのは見えているマス (同じところ)。
+  await user.keyboard("{PageUp}");
+  expect(chosen()).toBe("F2 空");
+  await user.keyboard("{PageDown}{PageDown}{PageUp}");
   expect(chosen()).toBe("C#1 空");
   expect(requests()).toEqual([]);
 });
