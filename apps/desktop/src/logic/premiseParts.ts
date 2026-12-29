@@ -8,7 +8,6 @@ import { samePoints } from "./lanePoints";
 import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
-import { endOfSong } from "./songSight";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 export interface Between {
@@ -134,21 +133,10 @@ const sameLength: Premise<InSlot> = (at, { seen, now }) => {
 
 export const sceneThere: Premise<{ scene: Id }> = ({ scene }, { now }) => now.scenes.some(({ id }) => id === scene.id);
 
-/** 曲に置く操作。 */
-type PutCommand = Extract<SentCommand, { type: "arrange_scene" | "arrange_add" }>;
-const isPut = (command: SentCommand): command is PutCommand =>
-  command.type === "arrange_scene" || command.type === "arrange_add";
-/** 置くところが、いまも曲の終わりで、下に何も無い。画面から置くのは終わりだけなので、置いてあるものを切ることはない。 */
-const holdsPut = (command: PutCommand, between: Between): boolean =>
-  command.start === endOfSong(between.now) &&
-  (command.type === "arrange_scene" ? sceneThere(command, between) : sameClip(command, between));
-
-/** エンベロープとワープと、曲に置く操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
-export type ApartCommand = LineCommand | WarpCommand | PutCommand;
-export const isApart = (command: SentCommand): command is ApartCommand =>
-  isLine(command) || isWarp(command) || isPut(command);
+/** エンベロープとワープ。当てにしていることが、種類ごとではなく、まとめて決まる。 */
+export type ApartCommand = LineCommand | WarpCommand;
+export const isApart = (command: SentCommand): command is ApartCommand => isLine(command) || isWarp(command);
 export function holdsApart(command: ApartCommand, between: Between): boolean {
-  if (isPut(command)) return holdsPut(command, between);
   return isLine(command) ? holdsLine(command, between) : holdsWarp(command, between);
 }
 

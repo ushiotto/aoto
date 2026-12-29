@@ -2,9 +2,13 @@
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
+import { grabAndMove, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Script, Stage } from "./stage";
+
+export { takeReceived } from "./pointer";
+export { actOnSong } from "./songActs";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -82,11 +86,6 @@ export async function open(
   }
 }
 
-/** 画面から届いた依頼を取り出し、記録を空にする。 */
-export function takeReceived(page: Page) {
-  return page.evaluate(() => window.aotoStage?.received.splice(0) ?? []);
-}
-
 /** 届いた依頼を、機能地図の「送るもの」の書き方にする (Command の type か、`Request` の op)。 */
 export const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
@@ -101,13 +100,6 @@ export async function showMarker(page: Page, marker: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
-/** `at` を掴み、離さずに `by` だけ動かす (px)。 */
-async function grabAndMove(page: Page, [x, y]: readonly [number, number], by: { x: number; y: number }) {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
-}
-
 /** 選んだワープのマーカーを掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
 export async function dragMarker(page: Page, px: number) {
   const box = await page.locator(".marker.chosen").boundingBox();
@@ -115,24 +107,6 @@ export async function dragMarker(page: Page, px: number) {
   await grabAndMove(page, [box.x + box.width / 2, box.y + box.height / 2], { x: px, y: 0 });
   await expect(page.locator(".marker-strip.dragging")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
-}
-
-/** 曲の画面で、目盛りを引いているところか、矢印を順に押して配置を選んだところにする。 */
-export async function actOnSong(page: Page, act: { from: number; to: number } | { keys: string[] }) {
-  await page.locator("main.song").focus();
-  // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
-  for (const key of "keys" in act ? act.keys : []) await page.keyboard.press(key);
-  if ("from" in act) await pullLoop(page, act);
-  else await expect(page.locator(".song-chosen")).toHaveCount(1);
-  expect(await takeReceived(page)).toEqual([]);
-}
-
-/** 曲の目盛りの `from` を掴み、`to` まで引く (幅の割合)。離さないので、何も送らない。 */
-async function pullLoop(page: Page, { from, to }: { from: number; to: number }) {
-  const box = await page.locator(".song-ruler").boundingBox();
-  if (box === null) throw new Error("曲の目盛りがありません");
-  await grabAndMove(page, [box.x + box.width * from, box.y + box.height / 2], { x: box.width * (to - from), y: 0 });
-  await expect(page.locator(".song-ruler.pulling")).toHaveCount(1);
 }
 
 /** 開いているクリップで、先 `target` の欄を開き、`point` 番めの点を選ぶ。何も送らない。 */

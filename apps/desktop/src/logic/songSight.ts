@@ -95,6 +95,22 @@ export function spanIn(seen: Sight, width: number, from: number, to: number): { 
   return right > left ? { left: left * width, width: (right - left) * width } : null;
 }
 
+/**
+ * 行 `row` (0 始まり) の区間に添える言葉の場所。行の並ぶ、スクロールする要素の中での位置。行のすぐ下か、`low` なら上の端に合わせる。横は、左の
+ * 半分にある区間なら左の端から、右の半分なら右の端まで: どちらへも、はみ出さない。
+ */
+export function wordsAt(
+  { row, low }: { row: number; low: boolean },
+  span: { left: number; width: number } | null,
+  width: number,
+): { top: number; left?: string; right?: number } {
+  // 上に目盛りの 1 行がある。
+  const top = (row + (low ? 1 : 2)) * SONG_ROW;
+  const left = span?.left ?? 0;
+  const right = Math.max(0, width - left - (span?.width ?? width));
+  return left <= right || span === null ? { top, left: `calc(var(--song-head-w) + ${left}px)` } : { top, right };
+}
+
 /** 再生位置の線の、左の端。見ている範囲の外なら、空。 */
 export function headLeft(seen: Sight, width: number, beats: number): string {
   const share = shareAt(seen, beats);

@@ -130,4 +130,11 @@ export const SONGS = [
     ["arrange_return"],
     TAB_THEN_ENTER,
   ),
+  pointer("scene_to_song", "シーンを、曲の終わりに置く", ["arrange_scene"], TAB_THEN_ENTER),
+  pointer(
+    "placement_move",
+    "曲に置いたものを、ドラッグで動かす (⌘ で拍に合わせる。別のトラックへも。切られるところは、離す前に斜線で見える)",
+    ["arrange_move"],
+    "まだ無い (GitHub の issue 49)。CLI で動かす",
+  ),
 ] as const satisfies readonly Operation[];

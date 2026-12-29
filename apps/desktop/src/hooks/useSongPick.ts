@@ -1,8 +1,8 @@
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Chosen } from "../logic/slots";
-import { placementAt, pickedIn, stepFrom, framing, type Step } from "../logic/songPick";
+import { pickedIn, stepFrom, framing, type Step } from "../logic/songPick";
 import { SONG_ROW, songTracks } from "../logic/songSight";
-import type { PlacementSummary, Track, View } from "../types";
+import type { PlacementSummary, View } from "../types";
 import { focusRegion } from "./useFocusKeeper";
 import type { SongHand } from "./useSongHand";
 
@@ -13,8 +13,6 @@ export interface Choosing {
 }
 
 export interface SongPick {
-  /** トラックの行の、左から `x` px を押した。 */
-  press: (track: Track, x: number) => void;
   /** 選んでいる配置。 */
   own: PlacementSummary | null;
   /** キーの操作: 隣へ、開いた中身へ移る、選ぶのをやめる。 */
@@ -70,10 +68,6 @@ export function useSongPick(
   };
   return {
     own,
-    press: (track, x) => {
-      const clip = placementAt(track.song?.placements ?? [], hand, x);
-      if (clip !== null) select({ track: track.id, clip });
-    },
     step: (towards) => () => {
       step(towards);
     },

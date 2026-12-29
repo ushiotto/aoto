@@ -276,6 +276,8 @@
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ドラッグ | `arrange_move` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |

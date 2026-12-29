@@ -2,7 +2,8 @@
 // 答えは、アプリの答えの表 (`bindings/SONG_CUTS.ts`) と突き合わせる。DOM に依存しない。
 import { MIN_PLACEMENT } from "../parameters";
 import type { ClipId, PlacementSummary } from "../types";
-import { firstAfter } from "./songBlocks";
+import { firstAfter, NARROW } from "./songBlocks";
+import { spanIn } from "./songSight";
 import type { Sight } from "./window";
 
 /** 下にあって切られる配置 1 つ。 */
@@ -42,4 +43,18 @@ export function cutText(cuts: readonly Cut[]): string | null {
   const cut = cuts.length - gone;
   const parts = [cut > 0 && `${cut} つを切る`, gone > 0 && `${gone} つを消す`].filter((part) => part !== false);
   return parts.length === 0 ? null : parts.join("・");
+}
+
+/** 無くなるところの、見えているところ (px)。すき間が見えないほど近いものは、1 つに: 狭い配置が何百並んでいても、斜線に見える。 */
+export function lostIn(cuts: readonly Cut[], seen: Sight, width: number): { left: number; width: number }[] {
+  const drawn: { left: number; width: number }[] = [];
+  for (const { lost } of cuts) {
+    const span = spanIn(seen, width, lost.start, lost.end);
+    if (span === null) continue;
+    const last = drawn.at(-1);
+    if (last !== undefined && span.left - (last.left + last.width) < NARROW)
+      last.width = span.left + span.width - last.left;
+    else drawn.push(span);
+  }
+  return drawn;
 }

@@ -4,9 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
 import {
   actOnNotes,
+  actOnSong,
   DOCUMENT,
   holdStill,
-  actOnSong,
   open,
   showLane,
   showMarker,

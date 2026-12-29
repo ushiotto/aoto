@@ -1,6 +1,7 @@
 // 曲の画面の手つきのうち、本物のブラウザでだけ分かること: ⌥ を押しながらの Enter と、目盛りを実際に引くこと。
 import { expect, test, type Page } from "@playwright/test";
 import { open, takeReceived } from "./app";
+import { carryPlacement } from "./songActs";
 import { SCRIPTS } from "./scripts";
 import type { Script } from "./stage";
 
@@ -99,4 +100,41 @@ test("the row of the chosen placement is not left under the panel that opens", a
   await page.keyboard.press("Escape");
   await page.locator(".song-name", { hasText: "Kick" }).last().click();
   await expectChosenSeen(page);
+});
+
+/** はじめの Kick を、ちょうど 3 小節うしろへ。 */
+const KICK = { move: "Kick Intro", by: 3 / 16, rows: 0 };
+
+test("a dragged placement shows what it will cut, and moves on release without being opened", async ({ page }) => {
+  await openSong(page);
+  await carryPlacement(page, KICK);
+  await expect(page.locator(".song-lost")).toHaveCount(1);
+  await expect(page.locator(".song-told")).toHaveText("2 つを切る");
+  expect(await commands(page)).toEqual([]);
+  await page.mouse.up();
+  expect(await commands(page)).toMatchObject([{ type: "arrange_move", start: 12, to_track: null }]);
+  await expect(page.locator(".song-landing")).toHaveCount(0);
+  await expect(page.locator(".roll-place strong")).toHaveCount(0);
+});
+
+test("the words of a drag stay in sight on the lowest row", async ({ page }) => {
+  const { project } = SCRIPTS.song;
+  // 曲の無いトラックを、Kick の上に並べる。
+  const plain = project.tracks.filter(({ role, song }) => role === "track" && song === undefined).slice(0, 1);
+  const empty = plain.flatMap((track) =>
+    Array.from({ length: 20 }, (_, at) => Object.assign({ ...track }, { id: 900 + at, name: `More ${at}` })),
+  );
+  expect(empty).toHaveLength(20);
+  await openSong(page, { ...SCRIPTS.song, project: { ...project, tracks: [...empty, ...project.tracks.slice(0, 1)] } });
+  const rows = page.locator(".song-rows");
+  await rows.evaluate((box) => {
+    box.scrollTop = box.scrollHeight;
+  });
+  await carryPlacement(page, KICK);
+  const [told, box] = await Promise.all([page.locator(".song-told"), rows].map((one) => one.boundingBox()));
+  if (!told || !box) throw new Error("言葉が出ていません");
+  expect(told.y + told.height).toBeLessThanOrEqual(box.y + box.height);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await commands(page)).toEqual([]);
 });

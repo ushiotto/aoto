@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { SONG_CUTS } from "../test/songCuts";
 import { placement } from "../test/songRoll";
-import { cutBy, cutText } from "./songCut";
+import { cutBy, cutText, lostIn } from "./songCut";
 
 type Row = (typeof SONG_CUTS)[number];
 const songOf = ({ song }: Row) => song.map(([from, until], at) => placement(at, from, until));
@@ -57,4 +57,15 @@ test("the words count what is cut and what is gone, and say nothing when nothing
     "1 つを消す",
     "2 つを切る・1 つを消す",
   ]);
+});
+
+test("what is lost is drawn in one piece where no gap would be seen, and only where it is in sight", () => {
+  const song = [placement(1, 0, 4), placement(2, 4, 8), placement(3, 8.5, 12), placement(4, 14, 40)];
+  const cuts = cutBy(song, null, { start: 2, end: 20 });
+  // 1 拍 = 4 px: 8 と 8.5 のあいだは 2 px、12 と 14 のあいだは 8 px。
+  expect(lostIn(cuts, { start: 0, end: 16 }, 64)).toEqual([
+    { left: 8, width: 40 },
+    { left: 56, width: 8 },
+  ]);
+  expect(lostIn(cuts, { start: 100, end: 116 }, 64)).toEqual([]);
 });

@@ -1,9 +1,9 @@
 // 曲の配置を選んで、下の欄で中身を開くこと。
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Clip, Project } from "../types";
 import { external, renderApp, requests, serve } from "./appHarness";
-import { settled } from "./chainHarness";
+import { down, settled, up } from "./chainHarness";
 import { clip, note, playhead, project, track, view } from "./fixtures";
 import { summaryOf } from "./summary";
 
@@ -32,7 +32,8 @@ async function openSong(song = SONG) {
 /** `name` の行の、左から `x` px を押す (32 拍 = 800 px)。 */
 async function pressLane(name: string, x: number) {
   const list = screen.getByRole("list", { name: new RegExp(`^${name} の曲`, "u") });
-  fireEvent.click(list, { clientX: x });
+  down(list, x);
+  up(list, x);
   await settled();
 }
 const panel = (): HTMLElement => {

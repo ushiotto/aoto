@@ -10,6 +10,8 @@ import { SLICE, type Survey } from "./mapParts";
 import { SONG } from "./mapSession";
 import type { Script } from "./stage";
 
+type Acted = ReturnType<typeof keyRows>[number];
+
 /** 目盛りの上の手つき。 */
 async function rulerRows(page: Page) {
   const ruler = page.locator(".song-ruler");
@@ -21,13 +23,25 @@ async function rulerRows(page: Page) {
   ];
 }
 
-const othersSurvey = (state: Script): Survey => ({
-  id: "song-others",
+/** 配置の上の手つき。押すと、選んで下の欄に開く。 */
+async function placementRows(page: Page) {
+  const own = page.locator(".song-name").first();
+  const place = { component: await componentOf(own), role: "(配置)", name: "曲に置いたもの" };
+  const from = await centerOf(own);
+  return [
+    { ...place, gesture: "クリック", act: () => own.click() },
+    { ...place, gesture: "ドラッグ", act: drag(from, 200, 0) },
+  ];
+}
+
+/** 1 つずつ押して、送るものを書き留める調査。 */
+const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<Acted[]>): Survey => ({
+  id,
   size: SLICE,
   items: async (page) => {
     await open(page, state, { lenient: true });
     await page.getByRole("button", { name: "Song", exact: true }).click();
-    return [...(await rulerRows(page)), ...keyRows("song")].map(({ act, ...row }) => async (): Promise<Row[]> => {
+    return (await rowsOf(page)).map(({ act, ...row }) => async (): Promise<Row[]> => {
       await takeReceived(page);
       await act(page);
       return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
@@ -35,7 +49,9 @@ const othersSurvey = (state: Script): Survey => ({
   },
 });
 
-export const songSurveys = (state: Script): Survey[] => [
+/** `placed` は、配置のある曲。 */
+export const songSurveys = (state: Script, placed: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
-  othersSurvey(state),
+  actsSurvey("song-others", state, async (page) => [...(await rulerRows(page)), ...keyRows("song")]),
+  actsSurvey("song-placements", placed, placementRows),
 ];

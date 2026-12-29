@@ -89,6 +89,8 @@
 | ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP) | — | トランスポートの、ループの範囲の欄に打つ | `aoto --live loop-set` |
 | トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
+| シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
+| 曲に置いたものを、ドラッグで動かす (⌘ で拍に合わせる。別のトラックへも。切られるところは、離す前に斜線で見える) | — | まだ無い (GitHub の issue 49)。CLI で動かす | `aoto --live arrange-move` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを矢印で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |
@@ -181,7 +183,6 @@
 | シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
 | クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
 | シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
-| シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |

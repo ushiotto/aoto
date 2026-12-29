@@ -13,6 +13,7 @@ import {
   songEnd,
   songTracks,
   spanIn,
+  wordsAt,
 } from "./songSight";
 
 const FOUR = { numerator: 4, denominator: 4 };
@@ -98,4 +99,11 @@ test("only tracks that can hold placements have a row, with their own number", (
     [2, 2],
     [4, 4],
   ]);
+});
+
+test("words go under the row, or over it at the lower edge, and stay inside on both sides", () => {
+  const at = { row: 2, low: false };
+  expect(wordsAt(at, { left: 100, width: 200 }, 800)).toEqual({ top: 112, left: "calc(var(--song-head-w) + 100px)" });
+  expect(wordsAt(at, { left: 500, width: 200 }, 800)).toEqual({ top: 112, right: 100 });
+  expect(wordsAt({ row: 2, low: true }, null, 800)).toEqual({ top: 84, left: "calc(var(--song-head-w) + 0px)" });
 });

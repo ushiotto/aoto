@@ -24,6 +24,13 @@ export const SONG_SHOTS: Shot[] = [
     song: { keys: ["ArrowDown", "ArrowDown", "ArrowRight"] },
   },
   {
+    name: "song-move",
+    shows: "曲の配置を、別のトラックへ引いているところ: もとは薄く、行き先は枠、切られるところは斜線。言葉は行の下",
+    script: "song",
+    opens: "Song",
+    song: { move: "Sub", by: 0.3125, rows: 1 },
+  },
+  {
     name: "song-pull",
     shows: "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)",
     script: "song_long",

@@ -5,6 +5,8 @@ import { external } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
 import { project, track, transport, view } from "./fixtures";
 import { press } from "./screenSteps";
+import { placement } from "./songRoll";
+import { songProject } from "./songTracks";
 import type { Unfinished } from "./unfinishedCases";
 
 export const SONG_SCREENS: Record<string, () => Promise<unknown>> = {
@@ -44,5 +46,24 @@ export const SONG_CASES: Unfinished[] = [
     trace: ".song-ruler.pulling",
     from: LOOPED(0, 8),
     gone: LOOPED(0, 12),
+  },
+  {
+    what: "a placement of the song being moved",
+    owner: "hooks/useLineDrag.ts",
+    begin: async () => {
+      await press("Song");
+      await settled();
+      const row = screen.getByRole("list", { name: /^T1 の曲/u });
+      down(row, 110);
+      move(row, 510);
+      return () => {
+        const [now = row] = screen.queryAllByRole("list", { name: /^T1 の曲/u });
+        move(now, 510);
+        up(now, 510);
+      };
+    },
+    trace: ".song-landing",
+    from: songProject([placement(1, 0, 8)]),
+    gone: songProject([]),
   },
 ];

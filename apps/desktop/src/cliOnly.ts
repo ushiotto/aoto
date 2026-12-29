@@ -10,11 +10,10 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 
 /** 曲の編集。 */
 const ARRANGEMENT =
-  "曲の画面では、まだ、置いたものを直せない (GitHub の issue 49)。できるまでは、台本や AI から CLI で直す";
+  "曲の画面では、まだ、置いたものは動かせるだけ (GitHub の issue 49)。できるまでは、台本や AI から CLI で直す";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_duplicate: ARRANGEMENT,
-  arrange_move: ARRANGEMENT,
   arrange_offset: ARRANGEMENT,
   arrange_remove: ARRANGEMENT,
   arrange_split: ARRANGEMENT,
