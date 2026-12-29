@@ -8,9 +8,10 @@
 //! 終わりの、ちょうど 0 のところは、少し ([`extra`]) だけ書く。
 
 use aoto_core::{
-    AssetSource, Automated, Beats, Clip, Command, CommandError, EnvelopePoint, Identity, Launch,
-    LineHomeRef, MixParam, ParamValue, PointShape, Project, Runtime, SceneId, SceneRef, Session,
-    SongPosition, Track, TrackId, TrackRef, MAX_CLIP_BEATS, MIN_PLACEMENT,
+    AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError, EnvelopePoint,
+    FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam, ParamValue,
+    PointShape, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId,
+    TrackRef, MAX_CLIP_BEATS, MIN_PLACEMENT,
 };
 use aoto_engine::{
     frame_of, render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats,
@@ -47,6 +48,8 @@ pub enum BounceError {
         "the track has nothing in the song. Put a clip there (arrange-add), or bounce a clip in its slot"
     )]
     EmptySong,
+    #[error("the project has no scenes, and a bounce of the song needs one. Add a scene (scene-add) first")]
+    NoScene,
     #[error("the number of turns must be 1 to {MAX_TURNS}, found {found}")]
     Turns { found: u16 },
     #[error("{turns} turns are {beats} beats long, and a clip holds at most {MAX_CLIP_BEATS}")]
@@ -134,6 +137,9 @@ impl Bouncing {
             }
             found => found?,
         };
+        if order.what == BounceWhat::Song && project.scenes.is_empty() {
+            return Err(BounceError::NoScene.into());
+        }
         let what = match order.what {
             BounceWhat::Song => What::Song {
                 end: whole_song(source)?,
@@ -202,7 +208,7 @@ impl Bouncing {
 
     /// 音を `made` として、文書の写しに当ててみる。通らないなら、その理由。
     pub(crate) fn rehearse(&self, session: &Session, made: &AssetSource) -> Result<(), Error> {
-        let mut own = session.clone();
+        let mut own = session.without_history();
         let commands = self.commands(session.project(), made);
         own.transact(&commands, None, None)
             .map_err(|error| match error {
@@ -329,6 +335,18 @@ impl Bouncing {
                     scene: scene.into(),
                     quantize: clip.launch.quantize,
                 });
+                let follow = clip.launch.follow;
+                let follow = follow.and_then(|own| kept_follow(&own, turns));
+                all.extend(follow.map(|own| Command::ClipSetFollow {
+                    track,
+                    scene: scene.into(),
+                    count: own.count,
+                    unit: own.unit,
+                    a: own.a,
+                    chance_a: own.chance_a,
+                    b: own.b,
+                    chance_b: own.chance_b,
+                }));
                 let is_here = |target: &Automated| match target {
                     Automated::DeviceParam { .. } => false,
                     Automated::TrackMix { .. } => true,
@@ -453,6 +471,19 @@ impl Bouncing {
             peak_db: heard.stats.peak_db,
             samples_over_0db: heard.stats.samples_over_0db as u64,
             cut_off_db: heard.cut_off_db,
+            follow_left: match &self.what {
+                What::Song { .. } => false,
+                What::Clip {
+                    clip,
+                    turns,
+                    settled,
+                    ..
+                } => {
+                    let turns = if *settled { 1 } else { *turns };
+                    let follow = clip.launch.follow;
+                    follow.is_some_and(|own| kept_follow(&own, turns).is_none())
+                }
+            },
         })
     }
 }
@@ -635,6 +666,52 @@ fn one_lap(points: &[EnvelopePoint], period: Beats) -> Vec<EnvelopePoint> {
     lap
 }
 
+/// 新しいクリップでも意味の変わらないフォローアクション。書いた `turns` 周が、新しいクリップの 1 周になる。
+///
+/// ほかのクリップへ移るものは、移せない: 新しいトラックに、そのクリップはない。もとの周の途中で動くものも、周では数えられない。
+fn kept_follow(own: &FollowAction, turns: u16) -> Option<Followed> {
+    let count = match own.unit {
+        FollowUnit::Loops if !own.count.is_multiple_of(turns.max(1)) => return None,
+        FollowUnit::Loops => own.count / turns.max(1),
+        FollowUnit::Beats | FollowUnit::Bars => own.count,
+    };
+    Some(Followed {
+        count,
+        unit: own.unit,
+        a: kept_deed(own.a, own.chance_a)?,
+        chance_a: own.chance_a,
+        b: kept_deed(own.b, own.chance_b)?,
+        chance_b: own.chance_b,
+    })
+}
+
+/// [`Command::ClipSetFollow`] の中身。
+struct Followed {
+    count: u16,
+    unit: FollowUnit,
+    a: FollowDeed<ClipRef>,
+    chance_a: u8,
+    b: FollowDeed<ClipRef>,
+    chance_b: u8,
+}
+
+fn kept_deed(deed: FollowDeed<ClipId>, chance: u8) -> Option<FollowDeed<ClipRef>> {
+    match deed {
+        FollowDeed::Nothing => Some(FollowDeed::Nothing),
+        FollowDeed::Again => Some(FollowDeed::Again),
+        FollowDeed::Stop => Some(FollowDeed::Stop),
+        // 選ばれない。
+        _ if chance == 0 => Some(FollowDeed::Nothing),
+        FollowDeed::Next
+        | FollowDeed::Previous
+        | FollowDeed::First
+        | FollowDeed::Last
+        | FollowDeed::Any
+        | FollowDeed::Other
+        | FollowDeed::Clip { .. } => None,
+    }
+}
+
 fn hold_last(lap: &mut [EnvelopePoint]) {
     if let Some(last) = lap.last_mut() {
         last.shape = PointShape::Hold;
@@ -784,6 +861,33 @@ impl<F: Files> Kept<'_, '_, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。
+    #[test]
+    fn a_follow_action_is_kept_where_it_means_the_same() {
+        let own = |count, unit, a, b, chance_b| FollowAction {
+            count,
+            unit,
+            a,
+            chance_a: 100,
+            b,
+            chance_b,
+        };
+        let count = |own: FollowAction| kept_follow(&own, 4).map(|own| own.count);
+        let (stop, again) = (FollowDeed::Stop, FollowDeed::Again);
+        for (count_before, unit, expected) in [
+            (8, FollowUnit::Loops, Some(2)),
+            (6, FollowUnit::Loops, None),
+            (6, FollowUnit::Beats, Some(6)),
+            (3, FollowUnit::Bars, Some(3)),
+        ] {
+            assert_eq!(count(own(count_before, unit, stop, again, 50)), expected);
+        }
+        let next = FollowDeed::Next;
+        assert_eq!(count(own(4, FollowUnit::Loops, next, stop, 1)), None);
+        assert_eq!(count(own(4, FollowUnit::Loops, stop, next, 1)), None);
+        assert_eq!(count(own(4, FollowUnit::Loops, stop, next, 0)), Some(1));
+    }
 
     /// 終わりの 1 tick 手前に点があれば、そこが周の最後。次の周の頭へは、つながらない。
     #[test]

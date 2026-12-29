@@ -486,6 +486,8 @@ fn a_bounced_clip_sounds_like_its_turns() {
         (clip.launch.mode, clip.launch.quantize, clip.launch.follow),
         (LaunchMode::Toggle, Some(LaunchQuantize::None), None)
     );
+    // 1 周で止まるものは、3 周を 1 つにしたクリップには移せない。そう言う。
+    assert!(report.follow_left);
     assert_same("3 turns", &before, &heard(&app, own, Some(1), three));
 
     // 3 周めだけ。前の 2 周の余韻が入っているので、1 周めとは違う。
@@ -493,7 +495,18 @@ fn a_bounced_clip_sounds_like_its_turns() {
         app.execute(&Request::dispatch(Command::Undo))
             .expect("undo");
     }
-    let (_, settled) = bounce(&mut app, order(turns(3, true)));
+    let (kept, settled) = bounce(&mut app, order(turns(3, true)));
+    let clip = kept.project.tracks[own - 1].clips[0]
+        .as_ref()
+        .expect("clip");
+    let follow = clip.launch.follow.expect("it is one lap again");
+    assert_eq!((follow.count, follow.a), (1, FollowDeed::Stop));
+    assert!(!settled.follow_left);
+    let clear = Command::ClipClearFollow {
+        track: own.into(),
+        scene: 1.into(),
+    };
+    app.execute(&Request::dispatch(clear)).expect("an edit");
     app.execute(&looping(false)).expect("an edit");
     // 周の頭も終わりも、フレームの途中。
     let whole = frames(2.0) as u64 + u64::from(SR / 100);
@@ -661,6 +674,19 @@ fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
         "{error}"
     );
 
+    // シーンのない曲 (コマンドでは作れないが、ファイルにはありうる)。
+    let mut json = serde_json::to_value(band()).expect("json");
+    json["project"]["scenes"] = serde_json::json!([]);
+    for track in json["project"]["tracks"].as_array_mut().expect("tracks") {
+        track["clips"] = serde_json::json!([]);
+    }
+    let bare = serde_json::from_value(json).expect("a session");
+    let error = refused(bare, order(song));
+    assert!(
+        matches!(error, Error::Bounce(BounceError::NoScene)),
+        "{error}"
+    );
+
     // 読み込める音の合計を超えるなら、鳴らす前に断る (20 BPM の 200 拍は 10 分)。
     let mut huge = band();
     run(
@@ -820,7 +846,8 @@ fn a_long_song_becomes_placements_of_one_sound() {
         &mut session,
         [
             Command::TempoSet { bpm: 960.0 },
-            arrange(SOURCE, 1_020.0, 9.0),
+            // 2 つめの配置の頭 (1,024 拍) を、ノートの真ん中がまたぐ。
+            arrange(SOURCE, 1_021.0, 9.0),
         ],
     );
     let folder = Folder::new();
@@ -839,6 +866,12 @@ fn a_long_song_becomes_placements_of_one_sound() {
     assert_eq!((starts, view.project.assets.len()), (vec![0.0, 1_024.0], 1));
     let after = heard(&app, own, None, length);
     let (gap, at) = worst(&before.chain, &after.chain);
+    assert!(gap < 1e-6, "{gap} at {at}");
+    // つなぎめで音が下がらない: 替わるあいだ、同じ音の同じところどうしを混ぜている。
+    let join = |own: &[f32]| own[(1_024 * 3_000 - 100) * 2..][..1_000].to_vec();
+    let (one, other) = (join(&before.mix), join(&after.mix));
+    assert!(one.iter().any(|x| x.abs() > 0.05), "a sustained sound");
+    let (gap, at) = worst(&one, &other);
     assert!(gap < 1e-6, "{gap} at {at}");
     assert!(before.chain[1_024 * 3_000 * 2..]
         .iter()

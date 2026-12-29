@@ -56,4 +56,7 @@ pub struct BounceReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cut_off_db: Option<f64>,
+    /// もとのクリップのフォローアクションを、新しいクリップに移せなかったか。移せるのは、頭から鳴らし直す・止めるだけのもので、
+    /// ほかのクリップへ移るものは、新しいトラックには行き先がない。
+    pub follow_left: bool,
 }

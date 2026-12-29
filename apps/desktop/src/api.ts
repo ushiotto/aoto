@@ -155,6 +155,10 @@ export const pickFileToSave = (current: string | null) =>
 export const pickFileToExport = (suggested: string) =>
   save({ defaultPath: suggested, filters: [{ name: "WAV", extensions: ["wav"] }] });
 
+/** ステムを入れる、新しいフォルダの名前と場所を決めてもらう。もう何かあれば、アプリが断る。やめたら null。 */
+export const pickNewFolder = (suggested: string) =>
+  save({ defaultPath: suggested, title: "ステムを入れる新しいフォルダ" });
+
 /** 音声ファイルを選んでもらう (読めるのは WAV だけ)。やめたら null。 */
 export const pickAudioFile = () =>
   open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });

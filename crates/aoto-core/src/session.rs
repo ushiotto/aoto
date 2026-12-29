@@ -152,6 +152,24 @@ impl Session {
         }
     }
 
+    /// 履歴のない写し。編集が通るかを、当ててみて確かめるためのもの: 同じ編集は、同じ ID の、同じプロジェクトになる。
+    ///
+    /// 上限までたまった履歴 (小さな編集が 10 万回ほど) は、写すのに 5〜10 ミリ秒かかる。
+    #[must_use]
+    pub fn without_history(&self) -> Self {
+        Self {
+            history: self.history.emptied(),
+            project: self.project.clone(),
+            revision: self.revision,
+            next_id: self.next_id,
+            runtime: self.runtime.clone(),
+            hands: LastHands::default(),
+            dropped: Vec::new(),
+            dropped_macro_targets: Vec::new(),
+            unjoined: self.unjoined,
+        }
+    }
+
     /// まとめて実行した段を、前と後の違いにできず、並べたまま残した回数 (このセッションを作るか開くかしてから)。
     ///
     /// いつも 0 のはず。0 でなければ、履歴は正しいまま大きくなっている: 違いの作り方 (`difference.rs`) の間違い。
