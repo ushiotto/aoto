@@ -1,4 +1,4 @@
-import type { Moving } from "../logic/songMove";
+import type { Moving } from "../logic/songMoving";
 import { spanIn, wordsAt } from "../logic/songSight";
 import type { Sight } from "../logic/window";
 

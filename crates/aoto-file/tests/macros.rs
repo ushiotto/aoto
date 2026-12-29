@@ -5,8 +5,9 @@
 use std::path::Path;
 
 use aoto_core::{Command, HostRef, Macro, Project, Session};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
+use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
 
 fn fixture(name: &str) -> String {
@@ -43,30 +44,41 @@ fn without_history(file: &Value) -> Value {
     bare
 }
 
-/// 版 28 のファイルは、番号のほかは変わらず、マクロなしで開く。
-#[test]
-fn a_version_28_file_only_changes_its_number_and_has_no_macro() {
+/// 版 `version` のどの見本も、番号のほかは変わらずに開き、次の版の見本とも、番号しか違わない。
+fn only_the_number_changes(version: u64) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let numbered = |text: &str, to: u64| {
+        let (old, new) = (
+            format!("\"version\":{version}"),
+            format!("\"version\":{to}"),
+        );
+        text.replacen(&old, &new, 1).trim_end().to_owned()
+    };
     let mut seen = 0;
     for entry in std::fs::read_dir(dir).expect("fixtures") {
         let name = entry.expect("entry").file_name();
         let name = name.to_str().expect("a name").to_owned();
-        let Some(rest) = name.strip_prefix("v28-") else {
+        let Some(rest) = name.strip_prefix(&format!("v{version}-")) else {
             continue;
         };
         let old = fixture(&name);
-        let session = decode(&old).expect("28");
-        assert_eq!(macros(session.project()), Vec::<&Macro>::new());
-        let expected = old.replacen("\"version\":28", "\"version\":29", 1);
+        let session = decode(&old).expect("an old file");
+        if version == 28 {
+            assert_eq!(macros(session.project()), Vec::<&Macro>::new());
+        }
         let saved = encode(&session).expect("save");
-        let version = format!("\"version\":{CURRENT_VERSION}");
-        let now = old.replacen("\"version\":28", &version, 1);
-        assert_eq!(saved.trim_end(), now.trim_end(), "{name}");
-        let new = fixture(&format!("v29-{rest}"));
-        assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
+        assert_eq!(saved.trim_end(), numbered(&old, CURRENT_VERSION), "{name}");
+        let next = fixture(&format!("v{}-{rest}", version + 1));
+        assert_eq!(next.trim_end(), numbered(&old, version + 1), "{name}");
         seen += 1;
     }
     assert!(seen > 20, "{seen}");
+}
+
+/// 版 28 はマクロなしで開き、版 29 はマクロを、版 31 はマクロを回した段も、そのまま持つ (版 30 は `tests/song_moved.rs`)。
+#[test]
+fn files_of_versions_28_29_and_31_only_change_their_number() {
+    [28, 29, 31].into_iter().for_each(only_the_number_changes);
 }
 
 #[test]
@@ -133,36 +145,6 @@ fn a_track_named_macros_does_not_make_an_older_file_newer() {
     let old = fixture("v28-racks.aoto").replace("\"Keys\"", "\"macros\"");
     let session = decode(&old).expect("28");
     assert_eq!(session.project().tracks[0].name, "macros");
-}
-
-/// 版 29 のファイルは、番号のほかは変わらない (版 30 は、マクロを回した段を持てる)。
-#[test]
-fn a_version_29_file_only_changes_its_number() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
-        let Some(rest) = name.strip_prefix("v29-") else {
-            continue;
-        };
-        let old = fixture(&name);
-        let renamed = |version: u64| {
-            let version = format!("\"version\":{version}");
-            old.replacen("\"version\":29", &version, 1)
-        };
-        let saved = encode(&decode(&old).expect("29")).expect("save");
-        assert_eq!(
-            saved.trim_end(),
-            renamed(CURRENT_VERSION).trim_end(),
-            "{name}"
-        );
-        let expected = renamed(30);
-        let new = fixture(&format!("v30-{rest}"));
-        assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
-        seen += 1;
-    }
-    assert!(seen > 20, "{seen}");
 }
 
 /// マクロを回した段が、Undo だけにあっても Redo だけにあっても、版 29 とは名乗れない。壊れた段は、断る。
@@ -371,4 +353,47 @@ fn the_id_of_a_macro_names_one_thing_through_the_history() {
     other[0]["macros"] = json!([gone]);
     let error = with(vec![step(next, &table, &other)]).expect_err("another rack");
     assert!(error.contains("belonged to"), "{error}");
+}
+
+/// マクロを指す割り当てが、いまの表・Undo・Redo のどれか 1 つにだけあっても、版 30 とは名乗れない。先のない割り当ては、断る。
+#[test]
+fn a_mapping_to_a_macro_needs_version_32_and_an_own_macro() {
+    let sample: Value = serde_json::from_str(&fixture("v32-controls.aoto")).expect("json");
+    let session = opens(&sample).expect("open");
+    let count = |file: &Value, part: &str| {
+        // 割り当てが 1 つもなければ、項目ごとない。
+        let part = file.pointer(part).map_or_default(Value::to_string);
+        part.matches("\"type\":\"macro\"").count()
+    };
+    let parts = [
+        "/payload/project/mappings",
+        "/payload/history/undo",
+        "/payload/history/redo",
+    ];
+    let refused = |mut file: Value, only: &str| {
+        for part in parts {
+            assert_eq!(count(&file, part) > 0, part == only, "{part} {only}");
+        }
+        file["version"] = 31.into();
+        let error = opens(&file).expect_err("refused");
+        assert!(error.contains("a MIDI mapping turns a macro"), "{error}");
+    };
+    refused(without_history(&sample), parts[0]);
+    let mut undone = session;
+    while undone.dispatch(&Command::Undo).is_ok() {}
+    refused(json_of(&undone), parts[2]);
+    let mut removed = opens(&without_history(&sample)).expect("open");
+    for track in [HostRef::from(1), HostRef::Master] {
+        let rack = 1.into();
+        let command = Command::RackUngroup { track, rack };
+        removed.dispatch(&command).expect("ungroup");
+    }
+    refused(json_of(&removed), parts[1]);
+
+    let mut broken = without_history(&sample);
+    let mappings = &mut broken["payload"]["project"]["mappings"];
+    let mut own = mappings.as_array_mut().expect("mappings").iter_mut();
+    let own = own.find(|own| own["target"]["type"] == "macro");
+    own.expect("a mapping")["target"]["macro"] = 9_999.into();
+    assert!(opens(&broken).is_err());
 }

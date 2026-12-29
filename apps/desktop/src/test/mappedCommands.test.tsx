@@ -16,6 +16,7 @@ const NO_BUTTON = new Set([
   "track_mix",
   "send_level",
   "master_volume",
+  "macro",
   "play_stop",
   "track_stop",
 ] as const satisfies readonly (keyof typeof MAPPED_OPERATIONS)[]);

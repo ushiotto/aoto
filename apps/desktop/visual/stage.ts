@@ -153,5 +153,5 @@ export interface NoteAct {
   higher?: true;
 }
 
-/** 曲の画面ですること: 目盛りを引く (幅の割合)、矢印を押す、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
+/** 曲の画面ですること: 目盛りを引く (幅の割合)、キーを順に押す (そのあとで引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
 export type SongAct = { from: number; to: number } | { keys: string[] } | { move: string; by: number; rows: number };

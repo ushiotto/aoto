@@ -12,13 +12,14 @@ const EMPTY =
   "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
 
 /**
- * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
+ * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。いくつも選ぶのは、⇧ か ⌘ を押しながら押すか、空いたところから囲む。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
 export function SongView(props: SongDesk) {
   const { view, selected, run } = props;
   const { project } = view;
-  const { box, hand, move, moving, leave, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
+  const { box, hand, hold, frame, count, moving, leave, ruler, target, rows, shown, away, isEmpty } =
+    useSongWindow(props);
   const { seen, width } = hand;
   return (
     <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
@@ -37,14 +38,16 @@ export function SongView(props: SongDesk) {
             selected={selected?.track === row.track.id}
             seen={seen}
             width={width}
-            hold={move}
+            hold={hold}
           />
         ))}
         <div style={{ height: rows.after }} />
+        {frame && <div className="note-frame" style={frame} />}
         <SongTold moving={moving} seen={seen} width={width} />
       </div>
       <div className="song-over">
         <SongPlayhead view={view} seen={seen} width={width} />
+        <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : ""}</output>
       </div>
     </main>
   );

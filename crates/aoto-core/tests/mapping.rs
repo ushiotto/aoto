@@ -4,8 +4,9 @@
 
 use aoto_core::strategies::{any_command, any_value, mapping, param_value, routing};
 use aoto_core::{
-    control_of, share_of, ChainPart, Command, CommandError, MapControl, MapSource, MapTargetRef,
-    Mapping, MidiMessage, MixParam, ParamId, ParamValue, Project, Range, Session, MAX_MAPPINGS,
+    control_of, share_of, ChainPart, ChainPlace, Command, CommandError, DeviceKind, HostRef,
+    MacroRef, MapControl, MapSource, MapTargetRef, Mapping, MidiMessage, MixParam, ParamId,
+    ParamValue, Project, Range, Session, MAX_MAPPINGS,
 };
 use proptest::prelude::*;
 
@@ -478,6 +479,9 @@ fn the_words_of_sources_and_targets_read_back_as_themselves() {
         "track_arm/1",
         "track_mute/1",
         "track_solo/1",
+        "macro/1/1.2",
+        "macro/master/id:3.id:7",
+        "macro/id:4/id:30",
     ] {
         assert_eq!(target(text).to_string(), text);
         let json = serde_json::to_value(target(text)).expect("json");
@@ -498,6 +502,9 @@ fn the_words_of_sources_and_targets_read_back_as_themselves() {
         "track_mix/1/gain_db",
         "play_stop/1",
         "device_param/1/1/none",
+        "macro/1",
+        "macro/1/2",
+        "macro/1/1.2/3",
     ] {
         assert!(text.parse::<MapTargetRef>().is_err(), "{text}");
     }
@@ -600,4 +607,209 @@ fn turning_several_mapped_dials_at_once_is_one_undo_step() {
         .expect("batch");
     assert_eq!(session.undo_depth(), steps + 4);
     session.validate_history().expect("history");
+}
+
+/// トラック 1 とマスターに、マクロが 2 つずつあるラックを置いたもの。マクロ 1 は、先を 2 つ持つ。
+fn with_macros() -> Session {
+    let mut session = Session::demo();
+    let mut run = |command: Command| {
+        let done = session.dispatch(&command);
+        assert!(done.is_ok(), "{command:?}: {done:?}");
+    };
+    for position in 1..=2 {
+        run(Command::DeviceInsert {
+            track: HostRef::Master,
+            position,
+            kind: DeviceKind::Gain,
+            chain: None,
+        });
+    }
+    for (track, first, params) in [
+        (HostRef::from(1), 2, [ParamId::DriveDb, ParamId::CutoffHz]),
+        (HostRef::Master, 1, [ParamId::GainDb, ParamId::GainDb]),
+    ] {
+        run(Command::RackGroup {
+            track,
+            first: first.into(),
+            last: (if first == 2 { 4 } else { 2 }).into(),
+        });
+        for _ in 0..2 {
+            run(Command::MacroAdd {
+                track,
+                rack: 1.into(),
+                name: None,
+            });
+        }
+        let devices = if first == 2 { [2, 4] } else { [1, 2] };
+        for (device, param) in devices.into_iter().zip(params) {
+            run(Command::MacroMap {
+                track,
+                r#macro: "1.1".parse().expect("macro"),
+                device: device.into(),
+                param,
+                from: None,
+                to: None,
+            });
+        }
+    }
+    session
+}
+
+/// つまみでマクロを動かすコマンドは、同じ位置への `macro-set`。拾い上げに使う位置も、マクロの位置で、先の値ではない。
+#[test]
+fn a_control_on_a_macro_is_macro_set_at_every_position() {
+    for host in ["1", "master"] {
+        let mut knob = with_macros();
+        map(&mut knob, "1/cc/7", &format!("macro/{host}/1.1")).expect("map");
+        let mapping = last(&knob).clone();
+        assert_eq!(
+            mapping.range.map(|own| (own.from, own.to)),
+            Some((0.0, 1.0))
+        );
+        let mut hand = knob.clone();
+        for value in 0..=127 {
+            let found = mapping.value_at(value).expect("value");
+            knob.dispatch(&mapping.set(found).expect("command"))
+                .expect("accepted");
+            let set = Command::MacroSet {
+                track: host.parse().expect("host"),
+                r#macro: "1.1".parse().expect("macro"),
+                value: found.number().expect("number"),
+            };
+            hand.dispatch(&set).expect("set");
+            assert_eq!(knob.project(), hand.project(), "{host} {value}");
+            assert_eq!(mapping.current(knob.project()), Some(found));
+            let place = mapping.place(knob.project()).expect("place");
+            assert!((place - share_of(value)).abs() < 1e-6, "{value}: {place}");
+        }
+        // 先が 1 つずれても、位置は変わらない。
+        let place = mapping.place(knob.project());
+        let device = if host == "1" { 2 } else { 1 };
+        let param = if host == "1" {
+            ParamId::DriveDb
+        } else {
+            ParamId::GainDb
+        };
+        let drift = Command::DeviceSetParam {
+            track: host.parse().expect("host"),
+            device: device.into(),
+            param,
+            value: 1.0.into(),
+        };
+        knob.dispatch(&drift).expect("drift");
+        assert_eq!(mapping.place(knob.project()), place);
+    }
+}
+
+/// マクロが消えるどの道でも、その割り当てだけが同じ段で消え、Undo と Redo で同じ ID のまま行き来する。先が減るだけなら、残る。
+#[test]
+fn the_mappings_of_a_macro_go_with_it_and_come_back() {
+    let track = HostRef::from(1);
+    let (rack, device) = (1.into(), 4.into());
+    let first: MacroRef = "1.1".parse().expect("macro");
+    let removed = |device: usize| Command::DeviceRemove {
+        track,
+        device: device.into(),
+    };
+    let out = Command::DeviceMove {
+        track,
+        device,
+        position: 4,
+        chain: Some(ChainPlace::OUTSIDE),
+    };
+    // 何が消えるか: トラック 1 のマクロ 1 と 2 の割り当て。
+    let ways: Vec<(&str, Vec<Command>, [bool; 2])> = vec![
+        (
+            "macro",
+            vec![Command::MacroRemove {
+                track,
+                r#macro: first,
+            }],
+            [true, false],
+        ),
+        (
+            "ungroup",
+            vec![Command::RackUngroup { track, rack }],
+            [true, true],
+        ),
+        (
+            "rack",
+            vec![Command::RackRemove { track, rack }],
+            [true, true],
+        ),
+        (
+            "track",
+            vec![Command::TrackRemove { track: 1.into() }],
+            [true, true],
+        ),
+        (
+            "last device",
+            vec![removed(2), removed(2), removed(2)],
+            [true, true],
+        ),
+        ("one device", vec![removed(4)], [false, false]),
+        ("moved out", vec![out], [false, false]),
+    ];
+    for (way, commands, gone) in ways {
+        let mut session = with_macros();
+        for (source, target) in [
+            ("1/cc/1", "macro/1/1.1"),
+            ("1/cc/2", "macro/master/1.1"),
+            ("1/cc/3", "macro/1/1.2"),
+            ("1/cc/4", "device_param/1/4/cutoff_hz"),
+            ("1/cc/5", "macro/1/1.1"),
+        ] {
+            map(&mut session, source, target).expect(target);
+        }
+        let start = session.project().clone();
+        for command in &commands {
+            session
+                .dispatch(command)
+                .unwrap_or_else(|error| panic!("{way}: {error}"));
+            assert!(session.project().validate().is_ok(), "{way}");
+        }
+        let end = session.project().clone();
+        let left = |source: &str| {
+            let mut all = end.mappings.iter();
+            all.any(|own| own.source.to_string() == source)
+        };
+        assert_eq!([!left("1/cc/1"), !left("1/cc/3")], gone, "{way}");
+        assert_eq!(!left("1/cc/5"), gone[0], "{way}");
+        assert!(left("1/cc/2"), "{way}: マスターのものは残る");
+        for _ in &commands {
+            session.dispatch(&Command::Undo).expect("undo");
+        }
+        assert_eq!(session.project(), &start, "{way}");
+        for _ in &commands {
+            session.dispatch(&Command::Redo).expect("redo");
+        }
+        assert_eq!(session.project(), &end, "{way}");
+    }
+}
+
+#[test]
+fn a_macro_takes_no_note_and_no_range_outside_its_own() {
+    let mut session = with_macros();
+    let before = session.project().clone();
+    for (source, target) in [
+        ("1/note/36", "macro/1/1.1"),
+        ("1/cc/1", "macro/1/1.3"),
+        ("1/cc/1", "macro/2/1.1"),
+    ] {
+        assert!(
+            map(&mut session, source, target).is_err(),
+            "{source} {target}"
+        );
+    }
+    assert_eq!(session.project(), &before);
+    map(&mut session, "1/cc/1", "macro/1/1.1").expect("map");
+    let mut range = |from: f32, to: f32| {
+        let mapping = 1.into();
+        session.dispatch(&Command::MappingSetRange { mapping, from, to })
+    };
+    assert!(range(0.0, 1.5).is_err() && range(-0.5, 1.0).is_err());
+    range(1.0, 0.25).expect("reversed");
+    let mapping = last(&session);
+    let ends = [0, 127].map(|value| mapping.value_at(value).and_then(ParamValue::number));
+    assert_eq!(ends, [Some(1.0), Some(0.25)]);
 }
