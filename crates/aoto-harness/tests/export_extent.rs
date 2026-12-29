@@ -107,58 +107,103 @@ fn a_range_is_cut_out_of_the_whole() {
     assert!(heard > 30, "ほとんどが無音: {heard}");
 }
 
-/// 終わりの止め方は、アプリのエンジンで、進んでいる曲に `track-stop-now` をすべてのトラックへ当てたのと、1 ビットも違わない:
-/// トラックの余韻も、ディレイも、揺れも、同じに進む。
+/// `stop` フレームで終わらせた書き出し。同じ曲を進めているアプリのエンジンで、すべてのトラックに `track-stop-now` を当てたのと、
+/// 1 ビットも違わないことを確かめてから返す。
+fn stopped_as_the_app(name: &str, session: &Session, play: Play, stop: usize) -> Vec<f32> {
+    let mut own = Offline::stopping(
+        session.project(),
+        session.runtime(),
+        SR,
+        export(play),
+        Some(stop as u64),
+    );
+    let mut exported = vec![0.0f32; 60_000 * 2];
+    own.fill(&mut exported);
+
+    // アプリの計画。曲の書き出しは、起動も保存されたループも使わない。
+    let mut app = session.clone();
+    if play == Play::Song {
+        let back = Command::ArrangeReturn {
+            track: None,
+            now: true,
+        };
+        run(&mut app, &[back]);
+        let _ = app.dispatch(&Command::LoopSetEnabled { enabled: false });
+    }
+    let _ = app.dispatch(&Command::MetronomeSetEnabled { enabled: false });
+    let mut stopped = app.clone();
+    for track in 1..=stopped.project().tracks.len() {
+        // グループとリターンは、止めるものがないので断られる。
+        let _ = stopped.dispatch(&Command::TrackStopNow {
+            track: track.into(),
+        });
+    }
+    let compile = |session: &Session| {
+        let samples = sounds::samples();
+        let (project, runtime) = (session.project(), session.runtime());
+        RenderPlan::with_samples(Generation::FIRST, project, runtime, samples, SR)
+    };
+    let first = compile(&app).for_export(false);
+    let late = first.latency_frames() as usize;
+    let mut engine = Engine::playing(SR, play);
+    let mut heard = vec![0.0f32; (60_000 + late) * 2];
+    let (before, after) = heard.split_at_mut(stop * 2);
+    engine.render(&first, before);
+    engine.render(&compile(&stopped), after);
+    assert_same(name, &exported, &heard[late * 2..]);
+    exported
+}
+
+/// 終わりの止め方は、アプリと同じ: トラックの余韻も、ディレイも、揺れも、同じに進む。
 #[test]
 fn the_end_stops_every_track_as_the_app_does() {
     let stop = 33_333;
     let mut rang = 0;
     for (name, session, play) in materials() {
-        let mut own = Offline::stopping(
-            session.project(),
-            session.runtime(),
-            SR,
-            export(play),
-            Some(stop as u64),
-        );
-        let mut exported = vec![0.0f32; 60_000 * 2];
-        own.fill(&mut exported);
-
-        // アプリの計画。曲の書き出しは、起動も保存されたループも使わない。
-        let mut app = session.clone();
-        if play == Play::Song {
-            let back = Command::ArrangeReturn {
-                track: None,
-                now: true,
-            };
-            run(&mut app, &[back]);
-            let _ = app.dispatch(&Command::LoopSetEnabled { enabled: false });
-        }
-        let _ = app.dispatch(&Command::MetronomeSetEnabled { enabled: false });
-        let mut stopped = app.clone();
-        for track in 1..=stopped.project().tracks.len() {
-            // グループとリターンは、止めるものがないので断られる。
-            let _ = stopped.dispatch(&Command::TrackStopNow {
-                track: track.into(),
-            });
-        }
-        let plan = |session: &Session| {
-            let samples = sounds::samples();
-            let (project, runtime) = (session.project(), session.runtime());
-            RenderPlan::with_samples(Generation::FIRST, project, runtime, samples, SR)
-        };
-        let first = plan(&app).for_export(false);
-        let late = first.latency_frames() as usize;
-        let mut engine = Engine::playing(SR, play);
-        let mut heard = vec![0.0f32; (60_000 + late) * 2];
-        let (before, after) = heard.split_at_mut(stop * 2);
-        engine.render(&first, before);
-        engine.render(&plan(&stopped), after);
-        assert_same(&name, &exported, &heard[late * 2..]);
+        let exported = stopped_as_the_app(&name, &session, play, stop);
         let after = &exported[(stop + 480) * 2..];
         rang += usize::from(after.iter().any(|x| x.abs() > 1e-4));
     }
     assert!(rang > 3, "余韻の残る素材がない: {rang}");
+}
+
+/// プロジェクトのループが何度折り返したあとでも、止めるのは、曲の拍ではなく、書いた長さで。
+#[test]
+fn a_loop_does_not_move_the_end() {
+    let mut turned = 0;
+    for (name, session, play) in materials() {
+        if play == Play::Song {
+            continue;
+        }
+        let mut looped = session.clone();
+        let at = SongPosition::Beats;
+        let (start, end) = (at(0.0), at(0.25));
+        let commands = [
+            Command::LoopSet { start, end },
+            Command::LoopSetEnabled { enabled: true },
+        ];
+        run(&mut looped, &commands);
+        let stop = 33_333;
+        // どのテンポでも、終わりまでに何度も折り返す。
+        let end = aoto_core::Beats::whole(1);
+        let beat = usize::try_from(frame_of(looped.project(), end, SR)).expect("frames");
+        assert!(stop > beat / 2, "{name}: 折り返さない");
+        let exported = stopped_as_the_app(&name, &looped, play, stop);
+        let tail = Tail::Silent {
+            limit: 60 * SR as usize,
+        };
+        let extent = Extent {
+            tail,
+            ..Extent::whole(stop)
+        };
+        let (rung, _) = cut(&looped, play, extent);
+        let both = rung.len().min(exported.len());
+        assert_same(&name, &rung[..both], &exported[..both]);
+        assert!(exported[both..].iter().all(|x| *x == 0.0), "{name}");
+        turned += usize::from(exported != stopped_as_the_app(&name, &session, play, stop));
+    }
+    // クリップは自分の時計で続くので、音が変わるのは、曲の位置で動くものだけ。
+    assert!(turned > 0, "ループの効く素材がない");
 }
 
 /// 鳴り終わるまでの書き出しは、止めたあとを長く書いたものの頭と同じで、そこから先は、ちょうど 0。早すぎも、長すぎもしない。
