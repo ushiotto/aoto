@@ -146,3 +146,13 @@ test("the text says what is going on and how far it is", () => {
     "音声ファイルの取り込みをやめています…",
   );
 });
+
+test("an export whose end never arrives is over when the app says that it is done", async () => {
+  const { jobs, execute, tick } = bench();
+  const running = job({ kind: "export" });
+  const done: Outcome = { ok: true, view: view({ export: job({ kind: "export", state: "done" }) }) };
+  execute.mockResolvedValueOnce(done);
+  const written = jobs.settled(delivered({ ok: true, view: view({ started: JOB, export: running }) }));
+  tick();
+  await expect(written).resolves.toEqual(delivered(done));
+});

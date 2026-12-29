@@ -26,7 +26,7 @@ export const preset = (change: Partial<PresetEntry> = {}): PresetEntry => ({
   name: "Warm",
   seen: WARM,
   state: "ready",
-  chain: false,
+  kind: "device",
   devices: ["filter"],
   misfits: [{ hosts: [], parts: ["notes", "instrument"], reason: OTHER_PART }],
   ...change,
@@ -35,7 +35,7 @@ export const chainPreset = (change: Partial<PresetEntry> = {}): PresetEntry =>
   preset({
     name: "Bass",
     seen: BASS,
-    chain: true,
+    kind: "chain",
     devices: ["instrument", "drive"],
     misfits: [NOT_ON_BUSSES, WHOLE],
     ...change,

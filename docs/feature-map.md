@@ -123,6 +123,7 @@
 | Workspace › PrefsPane › Preferences › AudioOutput › Pick | combobox | `出力チャンネル` | 選択 | `audio_set` |
 | Workspace › PrefsPane › Preferences › AudioOutput | button | `Restart` | クリック | `audio_restart` |
 | Workspace › PrefsPane › Preferences › PrefsClose | button | `音声の設定を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Footer › StatusBar › StatusButtons | button | `音を書き出す` | クリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › StatusButtons | button | `音を探す` | クリック | `sound_search` |
 | Workspace › Footer › StatusBar › StatusButtons | button | `ショートカットの一覧` | クリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › StatusButtons | button | `音声の設定` | クリック | — (画面の中だけ) |
@@ -164,6 +165,7 @@
 | (ウィンドウ全体) | (キー) | `⌘A` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘,` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘/` | 押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⇧⌘E` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Enter` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
@@ -846,6 +848,24 @@
 | Workspace › Footer › RecordingBar › Live | button | `録音を終える` | クリック | `record_stop` |
 | Workspace › Footer › RecordingBar › Result | button | `録ったテイクの一覧` | クリック | `take_list` |
 | Workspace › Footer › RecordingBar › Result | button | `録音の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Choice | combobox | `書き出すもの` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › NumberField › ValueInput | textbox | `書き出す長さ` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportTailFields › Choice | combobox | `余韻` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape › Choice | combobox | `形式` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape › Choice | combobox | `書き出すサンプルレート` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape | button | `メトロノームも入れる` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す…` | クリック | `export` |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange › EndField › ValueInput | textbox | `書き出す範囲の始まり` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange › EndField › ValueInput | textbox | `書き出す範囲の終わり` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange | button | `ループの範囲` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportTailFields › NumberField › ValueInput | textbox | `余韻の上限` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportTailFields › NumberField › ValueInput | textbox | `余韻の長さ` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog | button | `保存先を選び直す…` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す` | クリック | `export` |
+| Workspace › Footer › ExportBar › Told | button | `書き出しの結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
@@ -893,18 +913,18 @@
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `捨てる` | 残った作業を捨てるときクリック | `recovery_discard` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `戻る` | 残った作業とファイルが合わないときクリック | — (画面の中だけ) |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `それでも取り戻す` | 残った作業とファイルが合わないときクリック | `recover` |
-| Workspace › Overlays › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を探す` | 音声ファイルの一覧でクリック | `asset_locate` |
-| Workspace › Overlays › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
-| Workspace › Overlays › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
-| Workspace › Overlays › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog › Rows › Discard | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Dialog | button | `閉じる (Esc)` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Ask › Dialog | button | `戻る` | テイクを捨てるときクリック | — (画面の中だけ) |
-| Workspace › Overlays › TakesDialog › Ask › Dialog | button | `捨てる` | テイクを捨てるときクリック | `take_discard` `take_list` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を探す` | 音声ファイルの一覧でクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Discard | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog | button | `閉じる (Esc)` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Ask › Dialog | button | `戻る` | テイクを捨てるときクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Ask › Dialog | button | `捨てる` | テイクを捨てるときクリック | `take_discard` `take_list` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |

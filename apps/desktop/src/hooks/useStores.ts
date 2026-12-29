@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { SessionState } from "../logic/session";
+import { useExport, type ExportActions } from "./useExport";
 import { useAssets, type AssetActions } from "./useAssets";
 import { useFoundImport, type FoundImports } from "./useFoundImport";
 import type { DocumentSession } from "./useDocumentSession";
@@ -19,10 +20,12 @@ export interface Stores {
   sounds: SoundActions;
   /** 見つけた音を取り込むこと。 */
   imports: FoundImports;
+  /** 音を書き出すこと。 */
+  exports: ExportActions;
 }
 
 interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "line" | "after" | "notice" | "failed"> {
-  session: Pick<SessionState, "view" | "takeList" | "shelved" | "sounded" | "job">;
+  session: Pick<SessionState, "view" | "song" | "takeList" | "shelved" | "sounded" | "job" | "exporting">;
 }
 
 /** 音声ファイル・テイク・プリセット・音のフォルダ。どれも、アプリが別のスレッドで進める仕事になる。 */
@@ -49,5 +52,18 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
   });
   const sounds = useSounds({ send, sounded: session.sounded });
   const imports = useFoundImport(assets.importFound, session.view?.document ?? null);
-  return { assets, takes, presets, sounds, imports };
+  const showExport = useCallback(
+    (open: boolean) => {
+      notice({ kind: "export", open });
+    },
+    [notice],
+  );
+  const exports = useExport({
+    send,
+    open: showExport,
+    document: session.view?.document ?? null,
+    song: session.song,
+    running: session.exporting,
+  });
+  return { assets, takes, presets, sounds, imports, exports };
 }

@@ -146,6 +146,15 @@ const TABLE = [
     produces: { kind: "ui", reason: PANEL, build: () => ({ type: "shortcuts" }) },
   },
   {
+    id: "export_open",
+    label: "音を書き出すダイアログを開く (Esc で閉じる)",
+    chords: [shiftCmd("e")],
+    areas: ["global"],
+    repeat: false,
+    typing: true,
+    produces: { kind: "ui", reason: PANEL, build: () => ({ type: "export" }) },
+  },
+  {
     id: "cancel",
     label: "やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる",
     chords: [key("Escape")],
@@ -159,7 +168,7 @@ const TABLE = [
     label:
       "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く",
     chords: [key("Enter")],
-    areas: ["global"],
+    areas: ["global", "dialog"],
     repeat: false,
     typing: true,
     produces: { kind: "ui", reason: PART, build: local("commit", "edit") },
@@ -174,7 +183,7 @@ const TABLE = [
   },
   {
     id: "focus_next",
-    label: "ダイアログの次のボタンへ",
+    label: "ダイアログの次のボタンか欄へ",
     chords: [key("Tab")],
     areas: ["dialog"],
     repeat: true,
@@ -183,7 +192,7 @@ const TABLE = [
   },
   {
     id: "focus_previous",
-    label: "ダイアログの前のボタンへ",
+    label: "ダイアログの前のボタンか欄へ",
     chords: [{ key: "Tab", shift: true }],
     areas: ["dialog"],
     repeat: true,

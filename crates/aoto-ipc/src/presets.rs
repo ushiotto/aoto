@@ -65,8 +65,10 @@ pub struct PresetEntry {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub seen: Option<PresetSeen>,
     pub state: PresetState,
-    /// チェーン 1 本か (偽なら、デバイス 1 つ)。読めなければ偽。
-    pub chain: bool,
+    /// 何のプリセットか。読めなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kind: Option<PresetKind>,
     /// 入っているデバイス。チェーンの順。
     pub devices: Vec<DeviceKind>,
     /// 入っているラックの数。なければ、項目ごと出ない。
@@ -94,6 +96,19 @@ pub struct PresetEntry {
     pub misfits: Vec<PresetMisfit>,
 }
 
+/// 何のプリセットか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PresetKind {
+    /// デバイス 1 つ。
+    Device,
+    /// チェーン 1 本。
+    Chain,
+    /// ラック 1 つ。
+    Rack,
+}
+
 /// プリセットが当たらないところと、その理由 (`preset_load` の断りと同じ文)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -102,6 +117,10 @@ pub struct PresetMisfit {
     pub hosts: Vec<PresetHost>,
     /// 当たるチェーンでも、これらの部分のデバイスとは置き換えられない (`replaces`)。
     pub parts: Vec<ChainPart>,
+    /// 当たるチェーンでも、ラックとは置き換えられない (`replaces_rack`)。置き換えられるなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub rack: bool,
     pub reason: String,
 }
 
@@ -158,7 +177,7 @@ pub enum PresetDone {
         /// コンプレッサーの鍵 (ほかのトラック) は入れなかった。
         key_left_out: bool,
         /// LFO が動かす先のうち、入れなかったものの数: チェーンの外のもの (音量・パン・センド)。デバイス 1 つのプリセットなら、その
-        /// デバイスを動かすもの全部 (LFO はチェーンのプリセットにだけ入る)。0 なら、項目ごと出ない。
+        /// デバイスを動かすもの全部 (LFO は入らない)。ラックなら、入れた LFO の先のうち、ラックの外のもの。0 なら、項目ごと出ない。
         #[serde(default, skip_serializing_if = "is_zero")]
         #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
         lfo_targets_left_out: u32,

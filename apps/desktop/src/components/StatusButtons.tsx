@@ -16,9 +16,11 @@ interface Props {
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
   showBrowser: (open: boolean) => void;
+  /** 音を書き出すダイアログを開く。 */
+  showExport: () => void;
 }
 
-/** 下の帯の右の端: 音を探す欄、ショートカットの一覧、音声の設定を開くボタン。 */
+/** 下の帯の右の端: 音の書き出し、音を探す欄、ショートカットの一覧、音声の設定を開くボタン。 */
 export function StatusButtons({
   audio,
   preferences,
@@ -27,9 +29,19 @@ export function StatusButtons({
   showPreferences,
   showShortcuts,
   showBrowser,
+  showExport,
 }: Props) {
   return (
     <>
+      <OpButton
+        operation="export_open"
+        className="keys-button"
+        aria-label="音を書き出す"
+        title={tooltipOf("export_open")}
+        onClick={showExport}
+      >
+        Export
+      </OpButton>
       <OpButton
         ref={browserOpener}
         operation="sounds_open"
