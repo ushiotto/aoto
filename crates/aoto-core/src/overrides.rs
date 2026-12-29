@@ -135,19 +135,27 @@ impl Hand {
         let Some(through) = self.through else {
             return self.target.accept(value);
         };
-        match value {
-            ParamValue::Number(share) if (0.0..=1.0).contains(&share) => {
-                self.target.accept(ParamValue::Number(through.at(share)))
-            }
-            _ => Err(CommandError::InvalidValue(format!(
-                "a macro goes from 0 to 1, found {value}"
-            ))),
-        }
+        let share = macro_share(value)?;
+        self.target.accept(ParamValue::Number(through.at(share)))
     }
 
     /// `project` での値が、触る前と違うか。
     pub(crate) fn moved_in(&self, project: &Project) -> bool {
         stored(project, self.track, self.target) != Some(self.before)
+    }
+}
+
+/// 手の動きの値 `value` を、マクロの位置として読む。
+///
+/// # Errors
+///
+/// 0 から 1 の数ではないとき。
+pub(crate) fn macro_share(value: ParamValue) -> Result<f32, CommandError> {
+    match value {
+        ParamValue::Number(share) if (0.0..=1.0).contains(&share) => Ok(share),
+        _ => Err(CommandError::InvalidValue(format!(
+            "a macro goes from 0 to 1, found {value}"
+        ))),
     }
 }
 

@@ -233,3 +233,123 @@ fn a_macro_of_the_master_turns_and_says_that_it_writes_nothing() {
     assert_eq!(value, Some(ParamValue::Number(-6.0)));
     assert_eq!(rig.lines(), []);
 }
+
+/// 先のないマクロも、マスターのマクロも、位置の外の動きは、先のあるマクロと同じく断る。断られた依頼は、何も変えない。
+#[test]
+fn a_move_outside_the_macro_is_refused_whatever_it_turns() {
+    let aim = (2, ParamId::DriveDb, 0.0, 24.0);
+    for (track, aims) in [(TRACK, vec![aim]), (TRACK, vec![]), (Host::Master, vec![])] {
+        let mut rig = stage(&aims);
+        if track == Host::Master {
+            for command in [
+                Command::DeviceInsert {
+                    track,
+                    position: 1,
+                    kind: aoto_core::DeviceKind::Gain,
+                    chain: None,
+                },
+                Command::RackGroup {
+                    track,
+                    first: 1.into(),
+                    last: 1.into(),
+                },
+                Command::MacroAdd {
+                    track,
+                    rack: 1.into(),
+                    name: None,
+                },
+            ] {
+                rig.run(command);
+            }
+        }
+        let at = rig.now();
+        let before = rig.project();
+        let mut attempt = |share: ParamValue| {
+            let touch = Request::Touch {
+                gesture: "a".into(),
+                grip: HandGrip::Held,
+                commands: vec![Command::MacroSet {
+                    track,
+                    r#macro: own(1),
+                    value: 1.0,
+                }],
+                moves: vec![HandMove {
+                    command: 1,
+                    at,
+                    value: share,
+                }],
+                expected: Expected::NOTHING,
+            };
+            let done = rig.app.execute(&touch).map(drop);
+            (done.map_err(|own| own.to_string()), rig.project())
+        };
+        for share in [1.5, -0.1, f32::NAN] {
+            let (done, after) = attempt(ParamValue::Number(share));
+            let error = done.expect_err("refused");
+            assert!(error.contains("a macro goes from 0 to 1"), "{error}");
+            assert_eq!(after, before);
+        }
+        let (done, after) = attempt(ParamValue::Number(1.0));
+        assert_eq!(done, Ok(()));
+        assert_ne!(after, before);
+    }
+}
+
+/// 線を書けたのが、先の片方だけのとき。線の段の Undo は、その先の値と一緒に、マクロの位置も戻す。書けなかった先は、回したままで、
+/// もう 1 度の Undo で戻る。
+#[test]
+fn a_line_of_one_target_takes_the_macro_back_and_leaves_the_other_target() {
+    let mut rig = stage(&[
+        (2, ParamId::DriveDb, 0.0, 24.0),
+        (4, ParamId::Resonance, 0.0, 0.5),
+    ]);
+    rig.fill_envelopes(1);
+    let before = rig.project();
+    let targets = turned(&before).targets.clone();
+    let value = |project: &Project, target: &aoto_core::MacroTarget| {
+        let mut devices = project.tracks[0].devices.iter();
+        let device = devices.find(|own| own.id == target.device).expect("device");
+        device.settings.get(target.param)
+    };
+    let lines = rig.lines().len();
+    let depth = rig.app.document().session().undo_depth();
+    rig.play(100);
+    let moves = [HandMove {
+        command: 1,
+        at: rig.now(),
+        value: ParamValue::Number(1.0),
+    }];
+    let set = Command::MacroSet {
+        track: TRACK,
+        r#macro: own(1),
+        value: 1.0,
+    };
+    touch(&mut rig, HandGrip::Held, (vec![set], moves.to_vec()));
+    rig.play(100);
+    let at = rig.now();
+    touch(
+        &mut rig,
+        HandGrip::Released { at },
+        (Vec::new(), Vec::new()),
+    );
+    let after = rig.project();
+    assert_eq!(rig.lines().len(), lines + 1);
+    let reasons: Vec<_> = rig.refusals().iter().map(|own| own.0).collect();
+    assert_eq!(reasons, [WriteRefusalReason::TooManyEnvelopes]);
+    assert_eq!(rig.app.document().session().undo_depth(), depth + 2);
+
+    rig.run(Command::Undo);
+    let halfway = rig.project();
+    assert_eq!(rig.lines().len(), lines);
+    assert_eq!(turned(&halfway).value.to_bits(), 0.5f32.to_bits());
+    let back = |target: &&aoto_core::MacroTarget| value(&halfway, target) == value(&before, target);
+    let kept = |target: &&aoto_core::MacroTarget| value(&halfway, target) == value(&after, target);
+    assert_eq!(targets.iter().filter(back).count(), 1);
+    assert_eq!(targets.iter().filter(kept).count(), 1);
+    rig.run(Command::Undo);
+    assert_eq!(rig.project(), before);
+    rig.run(Command::Redo);
+    assert_eq!(rig.project(), halfway);
+    rig.run(Command::Redo);
+    assert_eq!(rig.project(), after);
+}

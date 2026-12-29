@@ -11,7 +11,7 @@ use crate::history::{
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mixer::MixCatalog;
-use crate::overrides::{hands_of, Hand};
+use crate::overrides::{hands_of, macro_share, Hand};
 use crate::parameters::{Catalog, ParamValue};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
@@ -178,6 +178,10 @@ impl Session {
     ///
     /// そのつまみが取れない値のとき。
     pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
+        // 先のないマクロにも、マスターのマクロにも、手はない。それでも、位置の外の値は、先があるときと同じく断る。
+        if matches!(command, Command::MacroSet { .. }) {
+            macro_share(value)?;
+        }
         let hands = hands_of(&self.project, 0, command);
         hands
             .iter()
