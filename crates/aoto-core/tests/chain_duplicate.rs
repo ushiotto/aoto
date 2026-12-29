@@ -75,7 +75,7 @@ struct Start {
     chains: Vec<(usize, (f32, bool))>,
     macros: Vec<usize>,
     host: usize,
-    /// エンベロープ・LFO・MIDI の割り当てで動かすデバイス。
+    /// エンベロープ・LFO・MIDI の割り当てで動かすデバイス、値を変えるデバイス、バイパスするデバイス。
     driven: Vec<(u8, usize)>,
 }
 
@@ -88,7 +88,7 @@ fn start() -> impl Strategy<Value = Start> {
         prop::collection::vec(chain, 1..=4),
         prop::collection::vec(0_usize..=8, 0..4),
         prop_oneof![4 => Just(0_usize), 1 => Just(1)],
-        prop::collection::vec((0_u8..4, 2_usize..17), 0..8),
+        prop::collection::vec((0_u8..6, 2_usize..17), 0..12),
     )
         .prop_map(|(effects, first, chains, macros, host, driven)| Start {
             effects,
@@ -154,6 +154,17 @@ impl Start {
                     lfo: 1.into(),
                     target,
                     depth: 0.5,
+                },
+                4 => Command::DeviceSetParam {
+                    track: Host::Track(track),
+                    device,
+                    param,
+                    value: ParamValue::Number(-4.5),
+                },
+                5 => Command::DeviceSetBypass {
+                    track: Host::Track(track),
+                    device,
+                    bypassed: true,
                 },
                 _ => Command::MappingAdd {
                     source: MapSource {
@@ -268,8 +279,9 @@ fn assert_twin(before: &Session, now: &Session, (host, rack, at): (usize, usize,
 /// (ほかには何も変わっていない)。Undo と Redo は同じ ID に戻り、断られたら何も変わらない。
 #[test]
 fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
-    // 通った、断られた、マスター、マクロの先のあるチェーン、空のチェーン、もとに残るものがある、チェーンの数・デバイスの数・マクロで断られた。
-    let met = Cell::new([0_usize; 9]);
+    // 通った、断られた、マスター、マクロの先のあるチェーン、空のチェーン、もとに残るものがある、チェーンの数・デバイスの数・マクロで断られた、
+    // バイパスしたデバイスのあるチェーン。
+    let met = Cell::new([0_usize; 10]);
     let mut runner = TestRunner::new(Config::with_cases(400));
     let turns = prop::collection::vec(rack_turn(), 0..6);
     let done = runner.run(
@@ -318,6 +330,9 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
                         now_met[3] += usize::from(chain.devices.iter().any(turned));
                         now_met[4] += usize::from(chain.devices.is_empty());
                         now_met[5] += usize::from(some);
+                        let mut inside =
+                            devices.iter().filter(|own| chain.devices.contains(&own.id));
+                        now_met[9] += usize::from(inside.any(|own| own.bypassed));
 
                         let mut removed = now.clone();
                         let gone = Command::RackChainRemove {
@@ -344,7 +359,7 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
     );
     done.unwrap_or_else(|error| panic!("{error}"));
     println!(
-        "went, refused, master, macros, empty, stayed, full rack, full chain, full macro = {:?}",
+        "went, refused, master, macros, empty, stayed, full rack, full chain, full macro, bypassed = {:?}",
         met.get()
     );
     assert!(met.get().iter().all(|own| *own > 5), "{:?}", met.get());
