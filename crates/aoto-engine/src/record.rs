@@ -59,7 +59,7 @@ pub(crate) struct At {
 
 /// 鳴っている計画と、頼みの前後。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Standing {
+pub(crate) enum Standing {
     /// 計画が、頼みより古い。待つ。
     Early,
     Now,
@@ -67,8 +67,29 @@ enum Standing {
     Past(TakeEnd),
 }
 
+/// 頼んだときの文書と、開始・頭出し・停止の世代。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskedAt {
+    pub document: Generation,
+    pub starts: u64,
+    pub seeks: u64,
+    pub stops: u64,
+}
+
 impl RecordOrder {
     const fn standing(&self, document: Generation, applied: Applied) -> Standing {
+        let asked = AskedAt {
+            document: self.document,
+            starts: self.starts,
+            seeks: self.seeks,
+            stops: self.stops,
+        };
+        asked.standing(document, applied)
+    }
+}
+
+impl AskedAt {
+    pub(crate) const fn standing(&self, document: Generation, applied: Applied) -> Standing {
         if document.get() < self.document.get() {
             Standing::Early
         } else if document.get() > self.document.get() {
