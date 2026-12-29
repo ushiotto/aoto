@@ -1762,7 +1762,7 @@ fn saved_part(output: &str) -> serde_json::Value {
         "asset_help",
         "asset_folder",
         "runtime",
-        // エンベロープが動かしている値は、鳴っているあいだだけある。
+        // クリップのエンベロープが動かしている値は、鳴っているあいだだけある (曲の線は、ファイルでも動かしている)。
         "driven",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
