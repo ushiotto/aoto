@@ -578,7 +578,10 @@ fn a_return_fed_by_a_delayed_one_ends_a_line_later_and_leaves_nothing() {
     let last = after.chunks(2).rposition(sounds).expect("the fade") + 1;
     assert!((SWITCH + LATE + 1..=end).contains(&last), "{last} {end}");
     let heard = |first: &Session| bits(&heard_again(first, bound, 0, &[]));
-    assert!(heard(&loud) == heard(&never_sounded(&loud)));
+    assert!(
+        heard(&loud) == heard(&never_sounded(&loud)),
+        "鳴り終わった音が、次の音を変えました"
+    );
 }
 
 /// 閉じきった道は、計画がもう 1 つ届いて片付いたかどうかによらず、もうないもの (つなぎ戻すと、新しい道として開く)。
