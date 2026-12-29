@@ -1,4 +1,5 @@
 // トラックの欄 (デバイスチェーンと、音の行き先) を撮る状態。一覧 (visual/shots.ts) に並ぶ。
+import { LONG_SHOTS } from "./longShots";
 import { RACK_SHOTS } from "./rackShots";
 import type { Shot } from "./shots";
 import { SONG_SHOTS } from "./songShots";
@@ -73,6 +74,7 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Drive" },
   },
   ...RACK_SHOTS,
+  ...LONG_SHOTS,
   {
     name: "chain-eq",
     shows: "EQ の 6 つのバンドをすべて使っている",

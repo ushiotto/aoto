@@ -1,7 +1,7 @@
 // スクリーンショット用のビルドで、src/api.ts の代わりに読み込まれる (visual/vite.config.ts)。
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
-import { NO_AFTERMATH } from "./noAftermath";
+import { aftermathOf } from "./stepAftermath";
 import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
@@ -162,8 +162,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     playhead: next.playhead,
     refused_routes: next.refused_routes ?? [],
     refused_adds: next.refused_adds ?? [],
-    ...NO_AFTERMATH,
-    ...next.aftermath,
+    ...aftermathOf(next),
     refused_keys: next.refused_keys ?? [],
     dirty: current.view.dirty || edited,
   });
