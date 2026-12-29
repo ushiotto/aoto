@@ -207,6 +207,9 @@ proptest! {
             // 何も残らなかった段は、もうない。合言葉でまとまった段は、1 つの段。
             if !drawn.is_empty() {
                 model.steps.retain(|(_, step)| !step.is_empty());
+                // 触っていたあいだに動いて、はじめの値に戻ったつまみは、段のものにならない。
+                let from = model.after(model.steps.len());
+                own.retain(|part, value| from.get(part) != Some(value));
             }
             if session.undo_depth() == SETUP + model.steps.len() && !drawn.is_empty() {
                 // 集めたつまみが、触る前の値に戻っていて、線も変わらなかった。段は残らず、あいだの段は、新しい位置になる。

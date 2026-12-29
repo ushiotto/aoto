@@ -398,6 +398,8 @@ impl Model {
             }
         }
         self.steps.retain(|own| !own.parts.is_empty());
+        // 触っていたあいだに動いて、はじめの値に戻ったつまみは、段のものにならない。
+        parts.retain(|part, own| own.exact.is_none() || own.exact != self.now(*part).exact);
         self.push(parts);
         for pass in &mut self.passes {
             if turned.iter().any(|own| own.0 == pass.knob) {
@@ -481,6 +483,12 @@ impl Model {
                 .flat_map(|own| own.parts.keys());
             if last.all(|own| parts.contains_key(own)) {
                 let last = self.steps.pop().expect("the gesture has a step");
+                // 前の段になくて、動かなかったつまみは、足さない。
+                parts.retain(|part, own| {
+                    last.parts.contains_key(part)
+                        || own.exact.is_none()
+                        || own.exact != self.now(*part).exact
+                });
                 for (part, own) in last.parts {
                     parts.entry(part).or_insert(own);
                 }
@@ -686,18 +694,26 @@ impl Model {
 
     /// できたばかりの段から、変わらなかったものを外す。何も残らなければ、段はできていない。
     fn settle(&mut self) {
-        let Some(mut last) = self.steps.pop() else {
-            return;
-        };
-        if let Some(replaced) = last.replaced.take() {
-            last.parts
+        let fresh = self.steps.iter().rposition(|own| own.replaced.is_none());
+        let mut fresh = self.steps.split_off(fresh.map_or(0, |last| last + 1));
+        let mut replaced = None;
+        let mut made = Vec::new();
+        for mut step in fresh.drain(..) {
+            let was = step.replaced.take();
+            step.parts
                 .retain(|part, own| own.exact.is_none() || own.exact != self.now(*part).exact);
-            if last.parts.is_empty() {
-                self.undone = replaced;
-                return;
+            if step.parts.is_empty() && made.is_empty() {
+                replaced = replaced.or(was);
+            }
+            if !step.parts.is_empty() {
+                made.push(step.id);
+                self.steps.push(step);
             }
         }
-        self.steps.push(last);
+        // 何もできていなければ、やり直せる段も、捨てていない。
+        if let Some(replaced) = replaced.filter(|_| made.is_empty()) {
+            self.undone = replaced;
+        }
     }
 
     fn check_line(
