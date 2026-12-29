@@ -3918,6 +3918,28 @@ body.mapping [data-map],
   flex: 1;
 }
 
+/* トラックの名前。押すと、右の欄が開く。 */
+.song-track {
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.song-track:active {
+  background: none;
+}
+
+.song-track[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+.song-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* 音の出所と、待っているもの。2 段にして、トラックの名前の幅を残す。 */
 .song-word {
   flex: none;

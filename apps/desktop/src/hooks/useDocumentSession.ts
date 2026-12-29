@@ -23,7 +23,7 @@ import { useViewSync } from "./useViewSync";
 
 /** 画面だけの、選ぶ・持つ・開く。 */
 interface Picking {
-  /** トラックかマスターの欄の、その面を開く (null なら閉じる)。 */
+  /** トラックかマスターの欄の、その面を開く (null なら閉じる)。面を書かなければ、最後に見ていた面。 */
   showChain: (host: HostId | null, face?: PanelFace) => void;
   /** 曲の画面か、セッションの画面を開く。 */
   showSong: (open: boolean) => void;
@@ -68,8 +68,8 @@ const picking = (emit: (event: SessionEvent) => void): Picking => ({
   lift: (lifted) => {
     emit({ kind: "lifted", lifted });
   },
-  showChain: (host, face = "devices") => {
-    emit({ kind: "chain", host, face });
+  showChain: (host, face) => {
+    emit({ kind: "chain", host, ...(face !== undefined && { face }) });
   },
   showSong: (open) => {
     emit({ kind: "song", open });

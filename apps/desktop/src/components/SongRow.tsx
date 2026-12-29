@@ -4,6 +4,7 @@ import type { SongRowShown } from "../logic/songRows";
 import { NAMED } from "../logic/songBlocks";
 import { spansIn } from "../logic/songSight";
 import type { Sight } from "../logic/window";
+import { OpButton } from "./OpButton";
 import { ReturnButton } from "./ReturnButton";
 import { SongLane } from "./SongLane";
 import { SongMoving } from "./SongMoving";
@@ -11,6 +12,10 @@ import { SongMoving } from "./SongMoving";
 interface Props extends SongRowShown {
   run: (action: Action) => void;
   selected: boolean;
+  /** 右の欄が、このトラックのものか。 */
+  open: boolean;
+  /** 右の欄を、このトラックのものにする (このトラックのものなら、閉じる)。選んでいる配置は変えない。 */
+  toggle: () => void;
   seen: Sight;
   width: number;
   hold: SongHold["hold"];
@@ -18,15 +23,35 @@ interface Props extends SongRowShown {
 
 const NOTHING: readonly never[] = [];
 
-/** 曲の画面の、トラック 1 行: 名前と音の出所、その右に配置。曲から離れているトラックは、薄い行と、言葉の両方で分かる。 */
-export function SongRow({ track, words, run, selected, seen, width, chosen, lifted, moving, hold }: Props) {
+/** 曲の画面の、トラック 1 行: 名前 (押すと、右の欄が開く) と音の出所、その右に配置。曲から離れているトラックは、薄い行と、言葉の両方で分かる。 */
+export function SongRow({
+  track,
+  words,
+  run,
+  selected,
+  open,
+  toggle,
+  seen,
+  width,
+  chosen,
+  lifted,
+  moving,
+  hold,
+}: Props) {
   const { song, name } = track;
   return (
     <div className={`song-row${words.away ? " away" : ""}${selected ? " selected" : ""}`}>
       <div className="song-head" title={words.title ?? undefined}>
-        <span className="fit" title={name}>
+        <OpButton
+          operation="chain_open"
+          className="song-track fit"
+          aria-label={`${name} の欄 (デバイスチェーンと行き先)`}
+          aria-pressed={open}
+          title={name}
+          onClick={toggle}
+        >
           {name}
-        </span>
+        </OpButton>
         <span className="song-word">
           {words.now !== null && <strong>{words.now}</strong>}
           {words.next !== null && <span>{words.next}</span>}
