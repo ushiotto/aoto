@@ -89,7 +89,8 @@ impl State {
             MapTarget::DeviceParam { .. }
             | MapTarget::TrackMix { .. }
             | MapTarget::SendLevel { .. }
-            | MapTarget::MasterVolume => mapping.current(project).map_or(Self::Fixed, Self::Value),
+            | MapTarget::MasterVolume
+            | MapTarget::Macro { .. } => mapping.current(project).map_or(Self::Fixed, Self::Value),
             MapTarget::TrackArm { track } => switch(track, |strip| strip.armed),
             MapTarget::TrackMute { track } => switch(track, |strip| strip.muted),
             MapTarget::TrackSolo { track } => switch(track, |strip| strip.soloed),

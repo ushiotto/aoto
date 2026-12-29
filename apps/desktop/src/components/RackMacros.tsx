@@ -28,6 +28,7 @@ export function RackMacros({ host, line, work, dropped, run, grasp }: Props) {
         {views.map((shown) => (
           <MacroKnob
             key={shown.macro.id}
+            host={host}
             shown={shown}
             drift={driftText(host, shown.macro)}
             open={shown === opened}

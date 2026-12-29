@@ -2,8 +2,9 @@
 // ここの `{ type: "clip_launch", … }` は、先の名前で、アプリに送る操作ではない (src/test/parity.test.ts は、ここを数えない)。
 import { hasClips, takesNotes } from "./clips";
 import { PARAMETERS } from "../parameters";
-import type { Device, DeviceId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
+import type { Device, DeviceId, MacroId, Mapping, MapTarget, ParamId, Project, SceneId, TrackId } from "../types";
 import { KIND_NAMES } from "./devices";
+import { macroViews } from "./macros";
 import { hostsOf, pointAt } from "./host";
 import type { HostId } from "./slots";
 import type { OperationId } from "./keymap";
@@ -18,7 +19,7 @@ interface Id<T> {
 }
 
 /** 割り当ての先。画面からは、ID でしか指さない。 */
-export type ScreenTarget = MapTarget<Id<TrackId>, Id<DeviceId>, Id<SceneId>>;
+export type ScreenTarget = MapTarget<Id<TrackId>, Id<DeviceId>, Id<SceneId>, Id<MacroId>>;
 /** プロジェクトに入っている、割り当ての先。 */
 export type MappedTarget = Mapping["target"];
 
@@ -28,6 +29,7 @@ export const MAPPED_OPERATIONS: Readonly<Record<MappedTarget["type"], OperationI
   track_mix: "track_mix",
   send_level: "send_add",
   master_volume: "master_volume",
+  macro: "param_step",
   clip_launch: "slot_click",
   scene_launch: "scene_launch",
   track_stop: "slot_click",
@@ -51,6 +53,8 @@ export function pointing(target: MappedTarget): ScreenTarget {
   switch (target.type) {
     case "device_param":
       return { ...target, track: pointAt(target.track), device: { id: target.device } };
+    case "macro":
+      return { ...target, track: pointAt(target.track), macro: { id: target.macro } };
     case "send_level":
       return { ...target, track: { id: target.track }, to: { id: target.to } };
     case "clip_launch":
@@ -113,13 +117,19 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
     for (const scene of project.scenes)
       found.push({ target: { type: "clip_launch", track: id, scene: scene.id }, label: `${name} · ${scene.name}` });
   }
-  for (const { id: track, name, devices } of hostsOf(project))
+  for (const host of hostsOf(project)) {
+    const { id: track, name, devices, racks = [] } = host;
     for (const [index, device] of devices.entries())
       for (const { id: param, label } of paramsOf(device))
         found.push({
           target: { type: "device_param", track, device: device.id, param },
           label: `${track === "master" ? name : nameOf(track)} · ${index + 1} ${KIND_NAMES[device.kind]} · ${label}`,
         });
+    const own = { ...host, name: track === "master" ? name : nameOf(track) };
+    for (const [index, rack] of racks.entries())
+      for (const { macro, label } of macroViews(own, index + 1, rack))
+        found.push({ target: { type: "macro", track, macro: macro.id }, label });
+  }
   for (const scene of project.scenes)
     found.push({ target: { type: "scene_launch", scene: scene.id }, label: `シーン ${scene.name}` });
   return new Map(found.map((one) => [targetText(pointing(one.target)), one]));
@@ -149,4 +159,10 @@ export const paramTarget = (host: Id<HostId>, device: Id<DeviceId>, param: Param
   track: pointAt(host.id),
   device: { id: device.id },
   param,
+});
+/** マクロのつまみの、先としての名前。 */
+export const macroTarget = (host: Id<HostId>, macro: Id<MacroId>): ScreenTarget => ({
+  type: "macro",
+  track: pointAt(host.id),
+  macro: { id: macro.id },
 });

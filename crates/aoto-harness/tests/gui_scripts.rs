@@ -1446,6 +1446,16 @@ fn mapped_commands() -> String {
             track: muted,
             muted: true,
         },
+        Command::RackGroup {
+            track: Host::Track(track),
+            first: 2.into(),
+            last: 4.into(),
+        },
+        Command::MacroAdd {
+            track: Host::Track(track),
+            rack: 1.into(),
+            name: None,
+        },
     ] {
         session.dispatch(&command).expect("command");
     }
@@ -1464,6 +1474,13 @@ fn mapped_commands() -> String {
             to: bus.into(),
         },
         MapTarget::MasterVolume,
+        MapTarget::Macro {
+            track: Host::Track(track),
+            r#macro: MacroRef::Within {
+                rack: 1.into(),
+                r#macro: 1.into(),
+            },
+        },
         MapTarget::SceneLaunch { scene },
         MapTarget::TrackStop { track },
         MapTarget::PlayStop,

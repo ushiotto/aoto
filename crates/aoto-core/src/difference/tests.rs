@@ -70,6 +70,8 @@ pub(crate) fn stage() -> Session {
         json!({"type": "device_insert", "track": "master", "position": 2, "kind": "compressor"}),
         json!({"type": "device_set_key", "track": "master", "device": 2, "source": 1}),
         json!({"type": "rack_group", "track": "master", "first": 1, "last": 1}),
+        json!({"type": "macro_add", "track": 1, "rack": 1, "name": "A"}),
+        json!({"type": "macro_add", "track": "master", "rack": 1, "name": null}),
         json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"hz": 1.0}}),
         json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"beats": 1.0}}),
     ];
@@ -111,6 +113,8 @@ pub(crate) fn stage() -> Session {
         json!({"type": "scene_launch", "scene": 3}),
         json!({"type": "track_mute", "track": 2}),
         json!({"type": "device_param", "track": "master", "device": 1, "param": "gain_db"}),
+        json!({"type": "macro", "track": 1, "macro": {"rack": 1, "macro": 1}}),
+        json!({"type": "macro", "track": "master", "macro": {"rack": 1, "macro": 1}}),
     ];
     commands.extend((1..).zip(targets).map(
         |(number, target)| json!({"type": "mapping_add", "source": cc(number), "target": target}),
@@ -449,7 +453,7 @@ fn arm(change: &Value) -> String {
 }
 
 /// 順番を間違えると通らない組み合わせが、1 つの段の中で起きたか。
-fn together(step: &[Value]) -> [(&'static str, bool); 9] {
+fn together(step: &[Value]) -> [(&'static str, bool); 10] {
     let arms: BTreeSet<String> = step.iter().map(arm).collect();
     let has = |name: &str| arms.iter().any(|own| own.starts_with(name));
     let of = |name: &'static str| step.iter().filter(move |own| own["type"] == name);
@@ -490,6 +494,11 @@ fn together(step: &[Value]) -> [(&'static str, bool); 9] {
         (
             "a mapping goes with a device or a track",
             has("mapping_removed") && (has("device_removed") || has("track_removed")),
+        ),
+        (
+            "a mapping goes with its macro",
+            of("mapping_removed").any(|own| own["value"]["target"]["type"] == "macro")
+                && has("racks="),
         ),
         (
             "a clip is put somewhere else",
@@ -563,7 +572,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
     let mut runner = TestRunner::new_with_rng(
         Config {
             failure_persistence: None,
-            ..Config::with_cases(900)
+            ..Config::with_cases(1500)
         },
         TestRng::deterministic_rng(RngAlgorithm::ChaCha),
     );
