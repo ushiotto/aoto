@@ -3082,23 +3082,25 @@ mod tests {
         assert!(placed == launched, "場面の書き出しと違います");
         assert!(scene.get("cut_off_db").is_none() && song.get("cut_off_db").is_none());
 
-        // 曲の時間の線は、まだ鳴らない: 書き出しの答えが、そう言う。音は変わらず、曲を鳴らさない書き出しには関わらない。
+        // 曲の時間の線は、曲の書き出しにだけ効く: 起動したクリップの書き出しは、1 ビットも変わらない。
         let line = ["1", "song", "track_mix/volume_db", "0:-60", "8:0"];
         run(&cli(&[&["envelope-set"][..], &line].concat())).expect("a line");
-        let (lined, silent) = render(&["--song"]).expect("song");
-        assert_eq!(lined["silent_song_lines"], 1);
-        assert!(silent == placed);
-        // ステムを付けても、同じ数を、書き出し 1 つにつき 1 度。
+        let (lined, faded) = render(&["--song"]).expect("song");
+        assert_eq!(lined["frames"], song["frames"]);
+        let level = |own: &serde_json::Value| own["rms_db"].as_f64().expect("a level");
+        assert!(level(&lined) < level(&song) - 6.0, "{lined} {song}");
+        assert!(faded != placed);
+        // ステムにも、同じ線が入る。
         let folder = format!("{wav}-stems");
         let stems = run(&cli(&["render", &folder, "--song", "--stems"])).expect("stems");
         let stems: serde_json::Value = serde_json::from_str(&stems).expect("json");
-        assert_eq!(stems["silent_song_lines"], 1);
-        assert!(stems["stems"]["files"].is_array(), "{stems}");
+        let own = &stems["stems"]["files"][0];
+        assert!(level(own) < level(&song) - 6.0, "{own} {song}");
+        let mix = std::fs::read(format!("{folder}/00 Master.wav")).expect("the mix");
+        assert!(mix == faded);
         std::fs::remove_dir_all(&folder).expect("clean up");
-        let (scene, _) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
-        assert!([&scene, &song]
-            .iter()
-            .all(|own| own.get("silent_song_lines").is_none()));
+        let (_, still) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
+        assert!(still == launched);
         run(&cli(&[
             "envelope-clear",
             "1",

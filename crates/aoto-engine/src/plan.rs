@@ -61,7 +61,7 @@ use aoto_core::{
 use aoto_pcm::{Sample, Samples};
 
 use crate::chain::{effects_of, Chain, DevicePlan, LayoutPlan, Layouts, Racks, Tanks, MAX_ALIVE};
-use crate::envelope::{ClipLanes, Score, TrackLanes};
+use crate::envelope::{Lanes, Score, TrackLanes};
 use crate::lfo::{SongClock, TrackMods};
 use crate::names::{name, named, Names, NoteNames};
 use crate::notes::NoteChain;
@@ -1257,48 +1257,81 @@ impl Kept {
     }
 }
 
-/// 前の計画と、いま作っている計画の、クリップの線の控え。
+/// 前の計画と、いま作っている計画の、線の控え。
 #[derive(Debug, Default)]
 struct KeptLanes {
     before: BTreeMap<ClipId, KeptLane>,
     now: BTreeMap<ClipId, KeptLane>,
+    /// 曲の時間の線。
+    song_before: BTreeMap<TrackId, KeptLane>,
+    song_now: BTreeMap<TrackId, KeptLane>,
 }
 
-/// クリップ 1 つの線と、それを作ったもの。点の並びは `Arc` で握っているので、同じ `Arc` なら同じ点 ([`Kept::content`] と同じ)。
+/// クリップ 1 つか、トラック 1 つの曲の線と、それを作ったもの。点の並びは `Arc` で握っているので、同じ `Arc` なら同じ点 ([`Kept::content`] と同じ)。
 #[derive(Debug)]
 struct KeptLane {
     envelopes: Vec<Envelope>,
+    /// クリップの長さ。曲の線では、0 のまま。
     length_bits: u64,
     bpm: Bpm,
-    lanes: Arc<ClipLanes>,
+    lanes: Arc<Lanes>,
+}
+
+impl KeptLane {
+    /// `lines` の線を作る。`before` が同じものから作ってあれば、それを使い回す。
+    fn of(
+        before: Option<Self>,
+        lines: &[Envelope],
+        (length_bits, bpm): (u64, Bpm),
+        rate: SampleRate,
+        build: impl FnOnce(f64) -> Lanes,
+    ) -> Self {
+        let same = |kept: &Self| {
+            let mut pairs = kept.envelopes.iter().zip(lines);
+            kept.envelopes.len() == lines.len()
+                && pairs.all(|(a, b)| a.target == b.target && Arc::ptr_eq(&a.points, &b.points))
+                && (kept.length_bits, kept.bpm) == (length_bits, bpm)
+        };
+        before.filter(same).unwrap_or_else(|| Self {
+            envelopes: lines.to_vec(),
+            length_bits,
+            bpm,
+            lanes: Arc::new(build(
+                bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz()),
+            )),
+        })
+    }
 }
 
 impl KeptLanes {
-    fn of(&mut self, clip: &Clip, bpm: Bpm, rate: SampleRate) -> Arc<ClipLanes> {
-        let same = |kept: &KeptLane| {
-            let mut pairs = kept.envelopes.iter().zip(&clip.envelopes);
-            kept.envelopes.len() == clip.envelopes.len()
-                && pairs.all(|(a, b)| a.target == b.target && Arc::ptr_eq(&a.points, &b.points))
-                && (kept.length_bits, kept.bpm) == (clip.length_beats.to_bits(), bpm)
-        };
-        let kept = self.before.remove(&clip.id).filter(same);
-        let kept = kept.unwrap_or_else(|| {
-            let ticks = bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz());
-            KeptLane {
-                envelopes: clip.envelopes.clone(),
-                length_bits: clip.length_beats.to_bits(),
-                bpm,
-                lanes: Arc::new(ClipLanes::new(clip, ticks, rate)),
-            }
+    fn of(&mut self, clip: &Clip, bpm: Bpm, rate: SampleRate) -> Arc<Lanes> {
+        let (before, length) = (self.before.remove(&clip.id), clip.length_beats.to_bits());
+        let kept = KeptLane::of(before, &clip.envelopes, (length, bpm), rate, |ticks| {
+            Lanes::new(clip, ticks, rate)
         });
         let lanes = Arc::clone(&kept.lanes);
         self.now.insert(clip.id, kept);
         lanes
     }
 
+    /// `track` の、曲の時間の線。なければ `None`。
+    fn along_the_song(&mut self, track: &Track, bpm: Bpm, rate: SampleRate) -> Option<Arc<Lanes>> {
+        if track.lines.is_empty() {
+            return None;
+        }
+        let before = self.song_before.remove(&track.id);
+        let kept = KeptLane::of(before, &track.lines, (0, bpm), rate, |ticks| {
+            Lanes::along_the_song(&track.lines, ticks, rate)
+        });
+        let lanes = Arc::clone(&kept.lanes);
+        self.song_now.insert(track.id, kept);
+        Some(lanes)
+    }
+
     /// 計画を作り終えた。
     fn turn(&mut self) {
         self.before = std::mem::take(&mut self.now);
+        self.song_before = std::mem::take(&mut self.song_now);
     }
 }
 
@@ -1556,9 +1589,12 @@ impl Planner {
                         let index = (frame_ticks, pitches);
                         self.index((clip, labels), sample_of(clip), index, &mut kept)
                     }),
-                    lanes: TrackLanes::of(track, &names, runtime.hands(), |clip| {
-                        self.lanes.of(clip, bpm, self.rate)
-                    }),
+                    lanes: {
+                        let song = self.lanes.along_the_song(track, bpm, self.rate);
+                        TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
+                            self.lanes.of(clip, bpm, self.rate)
+                        })
+                    },
                     mods: TrackMods::of(track, self.rate),
                 },
             )
