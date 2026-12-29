@@ -65,6 +65,18 @@ test("the chosen clip stays chosen through the song and back, and the focus is n
   expect(slot().className).toContain("selected");
 });
 
+test("choosing all in a song without placements leaves the chosen clip", async () => {
+  serve(view({ project: { ...SONG, tracks: [PLAIN] } }));
+  const user = await renderApp();
+  await user.click(slot());
+  await user.click(screen.getByRole("button", { name: "Song" }));
+  act(() => {
+    page().focus();
+  });
+  await user.keyboard("{Meta>}a{/Meta}");
+  expect(rowOf("Bass")?.className).toContain("selected");
+});
+
 test("tracks that hold placements have a row; one away from the song says so and how to return", async () => {
   await openSong(
     playing({

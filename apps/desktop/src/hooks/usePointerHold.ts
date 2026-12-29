@@ -160,3 +160,27 @@ export function usePointerHold(
     handlers,
   };
 }
+
+/** 同じ要素で、2 つのうちのどちらかがポインターをつかむとき: どの知らせも、両方に渡す (つかんでいないほうは、何もしない)。 */
+export const bothOf = (a: HoldHandlers, b: HoldHandlers): HoldHandlers => ({
+  onPointerMove: (e) => {
+    a.onPointerMove(e);
+    b.onPointerMove(e);
+  },
+  onPointerUp: (e) => {
+    a.onPointerUp(e);
+    b.onPointerUp(e);
+  },
+  onPointerCancel: (e) => {
+    a.onPointerCancel(e);
+    b.onPointerCancel(e);
+  },
+  onLostPointerCapture: (e) => {
+    a.onLostPointerCapture(e);
+    b.onLostPointerCapture(e);
+  },
+  onPointerLeave: (e) => {
+    a.onPointerLeave(e);
+    b.onPointerLeave(e);
+  },
+});

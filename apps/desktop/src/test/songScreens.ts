@@ -29,14 +29,15 @@ export function ruler(): HTMLElement {
 const LOOPED = (start: number, end: number) =>
   project({ tracks: [track()], transport: transport({ loop: { enabled: true, start, end } }) });
 
-/** 曲の画面へ戻って、⌘D。 */
-const copyByKey = () => {
+/** 曲の画面へ戻って、`key`。 */
+const onSong = (key: object) => () => {
   const song = screen.getByRole("main", { name: "曲" });
   act(() => {
     song.focus();
   });
-  fireEvent.keyDown(song, { key: "d", metaKey: true });
+  fireEvent.keyDown(song, key);
 };
+const copyByKey = onSong({ key: "d", metaKey: true });
 
 export const SONG_CASES: Unfinished[] = [
   {
@@ -77,7 +78,7 @@ export const SONG_CASES: Unfinished[] = [
   },
   {
     what: "a key on a placement that waits for its second press",
-    owner: "hooks/useSongEdit.ts",
+    owner: "hooks/useTwice.ts",
     begin: async () => {
       await press("Song");
       await settled();
@@ -88,6 +89,20 @@ export const SONG_CASES: Unfinished[] = [
       return copyByKey;
     },
     trace: ".song-landing",
+    from: songProject([placement(1, 0, 8), placement(2, 8, 16)]),
+    gone: songProject([placement(2, 8, 16)]),
+  },
+  {
+    what: "several placements chosen",
+    owner: "hooks/useSongChoice.ts",
+    begin: async () => {
+      await press("Song");
+      await settled();
+      onSong({ key: "a", metaKey: true })();
+      // いくつも選んでいなければ、この端は動かない (曲の頭)。
+      return onSong({ key: "ArrowLeft", altKey: true });
+    },
+    trace: ".song-count",
     from: songProject([placement(1, 0, 8), placement(2, 8, 16)]),
     gone: songProject([placement(2, 8, 16)]),
   },

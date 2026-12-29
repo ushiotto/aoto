@@ -31,6 +31,13 @@ export const SONG_SHOTS: Shot[] = [
     song: { move: "Sub", by: 0.3125, rows: 1 },
   },
   {
+    name: "song-several",
+    shows: "曲の配置をすべて選び、1 つを引いて、まとめて動かしているところ: 行き先はどの行にも枠、右下に数",
+    script: "song",
+    opens: "Song",
+    song: { keys: ["Meta+a"], move: "Sub", by: 0.125, rows: 0 },
+  },
+  {
     name: "song-wait",
     shows: "選んだ曲の配置を、キーで複製しようとして、もう 1 度押すのを待っているところ: 切られるところは斜線",
     script: "song",

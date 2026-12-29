@@ -32,5 +32,5 @@ export async function carryPlacement(page: Page, { move, by, rows }: Extract<Son
   if (!own || !lane) throw new Error("曲の配置がありません");
   const from = [own.x + own.width / 2, own.y + own.height / 2] as const;
   await grabAndMove(page, from, { x: lane.width * by, y: lane.height * rows });
-  await expect(page.locator(".song-landing")).toHaveCount(1);
+  await expect(page.locator(".song-landing")).not.toHaveCount(0);
 }

@@ -126,7 +126,8 @@ pub struct PlacementSummary {
     pub clip: PlacedClipSummary,
 }
 
-/// 配置のクリップの要約。曲の画面に描くものだけ: 起動の設定は配置では使わず、線は、クリップを開けば中身ごと届く。
+/// 配置のクリップの要約。曲の画面に描くものと、動かすと失うものを言うのに要るものだけ: 起動の設定は配置では使わず、線の点は、クリップを
+/// 開けば中身ごと届く。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PlacedClipSummary {
@@ -137,6 +138,10 @@ pub struct PlacedClipSummary {
     pub length_beats: f64,
     #[serde(flatten)]
     pub content: ContentSummary,
+    /// 線の先。別のトラックへ移すと、そこに無いものは消える。線がなければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Automated>>", optional))]
+    pub lines: Vec<Automated>,
 }
 
 /// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
@@ -313,7 +318,7 @@ impl PlacedClipSummary {
             length_beats,
             launch: _,
             content,
-            envelopes: _,
+            envelopes,
         } = clip;
         Self {
             id: *id,
@@ -321,6 +326,7 @@ impl PlacedClipSummary {
             name: name.clone(),
             length_beats: *length_beats,
             content: ContentSummary::of(content),
+            lines: envelopes.iter().map(|line| line.target).collect(),
         }
     }
 }

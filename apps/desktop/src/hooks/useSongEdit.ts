@@ -1,5 +1,4 @@
-import { useRef, type RefObject } from "react";
-import type { Action } from "../logic/action";
+import type { RefObject } from "react";
 import {
   aimed,
   aimOf,
@@ -12,21 +11,19 @@ import {
   type Asked,
   type KeyEdit,
 } from "../logic/songKeyEdit";
-import type { Moving } from "../logic/songMove";
-import type { View } from "../types";
-import { useBound } from "./useBound";
-import { useSongCopies } from "./useSongCopies";
-import type { SongHand } from "./useSongHand";
-import type { Choosing, SongPick } from "./useSongPick";
-
-/** これだけ押しても、待っているものは消えない: 組のキーを、もう 1 度押す途中。 */
-const MODIFIERS = new Set(["Meta", "Shift", "Alt", "Control", "CapsLock"]);
+import { ONE_ONLY } from "../logic/songGroupEdit";
+import type { SongWork } from "./useSongChoice";
+import type { SongPick } from "./useSongPick";
+import { useSongSeveral } from "./useSongSeveral";
+import { useTwice } from "./useTwice";
 
 export interface SongEdit {
   /** もう 1 度押すのを待っている行き先。 */
-  waiting: Moving | null;
+  waiting: ReturnType<typeof shownAsked> | null;
   /** 選んだ配置を直す。何かを失うなら、1 回めは見せるだけ。 */
   edit: (edit: KeyEdit) => () => void;
+  /** 選んでいるものを消す。 */
+  remove: () => void;
   /** 拍で分ける。 */
   split: (beat: number) => void;
   /** キーが押された。待っているものは、同じキーがもう 1 度来なければ、ここで消える。 */
@@ -37,57 +34,59 @@ export interface SongEdit {
   drop: () => void;
 }
 
-/** 選んだ配置を、キーで直す。 */
+/** 選んだ配置を、キーで直す。いくつも選んでいれば、まとめて。 */
 export function useSongEdit(
-  view: View,
-  choice: Choosing,
-  { own, show }: Pick<SongPick, "own" | "show">,
-  { seen, width }: SongHand,
+  work: SongWork,
+  pick: Pick<SongPick, "own" | "show" | "remove">,
   box: RefObject<HTMLElement | null>,
-  run: (action: Action) => void,
 ): SongEdit {
+  const { view, choice, hand, run } = work;
   const { project, document } = view;
+  const { seen, width } = hand;
+  const { own, show } = pick;
   const scale = { seen, width, signature: project.transport.time_signature };
   const clip = own?.clip.id ?? null;
-  const [asked, setAsked] = useBound<Asked>((one) => liveAsked(one, document, project.tracks, clip));
-  /** いま押したキーの前に、見せていたもの。押しっぱなしの繰り返しなら null: 2 度めに数えない。 */
-  const before = useRef<Asked | null>(null);
-  const { last, copied } = useSongCopies(choice, show);
+  const { asked, ask, before, pressed } = useTwice<Asked>((one) => liveAsked(one, document, project.tracks, clip));
+  const several = useSongSeveral(work, pick, box);
 
-  const edit = (name: KeyEdit) => () => {
+  const editOne = (name: KeyEdit) => {
     if (clip === null) return;
-    const chain = name === "duplicate" ? last() : null;
-    if (chain !== null) {
-      const { at, length } = chain;
-      run({ alone: harmlessly(at, name, scale), ...copied(at.track, at.start + length, length) });
+    const [last = null] = name === "duplicate" ? (choice.last() ?? []) : [];
+    if (last !== null) {
+      const long = last.end - last.start;
+      const next = { ...last, start: last.end, end: last.end + long };
+      run({ alone: harmlessly(last, name, scale), ...choice.copied([next], show) });
       return;
     }
     const aim = aimOf(project, { clip }, name, scale);
     if (aim === null) return;
     const { track, start, end } = aim.landing;
     show(aim.landing);
-    if (!aim.harmless && !isSecond(before.current, aim)) {
-      setAsked(askAgain(view, aim, box.current));
+    if (!aim.harmless && !isSecond(before(), aim)) {
+      ask(askAgain(view, aim, box.current));
       return;
     }
     const alone = aim.harmless ? harmlessly({ clip }, name, scale) : aimed(aim);
-    run({ alone, ...(name === "duplicate" && copied(track.id, start, end - start)) });
+    run({ alone, ...(name === "duplicate" && choice.copied([{ track: track.id, start, end }], show)) });
   };
 
   return {
-    waiting: asked && shownAsked(project, asked),
-    edit,
+    waiting: several.waiting ?? (asked && shownAsked(project, asked)),
+    edit: (name) => () => {
+      (choice.many ? several.edit : editOne)(name);
+    },
+    remove: choice.many ? several.remove : pick.remove,
     split: (beat) => {
-      if (clip !== null) run(splitAt(clip, beat));
+      if (clip !== null) run(choice.many ? ONE_ONLY : splitAt(clip, beat));
     },
     pressed: (key, held) => {
-      if (MODIFIERS.has(key)) return;
-      before.current = held ? null : asked;
-      if (!held) setAsked(null);
+      pressed(key, held);
+      several.pressed(key, held);
     },
-    dropped: () => before.current !== null,
+    dropped: () => before() !== null || several.isAsking(),
     drop: () => {
-      setAsked(null);
+      ask(null);
+      several.drop();
     },
   };
 }
