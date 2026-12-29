@@ -93,3 +93,16 @@ test("the line of a track that is gone gives way to the first track, and a drag 
   await settled();
   expect(commands()).toEqual([]);
 });
+
+test("presses of an arrow are one step of undo, and a drag is another", async () => {
+  const user = await openLine(lined([LINE]));
+  await pull([400, y(-6)], [400, y(-6)]);
+  await user.keyboard("{ArrowRight}{ArrowRight}");
+  await settled();
+  await pull([200, y(0)], [300, y(0)]);
+  const gestures = sentAll().map(({ gesture }) => gesture);
+  expect(gestures).toHaveLength(3);
+  expect(gestures[0]).toBeDefined();
+  expect(gestures[1]).toBe(gestures[0]);
+  expect(gestures[2]).toBeUndefined();
+});
