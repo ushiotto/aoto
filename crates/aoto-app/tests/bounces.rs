@@ -366,6 +366,11 @@ fn worst(one: &[f32], other: &[f32]) -> (f32, usize) {
     (gap, at / 2)
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "テストの短い長さなので、あふれず、負にもならない"
+)]
 fn frames(beats: f64) -> usize {
     (beats * 60.0 / 137.0 * f64::from(SR)) as usize
 }
@@ -389,7 +394,8 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
         assert_eq!(view.project.tracks[own - 1].id, report.track);
         let after = heard(&app, own, None, length);
         // 余韻は、書き出しと同じところで「鳴り終わった」とする。そのあとに残るのは、聞こえない大きさのものだけ。
-        let written = (report.frames as usize - (SR / 100) as usize).min(length) * 2;
+        let written =
+            (usize::try_from(report.frames).expect("frames") - SR as usize / 100).min(length) * 2;
         let rest = before.chain[written..]
             .iter()
             .chain(&after.chain[written..]);

@@ -1587,11 +1587,15 @@ fn driven_cases() -> String {
                 overrides,
                 ..Playhead::of(project, session.runtime(), None)
             };
-            let driven: Vec<Value> =
-                driven_values(project, playhead.sounding(), &playhead.overrides)
-                    .iter()
-                    .map(|own| json!({ "track": own.track, "target": own.target }))
-                    .collect();
+            let driven: Vec<Value> = driven_values(
+                project,
+                playhead.sounding(),
+                |track| playhead.is_on_the_song(track),
+                &playhead.overrides,
+            )
+            .iter()
+            .map(|own| json!({ "track": own.track, "target": own.target }))
+            .collect();
             format!("  {},\n", json!({ "playhead": playhead, "driven": driven }))
         })
         .collect();
@@ -1612,7 +1616,7 @@ fn driven_cases() -> String {
 }
 
 /// ラックのあるチェーンごとに、デバイス (1 番めから) を動かせる位置。行き先のチェーンを書かないもの (`accepted`) と、いまいるのとは
-/// 違うチェーン (か、ラックの外) を名指しするもの (`across`)。画面のドラッグとキーが送ってよいものと、
+/// 違うチェーン (か、ラックの外) を名指しするもの (`across`)。ラックをまるごと動かせる位置 (`moves`) も。画面のドラッグとキーが送ってよいものと、
 /// `src/logic/rackPlaces.test.ts` が突き合わせる。
 fn rack_places() -> String {
     let track = Host::Track(1.into());
@@ -1684,9 +1688,24 @@ fn rack_places() -> String {
                     (0..=count + 1).filter(takes).collect()
                 })
                 .collect();
+            let moves: Vec<Vec<usize>> = (1..=own.racks.len())
+                .map(|rack| {
+                    let to = |position: &usize| {
+                        let mut moved = session.clone();
+                        let command = Command::RackMove {
+                            track,
+                            rack: rack.into(),
+                            position: *position,
+                        };
+                        moved.dispatch(&command).is_ok()
+                            && moved.project().tracks[0].devices != own.devices
+                    };
+                    (0..=count + 1).filter(to).collect()
+                })
+                .collect();
             format!(
                 "  {},\n",
-                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted, "across": across })
+                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted, "across": across, "moves": moves })
             )
         })
         .collect();
@@ -1695,7 +1714,8 @@ fn rack_places() -> String {
          export const RACK_PLACES: readonly {{\n  devices: Device[];\n  racks: Rack[];\n  \
          /** デバイスごとの、動かせる位置 (1 始まり。いまの位置は除く)。 */\n  accepted: readonly (readonly number[])[];\n  \
          /** デバイスごとの、いまとは違う行き先 (ラックの外なら null) と、そこで動かせる位置。1 つもない行き先は、載せない。 */\n  \
-         across: readonly (readonly {{ chain: RackChainId | null; places: readonly number[] }}[])[];\n}}[] = [\n{}];\n",
+         across: readonly (readonly {{ chain: RackChainId | null; places: readonly number[] }}[])[];\n  \
+         /** ラックごとの、まるごと動かせる位置 (いちばん前のデバイスの番号。いまの位置は除く)。 */\n  moves: readonly (readonly number[])[];\n}}[] = [\n{}];\n",
         rows.concat()
     )
 }

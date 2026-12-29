@@ -17,12 +17,10 @@ import {
   openChainPresets,
   openFilterPresets,
   openLibrary,
-  OTHER_PART,
   panel,
   preset,
   rowOf,
   search,
-  WHOLE_CHAIN,
 } from "./presetScene";
 
 vi.mock(import("../api"));
@@ -50,16 +48,19 @@ test("the chain offers what fits first, says whose it is, and why the rest does 
 test("whether a preset fits is what the app said, for the role and for the device that is replaced", async () => {
   await openLibrary();
   await openChainPresets("Room");
-  expect(why("Bass")).toContain(ONLY_TRACK);
+  expect(why("Bass")).toBe("Bass はここでは使えません: 音源のあるプリセット");
+  expect(panel().getByText("ここでは使えない: 音源のあるプリセット")).toBeDefined();
+  // アプリの英語のわけは、CLI のもの。
+  expect(panel().queryByText(new RegExp(ONLY_TRACK, "u"))).toBeNull();
   expect(why("Warm")).toBe("Warm を当てる");
   await click("プリセットの欄を閉じる");
   await openFilterPresets();
-  expect(why("Bass")).toContain(WHOLE_CHAIN);
+  expect(why("Bass")).toContain("チェーン全体のプリセット");
   expect(why("Warm")).toBe("Warm を当てる");
   await click("プリセットの欄を閉じる");
   await click("Bass 1 Source");
   await click("Bass 1 Source のプリセット");
-  expect(why("Warm")).toContain(OTHER_PART);
+  expect(why("Warm")).toContain("エフェクトのプリセット");
 });
 
 test("part of the name finds a preset, in any case", async () => {

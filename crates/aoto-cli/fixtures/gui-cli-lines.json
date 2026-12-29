@@ -3464,6 +3464,32 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "rack_move",
+        "track": 1,
+        "rack": 2,
+        "position": 3
+      }
+    },
+    "line": "aoto --live rack-move 1 2 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_move",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "position": 1
+      }
+    },
+    "line": "aoto --live rack-move master id:30 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "rack_chain_add",
         "track": 1,
         "rack": 1,
@@ -6939,6 +6965,36 @@
       "expected_revision": 12
     },
     "line": "aoto --live rack-remove master id:30 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_move",
+        "track": 1,
+        "rack": 2,
+        "position": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-move 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_move",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "position": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-move master id:30 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

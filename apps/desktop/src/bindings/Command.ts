@@ -142,7 +142,7 @@ rests: boolean, } | { "type": "arrange_return", track: Ref<TrackId> | null,
 /**
  * 境界を待たない。待っている起動も取り消す
  */
-now: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<DeviceId>, last: Ref<DeviceId>, } | { "type": "rack_ungroup", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_chain_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
+now: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<DeviceId>, last: Ref<DeviceId>, } | { "type": "rack_ungroup", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, } | { "type": "rack_move", track: Host<Ref<TrackId>>, rack: Ref<RackId>, position: number, } | { "type": "rack_chain_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
 /**
  * チェーンの名前。省くと、なし
  */

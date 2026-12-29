@@ -397,13 +397,11 @@ impl Runtime {
         sounding.find(|own| own.track == track).copied()
     }
 
-    /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、エンベロープは何も動かしていない。
+    /// 手が `hands` を動かした ([`crate::overrides`])。曲が止まっていれば、動かしているのは、曲の線だけ。
     pub(crate) fn take_over(&mut self, project: &Project, hands: &[Hand]) {
-        if self.transport.playing() {
-            let song = |track| self.songs.get(&track).copied().unwrap_or(Some(0));
-            let sounding = &self.sounding;
-            overrides::take_over(&mut self.overrides, sounding, song, project, hands);
-        }
+        let song = |track| self.songs.get(&track).copied().unwrap_or(Some(0));
+        let (sounding, rolling) = (&self.sounding, self.transport.playing());
+        overrides::take_over(&mut self.overrides, sounding, song, project, hands, rolling);
     }
 
     /// `clip` が 1 度消えて戻ったときの世代 (戻っていないか、エンジンがもう知っていれば 0)。当てた世代がこれより小さい
@@ -529,6 +527,13 @@ impl Runtime {
                     .iter()
                     .map(|id| (*id, LaunchAction::Return, quantize));
                 self.request(&row.collect::<Vec<_>>(), pressed)?;
+                if track.is_none() {
+                    // 曲から離れないトラックには、頼むことがない: 手だけを放す。
+                    let stays = |own: &&Track| !own.role.has_clips();
+                    let stay = project.tracks.iter().filter(stays);
+                    let stay: Vec<TrackId> = stay.map(|own| own.id).collect();
+                    self.give_back(|own| stay.contains(&own.track));
+                }
             }
             RuntimeCommand::SceneLaunch { scene } => {
                 let index = project.scene_index(scene)?;

@@ -4,6 +4,12 @@ import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyPress";
 export const RACKS = [
   pointer("rack_group", "エフェクトをラック (並列のチェーン) にする", ["rack_group"], TAB_THEN_ENTER),
   pointer("rack_ungroup", "ラックをほどく", ["rack_ungroup"], TAB_THEN_ENTER),
+  pointer(
+    "rack_move",
+    "ラックを、中のデバイスごと並べ替える (つまみをドラッグ)",
+    ["rack_move"],
+    "ラックの見出しへ Tab で移り、⌘↑ / ⌘↓",
+  ),
   pointer("rack_remove", "ラックを、中のデバイスごと消す", ["rack_remove"], TAB_THEN_ENTER),
   pointer("rack_chain_add", "ラックにチェーンを足す (ミュートして足す)", ["rack_chain_add"], TAB_THEN_ENTER),
   pointer("rack_chain_remove", "ラックのチェーンを消す", ["rack_chain_remove"], TAB_THEN_ENTER),
