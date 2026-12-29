@@ -32,6 +32,7 @@ const pressOf = (chord: Chord) =>
 const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   global: { selector: "main.session", gesture: "押す" },
   grid: { selector: "main.session", gesture: "セッションにフォーカスを置いて押す" },
+  scene: { selector: ".scene-row:nth-child(2) .scene-number", gesture: "シーンの番号にフォーカスを置いて押す" },
   song: { selector: "main.song", gesture: "曲の画面にフォーカスを置いて押す" },
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
   chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
@@ -74,6 +75,7 @@ export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {
               await page.locator(selector).first().focus();
               for (const key of first?.keys ?? []) await page.keyboard.press(key);
               await page.keyboard.press(pressOf(chord));
+              for (const key of first?.reply ?? []) await page.keyboard.press(key);
             }
           },
         },

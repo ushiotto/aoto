@@ -1,4 +1,4 @@
-// シーンの行の 2 つのボタン: 鳴らすほうと、曲の終わりに置くほう。どんなに長い名前でも、どちらも押せて、取り違えない。
+// シーンの行の、鳴らすボタンと、曲の終わりに置くボタン。どんなに長い名前でも、どちらも押せて、取り違えない。
 import { expect, test, type Page } from "@playwright/test";
 import { open, takeReceived } from "./app";
 import { SCRIPTS } from "./scripts";
@@ -7,7 +7,7 @@ import { SCRIPTS } from "./scripts";
 const rows = (page: Page) =>
   page.locator(".scene-row").evaluateAll((all) =>
     all.map((row) => {
-      const [launch, put] = [...row.children].map((one) => one.getBoundingClientRect());
+      const [launch, put] = [".scene", ".scene-put"].map((one) => row.querySelector(one)?.getBoundingClientRect());
       if (launch === undefined || put === undefined) throw new Error("ボタンが 2 つありません");
       return {
         widths: [launch.width, put.width],
@@ -29,6 +29,21 @@ test("with the longest names both buttons of a scene stay whole and apart", asyn
     expect(widths[1]).toBeGreaterThanOrEqual(24);
     expect(widths[0]).toBeGreaterThan(2 * (widths[1] ?? 0));
   }
+});
+
+test("the field for a new name keeps the height of the row and stays inside it", async ({ page }) => {
+  await open(page, SCRIPTS.long_names, { lenient: true });
+  await takeReceived(page);
+  const row = page.locator(".scene-row").first();
+  const before = await row.boundingBox();
+  await row.locator(".scene-number").dblclick();
+  const field = await page.getByRole("textbox", { name: /の新しい名前$/u }).boundingBox();
+  expect(await row.boundingBox()).toEqual(before);
+  if (before === null || field === null) throw new Error("行か欄が、画面に出ていません");
+  expect(field.width).toBeGreaterThan(100);
+  expect(field.x + field.width).toBeLessThanOrEqual(before.x + before.width + 0.5);
+  expect(field.height).toBeLessThanOrEqual(before.height + 0.5);
+  expect(JSON.stringify(await takeReceived(page))).not.toContain("scene");
 });
 
 test("putting a scene into the song sends one request, launches nothing and moves nothing", async ({ page }) => {

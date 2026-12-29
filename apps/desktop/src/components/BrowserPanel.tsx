@@ -26,7 +26,7 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
   return (
     <section ref={root} className="chain" aria-label="音を探す" {...target}>
       <div className="chain-head">
-        <strong className="fit">Sounds</strong>
+        <strong className="browser-title">Sounds</strong>
         <OpButton operation="cancel" aria-label="音を探す欄を閉じる" title="閉じる" onClick={close}>
           ×
         </OpButton>

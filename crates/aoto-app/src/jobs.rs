@@ -448,7 +448,7 @@ pub enum Stopped {
     )]
     SamplerChanged,
     #[error(
-        "the track was edited meanwhile, and replacing it would have thrown that edit away, so nothing was changed"
+        "the track was edited meanwhile, and replacing it would have thrown that edit away, so nothing was changed: bounce it again"
     )]
     SourceEdited,
     #[error("the scene it was for was removed, so nothing was added")]

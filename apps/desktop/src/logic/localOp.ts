@@ -1,4 +1,23 @@
-// 部品が引き受ける、画面だけの操作の名前。
+// 部品が名乗るもの: キーの効く場所と、引き受ける、画面だけの操作。
+
+/** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
+export type Area =
+  | "global"
+  | "grid"
+  | "scene"
+  | "song"
+  | "roll"
+  | "clip"
+  | "lane"
+  | "line"
+  | "warp"
+  | "lfo"
+  | "browser"
+  | "chain"
+  | "dialog";
+
+/** 開いているクリップの欄の中か。 */
+export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";
 
 export const LOCAL_OPS = [
   "cancel",
@@ -25,6 +44,7 @@ export const LOCAL_OPS = [
   "pick_up",
   "pick_down",
   "remove",
+  "insert",
   "duplicate",
   "split",
   "move_back",
@@ -39,6 +59,6 @@ export const LOCAL_OPS = [
 
 /**
  * 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める、並んだものの隣か、1 ページ先・前を選ぶ (`extend` は、
- * そこまでを選ぶ)、すべて選ぶ、選んでいるものを鳴らす・止める、波形を拡大・縮小する・全体に戻す、再生位置を前・次の線へ移す、ボタンのすることを、境界を待たずにする、線の欄を開け閉めする、選ぶ配置を隣へ移す、選んでいるものを消す・複製する・分ける・動かす・端を引く。
+ * そこまでを選ぶ)、すべて選ぶ、選んでいるものを鳴らす・止める、波形を拡大・縮小する・全体に戻す、再生位置を前・次の線へ移す、ボタンのすることを、境界を待たずにする、線の欄を開け閉めする、選ぶ配置を隣へ移す、選んでいるものを消す・複製する・すぐ下に挿す・分ける・動かす・端を引く。
  */
 export type LocalOp = (typeof LOCAL_OPS)[number];

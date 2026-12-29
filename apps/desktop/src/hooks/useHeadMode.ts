@@ -2,10 +2,10 @@ import { useState, type RefObject } from "react";
 import { askingNow, type HeadMode } from "../logic/trackEdit";
 import { useLanding } from "./useLanding";
 
-/** 見出しの中の、書き換え・確認を始めるボタン。 */
-type Origin = ".track-name" | ".track-remove";
+/** 見出し (シーンなら、行) の中の、書き換え・確認を始めるボタン。 */
+type Origin = ".track-name" | ".track-remove" | ".scene-number";
 
-/** トラックの見出しの状態。`members` は、消すと一緒に消える中身 (src/logic/routing.ts の `keyOf`)。 */
+/** トラックの見出しと、シーンの行の状態。`members` は、消すと一緒に消える中身 (src/logic/routing.ts の `keyOf`、src/logic/sceneEdit.ts の `rowOf`)。 */
 export function useHeadMode(members: string): {
   /** ふだんの見出しに付ける。 */
   root: RefObject<HTMLDivElement | null>;

@@ -17,7 +17,7 @@ import {
   pressAll,
 } from "./app";
 import { listControls } from "./controls";
-import { DESIGN_MESSAGE, designProblems, hiddenParts, ROOM_MESSAGE } from "./designGuard";
+import { DESIGN_MESSAGE, designProblems, hiddenParts, namesIn, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -170,8 +170,8 @@ for (const shot of SHOTS) {
       await grippable(page, shot.carries.from).hover();
       await page.mouse.down();
       await page.getByRole("button", { name: shot.carries.to, exact: true }).hover({ force: true });
-      await expect(page.locator(".clip.lifted, .sound-row.carrying")).toHaveCount(1);
-      await expect(page.locator(".clip:is(.landing, .refused)")).toHaveCount(1);
+      await expect(page.locator(".clip.lifted, .sound-row.carrying, .scene-row.dragging")).toHaveCount(1);
+      await expect(page.locator(".clip:is(.landing, .refused), .scene-row.drop-before")).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
     else if (shot.song) await actOnSong(page, shot.song);
@@ -180,7 +180,7 @@ for (const shot of SHOTS) {
     const image = `${shot.name}.png`;
     await takePicture(page, testInfo.project.name, image);
 
-    expect.soft(await designProblems(page), DESIGN_MESSAGE).toEqual([]);
+    expect.soft(await designProblems(page, namesIn(script)), DESIGN_MESSAGE).toEqual([]);
     expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
     expect.soft(await hiddenParts(page, shot.seen ?? {}), ROOM_MESSAGE).toEqual([]);
     expect
