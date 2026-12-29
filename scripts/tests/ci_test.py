@@ -500,6 +500,56 @@ class Shards(unittest.TestCase):
             )
 
 
+class Disk(unittest.TestCase):
+    """空きの検査。df と du は、用意した大きさ (GB) を返す偽物に置き換える。"""
+
+    def check(self, free, used=0, **environment):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "target")
+            target.mkdir()
+            answers = {
+                "df": f"Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk 1 1 {free * 1000000} 1% /",
+                "du": f"{used * 1000000}\t{target}",
+            }
+            for name, answer in answers.items():
+                fake = Path(directory, name)
+                fake.write_text(f"#!/bin/sh\ncat <<'EOF'\n{answer}\nEOF\n")
+                fake.chmod(0o755)
+            path = f"{directory}:{os.environ['PATH']}"
+            known = {key: value for key, value in os.environ.items() if key != "GITHUB_ACTIONS"}
+            done = subprocess.run(
+                [ROOT / "scripts/check-disk.sh"], capture_output=True, text=True,
+                env={**known, "PATH": path, "CARGO_TARGET_DIR": str(target), **environment},
+            )
+            self.assertEqual(done.stdout, "")
+            self.assertTrue(target.is_dir())
+            return done.returncode, done.stderr
+
+    def test_too_little_room_stops_and_says_what_to_remove(self):
+        for free in [0, 14]:
+            code, said = self.check(free, used=97)
+            self.assertEqual(code, 1)
+            for part in [f" {free} GB", "97 GB", "cargo clean"]:
+                self.assertIn(part, said)
+
+    def test_a_large_target_is_only_mentioned(self):
+        for free in [15, 59]:
+            code, said = self.check(free, used=40)
+            self.assertEqual(code, 0)
+            self.assertIn("cargo clean", said)
+
+    def test_enough_room_says_nothing(self):
+        self.assertEqual(self.check(15, used=39), (0, ""))
+        self.assertEqual(self.check(60, used=500), (0, ""))
+
+    def test_a_runner_of_github_is_not_checked(self):
+        self.assertEqual(self.check(0, GITHUB_ACTIONS="true"), (0, ""))
+
+    def test_every_check_starts_with_it(self):
+        lines = (ROOT / "scripts/check.sh").read_text().splitlines()
+        self.assertLess(lines.index("./scripts/check-disk.sh"), lines.index('if [ "${1-}" = fast ]; then'))
+
+
 class Arm64(unittest.TestCase):
     """main の Apple シリコンの検査が本当に落ちたら、マージが止まる。実行機が取れないだけなら、上限までは止まらない。"""
 
