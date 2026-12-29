@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     Automated, BandSwitch, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
-    EnvelopeTargetRef, Generation, LaunchQuantize, ParamId, ParamValue, PointShape, Project,
-    ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
+    EnvelopeTargetRef, Generation, LaunchQuantize, LineHome, LineHomeRef, ParamId, ParamValue,
+    PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
-use super::{ClipLanes, TrackLanes};
+use super::{Lanes, TrackLanes};
 use crate::chain::{LayoutPlan, Layouts};
 use crate::names::Names;
 use crate::plan::RenderPlan;
@@ -49,10 +49,19 @@ fn points(text: &str) -> Vec<EnvelopePoint> {
     words.map(|own| own.parse().expect("point")).collect()
 }
 
+/// シーン `scene` のクリップ。0 は、曲の時間。
+fn home(scene: usize) -> LineHomeRef {
+    if scene == 0 {
+        LineHome::Song
+    } else {
+        scene.into()
+    }
+}
+
 fn set(scene: usize, to: &str, at: &str) -> Command {
     Command::EnvelopeSet {
         track: 1.into(),
-        scene: scene.into(),
+        scene: home(scene),
         target: target(to),
         points: points(at),
     }
@@ -112,6 +121,21 @@ fn stage() -> Session {
     }
     run(&mut s, &steps);
     s
+}
+
+/// クリップ 2・1・3 を、線ごと曲に並べる: 1200 フレームめから 2、続けて 4800 から 1、7200 から 8400 まで何もなく、そこから 3
+/// (120 BPM のとき)。
+fn arrange(session: &mut Session) {
+    let add = |scene: usize, start: f64, length: f64| Command::ArrangeAdd {
+        track: 1.into(),
+        scene: scene.into(),
+        start: at(start),
+        length: Some(length),
+    };
+    run(
+        session,
+        &[add(2, 0.05, 0.15), add(1, 0.2, 0.1), add(3, 0.35, 0.5)],
+    );
 }
 
 /// 動かす先と、値の範囲と、書ける形と、クリップの音がそこに着くまでの遅れ (鍵を待っていないとき)。
@@ -205,10 +229,10 @@ impl Aim {
     }
 }
 
-/// クリップの中の位置 (tick) と、続けて鳴っているかを見るためのもの。
+/// クリップか曲の中の位置 (tick) と、続けて鳴っているかを見るためのもの。曲は、周のない 1 つの長いクリップ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Place {
-    clip: aoto_core::ClipId,
+    home: LineHome<aoto_core::ClipId>,
     /// 起動の世代。
     launch: u64,
     origin: i64,
@@ -234,15 +258,28 @@ struct Model {
     fresh: bool,
 }
 
-fn envelope(project: &Project, clip: aoto_core::ClipId, target: Automated) -> Option<&Envelope> {
-    let mut clips = project.tracks[0].clips.iter().flatten();
-    let clip = clips.find(|own| own.id == clip)?;
-    clip.envelopes.iter().find(|own| own.target == target)
+fn envelope(
+    project: &Project,
+    home: LineHome<aoto_core::ClipId>,
+    target: Automated,
+) -> Option<&Envelope> {
+    let track = &project.tracks[0];
+    let lines = match home {
+        LineHome::Song => &track.lines,
+        LineHome::Clip(clip) => &track.every_clip().find(|own| own.id == clip)?.envelopes,
+    };
+    lines.iter().find(|own| own.target == target)
 }
 
+/// 曲の長さ (tick): どの点よりも先。
+const ENDLESS: u64 = 1 << 40;
+
 /// いまのクリップの長さ (tick)。
-fn looped(project: &Project, clip: aoto_core::ClipId) -> Option<f64> {
-    let mut clips = project.tracks[0].clips.iter().flatten();
+fn looped(project: &Project, home: LineHome<aoto_core::ClipId>) -> Option<f64> {
+    let LineHome::Clip(clip) = home else {
+        return Some(ENDLESS as f64);
+    };
+    let mut clips = project.tracks[0].every_clip();
     let clip = clips.find(|own| own.id == clip)?;
     Some((clip.length_beats * TICKS_PER_BEAT as f64).round())
 }
@@ -357,32 +394,32 @@ impl Model {
         true
     }
 
-    /// 1 フレーム。`history` は、いままでの時計 (最後が、いまのフレーム)。
+    /// 1 フレーム。`history` は、いままでの時計 (最後が、いまのフレーム): 鳴っているクリップと、鳴らしている曲。
     fn step(
         &mut self,
         (project, earlier, launches): (&Project, &Project, &[u64]),
-        history: &[Option<Place>],
+        history: &[[Option<Place>; 2]],
         (frame, late): (f64, usize),
         stored: f64,
     ) {
         let moved = self.shift(late);
         let at = history.len() - 1 - self.late.0.min(history.len() - 1);
-        let place = history[at];
         let own = |project: &Project, place: Place| {
-            let clock = (frame, looped(project, place.clip)?);
-            let envelope = envelope(project, place.clip, self.target)?;
+            let clock = (frame, looped(project, place.home)?);
+            let envelope = envelope(project, place.home, self.target)?;
             seen(envelope, self.aim, clock, place)
         };
-        // 手が上書きしている起動のあいだは、線がないのと同じ。
-        let place = place.filter(|place| !launches.contains(&place.launch));
-        let read = place.and_then(|place| Some((place, own(project, place)?)));
+        // 手、クリップの線、曲の線、つまみの順。手が上書きしている起動のあいだは、線がないのと同じ。
+        let places = history[at].iter().flatten();
+        let mut places = places.filter(|place| !launches.contains(&place.launch));
+        let read = places.find_map(|place| Some((*place, own(project, *place)?)));
         let fresh = std::mem::take(&mut self.fresh);
         let Some((place, value)) = read else {
             self.rest(stored);
             return;
         };
         let jumps = self.before.is_none_or(|(old, before)| {
-            let runs_on = old.clip == place.clip
+            let runs_on = old.home == place.home
                 // 長さが変わっても、どちらの長さでもまだ 1 周めなら、同じところを鳴らしている。
                 && (old.length == place.length || place.elapsed < old.length.min(place.length))
                 && place.elapsed >= old.elapsed
@@ -390,8 +427,8 @@ impl Model {
             // 計画が替わって、前のフレームの値が違うものになった。
             let edited = own(project, old).is_none_or(|now| (now - before).abs() > 1e-6);
             let edited = edited && !std::ptr::eq(project, earlier);
-            let envelope = envelope(project, place.clip, self.target).expect("envelope");
-            let clock = (frame, looped(project, place.clip).expect("clip"));
+            let envelope = envelope(project, place.home, self.target).expect("envelope");
+            let clock = (frame, looped(project, place.home).expect("clip"));
             let range = (old.end as f64, place.end as f64);
             let length = place.length as f64;
             !runs_on || edited || breaks(envelope, self.aim, clock, length, range)
@@ -463,6 +500,10 @@ enum Deed {
     Launch(usize),
     Seek(f64),
     Stop,
+    /// トラックを曲に戻す。
+    Return,
+    /// 曲を止める (進める)。
+    Halt(bool),
     Tempo(f64),
     Loop(Option<(f64, f64)>),
     Envelope(usize, usize, Vec<(u32, f64, bool)>),
@@ -494,11 +535,13 @@ fn deed() -> impl Strategy<Value = Deed> {
         4 => (1usize..4).prop_map(Deed::Launch),
         2 => (0u32..64).prop_map(|at| Deed::Seek(f64::from(at) / 16.0)),
         1 => Just(Deed::Stop),
+        4 => Just(Deed::Return),
+        2 => any::<bool>().prop_map(Deed::Halt),
         2 => prop_oneof![Just(70.0), Just(133.7), Just(300.0)].prop_map(Deed::Tempo),
         2 => prop::option::of((0u32..8, 4u32..9))
             .prop_map(|own| Deed::Loop(own.map(|(a, n)| (f64::from(a) / 8.0, f64::from(a + n) / 8.0)))),
-        3 => (1usize..4, 0..TARGETS.len(), lane()).prop_map(|(a, b, c)| Deed::Envelope(a, b, c)),
-        1 => (1usize..4, 0..TARGETS.len()).prop_map(|(a, b)| Deed::Clear(a, b)),
+        4 => (0usize..4, 0..TARGETS.len(), lane()).prop_map(|(a, b, c)| Deed::Envelope(a, b, c)),
+        2 => (0usize..4, 0..TARGETS.len()).prop_map(|(a, b)| Deed::Clear(a, b)),
         4 => (0..TARGETS.len(), 0.0..1.0f64).prop_map(|(a, b)| Deed::Knob(a, b)),
         2 => any::<bool>().prop_map(Deed::Key),
         1 => (1usize..4).prop_map(Deed::Follow),
@@ -529,6 +572,12 @@ fn commands(deed: &Deed) -> Vec<Command> {
             position: at(*beat),
         }],
         Deed::Stop => vec![Command::TrackStop { track: 1.into() }],
+        Deed::Return => vec![Command::ArrangeReturn {
+            track: Some(1.into()),
+            now: true,
+        }],
+        Deed::Halt(true) => vec![Command::TransportStop],
+        Deed::Halt(false) => vec![Command::TransportStart],
         Deed::Tempo(bpm) => vec![Command::TempoSet { bpm: *bpm }],
         Deed::Loop(None) => vec![Command::LoopSetEnabled { enabled: false }],
         Deed::Loop(Some((start, end))) => vec![
@@ -553,7 +602,7 @@ fn commands(deed: &Deed) -> Vec<Command> {
         }
         Deed::Clear(scene, to) => vec![Command::EnvelopeClear {
             track: 1.into(),
-            scene: (*scene).into(),
+            scene: home(*scene),
             target: target(TARGETS[*to].to),
         }],
         Deed::Key(on) => vec![Command::DeviceSetKey {
@@ -620,6 +669,33 @@ fn racked(session: &Session, layout: &LayoutPlan) -> RenderPlan {
     RenderPlan::laid_out(project, runtime, &layouts, SR)
 }
 
+/// いまのフレームで鳴らしている曲の位置。曲が止まっていれば、止まっているところ。
+fn beat(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
+    let lane = engine.slots.lanes.get(engine.slots.route[first(plan)])?;
+    let crate::launch::Source::Song { launch } = lane.source else {
+        return None;
+    };
+    let (elapsed, end) = if let Some(timeline) = engine.transport.timeline() {
+        let next = timeline.beats_at(aoto_core::SampleFrame::new(frame + 1));
+        let own = timeline.beats_at(aoto_core::SampleFrame::new(frame));
+        (own.ticks(), next.ticks() - 1)
+    } else {
+        let held = engine
+            .transport
+            .position_at(aoto_core::SampleFrame::new(frame));
+        let held = held.map_or(0, |own| own.beats().ticks());
+        (held, held)
+    };
+    Some(Place {
+        home: LineHome::Song,
+        launch,
+        origin: 0,
+        length: ENDLESS,
+        elapsed,
+        end,
+    })
+}
+
 /// いまのフレームで鳴っているクリップの位置。
 fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     let timeline = engine.transport.timeline()?;
@@ -627,10 +703,10 @@ fn place(engine: &Engine, plan: &RenderPlan, frame: u64) -> Option<Place> {
     let next = timeline.beats_at(aoto_core::SampleFrame::new(frame + 1));
     let lane = engine.slots.lanes.get(engine.slots.route[first(plan)])?;
     let (clip, origin) = lane.sounding(&plan.tracks()[first(plan)])?;
-    let launch = lane.source.active()?.launch;
+    let launch = lane.source.launch();
     let since = |at: u64| u64::try_from(at.cast_signed() - origin.ticks()).unwrap_or(0);
     Some(Place {
-        clip: clip.id(),
+        home: LineHome::Clip(clip.id()),
         launch,
         origin: origin.ticks(),
         length: clip.loop_length().ticks(),
@@ -646,8 +722,8 @@ type Hands = Vec<(usize, u64)>;
 fn by_hand(hands: &mut Hands, deed: &Deed, project: &Project, playing: Option<Place>) {
     let of = |to: usize| project.envelope_target(1.into(), target(TARGETS[to].to));
     if let (Deed::Knob(to, _), Some(own)) = (deed, playing) {
-        let lane = envelope(project, own.clip, of(*to).expect("target"));
-        let length = looped(project, own.clip);
+        let lane = envelope(project, own.home, of(*to).expect("target"));
+        let length = looped(project, own.home);
         if lane
             .zip(length)
             .is_some_and(|(lane, length)| tick(&lane.points[0]) < length)
@@ -660,16 +736,76 @@ fn by_hand(hands: &mut Hands, deed: &Deed, project: &Project, playing: Option<Pl
     }
     // 動かす線が 1 つもなくなった先に、上書きはない。
     hands.retain(|(to, _)| {
-        let mut clips = project.tracks[0].clips.iter().flatten();
-        clips.any(|clip| envelope(project, clip.id, of(*to).expect("target")).is_some())
+        let mut clips = project.tracks[0].every_clip();
+        clips.any(|clip| {
+            let home = LineHome::Clip(clip.id);
+            envelope(project, home, of(*to).expect("target")).is_some()
+        })
     });
 }
 
-/// 線の書き方: シーン、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
+/// `deed` の先の番号 (0 から 2) を、`focus` のものに読み替える: 少ない先に、線も手も重ねる。
+fn focused(deed: Deed, focus: [usize; 3]) -> Deed {
+    let of = |to: usize| focus[to % 3];
+    match deed {
+        Deed::Envelope(scene, to, lane) => Deed::Envelope(scene, of(to), lane),
+        Deed::Clear(scene, to) => Deed::Clear(scene, of(to)),
+        Deed::Knob(to, value) => Deed::Knob(of(to), value),
+        Deed::Resume(to) => Deed::Resume(to.map(of)),
+        other => other,
+    }
+}
+
+/// 鳴らし始めるもの: 1 つめのクリップか、曲。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Start {
+    Clip,
+    Song,
+}
+
+impl Start {
+    fn command(self) -> Command {
+        let track = 1.into();
+        match self {
+            Self::Clip => Command::ClipLaunch {
+                track,
+                scene: 1.into(),
+            },
+            Self::Song => Command::TransportStart,
+        }
+    }
+
+    /// 曲を鳴らすエンジンと、起動したものだけを鳴らすエンジン。
+    fn engine(self) -> Engine {
+        Engine::playing(
+            SR,
+            match self {
+                Self::Clip => crate::Play::Launched,
+                Self::Song => crate::Play::Song,
+            },
+        )
+    }
+}
+
+/// `session` が、エンジンに渡す上書き。
+fn given(session: &Session) -> Hands {
+    let of = |to: &Aim| session.project().envelope_target(1.into(), target(to.to));
+    let own = |target| TARGETS.iter().position(|to| of(to).ok() == Some(target));
+    let hands = session.runtime().hands();
+    hands
+        .filter_map(|hand| Some((own(hand.target)?, hand.launch)))
+        .collect()
+}
+
+/// 線の書き方: シーン (0 は曲)、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
 type Drawn = (usize, usize, Vec<(u32, f64, bool)>);
 
-/// `lanes` を書いたクリップを鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
-fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCaseError> {
+/// `lanes` を書いたクリップか曲を鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
+fn compare(
+    start: Start,
+    lanes: &[Drawn],
+    mut deeds: Vec<(usize, Deed)>,
+) -> Result<usize, TestCaseError> {
     let mut session = stage();
     for (scene, to, lane) in lanes {
         run(
@@ -677,13 +813,8 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
             &commands(&Deed::Envelope(*scene, *to, lane.clone())),
         );
     }
-    run(
-        &mut session,
-        &[Command::ClipLaunch {
-            track: 1.into(),
-            scene: 1.into(),
-        }],
-    );
+    arrange(&mut session);
+    run(&mut session, &[start.command()]);
     let project = session.project();
     let make = |project: &Project, late: usize| -> Vec<Model> {
         TARGETS
@@ -700,7 +831,9 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
     let mut now = plan(&session);
     deeds.sort_by_key(|(at, _)| *at);
     let mut deeds = deeds.iter().peekable();
-    let mut engine = Engine::new(SR);
+    let mut engine = start.engine();
+    // 比べた値のうち、曲の線が動かしていたもの。
+    let mut sung = 0;
     let mut history = Vec::new();
     let mut known = project.clone();
     // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
@@ -716,7 +849,12 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
                 // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
                 drop(session.dispatch(&command));
             }
-            by_hand(&mut hands, deed, session.project(), playing);
+            if start == Start::Clip {
+                by_hand(&mut hands, deed, session.project(), playing);
+            } else {
+                // 曲で何が手のものになるかは、コアの決まりで、コアのテストが見る。ここで見るのは、それを受け取ったエンジン。
+                hands = given(&session);
+            }
             fresh = Some(session.project().clone());
         }
         if fresh.is_some() {
@@ -739,12 +877,16 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
         }
         if engine.chains[first(&now)].is_live() && !lost {
             // 線の 1 つもないトラックは、時計を残さない: 初めての線は、足したときに鳴り始める拍から効く。
-            let mut clips = project.tracks[0].clips.iter().flatten();
-            if clips.all(|clip| clip.envelopes.is_empty()) {
-                history.fill(None);
-                history.push(None);
-            } else {
-                history.push(place(&engine, &now, frame));
+            // クリップの線と、曲の線は、別々に。
+            let track = &project.tracks[0];
+            let clips = track.every_clip().any(|clip| !clip.envelopes.is_empty());
+            history.push([place(&engine, &now, frame), beat(&engine, &now, frame)]);
+            for (at, kept) in [clips, !track.lines.is_empty()].into_iter().enumerate() {
+                if !kept {
+                    for own in &mut history {
+                        own[at] = None;
+                    }
+                }
             }
             let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
             for (to, model) in models.iter_mut().enumerate() {
@@ -753,6 +895,8 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
                 let stored = stored(project, model.target);
                 let late = model.aim.late + keyed;
                 model.step((project, &known, &own), &history, (ticks, late), stored);
+                let place = model.before.map(|(place, _)| place.home);
+                sung += usize::from(place == Some(LineHome::Song));
                 let heard = heard(&engine, &now, model.target);
                 let there = model.aim.value(model.current);
                 let slack = (model.aim.max - model.aim.min) * 2e-5;
@@ -770,7 +914,7 @@ fn compare(lanes: &[Drawn], mut deeds: Vec<(usize, Deed)>) -> Result<(), TestCas
             known = fresh;
         }
     }
-    Ok(())
+    Ok(sung)
 }
 
 proptest! {
@@ -779,15 +923,102 @@ proptest! {
     /// 起動・停止・頭出し・テンポ・ループ・線とつまみの編集のどれをどの順にしても、どのフレームの、どの値も、単純な実装と同じ。
     #[test]
     fn every_value_is_what_a_frame_at_a_time_reference_says(
-        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 1..9),
+        lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 1..12),
         deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
     ) {
-        compare(&lanes, deeds)?;
+        compare(Start::Clip, &lanes, deeds)?;
+    }
+
+    /// 曲を鳴らしながら、曲の線・配置の線・手を、少ない先に重ねても同じ。
+    #[test]
+    fn every_value_on_the_song_is_what_a_frame_at_a_time_reference_says(
+        focus in prop::array::uniform3(0..TARGETS.len()),
+        lanes in prop::collection::vec((prop_oneof![3 => Just(0usize), 2 => 1usize..4], 0usize..3, lane()), 1..8),
+        deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
+    ) {
+        let lanes = lanes.into_iter().map(|(scene, to, lane)| (scene, focus[to], lane));
+        let deeds = deeds.into_iter().map(|(at, deed)| (at, focused(deed, focus)));
+        compare(Start::Song, &lanes.collect::<Vec<_>>(), deeds.collect())?;
     }
 }
 
 /// 名前と、[`compare`] に渡すもの。
-type Corner = (&'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+type Corner = (Start, &'static str, Vec<Drawn>, Vec<(usize, Deed)>);
+
+/// 曲の線の、めったに来ないところ。曲の並びは [`arrange`]。1 拍は 24,000 フレーム。
+fn on_the_song() -> Vec<Corner> {
+    let named = |to: &str| TARGETS.iter().position(|own| own.to == to).expect("target");
+    // どれも、音が遅れて届く先。
+    let (pan, gain) = (named("track_mix/pan"), named("device_param/6/gain_db"));
+    let rising = vec![(0, 0.1, false), (20_000, 0.9, false)];
+    let falling = vec![(0, 0.9, false), (20_000, 0.2, false)];
+    let steps = vec![(0, 0.2, true), (4_000, 0.8, true), (9_000, 0.4, true)];
+    let song = |name, lanes, deeds| (Start::Song, name, lanes, deeds);
+    vec![
+        song(
+            "a line of the song under the lines of the placements",
+            vec![
+                (0, pan, rising.clone()),
+                (2, pan, falling.clone()),
+                (0, gain, steps.clone()),
+                (2, gain, rising.clone()),
+            ],
+            vec![],
+        ),
+        song(
+            "a seek back and forth, and a loop of the song",
+            vec![(0, pan, rising.clone()), (0, gain, steps.clone())],
+            vec![
+                (1_000, Deed::Seek(0.4)),
+                (2_000, Deed::Seek(0.0)),
+                (3_000, Deed::Loop(Some((0.1, 0.225)))),
+            ],
+        ),
+        song(
+            "a song that stops, is put elsewhere and goes on",
+            vec![(0, pan, rising.clone()), (0, gain, rising.clone())],
+            vec![
+                (6_000, Deed::Halt(true)),
+                (6_400, Deed::Seek(0.05)),
+                (6_800, Deed::Halt(false)),
+            ],
+        ),
+        song(
+            "a track that leaves the song and comes back",
+            vec![
+                (0, pan, rising.clone()),
+                (0, gain, falling),
+                (1, gain, rising.clone()),
+            ],
+            vec![
+                (2_000, Deed::Launch(1)),
+                (5_000, Deed::Return),
+                (6_000, Deed::Stop),
+                (6_500, Deed::Return),
+            ],
+        ),
+        song(
+            // 配置の線があるあいだに触れば、手のもの。曲の線も、そのあいだは動かさない。
+            "a hand over the line of a placement and the line of the song",
+            vec![(0, pan, rising.clone()), (2, pan, steps.clone())],
+            vec![(4_000, Deed::Knob(pan, 0.95)), (8_000, Deed::Resume(None))],
+        ),
+        song(
+            "lines that are cleared, drawn again and undone while they sound",
+            vec![(0, pan, rising), (0, gain, steps.clone())],
+            vec![
+                (1_000, Deed::Clear(0, pan)),
+                (2_000, Deed::Envelope(0, pan, steps)),
+                (3_000, Deed::Clear(0, gain)),
+                (4_000, Deed::Undo),
+                (5_000, Deed::Clear(0, pan)),
+            ],
+        ),
+    ]
+}
+
+/// 起動したクリップの隅の場面 1 つ: 名前、線、することと、そのブロック。
+type OnClips = (&'static str, Vec<Drawn>, Vec<(usize, Deed)>);
 
 /// 無作為の並びでは、めったに来ないところ。
 #[test]
@@ -798,7 +1029,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let (pan, send) = (named("track_mix/pan"), named("send_level/3"));
     let rising = vec![(0, 0.0, false), (40_000, 1.0, false)];
     let there_and_back = vec![(0, 0.0, false), (5_000, 1.0, false), (10_000, 0.0, false)];
-    let cases: Vec<Corner> = vec![
+    let on_clips: Vec<OnClips> = vec![
         (
             // 0.22 拍は 4738.97 フレーム: 最後の点 (4738.4) は、折り返すフレームの中にある。
             "a line that falls back within the frame that wraps",
@@ -932,8 +1163,14 @@ fn the_corners_that_random_deeds_rarely_reach() {
             ],
         ),
     ];
-    for (name, lanes, deeds) in cases {
-        compare(&lanes, deeds).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let on_clips = on_clips.into_iter();
+    let on_clips = on_clips.map(|(name, lanes, deeds)| (Start::Clip, name, lanes, deeds));
+    for (start, name, lanes, deeds) in on_clips.chain(on_the_song()) {
+        let sung = compare(start, &lanes, deeds);
+        let sung = sung.unwrap_or_else(|error| panic!("{name}: {error}"));
+        // 曲の線が 1 つも動かさないまま、合ったことにしない。
+        let enough = if start == Start::Song { 1_000 } else { 0 };
+        assert!(sung >= enough, "{name}: {sung}");
     }
 }
 
@@ -1210,10 +1447,10 @@ fn points_on_one_tick_are_the_later_one() {
     );
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
-    let lanes = TrackLanes::of(track, &Names::default(), std::iter::empty(), |clip| {
-        ClipLanes::new(clip, 403.2, rate).into()
+    let lanes = TrackLanes::of(track, &Names::default(), std::iter::empty(), None, |clip| {
+        Lanes::new(clip, 403.2, rate).into()
     });
-    let lane = &lanes.clips[0].1.lanes[0];
+    let lane = &lanes.clips[0].1 .0[0];
     assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
     assert_eq!(lane.segments[0].value.number(), Some(1.0));
 }
@@ -1234,8 +1471,15 @@ fn a_hand_belongs_to_its_own_track() {
     let by_hand = [hand(0, 7), hand(1, 8)];
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
         let rate = aoto_core::SampleRate::new(SR).expect("rate");
-        let lanes = |clip: &aoto_core::Clip| ClipLanes::new(clip, 403.2, rate).into();
-        TrackLanes::of(&tracks[track], &Names::default(), by_hand.iter(), lanes).hands_on(target)
+        let lanes = |clip: &aoto_core::Clip| Lanes::new(clip, 403.2, rate).into();
+        TrackLanes::of(
+            &tracks[track],
+            &Names::default(),
+            by_hand.iter(),
+            None,
+            lanes,
+        )
+        .hands_on(target)
     };
     assert_eq!(of(0, &by_hand), [Some(7), None]);
     assert_eq!(of(1, &by_hand), [Some(8), None]);
