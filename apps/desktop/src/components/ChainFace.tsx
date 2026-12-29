@@ -27,9 +27,16 @@ interface Props {
   browse: (device: DeviceId | null) => void;
   /** ラックのチェーンに足す、プリセットの欄を開く。 */
   intoRack: ComponentProps<typeof ChainList>["intoRack"];
+  /** ラックまるごとの、プリセットの欄を開く。 */
+  ofRack: ComponentProps<typeof ChainList>["ofRack"];
+  /** チェーンの末尾に足す、プリセットの欄を開く。 */
+  atEnd: () => void;
   /** 並びと、足す欄のあいだに置くもの。 */
   children?: ReactNode;
 }
+
+/** 足す一覧のうち、デバイスの種類ではないもの。 */
+const PRESETS = "presets";
 
 /**
  * トラックかマスターのデバイスチェーン。上から順に、ノートが音源まで、音がその先を通る。つまみを見せるのは 1 つずつ (16 個あっても、見出しは
@@ -48,6 +55,8 @@ export function ChainFace({
   lane,
   browse,
   intoRack,
+  ofRack,
+  atEnd,
   children,
 }: Props) {
   const { devices } = host;
@@ -77,6 +86,7 @@ export function ChainFace({
           browse(device.id);
         }}
         intoRack={intoRack}
+        ofRack={ofRack}
       />
       {children}
       <div className="chain-foot">
@@ -85,6 +95,10 @@ export function ChainFace({
           aria-label="デバイスを足す"
           value=""
           onChange={(e) => {
+            if (e.target.value === PRESETS) {
+              atEnd();
+              return;
+            }
             const kind = groups.flatMap(({ kinds }) => kinds).find((candidate) => candidate === e.target.value);
             if (kind === undefined) return;
             setBefore(devices.map((device) => device.id));
@@ -101,6 +115,7 @@ export function ChainFace({
               ))}
             </optgroup>
           ))}
+          <option value={PRESETS}>プリセット…</option>
         </select>
         <OpButton
           operation="presets_open"

@@ -21,6 +21,8 @@ interface Props extends Pick<ComponentProps<typeof DeviceCard>, Shared> {
   presets: (device: Device) => void;
   /** ラックのチェーンに足す、プリセットの欄を開く。 */
   intoRack: ComponentProps<typeof RackCard>["onPresets"];
+  /** ラックまるごとの、プリセットの欄を開く。 */
+  ofRack: ComponentProps<typeof RackCard>["onRackPresets"];
 }
 
 /** チェーンに並ぶデバイスとラック。並べ替えのドラッグと、消す前の確認は、この一覧に 1 つずつ。 */
@@ -37,6 +39,7 @@ export function ChainList({
   lane,
   presets,
   intoRack,
+  ofRack,
 }: Props) {
   const { devices } = host;
   const { removal, guest, welcome, following, dragging } = useChainList(host, run);
@@ -80,6 +83,7 @@ export function ChainList({
             guest={guest}
             lane={lane}
             onPresets={intoRack}
+            onRackPresets={ofRack}
             onAdded={(id) => {
               open(id);
               welcome(id);

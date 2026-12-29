@@ -6,6 +6,7 @@ import { answering, holdNextAnswer, renderApp, requests, serve } from "./appHarn
 import { tick } from "./closeHarness";
 import { chordDevice, eqDevice, saturatorDevice } from "./deviceFixtures";
 import { project, track, view } from "./fixtures";
+import { withDeviceLast, withRackReplaced } from "./rackPresetRole";
 import { applyRack, isRackCommand, placedIn } from "./rackRole";
 
 /** 音源、歪み、クラッシャー、フィルター、音量、EQ (1006)、サチュレーター (1007)。 */
@@ -94,8 +95,13 @@ function apply(current: Project, command: Command): Project {
 }
 
 let loads = 3000;
+const fresh = (): number => {
+  loads += 1;
+  return loads;
+};
+
 /**
- * プリセットを当てたあとの中身。ラックのチェーンが先なら、そのいちばんうしろに 1 つ増える。違えば、入れ替えたものだけ (チェーンなら、音源の
+ * プリセットを当てたあとの中身。ラックのチェーンが先なら、そのいちばんうしろに 1 つ増える。`none` なら、末尾に。違えば、入れ替えたものだけ (チェーンなら、音源の
  * ほかすべて) が、新しい ID になる。
  */
 export function loadedInto(current: Project, load: Extract<Request, { op: "preset_load" }>): Project {
@@ -107,6 +113,8 @@ export function loadedInto(current: Project, load: Extract<Request, { op: "prese
       loads += 1;
       return { ...device, id: loads };
     });
+  if (load.replaces_rack !== undefined) return withRackReplaced(current, idOf(on), idOf(load.replaces_rack), fresh);
+  if (into === "none") return withDeviceLast(current, idOf(on), fresh);
   if (lane === null) return withDevices(current, idOf(on), swapped, (racks) => [...racks]);
   loads += 1;
   const added = saturatorDevice({ id: loads });
