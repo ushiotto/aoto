@@ -99,7 +99,7 @@ pub enum FileError {
     /// 保存先が、aoto が片付けるフォルダ (アセットのフォルダ、復旧用のフォルダ) の中。何も書いていない。
     #[error(
         "{}: is inside a folder that aoto keeps audio files or unsaved work in and clears by itself. \
-         Nothing was written. Save somewhere else",
+         Nothing was written. Choose another place",
         path.display()
     )]
     Managed { path: PathBuf },

@@ -612,3 +612,41 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
     assert_eq!(why, [Some(StemSilence::Muted), solo, solo, None]);
     assert!(silent.files.iter().all(|own| own.peak_db.is_none()));
 }
+
+/// 復旧用のフォルダには、書き出さない (aoto が自分で片付けるところ)。ステムのフォルダも。中のフォルダでも、始める前に断る。
+#[test]
+fn nothing_is_exported_into_the_recovery_folder() {
+    let mut rig = Rig::new("recovery");
+    let recovery = rig.dir.join("recovery");
+    let inside = recovery.join("inside");
+    std::fs::create_dir_all(&inside).expect("dir");
+    let (sender, works) = channel();
+    let session = rig.app.document().session().clone();
+    let app = App::with_sound_and_recovery(session, rig.engine.clone(), Ok(&recovery));
+    rig.app = app.with_exporter(Thread(sender));
+    let order = |out: PathBuf, stems| ExportOrder {
+        out,
+        what: scene(1),
+        tail: ExportTail::NONE,
+        click: false,
+        seed: None,
+        sample_rate: 8_000,
+        format: ExportFormat::F32,
+        stems,
+        normalize: None,
+        dither: false,
+    };
+    for (folder, stems) in [(&recovery, false), (&inside, false), (&inside, true)] {
+        let order = order(folder.join(if stems { "new" } else { "out.wav" }), stems);
+        let refused = rig.app.execute(&Request::Export { order });
+        let refused = refused.map(drop).expect_err("the recovery folder");
+        let is_managed = matches!(refused, Error::File(aoto_file::FileError::Managed { .. }));
+        assert!(is_managed, "{refused:?}");
+    }
+    assert!(works.try_recv().is_err());
+    assert_eq!(std::fs::read_dir(&inside).expect("list").count(), 0);
+    let order = order(rig.dir.join("new"), true);
+    rig.app
+        .execute(&Request::Export { order })
+        .expect("beside it");
+}

@@ -554,6 +554,7 @@ impl App {
             dither: order.dither,
         };
         rendering.size(project)?;
+        aoto_file::save::check_destination(&order.out, self.recovery_area.as_deref())?;
         let states = self.library.states(project, self.document.samples());
         let is_ready = |own: &SampleState| own.state == SampleStatus::Ready;
         let sounds = if !states.is_empty() && states.iter().all(is_ready) {
