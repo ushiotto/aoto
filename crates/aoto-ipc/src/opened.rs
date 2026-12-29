@@ -150,11 +150,8 @@ impl Changes {
 
 /// どのトラックの、どの曲の時間の線も。
 fn lines(project: &Project) -> impl Iterator<Item = (LineAt, &Envelope)> {
-    let tracks = project.tracks.iter();
-    tracks.flat_map(|own| {
-        let lines = own.lines.iter();
-        lines.map(|line| ((own.id, line.target), line))
-    })
+    let lines = project.song_lines();
+    lines.map(|(host, line)| ((host, line.target), line))
 }
 
 /// 画面には同じ並びか。`changed` は、中身の変わったクリップ。

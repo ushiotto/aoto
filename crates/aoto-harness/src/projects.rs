@@ -2121,6 +2121,76 @@ pub fn demo_song_with_lines() -> Result<Session, BuildError> {
     session(song, &commands)
 }
 
+/// [`demo_song`] のマスターを、曲の時間の線で動かしたもの: 頭のフェードインと終わりのフェードアウト、フィルターの開閉。フィルターの前に、
+/// 先読みするリミッターがある。
+///
+/// # Errors
+///
+/// コマンドが通らなかったとき。
+pub fn demo_song_with_a_moving_master() -> Result<Session, BuildError> {
+    let along = |to: &str, points: &str| {
+        let mut own = envelope(1, 1, to, points)?;
+        if let Command::EnvelopeSet { track, scene, .. } = &mut own {
+            (*track, *scene) = (Host::Master, LineHome::Song);
+        }
+        Ok::<_, BuildError>(own)
+    };
+    let insert = |position, kind| Command::DeviceInsert {
+        track: Host::Master,
+        position,
+        kind,
+        chain: None,
+    };
+    let commands = [
+        insert(1, DeviceKind::Limiter),
+        insert(2, DeviceKind::Filter),
+        Command::DeviceSetParam {
+            track: Host::Master,
+            device: 2.into(),
+            param: ParamId::Filter,
+            value: Filter::Lowpass.into(),
+        },
+        along("track_mix/volume_db", "0:-40 1.5:0:hold 3:0 4:-30")?,
+        along(
+            "device_param/2/cutoff_hz",
+            "0:300 2:9000 3:9000:hold 3.5:800",
+        )?,
+    ];
+    session(demo_song()?, &commands)
+}
+
+/// [`all_tracks_mastered`] のマスターの、音量とデバイスの 7 つの値を、曲の時間の線で動かし続けるもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_mastered_along_the_song() -> Result<Session, BuildError> {
+    let targets = [
+        ("track_mix/volume_db", -6.0, 0.0),
+        ("device_param/1/reverb_mix", 0.1, 0.6),
+        ("device_param/2/comp_threshold_db", -40.0, -10.0),
+        ("device_param/2/comp_ratio", 2.0, 8.0),
+        ("device_param/2/comp_makeup_db", 0.0, 6.0),
+        ("device_param/2/comp_mix", 0.5, 1.0),
+        ("device_param/3/lim_input_db", 0.0, 12.0),
+        ("device_param/3/lim_ceiling_db", -6.0, 0.0),
+    ];
+    let commands: Result<Vec<Command>, BuildError> = targets
+        .into_iter()
+        .map(|(to, low, high)| {
+            let points: Vec<String> = (0..64)
+                .map(|at| format!("{at}:{}", if at % 2 == 0 { low } else { high }))
+                .collect();
+            let mut own = envelope(1, 1, to, &points.join(" "))?;
+            if let Command::EnvelopeSet { track, scene, .. } = &mut own {
+                (*track, *scene) = (Host::Master, LineHome::Song);
+            }
+            Ok(own)
+        })
+        .collect();
+    session(all_tracks_mastered()?, &commands?)
+}
+
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。
 pub const WAITING_BEATS: f64 = 3.0;
 

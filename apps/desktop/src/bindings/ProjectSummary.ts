@@ -4,7 +4,7 @@ import type { Clip } from "./Clip";
 import type { LaunchSettings } from "./LaunchSettings";
 import type { LineDetail } from "./LineDetail";
 import type { Mapping } from "./Mapping";
-import type { Master } from "./Master";
+import type { MasterSummary } from "./MasterSummary";
 import type { Scene } from "./Scene";
 import type { TrackSummary } from "./TrackSummary";
 import type { TransportSettings } from "./TransportSettings";
@@ -12,7 +12,7 @@ import type { TransportSettings } from "./TransportSettings";
 /**
  * [`Project`] の、クリップを要約にしたもの。
  */
-export type ProjectSummary = { tempo: number, transport: TransportSettings, launch: LaunchSettings, master: Master, tracks: Array<TrackSummary>, scenes: Array<Scene>, assets?: Array<Asset>, mappings?: Array<Mapping>, 
+export type ProjectSummary = { tempo: number, transport: TransportSettings, launch: LaunchSettings, master: MasterSummary, tracks: Array<TrackSummary>, scenes: Array<Scene>, assets?: Array<Asset>, mappings?: Array<Mapping>, 
 /**
  * 画面が開いているクリップの、中身の全部。要約と同じ revision のもの。画面にもう渡した中身から変わっていなければ、
  * 項目ごと出ない。

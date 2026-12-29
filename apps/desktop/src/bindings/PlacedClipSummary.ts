@@ -18,4 +18,8 @@ changed_at: Revision, name: string, length_beats: number,
 /**
  * 線の先。別のトラックへ移すと、そこに無いものは消える。線がなければ、項目ごと出ない。
  */
-lines?: Array<EnvelopeTarget<DeviceId, TrackId>>, } & ({ "notes": number } | { "audio": AudioSummary });
+lines?: Array<EnvelopeTarget<DeviceId, TrackId>>, 
+/**
+ * `lines` のうち、鳴る範囲に点がなく、何も動かさないもの ([`Envelope::sounds_in`])。なければ、項目ごと出ない。
+ */
+silent?: Array<EnvelopeTarget<DeviceId, TrackId>>, } & ({ "notes": number } | { "audio": AudioSummary });

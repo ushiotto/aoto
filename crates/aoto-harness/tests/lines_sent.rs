@@ -5,13 +5,24 @@
 use std::collections::HashMap;
 
 use aoto_app::App;
-use aoto_core::{Command, EnvelopePoint, LineHome, MixParam, PointShape, Session};
+use aoto_core::{
+    line_to, Command, EnvelopePoint, Host, HostRef, LineHome, MixParam, PointShape, Session,
+};
 use aoto_ipc::{Expected, LineDetail, Numbers, Opened, Request};
 use proptest::prelude::*;
 use serde_json::Value;
 
 const PAN: &str = "track_mix/pan";
 const VOLUME: &str = "track_mix/volume_db";
+
+/// 線の持ち主。0 は、マスター。
+fn host(track: usize) -> HostRef {
+    if track == 0 {
+        Host::Master
+    } else {
+        track.into()
+    }
+}
 
 /// 点が `count` 個の線を書く。`shift` は、中身の違い。
 fn draw(track: usize, to: &str, count: u32, shift: f32) -> Command {
@@ -21,7 +32,7 @@ fn draw(track: usize, to: &str, count: u32, shift: f32) -> Command {
         shape: PointShape::Linear,
     };
     Command::EnvelopeSet {
-        track: track.into(),
+        track: host(track),
         scene: LineHome::Song,
         target: to.parse().expect("a target"),
         points: (0..count).map(point).collect(),
@@ -30,7 +41,7 @@ fn draw(track: usize, to: &str, count: u32, shift: f32) -> Command {
 
 fn clear(track: usize, to: &str) -> Command {
     Command::EnvelopeClear {
-        track: track.into(),
+        track: host(track),
         scene: LineHome::Song,
         target: to.parse().expect("a target"),
     }
@@ -46,12 +57,12 @@ fn pan(track: usize, value: f32) -> Command {
 
 fn read(track: usize, to: &str) -> Request {
     Request::LineDetail {
-        track: track.into(),
+        track: host(track),
         target: to.parse().expect("a target"),
     }
 }
 
-/// トラック 2 つと、リターン 1 つ。どれにも、線が 2 つ。
+/// トラック 2 つと、リターン 1 つ。どれにも、線が 2 つ。マスターには、音量の線。
 fn session(points: u32) -> Session {
     let mut session = Session::default();
     let mut steps = vec![
@@ -62,6 +73,7 @@ fn session(points: u32) -> Session {
     for track in 1..=3 {
         steps.extend([PAN, VOLUME].map(|to| draw(track, to, points, -0.5)));
     }
+    steps.push(draw(0, VOLUME, points, -0.5));
     for step in &steps {
         session.dispatch(step).expect("setup");
     }
@@ -108,8 +120,13 @@ fn sent(view: &Value) -> Option<LineDetail> {
 
 /// 要約の並びにある、線 `track` (ID) の `target` の番号と点の数。
 fn listed(view: &Value, track: &Value, target: &Value) -> Option<(u64, u64)> {
-    let mut tracks = view["project"]["tracks"].as_array()?.iter();
-    let own = tracks.find(|own| own["id"] == *track)?;
+    let project = &view["project"];
+    let mut tracks = project["tracks"].as_array()?.iter();
+    let own = if track == "master" {
+        &project["master"]
+    } else {
+        tracks.find(|own| own["id"] == *track)?
+    };
     let mut lines = own.get("lines")?.as_array()?.iter();
     let line = lines.find(|line| line["target"] == *target)?;
     Some((line["at"].as_u64()?, line["points"].as_u64()?))
@@ -174,9 +191,9 @@ fn requests() -> impl Strategy<Value = Request> {
     let track = || 1..=3_usize;
     let to = || prop_oneof![Just(PAN), Just(VOLUME)];
     let edit = prop_oneof![
-        5 => (track(), to(), 1..5_u32, any::<bool>())
+        5 => (0..=3_usize, to(), 1..5_u32, any::<bool>())
             .prop_map(|(own, to, count, side)| draw(own, to, count, if side { -0.5 } else { -0.25 })),
-        2 => (track(), to()).prop_map(|(own, to)| clear(own, to)),
+        2 => (0..=3_usize, to()).prop_map(|(own, to)| clear(own, to)),
         3 => Just(Command::Undo),
         3 => Just(Command::Redo),
         1 => track().prop_map(|own| Command::TrackRemove { track: own.into() }),
@@ -184,7 +201,7 @@ fn requests() -> impl Strategy<Value = Request> {
     ];
     prop_oneof![
         16 => edit.prop_map(Request::dispatch),
-        5 => (track(), to()).prop_map(|(own, to)| read(own, to)),
+        5 => (0..=3_usize, to()).prop_map(|(own, to)| read(own, to)),
         1 => Just(Request::New { expected: Expected::NOTHING }),
         1 => Just(Request::Show),
     ]
@@ -224,8 +241,8 @@ proptest! {
             let (held_at, held) = held.as_ref().expect("held");
             prop_assert_eq!(*held_at, at, "開いている線が、付いてこなかった");
             let project = sender.app.view().project;
-            let own = project.tracks.iter().find(|own| own.id == held.track).expect("the track");
-            prop_assert_eq!(own.line(held.line.target), Some(&held.line));
+            let lines = project.lines_of(held.track).expect("the track");
+            prop_assert_eq!(line_to(lines, held.line.target), Some(&held.line));
         }
     }
 }

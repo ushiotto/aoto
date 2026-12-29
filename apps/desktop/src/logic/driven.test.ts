@@ -1,11 +1,9 @@
 import { expect, test } from "vitest";
 import { playhead, slotState, track as trackOf } from "../test/fixtures";
-import { at, CUTOFF, drawn, PAN, SEND } from "../test/laneFixtures";
+import { at, CUTOFF, drawn, PAN, SEND, VOLUME } from "../test/laneFixtures";
 import { DRIVEN_CASES, DRIVEN_SUMMARY } from "../../visual/scripts/driven";
 import type { Playhead, SlotPhase, SourceKind } from "../types";
-import { drives, markOf, type Drive } from "./driven";
-import { pointingAt } from "./lane";
-import { targetText } from "./mapWords";
+import { drives, markOf, nameOf, type Drive } from "./driven";
 
 const project = drawn([
   { target: CUTOFF, points: [at(0, 200)] },
@@ -40,10 +38,21 @@ test("a line along the song drives its value, stopped or not, until the track le
   for (const now of [from("session"), from("stopped")]) expect(drivenIn(now)).toEqual([]);
 });
 
+test("the lines of the master drive its volume and its devices, whatever the tracks do", () => {
+  const lines = [VOLUME, CUTOFF].map((target) => ({ at: 0, target, points: 1 }));
+  const own = { ...SONG, master: { ...SONG.master, lines } };
+  const now = playhead(from("session"));
+  // 音量の名前は、マスターの音量の部品のもの。
+  expect(Array.from(drives({ project: own, playhead: now }).keys())).toEqual([
+    "master_volume",
+    "device_param/master/id:1004/cutoff_hz",
+  ]);
+});
+
 test("the screen and the core name the same targets, in every phase", () => {
   expect(new Set(DRIVEN_CASES.map(({ driven }) => driven.length)).size).toBeGreaterThan(2);
   for (const { playhead: now, driven } of DRIVEN_CASES) {
-    const expected = driven.map(({ track, target }) => targetText({ ...pointingAt(target), track: { id: track } }));
+    const expected = driven.map(({ track, target }) => nameOf(track, target));
     const shown = Array.from(drives({ project: DRIVEN_SUMMARY, playhead: now })).filter(([, own]) => own === "driven");
     expect(new Set(shown.map(([name]) => name))).toEqual(new Set(expected));
   }

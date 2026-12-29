@@ -10,8 +10,8 @@
 
 use aoto_core::{
     ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
-    Generation, Host, MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH,
-    MAX_RETURNS, MAX_TRACKS,
+    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK,
+    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -1889,6 +1889,72 @@ fn moving_values_with_envelopes_never_allocates_or_frees() {
         sender.reclaim();
     }
     assert!(out.iter().any(|x| *x != 0.0));
+}
+
+/// マスターの線が音量とデバイスを動かしているあいだも、頭出し・停止・点の書き換え・線の抜き差し・遅れの長くなる計画への取り替えのどれも、
+/// 確保も解放もしない。
+#[test]
+fn moving_the_master_along_the_song_never_allocates_or_frees() {
+    let mut s = Session::demo();
+    let set = |to: &str, points: &str| Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: to.parse().unwrap(),
+        points: (points.split_whitespace())
+            .map(|own| own.parse().unwrap())
+            .collect(),
+    };
+    let insert = |position, kind| Command::DeviceInsert {
+        track: HostRef::Master,
+        position,
+        kind,
+        chain: None,
+    };
+    let mut steps = vec![
+        insert(1, DeviceKind::Limiter),
+        insert(2, DeviceKind::Eq),
+        set("track_mix/volume_db", "0:-9 1:0"),
+        set("device_param/2/eq_bell1_db", "0:-18 1:18"),
+        Command::SceneLaunch { scene: 3.into() },
+    ];
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    let mut heard = 0;
+    for round in 0..60 {
+        for step in &steps {
+            s.dispatch(step).unwrap();
+        }
+        steps = vec![match round {
+            10 | 25 => insert(1, DeviceKind::Saturator),
+            20 | 50 => Command::DeviceRemove {
+                track: HostRef::Master,
+                device: 1.into(),
+            },
+            30 => Command::EnvelopeClear {
+                track: HostRef::Master,
+                scene: LineHome::Song,
+                target: "track_mix/volume_db".parse().unwrap(),
+            },
+            40 => Command::TransportStop,
+            45 => Command::SceneLaunch { scene: 3.into() },
+            _ if round % 3 == 0 => Command::TransportSeek {
+                position: "1.5".parse().unwrap(),
+            },
+            _ => set(
+                "track_mix/volume_db",
+                &format!("0:0 {}:-6", 0.1 + f64::from(round)),
+            ),
+        }];
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+        sender.reclaim();
+    }
+    assert!(heard > 40, "{heard}");
 }
 
 /// 上限いっぱいの LFO が、すべてのトラックの値を揺らしているあいだも、頭出し・停止・速さの書き換え・先のデバイスの抜き差し・遅れの

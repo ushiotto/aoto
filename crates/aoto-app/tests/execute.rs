@@ -1800,7 +1800,7 @@ proptest! {
                 Request::LineDetail { track, target } => {
                     let (own, found) = session.project().song_line(*track, *target).expect("a line");
                     let line = line.expect("a line");
-                    prop_assert_eq!((line.track, &line.line), (own.id, found));
+                    prop_assert_eq!((line.track, &line.line), (own, found));
                 }
                 // このアプリは、仕事を進める先を持たない。
                 Request::JobStatus { .. } | Request::JobCancel { .. } => {

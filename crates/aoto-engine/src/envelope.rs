@@ -30,9 +30,9 @@ mod run;
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, LineHome, MixParam, Override,
-    ParamId, ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track,
-    TrackId,
+    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, Host, LineHome, Master,
+    MixParam, Override, ParamId, ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling,
+    Smoothing, Track, TrackId,
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
@@ -480,6 +480,21 @@ pub(crate) struct TrackLanes {
 }
 
 impl TrackLanes {
+    /// マスターのもの: 曲の線 `song` だけ。確保する (制御側で呼ぶ)。
+    pub(crate) fn of_master<'a>(
+        master: &Master,
+        hands: impl Iterator<Item = &'a Override>,
+        song: Option<Arc<Lanes>>,
+    ) -> Self {
+        let by_hand = hands.filter(|own| own.track == Host::Master);
+        Self {
+            clips: Vec::new(),
+            song,
+            targets: master.lines.iter().map(|own| own.target).collect(),
+            by_hand: by_hand.map(|own| (own.target, own.launch)).collect(),
+        }
+    }
+
     /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。`song` は、同じように作った、曲の線。確保する (制御側で呼ぶ)。
     pub(crate) fn of<'a>(
         track: &Track,
@@ -490,7 +505,7 @@ impl TrackLanes {
     ) -> Self {
         // 曲の配置のものも: どちらを読むかは、鳴っているクリップの名前で決まる。
         let clips = track.every_clip();
-        let by_hand = hands.filter(|own| own.track == track.id);
+        let by_hand = hands.filter(|own| own.track == Host::Track(track.id));
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
         let mut targets: Vec<Automated> = Vec::new();
@@ -693,6 +708,9 @@ pub(crate) struct Score {
     song_run: u32,
     /// 曲から離れて、何フレーム経ったか。
     away: usize,
+    /// 書き始めるより前を読んだら、いちばん古いものを読むか。マスターでは真: 音が着くまでのあいだも、着いた音も、鳴り始めた
+    /// ところの値で通す (トラックでは、音が何フレーム前から鳴っているかを、読む側が知っている)。
+    reaches: bool,
 }
 
 /// トラックが鳴らしている曲: 起動 (曲に戻した依頼) の世代と、進んでいる曲の時計。進んでいなければ、止まっている拍。
@@ -719,6 +737,15 @@ impl Score {
             last_beat: None,
             song_run: 0,
             away: 0,
+            reaches: false,
+        }
+    }
+
+    /// マスターの履歴 ([`Self::reaches`])。
+    pub(crate) fn of_master(lanes: &TrackLanes, late: u32) -> Self {
+        Self {
+            reaches: true,
+            ..Self::new(lanes, late)
         }
     }
 
@@ -860,7 +887,12 @@ impl Score {
 
     /// 同じフレームの、曲。
     fn song_at(&self, at: usize, late: u32) -> Option<Tick> {
-        self.song.back(self.ago(at, late))
+        let back = self.ago(at, late);
+        self.song.back(if self.reaches {
+            back.min(self.song.written())
+        } else {
+            back
+        })
     }
 
     fn ago(&self, at: usize, late: u32) -> usize {

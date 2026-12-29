@@ -105,5 +105,13 @@ test("a line along the song holds while the points that were seen are the points
     ({ type: "envelope_set_point", ...line, point: { beat, value: 0.2, shape: "linear" } }) as const;
   expect(holdsLine(put(0), { seen, now: songWith([0, 0.5]) })).toBe(true);
   expect(holdsLine(put(1), { seen, now: songWith([0, 0.5]) })).toBe(false);
-  expect(holdsLine({ ...clear, track: "master" }, { seen, now: seen })).toBe(false);
+  // マスターの線も、同じように見る。
+  const master = (values: number[]) => {
+    const { tracks: _, open_line: open, ...rest } = songWith(values);
+    const lines = [{ at: 0, target, points: values.length }];
+    return { ...rest, tracks: [], master: { ...rest.master, lines }, open_line: { ...open, track: "master" as const } };
+  };
+  const wipe = { ...clear, track: "master" } as const;
+  expect(holdsLine(wipe, { seen: master([0, 1]), now: master([0, 1]) })).toBe(true);
+  for (const now of [master([0, 0.5]), seen]) expect(holdsLine(wipe, { seen: master([0, 1]), now })).toBe(false);
 });

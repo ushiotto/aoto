@@ -12,8 +12,8 @@ use aoto_app::{
     Rendering, Sound, Span, WavFormat,
 };
 use aoto_core::{
-    ActiveReport, Beats, ClipOrigin, Command, Identity, LaneReport, LaunchMode, LaunchReport,
-    MixParam, Runtime, SceneRef, Session, SongPosition,
+    ActiveReport, Beats, ClipOrigin, Command, HostRef, Identity, LaneReport, LaunchMode,
+    LaunchReport, LineHome, MixParam, Runtime, SceneRef, Session, SongPosition,
 };
 use aoto_file::{Before, ExportError, Identify as _, Progress};
 use aoto_ipc::{
@@ -597,6 +597,22 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
     assert!(quiet.files[1].samples_over_0db > 0);
     assert!(quiet.files[1].cut_off_db.is_some(), "{quiet:?}");
     rig.run(Command::MasterSetVolume { volume_db: 0.0 });
+
+    // つまみが 0 dB でも、線が動かしていれば、ミックスだけが違う。
+    rig.run(Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("a target"),
+        points: vec!["0:-60".parse().expect("a point")],
+    });
+    let (mix, faded) = export(&mut rig, cut);
+    assert_eq!(mix.samples_over_0db, 0);
+    assert!(faded.mastered && faded.files[1].samples_over_0db > 0);
+    rig.run(Command::EnvelopeClear {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("a target"),
+    });
 
     rig.run(Command::TrackSetMute {
         track: 1.into(),
