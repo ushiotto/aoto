@@ -1147,6 +1147,10 @@ fn a_bounce_that_ends_early_leaves_nothing() {
     let remove = |track: usize| Command::TrackRemove {
         track: track.into(),
     };
+    let shift = |track: usize| Command::TrackMove {
+        track: track.into(),
+        position: 4,
+    };
     let cases = [
         (
             order(BounceWhat::Song),
@@ -1164,6 +1168,10 @@ fn a_bounce_that_ends_early_leaves_nothing() {
             mix(SOURCE, MixParam::Pan, 0.0),
             None,
         ),
+        // トラックを動かしても (#369)、もとは同じもの。
+        (order(BounceWhat::Song), shift(SOURCE), None),
+        (replace, shift(SOURCE), None),
+        (replace, shift(KICK), None),
         // シーンの並びが変わっても、もとを消さないなら、同じシーンへ入る。消すシーンなら、入れる先がない。
         (
             order(turns(1, false)),

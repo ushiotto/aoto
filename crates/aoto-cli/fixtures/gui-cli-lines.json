@@ -1427,6 +1427,42 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "track_move",
+        "track": {
+          "id": 7
+        },
+        "position": 1
+      }
+    },
+    "line": "aoto --live track-move id:7 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_move",
+        "track": 3,
+        "position": 2
+      }
+    },
+    "line": "aoto --live track-move 3 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_duplicate",
+        "track": {
+          "id": 7
+        }
+      }
+    },
+    "line": "aoto --live track-duplicate id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_set_param",
         "track": 1,
         "device": 5,
@@ -4933,6 +4969,48 @@
       "expected_revision": 12
     },
     "line": "aoto --live track-rename 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- '-12 dB キック'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_move",
+        "track": {
+          "id": 7
+        },
+        "position": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-move id:7 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_move",
+        "track": 3,
+        "position": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-move 3 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_duplicate",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-duplicate id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

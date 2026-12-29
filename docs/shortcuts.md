@@ -29,6 +29,11 @@
 | 選んだクリップを、下の最初の空のスロットへ複製する | ⌘D | セッション | `aoto --live clip-duplicate` |
 | 選んだクリップを、曲の終わりに置く | ⇧⌘D | セッション | `aoto --live arrange-add` |
 | 選ぶスロットを隣へ動かす | ← / → / ↑ / ↓ | セッション | — |
+| 右のトラックの見出しへ移る | → | トラックの見出し | — |
+| 左のトラックの見出しへ移る | ← | トラックの見出し | — |
+| トラックを 1 つ左・右へ動かす。グループは、中身ごと (ポインターなら、名前をドラッグ) | ⌘← / ⌘→ | トラックの見出し | `aoto --live track-move` |
+| トラックを、中身ごとすぐ右に複製する (曲を鳴らしていれば、写しも鳴る) | ⌘D | トラックの見出し | `aoto --live track-duplicate` |
+| トラックを消す (確かめてから) | ⌫ / ⌦ | トラックの見出し | `aoto --live track-remove` |
 | 下のシーンへ移る | ↓ | シーンの行 | — |
 | 上のシーンへ移る | ↑ | シーンの行 | — |
 | シーンを、クリップごと 1 つ上・下へ動かす (ポインターなら、番号をドラッグ) | ⌘↑ / ⌘↓ | シーンの行 | `aoto --live scene-move` |
@@ -240,7 +245,6 @@
 | クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
 | シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
-| トラックを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-remove` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
 | デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ (ラックの境を越えるなら ⇧⌘↑ / ⇧⌘↓) | `aoto --live device-move` |
 | デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |

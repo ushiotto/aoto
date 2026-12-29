@@ -30,6 +30,7 @@ import {
   sameSampler,
   sameAsset,
   members,
+  samePlace,
   sameSend,
 } from "./premiseParts";
 import { holdsSong, isSong, type SongCommand } from "./premiseSong";
@@ -69,8 +70,12 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
       return trackThere(command, between) && sameSound(command, between);
     case "track_set_sample":
       return sameSampler(command, between) && sameAsset(command, between);
+    case "track_move":
+      // 置く位置は番号で言う。並びも、一緒に動く中身も、見ていたまま。
+      return trackThere(command, between) && samePlace(command, between);
     case "track_remove":
-      // 一緒に消える中身が、確かめたものと 1 本ずつ同じ。
+    case "track_duplicate":
+      // 一緒に消える (写る) 中身が、見ていたものと 1 本ずつ同じ。
       return trackThere(command, between) && members(now, command.track) === members(seen, command.track);
     case "track_set_output":
       return trackThere(command, between) && (command.group === null || trackIn(now, command.group) !== undefined);

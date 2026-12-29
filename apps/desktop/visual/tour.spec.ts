@@ -165,8 +165,10 @@ for (const shot of SHOTS) {
       await grippable(page, shot.carries.from).hover();
       await page.mouse.down();
       await grippable(page, shot.carries.to).hover({ force: true });
-      await expect(page.locator(".clip.lifted, .sound-row.carrying, .scene-row.dragging")).toHaveCount(1);
-      const place = ":is(.clip, .pad-cell):is(.landing, .refused), .scene-row.drop-before";
+      await expect(
+        page.locator(".clip.lifted, .sound-row.carrying, .scene-row.dragging, .column.dragging"),
+      ).toHaveCount(1);
+      const place = ":is(.clip, .pad-cell):is(.landing, .refused), .scene-row.drop-before, .column.drop-before";
       await expect(page.locator(place)).toHaveCount(1);
       expect(await takeReceived(page)).toEqual([]);
     } else if (shot.notes) await actOnNotes(page, shot.notes);

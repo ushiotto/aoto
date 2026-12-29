@@ -1,17 +1,15 @@
 import { memo, type ComponentProps } from "react";
-import { useSceneOrder } from "../hooks/useSceneDrag";
+import { useGridOrder } from "../hooks/useGridOrder";
 import { isEven } from "../logic/even";
 import { sameGrid } from "../logic/gridView";
-import { activeSlots } from "../logic/launch";
-import { flowOf, isRouted } from "../logic/routing";
-import { inOrder } from "../logic/sceneDrag";
+import { isRouted } from "../logic/routing";
 import type { HostId, PanelFace, StripFold } from "../logic/session";
 import { SceneColumn } from "./SceneColumn";
-import { TrackColumn } from "./TrackColumn";
+import { TrackColumns } from "./TrackColumns";
 
 /** `view` は、開いているクリップの中身を抜いた表示 (src/logic/gridView.ts)。 */
 interface Props extends Pick<
-  ComponentProps<typeof TrackColumn>,
+  ComponentProps<typeof TrackColumns>,
   "view" | "meters" | "selected" | "carrying" | "run" | "select"
 > {
   fold: StripFold;
@@ -27,37 +25,26 @@ interface Props extends Pick<
  */
 export const GridColumns = memo(
   function GridColumns({ view: known, meters, fold, host, face, selected, carrying, run, select, showChain }: Props) {
-    const way = useSceneOrder(known, run);
-    const view = inOrder(known, way.line);
-    const { tracks, scenes } = view.project;
+    const { view, ...order } = useGridOrder(known, run);
     return (
       <>
-        <div className="tracks">
-          {tracks.map((track, ti) => (
-            <TrackColumn
-              key={track.id}
-              view={view}
-              track={track}
-              scenes={scenes}
-              number={ti + 1}
-              active={activeSlots(view, track)}
-              moving={view.playhead.rolling}
-              selected={selected}
-              carrying={carrying}
-              meters={meters}
-              folded={fold.folded}
-              face={track.id === host ? face : null}
-              flow={flowOf(tracks, track)}
-              run={run}
-              select={select}
-              showChain={showChain}
-            />
-          ))}
-        </div>
-        <SceneColumn
-          routed={isRouted(tracks)}
+        <TrackColumns
           view={view}
-          way={way}
+          way={order.tracks}
+          meters={meters}
+          folded={fold.folded}
+          host={host}
+          face={face}
+          selected={selected}
+          carrying={carrying}
+          run={run}
+          select={select}
+          showChain={showChain}
+        />
+        <SceneColumn
+          routed={isRouted(view.project.tracks)}
+          view={view}
+          way={order.scenes}
           meters={meters}
           fold={fold}
           chained={host === "master"}

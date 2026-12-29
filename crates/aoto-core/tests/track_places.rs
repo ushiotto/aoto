@@ -390,8 +390,12 @@ proptest! {
         let originals: Vec<Value> = block.iter().map(|at| json!(old.tracks[*at])).collect();
         let copies: Vec<Value> = copies.iter().map(|own| json!(own)).collect();
         let (mut from, mut to) = (Vec::new(), Vec::new());
-        originals.iter().for_each(|own| born(own, &mut from));
-        copies.iter().for_each(|own| born(own, &mut to));
+        for own in &originals {
+            born(own, &mut from);
+        }
+        for own in &copies {
+            born(own, &mut to);
+        }
         prop_assert_eq!(from.len(), to.len());
         let twins: BTreeMap<u64, u64> = from.into_iter().zip(to).collect();
         let none = BTreeMap::new();

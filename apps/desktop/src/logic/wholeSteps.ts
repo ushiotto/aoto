@@ -54,4 +54,7 @@ export const WHOLE_STEPS = {
   scene_move: "once",
   scene_remove: "once",
   scene_rename: "once",
+  // トラックの並び。
+  track_duplicate: "once",
+  track_move: "once",
 } as const;

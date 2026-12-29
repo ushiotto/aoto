@@ -290,7 +290,8 @@ fn connecting_a_silent_track_only_rounds_differently() {
     ];
     let still = perform(studio(false), &[]);
     let connected = perform(studio(false), &connect);
-    assert!(connected.sound != still.sound);
+    let mut pairs = connected.sound.iter().zip(&still.sound);
+    assert!(pairs.any(|(a, b)| a.to_bits() != b.to_bits()));
     assert_close(&connected, &still);
 }
 

@@ -49,8 +49,8 @@ proptest! {
         let mut session = if demo { Session::demo() } else { Session::default() };
         for commands in &steps {
             let _ = match commands.as_slice() {
-                [one] => session.dispatch(one).map(|_| ()),
-                several => session.transact(several, None, None).map(|_| ()),
+                [one] => session.dispatch(one),
+                several => session.transact(several, None, None),
             };
             let ids: Vec<TrackId> = session.project().tracks.iter().map(|own| own.id).collect();
             prop_assert!(ids.is_sorted(), "{:?} after {:?}", ids, commands);

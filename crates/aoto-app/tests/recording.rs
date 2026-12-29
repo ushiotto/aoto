@@ -624,6 +624,37 @@ fn a_take_follows_its_scene_and_stays_out_of_the_others_when_it_is_removed() {
     assert!(!desk.filled());
 }
 
+/// 録っているあいだに、そのトラックを動かし、複製しても (#369)、もとのトラックに入る。写しはアームが外れていて、何も入らない。
+#[test]
+fn a_take_follows_its_track_and_stays_out_of_the_copy() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    let own = desk.show().project.tracks[desk.track - 1].id;
+    desk.edit(Command::TrackAdd {
+        name: "Other".to_owned(),
+    });
+    desk.edit(Command::TrackDuplicate { track: own.into() });
+    let last = desk.show().project.tracks.len();
+    desk.edit(Command::TrackMove {
+        track: own.into(),
+        position: last,
+    });
+    assert_eq!(desk.state(), Some(RecordState::Recording));
+    desk.end(TakeEnd::Asked);
+    let view = desk.deliver();
+    let tracks = &view.project.tracks;
+    assert_eq!(tracks[last - 1].id, own);
+    let clip = tracks[last - 1].clips[SCENE - 1].as_ref();
+    let clip = clip.expect("the take").id;
+    assert_eq!(fate(&view), &TakeFate::Placed { clip });
+    let copies = tracks
+        .iter()
+        .filter(|it| it.id != own && it.name == "Voice");
+    let copies: Vec<_> = copies.collect();
+    assert_eq!(copies.len(), 1);
+    assert!(!copies[0].strip.armed && copies[0].clips.iter().all(Option::is_none));
+}
+
 #[test]
 fn another_document_never_receives_the_take_even_when_it_has_the_same_slot() {
     let mut desk = Desk::new(Jobs::AtOnce);
