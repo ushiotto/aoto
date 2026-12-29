@@ -3,9 +3,19 @@
 
 #![cfg(test)]
 
-use aoto_core::strategies::{any_command, batch, routing};
+use aoto_core::strategies::{any_command, routing};
 use aoto_core::{Command, Session, TrackId};
 use proptest::prelude::*;
+
+/// 動かすのと複製するのを除く、どの編集も。
+fn other() -> impl Strategy<Value = Command> {
+    any_command().prop_filter("the order stays", |own| {
+        !matches!(
+            own,
+            Command::TrackMove { .. } | Command::TrackDuplicate { .. }
+        )
+    })
+}
 
 /// 足す・消す・戻す・やり直すが、よく混ざる手順。
 fn step() -> impl Strategy<Value = Vec<Command>> {
@@ -25,8 +35,8 @@ fn step() -> impl Strategy<Value = Vec<Command>> {
         3 => Just(vec![Command::Undo]),
         2 => Just(vec![Command::Redo]),
         2 => routing().prop_map(|command| vec![command]),
-        2 => any_command().prop_map(|command| vec![command]),
-        1 => batch(),
+        2 => other().prop_map(|command| vec![command]),
+        1 => prop::collection::vec(other(), 1..6),
     ]
 }
 

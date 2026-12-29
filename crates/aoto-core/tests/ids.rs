@@ -468,6 +468,8 @@ proptest! {
                     | Command::ArrangeSplit { .. } => 1 + notes,
                     // シーンと、その行のクリップの写し。
                     Command::SceneDuplicate { .. } => 1 + (1 + notes) * s.project().tracks.len(),
+                    // トラック (グループなら中身も) の写し: どの種類のものも、多くても 1 つずつ。
+                    Command::TrackDuplicate { .. } => before.len(),
                     Command::NotesCopy { .. } => notes,
                     Command::NotesAdd { notes, .. } => notes.len(),
                     _ => 1,

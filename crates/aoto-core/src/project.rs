@@ -2174,6 +2174,8 @@ impl Project {
                     after: name.clone(),
                 }])
             }
+            Command::TrackMove { track, position } => self.move_track(*track, *position),
+            Command::TrackDuplicate { track } => self.duplicate_track(*track, ids),
             Command::DeviceInsert {
                 track,
                 position,
