@@ -5,9 +5,9 @@ import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobReques
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
-import type { ClipRequest, ReadRequest } from "../src/logic/request";
-import { createOpened, createSentSongs, summarize } from "../src/test/summary";
-import type { FailureKind, Meter, Meters, ReadAnswer, Request, View } from "../src/types";
+import type { ReadRequest } from "../src/logic/request";
+import type { FailureKind, Meter, Meters, ReadAnswer, Request } from "../src/types";
+import { clipBy, given, songs } from "./fakeParts";
 import type { Stage, WholeView } from "./stage";
 
 function stage(): Stage {
@@ -40,19 +40,11 @@ const tellJob = ({ view: { job, scan, export: exporting } }: Stage) => {
   hearJob({ ...(job && { job }), ...(scan && { scan }), ...(exporting && { export: exporting }) });
 };
 
-/** 画面に渡した中身の覚え。 */
-const opened = createOpened();
-const songs = createSentSongs();
-const summarized = ({ view }: Stage): View => ({ ...view, project: summarize(view.project, null) });
-
-/** 画面に渡す表示: アプリ本体と同じく、クリップは要約で、中身は、開いているクリップが変わったときだけ。 */
-const given = (current: Stage): View => opened.show(summarized(current));
-
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
 function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
   hearMeters(metersNow(current));
-  return Promise.resolve({ ok: true, view: given(current) });
+  return Promise.resolve({ ok: true, view: given(current.view) });
 }
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
@@ -74,7 +66,7 @@ function nextDocument(view: WholeView): string {
  */
 function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   const heard = (): Promise<Outcome> =>
-    Promise.resolve({ ok: true, view: { ...given(current), audio: current.audio } });
+    Promise.resolve({ ok: true, view: { ...given(current.view), audio: current.audio } });
   if (request.op === "audio_status" || request.op === "audio_devices" || request.op === "midi_status") return heard();
   if (!current.lenient) {
     const [next] = current.audioSteps;
@@ -104,11 +96,6 @@ function readBy(current: Stage, request: ReadRequest): ReadAnswer | null {
   return found === undefined ? null : { document, revision, sample_outline: found };
 }
 
-/** 開いたクリップを読んだ答え。 */
-function clipBy(current: Stage, { scene }: ClipRequest): Outcome {
-  return opened.read(summarized(current), typeof scene === "object" && "clip" in scene ? scene.clip : null);
-}
-
 /** 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。 */
 function answerScripted(current: Stage, request: DocumentRequest | JobRequest): Promise<Outcome> | null {
   const [scripted] = current.documentSteps;
@@ -119,7 +106,7 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
   current.view = scripted.view;
   tellJob(current);
-  return Promise.resolve({ ok: true, view: given(current) });
+  return Promise.resolve({ ok: true, view: given(current.view) });
 }
 
 function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
@@ -170,7 +157,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 /** 依頼への答え。曲の並びは、どれにも付いている。 */
 function performed(request: Request): Promise<Outcome> {
   const current = stage();
-  if (request.op === "show") return Promise.resolve({ ok: true, view: given(current) });
+  if (request.op === "show") return Promise.resolve({ ok: true, view: given(current.view) });
   if (request.op === "clip_detail" || request.op === "line_detail" || request.op === "sample_outline")
     return refuse("rejected", `${request.op} は、read で送ってください。`);
   current.received.push(request);
@@ -212,7 +199,7 @@ const fake: typeof Api = {
   execute: async (request) => songs.answer(await performed(request), request.op === "show"),
 
   async readClip(request) {
-    const kept = songs.answer(clipBy(stage(), request));
+    const kept = songs.answer(clipBy(stage().view, request));
     await window.aotoHoldRead?.();
     return kept;
   },
