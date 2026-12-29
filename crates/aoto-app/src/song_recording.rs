@@ -7,7 +7,7 @@
 //!   尋ねずに終わるとき ([`App::leave`]) は、並べてから終わる。
 //! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
 
-use aoto_core::{CommandError, Laying, Performed, TakeEnd};
+use aoto_core::{CommandError, Laying, Performed, Revision, TakeEnd};
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_ipc::{
     song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, Request, SongRecorded,
@@ -70,7 +70,12 @@ impl Performing {
 }
 
 /// まだ何も並べていない、`own` の結果。`why` は、終わりの印がないときの理由。
-fn result(turn: u32, document: DocumentId, own: &Performance, why: TakeEnd) -> SongRecorded {
+fn result(
+    turn: u32,
+    (document, revision): (DocumentId, Revision),
+    own: &Performance,
+    why: TakeEnd,
+) -> SongRecorded {
     let (to, end) = own.ended().map_or((None, why), |(at, why)| (Some(at), why));
     SongRecorded {
         turn,
@@ -82,6 +87,7 @@ fn result(turn: u32, document: DocumentId, own: &Performance, why: TakeEnd) -> S
         from_copies: 0,
         left_out: 0,
         changed: false,
+        revision,
         problem: None,
     }
 }
@@ -144,7 +150,13 @@ impl App {
         };
         let _ = self.sound.end_performance(end);
         if let Some((document, own)) = self.performing.live.take() {
-            self.performing.last = Some(result(self.performing.turn, document, &own, end));
+            let revision = self.document.session().revision();
+            self.performing.last = Some(result(
+                self.performing.turn,
+                (document, revision),
+                &own,
+                end,
+            ));
         }
         true
     }
@@ -248,7 +260,8 @@ impl App {
         };
         // 音声の側にも、終わったと伝える (曲がいっぱいのときは、まだ終わっていない)。
         let _ = self.sound.end_performance(why);
-        let mut result = result(self.performing.turn, document, &own, why);
+        let before = self.document.session().revision();
+        let mut result = result(self.performing.turn, (document, before), &own, why);
         let performed = own.performed(self.document.session().project());
         if !performed.is_empty() {
             match self.lay(performed) {
@@ -261,6 +274,7 @@ impl App {
                 Err(error) => result.problem = Some(error.to_string()),
             }
         }
+        result.revision = self.document.session().revision();
         self.performing.last = Some(result);
     }
 

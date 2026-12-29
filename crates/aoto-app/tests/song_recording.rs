@@ -201,6 +201,7 @@ fn stopping_lays_the_performance_as_one_edit() {
     assert!(view.dirty);
     let result = result(view);
     assert_eq!((result.end, result.changed), (TakeEnd::Asked, true));
+    assert_eq!(result.revision, stage.app.document().session().revision());
     assert_eq!((result.from, result.to), (Some(0.0), Some(8.0)));
     let counts = (result.placed, result.from_copies, result.left_out);
     assert_eq!((counts, result.problem), ((2, 0, 0), None));
