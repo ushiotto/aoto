@@ -24,12 +24,6 @@ fn sample() -> Value {
     serde_json::from_str(&fixture("v38-rows.aoto")).expect("json")
 }
 
-/// 段 `step` の、変更の種類。
-fn kinds_of(step: &Value) -> Vec<&str> {
-    let changes = step["changes"].as_array().into_iter().flatten();
-    changes.filter_map(|own| own["type"].as_str()).collect()
-}
-
 /// 版 37 のどの見本も、番号のほかは変わらずに開く。新しい版で作り直した同じ見本も、番号しか違わない。
 #[test]
 fn files_of_version_37_only_change_their_number() {
@@ -70,9 +64,18 @@ fn only(sample: &Value, side: &str, kind: &str) -> Value {
     for each in ["undo", "redo"] {
         file["payload"]["history"][each] = json!([]);
     }
-    let mut steps = steps.iter();
-    let whole = steps.find(|step| kinds_of(step).contains(&kind));
-    file["payload"]["history"][side] = json!([whole.expect("a step")]);
+    // シーンを足す・消す変更は、フォローアクションの付いたシーンのもの。
+    let own = |change: &&Value| {
+        change["type"] == kind
+            && (kind == "scene_follow" || change["value"].get("follow").is_some())
+    };
+    let (step, change) = steps
+        .iter()
+        .find_map(|step| Some((step, step["changes"].as_array()?.iter().find(own)?)))
+        .expect("a step");
+    let mut step = step.clone();
+    step["changes"] = json!([change]);
+    file["payload"]["history"][side] = json!([step]);
     file
 }
 
