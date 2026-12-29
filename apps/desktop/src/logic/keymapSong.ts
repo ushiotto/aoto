@@ -143,9 +143,4 @@ export const SONGS = [
     ["arrange_move", "arrange_trim", "placements_move", "placements_copy"],
     "配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D",
   ),
-  screenOnly(
-    "placement_choose",
-    "曲の配置をいくつも選ぶ: ⇧ か ⌘ を押しながら押して足す・外す、空いたところから引いて囲む (⇧ か ⌘ なら足す)",
-    "選択は画面だけの状態 (CLI は、配置を clip:<id> の並びか all で直に指す)。キーでは、⌘A ですべて",
-  ),
 ] as const satisfies readonly Operation[];

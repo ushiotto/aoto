@@ -37,10 +37,11 @@
 | 再生位置を、前の目盛りの線へ移す | , | 曲 | `aoto --live transport-seek` |
 | 再生位置を、次の目盛りの線へ移す | . | 曲 | `aoto --live transport-seek` |
 | 境界を待たずに、曲に戻す | ⌥Enter | 曲 | `aoto --live arrange-return` |
-| 選んだ配置を、曲から消す (選択は、次の配置へ) | ⌫ / ⌦ | 曲 | `aoto --live arrange-remove` |
-| 選んだ配置を、すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌘D | 曲 | `aoto --live arrange-duplicate` |
+| 曲の配置をすべて選ぶ (見えていないトラックのものも。ポインターなら、⇧ か ⌘ を押しながら押して足す・外す、空いたところから囲む) | ⌘A | 曲 | — |
+| 選んだ配置を、曲から消す (1 つなら、選択は次の配置へ。いくつもなら、全部) | ⌫ / ⌦ | 曲 | `aoto --live arrange-remove / aoto --live placements-remove` |
+| 選んだ配置を (いくつもなら、まとめて) すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌘D | 曲 | `aoto --live arrange-duplicate / aoto --live placements-copy` |
 | 選んだ配置を、再生位置で分ける | ⌘E | 曲 | `aoto --live arrange-split` |
-| 選んだ配置を、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥← / ⌥→ / ⌥↑ / ⌥↓ | 曲 | `aoto --live arrange-move` |
+| 選んだ配置を (いくつもなら、まとめて)、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥← / ⌥→ / ⌥↑ / ⌥↓ | 曲 | `aoto --live arrange-move / aoto --live placements-move` |
 | 選んだ配置の終わりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥⇧← / ⌥⇧→ | 曲 | `aoto --live arrange-trim` |
 | 選んだ配置の始まりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⇧⌘← / ⇧⌘→ | 曲 | `aoto --live arrange-trim` |
 | 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
@@ -97,7 +98,7 @@
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
 | 開いている曲の配置で、中身の何拍めから鳴らすかを決める | — | Tab で欄へ移って打つ | `aoto --live arrange-offset` |
-| 曲に置いたものを、ドラッグで動かす。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | 配置を選んで、⌥ と矢印 (端は、⇧ も) | `aoto --live arrange-move / aoto --live arrange-trim` |
+| 曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | 配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D | `aoto --live arrange-move / aoto --live arrange-trim / aoto --live placements-move / aoto --live placements-copy` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを矢印で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |

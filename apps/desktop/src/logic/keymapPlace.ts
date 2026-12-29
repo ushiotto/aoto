@@ -20,7 +20,8 @@ const sideways = (held: Omit<Chord, "key">): Chord[] => [
 export const PLACE_KEYS = [
   {
     id: "placement_all",
-    label: "曲の配置をすべて選ぶ (見えていないトラックのものも)",
+    label:
+      "曲の配置をすべて選ぶ (見えていないトラックのものも。ポインターなら、⇧ か ⌘ を押しながら押して足す・外す、空いたところから囲む)",
     chords: [cmd("a")],
     areas: ["song"],
     repeat: false,

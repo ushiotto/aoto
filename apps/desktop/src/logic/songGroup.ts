@@ -110,9 +110,7 @@ export function groupWords(
 }
 
 /** 見せていた行き先へ、動かすか写す。 */
-export const groupCommand = (placements: PlacementsRef, { beats, rows }: By, copies: boolean): ScreenCommand => ({
-  type: copies ? "placements_copy" : "placements_move",
-  placements,
-  beats,
-  tracks: rows,
-});
+export const groupCommand = (placements: PlacementsRef, { beats, rows: tracks }: By, copies: boolean): ScreenCommand =>
+  copies
+    ? { type: "placements_copy", placements, beats, tracks }
+    : { type: "placements_move", placements, beats, tracks };
