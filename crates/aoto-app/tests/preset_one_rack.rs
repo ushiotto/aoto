@@ -8,9 +8,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Error, LibraryHome, Misfit, Work, Worker};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    Command, DeviceId, DeviceKind, EnvelopeTargetRef, HostRef, LfoRate, LfoShape, MixParam,
-    ParamId, Project, RackPlan, Session, Track, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK,
-    MAX_RACKS_PER_HOST,
+    ChainPart, Command, DeviceId, DeviceKind, EnvelopeTargetRef, HostRef, LfoRate, LfoShape,
+    MixParam, ParamId, Project, RackPlan, Session, Track, MAX_EFFECTS_PER_TRACK,
+    MAX_LFOS_PER_TRACK, MAX_RACKS_PER_HOST,
 };
 use aoto_ipc::{Expected, FailureKind, PresetDone, PresetKind, Request, View};
 
@@ -606,4 +606,75 @@ fn the_list_says_what_could_take_the_place_of_a_rack() {
         }
     }
     assert!(fit == 1 && refused > 5, "{fit} {refused}");
+}
+
+/// 画面の「末尾に足す」は、行き先を `none` と書く。何が入るかを、画面は一覧から読む (`src/logic/presetRows.ts` の `misfitIn` と同じ決まり):
+/// ラックと、ノートかエフェクトのデバイスの 1 つ。音源とチェーンごとのものは、断られて、何も消さない。
+#[test]
+fn what_goes_to_the_end_of_a_chain_can_be_read_from_the_list() {
+    let work = Workspace::new("end");
+    let mut app = work.app(source());
+    run(&mut app, &save("one", 1, 1));
+    let chord = Command::DeviceInsert {
+        track: 1.into(),
+        position: 1,
+        kind: DeviceKind::Chord,
+        chain: None,
+    };
+    run(&mut app, &Request::dispatch(chord));
+    let notes = Request::PresetSave {
+        name: "notes".to_owned(),
+        track: 1.into(),
+        device: Some(1.into()),
+        rack: None,
+        overwrite: None,
+        expected: Expected::NOTHING,
+    };
+    run(&mut app, &notes);
+    let listed = run(&mut app, &Request::PresetList).presets;
+    let entries = listed.and_then(|own| own.presets).expect("a list");
+    let (mut fit, mut refused) = (0, 0);
+    for entry in &entries {
+        for (host, at) in [
+            (aoto_ipc::PresetHost::Track, HostRef::from(1)),
+            (aoto_ipc::PresetHost::Master, HostRef::Master),
+        ] {
+            let within = |part| {
+                let mut all = entry.misfits.iter();
+                all.find(|own| own.parts.contains(&part))
+            };
+            let told = entry
+                .misfits
+                .iter()
+                .find(|own| own.hosts.contains(&host))
+                .or_else(|| {
+                    within(ChainPart::Notes)
+                        .filter(|_| entry.kind != Some(PresetKind::Rack))
+                        .and_then(|_| within(ChainPart::Audio))
+                });
+            let mut request = load(&entry.name, at, To::default());
+            if let Request::PresetLoad { chain, .. } = &mut request {
+                *chain = Some(aoto_core::ChainPlace::OUTSIDE);
+            }
+            let before = app.document().clone();
+            let had = ids(&project(&app).tracks[0]);
+            let goes = app.execute(&request);
+            assert_eq!(
+                goes.is_ok(),
+                told.is_none(),
+                "{} {host:?}: {goes:?}",
+                entry.name
+            );
+            if goes.is_ok() {
+                let now = ids(&project(&app).tracks[0]);
+                assert!(had.iter().all(|id| now.contains(id)), "{}", entry.name);
+                run(&mut app, &Request::dispatch(Command::Undo));
+                fit += 1;
+            } else {
+                assert_eq!(app.document(), &before);
+                refused += 1;
+            }
+        }
+    }
+    assert!(fit > 5 && refused > 5, "{fit} {refused}");
 }

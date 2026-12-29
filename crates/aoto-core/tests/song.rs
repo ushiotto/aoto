@@ -1702,6 +1702,61 @@ proptest! {
         rewind(&mut session)?;
     }
 
+    /// 1 つの配置を、同じ合言葉で続けて動かし、端を引く (#301)。何も切らなければ、何回でも 1 段。切ったものは、それだけで 1 段で、前とも後とも
+    /// まとまらない。合言葉のない列と、どこでも ID まで同じで、取り消しもやり直しも、同じところを通る。
+    #[test]
+    fn a_run_of_moves_that_cut_nothing_is_one_step(
+        steps in prop::collection::vec((any::<bool>(), 0_u8..24, 1_u8..9, any::<bool>()), 1..14),
+    ) {
+        let mut joined = stage();
+        run(&mut joined, &[add(1, 0.0, 4.0), add(1, 8.0, 4.0), add(1, 60.0, 8.0)]);
+        let (mut apart, base) = (joined.clone(), joined.undo_depth());
+        let own = song(&joined)[1].clip.id;
+        let others = |session: &Session| -> Vec<Placement> {
+            let others = song(session).iter().filter(|other| other.clip.id != own);
+            others.cloned().collect()
+        };
+        // 段の境目の状態。
+        let mut states = vec![joined.project().clone()];
+        // 直前の段に、まとめられるか。
+        let mut open = false;
+        for (count, (moves, start, length, breaks)) in steps.into_iter().enumerate() {
+            if breaks {
+                // 合言葉のない編集は、続きを切る。
+                let level = Command::MasterSetVolume { volume_db: -1.0 - count as f32 };
+                run(&mut joined, std::slice::from_ref(&level));
+                run(&mut apart, &[level]);
+                states.push(joined.project().clone());
+                open = false;
+            }
+            let index = song(&joined).iter().position(|other| other.clip.id == own).expect("there") + 1;
+            let start = f64::from(start);
+            let command = if moves { shift(index, start, None) } else { trim(index, start, start + f64::from(length)) };
+            let before = joined.project().clone();
+            let around = others(&joined);
+            joined.dispatch_with(&command, None, Some("steps")).expect("step");
+            apart.dispatch(&command).expect("step");
+            prop_assert_eq!(joined.project(), apart.project());
+            if *joined.project() != before {
+                let cuts = others(&joined) != around;
+                if open && !cuts {
+                    states.pop();
+                }
+                states.push(joined.project().clone());
+                open = !cuts;
+            }
+            prop_assert_eq!(joined.undo_depth(), base + states.len() - 1, "{:?}", command);
+        }
+        for expected in states.iter().rev().skip(1) {
+            joined.dispatch(&Command::Undo).expect("undo");
+            prop_assert_eq!(joined.project(), expected);
+        }
+        for expected in &states[1..] {
+            joined.dispatch(&Command::Redo).expect("redo");
+            prop_assert_eq!(joined.project(), expected);
+        }
+    }
+
     /// まとめて実行しても、1 つずつと同じところに着き、取り消しもやり直しも、いまの履歴の検査も通る。同じ配置は、1 段の中で消えるのも現れるのも
     /// 1 度まで (その段の中だけで生まれて消えたものは、どこにも残らない)。
     #[test]

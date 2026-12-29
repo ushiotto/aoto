@@ -8,7 +8,7 @@ import { PresetPicker } from "./PresetPicker";
 
 interface Props extends Omit<
   ComponentProps<typeof ChainFace>,
-  "root" | "start" | "lane" | "browse" | "intoRack" | "children"
+  "root" | "start" | "lane" | "browse" | "intoRack" | "ofRack" | "atEnd" | "children"
 > {
   presets: PresetActions;
 }
@@ -37,6 +37,14 @@ export function DevicesFace({ presets, ...chain }: Props) {
         intoRack={(into) => {
           setStart(null);
           browse({ device: null, into });
+        }}
+        ofRack={(rack) => {
+          setStart(null);
+          browse({ device: null, rack });
+        }}
+        atEnd={() => {
+          setStart(null);
+          browse({ device: null, into: "end" });
         }}
       >
         {track && <LfoStrip view={view} track={track} run={chain.run} />}

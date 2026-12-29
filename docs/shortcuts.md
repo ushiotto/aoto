@@ -135,9 +135,9 @@
 | パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
 | パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
-| チェーンかデバイスの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
-| プリセットを、チェーンかデバイスに当てる・ラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE> \| --chain <RACK.CHAIN>] <NAME> <TRACK>` |
-| いまのチェーンかデバイスを、プリセットとして保存する (同じ名前があれば、尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-save [--device <DEVICE>] [--overwrite <SEEN>] <NAME> <TRACK>` |
+| チェーンかデバイスかラックの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
+| プリセットを、チェーンかデバイスかラックに当てる・チェーンの末尾かラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE> \| --replaces-rack <RACK> \| --chain <none \| RACK.CHAIN>] <NAME> <TRACK>` |
+| いまのチェーンかデバイスかラックを、プリセットとして保存する (同じ名前があれば、尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-save [--device <DEVICE> \| --rack <RACK>] [--overwrite <SEEN>] <NAME> <TRACK>` |
 | プリセットの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-rename --seen <SEEN> <FROM> <TO>` |
 | プリセットを消す (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-delete --seen <SEEN> <NAME>` |
 | ライブラリのフォルダを見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
