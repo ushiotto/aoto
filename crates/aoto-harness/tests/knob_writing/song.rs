@@ -125,7 +125,8 @@ fn song(rig: &Rig, frames: usize) -> Vec<f32> {
     let mut engine = Engine::playing(RATE, Play::Song);
     let mut out = vec![0.0; frames * 2];
     let project = rig.project();
-    for block in out.chunks_mut(BLOCK as usize * 2) {
+    let block = usize::try_from(BLOCK).expect("small");
+    for block in out.chunks_mut(block * 2) {
         engine.render_project(Generation::FIRST, &project, session.runtime(), block);
     }
     out
@@ -350,20 +351,20 @@ fn values_that_can_have_no_line_are_named() {
     assert_eq!(reasons, expected);
 }
 
-/// フィルター 16 個と、その値の曲の線を `count` 本 (32 本まで)。どれも `points` 個の点。
+/// サチュレーター 11 個と、その値の曲の線を `count` 本 (32 本まで)。どれも `points` 個の点。
 fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
-    let filter = |_| Command::DeviceInsert {
+    let saturator = |_| Command::DeviceInsert {
         track: track.into(),
         position: 2,
-        kind: aoto_core::DeviceKind::Filter,
+        kind: aoto_core::DeviceKind::Saturator,
         chain: None,
     };
     let line = |at: usize| {
-        let (param, value) = [("cutoff_hz", 500.0), ("resonance", 0.5)][at % 2];
-        let target = format!("device_param/{}/{param}", 2 + at / 2);
+        let param = ["sat_drive_db", "sat_output_db", "sat_mix"][at % 3];
+        let target = format!("device_param/{}/{param}", 2 + at / 3);
         let points = (0..points).map(|at| aoto_core::EnvelopePoint {
             beat: at as f64 / 4.0,
-            value: ParamValue::Number(value),
+            value: ParamValue::Number(0.0),
             shape: PointShape::Hold,
         });
         Command::EnvelopeSet {
@@ -373,7 +374,7 @@ fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
             points: points.collect(),
         }
     };
-    (0..16).map(filter).chain((0..count).map(line)).collect()
+    (0..11).map(saturator).chain((0..count).map(line)).collect()
 }
 
 fn left_out(result: &SongRecorded) -> Vec<KnobLeftOutReason> {
@@ -390,8 +391,8 @@ fn a_track_that_has_all_its_lines_takes_no_new_one() {
     rig.run(Command::DeviceSetParam {
         track: 1.into(),
         device: aoto_core::ParamHome::Device(2.into()),
-        param: aoto_core::ParamId::CutoffHz,
-        value: ParamValue::Number(900.0),
+        param: aoto_core::ParamId::SatDriveDb,
+        value: ParamValue::Number(6.0),
     });
     rig.play(BEAT_MS);
     let result = finish(&mut rig);
@@ -422,17 +423,17 @@ fn in_a_full_document_the_placements_are_laid_and_the_line_is_named() {
         name: "c".into(),
     };
     add(&clip).expect("a clip");
-    // 残りを埋めて、配置 1 つと、点 1 つぶんだけ空ける。
+    // 残りを埋めて、点 1 つぶんだけ空ける (新しい線には、触る前の値と触った値の 2 つが要る)。
     let last = |points: usize| filled(4, 2, points).pop().expect("a line");
     let mut most = (1..aoto_core::MAX_ENVELOPE_POINTS).rev();
     let full = most.find(|points| add(&last(*points)).is_ok());
-    add(&last(full.expect("room") - 2)).expect("less");
+    add(&last(full.expect("room") - 1)).expect("less");
     let mut rig = Rig::of(session);
     rig.app.execute(&START).expect("recording");
     rig.run(Command::TransportStart);
     rig.run(launch(1, 1));
     rig.play(100);
-    rig.run(mix(1, MixParam::Pan, 0.5));
+    rig.run(mix(4, MixParam::Pan, 0.5));
     rig.play(100);
     let result = finish(&mut rig);
     assert_eq!((result.placed, result.knobs), (1, 0));
@@ -509,7 +510,9 @@ proptest! {
         steps in prop::collection::vec(step(), 4..40),
         master in any::<bool>(),
     ) {
-        let line = song_line(Host::Master, MixParam::VolumeDb, &["0:-1", "3:-3", "6:-2"]);
+        // 飛ぶのは、起動の境 (拍) ではないところ: 無音のときに起動か停止があると、マスターは、線の飛びをつながずに新しい値を取る。何も
+        // 鳴らしていないトラックの停止は、曲には残らない。
+        let line = song_line(Host::Master, MixParam::VolumeDb, &["0:-1", "3.1:-3", "6.1:-2"]);
         let mut rig = performing(master.then_some(line));
         let mut turned = Vec::new();
         for step in &steps {
@@ -563,8 +566,8 @@ proptest! {
             }
         };
         for (blocks, to) in steps {
+            rig.run(mix(1, MixParam::Pan, f32::from(to) / 8.0));
             let to = f64::from(to) / 8.0;
-            rig.run(mix(1, MixParam::Pan, value(MixParam::Pan, 0) + to as f32));
             let turned = to.to_bits() != now.to_bits();
             now = to;
             if stalls {

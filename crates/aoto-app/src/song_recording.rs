@@ -348,13 +348,13 @@ impl App {
         let performed = own.performed(self.document.session().project());
         let knobs = std::mem::take(&mut self.performing.knobs);
         let mut lines = self.knob_lines(&knobs, &own, &performed);
-        if !performed.is_empty() || !lines.lines.is_empty() {
+        if !performed.is_empty() || !lines.drawn.is_empty() {
             match self.lay(&performed, &mut lines) {
                 Ok((laying, changed)) => {
                     result.placed = laying.placed;
                     result.from_copies = laying.from_copies;
                     result.left_out = laying.left_out;
-                    result.knobs = lines.lines.len();
+                    result.knobs = lines.drawn.len();
                     result.changed = changed;
                 }
                 Err(error) => result.problem = Some(error.to_string()),
@@ -389,7 +389,7 @@ impl App {
         loop {
             let entry = Entry::Perform {
                 performed: performed.to_vec(),
-                lines: lines.lines.clone(),
+                lines: lines.drawn.clone(),
             };
             match self.edit_with(entry) {
                 Ok(()) => break,

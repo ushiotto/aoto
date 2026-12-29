@@ -156,8 +156,8 @@ pub(crate) struct Knobs {
 /// 曲の線と、ならなかったもの。
 #[derive(Debug, Default)]
 pub(crate) struct Lines {
-    pub(crate) lines: Vec<Drawn>,
-    /// `lines` の、それぞれの先。
+    pub(crate) drawn: Vec<Drawn>,
+    /// `drawn` の、それぞれの先。
     pub(crate) targets: Vec<(Host<TrackId>, Automated)>,
     pub(crate) left_out: Vec<KnobLeftOut>,
     /// 前には線がなかった先のうち、いま曲を鳴らしていて、つまみの値で鳴っているもの。
@@ -367,7 +367,7 @@ impl Knobs {
                 });
             }
             done.targets.push(at);
-            done.lines.push(Drawn {
+            done.drawn.push(Drawn {
                 command: Command::EnvelopeSet {
                     track: host_ref(own.host),
                     scene: LineHome::Song,
@@ -399,7 +399,7 @@ impl Lines {
 
     /// 文書がいっぱいで入らないので、最後の線をやめる。返すのは、やめたか。
     pub(crate) fn drop_last(&mut self, project: &Project) -> bool {
-        let (Some(_), Some(at)) = (self.lines.pop(), self.targets.pop()) else {
+        let (Some(_), Some(at)) = (self.drawn.pop(), self.targets.pop()) else {
             return false;
         };
         self.new.retain(|own| (own.track, own.target) != at);
@@ -438,7 +438,7 @@ fn masked(
 ) -> (Vec<Passage>, Vec<Passage>) {
     let mut tracks = laid.tracks.iter();
     let track = tracks.find(|own| host == Host::Track(own.id));
-    let song = track.map(|own| own.song.as_slice()).unwrap_or_default();
+    let song = track.map_or_default(|own| own.song.as_slice());
     let clips: Vec<(u64, u64)> = song
         .iter()
         .filter(|own| {
