@@ -1057,6 +1057,7 @@ pub const fn needs_racks(command: &Command) -> bool {
             | Command::MacroRename { .. }
             | Command::MacroMap { .. }
             | Command::MacroUnmap { .. }
+            | Command::MacroSet { .. }
             | Command::DeviceInsert { chain: Some(_), .. }
             | Command::DeviceMove { chain: Some(_), .. }
     )
@@ -1533,7 +1534,13 @@ pub fn racking() -> impl Strategy<Value = Command> {
     ]
 }
 
-/// マクロを足す・消す・名前を変える・先を足す・外す編集。ないものと、先になれないパラメータと、範囲の外の値も出る。
+/// マクロの位置。端と、範囲の外も出る。
+fn share() -> impl Strategy<Value = f32> {
+    let odd = prop::sample::select(vec![0.0f32, -0.0, 1.0, 1.5, -0.25]);
+    prop_oneof![3 => 0.0f32..=1.0, 1 => odd]
+}
+
+/// マクロを足す・消す・名前を変える・先を足す・外す・回す編集。ないものと、先になれないパラメータと、範囲の外の値も出る。
 pub fn macro_command() -> impl Strategy<Value = Command> {
     let host =
         || prop_oneof![6 => (1usize..=3).prop_map(HostRef::from), 2 => Just(Host::Master)].boxed();
@@ -1579,6 +1586,8 @@ pub fn macro_command() -> impl Strategy<Value = Command> {
         2 => (host(), own(), device(), param()).prop_map(|(track, r#macro, device, param)| {
             Command::MacroUnmap { track, r#macro, device, param }
         }),
+        4 => (host(), own(), share())
+            .prop_map(|(track, r#macro, value)| Command::MacroSet { track, r#macro, value }),
     ]
 }
 

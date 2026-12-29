@@ -889,6 +889,14 @@ commands! {
             device: DeviceRef,
             param: ParamId,
         },
+        /// マクロを回す。value は、つまみの位置 (0 から 1)。先の値は、どれも、それぞれの範囲のその位置になる (device-set-param で 1 つずつ
+        /// 回したのと同じ。前に先を直に回していても、マクロの位置に合う)
+        MacroSet {
+            track: HostRef,
+            r#macro: MacroRef,
+            #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
+            value: f32,
+        },
     }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
@@ -1137,6 +1145,7 @@ impl Command {
             | Self::MacroRename { .. }
             | Self::MacroMap { .. }
             | Self::MacroUnmap { .. }
+            | Self::MacroSet { .. }
             | Self::LfoAdd { .. }
             | Self::LfoRemove { .. }
             | Self::LfoSetShape { .. }
@@ -1196,7 +1205,7 @@ impl Command {
         }
     }
 
-    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量)。
+    /// つまみ 1 つの値を変えるコマンドか (デバイスのパラメータ、ストリップ、センドの量、マスターの音量、マクロ)。
     #[must_use]
     pub const fn turns_a_knob(&self) -> bool {
         matches!(
@@ -1205,6 +1214,7 @@ impl Command {
                 | Self::TrackSetMix { .. }
                 | Self::SendSet { .. }
                 | Self::MasterSetVolume { .. }
+                | Self::MacroSet { .. }
         )
     }
 

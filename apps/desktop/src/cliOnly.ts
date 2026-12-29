@@ -21,6 +21,7 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   macro_map: MACROS,
   macro_remove: MACROS,
   macro_rename: MACROS,
+  macro_set: MACROS,
   macro_unmap: MACROS,
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",

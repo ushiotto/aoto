@@ -22,10 +22,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::Command;
+use crate::command::{Command, CommandError};
 use crate::envelope::{Automated, EnvelopeTarget, EnvelopeTargetRef};
 use crate::ids::{ClipId, Host, TrackId, TrackRef};
 use crate::launch::ClipOrigin;
+use crate::macros::MacroTarget;
 use crate::parameters::ParamValue;
 use crate::project::{Clip, Project};
 use crate::runtime::LaunchReport;
@@ -120,9 +121,30 @@ pub struct Hand {
     pub before: ParamValue,
     /// 動かしたか。まとめて送られた編集で、値が前と同じものは、偽 (途中で動いて、戻ったのかもしれない)。
     pub moved: bool,
+    /// マクロで回したなら、その先と範囲。手の動き (`HandMove`) の値は、マクロの位置。
+    pub through: Option<MacroTarget>,
 }
 
 impl Hand {
+    /// 手の動きの値 `value` にしたときの、先の値。マクロなら、`value` はつまみの位置。
+    ///
+    /// # Errors
+    ///
+    /// そのつまみが取れない値のとき。
+    pub fn reached(&self, value: ParamValue) -> Result<ParamValue, CommandError> {
+        let Some(through) = self.through else {
+            return self.target.accept(value);
+        };
+        match value {
+            ParamValue::Number(share) if (0.0..=1.0).contains(&share) => {
+                self.target.accept(ParamValue::Number(through.at(share)))
+            }
+            _ => Err(CommandError::InvalidValue(format!(
+                "a macro goes from 0 to 1, found {value}"
+            ))),
+        }
+    }
+
     /// `project` での値が、触る前と違うか。
     pub(crate) fn moved_in(&self, project: &Project) -> bool {
         stored(project, self.track, self.target) != Some(self.before)
@@ -134,8 +156,36 @@ fn stored(project: &Project, track: TrackId, target: Automated) -> Option<ParamV
     tracks.find(|own| own.id == track)?.stored(target)
 }
 
-/// `command` が書く、エンベロープの先になる値。そうでなければ `None`。`project` は、`command` の前のもの。
-pub(crate) fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
+/// `command` が書く、エンベロープの先になる値。マクロなら、先の数だけある。`project` は、`command` の前のもの。
+pub(crate) fn hands_of(project: &Project, index: usize, command: &Command) -> Vec<Hand> {
+    let Command::MacroSet { track, r#macro, .. } = *command else {
+        return hand_of(project, index, command).into_iter().collect();
+    };
+    // マスターの値は、エンベロープの先にならない。
+    let Host::Track(number) = track else {
+        return Vec::new();
+    };
+    let (Ok(own), Ok(host)) = (project.find_macro(track, r#macro), project.track(number)) else {
+        return Vec::new();
+    };
+    let hand = |through: &MacroTarget| {
+        let target = Automated::DeviceParam {
+            device: through.device,
+            param: through.param,
+        };
+        Some(Hand {
+            command: index,
+            track: host.id,
+            target,
+            before: host.stored(target)?,
+            moved: true,
+            through: Some(*through),
+        })
+    };
+    own.targets.iter().filter_map(hand).collect()
+}
+
+fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
     let (track, target) = match *command {
         Command::DeviceSetParam {
             track: Host::Track(track),
@@ -156,6 +206,7 @@ pub(crate) fn hand_of(project: &Project, index: usize, command: &Command) -> Opt
         target,
         before,
         moved: true,
+        through: None,
     })
 }
 

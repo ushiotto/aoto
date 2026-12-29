@@ -67,6 +67,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   macro_rename: ["track", "macro", "name"],
   macro_map: ["track", "macro", "device", "param"],
   macro_unmap: ["track", "macro", "device", "param"],
+  macro_set: ["track", "macro", "value"],
   lfo_add: ["track", "shape", "rate"],
   lfo_remove: ["track", "lfo"],
   lfo_set_shape: ["track", "lfo", "shape"],
