@@ -285,6 +285,43 @@ fn a_clip_loads_its_sound_as_a_sampler_does() {
     assert_eq!(status(&settled), [ready, ready], "空いたので入る");
 }
 
+/// ドラムのパッドの音も、使う音: 読み込み、絵を返す。ミュートしたパッドのものも読む (外せば、すぐ鳴る)。別の音源を選んで隠れているあいだは、使わない。
+#[test]
+fn a_pad_loads_its_sound_as_a_sampler_does() {
+    let mut desk = Desk::with_song("pads", 1);
+    let pad = |note, asset: usize| Command::PadAdd {
+        track: 1.into(),
+        note,
+        asset: Some(asset.into()),
+        low: None,
+        high: None,
+        name: None,
+    };
+    assert_eq!(status(&desk.edit(pad(36, 1))), [SampleStatus::Loading]);
+    desk.edit(Command::DeviceSetParam {
+        track: 1.into(),
+        device: aoto_core::ParamHome::Pad { pad: 1.into() },
+        param: aoto_core::ParamId::PadMute,
+        value: aoto_core::BandSwitch::Enabled.into(),
+    });
+    desk.edit(pad(38, 2));
+    let ready = SampleStatus::Ready;
+    assert_eq!(status(&desk.settle()), [ready, ready]);
+    assert_eq!(desk.first("kick.wav"), Some(value(1)));
+    let outline = Request::SampleOutline {
+        asset: 1.into(),
+        part: None,
+    };
+    assert!(desk.run(&outline).sample_outline.is_some());
+    let saw = Command::tune(
+        1,
+        aoto_core::ParamId::Instrument,
+        aoto_core::Instrument::Saw,
+    );
+    assert_eq!(status(&desk.edit(saw)), []);
+    assert_eq!(status(&desk.edit(Command::Undo)), [ready, ready]);
+}
+
 /// 波形の絵は、読み込んだ音のものだけ。中身が替われば、前の絵を返さない。何も変えず、音も渡し直さない。
 #[test]
 fn an_outline_is_of_the_sound_that_is_loaded_now() {
