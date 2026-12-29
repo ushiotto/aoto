@@ -21,6 +21,7 @@
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
 //! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
+//! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
 //! コミット済みのものと違えば `scripts/check.sh types` が落ちる。
@@ -38,7 +39,8 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST, WARP_TEMPOS,
+    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST,
+    MAX_SONG_BEATS, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -726,6 +728,14 @@ fn rack_limits() -> String {
     )
 }
 
+/// 曲の時間の線の、点を置けるいちばんうしろ。
+fn song_limit() -> String {
+    format!(
+        "{}\n/** 曲の限り (拍)。曲の時間の線の点は、ここまで。Rust の `MAX_SONG_BEATS` の写し。 */\nexport const SONG_LIMIT = {MAX_SONG_BEATS};\n",
+        header(),
+    )
+}
+
 /// スケールの種類ごとの、主音から数えた半音 (`ScaleType::degrees`)。
 fn scales() -> String {
     let rows: Vec<String> = ScaleType::ALL
@@ -1144,6 +1154,7 @@ fn export_bindings_engine_tables() {
         ("WARP_ROOMS.ts", warp_rooms()),
         ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
         ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
+        ("SONG_LIMIT.ts", song_limit()),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;

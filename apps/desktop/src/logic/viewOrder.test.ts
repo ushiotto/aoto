@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { view } from "../test/fixtures";
+import { project, track, view } from "../test/fixtures";
+import { VOLUME } from "../test/laneFixtures";
 import type { Job } from "../types";
-import { isNewer, isSame, jobSeen, sequenceOf } from "./viewOrder";
+import { completed, isNewer, isSame, jobSeen, sequenceOf } from "./viewOrder";
 
 const job = (id: string, state: Job["state"]): Job => ({ id, kind: "import", state, done_bytes: 0 });
 const at = (sequence: string, overrides = {}) => view({ sequence, ...overrides });
@@ -86,4 +87,15 @@ test("two views are the same state only with the same document and the same read
   expect(isSame(view({ sequence: "6" }), shown)).toBe(false);
   expect(isSame(view({ sequence: "5", document: "00000000000000b1.0" }), shown)).toBe(false);
   expect(isSame(view({ sequence: "05" }), view({ sequence: "05" }))).toBe(false);
+});
+
+const lines = (changed: number) => [{ at: changed, target: VOLUME, points: 1 }];
+
+test("the points of a line that were read are put into the view that is shown, unless the line has changed", () => {
+  const shown = view({ project: project({ tracks: [{ ...track(), lines: lines(3) }] }) });
+  const detail = { track: 10, line: { target: VOLUME, points: [{ beat: 0, value: 0, shape: "linear" as const }] } };
+  const read = { ...shown, project: { ...shown.project, open_line: detail } };
+  expect(completed(shown, read).project.open_line).toEqual(detail);
+  const later = view({ project: project({ tracks: [{ ...track(), lines: lines(4) }] }) });
+  expect(completed(later, read).project.open_line).toBeUndefined();
 });

@@ -1,7 +1,7 @@
 // 曲の画面を、途中の状態にする手つき (visual/tour.spec.ts と songHand.spec.ts)。
 import { expect, type Page } from "@playwright/test";
 import { grabAndMove, takeReceived } from "./pointer";
-import type { SongAct } from "./stage";
+import type { LinePull, SongAct } from "./stage";
 
 /** 曲の画面で、目盛りか配置を引いているところか、矢印を順に押して配置を選んだところにする。 */
 export async function actOnSong(page: Page, act: SongAct) {
@@ -10,6 +10,7 @@ export async function actOnSong(page: Page, act: SongAct) {
   for (const key of "keys" in act ? act.keys : []) await page.keyboard.press(key);
   if ("from" in act) await pullLoop(page, act);
   else if ("move" in act) await carryPlacement(page, act);
+  else if (act.line) await pullLine(page, act.line);
   else await expect(page.locator(".song-chosen")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }
@@ -20,6 +21,15 @@ async function pullLoop(page: Page, { from, to }: { from: number; to: number }) 
   if (box === null) throw new Error("曲の目盛りがありません");
   await grabAndMove(page, [box.x + box.width * from, box.y + box.height / 2], { x: box.width * (to - from), y: 0 });
   await expect(page.locator(".song-ruler.pulling")).toHaveCount(1);
+}
+
+/** 線の点を掴んで引く。離さないので、何も送らない。 */
+async function pullLine(page: Page, { from: [x, y], by }: LinePull) {
+  const box = await page.locator(".song-line .lane-plot").boundingBox();
+  if (box === null) throw new Error("線の欄がありません");
+  const move = { x: box.width * by[0], y: box.height * by[1] };
+  await grabAndMove(page, [box.x + box.width * x, box.y + box.height * y], move);
+  await expect(page.locator(".song-line .lane-plot.dragging")).toHaveCount(1);
 }
 
 /** 配置を掴んで引く。離さないので、何も送らない。 */

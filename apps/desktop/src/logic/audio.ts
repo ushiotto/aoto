@@ -285,3 +285,11 @@ export function pairChange(seen: AudioSeen, value: string): AudioChange | null {
   const chosen = choosablePairs(seen).find(({ pair }) => pair === value);
   return chosen === undefined ? null : changed(seen, { pair: chosen.pair });
 }
+
+/** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
+export type AudioNotice =
+  | { kind: "audio"; status: AudioStatus }
+  | { kind: "heard"; report: AudioReport }
+  | { kind: "unheard"; error: string }
+  | { kind: "listed"; listing: Listing }
+  | { kind: "preferences"; open: boolean };

@@ -153,5 +153,12 @@ export interface NoteAct {
   higher?: true;
 }
 
-/** 曲の画面ですること: 目盛りを引く (幅の割合)、キーを順に押す (そのあとで引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
-export type SongAct = { from: number; to: number } | { keys: string[] } | { move: string; by: number; rows: number };
+/** 線の欄の絵の `from` を掴み、`by` (幅と高さに対する割合) だけ引いたところで止める (離さない)。 */
+export interface LinePull {
+  from: Place;
+  by: Place;
+}
+
+/** 曲の画面ですること: 目盛りを引く (幅の割合)、キーを順に押す (そのあとで、配置か、線の点を引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
+export type SongAct =
+  { from: number; to: number } | { keys: string[]; line?: LinePull } | { move: string; by: number; rows: number };

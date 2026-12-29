@@ -4,7 +4,8 @@ import { project, track, view } from "../test/fixtures";
 import { at, CUTOFF, PAN } from "../test/laneFixtures";
 import { createOpenedLines, lineOf } from "../test/linesSent";
 import type { Envelope, View } from "../types";
-import { createOpenLine, type LinePlace, type OpenLineDeps } from "./openLine";
+import type { LinePlace } from "./lineContent";
+import { createOpenLine, type OpenLineDeps } from "./openLine";
 import type { Outcome } from "./refusal";
 
 const line = (target: Envelope["target"], ...values: number[]): Envelope => ({

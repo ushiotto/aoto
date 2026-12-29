@@ -15,13 +15,15 @@ export interface PointSpan {
 
 /** 細かく動かすときの、時間の刻み (拍)。ふつうは、ピアノロールと同じ 16 分音符。 */
 const FINE_BEATS = 0.01;
-export const stepOf = (fine: boolean): number => (fine ? FINE_BEATS : STEP_BEATS);
+export const stepOf = (fine: boolean, step = STEP_BEATS): number => (fine ? FINE_BEATS : step);
 /** 小数の足し算の誤差を落とす。 */
 const tidy = (beat: number) => Number(beat.toFixed(9));
 
 /** `beat` にいちばん近い格子の拍。クリップの外へは出ない。 */
-export const snapped = (beat: number, length: number, fine: boolean): number =>
-  Math.min(length, Math.max(0, tidy(Math.round(beat / stepOf(fine)) * stepOf(fine))));
+export function snapped(beat: number, length: number, fine: boolean, grid?: number): number {
+  const step = stepOf(fine, grid);
+  return Math.min(length, Math.max(0, tidy(Math.round(beat / step) * step)));
+}
 
 export const sameValue = (a: ParamValue, b: ParamValue): boolean =>
   typeof a === "number" && typeof b === "number" ? Math.fround(a) === Math.fround(b) : a === b;
@@ -79,8 +81,7 @@ const landing = (points: Points, index: number, value: ParamValue, { isOff, besi
   isOff(value) && onLine(points, index) ? (besideOff ?? value) : value;
 
 /** `span` を時間の向きに動かせる量のうち、`beats` にいちばん近いもの。格子からのずれは保ち、隣の点とクリップの端を越えない。 */
-function shiftOf(points: Points, { first, last }: PointSpan, beats: number, length: number, fine: boolean): number {
-  const step = stepOf(fine);
+function shiftOf(points: Points, { first, last }: PointSpan, beats: number, length: number, step: number): number {
   const [start, end] = [points[first]?.beat ?? 0, points[last]?.beat ?? 0];
   const [before, after] = [points[first - 1]?.beat, points[last + 1]?.beat];
   const least = before === undefined ? Math.ceil(-start / step) : Math.floor(tidy((before - start) / step)) + 1;
@@ -93,6 +94,8 @@ function shiftOf(points: Points, { first, last }: PointSpan, beats: number, leng
 export interface Shift {
   beats: number;
   height: number;
+  /** 時間の格子 (拍)。細かく動かすときは使わない。 */
+  step?: number;
 }
 
 const replaced = (
@@ -106,7 +109,7 @@ const replaced = (
  * 動く。
  */
 export function shifted(points: Points, span: PointSpan, by: Shift, length: number, fine: boolean, scale: Scale) {
-  const beats = shiftOf(points, span, by.beats, length, fine);
+  const beats = shiftOf(points, span, by.beats, length, stepOf(fine, by.step));
   const alone = span.first === span.last;
   const still = ({ value }: EnvelopePoint) => !alone && (typeof value !== "number" || scale.isOff(value));
   const heights = points
@@ -126,8 +129,16 @@ export function shifted(points: Points, span: PointSpan, by: Shift, length: numb
 }
 
 /** `span` を、キー 1 回ぶん左右に動かす。動かないなら null。 */
-export function stepped(points: Points, span: PointSpan, direction: Direction, length: number, fine: boolean) {
-  const beats = shiftOf(points, span, direction * stepOf(fine), length, fine);
+export function stepped(
+  points: Points,
+  span: PointSpan,
+  direction: Direction,
+  length: number,
+  fine: boolean,
+  grid?: number,
+) {
+  const step = stepOf(fine, grid);
+  const beats = shiftOf(points, span, direction * step, length, step);
   return beats === 0 ? null : replaced(points, span, ({ beat }) => ({ beat: tidy(beat + beats) }));
 }
 
@@ -199,7 +210,7 @@ export function added(points: Points, beat: number, value: ParamValue, scale: Sc
  * ボタンで足す点の拍: 選んだ点 (なければ、最後の点) と次の点のまん中。次がなければ、1 拍うしろ。クリップの終わりにある点なら、その前。
  * 空なら、頭。入る隙間がなければ null。
  */
-export function freeBeat(points: Points, chosen: number | null, length: number): number | null {
+export function freeBeat(points: Points, chosen: number | null, length: number, step?: number): number | null {
   const shown = shownCount(points, length);
   if (shown === 0) return 0;
   const at = chosen ?? shown - 1;
@@ -208,7 +219,7 @@ export function freeBeat(points: Points, chosen: number | null, length: number):
   if (next === undefined && own < length) return Math.min(length, own + 1);
   const [low, high] = next === undefined ? [points[at - 1]?.beat ?? 0, own] : [own, next];
   const middle = (low + high) / 2;
-  const near = snapped(middle, length, false);
+  const near = snapped(middle, length, false, step);
   const taken = at === 0 && next === undefined ? near >= high : near <= low || near >= high;
   if (!taken) return near;
   return middle > low && middle < high ? middle : null;

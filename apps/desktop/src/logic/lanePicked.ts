@@ -1,7 +1,7 @@
 // エンベロープの点の指し方。点に ID はないので番号で指すしかないが、番号だけでは何のことか決まらない: 並びが替われば、別の点を指す。
 // だから、番号は、見ていた並びと一緒にしか持てない ({@link PickedPoints})。点を動かす・消す Command は、これからしか作れない。
 import type { Project } from "../types";
-import { laneNow, type Lane } from "./lane";
+import { laneNow, sameLane, type Lane } from "./lane";
 import { samePoints, shownCount, type Points, type PointSpan } from "./lanePoints";
 import type { LfoPart } from "./lfo";
 import type { NoteChoice } from "./noteChoice";
@@ -86,8 +86,7 @@ export class PickedPoints implements PointSpan {
 
   /** いまのレーンでの、同じ点。クリップ・先・長さが違う、並びがほかのだれかに変えられたなら null。 */
   now(lane: Lane | null): PickedPoints | null {
-    const { key, at, length } = this.lane;
-    if (lane === null || lane.key !== key || lane.at.clip !== at.clip || lane.length !== length) return null;
+    if (lane === null || !sameLane(lane, this.lane) || lane.length !== this.lane.length) return null;
     return PickedPoints.in(lane, this, this.#trail, this.within);
   }
 

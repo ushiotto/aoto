@@ -88,3 +88,22 @@ test("the edges and the resting line come from the scale", () => {
   expect(laneEdges(laneFor(FILTER)).top.full).toBe(laneFor(FILTER).scale.choices.at(-1));
   expect(restLine(lane)).toBe(`M0 ${y(1000)}H${PLOT.width}`);
 });
+
+test("a part of the song shows only its own points, and the line goes on to both edges", () => {
+  const points = [at(0, 200), at(10, 800), at(30, 2000), at(50, 400, "hold"), at(70, 200)];
+  const seen = { start: 20, end: 60 };
+  const heights = [...lanePath(points, 1000, scale, seen).matchAll(/([\d.]+) ([\d.]+)/gu)].map((one) =>
+    one.slice(1).map(Number),
+  );
+  // 20 拍と 60 拍は、点のあいだ: 線の上の値で始まり、段のまま終わる。
+  expect(heights.map(([x]) => x)).toEqual([0, 250, 750, 1000]);
+  expect(heights[1]?.[1]).toBeCloseTo(y(2000), 1);
+  expect(heights[0]?.[1]).toBeCloseTo((y(800) + y(2000)) / 2, 0);
+  expect(heights[3]?.[1]).toBeCloseTo(y(400), 1);
+  expect(dotsPath(points, 1000, scale, seen).match(/M/gu)).toHaveLength(2);
+  const marks = marksOf(points, { ...lane, points, length: 1000, sight: seen }, null, 4);
+  expect(marks.map(({ number }) => number)).toEqual([3, 4]);
+  expect(marks[0]?.left).toContain("25%");
+  // 見えているところに点が無くても、線はある。段の途中なら、その高さ。
+  expect(lanePath(points, 1000, scale, { start: 52, end: 60 })).toBe(`M0 ${y(400)}L1000 ${y(400)}`);
+});

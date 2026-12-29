@@ -78,11 +78,32 @@ test("an LFO is found by its ID on its own track", () => {
   expect(holdsLine(add, { seen, now: project({ tracks: [] }) })).toBe(false);
 });
 
-test("a line along the song is never taken for the one that was seen: its points do not reach the window", () => {
+test("a line along the song holds while the points that were seen are the points of now", () => {
   const target = { type: "track_mix", param: "pan" } as const;
-  const lines = [{ at: 0, target, points: 1 }];
-  const seen = project({ tracks: [{ ...track({ clips: [clip({ id: 51 })] }), id: 90, lines }] });
-  const clear = { type: "envelope_clear", track: { id: 90 }, scene: "song", target } as const;
-  expect(holdsLine(clear, { seen, now: seen })).toBe(false);
-  expect(holdsLine({ ...clear, track: "master", scene: { clip: 51 } }, { seen, now: seen })).toBe(false);
+  const line = { track: { id: 90 }, scene: "song", target } as const;
+  /** トラック 90 の、パンの線の点が `values` の曲。`of` は、点が画面にあるトラック。 */
+  const songWith = (values: number[], of = 90) => ({
+    ...project({
+      tracks: [{ ...track({ clips: [] }), id: 90, lines: [{ at: 0, target, points: values.length }] }],
+    }),
+    open_line: {
+      track: of,
+      line: { target, points: values.map((value, beat) => ({ beat, value, shape: "linear" as const })) },
+    },
+  });
+  const bare = project({ tracks: [{ ...track({ clips: [] }), id: 90 }] });
+  const seen = songWith([0, 1]);
+  const clear = { type: "envelope_clear", ...line } as const;
+  expect(holdsLine(clear, { seen, now: songWith([0, 1]) })).toBe(true);
+  expect(holdsLine(clear, { seen: bare, now: bare })).toBe(true);
+  // 変わった・消えた・点が画面に無い (別のトラックの線が開いている)・トラックが無い。
+  for (const now of [songWith([0, 0.5]), bare, songWith([0, 1], 91), project({ tracks: [] })]) {
+    expect(holdsLine(clear, { seen, now })).toBe(false);
+  }
+  // 点を 1 つ置くのは、その拍が見ていたままなら足りる。
+  const put = (beat: number) =>
+    ({ type: "envelope_set_point", ...line, point: { beat, value: 0.2, shape: "linear" } }) as const;
+  expect(holdsLine(put(0), { seen, now: songWith([0, 0.5]) })).toBe(true);
+  expect(holdsLine(put(1), { seen, now: songWith([0, 0.5]) })).toBe(false);
+  expect(holdsLine({ ...clear, track: "master" }, { seen, now: seen })).toBe(false);
 });

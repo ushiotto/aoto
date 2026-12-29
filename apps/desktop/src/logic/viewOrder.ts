@@ -1,5 +1,6 @@
 // 届いた表示 (View) のうち、どれが新しいか。応答とイベントは、アプリが実行した順に届くとは限らない。
 import type { DocumentId, Job, ProtectionChange, View } from "../types";
+import { lineIn, withLine } from "./lineContent";
 import { contentIn, withContent } from "./clipContent";
 import { withSongs } from "./songContent";
 
@@ -41,9 +42,9 @@ export function compareSeen(incoming: Stamped, shown: Stamped): number | null {
   return arrived === drawn ? 0 : -1;
 }
 
-/** `shown` に、`incoming` に付いてきたクリップの中身と、無かった曲の並びを足したもの。`shown` のときのものでなければ、足さない。 */
+/** `shown` に、`incoming` に付いてきたクリップの中身と、線の点と、無かった曲の並びを足したもの。`shown` のときのものでなければ、足さない。 */
 export const completed = (shown: View, incoming: View): View =>
-  withSongs(withContent(shown, contentIn(incoming)), incoming);
+  withSongs(withLine(withContent(shown, contentIn(incoming)), lineIn(incoming)), incoming);
 
 /** 同じアプリの、同じ番号の表示か。プロジェクトは同じ中身で、ディスクの上のファイルの状態だけが違いうる。 */
 export function isSame(incoming: View, shown: View): boolean {
