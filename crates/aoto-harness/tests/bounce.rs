@@ -42,6 +42,12 @@ fn assert_same(name: &str, own: &[f32], expected: &[f32]) {
     assert_eq!(first.map(|at| at / 2), None, "{name}: ここから違う");
 }
 
+fn differ(one: &[f32], other: &[f32]) -> bool {
+    one.iter()
+        .zip(other)
+        .any(|(a, b)| a.to_bits() != b.to_bits())
+}
+
 fn run(session: &mut Session, commands: impl IntoIterator<Item = Command>) {
     for command in commands {
         let done = session.dispatch(&command);
@@ -83,7 +89,14 @@ fn before_the_strip(session: &Session, track: usize) -> Vec<f32> {
 fn chain(name: &str, session: &Session, track: usize) -> Vec<f32> {
     let project = session.project();
     let id = project.tracks[track - 1].id;
-    let own = stem(&project.up_to_chain(id), session.runtime(), id);
+    let copy = project.up_to_chain(id);
+    // 写しのトラックは、写しにないものを指さない。
+    let is_here = |to: TrackId| copy.tracks.iter().any(|it| it.id == to);
+    for it in &copy.tracks {
+        assert!(it.output.is_none_or(is_here), "{name}");
+        assert!(it.sends.iter().all(|send| is_here(send.to)), "{name}");
+    }
+    let own = stem(&copy, session.runtime(), id);
     // 道によって、0 に足して -0 が 0 になるところと、ならないところがある。ほかの値は、1 ビットも違わない。
     let unsigned = |all: &[f32]| all.iter().map(|x| x + 0.0).collect::<Vec<_>>();
     let expected = before_the_strip(session, track);
@@ -281,11 +294,11 @@ fn the_ducking_of_any_key_is_in_the_sound() {
     assert!(plain.iter().any(|x| *x != 0.0));
     let ducked = |key| chain(&format!("{key:?}"), &band(key), SOURCE);
     let track = ducked(Key::Track);
-    assert!(track != plain);
-    assert!(ducked(Key::MutedTrack) == track);
-    assert!(ducked(Key::SoloedTrack) == track);
-    assert!(ducked(Key::Return) != ducked(Key::MutedInside));
-    assert!(ducked(Key::Group) != ducked(Key::MutedInside));
+    assert!(differ(&track, &plain));
+    assert_same("MutedTrack", &ducked(Key::MutedTrack), &track);
+    assert_same("SoloedTrack", &ducked(Key::SoloedTrack), &track);
+    assert!(differ(&ducked(Key::Return), &ducked(Key::MutedInside)));
+    assert!(differ(&ducked(Key::Group), &ducked(Key::MutedInside)));
 }
 
 /// ストリップの値も、それを動かす線と LFO も、取り出した音には入らない。デバイスを動かすものは入る。
@@ -337,5 +350,5 @@ fn what_moves_the_strip_is_not_in_the_sound() {
         param: ParamId::CompThresholdDb,
     };
     run(&mut moved, [depth(device)]);
-    assert!(chain("moved device", &moved, SOURCE) != expected);
+    assert!(differ(&chain("moved device", &moved, SOURCE), &expected));
 }
