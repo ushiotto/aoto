@@ -14,10 +14,11 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use aoto_core::Session;
 use aoto_file::recovery::{
-    self, Entry, Folder, Journal, JournalError, Origin, Outline, COUNTED_BYTES_TOTAL,
+    self, Entry, Folder, Journal, JournalError, Origin, Outline, Ready, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
 use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LeftFile, Takes};
@@ -33,6 +34,16 @@ const EXTENSION: &str = "journal";
 /// (まとめて実行した編集 `batch` は、中のコマンドがいくつあっても 1 つの依頼)。
 /// 編集が続かないときは、アプリ本体が時間で書き出す ([`crate::App::flush`])。
 pub const SYNC_EVERY: u64 = 16;
+
+/// 録っている演奏の下書き ([`Entry::Draft`]) を書く間隔の、いちばん短いもの。落ちたときに失う演奏は、多くて、およそこれだけ。
+pub const DRAFT_EVERY: Duration = Duration::from_secs(4);
+
+/// 下書きだけで記録が [`LOG_LIMIT_BYTES`] まで伸びるのに、少なくともこれだけかける: 大きな下書きほど、間をあける。
+/// 上限まで伸びると、記録を、文書のまるごとから始め直すことになる。
+const DRAFTS_FILL_THE_LOG_IN: Duration = Duration::from_secs(100);
+
+/// 下書きを書けなかったとき、次に試すまで。そのあいだに編集が通れば、記録は、そのときに作り直す。
+const DRAFT_AGAIN: Duration = Duration::from_secs(60);
 
 /// 前の起動が残した記録の、大きさの合計の上限。
 ///
@@ -70,6 +81,10 @@ pub(crate) struct Recovery {
     /// 記録が働かなかった理由 (書き留められていない編集がある、後始末ができなかった)。
     /// 消えるのは、いまの状態を記録として新しく書き、ディスクに届かせられたとき ([`Recovery::start`]) だけ。
     fault: Option<String>,
+    /// いまの記録にある、録っている演奏の下書き。記録を始め直したら、また書く。
+    draft: Option<Ready>,
+    /// 次の下書きを書いてよくなる時刻 (呼び手の時計)。
+    draft_from: Duration,
 }
 
 /// フォルダを使えた・記録を書けた、とは言えない理由。
@@ -117,6 +132,8 @@ impl Recovery {
             journal: None,
             since_sync: 0,
             fault: None,
+            draft: None,
+            draft_from: Duration::ZERO,
         };
         recovery.retire_orphans();
         Ok(recovery)
@@ -315,9 +332,101 @@ impl Recovery {
     /// 書けなければ、守りが弱まったと知らせ、次の編集が記録を作り直す。それまでは、ディスクに前の記録が残っていれば、そこまでを取り戻せる。
     pub(crate) fn restart(&mut self, document: DocumentId, origin: &Origin, session: &Session) {
         self.journal = None;
-        if let Err(problem) = self.start(document, origin, session) {
+        let started = self.start_with_draft(document, origin, session);
+        self.failed_if(started);
+    }
+
+    /// [`Recovery::start`] のあと、録っている演奏の下書きがあれば、それも書く。
+    fn start_with_draft(
+        &mut self,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+    ) -> Result<(), Problem> {
+        self.start(document, origin, session)?;
+        self.append_draft()
+    }
+
+    fn append_draft(&mut self) -> Result<(), Problem> {
+        let (Some(journal), Some(draft)) = (&mut self.journal, &self.draft) else {
+            return Ok(());
+        };
+        self.since_sync += 1;
+        let appended = journal.append_ready(&*self.files, draft);
+        appended.map_err(|error| error.to_string())
+    }
+
+    fn failed_if(&mut self, done: Result<(), Problem>) {
+        if let Err(problem) = done {
+            self.journal = None;
             self.fault = Some(problem);
         }
+    }
+
+    /// いま (`now`)、録っている演奏の下書きを書いてよいか。
+    pub(crate) fn takes_draft(&self, now: Duration) -> bool {
+        now >= self.draft_from
+    }
+
+    /// 下書きが、いまの記録にあるか。
+    pub(crate) const fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// 録っている演奏の下書きを書く。前のものと同じなら、書かない。記録がなければ、始める。
+    ///
+    /// 書けなければ、編集と同じに、理由を覚えておく。演奏も録音も、そのまま続く。
+    pub(crate) fn draft(
+        &mut self,
+        (document, now): (DocumentId, Duration),
+        origin: &Origin,
+        session: &Session,
+        draft: Ready,
+    ) {
+        let share = draft.bytes() as f64 / LOG_LIMIT_BYTES as f64;
+        self.draft_from = now + DRAFT_EVERY.max(DRAFTS_FILL_THE_LOG_IN.mul_f64(share));
+        if self.journal.is_some() && self.draft.as_ref() == Some(&draft) {
+            return;
+        }
+        self.draft = Some(draft);
+        let log = self.journal.as_ref().map(Journal::log_bytes);
+        let written = if log.is_some_and(|bytes| bytes <= LOG_LIMIT_BYTES) {
+            self.append_draft()
+        } else {
+            self.start_with_draft(document, origin, session)
+        };
+        if written.is_err() {
+            self.draft_from = now + DRAFT_AGAIN;
+        }
+        self.failed_if(written);
+    }
+
+    /// 演奏が、何も並べずに終わった: 下書きをなかったことにする。`dirty` は、ほかに保存していない編集があるか。
+    pub(crate) fn drop_draft(
+        &mut self,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+        dirty: bool,
+    ) {
+        if self.draft.is_none() {
+            return;
+        }
+        if dirty {
+            let empty = Entry::Draft {
+                performed: Vec::new(),
+                lines: Vec::new(),
+            };
+            self.note(document, origin, session, &[empty]);
+        } else {
+            self.forget(document);
+        }
+    }
+
+    /// 下書きのあった演奏は、もういまの文書のものではない。記録には触らない。
+    pub(crate) fn lose_draft(&mut self) {
+        self.draft = None;
+        self.draft_from = Duration::ZERO;
     }
 
     /// 文書 `document` で通った編集 `entries` を、順に書き留める。`session` は、そのすべてのあとの状態。
@@ -331,6 +440,10 @@ impl Recovery {
         session: &Session,
         entries: &[Entry],
     ) {
+        let ends = |own: &Entry| matches!(own, Entry::Perform { .. } | Entry::Draft { .. });
+        if entries.iter().any(ends) {
+            self.lose_draft();
+        }
         let appended = match &mut self.journal {
             Some(journal) if journal.log_bytes() <= LOG_LIMIT_BYTES => {
                 let mut entries = entries.iter();
@@ -349,12 +462,9 @@ impl Recovery {
                     .map_err(|error| error.to_string())
             }
             // 記録がない (始めていない、前に書けなかった) か、行が増えすぎた。いまの状態から始め直す。
-            _ => self.start(document, origin, session),
+            _ => self.start_with_draft(document, origin, session),
         };
-        if let Err(problem) = appended {
-            self.journal = None;
-            self.fault = Some(problem);
-        }
+        self.failed_if(appended);
     }
 
     /// いまの文書の記録を始めておらず、守りが弱まってもいないか。
@@ -377,6 +487,8 @@ impl Recovery {
     pub(crate) fn forget(&mut self, document: DocumentId) {
         self.journal = None;
         self.since_sync = 0;
+        // まだ録っていれば、すぐに、また書く。
+        self.lose_draft();
         self.erase(document);
     }
 

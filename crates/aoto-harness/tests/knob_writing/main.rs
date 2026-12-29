@@ -7,6 +7,7 @@
 
 mod again;
 mod cases;
+mod crash;
 mod expected;
 mod found;
 mod macros;

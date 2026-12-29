@@ -265,6 +265,12 @@ impl Performance {
         all.filter(|own| own.what != Laid::Rest).count()
     }
 
+    /// いままで、曲だけが鳴っていたか。
+    pub(crate) fn is_the_song_alone(&self) -> bool {
+        let mut now = self.now.values();
+        self.laid.is_empty() && now.all(|own| matches!(own.now, Played::Song))
+    }
+
     /// 録り始めた拍。
     #[must_use]
     pub const fn began(&self) -> Option<Beats> {

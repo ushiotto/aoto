@@ -1,6 +1,7 @@
 //! 録っている演奏を、画面に知らせる ([`App::performance_change`](aoto_app::App::performance_change))。
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use aoto_ipc::{PerformanceChange, Request};
 
@@ -36,6 +37,16 @@ impl AppState {
         Told {
             change: app.performance_change(whole),
             view: app.number(told.into_iter().collect()).pop(),
+        }
+    }
+
+    /// 録っている演奏の下書きを、復旧用の記録に書く時なら、書く ([`aoto_app::App::draft`])。作るあいだは、錠を放す。
+    /// `now` は、アプリの時計。
+    pub fn draft_the_performance(&self, now: Duration) {
+        let drafting = self.app().draft(now);
+        if let Some(drafting) = drafting {
+            let drafted = drafting.build();
+            self.app().keep_draft(drafted, now);
         }
     }
 }
