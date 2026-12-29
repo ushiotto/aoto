@@ -76,15 +76,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Play, Sound};
 use aoto_core::{
-    Bpm, DeviceId, Generation, LaunchReport, SampleFrame, SampleRate, MAX_SAMPLE_RATE_HZ,
+    Bpm, DeviceId, Generation, LaunchReport, SampleFrame, SampleRate, TakeEnd, MAX_SAMPLE_RATE_HZ,
     MIN_SAMPLE_RATE_HZ,
 };
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::launch::Launches;
+use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::monitor::Dial;
 use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
 use aoto_engine::preview::Booth;
+use aoto_engine::record::AskedAt;
 use aoto_engine::route::key_waits;
 use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_engine::voices::VOICES_PER_TRACK;
@@ -97,7 +99,7 @@ use aoto_ipc::{
 
 use aoto_recording::{Husk, Reel};
 
-use crate::audio::{Fault, Link, Renderer, Returned};
+use crate::audio::{Desk, Fault, Link, Renderer, Returned};
 use crate::audio_devices::{Backend, OpenConfig, OpenError, Stream};
 use crate::audio_input::{self, Inputs, Wish};
 use crate::consent::Consents;
@@ -106,6 +108,7 @@ use crate::live::Hub;
 use crate::midi;
 use crate::preferences::{Preferences, Settings};
 use crate::previews::Previews;
+use crate::scroll::{room, Reader, Scroll};
 
 /// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
 /// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
@@ -485,6 +488,8 @@ pub struct Controller {
     retired: Vec<Retired>,
     /// 入力 (録音とモニター)。
     inputs: Inputs,
+    /// 曲に録っている演奏の、印を読む口。
+    marks: Option<Reader>,
     /// 入力の音をスピーカーに出してよいか ([`crate::consent`])。
     consents: Consents,
     /// 試し聞き。
@@ -551,6 +556,7 @@ impl Controller {
             stopping: None,
             retired: Vec::new(),
             inputs: Inputs::default(),
+            marks: None,
             consents: Consents::default(),
             previews: Previews::new(loaded.settings.preview),
             told_monitoring: Monitoring::default(),
@@ -1042,6 +1048,59 @@ impl Controller {
             .as_mut()
             .and_then(|live| live.wire.returned.desk());
         self.inputs.end(&mut self.consents, desk, husk)
+    }
+
+    /// 演奏の印を頼む ([`Sound::start_performance`])。
+    ///
+    /// # Errors
+    ///
+    /// 出力の流れが動いていないか、前の演奏の列が返ってきていない。何も頼んでいない。
+    pub fn start_performance(&mut self, document: &Document) -> Result<(), AudioRefusal> {
+        let not_playing =
+            |message: &str| refusal(AudioRefusalReason::NotPlaying, message.to_owned());
+        let live = self.live.as_mut().ok_or_else(|| {
+            not_playing(
+                "the audio output is not running, and a performance follows its clock: see \
+                 audio-status, then audio-restart",
+            )
+        })?;
+        let transport = document.session().runtime().transport();
+        let asked = AskedAt {
+            document: document.generation(),
+            starts: transport.starts(),
+            seeks: transport.seeks(),
+            stops: transport.stops(),
+        };
+        let (scroll, marks) = Scroll::new(room(SampleRate::clamped(live.wire.sample_rate)));
+        let desk = live.wire.returned.desk();
+        if !desk.is_some_and(|desk| desk.mark(asked, scroll)) {
+            return Err(not_playing(
+                "the audio output has not finished with the last performance yet: try again",
+            ));
+        }
+        self.marks = Some(Reader::new(marks, Arc::clone(&live.wire.link)));
+        Ok(())
+    }
+
+    /// 演奏の印を、いま終える ([`Sound::end_performance`])。
+    pub fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
+        let left = self.marks.take().map(|reader| reader.finish(why));
+        if let Some(desk) = self.marking_desk() {
+            desk.cancel_marking();
+        }
+        left.unwrap_or_default()
+    }
+
+    fn marking_desk(&mut self) -> Option<&mut Desk> {
+        self.live.as_mut()?.wire.returned.desk()
+    }
+
+    /// 届いている演奏の印 ([`Sound::performed`])。
+    pub fn performed(&mut self) -> Vec<PlayedMark> {
+        if let Some(desk) = self.marking_desk() {
+            desk.reclaim_scroll();
+        }
+        self.marks.as_mut().map_or_else(Vec::new, Reader::read)
     }
 
     /// 録音の入力の世話 ([`Inputs::tend`])。
@@ -1750,6 +1809,27 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .end_recording(husk)
+    }
+
+    fn start_performance(&mut self, document: &Document) -> Result<(), AudioRefusal> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_performance(document)
+    }
+
+    fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end_performance(why)
+    }
+
+    fn performed(&mut self) -> Vec<PlayedMark> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .performed()
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {

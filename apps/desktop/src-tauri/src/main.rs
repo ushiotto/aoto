@@ -32,6 +32,9 @@ mod previews;
 mod recorder;
 #[cfg(test)]
 mod recorder_tests;
+mod scroll;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

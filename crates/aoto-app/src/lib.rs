@@ -152,6 +152,7 @@ use aoto_core::{
     MappedTo, MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId,
     TrackRef,
 };
+use aoto_engine::marks::PlayedMark;
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
 use aoto_file::recovery::{Entry, Recovered};
@@ -567,6 +568,27 @@ pub trait Sound: Send {
     fn end_recording(&mut self, husk: Husk) -> InputEnd {
         drop(husk);
         InputEnd::default()
+    }
+
+    /// 演奏の印 ([`aoto_engine::marks`]) を頼む。`document` は、いまの文書。待たない。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき (出力の流れがない)。何も頼んでいない。
+    fn start_performance(&mut self, document: &Document) -> Result<(), AudioRefusal> {
+        let _ = document;
+        Err(AudioRefusal::needs_app())
+    }
+
+    /// 演奏の印を、いま終える。返すのは、まだ読んでいなかった印。もう終わっていたのでなければ、最後は `why` の終わりの印。待たない。
+    fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
+        let _ = why;
+        Vec::new()
+    }
+
+    /// 前に読んでから届いた演奏の印。始めたら、終わりの印が、必ず 1 度、最後に出る (流れがなくなっても)。待たない。
+    fn performed(&mut self) -> Vec<PlayedMark> {
+        Vec::new()
     }
 
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す

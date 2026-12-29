@@ -51,7 +51,7 @@ fn band() -> Session {
                 all.push(Command::NoteAdd {
                     track,
                     scene: scene.into(),
-                    pitch: (48 + 5 * scene + beat) as u8,
+                    pitch: u8::try_from(48 + 5 * scene + beat).expect("a pitch"),
                     start: beat as f64,
                     length: 0.75,
                     velocity: 100,
