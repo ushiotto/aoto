@@ -463,6 +463,21 @@ commands! {
             marker: usize,
         },
     }
+    Scenes {
+        /// 空のシーンを、並びの position (挿したあとの位置。1 始まり。末尾の次まで) に挿す
+        SceneInsert { position: usize, name: String },
+        /// シーンの名前を変える
+        SceneRename { scene: SceneRef, name: String },
+        /// シーンを、その行のクリップごと消す。鳴っているクリップは止まる。それを名指しするフォローアクションは「何もしない」になり、
+        /// シーンとそのスロットの MIDI の割り当ても消える。曲に置いたものは残る
+        SceneRemove { scene: SceneRef },
+        /// シーンを、その行のクリップごと position (動かしたあとの位置。末尾まで) へ動かす。鳴っているものは、そのまま鳴り続ける。
+        /// フォローアクションの「次」や「前」は、動かしたあとの並びで選ぶ
+        SceneMove { scene: SceneRef, position: usize },
+        /// シーンを、すぐ下に、その行のクリップごと複製する。クリップとノートの ID は新しくなり、自分を名指しするフォローアクションは、
+        /// 写しでは写しを指す。MIDI の割り当ては写さない
+        SceneDuplicate { scene: SceneRef },
+    }
     ClipPlaces {
         /// スロットを空にする
         ClipClear { track: TrackRef, scene: ClipRef },
@@ -1204,6 +1219,11 @@ impl Command {
             | Self::TrackSetMonitor { .. }
             | Self::MasterSetVolume { .. }
             | Self::SceneAdd { .. }
+            | Self::SceneInsert { .. }
+            | Self::SceneRename { .. }
+            | Self::SceneRemove { .. }
+            | Self::SceneMove { .. }
+            | Self::SceneDuplicate { .. }
             | Self::ClipSet { .. }
             | Self::ClipSetAudio { .. }
             | Self::ClipSetRegion { .. }
@@ -1468,6 +1488,9 @@ pub enum CommandError {
     /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
     #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
     SlotTaken { track: TrackRef, scene: SceneRef },
+    /// シーンを、並びの外に置こうとした。何も変えていない。
+    #[error("a scene cannot go to position {position}: the last place here is {last}")]
+    NoSuchScenePlace { position: usize, last: usize },
     /// クリップを下へ複製しようとしたが、その下に空いているスロットがない。何も変えていない。
     #[error("track {track} has no empty slot below scene {scene}: add a scene first (scene-add)")]
     NoEmptySlotBelow { track: TrackRef, scene: ClipRef },

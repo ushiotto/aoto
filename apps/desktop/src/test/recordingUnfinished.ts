@@ -1,4 +1,4 @@
-// 途中のもの (src/test/unfinishedCases.ts) のうち、録音のものと、曲の画面のもの。録音のものが付いているのは、文書ではなく、アプリのテイクと音声の設定。
+// 途中のもの (src/test/unfinishedCases.ts) のうち、録音のものと、曲の画面のものと、シーンの行のもの。録音のものが付いているのは、文書ではなく、アプリのテイクと音声の設定。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { audioBecomes } from "./appHarness";
 import { settled } from "./chainHarness";
@@ -6,6 +6,7 @@ import { audioReport, audioStatus } from "./fixtures";
 import { recordingBecomes, takesBecome } from "./recordingHarness";
 import { openTakes, storedTake, studio, takeList, takeResult } from "./recordingScene";
 import { press } from "./screenSteps";
+import { SCENE_CASES } from "./sceneUnfinished";
 import { SONG_CASES } from "./songScreens";
 import type { Unfinished } from "./unfinishedCases";
 
@@ -16,6 +17,7 @@ let endings = 0;
 
 export const RECORDING_CASES: Unfinished[] = [
   ...SONG_CASES,
+  ...SCENE_CASES,
   {
     what: "the question before discarding a take",
     owner: "components/TakesDialog.tsx",

@@ -1,0 +1,24 @@
+// シーンの依頼が当てにしていること (src/logic/premise.ts)。
+import type { Project } from "../types";
+import type { SentCommand } from "./action";
+import { sceneThere, type Between } from "./premiseParts";
+
+export type SceneCommand = Extract<SentCommand, { type: `scene_${string}` }>;
+export const isScene = (command: SentCommand): command is SceneCommand => command.type.startsWith("scene_");
+
+const order = ({ scenes }: Project): string => scenes.map(({ id }) => id).join();
+/** シーン `id` の行にあるクリップ (トラックの並びのまま)。 */
+const row = ({ scenes, tracks }: Project, id: number): string => {
+  const at = scenes.findIndex((scene) => scene.id === id);
+  return tracks.map((track) => track.clips[at]?.id ?? "-").join();
+};
+
+/** 置く位置は番号で言うので、並びが見ていたままのときだけ。消すのは、一緒に消えるクリップが、見ていたものと同じときだけ。 */
+export function holdsScene(command: SceneCommand, between: Between): boolean {
+  const { seen, now } = between;
+  if ("position" in command && order(seen) !== order(now)) return false;
+  // 下に足すのと、挿すのは、何も指さない。
+  if (command.type === "scene_add" || command.type === "scene_insert") return true;
+  if (command.type === "scene_remove" && row(seen, command.scene.id) !== row(now, command.scene.id)) return false;
+  return sceneThere(command, between);
+}

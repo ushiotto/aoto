@@ -52,7 +52,8 @@ export interface Editor {
   endGesture: () => void;
 }
 
-const endsOf = (action: Action): Ends => ("alone" in action || "steps" in action ? action : {});
+const endsOf = (action: Action): Ends =>
+  "alone" in action || "steps" in action || "confirmed" in action ? action : {};
 
 /** 作った依頼を、これから送る。送るなら、行く末を待つところに知らせる。 */
 function sending<T extends Request | null>(action: Action, command: SentCommand, base: View, request: T): T {
