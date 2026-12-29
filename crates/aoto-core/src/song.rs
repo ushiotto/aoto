@@ -563,6 +563,14 @@ impl Track {
     pub fn placement(&self, id: ClipId) -> Option<&Placement> {
         self.song.iter().find(|own| own.clip.id == id)
     }
+
+    /// 曲の、拍 `beat` で鳴る配置。すき間なら、ない。
+    #[must_use]
+    pub fn placement_at(&self, beat: Beats) -> Option<&Placement> {
+        let next = self.song.partition_point(|own| own.start <= beat);
+        let own = self.song.get(next.checked_sub(1)?)?;
+        (beat < own.end).then_some(own)
+    }
 }
 
 impl Project {

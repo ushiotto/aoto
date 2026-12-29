@@ -1,7 +1,7 @@
 // いま、LFO が揺らしているつまみ。帯は、鳴っているもとの値のまわりに、揺れの届くところを描く: もとの値は、手で上書きしていればつまみの値、
 // エンベロープが動かしていれば線の値、どちらでもなければつまみの値 (Rust の crates/aoto-core/src/lfo.rs と同じ順)。
 import type { View } from "../types";
-import { drives, nameOf, soundingIn } from "./driven";
+import { drives, heardAt, nameOf, soundingIn } from "./driven";
 import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
@@ -11,7 +11,7 @@ import type { Moment } from "./playhead";
 
 /** 鳴っているクリップの線。 */
 interface Line {
-  /** 長すぎて、開いていないクリップの要約に付いていなければ null (Rust の `SWUNG_POINTS`): 値が分からない。 */
+  /** 要約に付いていなければ null: 値が分からない。長すぎる線 (Rust の `SWUNG_POINTS`) と、曲の配置の中の線と、曲の時間の線。 */
   points: Points | null;
   length: number;
   /** クリップの頭がある拍。音声スレッドがまだ受け取っていなければ null。 */
@@ -27,21 +27,24 @@ export interface Swing {
 
 type Seen = Pick<View, "project" | "playhead">;
 
-/** `name` の先を動かしている線。 */
-function lineOn({ project, playhead }: Seen, name: string): Line | null {
+/** 点を持っていない線。 */
+const UNREAD: Line = { points: null, length: 0, origin: null };
+
+/** `name` の先を動かしている線。起動したクリップのものでなければ、点は読んでいない。 */
+function lineOn({ project, playhead }: Seen, name: string): Line {
   for (const { track: id, clip, origin } of soundingIn(playhead)) {
     const playing = project.tracks.find((one) => one.id === id)?.clips.find((one) => one?.id === clip);
     const { envelopes = [], length_beats: length = 0 } = playing ?? {};
     const own = envelopes.find(({ target, sounds }) => nameOf(id, target) === name && sounds);
     if (own !== undefined) return { points: own.points ?? null, length, origin };
   }
-  return null;
+  return UNREAD;
 }
 
-/** LFO が揺らしている先の、部品の名前 (`data-map`) のすべて。量が 0 のものは、数えない。 */
-export function swingsOf(view: Seen): ReadonlyMap<string, Swing> {
+/** LFO が揺らしている先の、部品の名前 (`data-map`) のすべて。量が 0 のものは、数えない。`heard` は、鳴っている配置 ({@link heardAt})。 */
+export function swingsOf(view: Seen, heard = heardAt(view, view.playhead.beats)): ReadonlyMap<string, Swing> {
   const found = new Map<string, Swing>();
-  const driven = drives(view);
+  const driven = drives(view, heard);
   for (const { id, lfos = [] } of view.project.tracks)
     for (const [index, lfo] of lfos.entries())
       for (const { target, depth } of lfo.targets) {
@@ -61,9 +64,9 @@ export function swingText({ pulls }: Swing): string {
   return `LFO ${pulls.map(({ number }) => number).join("、")} が ±${percentEdit(sum)} % 揺らしています`;
 }
 
-/** 曲が進むと、描くものが動くか: 線の上にいるか、曲の拍で揺れているか。 */
+/** 曲が進むと、描くものが動くか: 線の上にいるか、曲の拍で揺れているか。値の分からない線の上では、何も描かないので、動かない。 */
 export const swingMoves = ({ pulls, line }: Swing): boolean =>
-  line !== null || pulls.every(({ lfo }) => levelAt(lfo, 0) !== null);
+  line === null ? pulls.every(({ lfo }) => levelAt(lfo, 0) !== null) : line.points !== null;
 
 /** つまみの上に描くもの: 帯の下と上、いまの値の印 (分からなければ null)。端から端までに対する割合。 */
 export interface Band {

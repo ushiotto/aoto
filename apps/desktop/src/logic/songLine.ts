@@ -5,6 +5,7 @@ import { groupsOf, laneKey, valueAt, type LaneGroup, type LaneValue } from "./la
 import type { LinePlace } from "./lineContent";
 import { findLineHost, lineHostsOf, type LineHost } from "./lineHost";
 import type { Chosen, HostId } from "./slots";
+import { placementAt, soundingLines } from "./placed";
 import type { SongRowShown } from "./songRows";
 import { songTracks } from "./songSight";
 import type { Sight } from "./window";
@@ -81,9 +82,8 @@ export function lineBands(
   return from === -1 ? [] : bandsOf(shown({ from, to: from + 1 })[0]);
 }
 
-/** 配置の中に、その先を動かす線があるか。鳴る範囲に点のない線は、何も動かさない。 */
-const hasLine = ({ clip: { lines = [], silent = [] } }: PlacementSummary, key: string) =>
-  lines.some((own) => laneKey(own) === key) && !silent.some((own) => laneKey(own) === key);
+/** 配置の中に、その先を動かす線があるか。 */
+const hasLine = ({ clip }: PlacementSummary, key: string) => soundingLines(clip).some((own) => laneKey(own) === key);
 
 /**
  * 開いている線が、拍 `beat` で値を動かしていないなら、そのわけ。線が無いか、動かしていれば null。手での上書きは、「線に戻す」ボタンが言う。
@@ -94,8 +94,8 @@ export function whyResting({ playhead }: Pick<View, "playhead">, { track, value 
   if (playhead.sources?.some((own) => own.track === track.id && own.source !== "song") === true)
     return "曲から離れています。いまは、この線では動きません";
   if (!playhead.rolling) return null;
-  const here = track.song?.placements?.find(({ start, end }) => start <= beat && beat < end);
-  return here !== undefined && hasLine(here, value.key) ? `ここは、配置「${here.clip.name}」の中の線が先です` : null;
+  const here = placementAt(track.song?.placements ?? [], beat);
+  return here !== null && hasLine(here, value.key) ? `ここは、配置「${here.clip.name}」の中の線が先です` : null;
 }
 
 export const NO_LINES = "曲の時間の線。配置を動かしても、線は動きません";

@@ -1706,6 +1706,13 @@ fn driven_cases() -> String {
             points: vec!["2000:0:hold".parse().expect("a point")],
         });
     }
+    // 曲の配置: 線のある 2 つがすき間なく並び、もう 1 つは、鳴る範囲に点のない線だけを持つ。
+    setup.push(envelope(2, 3, "track_mix/volume_db", "4:-6"));
+    setup.extend([
+        arrange(2, 2, 4.0, 4.0),
+        arrange(2, 3, 8.0, 4.0),
+        arrange(3, 3, 6.0, 4.0),
+    ]);
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1737,7 +1744,8 @@ fn driven_cases() -> String {
         target: None,
     };
     let phases = [SlotPhase::Playing, SlotPhase::Queued, SlotPhase::Stopping];
-    let rows: Vec<String> = [true, false]
+    let still = Playhead::of(project, session.runtime(), None);
+    let launched = [true, false]
         .into_iter()
         .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new(), Vec::new())))
         .chain([
@@ -1760,17 +1768,33 @@ fn driven_cases() -> String {
                 vec![source(4, SourceKind::Stopped)],
             ),
         ])
-        .map(|(rolling, phase, overrides, sources)| {
-            let playhead = Playhead {
-                rolling,
-                slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
-                overrides,
-                sources,
-                ..Playhead::of(project, session.runtime(), None)
-            };
+        .map(|(rolling, phase, overrides, sources)| Playhead {
+            rolling,
+            slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
+            overrides,
+            sources,
+            ..still.clone()
+        });
+    // 曲の配置だけが鳴っているところ: 始まり・境・すき間、曲から離れたとき、止まっているとき。
+    let along = |beats, rolling, sources| Playhead {
+        beats,
+        rolling,
+        sources,
+        ..still.clone()
+    };
+    let in_the_song = [3.75, 4.0, 7.5, 8.0, 10.0, 12.0]
+        .map(|beats| along(beats, true, Vec::new()))
+        .into_iter()
+        .chain([
+            along(6.0, true, vec![source(2, SourceKind::Stopped)]),
+            along(6.0, false, Vec::new()),
+        ]);
+    let rows: Vec<String> = launched
+        .chain(in_the_song)
+        .map(|playhead| {
             let driven: Vec<Value> = driven_values(
                 project,
-                playhead.sounding(),
+                playhead.sounding(project),
                 |track| playhead.is_on_the_song(track),
                 &playhead.overrides,
             )

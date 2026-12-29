@@ -1,5 +1,4 @@
 // 画面の状態を 1 つずつ作り、スクリーンショットを撮って、基準の画像・デザインの決まり・機能地図と突き合わせる。
-import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
 import {
@@ -10,6 +9,7 @@ import {
   open,
   showLane,
   showMarker,
+  takePicture,
   takeReceived,
   grippable,
   openChain,
@@ -22,8 +22,6 @@ import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { audioStepsOf, scriptOf, SHOTS } from "./shots";
-
-const OUT = join(import.meta.dirname, "out");
 
 /** ダイアログが出ているあいだ、うしろの帯のボタンを押しても、フォーカスを外して Space を押しても、何も送らない。 */
 async function expectTransportBehind(page: Page) {
@@ -180,7 +178,7 @@ for (const shot of SHOTS) {
     else await holdStill(page, shot.drags, shot.chain?.holds);
 
     const image = `${shot.name}.png`;
-    await page.screenshot({ path: join(OUT, testInfo.project.name, image), animations: "disabled", caret: "hide" });
+    await takePicture(page, testInfo.project.name, image);
 
     expect.soft(await designProblems(page), DESIGN_MESSAGE).toEqual([]);
     expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);

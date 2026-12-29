@@ -33,3 +33,9 @@ export const lfoTrack = (lfos: Lfo[] = [lfo(), HOLD], change: Partial<Track> = {
 /** Bass (10) と、リターンの Room (20)。 */
 export const lfoSong = (lfos?: Lfo[], change?: Partial<Track>): Project =>
   project({ tracks: [lfoTrack(lfos, change), bus("return")] });
+/** Bass だけに `change` (曲の要約や、曲の線の要約) を足した {@link lfoSong}。 */
+export function lfoAlong(lfos: Lfo[], change: Pick<Partial<Track>, "song" | "lines">): Project {
+  const { tracks, ...rest } = lfoSong(lfos);
+  const [bass, ...others] = tracks;
+  return { ...rest, tracks: [Object.assign({}, bass, change), ...others] };
+}
