@@ -558,5 +558,5 @@ fn a_batch_remembers_one_difference_for_each_line() {
         s.dispatch(&Command::Redo).unwrap();
         assert_eq!(s.project(), &after);
     }
-    assert!(lines(&s, 1).is_empty());
+    assert_eq!(lines(&s, 1), []);
 }

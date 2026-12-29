@@ -438,7 +438,7 @@ commands! {
         ///
         /// scene を `song` にすると、クリップではなく、曲の時間に沿った線になる (拍は曲の頭から。リターンとグループにも書ける):
         /// `envelope-set 2 song track_mix/volume_db 0:-60 16:0`。曲の時間のものなので、配置を動かしても、線は動かない。
-        /// いまは、書いて保存できるだけで、まだ鳴らない (render と export は、答えの silent_song_lines に、そういう線の数を書く)。マスターには、まだ書けない
+        /// いまは、書いて保存できるだけで、まだ鳴らない (render と export は、答えの `silent_song_lines` に、そういう線の数を書く)。マスターには、まだ書けない
         EnvelopeSet {
             track: HostRef,
             scene: LineHomeRef,
