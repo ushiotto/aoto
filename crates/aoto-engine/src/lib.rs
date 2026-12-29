@@ -36,6 +36,7 @@ pub mod record;
 pub mod route;
 pub mod scheduler;
 mod song;
+mod stems;
 mod stream;
 pub mod strip;
 pub mod synth;
@@ -67,6 +68,7 @@ use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
 pub use song::{frame_of, song_end, song_frames, Play};
+use stems::Taps;
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use strip::{Master, Mix, Paces, Strip};
 use timeline::Timeline;
@@ -556,6 +558,8 @@ pub struct Engine {
     inlets: Vec<Inlet>,
     /// 道 1 本ぶんの音を作るところ (`CHUNK_FRAMES` ぶん)。
     branch: Vec<Frame>,
+    /// 書き出すステムの取り出し口 ([`stems`])。ふだんは空。
+    taps: Taps,
     /// 処理中のトラックの、音源の音 (モノラル。`CHUNK_FRAMES` ぶん)。
     dry: Vec<f64>,
     /// 処理中のトラックの、ステレオの音源 (サンプラー) の音 (`CHUNK_FRAMES` ぶん)。
@@ -619,6 +623,7 @@ impl Engine {
             master: Master::FREE,
             inlets: (0..MAX_TRACKS).map(|_| Inlet::new()).collect(),
             branch: vec![[0.0; 2]; CHUNK_FRAMES],
+            taps: Taps::default(),
             dry: vec![0.0; CHUNK_FRAMES],
             broad: vec![[0.0; 2]; CHUNK_FRAMES],
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
@@ -1605,6 +1610,7 @@ impl Engine {
                 window.add(&self.meter_clock, offset, wet);
                 if let Some(main) = chain.route.main() {
                     main.enter(wet);
+                    self.taps.hear(position, wet);
                     carry(&main.plan, wet);
                 }
                 self.work.mixed_frames += flow as u64;
@@ -1628,6 +1634,7 @@ impl Engine {
                 };
                 chain.master(around, self.tail, mixed, chunk.as_chunks_mut::<2>().0, wet);
             }
+            self.taps.pass(len);
             start = block.end();
             offset += len;
             lead = Beats::ZERO;
@@ -2094,8 +2101,9 @@ pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
     levels.stats(sample_rate)
 }
 
-#[derive(Default)]
-struct Levels {
+/// 少しずつ渡された音の音量 ([`analyze`] と同じもの)。
+#[derive(Debug, Clone, Default)]
+pub struct Levels {
     peak: f64,
     sum_sq: f64,
     over: usize,
@@ -2103,7 +2111,8 @@ struct Levels {
 }
 
 impl Levels {
-    fn add(&mut self, samples: &[f32]) {
+    /// ステレオ interleaved の続き。
+    pub fn add(&mut self, samples: &[f32]) {
         self.count += samples.len();
         for s in samples {
             let a = f64::from(s.abs());
@@ -2112,7 +2121,8 @@ impl Levels {
             self.over += usize::from(a > 1.);
         }
     }
-    fn stats(self, sample_rate: u32) -> Stats {
+    #[must_use]
+    pub fn stats(self, sample_rate: u32) -> Stats {
         let Self {
             peak,
             sum_sq,

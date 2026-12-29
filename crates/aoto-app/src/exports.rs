@@ -269,6 +269,7 @@ impl Rendering<'_> {
             click: self.click,
             samples,
             play: self.span.play(),
+            stems: false,
         };
         let write = |piece: Piece<'_>| match piece {
             Piece::Passed(_) if progress.is_cancelled() => {
@@ -278,6 +279,7 @@ impl Rendering<'_> {
                 progress.advance(ahead(frames));
                 Ok(())
             }
+            Piece::Stem { .. } => Ok(()),
             Piece::Heard(samples) => {
                 ending.add(samples);
                 Ok(writer.write(samples)?)

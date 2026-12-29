@@ -20,6 +20,7 @@ use aoto_core::{Generation, Project, Runtime};
 use aoto_pcm::Samples;
 
 use crate::plan::RenderPlan;
+use crate::stems::Stems;
 use crate::{Engine, Levels, Play, Stats};
 
 /// 1 度に鳴らすフレーム数。
@@ -37,6 +38,8 @@ pub struct Export<'a> {
     pub samples: &'a Samples,
     /// 何を鳴らすか。
     pub play: Play,
+    /// トラックごとの音も渡すか ([`Piece::Stem`])。
+    pub stems: bool,
 }
 
 impl Export<'static> {
@@ -47,6 +50,7 @@ impl Export<'static> {
             click: false,
             samples: &NONE,
             play: Play::Launched,
+            stems: false,
         }
     };
 }
@@ -110,6 +114,9 @@ pub enum Piece<'a> {
     Passed(usize),
     /// 書き出す音 (ステレオ interleaved)。
     Heard(&'a [f32]),
+    /// すぐ前の [`Piece::Heard`] と同じところの、`index` 番め (0 始まり。プロジェクトの並び順) のトラックの音。長さも同じ。
+    /// 頼んだとき ([`Export::stems`]) だけ、トラックの数だけ続く。
+    Stem { index: usize, samples: &'a [f32] },
 }
 
 /// 書き出しのエンジンと、その計画。曲を鳴らせるのは、ここだけ。
@@ -121,6 +128,7 @@ pub struct Offline {
     plan: RenderPlan,
     /// すべてのトラックを止めるフレームと、そこからの計画。
     stopped: Option<(u64, RenderPlan)>,
+    stems: Stems,
 }
 
 impl Offline {
@@ -151,8 +159,14 @@ impl Offline {
             Play::Song => plan.without_loop(),
         }
         .for_export(export.click);
+        let mut engine = Engine::playing(sample_rate, export.play);
+        let mut stems = Stems::default();
+        if export.stems {
+            (stems, engine.taps) = Stems::of(project, &plan);
+        }
         let mut own = Self {
-            engine: Engine::playing(sample_rate, export.play),
+            engine,
+            stems,
             stopped: stop.map(|stop| (stop, plan.stopping())),
             plan,
         };
@@ -166,8 +180,23 @@ impl Offline {
         own
     }
 
-    /// 続きを `out` (ステレオ interleaved) に書く。確保しない。どう切って呼んでも、同じ音。
+    /// 続きを `out` (ステレオ interleaved) に書く。どう切って呼んでも、同じ音。ステムを頼んでいなければ、確保しない。
     pub fn fill(&mut self, out: &mut [f32]) {
+        if self.stems.is_empty() {
+            self.play(out);
+            return;
+        }
+        Stems::begin(&mut self.engine.taps, out.len() / 2);
+        self.play(out);
+        self.stems.align(&mut self.engine.taps);
+    }
+
+    /// 最後の [`fill`](Self::fill) と同じところの、トラックごとの音 (プロジェクトの並び順)。頼んでいなければ、空。
+    pub fn stems(&self) -> impl Iterator<Item = &[f32]> {
+        self.stems.heard(&self.engine.taps)
+    }
+
+    fn play(&mut self, out: &mut [f32]) {
         let Some((stop, stopped)) = &self.stopped else {
             self.engine.render(&self.plan, out);
             return;
@@ -221,6 +250,9 @@ pub fn render_extent<E>(
             if heard {
                 levels.add(samples);
                 emit(Piece::Heard(samples))?;
+                for (index, samples) in own.stems().enumerate() {
+                    emit(Piece::Stem { index, samples })?;
+                }
             } else {
                 emit(Piece::Passed(n))?;
             }
@@ -256,7 +288,7 @@ pub fn render_blocks<E>(
 ) -> Result<Stats, E> {
     let extent = Extent::whole(frames);
     let emit = |piece: Piece<'_>| match piece {
-        Piece::Passed(_) => Ok(()),
+        Piece::Passed(_) | Piece::Stem { .. } => Ok(()),
         Piece::Heard(samples) => emit(samples),
     };
     render_extent(project, runtime, sample_rate, extent, export, emit)
