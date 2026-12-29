@@ -1315,7 +1315,7 @@ button[aria-disabled="true"] {
   gap: 8px;
 }
 
-.preset-row.misplaced strong {
+.preset-row.misplaced .preset-label {
   flex: none;
   max-width: 70%;
   color: var(--dim);

@@ -10,11 +10,13 @@ import type { Press, Script } from "./stage";
 const CHAIN = ["<track> のデバイスチェーン", "<track> のチェーンのプリセット"];
 /** 台本の、自分のプリセット。 */
 const MINE = "Mine";
-const NAME = `${MINE}|(?<=aoto の ).+?(?= (?:を当てる|は当てられません))`;
+const NAME = `${MINE}|(?<=aoto の ).+?(?= (?:を当てる|は当てられません|はここでは使えません))|^(?!aoto の ).+?(?= は当てられません)`;
 
 /** 表に出す名前: プリセットの名前と、当てられない理由は、ライブラリの中身で変わる。 */
 const general = (name: string) =>
-  name.replace(new RegExp(NAME, "u"), "<preset>").replace(/(?<=は当てられません: ).*$/u, "<reason>");
+  name
+    .replace(new RegExp(NAME, "u"), "<preset>")
+    .replace(/(?<=(?:は当てられません|はここでは使えません): ).*$/u, "<reason>");
 
 function gestureOf(element: Locator, role: string, enabled: boolean): { gesture: string; act: () => Promise<void> } {
   if (!enabled) return { gesture: "押せない (理由が出ている)", act: () => Promise.resolve() };

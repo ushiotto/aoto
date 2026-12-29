@@ -28,7 +28,7 @@ export function PresetRows({ rows, steps, load }: Props) {
             {row.heading}
           </li>
         ) : (
-          <Row key={row.name} row={row} steps={steps} load={load} />
+          <PresetLine key={row.name} row={row} steps={steps} load={load} />
         ),
       )}
       <li aria-hidden="true" style={{ height: seen.after }} />
@@ -36,7 +36,7 @@ export function PresetRows({ rows, steps, load }: Props) {
   );
 }
 
-function Row({ row, steps, load }: { row: PresetRow; steps: PresetSteps; load: (name: string) => void }) {
+function PresetLine({ row, steps, load }: { row: PresetRow; steps: PresetSteps; load: (name: string) => void }) {
   const { step } = steps;
   return (
     <li data-preset={row.name} className={`preset-row ${row.use}`}>
@@ -78,7 +78,7 @@ function Load({ row, load }: { row: PresetRow; load: (name: string) => void }) {
         if (event.detail <= 1) load(name);
       }}
     >
-      <strong className="fit">{label}</strong>
+      <strong className="fit preset-label">{label}</strong>
       {use === "broken" ? <span className="preset-why">{why}</span> : <span className="fit dim">{detail}</span>}
     </OpButton>
   );

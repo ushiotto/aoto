@@ -685,14 +685,15 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker | button | `プリセットの欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › SearchInput | textbox | `プリセットを名前で探す` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop | button | `保存…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Load | button | `aoto の <preset> を当てる` | クリック | `preset_load` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Load | button | `<preset> を当てる` | クリック | `preset_load` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Edit | button | `<preset> の名前を変える` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Edit | button | `<preset> を消す` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Load | button | `aoto の <preset> は当てられません: <reason>` | 押せない (理由が出ている) | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › Load | button | `<preset> は当てられません: <reason>` | 押せない (理由が出ている) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Load | button | `aoto の <preset> を当てる` | クリック | `preset_load` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Load | button | `<preset> を当てる` | クリック | `preset_load` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Edit | button | `<preset> の名前を変える` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Edit | button | `<preset> を消す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Load | button | `aoto の <preset> はここでは使えません: <reason>` | 押せない (理由が出ている) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Load | button | `<preset> はここでは使えません: <reason>` | 押せない (理由が出ている) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › Load | button | `<preset> は当てられません: <reason>` | 押せない (理由が出ている) | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › EditInput | textbox | `保存するプリセットの名前` | 入力して Enter | `preset_save` `preset_list` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › EditInput | textbox | `<preset> の新しい名前` | 入力して Enter | `preset_rename` `preset_list` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › PresetRows › PresetLine › EditInput | textbox | `<preset> の新しい名前` | 入力して Enter | `preset_rename` `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › PresetAsk | button | `戻る` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › PresetAsk | button | `置き換える` | クリック | `preset_save` `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetTop › PresetAsk | button | `消す` | クリック | `preset_delete` `preset_list` |

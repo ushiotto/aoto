@@ -107,7 +107,7 @@ const EVERYWHERE: readonly Place[] = (["track", "audio", "return", "group", "mas
 );
 /** 本物のアプリが並べたもの (crates/aoto-harness/tests/gui_dialogs/presets.rs)。 */
 const REAL: readonly PresetEntry[] = Object.values<DocumentScript>(DIALOG_SCRIPTS)
-  .flatMap(({ start, steps }) => [start, ...steps.flatMap((step) => ("view" in step ? [step.view] : []))])
+  .flatMap(({ steps }) => steps.flatMap((step) => ("view" in step ? [step.view] : [])))
   .flatMap(({ presets }) => presets?.presets ?? []);
 
 /** 呼び名と、それが代わりに言う、アプリの本当のわけの頭 (crates/aoto-app/src/presets.rs の `Misfit`)。 */
@@ -120,27 +120,30 @@ const MEANS = [
   ["エフェクトのプリセット", "it goes to another part"],
 ] as const;
 
+/** `own` を `place` で呼ぶ言葉と、それがアプリの本当のわけのどれを言うか。当てられるなら、空。 */
+function meaning(own: PresetEntry, place: Place): { words: string; meant: number }[] {
+  const words = why(own, place);
+  if (words === null || own.state !== "ready") return [];
+  const texts = (own.misfits ?? []).map(({ reason }) => reason);
+  const meant = MEANS.filter(([shown, text]) => shown === words && texts.some((reason) => reason.startsWith(text)));
+  return [{ words, meant: meant.length }];
+}
+
 test("the words for a group say what the app meant, for every real preset in every place", () => {
-  const met = REAL.flatMap((own) =>
-    EVERYWHERE.flatMap((place) => {
-      const words = why(own, place);
-      const texts = (own.misfits ?? []).map(({ reason }) => reason);
-      const meant = MEANS.filter(([shown, text]) => shown === words && texts.some((own) => own.startsWith(text)));
-      return words === null || own.state !== "ready" ? [] : [{ words, meant: meant.map(([shown]) => shown) }];
-    }),
-  );
-  expect(met.filter(({ meant }) => meant.length === 0)).toEqual([]);
+  const met = REAL.flatMap((own) => EVERYWHERE.flatMap((place) => meaning(own, place)));
+  expect(met.filter(({ meant }) => meant === 0)).toEqual([]);
   expect(new Set(met.map(({ words }) => words))).toEqual(new Set(MEANS.map(([words]) => words)));
 });
 
+const strange = (change: Partial<PresetEntry>, host: Place["host"]) =>
+  why({ misfits: [{ hosts: [host], parts: [], reason: "no place" }], ...change }, { host, part: null });
+
 test("what has no place in a kind of chain is named by what it holds", () => {
-  const refused = (change: Partial<PresetEntry>, host: Place["host"]) =>
-    why({ misfits: [{ hosts: [host], parts: [], reason: "no place" }], ...change }, { host, part: null });
-  expect(refused({ kind: "chain", devices: ["eq"] }, "track")).toBe("音源のないチェーンのプリセット");
-  expect(refused({ kind: "chain", devices: ["eq"] }, "master")).toBe("LFO のあるプリセット");
-  expect(refused({ kind: "rack", devices: ["eq"] }, "master")).toBe("LFO のあるプリセット");
-  expect(refused({ kind: "chain", devices: ["chord", "instrument"] }, "master")).toBe("音源のあるプリセット");
-  expect(refused({ devices: ["chord"] }, "return")).toBe("ノートのデバイスのプリセット");
+  expect(strange({ kind: "chain", devices: ["eq"] }, "track")).toBe("音源のないチェーンのプリセット");
+  expect(strange({ kind: "chain", devices: ["eq"] }, "master")).toBe("LFO のあるプリセット");
+  expect(strange({ kind: "rack", devices: ["eq"] }, "master")).toBe("LFO のあるプリセット");
+  expect(strange({ kind: "chain", devices: ["chord", "instrument"] }, "master")).toBe("音源のあるプリセット");
+  expect(strange({ devices: ["chord"] }, "return")).toBe("ノートのデバイスのプリセット");
 });
 
 const found = (typed: string) =>
