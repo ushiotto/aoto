@@ -32,6 +32,14 @@ pub struct ExportOrder {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub stems: bool,
+    /// ミックスのサンプルのピークを、この大きさ (-60〜0 dBFS) にする。ステムにも、同じゲインを掛ける。省くと、大きさを変えない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub normalize: Option<f64>,
+    /// `i24`・`i16` への丸めに、ディザー (TPDF) を掛けるか。`f32` では断る。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub dither: bool,
 }
 
 #[expect(
@@ -148,6 +156,10 @@ pub struct ExportReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]
     pub samples: Vec<SampleState>,
+    /// 正規化で掛けたゲイン (dB)。頼んだとき ([`ExportOrder::normalize`]) だけ。大きさの値は、どれも、これを掛けたあとのもの。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gain_db: Option<f64>,
     /// トラックごとのファイル。頼んだとき ([`ExportOrder::stems`]) だけ。上の値は、ミックスのもの。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

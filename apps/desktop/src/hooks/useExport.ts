@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { pickFileToExport } from "../api";
+import { pickFileToExport, pickNewFolder } from "../api";
 import {
   choicesIn,
   exportOrder,
@@ -78,6 +78,11 @@ export function useExport({ send, open, document, song, running }: Wiring): Expo
   const choose = useCallback(
     (change: Partial<ExportChoices>) => {
       setProblem(null);
+      if (change.stems !== undefined) {
+        // ファイルとフォルダでは、保存先の選び方が違う。
+        setOut(null);
+        setLast(null);
+      }
       setChoices((now) => ({ ...(document === null ? now : choicesIn(now, document)), ...change }));
     },
     [document],
@@ -85,11 +90,12 @@ export function useExport({ send, open, document, song, running }: Wiring): Expo
 
   const pick = useCallback(
     async (seen: View): Promise<string | null> => {
-      const picked = await pickFileToExport(out ?? last ?? suggestedName(seen.path));
+      const ask = choices.stems ? pickNewFolder : pickFileToExport;
+      const picked = await ask(out ?? last ?? suggestedName(seen.path, choices.stems));
       if (picked !== null) setOut(picked);
       return picked;
     },
-    [out, last],
+    [choices.stems, out, last],
   );
 
   /** 1 度に 1 つ: 保存先を選んでいるあいだと、答えを待つあいだは、もう 1 度押しても始めない。 */
@@ -127,7 +133,8 @@ export function useExport({ send, open, document, song, running }: Wiring): Expo
           isBegun = true;
           // 置き換えてよいかは、書き出すたびに尋ねる: 次は、また保存先から。
           setOut(null);
-          setLast(order.out);
+          // ステムのフォルダは、もうある: 次は、また新しい名前から。
+          setLast(order.stems === true ? null : order.out);
           setEnd(null);
           open(false);
           settled();

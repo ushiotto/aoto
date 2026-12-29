@@ -27,13 +27,18 @@ export function ExportBar({ exports: { end, putAway }, running, cancel }: Props)
 }
 
 function Told({ end, putAway }: { end: ExportEnd; putAway: () => void }) {
-  const { text, warnings } = exportNews(end);
+  const { text, notes, warnings } = exportNews(end);
   return (
     <>
       <output className="export-told">
         <span className="fit" title={end.out}>
           {text}
         </span>
+        {notes.map((note) => (
+          <span key={note} className="dim">
+            {note}
+          </span>
+        ))}
         {warnings.map((warning) => (
           <span key={warning} className="error">
             {warning}

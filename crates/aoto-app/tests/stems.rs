@@ -98,6 +98,8 @@ fn render_until(
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems,
+        normalize: None,
+        dither: false,
     };
     let from = (session.project(), None);
     let own = (progress, Before::at(out));

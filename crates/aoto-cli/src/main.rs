@@ -406,6 +406,16 @@ enum Action {
         /// ぶんの差も出る)。`mastered` が true なら、マスターの音量かデバイスのぶん、ミックスとは違う。クリック (--click) が入るのは、ミックスだけ
         #[arg(long)]
         stems: bool,
+        /// ミックスのピークを、この大きさ (-60〜0 dBFS) にする: 全体に、同じゲインを 1 つ掛ける (上げも下げもし、形は変えない)。
+        /// 2 度鳴らして、1 度めに測る。見るのはサンプルの値で、サンプルのあいだのピークは、これを超えうる。
+        /// JSON の `gain_db` が、掛けたゲイン。ピーク・RMS・0 dB を超えた数・`cut_off_db` は、どれも掛けたあとの値。無音なら、何も変えない。
+        /// --stems なら、どのファイルにも、ミックスから決めた同じゲインを掛ける。ステムだけが 0 dB を超えることがあり、i24/i16 では切れるので、f32 を勧める
+        #[arg(long, value_name = "DB", allow_negative_numbers = true)]
+        normalize: Option<f64>,
+        /// (--format i24 か i16 のみ) 丸めの前に、最下位ビットの大きさの雑音 (TPDF ディザー) を足す。小さい音のひずみが、一様な雑音になる。
+        /// 同じ注文なら、いつも同じファイルになる。ミュートかソロで無音のステムには足さない
+        #[arg(long)]
+        dither: bool,
     },
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
@@ -1121,6 +1131,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             sample_rate,
             format,
             stems,
+            normalize,
+            dither,
         } => {
             let clips = export_clips(clip)?;
             let what = match (song, scene, clips.is_empty()) {
@@ -1151,6 +1163,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                         Encoding::I16 => ExportFormat::I16,
                     },
                     stems: *stems,
+                    normalize: *normalize,
+                    dither: *dither,
                 },
             }
         }
