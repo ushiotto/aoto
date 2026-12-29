@@ -43,6 +43,7 @@ test("it lives on the same picture: the same tracks, range and width", () => {
   expect(liveSongFrame(frame, structuredClone(SONG.tracks), SCALE)).toBe(frame);
   expect(liveSongFrame(frame, SONG.tracks.slice(1), SCALE)).toBeNull();
   expect(liveSongFrame(frame, SONG.tracks.toReversed(), SCALE)).toBeNull();
+  expect(liveSongFrame(frame, [...SONG.tracks, ...SONG.tracks.slice(0, 1)], SCALE)).toBeNull();
   expect(liveSongFrame(frame, SONG.tracks, { ...SCALE, width: 700 })).toBeNull();
   expect(liveSongFrame(frame, SONG.tracks, { ...SCALE, seen: { start: 0, end: 16 } })).toBeNull();
 });

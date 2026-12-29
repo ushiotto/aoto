@@ -190,3 +190,18 @@ test("an edge or a split is for one: with several chosen nothing is sent, and th
   expect(sent()).toEqual([]);
   expect(screen.getByText(/配置を 1 つだけ選んでください/u)).toBeDefined();
 });
+
+test("the answer to a copy does not take away what was chosen in the meantime", async () => {
+  const user = await two();
+  focusSong();
+  const answer = holdNextAnswer();
+  answering({ project: songProject([...FIRST.slice(0, 2), placement(8, 16, 24)], [...SECOND, placement(9, 16, 32)]) });
+  await user.keyboard("{Meta>}d{/Meta}");
+  click(1, 300);
+  await act(async () => {
+    answer();
+    await settled();
+  });
+  expect(names("T2")).toHaveLength(2);
+  expect(chosen()).toEqual([["T1", ["200px", "200px"]]]);
+});
