@@ -469,6 +469,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::LineDetail { .. }
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
+        | Request::ClipSlice { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -587,6 +588,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Recover { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
+        | Request::ClipSlice { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
@@ -653,6 +655,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
+        | Request::ClipSlice { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
@@ -1696,8 +1699,9 @@ proptest! {
             let line = view.line_detail.clone();
             let exported = view.exported.clone();
             let bounced = view.bounced.clone();
+            let sliced = view.sliced.clone();
             let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, bounced: None, ..view
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, bounced: None, sliced: None, ..view
             };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
@@ -1730,6 +1734,7 @@ proptest! {
             // 音を鳴らす側には、変わったあとの文書がちょうど 1 度渡る。読むだけ・保存では渡らない。
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
+                Request::ClipSlice { order, .. } => !order.dry_run,
                 Request::Show
                 | Request::JobStatus { .. }
                 | Request::JobCancel { .. }
@@ -1868,6 +1873,21 @@ proptest! {
                     prop_assert_eq!(tracks(session), tracks(was) + usize::from(!order.replace));
                     let own = session.project().tracks.last().map(|own| own.id);
                     prop_assert_eq!(bounced.map(|own| own.track), own);
+                    saved.after_an_edit(was, session);
+                    journalled = true;
+                }
+                // 尋ねただけなら、何も変わらない。切ったなら、編集が 1 つで、トラックが 1 本増える。
+                Request::ClipSlice { order, .. } if order.dry_run => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert_eq!(sliced.map(|own| own.track), Some(None));
+                }
+                Request::ClipSlice { .. } => {
+                    prop_assert_eq!(document.generation(), before.generation());
+                    prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
+                    prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
+                    prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
+                    let own = session.project().tracks.last().map(|own| own.id);
+                    prop_assert_eq!(sliced.map(|own| own.track), Some(own));
                     saved.after_an_edit(was, session);
                     journalled = true;
                 }
@@ -2339,6 +2359,7 @@ impl Workspace {
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::Touch { .. }

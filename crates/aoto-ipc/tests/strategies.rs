@@ -76,6 +76,7 @@ fn index(request: &Request) -> usize {
         Request::LineDetail { .. } => 53,
         Request::Bounce { .. } => 54,
         Request::PadPlay { .. } => 55,
+        Request::ClipSlice { .. } => 56,
     }
 }
 
@@ -117,6 +118,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Recover { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
+        | Request::ClipSlice { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }

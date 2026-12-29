@@ -56,6 +56,22 @@ fn bounce_words(order: &BounceOrder) -> Vec<String> {
     line
 }
 
+/// クリップを切る行 (`aoto` のあと)。
+fn slice_words(order: &SliceOrder) -> Vec<String> {
+    let mut line = vec![
+        "clip-slice".to_owned(),
+        order.track.to_string(),
+        order.scene.to_string(),
+    ];
+    match &order.by {
+        SliceBy::Hits => {}
+        SliceBy::Grid { beats } => line.push(format!("--grid={beats}")),
+        SliceBy::At { frames } => line.extend(frames.iter().map(|at| format!("--at={at}"))),
+    }
+    line.extend(order.dry_run.then(|| "--dry-run".to_owned()));
+    line
+}
+
 /// 書き出しの行 (`aoto` のあと)。
 fn export_words(order: &ExportOrder) -> Vec<String> {
     let mut rest = words(&["render", &order.out.to_string_lossy()]);
@@ -271,6 +287,7 @@ fn arguments(request: &Request) -> Vec<String> {
             with(expected, &None, words.map(str::to_owned).collect())
         }
         Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
+        Request::ClipSlice { order, expected } => with(expected, &None, slice_words(order)),
         Request::AssetImport {
             path,
             into,
@@ -1673,6 +1690,7 @@ impl Side {
             | Request::JobCancel { .. }
             | Request::AssetVerify
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
@@ -2313,6 +2331,7 @@ impl Rig {
             Request::Show
             | Request::AssetImport { .. }
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }
@@ -2395,6 +2414,7 @@ fn variant(request: &Request) -> String {
         Request::Recover { .. } => "recover".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
         Request::Bounce { .. } => "bounce".to_owned(),
+        Request::ClipSlice { .. } => "clip-slice".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
@@ -4619,6 +4639,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Recover { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
+        | Request::ClipSlice { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }

@@ -1,0 +1,60 @@
+//! オーディオクリップを切って、ドラムのパッドに並べる依頼 ([`crate::Request::ClipSlice`]) と、その結果。
+
+use aoto_core::{SceneId, SceneRef, TrackId, TrackRef};
+use serde::{Deserialize, Serialize};
+
+/// どこで切るか。クリップの鳴り始めは、いつも切れ目になる。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SliceBy {
+    /// 打音の頭 (読み込むときに見つけたもの)。音を読み込んでいるアプリが要る。
+    Hits,
+    /// クリップの頭から `beats` 拍ごと。
+    Grid { beats: f64 },
+    /// 音声ファイルの、このフレーム。
+    At {
+        #[cfg_attr(feature = "ts", ts(type = "Array<number>"))]
+        frames: Vec<u64>,
+    },
+}
+
+/// [`crate::Request::ClipSlice`] の頼み方。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct SliceOrder {
+    pub track: TrackRef,
+    pub scene: SceneRef,
+    pub by: SliceBy,
+    /// 真なら、切れ目を答えるだけで、何も変えない。
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub dry_run: bool,
+}
+
+/// 切れ目 1 つと、そこから始まるスライスのパッド。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SliceCut {
+    /// 音声ファイルのフレーム。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub frame: u64,
+    /// パッドのノート番号。
+    pub note: u8,
+}
+
+/// [`crate::Request::ClipSlice`] の結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SliceReport {
+    /// 足したドラムのトラック。切れ目を尋ねただけなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub track: Option<TrackId>,
+    pub scene: SceneId,
+    /// 頭から順に。
+    pub cuts: Vec<SliceCut>,
+    /// このシーンを起動すると、もとのクリップも一緒に鳴って、2 重に聞こえるか (もとのトラックをミュートしていなければ、真)。
+    pub doubled: bool,
+}

@@ -31,6 +31,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
+import type { SliceReport } from "./SliceReport";
 import type { SoundReport } from "./SoundReport";
 import type { StayedTargets } from "./StayedTargets";
 import type { TakeList } from "./TakeList";
@@ -228,6 +229,10 @@ exported?: ExportReport,
  * 終わった `bounce` の結果。ほかの依頼への答えには無い。
  */
 bounced?: BounceReport, 
+/**
+ * `clip_slice` の結果。ほかの依頼への答えには無い。
+ */
+sliced?: SliceReport, 
 /**
  * クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。
  */

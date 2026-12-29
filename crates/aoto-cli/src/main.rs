@@ -19,7 +19,8 @@ use aoto_ipc::{
     DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
     JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
-    Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    Request, Response, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery, SoundSeen,
+    TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -711,6 +712,36 @@ enum Action {
         #[arg(long, value_name = "HZ")]
         sample_rate: Option<u32>,
     },
+    /// オーディオクリップを切れ目で分け、ドラムのパッドと、もとと同じに鳴らすノートにする
+    ///
+    /// いちばん後ろにドラムのトラックを足し、同じシーンに、同じ長さのクリップを置く。スライスはノート 36 (C1) から上へ、1 枚ずつ。
+    /// 切れ目は、何も付けなければ打音の頭 (音を読み込んでいるアプリが要るので、--live で)。--grid か --at なら、プロジェクトファイルでも切れる。
+    /// クリップの鳴り始めは、いつも切れ目になる。
+    ///
+    /// もとのテンポで、もとの高さのままなら、切ったものを順に鳴らすと、もとの音にぴったり戻る。テンポを上げると、次のスライスが前の余韻を止め
+    /// (どのパッドも、止めあう組 1)、下げると、あいだが空く。1 枚だけ鳴らすと、次の打音の頭が 1 ms だけ、消えながら聞こえる。
+    ///
+    /// もとのクリップは残り、同じシーンにある: scene-launch すると、両方が鳴って 2 重に聞こえる (結果の `doubled`)。
+    /// 片方だけにするなら、もとのトラックを track-set-mute するか、もとのクリップを clip-clear する。
+    /// 音量・高さ・起動の設定は写し、トラックのデバイス・音量・センド、クリップのエンベロープとフォローアクションは写さない。Undo 1 回で全部戻る。
+    /// ループの折り返しで重ねる音 (`loop_fade_ms`) も写らない。
+    ///
+    /// 結果は JSON の "sliced" (切れ目のフレームとノート)。断るもの: ノートのクリップ、フェードのあるクリップ、64 枚を超える切り方
+    ClipSlice {
+        /// トラック (番号か id:<n>)
+        track: TrackRef,
+        /// クリップのシーン (番号か id:<n>)
+        scene: SceneRef,
+        /// クリップの頭から、この拍ごとに切る (1/64 以上。例: 0.5)
+        #[arg(long, value_name = "BEATS", conflicts_with = "at")]
+        grid: Option<f64>,
+        /// 音声ファイルのこのフレームで切る (いくつでも書ける)
+        #[arg(long, value_name = "FRAME")]
+        at: Vec<u64>,
+        /// 切れ目を答えるだけで、何も変えない
+        #[arg(long)]
+        dry_run: bool,
+    },
     #[command(flatten)]
     File(FileAction),
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
@@ -1399,6 +1430,25 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             },
             expected,
         },
+        Action::ClipSlice {
+            track,
+            scene,
+            grid,
+            at,
+            dry_run,
+        } => Request::ClipSlice {
+            order: SliceOrder {
+                track: *track,
+                scene: *scene,
+                by: match grid {
+                    Some(beats) => SliceBy::Grid { beats: *beats },
+                    None if at.is_empty() => SliceBy::Hits,
+                    None => SliceBy::At { frames: at.clone() },
+                },
+                dry_run: *dry_run,
+            },
+            expected,
+        },
         Action::Render {
             out,
             scene,
@@ -1592,6 +1642,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::JobCancel { .. }
         | Request::AssetVerify
         | Request::Bounce { .. }
+        | Request::ClipSlice { .. }
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }

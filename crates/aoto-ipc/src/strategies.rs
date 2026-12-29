@@ -14,7 +14,7 @@ use crate::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
     ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
-    SlotRef, SoundQuery,
+    SliceBy, SliceOrder, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -72,6 +72,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::RecoveryDiscard { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
+        | Request::ClipSlice { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::AssetRestore { expected, .. }
@@ -424,6 +425,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             },
         ),
         1 => bounce(),
+        1 => slice(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -709,6 +711,26 @@ fn bounce() -> impl Strategy<Value = Request> {
                 what,
                 replace,
                 sample_rate,
+            },
+            expected,
+        },
+    )
+}
+
+/// オーディオクリップを切る依頼。
+fn slice() -> impl Strategy<Value = Request> {
+    let by = prop_oneof![
+        Just(SliceBy::Hits),
+        prop::sample::select(vec![0.0, 0.25, 1.0]).prop_map(|beats| SliceBy::Grid { beats }),
+        prop::collection::vec(0_u64..100_000, 0..4).prop_map(|frames| SliceBy::At { frames }),
+    ];
+    (0_usize..4, 0_usize..3, by, any::<bool>(), expected()).prop_map(
+        |(track, scene, by, dry_run, expected)| Request::ClipSlice {
+            order: SliceOrder {
+                track: track.into(),
+                scene: scene.into(),
+                by,
+                dry_run,
             },
             expected,
         },

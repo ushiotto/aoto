@@ -27,11 +27,12 @@ use aoto_ipc::{
     MidiPort, MidiPortState, MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit,
     PresetReport, PresetSeen, PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings,
     PreviewSound, PreviewState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording,
-    Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef,
-    SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex,
-    SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen,
-    SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake,
-    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SliceBy,
+    SliceCut, SliceOrder, SliceReport, SlotRef, SoundCount, SoundCursor, SoundDepth, SoundEntry,
+    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport, StemSilence,
+    StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
+    PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -396,6 +397,16 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 samples_over_0db: 1,
                 cut_off_db: Some(0.5),
                 follow_left: true,
+            })
+        }),
+        sliced: full.then(|| {
+            let demo = aoto_core::Session::demo();
+            let (track, scene) = (demo.project().tracks[0].id, demo.project().scenes[0].id);
+            Box::new(SliceReport {
+                track: Some(track),
+                scene,
+                cuts: vec![SliceCut { frame: 1, note: 1 }],
+                doubled: true,
             })
         }),
         exported: full.then(|| {
@@ -1075,6 +1086,9 @@ fn samples() -> Vec<String> {
         tailed(ExportTail::Silent { limit: 0.5 }),
         split(export(ExportWhat::SONG, ExportFormat::I16)),
         bounce(BounceWhat::Song, None),
+        slice(SliceBy::Hits, false),
+        slice(SliceBy::Grid { beats: 0.5 }, true),
+        slice(SliceBy::At { frames: vec![1] }, false),
         bounce(
             BounceWhat::Clip {
                 scene: 0.into(),
@@ -1199,7 +1213,8 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 25] = [
+const WIRE_ROOTS: [&str; 26] = [
+    "SliceReport",
     "BounceReport",
     "ExportReport",
     "Request",
@@ -1304,6 +1319,18 @@ const fn bounce(what: BounceWhat, sample_rate: Option<u32>) -> Request {
             what,
             replace: true,
             sample_rate,
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
+const fn slice(by: SliceBy, dry_run: bool) -> Request {
+    Request::ClipSlice {
+        order: SliceOrder {
+            track: aoto_core::Ref::Position(0),
+            scene: aoto_core::Ref::Position(0),
+            by,
+            dry_run,
         },
         expected: Expected::NOTHING,
     }

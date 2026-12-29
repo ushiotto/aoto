@@ -138,6 +138,7 @@ impl State {
             }
             Request::AssetImport { .. }
             | Request::Bounce { .. }
+            | Request::ClipSlice { .. }
             | Request::AssetLocate { .. }
             | Request::AssetVerify
             | Request::AssetUnused
