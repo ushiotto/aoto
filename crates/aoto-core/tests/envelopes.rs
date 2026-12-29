@@ -527,11 +527,11 @@ fn driven_values_name_the_stored_value_that_is_not_heard() {
     .unwrap();
     let track = &s.project().tracks[0];
     let playing = (track.id, track.clips[0].as_ref().unwrap().id);
-    let driven = driven_values(s.project(), [playing], &[]);
+    let driven = driven_values(s.project(), [playing], |_| false, &[]);
     assert_eq!(driven.len(), 1);
     assert_eq!(driven[0].stored, ParamValue::Number(-0.25));
     assert_eq!(driven[0].target, Automated::TrackMix { param });
-    assert_eq!(driven_values(s.project(), [], &[]), []);
+    assert_eq!(driven_values(s.project(), [], |_| false, &[]), []);
 }
 
 /// 短くして、どの点も隠れたエンベロープは、何も動かしていない。終わりちょうどの点も、鳴る範囲の外。長さを戻せば、また動かす。
@@ -549,7 +549,7 @@ fn an_envelope_whose_points_are_all_hidden_drives_nothing() {
         s.dispatch(&length).unwrap();
         let track = &s.project().tracks[0];
         let playing = (track.id, track.clips[0].as_ref().unwrap().id);
-        let found = driven_values(s.project(), [playing], &[]);
+        let found = driven_values(s.project(), [playing], |_| false, &[]);
         assert_eq!(found.len(), driven, "{beats}");
         assert_eq!(envelopes(&s).len(), 1);
     }

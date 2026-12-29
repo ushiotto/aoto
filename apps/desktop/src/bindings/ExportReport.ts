@@ -19,6 +19,10 @@ cut_off_db?: number,
  */
 samples?: Array<SampleState>, 
 /**
+ * 正規化で掛けたゲイン (dB)。頼んだとき ([`ExportOrder::normalize`]) だけ。大きさの値は、どれも、これを掛けたあとのもの。
+ */
+gain_db?: number, 
+/**
  * トラックごとのファイル。頼んだとき ([`ExportOrder::stems`]) だけ。上の値は、ミックスのもの。
  */
 stems?: StemsReport, };

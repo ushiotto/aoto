@@ -72,6 +72,9 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
     };
     rest.push(format!("--format={format}"));
     rest.extend(order.stems.then(|| "--stems".to_owned()));
+    let normalize = order.normalize.map(|peak| format!("--normalize={peak}"));
+    rest.extend(normalize);
+    rest.extend(order.dither.then(|| "--dither".to_owned()));
     rest
 }
 
@@ -1765,7 +1768,7 @@ fn saved_part(output: &str) -> serde_json::Value {
         "asset_help",
         "asset_folder",
         "runtime",
-        // エンベロープが動かしている値は、鳴っているあいだだけある。
+        // クリップのエンベロープが動かしている値は、鳴っているあいだだけある (曲の線は、ファイルでも動かしている)。
         "driven",
         // 再生位置は、再生の状態 (ファイルでは、いつも曲の頭)。
         "playhead",
@@ -4101,6 +4104,8 @@ fn export(what: ExportWhat) -> Request {
             sample_rate: 8_000,
             format: ExportFormat::I24,
             stems: false,
+            normalize: None,
+            dither: false,
         },
     }
 }

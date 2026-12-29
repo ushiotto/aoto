@@ -1,0 +1,405 @@
+//! 書き出しの正規化とディザー ([`aoto_app::Rendering`] の `normalize` と `dither`)。
+
+#![cfg(test)]
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use aoto_app::{Disk, RenderError, Rendered, Rendering, Span, WavFormat};
+use aoto_core::{
+    Command, EnvelopeTarget, FollowDeed, FollowUnit, LaunchQuantize, LfoRate, LfoShape, MixParam,
+    Session,
+};
+use aoto_file::removal::Permit;
+use aoto_file::{Before, Dir, ExportError, Files, Progress, Replace};
+use aoto_ipc::ExportTail;
+use aoto_pcm::Samples;
+
+/// テスト 1 つぶんの、空のフォルダ。
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let own = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("aoto-levels-{}-{own}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        Self(dir)
+    }
+
+    fn entries(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(&self.0).expect("list").flatten();
+        entries
+            .map(|own| own.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// 何も鳴らない `tracks` 本。
+fn silent(tracks: usize) -> Session {
+    let mut session = Session::default();
+    let mut run = |command| session.dispatch(&command).map(drop).expect("setup");
+    run(Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::None,
+    });
+    for name in ["A", "B"] {
+        run(Command::SceneAdd {
+            name: name.to_owned(),
+        });
+    }
+    for _ in 0..tracks {
+        run(Command::TrackAdd {
+            name: "T".to_owned(),
+        });
+    }
+    session
+}
+
+/// 2 本のトラック。1 本めは、重みで選ぶフォローアクションと、時間で回る LFO で、鳴り方が種と時計で決まる。
+fn chancy() -> Session {
+    let mut session = silent(2);
+    let mut run = |command: Command| {
+        let done = session.dispatch(&command);
+        done.unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    };
+    for (track, scene, pitch) in [(1, 1, 36), (1, 2, 55), (2, 1, 43)] {
+        let (track, clip) = (track.into(), scene.into());
+        run(Command::ClipSet {
+            track,
+            scene: scene.into(),
+            name: "C".to_owned(),
+        });
+        run(Command::ClipSetLength {
+            track,
+            scene: clip,
+            beats: 0.5,
+        });
+        run(Command::NoteAdd {
+            track,
+            scene: clip,
+            pitch,
+            start: 0.0,
+            length: 0.4,
+            velocity: 100,
+        });
+    }
+    for scene in [1, 2] {
+        run(Command::ClipSetFollow {
+            track: 1.into(),
+            scene: scene.into(),
+            count: 1,
+            unit: FollowUnit::Loops,
+            a: FollowDeed::Again,
+            chance_a: 50,
+            b: FollowDeed::Any,
+            chance_b: 50,
+        });
+    }
+    for (shape, rate) in [(LfoShape::Sine, 3.3), (LfoShape::SampleHold, 7.1)] {
+        run(Command::LfoAdd {
+            track: 1.into(),
+            shape,
+            rate: LfoRate::Hz(rate),
+        });
+    }
+    for lfo in [1, 2] {
+        run(Command::LfoSetDepth {
+            track: 1.into(),
+            lfo: lfo.into(),
+            target: EnvelopeTarget::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            depth: -0.2,
+        });
+    }
+    for track in [1, 2] {
+        run(Command::ClipLaunch {
+            track: track.into(),
+            scene: 1.into(),
+        });
+    }
+    session
+}
+
+fn order(out: &Path) -> Rendering<'_> {
+    Rendering {
+        out,
+        span: Span::Launched { bars: 2.0 },
+        tail: ExportTail::Silent { limit: 1.0 },
+        click: true,
+        sample_rate: 8_000,
+        format: WavFormat::F32,
+        stems: false,
+        normalize: None,
+        dither: false,
+    }
+}
+
+fn run(session: &Session, order: Rendering<'_>) -> Result<Rendered, RenderError> {
+    run_on(Disk, session, order, &Arc::default())
+}
+
+fn run_on(
+    disk: impl Files,
+    session: &Session,
+    order: Rendering<'_>,
+    progress: &Arc<Progress>,
+) -> Result<Rendered, RenderError> {
+    let from = (session.project(), None);
+    let own = (progress, Before::at(order.out));
+    order.write(disk, from, session.runtime(), &Samples::NONE, own)
+}
+
+/// WAV の音のところ。
+fn sound(path: &Path) -> Vec<u8> {
+    std::fs::read(path).expect("the file").split_off(44)
+}
+
+fn floats(path: &Path) -> Vec<f32> {
+    let bytes = sound(path);
+    let (samples, rest) = bytes.as_chunks();
+    assert_eq!(rest, [0; 0]);
+    samples.iter().map(|own| f32::from_le_bytes(*own)).collect()
+}
+
+/// `f32` のサンプルに丸めたもの。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ファイルのサンプルは f32: 丸めたものどうしを比べる"
+)]
+fn rounded(sample: f64) -> f32 {
+    sample as f32
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |peak, own| peak.max(own.abs()))
+}
+
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-5, "{a} {b}");
+}
+
+/// 種を省いても、選び方と LFO のある曲でも、2 度めに鳴る音は、測った音と 1 ビットも違わない: 正規化したファイルは、どのサンプルも、
+/// 正規化しないファイルに、そのファイルのピークから決まる倍率を掛けたもの。
+#[test]
+fn every_sample_is_raised_by_the_one_gain_that_brings_the_peak_to_the_target() {
+    let folder = Folder::new();
+    let (plain, raised) = (folder.0.join("plain.wav"), folder.0.join("raised.wav"));
+    let session = chancy();
+    let before = run(&session, order(&plain)).expect("plain");
+    assert_eq!(before.gain_db, None);
+    let quiet = floats(&plain);
+    for target in [0.0, -1.0, -33.3, -60.0] {
+        let normalize = Some(target);
+        let done = run(
+            &session,
+            Rendering {
+                normalize,
+                ..order(&raised)
+            },
+        );
+        let done = done.expect("raised");
+        let ratio = 10.0_f64.powf(target / 20.0) / f64::from(peak(&quiet));
+        let expected: Vec<u32> = quiet
+            .iter()
+            .map(|own| rounded(f64::from(*own) * ratio).to_bits())
+            .collect();
+        let written = floats(&raised);
+        assert!(written.iter().map(|own| own.to_bits()).eq(expected));
+        assert_eq!(peak(&written), rounded(10.0_f64.powf(target / 20.0)));
+        // レポートの大きさは、掛けたあとのもの。
+        close(done.stats.peak_db.expect("a peak"), target);
+        close(done.gain_db.expect("a gain"), 20.0 * ratio.log10());
+        let rms = before.stats.rms_db.expect("sound") + 20.0 * ratio.log10();
+        close(done.stats.rms_db.expect("sound"), rms);
+        assert_eq!(done.stats.samples_over_0db, 0);
+        assert_eq!(done.stats.frames, before.stats.frames);
+    }
+}
+
+/// どのステムにも、ミックスから決めた同じ倍率。マスターを絞ってあると、ステムだけが 0 dB を超え、レポートに出る。
+#[test]
+fn stems_take_the_gain_of_the_mix() {
+    let folder = Folder::new();
+    let mut session = chancy();
+    let quiet = Command::MasterSetVolume { volume_db: -30.0 };
+    session.dispatch(&quiet).expect("the master");
+    let (plain, raised) = (folder.0.join("plain"), folder.0.join("raised"));
+    let stems = |out, normalize| Rendering {
+        stems: true,
+        normalize,
+        // クリックは、マスターのあとで足す: 入れると、ミックスのピークがクリックで決まる。
+        click: false,
+        ..order(out)
+    };
+    run(&session, stems(&plain, None)).expect("plain");
+    let done = run(&session, stems(&raised, Some(-3.0))).expect("raised");
+    let mix = peak(&floats(&plain.join("00 Master.wav")));
+    let ratio = 10.0_f64.powf(-3.0 / 20.0) / f64::from(mix);
+    for name in ["00 Master.wav", "01 T.wav", "02 T.wav"] {
+        let expected = floats(&plain.join(name));
+        let expected = expected.iter().map(|own| rounded(f64::from(*own) * ratio));
+        assert!(
+            floats(&raised.join(name)).into_iter().eq(expected),
+            "{name}"
+        );
+    }
+    assert_eq!(done.stats.samples_over_0db, 0);
+    assert!(done.stems.iter().any(|(own, _)| own.samples_over_0db > 0));
+}
+
+/// 無音には、ピークがない: 何も変えず、書ける。
+#[test]
+fn silence_stays_silence() {
+    let folder = Folder::new();
+    let out = folder.0.join("silence.wav");
+    let order = Rendering {
+        normalize: Some(0.0),
+        click: false,
+        ..order(&out)
+    };
+    let done = run(&silent(1), order).expect("written");
+    assert_eq!((done.gain_db, done.stats.peak_db), (Some(0.0), None));
+    assert!(sound(&out).iter().all(|own| *own == 0));
+}
+
+/// 音を書き始めたところで、やめると言われるディスク。
+struct Stopping(Arc<Progress>);
+
+impl Files for Stopping {
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.starts_with(b"RIFF") {
+            self.0.cancel();
+        }
+        Disk.write(file, bytes)
+    }
+    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+        Disk.create(dir, name, mode)
+    }
+    fn sync(&self, file: &File) -> std::io::Result<()> {
+        Disk.sync(file)
+    }
+    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        Disk.rename(dir, from, to, replace)
+    }
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        Disk.sync_dir(dir)
+    }
+    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
+        Disk.relocate(from, name, to, new)
+    }
+    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        Disk.unlink(dir, name, permit)
+    }
+}
+
+/// 進み具合は、測るぶんも数える。測っているあいだも、書き始めたところでも、やめれば、前のファイルのほかには何も残らない。
+#[test]
+fn both_passes_count_and_can_be_cancelled() {
+    let folder = Folder::new();
+    let out = folder.0.join("mix.wav");
+    std::fs::write(&out, "the old one").expect("write");
+    let session = chancy();
+    let order = Rendering {
+        normalize: Some(0.0),
+        ..order(&out)
+    };
+    // 120 BPM の 2 小節と、余韻の上限の 1 秒。測るのと書くのとで、2 度。
+    let half = 5 * 8_000 * 8;
+    let total = 2 * half + 44;
+
+    let progress = Arc::new(Progress::default());
+    assert!(progress.cancel());
+    let done = run_on(Disk, &session, order, &progress);
+    let is_cancelled = matches!(done, Err(RenderError::File(ExportError::Cancelled)));
+    assert!(is_cancelled, "{done:?}");
+    assert_eq!(progress.bytes(), (0, Some(total)));
+
+    let progress = Arc::new(Progress::default());
+    let disk = Stopping(Arc::clone(&progress));
+    run_on(disk, &session, order, &progress).expect_err("cancelled");
+    let (done, _) = progress.bytes();
+    assert!((half..total).contains(&done), "{done}");
+    assert_eq!(std::fs::read(&out).expect("the old one"), b"the old one");
+    assert_eq!(folder.entries(), ["mix.wav"]);
+
+    let progress = Arc::new(Progress::default());
+    run_on(Disk, &session, order, &progress).expect("written");
+    // 余韻が早く鳴り終わったぶんは、書かない。測るぶんは、数え終えてある。頭の長さ 2 つ (8 バイト) は、終わりに書き直す。
+    let written = std::fs::metadata(&out).expect("the file").len();
+    assert_eq!(progress.bytes(), (half + written + 8, Some(total)));
+}
+
+/// 同じ注文なら、いつも同じ雑音。ステムどうしは、違う雑音。聞こえないと分かっているステムは、ちょうど 0 のまま。
+#[test]
+fn dither_repeats_differs_between_stems_and_leaves_muted_ones_alone() {
+    let folder = Folder::new();
+    let mut session = silent(3);
+    let mute = Command::TrackSetMute {
+        track: 3.into(),
+        muted: true,
+    };
+    session.dispatch(&mute).expect("mute");
+    for format in [WavFormat::I16, WavFormat::I24] {
+        let write = |name: &str, stems| {
+            let out = folder.0.join(name);
+            let order = Rendering {
+                dither: true,
+                click: false,
+                format,
+                stems,
+                ..order(&out)
+            };
+            run(&session, order).expect("written");
+            out
+        };
+        let (one, two) = (write("one", true), write("two", true));
+        let read = |of: &Path, name: &str| sound(&of.join(name));
+        let names = ["00 Master.wav", "01 T.wav", "02 T.wav"];
+        for (at, name) in names.iter().enumerate() {
+            let own = read(&one, name);
+            assert!(own.iter().any(|byte| *byte != 0), "{name}");
+            assert!(own == read(&two, name), "{name}");
+            for other in names.iter().skip(at + 1) {
+                assert!(own != read(&one, other), "{name} {other}");
+            }
+        }
+        assert!(read(&one, "03 T.wav").iter().all(|byte| *byte == 0));
+        assert!(sound(&write("mix.wav", false)) == read(&one, "00 Master.wav"));
+        for own in [one, two] {
+            std::fs::remove_dir_all(own).expect("the folder");
+        }
+    }
+}
+
+/// 鳴らす前に断る。
+#[test]
+fn a_wrong_peak_and_dither_without_rounding_are_refused() {
+    let folder = Folder::new();
+    let out = folder.0.join("mix.wav");
+    for peak in [0.1, -60.1, f64::NAN, f64::NEG_INFINITY] {
+        let order = Rendering {
+            normalize: Some(peak),
+            ..order(&out)
+        };
+        let done = run(&chancy(), order);
+        assert!(matches!(done, Err(RenderError::Peak)), "{peak}: {done:?}");
+    }
+    let order = Rendering {
+        dither: true,
+        ..order(&out)
+    };
+    let done = run(&chancy(), order);
+    assert!(matches!(done, Err(RenderError::FloatDither)), "{done:?}");
+    assert_eq!(folder.entries(), [""; 0]);
+}

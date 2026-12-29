@@ -407,6 +407,16 @@ enum Action {
         /// ぶんの差も出る)。`mastered` が true なら、マスターの音量かデバイスのぶん、ミックスとは違う。クリック (--click) が入るのは、ミックスだけ
         #[arg(long)]
         stems: bool,
+        /// ミックスのピークを、この大きさ (-60〜0 dBFS) にする: 全体に、同じゲインを 1 つ掛ける (上げも下げもし、形は変えない)。
+        /// 2 度鳴らして、1 度めに測る。見るのはサンプルの値で、サンプルのあいだのピークは、これを超えうる。
+        /// JSON の `gain_db` が、掛けたゲイン。ピーク・RMS・0 dB を超えた数・`cut_off_db` は、どれも掛けたあとの値。無音なら、何も変えない。
+        /// --stems なら、どのファイルにも、ミックスから決めた同じゲインを掛ける。ステムだけが 0 dB を超えることがあり、i24/i16 では切れるので、f32 を勧める
+        #[arg(long, value_name = "DB", allow_negative_numbers = true)]
+        normalize: Option<f64>,
+        /// (--format i24 か i16 のみ) 丸めの前に、最下位ビットの大きさの雑音 (TPDF ディザー) を足す。小さい音のひずみが、一様な雑音になる。
+        /// 同じ注文なら、いつも同じファイルになる。ミュートかソロで無音のステムには足さない
+        #[arg(long)]
+        dither: bool,
     },
     /// (--live のみ) 起動中のアプリを空のプロジェクトにする。保存していない変更は捨てる
     New,
@@ -883,7 +893,7 @@ struct Answered {
     /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cut_clips: Vec<aoto_core::CutClip>,
-    /// 鳴らすことになっているクリップのエンベロープが動かす値と、そのあいだ聞こえない、つまみの値。
+    /// 鳴らすことになっているクリップのエンベロープか、曲の線が動かす値と、そのあいだ聞こえない、つまみの値。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     driven: Vec<aoto_core::DrivenValue>,
 }
@@ -895,6 +905,7 @@ impl Answered {
         let driven = aoto_core::driven_values(
             &shown.view.project,
             playhead.sounding(),
+            |track| playhead.is_on_the_song(track),
             &playhead.overrides,
         );
         Self {
@@ -1122,6 +1133,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             sample_rate,
             format,
             stems,
+            normalize,
+            dither,
         } => {
             let clips = export_clips(clip)?;
             let what = match (song, scene, clips.is_empty()) {
@@ -1152,6 +1165,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                         Encoding::I16 => ExportFormat::I16,
                     },
                     stems: *stems,
+                    normalize: *normalize,
+                    dither: *dither,
                 },
             }
         }
@@ -3090,6 +3105,13 @@ mod tests {
         let level = |own: &serde_json::Value| own["rms_db"].as_f64().expect("a level");
         assert!(level(&lined) < level(&song) - 6.0, "{lined} {song}");
         assert!(faded != placed);
+        // つまみの値が聞こえないことを、`show` が言う。クリップの線ではないので、`clip` はない。
+        let shown = run(&cli(&["show"])).expect("show");
+        let shown: serde_json::Value = serde_json::from_str(&shown).expect("json");
+        let driven = shown["driven"].as_array().expect("driven");
+        assert_eq!(driven.len(), 1, "{shown}");
+        assert_eq!(driven[0]["stored"], 0.0);
+        assert!(driven[0].get("clip").is_none());
         // ステムにも、同じ線が入る。
         let folder = format!("{wav}-stems");
         let stems = run(&cli(&["render", &folder, "--song", "--stems"])).expect("stems");

@@ -2529,15 +2529,19 @@ button[aria-disabled="true"] {
   gap: 4px;
 }
 
+/* 右の下向きの三角は、打ち込む欄と見分けるための、選ぶ欄の印。 */
 .prefs select,
 .export-row select {
   min-width: 0;
   max-width: 260px;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 20px 0 6px;
   font: inherit;
   color: inherit;
-  background: var(--bg);
+  background:
+    linear-gradient(to bottom right, var(--ink) 50%, transparent 50%) right 6px center / 4px 5px no-repeat,
+    linear-gradient(to bottom left, var(--ink) 50%, transparent 50%) right 10px center / 4px 5px no-repeat,
+    var(--bg);
   border: var(--bw) solid var(--ink);
   border-radius: 0;
   appearance: none;

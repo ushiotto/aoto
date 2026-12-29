@@ -12,6 +12,7 @@ import {
   positionText,
   rateOf,
   sceneIn,
+  parsePeak,
   suggestedName,
   unready,
 } from "./exportOrder";
@@ -114,7 +115,31 @@ test("a position is shown as bar, beat and tick, and an open end as nothing", ()
   expect(fromLoop({ enabled: false, start: 4, end: 8 })).toEqual({ from: 4, to: 8 });
 });
 
+test("the peak and the dither go into the order only where they are asked for and mean something", () => {
+  const chosen = { ...FIRST_CHOICES, normalize: true, peak: -0.5, dither: true };
+  expect(exportOrder({ ...chosen, format: "i16" }, ON, OUT)).toMatchObject({ normalize: -0.5, dither: true });
+  const float = exportOrder(chosen, ON, OUT);
+  expect(float).toMatchObject({ normalize: -0.5 });
+  expect(float).not.toHaveProperty("dither");
+  expect(exportOrder({ ...FIRST_CHOICES, peak: -6 }, ON, OUT)).not.toHaveProperty("normalize");
+});
+
+test.each([
+  ["-1", -1],
+  [" -0.25 ", -0.25],
+  ["0", 0],
+  ["-60", -60],
+  ["-60.01", null],
+  ["0.1", null],
+  ["-", null],
+  ["", null],
+])("a typed peak %s is read as %s", (typed, peak) => {
+  expect(parsePeak(typed)).toBe(peak);
+});
+
 test("the suggested file stands beside the project", () => {
-  expect(suggestedName("/music/night.aoto")).toBe("/music/night.wav");
-  expect(suggestedName(null)).toBe("untitled.wav");
+  expect(suggestedName("/music/night.aoto", false)).toBe("/music/night.wav");
+  expect(suggestedName(null, false)).toBe("untitled.wav");
+  expect(suggestedName("/music/night.aoto", true)).toBe("/music/night stems");
+  expect(suggestedName(null, true)).toBe("untitled stems");
 });
