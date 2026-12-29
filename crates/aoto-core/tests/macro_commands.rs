@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use aoto_core::strategies::{rack_turn, RackSeed, RackTurn};
 use aoto_core::{
     Automation, Command, Device, DeviceKind, DroppedMacroTarget, Host, HostRef, Macro, MacroRef,
-    ParamId, ParamValue, Project, Rack, Range, Ref, Session, TrackId, MAX_MACROS_PER_RACK,
+    ParamId, ParamValue, Project, Rack, Range, Ref, Scaling, Session, TrackId, MAX_MACROS_PER_RACK,
     MAX_MACRO_TARGETS,
 };
 use proptest::prelude::*;
@@ -447,8 +447,13 @@ fn told(command: &Command, before: &Project, after: &Project, seen: &mut BTreeMa
                 };
                 let (least, most) = (now.from.min(now.to), now.from.max(now.to));
                 let near = value.clamp(least, most);
-                let slip = (now.at(new.value) - near).abs();
-                assert!(slip <= (max - min) * 1.0e-5, "{param}: {slip} from {near}");
+                // つまみの目盛りの上で測る。画面の「ずれている」の印は、0.0005 から付く (src/logic/macroDrift.ts)。
+                let reached = now.at(new.value);
+                let slip = match param.descriptor().scaling {
+                    Scaling::Logarithmic => (reached / near).ln() / (max / min).ln(),
+                    Scaling::Linear | Scaling::Discrete => (reached - near) / (max - min),
+                };
+                assert!(slip.abs() <= 1.0e-5, "{param}: {slip} from {near}");
                 let outside = near.to_bits() != value.to_bits();
                 add(if outside {
                     "first target, value outside"

@@ -127,7 +127,12 @@ const isArea = (name: string | null): name is Declarable =>
   name === "dialog";
 
 /** つまみになりうる値のすべて。 */
-const KNOB_PARAMS: readonly KnobParam[] = [...PARAMETERS.map((parameter) => parameter.id), "level_db", ...CLIP_KNOBS];
+const KNOB_PARAMS: readonly KnobParam[] = [
+  ...PARAMETERS.map((parameter) => parameter.id),
+  "level_db",
+  "share",
+  ...CLIP_KNOBS,
+];
 
 /** 属性に書かれた ID。書かれていない・数でなければ null。 */
 const idIn = (values: readonly (string | null | undefined)[]): number | null => {

@@ -2,11 +2,11 @@
 //
 // オーディオクリップの値と、サンプラーの音の中の場所は、見ていた音の中でだけ意味がある。同じクリップ・同じデバイスでも、音が
 // 替わったら (Undo、CLI、ファイルの差し替え)、押したあとでも、打ちかけでも、もう当てない。
-import type { Project, RackChainId, TrackId } from "../types";
+import type { MacroId, Project, RackChainId, TrackId } from "../types";
 import { isClipKnob, type KnobParam } from "./chain";
 import { clipIn, clipSoundOf } from "./clips";
 import { findDevice } from "./devices";
-import { chainKey, clipOwner, sendKey, type Owner } from "./owner";
+import { chainKey, clipOwner, macroKey, sendKey, type Owner } from "./owner";
 import { isPlace, soundOf } from "./sampler";
 
 /** つまみの持ち主と、そのとき鳴らしていた音 (どの音声ファイルの、どの中身か。音に関わらないなら null)。 */
@@ -24,9 +24,10 @@ function soundUnder(project: Project, owner: Owner): string | null {
 
 /** `project` を見て、`owner` を掴む・打ち込みはじめる・押す。 */
 export const holding = (project: Project, owner: Owner): Held => ({ owner, sound: soundUnder(project, owner) });
-/** センドとチェーンは、音に関わらない。 */
+/** センドとチェーンとマクロは、音に関わらない。 */
 export const holdingSend = (from: TrackId, to: TrackId): Held => ({ owner: sendKey(from, to), sound: null });
 export const holdingChain = (chain: RackChainId): Held => ({ owner: chainKey(chain), sound: null });
+export const holdingMacro = (macro: MacroId): Held => ({ owner: macroKey(macro), sound: null });
 
 /** `a` に対して決めた `params` の値を、`b` に当ててよいか。 */
 export const sameHeld = (a: Held, b: Held, params: readonly KnobParam[]): boolean =>

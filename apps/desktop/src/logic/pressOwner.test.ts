@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createPressOwner, endedText, type Picker } from "./pressOwner";
+import { createPressOwner, endedText, type Picker, type PressOwner } from "./pressOwner";
 
 const PAN = "track_mix/id:10/pan";
 const nothing = () => {};
@@ -34,7 +34,7 @@ function set() {
 test("a press belongs to one: the part, the Map or MIDI", () => {
   const { owner, goesTo } = set();
   expect(goesTo()).toBe("edit");
-  owner.startLfo(30);
+  owner.startMap({ kind: "lfo", lfo: 30 });
   // まだ選べない部品は、いつもどおり動く。
   expect(goesTo()).toBe("edit");
   owner.offer(new Set([PAN]));
@@ -52,7 +52,7 @@ test("the Map begins only after MIDI has answered; until then a press goes to no
   const { owner, asked, answered, goesTo } = set();
   owner.waiting(4);
   expect(goesTo()).toBe("midi");
-  owner.startLfo(30);
+  owner.startMap({ kind: "lfo", lfo: 30 });
   owner.offer(new Set([PAN]));
   expect([asked, goesTo()]).toEqual([["any"], "nobody"]);
   // 遅れて届いた、この画面の待ちの番号では、まだ決めない。
@@ -66,14 +66,14 @@ test("the Map begins only after MIDI has answered; until then a press goes to no
 test("a refused stop leaves MIDI on", async () => {
   const { owner, answered, goesTo } = set();
   owner.waiting(4);
-  owner.startLfo(30);
+  owner.startMap({ kind: "lfo", lfo: 30 });
   await answered(4);
   expect([goesTo(), owner.now().mode]).toEqual(["midi", { kind: "midi", number: 4, started: false }]);
 });
 
 test("a wait that the CLI begins takes over the Map, and its end gives the parts back", () => {
   const { owner, goesTo } = set();
-  owner.startLfo(30);
+  owner.startMap({ kind: "lfo", lfo: 30 });
   owner.waiting(1);
   expect([goesTo(), endedText(owner.now(), "midi")]).toEqual(["midi", "LFO の Map は終えた。"]);
   owner.waiting(null);
@@ -94,11 +94,19 @@ test("what the screen began goes on after each mapping, until its panel closes",
 });
 
 test("a stop, or an LFO that is gone, while MIDI still answers takes the Map back", async () => {
-  for (const take of ["stop", "leaveLfo"] as const) {
+  const takes = [
+    (owner: PressOwner) => {
+      owner.stop();
+    },
+    (owner: PressOwner) => {
+      owner.leaveMap("lfo");
+    },
+  ];
+  for (const take of takes) {
     const { owner, answered, goesTo } = set();
     owner.waiting(1);
-    owner.startLfo(30);
-    owner[take]();
+    owner.startMap({ kind: "lfo", lfo: 30 });
+    take(owner);
     // oxlint-disable-next-line no-await-in-loop -- 1 つずつ確かめる
     await answered(null);
     expect(goesTo()).toBe("edit");
@@ -125,7 +133,7 @@ test("a stop that throws gives the parts back to whoever the state says", async 
     const owner = createPressOwner();
     owner.connect(stop);
     owner.waiting(4);
-    owner.startLfo(30);
+    owner.startMap({ kind: "lfo", lfo: 30 });
     await nextTurn();
     // まだ待っている。知らせが来れば、部品に戻る。
     const { kind } = owner.now().mode;
@@ -133,7 +141,7 @@ test("a stop that throws gives the parts back to whoever the state says", async 
     const back = owner.now().mode.kind;
     // もう待っていないと分かっていれば、頼まれた Map を始める。
     owner.startMidi();
-    owner.startLfo(30);
+    owner.startMap({ kind: "lfo", lfo: 30 });
     await nextTurn();
     return [kind, back, owner.now().mode.kind];
   });
@@ -145,7 +153,7 @@ test("a stop that throws gives the parts back to whoever the state says", async 
 
 test("a press belongs to nobody else when its owner went away meanwhile", () => {
   const { owner } = set();
-  owner.startLfo(30);
+  owner.startMap({ kind: "lfo", lfo: 30 });
   owner.offer(new Set([PAN]));
   const press = owner.press(PAN);
   owner.stop();
@@ -167,4 +175,24 @@ test("listeners hear every change until they leave, and disconnecting starts ove
   leave();
   owner.startMidi();
   expect(heard).toHaveBeenCalledTimes(2);
+});
+
+test("the Map of a macro and that of an LFO end each other, and only their own end them", () => {
+  const { owner, goesTo } = set();
+  const macro = { kind: "macro", macro: 90 } as const;
+  owner.startMap({ kind: "lfo", lfo: 30 });
+  owner.startMap(macro);
+  owner.offer(new Set([PAN]));
+  expect([goesTo(), endedText(owner.now(), "macro")]).toEqual(["macro", "LFO の Map は終えた。"]);
+  // LFO の欄が閉じても、マクロの Map は続く。
+  owner.leaveMap("lfo");
+  expect(goesTo()).toBe("macro");
+  // 別のマクロに替えても、終わったことわりは出ない。選べる部品は、選び直し。
+  owner.startMap({ kind: "macro", macro: 91 });
+  expect([goesTo(), endedText(owner.now(), "macro")]).toEqual(["edit", ""]);
+  owner.startMidi();
+  expect(endedText(owner.now(), "midi")).toBe("マクロの Map は終えた。");
+  owner.startMap(macro);
+  owner.leaveMap("macro");
+  expect(goesTo()).toBe("nobody");
 });

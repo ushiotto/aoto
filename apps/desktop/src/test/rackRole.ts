@@ -1,9 +1,12 @@
 // ラックの Command を、本物と同じく中身に当てるアプリ役 (src/test/chainHarness.ts の一部)。
 import type { Command, Device, Rack, RackChain } from "../types";
+import { applyMacro, isMacroCommand, type MacroCommand } from "./macroRole";
 import { chainOfRack, rackOf } from "./rackFixtures";
 
-export type RackCommand = Extract<Command, { type: `rack_${string}` }>;
-export const isRackCommand = (command: Command): command is RackCommand => command.type.startsWith("rack_");
+type Racked = Extract<Command, { type: `rack_${string}` }>;
+export type RackCommand = Racked | MacroCommand;
+export const isRackCommand = (command: Command): command is RackCommand =>
+  isMacroCommand(command) || command.type.startsWith("rack_");
 
 interface Chained {
   devices: Device[];
@@ -15,7 +18,7 @@ const idOf = (target: number | { id: number }): number => (typeof target === "nu
 export const NEW_RACK = 80;
 export const NEW_CHAIN = 90;
 
-function mixed(chain: RackChain, command: RackCommand): RackChain {
+function mixed(chain: RackChain, command: Racked): RackChain {
   if (command.type === "rack_chain_rename") return { ...chain, name: command.name };
   if (command.type === "rack_chain_set_gain") return { ...chain, gain_db: command.gain_db };
   return command.type === "rack_chain_set_mute" ? { ...chain, muted: command.muted } : chain;
@@ -42,6 +45,7 @@ export function placedIn(
 }
 
 export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
+  if (isMacroCommand(command)) return applyMacro(own, command);
   const { devices, racks = [] } = own;
   if (command.type === "rack_group") {
     const added = rackOf(NEW_RACK, chainOfRack(NEW_CHAIN, [idOf(command.first)]));

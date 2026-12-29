@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { removeGestures, renameChain } from "./mapActs";
+import { removeGestures, renameChain, typeIn } from "./mapActs";
 import { keyRows, type Act, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
 import { presetSurveys } from "./mapPresets";
@@ -67,12 +67,16 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     return [{ gesture: "クリック (いまは押せない)", act: () => element.click({ force: true }) }];
   if (["device-remove", "rack-remove", "chain-remove"].some((name) => classes.includes(name)))
     return removeGestures(element);
-  if (classes.includes("chain-name")) return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
+  if (["chain-name", "macro-name"].some((name) => classes.includes(name)))
+    return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
+  if (classes.includes("range")) return [{ gesture: "入力して Enter", act: typeIn(element) }];
   if (role === "combobox") {
-    const other = await element.evaluate((node) =>
-      node instanceof HTMLSelectElement ? (node.selectedIndex + 1) % node.options.length : 0,
-    );
+    // 次のもの。マクロの先の一覧は、はじめのものが、もう先なので、最後のもの。
+    const other = await element.evaluate((node) => {
+      if (!(node instanceof HTMLSelectElement)) return 0;
+      return node.className === "macro-pick" ? node.options.length - 1 : (node.selectedIndex + 1) % node.options.length;
+    });
     return [{ gesture: "選択", act: () => element.selectOption({ index: other }) }];
   }
   return [{ gesture: "クリック", act: () => element.click() }];
@@ -93,6 +97,9 @@ async function openDevice(page: Page, state: Script, index: number) {
  * `opened` で開いた画面の、`selector` に当たる部品を、1 つずつ操作する調査。押すと画面が変わって、ほかの部品を操作できなくなる
  * ものは、`size` を 1 にする (1 つごとに開き直す)。
  */
+/** マクロの先の名前 (`… マクロ 1 Push から 4 Filter Cutoff を外す` の `4 Filter Cutoff`)。 */
+const MACRO_TARGET = /(?<= マクロ .+ (?:から|のときの|の)) \d+ .+?(?= を外す$| の向きを逆にする$|$)/u;
+
 export const controlSurvey = (
   id: string,
   opened: (page: Page) => Promise<void>,
@@ -106,7 +113,8 @@ export const controlSurvey = (
     const found = page.locator(selector);
     return Array.from({ length: await found.count() }, (_, index) => async () => {
       const element = found.nth(index);
-      const control = await describeControl(element);
+      const described = await describeControl(element);
+      const control = { ...described, name: described.name.replace(MACRO_TARGET, " <target>") };
       const rows: Row[] = [];
       for (const { gesture, act } of await gesturesOf(element, control.role)) {
         await takeReceived(page);

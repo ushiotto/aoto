@@ -42,6 +42,7 @@ export function thinned(moves: readonly Moved[]): readonly Moved[] {
 /** トラックのつまみの値を決める Command なら、その値。 */
 function turnedTo(command: SentCommand): number | null {
   if (command.type === "send_set") return command.level_db;
+  if (command.type === "macro_set") return command.value;
   const turns = command.type === "device_set_param" || command.type === "track_set_mix";
   return turns && typeof command.value === "number" ? command.value : null;
 }

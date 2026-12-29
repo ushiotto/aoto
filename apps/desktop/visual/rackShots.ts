@@ -47,8 +47,37 @@ export const RACK_SHOTS: Shot[] = [
     },
   },
   {
+    name: "chain-rack-macros",
+    shows:
+      "ラックの下に、マクロが 3 つ。はじめのものの設定を開いて、名前と、回す先 3 つの範囲と、ずれている先の印が見える",
+    script: "chain_rack_macros",
+    chain: { track: "Kick", device: "1 Source", folded: true, press: "Kick ラック 1 マクロ 1 Push の設定" },
+  },
+  {
+    name: "chain-rack-macros-mapping",
+    shows: "マクロの先を、つまみを押して選んでいるところ: 選べるつまみに印。もう回しているつまみに、マクロの名前",
+    script: "chain_rack_macros",
+    chain: {
+      track: "Kick",
+      device: "3 Drive",
+      press: ["Kick ラック 1 マクロ 1 Push の設定", "Kick ラック 1 マクロ 1 Push の先を、つまみを押して選ぶ"],
+    },
+  },
+  {
+    name: "chain-rack-macros-full",
+    shows: "上限の 8 つのマクロ。チェーンをすべてたたんでも、残る",
+    script: "chain_rack_macros_full",
+    chain: { track: "Kick", device: "1 Source", folded: true },
+  },
+  {
+    name: "chain-rack-macros-dropped",
+    shows: "先のあったデバイスを消したところ。マクロの下に、失った先のことわり",
+    script: "chain_rack_macros_dropped",
+    chain: { track: "Kick", device: "1 Source", folded: true },
+  },
+  {
     name: "chain-racks-master",
-    shows: "マスターの、並列のコンプレッサーのラック。うしろにリミッター",
+    shows: "マスターの、並列のコンプレッサーのラックと、そのマクロ。うしろにリミッター",
     script: "chain_racks_master",
     chain: { track: "Master", device: "1 EQ" },
   },

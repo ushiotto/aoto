@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import type { ScreenTarget } from "../logic/mapTargets";
 import { chosenTarget, MAP_ATTRIBUTE } from "../logic/mapTargets";
 import { createPressInput } from "../logic/pressInput";
-import { createPressOwner, type Owning, type PartName, type Picker } from "../logic/pressOwner";
+import { createPressOwner, mapOf, type Owning, type PartName, type Picker } from "../logic/pressOwner";
 import type { DocumentId, View } from "../types";
 import { useKeyTarget } from "./useKeyTarget";
 
@@ -17,17 +17,18 @@ export const PRESS_INPUT = createPressInput(PRESSES, (by, name) => {
 
 export const usePressOwner = (): Owning => useSyncExternalStore(PRESSES.subscribe, PRESSES.now);
 
-/** 部品 `name` を、いま LFO の先として選べるか。 */
+/** 部品 `name` を、いま Map (LFO かマクロ) の先として選べるか。 */
 export const usePickable = (name: string | undefined): boolean =>
   useSyncExternalStore(PRESSES.subscribe, () => {
     const { mode, names } = PRESSES.now();
-    return name !== undefined && mode.kind === "lfo" && names.has(name);
+    return name !== undefined && mapOf(mode) !== null && names.has(name);
   });
 
-/** `by` が選ばれているあいだに押したものを受け取る。 */
-export function useChooser(by: Picker, choose: (name: string) => void): void {
+/** `by` が選ばれているあいだに押したものを受け取る。受け取る番でない部品は null (ラックは、いくつも並ぶ)。 */
+export function useChooser(by: Picker | null, choose: (name: string) => void): void {
   const chosen = useEffectEvent(choose);
   useEffect(() => {
+    if (by === null) return () => {};
     CHOOSERS.set(by, (name) => {
       chosen(name);
     });

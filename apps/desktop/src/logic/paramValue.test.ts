@@ -12,6 +12,7 @@ import {
   spokenNow,
   spokenRange,
   valueAt,
+  editText,
 } from "./paramValue";
 
 /** 数のパラメータと、つまみの両端の値: オフがあれば、クラッシャーは右端、時間は左端がオフ。 */
@@ -158,4 +159,10 @@ test("a place in a sound is set and stepped finer than other shares, a crossfade
   expect(nudged("smp_loop_fade_ms", 10, 1, false)).toBe(11);
   expect(nudged("smp_loop_fade_ms", 10, -1, true)).toBe(9.9);
   expect(nudged("smp_sustain", 0.5, 1, false)).toBe(0.55);
+});
+
+test("a position is read and typed in percent", () => {
+  expect(showParam("share", 0.43629453)).toEqual({ text: "44 %", full: "43.63 %" });
+  expect(editText("share", 0.25)).toBe("25");
+  expect(["50", "12.5 %", "off"].map((typed) => parseParam("share", typed))).toEqual([0.5, 0.125, null]);
 });

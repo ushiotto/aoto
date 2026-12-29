@@ -23,7 +23,6 @@ import {
   SHAPES,
   stepPart,
   targetGroups,
-  typedPart,
   type LfoPart,
 } from "./lfo";
 
@@ -81,9 +80,8 @@ test("an arrow moves 5 %, or 1 %, and stops at the end", () => {
   expect(stepPart(PHASE, -1, false)(song)).toBeNull();
 });
 
-test("values read and are typed in percent", () => {
+test("values read in percent", () => {
   expect([partText(DEPTH, 0.125), partText(DEPTH, -0.5), partText(PHASE, 0.5)]).toEqual(["+12.5 %", "-50 %", "50 %"]);
-  expect(["12.5", "-3 %", "250", "", "x"].map((typed) => typedPart(typed))).toEqual([0.125, -0.03, 2.5, null, null]);
 });
 
 test("a depth fills from the middle, a phase from the left", () => {

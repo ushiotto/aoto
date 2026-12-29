@@ -6,6 +6,7 @@ import { armed, ARMED, desk, touches } from "../test/touchDesk";
 import type { Command, Request } from "../types";
 import { requestToCli } from "./cli";
 import { stepMix } from "./mixer";
+import { touchedOnce } from "./touch";
 import { armWriting } from "./writing";
 
 const PAN_UP = stepMix(track({ id: shownAt(1).project.tracks[0]?.id ?? 0 }), "pan", 1);
@@ -194,4 +195,14 @@ test("the CLI line of a touch carries the grip, the commands and the moves", () 
   expect(at.sent.map((request) => requestToCli(request))[0]).toMatch(
     /^aoto --live touch held '\[\{"type":"device_set_param".*"at":1010/u,
   );
+});
+
+test("a turned macro is told as one move, of its position", () => {
+  const command = { type: "macro_set", track: { id: 1 }, macro: { id: 90 }, value: 0.75 } as const;
+  const request: Request = { op: "dispatch", command, gesture: "g" };
+  expect(touchedOnce(request, armed(1), 1000, [command])).toMatchObject({
+    op: "touch",
+    commands: [command],
+    moves: [{ command: 1, at: 1000, value: 0.75 }],
+  });
 });
