@@ -104,6 +104,11 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 });
                 add(chain.id.get(), place("chain", own));
             }
+            for turned in &rack.macros {
+                // 先は、先のデバイスと一緒に消える: マクロ自身の中身には数えない。
+                let own = json!({ "rack": rack.id, "name": turned.name, "value": turned.value });
+                add(turned.id.get(), place("macro", own));
+            }
         }
     }
     for track in &project.tracks {
@@ -207,6 +212,10 @@ fn busy_session() -> Session {
         json!({"type": "arrange_add", "track": 2, "scene": 3, "start": 1.0, "length": 9.0}),
         json!({"type": "rack_group", "track": 1, "first": 2, "last": 3}),
         json!({"type": "rack_chain_add", "track": 1, "rack": 1, "name": "Dry"}),
+        json!({"type": "macro_add", "track": 1, "rack": 1, "name": "Push"}),
+        json!({"type": "macro_add", "track": 1, "rack": 1, "name": null}),
+        json!({"type": "macro_map", "track": 1, "macro": {"rack": 1, "macro": 1}, "device": 2, "param": "drive_db",
+               "from": null, "to": 12.0}),
     ] {
         s.dispatch(&command(c)).expect("build");
     }
@@ -330,6 +339,14 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         .and_then(|i| rack?.chains.get(i));
     if let Some(lane) = lane {
         json["chain"] = by_id(lane.id.get());
+        replaced += 1;
+    }
+    // マクロは、番号ならラックとの組で、ID ならそれだけで指す。
+    let index = |field: &str| number(&json["macro"][field])?.checked_sub(1);
+    let turned = index("rack").and_then(|i| racks?.get(i));
+    let turned = turned.zip(index("macro"));
+    if let Some(turned) = turned.and_then(|(rack, i)| rack.macros.get(i)) {
+        json["macro"] = by_id(turned.id.get());
         replaced += 1;
     }
     // エンベロープの先 (入れ子で持つ) のデバイスと、センドの宛先。
@@ -512,7 +529,7 @@ proptest! {
                     prop_assert_eq!(devices, 1, "{:?}", c);
                     // ラックの最後の 1 つなら、ラックごと。
                     let racks = gone.iter().filter(|id| before[id].kind == "rack").count();
-                    let whole = gone.iter().all(|id| ["device", "rack", "chain"].contains(&before[id].kind));
+                    let whole = gone.iter().all(|id| ["device", "rack", "chain", "macro"].contains(&before[id].kind));
                     prop_assert!(whole && racks <= 1 && (racks == 1 || gone.len() == 1), "{:?}", c);
                 }
                 Command::RackUngroup { .. } | Command::RackRemove { .. } | Command::RackChainRemove { .. } => {
@@ -536,7 +553,15 @@ proptest! {
                         prop_assert!(own.iter().all(|(rack, _)| racks.contains(rack)), "{:?}", c);
                     }
                     expected.extend(chains.iter().chain(&racks));
+                    // ラックごと消えたなら、そのマクロも。チェーンだけなら、マクロは残る。
+                    let rack = |own: &&aoto_core::Rack| racks.contains(&own.id.get());
+                    let held = project.racks().flat_map(|(_, racks)| racks).filter(rack);
+                    expected.extend(held.flat_map(|own| &own.macros).map(|own| own.id.get()));
                     prop_assert_eq!(gone, expected, "{:?}", c);
+                }
+                Command::MacroRemove { .. } => {
+                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "macro"));
                 }
                 Command::LfoRemove { .. } => {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
@@ -580,7 +605,7 @@ proptest! {
         for c in &setup {
             let _ = s.dispatch(c);
         }
-        // シーンは消せないので、消えうるもの (トラック・デバイス・ラックのチェーン・LFO・クリップ・ノート・割り当て) から選ぶ。
+        // シーンは消せないので、消えうるもの (トラック・デバイス・ラックのチェーン・マクロ・LFO・クリップ・ノート・割り当て) から選ぶ。
         // ラックには、変えられる中身がない (チェーンを指すコマンドが、ラックも指す)。
         let candidates: Vec<(u64, Entity)> = entities(s.project())
             .into_iter()
@@ -627,6 +652,15 @@ proptest! {
                         "track": picked.track.map_or(json!("master"), by_id),
                         "rack": by_id(picked.own["rack"].as_u64().expect("rack")),
                         "chain": by_id(target),
+                        "name": if own["name"] == "probe" { "again" } else { "probe" },
+                    })
+                }
+                "macro" => {
+                    let own = now.map_or(Value::Null, |e| e.own);
+                    json!({
+                        "type": "macro_rename",
+                        "track": picked.track.map_or(json!("master"), by_id),
+                        "macro": by_id(target),
                         "name": if own["name"] == "probe" { "again" } else { "probe" },
                     })
                 }
@@ -690,7 +724,8 @@ proptest! {
                             | CommandError::NoSuchMapping(_)
                             | CommandError::NoSuchLfo { .. }
                             | CommandError::NoSuchRack { .. }
-                            | CommandError::NoSuchRackChain { .. })
+                            | CommandError::NoSuchRackChain { .. }
+                            | CommandError::NoSuchMacro { .. })
                     ),
                     "消えた id {} を指したコマンドの結果: {:?}", target, result
                 );
@@ -808,6 +843,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                 "placement",
                 "rack",
                 "chain",
+                "macro",
                 "first",
                 "last",
             ] {
@@ -838,8 +874,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 87 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、5 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
-    // ラックは、7 個が rack を、4 個が chain を、1 個が first と last (デバイス) を取る。
+    // 92 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
+    // ラックは、8 個が rack を、4 個が chain を、4 個が macro を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -869,24 +905,25 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                 [
                     count("rack", "id"),
                     count("chain", "id"),
+                    count("macro", "id"),
                     count("first", "id"),
                     count("last", "id")
                 ],
             )
         ),
         (
-            87,
+            92,
             45,
             41,
             (4, 6),
-            5,
+            7,
             3,
             1,
             1,
             3,
             3,
             (2, 7, 6),
-            (14, [7, 4, 1, 1])
+            (14, [8, 4, 4, 1, 1])
         ),
         "{kinds:?}"
     );

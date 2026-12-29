@@ -1101,6 +1101,7 @@ impl App {
             },
             reductions: self.sound.reductions(&self.document),
             dropped_envelopes: session.dropped().to_vec(),
+            dropped_macro_targets: session.dropped_macro_targets().to_vec(),
             runtime,
             path: self
                 .document
@@ -3249,6 +3250,7 @@ pub fn answer(result: Result<&View, &Error>) -> Response {
             playhead: view.playhead.clone(),
             reductions: view.reductions.clone(),
             dropped_envelopes: view.dropped_envelopes.clone(),
+            dropped_macro_targets: view.dropped_macro_targets.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),

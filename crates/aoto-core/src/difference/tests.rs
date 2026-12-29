@@ -128,7 +128,7 @@ pub(crate) fn stage() -> Session {
 fn nearby() -> impl Strategy<Value = Command> {
     let nothing = || json!({"type": "nothing"});
     let numbers = (1u8..11, 1u8..11, 1u8..6, 1u8..6, -12i8..7);
-    (0usize..44, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
+    (0usize..46, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
         let own = track.min(3);
         let host = if track > 7 { json!("master") } else { json!(1 + track % 2) };
         let kinds = ["gain", "eq", "compressor", "delay", "scale"];
@@ -159,7 +159,7 @@ fn nearby() -> impl Strategy<Value = Command> {
                 "a": {"type": "clip", "clip": row}, "chance_a": 100, "b": nothing(), "chance_b": 0}),
             22 => json!({"type": "lfo_set_depth", "track": own, "lfo": 1 + row % 2, "depth": 0.25,
                 "target": {"type": "device_param", "device": 6, "param": "eq_low_shelf_db"}}),
-            23 => json!({"type": "lfo_remove", "track": own, "lfo": 1 + row % 2}),
+            23 => json!({"type": "lfo_remove", "track": 1, "lfo": 1 + row % 2}),
             24 => json!({"type": "lfo_add", "track": own, "shape": "sine", "rate": {"hz": 2.0}}),
             25 => json!({"type": "mapping_set_source", "mapping": scene, "source": cc(other)}),
             26 => json!({"type": "mapping_remove", "mapping": scene}),
@@ -189,6 +189,9 @@ fn nearby() -> impl Strategy<Value = Command> {
                 pan["points"][0]["value"] = json!(f64::from(value) / 16.0);
                 pan
             }
+            // 1 つしかないもの (サンプルと、リターンからのセンド)。
+            43 => json!({"type": "track_clear_sample", "track": 1}),
+            44 => json!({"type": "send_set", "track": 4, "to": 5, "level_db": value.min(6)}),
             _ => json!({"type": "scene_add", "name": "new"}),
         })
     })

@@ -11,6 +11,9 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 曲の編集。 */
 const ARRANGEMENT = "曲 (アレンジ) の画面は、まだない (GitHub の issue 49)。できるまでは、台本や AI から CLI で並べる";
 
+/** ラックのマクロ。 */
+const MACROS = "マクロの画面は、まだない (GitHub の issue 40)。できるまでは、CLI で作る";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_add: ARRANGEMENT,
   arrange_duplicate: ARRANGEMENT,
@@ -25,6 +28,11 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_replace: BY_FILE,
   follow_set_seed:
     "決まった演奏をもう一度聞くための、確かめと書き出しの道具。画面からの演奏では、値を選ぶ場面がない (書き出しの種は aoto render --seed)",
+  macro_add: MACROS,
+  macro_map: MACROS,
+  macro_remove: MACROS,
+  macro_rename: MACROS,
+  macro_unmap: MACROS,
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:

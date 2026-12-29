@@ -6,8 +6,8 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MappingRef, NoteRef,
-    PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MacroRef, MappingRef,
+    NoteRef, PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -850,6 +850,43 @@ commands! {
             #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
             muted: bool,
         },
+        /// ラックに、先のないマクロを足す。マクロは、ラックの中のパラメータ 8 つまでを、それぞれの範囲で、1 つのつまみから回すもの
+        /// (先は macro-map で足す)。1 つのラックに 8 つまで。一覧は show の racks の macros
+        MacroAdd {
+            track: HostRef,
+            rack: RackRef,
+            /// マクロの名前。省くと、なし
+            name: Option<String>,
+        },
+        /// マクロを消す。先の値は、いまのまま。macro は `<ラック>.<マクロ>` (`1.2`。どちらも前からの番号か id:<n>) か、マクロの id:<n>
+        MacroRemove { track: HostRef, r#macro: MacroRef },
+        /// マクロの名前を変える (255 バイトまで)
+        MacroRename {
+            track: HostRef,
+            r#macro: MacroRef,
+            name: String,
+        },
+        /// マクロの先に、同じラックの中のデバイスのパラメータを足す。もう先なら、範囲を替える。先になれるのは、エンベロープで線を引けるもの。
+        /// 1 つのパラメータを回すマクロは 1 つまで。値は変えない: はじめの先を足すと、つまみの位置が、その値のところに合う
+        MacroMap {
+            track: HostRef,
+            r#macro: MacroRef,
+            device: DeviceRef,
+            param: ParamId,
+            /// マクロが 0 のときの値 (単位はパラメータのもの。to より大きければ逆向き)。省くと、いまの範囲のまま。新しい先なら、いちばん小さい値
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true))]
+            from: Option<f32>,
+            /// マクロが 1 のときの値。省くと、いまの範囲のまま。新しい先なら、いちばん大きい値
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true))]
+            to: Option<f32>,
+        },
+        /// マクロの先を 1 つ外す。値は、いまのまま
+        MacroUnmap {
+            track: HostRef,
+            r#macro: MacroRef,
+            device: DeviceRef,
+            param: ParamId,
+        },
     }
     Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
@@ -1093,6 +1130,11 @@ impl Command {
             | Self::RackChainRename { .. }
             | Self::RackChainSetGain { .. }
             | Self::RackChainSetMute { .. }
+            | Self::MacroAdd { .. }
+            | Self::MacroRemove { .. }
+            | Self::MacroRename { .. }
+            | Self::MacroMap { .. }
+            | Self::MacroUnmap { .. }
             | Self::LfoAdd { .. }
             | Self::LfoRemove { .. }
             | Self::LfoSetShape { .. }
@@ -1283,6 +1325,8 @@ pub enum CommandError {
         rack: RackRef,
         chain: RackChainRef,
     },
+    #[error("{track} has no macro {macro}", track = track.named())]
+    NoSuchMacro { track: HostRef, r#macro: MacroRef },
     /// ラックを壊すことになる (中へ挿す、中から出す)。何も変えていない。
     #[error("{0}")]
     Rack(#[from] RackError),

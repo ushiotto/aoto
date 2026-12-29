@@ -469,6 +469,10 @@ fn command_flags(command: &Command) -> Vec<String> {
         Command::NotesMove { beats, pitch, .. } | Command::NotesCopy { beats, pitch, .. } => {
             [flag("beats", Some(s(beats))), flag("pitch", Some(s(pitch)))]
         }
+        Command::MacroMap { from, to, .. } => [
+            flag("from", from.as_ref().map(s)),
+            flag("to", to.as_ref().map(s)),
+        ],
         Command::NotesQuantize { amount, ends, .. } => [
             flag("amount", Some(s(amount))),
             ends.then(|| "--ends".to_owned()),
@@ -979,6 +983,34 @@ fn command_arguments(command: &Command) -> Vec<String> {
         } => (
             "rack-chain-set-mute",
             vec![s(track), s(rack), s(chain), s(muted)],
+        ),
+        Command::MacroAdd { track, rack, name } => {
+            let named = name.iter().map(s);
+            let words = [s(track), s(rack)].into_iter().chain(named).collect();
+            ("macro-add", words)
+        }
+        Command::MacroRemove { track, r#macro } => ("macro-remove", vec![s(track), s(r#macro)]),
+        Command::MacroRename {
+            track,
+            r#macro,
+            name,
+        } => ("macro-rename", vec![s(track), s(r#macro), s(name)]),
+        Command::MacroMap {
+            track,
+            r#macro,
+            device,
+            param,
+            from: _,
+            to: _,
+        } => ("macro-map", vec![s(track), s(r#macro), s(device), s(param)]),
+        Command::MacroUnmap {
+            track,
+            r#macro,
+            device,
+            param,
+        } => (
+            "macro-unmap",
+            vec![s(track), s(r#macro), s(device), s(param)],
         ),
         Command::LfoAdd { track, shape, rate } => ("lfo-add", vec![s(track), s(shape), s(rate)]),
         Command::LfoRemove { track, lfo } => ("lfo-remove", vec![s(track), s(lfo)]),
@@ -3180,6 +3212,70 @@ fn table() -> Vec<(Request, bool)> {
             rack: 1.into(),
             chain: 2.into(),
             muted: false,
+        }),
+        // マクロ: 足し、名前を変え、先を足し、範囲を替え、外し、消す。
+        ok(Command::MacroAdd {
+            track: Host::Master,
+            rack: 1.into(),
+            name: Some("Wet side".to_owned()),
+        }),
+        ok(Command::MacroAdd {
+            track: Host::Master,
+            rack: 1.into(),
+            name: None,
+        }),
+        ok(Command::MacroRename {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            name: "Push".to_owned(),
+        }),
+        ok(Command::MacroMap {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+            from: Some(-12.5),
+            to: Some(6.0),
+        }),
+        ok(Command::MacroMap {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+            from: None,
+            to: Some(-20.0),
+        }),
+        no(Command::MacroMap {
+            track: Host::Master,
+            r#macro: "1.2".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+            from: None,
+            to: None,
+        }),
+        no(Command::MacroMap {
+            track: Host::Master,
+            r#macro: "id:1".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+            from: None,
+            to: None,
+        }),
+        ok(Command::MacroUnmap {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+        }),
+        no(Command::MacroUnmap {
+            track: Host::Master,
+            r#macro: "1.1".parse().expect("macro"),
+            device: 1.into(),
+            param: ParamId::GainDb,
+        }),
+        ok(Command::MacroRemove {
+            track: Host::Master,
+            r#macro: "1.2".parse().expect("macro"),
         }),
         no(Command::RackUngroup {
             track: Host::Master,

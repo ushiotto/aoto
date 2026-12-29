@@ -371,7 +371,7 @@ impl Dial {
     }
 
     /// `value` の、`range` の中の位置 (0 から 1。外の値は、近いほうの端)。
-    fn share(self, range: MapRange, value: f32) -> f64 {
+    pub(crate) fn share(self, range: MapRange, value: f32) -> f64 {
         let (scaling, ..) = self.scale();
         let of = |value: f32| match scaling {
             Scaling::Logarithmic => f64::from(value).max(f64::MIN_POSITIVE).ln(),
