@@ -254,6 +254,31 @@ fn a_line_edited_by_hand_during_the_touch_stays_a_step_of_its_own() {
     }
 }
 
+/// 触って、はじめの値に戻し、線も変わらなかった: 段は残らない。触る前からある段は、番号もそのまま (保存した位置のまま)。
+/// 触っていたあいだの段は、値の抜けた違う状態になったので、新しい番号になる。
+#[test]
+fn a_touch_that_comes_back_leaves_no_step_and_numbers_only_what_it_changed() {
+    let mut session = session();
+    session.dispatch(&line(0, 0.5)).expect("line");
+    let since = session.position();
+    let start = session.project().clone();
+    session.dispatch(&turn(0, 0.8)).expect("turn");
+    session.dispatch(&turn(0, 0.0)).expect("back");
+    session.draw(&lines([(line(0, 0.5), since)])).expect("draw");
+    assert_eq!(session.position(), since);
+    assert_eq!(session.project(), &start);
+
+    session.dispatch(&turn(0, 0.8)).expect("turn");
+    session.dispatch(&turn(1, 3.0)).expect("another knob");
+    let other = session.position();
+    session.dispatch(&turn(0, 0.0)).expect("back");
+    session.draw(&lines([(line(0, 0.5), since)])).expect("draw");
+    assert_ne!(session.position(), other);
+    session.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(session.position(), since);
+    assert_eq!(session.project(), &start);
+}
+
 #[test]
 fn turns_of_a_long_touch_leave_one_change_for_each_knob() {
     let mut session = session();

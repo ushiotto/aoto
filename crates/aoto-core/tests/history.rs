@@ -659,6 +659,10 @@ fn a_run_goes_on_past_a_note_that_does_not_change() {
         let changes = &history_of(&s)["undo"][1]["changes"];
         assert_eq!(changes.as_array().map(Vec::len), Some(1), "{changes}");
     }
+    // 段になかったノートが本当に変わったら、別の段。
+    let both = [velocity(1, 90), velocity(2, 110)];
+    s.transact(&both, None, Some("louder")).expect("softer");
+    assert_eq!(s.undo_depth(), 3);
 }
 
 /// 0.0 と -0.0 は、保存したバイトが違う: 値として等しいだけでは「何も変えない」と数えない。
