@@ -2,7 +2,7 @@
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
 import type { EnvelopeTarget, Host, LineSummary, Playhead, Ref, TrackId, View } from "../types";
 import { pointAt } from "./host";
-import { pointingAt } from "./lane";
+import { pointingAt } from "./laneValues";
 import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
 import type { HostId } from "./slots";

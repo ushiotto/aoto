@@ -1,8 +1,10 @@
 // エンベロープの欄のテスト用のクリップとレーン。先は、新しいトラック (ID 10) のフィルターの Cutoff。
-import { laneKey, laneOf, type Lane } from "../logic/lane";
+import { laneOf, type Lane } from "../logic/lane";
+import { laneKey } from "../logic/laneValues";
 import type { EnvelopePoint, Envelope, ParamValue, PointShape, Track } from "../types";
 import { bus, clip, project, track } from "./fixtures";
 
+export { laneKey } from "../logic/laneValues";
 export { wholeOf, withClips } from "./summary";
 
 export const CUTOFF: Envelope["target"] = { type: "device_param", device: 1004, param: "cutoff_hz" };

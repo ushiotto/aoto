@@ -3,7 +3,8 @@ import { track } from "../test/fixtures";
 import { present } from "../test/present";
 import { at, drawn, PAN, VOLUME } from "../test/laneFixtures";
 import type { EnvelopePoint, Project } from "../types";
-import { laneKey, laneNow, sameLane, songLaneOf } from "./lane";
+import { laneNow, sameLane, songLaneOf } from "./lane";
+import { laneKey } from "./laneValues";
 
 const HERE = { sight: { start: 8, end: 24 }, step: 1 };
 /** パンの線のあるトラック。点は、開いていれば `open_line` にある。 */

@@ -1,3 +1,4 @@
+import { hostIdFrom, lineHostsOf } from "../logic/lineHost";
 import type { LineChange, LineView } from "../logic/songLine";
 import type { Project } from "../types";
 
@@ -7,7 +8,7 @@ interface Props {
   showLine: (change: LineChange) => void;
 }
 
-/** 線の欄の見出し: どのトラックの、どの値の線か。行の無いリターンとグループの線も、ここから開く。 */
+/** 線の欄の見出し: どのトラックの、どの値の線か。行の無いリターン・グループ・マスターの線も、ここから開く。 */
 export function SongLineHead({ project, shown: { track, groups, value }, showLine }: Props) {
   return (
     <div className="song-line-picks">
@@ -16,10 +17,10 @@ export function SongLineHead({ project, shown: { track, groups, value }, showLin
         title="線を見せるトラック。配置を選ぶと、そのトラックに替わる"
         value={track.id}
         onChange={(e) => {
-          showLine({ track: Number(e.target.value) });
+          showLine({ track: hostIdFrom(e.target.value) });
         }}
       >
-        {project.tracks.map(({ id, name }) => (
+        {lineHostsOf(project).map(({ id, name }) => (
           <option key={id} value={id}>
             {name}
           </option>

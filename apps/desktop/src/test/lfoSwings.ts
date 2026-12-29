@@ -1,6 +1,6 @@
 // エンジンの答えの表 (LFO が揺らした値) を、テストで使う形にする。画面の式の答え合わせだけに使い、アプリには入れない。
 import { LFO_SWINGS } from "../bindings/LFO_SWINGS";
-import { laneKey } from "../logic/lane";
+import { laneKey } from "../logic/laneValues";
 import type { LaneTarget } from "../logic/laneScale";
 import { travelOf, type Pull, type Travel } from "../logic/lfoWave";
 

@@ -2,7 +2,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { yOf } from "../logic/laneDrawing";
-import { laneKey } from "../logic/lane";
+import { laneKey } from "../logic/laneValues";
 import { down, hold, move, settled, up } from "./chainHarness";
 import { sentAll } from "./clipHarness";
 import { playing } from "./fixtures";

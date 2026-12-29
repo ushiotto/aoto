@@ -21,7 +21,7 @@ export interface LineDesk extends Pick<SongWork, "view" | "hand" | "run">, Pick<
 interface SongLine {
   root: RefObject<HTMLElement | null>;
   target: ReturnType<typeof useKeyTarget>;
-  /** 見せるトラックと値。トラックが 1 つも無ければ null。 */
+  /** 見せるトラックと値。値が 1 つも無ければ null。 */
   shown: LineView | null;
   lane: Lane | "unread";
   /** 別の線に替わったら、選んでいる点も打ちかけも持ち越さない。 */
