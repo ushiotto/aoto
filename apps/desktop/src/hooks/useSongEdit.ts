@@ -66,8 +66,15 @@ export function useSongEdit(
       ask(askAgain(view, aim, box.current));
       return;
     }
-    const alone = aim.harmless ? harmlessly({ clip }, name, scale) : aimed(aim);
-    run({ alone, ...(name === "duplicate" && choice.copied([{ track: track.id, start, end }], show)) });
+    if (name === "duplicate") {
+      const alone = aim.harmless ? harmlessly({ clip }, name, scale) : aimed(aim);
+      run({ alone, ...choice.copied([{ track: track.id, start, end }], show) });
+      return;
+    }
+    // 続けて押したものは、選び直すまで、Undo の 1 段。何かを切るものは、それだけで 1 段。
+    if (aim.harmless && choice.selected !== null)
+      run({ steps: harmlessly({ clip }, name, scale), within: choice.selected });
+    else run({ alone: aimed(aim) });
   };
 
   return {
