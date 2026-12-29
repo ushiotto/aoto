@@ -392,7 +392,9 @@ enum FileAction {
         overwrite: Option<FileIdentity>,
     },
     /// (--live のみ) 前の起動が残した、保存していない作業を取り戻して、いまの文書にする
-    /// (いまの文書の保存していない変更は捨てる)。JOURNAL は、aoto --live show の "recovery" にある "journal"
+    /// (いまの文書の保存していない変更は捨てる)。JOURNAL は、aoto --live show の "recovery" にある "journal"。
+    /// 演奏を曲に録っている途中で落ちていたら、落ちる数秒前までの演奏も曲に並べ (Undo 1 回で戻る)、"recovered" の
+    /// "performance" に、置いた数か、並べられなかった理由を返す
     Recover {
         /// 取り戻す作業の名前 (show の "recovery" の "journal")
         journal: DocumentId,

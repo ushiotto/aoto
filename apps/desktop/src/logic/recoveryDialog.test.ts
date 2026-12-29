@@ -23,6 +23,14 @@ const result = (dropped: boolean) =>
     work: { journal: ENTRY.journal, entries: 1, dropped_last_entry: dropped },
   })?.lines;
 
+test("a performance that was being recorded is told between the edits and the torn line", () => {
+  const performance = { placed: 2, knobs: 0, knobs_left_out: 0 };
+  const work = { ...WORK, dropped_last_entry: true, performance };
+  const lines = recoveryDialog({ phase: "recovered", at: { path: null, dirty: true }, work })?.lines;
+  expect(lines).toHaveLength(4);
+  expect(lines?.[2]).toContain("演奏を、曲に並べました (2 個)");
+});
+
 test("sizes and times are readable", () => {
   expect([0, 1023, 1024, 1536, 5 * 1024 ** 2, 3 * 1024 ** 3, 2048 * 1024 ** 3].map((n) => formatBytes(n))).toEqual([
     "0 B",

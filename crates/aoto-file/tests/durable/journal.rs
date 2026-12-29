@@ -41,6 +41,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
         Entry::Draw { lines } => live.draw(lines),
         Entry::Perform { performed, lines } => live.perform(performed, lines).map(|_| ()),
+        Entry::Draft { .. } => Ok(()),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -108,6 +109,47 @@ fn song_line(since: u64) -> aoto_core::Drawn {
     aoto_core::Drawn { command, since }
 }
 
+const EMPTY: Entry = Entry::Draft {
+    performed: Vec::new(),
+    lines: Vec::new(),
+};
+
+/// いま終えたら `entry` になる演奏の、下書き。
+fn draft_of(entry: Entry) -> Entry {
+    let Entry::Perform { performed, lines } = entry else {
+        panic!("a performance");
+    };
+    Entry::Draft { performed, lines }
+}
+
+/// `draft` を、いまの `live` から写しを取って、`live` に並べたもの。並べられなければ `None`。
+fn laid(live: &Session, draft: &Entry, at_draft: &Session) -> Option<Session> {
+    let Entry::Draft { performed, lines } = draft else {
+        panic!("a draft");
+    };
+    let mut performed = performed.clone();
+    let clips = |own: &Session| -> Vec<aoto_core::Clip> {
+        let tracks = own.project().tracks.iter();
+        tracks
+            .flat_map(|own| own.clips.iter().flatten().cloned())
+            .collect()
+    };
+    let there = clips(at_draft);
+    let stretches = performed.iter_mut().flat_map(|own| &mut own.stretches);
+    for clip in stretches.filter_map(|own| own.clip.as_mut()) {
+        let copy = || {
+            there
+                .iter()
+                .find(|own| own.id == clip.id)
+                .cloned()
+                .map(Box::new)
+        };
+        clip.kept = clip.kept.take().or_else(copy);
+    }
+    let mut own = live.clone();
+    own.perform(&performed, lines).is_ok().then_some(own)
+}
+
 fn any_entry() -> impl Strategy<Value = Entry> {
     prop_oneof![
         4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
@@ -115,6 +157,9 @@ fn any_entry() -> impl Strategy<Value = Entry> {
         3 => (0_u64..12, 0_u8..4).prop_map(|(since, value)| drawn(since, value)),
         3 => (0_u32..16, 1_u32..8, 0_usize..3, prop::option::of(0_u64..12))
             .prop_map(|(start, length, scene, since)| performed(start, length, scene, since)),
+        3 => (0_u32..16, 1_u32..8, 0_usize..3, prop::option::of(0_u64..12))
+            .prop_map(|(start, length, scene, since)| draft_of(performed(start, length, scene, since))),
+        1 => Just(EMPTY),
     ]
 }
 
@@ -131,9 +176,14 @@ proptest! {
         let path = folder.dir.join("a.journal");
         let mut live = Session::demo();
         let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
-        let mut written = 0;
+        let (mut written, mut edits) = (0, 0);
+        let mut draft: Option<(Entry, Session)> = None;
         for entry in &entries {
             let passed = match entry {
+                Entry::Draft { .. } => {
+                    draft = (*entry != EMPTY).then(|| (entry.clone(), live.clone()));
+                    true
+                }
                 Entry::Dispatch { command, gesture } => {
                     let edit = command.class() == CommandClass::Edit;
                     live.dispatch_with(command, None, gesture.as_deref()).is_ok() && edit
@@ -147,13 +197,171 @@ proptest! {
             if passed {
                 journal.append(&Disk, entry).expect("append");
                 written += 1;
+                edits += u64::from(!matches!(entry, Entry::Draft { .. }));
+                if matches!(entry, Entry::Perform { .. }) {
+                    draft = None;
+                }
             }
-            let read = recovery::read(&path).expect("read");
-            prop_assert_eq!(saved_form(&read.session), saved_form(&live));
-            prop_assert_eq!((read.entries, read.torn, &read.origin), (written, false, &origin()));
+            let mut read = recovery::read(&path).expect("read");
+            prop_assert!(read.session.project().validate().is_ok());
+            let whole = draft.as_ref().and_then(|(own, at)| laid(&live, own, at));
+            if let Some(whole) = whole {
+                // 下書きが残っている: すべての編集のあとに、最後の下書きだけを並べたもの。
+                prop_assert_eq!(saved_form(&read.session), saved_form(&whole));
+                let own = read.performance.take().expect("a performance");
+                prop_assert_eq!((own.problem, own.lines_left_out), (None, 0));
+                read.session.dispatch(&Command::Undo).expect("one step");
+                prop_assert_eq!(read.session.project(), live.project());
+            } else if read.performance.as_ref().is_some_and(|own| own.problem.is_none()) {
+                // 先のなくなった線だけをやめて、残りを並べた。
+                read.session.dispatch(&Command::Undo).expect("one step");
+                prop_assert_eq!(read.session.project(), live.project());
+            } else {
+                prop_assert_eq!(saved_form(&read.session), saved_form(&live));
+            }
+            prop_assert_eq!((read.entries, read.torn, &read.origin), (edits, false, &origin()));
+            prop_assert_eq!(outline(&path).expect("outline").entries, Some(edits));
         }
         prop_assert_eq!(journal.entries(), written);
     }
+}
+
+/// 演奏の途中のどこで落ちても、演奏は 1 度だけ並ぶ: 下書きのまま終わったところでは最後の下書き、終えたあとは、終えたもの。
+#[test]
+fn wherever_the_journal_ends_a_performance_is_laid_at_most_once() {
+    let folder = Folder::new("drafts");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    let first = performed(0, 4, 0, None);
+    let whole = performed(0, 8, 0, Some(0));
+    let mut expected = vec![live.project().clone()];
+    let mut placed = vec![None];
+    for (entry, pending) in [
+        (tempo(100.0), None),
+        (draft_of(first.clone()), Some(&first)),
+        (tempo(110.0), Some(&first)),
+        (draft_of(whole.clone()), Some(&whole)),
+        (whole.clone(), None),
+        (draft_of(first.clone()), Some(&first)),
+        (EMPTY, None),
+    ] {
+        record(&mut journal, &mut live, &entry);
+        let mut own = live.clone();
+        if let Some(Entry::Perform { performed, lines }) = pending {
+            own.perform(performed, lines).expect("perform");
+        }
+        expected.push(own.project().clone());
+        placed.push(pending.map(|_| 1));
+    }
+    let content = std::fs::read(&path).expect("read");
+    let lines: Vec<&[u8]> = content.split_inclusive(|byte| *byte == b'\n').collect();
+    let cut = folder.dir.join("cut.journal");
+    for (index, (expected, placed)) in expected.iter().zip(placed).enumerate() {
+        // 行の境と、次の行の途中。どちらも、同じところまで。
+        let next = lines
+            .get(index + 2)
+            .map_or(&[][..], |own| &own[..own.len() / 2]);
+        for tail in [&[][..], next] {
+            let head = lines[..index + 2].concat();
+            std::fs::write(&cut, [&head, tail].concat()).expect("cut");
+            let read = recovery::read(&cut).expect("read");
+            assert_eq!(read.session.project(), expected, "{index}");
+            assert_eq!(
+                read.performance.map(|own| own.laying.placed),
+                placed,
+                "{index}"
+            );
+        }
+    }
+}
+
+/// 下書きのあとの編集で、クリップもつまみの先も消えた。クリップは写しから並べ、書けない線だけをやめる。
+#[test]
+fn a_draft_is_laid_even_when_later_edits_took_away_what_it_names() {
+    let folder = Folder::new("gone");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    let device = |live: &Session| {
+        live.project().tracks[0]
+            .devices
+            .last()
+            .expect("a device")
+            .id
+    };
+    let add = Command::DeviceInsert {
+        track: aoto_core::Host::Track(1.into()),
+        position: live.project().tracks[0].devices.len() + 1,
+        kind: aoto_core::DeviceKind::Eq,
+        chain: None,
+    };
+    let edit = |command| Entry::Dispatch {
+        command,
+        gesture: None,
+    };
+    record(&mut journal, &mut live, &edit(add));
+    let id = device(&live);
+    let Entry::Perform {
+        performed,
+        mut lines,
+    } = performed(0, 8, 0, Some(0))
+    else {
+        panic!("a performance");
+    };
+    let mut gone = lines[0].clone();
+    if let Command::EnvelopeSet { target, points, .. } = &mut gone.command {
+        let own = live.project().tracks[0].devices.last().expect("a device");
+        let mut params = own.kind().params().iter();
+        let param = params
+            .find(|own| own.descriptor().automation == aoto_core::Automation::Linear)
+            .expect("a parameter");
+        let value = own.settings.get(*param).expect("a value");
+        *target = aoto_core::EnvelopeTarget::DeviceParam {
+            device: id.into(),
+            param: *param,
+        };
+        points[0].value = value;
+    }
+    lines.push(gone);
+    // 消える前は、どれも書ける。
+    let mut trial = live.clone();
+    trial.perform(&performed, &lines).expect("both lines");
+    let draft = Entry::Draft { performed, lines };
+    record(&mut journal, &mut live, &draft);
+    let whole = recovery::read(&path)
+        .expect("read")
+        .performance
+        .expect("laid");
+    assert_eq!(
+        (whole.lines, whole.lines_left_out, whole.problem),
+        (2, 0, None)
+    );
+
+    let removed = Command::DeviceRemove {
+        track: aoto_core::Host::Track(1.into()),
+        device: id.into(),
+    };
+    record(&mut journal, &mut live, &edit(removed));
+    let scene = live.project().tracks[0]
+        .clips
+        .iter()
+        .position(Option::is_some)
+        .expect("a clip")
+        + 1;
+    record(
+        &mut journal,
+        &mut live,
+        &edit(Command::ClipClear {
+            track: 1.into(),
+            scene: scene.into(),
+        }),
+    );
+    let read = recovery::read(&path).expect("read");
+    let own = read.performance.expect("laid");
+    assert_eq!((own.lines, own.lines_left_out, own.problem), (1, 1, None));
+    assert_eq!((own.laying.placed, own.laying.from_copies), (1, 1));
+    read.session.project().validate().expect("valid");
 }
 
 #[test]

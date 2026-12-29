@@ -1725,7 +1725,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 86;
+pub const PROTOCOL_VERSION: u32 = 90;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2450,6 +2450,27 @@ pub struct RecoveredWork {
     /// 記録の最後の行が欠けていたので、落としたか (書いている途中で落ちた、答える前の編集 1 つぶん)。
     /// 真なら、落ちる直前の編集 1 つは、取り戻せていないかもしれない。
     pub dropped_last_entry: bool,
+    /// 演奏を曲に録っている途中で落ちていたら、その演奏。編集を当て直したあとの曲に、Undo の 1 段として並べてある。
+    /// 落ちる直前の数秒は、入っていない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub performance: Option<RecoveredPerformance>,
+}
+
+/// 取り戻した、録っている途中の演奏。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RecoveredPerformance {
+    /// 曲に置いた配置の数。
+    pub placed: usize,
+    /// 曲の線にした、つまみの数。
+    pub knobs: usize,
+    /// 先がもうないか、曲に入らないので、書かなかったつまみの数。
+    pub knobs_left_out: usize,
+    /// 並べられなかった理由。編集は、すべて取り戻してある。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
 }
 
 /// ファイルの中身の指紋: 長さと SHA-256 (`aoto_file::Identity` の、依頼と応答での形)。

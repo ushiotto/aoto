@@ -30,13 +30,21 @@
 //! セッションには Undo / Redo の履歴が入っていて、編集の行は Undo / Redo も含めて同じ入口
 //! ([`aoto_core::Session`] の `dispatch_with` / `transact`) で当て直す。だから、取り戻した文書は、履歴も、
 //! 続いているジェスチャーも、次に配る ID も、落ちる前と同じになる。再生の状態 (何が鳴っていたか) は記録しない。
+//!
+//! # 録っている演奏の下書き
+//!
+//! 演奏は、終えるまで編集にならない。だから、録っているあいだは、いま終えたら曲に並ぶもの ([`Entry::Draft`]) を、ときどき書く。
+//! あとの下書きが前のものに替わり、並べた演奏 ([`Entry::Perform`]) か空の下書きが来たら、なくなる。下書きのまま記録が終わっていたら
+//! (録っている途中で落ちた)、**すべての編集を当て直したあとの文書に**、最後の下書きを Undo の 1 段として並べる ([`Relaid`])。
+//! 下書きのあとで消えたクリップは、下書きを書いたときの中身で並べる。先のなくなったつまみの線と、入らない線は、やめる。
+//! 並べられなくても、編集は取り戻す。
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Drawn, Performed, Position, Session};
+use aoto_core::{Command, Drawn, Laying, Performed, Position, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -161,9 +169,34 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         lines: Vec<Drawn>,
     },
+    /// 録っている演奏の下書き: いま終えたら曲に並ぶもの。編集ではない。
+    Draft {
+        performed: Vec<Performed>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<Drawn>,
+    },
+}
+
+/// 記録の行の中身にした [`Entry`]。錠なしで作っておける ([`Journal::append_ready`])。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready(String);
+
+impl Ready {
+    /// 行の、およその長さ。
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.0.len() as u64
+    }
 }
 
 impl Entry {
+    /// # Errors
+    ///
+    /// JSON にできないとき。
+    pub fn ready(&self) -> Result<Ready, JournalError> {
+        Ok(Ready(serde_json::to_string(self)?))
+    }
+
     fn apply(&self, session: &mut Session) -> Result<(), aoto_core::CommandError> {
         match self {
             Self::Dispatch { command, gesture } => {
@@ -174,6 +207,102 @@ impl Entry {
             }
             Self::Draw { lines } => session.draw(lines),
             Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
+            Self::Draft { .. } => Ok(()),
+        }
+    }
+}
+
+/// 下書きの行の、SHA-256 と空白のうしろの始まり。
+const DRAFT: &[u8] = br#"{"draft":"#;
+/// 行の先頭の、SHA-256 (16 進) と空白。
+const SEALED: usize = 65;
+
+/// 記録に残っていた、録っている途中の演奏を、並べた結果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Relaid {
+    pub laying: Laying,
+    /// 書いたつまみの線の数。
+    pub lines: usize,
+    /// 先がもうないか、入らないので、やめた線の数。
+    pub lines_left_out: usize,
+    /// 並べられなかった理由。曲は、編集を当て直したところまで。
+    pub problem: Option<String>,
+}
+
+/// 読んでいる途中の、最後の下書き。
+#[derive(Default)]
+struct Drafts {
+    performed: Vec<Performed>,
+    lines: Vec<Drawn>,
+}
+
+impl Drafts {
+    /// `entry` を読んだ。`session` は、その行までを当てたもの。
+    fn see(&mut self, entry: Entry, session: &Session) {
+        match entry {
+            Entry::Draft { performed, lines } => {
+                *self = Self { performed, lines };
+                self.keep_copies(session);
+            }
+            Entry::Perform { .. } => *self = Self::default(),
+            Entry::Dispatch { .. } | Entry::Batch { .. } | Entry::Draw { .. } => {}
+        }
+    }
+
+    /// このあとの編集で消えるかもしれないクリップを、写しておく。
+    fn keep_copies(&mut self, session: &Session) {
+        for Performed { track, stretches } in &mut self.performed {
+            let mut tracks = session.project().tracks.iter();
+            let Some(own) = tracks.find(|own| own.id == *track) else {
+                continue;
+            };
+            let clips = stretches.iter_mut().filter_map(|own| own.clip.as_mut());
+            for clip in clips.filter(|own| own.kept.is_none()) {
+                let mut slots = own.clips.iter().flatten();
+                clip.kept = slots.find(|own| own.id == clip.id).cloned().map(Box::new);
+            }
+        }
+    }
+
+    /// 最後の下書きを、`session` に並べる。なければ (並べても何も変わらなければ) `None`。
+    fn lay(self, session: &mut Session) -> Option<Relaid> {
+        use aoto_core::CommandError::{EmptyBatch, TooManyParts};
+        let Self {
+            performed,
+            mut lines,
+        } = self;
+        if performed.is_empty() && lines.is_empty() {
+            return None;
+        }
+        let all = lines.len();
+        let mut done = session.perform(&performed, &lines);
+        if !lines.is_empty() && !matches!(done, Ok(_) | Err(EmptyBatch)) {
+            // あとの編集で、先がなくなった線がある。1 本ずつ確かめて、書けるものだけにする。
+            let mut trial = session.without_history();
+            lines.retain(|own| {
+                let one = trial.perform(&[], std::slice::from_ref(own));
+                matches!(one, Ok(_) | Err(EmptyBatch))
+            });
+            done = session.perform(&performed, &lines);
+            while matches!(done, Err(TooManyParts { .. })) && lines.pop().is_some() {
+                done = session.perform(&performed, &lines);
+            }
+        }
+        let lines_left_out = all - lines.len();
+        match done {
+            Ok(laying) => Some(Relaid {
+                laying,
+                lines: lines.len(),
+                lines_left_out,
+                problem: None,
+            }),
+            Err(EmptyBatch) if lines_left_out == 0 => None,
+            Err(error) => Some(Relaid {
+                laying: Laying::default(),
+                lines: 0,
+                lines_left_out: all,
+                problem: Some(error.to_string()),
+            }),
         }
     }
 }
@@ -284,7 +413,20 @@ impl Journal {
         files: &(impl Files + ?Sized),
         entry: &Entry,
     ) -> Result<(), JournalError> {
-        let line = line(self.entries, &serde_json::to_string(entry)?);
+        self.append_ready(files, &entry.ready()?)
+    }
+
+    /// [`Journal::append`] を、先に作っておいた中身で。
+    ///
+    /// # Errors
+    ///
+    /// [`Journal::append`] と同じ。
+    pub fn append_ready(
+        &mut self,
+        files: &(impl Files + ?Sized),
+        Ready(json): &Ready,
+    ) -> Result<(), JournalError> {
+        let line = line(self.entries, json);
         files
             .write(&mut self.file, line.as_bytes())
             .map_err(JournalError::io(&self.path))?;
@@ -634,8 +776,10 @@ pub struct Recovered {
     pub origin: Origin,
     /// 記録を始めたときの状態に、読めた編集の行を順に当てたセッション。
     pub session: Session,
-    /// 当てた編集の行の数。
+    /// 当てた編集の行の数 (下書きは、数えない)。
     pub entries: u64,
+    /// 録っている途中で落ちた演奏。もう `session` に並べてある。
+    pub performance: Option<Relaid>,
     /// 最後の行が読めなかった (書いている途中で止まった) ので、落としたか。落としたのは、その 1 行だけ:
     /// 答える前に止まった編集 1 つぶん。その前までは、すべて当ててある。
     pub torn: bool,
@@ -645,7 +789,7 @@ pub struct Recovered {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outline {
     pub origin: Origin,
-    /// 書き終わっている編集の行の数。行の中身は確かめていない (確かめるのは [`read`])。
+    /// 書き終わっている編集の行の数 (下書きは、数えない)。行の中身は確かめていない (確かめるのは [`read`])。
     /// 読む量の上限を超えるので数えなかったなら `None`。
     pub entries: Option<u64>,
 }
@@ -685,15 +829,13 @@ pub fn outline(path: &Path, budget: &mut u64) -> Result<Outline, JournalError> {
     file.seek(SeekFrom::Start(log)).map_err(io())?;
     let mut rest = BufReader::new(file.take(length));
     let mut entries = 0_u64;
-    loop {
-        let read = rest.fill_buf().map_err(io())?;
-        if read.is_empty() {
-            break;
+    let mut line = Vec::new();
+    while rest.read_until(b'\n', &mut line).map_err(io())? > 0 {
+        let is_draft = line.get(SEALED..).is_some_and(|own| own.starts_with(DRAFT));
+        if line.ends_with(b"\n") && !is_draft {
+            entries = entries.saturating_add(1);
         }
-        let ends = read.split(|byte| *byte == b'\n').count().saturating_sub(1);
-        entries = entries.saturating_add(ends as u64);
-        let read = read.len();
-        rest.consume(read);
+        line.clear();
     }
     Ok(Outline {
         origin: header.origin,
@@ -772,7 +914,8 @@ pub fn read(path: &Path) -> Result<Recovered, JournalError> {
     // 最後の改行のあとは、空 (そろっている) か、書きかけの行。
     let mut rest: Vec<&[u8]> = lines.collect();
     let mut torn = rest.pop().is_some_and(|tail| !tail.is_empty());
-    let mut entries = 0_u64;
+    let (mut entries, mut edits) = (0_u64, 0_u64);
+    let mut draft = Drafts::default();
     for (index, written) in rest.iter().enumerate() {
         let Some(json) = std::str::from_utf8(written)
             .ok()
@@ -807,11 +950,15 @@ pub fn read(path: &Path) -> Result<Recovered, JournalError> {
                 problem: error.to_string(),
             })?;
         entries += 1;
+        edits += u64::from(!matches!(entry, Entry::Draft { .. }));
+        draft.see(entry, &session);
     }
+    let performance = draft.lay(&mut session);
     Ok(Recovered {
         origin: header.origin,
         session,
-        entries,
+        entries: edits,
+        performance,
         torn,
     })
 }
