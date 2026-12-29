@@ -22,4 +22,20 @@ export const EXPORT_SHOTS: Shot[] = [
       shows: null,
     },
   },
+  {
+    name: "export-stems",
+    shows: "トラックごとのファイルにも分ける: 保存先は新しいフォルダになる",
+    script: "demo",
+    dialogs: { script: "exports_stems", presses: ["音を書き出す", "トラックごとにも分ける"], shows: "音を書き出す" },
+  },
+  {
+    name: "export-stems-done",
+    shows: "24 bit のステムを書き出した。割れたステムと、終わりが切れたステムの名前が出る",
+    script: "demo",
+    dialogs: {
+      script: "exports_stems",
+      presses: ["音を書き出す", { list: "形式", option: "24 bit" }, "トラックごとにも分ける", "書き出す…"],
+      shows: null,
+    },
+  },
 ];

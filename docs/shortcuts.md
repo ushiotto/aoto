@@ -121,6 +121,7 @@
 | 曲の範囲を、ループの範囲にする | — | Tab でボタンへ移り、Enter か Space | — |
 | 曲の範囲を、全体に戻す | — | Tab でボタンへ移り、Enter か Space | — |
 | 書き出す音に、メトロノームを入れる・入れない | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックごとのファイル (ステム) にも分ける・分けない | — | Tab でボタンへ移り、Enter か Space | — |
 | 書き出しの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |

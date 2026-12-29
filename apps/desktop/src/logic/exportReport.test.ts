@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { ExportReport } from "../types";
+import type { ExportReport, StemReport } from "../types";
 import { exportNews, formatLength } from "./exportReport";
 
 const report = (change: Partial<ExportReport> = {}): ExportReport => ({
@@ -14,6 +14,7 @@ const report = (change: Partial<ExportReport> = {}): ExportReport => ({
 test("the end of an export names the file, its length and its peak", () => {
   expect(exportNews({ out: "/music/song.wav", format: "f32", report: report() })).toEqual({
     text: "song.wav を書き出しました · 1:04.5 · ピーク -3.2 dB",
+    notes: [],
     warnings: [],
   });
   expect(exportNews({ out: "/a.wav", format: "f32", report: report({ peak_db: null }) }).text).toContain("無音");
@@ -41,9 +42,57 @@ test("a cut end and sounds that were not ready are warned of", () => {
   expect(warnings).toEqual(["終わりで音が切れています (-16.1 dB)", "使えない音が 1 個 (無音で書き出しました)"]);
 });
 
+const stem = (file: string, change: Partial<StemReport> = {}): StemReport => ({
+  file: `${file}.wav`,
+  track: 1,
+  peak_db: -3,
+  rms_db: -20,
+  samples_over_0db: 0,
+  ...change,
+});
+const stems = (files: StemReport[], mastered = false) => report({ stems: { mix: "00 Master.wav", files, mastered } });
+
+test("stems are counted, and nothing more is said when all is well", () => {
+  const fine = stems([stem("01 Kick"), stem("02 Bass")]);
+  expect(exportNews({ out: "/music/night stems", format: "i24", report: fine })).toEqual({
+    text: "night stems を書き出しました · ミックスとステム 2 本 · 1:04.5 · ピーク -3.2 dB",
+    notes: [],
+    warnings: [],
+  });
+});
+
+test("the stems that went over 0 dB or were cut are named, a few of them, though the mix is fine", () => {
+  const loud = ["01 A", "02 B", "03 C", "04 D", "05 E"].map((name) => stem(name, { samples_over_0db: 1 }));
+  const files = [...loud, stem("06 F", { cut_off_db: -20 })];
+  const [clipped, cut, ...none] = exportNews({ out: "/s", format: "i16", report: stems(files) }).warnings;
+  expect(clipped).toBe("音が割れているステム: 01 A、02 B、03 C ほか 2 本 (i16 では、0 dB で切れます)");
+  expect(cut).toBe("終わりで音が切れているステム: 06 F");
+  expect(none).toEqual([]);
+  const [kept] = exportNews({ out: "/s", format: "f32", report: stems(files) }).warnings;
+  expect(kept).toContain("そのまま入っています");
+});
+
+test("with stems, what is said of the mix says so", () => {
+  const both = { ...stems([stem("01 A")]), samples_over_0db: 2, cut_off_db: -30 };
+  const { warnings } = exportNews({ out: "/s", format: "i24", report: both });
+  expect(warnings).toHaveLength(2);
+  expect(warnings.every((warning) => warning.startsWith("ミックス: "))).toBe(true);
+});
+
+test("silenced stems and a master that changes the sum are noted, not warned of", () => {
+  const files = [stem("01 A", { silenced: "muted" }), stem("02 B", { silenced: "solo" }), stem("03 C")];
+  const { notes, warnings } = exportNews({ out: "/s", format: "f32", report: stems(files, true) });
+  expect(notes).toEqual([
+    "ミュートかソロで無音のステム: 01 A、02 B",
+    "ステムを足しても、マスターの音量とデバイスのぶん、ミックスとは違います",
+  ]);
+  expect(warnings).toEqual([]);
+});
+
 test("an export that failed on the way says why", () => {
   expect(exportNews({ out: "/music/a.wav", why: "the disk is full" })).toEqual({
     text: "a.wav を書き出せませんでした",
+    notes: [],
     warnings: ["the disk is full"],
   });
 });

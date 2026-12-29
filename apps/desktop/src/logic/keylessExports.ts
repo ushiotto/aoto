@@ -14,6 +14,7 @@ export const EXPORTS = [
   screenOnly("export_loop", "曲の範囲を、ループの範囲にする", CHOICE),
   screenOnly("export_whole", "曲の範囲を、全体に戻す", CHOICE),
   screenOnly("export_click", "書き出す音に、メトロノームを入れる・入れない", CHOICE),
+  screenOnly("export_stems", "トラックごとのファイル (ステム) にも分ける・分けない", CHOICE),
   screenOnly(
     "export_news_close",
     "書き出しの結果を片づける",

@@ -44,6 +44,8 @@ export interface ExportChoices {
   /** null なら、開いている出力と同じ ({@link rateOf})。 */
   rate: Rate | null;
   click: boolean;
+  /** ミックスのほかに、トラックごとのファイル (ステム) も書くか。保存先は、新しいフォルダになる。 */
+  stems: boolean;
 }
 
 /** CLI の、何も付けないときと同じ (`aoto render --help`)。 */
@@ -60,6 +62,7 @@ export const FIRST_CHOICES: ExportChoices = {
   format: "f32",
   rate: null,
   click: false,
+  stems: false,
 };
 
 /** 書き出すレート: 選んだもの。選んでいなければ、開いている出力のレート (選べるものでなければ 48 kHz)。 */
@@ -147,6 +150,7 @@ export function exportOrder(
     click: choices.click,
     sample_rate: Number(rate),
     format: choices.format,
+    ...(choices.stems && { stems: true }),
   };
 }
 
@@ -165,8 +169,8 @@ export function parseSeconds(typed: string): number | null {
   return /^\d{1,6}(\.\d{1,3})?$/u.test(text) && Number(text) > 0 ? Number(text) : null;
 }
 
-/** 保存先を選ぶ欄に、はじめに出す名前: プロジェクトの名前の `.wav`。 */
-export function suggestedName(path: string | null): string {
-  if (path === null) return "untitled.wav";
-  return `${path.replace(/\.aoto$/u, "")}.wav`;
+/** 保存先を選ぶ欄に、はじめに出す名前: プロジェクトの名前の `.wav`。ステムなら、` stems` の付いたフォルダ。 */
+export function suggestedName(path: string | null, stems: boolean): string {
+  const name = path === null ? "untitled" : path.replace(/\.aoto$/u, "");
+  return `${name}${stems ? " stems" : ".wav"}`;
 }

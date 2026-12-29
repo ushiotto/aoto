@@ -11,6 +11,19 @@ pub(super) fn settle_report(report: &mut Value) {
     report["rms_db"] = json!(-14.2);
     report["samples_over_0db"] = json!(1_284);
     report["cut_off_db"] = json!(-9.6);
+    let files = report.pointer_mut("/stems/files");
+    let files = files.and_then(Value::as_array_mut);
+    for (at, file) in files.into_iter().flatten().enumerate() {
+        file["peak_db"] = json!(if at < 4 { 2.5 } else { -7.0 });
+        file["rms_db"] = json!(-18.0);
+        file["samples_over_0db"] = json!(if at < 4 { 310 } else { 0 });
+        if let Some(own) = file.as_object_mut() {
+            own.remove("cut_off_db");
+        }
+        if at == 1 {
+            file["cut_off_db"] = json!(-12.0);
+        }
+    }
 }
 
 fn dispatch(app: &mut App, command: Command) {
@@ -26,7 +39,7 @@ fn dispatch(app: &mut App, command: Command) {
 }
 
 /// 曲に 2 つ置き、ループを決めた、保存してあるプロジェクト。`blocked` なら、保存先に同じ名前のフォルダがあって、書けない。
-fn export(name: &str, blocked: bool) -> Value {
+fn export(name: &str, blocked: bool, stems: bool) -> Value {
     let mut place = Place::new(name);
     let mut app = place.start(NOW);
     let at = SongPosition::Beats;
@@ -57,7 +70,11 @@ fn export(name: &str, blocked: bool) -> Value {
             expected,
         },
     );
-    let out = place.song().with_extension("wav");
+    let out = if stems {
+        place.song().with_file_name("night drive stems")
+    } else {
+        place.song().with_extension("wav")
+    };
     if blocked {
         std::fs::create_dir(&out).expect("dir");
     }
@@ -75,7 +92,7 @@ fn export(name: &str, blocked: bool) -> Value {
         seed: None,
         sample_rate: 48_000,
         format: ExportFormat::I24,
-        stems: false,
+        stems,
     };
     let done = step(&mut place, &mut app, &Request::Export { order });
     json!({ "start": place.settle(&whole(&start)), "steps": [done] })
@@ -83,7 +100,8 @@ fn export(name: &str, blocked: bool) -> Value {
 
 pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     vec![
-        ("exports", export("export", false)),
-        ("exports_blocked", export("export-blocked", true)),
+        ("exports", export("export", false, false)),
+        ("exports_stems", export("export-stems", false, true)),
+        ("exports_blocked", export("export-blocked", true, false)),
     ]
 }

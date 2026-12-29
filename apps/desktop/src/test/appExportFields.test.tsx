@@ -2,7 +2,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
-import { serve } from "./appHarness";
+import { answering, serve } from "./appHarness";
 import { choose, dialog, open, ORDER, OUT, press, sent, type } from "./exportHarness";
 import { view } from "./fixtures";
 import { present } from "./present";
@@ -62,4 +62,31 @@ test("what cannot be read goes back to the value that was there, and an empty en
   expect(end).toHaveProperty("value", value);
   type("書き出す範囲の終わり", "");
   expect(end).toHaveProperty("value", "");
+});
+
+test("stems ask for a new folder, and the choice of a file and of a folder are not mixed up", async () => {
+  const [FOLDER, PICKED] = ["/music/night stems", "/music/takes/one"];
+  vi.mocked(api.pickNewFolder).mockReset().mockResolvedValue(PICKED);
+  await open();
+  answering({ kind: "rejected", message: "something is already there" });
+  await press("書き出す…");
+  await press("トラックごとにも分ける");
+  // ファイルとして選んだ保存先には、書かない。
+  await press("書き出す…");
+  expect(api.pickNewFolder).toHaveBeenCalledWith(FOLDER);
+  expect(sent()).toEqual([
+    { op: "export", order: ORDER },
+    { op: "export", order: { ...ORDER, out: PICKED, stems: true } },
+  ]);
+  // 断られたら、理由と保存先が残る。
+  expect(dialog().getByRole("alert").textContent).toContain("something is already there");
+  expect(dialog().getByText("保存先: one")).toBeDefined();
+  // 書けたら、次は、書いたフォルダではなく、また新しい名前から。
+  answering({ exported: { frames: 1, seconds: 1, peak_db: null, rms_db: null, samples_over_0db: 0 } });
+  await press("書き出す");
+  vi.mocked(api.pickNewFolder).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "音を書き出す" }));
+  await press("書き出す…");
+  expect(api.pickNewFolder).toHaveBeenCalledWith(FOLDER);
+  expect(api.pickFileToExport).toHaveBeenCalledTimes(1);
 });

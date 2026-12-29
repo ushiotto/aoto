@@ -1,5 +1,5 @@
 // 書き出した結果を、書き出しの帯の知らせの文にする。
-import type { ExportFormat, ExportReport } from "../types";
+import type { ExportFormat, ExportReport, StemReport, StemsReport } from "../types";
 import { fileName } from "./cli";
 
 /** 終わった書き出し。 */
@@ -18,6 +18,8 @@ export interface Unexported {
 export interface ExportNews {
   /** 何を書いたか (`song.wav を書き出しました · 1:04.5 · ピーク -3.2 dB`)。 */
   text: string;
+  /** 知っておくこと。無ければ空。 */
+  notes: string[];
   /** 気をつけること。無ければ空。 */
   warnings: string[];
 }
@@ -37,20 +39,58 @@ const loud = (over: number, format: ExportFormat): string =>
     ? `0 dB を超えた値が ${over} 個 (f32 なので、ファイルにはそのまま入っています)`
     : `0 dB を超えた値が ${over} 個 (${format} では、0 dB で切れて、音が割れています)`;
 
+/** 名前を挙げるステムの数。残りは、数だけ言う (トラックは 64 本まである)。 */
+const NAMED = 3;
+
+/** `01 Kick、02 Bass、03 Lead ほか 2 本`。 */
+function named(files: readonly StemReport[]): string {
+  const names = files.slice(0, NAMED).map(({ file }) => file.replace(/\.wav$/u, ""));
+  const rest = files.length - names.length;
+  return `${names.join("、")}${rest > 0 ? ` ほか ${rest} 本` : ""}`;
+}
+
+function stemWarnings({ files }: StemsReport, format: ExportFormat): string[] {
+  const over = files.filter(({ samples_over_0db: count }) => count > 0);
+  const cut = files.filter(({ cut_off_db: level }) => level !== undefined);
+  return [
+    ...(over.length === 0
+      ? []
+      : [
+          format === "f32"
+            ? `0 dB を超えたステム: ${named(over)} (f32 なので、そのまま入っています)`
+            : `音が割れているステム: ${named(over)} (${format} では、0 dB で切れます)`,
+        ]),
+    ...(cut.length === 0 ? [] : [`終わりで音が切れているステム: ${named(cut)}`]),
+  ];
+}
+
+function stemNotes({ files, mastered }: StemsReport): string[] {
+  const silenced = files.filter((one) => one.silenced !== undefined);
+  return [
+    ...(silenced.length === 0 ? [] : [`ミュートかソロで無音のステム: ${named(silenced)}`]),
+    ...(mastered ? ["ステムを足しても、マスターの音量とデバイスのぶん、ミックスとは違います"] : []),
+  ];
+}
+
 export function exportNews(end: Exported | Unexported): ExportNews {
-  if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, warnings: [end.why] };
+  if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, notes: [], warnings: [end.why] };
   const { out, format, report } = end;
+  const { stems } = report;
+  const mix = stems === undefined ? "" : "ミックス: ";
   const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
   const silent = samples.filter(({ state }) => state !== "ready").length;
   return {
     text: [
       `${fileName(out)} を書き出しました`,
+      ...(stems === undefined ? [] : [`ミックスとステム ${stems.files.length} 本`]),
       formatLength(report.seconds),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
     ].join(" · "),
+    notes: stems === undefined ? [] : stemNotes(stems),
     warnings: [
-      ...(over > 0 ? [loud(over, format)] : []),
-      ...(cut === undefined ? [] : [`終わりで音が切れています (${db(cut)})`]),
+      ...(over > 0 ? [`${mix}${loud(over, format)}`] : []),
+      ...(cut === undefined ? [] : [`${mix}終わりで音が切れています (${db(cut)})`]),
+      ...(stems === undefined ? [] : stemWarnings(stems, format)),
       ...(silent > 0 ? [`使えない音が ${silent} 個 (無音で書き出しました)`] : []),
     ],
   };

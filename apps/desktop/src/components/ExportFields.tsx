@@ -65,6 +65,26 @@ export function ExportTailFields({ view, choices, choose }: Props) {
   );
 }
 
+/** トラックごとのファイル (ステム) も書くか。 */
+export function ExportStems({ choices, choose }: Omit<Props, "view">) {
+  return (
+    <div className="export-row">
+      <span className="dim">ファイル</span>
+      <OpButton
+        operation="export_stems"
+        className={choices.stems ? "on" : undefined}
+        aria-pressed={choices.stems}
+        onClick={() => {
+          choose({ stems: !choices.stems });
+        }}
+      >
+        トラックごとにも分ける
+      </OpButton>
+      {choices.stems && <span className="dim">新しいフォルダに、ミックスと、長さのそろったファイルを入れます</span>}
+    </div>
+  );
+}
+
 /** ファイルの形と、メトロノーム。 */
 export function ExportShape({ choices, rate, choose }: Omit<Props, "view"> & { rate: Rate }) {
   return (

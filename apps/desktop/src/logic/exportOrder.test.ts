@@ -115,6 +115,8 @@ test("a position is shown as bar, beat and tick, and an open end as nothing", ()
 });
 
 test("the suggested file stands beside the project", () => {
-  expect(suggestedName("/music/night.aoto")).toBe("/music/night.wav");
-  expect(suggestedName(null)).toBe("untitled.wav");
+  expect(suggestedName("/music/night.aoto", false)).toBe("/music/night.wav");
+  expect(suggestedName(null, false)).toBe("untitled.wav");
+  expect(suggestedName("/music/night.aoto", true)).toBe("/music/night stems");
+  expect(suggestedName(null, true)).toBe("untitled stems");
 });

@@ -11,6 +11,7 @@ const REPORT: ExportReport = { frames: 96000, seconds: 2, peak_db: -6, rms_db: -
 
 const open = async () => {
   vi.mocked(api.pickFileToExport).mockResolvedValue("/Users/me/song.wav");
+  vi.mocked(api.pickNewFolder).mockResolvedValue("/Users/me/song stems");
   await press("音を書き出す");
   await dialog(TITLE);
 };
@@ -23,6 +24,10 @@ export const EXPORT_SCREENS: Record<string, () => Promise<unknown>> = {
     fireEvent.change(what, { target: { value: "song" } });
     await press("ループの範囲");
     await button("全体");
+  },
+  "the export of stems": async () => {
+    await open();
+    await press("トラックごとにも分ける");
   },
   "an export that was refused": async () => {
     await open();
