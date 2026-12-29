@@ -86,6 +86,15 @@ pub trait Files {
     /// 消せないとき。
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
 
+    /// `dir` のあるボリュームで、この利用者があと何バイト書けるか。
+    ///
+    /// # Errors
+    ///
+    /// 分からないとき。
+    fn free(&self, dir: &Dir) -> std::io::Result<u64> {
+        dir.free()
+    }
+
     /// いまの時刻。隔離した日付と、その期限を数えるのに使う。
     fn now(&self) -> SystemTime {
         SystemTime::now()
@@ -136,6 +145,10 @@ impl<F: Files> Files for Heard<F> {
 
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
         self.answered(self.files.unlink(dir, name, permit))
+    }
+
+    fn free(&self, dir: &Dir) -> std::io::Result<u64> {
+        self.answered(self.files.free(dir))
     }
 
     fn now(&self) -> SystemTime {
@@ -189,6 +202,10 @@ macro_rules! forward {
 
             fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
                 (**self).unlink(dir, name, permit)
+            }
+
+            fn free(&self, dir: &Dir) -> std::io::Result<u64> {
+                (**self).free(dir)
             }
 
             fn now(&self) -> SystemTime {

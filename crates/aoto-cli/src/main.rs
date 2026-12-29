@@ -9,20 +9,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, SoundHome, SAMPLE_BUDGET_BYTES};
-use aoto_audiofile::{Format, WavWriter};
+use aoto_app::{LibraryHome, SoundHome, Span, WavFormat, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, Launch,
-    MapTargetRef, MixParam, Project, ProjectView, Revision, Runtime, SceneRef, TrackRef,
+    MapTargetRef, MixParam, ProjectView, Revision, Runtime, SceneRef, TrackRef,
 };
-use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
     JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
     Request, Response, Shown, SlotRef, SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
-use aoto_pcm::Samples;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
 
@@ -623,9 +620,6 @@ enum Action {
     Command(Command),
 }
 
-const MAX_RENDER_SECONDS: f64 = 600.0;
-const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
-
 #[derive(Debug, thiserror::Error)]
 enum CliError {
     #[error(transparent)]
@@ -640,23 +634,8 @@ enum CliError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("render length must be above 0 and at most {MAX_RENDER_SECONDS} seconds")]
-    RenderLength,
-    #[error(
-        "the song is empty: no track has a placement. \
-         Put a clip into the song with `aoto arrange-add <TRACK> <SCENE> <START>`"
-    )]
-    EmptySong,
-    #[error("the tail must be at least 0 and at most {MAX_RENDER_SECONDS} seconds")]
-    TailLength,
-    #[error(
-        "the song and its tail are {seconds:.1} seconds long: a render is at most {MAX_RENDER_SECONDS} seconds"
-    )]
-    SongLength { seconds: f64 },
     #[error(transparent)]
-    Wav(#[from] aoto_audiofile::Error),
-    #[error("sample rate must be between {} and {}", SAMPLE_RATES.start(), SAMPLE_RATES.end())]
-    SampleRate,
+    Render(#[from] aoto_app::RenderError),
     #[error(
         "nothing to play: a project file does not store what is playing. \
          Say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE> (e.g. `aoto render out.wav --scene 1`), \
@@ -707,11 +686,6 @@ enum CliError {
     BatchCommands(serde_json::Error),
     #[error("cannot read the batch from standard input: {0}")]
     BatchInput(std::io::Error),
-    #[error(
-        "{} is the project that is being rendered: writing the audio there would replace it. Choose another output file",
-        out.display()
-    )]
-    RenderOverProject { out: PathBuf },
     #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source))]
     AppUnreachable {
         path: PathBuf,
@@ -754,16 +728,6 @@ impl CliError {
     }
 }
 
-/// 書き出すフレーム数。`seconds` は 0 より大きく [`MAX_RENDER_SECONDS`] 以下。
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "呼び出し側が範囲を検査済みで、最大でも 600 秒 x 192 kHz = 1.2 億フレーム"
-)]
-fn frame_count(seconds: f64, sample_rate: u32) -> usize {
-    (seconds * f64::from(sample_rate)).round() as usize
-}
-
 /// `render` の --scene / --clip を、起動の並びにする (--scene が先)。
 fn launches(scene: Option<SceneRef>, clip: &[String]) -> Result<Vec<Launch>, CliError> {
     let mut launches: Vec<Launch> = scene.map(Launch::Scene).into_iter().collect();
@@ -781,165 +745,6 @@ fn launches(scene: Option<SceneRef>, clip: &[String]) -> Result<Vec<Launch>, Cli
         });
     }
     Ok(launches)
-}
-
-/// 2 つのパスが同じファイルを指すか。シンボリックリンクとハードリンクもたどる。
-fn same_file(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let identity = |path: &Path| {
-        std::fs::metadata(path)
-            .ok()
-            .map(|file| (file.dev(), file.ino()))
-    };
-    match (identity(a), identity(b)) {
-        (Some(a), Some(b)) => a == b,
-        // どちらかがまだない。同じ場所を指す名前かどうかだけを見る。
-        _ => matches!(
-            (std::path::absolute(a), std::path::absolute(b)),
-            (Ok(a), Ok(b)) if a == b
-        ),
-    }
-}
-
-/// 何を、どれだけ書き出すか。
-#[derive(Clone, Copy)]
-enum Take {
-    /// 起動したクリップを、この長さ (プロジェクトの拍子の小節)。
-    Launched { bars: f64 },
-    /// 曲を、最後の配置の終わりまでと、そのあと `tail` 秒。
-    Song { tail: f64 },
-}
-
-impl Take {
-    /// 書き出すフレーム数。曲の終わりが半端なら、それを含むフレームまで。
-    fn frames(self, project: &Project, sample_rate: u32) -> Result<usize, CliError> {
-        let rate = f64::from(sample_rate);
-        match self {
-            Self::Launched { bars } => {
-                let bar = project.transport.time_signature.bar().to_f64();
-                let seconds = bars * bar * 60.0 / project.tempo;
-                if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_RENDER_SECONDS {
-                    return Err(CliError::RenderLength);
-                }
-                Ok(frame_count(seconds, sample_rate))
-            }
-            Self::Song { tail } => {
-                if !(0.0..=MAX_RENDER_SECONDS).contains(&tail) {
-                    return Err(CliError::TailLength);
-                }
-                let song = song_frames(project, sample_rate).ok_or(CliError::EmptySong)?;
-                let tail = frame_count(tail, sample_rate);
-                let frames = usize::try_from(song)
-                    .unwrap_or(usize::MAX)
-                    .saturating_add(tail);
-                if frames > frame_count(MAX_RENDER_SECONDS, sample_rate) {
-                    #[expect(clippy::cast_precision_loss, reason = "エラーの文に書く秒数")]
-                    let seconds = frames as f64 / rate;
-                    return Err(CliError::SongLength { seconds });
-                }
-                Ok(frames)
-            }
-        }
-    }
-}
-
-/// 終わりのこの長さ (秒) に [`QUIET`] を超える音があれば、音の途中で切れたとみなす。
-const ENDING_SECONDS: f64 = 0.01;
-/// -60 dBFS。
-const QUIET: f32 = 0.001;
-
-/// 書き出しの終わり ([`ENDING_SECONDS`]) のピーク。
-struct Ending {
-    /// 終わりが始まるまでの、残りのサンプル数。
-    before: usize,
-    peak: f32,
-}
-
-impl Ending {
-    fn of(frames: usize, sample_rate: u32) -> Self {
-        let own = frame_count(ENDING_SECONDS, sample_rate);
-        Self {
-            before: frames.saturating_sub(own) * 2,
-            peak: 0.0,
-        }
-    }
-
-    fn add(&mut self, samples: &[f32]) {
-        let own = samples.iter().skip(self.before);
-        self.peak = own.fold(self.peak, |peak, sample| peak.max(sample.abs()));
-        self.before = self.before.saturating_sub(samples.len());
-    }
-
-    /// 音の途中で切れたときの、終わりのピーク (dBFS)。
-    fn cut_off_db(&self) -> Option<f64> {
-        (self.peak > QUIET).then(|| 20.0 * f64::from(self.peak).log10())
-    }
-}
-
-/// 書き出しの注文 (`aoto render` の引数)。
-struct Rendering<'a> {
-    out: &'a Path,
-    take: Take,
-    /// メトロノームを入れるか。
-    click: bool,
-    sample_rate: u32,
-    format: Encoding,
-}
-
-/// `source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
-fn render(
-    project: &Project,
-    source: Option<&Path>,
-    runtime: &Runtime,
-    order: &Rendering,
-    samples: &Samples,
-) -> Result<(Stats, Ending), CliError> {
-    let Rendering {
-        out,
-        take,
-        click,
-        sample_rate,
-        format,
-    } = *order;
-    if !SAMPLE_RATES.contains(&sample_rate) {
-        return Err(CliError::SampleRate);
-    }
-    let frames = take.frames(project, sample_rate)?;
-    let play = match take {
-        Take::Launched { .. } => Play::Launched,
-        Take::Song { .. } => Play::Song,
-    };
-    let format = match format {
-        Encoding::F32 => Format::F32,
-        Encoding::I24 => Format::I24,
-        Encoding::I16 => Format::I16,
-    };
-    // 出力先を空にする前に確かめる。
-    if source.is_some_and(|source| same_file(out, source)) {
-        return Err(CliError::RenderOverProject {
-            out: out.to_owned(),
-        });
-    }
-    let file = std::fs::File::create(out).map_err(CliError::io(out))?;
-    let mut writer = WavWriter::new(file, 2, sample_rate, format)?;
-    let mut ending = Ending::of(frames, sample_rate);
-    let stats = render_blocks(
-        project,
-        runtime,
-        sample_rate,
-        frames,
-        Export {
-            click,
-            samples,
-            play,
-        },
-        |samples| {
-            ending.add(samples);
-            writer.write(samples)
-        },
-    )?;
-    writer.finish()?;
-    Ok((stats, ending))
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
@@ -1030,26 +835,30 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
             Some(seed) => runtime.with_follow_seed(*seed),
             None => runtime,
         };
-        let order = Rendering {
+        let order = aoto_app::Rendering {
             out,
-            take: if *song {
-                Take::Song { tail: *tail }
+            span: if *song {
+                Span::Song { tail: *tail }
             } else {
-                Take::Launched { bars: *bars }
+                Span::Launched { bars: *bars }
             },
             click: *click,
             sample_rate: *sample_rate,
-            format: *format,
+            format: match format {
+                Encoding::F32 => WavFormat::F32,
+                Encoding::I24 => WavFormat::I24,
+                Encoding::I16 => WavFormat::I16,
+            },
         };
         // 起動中のアプリの音も、ファイルから読み直す: 音そのものは、アプリからは受け取らない。
         let folder = shown.files.asset_folder.as_deref().map(Path::new);
         let sounds = aoto_app::gather(&view.project, folder, SAMPLE_BUDGET_BYTES);
-        let samples = sounds.samples();
-        let (stats, ending) = render(&view.project, source.as_deref(), &runtime, &order, samples)?;
+        let from = (&view.project, source.as_deref());
+        let done = order.write(aoto_app::Disk, from, &runtime, sounds.samples())?;
         return Ok(serde_json::to_string_pretty(&Rendered {
-            stats,
+            stats: done.stats,
             // 起動したクリップの書き出しは、いつも小節の長さで切る (並べて回すため) ので、知らせない。
-            cut_off_db: ending.cut_off_db().filter(|_| *song),
+            cut_off_db: done.cut_off_db.filter(|_| *song),
             samples: sounds.states(),
         })?);
     }
@@ -1090,7 +899,7 @@ impl Answered {
 #[derive(serde::Serialize)]
 struct Rendered<'a> {
     #[serde(flatten)]
-    stats: Stats,
+    stats: aoto_app::RenderStats,
     /// 曲が音の途中で切れているとき: 終わりのピーク (dBFS)。`--tail` を足すと、余韻まで入る。
     #[serde(skip_serializing_if = "Option::is_none")]
     cut_off_db: Option<f64>,
@@ -1981,6 +1790,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use aoto_audiofile::{Format, WavWriter};
+
     use super::*;
 
     /// ライブラリは持たせない: テストが、利用者の本物のフォルダに触ることはない。
@@ -3266,13 +3077,19 @@ mod tests {
         assert!(whole.get("cut_off_db").is_none(), "{whole}");
 
         let before = std::fs::read(&wav).expect("wav");
-        for tail in ["-1", "nan", "inf", "601"] {
+        for tail in ["-1", "nan", "inf"] {
             assert!(
                 refused(&["--song", &format!("--tail={tail}")]).contains("tail"),
                 "{tail}"
             );
         }
-        assert!(refused(&["--song", "--tail", "599.5"]).contains("600.5 seconds"));
+        // 1 つの WAV に入らない長さは、何も書かずに断る (32-bit float のステレオ、48 kHz で 11,184.8 秒)。
+        let long = refused(&["--song", "--tail", "11184"]);
+        assert!(
+            long.contains("11185.0 seconds") && long.contains("11184.8"),
+            "{long}"
+        );
+        assert!(refused(&["--song", "--tail", "1e300"]).contains("4 GiB"));
         assert_eq!(std::fs::read(&wav).expect("wav"), before);
         // 曲と、起動するものは、一緒には頼めない。
         for more in [
@@ -3285,6 +3102,75 @@ mod tests {
             let args = [&["aoto", "render", "out.wav"][..], more].concat();
             assert!(Cli::try_parse_from(args).is_err(), "{more:?}");
         }
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    /// 書かれるバイト列は、エンジンの出す音をそのまま符号化したものと、どの形式でも同じ。0 dB を超える値も残る。
+    #[test]
+    fn a_rendered_file_holds_exactly_what_the_engine_plays() {
+        use aoto_engine::{render_blocks, Export};
+        let dir = temp("render-bytes");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("loud.aoto");
+        let cli = |args: &[&str]| Cli {
+            project: project.clone(),
+            live: false,
+            expected_revision: None,
+            expected_document: None,
+            gesture: None,
+            action: parse(args),
+        };
+        for args in [
+            &["track-add", "Bass"][..],
+            &["scene-add", "A"],
+            &["clip-set", "1", "1", "Riff"],
+            &["note-add", "1", "1", "41", "0", "3.5"],
+            &["track-set-mix", "1", "volume_db", "6"],
+            &["device-insert", "1", "2", "gain"],
+            &["device-set-param", "1", "2", "gain_db", "24"],
+        ] {
+            run(&cli(args)).expect("setup");
+        }
+        let session = aoto_file::load(&project).expect("load");
+        let launched = [aoto_core::Launch::Scene(1.into())];
+        let runtime = Runtime::launching(session.project(), &launched).expect("launch");
+        for (name, format) in [
+            ("f32", WavFormat::F32),
+            ("i24", WavFormat::I24),
+            ("i16", WavFormat::I16),
+        ] {
+            let mut own = std::io::Cursor::new(Vec::new());
+            let mut writer = WavWriter::new(&mut own, 2, 44_100, format).expect("header");
+            let write = |block: &[f32]| writer.write(block);
+            // 120 BPM の 1.3 小節 = 2.6 秒。ブロックの区切りとは合わない長さ。
+            let frames = 114_660;
+            let (project, plain) = (session.project(), Export::PLAIN);
+            let stats = render_blocks(project, &runtime, 44_100, frames, plain, write);
+            assert!(stats.expect("render").samples_over_0db > 0);
+            writer.finish().expect("finish");
+            let wav = dir.join("out.wav");
+            let args = [
+                "render",
+                &wav.to_string_lossy(),
+                "--scene",
+                "1",
+                "--bars",
+                "1.3",
+            ];
+            let args = [&args[..], &["--sample-rate", "44100", "--format", name]].concat();
+            run(&cli(&args)).expect("render");
+            assert!(
+                std::fs::read(&wav).expect("wav") == own.into_inner(),
+                "{name}"
+            );
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".loud.aoto.lock", "loud.aoto", "out.wav"]);
         std::fs::remove_dir_all(&dir).expect("clean up");
     }
 

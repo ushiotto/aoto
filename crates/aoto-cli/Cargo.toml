@@ -11,17 +11,17 @@ path = "src/main.rs"
 
 [dependencies]
 aoto-app.workspace = true
-aoto-audiofile.workspace = true
 aoto-core = { workspace = true, features = ["cli"] }
-aoto-engine.workspace = true
 aoto-ipc.workspace = true
-aoto-pcm.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# 書き出したファイルを、エンジンの出す音と比べる。
+aoto-audiofile.workspace = true
+aoto-engine.workspace = true
 # 性質テストは、コマンドと依頼の生成器を使う。ファイルを直に読み書きするのは、テストの準備と確認だけ。
 aoto-file.workspace = true
 # 録れるアプリの代わり (parity.rs)。
