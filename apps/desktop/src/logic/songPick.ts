@@ -69,13 +69,17 @@ export function stepFrom(project: Project, chosen: Chosen | null, step: Step, se
   return other === undefined ? null : pick(other, nearest(songOf(other), own.start));
 }
 
-/** 選んでいる配置を消したあとに選ぶもの: 同じトラックの次の配置、無ければ前。ほかに無ければ null。 */
-export function besidePicked(project: Project, chosen: Chosen | null): Placed | null {
+/** 選んでいる配置を消したあとに選ぶもの: 同じトラックの次の配置、無ければ前。`going` (消すと送って、答えを待っているもの) は飛ばす。ほかに無ければ null。 */
+export function besidePicked(project: Project, chosen: Chosen | null, going: ReadonlySet<ClipId>): Placed | null {
   const now = pickedIn(project, chosen);
   if (now === null) return null;
   const song = songOf(now.track);
   const at = song.indexOf(now.own);
-  return pick(now.track, song[at + 1] ?? song[at - 1]);
+  const stays = ({ clip }: PlacementSummary) => !going.has(clip.id);
+  return pick(
+    now.track,
+    song.slice(at + 1).find((own) => stays(own)) ?? song.slice(0, at).findLast((own) => stays(own)),
+  );
 }
 
 /** 配置を、曲から消す。 */

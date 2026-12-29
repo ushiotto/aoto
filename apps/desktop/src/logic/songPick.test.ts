@@ -81,12 +81,14 @@ test("nothing moves while the chosen placement is already in view", () => {
 
 test("after a removal the next one in the row is chosen, else the one before, else nothing", () => {
   const row = songProject([placement(1, 0, 4), placement(2, 4, 8)], [placement(3, 0, 4)]);
-  expect([at(10, 1), at(10, 2), at(11, 3), at(10, 9), null].map((chosen) => besidePicked(row, chosen))).toEqual([
-    at(10, 2),
-    at(10, 1),
-    null,
-    null,
-    null,
-  ]);
+  expect(
+    [at(10, 1), at(10, 2), at(11, 3), at(10, 9), null].map((chosen) => besidePicked(row, chosen, new Set())),
+  ).toEqual([at(10, 2), at(10, 1), null, null, null]);
   expect(removePlacement(at(10, 2))).toEqual({ type: "arrange_remove", track: { id: 10 }, placement: { clip: 2 } });
+});
+
+test("a removal goes past what is already on its way out, on either side", () => {
+  const row = songProject([1, 2, 3, 4].map((id) => placement(id, id * 4, id * 4 + 4)));
+  const from = (clip: number, ...going: number[]) => besidePicked(row, at(10, clip), new Set(going));
+  expect([from(2, 2, 3), from(4, 4, 3), from(4, 1, 2, 3, 4)]).toEqual([at(10, 4), at(10, 2), null]);
 });

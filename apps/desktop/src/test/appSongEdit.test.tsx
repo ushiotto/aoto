@@ -32,14 +32,16 @@ test("an edge is pulled on its own: the preview, one trim on release, drawn unti
 });
 
 /** `x` px の配置を押して選び、曲の画面でキーを押す。 */
-async function chooseAndPress(x: number, keys: string) {
-  const user = await openSong();
+async function chooseIn(user: Awaited<ReturnType<typeof openSong>>, x: number, keys: string) {
   down(lane(), x, inRow(1));
   up(lane(), x, inRow(1));
   focusSong();
   await user.keyboard(keys);
   await settled();
 }
+const chooseAndPress = async (x: number, keys: string) => {
+  await chooseIn(await openSong(), x, keys);
+};
 const removed = (clip: number) => ({ type: "arrange_remove", track: { id: 10 }, placement: { clip } });
 
 test("Delete removes the chosen one and goes to the next", async () => {
@@ -76,5 +78,44 @@ test("a refused Delete chooses it again", async () => {
   await user.keyboard("{Delete}");
   await settled();
   expect(sent()).toEqual([removed(2)]);
+  expect(chosen()).toEqual([["T1", ["200px", "200px"]]]);
+});
+
+test("Delete twice at the end goes back past the one that is about to go", async () => {
+  const user = await openSong();
+  const answer = holdNextAnswer();
+  await chooseIn(user, 300, "{Delete}{Delete}");
+  expect(sent()).toEqual([removed(2)]);
+  expect(chosen()).toEqual([["T1", ["0px", "200px"]]]);
+  await act(async () => {
+    answer();
+    await settled();
+  });
+  expect(sent()).toEqual([removed(2), removed(3)]);
+});
+
+test("a refused Delete leaves what was chosen in the meantime", async () => {
+  const user = await openSong();
+  answering({ kind: "rejected", message: "no" });
+  const answer = holdNextAnswer();
+  await chooseIn(user, 300, "{Delete}");
+  await chooseIn(user, 100, "{Shift}");
+  await act(async () => {
+    answer();
+    await settled();
+  });
+  expect(sent()).toEqual([removed(2)]);
+  expect(chosen()).toEqual([["T1", ["0px", "200px"]]]);
+});
+
+test("one whose Delete was refused is a neighbour again", async () => {
+  const user = await openSong();
+  answering({ kind: "rejected", message: "no" });
+  await chooseIn(user, 300, "{Delete}");
+  await chooseIn(user, 100, "{Delete}");
+  expect(sent()).toEqual([removed(2), removed(1)]);
+  // 1 も断られて、選び直された。次に消すと、2 へ移る。
+  answering({});
+  await chooseIn(user, 100, "{Delete}");
   expect(chosen()).toEqual([["T1", ["200px", "200px"]]]);
 });

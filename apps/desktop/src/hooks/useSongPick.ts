@@ -1,9 +1,9 @@
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Action } from "../logic/action";
-import type { Chosen, Placed } from "../logic/slots";
+import { sameChosen, type Chosen, type Placed } from "../logic/slots";
 import { besidePicked, pickedIn, removePlacement, stepFrom, framing, type Step } from "../logic/songPick";
 import { SONG_ROW, songTracks } from "../logic/songSight";
-import type { PlacementSummary, View } from "../types";
+import type { ClipId, PlacementSummary, View } from "../types";
 import { focusRegion } from "./useFocusKeeper";
 import type { SongHand } from "./useSongHand";
 
@@ -54,6 +54,13 @@ export function useSongPick(
     if (wasThere.current && !isThere && document.activeElement === document.body) focusSong();
     wasThere.current = isThere;
   }, [isThere]);
+  /** 消すと送って、まだ答えの来ていない配置。 */
+  const going = useRef(new Set<ClipId>());
+  /** いま選んでいるもの (答えが来たときに見る)。 */
+  const latest = useRef(selected);
+  useLayoutEffect(() => {
+    latest.current = selected;
+  }, [selected]);
   // 選んだ行を見せるのは、下の欄が開いて、行のところが低くなったあと。
   const row = songTracks(project).findIndex(({ track }) => track.id === chosen?.track.id);
   const reveal = useEffectEvent(() => {
@@ -77,13 +84,20 @@ export function useSongPick(
     remove: () => {
       if (chosen === null) return;
       const gone = { track: chosen.track.id, clip: chosen.own.clip.id };
-      const next = besidePicked(project, selected);
+      going.current.add(gone.clip);
+      const next = besidePicked(project, selected, going.current);
       if (next === null) select(null);
       else goTo(next);
-      const back = () => {
-        select(gone);
+      latest.current = next;
+      const settle = () => {
+        going.current.delete(gone.clip);
       };
-      run({ alone: removePlacement(gone), refused: back });
+      const back = () => {
+        settle();
+        // そのあいだに別のものを選んでいたら、そのまま。
+        if (sameChosen(latest.current, next)) select(gone);
+      };
+      run({ alone: removePlacement(gone), passed: settle, refused: back });
     },
     open: () => {
       if (own !== null) focusRegion(document.querySelector<HTMLElement>(".roll-place section"));
