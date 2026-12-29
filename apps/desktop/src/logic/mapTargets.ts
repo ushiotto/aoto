@@ -131,6 +131,10 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
   return new Map(found.map((one) => [targetText(pointing(one.target)), one]));
 }
 
+/** 割り当てる先が、まだあるか。 */
+export const isMappable = (project: Project, target: Parameters<typeof targetText>[0]): boolean =>
+  mappables(project).has(targetText(target));
+
 /** 選んだ先。`name` は、部品が名乗っている名前 ({@link MAP_ATTRIBUTE})。もう無ければ null。 */
 export function chosenTarget(project: Project, name: string): ScreenTarget | null {
   const found = mappables(project).get(name);

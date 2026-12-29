@@ -87,7 +87,7 @@ use crate::envelope::{
     EnvelopeError,
 };
 use crate::ids::{
-    AssetId, ClipId, DeviceId, Host, LineHome, MacroId, PadId, Raw, TrackId, MAX_COUNTER,
+    AssetId, ClipId, DeviceId, Host, LineHome, MacroId, PadId, Raw, SceneId, TrackId, MAX_COUNTER,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
@@ -306,6 +306,17 @@ pub(crate) enum Change {
     SceneRemoved {
         scene: usize,
         value: Scene,
+    },
+    /// シーンの名前。
+    SceneName {
+        scene_id: SceneId,
+        before: String,
+        after: String,
+    },
+    /// シーンを、その行のスロットごと、位置 `from` から位置 `to` へ動かす。
+    SceneMoved {
+        from: usize,
+        to: usize,
     },
     /// スロットの中身を、丸ごと入れ替える (クリップを置く・消す・置き換える・ノートをすべて消す)。
     /// クリップの移動は、もとのスロットを空にする変更と、移った先に置く変更の 2 つ。
@@ -1038,6 +1049,30 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
     Ok(())
 }
 
+/// シーンと、その行のスロットを、位置 `from` から位置 `to` へ動かす。
+fn move_scene(project: &mut Project, from: usize, to: usize) -> Result<(), CommandError> {
+    let count = project.scenes.len();
+    let (from, to) = (
+        position(from, count, "scene")?,
+        position(to, count, "scene")?,
+    );
+    let uneven = |track: &Track| track.clips.len() != count;
+    if with_slots(project).any(|track| uneven(track)) {
+        return Err(broken("a track does not have one slot for each scene"));
+    }
+    carry(&mut project.scenes, from, to);
+    for track in with_slots(project) {
+        carry(&mut track.clips, from, to);
+    }
+    Ok(())
+}
+
+/// `list` の `from` (0 始まり) のものを、`to` へ。どちらも `list` の中。
+fn carry<T>(list: &mut Vec<T>, from: usize, to: usize) {
+    let own = list.remove(from);
+    list.insert(to, own);
+}
+
 fn insert_asset(project: &mut Project, asset: usize, value: &Asset) -> Result<(), CommandError> {
     let index = insertion(asset, project.assets.len(), "asset")?;
     check_asset_count(project.assets.len() + 1)?;
@@ -1106,6 +1141,7 @@ impl Change {
             | Self::TrackRemoved { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
+            | Self::SceneMoved { .. }
             | Self::Slot { .. }
             | Self::Song { .. }
             | Self::SongMoved { .. } => true,
@@ -1114,6 +1150,7 @@ impl Change {
             | Self::Launch { .. }
             | Self::MasterVolume { .. }
             | Self::TrackName { .. }
+            | Self::SceneName { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
@@ -1630,6 +1667,30 @@ impl Change {
                 mapping_at(project, *mapping, from)?.1.clone_from(to);
                 Ok(())
             }
+            (
+                Self::SceneName {
+                    scene_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let mut scenes = project.scenes.iter_mut();
+                let own = scenes.find(|own| own.id == *scene_id);
+                let own = own.ok_or_else(|| broken(format!("there is no scene {scene_id}")))?;
+                if own.name != *from {
+                    return Err(broken(format!(
+                        "the name of scene {scene_id} is not the one that was recorded"
+                    )));
+                }
+                own.name.clone_from(to);
+                Ok(())
+            }
+            (Self::SceneMoved { from, to }, _) => {
+                let (from, to) = direction.pick(from, to);
+                move_scene(project, *from, *to)
+            }
             (Self::SceneAdded { scene, value }, Forward)
             | (Self::SceneRemoved { scene, value }, Back) => insert_scene(project, *scene, value),
             (Self::SceneAdded { scene, value }, Back)
@@ -1859,8 +1920,10 @@ impl Change {
             Self::Pad { before, after, .. } => before == after,
             Self::Transport { before, after } => before == after,
             Self::Launch { before, after } => before == after,
-            Self::TrackName { before, after, .. } => before == after,
-            Self::DeviceMoved { from, to, .. } => from == to,
+            Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
+                before == after
+            }
+            Self::SceneMoved { from, to } | Self::DeviceMoved { from, to, .. } => from == to,
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 before == after
             }
@@ -1911,7 +1974,9 @@ impl Change {
             Self::Launch { before, after } => Some(before.differing(*after)),
             Self::ClipLaunch { before, after, .. } => Some(before.differing(*after)),
             Self::ClipAudio { before, after, .. } => Some(before.differing(after)),
-            Self::TrackName { before, after, .. } => Some(bit(before != after, 0)),
+            Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
+                Some(bit(before != after, 0))
+            }
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 Some(bit(before != after, 0))
             }
@@ -1980,6 +2045,7 @@ impl Change {
             | Self::DeviceMoved { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
+            | Self::SceneMoved { .. }
             | Self::Slot { .. }
             | Self::Song { .. }
             | Self::NoteAdded { .. }
@@ -2095,6 +2161,22 @@ impl Change {
                 },
             ) if track == same && after == joint => Some(Self::TrackName {
                 track: *track,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
+            (
+                Self::SceneName {
+                    scene_id,
+                    before,
+                    after,
+                },
+                Self::SceneName {
+                    scene_id: same,
+                    before: joint,
+                    after: newer,
+                },
+            ) if scene_id == same && after == joint => Some(Self::SceneName {
+                scene_id: *scene_id,
                 before: before.clone(),
                 after: newer.clone(),
             }),
@@ -2454,6 +2536,7 @@ impl Change {
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
+            | Self::SceneMoved { .. }
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
@@ -2470,7 +2553,9 @@ impl Change {
             | Self::NoteRemoved { .. }
             | Self::Note { .. } => 0,
             Self::TrackAdded { value, .. } | Self::TrackRemoved { value, .. } => track_bytes(value),
-            Self::TrackName { before, after, .. } => before.len() + after.len(),
+            Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
+                before.len() + after.len()
+            }
             Self::SceneAdded { value, .. } | Self::SceneRemoved { value, .. } => value.name.len(),
             Self::ClipAudio { before, after, .. } => {
                 2 * size_of::<AudioClip>() + before.heap_bytes() + after.heap_bytes()
@@ -2559,6 +2644,8 @@ impl Change {
             | Self::MasterVolume { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
+            | Self::SceneName { .. }
+            | Self::SceneMoved { .. }
             | Self::Slot { .. }
             | Self::Song { .. }
             | Self::SongMoved { .. }
@@ -3463,6 +3550,8 @@ impl Ids {
             | Change::Launch { .. }
             | Change::ClipLaunch { .. }
             | Change::TrackName { .. }
+            | Change::SceneName { .. }
+            | Change::SceneMoved { .. }
             // 曲のクリップは、入っているトラックが変わってよい ([`Kind::can_change_parent`])。
             | Change::SongMoved { .. }
             | Change::DeviceMoved { .. }
@@ -3729,6 +3818,7 @@ mod tests {
                         Change::TrackRemoved { .. } => "track removed",
                         Change::SceneAdded { .. } => "scene added",
                         Change::SceneRemoved { .. } => "scene removed",
+                        Change::SceneMoved { .. } => "scene moved",
                         Change::Slot { .. } => "slot",
                         _ => "song",
                     };
@@ -3745,13 +3835,6 @@ mod tests {
                     turn(change, &mut project, Direction::Forward);
                     turn(change, &mut project, Direction::Back);
                     turn(change, &mut project, Direction::Forward);
-                    // シーンを消すコマンドはまだないので、足したものを逆向きの変更で消す。
-                    if let Change::SceneAdded { scene, value } = change {
-                        let (scene, value) = (*scene, value.clone());
-                        let gone = Change::SceneRemoved { scene, value };
-                        turn(&gone, &mut project, Direction::Forward);
-                        turn(&gone, &mut project, Direction::Back);
-                    }
                 }
                 assert_eq!(&project, session.project());
             }
@@ -3759,7 +3842,7 @@ mod tests {
         });
         done.unwrap_or_else(|error| panic!("{error}"));
         let forgot = forgot.into_inner();
-        assert_eq!(forgot.len(), 6, "{forgot:?}");
+        assert_eq!(forgot.len(), 7, "{forgot:?}");
         assert!(forgot.values().all(|count| *count >= 5), "{forgot:?}");
     }
 

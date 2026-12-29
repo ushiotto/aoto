@@ -1,8 +1,10 @@
 import { memo, type ComponentProps } from "react";
+import { useSceneOrder } from "../hooks/useSceneDrag";
 import { isEven } from "../logic/even";
 import { sameGrid } from "../logic/gridView";
 import { activeSlots } from "../logic/launch";
 import { flowOf, isRouted } from "../logic/routing";
+import { inOrder } from "../logic/sceneDrag";
 import type { HostId, PanelFace, StripFold } from "../logic/session";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumn } from "./TrackColumn";
@@ -24,7 +26,9 @@ interface Props extends Pick<
  * 一覧の開け閉めでは、描かない。関数は、どれもいつも同じものを渡すこと (src/hooks/useSteady.ts)。
  */
 export const GridColumns = memo(
-  function GridColumns({ view, meters, fold, host, face, selected, carrying, run, select, showChain }: Props) {
+  function GridColumns({ view: known, meters, fold, host, face, selected, carrying, run, select, showChain }: Props) {
+    const way = useSceneOrder(known, run);
+    const view = inOrder(known, way.line);
     const { tracks, scenes } = view.project;
     return (
       <>
@@ -53,6 +57,7 @@ export const GridColumns = memo(
         <SceneColumn
           routed={isRouted(tracks)}
           view={view}
+          way={way}
           meters={meters}
           fold={fold}
           chained={host === "master"}

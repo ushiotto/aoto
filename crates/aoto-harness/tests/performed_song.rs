@@ -175,6 +175,11 @@ fn any_step() -> impl Strategy<Value = Command> {
             track: track.into(),
             scene: scene.into(),
         }),
+        // 行を動かす・消す・複製する (#369)。鳴っているものはクリップの ID で覚えるので、行の番号がずれても、鳴ったものが並ぶ。
+        1 => (1..=SCENES, 1..=SCENES)
+            .prop_map(|(scene, position)| Command::SceneMove { scene: scene.into(), position }),
+        1 => (1..=SCENES).prop_map(|scene| Command::SceneRemove { scene: scene.into() }),
+        1 => (1..=SCENES).prop_map(|scene| Command::SceneDuplicate { scene: scene.into() }),
         1 => Just(Command::Undo),
     ]
 }
@@ -195,6 +200,43 @@ fn a_launched_clip_sounds_the_same_from_the_song() {
     let (sound, session) = perform(&steps, 8 * BEAT);
     assert!(sound.iter().any(|x| *x != 0.0));
     assert_eq!(first_difference(&sound, &song(&session, 8 * BEAT)), None);
+}
+
+/// 録っているあいだに、鳴っている行を動かし、複製し、消す (#369)。並ぶのは、鳴ったとおりのもの。
+#[test]
+fn rows_changed_during_the_performance_lay_what_sounded() {
+    let quarter = LaunchQuantize::Quarter;
+    let steps = [
+        (0, Command::LaunchSetQuantize { quantize: quarter }),
+        (100, launch(1, 1)),
+        (100, launch(2, 3)),
+        // 鳴っている行 1 を末尾へ。行 1 は、もとの行 2 になる。
+        (
+            2 * BEAT + 100,
+            Command::SceneMove {
+                scene: 1.into(),
+                position: 3,
+            },
+        ),
+        (3 * BEAT + 100, launch(1, 1)),
+        // 鳴っている行の写しを、すぐ下に。写し (行 2) を起動する。
+        (4 * BEAT + 100, Command::SceneDuplicate { scene: 1.into() }),
+        (5 * BEAT + 100, launch(1, 2)),
+        // 鳴っている写しと、トラック 2 が鳴らしている行 (いまは 2) を消す。
+        (7 * BEAT + 100, Command::SceneRemove { scene: 2.into() }),
+        (8 * BEAT + 100, Command::SceneRemove { scene: 2.into() }),
+    ];
+    let (sound, session) = perform(&steps, 10 * BEAT);
+    assert_eq!(first_difference(&sound, &song(&session, 10 * BEAT)), None);
+    let project = session.project();
+    let laid = |track: usize| -> Vec<&str> {
+        let song = &project.tracks[track].song;
+        song.iter().map(|own| own.clip.name.as_str()).collect()
+    };
+    // クリップの名前は、はじめの行の番号。端の 2 つは、演奏の前と後に残った、もとの曲。
+    assert_eq!(laid(0), ["2", "1", "2", "2", "2"]);
+    assert_eq!(laid(1), ["3"]);
+    assert_eq!(project.scenes.len(), 2);
 }
 
 /// ループしたら、最後の周が残る。前の周の余韻が消えたあとは、最後の周と同じ音。

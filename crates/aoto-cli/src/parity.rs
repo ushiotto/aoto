@@ -921,6 +921,13 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::ArrangeReturn { track, .. } => ("arrange-return", track.iter().map(s).collect()),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
+        Command::SceneInsert { position, name } => {
+            ("scene-insert", vec![s(position), name.clone()])
+        }
+        Command::SceneRename { scene, name } => ("scene-rename", vec![s(scene), name.clone()]),
+        Command::SceneRemove { scene } => ("scene-remove", vec![s(scene)]),
+        Command::SceneMove { scene, position } => ("scene-move", vec![s(scene), s(position)]),
+        Command::SceneDuplicate { scene } => ("scene-duplicate", vec![s(scene)]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
         Command::ClipSet { track, scene, name } => {
             ("clip-set", vec![s(track), s(scene), name.clone()])
@@ -2627,6 +2634,8 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (slice(SliceBy::Hits, false), false),
         (slice(SliceBy::Grid { beats: 0.5 }, true), true),
+        (hear_part(1, 90), true),
+        (hear_part(90, 90), false),
         (slice(SliceBy::Grid { beats: 0.5 }, false), true),
         (slice(SliceBy::At { frames: vec![5, 3] }, false), true),
         (new(), true),
@@ -3915,6 +3924,35 @@ fn table() -> Vec<(Request, bool)> {
             to_track: track,
             to_scene: 1.into(),
         }),
+        // シーンを挿し、名前を変え、動かして戻し、複製し、写しと挿したものを消す。並びの外には置けない。
+        ok(Command::SceneInsert {
+            position: 2,
+            name: "Between".to_owned(),
+        }),
+        no(Command::SceneInsert {
+            position: 9,
+            name: "Nowhere".to_owned(),
+        }),
+        ok(Command::SceneRename {
+            scene: 2.into(),
+            name: "Bridge".to_owned(),
+        }),
+        ok(Command::SceneMove {
+            scene: 2.into(),
+            position: 1,
+        }),
+        ok(Command::SceneMove {
+            scene: 1.into(),
+            position: 2,
+        }),
+        no(Command::SceneMove {
+            scene: 1.into(),
+            position: 0,
+        }),
+        ok(Command::SceneDuplicate { scene: 1.into() }),
+        ok(Command::SceneRemove { scene: 2.into() }),
+        ok(Command::SceneRemove { scene: 2.into() }),
+        no(Command::SceneRemove { scene: 9.into() }),
         // 曲に置き、上書きで分け、動かし、縮め、分け、消す。
         ok(Command::ArrangeAdd {
             track,
@@ -4572,6 +4610,21 @@ fn take_recover(take: &str, track: usize, scene: usize) -> Request {
 fn take_discard(take: &str) -> Request {
     Request::TakeDiscard {
         take: take.to_owned(),
+        expected: Expected::NOTHING,
+    }
+}
+
+/// [`slice`] と同じクリップの音の、一部を聞く。
+fn hear_part(start: u64, end: u64) -> Request {
+    let Request::ClipSlice { order, .. } = slice(SliceBy::Hits, false) else {
+        panic!("slice は、clip_slice を作る");
+    };
+    Request::ClipHear {
+        track: order.track,
+        scene: order.scene,
+        start,
+        end,
+        over: false,
         expected: Expected::NOTHING,
     }
 }

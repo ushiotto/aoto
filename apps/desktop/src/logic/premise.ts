@@ -9,8 +9,6 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Request, View } from "../types";
 import type { SentCommand } from "./action";
-import { mappables } from "./mapTargets";
-import { targetText } from "./mapWords";
 import { believedOf, commandsRequest, type DocumentRequest } from "./request";
 import {
   type Between,
@@ -33,9 +31,10 @@ import {
   sameAsset,
   members,
   sameSend,
-  sceneThere,
 } from "./premiseParts";
 import { holdsSong, isSong, type SongCommand } from "./premiseSong";
+import { isMappable } from "./mapTargets";
+import { holdsScene, isScene, type SceneCommand } from "./premiseScenes";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { holdsPad, holdsParam, isPad, type PadCommand } from "./premisePads";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
@@ -45,7 +44,7 @@ type Unsent = Extract<SentCommand, { now: unknown } | { notes: unknown }>;
 const isUnsent = (command: SentCommand): command is Unsent => ["now", "notes"].some((key) => key in command);
 
 /** 当てにしていることを、ほかのファイルに書いた Command。 */
-type Elsewhere = ApartCommand | RackCommand | SongCommand | PadCommand;
+type Elsewhere = ApartCommand | RackCommand | SceneCommand | SongCommand | PadCommand;
 
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
 function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): boolean {
@@ -88,8 +87,6 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
       return deviceThere(command, between) && (command.source === null || trackIn(now, command.source) !== undefined);
     case "device_set_param":
       return holdsParam(command, between);
-    case "scene_launch":
-      return sceneThere(command, between);
     case "clip_set":
     case "clip_clear":
     case "clip_set_length":
@@ -113,13 +110,12 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
     case "clip_set_sound":
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
-      return mappables(now).has(targetText(command.target));
+      return isMappable(now, command.target);
     // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
     case "group_add":
-    case "scene_add":
     case "tempo_set":
     case "time_signature_set":
     case "loop_set":
@@ -163,6 +159,7 @@ export const checkedRequest = (
     const between = { seen: seen.project, now: base.project };
     if (isRack(command)) return holdsRack(command, between);
     if (isSong(command)) return holdsSong(command, between);
+    if (isScene(command)) return holdsScene(command, between);
     if (isPad(command)) return holdsPad(command, between);
     if (!laneThere(command, base.project)) return false;
     return isApart(command) ? holdsApart(command, between) : holds(command, between);

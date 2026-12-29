@@ -2581,6 +2581,65 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "scene_insert",
+        "position": 2,
+        "name": "Bridge"
+      }
+    },
+    "line": "aoto --live scene-insert 2 Bridge"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_rename",
+        "scene": {
+          "id": 3
+        },
+        "name": "-x"
+      }
+    },
+    "line": "aoto --live scene-rename id:3 -- -x"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_remove",
+        "scene": 4
+      }
+    },
+    "line": "aoto --live scene-remove 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_move",
+        "scene": {
+          "id": 3
+        },
+        "position": 1
+      }
+    },
+    "line": "aoto --live scene-move id:3 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_duplicate",
+        "scene": {
+          "id": 3
+        }
+      }
+    },
+    "line": "aoto --live scene-duplicate id:3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "scene_launch",
         "scene": 7
       }
@@ -6190,6 +6249,75 @@
       "expected_revision": 12
     },
     "line": "aoto --live scene-add 'Drop 2' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_insert",
+        "position": 2,
+        "name": "Bridge"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-insert 2 Bridge --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_rename",
+        "scene": {
+          "id": 3
+        },
+        "name": "-x"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-rename id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12 -- -x"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_remove",
+        "scene": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-remove 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_move",
+        "scene": {
+          "id": 3
+        },
+        "position": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-move id:3 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_duplicate",
+        "scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-duplicate id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

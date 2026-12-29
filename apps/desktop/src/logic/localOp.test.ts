@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import { LOCAL_OPS } from "./localOp";
+import { inRoll, type Area } from "./localOp";
 
-test("every local operation is named once", () => {
-  expect(new Set(LOCAL_OPS).size).toBe(LOCAL_OPS.length);
+test("only the parts of the open clip count as the roll", () => {
+  const all: Area[] = ["global", "grid", "scene", "song", "roll", "clip", "lane", "line", "warp", "chain", "dialog"];
+  expect(all.filter((area) => inRoll(area))).toEqual(["roll", "clip", "lane", "warp"]);
 });
