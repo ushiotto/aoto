@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use aoto_app::{App, Error, Stopped};
 use aoto_core::{
-    ClipContent, Command, Instrument, ParamId, ParamValue, Project, TrackRole, MAX_TRACKS,
+    ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole, MAX_TRACKS,
 };
 use aoto_ipc::{ImportTarget, JobState, Request};
 
@@ -23,9 +23,30 @@ const SAMPLER: ImportTarget = ImportTarget::Sampler {
 const NEW_TRACK: ImportTarget = ImportTarget::NewAudioTrack {
     scene: aoto_core::Ref::Position(2),
 };
-const TARGETS: [ImportTarget; 3] = [SLOT, SAMPLER, NEW_TRACK];
+/// 3 番めのトラックの 1 枚め (前の音が選んである)。
+const PAD: ImportTarget = ImportTarget::Pad {
+    track: Ref::Position(3),
+    pad: Ref::Position(1),
+};
+/// 2 番めのトラックは、まだドラムではない。
+const NEW_PAD: ImportTarget = ImportTarget::NewPad {
+    track: Ref::Position(2),
+    note: 40,
+};
+const TARGETS: [ImportTarget; 5] = [SLOT, SAMPLER, NEW_TRACK, PAD, NEW_PAD];
 
-/// 1 番めがオーディオトラック、2 番めが、音を作り込んで前の音も選んであるサンプラーでないトラック、シーンが 2 つの曲。
+fn pad_add(track: usize, note: u8) -> Command {
+    Command::PadAdd {
+        track: track.into(),
+        note,
+        asset: Some(1.into()),
+        low: None,
+        high: None,
+        name: None,
+    }
+}
+
+/// 1 番めがオーディオトラック、2 番めが、音を作り込んで前の音も選んであるサンプラーでないトラック、3 番めが、パッドが 2 枚のドラム、シーンが 2 つの曲。
 fn furnish(app: &mut App) {
     let name = || "L".to_owned();
     for command in [
@@ -37,6 +58,9 @@ fn furnish(app: &mut App) {
             track: 2.into(),
             asset: 1.into(),
         },
+        Command::TrackAdd { name: name() },
+        pad_add(3, 36),
+        pad_add(3, 38),
     ] {
         run(app, &dispatch(command));
     }
@@ -87,6 +111,26 @@ fn landed(target: ImportTarget, before: &Project, project: &Project) {
             assert_eq!(project.tracks.len(), before.tracks.len());
             return;
         }
+        ImportTarget::Pad { .. } => {
+            let mut expected = before.tracks.clone();
+            expected[2].pads[0].sample = Some(asset.id);
+            assert_eq!(project.tracks, expected, "音のほかは、どれも同じ");
+            return;
+        }
+        ImportTarget::NewPad { note, .. } => {
+            let own = &project.tracks[1];
+            assert_eq!(own.instrument(), Instrument::Drums);
+            let [pad] = own.pads.as_slice() else {
+                panic!("{:?}", own.pads);
+            };
+            assert_eq!((pad.note, pad.low, pad.high), (note, 1, 127));
+            assert_eq!(
+                (pad.name.as_str(), pad.sample),
+                ("snare.wav", Some(asset.id))
+            );
+            assert_eq!(project.tracks[2], before.tracks[2]);
+            return;
+        }
         ImportTarget::Slot { .. } => (&project.tracks[0], before.tracks.len()),
         ImportTarget::NewAudioTrack { .. } => {
             let track = project.tracks.last().expect("a track");
@@ -121,7 +165,10 @@ fn every_target_is_filled_as_one_edit() {
         let project = &view.project;
         let (track, scene) = match target {
             ImportTarget::Slot { .. } => (&project.tracks[0], Some(project.scenes[1].id)),
-            ImportTarget::Sampler { .. } => (&project.tracks[1], None),
+            ImportTarget::Sampler { .. } | ImportTarget::NewPad { .. } => {
+                (&project.tracks[1], None)
+            }
+            ImportTarget::Pad { .. } => (&project.tracks[2], None),
             ImportTarget::NewAudioTrack { .. } => (
                 project.tracks.last().expect("it"),
                 Some(project.scenes[1].id),
@@ -131,6 +178,11 @@ fn every_target_is_filled_as_one_edit() {
             asset: project.assets.last().expect("an asset").id,
             track: Some(track.id),
             scene,
+            pad: matches!(
+                target,
+                ImportTarget::Pad { .. } | ImportTarget::NewPad { .. }
+            )
+            .then(|| track.pads[0].id),
         };
         assert_eq!(view.imported, Some(imported), "{target:?}");
         let another = Command::AudioTrackAdd { name: "L".into() };
@@ -199,10 +251,38 @@ fn a_target_that_cannot_take_the_sound_reads_nothing() {
         assert!(matches!(error, Error::Command(_)), "{target:?}: {error}");
         assert_eq!(scene.app.view(), before);
     };
+    let pad = |track: usize, pad: usize| ImportTarget::Pad {
+        track: track.into(),
+        pad: pad.into(),
+    };
+    let new_pad = |track: usize, note| ImportTarget::NewPad {
+        track: track.into(),
+        note,
+    };
     // オーディオトラック、リターン、グループ、ないトラック、ないシーン。
-    for target in [sampler(1), sampler(3), sampler(4), sampler(9), new_track(3)] {
+    for target in [
+        sampler(1),
+        sampler(4),
+        sampler(5),
+        sampler(9),
+        new_track(3),
+        pad(1, 1),
+        pad(2, 1),
+        pad(3, 0),
+        pad(3, 3),
+        pad(9, 1),
+        new_pad(1, 40),
+        new_pad(9, 40),
+        // もう鳴るパッドがあるノート、ないノート。
+        new_pad(3, 36),
+        new_pad(3, 128),
+    ] {
         refuse(&mut scene, target);
     }
+    for note in (0..128).filter(|note| ![36, 38].contains(note)).take(62) {
+        run(&mut scene.app, &dispatch(pad_add(3, note)));
+    }
+    refuse(&mut scene, new_pad(3, 127));
     while scene.project().tracks.len() < MAX_TRACKS {
         run(
             &mut scene.app,
@@ -231,7 +311,20 @@ fn a_target_that_goes_away_meanwhile_ends_the_import() {
     };
     // シーンがなくなるのは、足したのを取り消したときだけ。
     let last_row = ImportTarget::NewAudioTrack { scene: 3.into() };
-    let cases: [Case; 3] = [
+    let pad = |app: &mut App| {
+        let command = Command::PadRemove {
+            track: 3.into(),
+            pad: 1.into(),
+        };
+        run(app, &dispatch(command));
+    };
+    let note = |app: &mut App| {
+        run(app, &dispatch(pad_add(2, 40)));
+    };
+    let cases: [Case; 6] = [
+        (PAD, &pad, Stopped::PadLost),
+        (NEW_PAD, &note, Stopped::PadTaken),
+        (NEW_PAD, &track, Stopped::TrackLost),
         (SAMPLER, &track, Stopped::TrackLost),
         (last_row, &row, Stopped::SceneLost),
         (NEW_TRACK, &fill, Stopped::TracksFull),
@@ -336,6 +429,63 @@ fn what_was_chosen_for_the_sampler_meanwhile_wins() {
     }
 }
 
+/// パッドも同じ: 写しているあいだに選んだ音と音源が残る。ほかのパッドの編集なら、番号がずれても、頼んだパッドに入る。
+#[test]
+fn what_was_chosen_for_the_pad_meanwhile_wins() {
+    let pick = |app: &mut App| {
+        let command = Command::PadSetSample {
+            track: 3.into(),
+            pad: 1.into(),
+            asset: Some(2.into()),
+        };
+        run(app, &dispatch(command));
+    };
+    let instrument = |track: usize| {
+        move |app: &mut App| {
+            let source = app.view().project.tracks[track - 1]
+                .source()
+                .expect("it")
+                .id;
+            let command = Command::DeviceSetParam {
+                track: track.into(),
+                device: source.into(),
+                param: ParamId::Instrument,
+                value: ParamValue::Instrument(Instrument::Saw),
+            };
+            run(app, &dispatch(command));
+        }
+    };
+    let (played, struck) = (instrument(3), instrument(2));
+    let before_it = |app: &mut App| {
+        run(app, &dispatch(pad_add(3, 20)));
+    };
+    let edits: [(ImportTarget, Edit); 4] = [
+        (PAD, (&pick, false)),
+        (PAD, (&played, false)),
+        (NEW_PAD, (&struck, false)),
+        (PAD, (&before_it, true)),
+    ];
+    for (at, (target, (edit, lands))) in edits.into_iter().enumerate() {
+        let mut scene = scene(target);
+        let own = scene.project().tracks[2].pads[0].id;
+        let (_, work) = scene.begin();
+        edit(&mut scene.app);
+        let before = scene.app.view();
+        let finished = scene.app.execute(work.run());
+        if lands {
+            let view = finished.expect("landed");
+            let pads = &view.project.tracks[2].pads;
+            let asset = view.project.assets.last().expect("it").id;
+            let filled = pads.iter().filter(|pad| pad.sample == Some(asset));
+            let filled: Vec<_> = filled.map(|pad| pad.id).collect();
+            assert_eq!(filled, [own]);
+        } else {
+            assert_eq!(why(finished), Stopped::SamplerChanged, "{at}");
+            assert_eq!(scene.app.view().project, before.project, "{at}");
+        }
+    }
+}
+
 /// ほかの編集で番号がずれても、頼んだトラックと、足したばかりのトラックに入る。
 #[test]
 fn a_target_is_found_after_the_numbers_changed() {
@@ -379,7 +529,7 @@ fn a_target_is_found_after_the_numbers_changed() {
 /// 配れる ID が足りなければ、音声ファイルを置く前に断る。ちょうど足りれば、入る。
 #[test]
 fn a_target_without_enough_ids_leaves_no_file() {
-    for (target, needed) in [(SAMPLER, 1), (NEW_TRACK, 3)] {
+    for (target, needed) in [(SAMPLER, 1), (NEW_TRACK, 3), (PAD, 1), (NEW_PAD, 2)] {
         for (room, lands) in [(needed, true), (needed - 1, false)] {
             let mut scene = scene(target);
             run(&mut scene.app, &save(None));

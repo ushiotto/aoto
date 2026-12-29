@@ -3543,7 +3543,12 @@ fn check_pitch(pitch: u8) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn check_velocity(velocity: u8) -> Result<(), CommandError> {
+/// ノートとパッドの強さか。
+///
+/// # Errors
+///
+/// 1 から 127 でないとき。
+pub fn check_velocity(velocity: u8) -> Result<(), CommandError> {
     if !(1..=127).contains(&velocity) {
         return Err(CommandError::InvalidValue(
             "velocity must be 1-127".to_owned(),

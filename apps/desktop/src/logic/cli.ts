@@ -89,6 +89,10 @@ function intoWords(into: ImportTarget | undefined): string[] {
       return ["--sampler", argument(into.track)];
     case "new_audio_track":
       return ["--new-track", "--scene", argument(into.scene)];
+    case "pad":
+      return ["--drums", argument(into.track), "--pad", argument(into.pad)];
+    case "new_pad":
+      return ["--drums", argument(into.track), "--note", String(into.note)];
     default:
       return into satisfies never;
   }
@@ -116,9 +120,14 @@ function overwriteWords(seen: Extract<Request, { op: "save" }>["overwrite"]): st
   return seen === undefined ? [] : ["--overwrite", `sha256:${seen.sha256}:${seen.bytes}`];
 }
 
+/** ドラムのパッドを鳴らす行。 */
+const padLine = (hit: Extract<Request, { velocity: number }>): string =>
+  liveLine("pad-play", [argument(hit.track), argument(hit.pad)], optionWords(hit), [`--velocity=${hit.velocity}`]);
+
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   if (isLibraryRequest(request)) return libraryLine(request);
+  if (request.op === "pad_play") return padLine(request);
   switch (request.op) {
     case "dispatch":
       return toCli(request.command, request, request.gesture);
@@ -185,7 +194,8 @@ export function requestToCli(request: Request): string {
     case "export":
       return liveLine("render", [request.order.out], [], exportWords(request.order));
     case "job_cancel":
-      return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
+    case "job_status":
+      return liveLine(request.op.replaceAll("_", "-"), request.job === undefined ? [] : [request.job]);
     case "clip_detail":
       return liveLine("clip-detail", [argument(request.track), argument(request.scene)]);
     case "line_detail":
@@ -204,8 +214,6 @@ export function requestToCli(request: Request): string {
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "take_status":
       return liveLine("take-status", [request.take]);
-    case "job_status":
-      return liveLine("job-status", [request.job]);
     case "take_recover":
       return liveLine("take-recover", [request.take, ...placeWords(request.slot)], optionWords(request));
     case "take_discard":

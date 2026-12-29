@@ -469,6 +469,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
             asset,
             track: serde_json::from_value(serde_json::json!(1)).ok(),
             scene: serde_json::from_value(serde_json::json!(1)).ok(),
+            pad: serde_json::from_value(serde_json::json!(1)).ok(),
         }),
         asset_report: full.then(|| {
             Box::new(AssetReport {
@@ -877,6 +878,24 @@ fn samples() -> Vec<String> {
             seen: None,
             expected: Expected::NOTHING,
         },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            into: Some(ImportTarget::Pad {
+                track: 0.into(),
+                pad: 0.into(),
+            }),
+            seen: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetImport {
+            path: PathBuf::new(),
+            into: Some(ImportTarget::NewPad {
+                track: 0.into(),
+                note: 0,
+            }),
+            seen: None,
+            expected: Expected::NOTHING,
+        },
         Request::AssetLocate {
             asset: 0.into(),
             path: PathBuf::new(),
@@ -1073,6 +1092,12 @@ fn samples() -> Vec<String> {
             path: "a".into(),
             seen: Some(SoundSeen(String::new())),
             over: true,
+        },
+        Request::PadPlay {
+            track: 0.into(),
+            pad: 0.into(),
+            velocity: 1,
+            expected,
         },
         Request::SoundStop,
         Request::SoundPlaySet {

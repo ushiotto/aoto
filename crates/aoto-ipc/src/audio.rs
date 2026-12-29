@@ -740,6 +740,8 @@ pub enum AudioRefusalReason {
     SoundNotAnswering,
     /// 試し聞きの大きさが、選べる範囲 ([`crate::PreviewSettings::LEVELS`]) の外。
     BadLevel,
+    /// `pad_play`: そのパッドは、いまは鳴らない (ミュート、音がない、読み込めていない、音源がドラムでない)。
+    PadSilent,
 }
 
 /// 音声の依頼を断った。何も変わっていない (設定も、設定ファイルも。動いていた流れは、動いたまま)。
@@ -771,6 +773,15 @@ impl AudioRefusal {
             message: "a recording is running, and a preview would be heard over it: stop the \
                       recording first"
                 .to_owned(),
+        }
+    }
+
+    /// 頼まれたパッドは、いまは鳴らない。`why` は、その理由と直し方。
+    #[must_use]
+    pub fn silent_pad(why: &str) -> Self {
+        Self {
+            reason: AudioRefusalReason::PadSilent,
+            message: format!("the pad was not played: {why}"),
         }
     }
 

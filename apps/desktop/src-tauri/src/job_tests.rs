@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use aoto_app::{Exporting, LibraryHome, Read, Scan, Search, SoundHome, Work};
-use aoto_core::Command;
+use aoto_core::{BandSwitch, Command, Instrument, ParamHome, ParamId, ParamValue};
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
     AudioChange, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, FailureKind, Job,
@@ -475,6 +475,95 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
         output.latest().expect("a plan"),
         expected(bench.state.app().document().samples())
     );
+}
+
+/// 名指したパッドが、出力で鳴る (アームも起動もいらない)。鳴らないと分かっているものは、理由を言って断り、何も鳴らない。
+#[test]
+fn a_pad_is_heard_once_its_sound_is_loaded_and_refused_while_it_cannot_sound() {
+    let bench = Bench::new("pad-play");
+    let mut tone = wav(20_000);
+    tone[44..].fill(64);
+    std::fs::write(bench.dir.join("kick.wav"), tone).expect("wav");
+    handle(&bench.state, &bench.import()).expect("begin");
+    bench.state.work_through(bench.work());
+    handle(&bench.state, &bench.save("song.aoto")).expect("save");
+    let (state, output) = state();
+    let (state, loads) = state.with_loads();
+    let open = Request::Open {
+        path: bench.dir.join("song.aoto"),
+        expected: Expected::NOTHING,
+    };
+    handle(&state, &open).expect("open");
+    let sounds = || {
+        let heard = output.pump(4_096).expect("a stream");
+        heard.iter().any(|sample| *sample != 0.0)
+    };
+    let hit = |pad: usize, velocity| {
+        let request = Request::PadPlay {
+            track: 1.into(),
+            pad: pad.into(),
+            velocity,
+            expected: Expected::NOTHING,
+        };
+        handle(&state, &request).map(|view| view.audio.is_some())
+    };
+    let refused = |pad, velocity, says: &str| {
+        let error = hit(pad, velocity).expect_err("refused").to_string();
+        assert!(error.contains(says), "{error}");
+        assert!(!sounds(), "{says}");
+    };
+    let edit = |command| handle(&state, &dispatch(command)).expect("edit");
+    for (note, asset) in [(36, Some(1.into())), (38, None)] {
+        edit(Command::PadAdd {
+            track: 1.into(),
+            note,
+            asset,
+            low: None,
+            high: None,
+            name: None,
+        });
+    }
+    refused(1, 100, "not loaded");
+    refused(2, 100, "no sound");
+    let load = loads.try_recv().expect("a load");
+    state.load_through(load).expect("loaded");
+    assert!(!sounds());
+    let before = state.app().document().clone();
+    assert!(hit(1, 100).expect("heard"));
+    assert!(sounds());
+    assert_eq!(*state.app().document(), before, "何も変えない");
+    while sounds() {}
+    refused(1, 0, "velocity must be 1-127");
+    refused(1, 128, "velocity must be 1-127");
+    refused(3, 100, "has no pad 3");
+    let set = |device, param, value| {
+        edit(Command::DeviceSetParam {
+            track: 1.into(),
+            device,
+            param,
+            value,
+        });
+    };
+    let mute = |on| {
+        set(
+            ParamHome::Pad { pad: 1.into() },
+            ParamId::PadMute,
+            ParamValue::BandSwitch(on),
+        );
+    };
+    mute(BandSwitch::Enabled);
+    refused(1, 100, "muted");
+    mute(BandSwitch::Disabled);
+    let source = before.session().project().tracks[0]
+        .source()
+        .expect("it")
+        .id;
+    set(
+        source.into(),
+        ParamId::Instrument,
+        ParamValue::Instrument(Instrument::Saw),
+    );
+    refused(1, 100, "another instrument");
 }
 
 /// 読みかけのまま、別の文書へ移って、出力を別のレートで開き直しても: 前の文書の音は鳴らず、開き直せば、そのレートの計画で鳴る。

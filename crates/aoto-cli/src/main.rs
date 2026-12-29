@@ -12,7 +12,7 @@ use std::time::Duration;
 use aoto_app::{LibraryHome, SoundHome};
 use aoto_core::{
     AssetRef, Catalog, ChainPlace, ClipParam, ClipRef, Command, DeviceRef, HostRef, MapTargetRef,
-    MixParam, ProjectView, RackRef, Revision, SceneRef, SongPosition, TrackRef,
+    MixParam, PadRef, ProjectView, RackRef, Revision, SceneRef, SongPosition, TrackRef,
 };
 use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair,
@@ -387,8 +387,9 @@ enum FileAction {
     /// 音声ファイル (WAV: 16 / 24 / 32 bit 整数、32 bit 浮動小数) を取り込む。確かめて、プロジェクトの隣のフォルダ
     /// (<ファイル名>.assets) に写し終えてから、参照を足す。もとのファイルは変えない。Undo で戻るのは参照だけ (ファイルは残る)
     ///
-    /// --track・--new-track・--sampler を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
+    /// --track・--new-track・--sampler・--drums を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
     #[command(group(clap::ArgGroup::new("place").args(["track", "new_track"])))]
+    #[command(group(clap::ArgGroup::new("hit").args(["pad", "note"])))]
     AssetImport {
         /// 取り込む .wav
         path: PathBuf,
@@ -405,6 +406,15 @@ enum FileAction {
         /// (Undo で、音源も前の音も戻る)。写しているあいだに、音か音源を選び直したら、そちらを残して、何も取り込まない
         #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene"])]
         sampler: Option<TrackRef>,
+        /// このトラック (番号か id:<n>) のドラムのパッドの音にする。どのパッドかは、--pad か --note
+        #[arg(long, value_name = "TRACK", requires = "hit", conflicts_with_all = ["place", "scene", "sampler"])]
+        drums: Option<TrackRef>,
+        /// このパッド (番号か id:<n>) の音にする。前の音は替わる
+        #[arg(long, requires = "drums")]
+        pad: Option<PadRef>,
+        /// このノート (0 から 127) で鳴るパッドを足す。トラックの音源はドラムに替わる (Undo で、音源も戻る)
+        #[arg(long, requires = "drums")]
+        note: Option<u8>,
         /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
         #[arg(long, value_name = "SEEN")]
         seen: Option<SoundSeen>,
@@ -573,6 +583,19 @@ enum AudioAction {
         /// この番号の待ち (midi-status の "learns") が続いているときだけ。別の誰かが待ち始めていたら、何も変えない
         #[arg(long, value_name = "NUMBER")]
         only: Option<u32>,
+    },
+    /// (--live のみ) ドラムのパッドを 1 度鳴らす。**起動中のアプリが、スピーカーから音を出す**。何も変えず、クリップにも録っているノートにも入らない。
+    /// 名指したパッドが、トラックの加工と音量を通って鳴る: 録音の対象でなくても、曲が止まっていてもよく、ノートのデバイス (コードなど) は通らない。
+    /// 同じパッドと、同じグループの鳴っている音は止まる。押さえているあいだだけ鳴るパッドは、250 ms で離す。
+    /// ミュートしたパッドと、音がない (読み込めていない) パッドは断る
+    PadPlay {
+        /// トラック (番号か id:<n>)
+        track: TrackRef,
+        /// パッド (番号か id:<n>。一覧は show の tracks の pads)
+        pad: PadRef,
+        /// 強さ (1 から 127)
+        #[arg(long, value_name = "N", default_value_t = 100)]
+        velocity: u8,
     },
 }
 
@@ -1133,10 +1156,14 @@ impl FileAction {
                 scene,
                 new_track,
                 sampler,
+                drums,
+                pad,
+                note,
                 seen,
             } => Request::AssetImport {
                 path: path.clone(),
                 into: match (*sampler, *track, *scene) {
+                    _ if drums.is_some() => pad_target(*drums, *pad, *note),
                     (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
                     (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
                     (None, None, Some(scene)) if *new_track => {
@@ -1273,6 +1300,16 @@ impl AudioAction {
                 turn: *turn,
                 expected,
             },
+            Self::PadPlay {
+                track,
+                pad,
+                velocity,
+            } => Request::PadPlay {
+                track: *track,
+                pad: *pad,
+                velocity: *velocity,
+                expected,
+            },
             Self::MidiLearn { target, only } => Request::MidiLearn {
                 target: target.0,
                 only: *only,
@@ -1280,6 +1317,17 @@ impl AudioAction {
             },
         })
     }
+}
+
+/// `--drums` の行き先。
+fn pad_target(
+    track: Option<TrackRef>,
+    pad: Option<PadRef>,
+    note: Option<u8>,
+) -> Option<ImportTarget> {
+    let track = track?;
+    let own = pad.map(|pad| ImportTarget::Pad { track, pad });
+    own.or_else(|| Some(ImportTarget::NewPad { track, note: note? }))
 }
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
@@ -1565,6 +1613,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::PadPlay { .. }
         | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
@@ -2870,8 +2919,32 @@ mod tests {
         assert_eq!(own["sample"], sampled["assets"][0]["id"]);
         assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
 
+        let hit = run(&["asset-import", &*tone, "--drums", "1", "--note", "38"]).expect("a pad");
+        let pad = &hit["tracks"][0]["pads"][0];
+        assert_eq!(
+            (&pad["note"], &pad["name"]),
+            (&38.into(), &"Break 1.wav".into())
+        );
+        assert_eq!(pad["sample"], hit["assets"][0]["id"]);
+        let again = run(&["asset-import", &*tone, "--drums", "1", "--pad", "1"]).expect("a pad");
+        assert_eq!(
+            again["tracks"][0]["pads"][0]["sample"],
+            again["assets"][1]["id"]
+        );
+        // ファイルに対しては、鳴らす相手がいない。
+        let error = run(&["pad-play", "1", "1"]).expect_err("needs the app");
+        assert!(error.contains("--live"), "{error}");
+        run(&["undo"]).expect("undo");
+        assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
         for wrong in [
-            &["--new-track"][..],
+            &["--drums", "1"][..],
+            &["--note", "38"],
+            &["--pad", "1"],
+            &["--drums", "1", "--pad", "1", "--note", "38"],
+            &["--drums", "1", "--note", "38", "--sampler", "1"],
+            &["--drums", "1", "--note", "38", "--scene", "1"],
+            &["--new-track"],
             &["--new-track", "--track", "1", "--scene", "1"],
             &["--sampler", "1", "--scene", "1"],
             &["--sampler", "1", "--track", "1", "--scene", "1"],

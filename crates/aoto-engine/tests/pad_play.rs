@@ -52,9 +52,9 @@ fn kit(notes: &[NoteSpec]) -> Studio {
     studio
 }
 
-fn names(studio: &Studio) -> (TrackId, [PadId; 2]) {
+fn names(studio: &Studio) -> (TrackId, Vec<PadId>) {
     let track = &studio.session.project().tracks[0];
-    (track.id, [track.pads[0].id, track.pads[1].id])
+    (track.id, track.pads.iter().map(|pad| pad.id).collect())
 }
 
 fn press(studio: &Studio, offset: usize, pad: usize) -> LiveEvent {
@@ -147,26 +147,36 @@ fn note_devices_do_not_touch_a_pressed_pad() {
 #[test]
 fn a_pressed_pad_is_no_key_of_any_keyboard() {
     let studio = kit(&[]);
-    let control = |controller, value| MidiMessage::Control {
-        channel: 0,
+    let control = |channel, controller, value| MidiMessage::Control {
+        channel,
         controller,
         value,
     };
-    let (channel, value) = (0, 8_000);
     for pad in [0, 1] {
         let alone = [press(&studio, 0, pad)];
         let expected = heard(&studio, &alone, 48_000, 48_000);
         let mut busy = alone.to_vec();
-        busy.extend([
-            message(500, control(64, 127)),
-            message(600, MidiMessage::Bend { channel, value }),
-            message(700, control(120, 0)),
-            message(800, control(123, 0)),
-            LiveEvent {
-                offset: 900,
-                deed: LiveDeed::Release(KEYS),
-            },
-        ]);
+        // 押さえているあいだと、離したあと (ワンショットは、まだ鳴っている)。
+        for at in [500, HOLD + 500] {
+            for channel in 0..16 {
+                busy.extend([
+                    message(at, control(channel, 64, 127)),
+                    message(
+                        at,
+                        MidiMessage::Bend {
+                            channel,
+                            value: 8_000,
+                        },
+                    ),
+                    message(at, control(channel, 120, 0)),
+                    message(at, control(channel, 123, 0)),
+                ]);
+            }
+            busy.extend([0, 1].map(|source| LiveEvent {
+                offset: at + 100,
+                deed: LiveDeed::Release(LiveSource(source)),
+            }));
+        }
         assert!(heard(&studio, &busy, 48_000, 48_000) == expected, "{pad}");
         let mut stopped = alone.to_vec();
         stopped.push(LiveEvent {
@@ -251,4 +261,45 @@ fn every_pressed_pad_is_let_go() {
     let out = heard(&studio, &presses, 48_000, 512);
     assert!(!is_silent(&out[(last + HOLD - 100) * 2..(last + HOLD) * 2]));
     assert!(is_silent(&out[(last + HOLD + 490) * 2..]));
+}
+
+/// 離すのを待てる数 (16) を超えて押すと、いちばん古いものを、別のトラックのものでも、先に離す。鳴りっぱなしにはならない。
+#[test]
+fn a_press_that_finds_no_room_lets_go_of_the_oldest_on_any_track() {
+    let mut studio = kit(&[]);
+    studio.run(&[
+        turn(1, ParamId::SmpLoop, BandSwitch::Enabled),
+        Command::TrackAdd { name: "2".into() },
+        Command::PadAdd {
+            track: 2.into(),
+            note: 60,
+            asset: Some(1.into()),
+            low: None,
+            high: None,
+            name: None,
+        },
+    ]);
+    let other = &studio.session.project().tracks[1];
+    let deed = LiveDeed::Pad {
+        track: other.id,
+        pad: other.pads[0].id,
+        velocity: 100,
+    };
+    let own = press(&studio, 0, 0);
+    let others = |count: usize| {
+        (1..=count).map(move |n| LiveEvent {
+            offset: n * 100,
+            deed,
+        })
+    };
+    let with =
+        |count: usize| -> Vec<LiveEvent> { std::iter::once(own).chain(others(count)).collect() };
+    let hear = |events: &[LiveEvent]| heard(&studio, events, 30_000, 512);
+    // 15 個までは、どちらも 250 ms。
+    assert!(hear(&with(15)) != hear(&others(15).collect::<Vec<_>>()));
+    // 16 個めは、最初のものを、そのフレームで離す: そのあとは、ほかのトラックの音だけ。
+    let alone: Vec<LiveEvent> = others(16).collect();
+    let (both, alone) = (hear(&with(16)), hear(&alone));
+    assert!(both[..1_600 * 2] != alone[..1_600 * 2]);
+    assert!(both[(1_600 + 490) * 2..] == alone[(1_600 + 490) * 2..]);
 }

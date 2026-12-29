@@ -22,6 +22,7 @@ import type { MacroRef } from "./MacroRef";
 import type { MapTarget } from "./MapTarget";
 import type { MidiInputs } from "./MidiInputs";
 import type { OutlinePart } from "./OutlinePart";
+import type { PadId } from "./PadId";
 import type { PresetSeen } from "./PresetSeen";
 import type { RackId } from "./RackId";
 import type { RateChoice } from "./RateChoice";
@@ -285,6 +286,18 @@ min_seconds?: number, max_seconds?: number,
  * サンプリングレート (Hz)。
  */
 sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "pad_play", track: Ref<TrackId>, pad: Ref<PadId>, 
+/**
+ * 強さ (1 から 127)。
+ */
+velocity: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

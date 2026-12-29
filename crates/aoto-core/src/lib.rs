@@ -110,9 +110,9 @@ pub use parameters::{
 };
 pub use placements::PlacementsRef;
 pub use project::{
-    BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
-    Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
-    MAX_TRACKS, MIN_BPM,
+    check_velocity, BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject,
+    Location, Note, Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS,
+    MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use rack_plan::{check_plan, MacroAim, MacroPlan, RackLane, RackPlan};
 pub use racks::{

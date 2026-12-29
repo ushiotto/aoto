@@ -181,6 +181,19 @@ export const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
   const sampler = samplerOf(now, track.id);
   return sampler !== null && sampler.id === samplerOf(seen, track.id)?.id;
 };
+const instrumentIn = (project: Project, track: Id) =>
+  trackIn(project, track)?.devices.find((device) => device.kind === "instrument")?.instrument;
+/** トラックの音源の種類が、見ていたまま。 */
+export const sameInstrument: Premise<{ track: Id }> = ({ track }, { seen, now }) => {
+  const instrument = instrumentIn(now, track);
+  return instrument !== undefined && instrument === instrumentIn(seen, track);
+};
+/** そのドラムのパッドがまだあり、音源も、選んである音も、見ていたまま。 */
+export const samePad: Premise<{ track: Id; pad: Id }> = ({ track, pad }, between) => {
+  const own = (project: Project) => trackIn(project, track)?.pads?.find(({ id }) => id === pad.id);
+  const found = own(between.now);
+  return found !== undefined && found.sample === own(between.seen)?.sample && sameInstrument({ track }, between);
+};
 /** 音声ファイルが、まだあり、中身も見ていたもの。 */
 export const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
   const content = fileOf(now, asset);
