@@ -88,7 +88,7 @@ fn start() -> impl Strategy<Value = Start> {
         prop::collection::vec(chain, 1..=4),
         prop::collection::vec(0_usize..=8, 0..4),
         prop_oneof![4 => Just(0_usize), 1 => Just(1)],
-        prop::collection::vec((0_u8..6, 2_usize..17), 0..12),
+        prop::collection::vec((0_u8..7, 2_usize..17), 0..12),
     )
         .prop_map(|(effects, first, chains, macros, host, driven)| Start {
             effects,
@@ -136,9 +136,13 @@ impl Start {
             let (device, param) = ((*device).into(), ParamId::GainDb);
             let target = EnvelopeTarget::DeviceParam { device, param };
             let command = match how {
-                // クリップのものと、曲に沿うもの。
-                0 | 3 => Command::EnvelopeSet {
-                    track: Host::Track(track),
+                // クリップのものと、曲に沿うもの (トラックとマスター)。
+                0 | 3 | 6 => Command::EnvelopeSet {
+                    track: if *how == 6 {
+                        Host::Master
+                    } else {
+                        Host::Track(track)
+                    },
                     scene: if *how == 0 { "1" } else { "song" }
                         .parse()
                         .expect("a home"),
@@ -211,6 +215,7 @@ fn within(chain: &RackChain, target: Automated) -> bool {
 fn staying(project: &Project, chain: &RackChain) -> [usize; 3] {
     let clips = project.tracks.iter().flat_map(aoto_core::Track::every_clip);
     let song = project.tracks.iter().flat_map(|own| own.lines.iter());
+    let song = song.chain(&project.master.lines);
     let envelopes = clips.flat_map(|clip| clip.envelopes.iter()).chain(song);
     let lfos = project.tracks.iter().flat_map(|own| own.lfos.iter());
     let targets = lfos.flat_map(|lfo| lfo.targets.iter());
@@ -364,6 +369,41 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
         met.get()
     );
     assert!(met.get().iter().all(|own| *own > 5), "{:?}", met.get());
+}
+
+/// マスターの曲の時間の線も、もとのデバイスに残る。そう言う。
+#[test]
+fn the_lines_of_the_master_stay_with_the_original() {
+    let mut session = Session::default();
+    let track = Host::Master;
+    let line = |target: &str| Command::EnvelopeSet {
+        track,
+        scene: "song".parse().expect("a home"),
+        target: target.parse().expect("a target"),
+        points: vec!["0:-3".parse().expect("a point")],
+    };
+    for command in [
+        insert(track, 1, DeviceKind::Gain),
+        insert(track, 2, DeviceKind::Gain),
+        line("device_param/1/gain_db"),
+        line("device_param/2/gain_db"),
+        line("track_mix/volume_db"),
+        Command::RackGroup {
+            track,
+            first: 1.into(),
+            last: 1.into(),
+        },
+        duplicate(track, 1, 1),
+    ] {
+        session.dispatch(&command).expect("a command");
+    }
+    let told = &session.aftermath().stayed_targets;
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (told[0].track, counts(&told[0]).2),
+        (Host::Master, [1, 0, 0])
+    );
+    assert_eq!(session.project().master.lines.len(), 3);
 }
 
 /// 断るときは、どの上限か (マクロなら、どれか) を言う。

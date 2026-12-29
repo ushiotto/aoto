@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
-use crate::envelope::Automated;
+use crate::envelope::{line_to, Automated, Envelope};
 use crate::history::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::ids::{
     AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, SceneId, TrackId,
@@ -67,7 +67,7 @@ enum Thing {
     Audio(usize, ClipAt),
     ClipLaunch(usize, usize),
     Line(ClipId, Automated),
-    SongLine(TrackId, Automated),
+    SongLine(Host<TrackId>, Automated),
     Note(NoteId),
 }
 
@@ -231,14 +231,14 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::Sample { track_id, .. }
         | Change::Key { track_id, .. }
         | Change::Racks { track_id, .. }
-        | Change::MacroValue { track_id, .. } => id(track_id),
+        | Change::MacroValue { track_id, .. }
+        | Change::SongLine { track_id, .. } => id(track_id),
         Change::Output { track_id, .. }
         | Change::Send { track_id, .. }
         | Change::StripValue { track_id, .. }
         | Change::StripSwitch { track_id, .. }
         | Change::StripMonitor { track_id, .. }
         | Change::Lfo { track_id, .. }
-        | Change::SongLine { track_id, .. }
         | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
         // クリップの線は、クリップで見る。ほかは、トラックの外。
         Change::Envelope { .. }
@@ -886,12 +886,15 @@ impl<'a> Walk<'a> {
 
     fn lift_lines(&mut self) -> Step {
         self.make_all(self.line_changes(true))?;
-        for (old, new) in self.lasting() {
-            for own in &old.lines {
-                if new.line(own.target).is_none() {
-                    self.make(line_change(old.id, own.target, Some(own), None))?;
-                }
+        let (before, after) = (self.before, self.after);
+        for (host, own) in before.song_lines() {
+            // 消えるトラックの線は、トラックと一緒に消える。
+            let left = after.lines_of(host);
+            if left.is_some_and(|lines| line_to(lines, own.target).is_none()) {
+                self.make(line_change(host, own.target, Some(own), None))?;
             }
+        }
+        for (old, new) in self.lasting() {
             for lfo in old.lfos.iter().rev() {
                 let kept = new.lfos.iter().any(|own| own.id == lfo.id);
                 let mut left = lfo.clone();
@@ -1055,6 +1058,8 @@ impl<'a> Walk<'a> {
             self.order_chain(&rig)?;
             self.set_devices(&rig)?;
         }
+        let (old, new) = (&self.before.master, &self.after.master);
+        self.draw(Host::Master, &old.lines, &new.lines)?;
         for (old, new) in self.lasting() {
             self.set_track(old, new)?;
         }
@@ -1087,6 +1092,8 @@ impl<'a> Walk<'a> {
             volume_db,
             devices: _,
             racks: _,
+            // 先のデバイスが戻ってから描く ([`Self::up`])。
+            lines: _,
         } = master;
         let old = self.before;
         if !old.tempo.same_bits(tempo) {
@@ -1266,10 +1273,15 @@ impl<'a> Walk<'a> {
             let before = before.find(|own| own.id == lfo.id).cloned();
             self.retune(track_id, before.as_ref(), Some(lfo))?;
         }
-        for own in lines {
-            let before = old.line(own.target);
+        self.draw(Host::Track(track_id), &old.lines, lines)
+    }
+
+    /// `host` の曲の線を、`old` から `new` にする。消えるものは、もう消えている ([`Self::lift_lines`])。
+    fn draw(&mut self, host: Host<TrackId>, old: &[Envelope], new: &[Envelope]) -> Step {
+        for own in new {
+            let before = line_to(old, own.target);
             if before != Some(own) {
-                self.make(line_change(track_id, own.target, before, Some(own)))?;
+                self.make(line_change(host, own.target, before, Some(own)))?;
             }
         }
         Ok(())

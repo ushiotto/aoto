@@ -230,6 +230,7 @@ fn swaying_band() -> Session {
 
 /// `s` を曲に並べ、曲の時間の線を、トラックとリターンとグループに足して、曲を鳴らすもの。線の一部は、配置の線と同じ先を動かす。
 fn on_the_song(mut s: Session) -> Session {
+    let master = HostRef::Master;
     let add = |track: usize, scene: usize, start: f64, length: f64| Command::ArrangeAdd {
         track: track.into(),
         scene: scene.into(),
@@ -250,6 +251,14 @@ fn on_the_song(mut s: Session) -> Session {
             along(3, "track_mix/volume_db", "0:-12 0.5:0"),
             along(3, "device_param/1/delay_feedback", "0:0.1 0.6:0.7"),
             along(4, "track_mix/pan", "0:1:hold 0.33:-1:hold"),
+            insert(master, 1, DeviceKind::Limiter),
+            insert(master, 2, DeviceKind::Gain),
+            along(master, "track_mix/volume_db", "0:-9 0.2:0 0.5:-30:hold"),
+            along(
+                master,
+                "device_param/2/gain_db",
+                "0.1:-6 0.4:3:hold 0.45:-3",
+            ),
             back(),
         ],
     );
@@ -257,7 +266,7 @@ fn on_the_song(mut s: Session) -> Session {
 }
 
 /// 曲の時間の線。
-fn along(track: usize, to: &str, at: &str) -> Command {
+fn along(track: impl Into<HostRef>, to: &str, at: &str) -> Command {
     Command::EnvelopeSet {
         track: track.into(),
         scene: LineHome::Song,

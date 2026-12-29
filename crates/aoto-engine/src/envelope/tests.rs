@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     Automated, BandSwitch, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
-    EnvelopeTargetRef, Generation, LaunchQuantize, LineHome, LineHomeRef, ParamId, ParamValue,
-    PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
+    EnvelopeTargetRef, Generation, Host, LaunchQuantize, LineHome, LineHomeRef, ParamId,
+    ParamValue, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -1464,7 +1464,7 @@ fn a_hand_belongs_to_its_own_track() {
     };
     let tracks = &session.project().tracks;
     let hand = |track: usize, launch| aoto_core::Override {
-        track: tracks[track].id,
+        track: Host::Track(tracks[track].id),
         target,
         launch,
     };

@@ -1,10 +1,10 @@
 // テストのアプリ役が、曲の時間の線を、本物のアプリと同じ形で画面に渡すためのもの: 線は要約にし、点は、読まれた 1 つだけに付ける
 // (Rust の `aoto_ipc::Opened` と同じ決まり)。要約にした線は、もとの点を、画面のコードからは見えないところに持ち続ける。
-import { nameOf } from "../logic/driven";
+import { nameAt, nameOf } from "../logic/driven";
 import type { LinePlace } from "../logic/lineContent";
-import { targetText } from "../logic/mapWords";
 import type { Outcome } from "../logic/refusal";
 import type { LineRequest } from "../logic/request";
+import type { HostId } from "../logic/slots";
 import type { Envelope, LineDetail, LineSummary, View } from "../types";
 
 const POINTS: unique symbol = Symbol("points");
@@ -22,10 +22,12 @@ export function lineOf(line: Envelope | LineSummary): LineSummary {
 /** 要約にする前の線。 */
 export const wholeLine = (line: LineSummary): Envelope | undefined => (isKept(line) ? line[POINTS] : undefined);
 
-const linesIn = ({ project }: View) =>
-  project.tracks.flatMap(({ id, lines = [] }) =>
+const linesIn = ({ project }: View) => {
+  const hosts: { id: HostId; lines?: LineSummary[] }[] = [...project.tracks, { ...project.master, id: "master" }];
+  return hosts.flatMap(({ id, lines = [] }) =>
     lines.map((line) => ({ track: id, name: nameOf(id, line.target), line })),
   );
+};
 const wholeAt = (view: View, name: string): LineDetail | undefined => {
   const own = linesIn(view).find((one) => one.name === name);
   return own && isKept(own.line) ? { track: own.track, line: own.line[POINTS] } : undefined;
@@ -51,9 +53,14 @@ export function createOpenedLines() {
       ...track,
       ...(track.lines && { lines: track.lines.map((line) => mark(nameOf(track.id, line.target), line)) }),
     }));
+    const { lines } = view.project.master;
+    const master = {
+      ...view.project.master,
+      ...(lines && { lines: lines.map((line) => mark(nameOf("master", line.target), line)) }),
+    };
     seen = { document: view.document, at };
     const { open_line: _, ...project } = view.project;
-    return { ...view, project: { ...project, tracks } };
+    return { ...view, project: { ...project, tracks, master } };
   };
   const giving = (view: View, name: string): View | null => {
     const at = seen?.at.get(name)?.at;
@@ -72,8 +79,7 @@ export function createOpenedLines() {
     },
     /** 画面が線を読んだ答え: その点を付けた表示。無ければ断る。 */
     read(view: View, asked: LinePlace | LineRequest): Outcome {
-      const name =
-        "op" in asked ? targetText({ ...asked.target, track: asked.track }) : nameOf(asked.track, asked.target);
+      const name = "op" in asked ? nameAt(asked.track, asked.target) : nameOf(asked.track, asked.target);
       const shown = giving(numbered(view), name);
       return shown === null
         ? { ok: false, refusal: { kind: "rejected", message: "no such line" } }

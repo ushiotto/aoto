@@ -27,8 +27,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
-use crate::envelope::{Automated, EnvelopeTarget, EnvelopeTargetRef};
-use crate::ids::{ClipId, Host, TrackId, TrackRef};
+use crate::envelope::{line_to, Automated, EnvelopeTarget, EnvelopeTargetRef};
+use crate::ids::{ClipId, Host, HostRef, TrackId};
 use crate::launch::ClipOrigin;
 use crate::macros::MacroTarget;
 use crate::parameters::ParamValue;
@@ -39,14 +39,14 @@ use crate::runtime::LaunchReport;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Override {
-    pub track: TrackId,
+    pub track: Host<TrackId>,
     pub target: Automated,
     /// どの起動のあいだか ([`crate::LaunchRequest::launch`])。曲なら、曲に戻した依頼のもの (1 度も離れていなければ 0)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub launch: u64,
 }
 
-/// エンベロープに戻すもの。先は、トラックがなければ決まらない。
+/// エンベロープに戻すもの。先は、トラックがなければ決まらない。マスターにも、曲の線がある ([`crate::Master::lines`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -54,10 +54,10 @@ pub enum ResumeScope {
     /// すべてのトラックの、すべての値。
     All,
     /// トラック 1 つの、すべての値。
-    Track { track: TrackRef },
+    Track { track: HostRef },
     /// 値 1 つ。
     Value {
-        track: TrackRef,
+        track: HostRef,
         target: EnvelopeTargetRef,
     },
 }
@@ -67,12 +67,12 @@ pub enum ResumeScope {
 mod cli {
     use clap::{ArgMatches, Args, Command, Error, FromArgMatches};
 
-    use super::{EnvelopeTargetRef, ResumeScope, TrackRef};
+    use super::{EnvelopeTargetRef, HostRef, ResumeScope};
 
     #[derive(Args)]
     struct Words {
-        /// 戻すトラック
-        track: Option<TrackRef>,
+        /// 戻すトラック (master でマスター)
+        track: Option<HostRef>,
         /// 値 1 つだけを戻すなら、その先 (envelope-set と同じ書き方)
         target: Option<EnvelopeTargetRef>,
     }
@@ -254,12 +254,12 @@ pub(crate) fn take_over(
             (None, None) => continue,
         };
         let entry = Override {
-            track,
+            track: Host::Track(track),
             target,
             launch,
         };
         if by_line && !overrides.contains(&entry) {
-            overrides.retain(|own| (own.track, own.target) != (track, target));
+            overrides.retain(|own| (own.track, own.target) != (entry.track, target));
             overrides.push(entry);
         }
     }
@@ -268,23 +268,32 @@ pub(crate) fn take_over(
 /// プロジェクトが変わった: 動かすエンベロープが、そのトラックのどのクリップにも (曲の配置にも、曲の線にも) なくなった先は、上書きするものがない。
 pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
     overrides.retain(|own| {
-        let track = project.tracks.iter().find(|track| track.id == own.track);
-        track.is_some_and(|track| {
+        let lines = project.lines_of(own.track).unwrap_or_default();
+        let mut tracks = project.tracks.iter();
+        let track = tracks.find(|track| Host::Track(track.id) == own.track);
+        let by_song = line_to(lines, own.target).is_some();
+        let by_clip = track.is_some_and(|track| {
             let song = track.song.iter().map(|own| &own.clip);
             let mut clips = track.clips.iter().flatten().chain(song);
-            track.line(own.target).is_some()
-                || clips.any(|clip| clip.envelope(own.target).is_some())
-        })
+            clips.any(|clip| clip.envelope(own.target).is_some())
+        });
+        by_song || by_clip
     });
 }
 
 /// エンジンが、報告 `report` のところまで進んだ: 終わった起動の上書きを消して、返す。まだ当たっていない起動のものは残す。
 pub(crate) fn settle(overrides: &mut Vec<Override>, report: &LaunchReport) -> Vec<Override> {
     let goes_on = |own: &Override| {
-        let active = report.lanes.iter().find(|lane| lane.track == own.track);
-        let active = active.and_then(|lane| lane.active);
-        let sounds = active.map(|active| active.launch);
-        own.launch > report.applied || sounds.or(report.song_on(own.track)) == Some(own.launch)
+        let sounds = match own.track {
+            // マスターは、曲から離れない。
+            Host::Master => Some(0),
+            Host::Track(track) => {
+                let active = report.lanes.iter().find(|lane| lane.track == track);
+                let active = active.and_then(|lane| lane.active);
+                active.map(|active| active.launch).or(report.song_on(track))
+            }
+        };
+        own.launch > report.applied || sounds == Some(own.launch)
     };
     let (kept, ended) = std::mem::take(overrides).into_iter().partition(goes_on);
     *overrides = kept;

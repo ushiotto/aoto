@@ -426,7 +426,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
         }),
         line_detail: full.then(|| {
             Box::new(aoto_ipc::LineDetail {
-                track: Session::demo().project().tracks[0].id,
+                track: aoto_core::Host::Track(Session::demo().project().tracks[0].id),
                 line: aoto_core::Envelope {
                     target: aoto_core::EnvelopeTarget::TrackMix {
                         param: aoto_core::MixParam::Pan,

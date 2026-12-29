@@ -828,6 +828,10 @@ pub struct RenderPlan {
     transport: TransportPlan,
     /// マスターの音量 (dB)。
     master_db: f32,
+    /// マスターの、曲の線。
+    master_lanes: TrackLanes,
+    /// 音がマスターの音量に着くまでの遅れ (どのトラックも同じ)。
+    mixed: u32,
     /// マスターの、音量のあとのエフェクト。
     master: Vec<DevicePlan>,
     /// `master` の、並列のところ。
@@ -890,6 +894,7 @@ impl Index {
 fn racks(
     tracks: &[TrackPlan],
     (master, layout): (&[DevicePlan], &LayoutPlan),
+    (lanes, mixed): (&TrackLanes, u32),
     tanks: &mut Tanks,
     rate: SampleRate,
 ) -> Racks {
@@ -903,13 +908,20 @@ fn racks(
         let driven: Vec<aoto_core::Automated> = lanes.chain(track.mods.targets()).collect();
         (Host::Track(track.id), sound, driven, track.arrived)
     });
-    let chains = chains.chain([(Host::Master, (master, layout, &[][..]), Vec::new(), 0)]);
+    let chains = chains.chain([(
+        Host::Master,
+        (master, layout, &[][..]),
+        lanes.targets().to_vec(),
+        mixed,
+    )]);
     let chains = chains.map(|(host, (effects, layout, edges), driven, arrived)| {
         Chain::new(host, (effects, layout), edges, &driven, tanks, rate).fed_after(arrived)
     });
     let latest: Vec<u32> = tracks.iter().map(TrackPlan::latest).collect();
     let scores = tracks.iter().zip(&latest);
     let scores = scores.map(|(track, late)| Score::new(&track.lanes, *late));
+    let delays: Vec<u32> = master.iter().map(|device| device.delay).collect();
+    let scores = scores.chain([Score::of_master(lanes, mixed + layout.leaves(&delays))]);
     Racks::new((
         chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
@@ -945,6 +957,8 @@ impl Clone for RenderPlan {
             bpm: self.bpm,
             transport: self.transport,
             master_db: self.master_db,
+            master_lanes: self.master_lanes.clone(),
+            mixed: self.mixed,
             master: self.master.clone(),
             master_layout: self.master_layout.clone(),
             launches: self.launches,
@@ -956,6 +970,7 @@ impl Clone for RenderPlan {
             racks: racks(
                 &self.tracks,
                 (&self.master, &self.master_layout),
+                (&self.master_lanes, self.mixed),
                 &mut Tanks::default(),
                 self.rate,
             ),
@@ -1003,6 +1018,8 @@ impl PartialEq for RenderPlan {
             bpm,
             transport,
             master_db,
+            master_lanes,
+            mixed,
             master,
             master_layout,
             launches,
@@ -1019,7 +1036,7 @@ impl PartialEq for RenderPlan {
             rate,
             bpm,
             transport,
-            (master, master_layout),
+            (master, master_layout, master_lanes, mixed),
             launches,
             follow_seed,
             tracks,
@@ -1029,7 +1046,12 @@ impl PartialEq for RenderPlan {
             &other.rate,
             &other.bpm,
             &other.transport,
-            (&other.master, &other.master_layout),
+            (
+                &other.master,
+                &other.master_layout,
+                &other.master_lanes,
+                &other.mixed,
+            ),
             &other.launches,
             &other.follow_seed,
             &other.tracks,
@@ -1162,6 +1184,15 @@ impl RenderPlan {
         self.master_db
     }
 
+    pub(crate) const fn master_lanes(&self) -> &TrackLanes {
+        &self.master_lanes
+    }
+
+    /// 音がマスターの音量に着くまでの遅れ。
+    pub(crate) const fn mixed_after(&self) -> u32 {
+        self.mixed
+    }
+
     /// 起動の依頼が指すクリップ (トラックの並び順、依頼の順)。
     pub fn clips(&self) -> impl Iterator<Item = &ClipPlan> {
         let launches = self.tracks.iter().flat_map(|track| &track.launches);
@@ -1263,8 +1294,8 @@ struct KeptLanes {
     before: BTreeMap<ClipId, KeptLane>,
     now: BTreeMap<ClipId, KeptLane>,
     /// 曲の時間の線。
-    song_before: BTreeMap<TrackId, KeptLane>,
-    song_now: BTreeMap<TrackId, KeptLane>,
+    song_before: BTreeMap<Host<TrackId>, KeptLane>,
+    song_now: BTreeMap<Host<TrackId>, KeptLane>,
 }
 
 /// クリップ 1 つか、トラック 1 つの曲の線と、それを作ったもの。点の並びは `Arc` で握っているので、同じ `Arc` なら同じ点 ([`Kept::content`] と同じ)。
@@ -1314,17 +1345,22 @@ impl KeptLanes {
         lanes
     }
 
-    /// `track` の、曲の時間の線。なければ `None`。
-    fn along_the_song(&mut self, track: &Track, bpm: Bpm, rate: SampleRate) -> Option<Arc<Lanes>> {
-        if track.lines.is_empty() {
+    /// `host` の、曲の時間の線 `lines`。なければ `None`。
+    fn along_the_song(
+        &mut self,
+        (host, own): (Host<TrackId>, &[Envelope]),
+        bpm: Bpm,
+        rate: SampleRate,
+    ) -> Option<Arc<Lanes>> {
+        if own.is_empty() {
             return None;
         }
-        let before = self.song_before.remove(&track.id);
-        let kept = KeptLane::of(before, &track.lines, (0, bpm), rate, |ticks| {
-            Lanes::along_the_song(&track.lines, ticks, rate)
+        let before = self.song_before.remove(&host);
+        let kept = KeptLane::of(before, own, (0, bpm), rate, |ticks| {
+            Lanes::along_the_song(own, ticks, rate)
         });
         let lanes = Arc::clone(&kept.lanes);
-        self.song_now.insert(track.id, kept);
+        self.song_now.insert(host, kept);
         Some(lanes)
     }
 
@@ -1501,7 +1537,7 @@ impl Planner {
         };
         let heard = project.heard();
         let compiled = route::compile(project, &heard, layouts, self.rate);
-        let (keyed, latency) = (compiled.keyed, compiled.latency);
+        let (keyed, latency, mixed) = (compiled.keyed, compiled.latency, compiled.mixed);
         let effect = |(device, delay): (&Device, u32)| {
             let cue = keyed.iter().position(|id| *id == device.id);
             let arrived = runtime.arrived_at(device.id);
@@ -1590,7 +1626,8 @@ impl Planner {
                         self.index((clip, labels), sample_of(clip), index, &mut kept)
                     }),
                     lanes: {
-                        let song = self.lanes.along_the_song(track, bpm, self.rate);
+                        let own = (Host::Track(track.id), track.lines.as_slice());
+                        let song = self.lanes.along_the_song(own, bpm, self.rate);
                         TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
                             self.lanes.of(clip, bpm, self.rate)
                         })
@@ -1616,6 +1653,9 @@ impl Planner {
             click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
             count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
         };
+        let own = (Host::Master, project.master.lines.as_slice());
+        let song = self.lanes.along_the_song(own, bpm, self.rate);
+        let master_lanes = TrackLanes::of_master(&project.master, runtime.hands(), song);
         self.kept = kept;
         self.names = names;
         self.lanes.turn();
@@ -1625,16 +1665,19 @@ impl Planner {
             rate: self.rate,
             bpm,
             transport,
-            master_db: project.master.volume_db,
-            launches: runtime.launches(),
-            follow_seed: runtime.follow_seed(),
-            index: Index::of(&tracks, &master),
             racks: racks(
                 &tracks,
                 (&master, &layouts.master),
+                (&master_lanes, mixed),
                 &mut self.tanks,
                 self.rate,
             ),
+            master_db: project.master.volume_db,
+            master_lanes,
+            mixed,
+            launches: runtime.launches(),
+            follow_seed: runtime.follow_seed(),
+            index: Index::of(&tracks, &master),
             master,
             master_layout: layouts.master.clone(),
             tracks,

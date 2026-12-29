@@ -81,7 +81,9 @@ export function lineBands(
   return from === -1 ? [] : bandsOf(shown({ from, to: from + 1 })[0]);
 }
 
-const hasLine = ({ clip }: PlacementSummary, key: string) => clip.lines?.some((own) => laneKey(own) === key) === true;
+/** 配置の中に、その先を動かす線があるか。鳴る範囲に点のない線は、何も動かさない。 */
+const hasLine = ({ clip: { lines = [], silent = [] } }: PlacementSummary, key: string) =>
+  lines.some((own) => laneKey(own) === key) && !silent.some((own) => laneKey(own) === key);
 
 /**
  * 開いている線が、拍 `beat` で値を動かしていないなら、そのわけ。線が無いか、動かしていれば null。手での上書きは、「線に戻す」ボタンが言う。

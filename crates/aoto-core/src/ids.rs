@@ -513,7 +513,7 @@ impl FromStr for MacroRef {
 ///
 /// デバイスのコマンドの `track` は、これで指す: マスターのための、もう 1 組のコマンドは要らない。JSON では `"master"` か、
 /// トラックの指し方そのまま (`3`、`{"id": 17}`)。CLI では `master`、`3`、`id:17`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),

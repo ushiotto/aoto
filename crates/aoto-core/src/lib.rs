@@ -65,7 +65,7 @@ pub use devices::{
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
 pub use envelope::{
-    driven_values, line_track, Automated, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError,
+    driven_values, line_to, Automated, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError,
     EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, PointShape, MAX_ENVELOPES_PER_CLIP,
     MAX_ENVELOPE_POINTS,
 };

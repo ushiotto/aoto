@@ -102,7 +102,11 @@ type GivenTrack = Omit<Track, "clips" | "song" | "lines"> & {
 };
 
 /** プロジェクトの全体を、画面に渡す形にする。開いているのは、書かなければ、はじめのクリップ。 */
-export function summarize(whole: Omit<Project, "tracks"> & { tracks: GivenTrack[] }, open?: ClipId | null): Project {
+type Given = Omit<Project, "tracks" | "master"> & {
+  tracks: GivenTrack[];
+  master: Omit<Project["master"], "lines"> & { lines?: (Envelope | LineSummary)[] };
+};
+export function summarize(whole: Given, open?: ClipId | null): Project {
   const tracks = whole.tracks.map(({ song, lines, ...track }): Track => ({
     ...track,
     ...(lines && { lines: lines.map((line) => lineOf(line)) }),
@@ -115,7 +119,9 @@ export function summarize(whole: Omit<Project, "tracks"> & { tracks: GivenTrack[
     }),
   }));
   const { open: _, ...rest } = { open: undefined, ...whole };
-  const project = { ...rest, tracks };
+  const { lines, ...bare } = whole.master;
+  const master = { ...bare, ...(lines && { lines: lines.map((line) => lineOf(line)) }) };
+  const project = { ...rest, tracks, master };
   return opening(project, open === undefined ? (wholesIn(project)[0]?.id ?? null) : open);
 }
 

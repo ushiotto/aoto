@@ -4,7 +4,7 @@ use crate::aftermath::Aftermath;
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
-use crate::envelope::line_track;
+use crate::envelope::EnvelopeError;
 use crate::history::{
     apply_all, Dial, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
@@ -540,7 +540,7 @@ impl Session {
             let Command::EnvelopeSet { track, target, .. } = command else {
                 return Err(CommandError::NotAnEdit);
             };
-            let track = line_track(*track)?;
+            let track = track.track().ok_or(EnvelopeError::OnMaster)?;
             let target = self.project.envelope_target(track, *target)?;
             let own = self.project.track(track)?;
             turned.push((Dial::value_of(own.id, target), *since));

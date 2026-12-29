@@ -148,7 +148,7 @@ fn shown(s: &Session) -> Vec<(usize, Automated)> {
     let number = |id| tracks.iter().position(|own| own.id == id).expect("track") + 1;
     let overrides = s.runtime().overrides().iter();
     overrides
-        .map(|own| (number(own.track), own.target))
+        .map(|own| (number(own.track.track().expect("a track")), own.target))
         .collect()
 }
 
@@ -545,18 +545,21 @@ fn lines_along_the_song_drive_where_no_clip_does() {
         let found = driven_values(s.project(), playing, on_the_song, s.runtime().overrides());
         let own = found
             .iter()
-            .filter(|own| own.target == id(s, 1, PAN) || own.track != first);
+            .filter(|own| own.target == id(s, 1, PAN) || own.track != Host::Track(first));
         own.map(|own| (own.track, own.clip)).collect()
     };
     let third = s.project().tracks[2].id;
     assert_eq!(
         driven(&s, &[(first, clip)], true),
-        [(first, Some(clip)), (third, None)]
+        [(Host::Track(first), Some(clip)), (Host::Track(third), None)]
     );
-    assert_eq!(driven(&s, &[], true), [(first, None), (third, None)]);
-    assert_eq!(driven(&s, &[], false), [(third, None)]);
+    assert_eq!(
+        driven(&s, &[], true),
+        [(Host::Track(first), None), (Host::Track(third), None)]
+    );
+    assert_eq!(driven(&s, &[], false), [(Host::Track(third), None)]);
     run(&mut s, &turn(3, VOLUME, -3.0));
-    assert_eq!(driven(&s, &[], true), [(first, None)]);
+    assert_eq!(driven(&s, &[], true), [(Host::Track(first), None)]);
 }
 
 /// エンジンが依頼をすべて受け取り、待たないものだけを当てた報告。境界を待つものは、`before` で鳴っていたものの上で待つ。
@@ -789,7 +792,7 @@ proptest! {
             });
             let mut found: Vec<_> = s.runtime().overrides().iter().map(|own| {
                 let tracks = &s.project().tracks;
-                let track = tracks.iter().position(|track| track.id == own.track).expect("track") + 1;
+                let track = tracks.iter().position(|track| Host::Track(track.id) == own.track).expect("track") + 1;
                 let to = (0..3).find(|to| {
                     let to = s.project().envelope_target(track.into(), target(TARGETS[*to]));
                     to.is_ok_and(|to| to == own.target)

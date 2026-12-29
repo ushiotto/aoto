@@ -590,7 +590,18 @@ pub fn envelopes() -> impl Strategy<Value = Command> {
             },
         )
     });
+    // 上のものは、マスターでは、ほとんど通らない (先がクリップのトラックのもの)。
+    let volume = mix_value(MixParam::VolumeDb).prop_map(ParamValue::Number);
+    let mastered = envelope_point(volume.boxed()).prop_map(|point| Command::EnvelopeSetPoint {
+        track: Host::Master,
+        scene: LineHome::Song,
+        target: EnvelopeTarget::TrackMix {
+            param: MixParam::VolumeDb,
+        },
+        point,
+    });
     prop_oneof![
+        1 => mastered.boxed(),
         6 => set.boxed(),
         4 => set_point.boxed(),
         3 => move_point.boxed(),
@@ -975,8 +986,8 @@ pub fn runtime() -> impl Strategy<Value = Command> {
         (track(), clip()).prop_map(|(track, scene)| Command::ClipLaunch { track, scene }),
         prop_oneof![
             Just(ResumeScope::All),
-            track().prop_map(|track| ResumeScope::Track { track }),
-            (track(), envelope_target())
+            host().prop_map(|track| ResumeScope::Track { track }),
+            (host(), envelope_target())
                 .prop_map(|(track, (target, _))| ResumeScope::Value { track, target }),
         ]
         .prop_map(|scope| Command::EnvelopeResume { scope }),

@@ -1,4 +1,5 @@
 // 開いている曲の時間の線の点の、ただ 1 つの持ち主。読み方・待ち方・持ち方は、クリップと同じ (src/logic/openPart.ts)。
+import { pointAt } from "./host";
 import type { View } from "../types";
 import { pointingAt } from "./lane";
 import { lineIn, placeKey, placeOf, summaryAt, withLine, type LineContent, type LinePlace } from "./lineContent";
@@ -34,7 +35,7 @@ export function createOpenLine({ read, ...deps }: OpenLineDeps): OpenLine {
     read: ({ project }) =>
       summaryAt(project, place) === undefined
         ? null
-        : read({ op: "line_detail", track: { id: place.track }, target: pointingAt(place.target) }),
+        : read({ op: "line_detail", track: pointAt(place.track), target: pointingAt(place.target) }),
   });
   return {
     want: (view, place) => {

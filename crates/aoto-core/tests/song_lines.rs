@@ -5,7 +5,7 @@
 
 use aoto_core::{
     Automated, Automation, Command, CommandError, DeviceKind, Envelope, EnvelopeError,
-    EnvelopePoint, Host, HostRef, LineHome, LineHomeRef, MixParam, ParamId, ParamValue,
+    EnvelopePoint, Host, HostRef, LineHome, LineHomeRef, Master, MixParam, ParamId, ParamValue,
     PlacementRef, PointShape, Session, SongPosition, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
     MAX_PARTS, MAX_SONG_BEATS,
 };
@@ -27,6 +27,21 @@ fn set(track: usize, scene: LineHomeRef, to: &str, at: &str) -> Command {
         target: to.parse().unwrap(),
         points: points(at),
     }
+}
+
+/// マスターの線。
+fn master(scene: LineHomeRef, to: &str, at: &str) -> Command {
+    Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene,
+        target: to.parse().unwrap(),
+        points: points(at),
+    }
+}
+
+/// マスターにない先 (番号ではなく ID で指したもの)。
+fn not_there(target: Automated) -> EnvelopeError {
+    EnvelopeError::NotOnMaster { target }
 }
 
 fn clear(track: usize, to: &str) -> Command {
@@ -114,12 +129,6 @@ fn a_track_a_return_and_a_group_have_lines_of_their_own_along_the_song() {
 #[test]
 fn what_a_line_along_the_song_cannot_be_is_refused_and_changes_nothing() {
     let mut s = session();
-    let master = Command::EnvelopeSet {
-        track: HostRef::Master,
-        scene: SONG,
-        target: VOLUME.parse().unwrap(),
-        points: points("0:0"),
-    };
     let missing = EnvelopeError::NoEnvelope {
         target: Automated::TrackMix {
             param: MixParam::VolumeDb,
@@ -131,13 +140,25 @@ fn what_a_line_along_the_song_cannot_be_is_refused_and_changes_nothing() {
     };
     let at = |beat: f64| set(1, SONG, VOLUME, &format!("{beat}:0"));
     for (command, error) in [
-        (master, EnvelopeError::OnMaster),
+        (master(1.into(), VOLUME, "0:0"), EnvelopeError::OnMaster),
+        (
+            master(SONG, PAN, "0:0"),
+            not_there(Automated::TrackMix {
+                param: MixParam::Pan,
+            }),
+        ),
         (clear(1, VOLUME), missing),
         (at(MAX_SONG_BEATS + 1.0), late),
         (set(1, SONG, VOLUME, ""), EnvelopeError::NoPoints),
     ] {
         assert_eq!(why(&mut s, &command), CommandError::Envelope(error));
     }
+    let to = s.project().tracks[1].id;
+    let sent = not_there(Automated::SendLevel { to });
+    assert_eq!(
+        why(&mut s, &master(SONG, "send_level/2", "0:0")),
+        CommandError::Envelope(sent)
+    );
     s.dispatch(&at(MAX_SONG_BEATS)).unwrap();
     // 送っていないセンドも、クリップの長さの外も。
     why(&mut s, &set(2, SONG, "send_level/2", "0:0"));
@@ -266,6 +287,72 @@ fn a_line_goes_and_comes_back_with_what_it_moves() {
     })
     .unwrap();
     assert_eq!(lines(&s, 1), own);
+}
+
+/// マスターの音量とデバイスも、曲の時間の線で動く。デバイスを消せば、その線も同じ段で消え、Undo で、どちらも同じ ID で戻る。
+#[test]
+fn the_volume_and_the_devices_of_the_master_have_lines_that_go_and_come_back_with_them() {
+    let mut s = session();
+    let insert = Command::DeviceInsert {
+        track: Host::Master,
+        position: 1,
+        kind: DeviceKind::Gain,
+        chain: None,
+    };
+    for step in [
+        insert,
+        master(SONG, VOLUME, "0:0 64:-60"),
+        master(SONG, "device_param/1/gain_db", "0:-3 4:3"),
+    ] {
+        s.dispatch(&step).unwrap();
+    }
+    let gain = s.project().master.devices[0].id;
+    let targets = |s: &Session| {
+        let own = s.project().master.lines.iter();
+        own.map(|line| line.target.to_string()).collect::<Vec<_>>()
+    };
+    let both = [format!("device_param/{gain}/gain_db"), VOLUME.to_owned()];
+    assert_eq!(targets(&s), both);
+    // トラックの線とは、別のもの。
+    assert!(s.project().tracks.iter().all(|own| own.lines.is_empty()));
+    let before = s.project().clone();
+    let remove = Command::DeviceRemove {
+        track: Host::Master,
+        device: 1.into(),
+    };
+    s.dispatch(&remove).unwrap();
+    assert_eq!(targets(&s), [VOLUME]);
+    s.dispatch(&Command::Undo).unwrap();
+    assert_eq!(*s.project(), before);
+    // 消して、足して、線を引き直すまでを、1 つの段で。戻すときは、デバイスが先に要る。
+    let again = [
+        remove,
+        Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Gain,
+            chain: None,
+        },
+        master(SONG, "device_param/1/gain_db", "8:0"),
+    ];
+    s.transact(&again, None, None).unwrap();
+    assert_eq!(s.unjoined_steps(), 0);
+    let after = s.project().clone();
+    s.dispatch(&Command::Undo).unwrap();
+    assert_eq!(*s.project(), before);
+    s.dispatch(&Command::Redo).unwrap();
+    assert_eq!(*s.project(), after);
+}
+
+/// マスターを初めのものに戻した写し (トラックだけを鳴らすときのもの) には、マスターの線も残らない。
+#[test]
+fn a_copy_with_a_new_master_has_none_of_its_lines() {
+    let mut s = session();
+    s.dispatch(&master(SONG, VOLUME, "0:0 64:-60")).unwrap();
+    let mut copy = s.project().clone();
+    copy.master = Master::default();
+    assert_eq!(copy.song_lines().count(), 0);
+    copy.validate().unwrap();
 }
 
 /// 線の数と点の数の上限。どちらも、消せばまた書ける。
@@ -515,6 +602,11 @@ fn the_points_along_the_song_count_as_parts_of_the_document() {
     let found = MAX_PARTS + 1;
     assert_eq!(
         why(&mut s, &line(1, PAN, 4_001)),
+        CommandError::TooManyParts { found }
+    );
+    // マスターの線の点も、同じ数に入る。
+    assert_eq!(
+        why(&mut s, &master(SONG, VOLUME, "0:0")),
         CommandError::TooManyParts { found }
     );
 }
