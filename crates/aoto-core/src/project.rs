@@ -1222,7 +1222,7 @@ impl Project {
         let chains = chains.map(|track| (Host::Track(track.id), &mut track.devices));
         for (track_id, chain) in chains.chain([(Host::Master, &mut master)]) {
             for device in chain {
-                let DeviceSettings::Compressor { key, .. } = &mut device.settings else {
+                let Some(key) = device.settings.key_mut() else {
                     continue;
                 };
                 if let Some(before) = key.take_if(|key| gone.contains(key)) {
@@ -2174,6 +2174,8 @@ impl Project {
                     after: name.clone(),
                 }])
             }
+            Command::TrackMove { track, position } => self.move_track(*track, *position),
+            Command::TrackDuplicate { track } => self.duplicate_track(*track, ids),
             Command::DeviceInsert {
                 track,
                 position,

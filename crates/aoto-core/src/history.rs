@@ -174,6 +174,11 @@ pub(crate) enum Change {
         track: usize,
         value: Box<Track>,
     },
+    /// トラックを、位置 `from` から位置 `to` へ動かす。中身も、指し方も変わらない。
+    TrackMoved {
+        from: usize,
+        to: usize,
+    },
     TrackName {
         track: usize,
         before: String,
@@ -1139,6 +1144,7 @@ impl Change {
             // シーンの数が変わると、曲の上のクリップの、数えはじめがずれる。
             Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
+            | Self::TrackMoved { .. }
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::SceneMoved { .. }
@@ -1250,6 +1256,14 @@ impl Change {
                     clip_at(project, places, *track, ClipAt::Scene(*scene))?.launch = *from;
                 }
                 checked
+            }
+            (Self::TrackMoved { from, to }, _) => {
+                let (from, to) = direction.pick(from, to);
+                let count = project.tracks.len();
+                let from = position(*from, count, "track")?;
+                let to = position(*to, count, "track")?;
+                carry(&mut project.tracks, from, to);
+                Ok(())
             }
             (Self::TrackAdded { track, value }, Forward)
             | (Self::TrackRemoved { track, value }, Back) => insert_track(project, *track, value),
@@ -1428,8 +1442,8 @@ impl Change {
             ) => {
                 let (from, to) = direction.pick(before, after);
                 let target = device_by_id(project, *track_id, *device_id)?;
-                match &mut target.settings {
-                    DeviceSettings::Compressor { key, .. } if key == from => *key = *to,
+                match target.settings.key_mut() {
+                    Some(key) if key == from => *key = *to,
                     _ => {
                         return Err(broken(format!(
                             "the key of device {device_id} of {} is not the one that was recorded",
@@ -1439,9 +1453,7 @@ impl Change {
                 }
                 keep_routed(project, |project| {
                     let target = device_by_id(project, *track_id, *device_id);
-                    if let Ok(DeviceSettings::Compressor { key, .. }) =
-                        target.map(|device| &mut device.settings)
-                    {
+                    if let Some(key) = target.ok().and_then(|device| device.settings.key_mut()) {
                         *key = *from;
                     }
                 })
@@ -1923,7 +1935,9 @@ impl Change {
             Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
                 before == after
             }
-            Self::SceneMoved { from, to } | Self::DeviceMoved { from, to, .. } => from == to,
+            Self::TrackMoved { from, to }
+            | Self::SceneMoved { from, to }
+            | Self::DeviceMoved { from, to, .. } => from == to,
             Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
                 before == after
             }
@@ -2040,6 +2054,7 @@ impl Change {
             | Self::MappingChanged { .. }
             | Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
+            | Self::TrackMoved { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
@@ -2536,6 +2551,7 @@ impl Change {
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
+            | Self::TrackMoved { .. }
             | Self::SceneMoved { .. }
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
@@ -2624,6 +2640,7 @@ impl Change {
             | Self::MappingChanged { .. }
             | Self::TrackAdded { .. }
             | Self::TrackRemoved { .. }
+            | Self::TrackMoved { .. }
             | Self::TrackName { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
@@ -3563,6 +3580,7 @@ impl Ids {
             | Change::Launch { .. }
             | Change::ClipLaunch { .. }
             | Change::TrackName { .. }
+            | Change::TrackMoved { .. }
             | Change::SceneName { .. }
             | Change::SceneMoved { .. }
             // 曲のクリップは、入っているトラックが変わってよい ([`Kind::can_change_parent`])。
@@ -3905,6 +3923,7 @@ mod tests {
                         Change::TrackRemoved { .. } => "track removed",
                         Change::SceneAdded { .. } => "scene added",
                         Change::SceneRemoved { .. } => "scene removed",
+                        Change::TrackMoved { .. } => "track moved",
                         Change::SceneMoved { .. } => "scene moved",
                         Change::Slot { .. } => "slot",
                         _ => "song",
@@ -3929,7 +3948,7 @@ mod tests {
         });
         done.unwrap_or_else(|error| panic!("{error}"));
         let forgot = forgot.into_inner();
-        assert_eq!(forgot.len(), 7, "{forgot:?}");
+        assert_eq!(forgot.len(), 8, "{forgot:?}");
         assert!(forgot.values().all(|count| *count >= 5), "{forgot:?}");
     }
 

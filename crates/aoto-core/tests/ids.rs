@@ -468,6 +468,8 @@ proptest! {
                     | Command::ArrangeSplit { .. } => 1 + notes,
                     // シーンと、その行のクリップの写し。
                     Command::SceneDuplicate { .. } => 1 + (1 + notes) * s.project().tracks.len(),
+                    // トラック (グループなら中身も) の写し: どの種類のものも、多くても 1 つずつ。
+                    Command::TrackDuplicate { .. } => before.len(),
                     Command::NotesCopy { .. } => notes,
                     Command::NotesAdd { notes, .. } => notes.len(),
                     _ => 1,
@@ -988,7 +990,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 101 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、4 個が pad を (1 個は device の中に)、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
+    // 103 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、4 個が pad を (1 個は device の中に)、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
     // ラックは、10 個が rack を、5 個が chain を、5 個が macro を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
@@ -1029,7 +1031,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            101,
+            103,
             49,
             41,
             (4, 6),

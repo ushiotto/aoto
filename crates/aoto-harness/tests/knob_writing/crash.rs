@@ -231,6 +231,48 @@ fn the_next_run_offers_the_performance_and_says_what_it_laid() {
 }
 
 #[test]
+fn tracks_that_were_moved_and_duplicated_are_there_before_the_draft_is_laid() {
+    let shelf = Shelf::new();
+    let mut rig = performing(Some(&shelf.folder()));
+    let mut clock = Clock(Duration::ZERO);
+    rig.run(launch(1, 1));
+    rig.play(1_000);
+    let [played, copied] = {
+        rig.run(Command::TrackDuplicate { track: 1.into() });
+        let project = rig.project();
+        [0, 1].map(|index| project.tracks[index].id)
+    };
+    let to_the_end = |rig: &mut Rig, track: usize| {
+        let position = rig.project().tracks.len();
+        let track = track.into();
+        rig.run(Command::TrackMove { track, position });
+    };
+    to_the_end(&mut rig, 1);
+    rig.play(500);
+    assert!(clock.draft(&mut rig));
+    // 下書きのあとで、また動かす。写しは、いま 1 本め。
+    to_the_end(&mut rig, 1);
+    let order = |project: &aoto_core::Project| -> Vec<_> {
+        project.tracks.iter().map(|own| own.id).collect()
+    };
+    let before = order(&rig.project());
+    assert_eq!(before.last(), Some(&copied));
+    drop(rig);
+
+    let kept = shelf.read();
+    let project = kept.session.project();
+    project.validate().expect("valid");
+    assert_eq!(order(project), before);
+    let laid = kept.performance.expect("a performance");
+    assert_eq!(laid.problem, None);
+    let on = |id| {
+        let own = project.tracks.iter().find(|own| own.id == id);
+        own.expect("a track").song.len()
+    };
+    assert_eq!([on(played), on(copied)], [1, 0]);
+}
+
+#[test]
 fn a_performance_that_is_thrown_away_does_not_come_back() {
     for edits in [false, true] {
         let shelf = Shelf::new();

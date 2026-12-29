@@ -1,5 +1,5 @@
-// トラックの見出しでの操作 (名前の書き換えと削除)。DOM に依存しない。
-import type { Track } from "../types";
+// トラックの見出しでの操作 (名前の書き換え、複製、削除。並べ替えは src/logic/trackDrag.ts)。DOM に依存しない。
+import type { Track, TrackId } from "../types";
 import type { Confirmed, ScreenCommand } from "./action";
 
 /** 見出しの状態: ふだん / 名前を書き換え中 / 消してよいか確認中。 */
@@ -27,6 +27,13 @@ export function renameTrack(track: Track, typed: string): ScreenCommand | null {
   if (name === "" || name === track.name) return null;
   return { type: "track_rename", track: { id: track.id }, name };
 }
+
+/** すぐ右に、中身ごと複製する。 */
+export const duplicateTrack = (id: TrackId): ScreenCommand => ({ type: "track_duplicate", track: { id } });
+
+/** すぐ左 (`-1`)・右 (`1`) のトラック。無ければ null。 */
+export const trackBeside = (tracks: readonly Track[], id: TrackId, by: 1 | -1): TrackId | null =>
+  tracks[tracks.findIndex((track) => track.id === id) + by]?.id ?? null;
 
 /** 確かめたトラックを消す。一緒に消える中身が変わっていたら、消さずに `changed` を呼ぶ。 */
 export const removeTrack = (track: Track, changed: () => void): Confirmed => ({

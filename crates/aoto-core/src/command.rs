@@ -180,6 +180,12 @@ commands! {
         TrackRemove { track: TrackRef },
         /// トラック名を変える
         TrackRename { track: TrackRef, name: String },
+        /// トラックを position (動かしたあとの位置。1 始まり) へ動かす。グループなら中身ごと動き、離れて並んでいた中身も、そこで 1 つながりになる (position は、その先頭のものの位置)。
+        /// 場所を変えるだけで、音も行き先も変わらない: グループに入れる・出すのは track-set-output。鳴っているものは、そのまま鳴り続ける
+        TrackMove { track: TrackRef, position: usize },
+        /// トラックを、すぐうしろに複製する。グループなら中身ごと。デバイスと値、クリップ、曲に置いたもの、曲の線、センド、鍵も写し、写したものどうしは写しを指す。
+        /// アームとモニターは切ってあり、MIDI の割り当てと、ほかのトラックからのセンド・鍵は写さない。曲が鳴っていれば、写しも、曲に置いたものを一緒に鳴らす
+        TrackDuplicate { track: TrackRef },
     }
     Devices {
         /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで)。scale・chord・arpeggiator は音源の前だけ、ほかは音源のうしろだけに置ける。リターン・グループ・マスターには音源がなく、scale・chord・arpeggiator は置けない。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
@@ -1198,6 +1204,8 @@ impl Command {
             | Self::SendRemove { .. }
             | Self::TrackRemove { .. }
             | Self::TrackRename { .. }
+            | Self::TrackMove { .. }
+            | Self::TrackDuplicate { .. }
             | Self::DeviceInsert { .. }
             | Self::DeviceRemove { .. }
             | Self::DeviceMove { .. }
@@ -1488,6 +1496,9 @@ pub enum CommandError {
     /// 空いているスロットにしか置けないものを、クリップのあるスロットに置こうとした。何も変えていない。
     #[error("slot track {track} / scene {scene} already has a clip: clear it first (clip-clear)")]
     SlotTaken { track: TrackRef, scene: SceneRef },
+    /// トラックを、並びの外に置こうとした。何も変えていない。
+    #[error("a track cannot go to position {position}: the last place here is {last} (a group moves with everything in it)")]
+    NoSuchTrackPlace { position: usize, last: usize },
     /// シーンを、並びの外に置こうとした。何も変えていない。
     #[error("a scene cannot go to position {position}: the last place here is {last}")]
     NoSuchScenePlace { position: usize, last: usize },
