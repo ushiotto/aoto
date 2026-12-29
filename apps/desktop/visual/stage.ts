@@ -159,8 +159,8 @@ export interface LinePull {
   by: Place;
 }
 
-/** 曲の画面ですること: 目盛りを引く (幅の割合)、キーを順に押す (そのあとで、線のトラックを `track` に替えて、配置か、線の点を引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
+/** 曲の画面ですること: 目盛りを引く (幅の割合)、キーを順に押す (そのあとで、線のトラックを `track` に替え、`panel` ならその欄も開いて、配置か、線の点を引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
 export type SongAct =
   | { from: number; to: number }
-  | { keys: string[]; track?: string; line?: LinePull }
+  | { keys: string[]; track?: string; panel?: true; line?: LinePull }
   | { move: string; by: number; rows: number };

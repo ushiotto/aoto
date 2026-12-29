@@ -73,6 +73,13 @@ export const SONG_SHOTS: Shot[] = [
     song: { keys: ["ArrowDown", "a"], track: "Master" },
   },
   {
+    name: "song-lane-panel",
+    shows: "曲の時間の線の欄から、行の無いマスターのデバイスチェーンを、右に開いたところ",
+    script: "song_lines_master",
+    opens: "Song",
+    song: { keys: ["ArrowDown", "a"], track: "Master", panel: true },
+  },
+  {
     name: "song-lane-drag",
     shows: "曲の時間の線: 点を引いているところ",
     script: "song_lines",

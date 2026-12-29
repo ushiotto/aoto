@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { songLaneOf, type Lane } from "../logic/lane";
 import { lineView, type LineChange, type LineShown, type LineView } from "../logic/songLine";
+import type { HostId } from "../logic/slots";
 import { markStep } from "../logic/songSight";
 import type { Sight } from "../logic/window";
 import { useKeyTarget } from "./useKeyTarget";
@@ -14,6 +15,9 @@ export interface LineDesk extends Pick<SongWork, "view" | "hand" | "run">, Pick<
   showLine: (change: LineChange) => void;
   /** 見せているトラックの、配置のあるところ。 */
   bands: readonly Sight[];
+  /** 右の欄を開いているトラックか、マスター。閉じていれば null。 */
+  host: HostId | null;
+  showChain: (host: HostId | null) => void;
   /** 欄を閉じて、クリップの欄を出す。 */
   close: () => void;
 }

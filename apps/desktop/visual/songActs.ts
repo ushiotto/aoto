@@ -8,12 +8,26 @@ export async function actOnSong(page: Page, act: SongAct) {
   await page.locator("main.song").focus();
   // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
   for (const key of "keys" in act ? act.keys : []) await page.keyboard.press(key);
-  if ("track" in act) await page.getByLabel("線のトラック").selectOption(act.track);
+  if ("track" in act) await page.getByLabel("線のトラック", { exact: true }).selectOption(act.track);
+  if ("panel" in act) await openLinePanel(page);
   if ("from" in act) await pullLoop(page, act);
   else if ("move" in act) await carryPlacement(page, act);
   else if (act.line) await pullLine(page, act.line);
   else await expect(page.locator(".song-chosen")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
+}
+
+/** 線のトラックの欄を開く。曲と線は、狭くなった幅に、次のコマで合わせるので、それを待つ (待たないと、画像が前の幅のことがある)。 */
+async function openLinePanel(page: Page) {
+  const right = async (selector: string) => {
+    const box = await page.locator(selector).boundingBox();
+    return box === null ? Number.NaN : box.x + box.width;
+  };
+  await page.getByRole("button", { name: "線のトラックの欄", exact: true }).click();
+  await expect(page.locator("section.chain")).toBeVisible();
+  await expect
+    .poll(async () => (await right(".song-line .lane-plot")) - (await right(".song-line")))
+    .toBeLessThanOrEqual(0);
 }
 
 /** 曲の目盛りの `from` を掴み、`to` まで引く (幅の割合)。離さないので、何も送らない。 */
