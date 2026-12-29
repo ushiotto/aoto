@@ -2261,11 +2261,11 @@ mod tests {
         assert_eq!(parse(&["undo"]), Action::Command(Command::Undo));
     }
 
-    /// 子プロセスを作ることと、使われていない音声ファイルの隔離を、重ねない。
+    /// 子プロセスを作ることと、フォルダを押さえること (使われていない音声ファイルの隔離、録音のテイク) を、重ねない。
     ///
     /// 子プロセスは、作られてから exec までのあいだ、このプロセスが開いているものをすべて持つ。フォルダの押さえ (`flock`) も
-    /// そのひとつなので、重なると、隔離は「ほかの aoto が開いている」と断られる。アプリと CLI は子プロセスを作らない。
-    pub(crate) fn not_while_purging() -> std::sync::MutexGuard<'static, ()> {
+    /// そのひとつなので、重なると、隔離は「ほかの aoto が開いている」、録音は「テイクはまだ書いている途中」と断られる。アプリと CLI は子プロセスを作らない。
+    pub(crate) fn without_children() -> std::sync::MutexGuard<'static, ()> {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         ONE.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2273,7 +2273,7 @@ mod tests {
 
     /// ターミナルに貼り付けたときと同じように、シェル (`bash`。`$'…'` は zsh と同じに読む) に行を語へ分けさせる。
     fn shell_words(line: &str) -> Vec<String> {
-        let _alone = not_while_purging();
+        let _alone = without_children();
         let output = std::process::Command::new("bash")
             .args(["-c", &format!("printf '%s\\0' {line}")])
             .output()

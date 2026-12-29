@@ -1973,7 +1973,7 @@ impl Rig {
     /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
         let _alone =
-            matches!(request, Request::AssetPurge { .. }).then(super::tests::not_while_purging);
+            matches!(request, Request::AssetPurge { .. }).then(super::tests::without_children);
         let live_document = self.live.app().document().id();
         let on_live = aim(&self.live_side.resolve(request), live_document);
         let arguments = arguments(&on_live);
@@ -5411,7 +5411,13 @@ impl aoto_app::Scribe for Pen {
 }
 
 /// `studio` で録音できる、起動中のアプリ。書くスレッドも、本物と同じに回る。
-fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
+///
+/// 一緒に返すものを持っているあいだ、ほかのテストは子プロセスを作らない: 書き終えたテイクを、すぐに押さえ直せる。
+fn recording_app(
+    workspace: &Workspace,
+    studio: Studio,
+) -> (LiveApp, std::sync::MutexGuard<'static, ()>) {
+    let alone = super::tests::without_children();
     let recovery = workspace.dir.join("recovery");
     let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
@@ -5433,7 +5439,7 @@ fn recording_app(workspace: &Workspace, studio: Studio) -> LiveApp {
             }
         }
     });
-    live
+    (live, alone)
 }
 
 /// 起動中のアプリに `asked` を送った答え。
@@ -5468,7 +5474,7 @@ fn a_recording_stopped_before_it_begins_leaves_nothing() {
         held: true,
         ..Studio::default()
     };
-    let live = recording_app(&workspace, studio);
+    let (live, _alone) = recording_app(&workspace, studio);
     let ok = |line: &[&str]| say(&live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
     ok(&["scene-add", "A"]);
@@ -5495,7 +5501,7 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     let workspace = Workspace::new();
     let studio = Studio::default();
     let opened = Arc::clone(&studio.opened);
-    let live = recording_app(&workspace, studio);
+    let (live, _alone) = recording_app(&workspace, studio);
     let run = |line: &[&str]| say(&live, line);
     let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
     ok(&["audio-track-add", "Voice"]);
