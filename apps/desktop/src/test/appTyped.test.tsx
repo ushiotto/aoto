@@ -6,7 +6,7 @@ import { chainApp, settled } from "./chainHarness";
 import { states } from "./clipHarness";
 import { view } from "./fixtures";
 import { guiSources } from "./sources";
-import { FIELDS, openWarp, SONG } from "./typedFields";
+import { FIELDS, SENDS_NOTHING, openWarp, SONG } from "./typedFields";
 import { TEMPO } from "./warpHarness";
 
 vi.mock(import("../api"));
@@ -130,5 +130,5 @@ test("every part that shows such a field is in the list above", () => {
   expect(
     new Set(users()),
     "文字を打つ欄を足したら、src/test/typedFields.ts の FIELDS に足してください (断られたあと、欄がいまの値に戻ること)。",
-  ).toEqual(new Set(FIELDS.map(({ file }) => file)));
+  ).toEqual(new Set<string>([...FIELDS.map(({ file }) => file), ...SENDS_NOTHING]));
 });

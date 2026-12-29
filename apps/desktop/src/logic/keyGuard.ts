@@ -31,6 +31,9 @@ interface Declared {
     | { kind: "ui"; reason: string };
 }
 
+/** 依頼と同じことをする CLI のサブコマンド: 依頼の名前のまま。書き出しだけは、`render`。 */
+const subcommandOf = (op: string): string => (op === "export" ? "render" : op.replaceAll("_", "-"));
+
 /**
  * 表の間違い。空なら正しい。
  *
@@ -77,7 +80,7 @@ export function registryProblems(operations: readonly Declared[]): string[] {
         );
       }
     } else if (produces.kind === "request") {
-      const unnamed = produces.ops.filter((op) => !produces.cli.includes(`aoto --live ${op.replaceAll("_", "-")}`));
+      const unnamed = produces.ops.filter((op) => !produces.cli.includes(`aoto --live ${subcommandOf(op)}`));
       if (produces.ops.length === 0 || unnamed.length > 0) {
         problems.push(
           `${operation.id}: 送る依頼 (${unnamed.join(", ") || "ops が書いていない"}) と同じことをする CLI の行を、cli に書いてください。`,

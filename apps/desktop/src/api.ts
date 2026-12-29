@@ -151,6 +151,10 @@ export const pickFileToOpen = () => open({ multiple: false, directory: false, fi
 export const pickFileToSave = (current: string | null) =>
   save({ defaultPath: current ?? "untitled.aoto", filters: FILTERS });
 
+/** 音を書き出す先を選んでもらう (あるファイルなら、置き換えてよいかも、ここで尋ねる)。やめたら null。 */
+export const pickFileToExport = (suggested: string) =>
+  save({ defaultPath: suggested, filters: [{ name: "WAV", extensions: ["wav"] }] });
+
 /** 音声ファイルを選んでもらう (読めるのは WAV だけ)。やめたら null。 */
 export const pickAudioFile = () =>
   open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });

@@ -110,7 +110,7 @@ test("the bar keeps every mark and button in reach when it has all of them at on
   if (await later.isVisible()) await later.click();
   const bar = page.getByRole("contentinfo");
   await expect(bar.locator(".recovery-mark")).toHaveCount(2);
-  await expect(bar.getByRole("button")).toHaveCount(7);
+  await expect(bar.getByRole("button")).toHaveCount(8);
   for (const control of await bar.getByRole("button").all()) await expect(control).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: testInfo.outputPath("bar.png") });
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
@@ -122,7 +122,7 @@ test("the bar of a MIDI learn and two jobs fit in the window together", async ({
   const bar = page.getByRole("contentinfo");
   await expect(bar.getByRole("group")).toHaveCount(2);
   const buttons = [...(await learning.getByRole("button").all()), ...(await bar.getByRole("button").all())];
-  expect(buttons).toHaveLength(6);
+  expect(buttons).toHaveLength(7);
   for (const control of buttons) await expect(control).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: testInfo.outputPath("learning.png") });
   expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
