@@ -82,16 +82,16 @@ pub enum FollowDeed<C> {
 }
 
 /// 名前で書けるもの (クリップを指すもの以外)。
-const NAMED: [(&str, FollowDeed<ClipRef>); 9] = [
-    ("nothing", FollowDeed::Nothing),
-    ("again", FollowDeed::Again),
-    ("stop", FollowDeed::Stop),
-    ("next", FollowDeed::Next),
-    ("previous", FollowDeed::Previous),
-    ("first", FollowDeed::First),
-    ("last", FollowDeed::Last),
-    ("any", FollowDeed::Any),
-    ("other", FollowDeed::Other),
+const NAMED: [FollowDeed<ClipRef>; 9] = [
+    FollowDeed::Nothing,
+    FollowDeed::Again,
+    FollowDeed::Stop,
+    FollowDeed::Next,
+    FollowDeed::Previous,
+    FollowDeed::First,
+    FollowDeed::Last,
+    FollowDeed::Any,
+    FollowDeed::Other,
 ];
 
 impl<C> FollowDeed<C> {
@@ -115,13 +115,41 @@ impl<C> FollowDeed<C> {
     }
 }
 
+impl<C> FollowDeed<C> {
+    /// CLI での名前。クリップを指すものは、名前では書けない (空)。
+    pub(crate) const fn name(&self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Again => "again",
+            Self::Stop => "stop",
+            Self::Next => "next",
+            Self::Previous => "previous",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Any => "any",
+            Self::Other => "other",
+            Self::Clip { .. } => "",
+        }
+    }
+}
+
+impl FollowDeed<ClipRef> {
+    pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+        NAMED.iter().map(FollowDeed::name)
+    }
+
+    /// 名前 `text` のもの。
+    pub(crate) fn named(text: &str) -> Option<Self> {
+        NAMED.iter().find(|deed| deed.name() == text).copied()
+    }
+}
+
 impl fmt::Display for FollowDeed<ClipRef> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Self::Clip { clip } = self {
-            return write!(f, "{clip}");
+        match self {
+            Self::Clip { clip } => write!(f, "{clip}"),
+            named => f.write_str(named.name()),
         }
-        let name = NAMED.iter().find(|(_, deed)| deed == self);
-        f.write_str(name.map_or("", |(name, _)| name))
     }
 }
 
@@ -129,11 +157,11 @@ impl FromStr for FollowDeed<ClipRef> {
     type Err = InvalidSelector;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if let Some((_, deed)) = NAMED.iter().find(|(name, _)| *name == text) {
-            return Ok(*deed);
+        if let Some(deed) = Self::named(text) {
+            return Ok(deed);
         }
         let clip = text.parse().map_err(|_| {
-            let names: Vec<&str> = NAMED.iter().map(|(name, _)| *name).collect();
+            let names: Vec<&str> = Self::names().collect();
             InvalidSelector::expected(
                 &format!(
                     "{}, or a clip on the same track (a 1-based scene number, id:<n> or clip:<n>)",
@@ -165,24 +193,11 @@ pub struct FollowAction {
 impl FollowAction {
     /// 値が、コマンドの範囲に入っているか。
     pub(crate) fn check(&self) -> Result<(), CommandError> {
-        let refuse = |problem: String| Err(CommandError::InvalidValue(problem));
-        if !(1..=MAX_FOLLOW_COUNT).contains(&self.count) {
-            return refuse(format!(
-                "a follow action happens after 1 to {MAX_FOLLOW_COUNT} loops, beats or bars"
-            ));
-        }
-        if self.chance_a.max(self.chance_b) > MAX_FOLLOW_CHANCE {
-            return refuse(format!(
-                "the chance of a follow action must be 0 to {MAX_FOLLOW_CHANCE}"
-            ));
-        }
-        if self.chance_a == 0 && self.chance_b == 0 {
-            return refuse(
-                "one of the two follow actions needs a chance above 0 (clip-clear-follow removes both)"
-                    .to_owned(),
-            );
-        }
-        Ok(())
+        check_values(
+            self.count,
+            (self.chance_a, self.chance_b),
+            ("loops, beats or bars", "clip-clear-follow"),
+        )
     }
 
     /// 名指ししているクリップ。
@@ -229,13 +244,42 @@ impl FollowAction {
     /// 2 つのうち、`draw` ([`draw`]) が選ぶほう。
     #[must_use]
     pub fn choose(&self, draw: u64) -> FollowDeed<ClipId> {
-        let total = u32::from(self.chance_a) + u32::from(self.chance_b);
-        if pick(draw >> 32, total) < u32::from(self.chance_a) {
+        if first_of_two(draw, (self.chance_a, self.chance_b)) {
             self.a
         } else {
             self.b
         }
     }
+}
+
+/// 間隔の数 `count` と、2 つの重みが、範囲に入っているか。`units` は使える単位、`clears` は設定をなくすコマンド。
+pub(crate) fn check_values(
+    count: u16,
+    chances: (u8, u8),
+    (units, clears): (&str, &str),
+) -> Result<(), CommandError> {
+    let refuse = |problem: String| Err(CommandError::InvalidValue(problem));
+    if !(1..=MAX_FOLLOW_COUNT).contains(&count) {
+        return refuse(format!(
+            "a follow action happens after 1 to {MAX_FOLLOW_COUNT} {units}"
+        ));
+    }
+    if chances.0.max(chances.1) > MAX_FOLLOW_CHANCE {
+        return refuse(format!(
+            "the chance of a follow action must be 0 to {MAX_FOLLOW_CHANCE}"
+        ));
+    }
+    if chances == (0, 0) {
+        return refuse(format!(
+            "one of the two follow actions needs a chance above 0 ({clears} removes both)"
+        ));
+    }
+    Ok(())
+}
+
+/// 重み `chances` の 2 つのうち、`draw` ([`draw`]) が選ぶのは、1 つめか。
+pub(crate) fn first_of_two(draw: u64, (a, b): (u8, u8)) -> bool {
+    pick(draw >> 32, u32::from(a) + u32::from(b)) < u32::from(a)
 }
 
 /// フォローアクションが起きたあと、トラックがどうなるか。
@@ -252,12 +296,12 @@ pub enum Followed {
 /// 位置 `own` のクリップが、組 `group` (並びの上の範囲) の中で `deed` をするとどうなるか。`draw` は、組から 1 つを選ぶための数
 /// ([`draw`])。`find` は、名指しされたクリップの位置。
 #[must_use]
-pub fn follow(
-    deed: FollowDeed<ClipId>,
+pub fn follow<C>(
+    deed: FollowDeed<C>,
     own: usize,
     group: &Range<usize>,
     draw: u64,
-    find: impl FnOnce(ClipId) -> Option<usize>,
+    find: impl FnOnce(C) -> Option<usize>,
 ) -> Followed {
     let last = group.end.saturating_sub(1);
     let count = u32::try_from(group.len()).unwrap_or(u32::MAX);
@@ -296,7 +340,18 @@ fn pick(draw: u64, count: u32) -> u32 {
 /// 引数だけで決まる: ブロックの切り方にも、計画の取り替えにも、流れの開き直しにもよらず、書き出しでも同じになる。
 #[must_use]
 pub fn draw(seed: u32, track: TrackId, launch: u64, step: u64) -> u64 {
-    [track.get(), launch, step]
+    drawn(seed, track.get(), launch, step)
+}
+
+/// [`draw`] と同じものを、起動した行 ([`crate::SceneFollow`]) のために。
+#[must_use]
+pub fn draw_row(seed: u32, launch: u64, step: u64) -> u64 {
+    // どのトラックの ID (`MAX_COUNTER` まで) とも違う数: 行のくじは、どのトラックのくじとも別。
+    drawn(seed, u64::MAX, launch, step)
+}
+
+fn drawn(seed: u32, whose: u64, launch: u64, step: u64) -> u64 {
+    [whose, launch, step]
         .into_iter()
         .fold(mix(u64::from(seed)), |state, word| mix(state ^ word))
 }

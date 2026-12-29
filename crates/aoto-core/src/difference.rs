@@ -62,6 +62,7 @@ enum Thing {
     Monitor(TrackId),
     Scene(SceneId),
     SceneName(SceneId),
+    SceneFollow(SceneId),
     Asset(AssetId),
     Mapping(MappingId),
     Lfo(LfoId),
@@ -133,6 +134,12 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
         Change::SceneName { scene_id, .. } => {
             return (
                 Some(Thing::SceneName(*scene_id)),
+                Some(Thing::Scene(*scene_id)),
+            );
+        }
+        Change::SceneFollow { scene_id, .. } => {
+            return (
+                Some(Thing::SceneFollow(*scene_id)),
                 Some(Thing::Scene(*scene_id)),
             );
         }
@@ -277,6 +284,7 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::SceneAdded { .. }
         | Change::SceneRemoved { .. }
         | Change::SceneName { .. }
+        | Change::SceneFollow { .. }
         | Change::SceneMoved { .. }
         | Change::AssetAdded { .. }
         | Change::AssetRemoved { .. }
@@ -823,15 +831,7 @@ impl<'a> Walk<'a> {
         self.unroute()?;
         self.pull_devices()?;
         self.drop_tracks()?;
-        for scene in &self.before.scenes {
-            if !self.after.scenes.iter().any(|own| own.id == scene.id) {
-                let scene_number = number(&self.state.scenes, |own| own.id == scene.id)?;
-                self.make(Change::SceneRemoved {
-                    scene: scene_number,
-                    value: scene.clone(),
-                })?;
-            }
-        }
+        self.drop_scenes()?;
         for asset in &self.before.assets {
             if !self.after.assets.iter().any(|own| own.id == asset.id) {
                 let asset_number = number(&self.state.assets, |own| own.id == asset.id)?;
@@ -840,6 +840,45 @@ impl<'a> Walk<'a> {
                     value: Box::new(asset.clone()),
                 })?;
             }
+        }
+        Ok(())
+    }
+
+    /// 後の状態にないシーンを、残るものからの名指しを外してから、消す。
+    fn drop_scenes(&mut self) -> Step {
+        let after = &self.after.scenes;
+        let lasts = |scene: SceneId| after.iter().any(|own| own.id == scene);
+        for scene in &self.before.scenes {
+            let kept = scene
+                .follow
+                .map(|own| own.renamed(|to| lasts(to).then_some(to)));
+            if lasts(scene.id) && kept != scene.follow {
+                self.make(Change::SceneFollow {
+                    scene_id: scene.id,
+                    before: scene.follow,
+                    after: kept,
+                })?;
+            }
+        }
+        // 消えるものどうしの名指しも、先に外す。
+        for scene in self.before.scenes.iter().filter(|own| !lasts(own.id)) {
+            if scene.follow.is_some() {
+                self.make(Change::SceneFollow {
+                    scene_id: scene.id,
+                    before: scene.follow,
+                    after: None,
+                })?;
+            }
+        }
+        for scene in self.before.scenes.iter().filter(|own| !lasts(own.id)) {
+            let scene_number = number(&self.state.scenes, |own| own.id == scene.id)?;
+            self.make(Change::SceneRemoved {
+                scene: scene_number,
+                value: Scene {
+                    follow: None,
+                    ..scene.clone()
+                },
+            })?;
         }
         Ok(())
     }
@@ -1199,7 +1238,11 @@ impl<'a> Walk<'a> {
                 Ok(from) => self.make(Change::SceneMoved { from, to: at })?,
                 Err(_) => self.make(Change::SceneAdded {
                     scene: at,
-                    value: scene.clone(),
+                    // 名指しする先は、まだいないかもしれない。
+                    value: Scene {
+                        follow: None,
+                        ..scene.clone()
+                    },
                 })?,
             }
             let mut old = self.before.scenes.iter();
@@ -1209,6 +1252,18 @@ impl<'a> Walk<'a> {
                     scene_id: scene.id,
                     before: own.name.clone(),
                     after: scene.name.clone(),
+                })?;
+            }
+        }
+        for scene in scenes {
+            let mut now = self.state.scenes.iter();
+            let now = now.find(|own| own.id == scene.id);
+            let before = now.and_then(|own| own.follow);
+            if before != scene.follow {
+                self.make(Change::SceneFollow {
+                    scene_id: scene.id,
+                    before,
+                    after: scene.follow,
                 })?;
             }
         }

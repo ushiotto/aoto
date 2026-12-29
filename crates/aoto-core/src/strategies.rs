@@ -17,8 +17,9 @@ use crate::{
     MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
     Pad, PadId, ParamHome, ParamId, ParamValue, PlacementRef, PlacementsRef, PointShape,
     QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range, Ref,
-    ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale,
-    LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    ResumeScope, SceneDeed, SceneFollowUnit, SceneId, SceneRef, Session, SongPosition, TrackId,
+    TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES,
+    MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -885,6 +886,8 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         scene().prop_map(|scene| Command::SceneRemove { scene }),
         (scene(), 0_usize..9).prop_map(|(scene, position)| Command::SceneMove { scene, position }),
         scene().prop_map(|scene| Command::SceneDuplicate { scene }),
+        scene_follow(scene),
+        scene().prop_map(|scene| Command::SceneClearFollow { scene }),
         (track(), scene(), name).prop_map(|(track, scene, name)| Command::ClipSet {
             track,
             scene,
@@ -982,7 +985,41 @@ pub fn scenery() -> impl Strategy<Value = Command> {
         2 => row().prop_map(|scene| Command::SceneDuplicate { scene }),
         3 => row().prop_map(|scene| Command::SceneRemove { scene }),
         2 => (row(), name()).prop_map(|(scene, name)| Command::SceneRename { scene, name }),
+        4 => scene_follow(row),
+        1 => row().prop_map(|scene| Command::SceneClearFollow { scene }),
     ]
+}
+
+/// `row` のシーンのフォローアクション。範囲の外の値と、ないシーンの名指しを含む。
+pub fn scene_follow<S>(row: impl Fn() -> S) -> impl Strategy<Value = Command>
+where
+    S: Strategy<Value = SceneRef> + 'static,
+{
+    let deed = |scene: S| {
+        let named = [
+            "nothing", "again", "stop", "next", "previous", "first", "last", "any", "other",
+        ];
+        let named = prop::sample::select(named.to_vec());
+        prop_oneof![
+            2 => named.prop_map(|name| name.parse().unwrap_or(SceneDeed::Nothing)),
+            1 => scene.prop_map(|scene| SceneDeed::Scene { scene }),
+        ]
+    };
+    let chance = || prop_oneof![4 => 0u8..=100, 1 => 101u8..=120];
+    let unit = any_value::<SceneFollowUnit>();
+    let count = prop_oneof![6 => 1u16..5, 1 => prop::sample::select(&[0u16, 1_024, 1_025][..])];
+    let (a, b) = (deed(row()), deed(row()));
+    (row(), count, unit, (a, chance()), (b, chance())).prop_map(
+        |(scene, count, unit, (a, chance_a), (b, chance_b))| Command::SceneSetFollow {
+            scene,
+            count,
+            unit,
+            a,
+            chance_a,
+            b,
+            chance_b,
+        },
+    )
 }
 
 /// クリップを移す・写す・複製する編集。空のスロット、埋まったスロット、役割の合わないトラック、ないものに当たる。

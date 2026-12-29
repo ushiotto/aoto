@@ -23,7 +23,7 @@ use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipId, ClipParam, ClipRef, CommandClass, DeviceKind,
     Distortion, EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument,
     LaunchMode, LaunchQuantize, LineHome, MixParam, NotesRef, ParamId, PlacementsRef, QuantizeGrid,
-    ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
+    ResumeScope, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit, Session,
 };
 use aoto_file::sounds::Query;
 use aoto_file::Progress;
@@ -899,6 +899,27 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::SceneRemove { scene } => ("scene-remove", vec![s(scene)]),
         Command::SceneMove { scene, position } => ("scene-move", vec![s(scene), s(position)]),
         Command::SceneDuplicate { scene } => ("scene-duplicate", vec![s(scene)]),
+        Command::SceneSetFollow {
+            scene,
+            count,
+            unit,
+            a,
+            chance_a,
+            b,
+            chance_b,
+        } => (
+            "scene-set-follow",
+            vec![
+                s(scene),
+                s(count),
+                value(unit),
+                s(a),
+                s(chance_a),
+                s(b),
+                s(chance_b),
+            ],
+        ),
+        Command::SceneClearFollow { scene } => ("scene-clear-follow", vec![s(scene)]),
         Command::SceneLaunch { scene } => ("scene-launch", vec![s(scene)]),
         Command::ClipSet { track, scene, name } => {
             ("clip-set", vec![s(track), s(scene), name.clone()])
@@ -3881,6 +3902,25 @@ fn table() -> Vec<(Request, bool)> {
             scene: 1.into(),
             position: 0,
         }),
+        ok(Command::SceneSetFollow {
+            scene: 1.into(),
+            count: 8,
+            unit: SceneFollowUnit::Bars,
+            a: SceneDeed::Scene { scene: 2.into() },
+            chance_a: 70,
+            b: SceneDeed::Next,
+            chance_b: 30,
+        }),
+        no(Command::SceneSetFollow {
+            scene: 1.into(),
+            count: 8,
+            unit: SceneFollowUnit::Beats,
+            a: SceneDeed::Scene { scene: 9.into() },
+            chance_a: 100,
+            b: SceneDeed::Nothing,
+            chance_b: 0,
+        }),
+        ok(Command::SceneClearFollow { scene: 1.into() }),
         ok(Command::SceneDuplicate { scene: 1.into() }),
         ok(Command::SceneRemove { scene: 2.into() }),
         ok(Command::SceneRemove { scene: 2.into() }),

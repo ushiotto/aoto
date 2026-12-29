@@ -22,6 +22,7 @@ use crate::placements::PlacementsRef;
 use crate::project::Location;
 use crate::racks::RackError;
 use crate::routing::{RoutingError, TrackRole};
+use crate::scene_follow::{SceneDeed, SceneFollowUnit};
 use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
 use crate::warp::{WarpError, WarpScale};
@@ -483,6 +484,29 @@ commands! {
         /// シーンを、すぐ下に、その行のクリップごと複製する。クリップとノートの ID は新しくなり、自分を名指しするフォローアクションは、
         /// 写しでは写しを指す。MIDI の割り当ては写さない
         SceneDuplicate { scene: SceneRef },
+        /// 起動したシーンが決めた長さだけ鳴ったあとに、行ごとすること (フォローアクション) を決める。<count> <unit> ごとに A か B を、重みで選んで行う。
+        /// することは nothing (続ける)、again (頭から)、stop (すべて止める)、next、previous、first、last、any、other か、シーン (番号か id:<n>)。
+        /// next〜other は、クリップが 1 つでもある行の、途切れない並びの中で選ぶ。同じときに、クリップのフォローアクションより先に効く
+        SceneSetFollow {
+            scene: SceneRef,
+            /// 間隔 (1〜1024)
+            count: u16,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            unit: SceneFollowUnit,
+            /// A: すること
+            a: SceneDeed<SceneRef>,
+            /// A を選ぶ重み (0〜100)
+            #[cfg_attr(feature = "cli", arg(default_value_t = 100))]
+            chance_a: u8,
+            /// B: すること
+            #[cfg_attr(feature = "cli", arg(default_value = "nothing"))]
+            b: SceneDeed<SceneRef>,
+            /// B を選ぶ重み (0〜100)
+            #[cfg_attr(feature = "cli", arg(default_value_t = 0))]
+            chance_b: u8,
+        },
+        /// シーンのフォローアクションをなくす (鳴り続ける)
+        SceneClearFollow { scene: SceneRef },
     }
     ClipPlaces {
         /// スロットを空にする
@@ -1231,6 +1255,8 @@ impl Command {
             | Self::SceneRemove { .. }
             | Self::SceneMove { .. }
             | Self::SceneDuplicate { .. }
+            | Self::SceneSetFollow { .. }
+            | Self::SceneClearFollow { .. }
             | Self::ClipSet { .. }
             | Self::ClipSetAudio { .. }
             | Self::ClipSetRegion { .. }
