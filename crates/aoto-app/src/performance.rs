@@ -7,9 +7,11 @@
 //!   曲に戻していたところは、書かなかったのと同じ: 前の周に書いたものも、そのまま残る。
 //! - **`offset` は、クリップの頭からどれだけ進んでいるか。** 折り返しをまたいで鳴り続けると、頭は曲の頭より前になりうる。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
+use aoto_core::{
+    Beats, Clip, ClipId, Performed, PerformedClip, PerformedStretch, Project, TakeEnd, TrackId,
+};
 use aoto_engine::marks::{Marked, Played, PlayedMark};
 
 /// 書く区間 1 つに、置くもの。
@@ -43,15 +45,60 @@ pub struct Performance {
     ended: Option<(Beats, TakeEnd)>,
     now: BTreeMap<TrackId, Sounding>,
     laid: BTreeMap<TrackId, Vec<Stretch>>,
+    /// 鳴ったクリップの、はじめに見たときの写し。`None` は、まだ見ていない。
+    copies: BTreeMap<ClipId, Option<Box<Clip>>>,
 }
 
 impl Performance {
+    /// 鳴ったクリップを、いまの文書から写しておく。あとで消されても、並べられるように。印を聞くたびに、すぐあとで呼ぶ。
+    pub fn keep_copies(&mut self, project: &Project) {
+        let missing = self.copies.iter_mut().filter(|(_, own)| own.is_none());
+        for (id, copy) in missing {
+            let mut slots = project
+                .tracks
+                .iter()
+                .flat_map(|own| own.clips.iter().flatten());
+            *copy = slots.find(|own| own.id == *id).cloned().map(Box::new);
+        }
+    }
+
+    /// 曲に並べる編集の中身。`project` にまだあるクリップは、写しを付けない。
+    #[must_use]
+    pub fn performed(&self, project: &Project) -> Vec<Performed> {
+        let slots = project
+            .tracks
+            .iter()
+            .flat_map(|own| own.clips.iter().flatten());
+        let there: BTreeSet<ClipId> = slots.map(|own| own.id).collect();
+        let clip = |id: ClipId, offset| PerformedClip {
+            id,
+            offset,
+            kept: (self.copies.get(&id).cloned().flatten()).filter(|_| !there.contains(&id)),
+        };
+        let stretch = |own: &Stretch| PerformedStretch {
+            start: own.start,
+            end: own.end,
+            clip: match own.what {
+                Laid::Rest => None,
+                Laid::Clip { clip: id, offset } => Some(clip(id, offset)),
+            },
+        };
+        let each = self.laid.iter().map(|(track, all)| Performed {
+            track: *track,
+            stretches: all.iter().map(stretch).collect(),
+        });
+        each.collect()
+    }
+
     /// 印を 1 つ聞く。終わりの印より後ろのものは、ない。
     pub fn hear(&mut self, mark: &PlayedMark) {
         match mark.what {
             Marked::Began => self.began = Some(mark.beat),
             Marked::Source { track, now } => {
                 self.close(track, mark.beat);
+                if let Played::Clip { clip, .. } = now {
+                    self.copies.entry(clip).or_default();
+                }
                 let since = mark.beat;
                 self.now.insert(track, Sounding { since, now });
             }
