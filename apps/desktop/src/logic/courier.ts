@@ -1,5 +1,6 @@
 // 依頼の列 (src/logic/outbox.ts) が外に頼むことと、その待ち方。React にも Tauri にも時計にも依存しない。
 import type { ClipId, Request, View } from "../types";
+import type { LinePlace } from "./lineContent";
 import type { Outcome } from "./refusal";
 
 /** 答えを待ちはじめてから、下の帯に「応答待ち」と出すまで (ミリ秒)。 */
@@ -13,6 +14,8 @@ export interface Courier {
   execute: (request: Request) => Promise<Outcome>;
   /** 前提にする表示に、クリップの中身を足す (src/logic/openClip.ts)。読めなければ null。 */
   withClip: (base: View, clip: ClipId) => Promise<View | null>;
+  /** 前提にする表示に、曲の時間の線の点を足す (src/logic/openLine.ts)。読めなければ null。 */
+  withLine: (base: View, place: LinePlace) => Promise<View | null>;
   /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
   after: (ms: number, run: () => void) => () => void;
   /** 送った依頼の答えが、{@link WAITING_NOTICE_MS} たっても返らない。 */
@@ -42,8 +45,8 @@ export const attempt = (courier: Courier, request: Request, quiet = false): Prom
     });
   });
 
-/** 元にする表示に、クリップの中身を足す。読めないか、待ちすぎたら null (列を止めない)。 */
-export async function filled(courier: Courier, base: View, clip: ClipId): Promise<View | null> {
+/** 元にする表示に中身を足す `read` を待つ。読めないか、待ちすぎたら null (列を止めない)。 */
+export async function filled(courier: Pick<Courier, "after">, read: () => Promise<View | null>): Promise<View | null> {
   const timers: (() => void)[] = [];
   const late = new Promise<null>((resolve) => {
     timers.push(
@@ -52,7 +55,7 @@ export async function filled(courier: Courier, base: View, clip: ClipId): Promis
       }),
     );
   });
-  const view = await Promise.race([courier.withClip(base, clip).catch(() => null), late]);
+  const view = await Promise.race([read().catch(() => null), late]);
   for (const cancel of timers) cancel();
   return view;
 }

@@ -394,6 +394,39 @@ fn song() -> Vec<Command> {
     commands
 }
 
+/// `track` 番めのトラックの、曲の時間の線。書き方は [`envelope`] と同じ。
+fn song_line(track: usize, target: &str, points: &str) -> Command {
+    Command::EnvelopeSet {
+        track: track.into(),
+        scene: LineHome::Song,
+        target: target.parse().expect("a target"),
+        points: points
+            .split_whitespace()
+            .map(|point| point.parse().expect("a point"))
+            .collect(),
+    }
+}
+
+/// [`song`] に、曲の時間の線: 手で上書きした音量 (1 本め)、線と段のある音量 (2 本め)、曲から離れているトラックのパン (3 本め)。
+fn song_lines() -> Vec<Command> {
+    let mut commands = song();
+    commands.extend([
+        song_line(1, "track_mix/volume_db", "0:-18 16:0 48:0 64:-24"),
+        song_line(
+            2,
+            "track_mix/volume_db",
+            "8:-24 24:-3 32:-12:hold 44:0:hold 48:-6 60:-30",
+        ),
+        song_line(3, "track_mix/pan", "0:-0.6 32:0.6 64:-0.6"),
+        Command::TrackSetMix {
+            track: 1.into(),
+            param: MixParam::VolumeDb,
+            value: -9.0,
+        },
+    ]);
+    commands
+}
+
 /// 全体を見せると、短い配置が 1 つずつは見えない曲: 続いている 200 個、すき間のある 100 個、同じ長さの 1 個。
 fn song_long() -> Vec<Command> {
     let mut commands = vec![
@@ -1184,6 +1217,9 @@ fn scripts() -> Vec<Script> {
             .heard(TAKEN),
         script("empty", Session::default()),
         script("song", Session::demo()).setup(song()).heard(12_000),
+        script("song_lines", Session::demo())
+            .setup(song_lines())
+            .heard(12_000),
         script("song_long", Session::demo()).setup(song_long()),
         script("mapped", Session::demo()).setup(mapped()),
         script("transport", Session::demo())
@@ -1346,6 +1382,15 @@ fn scripts() -> Vec<Script> {
             let mut commands = map_names();
             commands.push(envelope(1, 1, "track_mix/pan", "0:0 1:0.5 3:-0.5"));
             commands.push(envelope(1, 1, "device_param/7/filter", "0:lowpass:hold"));
+            commands
+        }),
+        // 曲の時間の線の欄の部品。
+        script("map_song_line", Session::default()).setup({
+            let mut commands = map_names();
+            commands.extend([
+                arrange(1, 1, 0.0, 16.0),
+                song_line(1, "track_mix/pan", "0:0 8:0.5 24:-0.5"),
+            ]);
             commands
         }),
         // 手で上書きした値を、エンベロープに戻すボタン。

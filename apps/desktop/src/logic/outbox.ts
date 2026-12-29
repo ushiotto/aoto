@@ -1,10 +1,10 @@
 // 画面からの依頼を、1 つずつ順に送る列。React にも Tauri にも時計にも依存しない (送り方と待ち方は引数で受け取る)。
 import type { Request, View } from "../types";
 import { createChains, type Chain } from "./chains";
-import { attempt, filled, type Courier } from "./courier";
+import { attempt, type Courier } from "./courier";
+import { fillFor, partsSeen, type SeenPart } from "./filling";
 import { reloadsAfter, type Outcome } from "./refusal";
 import type { AsideRequest } from "./request";
-import { contentIn, lacks, withContent, type Content } from "./clipContent";
 
 /**
  * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
@@ -119,9 +119,9 @@ interface Entry {
   chain: Chain | null;
   /** 押したときに見ていた文書 (文書の外の依頼には、無い)。 */
   document: View["document"] | null;
-  /** 押したときに見ていた、クリップの中身。元にする表示に中身が無ければ、作る前に足す。 */
-  seen: Content | null;
-  /** `seen` のクリップの、いまの中身を読めなかった。中身の要らない操作 (Undo など) は、そのまま送れる。 */
+  /** 押したときに見ていた、クリップの中身と、線の点。元にする表示に無ければ、作る前に足す。 */
+  seen: readonly SeenPart[];
+  /** `seen` のどれかの、いまの中身を読めなかった。中身の要らない操作 (Undo など) は、そのまま送れる。 */
   unread?: true;
   /** 送る直前に、送る依頼を作る。送るものが無ければ null。 */
   next: () => Built;
@@ -135,7 +135,7 @@ interface Entry {
 }
 
 /** 文書の外の依頼の、どれにも同じところ。 */
-const OUTSIDE = { chain: null, document: null, seen: null, what: null, counted: true } as const;
+const OUTSIDE = { chain: null, document: null, seen: [], what: null, counted: true } as const;
 
 /** 答えを待っている依頼と、列で待つ依頼の数。 */
 const pendingOf = (unanswered: Entry | null, queue: readonly Entry[]): Pending => ({
@@ -152,23 +152,6 @@ function unmade({ chain: own, unread }: Entry, built: Exclude<Built, Request>): 
   if (built !== null && typeof built === "object") return { sent: false, why: built };
   return built === null && own !== null ? { sent: false, why: "gone" } : { sent: false };
 }
-
-/**
- * 依頼を作る元の表示に、押したときに見ていたクリップの中身が無ければ、足す (前の答えには、付いていないことがある)。あいだに
- * 変わっていなければ、見ていたものがいまの中身。変わっていれば読む。待つことがなければ null。
- */
-const fillFor = (courier: Courier, entry: Entry): Promise<void> | null => {
-  const { chain: own, seen } = entry;
-  if (own === null || seen === null || !lacks(own.base, seen.clip.id)) return null;
-  own.base = withContent(own.base, seen);
-  if (!lacks(own.base, seen.clip.id)) return null;
-  entry.seen = null;
-  return (async () => {
-    const base = await filled(courier, own.base, seen.clip.id);
-    if (base === null) entry.unread = true;
-    else own.base = base;
-  })();
-};
 
 /** 数に入れるときの、依頼の行く末。 */
 function fateOf(delivery: Delivery): keyof Tally {
@@ -279,7 +262,7 @@ export function createOutbox(courier: Courier): Outbox {
       const entry = {
         chain: own,
         document: seen.document,
-        seen: contentIn(seen),
+        seen: partsSeen(seen),
         next: () => build(entry.chain.base),
         what,
         counted,

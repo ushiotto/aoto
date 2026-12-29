@@ -1,27 +1,28 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, AudioStatus, PlayheadChange, ProtectionChange, Request, View } from "../types";
-import { changedBy, NOTHING_ASIDE, working, type Aside } from "./aside";
+import type { AudioReport, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
 import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
-import { NO_AUDIO, seeListing, seeReport, seeStatus, seeStatusFailure, type AudioSeen, type Listing } from "./audio";
+import {
+  NO_AUDIO,
+  seeListing,
+  seeReport,
+  seeStatus,
+  seeStatusFailure,
+  type AudioNotice,
+  type AudioSeen,
+} from "./audio";
 import { requestToCli } from "./cli";
-import { NO_DIALOGS, type Dialogs } from "./dialogs";
+import { NO_DIALOGS, type Dialogs, type ListNotice } from "./dialogs";
 import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
+export type { AudioNotice } from "./audio";
+export type { ListNotice } from "./dialogs";
 export type { RecordingNotice } from "./recording";
-export type { Chosen, HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
+export type { LastRun } from "./aside";
+export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
-
-/** 画面下部に出す、最後に実行した操作。 */
-export interface LastRun {
-  line: string;
-  /** CLI など画面の外から実行された */
-  external?: boolean;
-  error?: string;
-  /** この依頼の答えのせいで送らなかった、うしろで待っていた操作の数。 */
-  dropped?: number;
-}
 
 export interface SessionState extends Dialogs, Picked, Aside {
   view: View | null;
@@ -32,6 +33,8 @@ export interface SessionState extends Dialogs, Picked, Aside {
   drawn: View | null;
   /** 開いているクリップを読めない理由。読めているか、まだ分からなければ null。 */
   unopened: string | null;
+  /** 開いている、曲の時間の線の点を読めない理由。 */
+  unread: string | null;
   /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
   moved: PlayheadChange | null;
   last: LastRun;
@@ -65,6 +68,7 @@ export const INITIAL_SESSION: SessionState = {
   view: null,
   drawn: null,
   unopened: null,
+  unread: null,
   moved: null,
   last: { line: requestToCli({ op: "show" }) },
   waiting: null,
@@ -84,20 +88,6 @@ export const INITIAL_SESSION: SessionState = {
   checked: null,
 };
 
-/** 音声について、画面に起きること: アプリからの知らせ、読んだ報告、読めなかった状態、一覧の読みの結果、欄の開け閉め。 */
-export type AudioNotice =
-  | { kind: "audio"; status: AudioStatus }
-  | { kind: "heard"; report: AudioReport }
-  | { kind: "unheard"; error: string }
-  | { kind: "listed"; listing: Listing }
-  | { kind: "preferences"; open: boolean };
-
-/** 一覧と欄の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄、音の書き出し。 */
-export interface ListNotice {
-  kind: "shortcuts" | "assets" | "takes" | "browser" | "export";
-  open: boolean;
-}
-
 export type SessionEvent =
   | { kind: "loaded"; view: View }
   /** `line` が null なら、下の帯の行も結果も、前の操作のまま (欄がひとりでに読んだもの)。 */
@@ -106,9 +96,9 @@ export type SessionEvent =
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
   | { kind: "samples"; view: View }
-  /** 開いたクリップを読んだ答えと、読めない理由 (src/logic/openClip.ts)。 */
+  /** 開いたクリップを読んだ答えと、読めない理由 (src/logic/openClip.ts)。`unread` は、開いている線のもの (src/logic/openLine.ts)。 */
   | { kind: "opened"; view: View }
-  | { kind: "unopened"; why: string | null }
+  | { kind: "unopened" | "unread"; why: string | null }
   | { kind: "moved"; change: PlayheadChange }
   | PickEvent
   | ListNotice
@@ -218,12 +208,14 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
         ? show(working(state, event.view), event.view, state.last)
         : { ...state, view: state.view && completed(state.view, event.view) };
     case "unopened":
-      return { ...state, unopened: event.why };
+    case "unread":
+      return { ...state, [event.kind]: event.why };
     case "moved":
       return { ...state, moved: event.change, view: state.view && corrected(state.view, event.change) };
     case "selected":
     case "lifted":
     case "song":
+    case "line":
       return repicked(state, event);
     case "chain":
       return { ...state, ...pick(state, event), browser: event.host === null && state.browser };

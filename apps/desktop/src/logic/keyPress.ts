@@ -19,7 +19,7 @@ export type { Chord, Press } from "./chord";
 
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
 export type Area =
-  "global" | "grid" | "song" | "roll" | "clip" | "lane" | "warp" | "lfo" | "browser" | "chain" | "dialog";
+  "global" | "grid" | "song" | "roll" | "clip" | "lane" | "line" | "warp" | "lfo" | "browser" | "chain" | "dialog";
 
 /** 開いているクリップの欄の中か。 */
 export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";

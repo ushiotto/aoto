@@ -7,8 +7,8 @@ import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
 import type { ReadRequest } from "../src/logic/request";
+import { clipBy, given, lineBy, songs } from "./fakeParts";
 import type { FailureKind, Meter, Meters, ReadAnswer, Request } from "../src/types";
-import { clipBy, given, songs } from "./fakeParts";
 import type { Stage, WholeView } from "./stage";
 
 function stage(): Stage {
@@ -200,12 +200,11 @@ const fake: typeof Api = {
   execute: async (request) => songs.answer(await performed(request), request.op === "show"),
 
   async readClip(request) {
-    const kept = songs.answer(clipBy(stage().view, request));
+    const kept = clipBy(stage().view, request);
     await window.aotoHoldRead?.();
     return kept;
   },
-  // 線を開く欄は、まだない (#50)。
-  readLine: () => Promise.reject(new Error("撮影では、曲の時間の線は開きません。")),
+  readLine: (request) => Promise.resolve(lineBy(stage().view, request)),
   read: (request) => Promise.resolve(readBy(stage(), request)),
 
   pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),

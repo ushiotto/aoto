@@ -1,10 +1,12 @@
 import { useRef, type RefObject } from "react";
 import { lineBeside, seekTo } from "../logic/songRuler";
 import { chose, everyPlaced } from "../logic/songChoice";
+import type { LineChange, LineShown } from "../logic/songLine";
 import { useKeyTarget } from "./useKeyTarget";
 import { usePlaceNow } from "./usePlayhead";
 import type { SongWork } from "./useSongChoice";
 import { useSongEdit, type SongEdit } from "./useSongEdit";
+import { useLineDoor, type LineDoor } from "./useLineDoor";
 import { useSongPick, type SongPick } from "./useSongPick";
 
 const EDITS = [
@@ -24,9 +26,12 @@ const editing = (edit: SongEdit["edit"]) => Object.fromEntries(EDITS.map((name) 
 export function useSongKeys(
   work: SongWork,
   box: RefObject<HTMLElement | null>,
-): { pick: SongPick; edit: SongEdit; target: ReturnType<typeof useKeyTarget> } {
+  line: LineShown,
+  showLine: (change: LineChange) => void,
+): { pick: SongPick; edit: SongEdit; door: LineDoor; target: ReturnType<typeof useKeyTarget> } {
+  const door = useLineDoor(line, showLine);
   const { view, choice, hand, run } = work;
-  const pick = useSongPick(view, choice, hand, box, run);
+  const pick = useSongPick(view, choice, hand, box, { run, openClip: door.openClip });
   const edit = useSongEdit(work, pick, box);
   const { seen, width, end, reveal } = hand;
   const now = usePlaceNow(view);
@@ -59,6 +64,7 @@ export function useSongKeys(
     pick_up: pick.step("up"),
     pick_down: pick.step("down"),
     pressed: edit.pressed,
+    toggle_line: door.toggle,
     select_all: () => {
       const all = everyPlaced(view.project);
       if (all.length > 0) choice.choose(chose(all, choice.selected));
@@ -78,5 +84,5 @@ export function useSongKeys(
       },
     }),
   });
-  return { pick, edit, target };
+  return { pick, edit, door, target };
 }

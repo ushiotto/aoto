@@ -3,8 +3,8 @@ import type { Clip, Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
 import { clipSoundOf, contentOf, isNoteClip, notesOf, placementIn } from "./clips";
 import { findHost, hostIdOf } from "./host";
-import { pointsAt } from "./lane";
-import { samePoints } from "./lanePoints";
+import { laneKey, pointsAt } from "./lane";
+import { samePoints, type Points } from "./lanePoints";
 import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
@@ -95,8 +95,8 @@ export function holdsLine(command: LineCommand, between: Between): boolean {
 }
 function holdsPoints(command: PointCommand, between: Between): boolean {
   const { track, scene, target } = command;
-  // 曲の時間の線の点は、まだ画面に届かないので、見ていたままだとは言えない。
-  if (track === "master" || scene === "song") return false;
+  if (track === "master") return false;
+  if (scene === "song") return holdsSongLine(command, { track, target }, between);
   const at = { track, scene, target };
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   const [now, seen] = [between.now, between.seen].map((project) => clipIn(project, at)?.length_beats);
@@ -106,6 +106,23 @@ function holdsPoints(command: PointCommand, between: Between): boolean {
     (command.type === "envelope_clear" || now === seen) &&
     (command.type === "envelope_set_point" ? samePointAt(at, command.point.beat, between) : sameLine(at, between))
   );
+}
+
+/** 曲の時間の線の点。トラックが無いか、線の点が画面に無ければ null: 見ていたままだとは言えない。 */
+const songPoints = (project: Project, { track, target }: Pick<OnLine, "track" | "target">) => {
+  const name = envelopeText(target);
+  const own = trackIn(project, track);
+  if (own === undefined) return null;
+  if (own.lines?.some((line) => laneKey(line.target) === name) !== true) return [];
+  const { open_line: open } = project;
+  return open?.track === track.id && laneKey(open.line.target) === name ? open.line.points : null;
+};
+function holdsSongLine(command: PointCommand, at: Pick<OnLine, "track" | "target">, { seen, now }: Between): boolean {
+  const [mine, own] = [songPoints(seen, at), songPoints(now, at)];
+  if (mine === null || own === null) return false;
+  if (command.type !== "envelope_set_point") return samePoints(mine, own);
+  const there = (points: Points) => points.filter(({ beat }) => beat === command.point.beat);
+  return samePoints(there(mine), there(own));
 }
 
 /** 見ていたオーディオクリップが、まだ同じ音声ファイルの同じ中身を鳴らす。フレームの番号は、その中でだけ意味がある。 */

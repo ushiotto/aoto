@@ -19,6 +19,17 @@ async function openLane(page: Page, state: Script, target: string) {
   await page.keyboard.press("Meta+ArrowRight");
 }
 
+/** 曲の画面の下に、線の欄を開き、1 つめの点を選ぶ。 */
+async function openSongLine(page: Page, state: Script, target: string) {
+  await open(page, state, { lenient: true });
+  await page.getByRole("button", { name: "Song", exact: true }).click();
+  await page.locator("main.song").focus();
+  await page.keyboard.press("a");
+  await page.getByRole("combobox", { name: "線の値" }).selectOption(target);
+  await page.locator(PLOT).focus();
+  await page.keyboard.press("Meta+ArrowRight");
+}
+
 /** 絵の中の (拍 / 4, 高さ) の割合の位置から、(dx, dy) だけドラッグする。 */
 const drag =
   (plot: Locator, [left, top]: readonly [number, number], dx: number, dy: number, modifiers: "Shift"[] = []): Act =>
@@ -34,7 +45,7 @@ const drag =
     for (const key of modifiers) await page.keyboard.up(key);
   };
 
-/** その部品にできる操作。map_envelope の台本のパンの線は、拍 0 (C)・1 (R50)・3 (L50) に点を持つ。 */
+/** その部品にできる操作。map_envelope の台本のパンの線は、拍 0 (C)・1 (R50)・3 (L50) に点を持つ (4 拍)。map_song_line は、その 8 倍 (32 拍)。 */
 function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
   if (role === "listbox")
     return [
@@ -42,7 +53,14 @@ function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
       { gesture: "点をドラッグ", act: drag(element, [0.25, 0.27], 30, 0) },
       { gesture: "⇧ を押して点を選び、まとめてドラッグ", act: drag(element, [0.25, 0.27], 60, 0, ["Shift"]) },
     ];
-  if (role === "combobox") return [{ gesture: "選択", act: () => element.selectOption({ index: 2 }) }];
+  // どれも、2 つは選べる。
+  if (role === "combobox")
+    return [
+      {
+        gesture: "選択",
+        act: async () => element.selectOption({ index: Math.min(2, (await element.locator("option").count()) - 1) }),
+      },
+    ];
   const press: Gesture = { gesture: "クリック", act: () => element.click() };
   if (name !== "選んだ点の値を打ち込む") return [press];
   const act: Act = async (page) => {
@@ -54,18 +72,18 @@ function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
 }
 
 /** 欄の `selector` に当たる部品。操作のたびに、欄を開き直す。 */
-const partSurvey = (id: string, state: Script, target: string, selector: string): Survey => ({
+const partSurvey = (id: string, state: Script, target: string, selector: string, opening = openLane): Survey => ({
   id,
   size: 1,
   items: async (page) => {
-    await openLane(page, state, target);
+    await opening(page, state, target);
     const count = await page.locator(selector).count();
     return Array.from({ length: count }, (_, index) => async () => {
       const element = page.locator(selector).nth(index);
       const control = await describeControl(element);
       const rows = [];
       for (const { gesture, act } of gesturesOf(element, control.name, control.role)) {
-        await openLane(page, state, target);
+        await opening(page, state, target);
         await takeReceived(page);
         await act(page);
         rows.push({ ...control, gesture, sends: sendsOf(await takeReceived(page)) });
@@ -91,6 +109,10 @@ const keySurvey = (state: Script): Survey => ({
 
 /** 手で上書きした値を、エンベロープに戻すボタン。上書きがあるあいだだけ出る。 */
 export const byHandSurvey = (state: Script): Survey => partSurvey("by-hand", state, "track_mix/pan", "button.by-hand");
+
+/** 曲の時間の線の欄。 */
+export const songLineSurvey = (state: Script): Survey =>
+  partSurvey("song-line", state, "track_mix/pan", `.song-line :is(${CONTROLS})`, openSongLine);
 
 export const laneSurveys = (state: Script): Survey[] => [
   partSurvey("envelope", state, "track_mix/pan", `.lane :is(${CONTROLS})`),

@@ -10,18 +10,19 @@ import {
   advance,
   answerTo,
   app,
+  forget,
   forWindow,
   NO_PRESETS,
   isRead,
   isRefusal,
   clipBy,
+  lineBy,
   readBy,
   type Answer,
   type Answering,
 } from "./appRole";
 import { audioReport, view } from "./fixtures";
 import { subscribed } from "./leaks";
-import { createOpened, createSentSongs } from "./summary";
 
 /** テストの文書 (fixtures の `view()` の `document`) と、その次の文書 (新規・開くのあと)。 */
 export const DOC = "00000000000000a1.0";
@@ -42,8 +43,7 @@ export const seen = (revision = 0, document = DOC) => ({ expected_document: docu
  */
 export function serve(initial = view(), audio = audioReport()) {
   app.current = initial;
-  app.opened = createOpened();
-  app.songs = createSentSongs();
+  forget();
   app.audio = audio;
   app.answering = () => ({});
   app.unlisted = null;
@@ -55,6 +55,7 @@ export function serve(initial = view(), audio = audioReport()) {
   });
   vi.mocked(api.read).mockImplementation((request) => Promise.resolve(readBy(request)));
   vi.mocked(api.readClip).mockImplementation((request) => Promise.resolve(clipBy(request)));
+  vi.mocked(api.readLine).mockImplementation((request) => Promise.resolve(lineBy(request)));
   vi.mocked(api.onExternalChange).mockImplementation(subscribed("onExternalChange"));
   vi.mocked(api.onAudioChanged).mockImplementation(subscribed("onAudioChanged"));
   vi.mocked(api.onMidiChanged).mockImplementation(subscribed("onMidiChanged"));

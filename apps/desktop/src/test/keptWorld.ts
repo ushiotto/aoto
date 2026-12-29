@@ -49,6 +49,7 @@ export function keptWorld() {
   });
   const outbox = createOutbox({
     withClip: owner.forSending,
+    withLine: (view) => Promise.resolve(view),
     after: () => () => {},
     waiting: () => {},
     execute: async (request) => {

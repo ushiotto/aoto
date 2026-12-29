@@ -13,12 +13,14 @@ interface Props extends SongRowShown {
   run: (action: Action) => void;
   selected: boolean;
   /** 右の欄が、このトラックのものか。 */
-  open: boolean;
+  paneled: boolean;
   /** 右の欄を、このトラックのものにする (このトラックのものなら、閉じる)。選んでいる配置は変えない。 */
-  toggle: () => void;
+  togglePanel: () => void;
   seen: Sight;
   width: number;
   hold: SongHold["hold"];
+  /** 選んだ配置の中身を開く。 */
+  open: () => void;
 }
 
 const NOTHING: readonly never[] = [];
@@ -29,14 +31,15 @@ export function SongRow({
   words,
   run,
   selected,
-  open,
-  toggle,
+  paneled,
+  togglePanel,
   seen,
   width,
   chosen,
   lifted,
   moving,
   hold,
+  open,
 }: Props) {
   const { song, name } = track;
   return (
@@ -46,9 +49,9 @@ export function SongRow({
           operation="chain_open"
           className="song-track fit"
           aria-label={`${name} の欄 (デバイスチェーンと行き先)`}
-          aria-pressed={open}
+          aria-pressed={paneled}
           title={name}
-          onClick={toggle}
+          onClick={togglePanel}
         >
           {name}
         </OpButton>
@@ -65,6 +68,8 @@ export function SongRow({
         onPointerDown={(e) => {
           hold.press(track, e);
         }}
+        // キーなら Enter。
+        onDoubleClick={open}
         {...hold.handlers}
       >
         <SongLane song={song === undefined ? NOTHING : song.placements} name={name} seen={seen} width={width} />

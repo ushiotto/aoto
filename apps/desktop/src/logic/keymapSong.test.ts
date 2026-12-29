@@ -27,5 +27,12 @@ test("+, - and 0 zoom the song only while the focus is in it", () => {
     ui("song_whole", { type: "local", op: "zoom_whole" }),
   ]);
   expect(["=", "-", "0"].map((key) => pressed(key, "grid"))).toEqual([null, null, null]);
+  // 線の欄の中では効き、クリップのエンベロープの欄では、効くとも言わない。
+  expect(["=", "-", "0"].map((key) => pressed(key, "line")?.id)).toEqual([
+    "song_zoom_in",
+    "song_zoom_out",
+    "song_whole",
+  ]);
+  expect(["=", "-", "0"].map((key) => pressed(key, "lane"))).toEqual([null, null, null]);
   expect(registryProblems([...SONG_KEYS, ...PLACE_KEYS, ...SONGS])).toEqual([]);
 });

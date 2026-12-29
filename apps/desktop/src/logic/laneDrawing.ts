@@ -4,6 +4,7 @@ import type { EnvelopePoint, PointShape } from "../types";
 import type { Lane } from "./lane";
 import { lineAt, shownCount, soundsIn, type Points, type PointSpan } from "./lanePoints";
 import type { Scale } from "./laneScale";
+import { shareAt, type Sight } from "./window";
 
 /** 絵の大きさ。上下の端の点が切れないように、`pad` だけ空ける。 */
 export const PLOT = { width: 1000, height: 80, pad: 6 } as const;
@@ -36,23 +37,36 @@ function thinned(corners: readonly Corner[]): readonly Corner[] {
   });
 }
 
-/** 線。最初の点の前と、最後の点のうしろは、まっすぐ。クリップの終わりより後ろの点へ向かう線は、終わりまで描く。 */
-export function lanePath(points: Points, length: number, scale: Scale): string {
-  const shown = points.slice(0, shownCount(points, length));
-  const x = (beat: number) => (beat / length) * PLOT.width;
+/** 見えている点の、はじめと、終わりの次の番号。 */
+function shownIn(points: Points, length: number, { start, end }: Sight): readonly [number, number] {
+  const count = shownCount(points, length);
+  const from = points.findIndex(({ beat }) => beat >= start);
+  const to = points.findIndex(({ beat }) => beat > end);
+  return [from === -1 ? count : Math.min(from, count), to === -1 ? count : Math.min(to, count)];
+}
+const wholeOf = (length: number): Sight => ({ start: 0, end: length });
+
+/**
+ * 線。最初の点の前と、最後の点のうしろは、まっすぐ。見えないところ (クリップの終わりより後ろか、曲の見ている範囲の外) の点へ向かう線は、端まで
+ * 描く。
+ */
+export function lanePath(points: Points, length: number, scale: Scale, sight: Sight = wholeOf(length)): string {
+  const [from, to] = shownIn(points, length, sight);
+  const x = (beat: number) => shareAt(sight, beat) * PLOT.width;
   const y = (value: Points[number]["value"]) => yOf(scale.heightOf(value));
-  const corners: Corner[] = [];
-  let held: number | null = null;
-  for (const { beat, value, shape } of shown) {
+  // 何も動かさないなら、線もない: 鳴るのは、つまみの値 ({@link restLine})。
+  const start = lineAt(points, sight.start, scale, length);
+  const end = lineAt(points, sight.end, scale, length);
+  if (start === null || end === null) return "";
+  const corners: Corner[] = [[0, y(start.value)]];
+  const before = points[from - 1];
+  let held: number | null = before?.shape === "hold" ? y(before.value) : null;
+  for (const { beat, value, shape } of points.slice(from, to)) {
     const own = y(value);
-    if (corners.length === 0) corners.push([0, own]);
     if (held !== null) corners.push([x(beat), held]);
     corners.push([x(beat), own]);
     held = shape === "hold" ? own : null;
   }
-  // 何も動かさないなら、線もない: 鳴るのは、つまみの値 ({@link restLine})。
-  const end = lineAt(points, length, scale, length);
-  if (end === null) return "";
   corners.push([PLOT.width, y(end.value)]);
   return thinned(corners)
     .map(([across, down], index) => `${index === 0 ? "M" : "L"}${short(across)} ${short(down)}`)
@@ -73,10 +87,10 @@ export function laneEdges({ scale }: Pick<Lane, "scale">) {
 }
 
 /** 点の印 (長さのない線の並び。太さが、そのまま四角になる)。多ければ、線の角と同じく、横の 1 目盛りごとにまとめる。 */
-export function dotsPath(points: Points, length: number, scale: Scale): string {
+export function dotsPath(points: Points, length: number, scale: Scale, sight: Sight = wholeOf(length)): string {
   const places = points
-    .slice(0, shownCount(points, length))
-    .map(({ beat, value }): Corner => [(beat / length) * PLOT.width, yOf(scale.heightOf(value))]);
+    .slice(...shownIn(points, length, sight))
+    .map(({ beat, value }): Corner => [shareAt(sight, beat) * PLOT.width, yOf(scale.heightOf(value))]);
   return thinned(places)
     .map(([across, down]) => `M${short(across)} ${short(down)}h0.01`)
     .join("");
@@ -94,18 +108,23 @@ export interface Mark {
   label: string;
 }
 
-/** 要素にする点: `head` のまわりの {@link MARKS} 個まで。 */
-export function marksOf(points: Points, { length, scale }: Lane, span: PointSpan | null, head: number | null): Mark[] {
-  const count = shownCount(points, length);
-  const start = Math.max(0, Math.min(count - MARKS, (head ?? 0) - MARKS / 2));
-  return points.slice(start, Math.min(count, start + MARKS)).map(({ beat, value, shape }, at) => {
+/** 要素にする点: 見えているもののうち、`head` のまわりの {@link MARKS} 個まで。 */
+export function marksOf(
+  points: Points,
+  { length, scale, sight }: Lane,
+  span: PointSpan | null,
+  head: number | null,
+): Mark[] {
+  const [from, to] = shownIn(points, length, sight);
+  const start = Math.max(from, Math.min(to - MARKS, (head ?? from) - MARKS / 2));
+  return points.slice(start, Math.min(to, start + MARKS)).map(({ beat, value, shape }, at) => {
     const index = start + at;
     return {
       number: index + 1,
       chosen: span !== null && index >= span.first && index <= span.last,
       active: index === head,
       // 端の点の印も、欄からはみ出さない。
-      left: `clamp(5px, ${(beat / length) * 100}%, calc(100% - 5px))`,
+      left: `clamp(5px, ${shareAt(sight, beat) * 100}%, calc(100% - 5px))`,
       top: yOf(scale.heightOf(value)),
       label: `${beatText(beat)}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
     };
