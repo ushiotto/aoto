@@ -95,7 +95,7 @@ export function presetSurveys(state: Script): Survey[] {
       state,
       "map_presets",
       ["Master のデバイスチェーン", "Master のチェーンのプリセット"],
-      ".preset-row.refused .preset-load",
+      ".preset-row:is(.misplaced, .broken) .preset-load",
     ),
     survey("preset-save", state, "map_presets", [...CHAIN, "保存…"], ".preset-name"),
     survey("preset-rename", state, "map_presets", [...CHAIN, mine], ".preset-name"),
