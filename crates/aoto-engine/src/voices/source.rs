@@ -788,6 +788,11 @@ impl Voice {
         }
     }
 
+    /// 音の途中から始まるパッドか。頭から始まるものは、どの音の続きでもない。
+    pub(super) fn starts_inside(&self) -> bool {
+        matches!(self, Self::Sampler(sampler) if sampler.starts_inside())
+    }
+
     /// これから鳴り始めるこの音が、鳴っている `before` の続きなら、引き継ぐ ([`Sampler::follow`])。引き継いだかを返す。
     pub(super) fn follow(&mut self, before: &Self) -> bool {
         match (self, before) {

@@ -93,6 +93,15 @@ pub(super) enum Seam {
     Dip,
 }
 
+/// 鳴らす区間の終わりの消し方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Close {
+    /// 区間の中で消す。
+    Inside,
+    /// 区間の終わりのフレームから、同じ鳴らし方の別のパッドが始まる ([`Patch::leads_to`])。区間の**あと**の音で消す。
+    After,
+}
+
 /// ループの区間 (鳴らす区間の頭からの位置)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Cycle {
@@ -135,8 +144,7 @@ pub(crate) struct Patch {
     key: Option<u8>,
     /// ドラムのパッドの音なら、どのパッドか。
     strike: Option<PadStrike>,
-    /// 区間の終わりのフレームから、同じ鳴らし方の別のパッドが始まるか ([`Patch::leads_to`])。そうなら、終わりは区間の**あと**で消す。
-    onward: bool,
+    close: Close,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
 }
@@ -327,12 +335,18 @@ impl Patch {
 
     /// `next` へ続くパッドなら、そう覚える。計画を作るときに 1 度だけ。
     pub(super) fn look_onward<'a>(&mut self, mut others: impl Iterator<Item = &'a Self>) {
-        self.onward = others.any(|next| self.leads_to(next));
+        if others.any(|next| self.leads_to(next)) {
+            self.close = Close::After;
+        }
+    }
+
+    fn is_onward(&self) -> bool {
+        self.close == Close::After
     }
 
     /// 読み終わる位置。隣へ続くパッドは、区間のあとの [`EDGE_SECONDS`] ぶんまで。
-    const fn last(&self, fall: u64) -> u64 {
-        if self.onward {
+    fn last(&self, fall: u64) -> u64 {
+        if self.is_onward() {
             self.length.saturating_add(fall)
         } else {
             self.length
@@ -396,7 +410,7 @@ impl Patch {
             sides: [1.0; 2],
             key: None,
             strike: None,
-            onward: false,
+            close: Close::Inside,
             map: None,
         })
     }
@@ -432,7 +446,7 @@ impl Patch {
             sides: [1.0; 2],
             key: None,
             strike: None,
-            onward: false,
+            close: Close::Inside,
             map: None,
         })
     }
@@ -825,7 +839,7 @@ impl Head {
         let span = patch.length - patch.skip;
         let long = |frames: f64| count(frames * step as f64);
         let edge = |frames: f64| long(frames).min(span / 4);
-        let fall = if patch.onward {
+        let fall = if patch.is_onward() {
             long(patch.tail)
         } else {
             edge(patch.tail).max(long(patch.fade_out).min(span))
@@ -845,7 +859,7 @@ impl Head {
             joined: false,
             ended: patch.cycle.is_none() && at >= last,
             // 隣へ続く区間は、終わりで消えないので、立ち上がりに、区間をみな使える。
-            rise: (if patch.onward {
+            rise: (if patch.is_onward() {
                 long(patch.head).min(span)
             } else {
                 edge(patch.head)
@@ -873,7 +887,7 @@ impl Head {
             patch.skip.saturating_add(self.rise)
         };
         let (from, until) = match patch.cycle {
-            None if patch.onward => (rise, patch.length),
+            None if patch.is_onward() => (rise, patch.length),
             None => (rise, patch.length.saturating_sub(self.fall)),
             Some(Cycle { start, end, seam }) => match seam {
                 Seam::Cross(fade) => (rise, end - fade),
@@ -1120,6 +1134,11 @@ impl Sampler {
         self.patch.strike
     }
 
+    /// 鳴らす区間が、ファイルの途中から始まるか。
+    pub(super) const fn starts_inside(&self) -> bool {
+        self.patch.origin > 0
+    }
+
     /// これから鳴り始めるこの音が、鳴っている `before` の、ちょうど続きなら、読む位置ごと引き継いで、立ち上げずに鳴る。引き継いだかを
     /// 返す: `before` は、もう要らない。
     ///
@@ -1128,7 +1147,7 @@ impl Sampler {
     pub(super) fn follow(&mut self, before: &Self) -> bool {
         let flat = |own: &Self| own.envelope.stage == Stage::Sustain;
         let apart = before.head.at.cast_signed() - before.patch.length.cast_signed();
-        let continues = before.patch.onward
+        let continues = before.patch.is_onward()
             && before.patch.leads_to(&self.patch)
             && flat(before)
             && flat(self)
@@ -1145,7 +1164,7 @@ impl Sampler {
         self.patch.length += early * ONE;
         self.head.at = (early * ONE).saturating_add_signed(apart);
         self.head.rise = 0;
-        if !self.patch.onward {
+        if !self.patch.is_onward() {
             // 立ち上がらないので、終わりのフェードに、区間をみな使える。
             let whole = count(self.patch.tail * self.head.step as f64);
             self.head.fall = whole.min(self.patch.length);
@@ -1235,7 +1254,7 @@ impl Sampler {
                 gain *= ramp(self.patch.last(fall).saturating_sub(at), fall);
                 // 隣と続いているほうの端では、区間の外の音も読む。
                 let further = at >= self.patch.length / 2;
-                if (self.patch.onward && further) || (self.head.joined && !further) {
+                if (self.patch.is_onward() && further) || (self.head.joined && !further) {
                     self.patch.read(self.kernel, signed)
                 } else {
                     self.patch.read_inside(self.kernel, signed)

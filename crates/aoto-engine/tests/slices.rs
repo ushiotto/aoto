@@ -53,6 +53,11 @@ fn beat(frame: usize, rate: u32) -> f64 {
     ticks as f64 / TICKS_PER_BEAT as f64
 }
 
+/// `index` 番 (0 から) の切れのノート。
+fn note_of(index: usize) -> u8 {
+    FIRST + u8::try_from(index).expect("few slices")
+}
+
 /// `drone` を `cuts` (はじめは、鳴らす区間の頭) で分けたパッドを並べたもの。クリップには、`played` 番 (0 から) の切れのノートだけがある。
 fn sliced(rate: u32, cuts: &[usize], played: &[usize]) -> Studio {
     let ends = cuts.iter().skip(1).copied().chain([FRAMES]);
@@ -62,17 +67,17 @@ fn sliced(rate: u32, cuts: &[usize], played: &[usize]) -> Studio {
         .map(|&index| {
             let (start, end) = spans[index];
             let [start, end] = [start, end].map(|frame| beat(frame - cuts[0], rate));
-            (FIRST + index as u8, start, end - start, 127)
+            (note_of(index), start, end - start, 127)
         })
         .collect();
     let mut studio = Studio::new(4.0, &notes);
     let asset = studio.add(drone(rate));
     for (index, (start, end)) in spans.into_iter().enumerate() {
-        let place = |frame: usize| (frame as f64 / FRAMES as f64) as f32;
+        let place = |frame: usize| frame as f32 / FRAMES as f32;
         studio.run(&[
             Command::PadAdd {
                 track: 1.into(),
-                note: FIRST + index as u8,
+                note: note_of(index),
                 asset: Some(asset.into()),
                 low: None,
                 high: None,

@@ -202,8 +202,9 @@ fn join(clip: &mut Pool, keys: &mut Pool, hits: &Hits) {
         }
         let own = if hit.keys { &mut *keys } else { &mut *clip };
         let slot = own.slots.get_mut(usize::from(hit.slot));
-        // 自分の置き場から出しておくあいだは、相手に選ばれない。
-        let Some(mut voice) = slot.and_then(|slot| slot.voice.take()) else {
+        // 自分の置き場から出しておくあいだは、相手に選ばれない。ふつうのキットは、ここで終わる: 前の音を探さない。
+        let voice = slot.and_then(|slot| slot.voice.take_if(|voice| voice.starts_inside()));
+        let Some(mut voice) = voice else {
             continue;
         };
         if !clip.hand_over(&mut voice) {
