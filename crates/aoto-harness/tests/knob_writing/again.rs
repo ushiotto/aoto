@@ -1,5 +1,7 @@
 //! 2 度めの見直しで見つかった場合 (#193) と、そのとき変異が生き残った場合。番号は、2 度めの指摘の順。
 
+use aoto_core::Host;
+
 use super::rig::*;
 
 fn launch(scene: usize) -> Command {
@@ -578,6 +580,50 @@ fn a_hand_that_came_back_to_the_stored_value_still_overrides_the_line() {
     };
     rig.app.execute(&request).expect("touch");
     assert!(overridden(&rig));
+}
+
+/// マスターでも同じ。一緒に送られてきただけで、動いていないつまみは、線のまま。
+#[test]
+fn a_hand_on_the_master_that_came_back_overrides_its_line_and_one_that_never_moved_does_not() {
+    let touched = |moves: Vec<HandMove>| {
+        let mut rig = Rig::armed(4.0);
+        rig.run(Command::EnvelopeSet {
+            track: Host::Master,
+            scene: aoto_core::LineHome::Song,
+            target: EnvelopeTarget::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            points: vec!["0:-6:hold".parse().expect("point")],
+        });
+        rig.play(100);
+        let volume_db = rig.project().master.volume_db;
+        let request = Request::Touch {
+            gesture: "a".into(),
+            grip: HandGrip::Held,
+            commands: vec![
+                turn(MixParam::Pan, 0.25),
+                Command::MasterSetVolume { volume_db },
+            ],
+            moves: moves
+                .into_iter()
+                .map(|own| HandMove {
+                    at: rig.now() - own.at,
+                    ..own
+                })
+                .collect(),
+            expected: Expected::NOTHING,
+        };
+        rig.app.execute(&request).expect("touch");
+        rig.by_hand().contains(&Host::Master)
+    };
+    let own = |command, before: u64, value: f32| HandMove {
+        command,
+        at: before,
+        value: value.into(),
+    };
+    let there_and_back = vec![own(1, 0, 0.25), own(2, 10, -3.0), own(2, 0, 0.0)];
+    assert!(touched(there_and_back));
+    assert!(!touched(vec![own(1, 0, 0.25)]));
 }
 
 /// 触り続けた手の動きが、次の起動をまたいで 1 度に届く。前の起動の線を書いたときの値は、その段のもの: 次の起動の線だけを
