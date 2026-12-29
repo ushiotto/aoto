@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clipName, lfoName, lineName } from "./gestureNames";
+import { clipName, lfoName, lineName, placeName } from "./gestureNames";
 
 const track = { id: 10 };
 
@@ -26,4 +26,11 @@ test("an LFO is named by its ID, and its depth by the target too", () => {
   expect(lfoName({ type: "lfo_set_depth", ...lfo, target: { type: "send_level", to: { id: 4 } }, depth: 0.1 })).toBe(
     "lfo:9:s4",
   );
+});
+
+test("a placement is named by its clip, or by its track and number; moving it and pulling its edges are two things", () => {
+  const move = { type: "arrange_move", track, start: 0, to_track: null } as const;
+  expect(placeName({ ...move, placement: { clip: 30 } })).toBe("place:30");
+  expect(placeName({ ...move, placement: 2 })).toBe("place:10-2");
+  expect(placeName({ type: "arrange_trim", track, placement: { clip: 30 }, start: 0, end: 4 })).toBe("span:30");
 });

@@ -6,11 +6,14 @@ import type { PresetAim } from "./presetTrail";
 /** 結果を出すところ: 文書と、その中の欄。 */
 export type NewsPlace = string;
 
+function partOf({ device, rack, into }: PresetAim): string {
+  if (into !== undefined) return into === "end" ? "into end" : `into ${into.chain}`;
+  return rack === undefined ? String(device ?? "chain") : `rack ${rack}`;
+}
+
 /** プリセットの欄 (当てる先) か、ライブラリのフォルダの面。 */
 export const newsPlace = (document: DocumentId, aim: PresetAim | "folder"): NewsPlace =>
-  aim === "folder"
-    ? `${document} folder`
-    : `${document} ${aim.host} ${aim.into === undefined ? (aim.device ?? "chain") : `into ${aim.into.chain}`}`;
+  aim === "folder" ? `${document} folder` : `${document} ${aim.host} ${partOf(aim)}`;
 
 /** 操作 1 つの結果。`bad` なら、通らなかった理由。`texts` の 1 つめがしたことで、続くのは、知っておくこと。 */
 export interface PresetResult {

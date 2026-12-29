@@ -598,6 +598,21 @@
   },
   {
     "request": {
+      "op": "preset_save",
+      "name": "Push",
+      "track": {
+        "id": 10
+      },
+      "rack": {
+        "id": 70
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-save --rack id:70 Push id:10 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "preset_list"
     },
     "line": "aoto --live preset-list"
@@ -623,6 +638,30 @@
       "replaces": 3
     },
     "line": "aoto --live preset-load --replaces 3 Bass 1"
+  },
+  {
+    "request": {
+      "op": "preset_load",
+      "name": "Push",
+      "track": {
+        "id": 10
+      },
+      "replaces_rack": {
+        "id": 70
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live preset-load --replaces-rack id:70 Push id:10 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "preset_load",
+      "name": "Push",
+      "track": "master",
+      "chain": "none"
+    },
+    "line": "aoto --live preset-load --chain none Push master"
   },
   {
     "request": {
