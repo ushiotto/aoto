@@ -15,21 +15,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{
-    execute_on_file, file_document, App, AudioAsk, Document, Error, MidiAsk, ProjectFile, Sound,
+    execute_on_file, file_document, App, AudioAsk, Document, Error, MidiAsk, ProjectFile,
+    RenderError, Sound,
 };
 use aoto_core::{
     AssetSource, Command, CommandClass, CommandError, ParamId, Project, Runtime, Session,
 };
 use aoto_file::recovery::{Entry, Journal, Origin};
-use aoto_file::{Disk, FileError, Identify, Identity};
+use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
 use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
     AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected,
-    ExportOrder, Failure, FailureKind, FileIdentity, MidiInputs, Protection, RateChoice,
-    Recoverable, Refusal, Request, RequestClass, Response,
+    ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind, FileIdentity,
+    MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -1812,12 +1813,7 @@ proptest! {
                 Request::Export { order } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert!(exported.is_some());
-                    let removed = if order.stems {
-                        std::fs::remove_dir_all(&order.out)
-                    } else {
-                        std::fs::remove_file(&order.out)
-                    };
-                    removed.expect("the audio was written");
+                    take_away(order);
                     prop_assert_eq!(workspace.files(), files);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
@@ -2107,7 +2103,12 @@ proptest! {
                 }
                 let mut app = App::new(session, |_| {});
                 let request = aim(&request, app.document().id());
-                app.execute(&request).ok().map(|_| app.document().session().clone())
+                app.execute(&request).ok()?;
+                if let Request::Export { order } = &request {
+                    // 残すと、次の本番が、置き換えるか (ファイル)、断る (フォルダ)。
+                    take_away(order);
+                }
+                Some(app.document().session().clone())
             });
             // ファイルの文書の名前は、場所で決まる。何度きいても同じで、依頼の前後でも変わらない。
             let document = file_document(&path);
@@ -2126,8 +2127,11 @@ proptest! {
                 );
             }
             // 書き出した音は、ここで見て消す: あとは、ほかの読むだけの依頼と同じ。
-            if let (Request::Export { order }, Ok(_)) = (&request, &result) {
-                std::fs::remove_file(&order.out).expect("the audio was written");
+            if let Request::Export { order } = &request {
+                prop_assert_eq!(result.is_ok(), expected.is_some(), "{:?}: {:?}", request, result);
+                if result.is_ok() {
+                    take_away(order);
+                }
             }
             let now = workspace.files_but_a_new_lock(&files, locked);
             let Ok(view) = result else {
@@ -2155,6 +2159,54 @@ proptest! {
             }
         }
     }
+}
+
+/// 書き出しが書いたもの (ファイルか、ステムのフォルダ) を消す。書いていなければ、失敗する。
+fn take_away(order: &ExportOrder) {
+    let removed = if order.stems {
+        std::fs::remove_dir_all(&order.out)
+    } else {
+        std::fs::remove_file(&order.out)
+    };
+    removed.expect("the audio was written");
+}
+
+/// ファイルに対しても、ステムを書ける。もうあるフォルダには書かず、どちらのときも、ほかには何も変えない。
+#[test]
+fn stems_of_a_file_are_written_once_and_change_nothing_else() {
+    let workspace = Workspace::new("stems-of-a-file");
+    let path = workspace.read_only();
+    let order = ExportOrder {
+        out: workspace.file("stems"),
+        what: ExportWhat::Launched {
+            scene: Some(1.into()),
+            clips: Vec::new(),
+            bars: 0.25,
+        },
+        tail: ExportTail::NONE,
+        click: false,
+        seed: None,
+        sample_rate: 8_000,
+        format: ExportFormat::F32,
+        stems: true,
+    };
+    let request = Request::Export {
+        order: order.clone(),
+    };
+    let files = workspace.files();
+    let view = execute_on_file(&path, &request).expect("the stems");
+    let written = workspace.files();
+    // ミックスと、トラックごとに 1 つ。
+    assert_eq!(written.len(), files.len() + 1 + view.project.tracks.len());
+    let again = execute_on_file(&path, &request);
+    let is_refused = matches!(
+        again,
+        Err(Error::Render(RenderError::File(ExportError::Exists { .. })))
+    );
+    assert!(is_refused, "{again:?}");
+    assert_eq!(workspace.files(), written);
+    take_away(&order);
+    assert_eq!(workspace.files(), files);
 }
 
 /// ファイルに対して実行する依頼。保存の段階まで進むものが多く出るよう、必ず通る編集を混ぜる。
