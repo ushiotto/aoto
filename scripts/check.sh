@@ -206,7 +206,7 @@ run() {
     desktop-types)
       # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
       [ "$(uname)" = "Darwin" ] || return 0
-      if git diff --quiet origin/main...HEAD -- crates apps/desktop/src-tauri 2>/dev/null; then
+      if git diff --quiet origin/main...HEAD -- crates apps/desktop/src-tauri Cargo.toml Cargo.lock 2>/dev/null; then
         echo "desktop-types: Rust を変えていないので、省きます。"
         return 0
       fi
