@@ -254,7 +254,7 @@ fn the_noises_of_two_streams_do_not_add_up_in_step() {
             Some(stream) => writer.with_dither_stream(stream),
             None => writer.with_dither(),
         };
-        writer.write(&[0.; LENGTH]).unwrap();
+        writer.write(&vec![0.; LENGTH]).unwrap();
         let mut reader = WavReader::new(writer.finish().unwrap()).unwrap();
         let mut samples = vec![0.; LENGTH];
         assert_eq!(reader.read(&mut samples).unwrap(), LENGTH);

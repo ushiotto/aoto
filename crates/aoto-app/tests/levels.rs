@@ -167,9 +167,18 @@ fn sound(path: &Path) -> Vec<u8> {
 
 fn floats(path: &Path) -> Vec<f32> {
     let bytes = sound(path);
-    let own = bytes.chunks_exact(4);
-    own.map(|own| f32::from_le_bytes(own.try_into().expect("four")))
-        .collect()
+    let (samples, rest) = bytes.as_chunks();
+    assert_eq!(rest, [0; 0]);
+    samples.iter().map(|own| f32::from_le_bytes(*own)).collect()
+}
+
+/// `f32` のサンプルに丸めたもの。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ファイルのサンプルは f32: 丸めたものどうしを比べる"
+)]
+fn rounded(sample: f64) -> f32 {
+    sample as f32
 }
 
 fn peak(samples: &[f32]) -> f32 {
@@ -203,11 +212,11 @@ fn every_sample_is_raised_by_the_one_gain_that_brings_the_peak_to_the_target() {
         let ratio = 10.0_f64.powf(target / 20.0) / f64::from(peak(&quiet));
         let expected: Vec<u32> = quiet
             .iter()
-            .map(|own| ((f64::from(*own) * ratio) as f32).to_bits())
+            .map(|own| rounded(f64::from(*own) * ratio).to_bits())
             .collect();
         let written = floats(&raised);
         assert!(written.iter().map(|own| own.to_bits()).eq(expected));
-        assert_eq!(peak(&written), 10.0_f64.powf(target / 20.0) as f32);
+        assert_eq!(peak(&written), rounded(10.0_f64.powf(target / 20.0)));
         // レポートの大きさは、掛けたあとのもの。
         close(done.stats.peak_db.expect("a peak"), target);
         close(done.gain_db.expect("a gain"), 20.0 * ratio.log10());
@@ -239,7 +248,7 @@ fn stems_take_the_gain_of_the_mix() {
     let ratio = 10.0_f64.powf(-3.0 / 20.0) / f64::from(mix);
     for name in ["00 Master.wav", "01 T.wav", "02 T.wav"] {
         let expected = floats(&plain.join(name));
-        let expected = expected.iter().map(|own| (f64::from(*own) * ratio) as f32);
+        let expected = expected.iter().map(|own| rounded(f64::from(*own) * ratio));
         assert!(
             floats(&raised.join(name)).into_iter().eq(expected),
             "{name}"
