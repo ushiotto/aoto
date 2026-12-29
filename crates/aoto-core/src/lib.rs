@@ -7,6 +7,7 @@
 mod aftermath;
 mod assets;
 mod audio_clip;
+mod bounce;
 mod chain_copy;
 mod command;
 mod devices;

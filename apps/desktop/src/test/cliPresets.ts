@@ -1,4 +1,5 @@
 // プリセットと、音のフォルダの依頼の例 (src/test/cliExamples.ts の続き)。
+import { BOUNCES } from "./cliBounces";
 import type { Request } from "../types";
 
 const SEEN = { expected_document: "9f3c2a1b00e4d571.0", expected_revision: 12 } as const;
@@ -49,6 +50,7 @@ const EXPORTS: Request[] = [
 
 export const PRESETS: Request[] = [
   ...EXPORTS,
+  ...BOUNCES,
   { op: "preset_save", name: "Acid, slow", track: 3 },
   {
     op: "preset_save",

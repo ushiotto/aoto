@@ -31,6 +31,7 @@
 //! 依頼を読み解いてハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
 
 mod audio;
+mod bounce;
 mod export;
 mod identity;
 mod job;
@@ -69,6 +70,7 @@ pub use audio::{
     InputChannels, InputDevice, InputSettings, MonitorState, Monitoring, NotAPair, NotAnInput,
     RateChoice,
 };
+pub use bounce::{BounceOrder, BounceReport, BounceWhat};
 pub use export::{
     ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, StemReport,
     StemSilence, StemsReport,
@@ -591,6 +593,17 @@ pub enum Request {
     ///
     /// 隣に書いてから置き換えるので、やめても、失敗しても、前のファイルはそのまま残る。
     Export { order: ExportOrder },
+    /// トラックの音を、デバイスチェーンを出たところ (ストリップの前) で書き出し、アセットにして、新しいオーディオトラックで鳴らす。
+    ///
+    /// 新しいトラックは、もとのストリップ・行き先・センドと、それを動かす線と LFO を写す。もとのトラックは、ミュートして残すか、消す
+    /// ([`BounceOrder::replace`])。どれも 1 つの編集で、Undo 1 回で戻る (書いたファイルは残る)。
+    ///
+    /// 音声ファイルの仕事になる ([`View::job`])。鳴らすのは、頼まれたときのプロジェクト。結果は [`View::bounced`]。
+    Bounce {
+        order: BounceOrder,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// 取り込んでいない音を、起動中のアプリの出力で鳴らす (試し聞き)。**スピーカーから音が出る**。答えは待たせずに返り、どうなったかは
     /// [`AudioStatus::preview`] に出る。音のファイルは読むだけで、文書も、書き出しも、録音も、マスターのメーターも変わらない。
     ///
@@ -801,6 +814,7 @@ impl Request {
             | Self::Touch { .. }
             | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
+            | Self::Bounce { .. }
             | Self::AssetLocate { .. }
             | Self::AssetCollect { .. } => RequestClass::Command(CommandClass::Edit),
             Self::New { .. }
@@ -1029,6 +1043,9 @@ pub struct AssetAnswer {
     /// 終わった書き出しの結果 ([`View::exported`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exported: Option<Box<ExportReport>>,
+    /// 終わったバウンスの結果 ([`View::bounced`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounced: Option<Box<BounceReport>>,
 }
 
 impl Answer {
@@ -1081,6 +1098,7 @@ impl From<&View> for AssetAnswer {
             read: view.read.clone(),
             export: view.export.clone(),
             exported: view.exported.clone(),
+            bounced: view.bounced.clone(),
         }
     }
 }
@@ -2037,6 +2055,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub exported: Option<Box<ExportReport>>,
+    /// 終わった `bounce` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bounced: Option<Box<BounceReport>>,
 }
 
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと

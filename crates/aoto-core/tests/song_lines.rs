@@ -344,14 +344,13 @@ fn the_volume_and_the_devices_of_the_master_have_lines_that_go_and_come_back_wit
     assert_eq!(*s.project(), after);
 }
 
-/// マスターを初めのものに戻した写し (トラックだけを鳴らすときのもの) には、マスターの線も残らない。
+/// バウンスで鳴らす写し (チェーンを出たところまで) には、マスターの線も残らない。
 #[test]
-fn a_copy_with_a_new_master_has_none_of_its_lines() {
+fn the_copy_that_a_bounce_plays_has_no_line_of_the_master() {
     let mut s = session();
     s.dispatch(&master(SONG, VOLUME, "0:0 64:-60")).unwrap();
-    let mut copy = s.project().clone();
-    copy.master = Master::default();
-    assert_eq!(copy.song_lines().count(), 0);
+    let copy = s.project().up_to_chain(s.project().tracks[0].id);
+    assert_eq!(copy.master, Master::default());
     copy.validate().unwrap();
 }
 

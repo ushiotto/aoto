@@ -2788,6 +2788,15 @@ pub struct InvalidHistory {
 }
 
 impl History {
+    /// 段を 1 つも持たない、いまの状態からの履歴。
+    pub(crate) fn emptied(&self) -> Self {
+        Self {
+            base: self.position(),
+            next_position: self.next_position,
+            ..Self::default()
+        }
+    }
+
     /// いまの状態の位置。
     pub(crate) fn position(&self) -> Position {
         self.undo.back().map_or(self.base, |entry| entry.position)
