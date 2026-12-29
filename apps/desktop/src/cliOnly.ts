@@ -23,6 +23,7 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   macro_map: MACROS,
   macro_remove: MACROS,
   macro_rename: MACROS,
+  macro_set: MACROS,
   macro_unmap: MACROS,
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
@@ -42,6 +43,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_purge: HOUSEKEEPING,
   asset_restore: HOUSEKEEPING,
   asset_unused: HOUSEKEEPING,
+  export: "書き出しの欄は、まだない (GitHub の issue 52)。できるまでは aoto --live render",
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   midi_send:

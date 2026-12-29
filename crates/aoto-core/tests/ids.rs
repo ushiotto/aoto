@@ -481,7 +481,22 @@ proptest! {
             }
             prop_assert!(moving_many || moved.len() <= 1, "{c:?} が {moved:?} を移しました");
             // リターンを消すと、そこへのセンドも、どのトラックからも消える。
-            if !matches!(c, Command::TrackRemove { .. }) {
+            if let Command::MacroSet { .. } = c {
+                // マクロ 1 つと、その先のデバイスだけ。
+                let mut macros = project.racks().flat_map(|(_, racks)| racks).flat_map(|own| &own.macros);
+                let turned = |id: &Option<u64>| id.is_some_and(|id| before[&id].kind == "macro");
+                let own = changed.iter().find(|id| turned(id));
+                let own = own.and_then(|id| macros.find(|own| Some(own.id.get()) == *id));
+                if let Some(own) = own {
+                    changed.remove(&Some(own.id.get()));
+                    for target in &own.targets {
+                        changed.remove(&Some(target.device.get()));
+                    }
+                    prop_assert!(changed.is_empty(), "{:?} が {:?} の中身も変えました", c, changed);
+                }
+                // 位置が同じなら、先だけが動く (直に回して、ずれていたとき)。
+                prop_assert!(changed.iter().flatten().all(|id| before[id].kind == "device"), "{:?}", c);
+            } else if !matches!(c, Command::TrackRemove { .. }) {
                 prop_assert!(changed.len() <= 1, "{c:?} が {changed:?} の中身を変えました");
             }
 
@@ -883,8 +898,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 92 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
-    // ラックは、8 個が rack を、4 個が chain を、4 個が macro を、1 個が first と last (デバイス) を取る。
+    // 93 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
+    // ラックは、8 個が rack を、4 個が chain を、5 個が macro を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -921,7 +936,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            92,
+            93,
             45,
             41,
             (4, 6),
@@ -932,7 +947,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             3,
             3,
             (2, 7, 6),
-            (14, [8, 4, 4, 1, 1])
+            (14, [8, 4, 5, 1, 1])
         ),
         "{kinds:?}"
     );

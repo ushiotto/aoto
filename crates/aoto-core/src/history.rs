@@ -61,6 +61,9 @@
 //! つまみの動きを書いた線は、触り始めた位置からあとの、**そのつまみの**書き換えと合わせて、1 段にする: 1 度触ったことは、合言葉が
 //! あってもなくても、あいだにほかの手やだれかの線の書き換えがはさまっていても、Undo 1 回で、値も線も触る前に戻る。はさまっていた
 //! ものは、自分の段のまま、その前に残る (値の書き換えと、ほかのつまみや線の書き換えは、どちらを先にしても同じ結果になる)。
+//!
+//! マクロで回したつまみなら、マクロの位置 ([`Change::MacroValue`]) も一緒に集める ([`crate::Session::draw`])。ラックの表を変えた段
+//! ([`Change::Racks`]) があれば、値も位置も、そこまで: 表は、そのときの位置ごと覚えているので、位置だけを越えさせると、Undo が古い位置を戻す。
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -71,7 +74,7 @@ use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
 use crate::envelope::{check_envelopes, check_targets, Automated, Envelope, EnvelopeError};
-use crate::ids::{AssetId, ClipId, DeviceId, Host, Raw, TrackId, MAX_COUNTER};
+use crate::ids::{AssetId, ClipId, DeviceId, Host, MacroId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
 use crate::macros::{Macro, MacroTarget};
@@ -215,6 +218,15 @@ pub(crate) enum Change {
         track_id: Host<TrackId>,
         before: Vec<Rack>,
         after: Vec<Rack>,
+    },
+    /// マクロの位置の書き換え。先の値は、同じ段の [`Change::Param`]。
+    ///
+    /// 表 ([`Change::Racks`]) ごと持たない: つまみの動きを書いた線は、位置を、ほかの段を越えて集める ([`History::gathered`])。
+    MacroValue {
+        track_id: Host<TrackId>,
+        macro_id: MacroId,
+        before: f32,
+        after: f32,
     },
     /// 出力の先 (グループ。`None` ならマスター) の書き換え。
     Output {
@@ -987,6 +999,7 @@ impl Change {
             | Self::Sample { .. }
             | Self::Key { .. }
             | Self::Racks { .. }
+            | Self::MacroValue { .. }
             | Self::Output { .. }
             | Self::Send { .. }
             | Self::StripValue { .. }
@@ -1255,6 +1268,28 @@ impl Change {
                     )));
                 }
                 racks.clone_from(to);
+                Ok(())
+            }
+            (
+                Self::MacroValue {
+                    track_id,
+                    macro_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let racks = racks_by_id(project, *track_id)?.iter_mut();
+                let own = racks.flat_map(|own| &mut own.macros);
+                let own = own.into_iter().find(|own| own.id == *macro_id);
+                let own = own.filter(|own| own.value.same_bits(from));
+                let own = own.ok_or_else(|| {
+                    let host = track_id.named();
+                    broken(format!("macro id:{macro_id} of {host} is not at {from}"))
+                })?;
+                own.check_value(*to)?;
+                own.value = *to;
                 Ok(())
             }
             (
@@ -1654,9 +1689,9 @@ impl Change {
                 Some(bit(before != after, 0))
             }
             Self::StripMonitor { before, after, .. } => Some(bit(before != after, 0)),
-            Self::StripValue { before, after, .. } | Self::MasterVolume { before, after } => {
-                Some(bit(!before.same_bits(after), 0))
-            }
+            Self::StripValue { before, after, .. }
+            | Self::MacroValue { before, after, .. }
+            | Self::MasterVolume { before, after } => Some(bit(!before.same_bits(after), 0)),
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
             // 続けて動かすのは、チェーン 1 本の音量だけ。どのチェーンかは、[`Change::followed_by`] が比べる。
             Self::Racks { before, after, .. } => {
@@ -2036,6 +2071,25 @@ impl Change {
                 })
             }
             (
+                Self::MacroValue {
+                    track_id,
+                    macro_id,
+                    before,
+                    after,
+                },
+                Self::MacroValue {
+                    macro_id: same_macro,
+                    before: joint,
+                    after: newer,
+                    ..
+                },
+            ) if macro_id == same_macro && after.same_bits(joint) => Some(Self::MacroValue {
+                track_id: *track_id,
+                macro_id: *macro_id,
+                before: *before,
+                after: *newer,
+            }),
+            (
                 Self::MasterVolume { before, after },
                 Self::MasterVolume {
                     before: joint,
@@ -2113,6 +2167,7 @@ impl Change {
             | Self::Param { .. }
             | Self::Sample { .. }
             | Self::Key { .. }
+            | Self::MacroValue { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::StripMonitor { .. }
@@ -2195,6 +2250,7 @@ impl Change {
             | Self::Sample { .. }
             | Self::Key { .. }
             | Self::Racks { .. }
+            | Self::MacroValue { .. }
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::StripMonitor { .. }
@@ -2351,17 +2407,18 @@ impl Entry {
 
 /// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dial {
+pub(crate) enum Dial {
     Param(DeviceId, ParamId),
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
+    Macro(MacroId),
     Master,
 }
 
 impl Dial {
     /// `target` の、つまみの値。
-    const fn value_of(track: TrackId, target: Automated) -> Self {
+    pub(crate) const fn value_of(track: TrackId, target: Automated) -> Self {
         match target {
             Automated::DeviceParam { device, param } => Self::Param(device, param),
             Automated::TrackMix { param } => Self::Strip(track, param),
@@ -2401,6 +2458,7 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
                 before: Some(_),
                 after: Some(_),
             } => Dial::Envelope(*clip_id, *target),
+            Change::MacroValue { macro_id, .. } => Dial::Macro(*macro_id),
             Change::MasterVolume { .. } => Dial::Master,
             _ => return None,
         };
@@ -2445,7 +2503,7 @@ pub(crate) enum Grouping<'a> {
     /// 合言葉 ([`crate::history`] の「ジェスチャー」)。
     Gesture(Option<&'a str>),
     /// どのつまみも、その位置よりあとの書き換えと、合わせて 1 段にする。
-    Since(&'a [(TrackId, Automated, Position)]),
+    Since(&'a [(Dial, Position)]),
 }
 
 /// Undo / Redo の履歴。[`crate::Session`] が 1 つ持つ。
@@ -2631,12 +2689,9 @@ impl History {
 
     /// つまみ `turned` の、それぞれの位置よりあとの書き換えだけを、段から取り出して、まとめたもの。ほかの書き換えは、その段に残る。
     /// つまみと線の書き換えではない段があれば、そこまで: その前のものは、順を替えられない。
-    fn gathered(&mut self, turned: &[(TrackId, Automated, Position)]) -> Vec<Change> {
-        let turned: Vec<(Dial, u64)> = turned
-            .iter()
-            .map(|(track, target, since)| (Dial::value_of(*track, *target), since.0))
-            .collect();
-        let since = turned.iter().map(|own| own.1).min().unwrap_or(u64::MAX);
+    fn gathered(&mut self, turned: &[(Dial, Position)]) -> Vec<Change> {
+        let since = turned.iter().map(|own| own.1 .0).min();
+        let since = since.unwrap_or(u64::MAX);
         let own = self.undo.iter().rev();
         let own = own.take_while(|own| own.position.0 > since && own.is_of_dials());
         let from = self.undo.len() - own.count();
@@ -2647,7 +2702,7 @@ impl History {
             let is_own = |change: &Change| {
                 let dial = dial_of(change);
                 let mut turned = turned.iter();
-                turned.any(|(own, since)| Some(*own) == dial && at > *since)
+                turned.any(|(own, since)| Some(*own) == dial && at > since.0)
             };
             let (taken, rest) = entry.changes.into_iter().partition(is_own);
             found.extend::<Vec<Change>>(taken);
@@ -3062,6 +3117,7 @@ impl Ids {
             | Change::Param { .. }
             | Change::Sample { .. }
             | Change::Key { .. }
+            | Change::MacroValue { .. }
             | Change::StripValue { .. }
             | Change::StripSwitch { .. }
             | Change::StripMonitor { .. }

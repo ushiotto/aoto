@@ -105,6 +105,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             // MIDI の入力。届いたバイト列をそのまま渡し、抜けた知らせも届く。
             "coremidi",
             "cpal",
+            // 書き出しを、音声のスレッドより後に回す (QoS の列)。`unsafe` なしで呼べる。
+            "dispatch2",
             // 弾いた音を音声スレッドへ渡す、待たない列。
             "rtrb",
             "serde",

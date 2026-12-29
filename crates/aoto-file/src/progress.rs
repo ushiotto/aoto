@@ -97,6 +97,11 @@ impl Progress {
         self.total.store(total, Ordering::SeqCst);
     }
 
+    /// 合計のうち、`bytes` バイトが済んだ。
+    pub(crate) fn advance(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::SeqCst);
+    }
+
     /// `bytes` バイトの分け前。
     pub(crate) fn part(&self, bytes: u64) -> Part<'_> {
         Part {

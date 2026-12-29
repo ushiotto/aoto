@@ -8,6 +8,7 @@ import type { Command } from "./Command";
 import type { DeviceChoice } from "./DeviceChoice";
 import type { DeviceId } from "./DeviceId";
 import type { DocumentId } from "./DocumentId";
+import type { ExportOrder } from "./ExportOrder";
 import type { FileIdentity } from "./FileIdentity";
 import type { HandGrip } from "./HandGrip";
 import type { HandMove } from "./HandMove";
@@ -279,4 +280,4 @@ min_seconds?: number, max_seconds?: number,
 /**
  * サンプリングレート (Hz)。
  */
-sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, };
+sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, };

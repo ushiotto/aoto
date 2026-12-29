@@ -11,6 +11,7 @@
 //! そのスレッドだけで、保存も取り込みも進む。アプリを終えるときも、待たない ([`AppState::jobs_settle`] は数えない)。
 //! 見つけた音を読む仕事 ([`Read`]) も、同じ理由で、また別のスレッドで進める ([`keep_reading`])。答えないディスクを見つけるのは、
 //! 刻みのスレッド ([`AppState::tend_lanes`])。
+//! 音を書き出す仕事 ([`Exporting`]) も、また別のスレッドで進める ([`keep_exporting`]): 何分もかかるあいだ、保存も取り込みも待たせない。
 //! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める ([`keep_searching`]): 打つたびに頼まれるので、ほかの仕事を断らせない。
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -18,10 +19,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner, Search, Searcher,
-    SoundHome, Work, Worker, SAMPLE_BUDGET_BYTES,
+    Exporter, Exporting, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner,
+    Search, Searcher, SoundHome, Work, Worker, SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, View};
+use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use tauri::{Emitter, Manager};
 
 use super::{notify_window, report, AppState, Held};
@@ -98,6 +100,14 @@ impl Reader for Reads {
     }
 }
 
+struct Exports(Sender<Exporting>);
+
+impl Exporter for Exports {
+    fn start(&mut self, export: Exporting) -> Result<(), String> {
+        self.0.send(export).map_err(|error| error.to_string())
+    }
+}
+
 struct Searches(Sender<Search>);
 
 impl Searcher for Searches {
@@ -150,6 +160,16 @@ impl AppState {
         let held = self.app.into_inner();
         let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
         let app = app.with_reader(Reads(reads));
+        let app = Mutex::new(Held { app, numbers });
+        (Self { app, ..self }, received)
+    }
+
+    /// 音を、このあと [`keep_exporting`] が書き出すようにする。
+    pub fn with_exports(self) -> (Self, Receiver<Exporting>) {
+        let (exports, received) = std::sync::mpsc::channel();
+        let held = self.app.into_inner();
+        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
+        let app = app.with_exporter(Exports(exports));
         let app = Mutex::new(Held { app, numbers });
         (Self { app, ..self }, received)
     }
@@ -213,6 +233,13 @@ impl AppState {
         self.conclude(id, done)
     }
 
+    /// 音を 1 つ書き出して、結果を伝える。
+    pub fn export_through(&self, export: Exporting) -> Told {
+        let id = export.job();
+        let exported = export.run();
+        self.conclude(id, exported)
+    }
+
     /// 音の索引を 1 度探して、結果を伝える。
     pub fn search_through(&self, search: Search) -> Told {
         let id = search.job();
@@ -265,7 +292,9 @@ impl AppState {
         while started.elapsed() < limit {
             if self
                 .app_within(limit.saturating_sub(started.elapsed()))
-                .is_some_and(|app| app.job().is_none() && !app.is_recording())
+                .is_some_and(|app| {
+                    app.job().is_none() && !app.is_recording() && !app.is_exporting()
+                })
             {
                 return true;
             }
@@ -323,6 +352,28 @@ pub fn keep_reading(handle: tauri::AppHandle, reads: Receiver<Read>) {
             tell(&handle, handle.state::<AppState>().read_through(read));
         }
     });
+}
+
+/// 音を書き出すスレッドを起こす。アプリが終わるまで、来た注文を書き出し、結果を画面に知らせる
+/// (次の注文は、前のものが返ってから来る。[`aoto_app::Exporter`])。
+pub fn keep_exporting(handle: tauri::AppHandle, exports: Receiver<Exporting>) {
+    std::thread::spawn(move || {
+        for export in exports {
+            let handle = handle.clone();
+            behind_the_others(move || {
+                tell(&handle, handle.state::<AppState>().export_through(export));
+            });
+        }
+    });
+}
+
+/// 何分も計算し続ける `work` を、音声のスレッドと画面より後に回る別のスレッド (`QoS` の utility) で行う。終わりは待たない。
+///
+/// 動いているスレッドの `QoS` を、あとから下げる `unsafe` でない口はない (`NSThread` の `setQualityOfService` は、
+/// 始めたあとでは何もしない) ので、はじめからその優先度で動く、OS の列に渡す。
+pub fn behind_the_others(work: impl FnOnce() + Send + 'static) {
+    let utility = GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility);
+    DispatchQueue::global_queue(utility).exec_async(work);
 }
 
 /// 音の索引を探すスレッドを起こす。アプリが終わるまで、来た頼みを 1 つずつ探し、結果を画面に知らせる。

@@ -10,7 +10,7 @@ export const WHOLE_STEPS = {
   arrange_scene: "once",
   arrange_split: "once",
   arrange_trim: "once",
-  // ラックのマクロ。画面はまだ送らない (src/cliOnly.ts)。
+  // ラックのマクロ。画面はまだ送らない (src/cliOnly.ts)。回すのだけは、続けて動かす (src/logic/gesture.ts)。
   macro_add: "once",
   macro_map: "once",
   macro_remove: "once",

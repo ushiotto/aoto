@@ -18,12 +18,13 @@ use std::fs::{File, Metadata, Permissions, TryLockError};
 use std::io::{Error, ErrorKind, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::dir::{ours_alone, Found, Look};
 use crate::identity::Stamp;
 use crate::save::{check_destination, resolve, Notes, Place, Saving, WriteLock};
 use crate::temporary::Draft;
-use crate::{moves, FileError, Files};
+use crate::{moves, FileError, Files, Progress};
 
 /// 書き留めの名前の、書き出し先の名前のうしろに付く部分。
 const NOTE: &str = ".export.aoto-note";
@@ -67,6 +68,23 @@ pub enum ExportError {
         path.display()
     )]
     NotDurable { path: PathBuf, source: Error },
+    #[error("the render was cancelled. Nothing was changed")]
+    Cancelled,
+}
+
+/// 書き出しを頼まれたときに、その先にあったもの。
+///
+/// 書き始める ([`Export::begin`]) のは、頼まれてからしばらくあとのことがある (音を読む、前の書き出しの片付けを待つ)。そのあいだに
+/// 置かれたもの (保存したプロジェクトなど) を、頼んだ人が見ていた古いファイルのつもりで置き換えないためのもの。
+#[derive(Debug, Clone, Copy)]
+pub struct Before(Option<Stamp>);
+
+impl Before {
+    /// いま `path` にあるもの。見られないものは、ないとみなす: 書き始めるところで、理由と一緒に断られる。
+    #[must_use]
+    pub fn at(path: &Path) -> Self {
+        Self(std::fs::metadata(path).ok().as_ref().map(Stamp::of))
+    }
 }
 
 /// 書いている途中の書き出し。[`Write`] と [`Seek`] で書き、[`Export::finish`] で置く。手放すと、なかったことになる。
@@ -80,6 +98,15 @@ pub struct Export<F: Files> {
     /// 始めたときに置いてあったファイル。なければ `None`。
     seen: Option<Stamp>,
     placed: bool,
+    watched: Option<Watched>,
+}
+
+/// 進み具合を見せ、やめる合図を聞くもの ([`Export::watched_by`])。
+#[derive(Debug)]
+struct Watched {
+    progress: Arc<Progress>,
+    /// まだ書いていないバイト数。頭を直すときに書き直すぶんは、数えない。
+    left: u64,
 }
 
 /// 2 つのパスが同じファイルを指すか。シンボリックリンクとハードリンクもたどる。
@@ -210,6 +237,7 @@ impl<F: Files> Export<F> {
             draft,
             seen: there.as_ref().map(Stamp::of),
             placed: false,
+            watched: None,
         };
         WriteLock::note(
             &own.lock,
@@ -229,11 +257,41 @@ impl<F: Files> Export<F> {
         Ok(own)
     }
 
+    /// 置き換えてよいのは、`before` のときにあったものだけ。
+    ///
+    /// # Errors
+    ///
+    /// そのあとで、誰かが書き換えたか、作ったか、消したとき。書きかけは残らない。
+    pub fn over(self, before: Before) -> Result<Self, ExportError> {
+        let is_same = match (before.0, &self.seen) {
+            (None, None) => true,
+            (Some(before), Some(seen)) => seen.is_untouched_since(&before),
+            _ => false,
+        };
+        if is_same {
+            return Ok(self);
+        }
+        Err(ExportError::Changed {
+            path: self.place.path().to_owned(),
+        })
+    }
+
+    /// `progress` に、`total` バイトのうちどこまで書いたかを見せる。やめると言われたら、次に書くところで失敗し、置かない。
+    #[must_use]
+    pub fn watched_by(mut self, progress: Arc<Progress>, total: u64) -> Self {
+        progress.expect(total);
+        self.watched = Some(Watched {
+            progress,
+            left: total,
+        });
+        self
+    }
+
     /// 書き終えた。装置に届くまで書き出して、`path` に置く。
     ///
     /// # Errors
     ///
-    /// 書き出せないとき、置けないとき。始めたあとで、誰かが `path` を書き換えたか、作ったとき。
+    /// やめると言われていたとき ([`ExportError::Cancelled`])。書き出せないとき、置けないとき。始めたあとで、誰かが `path` を書き換えたか、作ったとき。
     pub fn finish(mut self) -> Result<(), ExportError> {
         let (dir, name) = (self.place.dir(), self.place.name());
         let io = || FileError::io_at(self.place.path());
@@ -241,6 +299,10 @@ impl<F: Files> Export<F> {
             path: self.place.path().to_owned(),
         };
         let sealed = self.draft.seal(&self.files).map_err(io())?;
+        // ここから先は、やめられない。
+        if (self.watched.as_ref()).is_some_and(|own| !own.progress.commit()) {
+            return Err(ExportError::Cancelled);
+        }
         let put = match (self.seen, dir.look(name).map_err(io())?) {
             (None, _) => {
                 let aside = |attempt| self.place.other_version(attempt);
@@ -267,7 +329,17 @@ impl<F: Files> Export<F> {
 
 impl<F: Files> Write for Export<F> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(own) = &self.watched {
+            if own.progress.is_cancelled() {
+                return Err(Error::other("cancelled"));
+            }
+        }
         self.draft.write(&self.files, bytes)?;
+        if let Some(own) = &mut self.watched {
+            let new = own.left.min(bytes.len() as u64);
+            own.left = own.left.saturating_sub(new);
+            own.progress.advance(new);
+        }
         Ok(bytes.len())
     }
 

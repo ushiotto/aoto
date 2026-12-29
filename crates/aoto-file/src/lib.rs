@@ -43,7 +43,7 @@ pub use assets::{
     Verdict,
 };
 pub use dir::Dir;
-pub use export::{Export, ExportError};
+pub use export::{Before, Export, ExportError};
 pub use files::{Disk, Files, Heard, Replace};
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;

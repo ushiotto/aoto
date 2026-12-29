@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, HostRef, Macro, Project, Session};
-use aoto_file::format::{decode, encode};
+use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -59,7 +59,9 @@ fn a_version_28_file_only_changes_its_number_and_has_no_macro() {
         assert_eq!(macros(session.project()), Vec::<&Macro>::new());
         let expected = old.replacen("\"version\":28", "\"version\":29", 1);
         let saved = encode(&session).expect("save");
-        assert_eq!(saved.trim_end(), expected.trim_end(), "{name}");
+        let version = format!("\"version\":{CURRENT_VERSION}");
+        let now = old.replacen("\"version\":28", &version, 1);
+        assert_eq!(saved.trim_end(), now.trim_end(), "{name}");
         let new = fixture(&format!("v29-{rest}"));
         assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
         seen += 1;
@@ -131,6 +133,108 @@ fn a_track_named_macros_does_not_make_an_older_file_newer() {
     let old = fixture("v28-racks.aoto").replace("\"Keys\"", "\"macros\"");
     let session = decode(&old).expect("28");
     assert_eq!(session.project().tracks[0].name, "macros");
+}
+
+/// 版 29 のファイルは、番号のほかは変わらない (版 30 は、マクロを回した段を持てる)。
+#[test]
+fn a_version_29_file_only_changes_its_number() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).expect("fixtures") {
+        let name = entry.expect("entry").file_name();
+        let name = name.to_str().expect("a name").to_owned();
+        let Some(rest) = name.strip_prefix("v29-") else {
+            continue;
+        };
+        let old = fixture(&name);
+        let renamed = |version: u64| {
+            let version = format!("\"version\":{version}");
+            old.replacen("\"version\":29", &version, 1)
+        };
+        let saved = encode(&decode(&old).expect("29")).expect("save");
+        assert_eq!(
+            saved.trim_end(),
+            renamed(CURRENT_VERSION).trim_end(),
+            "{name}"
+        );
+        let expected = renamed(30);
+        let new = fixture(&format!("v30-{rest}"));
+        assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
+        seen += 1;
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+/// マクロを回した段が、Undo だけにあっても Redo だけにあっても、版 29 とは名乗れない。壊れた段は、断る。
+#[test]
+fn a_turn_in_the_history_needs_version_30_and_fits_the_macro() {
+    let sample: Value = serde_json::from_str(&fixture("v30-turns.aoto")).expect("json");
+    let session = opens(&sample).expect("open");
+    let turns = |file: &Value, side: &str| {
+        let side = file["payload"]["history"][side].to_string();
+        side.matches("\"macro_value\"").count()
+    };
+    assert_eq!([turns(&sample, "undo"), turns(&sample, "redo")], [4, 2]);
+    let (mut undone, mut done) = (session.clone(), session);
+    while undone.dispatch(&Command::Undo).is_ok() {}
+    while done.dispatch(&Command::Redo).is_ok() {}
+    for (session, empty) in [(&undone, "undo"), (&done, "redo")] {
+        let mut file = json_of(session);
+        assert_eq!(turns(&file, empty), 0);
+        assert_eq!(file["payload"]["history"][empty], json!([]));
+        opens(&file).expect("30");
+        for version in [29, 28] {
+            file["version"] = json!(version);
+            let error = opens(&file).expect_err("ない形");
+            let macros = "a rack has macros";
+            assert!(
+                error.contains("a step turns a macro") || version < 29 && error.contains(macros),
+                "{version}: {error}"
+            );
+        }
+    }
+    let damages: [(&str, &str, Value); 5] = [
+        ("another macro", "macro_id", json!(9_999)),
+        ("another host", "track_id", json!("master")),
+        ("not where it was", "before", json!(0.875)),
+        ("not where it is", "after", json!(0.875)),
+        ("outside", "after", json!(1.5)),
+    ];
+    let file = json_of(&done);
+    for (name, field, value) in damages {
+        let mut broken = file.clone();
+        broken["payload"]["next_id"] = json!(10_000);
+        let steps = broken["payload"]["history"]["undo"].as_array_mut();
+        let changes = steps.expect("steps").iter_mut().rev();
+        let mut changes = changes.flat_map(|own| own["changes"].as_array_mut().expect("changes"));
+        let turn = changes.find(|own| own["type"] == "macro_value");
+        turn.expect("a turn")[field] = value;
+        assert!(opens(&broken).is_err(), "{name}");
+    }
+    // 前とも後とも合っている、途中だけの位置。範囲の中なら通り、外なら断る。
+    let host = file["payload"]["project"]["tracks"][0]["id"].clone();
+    let own = &file["payload"]["project"]["tracks"][0]["racks"][0]["macros"][1];
+    let next = file["payload"]["history"]["next_position"].as_u64();
+    let next = next.expect("a number");
+    let through = |value: f64| {
+        let mut passing = file.clone();
+        let step = |position: u64, before: &Value, after: &Value| {
+            json!({ "position": position, "changes": [{ "type": "macro_value", "track_id": host,
+                "macro_id": own["id"], "before": before, "after": after }] })
+        };
+        let (now, value) = (&own["value"], json!(value));
+        let steps = passing["payload"]["history"]["undo"].as_array_mut();
+        steps
+            .expect("steps")
+            .extend([step(next, now, &value), step(next + 1, &value, now)]);
+        passing["payload"]["history"]["next_position"] = json!(next + 2);
+        opens(&passing).map(drop)
+    };
+    assert_eq!(through(0.75), Ok(()));
+    for value in [1.5, -0.25] {
+        let error = through(value).expect_err("outside");
+        assert!(error.contains("must be between 0 and 1"), "{error}");
+    }
 }
 
 type Damage = fn(&mut Value);

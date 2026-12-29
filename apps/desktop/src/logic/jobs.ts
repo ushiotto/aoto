@@ -127,6 +127,7 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   sounds: "音の索引の読み込み",
   scan: "音のフォルダの確認",
   outline: "音の波形の読み込み",
+  export: "音の書き出し",
 };
 
 const MIB = 1024 * 1024;
