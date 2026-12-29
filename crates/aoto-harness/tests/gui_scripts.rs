@@ -427,6 +427,29 @@ fn song_lines() -> Vec<Command> {
     commands
 }
 
+/// [`song_lines`] に、マスターの線: 上がって始まり、消えて終わる音量と、開いていくフィルター。
+fn song_lines_master() -> Vec<Command> {
+    let on_master = |target: &str, points: &str| {
+        let mut line = song_line(1, target, points);
+        if let Command::EnvelopeSet { track, .. } = &mut line {
+            *track = Host::Master;
+        }
+        line
+    };
+    let mut commands = song_lines();
+    commands.extend([
+        Command::DeviceInsert {
+            track: Host::Master,
+            position: 1,
+            kind: DeviceKind::Filter,
+            chain: None,
+        },
+        on_master("track_mix/volume_db", "0:-60 8:0 48:0 64:-60"),
+        on_master("device_param/1/cutoff_hz", "0:200 32:9000"),
+    ]);
+    commands
+}
+
 /// 全体を見せると、短い配置が 1 つずつは見えない曲: 続いている 200 個、すき間のある 100 個、同じ長さの 1 個。
 fn song_long() -> Vec<Command> {
     let mut commands = vec![
@@ -1219,6 +1242,9 @@ fn scripts() -> Vec<Script> {
         script("song", Session::demo()).setup(song()).heard(12_000),
         script("song_lines", Session::demo())
             .setup(song_lines())
+            .heard(12_000),
+        script("song_lines_master", Session::demo())
+            .setup(song_lines_master())
             .heard(12_000),
         script("song_long", Session::demo()).setup(song_long()),
         script("mapped", Session::demo()).setup(mapped()),
