@@ -1548,7 +1548,8 @@ pub fn racking() -> impl Strategy<Value = Command> {
             let (first, last) = if turned { (first + more, first) } else { (first, first + more) };
             Command::RackGroup { track, first: first.into(), last: last.into() }
         }).boxed(),
-        1 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
+        // チェーンが 2 つ以上あると断られるので、多めに。
+        4 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
         1 => (host(), rack()).prop_map(|(track, rack)| Command::RackRemove { track, rack }).boxed(),
         4 => (host(), rack(), prop::option::of(name()))
             .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),
