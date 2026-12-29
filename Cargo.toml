@@ -58,6 +58,12 @@ mem_forget = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
+# デバッグ情報は、行の表だけ: パニックとバックトレースに、ファイルと行は出る。デバッガで変数の中身は見えない (見たいときだけ
+# cargo --config 'profile.dev.debug="full"')。target/ がディスクを埋めるのを遅らせる (#314)。依存クレートのものをなくしても、
+# それより小さくはならなかった。fast と shard も、これを継ぐ。
+[profile.dev]
+debug = "line-tables-only"
+
 # proptest 1.12.0 は、f32 の範囲から値を選ぶとき、ごくまれに自分の debug_assert で落ちる (#156)。値は正しいので、proptest だけ
 # 切る。aoto のコードの assertion はそのまま効く。上流が直ったら消す。
 [profile.dev.package.proptest]
