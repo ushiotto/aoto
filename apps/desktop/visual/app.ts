@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import type { Request } from "../src/types";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Script, Stage } from "./stage";
+import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
 const DIST = join(import.meta.dirname, "dist");
 /** サーバーは立てない。この架空の場所への要求に、visual/dist のファイルを返す。 */
@@ -179,6 +179,16 @@ export async function openChain(page: Page, chain: { track: string; device: stri
   }
   if (chain.press !== undefined) await panel.getByRole("button", { name: chain.press, exact: true }).click();
   expect(await takeReceived(page)).toEqual([]);
+}
+
+/** `presses` を、順に押す・選ぶ。 */
+export async function pressAll(page: Page, presses: readonly Press[]): Promise<void> {
+  /* oxlint-disable no-await-in-loop -- 前に押したものが出す部品を、次に押す */
+  for (const press of presses) {
+    if (typeof press === "string") await page.getByRole("button", { name: press, exact: true }).click();
+    else await page.getByRole("combobox", { name: press.list, exact: true }).selectOption({ label: press.option });
+  }
+  /* oxlint-enable no-await-in-loop */
 }
 
 /** はじめのノートを掴んで、離さずに動かす。 */

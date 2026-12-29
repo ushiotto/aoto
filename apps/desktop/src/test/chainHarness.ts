@@ -93,6 +93,30 @@ function apply(current: Project, command: Command): Project {
     : withDevices(current, idOf(command.track), change, placed);
 }
 
+let loads = 3000;
+/**
+ * プリセットを当てたあとの中身。ラックのチェーンが先なら、そのいちばんうしろに 1 つ増える。違えば、入れ替えたものだけ (チェーンなら、音源の
+ * ほかすべて) が、新しい ID になる。
+ */
+export function loadedInto(current: Project, load: Extract<Request, { op: "preset_load" }>): Project {
+  const { track: on, chain: into, replaces } = load;
+  const lane = typeof into === "object" ? idOf(into.chain) : null;
+  const swapped = (devices: Device[]): Device[] =>
+    devices.map((device) => {
+      if (replaces === undefined ? device.kind === "instrument" : device.id !== idOf(replaces)) return device;
+      loads += 1;
+      return { ...device, id: loads };
+    });
+  if (lane === null) return withDevices(current, idOf(on), swapped, (racks) => [...racks]);
+  loads += 1;
+  const added = saturatorDevice({ id: loads });
+  const chains = current.tracks.flatMap(({ racks = [] }) => racks.flatMap((rack) => rack.chains));
+  const until = chains.slice(0, chains.findIndex(({ id }) => id === lane) + 1).flatMap(({ devices }) => devices);
+  const change = (devices: Device[]) =>
+    devices.toSpliced(devices.findIndex(({ id }) => id === until.at(-1)) + 1, 0, added);
+  return withDevices(current, idOf(on), change, (racks, devices) => placedIn(racks, devices, added.id, into));
+}
+
 /** 依頼が運ぶ Command。 */
 function commandsIn(request: Request): readonly Command[] {
   if (request.op === "dispatch") return [request.command];

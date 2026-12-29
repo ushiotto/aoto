@@ -285,9 +285,11 @@ fn plans_with_racks_cross_the_threads_while_they_sound() {
     let master = session.project().tracks.len();
     // 置く、外に挿す、中を抜く、また置く: Undo と Redo で、その間を行き来する。
     RackSeed::of(0, 0, &[1, 2, 0])
+        .turned(&[3, 1])
         .place(&mut session)
         .expect("a rack");
     RackSeed::of(master, 0, &[1, 1])
+        .turned(&[2])
         .place(&mut session)
         .expect("a rack");
     let removed = Command::DeviceRemove {

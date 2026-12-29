@@ -10,9 +10,11 @@ test("a place is a panel in a document", () => {
     newsPlace("a.0", { host: 10, device: 4 }),
     newsPlace("a.0", { host: "master", device: null }),
     newsPlace("a.1", { host: 10, device: null }),
+    newsPlace("a.0", { host: 10, device: null, into: { rack: 70, chain: 4 } }),
+    newsPlace("a.0", { host: 10, device: null, into: { rack: 70, chain: 5 } }),
     newsPlace("a.0", "folder"),
   ];
-  expect(new Set(places).size).toBe(5);
+  expect(new Set(places).size).toBe(7);
 });
 
 test("a result that was waited for keeps what is worth knowing of the ones before it, a new one starts over", () => {

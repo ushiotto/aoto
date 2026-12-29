@@ -1,13 +1,21 @@
 // プリセットを当てる先を追う: 当てるたびに新しい ID になるデバイスの行き先と、チェーンがほかで変わっていないか。
-import type { Device, DeviceId, DocumentId, View } from "../types";
+import type { Device, DeviceId, DocumentId, RackChainId, RackId, View } from "../types";
 import { findHost, type ChainHost } from "./host";
 import type { HostId } from "./slots";
 
-/** プリセットを当てる先・保存するもの: チェーン 1 本か、その中のデバイス 1 つ。 */
+/** ラックのチェーン 1 本。 */
+export interface Lane {
+  rack: RackId;
+  chain: RackChainId;
+}
+
+/** プリセットを当てる先・保存するもの: チェーン 1 本か、その中のデバイス 1 つか、デバイスを足すラックのチェーン。 */
 export interface PresetAim {
   host: HostId;
   /** 欄を開いたときのデバイス。当てるたびに新しい ID のデバイスに替わるので、いまのものは {@link deviceNow} で探す。 */
   device: DeviceId | null;
+  /** 当てると、ここのいちばんうしろに足す。何も入れ替えないので、`device` は null。 */
+  into?: Lane;
 }
 
 /** 当てて入れ替わったデバイスの、前の ID から次の ID へ。 */
@@ -64,8 +72,12 @@ export const passageOf = ({ host }: PresetAim, { now, view }: { now: View; view:
 
 const written = (devices: readonly Device[]): string => JSON.stringify(devices);
 
-/** 当てる・保存するものを `aim` としたとき、同じと言うために見るもの: 並び (ID) と、入れ替える・保存するデバイスの中身。 */
-const watched = (devices: readonly Device[], { device }: PresetAim, heirs: Heirs): string => {
+/**
+ * 当てる・保存するものを `aim` としたとき、同じと言うために見るもの: 並び (ID) と、入れ替える・保存するデバイスの中身。足すだけなら、何も
+ * 見ない: 足す先のチェーンがまだあることは、依頼を作るとき (src/logic/presets.ts) に確かめる。
+ */
+const watched = (devices: readonly Device[], { device, into }: PresetAim, heirs: Heirs): string => {
+  if (into !== undefined) return "";
   if (device === null) return written(devices);
   const id = deviceNow({ devices }, device, heirs);
   return written(devices.filter((own) => own.id === id)) + devices.map((own) => own.id).join(",");

@@ -20,9 +20,14 @@ export interface RackFold {
 
 /**
  * ラックの、どのチェーンを開いているか。見せ方だけの状態で、欄を閉じるか、ラックかそのチェーンが消えれば忘れる。選んでいなければ、
- * 決まり ({@link openByRule}) のとおり。`opened` は、つまみの開いているデバイス。`guest` が入ってきたら、選んであっても、そのチェーンを開く。
+ * `first` か、決まり ({@link openByRule}) のとおり。`opened` は、つまみの開いているデバイス。`guest` が入ってきたら、選んであっても、そのチェーンを開く。
  */
-export function useRackFold(rack: Rack, opened: DeviceId | undefined, guest: Guest | null): RackFold {
+export function useRackFold(
+  rack: Rack,
+  opened: DeviceId | undefined,
+  guest: Guest | null,
+  first: RackChainId | null,
+): RackFold {
   const [choice, choose] = useBound<Choice>((held) =>
     held.open === null || rack.chains.some(({ id }) => id === held.open) ? held : null,
   );
@@ -31,6 +36,11 @@ export function useRackFold(rack: Rack, opened: DeviceId | undefined, guest: Gue
     setGreeted(guest);
     const lane = rack.chains.find(({ devices }) => guest !== null && devices.includes(guest.device));
     if (lane !== undefined) choose({ open: lane.id });
+  }
+  const [begun, begin] = useState(false);
+  if (!begun) {
+    begin(true);
+    if (rack.chains.some(({ id }) => id === first)) choose({ open: first });
   }
   const open = choice === null ? openByRule(rack, opened) : choice.open;
   return {

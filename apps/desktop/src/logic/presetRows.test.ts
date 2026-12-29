@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { track } from "../test/fixtures";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
 import { present } from "../test/present";
 import type { PresetEntry } from "../types";
 import { contentsOf, omittedText, placeOf, presetRows, titleOf, type Place } from "./presetRows";
@@ -96,8 +97,17 @@ test("the words of a row and of the place", () => {
   expect(titleOf(host, { host: 10, device: null }, none)).toBe("Bass のチェーン全体");
   expect(titleOf(host, { host: 10, device: 5 }, device)).toBe("Bass 4 Filter");
   expect(titleOf(host, { host: 10, device: 5 }, none)).toBe("Bass のデバイス");
-  expect(placeOf(host, null)).toEqual({ host: "track", part: null });
-  expect(placeOf(host, device.id)).toEqual({ host: "track", part: "audio" });
+  expect(placeOf(host, { device: null })).toEqual({ host: "track", part: null });
+  expect(placeOf(host, { device: device.id })).toEqual({ host: "track", part: "audio" });
   expect(omittedText({ folder: "/x", omitted: 3 })).toContain("3 件");
   expect(omittedText({ folder: "/x" })).toBeNull();
+});
+
+test("into a chain of a rack goes what could take the place of an effect, and the title names the chain", () => {
+  const host = track({ racks: [rackOf(70, chainOfRack(71, []), chainOfRack(72, [present(track().devices[1]).id]))] });
+  const aim = { host: 10, device: null, into: { rack: 70, chain: 72 } };
+  const [none] = track({ devices: [] }).devices;
+  expect(placeOf(host, aim)).toEqual({ host: "track", part: "audio" });
+  expect(titleOf(host, aim, none)).toBe("Bass ラック 1 チェーン 2 (名前なし) に足す");
+  expect(titleOf(host, { ...aim, into: { rack: 70, chain: 99 } }, none)).toBe("Bass に足す");
 });

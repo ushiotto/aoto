@@ -769,6 +769,45 @@ fn the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load() {
     assert!(fit > 20 && refused > 20, "{fit} {refused}");
 }
 
+/// 画面は、ラックのチェーンに足す欄で、エフェクトと入れ替えられないものを、当てられないものとして出す。断られるものと、過不足なく同じ。
+#[test]
+fn what_goes_into_a_chain_of_a_rack_is_what_could_take_the_place_of_an_effect() {
+    let work = Workspace::new("fits-into");
+    let mut app = with_racks(&work);
+    insert(&mut app, 1, 1, DeviceKind::Chord);
+    run(&mut app, &save("notes", 1, Some(1)));
+    run(&mut app, &save("instrument", 1, Some(2)));
+    run(&mut app, &save("effect", 1, Some(3)));
+    run(&mut app, &save("playing chain", 2, None));
+    edit(&mut app, Command::ReturnAdd { name: "x".into() });
+    let bus = project(&app).tracks.len();
+    run(&mut app, &save("plain chain", bus, None));
+    let listed = run(&mut app, &Request::PresetList).presets;
+    let entries = listed.and_then(|it| it.presets).expect("a list");
+    let (mut fit, mut refused) = (0, 0);
+    for entry in &entries {
+        for (host, at) in [
+            (PresetHost::Track, HostRef::from(1)),
+            (PresetHost::Master, HostRef::Master),
+        ] {
+            let told = listed_misfit(entry, host, Some(ChainPart::Audio));
+            let before = app.document().clone();
+            let goes = app
+                .execute(&load_into(&entry.name, at, None, "1.1"))
+                .is_ok();
+            assert_eq!(goes, told.is_none(), "{} {host:?}", entry.name);
+            if goes {
+                fit += 1;
+                edit(&mut app, Command::Undo);
+            } else {
+                assert_eq!(app.document(), &before);
+                refused += 1;
+            }
+        }
+    }
+    assert!(fit > 5 && refused > 5, "{fit} {refused}");
+}
+
 #[test]
 fn a_preset_that_cannot_be_read_says_no_place_and_one_without_its_sound_still_does() {
     let work = Workspace::new("fits-state");

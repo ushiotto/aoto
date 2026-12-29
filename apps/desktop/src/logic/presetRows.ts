@@ -2,11 +2,12 @@
 //
 // 当たるかどうかは、アプリの答え (`misfits`・`state`) をそのまま使う。画面は、チェーンの決まりを持たない。
 import { CHAIN_PARTS } from "../parameters";
-import type { Device, DeviceId, PresetEntry, PresetReport } from "../types";
+import type { Device, PresetEntry, PresetReport } from "../types";
 import { KIND_NAMES, nameOf } from "./devices";
 import type { ChainHost } from "./host";
 import { isFactory, labelOf, shownName } from "./presetName";
 import type { PresetAim } from "./presetTrail";
+import { laneRow } from "./racks";
 
 /** 当てる先の種類: チェーンの持ち主の種類と、入れ替えるデバイスの部分 (チェーンごとなら null)。 */
 export interface Place {
@@ -16,13 +17,16 @@ export interface Place {
   refused?: string | null;
 }
 
-export function placeOf(host: ChainHost, device: DeviceId | null): Place {
+export function placeOf(host: ChainHost, { device, into }: Omit<PresetAim, "host">): Place {
+  // ラックのチェーンに入るのは、エフェクトと入れ替えられるものだけ (突き合わせ: crates/aoto-app/tests/presets.rs)。
+  if (into !== undefined) return { host: host.role, part: "audio" };
   const own = host.devices.find(({ id }) => id === device);
   return { host: host.role, part: own === undefined ? null : CHAIN_PARTS[own.kind] };
 }
 
 /** 当てる先の名前。入れ替わっている途中のデバイスは、まだ名前がない。 */
-export function titleOf(host: ChainHost, { device: asked }: PresetAim, device: Device | undefined): string {
+export function titleOf(host: ChainHost, { device: asked, into }: PresetAim, device: Device | undefined): string {
+  if (into !== undefined) return `${laneRow(host, into.chain)?.label ?? host.name} に足す`;
   if (asked === null) return `${host.name} のチェーン全体`;
   return device === undefined ? `${host.name} のデバイス` : nameOf(host, device);
 }

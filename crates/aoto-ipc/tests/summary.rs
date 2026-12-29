@@ -37,7 +37,7 @@ fn shown(project: &Project, open: Option<ClipId>) -> Value {
 #[test]
 fn everything_but_the_clips_is_the_project_itself() {
     let mut session = sample();
-    let rack = aoto_core::strategies::RackSeed::of(0, 0, &[1, 1]);
+    let rack = aoto_core::strategies::RackSeed::of(0, 0, &[1, 1]).turned(&[2]);
     rack.place(&mut session).expect("a rack");
     let project = session.project();
     let strip = |mut json: Value| {
@@ -51,7 +51,9 @@ fn everything_but_the_clips_is_the_project_itself() {
     };
     let shown = strip(shown(project, None));
     assert_eq!(shown, strip(whole(project)));
-    assert_eq!(shown["tracks"][0]["racks"][0]["chains"][1]["gain_db"], 0.0);
+    let rack = &shown["tracks"][0]["racks"][0];
+    assert_eq!(rack["chains"][1]["gain_db"], 0.0);
+    assert_eq!(rack["macros"][0]["targets"][1]["from"], 48_000.0);
     assert_eq!(shown["tracks"][1].get("racks"), None);
 }
 
