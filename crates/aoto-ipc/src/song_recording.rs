@@ -1,6 +1,6 @@
 //! 演奏を曲に録っていることと、その結果。
 
-use aoto_core::{Beats, ClipId, Revision, TakeEnd, TrackId};
+use aoto_core::{Automated, Beats, ClipId, Host, Revision, TakeEnd, TrackId};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -17,6 +17,39 @@ pub struct SongRecording {
     pub began: Option<f64>,
     /// いま終えたら曲に並ぶ、クリップの数 (鳴り続けているものは、まだ入らない)。
     pub clips: usize,
+    /// 手が触った値の数 (曲の線にできるもの)。
+    pub knobs: usize,
+}
+
+/// 演奏のあいだに手が動かしたのに、曲の線にならなかった (か、途中までになった) 値。つまみの値は、どれも、手が置いたところ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct KnobLeftOut {
+    pub track: Host<TrackId>,
+    pub target: Automated,
+    pub reason: KnobLeftOutReason,
+    /// どの値が、なぜ、どうすればよいか (英語)。
+    pub message: String,
+}
+
+/// [`KnobLeftOut`] の理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum KnobLeftOutReason {
+    /// そこで鳴るクリップが、同じ値の線を自分で持っている。曲の線より、そちらが勝つ。クリップに書くには、書くことにする (`envelope-arm`)。
+    /// ほかのところで動かしたぶんは、書いてある。
+    ClipLine,
+    /// 時間で動かせない値。
+    NotAutomatable,
+    /// トラック 1 本の曲の線が、もう上限の数だけある。
+    TooManyLines,
+    /// 点が上限に届いた。そこまでは書いた。
+    TooManyPoints,
+    /// 文書の全体のノートと点が、上限に届く。この線は、どこも書いていない。
+    DocumentFull,
+    /// 並べるときには、トラックか、つまみがなくなっていた。
+    Gone,
 }
 
 /// 演奏を曲に録った結果。
@@ -38,6 +71,12 @@ pub struct SongRecorded {
     pub from_copies: usize,
     /// 置けなかった数: 1/16 拍より短い、トラックか音がもうない。
     pub left_out: usize,
+    /// 曲の線になった、手の動かした値の数。
+    pub knobs: usize,
+    /// ならなかったもの。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<KnobLeftOut>>", optional))]
+    pub knobs_left_out: Vec<KnobLeftOut>,
     /// 曲が変わったか。変わっていれば、Undo 1 回で戻る。
     pub changed: bool,
     /// 終わったときの revision。[`View::revision`](crate::View::revision) がこれより進んでいたら、いま Undo で戻るのは、別の編集。

@@ -34,7 +34,7 @@ const after = (...changes: PerformanceChange[]) => {
   const now = (own: number) => held?.tracks.get(own)?.spans.at(-1)?.end;
   return { missed, bass: now(10), lead: now(11), held };
 };
-const during = (own: { turn: number; began?: number }) => view({ song_recording: { clips: 0, ...own } });
+const during = (own: { turn: number; began?: number }) => view({ song_recording: { clips: 0, knobs: 0, ...own } });
 const WHOLE = change(1, { whole: true });
 
 test("changes in order replace only the tracks they name", () => {

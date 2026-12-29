@@ -72,7 +72,7 @@ use serde::Serialize;
 pub use song::{frame_of, song_end, song_frames, Play};
 use stems::Taps;
 use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
-use strip::{Master, Mix, Paces, Strip};
+use strip::{Master, Mix, Paces, Quiet, Strip};
 use timeline::Timeline;
 use transport::{Applied, Jump, Resume, Transport, Turn};
 use voices::{Bus, Census, Pool, Tuning};
@@ -692,6 +692,15 @@ impl Engine {
         }
     }
 
+    /// 鳴っているものがなければ `why`。
+    fn quiet(&self, why: Quiet) -> Quiet {
+        if self.is_silent() {
+            why
+        } else {
+            Quiet::Sounding
+        }
+    }
+
     /// [`is_silent`](Self::is_silent) で、メトロノームも鳴り終わっているか。止めたあとなら、この先はちょうど 0 しか出ない。
     fn is_finished(&self) -> bool {
         self.is_silent() && !self.metronome.is_sounding()
@@ -995,7 +1004,11 @@ impl Engine {
             self.window = Window::CLEAR;
         }
         // 置き場を受け取る前に見る: 受け取ったあとでは、抜いたデバイスの余韻が見えない。
-        let silent = changed && self.is_silent();
+        let quiet = if changed {
+            self.quiet(Quiet::Replaced)
+        } else {
+            Quiet::Sounding
+        };
         if plan.sample_rate() != self.rate || (changed && !self.house(plan)) {
             // 鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
             // 合う計画が来たら (同じ印でも) 合わせ直す。
@@ -1064,7 +1077,9 @@ impl Engine {
                 Turn::Retriggered => Whose::Retriggered,
                 Turn::Kept => Whose::All,
             };
-            self.enter(plan, whose, Beats::ZERO, silent);
+            let moved = quiet != Quiet::Sounding && (sought || turn == Turn::Retriggered);
+            let quiet = if moved { Quiet::Moved } else { quiet };
+            self.enter(plan, whose, Beats::ZERO, quiet);
         }
 
         let whole = out.len() / 2;
@@ -1113,13 +1128,13 @@ impl Engine {
                         continue;
                     }
                 }
-                let silent = self.is_silent();
-                self.enter(plan, Whose::Retriggered, lead, silent);
+                let quiet = self.quiet(Quiet::Moved);
+                self.enter(plan, Whose::Retriggered, lead, quiet);
             }
             if self.launch_due(plan, wrapped.map(|(start, _)| start)) {
                 self.work.jumps += 1;
-                let silent = self.is_silent();
-                self.enter(plan, Whose::Changed, lead, silent);
+                let quiet = self.quiet(Quiet::Moved);
+                self.enter(plan, Whose::Changed, lead, quiet);
             }
             self.clock_in(plan, false);
             if self.recorder.is_active() {
@@ -1165,7 +1180,7 @@ impl Engine {
         self.work.events += 1;
         let now = self.clock_in(plan, true);
         // 鳴っているものがないときに片づけたマスターの音量は、鳴り始めるときの値から。
-        self.master.settle(plan.master_db(), self.rate, false);
+        self.master.settle(plan, self.rate, Quiet::Sounding);
         if let LiveDeed::Pad {
             track,
             pad,
@@ -1447,8 +1462,8 @@ impl Engine {
     /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
     ///
     /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
-    /// やり直しにも飛ばしにもならない。`silent` は、合わせる前に、鳴っているものがなかったか ([`Self::is_silent`])。
-    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Beats, silent: bool) {
+    /// やり直しにも飛ばしにもならない。`quiet` は、合わせる前に、鳴っているものがなかったか ([`Self::quiet`])。
+    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Beats, quiet: Quiet) {
         if whose == Whose::Retriggered {
             for pool in &mut self.slots.pools {
                 pool.release_all(&self.tuning);
@@ -1469,7 +1484,7 @@ impl Engine {
             (&mut self.chains, &mut self.flows),
             &mut self.work.index_reads,
         );
-        self.master.settle(plan.master_db(), self.rate, silent);
+        self.master.settle(plan, self.rate, quiet);
     }
 
     /// トランスポートに何も起きない範囲 `out` を書く (位置は、その長さだけ進む)。`lead` は、範囲の最初のフレームでループを

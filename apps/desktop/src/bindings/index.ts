@@ -106,6 +106,8 @@ export type { JobId } from "./JobId";
 export type { JobKind } from "./JobKind";
 export type { JobState } from "./JobState";
 export type { KeptReason } from "./KeptReason";
+export type { KnobLeftOut } from "./KnobLeftOut";
+export type { KnobLeftOutReason } from "./KnobLeftOutReason";
 export type { LaunchAction } from "./LaunchAction";
 export type { LaunchMode } from "./LaunchMode";
 export type { LaunchQuantize } from "./LaunchQuantize";

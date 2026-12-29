@@ -144,19 +144,27 @@ enum TakeAction {
     },
     /// (--live のみ) 演奏を曲に録り始める: 起動・停止・フォローアクションで替わっていくものを、鳴ったとおりに曲 (SONG) の配置にする。
     /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` や clip-launch)。動いていれば、いまから。
-    /// 起動してあるものは途中から入り、曲を鳴らし続けたトラックには触らない。入力の録音 (record-start) とは、同時にできない。
+    /// 起動してあるものは途中から入り、曲を鳴らし続けたトラックの配置には触らない。
+    ///
+    /// 手で動かした値 (画面・割り当てた MIDI のつまみ・マクロ・`--live device-set-param` など) も、鳴ったとおりに、曲の時間の線 (envelope-set の SONG) になる。
+    /// 書くことにしてあって (envelope-arm true)、起動したクリップが鳴っていれば、曲ではなく、そのクリップの線に書く。両方には書かない。
+    ///
+    /// 入力の録音 (record-start) とは、同時にできない。
     /// いまの様子は show の `"song_recording"`
     SongRecordStart,
     /// (--live のみ) 演奏を録るのを、いま終えて、曲に並べる (Undo 1 回で戻る)。結果は `"song_recorded"`: 置いた数 (placed)、置けなかった数
-    /// (`left_out`)、範囲 (from と to の拍)、終わった理由 (end)。演奏した範囲にあった配置は切られ、止めていたところは空く。ループしていたら、最後の周が残る。
-    /// トラックは起動したもののままなので、曲を聞くには arrange-return。
+    /// (`left_out`)、曲の線になった値の数 (knobs)、範囲 (from と to の拍)、終わった理由 (end)。線にならなかった値は `knobs_left_out` に、1 つずつ、
+    /// 名前と、わけと、どうすればよいか (message)。鳴ったクリップが同じ値の線を自分で持っていたら、そちらが勝つので書かない: クリップに書くには、
+    /// envelope-arm true にして、もう 1 度演奏する。もうある線は、つまみの値で鳴っていたあいだだけ替わる: 起動したクリップを鳴らしているトラックなら、次の起動をまたいで、曲に戻るまで。
+    /// 録り始めてから曲が動き出すまでに触った値は、もう線があれば、はじめの拍から書く。演奏した範囲にあった配置は切られ、止めていたところは空く。ループしていたら、最後の周が残る。
+    /// トラックは起動したもののまま、つまみは手が置いたままなので、曲を聞くには arrange-return。
     /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこまでが並ぶ。並べられなければ (曲の上限)、理由を言って失敗し、曲は変わらない。並ぶまでは、保存していない変更があるのと同じ
     /// (new と open は一緒に捨て、quit は --discard なしでは断る)
     SongRecordStop {
         /// 終える演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
         turn: Option<u32>,
     },
-    /// (--live のみ) 録っている演奏を捨てる。曲は変わらない
+    /// (--live のみ) 録っている演奏を捨てる。曲は変わらない。動かしたつまみは、手が置いたところに残る (ふつうの編集なので、undo で 1 つずつ戻せる)
     SongRecordCancel {
         /// 捨てる演奏の番号 (show の "`song_recording`" の "turn")。もう終わって、別の演奏を録っていたら断る。書かなければ、いま録っているもの
         turn: Option<u32>,
@@ -2941,7 +2949,7 @@ mod tests {
         let mut answer = opened(&temp("not-laid"));
         let mut result = serde_json::json!({
             "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
-            "placed": 0, "from_copies": 0, "left_out": 0, "changed": false, "revision": 0,
+            "placed": 0, "from_copies": 0, "left_out": 0, "knobs": 0, "changed": false, "revision": 0,
         });
         let mut with = |result: &serde_json::Value| {
             answer.files.song_recorded =
