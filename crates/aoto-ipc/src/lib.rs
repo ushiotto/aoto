@@ -103,8 +103,9 @@ pub use sounds::{
     SoundSkip,
 };
 pub use summary::{
-    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineDetail, LineSummary, OnScreen,
-    PlacedClipSummary, ProjectSummary, SongSummary, TrackSummary, SWUNG_POINTS,
+    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineDetail, LineSummary,
+    MasterSummary, OnScreen, PlacedClipSummary, ProjectSummary, SongSummary, TrackSummary,
+    SWUNG_POINTS,
 };
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
@@ -325,10 +326,10 @@ pub enum Request {
     /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },
-    /// 曲の時間の線 ([`aoto_core::Track::lines`]) 1 つの、点の全部を返す ([`View::line_detail`])。何も変えない。画面に渡る表示には、
+    /// 曲の時間の線 ([`aoto_core::Track::lines`]、[`aoto_core::Master::lines`]) 1 つの、点の全部を返す ([`View::line_detail`])。何も変えない。画面に渡る表示には、
     /// 先と点の数だけが並ぶので、画面は、開いた線の点を、これで読む。
     LineDetail {
-        track: TrackRef,
+        track: HostRef,
         target: EnvelopeTargetRef,
     },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
@@ -1629,7 +1630,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 80;
+pub const PROTOCOL_VERSION: u32 = 81;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

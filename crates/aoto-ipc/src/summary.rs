@@ -10,9 +10,10 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use aoto_core::{
-    Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
-    Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Pad, Placement,
-    Project, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
+    line_to, Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings,
+    Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master, Pad,
+    Placement, Project, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend,
+    TransportSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,7 +64,7 @@ pub struct ProjectSummary {
     pub tempo: f64,
     pub transport: TransportSettings,
     pub launch: LaunchSettings,
-    pub master: Master,
+    pub master: MasterSummary,
     pub tracks: Vec<TrackSummary>,
     pub scenes: Vec<Scene>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -83,12 +84,27 @@ pub struct ProjectSummary {
     pub open_line: Option<LineDetail>,
 }
 
-/// 曲の時間の線 ([`Track::lines`]) 1 つの全部と、それがあるトラック。
+/// 曲の時間の線 ([`Track::lines`]、[`Master::lines`]) 1 つの全部と、その持ち主。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct LineDetail {
-    pub track: TrackId,
+    pub track: Host<TrackId>,
     pub line: Envelope,
+}
+
+/// [`Master`] の、線を要約にしたもの。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MasterSummary {
+    pub volume_db: f32,
+    pub devices: Vec<Device>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
+    pub racks: Vec<Rack>,
+    /// [`TrackSummary::lines`] と同じ。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineSummary>>", optional))]
+    pub lines: Vec<LineSummary>,
 }
 
 /// [`Track`] の、クリップを要約にしたもの。
@@ -171,6 +187,10 @@ pub struct PlacedClipSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Automated>>", optional))]
     pub lines: Vec<Automated>,
+    /// `lines` のうち、鳴る範囲に点がなく、何も動かさないもの ([`Envelope::sounds_in`])。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Automated>>", optional))]
+    pub silent: Vec<Automated>,
 }
 
 /// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
@@ -256,7 +276,7 @@ impl ProjectSummary {
             tempo: *tempo,
             transport: *transport,
             launch: *launch,
-            master: master.clone(),
+            master: MasterSummary::of(master, changes),
             tracks: tracks
                 .iter()
                 .map(|track| TrackSummary::of(track, changes, sends(track.id)))
@@ -270,14 +290,40 @@ impl ProjectSummary {
     }
 }
 
-/// 曲の時間の線の場所: トラックと、先。
-pub(crate) type LineAt = (TrackId, Automated);
+/// 曲の時間の線の場所: 持ち主と、先。
+pub(crate) type LineAt = (Host<TrackId>, Automated);
 
 /// `track` の、`target` の線。もう無ければ `None`。
 fn line_of(project: &Project, (track, target): LineAt) -> Option<LineDetail> {
-    let own = project.tracks.iter().find(|own| own.id == track)?;
-    let line = own.line(target)?.clone();
+    let line = line_to(project.lines_of(track)?, target)?.clone();
     Some(LineDetail { track, line })
+}
+
+/// `host` の線 `lines` の要約。
+fn lines_of(host: Host<TrackId>, lines: &[Envelope], changes: &Changes) -> Vec<LineSummary> {
+    let of = |own: &Envelope| LineSummary {
+        at: changes.of_line((host, own.target)),
+        target: own.target,
+        points: own.points.len(),
+    };
+    lines.iter().map(of).collect()
+}
+
+impl MasterSummary {
+    fn of(master: &Master, changes: &Changes) -> Self {
+        let Master {
+            volume_db,
+            devices,
+            racks,
+            lines,
+        } = master;
+        Self {
+            volume_db: *volume_db,
+            devices: devices.clone(),
+            racks: racks.clone(),
+            lines: lines_of(Host::Master, lines, changes),
+        }
+    }
 }
 
 /// クリップ `id`。もう無ければ `None`。
@@ -330,14 +376,7 @@ impl TrackSummary {
                         .collect()
                 }),
             }),
-            lines: lines
-                .iter()
-                .map(|own| LineSummary {
-                    at: changes.of_line((*id, own.target)),
-                    target: own.target,
-                    points: own.points.len(),
-                })
-                .collect(),
+            lines: lines_of(Host::Track(*id), lines, changes),
         }
     }
 }
@@ -378,6 +417,11 @@ impl PlacedClipSummary {
             length_beats: *length_beats,
             content: ContentSummary::of(content),
             lines: envelopes.iter().map(|line| line.target).collect(),
+            silent: envelopes
+                .iter()
+                .filter(|line| !line.sounds_in(*length_beats))
+                .map(|line| line.target)
+                .collect(),
         }
     }
 }

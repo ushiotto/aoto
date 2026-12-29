@@ -134,6 +134,7 @@ export type { MapTarget } from "./MapTarget";
 export type { Mapping } from "./Mapping";
 export type { MappingId } from "./MappingId";
 export type { Master } from "./Master";
+export type { MasterSummary } from "./MasterSummary";
 export type { Meter } from "./Meter";
 export type { Meters } from "./Meters";
 export type { Metronome } from "./Metronome";

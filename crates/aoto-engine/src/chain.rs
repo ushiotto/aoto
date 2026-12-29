@@ -2151,7 +2151,7 @@ impl Chain {
         wet: &mut [Frame],
     ) {
         if fed > 0 {
-            // マスターの値は、時計を読んで動かない。
+            // どの道も、出どころが鳴り始めたフレームから数える ([`Route::extent`]) ので、着く前から起きている。
             self.wake(0);
         }
         if !self.live {

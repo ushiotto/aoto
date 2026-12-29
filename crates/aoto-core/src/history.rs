@@ -83,7 +83,8 @@ use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
 use crate::envelope::{
-    check_envelopes, check_song_lines, check_targets, put_line, Automated, Envelope, EnvelopeError,
+    check_envelopes, check_song_lines, check_targets, line_to, put_line, Automated, Envelope,
+    EnvelopeError,
 };
 use crate::ids::{
     AssetId, ClipId, DeviceId, Host, LineHome, MacroId, PadId, Raw, TrackId, MAX_COUNTER,
@@ -92,7 +93,7 @@ use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
 use crate::macros::{Macro, MacroTarget};
 use crate::mapping::{check_mapping_count, Mapping};
-use crate::mixer::{MixParam, Monitor, Switch};
+use crate::mixer::{Master, MixParam, Monitor, Switch};
 use crate::pads::{check_pads, replaced, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::points::PointsEdit;
@@ -356,9 +357,9 @@ pub(crate) enum Change {
         before: Option<Envelope>,
         after: Option<Envelope>,
     },
-    /// 曲の時間の線 ([`Track::lines`]) 1 つの書き換え。長くなるので、違う点だけを持つ。線を作る・消すのも、これ。
+    /// 曲の時間の線 ([`Track::lines`]、[`crate::Master::lines`]) 1 つの書き換え。長くなるので、違う点だけを持つ。線を作る・消すのも、これ。
     SongLine {
-        track_id: TrackId,
+        track_id: Host<TrackId>,
         target: Automated,
         edit: PointsEdit,
     },
@@ -576,9 +577,15 @@ fn check_track_targets(track: &Track) -> Result<(), CommandError> {
     check_lfos(track).map_err(|(lfo, problem)| broken(format!("LFO {lfo}: {problem}")))
 }
 
-/// トラック `track_id` の、`target` を動かす曲の線を `before` から `after` にする変更。
+/// 変更を当てたあとのマスターの曲の線の先が、どれもマスターにあるか。
+fn check_master_targets(master: &Master) -> Result<(), CommandError> {
+    let checked = master.check_lines();
+    checked.map_err(|problem| broken(format!("the master along the song: {problem}")))
+}
+
+/// `track_id` の、`target` を動かす曲の線を `before` から `after` にする変更。
 pub(crate) fn line_change(
-    track_id: TrackId,
+    track_id: Host<TrackId>,
     target: Automated,
     before: Option<&Envelope>,
     after: Option<&Envelope>,
@@ -592,33 +599,38 @@ pub(crate) fn line_change(
     }
 }
 
-/// トラック `track_id` の、`target` を動かす曲の線に、`edit` を当てる。
+/// `host` の、`target` を動かす曲の線に、`edit` を当てる。
 fn put_song_line(
     project: &mut Project,
-    (track_id, target): (TrackId, Automated),
+    (host, target): (Host<TrackId>, Automated),
     edit: &PointsEdit,
     direction: Direction,
 ) -> Result<(), CommandError> {
-    let track = track_by_id(project, track_id)?;
-    if track.stored(target).is_none() {
+    let known = project.stored(host, target).is_some();
+    let lines = match host {
+        Host::Master => &mut project.master.lines,
+        Host::Track(track_id) => &mut track_by_id(project, track_id)?.lines,
+    };
+    if !known {
         return Err(broken(EnvelopeError::NoSuchTarget { target }.to_string()));
     }
-    let before = track.line(target).map(|own| Arc::clone(&own.points));
+    let before = line_to(lines, target).map(|own| Arc::clone(&own.points));
     let before = before.unwrap_or_default();
     let after = edit.applied(&before, direction).ok_or_else(|| {
         broken(format!(
-            "the envelope of track {track_id} for {target} along the song is not the one that was recorded"
+            "the envelope of {} for {target} along the song is not the one that was recorded",
+            host.named()
         ))
     })?;
     let line = (!after.is_empty()).then(|| Envelope {
         target,
         points: Arc::new(after),
     });
-    let own = track.lines.clone();
-    put_line(&mut track.lines, target, line);
-    let checked = check_envelopes(LineHome::Song, &track.lines);
+    let own = lines.clone();
+    put_line(lines, target, line);
+    let checked = check_envelopes(LineHome::Song, lines);
     if checked.is_err() {
-        track.lines = own;
+        *lines = own;
     }
     checked
 }
@@ -895,11 +907,13 @@ fn remove_device(
             chain.insert(index, *value);
         }
     };
-    if let Host::Track(track) = host {
-        if let Err(error) = check_track_targets(track_at(project, track)?) {
-            revert(project);
-            return Err(error);
-        }
+    let checked = match host {
+        Host::Master => check_master_targets(&project.master),
+        Host::Track(track) => check_track_targets(track_at(project, track)?),
+    };
+    if let Err(error) = checked {
+        revert(project);
+        return Err(error);
     }
     keep_mapped(project, revert)
 }
@@ -2717,7 +2731,7 @@ pub(crate) enum Dial {
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
-    Line(TrackId, Automated),
+    Line(Host<TrackId>, Automated),
     Macro(MacroId),
     Master,
 }

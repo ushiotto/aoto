@@ -91,12 +91,12 @@ export function holdsLine(command: LineCommand, between: Between): boolean {
   if (command.type === "lfo_add") return trackThere(command, between);
   if ("lfo" in command) return lfoThere(command, between);
   if (command.type !== "envelope_resume") return holdsPoints(command, between);
-  return command.scope.type === "all" || trackIn(between.now, command.scope.track) !== undefined;
+  return command.scope.type === "all" || findHost(between.now, hostIdOf(command.scope.track)) !== undefined;
 }
 function holdsPoints(command: PointCommand, between: Between): boolean {
   const { track, scene, target } = command;
-  if (track === "master") return false;
   if (scene === "song") return holdsSongLine(command, { track, target }, between);
+  if (track === "master") return false;
   const at = { track, scene, target };
   // 短くなったクリップでは、見えない点に触ってしまう。消すのは、線ごとなので、長さによらない。
   const [now, seen] = [between.now, between.seen].map((project) => clipIn(project, at)?.length_beats);
@@ -108,16 +108,17 @@ function holdsPoints(command: PointCommand, between: Between): boolean {
   );
 }
 
-/** 曲の時間の線の点。トラックが無いか、線の点が画面に無ければ null: 見ていたままだとは言えない。 */
-const songPoints = (project: Project, { track, target }: Pick<OnLine, "track" | "target">) => {
+type OnSong = Pick<PointCommand, "track" | "target">;
+/** 曲の時間の線の点。持ち主が無いか、線の点が画面に無ければ null: 見ていたままだとは言えない。 */
+const songPoints = (project: Project, { track, target }: OnSong) => {
   const name = envelopeText(target);
-  const own = trackIn(project, track);
+  const own = track === "master" ? project.master : trackIn(project, track);
   if (own === undefined) return null;
   if (own.lines?.some((line) => laneKey(line.target) === name) !== true) return [];
   const { open_line: open } = project;
-  return open?.track === track.id && laneKey(open.line.target) === name ? open.line.points : null;
+  return open?.track === hostIdOf(track) && laneKey(open.line.target) === name ? open.line.points : null;
 };
-function holdsSongLine(command: PointCommand, at: Pick<OnLine, "track" | "target">, { seen, now }: Between): boolean {
+function holdsSongLine(command: PointCommand, at: OnSong, { seen, now }: Between): boolean {
   const [mine, own] = [songPoints(seen, at), songPoints(now, at)];
   if (mine === null || own === null) return false;
   if (command.type !== "envelope_set_point") return samePoints(mine, own);

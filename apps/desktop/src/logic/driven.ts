@@ -1,14 +1,21 @@
 // いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
-import type { Playhead, TrackId, View } from "../types";
+import type { EnvelopeTarget, Host, LineSummary, Playhead, Ref, TrackId, View } from "../types";
+import { pointAt } from "./host";
 import { pointingAt } from "./lane";
 import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
+import type { HostId } from "./slots";
+
+type LineTarget = EnvelopeTarget<Ref<number>, Ref<number>>;
 
 /** 部品の名前 (`data-map` と同じ書き方) での、先。 */
-export function nameOf(track: TrackId, target: LaneTarget): string {
-  const pointed = pointingAt(target);
-  return targetText({ ...pointed, track: { id: track } });
+export const nameOf = (host: HostId, target: LaneTarget): string => nameAt(pointAt(host), pointingAt(target));
+
+/** Command の指し方からの {@link nameOf}。マスターの音量だけは、部品の名前が違う。 */
+export function nameAt(track: Host<Ref<TrackId>>, target: LineTarget): string {
+  if (target.type === "device_param") return targetText({ ...target, track });
+  return track === "master" ? "master_volume" : targetText({ ...target, track });
 }
 
 export const soundingIn = ({ rolling, slots = [] }: Playhead) =>
@@ -26,11 +33,15 @@ export function drives(view: Pick<View, "project" | "playhead">): ReadonlyMap<st
   ]);
 }
 
-/** 曲を鳴らしているトラックの、曲の時間の線の先。曲が止まっていても、線は値を動かしている (Rust の `Playhead::is_on_the_song`)。 */
+/** 曲を鳴らしているトラックと、いつも曲の上にいるマスターの、曲の時間の線の先。曲が止まっていても、線は値を動かしている (Rust の `Playhead::is_on_the_song`)。 */
 function songLinesOf({ project, playhead: { sources = [] } }: Pick<View, "project" | "playhead">): readonly string[] {
   const away = new Set(sources.filter(({ source }) => source !== "song").map(({ track }) => track));
   const onTheSong = project.tracks.filter(({ id }) => !away.has(id));
-  return onTheSong.flatMap(({ id, lines = [] }) => lines.map(({ target }) => nameOf(id, target)));
+  const hosts: readonly { id: HostId; lines?: readonly LineSummary[] }[] = [
+    ...onTheSong,
+    { ...project.master, id: "master" },
+  ];
+  return hosts.flatMap(({ id, lines = [] }) => lines.map(({ target }) => nameOf(id, target)));
 }
 
 /** 鳴っているクリップの、何かを動かす線の先。 */

@@ -37,6 +37,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::Device;
+use crate::envelope::Envelope;
 use crate::parameters::{Scaling, Smoothing, Unit};
 use crate::project::SameBits;
 use crate::racks::Rack;
@@ -317,6 +318,11 @@ pub struct Master {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
     pub racks: Vec<Rack>,
+    /// 曲の時間に沿って、マスターの値 (音量と、デバイスのパラメータ) を動かす線。決まりは [`crate::Track::lines`] と同じ。
+    /// 1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Envelope>>", optional))]
+    pub lines: Vec<Envelope>,
 }
 
 impl Default for Master {
@@ -325,6 +331,7 @@ impl Default for Master {
             volume_db: MixParam::VolumeDb.descriptor().default,
             devices: Vec::new(),
             racks: Vec::new(),
+            lines: Vec::new(),
         }
     }
 }
@@ -336,8 +343,12 @@ impl PartialEq for Master {
             volume_db,
             devices,
             racks,
+            lines,
         } = self;
-        volume_db.same_bits(&other.volume_db) && *devices == other.devices && *racks == other.racks
+        volume_db.same_bits(&other.volume_db)
+            && *devices == other.devices
+            && *racks == other.racks
+            && *lines == other.lines
     }
 }
 

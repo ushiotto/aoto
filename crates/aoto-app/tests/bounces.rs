@@ -10,7 +10,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
-    EnvelopeTargetRef, FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchMode,
+    EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch, LaunchMode,
     LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape,
     Project, Runtime, Session,
 };
@@ -251,6 +251,14 @@ fn song_line(target: EnvelopeTargetRef, line: &[(f64, f32)]) -> Command {
     }
 }
 
+/// 同じ線を、マスターに引くもの。
+fn on_master(mut line: Command) -> Command {
+    if let Command::EnvelopeSet { track, .. } = &mut line {
+        *track = Host::Master;
+    }
+    line
+}
+
 fn order(what: BounceWhat) -> BounceOrder {
     BounceOrder {
         track: SOURCE.into(),
@@ -381,9 +389,21 @@ fn frames(beats: f64) -> usize {
 fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
     for replace in [false, true] {
         let folder = Folder::new();
-        let mut app = folder.app(band());
         let length = frames(40.0);
+        // マスターの線は、バウンスした音には入らず、あとのミックスには 1 度だけ効く。
+        let mut session = band();
+        let still = heard(&folder.app(session.clone()), SOURCE, None, length);
+        let fade = song_line(
+            EnvelopeTarget::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            &[(0.0, 0.0), (9.0, -12.0)],
+        );
+        run(&mut session, [on_master(fade)]);
+        let mut app = folder.app(session);
         let before = heard(&app, SOURCE, None, length);
+        assert_eq!(before.chain, still.chain);
+        assert!(worst(&before.mix, &still.mix).0 > 0.1);
         let (view, report) = bounce(
             &mut app,
             BounceOrder {
@@ -394,6 +414,7 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
         assert_eq!(view.project.tracks.len(), if replace { 4 } else { 5 });
         let own = view.project.tracks.len();
         assert_eq!(view.project.tracks[own - 1].id, report.track);
+        assert_eq!(view.project.master.lines.len(), 1);
         let after = heard(&app, own, None, length);
         // 余韻は、書き出しと同じところで「鳴り終わった」とする。そのあとに残るのは、聞こえない大きさのものだけ。
         let written =

@@ -28,13 +28,17 @@ fn cases() -> Vec<(&'static str, Session)> {
     projects::golden().expect("build the golden projects")
 }
 
-/// 指紋を取る曲: 配置だけのものと、曲の時間の線のあるもの。
-fn songs() -> [(&'static str, Session); 2] {
+/// 指紋を取る曲: 配置だけのものと、曲の時間の線のあるものと、マスターの線のあるもの。
+fn songs() -> [(&'static str, Session); 3] {
     [
         ("demo_song", projects::demo_song().expect("the song")),
         (
             "demo_song_lines",
             projects::demo_song_with_lines().expect("the song with lines"),
+        ),
+        (
+            "demo_song_master_lines",
+            projects::demo_song_with_a_moving_master().expect("the song with a moving master"),
         ),
     ]
 }

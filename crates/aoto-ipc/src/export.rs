@@ -174,7 +174,7 @@ pub struct StemsReport {
     pub mix: String,
     /// プロジェクトのトラックの並び順。
     pub files: Vec<StemReport>,
-    /// マスターの音量かデバイスが音を変えるので、ステムを足しても、ミックスとは同じにならない。
+    /// マスターの音量かデバイスか、曲の時間の線が音を変えるので、ステムを足しても、ミックスとは同じにならない。
     pub mastered: bool,
 }
 
