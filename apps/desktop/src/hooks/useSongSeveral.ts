@@ -55,8 +55,15 @@ export function useSongSeveral(
       ask(askGroup(view, name, aim, own, box.current));
       return;
     }
-    const alone = isHarmless ? groupHarmlessly({ chosen }, name, scale) : groupSent(aim);
-    run({ alone, ...(aim.copies && choice.copied(spotsOf(project, aim), show)) });
+    if (aim.copies) {
+      const alone = isHarmless ? groupHarmlessly({ chosen }, name, scale) : groupSent(aim);
+      run({ alone, ...choice.copied(spotsOf(project, aim), show) });
+      return;
+    }
+    // 続けて押したものは、選び直すまで、Undo の 1 段。何かを切るものは、それだけで 1 段。
+    if (isHarmless && choice.several !== null)
+      run({ steps: groupHarmlessly({ chosen }, name, scale), within: choice.several });
+    else run({ alone: groupSent(aim) });
   };
 
   return {
