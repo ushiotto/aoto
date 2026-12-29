@@ -21,6 +21,7 @@ export function AudioClipFace({ lanes, busy, ...props }: ClipSoundProps & { lane
       {...keyArea("clip")}
     >
       <ClipBar
+        project={view.project}
         track={track}
         clip={clip}
         target={{ track: track.id, clip: clip.id }}

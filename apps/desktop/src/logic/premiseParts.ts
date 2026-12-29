@@ -1,13 +1,14 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
 import type { Clip, Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
-import { clipSoundOf, contentOf, isNoteClip, notesOf } from "./clips";
+import { clipSoundOf, contentOf, isNoteClip, notesOf, placementIn } from "./clips";
 import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { samePoints } from "./lanePoints";
 import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
 import { samplerOf, soundOf } from "./sampler";
+import { endOfSong } from "./songSight";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 export interface Between {
@@ -32,11 +33,12 @@ export const deviceThere: Premise<{ track: At; device: Id }> = ({ track, device 
   hostIn(now, track)?.devices.some(({ id }) => id === device.id) === true;
 
 type InSlot = Pick<Extract<ScreenCommand, { type: "clip_launch" }>, "track" | "scene">;
-/** そのスロットのクリップ。空なら null、スロットが無ければ undefined。 */
+/** そのスロットのクリップか、ID で指した配置のクリップ。空なら null、スロットも配置も無ければ undefined。 */
 function clipIn(project: Project, { track, scene }: InSlot) {
-  const clips = trackIn(project, track)?.clips;
-  if ("clip" in scene) return clips?.find((clip) => clip?.id === scene.clip);
-  return clips?.[project.scenes.findIndex(({ id }) => id === scene.id)];
+  const at = trackIn(project, track);
+  if ("clip" in scene)
+    return at?.clips.find((clip) => clip?.id === scene.clip) ?? (at && placementIn(at, scene.clip)?.clip);
+  return at?.clips[project.scenes.findIndex(({ id }) => id === scene.id)];
 }
 /** そのスロットのクリップの中身。空のスロットか、中身を持っていないなら null。 */
 function contentIn(project: Project, at: InSlot): Clip | null {
@@ -130,11 +132,25 @@ const sameLength: Premise<InSlot> = (at, { seen, now }) => {
   return own?.every((part, index) => part === mine?.[index]) === true;
 };
 
-/** エンベロープとワープの操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
-export type ApartCommand = LineCommand | WarpCommand;
-export const isApart = (command: SentCommand): command is ApartCommand => isLine(command) || isWarp(command);
-export const holdsApart = (command: ApartCommand, between: Between) =>
-  isLine(command) ? holdsLine(command, between) : holdsWarp(command, between);
+export const sceneThere: Premise<{ scene: Id }> = ({ scene }, { now }) => now.scenes.some(({ id }) => id === scene.id);
+
+/** 曲に置く操作。 */
+type PutCommand = Extract<SentCommand, { type: "arrange_scene" | "arrange_add" }>;
+const isPut = (command: SentCommand): command is PutCommand =>
+  command.type === "arrange_scene" || command.type === "arrange_add";
+/** 置くところが、いまも曲の終わりで、下に何も無い。画面から置くのは終わりだけなので、置いてあるものを切ることはない。 */
+const holdsPut = (command: PutCommand, between: Between): boolean =>
+  command.start === endOfSong(between.now) &&
+  (command.type === "arrange_scene" ? sceneThere(command, between) : sameClip(command, between));
+
+/** エンベロープとワープと、曲に置く操作。当てにしていることが、種類ごとではなく、まとめて決まる。 */
+export type ApartCommand = LineCommand | WarpCommand | PutCommand;
+export const isApart = (command: SentCommand): command is ApartCommand =>
+  isLine(command) || isWarp(command) || isPut(command);
+export function holdsApart(command: ApartCommand, between: Between): boolean {
+  if (isPut(command)) return holdsPut(command, between);
+  return isLine(command) ? holdsLine(command, between) : holdsWarp(command, between);
+}
 
 const sendIn = (project: Project, track: Id, to: Id) =>
   trackIn(project, track)?.sends.find((send) => send.to === to.id);

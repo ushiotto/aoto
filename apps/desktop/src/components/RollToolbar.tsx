@@ -41,7 +41,16 @@ export function RollToolbar({ view, track, clip, target, lanes, lowest, notes, o
   );
   return (
     <>
-      <ClipBar track={track} clip={clip} target={target} info={info} notes={notes} run={run} erase={erase}>
+      <ClipBar
+        project={view.project}
+        track={track}
+        clip={clip}
+        target={target}
+        info={info}
+        notes={notes}
+        run={run}
+        erase={erase}
+      >
         <EnvelopePick view={view} track={track} clip={clip} shown={lane?.key ?? null} show={lanes.show} />
         <OpButton
           operation="roll_octave"

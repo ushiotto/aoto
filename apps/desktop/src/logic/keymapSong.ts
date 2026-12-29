@@ -1,10 +1,18 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { ARROWS, cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
 const PAGE = "どの画面を開いているかは、画面だけの状態";
 const SIGHT = "曲のどこを見ているかは、画面だけの状態 (スクロールと同じ)";
+
+const PICKS: Readonly<Record<string, LocalOp>> = {
+  ArrowLeft: "pick_back",
+  ArrowRight: "pick_next",
+  ArrowUp: "pick_up",
+  ArrowDown: "pick_down",
+};
 
 const ON_SONG = "曲の画面にフォーカスを置いて押す";
 
@@ -48,6 +56,21 @@ export const SONG_KEYS = [
     areas: ["song"],
     repeat: false,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_whole") },
+  },
+  {
+    id: "song_pick",
+    label: "選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる)",
+    chords: ARROWS,
+    areas: ["song"],
+    repeat: true,
+    produces: {
+      kind: "ui",
+      reason: "選択は画面だけの状態 (CLI は、配置を番号か clip:<id> で直に指す)",
+      build: (context) => {
+        const op = PICKS[context.key];
+        return op === undefined ? null : local(op)(context);
+      },
+    },
   },
   {
     id: "song_line_back",

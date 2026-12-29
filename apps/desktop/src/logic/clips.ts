@@ -1,5 +1,15 @@
 // クリップの中身 (ノートか、オーディオか) と、それを置けるトラック。DOM に依存しない。
-import type { Asset, Clip, ClipId, ClipSummary, Note, PlacedClipSummary, Project, Track } from "../types";
+import type {
+  Asset,
+  Clip,
+  ClipId,
+  ClipSummary,
+  Note,
+  PlacedClipSummary,
+  PlacementSummary,
+  Project,
+  Track,
+} from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 
@@ -25,10 +35,14 @@ export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "
 /** 入力の音を聞けるトラックか (音声を録るトラック)。 */
 export const hearsInput = ({ role }: Pick<Track, "role">): boolean => role === "audio";
 
-/** クリップ `id` (要約) と、いまあるトラック。もう無ければ null。 */
-export function clipIn(project: Project, id: ClipId): { track: Track; clip: ClipSummary } | null {
+/** トラックの曲に置いてある、クリップ `id` の配置。無いか、曲の並びがまだ届いていなければ undefined。 */
+export const placementIn = ({ song }: Track, id: ClipId): PlacementSummary | undefined =>
+  song?.placements?.find(({ clip }) => clip.id === id);
+
+/** クリップ `id` (要約) と、いまあるトラック。スロットのものも、曲に置いたものも。もう無ければ null。 */
+export function clipIn(project: Project, id: ClipId): { track: Track; clip: ClipSummary | PlacedClipSummary } | null {
   for (const track of project.tracks) {
-    const clip = track.clips.find((one) => one?.id === id);
+    const clip = track.clips.find((one) => one?.id === id) ?? placementIn(track, id)?.clip;
     if (clip) return { track, clip };
   }
   return null;

@@ -17,10 +17,17 @@ export const SONG_SHOTS: Shot[] = [
     opens: "Song",
   },
   {
+    name: "song-open",
+    shows: "曲の配置を選び、下に中身が開いたところ (起動の設定は無い)",
+    script: "song",
+    opens: "Song",
+    song: { keys: ["ArrowDown", "ArrowDown", "ArrowRight"] },
+  },
+  {
     name: "song-pull",
     shows: "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)",
     script: "song_long",
     opens: "Song",
-    pulls: { from: 0.7, to: 0.3 },
+    song: { from: 0.7, to: 0.3 },
   },
 ];

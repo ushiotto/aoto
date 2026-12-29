@@ -33,6 +33,7 @@ import {
   sameAsset,
   members,
   sameSend,
+  sceneThere,
 } from "./premiseParts";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
 import { isPlace } from "./sampler";
@@ -85,7 +86,7 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand>, betwee
       // 音の中の場所は、見ていた音の中でだけ意味がある。
       return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
     case "scene_launch":
-      return now.scenes.some(({ id }) => id === command.scene.id);
+      return sceneThere(command, between);
     case "clip_set":
     case "clip_clear":
     case "clip_set_length":
@@ -114,7 +115,7 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand>, betwee
     case "mapping_set_range":
     case "mapping_remove":
       return mappingThere(command, between);
-    // 何も指さない操作。asset_* と、arrange_return のほかの arrange_* の Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
@@ -142,8 +143,6 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand>, betwee
     case "asset_add":
     case "asset_remove":
     case "asset_replace":
-    case "arrange_add":
-    case "arrange_scene":
       return true;
     default:
       // 書いていない種類があると、ここで型が通らない。

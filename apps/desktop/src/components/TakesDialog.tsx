@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useBound } from "../hooks/useBound";
 import { useMore } from "../hooks/useMore";
 import type { TakeActions } from "../hooks/useTakes";
-import type { Slot } from "../logic/slots";
+import { chosenSlot, type Chosen } from "../logic/slots";
 import {
   DISCARD_OPERATIONS,
   discardDialog,
@@ -25,7 +25,7 @@ const BUTTONS: readonly DialogChoice<"close">[] = [
 interface Props {
   view: View;
   /** 選んであるスロット。空なら、テイクをそこに入れられる。 */
-  selected: Slot | null;
+  selected: Chosen | null;
   takes: TakeActions;
   /** 進んでいる仕事 (一覧の読み、取り込み) の進み具合と、やめるボタン。 */
   progress: ReactNode;
@@ -87,7 +87,7 @@ interface RowsProps extends Omit<Props, "progress"> {
 
 function Rows({ view, list, selected, takes, discard }: RowsProps) {
   const { takes: rows, unreadable, total } = takeRows(list);
-  const target = landing(view, selected);
+  const target = landing(view, chosenSlot(selected));
   const count = rows.length + unreadable.length;
   const more = useMore<HTMLUListElement>(count);
   if (count === 0) return <p>テイクはありません</p>;
