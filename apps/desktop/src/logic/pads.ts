@@ -1,4 +1,5 @@
 // ドラムのパッド: どれを指しているか、鳴らす音、値を決める Command。DOM に依存しない。
+import { PAD_LIMITS } from "../parameters";
 import type { Asset, Pad, PadId, ParamId, ParamValue, Project, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
 import { padKey } from "./owner";
@@ -43,13 +44,11 @@ export const setPadParam = <P extends ParamId>(
 
 const at = (track: Track, pad: Pad) => ({ track: { id: track.id }, pad: { id: pad.id } });
 
-/** 画面から鳴らす強さ。CLI の既定と同じ。 */
-const VELOCITY = 100;
 /** パッドを 1 度鳴らす。 */
 export const playPad = (view: Pick<View, "document">, track: Track, pad: Pad): PadPlayRequest => ({
   op: "pad_play",
   ...at(track, pad),
-  velocity: VELOCITY,
+  velocity: PAD_LIMITS.velocity,
   expected_document: view.document,
 });
 

@@ -1,5 +1,6 @@
 // 見つけた音の行き先のうち、ドラムのパッド。どれも依頼 1 つ (`asset_import` の `pad` か `new_pad`)。DOM に依存しない。
 import type { PadId, Project, Track, TrackId } from "../types";
+import { PAD_LIMITS } from "../parameters";
 import type { FoundTarget } from "./foundImport";
 import { findPad, isDrums, padsOf } from "./pads";
 import { padLabel } from "./padGrid";
@@ -23,9 +24,6 @@ export function parsePad(name: string | null | undefined): PadPlace | null {
   if (track === undefined || note === undefined) return null;
   return { track: Number(track), note: Number(note), pad: pad === undefined ? null : Number(pad) };
 }
-
-/** 1 つのトラックのパッドの上限 (Rust の `MAX_PADS_PER_TRACK`)。 */
-const MOST = 64;
 
 /** 選んでいるトラックがドラムなら、それ。音を探す欄は、そのパッドのマス目を出す。 */
 export function drumsOf(project: Project, chosen: { track: TrackId } | null): Track | null {
@@ -53,14 +51,14 @@ export function padTarget(project: Project, place: PadPlace): FoundTarget | null
     const into = { type: "pad" as const, track: at, pad: { id: found.pad.id } };
     return { what: "pad", label, title: `この音を取り込み、${label} の音にする`, into };
   }
-  if (padsOf(track).length >= MOST) return null;
+  if (padsOf(track).length >= PAD_LIMITS.pads) return null;
   const label = `${plain(track.name)} › ${noteName(place.note)} の新しいパッド`;
   const into = { type: "new_pad" as const, track: at, note: place.note };
   return { what: "pad", label, title: `この音を取り込み、${label} の音にする`, into };
 }
 
 /** 入れられないわけ。 */
-export const PADS_FULL = `ここには足せません: パッドは 1 つのトラックに ${String(MOST)} 枚までです`;
+export const PADS_FULL = `ここには足せません: パッドは 1 つのトラックに ${String(PAD_LIMITS.pads)} 枚までです`;
 
 /** マス目に重ねて見せること: 運んでいる音が、どのマスの上にいて、入れられるか。 */
 export interface PadLanding {

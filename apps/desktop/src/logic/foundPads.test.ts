@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { project, track } from "../test/fixtures";
+import { PAD_LIMITS } from "../parameters";
 import { drumTrack, padOn } from "../test/padFixture";
 import { drumsOf, isPlaceThere, landingOn, padAttribute, padTarget, parsePad } from "./foundPads";
 
@@ -41,7 +42,9 @@ test("a cell that is no longer what was shown is no target", () => {
 });
 
 test("a full kit takes no new pad, but another sound for one it has", () => {
-  const full = project({ tracks: [drumTrack(Array.from({ length: 64 }, (_, at) => padOn(at + 1, at, null)))] });
+  const full = project({
+    tracks: [drumTrack(Array.from({ length: PAD_LIMITS.pads }, (_, at) => padOn(at + 1, at, null)))],
+  });
   expect(padTarget(full, { track: 10, note: 100, pad: null })).toBeNull();
   expect(padTarget(full, { track: 10, note: 0, pad: 1 })).not.toBeNull();
 });
