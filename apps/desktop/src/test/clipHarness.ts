@@ -88,7 +88,7 @@ function warpChange(warp: Warp, command: Command): Warp | null {
 }
 
 function apply(current: Project, command: Command): Project {
-  const scene = "scene" in command && typeof command.scene !== "number" ? command.scene : null;
+  const scene = "scene" in command && typeof command.scene === "object" ? command.scene : null;
   const id = scene !== null && "clip" in scene ? scene.clip : -1;
   const change = soundChange(command);
   if (change !== null) return inSound(current, id, change);

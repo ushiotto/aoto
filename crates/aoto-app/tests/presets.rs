@@ -14,8 +14,8 @@ use aoto_core::strategies::RackSeed;
 use aoto_core::{
     AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError, Device,
     DeviceKind, DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, LfoError,
-    LfoRate, LfoShape, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project, RackError,
-    Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
+    LfoRate, LfoShape, LineHome, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project,
+    RackError, Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
@@ -376,6 +376,8 @@ fn a_load_says_how_many_envelopes_went_with_the_devices_and_undo_restores_them()
                 },
             );
         }
+    }
+    for home in [LineHome::Clip(1.into()), 2.into(), LineHome::Song] {
         // パンのもの (残る) と、エフェクト 2 つのもの (抜ければ消える)。
         let pan = (
             EnvelopeTargetRef::TrackMix {
@@ -397,7 +399,7 @@ fn a_load_says_how_many_envelopes_went_with_the_devices_and_undo_restores_them()
                 &mut app,
                 Command::EnvelopeSet {
                     track: 1.into(),
-                    scene: scene.into(),
+                    scene: home,
                     target,
                     points: vec![EnvelopePoint { beat, value, shape }],
                 },
@@ -408,13 +410,17 @@ fn a_load_says_how_many_envelopes_went_with_the_devices_and_undo_restores_them()
     let count = |app: &App| -> Vec<usize> {
         let clips = &project(app).tracks[0].clips[..2];
         let clips = clips.iter().flatten();
-        clips.map(|clip| clip.envelopes.len()).collect()
+        let song = project(app).tracks[0].lines.len();
+        clips
+            .map(|clip| clip.envelopes.len())
+            .chain([song])
+            .collect()
     };
-    assert_eq!(count(&app), [3, 3]);
+    assert_eq!(count(&app), [3, 3, 3]);
     for (request, gone, left) in [
-        (load("chain", 1), 4, [1, 1]),
-        (load_at("effect", 1, None, Some(2)), 2, [2, 2]),
-        (load("effect", 1), 0, [3, 3]),
+        (load("chain", 1), 6, [1, 1, 1]),
+        (load_at("effect", 1, None, Some(2)), 3, [2, 2, 2]),
+        (load("effect", 1), 0, [3, 3, 3]),
     ] {
         let view = run(&mut app, &request);
         assert_eq!(removed(&view), gone, "{request:?}");

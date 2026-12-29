@@ -8,10 +8,10 @@ use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command, CommandError, DelayMode,
     DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint,
     EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
-    LaunchQuantize, LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, RackChainRef,
-    RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session, SongPosition,
-    Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP,
-    MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
+    LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamId, ParamValue, PointShape,
+    RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session,
+    SongPosition, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH,
+    MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -285,7 +285,7 @@ fn envelope(
     let points = points.split_whitespace().map(str::parse);
     Ok(Command::EnvelopeSet {
         track: track.into(),
-        scene: scene.into(),
+        scene: LineHome::Clip(scene.into()),
         target: to.parse().map_err(|error| bad(&error))?,
         points: points
             .collect::<Result<_, _>>()
@@ -2000,6 +2000,43 @@ pub fn demo_song() -> Result<Session, BuildError> {
     let line = right.map(|own| envelope(3, own.clip.id, "track_mix/pan", "0:-1 1:1 2:-0.5"));
     let line = line.transpose()?;
     session(song, line.as_slice())
+}
+
+/// [`demo_song`] に、曲の時間の線を足したもの: 配置のないところもまたぐ音量、配置の線と同じ先のパン、フィルター、リターンのディレイの深さ。
+///
+/// # Errors
+///
+/// コマンドが通らなかったとき。
+pub fn demo_song_with_lines() -> Result<Session, BuildError> {
+    let song = demo_song()?;
+    let back = song.project().tracks.len() + 1;
+    let along = |track: usize, to: &str, points: &str| {
+        let mut own = envelope(track, 1, to, points)?;
+        if let Command::EnvelopeSet { scene, .. } = &mut own {
+            *scene = LineHome::Song;
+        }
+        Ok::<_, BuildError>(own)
+    };
+    let commands = [
+        Command::ReturnAdd { name: "R".into() },
+        Command::DeviceInsert {
+            track: back.into(),
+            position: 1,
+            kind: DeviceKind::Delay,
+            chain: None,
+        },
+        Command::SendSet {
+            track: 1.into(),
+            to: back.into(),
+            level_db: -6.0,
+        },
+        along(1, "track_mix/volume_db", "0:-24 1.8:0 3:-12:hold 3.5:0")?,
+        along(2, "track_mix/pan", "0:-1 3:1")?,
+        along(3, "track_mix/pan", "0:1:hold 1:-1")?,
+        along(back, "device_param/1/delay_feedback", "0:0.1 4:0.8")?,
+        along(back, "track_mix/volume_db", "1:-30 2.5:0")?,
+    ];
+    session(song, &commands)
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。

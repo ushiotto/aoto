@@ -28,8 +28,16 @@ fn cases() -> Vec<(&'static str, Session)> {
     projects::golden().expect("build the golden projects")
 }
 
-/// 指紋を取る曲。
-const SONG: &str = "demo_song";
+/// 指紋を取る曲: 配置だけのものと、曲の時間の線のあるもの。
+fn songs() -> [(&'static str, Session); 2] {
+    [
+        ("demo_song", projects::demo_song().expect("the song")),
+        (
+            "demo_song_lines",
+            projects::demo_song_with_lines().expect("the song with lines"),
+        ),
+    ]
+}
 
 /// ブロックごとの [ピーク, RMS, 平均, 隣り合うサンプルの差の RMS]。左チャンネルで測る。
 fn fingerprint(samples: &[f32]) -> Vec<[f64; 4]> {
@@ -102,11 +110,13 @@ fn rendered_audio_matches_the_committed_fingerprints() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os(UPDATE_ENV).is_some();
     let mut failures = Vec::new();
-    let song = projects::demo_song().expect("build the song");
-    let song = sounds::render_as(Play::Song, &song, SAMPLE_RATE, FRAMES);
+    let songs = songs().into_iter().map(|(name, session)| {
+        let song = sounds::render_as(Play::Song, &session, SAMPLE_RATE, FRAMES);
+        (name, song)
+    });
     let clips = cases().into_iter();
     let clips = clips.map(|(name, session)| (name, sounds::render(&session, SAMPLE_RATE, FRAMES)));
-    for (name, rendered) in clips.chain([(SONG, song)]) {
+    for (name, rendered) in clips.chain(songs) {
         let actual = fingerprint(&rendered);
         assert!(
             actual.iter().any(|row| row[0] > 0.0),
@@ -144,7 +154,7 @@ fn there_is_no_fingerprint_without_a_case() {
     let mut expected: Vec<String> = cases()
         .iter()
         .map(|(name, _)| *name)
-        .chain([SONG])
+        .chain(songs().iter().map(|(name, _)| *name))
         .map(|name| format!("{name}.txt"))
         .collect();
     expected.sort();

@@ -198,7 +198,7 @@ enum PresetAction {
     /// 音源のあるトラックにだけ)。
     /// ラックのプリセットは、いつも 1 つのラックとして、チェーンの末尾 (か --position) に入る。
     /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
-    /// そのデバイスを動かすクリップのエンベロープは、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)。
+    /// そのデバイスを動かすエンベロープ (クリップのものも、曲の時間のものも) は、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)。
     /// LFO がそのデバイスを動かすのもやめ (数は `lfo_targets_removed`)、チェーンのプリセットなら、それで先のなくなった LFO を消して、
     /// プリセットの LFO を足す
     PresetLoad {
@@ -3078,6 +3078,33 @@ mod tests {
         assert_eq!(song["frames"], 8 * 24_000);
         assert!(placed == launched, "場面の書き出しと違います");
         assert!(scene.get("cut_off_db").is_none() && song.get("cut_off_db").is_none());
+
+        // 曲の時間の線は、曲の書き出しにだけ効く: 起動したクリップの書き出しは、1 ビットも変わらない。
+        let line = ["1", "song", "track_mix/volume_db", "0:-60", "8:0"];
+        run(&cli(&[&["envelope-set"][..], &line].concat())).expect("a line");
+        let (lined, faded) = render(&["--song"]).expect("song");
+        assert_eq!(lined["frames"], song["frames"]);
+        let level = |own: &serde_json::Value| own["rms_db"].as_f64().expect("a level");
+        assert!(level(&lined) < level(&song) - 6.0, "{lined} {song}");
+        assert!(faded != placed);
+        // ステムにも、同じ線が入る。
+        let folder = format!("{wav}-stems");
+        let stems = run(&cli(&["render", &folder, "--song", "--stems"])).expect("stems");
+        let stems: serde_json::Value = serde_json::from_str(&stems).expect("json");
+        let own = &stems["stems"]["files"][0];
+        assert!(level(own) < level(&song) - 6.0, "{own} {song}");
+        let mix = std::fs::read(format!("{folder}/00 Master.wav")).expect("the mix");
+        assert!(mix == faded);
+        std::fs::remove_dir_all(&folder).expect("clean up");
+        let (_, still) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
+        assert!(still == launched);
+        run(&cli(&[
+            "envelope-clear",
+            "1",
+            "song",
+            "track_mix/volume_db",
+        ]))
+        .expect("clear");
 
         // ノートの途中で終わる曲: 終わりが半端なら、それを含むフレームまで。切れたことを知らせ、`--tail` で消える。
         run(&cli(&["arrange-trim", "1", "1", "0", "2.00001"])).expect("trim");
