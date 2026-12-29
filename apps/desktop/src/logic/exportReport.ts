@@ -78,7 +78,7 @@ function stemNotes({ files, mastered }: StemsReport): string[] {
 export function exportNews(end: Exported | Unexported): ExportNews {
   if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, notes: [], warnings: [end.why] };
   const { out, format, report } = end;
-  const { stems, silent_song_lines: lines = 0 } = report;
+  const { stems } = report;
   const mix = stems === undefined ? "" : "ミックス: ";
   const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
   const silent = samples.filter(({ state }) => state !== "ready").length;
@@ -96,7 +96,6 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...(cut === undefined ? [] : [`${mix}終わりで音が切れています (${db(cut)})`]),
       ...(stems === undefined ? [] : stemWarnings(stems, format)),
       ...(silent > 0 ? [`使えない音が ${silent} 個 (無音で書き出しました)`] : []),
-      ...(lines > 0 ? [`曲の時間の線が ${lines} 本 (まだ鳴らないので、入っていません)`] : []),
     ],
   };
 }
