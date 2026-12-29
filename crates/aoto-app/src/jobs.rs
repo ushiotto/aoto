@@ -506,6 +506,8 @@ pub(crate) enum Line {
     Reads,
     /// 索引を探す ([`crate::searches`])。
     Searches,
+    /// 音を書き出す ([`crate::exports`])。
+    Exports,
 }
 
 /// 終わった仕事。

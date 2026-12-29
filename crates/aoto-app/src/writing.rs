@@ -267,6 +267,7 @@ fn goes_with_writing(command: &Command) -> bool {
         | Command::TrackSetMix { .. }
         | Command::SendSet { .. }
         | Command::MasterSetVolume { .. }
+        | Command::MacroSet { .. }
         | Command::ClipLaunch { .. }
         | Command::ArrangeReturn { now: false, .. }
         | Command::SceneLaunch { .. }
@@ -297,6 +298,10 @@ fn is_of_master(command: &Command) -> bool {
         command,
         Command::MasterSetVolume { .. }
             | Command::DeviceSetParam {
+                track: Host::Master,
+                ..
+            }
+            | Command::MacroSet {
                 track: Host::Master,
                 ..
             }
@@ -600,7 +605,7 @@ impl App {
                     own.command
                 ))
             })?;
-            self.document.session().check_hand(command, own.value)?;
+            command.check_move(own.value)?;
         }
         Ok(())
     }
@@ -805,7 +810,8 @@ impl App {
             let own = touching.moves.iter();
             let mut moves: Vec<(u64, ParamValue)> = own
                 .filter(|own| own.command == hand.command + 1)
-                .map(|own| (own.at, own.value))
+                // マクロの動きは、つまみの位置。ここから先は、先ごとの値で、ふつうのつまみと同じ。値は、もう確かめてある (`check_moves`)。
+                .filter_map(|own| Some((own.at, hand.reached(own.value).ok()?)))
                 .collect();
             if moves.is_empty() && !touching.moves.is_empty() && !hand.moved {
                 // 一緒に送られてきただけで、動いていない。
