@@ -2490,7 +2490,8 @@ button[aria-disabled="true"] {
   gap: 4px;
 }
 
-.prefs select {
+.prefs select,
+.export-row select {
   min-width: 0;
   max-width: 260px;
   height: 26px;
@@ -3446,6 +3447,12 @@ body.mapping [data-map],
   border: 0;
 }
 
+/* 進んでいる仕事は、断りやエラーが長くても、何が進んでいるかの始めと「やめる」を残す。 */
+.status .job {
+  flex: 0 1 auto;
+  min-width: 124px;
+}
+
 /*
  * ダイアログ (窓を閉じる確認、ショートカットの一覧)。画面の上に重ね、うしろは操作できない。
  * うしろは隠さない: 線の格子を薄くかけて、止まっていることだけを見せる。
@@ -3508,6 +3515,55 @@ body.mapping [data-map],
 .dialog-buttons button.primary {
   color: var(--on-accent);
   background: var(--accent);
+}
+
+.dialog-buttons button[aria-disabled="true"] {
+  color: var(--dim);
+  background: var(--panel);
+}
+
+/* 音を書き出すダイアログの項目。1 行に 1 つのこと。幅が足りなければ、折り返す。 */
+.export-fields {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-row > .dim:first-child {
+  width: 84px;
+}
+
+.export-row button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 書き出しの結果の帯。片づけるまで、下の帯の上に出る。 */
+.export-news {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.export-told {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 
 /* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */

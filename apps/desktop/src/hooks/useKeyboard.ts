@@ -23,17 +23,21 @@ interface Wiring extends KeyState {
   showPreferences: (open: boolean) => void;
   showShortcuts: (open: boolean) => void;
   showSong: (open: boolean) => void;
+  showExport: () => void;
 }
 
 /** フォーカスのある部品を変えるものか。部品を押して選ぶあいだは、効かせない (src/logic/pressInput.ts の `guarded`)。 */
 const changesPart = (effect: Effect): boolean =>
   effect.kind !== "ui" || (effect.op.type === "local" && effect.op.op === "edit");
 
-/** ダイアログの中で、フォーカスを次 (前) のボタン (と、スクロールする表) へ動かす。 */
+/** ダイアログの中で、フォーカスを次 (前) のボタン・欄 (と、スクロールする表) へ動かす。 */
 function moveFocus(step: 1 | -1): void {
   const buttons = Array.from(
     document.querySelectorAll<HTMLElement>(
-      '[data-key-area="dialog"] button:not(:disabled), [data-key-area="dialog"] [tabindex="0"]',
+      ["button", "select", "input"]
+        .map((field) => `[data-key-area="dialog"] ${field}:not(:disabled)`)
+        .concat('[data-key-area="dialog"] [tabindex="0"]')
+        .join(),
     ),
   );
   const next =
@@ -62,6 +66,9 @@ export function useKeyboard(wiring: Wiring): void {
         return;
       case "shortcuts":
         wiring.showShortcuts(true);
+        return;
+      case "export":
+        wiring.showExport();
         return;
       case "page":
         wiring.showSong(op.song);

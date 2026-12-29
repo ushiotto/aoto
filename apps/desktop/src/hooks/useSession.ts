@@ -77,6 +77,9 @@ export function useSession(): Session {
     showPreferences: sound.show,
     showShortcuts,
     showSong: session.showSong,
+    showExport: () => {
+      stores.exports.show(true);
+    },
   });
   const cancelJob = useCallback(
     (job: JobId) => {

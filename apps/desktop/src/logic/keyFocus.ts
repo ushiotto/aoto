@@ -173,7 +173,7 @@ export interface KeyTargets {
    * 残さない)。`path` の上のどれも引き受けなければ、いちばん新しく宣言されたものが引き受ける (開いている欄は、
    * フォーカスがどこにあっても、Escape で閉じられる)。
    *
-   * `modal` (ダイアログが出ている) なら、ダイアログ自身の宣言だけを見る。ダイアログが何も引き受けなければ、うしろの
+   * `modal` (ダイアログが出ている) なら、ダイアログ自身と、`path` の上でその中にある部品 (打つ欄) の宣言だけを見る。どれも引き受けなければ、うしろの
    * 部品へは渡さず、null。
    */
   handlerFor: (op: LocalOp, path: readonly string[], modal?: boolean) => (() => void) | null;
@@ -200,7 +200,10 @@ export function createKeyTargets(): KeyTargets {
   const declared: { id: string; handlers: () => LocalHandlers; role: TargetRole }[] = [];
   const declaredAs = (id: string | null) => declared.find((entry) => entry.id === id)?.handlers();
   const handlerFor = (op: LocalOp, path: readonly string[], modal = false) => {
-    const within = declared.filter((entry) => entry.role === "dialog" || !modal);
+    const isInDialog = declared.some(({ id, role }) => role === "dialog" && path.includes(id));
+    const within = declared.filter(
+      ({ id, role }) => !modal || role === "dialog" || (isInDialog && path.includes(id) && role === "part"),
+    );
     const cancels = op === "cancel" ? within.filter((entry) => entry.handlers().cancel !== undefined) : [];
     const drag = cancels.findLast((entry) => entry.role === "drag");
     if (drag !== undefined) return drag.handlers().cancel ?? null;

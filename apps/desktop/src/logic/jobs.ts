@@ -49,10 +49,12 @@ const outcomeOf = ({ view, refusal }: HeardEnd): Outcome | null => {
 
 const nothing = () => {};
 
-/** 仕事 `id` が終わったか。音のフォルダの確認 (`scan`) と、見つけた音の読み込み (`read`) は、ほかの仕事と並んで進む。 */
+/** 仕事 `id` が終わったか。音のフォルダの確認 (`scan`)、見つけた音の読み込み (`read`)、書き出し (`export`) は、ほかの仕事と並んで進む。 */
 const isOver = (outcome: Outcome, id: JobId): boolean =>
   !outcome.ok ||
-  [outcome.view.job, outcome.view.scan, outcome.view.read].some((job) => job?.id === id && job.state === "done");
+  [outcome.view.job, outcome.view.scan, outcome.view.read, outcome.view.export].some(
+    (job) => job?.id === id && job.state === "done",
+  );
 
 export function createJobs({ execute, after }: JobDeps): Jobs {
   /** 依頼の答えより先に届いた、終わった知らせ。並んで進む仕事があるので、1 つとは限らない。古いものから捨てる。 */

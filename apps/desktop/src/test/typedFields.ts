@@ -67,3 +67,6 @@ export const FIELDS = [
     shown: "24",
   },
 ] as const;
+
+/** 打っても、アプリに何も送らない欄を持つ部品 (書き出しのダイアログ。appExport.test.tsx が確かめる)。 */
+export const SENDS_NOTHING = ["ExportWhat", "NumberField"] as const;

@@ -1,7 +1,7 @@
 // スクリーンショット用のビルド (visual/dist) を、台本つきでページに開く。
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import type { Request } from "../src/types";
+import type { Job, Request } from "../src/types";
 import { grabAndMove, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -28,6 +28,8 @@ interface Options {
   audio?: keyof typeof AUDIO_SCRIPTS;
   /** 文書の台本 (visual/scripts/dialogs.ts)。書けば、最初の状態は、この台本のもの (`script`・`path`・`dirty` は使わない)。 */
   dialogs?: keyof typeof DIALOG_SCRIPTS;
+  /** はじめから進んでいる仕事。 */
+  jobs?: Partial<Record<"job" | "scan" | "export", Job>>;
 }
 
 const documentScript = (name: Options["dialogs"]): DocumentScript | undefined =>
@@ -37,24 +39,27 @@ const documentScript = (name: Options["dialogs"]): DocumentScript | undefined =>
 export async function open(
   page: Page,
   script: Script,
-  { path = null, lenient = false, dirty = false, audio = "running", dialogs }: Options = {},
+  { path = null, lenient = false, dirty = false, audio = "running", dialogs, jobs = {} }: Options = {},
 ) {
   const scripted = documentScript(dialogs);
   const stage: Stage = {
-    view: scripted?.start ?? {
-      document: DOCUMENT,
-      sequence: "0",
-      project: script.project,
-      revision: script.revision,
-      runtime: script.runtime,
-      playhead: script.playhead,
-      refused_routes: script.refused_routes ?? [],
-      refused_adds: script.refused_adds ?? [],
-      dropped_macro_targets: script.dropped_macro_targets ?? [],
-      refused_keys: script.refused_keys ?? [],
-      path,
-      dirty,
-      protection: { state: "protected" },
+    view: {
+      ...(scripted?.start ?? {
+        document: DOCUMENT,
+        sequence: "0",
+        project: script.project,
+        revision: script.revision,
+        runtime: script.runtime,
+        playhead: script.playhead,
+        refused_routes: script.refused_routes ?? [],
+        refused_adds: script.refused_adds ?? [],
+        dropped_macro_targets: script.dropped_macro_targets ?? [],
+        refused_keys: script.refused_keys ?? [],
+        path,
+        dirty,
+        protection: { state: "protected" },
+      }),
+      ...jobs,
     },
     meters: script.meters,
     audio: AUDIO_SCRIPTS[audio].report,
