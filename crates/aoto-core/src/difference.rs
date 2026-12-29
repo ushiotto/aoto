@@ -31,7 +31,7 @@ use crate::macros;
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::project::{Clip, ClipContent, Note, Project, SameBits, Track};
 use crate::racks::Rack;
-use crate::song::{ClipAt, Placement};
+use crate::song::{ClipAt, Moved, Placement};
 use crate::time::Beats;
 
 /// 変更が触るもの 1 つ。位置で指すものは、トラックもシーンも末尾にしか足されないので、段の中では同じものを指し続ける
@@ -132,7 +132,9 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
                 None,
             );
         }
-        Change::Slot { .. } | Change::Song { .. } => return (None, None),
+        Change::Slot { .. } | Change::Song { .. } | Change::SongMoved { .. } => {
+            return (None, None)
+        }
         Change::ClipLength { track, at, .. } => {
             return (Some(Thing::Length(*track, *at)), Some(place(*track, *at)));
         }
@@ -235,6 +237,7 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
         // クリップの線は、クリップで見る。ほかは、トラックの外。
         Change::Envelope { .. }
+        | Change::SongMoved { .. }
         | Change::Tempo { .. }
         | Change::Transport { .. }
         | Change::Launch { .. }
@@ -286,6 +289,14 @@ pub(crate) fn tangled(changes: &[Change]) -> bool {
             new_tracks.extend([Owner::Number(*track), Owner::Id(value.id)]);
             new_clips.extend(value.every_clip().map(|own| Thing::Clip(own.id)));
         }
+        if let Change::SongMoved { moved } = change {
+            // 中身は覚えていないので、このあとに中を直しても、2 度めではない。`any` で終わらせないのは、下と同じわけ。
+            let mut again = false;
+            for own in moved {
+                again |= !clips.insert(Thing::Clip(own.clip_id));
+            }
+            return again;
+        }
         clips.extend(inside);
         let again = own.is_some_and(|own| !seen.insert(own));
         // `any` で終わらせない: 残りも入れる。
@@ -305,6 +316,7 @@ pub(crate) fn joined(changes: &[Change], project: &Project) -> Option<Vec<Change
     apply_all(changes, &mut before, Direction::Back).ok()?;
     let mut walk = Walk {
         stays: staying(&before, project),
+        moved: moved(&before, project),
         later: places(project).map(|(clip, _)| clip.id).collect(),
         state: before.clone(),
         before: &before,
@@ -406,6 +418,10 @@ impl Pending {
             Change::Song { track_id, .. } => {
                 self.tracks.insert(*track_id);
             }
+            Change::SongMoved { moved } => {
+                let places = moved.iter().flat_map(|own| [own.before, own.after]);
+                self.tracks.extend(places.map(|own| own.track_id));
+            }
             Change::TrackAdded { value, .. } | Change::TrackRemoved { value, .. } => {
                 self.tracks.insert(value.id);
             }
@@ -476,13 +492,45 @@ fn places(project: &Project) -> impl Iterator<Item = (&Clip, Spot)> {
     })
 }
 
-/// 前にも後にも同じ場所にいて、中身を 1 つずつ直すほうが、丸ごと入れ替えるより大きくないクリップ。
+/// 前にも後にも曲にいて、場所だけを書き換えて行けるクリップと、その場所。場所が同じものは入れない。
+///
+/// 別のトラックへ行くのは、前にも後にもある線の先が、発つトラックに後まで残るときだけ: 行くのは、デバイスを置き終えてから。
+fn moved(before: &Project, after: &Project) -> Vec<Moved> {
+    let old: BTreeMap<ClipId, (TrackId, &Placement)> = song(before).collect();
+    let all = song(after).filter_map(|(id, (to, own))| {
+        let (from, was) = old.get(&id)?;
+        let (leaves, _) = (after.track_of(*from)?, before.track_of(to)?);
+        let mut lines = own.clip.envelopes.iter().map(|own| own.target);
+        let holds = lines
+            .all(|target| was.clip.envelope(target).is_none() || leaves.stored(target).is_some());
+        let moved = Moved {
+            clip_id: id,
+            before: was.place(*from),
+            after: own.place(to),
+        };
+        (was.stem == own.stem && holds && moved.before != moved.after).then_some(moved)
+    });
+    all.collect()
+}
+
+/// 曲の上のクリップと、そのトラックと、配置。
+fn song(project: &Project) -> impl Iterator<Item = (ClipId, (TrackId, &Placement))> {
+    let tracks = project.tracks.iter();
+    tracks.flat_map(|track| {
+        let song = track.song.iter();
+        song.map(|own| (own.clip.id, (track.id, own)))
+    })
+}
+
+/// 前にも後にも同じ場所にいるか、場所だけを書き換えて行けて ([`moved`])、中身を 1 つずつ直すほうが、丸ごと入れ替えるより大きくないクリップ。
 fn staying(before: &Project, after: &Project) -> BTreeSet<ClipId> {
     let old: BTreeMap<ClipId, (&Clip, Spot)> = places(before)
         .map(|(clip, spot)| (clip.id, (clip, spot)))
         .collect();
+    let moves: BTreeSet<ClipId> = moved(before, after).iter().map(|own| own.clip_id).collect();
     let kept = places(after).filter(|(clip, spot)| {
-        let same_place = old.get(&clip.id).filter(|(_, was)| was == spot);
+        let same_place = old.get(&clip.id);
+        let same_place = same_place.filter(|(_, was)| was == spot || moves.contains(&clip.id));
         same_place.is_some_and(|(was, _)| was == clip || small_edit(was, clip))
     });
     kept.map(|(clip, _)| clip.id).collect()
@@ -633,8 +681,10 @@ struct Rig<'a> {
 struct Walk<'a> {
     before: &'a Project,
     after: &'a Project,
-    /// 動かないクリップ ([`staying`])。
+    /// 外さないクリップ ([`staying`])。
     stays: BTreeSet<ClipId>,
+    /// 場所を書き換えるもの ([`moved`])。`stays` にないものは、置き直す。
+    moved: Vec<Moved>,
     /// 後の状態にあるクリップ。
     later: BTreeSet<ClipId>,
     state: Project,
@@ -1255,7 +1305,19 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// 置くものを置く前に、いっぺんに: 残るものは、前にも後にも重ならない。
+    fn move_clips(&mut self) -> Step {
+        let mut moved = std::mem::take(&mut self.moved);
+        moved.retain(|own| self.stays.contains(&own.clip_id));
+        if moved.is_empty() {
+            return Ok(());
+        }
+        self.make(Change::SongMoved { moved })
+    }
+
     fn place_clips(&mut self) -> Step {
+        self.move_clips()?;
+        let songs: BTreeMap<ClipId, (TrackId, &Placement)> = song(self.before).collect();
         for (track, new) in (1..).zip(&self.after.tracks) {
             let Some(old) = self.before.track_of(new.id) else {
                 continue;
@@ -1294,7 +1356,7 @@ impl<'a> Walk<'a> {
             }
             for own in &new.song {
                 if self.stays.contains(&own.clip.id) {
-                    let was = old.placement(own.clip.id).map(|own| &own.clip);
+                    let was = songs.get(&own.clip.id).map(|(_, own)| &own.clip);
                     self.edit(was, &own.clip, (track, ClipAt::Clip(own.clip.id)))?;
                 }
             }

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, HostRef, Macro, Project, Session};
-use aoto_file::format::{decode, encode};
+use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -59,7 +59,8 @@ fn a_version_28_file_only_changes_its_number_and_has_no_macro() {
         assert_eq!(macros(session.project()), Vec::<&Macro>::new());
         let expected = old.replacen("\"version\":28", "\"version\":29", 1);
         let saved = encode(&session).expect("save");
-        let now = old.replacen("\"version\":28", "\"version\":30", 1);
+        let version = format!("\"version\":{CURRENT_VERSION}");
+        let now = old.replacen("\"version\":28", &version, 1);
         assert_eq!(saved.trim_end(), now.trim_end(), "{name}");
         let new = fixture(&format!("v29-{rest}"));
         assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
@@ -146,9 +147,17 @@ fn a_version_29_file_only_changes_its_number() {
             continue;
         };
         let old = fixture(&name);
-        let expected = old.replacen("\"version\":29", "\"version\":30", 1);
+        let renamed = |version: u64| {
+            let version = format!("\"version\":{version}");
+            old.replacen("\"version\":29", &version, 1)
+        };
         let saved = encode(&decode(&old).expect("29")).expect("save");
-        assert_eq!(saved.trim_end(), expected.trim_end(), "{name}");
+        assert_eq!(
+            saved.trim_end(),
+            renamed(CURRENT_VERSION).trim_end(),
+            "{name}"
+        );
+        let expected = renamed(30);
         let new = fixture(&format!("v30-{rest}"));
         assert_eq!(new.trim_end(), expected.trim_end(), "{name}");
         seen += 1;

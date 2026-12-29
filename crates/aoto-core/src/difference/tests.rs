@@ -318,12 +318,19 @@ fn extent(project: &Project, same: &BTreeSet<ClipId>) -> (usize, usize) {
 }
 
 /// 1 段の大きさの上限。前と後のものだけで決まる: 途中に何があったかも、コマンドの数も、入らない。前も後も同じクリップの中身は、値の変わらない
-/// 書き換え 1 回ずつのぶんだけ。
+/// 書き換え 1 回ずつのぶんだけ。曲の上で、同じトラックの中を動いただけのクリップも同じ。
 fn bound(before: &Project, after: &Project) -> usize {
     let old: BTreeMap<ClipId, _> = places(before)
         .map(|(own, at)| (own.id, (own, at)))
         .collect();
-    let same = places(after).filter(|(own, at)| old.get(&own.id) == Some(&(*own, *at)));
+    let stays = |was: Spot, at: Spot| match (was, at) {
+        (Spot::Song(from, .., stem), Spot::Song(to, .., other)) => (from, stem) == (to, other),
+        _ => was == at,
+    };
+    let same = places(after).filter(|(own, at)| {
+        let old = old.get(&own.id);
+        old.is_some_and(|(was, from)| was == own && stays(*from, *at))
+    });
     let same: BTreeMap<ClipId, &Clip> = same.map(|(own, _)| (own.id, own)).collect();
     let idle = same
         .values()
@@ -532,6 +539,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
         "slot+",
         "song-",
         "song+",
+        "song_moved",
         "clip_length=",
         "clip_audio=",
         "clip_launch forgets",

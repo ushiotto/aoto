@@ -319,6 +319,10 @@ const LAUNCHES_IN_THE_OLD_SCRIPTS: u64 = 1;
 /// (`migrations/v4_to_v5.rs`)。だから、版 4 までの見本と版 5 からの見本は、ID の振り方だけが違う。
 const LAST_VERSION_BEFORE_DEVICES: u64 = 4;
 
+/// 曲の配置を動かした段が、中身ごと外して置く形だった、最後の版。前の版が書いた段は書き換えないので、動かした段のある見本は、ここを
+/// 境に段の形が違う。どの段でも同じ状態を通ることは、`tests/song_moved.rs` が端から端まで比べる。
+const LAST_VERSION_MOVING_WHOLE_PLACEMENTS: u64 = 30;
+
 /// ID を、JSON の中で現れた順の番号に振り直す (`next_id` はそのまま)。ID の振り方だけが違う 2 つのセッションは、同じ JSON になる。
 fn renumbered(session: &Value) -> Value {
     fn walk(value: &mut Value, seen: &mut BTreeMap<u64, u64>) {
@@ -361,7 +365,25 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
         json.as_object_mut().expect("object").remove("revision");
         json
     };
-    for versions in by_name.values() {
+    let moves = |session: &Session| {
+        let json = without_revision(session).to_string();
+        json.contains("\"song_moved\"")
+    };
+    let mut names = Vec::new();
+    let mut groups = Vec::new();
+    for (name, mut versions) in by_name {
+        if versions.last().is_some_and(|(.., newest)| moves(newest)) {
+            let (old, new) = versions
+                .into_iter()
+                .partition(|(_, version, _)| *version <= LAST_VERSION_MOVING_WHOLE_PLACEMENTS);
+            groups.push(old);
+            versions = new;
+            names.push(name);
+        }
+        groups.push(versions);
+    }
+    assert_eq!(names, ["song"]);
+    for versions in &groups {
         // ID まで比べる相手: デバイスより前の版どうし、あとの版どうし。
         let last_like = |version: u64| {
             let before = version <= LAST_VERSION_BEFORE_DEVICES;
