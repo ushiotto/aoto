@@ -663,6 +663,7 @@ fn samples() -> Vec<String> {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
             dropped_envelopes: Vec::new(),
+            dropped_macro_targets: Vec::new(),
             view: Session::default().view(),
             path: path.map(PathBuf::from),
             dirty: path.is_some(),
@@ -703,6 +704,10 @@ fn samples() -> Vec<String> {
                 "clip": 1, "track": 2, "target": { "type": "track_mix", "param": "pan" },
             }))
             .expect("a dropped envelope")],
+            dropped_macro_targets: vec![serde_json::from_value(serde_json::json!({
+                "track": "master", "rack": 3, "macro": 4, "device": 5, "param": "gain_db",
+            }))
+            .expect("a dropped target")],
             view: Session::default().view(),
             path: None,
             dirty: false,
@@ -1095,7 +1100,7 @@ fn bindings_dir() -> PathBuf {
 /// 応答に添える再生位置 (`Answer::playhead`)、
 /// 応答に並ぶ、前の起動が残した作業 (`Answer::recovery`)、守りの状態 (`Answer::protection`)、取り戻した結果 (`Answer::recovered`)、
 /// 音声の依頼への答えと、その断りの種類。
-const WIRE_ROOTS: [&str; 23] = [
+const WIRE_ROOTS: [&str; 24] = [
     "ExportReport",
     "Request",
     "ProjectView",
@@ -1118,6 +1123,7 @@ const WIRE_ROOTS: [&str; 23] = [
     "TakeList",
     "PresetReport",
     "DroppedEnvelope",
+    "DroppedMacroTarget",
     "SoundReport",
 ];
 

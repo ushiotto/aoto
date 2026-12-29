@@ -20,9 +20,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::devices::Device;
-use crate::ids::{DeviceId, MacroId};
+use crate::history::Change;
+use crate::ids::{DeviceId, Host, MacroId, RackId, TrackId};
 use crate::mapping::{Dial, MapRange};
-use crate::parameters::{Automation, ParamId, Range};
+use crate::parameters::{Automation, ParamId, ParamValue, Range};
 use crate::project::SameBits;
 use crate::racks::{Rack, RackError};
 
@@ -88,6 +89,122 @@ impl PartialEq for MacroTarget {
             && from.same_bits(&other.from)
             && to.same_bits(&other.to)
     }
+}
+
+impl Macro {
+    /// `device` の `param` を先にする。もう先なら、範囲を替える。`range` の書いていない端は、いまのまま (新しい先なら、パラメータの端)。
+    ///
+    /// はじめの先を足したら、つまみの位置を、いまの値のところに合わせる。値のほうは、どの先も変えない。先になれるかと、範囲が中かは、
+    /// ラックの検査 ([`check`]) が見る。
+    ///
+    /// # Errors
+    ///
+    /// デバイスに、そのパラメータがないとき。
+    pub(crate) fn map(
+        &mut self,
+        device: &Device,
+        param: ParamId,
+        (from, to): (Option<f32>, Option<f32>),
+    ) -> Result<(), RackError> {
+        let now = device.settings.get(param).ok_or(RackError::MacroParam {
+            id: self.id,
+            device: device.id,
+            param,
+        })?;
+        let dial = Dial::Param(param);
+        let full = dial.full();
+        let mut target = MacroTarget {
+            device: device.id,
+            param,
+            from: full.from,
+            to: full.to,
+        };
+        let place = target.order();
+        let known = self
+            .targets
+            .binary_search_by_key(&place, MacroTarget::order);
+        if let Some(own) = known.ok().and_then(|at| self.targets.get(at)) {
+            target = *own;
+        }
+        // -0.0 は 0.0 にする (`crate::ParamDescriptor::canonical` と同じ理由)。
+        target.from = from.map_or(target.from, |value| value + 0.0);
+        target.to = to.map_or(target.to, |value| value + 0.0);
+        if let (true, ParamValue::Number(now)) = (self.targets.is_empty(), now) {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "0 から 1 の位置を f32 に丸めるだけ"
+            )]
+            let share = dial.share(target.range(), now) as f32;
+            // 無限大の範囲では NaN になる。位置はそのままにして、範囲のほうを検査に断らせる。
+            if (0.0..=1.0).contains(&share) {
+                self.value = share + 0.0;
+            }
+        }
+        match known {
+            Ok(at) => {
+                if let Some(own) = self.targets.get_mut(at) {
+                    *own = target;
+                }
+            }
+            Err(at) => self.targets.insert(at, target),
+        }
+        Ok(())
+    }
+
+    /// 先を 1 つ外す。
+    ///
+    /// # Errors
+    ///
+    /// 先ではないとき。
+    pub(crate) fn unmap(&mut self, device: DeviceId, param: ParamId) -> Result<(), RackError> {
+        let own = |own: &MacroTarget| (own.device, own.param) == (device, param);
+        let at = self.targets.iter().position(own);
+        let id = self.id;
+        let at = at.ok_or(RackError::MacroNotMapped { id, device, param })?;
+        self.targets.remove(at);
+        Ok(())
+    }
+}
+
+/// デバイスがラックからいなくなって、マクロが失った先 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct DroppedMacroTarget {
+    pub track: Host<TrackId>,
+    pub rack: RackId,
+    pub r#macro: MacroId,
+    pub device: DeviceId,
+    pub param: ParamId,
+}
+
+/// `changes` で、デバイスがラックからいなくなって、マクロが失った先。マクロごと消えたものと、自分で外したものは、入らない。
+pub(crate) fn dropped(changes: &[Change]) -> Vec<DroppedMacroTarget> {
+    let mut found = Vec::new();
+    for change in changes {
+        let Change::Racks {
+            track_id,
+            before,
+            after,
+        } = change
+        else {
+            continue;
+        };
+        for rack in after {
+            let was = before.iter().find(|own| own.id == rack.id);
+            for old in was.iter().flat_map(|own| &own.macros) {
+                let inside = |own: &MacroTarget| rack.devices().any(|id| id == own.device);
+                let gone = old.targets.iter().filter(|own| !inside(own));
+                found.extend(gone.map(|own| DroppedMacroTarget {
+                    track: *track_id,
+                    rack: rack.id,
+                    r#macro: old.id,
+                    device: own.device,
+                    param: own.param,
+                }));
+            }
+        }
+    }
+    found
 }
 
 impl MacroTarget {

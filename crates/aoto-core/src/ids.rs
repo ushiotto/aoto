@@ -460,6 +460,55 @@ impl FromStr for ChainPlace {
     }
 }
 
+/// マクロの指し方 (持ち主のチェーンの中で): ラックとその中の番号か、マクロの ID。
+///
+/// JSON では `{"rack": 1, "macro": 2}` か `{"id": 30}`、CLI では `1.2` (`id:20.2`) か `id:30`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "{\"rack\": <rack>, \"macro\": <macro>} or {\"id\": <n>} for a macro id"
+)]
+pub enum MacroRef {
+    Within {
+        rack: RackRef,
+        r#macro: Ref<MacroId>,
+    },
+    Id {
+        id: MacroId,
+    },
+}
+
+impl fmt::Display for MacroRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Within { rack, r#macro } => write!(f, "{rack}.{macro}"),
+            Self::Id { id } => write!(f, "{id}"),
+        }
+    }
+}
+
+impl FromStr for MacroRef {
+    type Err = InvalidSelector;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let forms = "a macro as <rack>.<macro> (1-based numbers or id:<n>), or id:<n>";
+        let wrong = || InvalidSelector::expected(forms, text);
+        if let Some((rack, own)) = text.split_once('.') {
+            return Ok(Self::Within {
+                rack: rack.parse().map_err(|_| wrong())?,
+                r#macro: own.parse().map_err(|_| wrong())?,
+            });
+        }
+        match text.parse().map_err(|_| wrong())? {
+            Ref::Id { id } => Ok(Self::Id { id }),
+            // 番号だけでは、どのラックのものか決まらない。
+            Ref::Position(_) => Err(wrong()),
+        }
+    }
+}
+
 /// デバイスのチェーンの持ち主: トラック (リターン・グループも) か、マスター。`T` は、トラックの指し方。
 ///
 /// デバイスのコマンドの `track` は、これで指す: マスターのための、もう 1 組のコマンドは要らない。JSON では `"master"` か、

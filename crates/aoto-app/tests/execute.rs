@@ -2814,3 +2814,55 @@ fn quitting_with_unsaved_changes_is_refused_unless_the_request_says_discard() {
     let on_file = aoto_app::execute_on_file(&file, &quit(true)).expect_err("needs the app");
     assert!(matches!(on_file, Error::DocumentNeedsApp), "{on_file:?}");
 }
+
+/// デバイスを抜いてマクロが失った先は、その編集の答えに載り、次の編集で消える。自分で外した先は、載らない。
+#[test]
+fn the_answer_names_the_targets_a_macro_lost() {
+    let (mut app, _shown) = app();
+    let project = app.document().session().project();
+    let devices = &project.tracks[0].devices;
+    let kind = ParamId::CutoffHz.descriptor().device;
+    let at = devices.iter().position(|own| own.kind() == kind);
+    let (at, device) = at.map(|at| (at + 1, devices[at].id)).expect("a filter");
+    let own: aoto_core::MacroRef = "1.1".parse().expect("macro");
+    let mut edit = |command: Command| app.execute(&dispatch(command)).expect("edit");
+    edit(Command::RackGroup {
+        track: 1.into(),
+        first: at.into(),
+        last: (at + 1).into(),
+    });
+    edit(Command::MacroAdd {
+        track: 1.into(),
+        rack: 1.into(),
+        name: None,
+    });
+    let map = |param| Command::MacroMap {
+        track: 1.into(),
+        r#macro: own,
+        device: at.into(),
+        param,
+        from: None,
+        to: None,
+    };
+    edit(map(ParamId::CutoffHz));
+    edit(map(ParamId::Resonance));
+    let unmapped = edit(Command::MacroUnmap {
+        track: 1.into(),
+        r#macro: own,
+        device: at.into(),
+        param: ParamId::Resonance,
+    });
+    assert_eq!(unmapped.dropped_macro_targets, []);
+    let removed = edit(Command::DeviceRemove {
+        track: 1.into(),
+        device: at.into(),
+    });
+    let told = removed.dropped_macro_targets.iter();
+    let told: Vec<_> = told.map(|own| (own.device, own.param)).collect();
+    assert_eq!(told, [(device, ParamId::CutoffHz)]);
+    let undone = edit(Command::Undo);
+    assert_eq!(undone.dropped_macro_targets, []);
+    let project = app.document().session().project();
+    let back = &project.tracks[0].racks[0].macros[0].targets;
+    assert_eq!(back.len(), 1, "Undo で戻る");
+}

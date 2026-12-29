@@ -56,8 +56,9 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{
     AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
-    DroppedEnvelope, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView, RefusedAdd,
-    RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId, TrackRef,
+    DroppedEnvelope, DroppedMacroTarget, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView,
+    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
+    TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -918,6 +919,10 @@ pub struct Answer {
     /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_envelopes: Vec<DroppedEnvelope>,
+    /// デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。文書のいちばん新しい編集のぶんだけで、次の編集で消える。
+    /// なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_macro_targets: Vec<DroppedMacroTarget>,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery: Vec<Recoverable>,
@@ -1084,6 +1089,10 @@ pub struct Shown {
     /// 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dropped_envelopes: Vec<DroppedEnvelope>,
+    /// デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。文書のいちばん新しい編集のぶんだけで、次の編集で消える。
+    /// なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped_macro_targets: Vec<DroppedMacroTarget>,
     /// (--live) 前の起動が残した、保存していない作業。`aoto --live recover <journal>` で取り戻し、
     /// `aoto --live recovery-discard <journal>` で捨てる。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1122,6 +1131,7 @@ impl From<Answer> for Shown {
             playhead: answer.playhead,
             reductions: answer.reductions,
             dropped_envelopes: answer.dropped_envelopes,
+            dropped_macro_targets: answer.dropped_macro_targets,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
@@ -1877,6 +1887,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedEnvelope>>", optional))]
     pub dropped_envelopes: Vec<DroppedEnvelope>,
+    /// デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。文書のいちばん新しい編集のぶんだけで、次の編集で消える。
+    /// なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMacroTarget>>", optional))]
+    pub dropped_macro_targets: Vec<DroppedMacroTarget>,
     /// 開いているファイル。まだ保存していなければ null。
     pub path: Option<String>,
     /// 保存していない変更があるか。再生 (起動・停止) では変わらない。

@@ -82,7 +82,7 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 23] = [
+const WIRE_ROOTS: [&str; 24] = [
     "ExportReport",
     "Request",
     "ProjectView",
@@ -105,6 +105,7 @@ const WIRE_ROOTS: [&str; 23] = [
     "TakeList",
     "PresetReport",
     "DroppedEnvelope",
+    "DroppedMacroTarget",
     "SoundReport",
 ];
 
@@ -320,6 +321,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         refused_keys: Vec::new(),
         reductions: Vec::new(),
         dropped_envelopes: Vec::new(),
+        dropped_macro_targets: Vec::new(),
         refused_adds: Vec::new(),
         job: None,
         started: None,

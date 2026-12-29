@@ -222,6 +222,12 @@ pub enum RackError {
     MacroNotLinear { id: MacroId, param: ParamId },
     #[error("the range of {param} in macro {id} must stay between {}", reach(*.param))]
     MacroRange { id: MacroId, param: ParamId },
+    #[error("macro {id} does not turn {param} of device {device}")]
+    MacroNotMapped {
+        id: MacroId,
+        device: DeviceId,
+        param: ParamId,
+    },
     #[error("the targets of macro {id} are not in order, or one of them is there twice")]
     MacroUnsorted { id: MacroId },
     #[error(

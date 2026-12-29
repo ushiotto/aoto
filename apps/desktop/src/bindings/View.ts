@@ -5,6 +5,7 @@ import type { AudioReport } from "./AudioReport";
 import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
+import type { DroppedMacroTarget } from "./DroppedMacroTarget";
 import type { ExportReport } from "./ExportReport";
 import type { Imported } from "./Imported";
 import type { Job } from "./Job";
@@ -78,6 +79,11 @@ reductions?: Array<Reduction>,
  * 編集のぶんだけで、次の編集で消える。なければ、項目ごと出ない。
  */
 dropped_envelopes?: Array<DroppedEnvelope>, 
+/**
+ * デバイスがラックからいなくなった編集 (抜く・外へ出す) で、マクロが失った先。文書のいちばん新しい編集のぶんだけで、次の編集で消える。
+ * なければ、項目ごと出ない。
+ */
+dropped_macro_targets?: Array<DroppedMacroTarget>, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */

@@ -18,12 +18,12 @@ use crate::follow::FollowAction;
 use crate::history::Change;
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef,
-    IdAllocator, LfoId, LfoRef, MappingId, MappingRef, NoteId, NoteRef, RackChainId, RackChainRef,
-    RackId, RackRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    IdAllocator, LfoId, LfoRef, MacroId, MacroRef, MappingId, MappingRef, NoteId, NoteRef,
+    RackChainId, RackChainRef, RackId, RackRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
-use crate::macros;
+use crate::macros::{self, Macro};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
@@ -1461,6 +1461,43 @@ impl Project {
         room.ok_or(CommandError::NoSuchRackChain { track, rack, chain })
     }
 
+    /// `track` のマクロの、ラックの指し方と、ラックの中の位置 (0 始まり)。
+    fn macro_position(
+        &self,
+        track: HostRef,
+        r#macro: MacroRef,
+    ) -> Result<(RackRef, usize), CommandError> {
+        let missing = CommandError::NoSuchMacro { track, r#macro };
+        let (rack, at) = match r#macro {
+            MacroRef::Within { rack, r#macro } => {
+                let (chain, index) = self.rack_position(track, rack)?;
+                let own = chain.racks.get(index);
+                (own, own.and_then(|own| position_of(&own.macros, r#macro)))
+            }
+            MacroRef::Id { id } => {
+                let place = |own: &Rack| own.macros.iter().position(|own| own.id == id);
+                let mut racks = self.chain(track)?.racks.iter();
+                let found = racks.find_map(|own| Some((own, place(own)?)));
+                found.map_or((None, None), |(own, at)| (Some(own), Some(at)))
+            }
+        };
+        let (rack, at) = rack.zip(at).ok_or(missing)?;
+        Ok((Ref::Id { id: rack.id }, at))
+    }
+
+    /// マクロ 1 つを `edit` で書き換える変更。
+    fn reknob(
+        &self,
+        track: HostRef,
+        r#macro: MacroRef,
+        edit: impl FnOnce(&mut Macro) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (rack, at) = self.macro_position(track, r#macro)?;
+        self.rechain(track, rack, |own| {
+            own.macros.get_mut(at).map_or(Ok(()), edit)
+        })
+    }
+
     /// ラック 1 つを `edit` で書き換える変更。デバイスの並びは変えない。
     fn rechain(
         &self,
@@ -2700,6 +2737,56 @@ impl Project {
                 chain,
                 muted,
             } => self.remix(*track, *rack, *chain, |own| own.muted = *muted),
+            Command::MacroAdd { track, rack, name } => self.rechain(*track, *rack, |own| {
+                own.macros.push(Macro {
+                    id: ids.allocate()?,
+                    name: name.clone().unwrap_or_default(),
+                    value: 0.0,
+                    targets: Vec::new(),
+                });
+                Ok(())
+            }),
+            Command::MacroRemove { track, r#macro } => {
+                let (rack, at) = self.macro_position(*track, *r#macro)?;
+                self.rechain(*track, rack, |own| {
+                    own.macros.remove(at);
+                    Ok(())
+                })
+            }
+            Command::MacroRename {
+                track,
+                r#macro,
+                name,
+            } => self.reknob(*track, *r#macro, |own| {
+                own.name.clone_from(name);
+                Ok(())
+            }),
+            Command::MacroMap {
+                track,
+                r#macro,
+                device,
+                param,
+                from,
+                to,
+            } => {
+                let (_, _, found) = self.device_position(*track, *device)?;
+                self.reknob(*track, *r#macro, |own| {
+                    own.map(found, *param, (*from, *to))?;
+                    Ok(())
+                })
+            }
+            Command::MacroUnmap {
+                track,
+                r#macro,
+                device,
+                param,
+            } => {
+                let (_, _, found) = self.device_position(*track, *device)?;
+                self.reknob(*track, *r#macro, |own| {
+                    own.unmap(found.id, *param)?;
+                    Ok(())
+                })
+            }
             Command::LfoAdd { track, shape, rate } => {
                 let own = self.track(*track)?;
                 let found = own.lfos.len() + 1;
@@ -3045,6 +3132,13 @@ impl Entity for Scene {
 impl Entity for Asset {
     type Id = AssetId;
     fn id(&self) -> AssetId {
+        self.id
+    }
+}
+
+impl Entity for Macro {
+    type Id = MacroId;
+    fn id(&self) -> MacroId {
         self.id
     }
 }
