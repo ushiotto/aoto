@@ -20,6 +20,7 @@ mod export;
 pub mod launch;
 mod lfo;
 pub mod live;
+pub mod marks;
 pub mod meters;
 mod metronome;
 pub mod monitor;
@@ -58,12 +59,13 @@ use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLan
 pub use lfo::swung;
 use lfo::{SongClock, TrackMods};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Presses, Strike, Tap};
+use marks::{Marker, PlayedMark};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
 use monitor::Gate;
 use notes::NoteChain;
 use plan::{ClipPlan, RenderPlan, Stamp};
-use record::{At, RecordOrder, Recorder};
+use record::{AskedAt, At, RecordOrder, Recorder};
 use route::{Cue, Port};
 use scheduler::Sink;
 use serde::Serialize;
@@ -516,6 +518,8 @@ pub struct Engine {
     past: Past,
     /// 頼まれた録音の、境 ([`record`])。
     recorder: Recorder,
+    /// 頼まれているあいだの、演奏の印 ([`marks`])。
+    marker: Marker,
     /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
     output: Option<u64>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
@@ -606,6 +610,7 @@ impl Engine {
             passage: Passage::START,
             past: Past::new(),
             recorder: Recorder::new(),
+            marker: Marker::new(rate),
             output: None,
             adopted: None,
             slots: Slots::new(home),
@@ -802,6 +807,7 @@ impl Engine {
                     lane: Lane {
                         next: None,
                         song: song::Spot::NOWHERE,
+                        since: Beats::ZERO,
                         ..*lane
                     },
                 });
@@ -959,6 +965,7 @@ impl Engine {
         out.fill(0.0);
         self.work = Work::default();
         self.recorder.forget_edges();
+        self.marker.forget_marks();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         let output = self.output;
         self.output = output.map(|output| output.saturating_add(self.nanos(frames)));
@@ -968,6 +975,9 @@ impl Engine {
             .is_some_and(|before| before != plan.generation());
         if changed && self.recorder.is_active() {
             self.record_adopting(plan);
+        }
+        if self.marker.is_active() {
+            self.mark_adopting(plan, changed);
         }
         if changed && opened && plan.sample_rate() == self.rate {
             // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
@@ -1114,6 +1124,9 @@ impl Engine {
             self.clock_in(plan, false);
             if self.recorder.is_active() {
                 self.record_due(plan, wrapped);
+            }
+            if self.marker.is_active() {
+                self.mark(plan, wrapped);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
@@ -1323,6 +1336,58 @@ impl Engine {
     /// 最後の `render` のあいだに起きた、録音の境 (起きた順)。
     pub fn record_edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
         self.recorder.edges()
+    }
+
+    /// 演奏の印を頼む ([`marks`])。次の `render` から、終わりの印まで。前の頼みが終わっていなければ、それは印なしで忘れられる。
+    pub fn mark_played(&mut self, asked: AskedAt) {
+        self.marker.begin(asked);
+    }
+
+    /// 頼んだ印を終える: 次の `render` の頭で。
+    pub const fn stop_marking(&mut self) {
+        self.marker.stop();
+    }
+
+    /// 頼まれた印を、終わりの印を出さずにやめる: 受け取る側が、もういない。
+    pub const fn cancel_marking(&mut self) {
+        self.marker.cancel();
+    }
+
+    /// 最後の `render` のあいだの、演奏の印 (起きた順)。
+    #[must_use]
+    pub fn played_marks(&self) -> &[PlayedMark] {
+        self.marker.marks()
+    }
+
+    /// `render` の頭で、計画を当てる前に: 終えるよう頼まれたか、計画が、曲を止める・動かす・別の文書にするものなら、ここで終わる。
+    fn mark_adopting(&mut self, plan: &RenderPlan, changed: bool) {
+        let position = self.transport.position_at(self.frame);
+        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+        self.marker.give_up(self.frame, position);
+        if plan.sample_rate() != self.rate {
+            self.marker.end(TakeEnd::OutputLost, self.frame, position);
+        } else if changed {
+            let next = (plan.generation(), Applied::of(plan.transport()));
+            self.marker.adopt(next, self.frame, position);
+        }
+    }
+
+    /// 次に書くフレームで起きることが、すべて済んだ。曲が動いていれば、鳴らすものの替わったトラックに印を付ける。
+    fn mark(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
+        let Some(timeline) = self.transport.timeline() else {
+            return;
+        };
+        let at = marks::Sight {
+            frame: self.frame,
+            position: timeline.beats_at(self.frame),
+            next: timeline.beats_at(self.frame.saturating_add(1)),
+            wrapped,
+        };
+        let lanes = &self.slots.lanes;
+        let tracks = plan.tracks().iter().zip(&self.slots.route);
+        let tracks = tracks.filter_map(|(track, slot)| Some((track, lanes.get(*slot)?, *slot)));
+        let now = (plan.generation(), self.transport.applied());
+        self.marker.look(&at, now, tracks);
     }
 
     /// 計画を当てる前に: それが、録っている曲を止める・動かす・別の文書にするものなら、録音はここで終わる。

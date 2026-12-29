@@ -11,11 +11,15 @@
 mod sampler_support;
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, MidiMessage, PadId, ParamHome, ParamId, ParamValue,
-    SampleMode, TrackId,
+    BandSwitch, Command, DeviceKind, Generation, MidiMessage, PadId, ParamHome, ParamId,
+    ParamValue, SampleMode, SongPosition, TrackId,
 };
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
-use aoto_engine::Engine;
+use aoto_engine::marks::{Marked, PlayedMark};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::record::AskedAt;
+use aoto_engine::{Engine, Play};
+use aoto_pcm::SoundKey;
 use sampler_support::*;
 
 /// 250 ms (48 kHz)。
@@ -302,4 +306,87 @@ fn a_press_that_finds_no_room_lets_go_of_the_oldest_on_any_track() {
     let (both, alone) = (hear(&with(16)), hear(&alone));
     assert_ne!(both[..1_600 * 2], alone[..1_600 * 2]);
     assert_eq!(both[(1_600 + 490) * 2..], alone[(1_600 + 490) * 2..]);
+}
+
+/// 聞いただけのパッドは、演奏ではない: 演奏の印 ([`aoto_engine::marks`]) は、いくつ押しても、押さないときと同じ。
+/// 押すところと離すところでもブロックは切れるので、起動・折り返し・停止のちょうどそのフレームに重ねる。
+#[test]
+fn a_pressed_pad_leaves_no_mark_of_the_performance() {
+    const BEAT: usize = 24_000;
+    const BLOCK: usize = 1_000;
+    let beats = SongPosition::Beats;
+    let mut studio = kit(&[(42, 0.0, 0.5, 100)]);
+    studio.run(&[
+        Command::TempoSet { bpm: 120.0 },
+        Command::LoopSet {
+            start: beats(0.0),
+            end: beats(4.0),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+    ]);
+    let mut stopped = studio.session.clone();
+    let stop = Command::TrackStop { track: 1.into() };
+    stopped.dispatch(&stop).expect("stop");
+    let transport = studio.session.runtime().transport();
+    let asked = AskedAt {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+    };
+    let (track, pads) = names(&studio);
+    let play = |hits: &[usize]| {
+        // 計画は、音を書く場所をエンジンに渡す: 鳴らすたびに作る。
+        let before = studio.plan();
+        let (project, runtime) = (stopped.project(), stopped.runtime());
+        let assets = project.assets.iter();
+        let sounds = studio
+            .shelf
+            .lend(assets.map(|asset| SoundKey::from(&asset.source)));
+        let after = RenderPlan::with_samples(Generation::FIRST, project, runtime, &sounds, SR);
+        let mut engine = Engine::playing(SR, Play::Song);
+        engine.mark_played(asked);
+        let (mut marks, mut sound) = (Vec::<PlayedMark>::new(), Vec::new());
+        for at in (0..9 * BEAT).step_by(BLOCK) {
+            // 5 拍めの途中で、止めるよう頼む。止まるのは、次の小節の頭。
+            let plan = if at < 5 * BEAT { &before } else { &after };
+            let inside = hits.iter().filter(|hit| (at..at + BLOCK).contains(*hit));
+            let events: Vec<LiveEvent> = inside
+                .map(|hit| LiveEvent {
+                    offset: hit - at,
+                    deed: LiveDeed::Pad {
+                        track,
+                        pad: pads[0],
+                        velocity: 100,
+                    },
+                })
+                .collect();
+            let mut out = vec![0.0_f32; BLOCK * 2];
+            engine.render_live(plan, &events, &mut out);
+            marks.extend_from_slice(engine.played_marks());
+            sound.extend(out.iter().map(|sample| sample.to_bits()));
+        }
+        (marks, sound)
+    };
+    let edges = [0, 4 * BEAT, 8 * BEAT];
+    let hits: Vec<usize> = (0..9 * BEAT)
+        .filter(|at| {
+            edges.iter().any(|edge| {
+                *at == *edge || at + 1 == *edge || at + HOLD == *edge || *at == edge + 777
+            })
+        })
+        .collect();
+    assert_eq!(hits.len(), 10);
+    let (alone, quiet) = play(&[]);
+    let (pressed, loud) = play(&hits);
+    assert_ne!(quiet, loud);
+    assert_eq!(pressed, alone);
+    let wraps = |mark: &&PlayedMark| matches!(mark.what, Marked::Wrapped { .. });
+    let sources = |mark: &&PlayedMark| matches!(mark.what, Marked::Source { .. });
+    assert_eq!(alone.iter().filter(wraps).count(), 2);
+    assert_eq!(alone.iter().filter(sources).count(), 2, "{alone:?}");
 }
