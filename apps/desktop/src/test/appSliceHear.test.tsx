@@ -35,6 +35,16 @@ test.each([
   expect(partsHeard()).toEqual(["0-6000", "stop"]);
 });
 
+test("a cut that is refused has stopped the sound too", async () => {
+  await openSlices();
+  await hear();
+  await partBecomes({ state: "playing" });
+  answeringTo("cut", { kind: "rejected", message: "no" });
+  await click("切り分ける");
+  expect(said()).toBe("no");
+  expect(partsHeard()).toEqual(["0-6000", "stop"]);
+});
+
 test("nothing is stopped when nothing plays", async () => {
   await openSlices();
   await hear();
