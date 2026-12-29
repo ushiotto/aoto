@@ -347,6 +347,9 @@ pub(crate) struct TrackMods {
 }
 
 impl TrackMods {
+    /// LFO のないもの。
+    pub(crate) const NONE: &'static Self = &Self { knobs: Vec::new() };
+
     /// 確保する (制御側で呼ぶ)。
     pub(crate) fn of(track: &Track, rate: SampleRate) -> Self {
         Self::from(&track.lfos, rate)

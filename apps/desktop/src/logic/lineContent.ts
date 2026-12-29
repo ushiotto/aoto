@@ -1,13 +1,15 @@
 // 曲の時間の線の点と、それがいつのものか。表示 (`View`) では、線はどれも要約 (先と、点の数と、最後に変わった revision) で、点が付くのは、
 // 開いている 1 つだけ。クリップの src/logic/clipContent.ts と同じ形。
-import type { DocumentId, LineDetail, Project, TrackId, View } from "../types";
+import type { DocumentId, LineDetail, Project, View } from "../types";
 import { nameOf } from "./driven";
 import type { Points } from "./lanePoints";
 import type { LaneTarget } from "./laneScale";
+import type { HostId } from "./slots";
 
 /** 曲の時間の線の場所。まだ線が無い値でもよい。 */
 export interface LinePlace {
-  track: TrackId;
+  /** 線の持ち主。マスターなら "master"。 */
+  track: HostId;
   target: LaneTarget;
 }
 export const placeKey = ({ track, target }: LinePlace): string => nameOf(track, target);
@@ -21,9 +23,9 @@ export interface LineContent {
 }
 
 /** 線の要約。線が無ければ undefined。 */
-export const summaryAt = ({ tracks }: Project, place: LinePlace) => {
+export const summaryAt = ({ tracks, master }: Project, place: LinePlace) => {
   const name = placeKey(place);
-  const own = tracks.find(({ id }) => id === place.track);
+  const own = place.track === "master" ? master : tracks.find(({ id }) => id === place.track);
   return own?.lines?.find(({ target }) => nameOf(place.track, target) === name);
 };
 

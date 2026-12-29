@@ -2624,9 +2624,9 @@ impl App {
             }
             Request::LineDetail { track, target } => {
                 let project = self.document.session().project();
-                let (own, line) = project.song_line(*track, *target)?;
+                let (track, line) = project.song_line(*track, *target)?;
                 let detail = Box::new(aoto_ipc::LineDetail {
-                    track: own.id,
+                    track,
                     line: line.clone(),
                 });
                 return Ok(View {

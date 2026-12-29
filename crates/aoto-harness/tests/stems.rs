@@ -52,7 +52,10 @@ fn sum(session: &Session, stems: &[Vec<f32>], frames: usize) -> Vec<f32> {
 /// マスターで何もしない、音の指紋のプロジェクト。
 fn unmastered() -> Vec<(&'static str, Session)> {
     let mut all = projects::golden().expect("the golden projects");
-    all.retain(|(_, session)| session.project().master.devices.is_empty());
+    all.retain(|(_, session)| {
+        let master = &session.project().master;
+        master.devices.is_empty() && master.lines.is_empty()
+    });
     for (name, session) in &mut all {
         let done = session.dispatch(&Command::MasterSetVolume { volume_db: 0.0 });
         done.unwrap_or_else(|error| panic!("{name}: {error}"));

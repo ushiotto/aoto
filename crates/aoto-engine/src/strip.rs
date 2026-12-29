@@ -190,6 +190,15 @@ impl Strip {
         self.live = false;
     }
 
+    /// 鳴っているものがない: 音量は、向かう途中なしで、つまみの値か線の値になる。
+    fn renew(&mut self, volume_db: f32) {
+        if self.live {
+            self.faders.iter_mut().for_each(Cursor::reset);
+            self.fresh = true;
+            self.volume_db.aim(volume_db, 0);
+        }
+    }
+
     /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
     pub(crate) fn settle(&mut self, plan: &StripPlan, rate: SampleRate) {
         let gate = if plan.audible { 1.0 } else { 0.0 };
@@ -414,49 +423,67 @@ pub(crate) fn scale(frame: &mut Frame, gains: Frame) {
 /// マスターの音量。鳴っているものがないときに動かした値は、向かう途中なしで効く (トラックのストリップと同じ:
 /// 次の音の鳴り始めが、前の音量から滑ってこない)。
 pub(crate) struct Master {
-    volume_db: Smoothed,
+    /// 音量を持つストリップ。パンは真ん中、門は開いたまま。
+    fader: Strip,
     gain: f64,
-    live: bool,
 }
 
 impl Master {
     pub(crate) const FREE: Self = Self {
-        volume_db: Smoothed::IDLE,
+        fader: Strip::FREE,
         gain: 1.0,
-        live: false,
     };
+
+    /// 音量が `volume_db` のときの、ストリップの値。
+    pub(crate) const fn plan(volume_db: f32) -> StripPlan {
+        StripPlan {
+            volume_db,
+            pan: 0.0,
+            audible: true,
+        }
+    }
 
     /// 次の値は、向かう途中なしで効く (再生を頭に戻した、別の文書に替わった、すべてのトラックが鳴り終わった)。
     pub(crate) const fn clear(&mut self) {
-        self.live = false;
+        self.fader.clear();
     }
 
     /// 計画が替わったブロックの先頭で、値を `volume_db` へ向かわせる。`silent` なら (鳴っているものがない)、
-    /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。
+    /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。線が動かしている値は、つまみでは動かない。
     pub(crate) fn settle(&mut self, volume_db: f32, rate: SampleRate, silent: bool) {
-        if self.live {
-            let frames = if silent {
-                0
-            } else {
-                frames(MixParam::VolumeDb, rate)
-            };
-            self.volume_db.aim(volume_db, frames);
-        } else {
-            self.volume_db.snap(volume_db);
-            self.live = true;
+        if silent {
+            self.fader.renew(volume_db);
         }
-        self.gain = db_to_gain(self.volume_db.current());
+        self.fader.settle(&Self::plan(volume_db), rate);
+        // 音が着くまでの遅れは、時計の側が知っている ([`crate::envelope::Score`])。
+        self.fader.begin(u32::MAX);
+        self.gain = db_to_gain(self.fader.volume_db.current());
     }
 
-    /// 和 `out` に音量をかける。0 dB を超えても止めない。ちょうど 0 dB なら、和をそのまま出す。
-    pub(crate) fn process(&mut self, out: &mut [f32]) {
-        let mut frames = out.as_chunks_mut::<2>().0.iter_mut();
-        while self.volume_db.ramping() {
+    /// 和 `out` に音量をかける。0 dB を超えても止めない。ちょうど 0 dB なら、和をそのまま出す。線があれば、`late` フレーム前の
+    /// 時計で読んだ値をかける。
+    pub(crate) fn process(&mut self, mix: &Mix<'_>, late: u32, out: &mut [f32]) {
+        let out = out.as_chunks_mut::<2>().0;
+        if self.fader.follows(mix) {
+            let mut gains = [[0.0; 2]; RUN];
+            for (index, piece) in out.chunks_mut(RUN).enumerate() {
+                let gains = gains.get_mut(..piece.len()).unwrap_or_default();
+                self.fader.drive_all(mix, index * RUN, late, gains);
+                for (frame, [gain, _]) in piece.iter_mut().zip(gains) {
+                    attenuate(frame, *gain);
+                }
+            }
+            self.gain = db_to_gain(self.fader.volume_db.current());
+            return;
+        }
+        self.fader.skip(out.len(), late, mix.rate);
+        let mut frames = out.iter_mut();
+        while self.fader.volume_db.ramping() {
             let Some(frame) = frames.next() else {
                 return;
             };
-            self.volume_db.advance();
-            self.gain = db_to_gain(self.volume_db.current());
+            self.fader.volume_db.advance();
+            self.gain = db_to_gain(self.fader.volume_db.current());
             attenuate(frame, self.gain);
         }
         if self.gain.to_bits() != 1.0f64.to_bits() {
@@ -567,16 +594,27 @@ mod tests {
         assert_eq!(heard, [[0.0, 1.0]; 2]);
     }
 
+    /// 線のないマスターを通す。
+    fn unlined(master: &mut Master, out: &mut [f32]) {
+        let mix = Mix {
+            drive: None,
+            plan: &Master::plan(0.0),
+            rate: RATE,
+            paces: &Paces::new(RATE),
+        };
+        master.process(&mix, 0, out);
+    }
+
     #[test]
     fn the_master_scales_without_a_ceiling_and_leaves_zero_db_alone() {
         let mut master = Master::FREE;
         master.settle(0.0, RATE, false);
         let mut sum = [3.5f32, -7.25, 1e-3, f32::MIN_POSITIVE];
-        master.process(&mut sum);
+        unlined(&mut master, &mut sum);
         assert_eq!(sum, [3.5, -7.25, 1e-3, f32::MIN_POSITIVE]);
         master.clear();
         master.settle(6.0, RATE, false);
-        master.process(&mut sum);
+        unlined(&mut master, &mut sum);
         assert!((f64::from(sum[0]) - 3.5 * db_to_gain(6.0)).abs() < 1e-6);
         assert!(sum[1] < -14.0);
     }
@@ -590,7 +628,7 @@ mod tests {
             for size in sizes {
                 master.settle(-6.0, RATE, false);
                 let mut block = vec![1.0f32; size * 2];
-                master.process(&mut block);
+                unlined(&mut master, &mut block);
                 heard.extend(block);
             }
             heard

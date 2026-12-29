@@ -31,6 +31,7 @@ const WINDOW_ONLY: &[&str] = &[
     "Project",
     "ProjectSummary",
     "TrackSummary",
+    "MasterSummary",
     "ClipSummary",
     "PlacementSummary",
     "PlacedClipSummary",

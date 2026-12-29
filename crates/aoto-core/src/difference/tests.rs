@@ -34,6 +34,13 @@ fn line(track: usize, scene: usize, target: &Value) -> Value {
         "points": [{"beat": 0.0, "value": -3.0, "shape": "linear"}]})
 }
 
+/// `line` を、マスターの曲の時間の線にしたもの。
+fn on_master(mut line: Value) -> Value {
+    line["track"] = json!("master");
+    line["scene"] = json!("song");
+    line
+}
+
 fn cc(number: u8) -> Value {
     json!({"input": null, "channel": 1, "control": {"cc": number}})
 }
@@ -98,6 +105,11 @@ pub(crate) fn stage() -> Session {
     let mut pan = line(1, 2, &json!({"type": "track_mix", "param": "pan"}));
     pan["points"][0]["value"] = json!(0.25);
     commands.push(pan);
+    // 曲の時間の線: マスターの音量と、そのデバイス 1 つめ。
+    let gain = param(1, 1, "gain_db");
+    for target in [&json!({"type": "track_mix", "param": "volume_db"}), &gain] {
+        commands.push(on_master(line(1, 1, target)));
+    }
     for (scene, other) in [(1, 2), (2, 1)] {
         commands.push(json!({"type": "clip_set_follow", "track": 1, "scene": scene, "count": 1, "unit": "loops",
             "a": {"type": "clip", "clip": other}, "chance_a": 100, "b": {"type": "nothing"}, "chance_b": 0}));
@@ -132,7 +144,7 @@ pub(crate) fn stage() -> Session {
 fn nearby() -> impl Strategy<Value = Command> {
     let nothing = || json!({"type": "nothing"});
     let numbers = (1u8..11, 1u8..11, 1u8..6, 1u8..6, -12i8..7);
-    (0usize..47, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
+    (0usize..51, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
         let own = track.min(3);
         let host = if track > 7 { json!("master") } else { json!(1 + track % 2) };
         let kinds = ["gain", "eq", "compressor", "delay", "scale"];
@@ -197,6 +209,14 @@ fn nearby() -> impl Strategy<Value = Command> {
             43 => json!({"type": "track_clear_sample", "track": 1}),
             44 => json!({"type": "send_set", "track": 4, "to": 5, "level_db": value.min(6)}),
             45 => json!({"type": "track_set_mute", "track": own, "muted": value > 0}),
+            47 | 48 => {
+                let target = if row > 3 { json!({"type": "track_mix", "param": "volume_db"}) } else { param(1, scene.into(), "gain_db") };
+                let mut line = on_master(line(1, 1, &target));
+                line["points"][0]["value"] = json!(value.min(6));
+                line
+            }
+            49 => json!({"type": "envelope_clear", "track": "master", "scene": "song",
+                "target": {"type": "track_mix", "param": "volume_db"}}),
             _ => json!({"type": "scene_add", "name": "new"}),
         })
     })
@@ -564,6 +584,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
         "envelope-",
         "envelope+",
         "envelope=",
+        "song_line on the master",
         "note_added",
         "note_removed",
         "note=",

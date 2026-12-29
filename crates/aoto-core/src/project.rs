@@ -11,7 +11,7 @@ use crate::devices::{
     DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_HISTORY_DEVICES,
 };
 use crate::envelope::{
-    check_envelopes, check_song_lines, check_targets, line_track, with_point, without_point,
+    check_envelopes, check_song_lines, check_targets, line_to, with_point, without_point,
     Automated, Envelope, EnvelopeError, EnvelopePoint, EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
 };
 use crate::follow::FollowAction;
@@ -901,6 +901,10 @@ impl Project {
                 problem: error.to_string(),
             })?;
         }
+        self.master.check_lines().map_err(|error| InvalidProject {
+            location: whole,
+            problem: format!("master: the envelopes along the song: {error}"),
+        })?;
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
         let count = self.placements();
@@ -1196,7 +1200,7 @@ impl Project {
         });
         for from in &self.tracks {
             let sent = Automated::SendLevel { to: target.id };
-            changes.extend(self.unautomated(from.id, |own| own == sent));
+            changes.extend(self.unautomated(Host::Track(from.id), |own| own == sent));
             changes.extend(from.send_to(target.id).map(|send| Change::Send {
                 track_id: from.id,
                 to: target.id,
@@ -1717,12 +1721,10 @@ impl Project {
     /// エンベロープ・LFO の先も、同じ段で外す。
     fn emptied(&self, chain: &Chain<'_>, gone: &[DeviceId], after: Vec<Rack>) -> Vec<Change> {
         let mut changes = self.unmapped_with(chain, gone, &after);
-        if let Host::Track(track_id) = chain.id {
-            changes.extend(self.unautomated(
-                track_id,
-                |target| matches!(target, Automated::DeviceParam { device, .. } if gone.contains(&device)),
-            ));
-        }
+        changes.extend(self.unautomated(
+            chain.id,
+            |target| matches!(target, Automated::DeviceParam { device, .. } if gone.contains(&device)),
+        ));
         let found = (1..).zip(chain.devices);
         let found = found.filter(|(_, own)| gone.contains(&own.id));
         // 1 つ抜くたびに、うしろの番号は 1 つ減る。
@@ -1897,15 +1899,17 @@ impl Project {
         to.map_or_else(Vec::new, |to| to.fitting(clip))
     }
 
-    /// トラック `track_id` の、`gone` を動かすエンベロープを消し、LFO が `gone` を動かすのをやめる変更。先を消す変更より前に並べる。
-    fn unautomated(&self, track_id: TrackId, gone: impl Fn(Automated) -> bool) -> Vec<Change> {
-        let track = self.tracks.iter().find(|track| track.id == track_id);
+    /// `host` の、`gone` を動かすエンベロープを消し、LFO が `gone` を動かすのをやめる変更。先を消す変更より前に並べる。
+    fn unautomated(&self, host: Host<TrackId>, gone: impl Fn(Automated) -> bool) -> Vec<Change> {
+        let mut tracks = self.tracks.iter();
+        let track = tracks.find(|track| Host::Track(track.id) == host);
         let clips = track.into_iter().flat_map(Track::every_clip);
         let lfos = track.into_iter().flat_map(|track| (1..).zip(&track.lfos));
         let lfos = lfos.filter_map(|(number, lfo)| {
             let mut after = lfo.clone();
             let own = lfo.targets.iter().filter(|own| gone(own.target));
             own.for_each(|own| after.aim(own.target, None));
+            let track_id = host.track()?;
             (after != *lfo).then(|| Change::Lfo {
                 track_id,
                 lfo: number,
@@ -1913,9 +1917,9 @@ impl Project {
                 after: Some(Box::new(after)),
             })
         });
-        let song = track.into_iter().flat_map(|track| &track.lines);
+        let song = self.lines_of(host).unwrap_or_default().iter();
         let song = song.filter(|own| gone(own.target));
-        let song = song.map(|own| line_change(track_id, own.target, Some(own), None));
+        let song = song.map(|own| line_change(host, own.target, Some(own), None));
         clips
             .flat_map(|clip| {
                 let own = clip.envelopes.iter().filter(|own| gone(own.target));
@@ -1962,15 +1966,18 @@ impl Project {
             Option<&[EnvelopePoint]>,
         ) -> Result<Option<Vec<EnvelopePoint>>, CommandError>,
     ) -> Result<Vec<Change>, CommandError> {
-        let track = line_track(track)?;
+        let own = self.chain(track)?.id;
         let (kind, clip) = match home {
             LineHome::Song => (LineHome::Song, None),
-            LineHome::Clip(clip) => (LineHome::Clip(()), Some(self.clip_position(track, clip)?.2)),
+            LineHome::Clip(clip) => {
+                let track = track.track().ok_or(EnvelopeError::OnMaster)?;
+                (LineHome::Clip(()), Some(self.clip_position(track, clip)?.2))
+            }
         };
-        let own = self.track(track)?;
-        let lines = clip.map_or(&own.lines, |clip| &clip.envelopes);
-        let target = self.envelope_target(track, target)?;
-        let before = lines.iter().find(|own| own.target == target);
+        let lines = clip.map(|clip| clip.envelopes.as_slice());
+        let lines = lines.or_else(|| self.lines_of(own)).unwrap_or_default();
+        let target = self.line_target(track, target)?;
+        let before = line_to(lines, target);
         let points = edit(target, before.map(|own| own.points.as_slice()))?;
         if before.is_none() && points.is_some() && lines.len() >= MAX_ENVELOPES_PER_CLIP {
             let found = lines.len() + 1;
@@ -1985,7 +1992,7 @@ impl Project {
                 before: before.cloned(),
                 after,
             }],
-            None => vec![line_change(own.id, target, before, after.as_ref())],
+            None => vec![line_change(own, target, before, after.as_ref())],
         })
     }
 
@@ -2075,7 +2082,7 @@ impl Project {
                 let mut changes =
                     self.unmapped(|mapped| *mapped == MapTarget::SendLevel { track: from, to });
                 let sent = Automated::SendLevel { to };
-                changes.extend(self.unautomated(from, |target| target == sent));
+                changes.extend(self.unautomated(Host::Track(from), |target| target == sent));
                 changes.extend(removed);
                 Ok(changes)
             }

@@ -702,7 +702,7 @@ impl App {
             // ここからは、書いた線が鳴る。先もトラックも、いま書いたところにある。
             let resume = Command::EnvelopeResume {
                 scope: ResumeScope::Value {
-                    track: Ref::Id { id: own.track },
+                    track: Host::Track(Ref::Id { id: own.track }),
                     target: named(own.target),
                 },
             };

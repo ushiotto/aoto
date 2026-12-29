@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use aoto_app::{Disk, RenderError, Rendered, Rendering, Span, WavFormat};
 use aoto_core::{
-    Command, EnvelopeTarget, FollowDeed, FollowUnit, LaunchQuantize, LfoRate, LfoShape, MixParam,
-    Session,
+    Command, EnvelopeTarget, FollowDeed, FollowUnit, HostRef, LaunchQuantize, LfoRate, LfoShape,
+    LineHome, MixParam, Session,
 };
 use aoto_file::removal::Permit;
 use aoto_file::{Before, Dir, ExportError, Files, Progress, Replace};
@@ -122,6 +122,15 @@ fn chancy() -> Session {
             depth: -0.2,
         });
     }
+    // どちらの回も、マスターの線のとおりに鳴る。
+    run(Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("a target"),
+        points: ["0:-20", "3:0:hold", "5:-9"]
+            .map(|own| own.parse().expect("a point"))
+            .to_vec(),
+    });
     for track in [1, 2] {
         run(Command::ClipLaunch {
             track: track.into(),
@@ -232,7 +241,15 @@ fn every_sample_is_raised_by_the_one_gain_that_brings_the_peak_to_the_target() {
 fn stems_take_the_gain_of_the_mix() {
     let folder = Folder::new();
     let mut session = chancy();
-    let quiet = Command::MasterSetVolume { volume_db: -30.0 };
+    // 絞るのは、つまみではなく線 (`chancy` の線を替える)。
+    let quiet = Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: "track_mix/volume_db".parse().expect("a target"),
+        points: ["0:-30", "4:-36"]
+            .map(|own| own.parse().expect("a point"))
+            .to_vec(),
+    };
     session.dispatch(&quiet).expect("the master");
     let (plain, raised) = (folder.0.join("plain"), folder.0.join("raised"));
     let stems = |out, normalize| Rendering {

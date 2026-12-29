@@ -56,7 +56,7 @@ pub use export::{
 };
 use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
-use lfo::SongClock;
+use lfo::{SongClock, TrackMods};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -1626,15 +1626,36 @@ impl Engine {
                     strip.clear();
                 }
             }
-            self.master.process(chunk);
+            let last = plan.tracks().len();
+            let drive = self.scores.get_mut(last);
+            let drive = drive.filter(|_| !plan.master_lanes().is_empty());
+            let drive = drive.map(|score| {
+                // マスターは、曲から離れない。鳴っているものがなくても、時計は進める。
+                score.record(None, block.start(), len);
+                score.record_song(Some((0, timeline.ok_or(held))), block.start(), len);
+                Drive {
+                    score,
+                    lanes: plan.master_lanes(),
+                    clock: &self.clock,
+                    mods: TrackMods::NONE,
+                    stamp: plan.stamp().to_raw(),
+                }
+            });
+            let mix = Mix {
+                drive,
+                plan: &strip::Master::plan(plan.master_db()),
+                rate: self.rate,
+                paces: &self.paces,
+            };
+            self.master.process(&mix, plan.mixed_after(), chunk);
             // マスターのチェーンは、トラックのものの次 ([`plan`])。鍵の置き場は、このブロックのものなので、ここで通す。
-            let last = self.chains.get_mut(plan.tracks().len());
+            let last = self.chains.get_mut(last);
             if let (Some(chain), Some(wet)) = (last, self.wet.get_mut(..len)) {
                 let around = Around {
                     tables: &self.tables,
                     cues: &self.cues,
                     at: 0,
-                    drive: None,
+                    drive,
                 };
                 chain.master(around, self.tail, mixed, chunk.as_chunks_mut::<2>().0, wet);
             }

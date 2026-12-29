@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { project, track, view } from "../test/fixtures";
-import { at, CUTOFF, PAN } from "../test/laneFixtures";
-import type { View } from "../types";
+import { at, CUTOFF, PAN, VOLUME } from "../test/laneFixtures";
+import type { LineDetail, View } from "../types";
 import { lacksLine, lineIn, pointsIn, withLine } from "./lineContent";
 
 const HERE = { track: 10, target: PAN };
@@ -31,4 +31,16 @@ test("only the points of that very state and document are put in", () => {
     expect(withLine(own, held)).toBe(own);
   }
   expect(withLine(song(1), null)).toEqual(song(1));
+});
+
+test("a line of the master is held apart from the lines of the tracks", () => {
+  const own = song(1);
+  const master = { ...own.project.master, lines: [{ at: 3, target: VOLUME, points: 1 }] };
+  const shown = { ...own, project: { ...own.project, master } };
+  const place = { track: "master", target: VOLUME } as const;
+  expect(lacksLine(shown, place)).toBe(true);
+  expect(lacksLine(shown, { ...place, track: 10 })).toBe(false);
+  const detail: LineDetail = { track: "master", line: { target: VOLUME, points: [at(0, -6)] } };
+  const full = withLine(shown, { document: "a.1", changed_at: 3, detail });
+  expect(pointsIn(full.project, place)).toBe(detail.line.points);
 });

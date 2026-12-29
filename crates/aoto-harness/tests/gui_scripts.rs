@@ -1698,7 +1698,7 @@ fn driven_cases() -> String {
     };
     // 手で上書きした値は、動かしている値に入らない。
     let by_hand = Override {
-        track: project.tracks[1].id,
+        track: Host::Track(project.tracks[1].id),
         target: project
             .envelope_target(2.into(), "track_mix/pan".parse().expect("target"))
             .expect("target"),

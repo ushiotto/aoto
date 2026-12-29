@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
-use crate::ids::{ClipId, ClipRef, DeviceId, Revision, SceneRef, TrackId, TrackRef};
+use crate::ids::{ClipId, ClipRef, DeviceId, Host, Revision, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
 use crate::overrides::{self, Hand, Override, ResumeScope, Sounding};
 use crate::project::{Clip, Project, Track};
@@ -532,7 +532,9 @@ impl Runtime {
                     let stays = |own: &&Track| !own.role.has_clips();
                     let stay = project.tracks.iter().filter(stays);
                     let stay: Vec<TrackId> = stay.map(|own| own.id).collect();
-                    self.give_back(|own| stay.contains(&own.track));
+                    self.give_back(|own| {
+                        own.track.track().is_none_or(|track| stay.contains(&track))
+                    });
                 }
             }
             RuntimeCommand::SceneLaunch { scene } => {
@@ -585,13 +587,13 @@ impl Runtime {
             RuntimeCommand::EnvelopeResume { scope } => match scope {
                 ResumeScope::All => self.give_back(|_| true),
                 ResumeScope::Track { track } => {
-                    let of = project.track(track)?.id;
+                    let of = project.chain(track)?.id;
                     self.give_back(|own| own.track == of);
                 }
                 ResumeScope::Value { track, target } => {
                     let one = (
-                        project.track(track)?.id,
-                        project.envelope_target(track, target)?,
+                        project.chain(track)?.id,
+                        project.line_target(track, target)?,
                     );
                     self.give_back(|own| (own.track, own.target) == one);
                 }
@@ -707,7 +709,8 @@ impl Runtime {
 
     /// `track` に、手で上書きした値があるか。
     fn is_by_hand(&self, track: TrackId) -> bool {
-        self.overrides.iter().any(|own| own.track == track)
+        let mut overrides = self.overrides.iter();
+        overrides.any(|own| own.track == Host::Track(track))
     }
 
     /// いま `clip` をもう一度押せば取り下げになる起動: `clip` が待っているか、何も待たずに `clip` が鳴っている。

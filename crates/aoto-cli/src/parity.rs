@@ -3426,7 +3426,20 @@ fn table() -> Vec<(Request, bool)> {
         no(envelope_set("device_param/1/instrument", "0:kick:hold")),
         ok(song_line(1.into(), "0:-12 2000:0:hold")),
         no(song_line(1.into(), "")),
-        no(song_line(HostRef::Master, "0:0")),
+        ok(song_line(HostRef::Master, "0:0 64:-60")),
+        (
+            Request::LineDetail {
+                track: HostRef::Master,
+                target: "track_mix/volume_db".parse().expect("target"),
+            },
+            true,
+        ),
+        no(Command::EnvelopeSet {
+            track: HostRef::Master,
+            scene: LineHome::Song,
+            target: "track_mix/pan".parse().expect("target"),
+            points: vec!["0:0".parse().expect("point")],
+        }),
         ok(Command::EnvelopeSetPoint {
             track: track.into(),
             scene: LineHome::Song,
@@ -3928,11 +3941,18 @@ fn table() -> Vec<(Request, bool)> {
             scope: ResumeScope::All,
         }),
         ok(Command::EnvelopeResume {
-            scope: ResumeScope::Track { track },
+            scope: ResumeScope::Track {
+                track: Host::Track(track),
+            },
+        }),
+        ok(Command::EnvelopeResume {
+            scope: ResumeScope::Track {
+                track: Host::Master,
+            },
         }),
         ok(Command::EnvelopeResume {
             scope: ResumeScope::Value {
-                track,
+                track: Host::Track(track),
                 target: "track_mix/pan".parse().expect("target"),
             },
         }),

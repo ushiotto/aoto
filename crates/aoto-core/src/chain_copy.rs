@@ -54,7 +54,7 @@ impl Project {
             .iter()
             .find(|track| Host::Track(track.id) == own.id);
         let clips = host.into_iter().flat_map(Track::every_clip);
-        let song = host.into_iter().flat_map(|own| &own.lines);
+        let song = self.lines_of(own.id).into_iter().flatten();
         let envelopes = clips.flat_map(|clip| &clip.envelopes).chain(song);
         let lfos = host.into_iter().flat_map(|own| &own.lfos);
         let targets = lfos.flat_map(|lfo| &lfo.targets);

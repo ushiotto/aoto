@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_core::{Heard, Project, Runtime, Track};
+use aoto_core::{Heard, Master, Project, Runtime, Track};
 use aoto_engine::{render_extent, Levels, Piece};
 use aoto_file::{Bundle, ExportError, Files, Progress};
 use aoto_ipc::{StemReport, StemSilence, StemsReport};
@@ -140,7 +140,16 @@ pub(crate) fn report(project: &Project, measured: Vec<Measured>, whole: bool) ->
     StemsReport {
         mix: MIX.to_owned(),
         files: files.collect(),
-        mastered: project.master.volume_db != 0.0 || !project.master.devices.is_empty(),
+        mastered: {
+            let Master {
+                volume_db,
+                devices,
+                racks: _,
+                lines,
+            } = &project.master;
+            // 線は、つまみが 0 dB でも音を変える。
+            *volume_db != 0.0 || !devices.is_empty() || !lines.is_empty()
+        },
     }
 }
 

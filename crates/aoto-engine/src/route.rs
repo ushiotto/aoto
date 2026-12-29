@@ -177,6 +177,8 @@ pub(crate) struct Compiled {
     pub(crate) master: Vec<u32>,
     /// 鍵のあるデバイス。並びが、鍵の置き場 ([`Cue`]) の番号。
     pub(crate) keyed: Vec<DeviceId>,
+    /// マスターの音量に着くまでの遅れ。どの道も同じ。
+    pub(crate) mixed: u32,
     /// マスターのチェーンを出るまでの遅れ。どの道も同じ。
     pub(crate) latency: u32,
 }
@@ -373,6 +375,7 @@ pub(crate) fn compile(
             .filter_map(|index| arrival.get(*index).copied())
             .collect(),
         keyed: keys.iter().map(|key| key.device).collect(),
+        mixed: total,
         latency,
         master,
         order,
