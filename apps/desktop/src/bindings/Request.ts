@@ -9,6 +9,7 @@ import type { Command } from "./Command";
 import type { DeviceChoice } from "./DeviceChoice";
 import type { DeviceId } from "./DeviceId";
 import type { DocumentId } from "./DocumentId";
+import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { ExportOrder } from "./ExportOrder";
 import type { FileIdentity } from "./FileIdentity";
 import type { HandGrip } from "./HandGrip";
@@ -155,7 +156,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "sample_outline", asset: Ref<AssetId>, part?: OutlinePart, } | { "op": "clip_detail", track: Ref<TrackId>, scene: ClipRef, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, input?: InputChange, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, } | { "op": "midi_learn", target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef> | null, only?: number, 
+expected_revision?: Revision, } | { "op": "sample_outline", asset: Ref<AssetId>, part?: OutlinePart, } | { "op": "clip_detail", track: Ref<TrackId>, scene: ClipRef, } | { "op": "line_detail", track: Ref<TrackId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, input?: InputChange, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, } | { "op": "midi_learn", target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef> | null, only?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

@@ -1,5 +1,5 @@
 // 画面の依頼を、偽のアプリ (fakeApi.ts) の答え方で分ける。
-import type { ClipRequest, ReadRequest } from "../src/logic/request";
+import type { ClipRequest, LineRequest, ReadRequest } from "../src/logic/request";
 import type { Request } from "../src/types";
 
 export type AudioRequest = Extract<
@@ -40,7 +40,7 @@ export type JobRequest = Extract<
   }
 >;
 /** 画面が、操作されなくても自分で読むもの。 */
-type OwnRead = Extract<Request, { op: "show" | ClipRequest["op"] | ReadRequest["op"] }>;
+type OwnRead = Extract<Request, { op: "show" | ClipRequest["op"] | LineRequest["op"] | ReadRequest["op"] }>;
 export type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([

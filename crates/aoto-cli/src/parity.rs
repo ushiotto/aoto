@@ -457,6 +457,9 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::ClipDetail { track, scene } => {
             words(&["clip-detail", &track.to_string(), &scene.to_string()])
         }
+        Request::LineDetail { track, target } => {
+            words(&["line-detail", &track.to_string(), &target.to_string()])
+        }
         Request::AssetPurge { expected } => with(expected, &None, words(&["asset-purge"])),
         Request::AssetRestore { folder, expected } => {
             let words = ["asset-restore"].into_iter().chain(folder.as_deref());
@@ -1621,6 +1624,7 @@ impl Side {
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -2263,6 +2267,7 @@ impl Rig {
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Dispatch { .. }
@@ -2362,6 +2367,7 @@ fn variant(request: &Request) -> String {
         Request::AssetUnused => "asset-unused".to_owned(),
         Request::SampleOutline { .. } => "sample-outline".to_owned(),
         Request::ClipDetail { .. } => "clip-detail".to_owned(),
+        Request::LineDetail { .. } => "line-detail".to_owned(),
         Request::AssetPurge { .. } => "asset-purge".to_owned(),
         Request::AssetRestore { .. } => "asset-restore".to_owned(),
         Request::AssetCollect { .. } => "asset-collect".to_owned(),
@@ -3329,6 +3335,8 @@ fn table() -> Vec<(Request, bool)> {
             beat: 3.0,
             value: aoto_core::ParamValue::Number(-6.0),
         }),
+        (line_detail("track_mix/volume_db"), true),
+        (line_detail("track_mix/pan"), false),
         ok(Command::EnvelopeRemovePoint {
             track: track.into(),
             scene: LineHome::Song,
@@ -4359,6 +4367,13 @@ fn envelope_set(target: &str, points: &str) -> Command {
     }
 }
 
+fn line_detail(target: &str) -> Request {
+    Request::LineDetail {
+        track: 1.into(),
+        target: target.parse().expect("target"),
+    }
+}
+
 /// 曲の時間の、音量の線を置く。
 fn song_line(track: HostRef, points: &str) -> Command {
     let points = points.split_whitespace();
@@ -4394,6 +4409,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters

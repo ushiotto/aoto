@@ -144,6 +144,7 @@ impl State {
             | Request::AssetUnused
             | Request::SampleOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::AssetCollect { .. } => rejected("no files in this test".to_owned()),

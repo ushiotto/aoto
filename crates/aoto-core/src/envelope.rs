@@ -593,6 +593,21 @@ pub fn line_track(track: HostRef) -> Result<TrackRef, EnvelopeError> {
 }
 
 impl Project {
+    /// `track` の、`target` を動かす曲の時間の線 ([`Track::lines`])。
+    ///
+    /// # Errors
+    ///
+    /// トラックか、先か、その線が無いとき。
+    pub fn song_line(
+        &self,
+        track: TrackRef,
+        target: EnvelopeTargetRef,
+    ) -> Result<(&Track, &Envelope), CommandError> {
+        let (own, target) = (self.track(track)?, self.envelope_target(track, target)?);
+        let line = own.line(target);
+        Ok((own, line.ok_or(EnvelopeError::NoEnvelope { target })?))
+    }
+
     /// エンベロープの先を、ID にする。
     ///
     /// # Errors

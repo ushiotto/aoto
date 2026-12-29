@@ -20,6 +20,8 @@ export const expecting = (believed: Believed): Required<Expected> => ({
 export type ReadRequest = Extract<Request, { op: "sample_outline" }>;
 /** 開くクリップを読む依頼。答えは、中身の付いた表示。列に並べず、src/api.ts の `readClip` で送る。 */
 export type ClipRequest = Extract<Request, { op: "clip_detail" }>;
+/** 開く曲の時間の線を読む依頼。答えは、その点の付いた表示。列に並べず、src/api.ts の `readLine` で送る。 */
+export type LineRequest = Extract<Request, { op: "line_detail" }>;
 
 /** 文書の外の依頼 (アプリの設定、音のフォルダ、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
 export type OutsideRequest = Extract<
@@ -83,6 +85,7 @@ export type DocumentRequest = Exclude<
   | AsideRequest
   | ReadRequest
   | ClipRequest
+  | LineRequest
   | { op: "midi_learn" | "record_stop" | "monitor_listen" | "dispatch" | "batch" | "touch" }
 >;
 

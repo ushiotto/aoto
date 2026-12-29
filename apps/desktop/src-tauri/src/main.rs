@@ -409,7 +409,9 @@ fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
     let view = answer(state, request)?;
     Ok(match request {
         Request::SampleOutline { .. } => Given::Read(Box::new(ReadAnswer::from(view.into_view()))),
-        Request::ClipDetail { .. } => Given::View(Box::new(state.opened().read(view))),
+        Request::ClipDetail { .. } | Request::LineDetail { .. } => {
+            Given::View(Box::new(state.opened().read(view)))
+        }
         // 持っていない曲があれば、画面はこれで読み直す: いつもすべてを付ける。
         Request::Show => Given::View(Box::new(state.opened().read_all(view))),
         _ => Given::View(Box::new(state.for_window(view))),

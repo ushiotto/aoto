@@ -118,6 +118,7 @@ export type { LfoRate } from "./LfoRate";
 export type { LfoShape } from "./LfoShape";
 export type { LfoTarget } from "./LfoTarget";
 export type { LimiterSettings } from "./LimiterSettings";
+export type { LineDetail } from "./LineDetail";
 export type { LineHome } from "./LineHome";
 export type { LineSummary } from "./LineSummary";
 export type { Macro } from "./Macro";

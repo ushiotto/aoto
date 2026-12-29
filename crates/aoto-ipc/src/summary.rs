@@ -14,7 +14,7 @@ use aoto_core::{
     Envelope, EnvelopePoint, FrameSpan, LaunchSettings, Lfo, Mapping, Master, Placement, Project,
     Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend, TransportSettings,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Changes;
 
@@ -77,6 +77,18 @@ pub struct ProjectSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub open: Option<Clip>,
+    /// 画面が開いている、曲の時間の線の、点の全部。`open` と同じ決まりで付く。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub open_line: Option<LineDetail>,
+}
+
+/// 曲の時間の線 ([`Track::lines`]) 1 つの全部と、それがあるトラック。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LineDetail {
+    pub track: TrackId,
+    pub line: Envelope,
 }
 
 /// [`Track`] の、クリップを要約にしたもの。
@@ -111,6 +123,8 @@ pub struct TrackSummary {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct LineSummary {
+    /// 最後に変わった revision。同じ文書の同じトラックの同じ先で、これが同じなら、点も同じ。
+    pub at: Revision,
     pub target: Automated,
     pub points: usize,
 }
@@ -214,13 +228,13 @@ impl ProjectSummary {
     /// `project` の要約に、クリップ `open` の中身を添えたもの。どのトラックの曲も入れる。
     #[must_use]
     pub fn of(project: &Project, open: Option<ClipId>, changes: &Changes) -> Self {
-        Self::with_songs(project, open, changes, |_| true)
+        Self::with_songs(project, (open, None), changes, |_| true)
     }
 
     /// [`ProjectSummary::of`] と同じ。ただし、曲の並びは、`sends` が選んだトラックのものだけ。
     pub(crate) fn with_songs(
         project: &Project,
-        open: Option<ClipId>,
+        (open, line): (Option<ClipId>, Option<LineAt>),
         changes: &Changes,
         sends: impl Fn(TrackId) -> bool,
     ) -> Self {
@@ -248,8 +262,19 @@ impl ProjectSummary {
             assets: assets.clone(),
             mappings: mappings.clone(),
             open: open.and_then(|id| clip_of(project, id).cloned()),
+            open_line: line.and_then(|at| line_of(project, at)),
         }
     }
+}
+
+/// 曲の時間の線の場所: トラックと、先。
+pub(crate) type LineAt = (TrackId, Automated);
+
+/// `track` の、`target` の線。もう無ければ `None`。
+fn line_of(project: &Project, (track, target): LineAt) -> Option<LineDetail> {
+    let own = project.tracks.iter().find(|own| own.id == track)?;
+    let line = own.line(target)?.clone();
+    Some(LineDetail { track, line })
 }
 
 /// クリップ `id`。もう無ければ `None`。
@@ -303,6 +328,7 @@ impl TrackSummary {
             lines: lines
                 .iter()
                 .map(|own| LineSummary {
+                    at: changes.of_line((*id, own.target)),
                     target: own.target,
                     points: own.points.len(),
                 })

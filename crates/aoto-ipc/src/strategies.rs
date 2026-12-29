@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
-use aoto_core::{ParamValue, Revision, SongPosition};
+use aoto_core::{EnvelopeTargetRef, MixParam, ParamId, ParamValue, Revision, SongPosition};
 use proptest::prelude::*;
 
 use crate::{
@@ -42,6 +42,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::LineDetail { .. }
         | Request::AudioStatus
         | Request::AudioDevices
         | Request::Meters
@@ -232,6 +233,19 @@ pub const AUDIO_DEVICES: [&str; 3] = ["mock:a", "mock:b", "mock:gone"];
 /// 入力デバイスの `id`。知っているものと、知らないもの。
 pub const INPUT_DEVICES: [&str; 2] = ["mock:mic", "mock:gone"];
 
+/// 曲の時間の線の先。
+fn line_target() -> impl Strategy<Value = EnvelopeTargetRef> {
+    let mix = |param| EnvelopeTargetRef::TrackMix { param };
+    prop_oneof![
+        Just(mix(MixParam::Pan)),
+        Just(mix(MixParam::VolumeDb)),
+        Just(EnvelopeTargetRef::DeviceParam {
+            device: 1.into(),
+            param: ParamId::CutoffHz,
+        }),
+    ]
+}
+
 /// 絵の範囲。空のもの・音の外のものも混ざる。
 fn outline_part() -> impl Strategy<Value = OutlinePart> {
     (0_u64..100, 0_u64..100, 0_u16..5_000).prop_map(|(start, end, points)| OutlinePart {
@@ -402,6 +416,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
         1 => (0_usize..4, 0_usize..4)
             .prop_map(|(track, scene)| Request::ClipDetail { track: track.into(), scene: scene.into() }),
+        1 => (0_usize..4, line_target()).prop_map(|(track, target)| Request::LineDetail { track: track.into(), target }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
 }
