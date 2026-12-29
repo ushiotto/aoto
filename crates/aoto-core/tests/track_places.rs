@@ -55,7 +55,7 @@ fn stage() -> Session {
         note(1, 2.0),
         note(6, 1.0),
         json!({"type": "clip_set_follow", "track": 1, "scene": 1, "count": 1, "unit": "loops",
-            "a": {"clip": {"clip": 2}}, "chance_a": 100, "b": "nothing", "chance_b": 0}),
+            "a": {"type": "clip", "clip": 2}, "chance_a": 100, "b": {"type": "nothing"}, "chance_b": 0}),
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 0.0, "length": 6.0}),
         json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"beats": 4.0}}),
         json!({"type": "mapping_add", "source": {"input": null, "channel": 1, "control": {"cc": 7}},
@@ -249,10 +249,7 @@ fn what_plays_goes_on_and_a_copy_starts_silent() {
     let mut session = stage();
     run(
         &mut session,
-        vec![
-            json!({"type": "transport_play"}),
-            json!({"type": "clip_launch", "track": 1, "scene": 1}),
-        ],
+        vec![json!({"type": "clip_launch", "track": 1, "scene": 1})],
     );
     let own = session.project().tracks[0].id;
     let launch = session.runtime().launch_of(own);

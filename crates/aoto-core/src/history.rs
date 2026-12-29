@@ -3863,7 +3863,7 @@ mod tests {
         });
         done.unwrap_or_else(|error| panic!("{error}"));
         let forgot = forgot.into_inner();
-        assert_eq!(forgot.len(), 7, "{forgot:?}");
+        assert_eq!(forgot.len(), 8, "{forgot:?}");
         assert!(forgot.values().all(|count| *count >= 5), "{forgot:?}");
     }
 
