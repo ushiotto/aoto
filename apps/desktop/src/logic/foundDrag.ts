@@ -2,43 +2,48 @@
 import type { Project, Scene, SoundEntry, Track } from "../types";
 import { DRAG_THRESHOLD, type Pointing, type SlotMark } from "./clipMoves";
 import { foundTargets, unusable, type FoundTarget } from "./foundImport";
+import { isPlaceThere, PADS_FULL, padTarget, type PadLanding, type PadPlace } from "./foundPads";
 import { plain } from "./plainText";
 import { isSelected, slotAt, type Slot } from "./slots";
 import { soundRow } from "./sounds";
 
-/** 掴んでいる音。`from` は、押しただけのあいだの、押したところ。`over` は、運んでいるあいだの、ポインターの下のスロット。 */
+/** 掴んでいる音。`from` は、押しただけのあいだの、押したところ。`over` と `pad` は、運んでいるあいだの、ポインターの下のスロットかパッドのマス。 */
 export interface FoundHold {
   sound: SoundEntry;
   /** 掴んだときの文書。 */
   document: string;
   from: Pointing["point"] | null;
   over: Slot | null;
+  pad: PadPlace | null;
 }
 
 /** 一覧の `sound` を押した。使えない音なら null (掴めない)。 */
 export const gripSound = (sound: SoundEntry, document: string, from: Pointing["point"]): FoundHold | null =>
-  unusable({ sound, at: 0, state: "here" }) === null ? { sound, document, from, over: null } : null;
+  unusable({ sound, at: 0, state: "here" }) === null ? { sound, document, from, over: null, pad: null } : null;
 
 export const isCarried = ({ from }: FoundHold): boolean => from === null;
 
 const isOver = (a: Slot | null, b: Slot | null) => a?.track === b?.track && a?.scene === b?.scene;
+const isOn = (a: PadPlace | null, b: PadPlace | null) =>
+  a?.track === b?.track && a?.note === b?.note && a?.pad === b?.pad;
 
 /** ポインターが動いた・下のものが動いた。何も変わらなければ、同じ `hold` を返す (描き直さない)。 */
-export function foundOver(hold: FoundHold, { point, over }: Pointing): FoundHold {
+export function foundOver(hold: FoundHold, { point, over, pad = null }: Pointing): FoundHold {
   const { from } = hold;
   if (from !== null && Math.hypot(point.x - from.x, point.y - from.y) < DRAG_THRESHOLD) return hold;
-  return from === null && isOver(over, hold.over) ? hold : { ...hold, from: null, over };
+  return from === null && isOver(over, hold.over) && isOn(pad, hold.pad) ? hold : { ...hold, from: null, over, pad };
 }
 
-/** まだ掴んでいられるもの。文書が替わった・音が一覧からいなくなった・下のスロットが消えたら、null。 */
+/** まだ掴んでいられるもの。文書が替わった・音が一覧からいなくなった・下のスロットかパッドが、見せていたものでなくなったら、null。 */
 export function liveFound(
   hold: FoundHold,
   { document, project }: { document: string; project: Project },
   sounds: readonly SoundEntry[],
 ): FoundHold | null {
-  const { sound, over } = hold;
+  const { sound, over, pad } = hold;
   const isThere = sounds.some(({ path, seen }) => path === sound.path && seen === sound.seen);
   if (hold.document !== document || !isThere) return null;
+  if (pad !== null && !isPlaceThere(project, pad)) return null;
   return over === null || slotAt(project, over) !== null ? hold : null;
 }
 
@@ -49,32 +54,48 @@ export interface Arrival {
   /** 読み上げる言葉。 */
   words: string;
   at: Slot | null;
-  /** 離したら入るところ。入れられないか、スロットの上にいなければ null。 */
+  pad: PadPlace | null;
+  /** 離したら入るところ。入れられないか、スロットかパッドの上にいなければ null。 */
   target: FoundTarget | null;
 }
 
 /** 運んでいる音 (押しただけなら null)。`busy` は、前の取り込みが終わっていないか。 */
 export function arrivalOf(project: Project, hold: FoundHold | null, busy: boolean): Arrival | null {
   if (hold === null || !isCarried(hold)) return null;
-  const { sound, over: at } = hold;
+  const { sound, over: at, pad } = hold;
   const name = plain(soundRow(sound).name);
-  const none = { label: "", at, target: null };
-  if (at === null) return { ...none, words: `「${name}」を取り込む先を選んでいます (Esc でやめる)` };
+  const none = { label: "", at, pad, target: null };
+  if (at === null && pad === null) return { ...none, words: `「${name}」を取り込む先を選んでいます (Esc でやめる)` };
   if (busy) return { ...none, words: "まだ取り込めません: 前の取り込みが終わるのを待っています" };
+  if (pad !== null) {
+    const target = padTarget(project, pad);
+    return target === null
+      ? { ...none, words: PADS_FULL }
+      : { ...none, words: `「${name}」を ${target.label} に取り込む`, target };
+  }
   const target = foundTargets(project, at).find(({ what }) => what === "slot" || what === "sampler");
   if (target === undefined) {
-    return { ...none, words: "ここには置けません: 音は、オーディオトラックの空のスロットか、サンプラーに入ります" };
+    return {
+      ...none,
+      words: "ここには置けません: 音は、オーディオトラックの空のスロットか、サンプラーか、ドラムのパッドに入ります",
+    };
   }
   const label = target.what === "sampler" ? `サンプラー ← ${name}` : `＋ ${name}`;
-  return { label, words: `「${name}」を ${target.label} に取り込む`, at, target };
+  return { label, words: `「${name}」を ${target.label} に取り込む`, at, pad, target };
 }
 
 /** 離したときに入れるところ。離したところが、見せていた行き先と違えば null: 見せていないことは、しない。 */
-export const droppedAt = (arrival: Arrival | null, { over }: Pointing): FoundTarget | null =>
-  arrival !== null && isOver(over, arrival.at) ? arrival.target : null;
+export const droppedAt = (arrival: Arrival | null, { over, pad = null }: Pointing): FoundTarget | null =>
+  arrival !== null && isOver(over, arrival.at) && isOn(pad, arrival.pad) ? arrival.target : null;
 
 /** スロットに重ねて見せること。 */
 export function arrivalMark(arrival: Arrival | null, track: Track, scene: Scene): SlotMark | null {
   if (arrival === null || !isSelected(arrival.at, track, scene)) return null;
   return arrival.target === null ? "refused" : "landing";
+}
+
+/** パッドのマス目に重ねて見せること。 */
+export function padLanding(arrival: Arrival | null): PadLanding | null {
+  const place = arrival?.pad ?? null;
+  return place === null ? null : { place, isRefused: arrival?.target === null };
 }

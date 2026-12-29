@@ -37,18 +37,22 @@ import {
 } from "./premiseParts";
 import { holdsSong, isSong, type SongCommand } from "./premiseSong";
 import { holdsRack, isRack, laneThere, type RackCommand } from "./premiseRacks";
-import { isPlace } from "./sampler";
+import { holdsPad, holdsParam, isPad, type PadCommand } from "./premisePads";
 import { emptyThere, intoObjection, SLOT_TAKEN } from "./premiseInto";
 
 /** 曲への戻しと、いくつものノートの編集。 */
 type Unsent = Extract<SentCommand, { now: unknown } | { notes: unknown }>;
 const isUnsent = (command: SentCommand): command is Unsent => ["now", "notes"].some((key) => key in command);
 
+/** 当てにしていることを、ほかのファイルに書いた Command。 */
+type Elsewhere = ApartCommand | RackCommand | SongCommand | PadCommand;
+
 /** `command` が当てにしていることが、送る直前にも成り立つか。種類を足すと、ここに書くまで型が通らない。 */
-function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCommand>, between: Between): boolean {
+function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): boolean {
   const { seen, now } = between;
   // 移す・写すは、運ぶクリップが同じで、行き先も見ていたまま (空だったスロットは、まだ空)。
   if ("to_scene" in command) return sameClip(command, between) && sameTarget(command, between);
+  if ("mapping" in command) return mappingThere(command, between);
   if ("note" in command) return noteThere(command, between);
   if ("armed" in command || "monitor" in command) return trackThere(command, between);
   if (isUnsent(command)) return true;
@@ -83,8 +87,7 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
     case "device_set_key":
       return deviceThere(command, between) && (command.source === null || trackIn(now, command.source) !== undefined);
     case "device_set_param":
-      // 音の中の場所は、見ていた音の中でだけ意味がある。
-      return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
+      return holdsParam(command, between);
     case "scene_launch":
       return sceneThere(command, between);
     case "clip_set":
@@ -111,10 +114,6 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
       return mappables(now).has(targetText(command.target));
-    case "mapping_set_source":
-    case "mapping_set_range":
-    case "mapping_remove":
-      return mappingThere(command, between);
     // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
@@ -164,6 +163,7 @@ export const checkedRequest = (
     const between = { seen: seen.project, now: base.project };
     if (isRack(command)) return holdsRack(command, between);
     if (isSong(command)) return holdsSong(command, between);
+    if (isPad(command)) return holdsPad(command, between);
     if (!laneThere(command, base.project)) return false;
     return isApart(command) ? holdsApart(command, between) : holds(command, between);
   })

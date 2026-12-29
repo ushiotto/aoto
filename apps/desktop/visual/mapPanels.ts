@@ -1,6 +1,7 @@
-// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション、音を探す欄。
+// 機能地図 (docs/feature-map.md) の、開いたときだけ出る欄の行: メトロノームの設定、MIDI の入力と割り当て、フォローアクション、音を探す欄、ドラムのパッド。
 import { moveSurveys } from "./mapMoves";
 import { beforeQuantize } from "./mapNotes";
+import { padSurveys } from "./mapPads";
 import { LEARN, panelSurvey } from "./mapPanel";
 import type { Survey } from "./mapParts";
 import {
@@ -33,4 +34,5 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("quantize-panel", state, QUANTIZE_PANEL, [CLIP, QUANTIZE], { before: beforeQuantize }),
   ...moveSurveys(),
   ...soundSurveys(state),
+  ...padSurveys(state),
 ];

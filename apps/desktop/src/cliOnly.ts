@@ -11,9 +11,6 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** 演奏を曲に録る。 */
 const PERFORMANCE = "演奏を曲に録るボタンと、録っている印は、まだない (GitHub の issue 51 の、次の段)";
 
-/** ドラムのパッド。 */
-const PADS = "ドラムのパッドの画面は、まだない (GitHub の issue 47)。音も、まだ出ない";
-
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
@@ -24,12 +21,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
-  pad_add: PADS,
-  pad_remove: PADS,
-  pad_rename: PADS,
-  pad_set_keys: PADS,
-  pad_set_sample: PADS,
-  pads_clear: PADS,
 };
 
 /**

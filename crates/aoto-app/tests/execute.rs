@@ -371,6 +371,7 @@ impl FakeAudio {
             | AudioAsk::Listen { .. }
             | AudioAsk::Quiet
             | AudioAsk::Hush
+            | AudioAsk::Pad { .. }
             | AudioAsk::Preview(_)
             | AudioAsk::Midi(MidiAsk::Status | MidiAsk::Send(_) | MidiAsk::Learn { .. }) => {}
             AudioAsk::Midi(MidiAsk::Set(inputs)) => {
@@ -515,6 +516,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::PadPlay { .. }
         | Request::MonitorListen { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
@@ -636,6 +638,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetCollect { expected, .. }
         | Request::RecoveryDiscard { expected, .. }
         | Request::MidiLearn { expected, .. }
+        | Request::PadPlay { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::Quit { expected, .. } => *expected,
     }
@@ -675,6 +678,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Batch { expected: slot, .. }
         | Request::Touch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
+        | Request::PadPlay { expected: slot, .. }
         | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }
@@ -1785,7 +1789,7 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
+                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
@@ -1811,7 +1815,7 @@ proptest! {
                     | Request::AudioDevices
                     | Request::Meters
                     | Request::AudioSet { .. }
-                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::MonitorListen { .. }
+                    | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. } | Request::MonitorListen { .. }
                     | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. }
             );
             prop_assert_eq!(audio.is_some(), is_audio, "{:?}", request);
@@ -1956,7 +1960,7 @@ proptest! {
                 }
                 // 聞くと頼んでも、文書にも、設定にも、ファイルにも残らない。
                 // 試し聞きも、文書にもファイルにも残らない (設定は、答えの状態にだけ出る)。
-                Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } => {
+                Request::PadPlay { .. } | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(workspace.files(), files);
                     prop_assert_eq!(&audio_now, &audio_before);
@@ -2473,6 +2477,7 @@ impl Workspace {
             | Request::MidiSet { .. }
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
+            | Request::PadPlay { .. }
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop

@@ -81,6 +81,7 @@ use aoto_core::{
 };
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::launch::Launches;
+use aoto_engine::live::LiveDeed;
 use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::monitor::Dial;
@@ -359,6 +360,7 @@ const fn failure_of(reason: AudioRefusalReason) -> AudioFailure {
         | AudioRefusalReason::Recording
         | AudioRefusalReason::SoundNotAnswering
         | AudioRefusalReason::BadLevel
+        | AudioRefusalReason::PadSilent
         | AudioRefusalReason::OpenFailed => AudioFailure::OpenFailed,
     }
 }
@@ -967,6 +969,26 @@ impl Controller {
                 self.tend_input(document);
             }
             AudioAsk::Hush => self.hush(),
+            AudioAsk::Pad {
+                track,
+                pad,
+                velocity,
+            } => {
+                if self.live.is_none() {
+                    return Err(refusal(
+                        AudioRefusalReason::NotPlaying,
+                        "the audio output is not running, so the pad cannot be heard: see \
+                         audio-status, then audio-restart"
+                            .to_owned(),
+                    ));
+                }
+                let hit = LiveDeed::Pad {
+                    track,
+                    pad,
+                    velocity,
+                };
+                self.hub.send(None, hit);
+            }
             AudioAsk::Preview(change) => {
                 let before = self.previews.settings();
                 let (previews, booth) = self.previews();

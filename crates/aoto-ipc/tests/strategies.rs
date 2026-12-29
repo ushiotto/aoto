@@ -15,7 +15,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 /// variant の数。足すと [`index`] がコンパイルできなくなるので、そこに腕を足し、ここを増やす。
-const VARIANTS: usize = 58;
+const VARIANTS: usize = 59;
 
 /// どの variant か。「それ以外」の腕を書かない。
 fn index(request: &Request) -> usize {
@@ -78,6 +78,7 @@ fn index(request: &Request) -> usize {
         Request::SongRecordStart { .. } => 55,
         Request::SongRecordStop { .. } => 56,
         Request::SongRecordCancel { .. } => 57,
+        Request::PadPlay { .. } => 58,
     }
 }
 
@@ -137,6 +138,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::SoundFolderRemove { expected, .. }
         | Request::SoundScan { expected, .. }
         | Request::MidiLearn { expected, .. }
+        | Request::PadPlay { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::AssetRestore { expected, .. }
         | Request::AssetCollect { expected, .. }

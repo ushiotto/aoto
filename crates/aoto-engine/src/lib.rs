@@ -47,8 +47,8 @@ pub mod voices;
 
 use aoto_core::{
     BeatPosition, BeatRange, Beats, ClipId, ClipOrigin, DeviceId, FrameRange, Generation, Host,
-    Monitor, NoteId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId,
-    MAX_TRACKS,
+    Monitor, NoteId, PadId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd,
+    TrackId, MAX_TRACKS,
 };
 use chain::{Around, Chain, Frame, Tables, TailBound};
 use envelope::{Drive, Score};
@@ -58,7 +58,7 @@ pub use export::{
 use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::{SongClock, TrackMods};
-use live::{Group, Keys, LiveDeed, LiveEvent, Player, Strike};
+use live::{Group, Keys, LiveDeed, LiveEvent, Player, Presses, Strike, Tap};
 use marks::{Marker, PlayedMark};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -552,6 +552,8 @@ pub struct Engine {
     tuning: Tuning,
     /// 弾いて、押さえている鍵。
     keys: Keys,
+    /// 聞くために鳴らして、離すのを待っているパッド。
+    presses: Presses,
     /// 曲が止まっているあいだの、弾いた音の時計 ([`Self::clock_in`])。曲が動いていれば `None`。
     free: Option<Timeline>,
     /// 弾いた音の時計が、次に書くフレームの頭で指すはずの時刻。違うところを指していたら、時計が跳んだ。
@@ -623,6 +625,7 @@ impl Engine {
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
             keys: Keys::NEW,
+            presses: Presses::NEW,
             free: None,
             beat: 0,
             master: Master::FREE,
@@ -658,6 +661,7 @@ impl Engine {
         self.clear_tracks();
         self.clock.forget();
         self.keys = Keys::NEW;
+        self.presses = Presses::NEW;
         self.master.clear();
         self.adopted = None;
         (self.free, self.beat) = (None, 0);
@@ -983,6 +987,7 @@ impl Engine {
             self.clear_tracks();
             self.clock.forget();
             self.keys.forget();
+            self.presses.forget();
             self.metronome.cut();
             self.transport.open();
             self.launched = 0;
@@ -1067,6 +1072,9 @@ impl Engine {
         let mut rest = out;
         while rest.len() >= 2 {
             let written = whole - rest.len() / 2;
+            while let Some(tap) = self.presses.due(self.frame) {
+                self.untap(plan, tap);
+            }
             while let Some(event) = events.next_if(|event| event.offset <= written) {
                 self.play(plan, event.deed);
             }
@@ -1124,10 +1132,14 @@ impl Engine {
             let run = self.transport.run(plan.transport(), self.frame, left);
             let run = run.min(self.frames_to_launch(plan).unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
-            // 次に弾いた音の手前まで。
+            // 次に弾いた音と、聞くために鳴らしたパッドを離すところの、手前まで。
             let run = events
                 .peek()
                 .map_or(run, |event| run.min(event.offset - written));
+            let end = self.presses.next();
+            let end = end.and_then(|end| end.frames_since(self.frame));
+            let end = end.and_then(|end| usize::try_from(end).ok());
+            let run = end.map_or(run, |end| run.min(end.max(1)));
             let (span, later) = rest.split_at_mut((run * 2).min(rest.len()));
             let heard = heard.get(written..written + span.len() / 2);
             self.render_span(plan, lead, heard.unwrap_or_default(), span);
@@ -1154,6 +1166,21 @@ impl Engine {
         let now = self.clock_in(plan, true);
         // 鳴っているものがないときに片づけたマスターの音量は、鳴り始めるときの値から。
         self.master.settle(plan.master_db(), self.rate, false);
+        if let LiveDeed::Pad {
+            track,
+            pad,
+            velocity,
+        } = deed
+        {
+            self.tap(plan, (track, pad), velocity);
+            return;
+        }
+        if deed == LiveDeed::ReleaseAll {
+            // 離してから: 離したあとも鳴り続けるワンショットは、鍵のものと一緒に止まる。
+            while let Some(tap) = self.presses.due(SampleFrame::new(u64::MAX)) {
+                self.untap(plan, tap);
+            }
+        }
         let mut band = Band {
             plan,
             slots: &mut self.slots,
@@ -1164,6 +1191,40 @@ impl Engine {
             now,
         };
         self.keys.apply(deed, &mut band);
+    }
+
+    /// `track` のドラムのパッド `pad` を、次に書くフレームで 1 度鳴らす ([`live`])。鳴らないパッドなら、何もしない。
+    fn tap(&mut self, plan: &RenderPlan, (track, pad): (TrackId, PadId), velocity: u8) {
+        let tracks = plan.tracks().iter().zip(self.chains.iter_mut());
+        let mut tracks = tracks.zip(&self.slots.route);
+        let Some(((track, chain), route)) = tracks.find(|((own, _), _)| own.id == track) else {
+            return;
+        };
+        let (Some(patch), Some(played), Some(strip)) = (
+            track.source.pad(pad),
+            self.slots.played.get_mut(*route),
+            self.slots.strips.get_mut(*route),
+        ) else {
+            return;
+        };
+        let until = self.frame.saturating_add(self.tuning.tap_frames());
+        let (tap, before) = self.presses.press(track.id, until);
+        played.tap((tap.index, tap.tag), patch, velocity, &self.tuning);
+        chain.wake(0);
+        strip.settle(&track.strip, plan.sample_rate());
+        if let Some(before) = before {
+            self.untap(plan, before);
+        }
+    }
+
+    /// 聞くために鳴らしたパッドを離す。
+    fn untap(&mut self, plan: &RenderPlan, tap: Tap) {
+        let tracks = plan.tracks().iter().zip(&self.slots.route);
+        for (_, route) in tracks.filter(|(track, _)| track.id == tap.track) {
+            if let Some(played) = self.slots.played.get_mut(*route) {
+                played.note_off(tap.index, tap.tag, &self.tuning);
+            }
+        }
     }
 
     /// 弾いた音の時計: 曲が動いていれば曲の、止まっていれば自分の。
@@ -1559,6 +1620,7 @@ impl Engine {
                         hands: (fingers, hand),
                         live,
                         turned: block.start(),
+                        together: track.source.has_chokes(),
                         burst: self.burst,
                         events: 0,
                     };
@@ -1573,7 +1635,8 @@ impl Engine {
                     stage.advance(block.end());
                     self.work.events += stage.events;
                     let (mut lived, mut sampled) = (stage.lived, stage.sampled);
-                    if !flow.is_stepped() {
+                    let written = stage.writes_keys();
+                    if !written {
                         // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
                         let mut bus = Bus::new(dry, broad);
                         lived = lived.max(played.render(&mut bus));
@@ -1925,6 +1988,8 @@ struct Stage<'a> {
     live: Option<&'a Timeline>,
     /// このフレームの手前まで、アルペジエーターの出来事を済ませた。
     turned: SampleFrame,
+    /// 弾いた音とクリップの音が、互いを止めることがあるか (チョーク)。
+    together: bool,
     burst: usize,
     events: u64,
 }
@@ -1960,6 +2025,11 @@ impl<'a> Stage<'a> {
         (due < frame).then_some((clock, due))
     }
 
+    /// 弾いた音も、クリップの音と同じ区切りで、[`write`](Self::write) が書くか。
+    fn writes_keys(&self) -> bool {
+        self.together || self.flow.is_stepped()
+    }
+
     /// `frame` の手前までの音を書く。
     fn write(&mut self, frame: SampleFrame) {
         let offset = frame.frames_since(self.block.start()).unwrap_or(0);
@@ -1971,11 +2041,20 @@ impl<'a> Stage<'a> {
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
             let mut bus = Bus::new(mono, stereo);
-            let mut lived = self.outlet.pool.render(&mut bus);
-            if self.flow.is_stepped() {
+            let Outlet {
+                pool,
+                played,
+                tuning,
+                ..
+            } = &mut self.outlet;
+            if self.together {
+                voices::choke(pool, played, tuning);
+            }
+            let mut lived = pool.render(&mut bus);
+            if self.together || self.flow.is_stepped() {
                 // 弾いた音は、クリップの音のあとに足す。
-                lived = lived.max(self.outlet.played.render(&mut bus));
-                if !self.flow.is_idle() {
+                lived = lived.max(played.render(&mut bus));
+                if self.flow.is_stepped() && !self.flow.is_idle() {
                     // 次のステップを待っているあいだも、トラックは鳴っているものとして扱う。
                     lived = to - self.done;
                 }

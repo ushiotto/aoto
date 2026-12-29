@@ -26,8 +26,12 @@
 //! と 124〜127 は、指を離したのと同じで、踏んだペダルが上がるまで伸びる。どちらも、消えるときの音の減り方は、鍵を離したときと同じ。
 //!
 //! 1 フレームも鳴らないうちに離した鍵は、鳴らない ([`crate::voices`] と同じ)。
+//!
+//! **ドラムのパッドを聞く** ([`LiveDeed::Pad`]。`aoto --live pad-play`) は、鍵ではない: 名指したトラックの、名指したパッドが鳴る。
+//! アームしていなくても鳴り、ノートのデバイスは通らず (押したパッドがそのまま聞こえる)、音源の後ろの加工とストリップは通る。
+//! 離す人がいないので、[`TAP_SECONDS`] で離す。ペダル・ベンド・チャンネルごとの「止める」は効かず、「すべて止める」では止まる。
 
-use aoto_core::MidiMessage;
+use aoto_core::{MidiMessage, PadId, SampleFrame, TrackId};
 
 /// 同時に押さえていられる鍵の数 (ペダルで伸びているものを含む)。発音の数と同じ。
 pub const KEYS: usize = crate::voices::VOICES_PER_TRACK;
@@ -65,6 +69,82 @@ pub enum LiveDeed {
     Release(LiveSource),
     /// すべての鍵を離し、すべてのペダルとベンドを戻す。
     ReleaseAll,
+    /// ドラムのパッドを 1 度鳴らす。鳴らないパッド (ミュート、音がない、もうない) なら、何もしない。
+    Pad {
+        track: TrackId,
+        pad: PadId,
+        velocity: u8,
+    },
+}
+
+/// 聞くために鳴らしたパッドを離すまでの長さ。押さえているあいだだけ鳴るパッド (`gated`) も、頭の音が分かる長さ。
+pub const TAP_SECONDS: f64 = 0.25;
+
+/// 離すのを待っている、聞くために鳴らしたパッドの数。超えたら、いちばん古いものを離す。
+pub(crate) const TAPS: usize = 16;
+
+/// 聞くために鳴らしたパッドの印 ([`Strike::tag`]) にだけ立つ旗。
+const TAP: u64 = 1 << 63;
+
+/// 聞くために鳴らしたパッド 1 つ。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tap {
+    pub(crate) track: TrackId,
+    /// 弾いた音の置き場での添字 (鍵の表の後ろ) と印。
+    pub(crate) index: usize,
+    pub(crate) tag: u64,
+    /// 離すフレーム。
+    until: SampleFrame,
+}
+
+/// 離すのを待っているパッド。確保しない。
+#[derive(Debug)]
+pub(crate) struct Presses {
+    table: [Option<Tap>; TAPS],
+    struck: u64,
+}
+
+impl Presses {
+    pub(crate) const NEW: Self = Self {
+        table: [None; TAPS],
+        struck: 0,
+    };
+
+    /// 別の文書になった。
+    pub(crate) fn forget(&mut self) {
+        self.table = [None; TAPS];
+    }
+
+    /// `track` のパッドを鳴らし、`until` で離す。返すのは、その印と、場所を空けるために、いま離すもの。
+    pub(crate) fn press(&mut self, track: TrackId, until: SampleFrame) -> (Tap, Option<Tap>) {
+        let free = self.table.iter().position(Option::is_none);
+        let oldest = || {
+            let taps = self.table.iter().enumerate();
+            let oldest = taps.min_by_key(|(_, tap)| tap.map(|tap| tap.tag));
+            oldest.map_or(0, |(place, _)| place)
+        };
+        let place = free.unwrap_or_else(oldest);
+        self.struck += 1;
+        let tap = Tap {
+            track,
+            index: KEYS + place,
+            tag: TAP | self.struck,
+            until,
+        };
+        let before = self.table.get_mut(place).and_then(|own| own.replace(tap));
+        (tap, before)
+    }
+
+    /// `frame` までに離すものを 1 つ取り出す。
+    pub(crate) fn due(&mut self, frame: SampleFrame) -> Option<Tap> {
+        let mut taps = self.table.iter_mut();
+        taps.find_map(|own| own.take_if(|tap| tap.until <= frame))
+    }
+
+    /// 次に離すフレーム。
+    pub(crate) fn next(&self) -> Option<SampleFrame> {
+        self.table.iter().flatten().map(|tap| tap.until).min()
+    }
 }
 
 /// このメッセージが、弾いた音に効くか。効かないものは、音声スレッドに送らなくてよい。
@@ -123,14 +203,14 @@ impl Group {
 
     pub(crate) fn channel(channel: u8) -> Self {
         Self {
-            mask: 0x0F,
+            mask: TAP | 0x0F,
             value: u64::from(channel & 0x0F),
         }
     }
 
     fn source(source: LiveSource) -> Self {
         Self {
-            mask: u64::from(u32::MAX) << SOURCE_SHIFT,
+            mask: TAP | u64::from(u32::MAX) << SOURCE_SHIFT,
             value: u64::from(source.0) << SOURCE_SHIFT,
         }
     }
@@ -219,6 +299,8 @@ impl Keys {
                     self.reset(channel, player);
                 }
             }
+            // 鍵ではない ([`Presses`])。
+            LiveDeed::Pad { .. } => {}
         }
     }
 

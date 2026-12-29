@@ -16,7 +16,7 @@
 //! `aoto-engine/src/chain.rs` のテストが確かめ続ける。
 //!
 //! 音を意図して変えたら、`scripts/update-golden.sh` が、この環境の記録も書き直す。ほかの環境の記録は、
-//! CI の落ちたジョブのログに出る行で置き換える (落ちたときの文に手順が出る)。
+//! CI の落ちたジョブのログに出る行で置き換える (`scripts/update-golden.sh --from-ci`)。
 
 #![cfg(test)]
 
@@ -213,7 +213,7 @@ fn every_platform_has_a_record_of_the_same_cases() {
         assert!(
             missing.is_empty(),
             "bits.txt の {platform} に、ほかの環境にはある記録がありません: {missing:?}\n\
-             その環境の CI で落ちた the_rendered_bits_match_the_record_for_this_platform のログに出る行を足してください。"
+             push して、CI の test の 4 組と desktop が終わったら、scripts/update-golden.sh --from-ci で足してください。"
         );
     }
 }
@@ -254,8 +254,8 @@ fn the_rendered_bits_match_the_record_for_this_platform() {
     let how = format!(
         "音を意図して変えたのなら、記録を書き直します:\n\
          - 手元の環境: scripts/update-golden.sh ({RECORD_ENV}=1 をつけて、このテストを実行する)。\n\
-         - CI の環境: 落ちたジョブのログに出る下の行で、crates/aoto-harness/tests/migrated/bits.txt の \
-         {platform} の行を置き換える。\n\
+         - CI の環境: test の 4 組と desktop の両方が終わってから、scripts/update-golden.sh --from-ci \
+         (下の行で、crates/aoto-harness/tests/migrated/bits.txt の {platform} の行を置き換える)。\n\
          意図していないのなら、いまの変更が音を変えています (記録は直さない)。\n\n{}\n",
         lines.join("\n")
     );

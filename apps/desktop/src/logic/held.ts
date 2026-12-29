@@ -1,12 +1,13 @@
 // つまみの値を「何に対して」決めたか。値の書き換えは、作ったときから送るまで、これを一緒に持つ (src/logic/hand.ts)。
 //
-// オーディオクリップの値と、サンプラーの音の中の場所は、見ていた音の中でだけ意味がある。同じクリップ・同じデバイスでも、音が
+// オーディオクリップの値と、サンプラーとパッドの音の中の場所は、見ていた音の中でだけ意味がある。同じクリップ・同じデバイスでも、音が
 // 替わったら (Undo、CLI、ファイルの差し替え)、押したあとでも、打ちかけでも、もう当てない。
 import type { MacroId, Project, RackChainId, TrackId } from "../types";
 import { isClipKnob, type KnobParam } from "./chain";
 import { clipIn, clipSoundOf } from "./clips";
 import { findDevice } from "./devices";
-import { chainKey, clipOwner, macroKey, sendKey, type Owner } from "./owner";
+import { chainKey, clipOwner, macroKey, padOwner, sendKey, type Owner } from "./owner";
+import { padSound } from "./pads";
 import { isPlace, soundOf } from "./sampler";
 
 /** つまみの持ち主と、そのとき鳴らしていた音 (どの音声ファイルの、どの中身か。音に関わらないなら null)。 */
@@ -18,6 +19,8 @@ export interface Held {
 function soundUnder(project: Project, owner: Owner): string | null {
   const clip = clipOwner(owner);
   if (clip !== null) return clipSoundOf(project, clipIn(project, clip)?.clip);
+  const pad = padOwner(owner);
+  if (pad !== null) return padSound(project, pad);
   const host = typeof owner === "string" ? undefined : findDevice(project, owner)?.host;
   return host === undefined ? null : soundOf(project, host.id);
 }

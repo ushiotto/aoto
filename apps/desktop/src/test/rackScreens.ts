@@ -2,6 +2,7 @@
 import { act } from "@testing-library/react";
 import { external } from "./appHarness";
 import { project, track } from "./fixtures";
+import { drumTrack, padOn } from "./padFixture";
 import { chainOfRack, macroOf, rackOf } from "./rackFixtures";
 import { press } from "./screenSteps";
 
@@ -12,6 +13,9 @@ const RACKS = [
   { ...rackOf(70, chainOfRack(71, [drive])), macros: [PUSH] },
   rackOf(75, chainOfRack(76, [crush]), chainOfRack(77, [filter])),
 ];
+
+/** 名前のあるパッドを 1 枚持つ、ドラムのトラック。 */
+export const KICK_TRACK = { ...drumTrack([padOn(601, 36, null, { name: "Kick" })]), id: 600 };
 
 export const RACK_SCREENS: Record<string, () => Promise<unknown>> = {
   "the device chain with racks": async () => {

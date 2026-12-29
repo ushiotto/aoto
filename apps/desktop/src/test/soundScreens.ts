@@ -1,9 +1,10 @@
-// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、音を探す欄のもの。
+// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、音を探す欄とドラムのパッドのもの。
 import { fireEvent, screen } from "@testing-library/react";
 import { answering } from "./appHarness";
 import { settled } from "./chainHarness";
 import { foundApp, foundBut } from "./foundScene";
 import type { Answering } from "./appRole";
+import { PAD_SCREENS } from "./padScreens";
 import { button } from "./screenSteps";
 import { DRUMS, indexedShelf, openSounds, shelfBecomes, sound, soundApp } from "./soundScene";
 
@@ -17,6 +18,7 @@ async function choose(answers: Answering) {
 }
 
 export const SOUND_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...PAD_SCREENS,
   "the sounds of the folders": async () => {
     shelfBecomes(indexedShelf({ [DRUMS]: [sound("Kick.wav")] }));
     answering(soundApp);
