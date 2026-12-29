@@ -18,7 +18,7 @@ fn ranges(min: f32, max: f32) -> [(f32, f32); 4] {
 }
 
 pub(crate) fn macro_reaches(header: &str) -> String {
-    let rows: String = ParamId::all()
+    let rows: Vec<String> = ParamId::all()
         .filter_map(|param| {
             let descriptor = param.descriptor();
             match (descriptor.automation, descriptor.range) {
@@ -38,6 +38,7 @@ pub(crate) fn macro_reaches(header: &str) -> String {
         "{header}import type {{ MacroTarget }} from \"./MacroTarget\";\n\n\
          /** マクロの先になれるパラメータのすべてと、その範囲いくつか: `points` は `[マクロの位置, 先の値]`。Rust の `MacroTarget::at` の答え。 */\n\
          export const MACRO_REACHES: readonly {{ readonly target: MacroTarget; \
-         readonly points: readonly (readonly [number, number])[] }}[] = [\n{rows}];\n"
+         readonly points: readonly (readonly [number, number])[] }}[] = [\n{}];\n",
+        rows.concat()
     )
 }
