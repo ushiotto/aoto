@@ -1314,6 +1314,14 @@ impl RackSeed {
         self
     }
 
+    /// マクロのないもの。
+    #[must_use]
+    pub fn plain(mut self) -> Self {
+        self.macros.clear();
+        self.flaw = None;
+        self
+    }
+
     /// マクロの決まりを、1 つだけ破ったもの。
     #[must_use]
     pub fn marred(mut self, flaw: MacroFlaw) -> Self {

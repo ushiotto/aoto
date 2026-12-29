@@ -252,11 +252,11 @@ fn effect() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    /// ラックごと別のプロジェクトに当てて、表も音も同じ。マスターも。
+    /// ラックごと別のプロジェクトに当てて、表も音も同じ。マスターも。マクロのあるラックは、保存を断る。
     #[test]
     fn racks_loaded_into_another_project_render_bit_for_bit_the_same(
         effects in prop::collection::vec(effect(), 2..7),
-        seeds in prop::collection::vec(rack(), 1..12),
+        seeds in prop::collection::vec(rack().prop_map(RackSeed::plain), 1..12),
     ) {
         let folder = Folder::new();
         let library = || Ok(LibraryHome::at(folder.0.join("library")));
