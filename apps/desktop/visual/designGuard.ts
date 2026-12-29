@@ -6,12 +6,23 @@ export const DESIGN_MESSAGE = [
   "Blueprint テーマの決まりに合わない要素があります (下の一覧)。apps/desktop/src/styles.css を直してください。",
   "  角丸: border-radius は 0 だけ。ブラウザ既定の角丸が出る要素 (button, select, input) には `border-radius: 0` を書く。",
   "  フォント: font-family は :root だけで決める。ブラウザ既定のフォントになる要素 (button, select, input) には `font: inherit` を書く。",
+  "  名前: 使う人の付けた名前は、付けたとおりに見せる。名前を入れる要素に class `fit` を付けるか、text-transform: none を書く。",
   "  色: :root の CSS 変数 (var(--名前)) だけを使う。ブラウザ既定の色が出る要素には、変数で色を書く。",
 ].join("\n");
 
-/** 決まりに合わない要素を「どの要素の何がどうなっているか」の文にして返す。無ければ空。 */
-export function designProblems(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+/** `script` の中の名前 (トラック・シーン・クリップ・ラックのチェーン・マクロなど) のうち、大文字にすると変わるもの。 */
+export function namesIn(script: unknown): string[] {
+  const names = new Set<string>();
+  JSON.stringify(script, (field, value: unknown) => {
+    if (field === "name" && typeof value === "string" && value !== value.toUpperCase()) names.add(value);
+    return value;
+  });
+  return Array.from(names);
+}
+
+/** 決まりに合わない要素を「どの要素の何がどうなっているか」の文にして返す。無ければ空。`names` は、使う人の付けた名前。 */
+export function designProblems(page: Page, names: readonly string[]): Promise<string[]> {
+  return page.evaluate((typed) => {
     const COLOR = /rgba?\([^)]*\)/gu;
     const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
     const CORNERS = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"] as const;
@@ -56,10 +67,13 @@ export function designProblems(page: Page): Promise<string[]> {
         const radius = style[`border${corner}Radius`];
         if (radius !== "0px") problems.add(`角丸: ${who} の border-radius が ${radius}`);
       }
+      const own = Array.from(element.childNodes, (node) => (node instanceof Text ? node.data : "")).join("");
+      if (style.textTransform !== "none" && typed.some((name) => own.includes(name)))
+        problems.add(`名前: ${who} の「${own}」が ${style.textTransform} で描かれている`);
       if (style.fontFamily !== uiFont) problems.add(`フォント: ${who} の font-family が ${style.fontFamily}`);
     }
     return Array.from(problems);
-  });
+  }, names);
 }
 
 // 最小の窓でも、主な部品がスクロールなしで見えていること (見えるはずのものは、状態ごとに visual/shots.ts の `seen` に書く)。

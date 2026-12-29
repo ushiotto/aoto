@@ -466,6 +466,8 @@ proptest! {
                     | Command::ArrangeMove { .. }
                     | Command::ArrangeTrim { .. }
                     | Command::ArrangeSplit { .. } => 1 + notes,
+                    // シーンと、その行のクリップの写し。
+                    Command::SceneDuplicate { .. } => 1 + (1 + notes) * s.project().tracks.len(),
                     Command::NotesCopy { .. } => notes,
                     Command::NotesAdd { notes, .. } => notes.len(),
                     _ => 1,
@@ -539,6 +541,9 @@ proptest! {
                 // 複製を先に加えたマクロと、ラックだけ。もとのデバイスもチェーンも、変わらない。
                 let kinds = |id: &u64| ["macro", "rack"].contains(&before[id].kind);
                 prop_assert!(changed.iter().flatten().all(kinds), "{:?}: {:?}", c, changed);
+            } else if matches!(c, Command::SceneRemove { .. }) {
+                // 消えたクリップを名指していたクリップだけ。どのトラックにもありうる。
+                prop_assert!(changed.iter().flatten().all(|id| before[id].kind == "clip"), "{:?}: {:?}", c, changed);
             } else if !matches!(c, Command::TrackRemove { .. }) {
                 prop_assert!(changed.len() <= 1, "{c:?} が {changed:?} の中身を変えました");
             }
@@ -643,6 +648,20 @@ proptest! {
                 Command::LfoRemove { .. } => {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
                     prop_assert!(gone.iter().all(|id| before[id].kind == "lfo"));
+                }
+                Command::SceneRemove { scene } => {
+                    // 指したシーンと、その行のクリップとノートを、すべて。
+                    let at = match *scene {
+                        Ref::Position(number) => number - 1,
+                        Ref::Id { id } => project.scenes.iter().position(|own| own.id == id).expect("scene"),
+                    };
+                    let row = project.tracks.iter().filter_map(|track| track.clips.get(at)?.as_ref());
+                    let clips: BTreeSet<u64> = row.map(|clip| clip.id.get()).collect();
+                    let mut expected: BTreeSet<u64> =
+                        before.keys().filter(|id| before[id].clip.is_some_and(|own| clips.contains(&own))).copied().collect();
+                    expected.extend(&clips);
+                    expected.insert(project.scenes[at].id.get());
+                    prop_assert_eq!(gone, expected, "{:?}", c);
                 }
                 Command::ClipClear { .. } | Command::ClipSet { .. } => {
                     // スロットのクリップ 1 つと、そのノート。
@@ -1011,7 +1030,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
         ),
         (
             101,
-            45,
+            49,
             41,
             (4, 6),
             (7, [4, 1]),

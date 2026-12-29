@@ -134,7 +134,6 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   lfo_set_seed: "once",
   lfo_set_depth: "steps",
   lfo_clear_target: "once",
-  scene_add: "once",
   scene_launch: "playback",
   clip_set: "once",
   clip_clear: "once",

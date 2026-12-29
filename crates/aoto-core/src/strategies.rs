@@ -878,6 +878,11 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         }),
         (track(), clip()).prop_map(|(track, scene)| Command::NotesClear { track, scene }),
         name.prop_map(|name| Command::SceneAdd { name }),
+        (0_usize..9, name).prop_map(|(position, name)| Command::SceneInsert { position, name }),
+        (scene(), name).prop_map(|(scene, name)| Command::SceneRename { scene, name }),
+        scene().prop_map(|scene| Command::SceneRemove { scene }),
+        (scene(), 0_usize..9).prop_map(|(scene, position)| Command::SceneMove { scene, position }),
+        scene().prop_map(|scene| Command::SceneDuplicate { scene }),
         (track(), scene(), name).prop_map(|(track, scene, name)| Command::ClipSet {
             track,
             scene,
@@ -944,6 +949,21 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 }
             }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClearFollow { track, scene }),
+    ]
+}
+
+/// シーンを挿す・動かす・複製する・消す・名前を変える編集。近くの行に当たる。ないシーンと、並びの外の位置も、少し混ざる。
+pub fn scenery() -> impl Strategy<Value = Command> {
+    let row = || prop_oneof![5 => (1usize..5).prop_map(Ref::Position), 1 => scene()].boxed();
+    let name = || prop::sample::select(&["x", "y", ""][..]).prop_map(str::to_owned);
+    prop_oneof![
+        2 => (0_usize..7, name())
+            .prop_map(|(position, name)| Command::SceneInsert { position, name }),
+        4 => (row(), 0_usize..7)
+            .prop_map(|(scene, position)| Command::SceneMove { scene, position }),
+        2 => row().prop_map(|scene| Command::SceneDuplicate { scene }),
+        3 => row().prop_map(|scene| Command::SceneRemove { scene }),
+        2 => (row(), name()).prop_map(|(scene, name)| Command::SceneRename { scene, name }),
     ]
 }
 

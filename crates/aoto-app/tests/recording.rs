@@ -594,6 +594,36 @@ fn a_track_that_was_deleted_while_recording_leaves_the_take_and_the_recording_st
     assert!(!desk.filled());
 }
 
+/// 録っているあいだにシーンを動かしたら、動いた先のスロットに入る。消したら、テイクは残り、同じ番号の別のシーンには入らない。
+#[test]
+fn a_take_follows_its_scene_and_stays_out_of_the_others_when_it_is_removed() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    desk.edit(Command::SceneInsert {
+        position: 1,
+        name: "Before".to_owned(),
+    });
+    desk.end(TakeEnd::Asked);
+    let view = desk.deliver();
+    let slots = &view.project.tracks[desk.track - 1].clips;
+    let clip = slots[SCENE].as_ref().expect("the take").id;
+    assert_eq!(fate(&view), &TakeFate::Placed { clip });
+    assert!(slots[SCENE - 1].is_none());
+
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    desk.edit(Command::SceneRemove {
+        scene: SCENE.into(),
+    });
+    assert_eq!(desk.state(), Some(RecordState::Recording));
+    desk.end(TakeEnd::Asked);
+    let view = desk.deliver();
+    assert!(view.recording.is_none() && view.project.assets.is_empty());
+    assert_eq!(kept(&view), (KeptReason::SceneGone, "Voice", "A"));
+    desk.edit(Command::Undo);
+    assert!(!desk.filled());
+}
+
 #[test]
 fn another_document_never_receives_the_take_even_when_it_has_the_same_slot() {
     let mut desk = Desk::new(Jobs::AtOnce);

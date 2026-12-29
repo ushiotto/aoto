@@ -29,7 +29,7 @@ pub struct Aftermath {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMacroTarget>>", optional))]
     pub dropped_macro_targets: Vec<DroppedMacroTarget>,
-    /// 先 (トラック・デバイス・センド・マクロ) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
+    /// 先 (トラック・デバイス・センド・マクロ・シーン) と一緒に消えた、MIDI の割り当て。`mapping-remove` で自分から消したものは、入らない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DroppedMapping>>", optional))]
     pub dropped_mappings: Vec<DroppedMapping>,

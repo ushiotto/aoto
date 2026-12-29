@@ -53,7 +53,7 @@
   --song-head-w: 200px;
   --song-row-h: 28px;
   --track-w: 150px;
-  --scene-w: 130px;
+  --scene-w: 160px;
   --session-pad: 12px;
 
   /* セッションの領域の、見出しとクリップ 3 段の高さ。これに帯の高さを足したものが、最小の高さ。 */
@@ -102,8 +102,12 @@ button {
   cursor: pointer;
 }
 
-/* 長さの決まらない文字 (名前、CLI の行、エラー)。収まらなければ … で省略する。全文は title に入れる。 */
+/*
+ * 長さの決まらない文字 (名前、CLI の行、エラー)。収まらなければ … で省略する。全文は title に入れる。
+ * 使う人の付けた名前は、付けたとおりに見せる: 大文字にするのは、ボタンの、アプリの言葉だけ (visual/designGuard.ts が確かめる)。
+ */
 .fit {
+  text-transform: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -181,6 +185,11 @@ button[aria-disabled="true"] {
 .chain-head strong {
   flex: 1;
   font-size: 13px;
+}
+
+/* 名前と同じ欄に出ても、アプリの言葉: デバイスの種類、欄の題。 */
+.device-name,
+.browser-title {
   text-transform: uppercase;
 }
 
@@ -2243,10 +2252,6 @@ button[aria-disabled="true"] {
   flex: 1;
 }
 
-.scene .dim {
-  flex: none;
-}
-
 .clip {
   position: relative;
   background: var(--clip);
@@ -2310,7 +2315,7 @@ button[aria-disabled="true"] {
   }
 }
 
-/* シーンの行: 鳴らすボタンと、曲の終わりに置くボタン。行の高さは、クリップと同じ。 */
+/* シーンの行: つまみ (番号)、鳴らすボタン、曲の終わりに置くボタン、消すボタン。行の高さは、クリップと同じ。 */
 .scene-row {
   flex: 1;
   min-height: var(--row-min-h);
@@ -2322,7 +2327,6 @@ button[aria-disabled="true"] {
 .scene-row > .scene {
   min-width: 0;
   max-height: none;
-  justify-content: space-between;
   font-weight: 700;
 }
 
@@ -2331,6 +2335,60 @@ button[aria-disabled="true"] {
   height: auto;
   padding: 0 4px;
   font-size: 10px;
+}
+
+/* 番号は、行のつまみ: ドラッグで並べ替え、ダブルクリックで名前を変える。 */
+.scene-number,
+.scene-remove {
+  width: 20px;
+  height: auto;
+  flex: none;
+  padding: 0;
+  font-size: 10px;
+}
+
+.scene-number {
+  color: var(--dim);
+  background: none;
+  border-color: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.scene-number:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.scene-row > .track-name-input {
+  height: auto;
+  margin-left: 0;
+  font-size: 11px;
+}
+
+.scene-row > .head.confirm {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  font-size: 11px;
+}
+
+.scene-row .confirm-choice {
+  height: 16px;
+  font-size: 10px;
+}
+
+.scene-row.dragging {
+  opacity: 0.5;
+}
+
+/* 並べ替えで、入る場所。行の高さを変えないように、枠ではなく、行の外側に描く。 */
+.scene-row.drop-before {
+  box-shadow: 0 -4px 0 0 var(--accent);
+}
+
+.scene-row.drop-after {
+  box-shadow: 0 4px 0 0 var(--accent);
 }
 
 .strip {
@@ -2819,7 +2877,6 @@ body.mapping [data-map],
 .roll-bar strong {
   flex: 0 1 auto;
   font-size: 13px;
-  text-transform: uppercase;
 }
 
 /* 帯が並びきらなくても、クリップの名前の頭は残す。 */
@@ -3522,7 +3579,6 @@ body.mapping [data-map],
 .dialog h2 {
   margin: 0;
   font-size: 13px;
-  text-transform: uppercase;
 }
 
 .dialog p {

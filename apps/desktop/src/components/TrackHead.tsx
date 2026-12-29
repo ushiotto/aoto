@@ -2,7 +2,7 @@ import { useHeadMode } from "../hooks/useHeadMode";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { keyOf } from "../logic/routing";
 import { formatTrackNumber } from "../logic/trackCommands";
-import { removeTrack, renameTrack } from "../logic/trackEdit";
+import { removeAsk, removeTrack, renameTrack } from "../logic/trackEdit";
 import type { Track } from "../types";
 import type { Action } from "../logic/action";
 import { OpButton } from "./OpButton";
@@ -40,9 +40,12 @@ export function TrackHead({ track, number, inside, run }: Props) {
       <RemoveConfirm
         // 中身が変わったら、尋ね直す: フォーカスも「No」から始める。
         key={`${mode.members} ${mode.again}`}
-        name={track.name}
-        inside={inside}
-        again={mode.again}
+        operation="track_remove"
+        ask={removeAsk(
+          track.name,
+          inside.map(({ name }) => name),
+          mode.again,
+        )}
         onCancel={() => {
           end(".track-remove");
         }}

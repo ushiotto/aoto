@@ -25,8 +25,8 @@ test("shows loading until the project arrives, then the grid of tracks, clips an
   expect(screen.getByRole("button", { name: "Bass シーン1 Riff" }).className).toBe("clip");
   expect(screen.getByRole("button", { name: "Bass シーン2 空" }).className).toBe("clip empty");
   expect(screen.getByRole("button", { name: "Drums シーン1 空" })).toBeDefined();
-  expect(screen.getByRole("button", { name: "Intro1" })).toBeDefined();
-  expect(screen.getByRole("button", { name: "Drop2" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Intro" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Drop" })).toBeDefined();
   expect(screen.getByText("$ aoto --live show")).toBeDefined();
 });
 
@@ -141,7 +141,7 @@ test("hitting an empty slot again and again to stop a track never creates a clip
 
 test("scene buttons launch the whole scene", async () => {
   const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: "Drop2" }));
+  await user.click(screen.getByRole("button", { name: "Drop" }));
   expect(requests()).toEqual([{ op: "dispatch", command: { type: "scene_launch", scene: { id: 2 } }, ...seen() }]);
 });
 

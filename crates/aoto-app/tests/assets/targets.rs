@@ -309,7 +309,6 @@ fn a_target_that_goes_away_meanwhile_ends_the_import() {
     let row = |app: &mut App| {
         run(app, &dispatch(Command::Undo));
     };
-    // シーンがなくなるのは、足したのを取り消したときだけ。
     let last_row = ImportTarget::NewAudioTrack { scene: 3.into() };
     let pad = |app: &mut App| {
         let command = Command::PadRemove {
@@ -360,6 +359,47 @@ fn a_target_that_goes_away_meanwhile_ends_the_import() {
             assert_eq!(after.revision, before.revision);
             assert_eq!(scene.workspace.wavs(FOLDER), files, "{target:?}");
         }
+    }
+}
+
+/// 写しているあいだにシーンを動かしたら、動いた先に入る。消したら、入らない。
+#[test]
+fn an_import_follows_its_scene() {
+    let slot = ImportTarget::Slot {
+        track: 1.into(),
+        scene: 2.into(),
+    };
+    for target in [slot, NEW_TRACK] {
+        let mut own = scene(target);
+        let (_, work) = own.begin();
+        let id = own.project().scenes[1].id;
+        let up = Command::SceneMove {
+            scene: 2.into(),
+            position: 1,
+        };
+        run(&mut own.app, &dispatch(up));
+        let view = own.app.execute(work.run()).expect("landed");
+        assert_eq!(view.imported.expect("where").scene, Some(id));
+        let into = if target == slot {
+            0
+        } else {
+            view.project.tracks.len() - 1
+        };
+        let clip = view.project.tracks[into].clips[0].as_ref();
+        assert_eq!(clip.expect("in the moved row").name, "snare.wav");
+
+        let mut own = scene(target);
+        let (_, work) = own.begin();
+        let gone = Command::SceneRemove { scene: 2.into() };
+        run(&mut own.app, &dispatch(gone));
+        let before = own.project();
+        let lost = if target == slot {
+            Stopped::SlotLost
+        } else {
+            Stopped::SceneLost
+        };
+        assert_eq!(why(own.app.execute(work.run())), lost);
+        assert_eq!(own.project(), before);
     }
 }
 

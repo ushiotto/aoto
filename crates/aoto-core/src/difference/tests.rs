@@ -227,6 +227,7 @@ pub(crate) fn commands() -> impl Strategy<Value = Vec<Command>> {
         8 => nearby().boxed(),
         3 => strategies::edit().boxed(),
         1 => strategies::relocation().boxed(),
+        1 => strategies::scenery().boxed(),
         1 => strategies::arrangement().boxed(),
         1 => strategies::routing().boxed(),
         1 => strategies::chain_edit().boxed(),
@@ -309,8 +310,9 @@ fn extent(project: &Project, same: &BTreeSet<ClipId>) -> (usize, usize) {
         11 + own.sends.len() + 2 * own.lfos.len() + clips + rig(&own.devices)
     };
     let tracks = project.tracks.iter();
+    // シーン 1 つにつき: 足すか消すか動かす、名前。
     let things = 4
-        + project.scenes.len()
+        + 2 * project.scenes.len()
         + project.assets.len()
         + project.mappings.len()
         + rig(&project.master.devices)
@@ -572,6 +574,9 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
         "strip_switch=",
         "strip_monitor=",
         "scene_added",
+        "scene_removed",
+        "scene_moved",
+        "scene_name=",
         "slot-",
         "slot+",
         "song-",
@@ -747,6 +752,33 @@ fn the_orders_that_random_batches_seldom_need_are_right_too() {
         );
         let step = compare(&stage(), commands).expect("the same states");
         assert_ne!(step, Vec::<Value>::new());
+    }
+}
+
+/// この段で来たクリップやシーンは、途中で行がずれても、直し終えた姿だけを持つ。番号は、そのたびに別の行を指す。
+#[test]
+fn what_came_and_was_cut_is_kept_as_it_ends_wherever_its_row_went() {
+    let copy = json!({"type": "clip_copy", "track": 2, "scene": 2, "to_track": 1, "to_scene": 3});
+    let cut =
+        |scene: usize| json!({"type": "clip_set_length", "track": 1, "scene": scene, "beats": 0.5});
+    let up = json!({"type": "scene_move", "scene": 3, "position": 1});
+    let between = json!({"type": "scene_insert", "position": 2, "name": "new"});
+    let named = json!({"type": "scene_rename", "scene": 2, "name": "bridge"});
+    for (batch, kinds) in [
+        (vec![copy.clone(), up, cut(1)], vec!["scene_moved", "slot"]),
+        (
+            vec![copy, between.clone(), cut(4)],
+            vec!["scene_added", "slot"],
+        ),
+        (vec![between, named], vec!["scene_added"]),
+    ] {
+        let mut session = large_stage();
+        let commands: Vec<Command> = batch.into_iter().map(command).collect();
+        session.transact(&commands, None, None).expect("batch");
+        let step = last_step(&session);
+        let own: Vec<&str> = step.iter().filter_map(|own| own["type"].as_str()).collect();
+        assert_eq!(own, kinds);
+        compare(&large_stage(), commands).expect("the same states");
     }
 }
 
