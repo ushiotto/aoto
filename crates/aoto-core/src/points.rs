@@ -188,6 +188,22 @@ mod tests {
             prop_assert!(!apart || first.followed_by(&second).is_none());
         }
 
+        /// あいだの並びが、どちらも知っている点で食い違う 2 つは、長さが合っても 1 つにしない。
+        #[test]
+        fn edits_that_do_not_meet_are_not_joined(a in line(), b in line(), other in line(), c in line()) {
+            let (first, second) = (PointsEdit::new(&a, &b), PointsEdit::new(&other, &c));
+            let known = |own: &PointsEdit, points: &[EnvelopePoint], at: usize| {
+                (own.head..points.len() - own.tail).contains(&at)
+            };
+            let differs = b.len() == other.len()
+                && (0..b.len()).any(|at| {
+                    b[at] != other[at]
+                        && known(&first, &b, at)
+                        && known(&second, &other, at)
+                });
+            prop_assert!(!differs || first.followed_by(&second).is_none());
+        }
+
         /// 行って戻る 2 つは、何も変えない 1 つになる。
         #[test]
         fn there_and_back_is_no_edit(a in line(), b in line()) {

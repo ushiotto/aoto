@@ -466,6 +466,7 @@ proptest! {
             }
             prop_assert_eq!(song_line(&song), clip_line(&clip));
         }
+        prop_assert_eq!(song.unjoined_steps(), 0);
         // 読み直しても、同じ履歴。戻る先は、どれも途中で見た姿。
         let text = serde_json::to_string(&song).unwrap();
         let mut song: Session = serde_json::from_str(&text).unwrap();
@@ -516,4 +517,46 @@ fn the_points_along_the_song_count_as_parts_of_the_document() {
         why(&mut s, &line(1, PAN, 4_001)),
         CommandError::TooManyParts { found }
     );
+}
+
+/// まとめて実行した段は、同じ線に何度触っても、線 1 つにつき、前から後への違い 1 つだけを覚える: 作る・直す・消すのどれでも。
+#[test]
+fn a_batch_remembers_one_difference_for_each_line() {
+    let mut s = session();
+    let changes = |s: &Session| {
+        let json = serde_json::to_value(s).unwrap();
+        let steps = json["history"]["undo"].as_array().unwrap();
+        let own = steps.last().unwrap()["changes"].as_array().unwrap();
+        own.iter()
+            .map(|own| own["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let batches = [
+        // 作る。途中だけの点は残らない。
+        vec![
+            set(1, SONG, PAN, "0:0 4:1"),
+            set(1, SONG, PAN, "0:0 8:1"),
+            set(1, SONG, VOLUME, "0:0"),
+        ],
+        // 直す。
+        vec![
+            set(1, SONG, PAN, "0:0 8:0.5"),
+            set(1, SONG, PAN, "0:0.5 8:0.5"),
+            set(1, SONG, VOLUME, "0:-6"),
+        ],
+        // 直してから消す。
+        vec![set(1, SONG, PAN, "0:1"), clear(1, PAN), clear(1, VOLUME)],
+    ];
+    for batch in batches {
+        let before = s.project().clone();
+        s.transact(&batch, None, None).unwrap();
+        assert_eq!(changes(&s), ["song_line", "song_line"]);
+        assert_eq!(s.unjoined_steps(), 0);
+        let after = s.project().clone();
+        s.dispatch(&Command::Undo).unwrap();
+        assert_eq!(s.project(), &before);
+        s.dispatch(&Command::Redo).unwrap();
+        assert_eq!(s.project(), &after);
+    }
+    assert!(lines(&s, 1).is_empty());
 }
