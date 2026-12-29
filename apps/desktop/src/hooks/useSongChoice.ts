@@ -22,6 +22,8 @@ export interface SongChoice extends Choosing, SongCopies {
   chosen: readonly Placed[];
   /** 2 つ以上を選んでいるか。 */
   many: boolean;
+  /** いくつもの、その選択。選び直すまで、同じもの。 */
+  several: Several | null;
   /** いくつも選ぶか、選び直す。 */
   choose: (next: Chose) => void;
 }
@@ -41,6 +43,7 @@ export function useSongChoice(project: Project, { selected, select }: Choosing):
     },
     chosen: chosenNow(project, selected, several),
     many: several !== null,
+    several,
     choose,
     ...useSongCopies(selected, choose),
   };

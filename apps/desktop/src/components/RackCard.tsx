@@ -21,12 +21,25 @@ interface Props extends Pick<ComponentProps<typeof RackLane>, "run" | "grasp" | 
   guest: Parameters<typeof useRackFold>[2];
   /** はじめに開いておくチェーン。 */
   lane: Parameters<typeof useRackFold>[3];
+  /** ラックまるごとの、プリセットの欄を開く。 */
+  onRackPresets: (rack: RackLine["rack"]["id"]) => void;
   /** フォーカスを、欄の中のほかの行に置く。 */
   land: (at: Spot | null) => void;
 }
 
 /** ラック 1 つ: 囲みの中に、マクロのつまみと、その下にチェーンの行が縦に並び、開いている 1 本だけが、道具と中のデバイスを見せる。 */
-export function RackCard({ host, line, opened, dragging, dropped, guest, lane: first, land, ...lane }: Props) {
+export function RackCard({
+  host,
+  line,
+  opened,
+  dragging,
+  dropped,
+  guest,
+  lane: first,
+  land,
+  onRackPresets,
+  ...lane
+}: Props) {
   const { rack, number, lead } = line;
   const { drag } = dragging;
   const { open, toggle, show } = useRackFold(rack, opened, guest, first);
@@ -36,8 +49,18 @@ export function RackCard({ host, line, opened, dragging, dropped, guest, lane: f
       ref={work.root}
       className={`rack${carries(drag, rack) ? " dragging" : ""}${landsAt(drag, null, lead) ? " drop-before" : ""}`}
       data-lead={lead}
+      data-rack={rack.id}
     >
-      <RackHead host={host} line={line} work={work} dragging={dragging} refusal={refusedBy(host, drag, rack)} />
+      <RackHead
+        host={host}
+        line={line}
+        work={work}
+        dragging={dragging}
+        refusal={refusedBy(host, drag, rack)}
+        onPresets={() => {
+          onRackPresets(rack.id);
+        }}
+      />
       <RackMacros host={host} line={line} work={work.macros} dropped={dropped} run={lane.run} grasp={lane.grasp} />
       <ol className="rack-chains" aria-label={`${host.name} ラック ${number} のチェーン`}>
         {chainRows(host, number, rack).map(({ chain, ...rest }) => (

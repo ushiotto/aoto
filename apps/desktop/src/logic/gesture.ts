@@ -2,7 +2,7 @@
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
-import { clipName, lfoName, lineName } from "./gestureNames";
+import { clipName, lfoName, lineName, placeName } from "./gestureNames";
 import { macroKey } from "./owner";
 import type { Believed } from "./request";
 import { WHOLE_STEPS } from "./wholeSteps";
@@ -150,6 +150,11 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   notes_move: "steps",
   note_set_length: "once",
   note_set_velocity: "once",
+  // 曲の配置を矢印で続けて動かす・端を続けて引くと、同じ配置 (いくつもなら、同じ選択) のあいだはまとまる。ドラッグと、何かを切るものは
+  // 1 回が 1 段 (`Alone`)。
+  arrange_move: "steps",
+  arrange_trim: "steps",
+  placements_move: "steps",
   ...WHOLE_STEPS,
   undo: "once",
   redo: "once",
@@ -175,6 +180,8 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
   if (command.type === "note_move") return `note:${clipName(command.scene)}:${command.note.id}`;
   if (command.type === "notes_move") return `notes:${clipName(command.scene)}`;
+  if (command.type === "arrange_move" || command.type === "arrange_trim") return placeName(command);
+  if (command.type === "placements_move") return "placements";
   if (command.type !== "device_set_param") return "tempo";
   return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
 }

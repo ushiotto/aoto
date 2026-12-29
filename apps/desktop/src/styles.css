@@ -1269,8 +1269,25 @@ button[aria-disabled="true"] {
   border-bottom: 1px solid var(--grid-step);
 }
 
-.preset-row.refused {
+.preset-row.misplaced {
+  height: 24px;
+}
+
+.preset-row.broken {
   height: 82px;
+}
+
+/* 当てられないもののまとまりの見出し。 */
+.preset-heading {
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 23px;
+  white-space: nowrap;
+  background: var(--panel);
+  border-bottom: 1px solid var(--grid-step);
 }
 
 .preset-row button {
@@ -1293,6 +1310,21 @@ button[aria-disabled="true"] {
   text-align: left;
   background: none;
   border: 0;
+}
+
+/* ここでは使えないものは、名前と中身を 1 行に。 */
+.preset-row.misplaced .preset-load {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.preset-row.misplaced .preset-label {
+  flex: none;
+  max-width: 70%;
+  color: var(--dim);
+  font-weight: 400;
 }
 
 .preset-load .fit {

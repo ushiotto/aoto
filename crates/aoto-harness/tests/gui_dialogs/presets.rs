@@ -56,11 +56,15 @@ impl Shelf {
     }
 
     fn save(&mut self, name: &str, device: Option<usize>) {
+        self.save_part(name, device, None);
+    }
+
+    fn save_part(&mut self, name: &str, device: Option<usize>, rack: Option<usize>) {
         let request = Request::PresetSave {
             name: name.to_owned(),
             track: TRACK.into(),
             device: device.map(Into::into),
-            rack: None,
+            rack: rack.map(Into::into),
             overwrite: None,
             expected: expecting(&self.app.view()),
         };
@@ -232,6 +236,35 @@ fn racks() -> Value {
     shelf.script(&[load])
 }
 
+/// ラック 1 つを保存して、混ぜ方を変えたあとで、そのラックと入れ替えるもの。
+fn one_rack() -> Value {
+    let mut shelf = Shelf::new("presets-one-rack", "Bass", &["Reese"]).racked();
+    shelf.save_part("Dirt Rack", None, Some(1));
+    shelf.edit(Command::RackChainSetGain {
+        track: TRACK.into(),
+        rack: 1.into(),
+        chain: 2.into(),
+        gain_db: -9.0,
+    });
+    let mut load = shelf.load("Dirt Rack", None);
+    let own = shelf.app.view().project.tracks[TRACK - 1].racks[0].id;
+    if let Request::PresetLoad { replaces_rack, .. } = &mut load {
+        *replaces_rack = Some(own.into());
+    }
+    shelf.script(&[load])
+}
+
+/// チェーンの末尾に、ラックのプリセットを 1 つ足すもの。
+fn at_end() -> Value {
+    let mut shelf = Shelf::new("presets-end", "Bass", &["Reese"]).racked();
+    shelf.save_part("Dirt Rack", None, Some(1));
+    let mut load = shelf.load("Dirt Rack", None);
+    if let Request::PresetLoad { chain, .. } = &mut load {
+        *chain = Some(ChainPlace::OUTSIDE);
+    }
+    shelf.script(&[load])
+}
+
 /// ライブラリのフォルダがあるはずのところに、フォルダでないものがある。
 fn unread() -> Value {
     // はじめからこの名前なので、1 度替えてから戻す (何も変えない編集では、「未保存」にならない)。
@@ -265,6 +298,8 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("presets_device", device()),
         ("presets_into", into_rack()),
         ("presets_racks", racks()),
+        ("presets_one_rack", one_rack()),
+        ("presets_end", at_end()),
         ("presets_unread", unread()),
         (
             "presets_monitored",
@@ -275,7 +310,9 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ),
         (
             "map_presets",
-            Shelf::new("presets-map", "<track>", &["Mine"]).script(&[]),
+            Shelf::new("presets-map", "<track>", &["Mine"])
+                .strangers()
+                .script(&[]),
         ),
     ]
 }
