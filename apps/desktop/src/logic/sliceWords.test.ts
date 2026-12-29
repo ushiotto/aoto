@@ -26,8 +26,8 @@ test("the reading tells the chosen slice, or what the press and the drag do", ()
   const read = (index: number | null) => sliceReading(HELD, index, null, BREAK.source);
   expect([read(null), read(0), read(1)]).toEqual([
     "帯を押すと、切れ目を足す",
-    "1 枚め · 0 ms から 125 ms (動かせない)",
-    "2 枚め · 125 ms から 500 ms",
+    "1 枚め · 0 ms から、長さ 125 ms (動かせない)",
+    "2 枚め · 125 ms から、長さ 500 ms",
   ]);
   const row = {
     held: HELD,

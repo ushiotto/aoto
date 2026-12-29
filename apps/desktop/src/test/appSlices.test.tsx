@@ -51,7 +51,7 @@ test("a line added, moved and removed by hand is cut where it is shown", async (
   await openSlices();
   await every("1");
   await pressAt(100, { metaKey: true });
-  expect(reading()).toBe("2 枚め · 208.3 ms から 291.7 ms");
+  expect(reading()).toBe("2 枚め · 208.3 ms から、長さ 291.7 ms");
   await key("ArrowRight");
   await key("ArrowLeft", { shiftKey: true });
   expect(lines()).toEqual([0, 10_432, 24_000]);
@@ -125,7 +125,7 @@ test("more slices than pads are drawn, but cannot be cut until there are few eno
   await every("0.25");
   expect(lines()).toHaveLength(65);
   expect(cutButton().disabled).toBe(true);
-  expect(document.querySelector(".slice-bar")?.textContent).toContain("65 枚64 枚までなので、1 本消すか、拍を広く");
+  expect(document.querySelector(".slice-bar")?.textContent).toContain("65 枚。64 枚までなので、1 本消すか、拍を広く");
   await key("ArrowLeft", { metaKey: true });
   await key("Delete");
   expect([lines().length, cutButton().disabled]).toEqual([64, false]);

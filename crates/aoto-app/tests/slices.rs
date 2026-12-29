@@ -614,6 +614,23 @@ fn too_many_slices_are_shown_but_not_made() {
     assert_eq!(made.cuts.len(), 64);
 }
 
+/// クリップに入るノートの数より多く切るときも、言うのは切れ目の数。くり返しが短すぎるのとは、別のこと。
+#[test]
+fn more_cuts_than_a_clip_has_notes_are_counted_too() {
+    let mut desk = Desk::with(48_000, 120.0);
+    for enabled in [false, true] {
+        desk.edit(Command::ClipSetLoopEnabled {
+            track: 1.into(),
+            scene: 1.into(),
+            enabled,
+        });
+        let frames = (1..5_000).map(|line| line * 4).collect();
+        let many = desk.refused(SliceBy::At { frames });
+        let is_counted = matches!(many, SliceError::TooMany { found: 5_000 });
+        assert!(is_counted, "{enabled}: {many}");
+    }
+}
+
 /// 見えている線のままで切れば、尋ねたとおりになる。線の場所で頼んでも、切り方で頼んでも、同じ曲。
 #[test]
 fn what_was_asked_is_what_is_cut_either_way() {

@@ -64,7 +64,12 @@ export function SliceBar({ slicing, hand, source, children }: Props) {
         </span>
       )}
       <div className="spacer" />
-      {held !== null && <output className={isOver ? "error" : undefined}>{countText(held)}</output>}
+      {held !== null && (
+        <output className={isOver ? "error" : undefined}>
+          {countText(held)}
+          {isOver && "。"}
+        </output>
+      )}
       {isOver && (
         <span className="fit error" title={unready}>
           {unready}

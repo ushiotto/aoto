@@ -1,5 +1,5 @@
 // 切れ目の線の、単体テストの見本: 1 秒の音のクリップ (ID 51) の線。
-import type { SoundClip } from "../logic/clips";
+import { contentOf, type SoundClip } from "../logic/clips";
 import { grabLine, type LineGrab, type SliceRow } from "../logic/sliceStrip";
 import { slicedIn, type Sliced } from "../logic/sliceWords";
 import { linesOf, type SliceLines } from "../logic/sliceLines";
@@ -13,6 +13,15 @@ export const changedIn = (change: Partial<SoundClip["audio"]>, open: ClipId | nu
   const seen = view({ project: song(change) });
   return { ...seen, project: opening(seen.project, open) };
 };
+
+/** クリップを `beats` 拍だけ伸ばした表示。 */
+export function longer(beats: number): View {
+  const seen = changedIn({});
+  const clip = contentOf(seen.project, 51);
+  if (clip === null) throw new Error("見本のクリップがありません");
+  const open = { ...clip, length_beats: clip.length_beats + beats };
+  return { ...seen, project: { ...seen.project, open } };
+}
 
 export const sliced = (frames: readonly number[], track?: number): SliceReport => ({
   ...(track === undefined ? {} : { track }),

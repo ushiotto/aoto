@@ -21,7 +21,7 @@ export interface SliceLines {
   /** 線を引いたときの、音と区間 (中身の届いていないクリップでも分かる) と、切れるところを決めるもののすべて。 */
   sound: string;
   basis: string;
-  /** 拍の線の場所を決めるもの。替わったら、線はそのままで、同じ頼み方はもう使えない。 */
+  /** 音の速さ。替わると、拍の線の場所も、クリップの長さに入る打音の数も変わる: 線はそのままで、同じ頼み方はもう使えない。 */
   pace: string;
   /** 切れるところ: `start` から、`end` の手前まで。 */
   room: FrameSpan;
@@ -38,8 +38,8 @@ const soundKey = (project: Project, clip: Parameters<typeof clipSoundOf>[1]): st
   return `${sound} ${start}-${end}`;
 };
 
-const basisOf = ({ audio: { start, looping, loop_span: loop, warp } }: SoundClip): string =>
-  JSON.stringify([start, looping && loop, warp?.enabled === true && warp.markers]);
+const basisOf = ({ length_beats: length, audio: { start, looping, loop_span: loop, warp } }: SoundClip): string =>
+  JSON.stringify([length, start, looping && loop, warp?.enabled === true && warp.markers]);
 
 const paceOf = ({ audio: { warp, transpose, fine } }: SoundClip, { tempo }: Project): string =>
   warp?.enabled === true ? "" : JSON.stringify([tempo, transpose, fine]);
@@ -126,11 +126,11 @@ export function sliceAt({ lines, room }: SliceLines, index: number): FrameSpan |
   return line === undefined ? null : { start: line.frame, end: lines[index + 1]?.frame ?? room.end };
 }
 
-/** この線のとおりに切る頼み方。引いたままなら、引いたときと同じ頼み方 (拍の線は、テンポか高さが変わっていたら、フレームで)。 */
+/** この線のとおりに切る頼み方。引いたままなら、引いたときと同じ頼み方 (テンポか高さが変わっていたら、見えている線のフレームで)。 */
 export function cutBy(held: SliceLines, project: Project): SliceBy {
   const clip = contentOf(project, held.clip);
   const isSamePace = clip !== null && !isNoteClip(clip) && paceOf(clip, project) === held.pace;
-  if (held.by !== null && (held.by.type === "hits" || isSamePace)) return held.by;
+  if (held.by !== null && isSamePace) return held.by;
   const free = held.lines.filter(({ fixed }) => !fixed);
   return { type: "at", frames: (free.length === 0 ? held.lines : free).map(({ frame }) => frame) };
 }

@@ -30,7 +30,7 @@ export function sliceReading(
   const slice = index === null ? null : sliceAt(held, index);
   if (index === null || slice === null) return "帯を押すと、切れ目を足す";
   const fixed = held.lines[index]?.fixed === true ? " (動かせない)" : "";
-  return `${index + 1} 枚め · ${placeText(slice.start, source)} から ${lengthText(slice, source)}${fixed}`;
+  return `${index + 1} 枚め · ${placeText(slice.start, source)} から、長さ ${lengthText(slice, source)}${fixed}`;
 }
 
 /** パッドの上限から、はみ出す数。 */

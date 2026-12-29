@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { changedIn, heldLines, sliced } from "../test/sliceLinesFixture";
+import { changedIn, heldLines, longer, sliced } from "../test/sliceLinesFixture";
 import {
   cutBy,
   isCurrent,
@@ -34,6 +34,10 @@ test.each([
   expect(isCurrent(HELD, changedIn(change))).toBe(isKept);
 });
 
+test("a clip that got longer or shorter has other lines", () => {
+  expect([isCurrent(HELD, longer(0)), isCurrent(HELD, longer(4))]).toEqual([true, false]);
+});
+
 test("the lines of a clip that is not open stay, and those of a clip or a document that is gone do not", () => {
   const held = new Map([[51, HELD]]);
   const closed = changedIn({}, null);
@@ -64,12 +68,15 @@ test("a line moves between its neighbours, and the last one up to the end", () =
   ]);
 });
 
-test("untouched lines are cut as they were asked for, but a grid not after the tempo changed", () => {
+test("untouched lines are cut as they were asked for, but not after the tempo changed", () => {
   const { project } = changedIn({});
   const grid = heldLines([0, 24_000], { type: "grid", beats: 1 });
   expect([cutBy(HELD, project), cutBy(grid, project)]).toEqual([{ type: "hits" }, { type: "grid", beats: 1 }]);
   const faster = { ...project, tempo: 140 };
-  expect([cutBy(HELD, faster), cutBy(grid, faster)]).toEqual([{ type: "hits" }, { type: "at", frames: [24_000] }]);
+  expect([cutBy(HELD, faster), cutBy(grid, faster)]).toEqual([
+    { type: "at", frames: [6000, 30_000] },
+    { type: "at", frames: [24_000] },
+  ]);
   expect(cutBy(withLine(HELD, 9), project)).toEqual({ type: "at", frames: [9, 6000, 30_000] });
   expect(cutBy(withoutLine(heldLines([0, 9]), 9), project), "鳴り始めだけ").toEqual({ type: "at", frames: [0] });
 });

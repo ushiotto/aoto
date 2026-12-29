@@ -1,7 +1,8 @@
 //! 画面のスクリーンショット (apps/desktop/visual) が使う、文書の台本を、実際の `aoto_app::App` から作る。
 //!
 //! 録音の画面は `gui_dialogs/recording.rs`、プリセットの欄は `gui_dialogs/presets.rs`、音を探す欄は `gui_dialogs/sounds.rs`、
-//! 音の書き出しは `gui_dialogs/exports.rs`、トラックのバウンスは `gui_dialogs/bounces.rs`。
+//! 音の書き出しは `gui_dialogs/exports.rs`、トラックのバウンスは `gui_dialogs/bounces.rs`、
+//! オーディオクリップの切り分けは `gui_dialogs/slices.rs`。
 //!
 //! 保存の競合と、前の起動が残した作業のダイアログは、ファイルを扱うアプリの答えで決まる。その答え (断りにある版の指紋、
 //! 並ぶ作業) を手で書かず、ここで本物のアプリを一時フォルダで動かして出す。毎回変わるもの (起動の名前、一時フォルダの場所、
@@ -33,6 +34,8 @@ mod pads;
 mod presets;
 #[path = "gui_dialogs/recording.rs"]
 mod recording;
+#[path = "gui_dialogs/slices.rs"]
+mod slices;
 #[path = "gui_dialogs/sounds.rs"]
 mod sounds;
 
@@ -467,6 +470,17 @@ fn sampler(track: &str, files: &[&str], fate: Fate, budget: u64) -> Value {
 /// 音声ファイル `files` を (うしろから) 取り込み、`commands` を加えた曲を保存して、開き直したところ。
 /// `fate` は、最後に取り込んだ音 (`files` の先頭) のファイルに起きたこと。`budget` は、読み込む音の上限。
 fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Value {
+    sounding_and(files, commands, fate, budget, |_, _| Vec::new())
+}
+
+/// [`sounding`] のあとに、`then` の手を続けたもの。
+fn sounding_and(
+    files: &[&str],
+    commands: &[Command],
+    fate: Fate,
+    budget: u64,
+    then: impl FnOnce(&mut Place, &mut App) -> Vec<Value>,
+) -> Value {
     let mut place = Place::new("sounding");
     let song = place.song();
     let mut app = place.start(CRASHED[0]);
@@ -558,7 +572,8 @@ fn sounding(files: &[&str], commands: &[Command], fate: Fate, budget: u64) -> Va
         let part = OutlinePart { start, end, points };
         outlines.extend(found.and_then(|asset| picture(asset.id, Some(part))));
     }
-    json!({ "start": place.settle(&whole(&start)), "steps": [], "outlines": outlines })
+    let steps = then(&mut place, &mut app);
+    json!({ "start": place.settle(&whole(&start)), "steps": steps, "outlines": outlines })
 }
 
 fn bytes_of(path: &Path) -> usize {
@@ -592,6 +607,16 @@ fn clips_and(
     (fate, budget): (Fate, u64),
     more: &[Command],
 ) -> Value {
+    sounding(
+        files,
+        &clip_commands(track, clip, files, more),
+        fate,
+        budget,
+    )
+}
+
+/// [`clips_and`] の曲を作るコマンド。
+fn clip_commands(track: &str, clip: &str, files: &[&str], more: &[Command]) -> Vec<Command> {
     let at = Session::demo().project().tracks.len() + 1;
     let sound = |param: ClipParam, value: f32| Command::ClipSetSound {
         track: at.into(),
@@ -636,7 +661,7 @@ fn clips_and(
         sound(ClipParam::GainDb, -3.0),
     ]);
     commands.extend_from_slice(more);
-    sounding(files, &commands, fate, budget)
+    commands
 }
 
 /// レートの低い (だから、同じマーカーでも、もとのテンポが 6 分の 1 になる) 音のファイル。
@@ -741,6 +766,11 @@ const CLOSER: [(&str, u64, u64); 2] = [(NEAR, 32_768, 61_440), (DENSE, 1_048_576
 
 /// [`dense`] の音のほとんどに、ワープを入れたオーディオクリップ。
 fn dense_clip() -> Value {
+    sounding(&[DENSE], &dense_commands(), Fate::Kept, SAMPLE_BUDGET_BYTES)
+}
+
+/// [`dense_clip`] の曲を作るコマンド。
+fn dense_commands() -> Vec<Command> {
     let at = Session::demo().project().tracks.len() + 1;
     let (track, scene) = (at.into(), 1.into());
     let more = [
@@ -766,13 +796,7 @@ fn dense_clip() -> Value {
             bars: 120.0,
         },
     ];
-    clips_and(
-        "Loops",
-        "Hail",
-        &[DENSE],
-        (Fate::Kept, SAMPLE_BUDGET_BYTES),
-        &more,
-    )
+    clip_commands("Loops", "Hail", &[DENSE], &more)
 }
 
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
@@ -830,6 +854,7 @@ fn text() -> String {
         .chain(&sounds::scripts())
         .chain(&exports::scripts())
         .chain(&bounces::scripts())
+        .chain(&slices::scripts())
         .map(|(name, script)| format!("  {name}: {script},\n"))
         .collect();
     format!(

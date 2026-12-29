@@ -48,8 +48,13 @@ function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   return Promise.resolve({ ok: true, view: given(current.view) });
 }
 
-/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
+/** 尋ねるか、聞くだけの依頼。何も変えないので、見ていた文書だけを添える。 */
+const asksOnly = (request: DocumentRequest) =>
+  request.op === "clip_hear" || (request.op === "clip_slice" && request.order.dry_run === true);
+
+/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。変える依頼には、必ず両方が付いている。 */
 function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {
+  if (asksOnly(request)) return request.expected_document === view.document;
   return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
@@ -105,7 +110,10 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   const lists = request.op === "take_list" || request.op === "preset_list" || request.op === "sound_search";
   if (!(current.lenient && lists)) current.documentSteps.shift();
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
-  current.view = scripted.view;
+  // 先に、台本に無い操作 (機能地図の起動) で通し番号が進んでいたら、その続きにする: 戻ると、画面は古い答えとして捨てる。
+  const next = BigInt(current.view.sequence) + 1n;
+  const own = BigInt(scripted.view.sequence);
+  current.view = { ...scripted.view, sequence: String(own > next ? own : next) };
   tellJob(current);
   return Promise.resolve({ ok: true, view: given(current.view) });
 }

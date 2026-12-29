@@ -235,22 +235,22 @@
 | (ウィンドウ全体) | (キー) | `⌘A` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › HandControls › ResumeButton | button | `上書きをエンベロープに戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を縮小` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `波形を拡大` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › WarpBar › WaveZoom | button | `全体` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーを左右にドラッグ | `warp_marker_move` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードアウト` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `左の外に 5 つ: フェードアウト、フェードイン、鳴り始め、区間の始点 ほか 1 つ` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `右の外に 2 つ: 区間の終点、マーカー 3` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WaveZoom | button | `波形を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WaveZoom | button | `波形を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WaveZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーを左右にドラッグ | `warp_marker_move` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › MarkerStrip | listbox | `ワープのマーカー` | マーカーのないところを押す | `warp_marker_add` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードアウト` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `左の外に 5 つ: フェードアウト、フェードイン、鳴り始め、区間の始点 ほか 1 つ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveSight › WaveBeyond | button | `右の外に 2 つ: 区間の終点、マーカー 3` | クリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
@@ -260,6 +260,26 @@
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ワープのマーカーを選んで押す | `warp_marker_remove` |
 | (ウィンドウ全体) | (キー) | `⌘→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `スライス` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar | button | `打音` | クリック | `clip_slice` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar | combobox | `拍ごとに切る間隔` | 選択 | `clip_slice` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › SliceTools | button | `切れ目を足す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › SliceTools | button | `切れ目を消す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › SliceTools | button | `切れ目から次までを聞く` | クリック | `clip_hear` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar | button | `切り分ける` | クリック | `clip_slice` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › WaveZoom | button | `波形を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › WaveZoom | button | `波形を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › SliceBar › WaveZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › ClipWave › WavePlot › SliceStrip | listbox | `切れ目` | 切れ目を左右にドラッグ | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › ClipWave › WavePlot › SliceStrip | listbox | `切れ目` | 切れ目のないところを押す | — (画面の中だけ) |
+| Workspace › Footer › MadeBars › SliceNews › JobNews | button | `もとをミュート` | クリック | `track_set_mute` |
+| Workspace › Footer › MadeBars › SliceNews › JobNews | button | `切り分けの結果を片づける` | クリック | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `← / →` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥← / ⌥→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘←` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 切れ目の帯で押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `▾ LFO 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `＋ LFO` | クリック | `lfo_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › Choice | combobox | `LFO 1 の形` | 選択 | `lfo_set_shape` |
@@ -916,13 +936,13 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SamplerFace › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SamplerFace › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SamplerFace › SoundState | button | `別の音を選ぶ…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの始点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループの終点` | 左右にドラッグ | `clip_set_loop` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> フェードイン` | 左右にドラッグ | `clip_set_sound` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> ループのクロスフェード` | 左右にドラッグ | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | 左右にドラッグ | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Gain` | ⌥ クリック | `clip_set_sound` |
@@ -969,8 +989,8 @@
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceMore › Choice | combobox | `バウンスのサンプルレート` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog | button | `バウンス` | クリック | `bounce` |
-| Workspace › Footer › BounceBar › JobNews | button | `見る` | クリック | — (画面の中だけ) |
-| Workspace › Footer › BounceBar › JobNews | button | `バウンスの結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Footer › MadeBars › BounceBar › JobNews | button | `見る` | クリック | — (画面の中だけ) |
+| Workspace › Footer › MadeBars › BounceBar › JobNews | button | `バウンスの結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Choice | combobox | `書き出すもの` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › NumberField › ValueInput | textbox | `書き出す長さ` | 入力して Enter | — (画面の中だけ) |

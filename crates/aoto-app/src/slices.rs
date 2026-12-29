@@ -279,8 +279,15 @@ fn played(
         let to = pace.ticks(spans, turns, next).min(length);
         // 1 tick に満たないノートは置けない (いちばん高いレートでも、1 フレームは 1 tick より長い)。
         all.push((frame, from, to.max(from + 1)));
-        if all.len() > MAX_NOTES_PER_CLIP {
-            return Err(SliceError::TooManyNotes);
+        // 1 周めは、数えきる: 多すぎるのが、くり返しではなく切れ目なら、その数を言う。
+        if turns > 0 && all.len() > MAX_NOTES_PER_CLIP {
+            let heard: BTreeSet<u64> = all.iter().map(|(frame, ..)| *frame).collect();
+            let found = heard.len();
+            return Err(if found > MOST_SHOWN {
+                SliceError::TooMany { found }
+            } else {
+                SliceError::TooManyNotes
+            });
         }
         frame = next;
         if next == end {
