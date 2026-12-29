@@ -18,7 +18,7 @@
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Patch::line_up`])。
 
 use aoto_core::{
-    AudioClip, DeviceSettings, FrameSpan, Pad, SampleMode, SampleRate, SamplerSettings,
+    AudioClip, DeviceSettings, FrameSpan, Pad, PadId, SampleMode, SampleRate, SamplerSettings,
     MAX_ASSET_FRAMES,
 };
 use aoto_pcm::{Sample, PAD_FRAMES};
@@ -28,6 +28,18 @@ use super::map::Map;
 use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
 use crate::strip::balance;
+
+/// パッドのチョークの組 (1 から)。どの組にも入らなければ `None`。
+pub(super) fn group_of(pad: &Pad) -> Option<u8> {
+    let choke = pad.settings.pad_choke;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "パラメータの表が、0 から 8 までの整数に限っている"
+    )]
+    let group = choke as u8;
+    (group > 0).then_some(group)
+}
 
 /// 音の途中から鳴らし始めるときと、鳴らす区間の終わりで、音量を動かす時間 (秒)。区間が短ければ、その 1/4 まで。
 pub const EDGE_SECONDS: f64 = 0.001;
@@ -99,6 +111,8 @@ pub(crate) struct Patch {
     sides: Frame,
     /// どのノートも、このノート番号として読むか。ドラムのパッドだけ: ノートはパッドを選ぶだけで、音の高さは変えない。
     key: Option<u8>,
+    /// どのチョークの組の、どのパッドか。
+    choke: Option<(u8, PadId)>,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
 }
@@ -262,6 +276,7 @@ impl Patch {
         Some(Self {
             sides: balance(f64::from(pad.settings.pad_pan)),
             key: Some(PAD_KEY),
+            choke: group_of(pad).map(|group| (group, pad.id)),
             ..Self::new(&pad.sampler, sample?, rate)?
         })
     }
@@ -322,6 +337,7 @@ impl Patch {
             gain: gain_of(settings.smp_gain_db),
             sides: [1.0; 2],
             key: None,
+            choke: None,
             map: None,
         })
     }
@@ -356,6 +372,7 @@ impl Patch {
             gain: 1.0,
             sides: [1.0; 2],
             key: None,
+            choke: None,
             map: None,
         })
     }
@@ -389,6 +406,10 @@ impl Patch {
 
     pub(super) fn level(&mut self, gain_db: f32) {
         self.gain = gain_of(gain_db);
+    }
+
+    pub(super) const fn choke(&self) -> Option<(u8, PadId)> {
+        self.choke
     }
 
     pub(super) const fn sample(&self) -> &Sample {
@@ -664,6 +685,15 @@ impl Envelope {
             Stage::Attack | Stage::Decay | Stage::Sustain => {
                 self.curve(Stage::Release, frames, 0.0);
             }
+        }
+    }
+
+    /// `frames` フレーム以内に 0 へ。もう離してあっても、残りが長ければ、縮める。
+    fn hush(&mut self, frames: u32) {
+        if self.stage != Stage::Release {
+            self.release(frames);
+        } else if self.left > frames {
+            self.curve(Stage::Release, frames, 0.0);
         }
     }
 
@@ -1007,6 +1037,16 @@ impl Sampler {
     /// 止める (クリップを止めた、再生位置を移した)。ワンショットも、リリースの長さで消える。
     pub(super) fn stop(&mut self) {
         self.envelope.release(self.patch.release);
+    }
+
+    /// どのチョークの組の、どのパッドの音か。
+    pub(super) const fn choke(&self) -> Option<(u8, PadId)> {
+        self.patch.choke
+    }
+
+    /// 同じ組の別のパッドが鳴った: ワンショットも、長いリリースの途中でも、`frames` フレーム以内に消える。
+    pub(super) fn hush(&mut self, frames: u32) {
+        self.envelope.hush(frames);
     }
 
     pub(super) fn done(&self) -> bool {

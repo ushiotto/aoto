@@ -1,6 +1,6 @@
 //! トラック 1 つぶんの発音プール。決まりは [`super`] に書いてある。
 
-use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
+use aoto_core::{Beats, ClipId, NoteId, PadId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::reel::Reel;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
@@ -150,6 +150,28 @@ const fn bit(index: u8) -> u64 {
 /// すべての置き場の旗。
 const ALL: u64 = u64::MAX >> (64 - VOICES_PER_TRACK);
 
+/// チョークの組の数と、「どの組でもない」の 0。
+const GROUPS: usize = 9;
+
+/// 組ごとの、これから書くフレームで最後に鳴り始めるパッド。
+type Last = [Option<PadId>; GROUPS];
+
+/// これから書くフレームで鳴り始める音が、同じ組の別のパッドの音を止める。`clip` の音と、弾いた音 `keys` は、1 つのキット。
+/// 書く直前に呼ぶ ([`super`] の「チョーク」)。
+pub(crate) fn choke(clip: &mut Pool, keys: &mut Pool, tuning: &Tuning) {
+    if !(clip.choking || keys.choking) {
+        return;
+    }
+    let mut last: Last = [None; GROUPS];
+    for pool in [clip, keys].map(|pool| {
+        pool.choking = false;
+        pool.last_hits(&mut last);
+        pool
+    }) {
+        pool.hush(&last, tuning);
+    }
+}
+
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
 #[derive(Debug)]
 pub struct Pool {
@@ -172,6 +194,8 @@ pub struct Pool {
     made: Marks,
     /// ステップの音 ([`Cause::Step`]) を、押さえているかもしれないか。
     stepping: bool,
+    /// チョークの組に入っている発音が、まだ書いていないフレームで始まるか。
+    choking: bool,
     census: Census,
     /// 発音を 1 つ見るたびに 1 つ数える (区切りごとの書き出し、計画との照らし合わせ)。
     work: u64,
@@ -208,6 +232,7 @@ impl Pool {
             clip: None,
             made: Marks::new(notes),
             stepping: false,
+            choking: false,
             census: Census::default(),
             work: 0,
         }
@@ -331,6 +356,47 @@ impl Pool {
         self.held.unlink(&mut self.slots, index);
         self.released.push(&mut self.slots, index);
         self.census.released += 1;
+    }
+
+    fn last_hits(&mut self, last: &mut Last) {
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get(usize::from(at)) {
+            at = slot.next;
+            self.work += 1;
+            let choke = slot.voice.as_ref().and_then(Voice::choke);
+            let Some((group, pad)) = choke.filter(|_| slot.fresh) else {
+                continue;
+            };
+            if let Some(last) = last.get_mut(usize::from(group)) {
+                *last = Some(pad);
+            }
+        }
+    }
+
+    /// `last` のパッドに止められる発音を、消す。まだ鳴っていないものは、鳴らさない。
+    fn hush(&mut self, last: &Last, tuning: &Tuning) {
+        let mut bits = self.voiced;
+        while bits != 0 {
+            let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            self.work += 1;
+            let slot = self.slots.get(usize::from(index));
+            let choke = slot.and_then(|slot| slot.voice.as_ref()?.choke());
+            let hushed = choke.is_some_and(|(group, pad)| {
+                let last = last.get(usize::from(group)).copied().flatten();
+                last.is_some_and(|last| last != pad)
+            });
+            if !hushed {
+                continue;
+            }
+            self.release(index, tuning);
+            let slot = self.slots.get_mut(usize::from(index));
+            if let Some(voice) = slot.and_then(|slot| slot.voice.as_mut()) {
+                voice.hush(tuning);
+            }
+        }
     }
 
     /// 番号 `index` の発音が鳴り終わった。置き場を空ける。
@@ -718,6 +784,7 @@ impl Pool {
             return;
         };
         slot.fresh = !voice.has_begun();
+        self.choking |= voice.choke().is_some();
         slot.voice = Some(voice);
         slot.held = true;
         slot.index = index;

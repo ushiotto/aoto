@@ -1494,6 +1494,7 @@ impl Engine {
                         hands: (fingers, hand),
                         live,
                         turned: block.start(),
+                        together: track.source.has_chokes(),
                         burst: self.burst,
                         events: 0,
                     };
@@ -1508,7 +1509,8 @@ impl Engine {
                     stage.advance(block.end());
                     self.work.events += stage.events;
                     let (mut lived, mut sampled) = (stage.lived, stage.sampled);
-                    if !flow.is_stepped() {
+                    let written = stage.writes_keys();
+                    if !written {
                         // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
                         let mut bus = Bus::new(dry, broad);
                         lived = lived.max(played.render(&mut bus));
@@ -1860,6 +1862,8 @@ struct Stage<'a> {
     live: Option<&'a Timeline>,
     /// このフレームの手前まで、アルペジエーターの出来事を済ませた。
     turned: SampleFrame,
+    /// 弾いた音とクリップの音が、互いを止めることがあるか (チョーク)。
+    together: bool,
     burst: usize,
     events: u64,
 }
@@ -1895,6 +1899,11 @@ impl<'a> Stage<'a> {
         (due < frame).then_some((clock, due))
     }
 
+    /// 弾いた音も、クリップの音と同じ区切りで、[`write`](Self::write) が書くか。
+    fn writes_keys(&self) -> bool {
+        self.together || self.flow.is_stepped()
+    }
+
     /// `frame` の手前までの音を書く。
     fn write(&mut self, frame: SampleFrame) {
         let offset = frame.frames_since(self.block.start()).unwrap_or(0);
@@ -1906,11 +1915,20 @@ impl<'a> Stage<'a> {
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
             let mut bus = Bus::new(mono, stereo);
-            let mut lived = self.outlet.pool.render(&mut bus);
-            if self.flow.is_stepped() {
+            let Outlet {
+                pool,
+                played,
+                tuning,
+                ..
+            } = &mut self.outlet;
+            if self.together {
+                voices::choke(pool, played, tuning);
+            }
+            let mut lived = pool.render(&mut bus);
+            if self.together || self.flow.is_stepped() {
                 // 弾いた音は、クリップの音のあとに足す。
-                lived = lived.max(self.outlet.played.render(&mut bus));
-                if !self.flow.is_idle() {
+                lived = lived.max(played.render(&mut bus));
+                if self.flow.is_stepped() && !self.flow.is_idle() {
                     // 次のステップを待っているあいだも、トラックは鳴っているものとして扱う。
                     lived = to - self.done;
                 }

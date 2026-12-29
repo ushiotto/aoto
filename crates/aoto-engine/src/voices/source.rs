@@ -6,7 +6,7 @@
 
 use std::f64::consts::TAU;
 
-use aoto_core::{Instrument, Pad, Project, SampleRate, Track, TICKS_PER_BEAT};
+use aoto_core::{Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
 use super::kernel::Kernels;
@@ -82,6 +82,25 @@ pub(crate) enum Source {
     Reel(Option<Patch>),
 }
 
+/// チョークの組に入っている、鳴らせるパッド 1 枚の、弾かれかた。鳴らないパッドは、ほかを止めない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Choke {
+    note: u8,
+    low: u8,
+    high: u8,
+    pub(crate) group: u8,
+    pub(crate) pad: PadId,
+}
+
+impl Choke {
+    /// `note` を弾くと鳴る、組に入っているパッド。
+    pub(crate) fn hit(chokes: &[Self], note: &PlannedNote) -> Option<Self> {
+        let hits =
+            |own: &&Self| own.note == note.pitch && (own.low..=own.high).contains(&note.velocity);
+        chokes.iter().find(hits).copied()
+    }
+}
+
 /// 鳴らせるパッド 1 枚。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drum {
@@ -100,6 +119,33 @@ fn hit<'a>(drums: &'a [Drum], note: &PlannedNote) -> Option<&'a Patch> {
 }
 
 impl Source {
+    /// チョークの組に入っているパッド。ドラムでなければ、ない。
+    pub(crate) fn chokes(&self) -> Vec<Choke> {
+        let drums = match self {
+            Self::Drums(drums) => drums.as_slice(),
+            _ => &[],
+        };
+        let chokes = drums.iter().filter_map(|drum| {
+            let (group, pad) = drum.patch.choke()?;
+            let &Drum {
+                note, low, high, ..
+            } = drum;
+            Some(Choke {
+                note,
+                low,
+                high,
+                group,
+                pad,
+            })
+        });
+        chokes.collect()
+    }
+
+    /// 弾いたパッドが、ほかのパッドを止めることがあるか。
+    pub(crate) fn has_chokes(&self) -> bool {
+        matches!(self, Self::Drums(drums) if drums.iter().any(|drum| drum.patch.choke().is_some()))
+    }
+
     /// `track` の音源を、`rate` のエンジンのために用意する。
     pub(crate) fn of(
         project: &Project,
@@ -694,6 +740,21 @@ impl Voice {
         match self {
             Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Reel(_) => self.release(tuning),
             Self::Sampler(sampler) => sampler.stop(),
+        }
+    }
+
+    /// どのチョークの組の、どのパッドの音か。
+    pub(super) const fn choke(&self) -> Option<(u8, PadId)> {
+        match self {
+            Self::Sampler(sampler) => sampler.choke(),
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Reel(_) => None,
+        }
+    }
+
+    /// 同じ組の別のパッドが鳴ったので、[`RELEASE_SECONDS`] 以内に消える。
+    pub(super) fn hush(&mut self, tuning: &Tuning) {
+        if let Self::Sampler(sampler) = self {
+            sampler.hush(tuning.release_frames);
         }
     }
 

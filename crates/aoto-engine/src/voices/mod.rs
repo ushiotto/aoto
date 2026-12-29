@@ -25,6 +25,21 @@
 //! - **足し合わせる順**: 発音の置き場の番号の順、そのあと、消えていく発音の置き場の番号の順。
 //!   どのフレームも、区切り方によらず同じ順で合計される。
 //!
+//! # チョーク
+//!
+//! ドラムのパッドは、組 (`pad_choke`) に入れられる。組のパッドが鳴ると、同じ組の**別の**パッドの音が消える。同じパッドの前の音は、
+//! 止めない (連打の余韻は重なる)。クリップの音と弾いた音は、1 つのキットとして止めあう。
+//!
+//! - **どのフレームで**: 新しい音が鳴り始めるフレームちょうどから、[`RELEASE_SECONDS`] (5 ms) かけて消える。鍵を離した音のいちばん短い
+//!   消え方と同じ長さ: 1 ms (横取り) では、低い音が途中で折れて鳴る。これより長いと、止めた音が新しい音のうしろに残る。
+//!   もっと早く消える途中の音は、そのまま。
+//! - **同じフレームで、組のパッドがいくつも弾かれたら**: 最後の 1 枚だけが鳴る。順は、クリップの音 (発音した順: ノートの並び順)、
+//!   そのあと、弾いた音 (弾いた順)。ほかは、1 フレームも鳴らずに消える。
+//! - **止めるのは、鳴り始めた音だけ**: 発音のたびにではなく、そのフレームを書く直前に 1 度決める ([`choke`])。だから、ミュートしたパッド、
+//!   音のないパッド、鳴る前に入れ替えられたノート、多すぎて鳴らなかったノートは、何も止めない。ブロックの切り方にもよらない。
+//! - **途中から鳴らす**ときは、そこまでに止められていたはずのノートを鳴らさない ([`crate::plan::ClipPlan`] が、ノートごとに持つ)。
+//!   ノートのデバイスのあるトラックでは、音の高さが変わるので、これは見ない: いま鳴っているはずのノートどうしだけで、最後のものが残る。
+//!
 //! # 計画を取り替えたとき
 //!
 //! 押さえている発音は、クリップの ID とノートの ID で、新しい計画の中の自分のノートを探す ([`Pool::reconcile`])。
@@ -106,11 +121,11 @@ mod stretch;
 
 pub(crate) use map::Lender;
 pub use pool::Pool;
-pub(crate) use pool::PLAYED;
+pub(crate) use pool::{choke, PLAYED};
 pub use reel::{clip_lap, clip_slopes, Lapped};
 pub(crate) use sampler::Patch;
 pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
-pub(crate) use source::{Bus, Source};
+pub(crate) use source::{Bus, Choke, Source};
 pub use source::{
     Tuning, ATTACK_SECONDS, HAT_AMP, HAT_PARTIALS, KICK_AMP, KICK_DECAY_SECONDS, KICK_SWEEP_RATIO,
     KICK_SWEEP_SECONDS, MAX_HAT_DECAY_SECONDS, MIN_HAT_DECAY_SECONDS, RELEASE_SECONDS, SAW_AMP,
