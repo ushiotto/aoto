@@ -16,6 +16,8 @@ const RACK = {
   macros: [macroOf(90, [], { name: "Push" }), macroOf(91)],
 };
 const mapped = (value: number) => ({ ...RACK, macros: [macroOf(90, [DB], { name: "Push", value }), macroOf(91)] });
+/** Drive が 12 dB のチェーン。 */
+const LOUD = CHAIN.map((device) => Object.assign({}, device, device.id === drive && { drive_db: 12 }));
 const PUSH = "Bass ラック 1 マクロ 1 Push";
 const DRIVE = "Bass 2 Drive Drive";
 const button = (name: string) => panel().getByRole("button", { name });
@@ -103,4 +105,22 @@ test("a target turned by hand marks the macro in sign and words, until the macro
   fireEvent.keyDown(knob(), { key: "ArrowRight" });
   await settled();
   expect(knob().textContent).not.toContain("≠");
+});
+
+test("the first target puts the macro where the knob stands, so nothing has drifted; one outside the range has", async () => {
+  await openRacks([RACK], LOUD);
+  press(`${PUSH} の設定`);
+  fireEvent.change(panel().getByRole("combobox", { name: `${PUSH} の先を選ぶ` }), {
+    target: { value: `${drive}:drive_db` },
+  });
+  await settled();
+  expect(knob().getAttribute("aria-valuetext")).toBe("25 %");
+  expect(knob().textContent).not.toContain("≠");
+  // 値の外へ範囲を狭めれば、位置は動かず、ずれている。
+  const low = field(`${PUSH} が 0 % のときの 2 Drive Drive`);
+  low.focus();
+  fireEvent.change(low, { target: { value: "20" } });
+  fireEvent.keyDown(low, { key: "Enter" });
+  await settled();
+  expect(knob().getAttribute("aria-valuetext")).toMatch(/^25 %。.*ずれている/u);
 });
