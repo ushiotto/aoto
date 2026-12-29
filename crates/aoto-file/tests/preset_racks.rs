@@ -39,12 +39,14 @@ fn the_version_3_sample_with_racks_opens_and_comes_back() {
     let preset = decode(SAMPLE).expect("open");
     let expected = [
         RackPlan {
+            macros: Vec::new(),
             chains: vec![
                 lane("Dry", 0.0, false, &[]),
                 lane("Dirt", -9.5, true, &[2, 3]),
             ],
         },
         RackPlan {
+            macros: Vec::new(),
             chains: vec![lane("", 6.0, false, &[4])],
         },
     ];
@@ -188,6 +190,7 @@ fn the_largest_racks_leave_room_for_the_devices() {
     };
     let places = MAX_RACKS_PER_HOST * 3;
     let rack = |rack: usize| RackPlan {
+        macros: Vec::new(),
         chains: (0..MAX_CHAINS_PER_RACK)
             .map(|at| match at {
                 0 => lane(&name, -69.999_99, false, &[]),

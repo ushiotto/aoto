@@ -191,9 +191,6 @@ pub enum RackError {
     },
     #[error("device {device} is the only one of rack {rack}, and a rack holds at least one: dissolve the rack (rack-ungroup) or remove it (rack-remove) instead")]
     LastOut { rack: RackId, device: DeviceId },
-    /// マクロのあるラックを、プリセットに保存する。
-    #[error("rack {rack} has macros, and a chain preset cannot hold macros yet: save the devices of the chain one by one instead")]
-    MacrosInChainPreset { rack: RackId },
     #[error("rack {rack} has too many macros: a rack holds at most {MAX_MACROS_PER_RACK}")]
     TooManyMacros { rack: RackId },
     #[error(
