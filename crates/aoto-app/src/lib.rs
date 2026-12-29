@@ -119,6 +119,7 @@
 //! ```
 
 mod answering;
+mod bounce_lines;
 mod bounces;
 mod document;
 mod exports;
@@ -1815,8 +1816,8 @@ impl App {
             (Commit::Bounce(bouncing), Prepared::Bounce(source, ready, heard)) => {
                 // 断るなら、ファイルを置く前に。
                 let session = self.document.session();
-                bouncing.rehearse(session, &source)?;
-                let commands = bouncing.commands(session.project(), &source);
+                bouncing.rehearse(session, &source, &heard.rests)?;
+                let commands = bouncing.commands(session.project(), &source, &heard.rests);
                 ready.commit(&self.asset_folder()?)?;
                 self.edit_together(commands)?;
                 let report = bouncing.report(self.document.session().project(), &heard);

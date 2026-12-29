@@ -9,9 +9,9 @@
 
 use aoto_core::{
     AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError, EnvelopePoint,
-    FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam, ParamValue,
-    PointShape, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId,
-    TrackRef, MAX_CLIP_BEATS, MIN_PLACEMENT,
+    FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam, Project,
+    Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef, MAX_CLIP_BEATS,
+    MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{
     frame_of, render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats,
@@ -21,6 +21,7 @@ use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
 use aoto_file::{FileError, Files};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, SampleStatus};
 
+use crate::bounce_lines::{along_the_song, written_out, Rests};
 use crate::exports::{Ending, Sounds, EXPORT_RATES};
 use crate::jobs::Stopped;
 use crate::recording::sound_name;
@@ -55,10 +56,10 @@ pub enum BounceError {
     #[error("{turns} turns are {beats} beats long, and a clip holds at most {MAX_CLIP_BEATS}")]
     TooLong { turns: u16, beats: f64 },
     #[error(
-        "these clips in the song move the volume, pan or a send of the track over time: {clips}. \
-         A bounce cannot carry that over yet. Clear those envelopes (envelope-clear) first"
+        "written out along the song, what moves the volume, pan or a send of the track is a line of {points} points, \
+         and a line holds at most {MAX_ENVELOPE_POINTS}. Make those envelopes simpler, or bounce the clips in their slots"
     )]
-    StripMoves { clips: String },
+    LongLine { points: usize },
     #[error(
         "the track is the key of a compressor on {tracks}. Leave out --replace: \
          the track then stays, muted, and is still heard as the key"
@@ -117,6 +118,7 @@ pub(crate) struct Performance {
 /// 書き終えた音の要約。
 #[derive(Debug, Clone)]
 pub(crate) struct Heard {
+    pub(crate) rests: Rests,
     stats: Stats,
     cut_off_db: Option<f64>,
 }
@@ -179,7 +181,7 @@ impl Bouncing {
         }
         // 余韻は、まだ分からない。確定のときに、書けた長さで確かめ直す。
         let frames = frame_of(project, own.length(), sample_rate).max(1);
-        own.rehearse(session, &own.stand_in(frames))?;
+        own.rehearse(session, &own.stand_in(frames), &Rests::default())?;
         Ok(own)
     }
 
@@ -207,9 +209,14 @@ impl Bouncing {
     }
 
     /// 音を `made` として、文書の写しに当ててみる。通らないなら、その理由。
-    pub(crate) fn rehearse(&self, session: &Session, made: &AssetSource) -> Result<(), Error> {
+    pub(crate) fn rehearse(
+        &self,
+        session: &Session,
+        made: &AssetSource,
+        rests: &Rests,
+    ) -> Result<(), Error> {
         let mut own = session.without_history();
-        let commands = self.commands(session.project(), made);
+        let commands = self.commands(session.project(), made, rests);
         own.transact(&commands, None, None)
             .map_err(|error| match error {
                 // 並びは、頼んだ人の書いたものではない。
@@ -300,7 +307,12 @@ impl Bouncing {
     /// 書いた音 `made` を `project` に足す編集。1 つのまとまりとして実行する。
     ///
     /// ストリップ・行き先・センドと、それを動かす曲の線と LFO は、いまのもの: 鳴らしているあいだに動かしたフェーダーも、新しいトラックに写る。
-    pub(crate) fn commands(&self, project: &Project, made: &AssetSource) -> Vec<Command> {
+    pub(crate) fn commands(
+        &self,
+        project: &Project,
+        made: &AssetSource,
+        rests: &Rests,
+    ) -> Vec<Command> {
         let now = project.tracks.iter().find(|it| it.id == self.source.id);
         let now = now.unwrap_or(&self.source);
         let track = TrackRef::from(project.tracks.len() + 1);
@@ -312,7 +324,15 @@ impl Bouncing {
                 name: format!("{} (bounced)", now.name),
             },
         ];
-        all.extend(strip(now, track));
+        // 曲の配置の線は、鳴らしたときのもの。スロットのクリップの線は、新しいクリップに残る。
+        let placed = match &self.what {
+            What::Song { .. } => self.source.song.as_slice(),
+            What::Clip { .. } => &[],
+        };
+        let lines = along_the_song(placed, now).into_iter();
+        let lines = lines.map(|(target, points)| (target, rests.hurried(points, placed)));
+        let lines = lines.collect();
+        all.extend(strip(now, track, lines));
         let asset = project.assets.len() + 1;
         match &self.what {
             What::Song { end } => all.extend(self.placed(*end, (track, asset), made)),
@@ -499,19 +519,15 @@ fn laps(clip: &Clip, turns: u16) -> Beats {
     Beats::from_ticks(lap.saturating_mul(u64::from(turns)))
 }
 
-/// 曲での、最後の配置の終わり。写せない線があるなら断る。
+/// 曲での、最後の配置の終わり。
 fn whole_song(source: &Track) -> Result<Beats, BounceError> {
-    let ends = source.song.iter().map(|own| own.end);
-    let end = ends.max().ok_or(BounceError::EmptySong)?;
-    let moving = source.song.iter().map(|own| &own.clip);
-    let moving = moving.filter(|clip| clip.moves_the_strip());
-    let clips = moving.map(|clip| format!("clip:{} ({})", clip.id, clip.name));
-    let clips = clips.collect::<Vec<_>>().join(", ");
-    if clips.is_empty() {
-        Ok(end)
-    } else {
-        Err(BounceError::StripMoves { clips })
+    let lines = along_the_song(&source.song, source);
+    let points = lines.iter().map(|(_, points)| points.len()).max();
+    if let Some(points) = points.filter(|own| *own > MAX_ENVELOPE_POINTS) {
+        return Err(BounceError::LongLine { points });
     }
+    let ends = source.song.iter().map(|own| own.end);
+    ends.max().ok_or(BounceError::EmptySong)
 }
 
 /// `source` を鍵にしているものがあれば、断る。
@@ -532,7 +548,11 @@ fn is_no_key(project: &Project, source: TrackId) -> Result<(), BounceError> {
 }
 
 /// `own` のストリップ・行き先・センドと、それを動かす曲の線と LFO を、新しいトラック `track` に写す編集。
-fn strip(own: &Track, track: TrackRef) -> Vec<Command> {
+fn strip(
+    own: &Track,
+    track: TrackRef,
+    lines: Vec<(Automated, Vec<EnvelopePoint>)>,
+) -> Vec<Command> {
     let mut all = vec![
         Command::TrackSetMix {
             track,
@@ -571,13 +591,16 @@ fn strip(own: &Track, track: TrackRef) -> Vec<Command> {
         });
     }
     let of_strip = |target: &Automated| !matches!(target, Automated::DeviceParam { .. });
-    let lines = own.lines.iter().filter(|own| of_strip(&own.target));
-    all.extend(lines.map(|own| Command::EnvelopeSet {
-        track: track.into(),
-        scene: LineHomeRef::Song,
-        target: own.target.into(),
-        points: own.points.to_vec(),
-    }));
+    all.extend(
+        lines
+            .into_iter()
+            .map(|(target, points)| Command::EnvelopeSet {
+                track: track.into(),
+                scene: LineHomeRef::Song,
+                target: target.into(),
+                points,
+            }),
+    );
     let moving = own.lfos.iter().map(|lfo| {
         let targets = lfo.targets.iter().filter(|it| of_strip(&it.target));
         (lfo, targets.collect::<Vec<_>>())
@@ -609,61 +632,6 @@ fn strip(own: &Track, track: TrackRef) -> Vec<Command> {
         }));
     }
     all
-}
-
-/// 1 周 `period` の線を、`turns` 周ぶん書き並べたもの。1 周なら、そのまま。
-fn written_out(points: &[EnvelopePoint], period: Beats, turns: u16) -> Vec<EnvelopePoint> {
-    if turns == 1 {
-        return points.to_vec();
-    }
-    let lap = one_lap(points, period);
-    let laps = (0..turns).map(|turn| laps_before(period, turn));
-    laps.flat_map(|start| {
-        lap.iter().map(move |own| EnvelopePoint {
-            beat: start + own.beat,
-            ..*own
-        })
-    })
-    .collect()
-}
-
-fn laps_before(period: Beats, turns: u16) -> f64 {
-    Beats::from_ticks(period.ticks().saturating_mul(u64::from(turns))).to_f64()
-}
-
-/// 線の 1 周。頭に点があり、終わりは次の周とつながらない (最後の点は、そのまま保つ)。終わりをまたぐ線は、終わりの 1 tick 手前で切る。
-/// ストリップの値の目盛りは、どれもまっすぐ。
-fn one_lap(points: &[EnvelopePoint], period: Beats) -> Vec<EnvelopePoint> {
-    let end = period.to_f64();
-    let mut lap = Vec::new();
-    if let Some(first) = points.first().filter(|own| own.beat > 0.0) {
-        lap.push(EnvelopePoint {
-            beat: 0.0,
-            shape: PointShape::Hold,
-            ..*first
-        });
-    }
-    lap.extend(points.iter().filter(|own| own.beat < end));
-    let over = points.iter().find(|own| own.beat >= end);
-    let (Some(last), Some(over)) = (lap.last().copied(), over) else {
-        hold_last(&mut lap);
-        return lap;
-    };
-    let cut = Beats::from_ticks(period.ticks().saturating_sub(1)).to_f64();
-    if let (PointShape::Linear, ParamValue::Number(from), ParamValue::Number(to)) =
-        (last.shape, last.value, over.value)
-    {
-        if cut > last.beat {
-            let part = (cut - last.beat) / (over.beat - last.beat);
-            lap.push(EnvelopePoint {
-                beat: cut,
-                value: ParamValue::Number(between(from, to, part)),
-                shape: PointShape::Hold,
-            });
-        }
-    }
-    hold_last(&mut lap);
-    lap
 }
 
 /// 新しいクリップでも意味の変わらないフォローアクション。書いた `turns` 周が、新しいクリップの 1 周になる。
@@ -710,20 +678,6 @@ fn kept_deed(deed: FollowDeed<ClipId>, chance: u8) -> Option<FollowDeed<ClipRef>
         | FollowDeed::Other
         | FollowDeed::Clip { .. } => None,
     }
-}
-
-fn hold_last(lap: &mut [EnvelopePoint]) {
-    if let Some(last) = lap.last_mut() {
-        last.shape = PointShape::Hold;
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "f32 の 2 つの値のあいだにあるので、あふれない"
-)]
-fn between(from: f32, to: f32, part: f64) -> f32 {
-    (f64::from(from) + (f64::from(to) - f64::from(from)) * part) as f32
 }
 
 impl Performance {
@@ -773,6 +727,7 @@ impl Performance {
                     left: most,
                     levels: Levels::default(),
                     ending: Ending::of(most, self.sample_rate),
+                    rests: Rests::new(self.sample_rate, self.project.tempo),
                 };
                 render_extent(
                     &self.project,
@@ -787,7 +742,9 @@ impl Performance {
                     },
                 )?;
                 kept.finish(extra)?;
+                kept.rests.close();
                 let done = Heard {
+                    rests: kept.rests,
                     cut_off_db: kept.ending.cut_off_db().filter(|_| kept.trims),
                     stats: kept.levels.stats(self.sample_rate),
                 };
@@ -813,11 +770,13 @@ struct Kept<'m, 'a, F: Files> {
     left: usize,
     levels: Levels,
     ending: Ending,
+    rests: Rests,
 }
 
 impl<F: Files> Kept<'_, '_, F> {
     fn keep(&mut self, samples: &[f32]) -> Result<(), FileError> {
         self.ending.add(samples);
+        self.rests.add(samples);
         self.left = self.left.saturating_sub(samples.len() / 2);
         if !self.trims {
             return self.write(samples);
@@ -887,31 +846,5 @@ mod tests {
         assert_eq!(count(own(4, FollowUnit::Loops, next, stop, 1)), None);
         assert_eq!(count(own(4, FollowUnit::Loops, stop, next, 1)), None);
         assert_eq!(count(own(4, FollowUnit::Loops, stop, next, 0)), Some(1));
-    }
-
-    /// 終わりの 1 tick 手前に点があれば、そこが周の最後。次の周の頭へは、つながらない。
-    #[test]
-    fn a_lap_never_runs_into_the_next() {
-        let point = |beat, value| EnvelopePoint {
-            beat,
-            value: ParamValue::Number(value),
-            shape: PointShape::Linear,
-        };
-        let period = Beats::from_f64(2.0).expect("beats");
-        let last = Beats::from_ticks(period.ticks() - 1).to_f64();
-        for line in [
-            vec![point(0.0, 0.0), point(last, -3.0), point(3.0, -9.0)],
-            vec![point(0.0, 0.0), point(1.0, -3.0), point(3.0, -9.0)],
-            vec![point(0.5, 0.0), point(1.0, -3.0)],
-        ] {
-            let lap = one_lap(&line, period);
-            let ends = (lap.first(), lap.last());
-            let (Some(first), Some(end)) = ends else {
-                panic!("an empty lap")
-            };
-            assert_eq!((first.beat, end.shape), (0.0, PointShape::Hold), "{line:?}");
-            assert!(end.beat < 2.0, "{line:?}");
-            assert_eq!(written_out(&line, period, 3).len(), lap.len() * 3);
-        }
     }
 }

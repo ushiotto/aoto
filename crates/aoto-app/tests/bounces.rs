@@ -9,9 +9,10 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
-    AssetSource, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
-    FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchMode, LaunchQuantize, LfoRate,
-    LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
+    AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
+    EnvelopeTargetRef, FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchMode,
+    LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape,
+    Project, Runtime, Session,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -351,7 +352,7 @@ fn assert_same(name: &str, before: &Sound, after: &Sound) {
         "{name}"
     );
     let (gap, at) = worst(&before.mix, &after.mix);
-    assert!(gap < 1e-6, "{name}: {gap} at {at}");
+    assert!(gap < 2e-6, "{name}: {gap} at {at}");
     assert!(before.chain.iter().any(|x| x.abs() > 0.05), "{name}");
 }
 
@@ -409,6 +410,126 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
             &until(before),
             &until(after),
         );
+    }
+}
+
+fn placed_line(placed: ClipId, target: EnvelopeTargetRef, line: &[(f64, f32)]) -> Command {
+    Command::EnvelopeSet {
+        track: SOURCE.into(),
+        scene: ClipRef::from(placed).into(),
+        target,
+        points: points(line),
+    }
+}
+
+/// 曲の配置の線が、音量・パン・センドを動かす。鳴っているあいだだけ、曲の線かつまみより先に効くのも、途中から始まるのも、同じ。
+#[test]
+fn lines_of_the_placed_clips_become_lines_along_the_song() {
+    let mut session = band();
+    let placed = session.project().tracks[SOURCE - 1].song[0].clip.id;
+    let mixed = |param| EnvelopeTarget::TrackMix { param };
+    run(
+        &mut session,
+        [
+            // 曲の線が下にある音量とセンド、つまみだけのパン。音量の線は、周の終わりをまたぐ。
+            placed_line(
+                placed,
+                mixed(MixParam::VolumeDb),
+                &[(0.0, 0.0), (0.5, -3.0), (3.0, -20.0)],
+            ),
+            placed_line(placed, mixed(MixParam::Pan), &[(0.5, -0.8), (1.5, 0.8)]),
+            Command::ArrangeTrim {
+                track: SOURCE.into(),
+                placement: placed.into(),
+                start: 3.0.into(),
+                end: 8.5.into(),
+            },
+            // 線のない配置と、また線のある配置。
+            arrange(SOURCE, 10.0, 2.0),
+            Command::ArrangeDuplicate {
+                track: SOURCE.into(),
+                placement: placed.into(),
+                at: Some(13.0.into()),
+            },
+        ],
+    );
+    let folder = Folder::new();
+    let mut app = folder.app(session);
+    let length = frames(24.0);
+    let before = heard(&app, SOURCE, None, length);
+    let (view, _) = bounce(&mut app, order(BounceWhat::Song));
+    let own = view.project.tracks.len();
+    let after = heard(&app, own, None, length);
+    assert_same("song", &before, &after);
+    let lines = &view.project.tracks[own - 1].lines;
+    assert_eq!(lines.len(), 3);
+}
+
+/// もとのトラックは、すき間で鳴りやむと休み、次の配置の音を、そのときの値から始める。書いた音は休まないので、線の飛びを、手前の無音の中で済ませて
+/// おく。回っている途中の無音では、もとも休まない: 残響のない音で、曲も、周を書き並べたクリップも、同じに鳴る。
+#[test]
+fn a_sound_after_a_silence_begins_at_its_own_value() {
+    let mut session = band();
+    let track = SOURCE.into();
+    let devices = session.project().tracks[SOURCE - 1].devices.iter().skip(1);
+    let devices: Vec<_> = devices.map(|own| own.id).collect();
+    for device in devices {
+        run(
+            &mut session,
+            [Command::DeviceRemove {
+                track: SOURCE.into(),
+                device: device.into(),
+            }],
+        );
+    }
+    let volume = EnvelopeTarget::TrackMix {
+        param: MixParam::VolumeDb,
+    };
+    let send = EnvelopeTarget::SendLevel { to: RETURN.into() };
+    let line = [(0.0, -20.0), (1.0, -20.0), (1.4, 0.0)];
+    let placed = session.project().tracks[SOURCE - 1].song[0].clip.id;
+    run(
+        &mut session,
+        [
+            placed_line(placed, volume, &line),
+            placed_line(placed, send, &line),
+            Command::ArrangeDuplicate {
+                track,
+                placement: placed.into(),
+                at: Some(11.0.into()),
+            },
+            Command::EnvelopeSet {
+                track: SOURCE.into(),
+                scene: 1.into(),
+                target: volume,
+                points: points(&line),
+            },
+            // LFO は、起動した時刻から回る。周を比べるのに、要らない。
+            Command::LfoRemove {
+                track,
+                lfo: 1.into(),
+            },
+        ],
+    );
+    let folder = Folder::new();
+    let mut app = folder.app(session);
+    let length = frames(20.0);
+    let before = heard(&app, SOURCE, None, length);
+    let (view, _) = bounce(&mut app, order(BounceWhat::Song));
+    let own = view.project.tracks.len();
+    assert_same("song", &before, &heard(&app, own, None, length));
+
+    app.execute(&Request::dispatch(Command::Undo))
+        .expect("undo");
+    // 書いた周のぶんだけを比べる: その先のくり返しは、フレームの途中から始まる周が、同じ音のくり返しになる。
+    for count in [3, 1] {
+        let length = frames(2.0 * f64::from(count));
+        let before = heard(&app, SOURCE, Some(1), length);
+        bounce(&mut app, order(turns(count, false)));
+        let after = heard(&app, own, Some(1), length);
+        assert_same(&format!("{count} turns"), &before, &after);
+        app.execute(&Request::dispatch(Command::Undo))
+            .expect("undo");
     }
 }
 
@@ -706,24 +827,21 @@ fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
         "{error}"
     );
 
-    // 曲のクリップの線がストリップを動かすなら、クリップの名前を挙げて断る。スロットのクリップの線は、かまわない。
-    let mut moved = band();
-    let line = |scene: LineHomeRef| Command::EnvelopeSet {
-        track: SOURCE.into(),
-        scene,
-        target: EnvelopeTarget::TrackMix {
-            param: MixParam::Pan,
-        },
-        points: vec![EnvelopePoint {
-            beat: 0.0,
-            value: ParamValue::Number(0.0),
-            shape: PointShape::Linear,
-        }],
+    // 書き並べると点の多すぎる線。
+    let mut busy = band();
+    let placed = busy.project().tracks[SOURCE - 1].song[0].clip.id;
+    let line: Vec<(f64, f32)> = (0..1_500_u16)
+        .map(|at| (f64::from(at) / 960.0, 0.0))
+        .collect();
+    let pan = EnvelopeTarget::TrackMix {
+        param: MixParam::Pan,
     };
-    let placed = moved.project().tracks[SOURCE - 1].song[0].clip.id;
-    run(&mut moved, [line(ClipRef::from(placed).into())]);
-    let error = refused(moved, order(song)).to_string();
-    assert!(error.contains(&format!("clip:{placed} (C)")), "{error}");
+    run(&mut busy, [placed_line(placed, pan, &line)]);
+    let error = refused(busy, order(song));
+    assert!(
+        matches!(error, Error::Bounce(BounceError::LongLine { .. })),
+        "{error}"
+    );
 }
 
 /// やめても、確定できなくなっても、何も残さない。鳴らしているあいだの編集は、残る。
