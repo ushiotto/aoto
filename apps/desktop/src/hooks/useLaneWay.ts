@@ -17,7 +17,7 @@ interface LaneWay {
 /** 答えを待っているもの (離した点、足した点、消した線) を重ねたレーンと、その送り方。欄は、どこでもこれを使う。 */
 export function useLaneWay(known: Lane, run: (action: Action) => void): LaneWay {
   const { key, at, length, points } = known;
-  const way = useOnWay(`${key} ${at.clip} ${length}`, points, LINE, run);
+  const way = useOnWay(`${key} ${at.track} ${at.clip} ${length}`, points, LINE, run);
   const lane = { ...known, points: way.line };
   return {
     lane,

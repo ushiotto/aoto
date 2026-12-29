@@ -20,9 +20,10 @@ export function LanePlot({ lane, hand, children }: Props) {
   const id = useId();
   const { points, span, head } = hand;
   const { length, scale, target } = lane;
+  const { start, end } = lane.sight;
   // 点は 4096 個まである。線を作り直すのは、点が変わったときだけ。
-  const path = useMemo(() => lanePath(points, length, scale), [points, length, scale]);
-  const dots = useMemo(() => dotsPath(points, length, scale), [points, length, scale]);
+  const path = useMemo(() => lanePath(points, length, scale, { start, end }), [points, length, scale, start, end]);
+  const dots = useMemo(() => dotsPath(points, length, scale, { start, end }), [points, length, scale, start, end]);
   const marks = marksOf(points, lane, span, head);
   const { top, bottom } = laneEdges(lane);
   return (

@@ -1,6 +1,6 @@
 // レーンで選んでいる点: 続いた点の、始めの 1 つと、いま動かしている端。画面だけの状態。自分の操作で動いた点は選んだままで、ほかの
 // だれかが並びを変えたら、点の数が同じでも、選んでいないことにする (src/logic/lanePicked.ts)。
-import type { Lane } from "./lane";
+import { sameLane, type Lane, type LaneHome } from "./lane";
 import type { Alone } from "./action";
 import { putPoint } from "./laneCommands";
 import { shownCount, type Added, type Points } from "./lanePoints";
@@ -9,7 +9,7 @@ import type { Direction } from "./trackCommands";
 
 export interface Choice {
   key: string;
-  clip: number;
+  at: LaneHome;
   anchor: number;
   head: number;
   trail: Trail;
@@ -24,7 +24,7 @@ export const choose = (
   { anchor = head, from }: { anchor?: number; from: Choice | null },
 ): Choice => ({
   key,
-  clip: at.clip,
+  at,
   anchor,
   head,
   trail: from?.trail.knows(points) === true ? from.trail : trailFrom(points),
@@ -40,14 +40,14 @@ export function adding(lane: Lane, next: Added | null): { to: Points; action: Al
   return {
     to: points,
     action: { alone: putPoint(lane, next), passed, refused },
-    choice: { key, clip: at.clip, anchor: index, head: index, trail },
+    choice: { key, at, anchor: index, head: index, trail },
   };
 }
 
 /** 選んだものが、まだそこにあるか。別のレーン・知らない並び・隠れたなら null。 */
 export function liveChoice(choice: Choice, { key, at, points, length }: Here): Choice | null {
   const { anchor, head, trail } = choice;
-  const isHere = choice.key === key && choice.clip === at.clip && Math.max(anchor, head) < shownCount(points, length);
+  const isHere = sameLane(choice, { key, at }) && Math.max(anchor, head) < shownCount(points, length);
   return isHere && trail.knows(points) ? choice : null;
 }
 

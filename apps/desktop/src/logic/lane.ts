@@ -1,13 +1,14 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
 import { PARAMETERS } from "../parameters";
-import type { Automation, Clip, ParamValue, Project, Track, TrackId } from "../types";
+import type { Automation, Clip, ClipId, ParamValue, Project, Track, TrackId } from "../types";
 import { clipIn, contentOf, isNoteClip } from "./clips";
 import { KIND_NAMES, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { Points } from "./lanePoints";
 import { envelopeText } from "./mapWords";
-import type { ClipTarget } from "./rollDrag";
+import { STEP_BEATS } from "./rollMath";
 import { labelsOf } from "./routing";
+import type { Sight } from "./window";
 
 /** 選べる先 1 つ。`key` は、文書の中で 1 つに決まる名前 (CLI の書き方)。 */
 export interface LaneOption {
@@ -87,9 +88,18 @@ export interface LanePick {
   show: (key: string | null) => void;
 }
 
+/** 線のある場所: トラックと、クリップか曲。 */
+export interface LaneHome {
+  track: TrackId;
+  clip: ClipId | "song";
+}
+/** 同じ場所の、同じ先の線か。`key` はトラックを言わないので、場所と一緒に比べる。 */
+export const sameLane = (a: Pick<Lane, "at" | "key">, b: Pick<Lane, "at" | "key">): boolean =>
+  a.key === b.key && a.at.clip === b.at.clip && a.at.track === b.at.track;
+
 /** 開いているレーン。 */
 export interface Lane {
-  at: ClipTarget;
+  at: LaneHome;
   key: string;
   target: LaneTarget;
   /** 何の値か (`4 Filter Cutoff`)。 */
@@ -99,8 +109,12 @@ export interface Lane {
   points: Points;
   /** つまみの値: エンベロープがないあいだ、鳴っているのはこれ。 */
   stored: ParamValue;
-  /** クリップの長さ (拍)。 */
+  /** 点を置ける長さ (拍): クリップの長さか、曲の限り。 */
   length: number;
+  /** 見えている範囲 (拍)。クリップなら、いつも全体。 */
+  sight: Sight;
+  /** 点をそろえる格子 (拍)。 */
+  step: number;
   /** 波形の上に出ているか (波形の横は音のファイルの中の位置で、線とは並ばない)。 */
   onWave: boolean;
 }
@@ -128,6 +142,8 @@ export function laneOf(project: Project, track: Track, clip: Clip, key: string |
         points: pointsAt(clip, found.key),
         stored,
         length: clip.length_beats,
+        sight: { start: 0, end: clip.length_beats },
+        step: STEP_BEATS,
         onWave: !isNoteClip(clip),
       };
   }
@@ -136,6 +152,7 @@ export function laneOf(project: Project, track: Track, clip: Clip, key: string |
 
 /** いまの中身での、同じレーン。クリップか先が、もう無い・クリップの中身を持っていないなら null。 */
 export function laneNow(project: Project, { at, key }: Pick<Lane, "at" | "key">): Lane | null {
+  if (at.clip === "song") return null;
   const track = clipIn(project, at.clip)?.track;
   const clip = contentOf(project, at.clip);
   return track?.id === at.track && clip ? laneOf(project, track, clip, key) : null;

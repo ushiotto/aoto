@@ -24,7 +24,7 @@ import type { Direction } from "./trackCommands";
 
 const refs = ({ at, target }: Pick<Lane, "at" | "target">) => ({
   track: { id: at.track },
-  scene: { clip: at.clip },
+  scene: at.clip === "song" ? ("song" as const) : { clip: at.clip },
   target: pointingAt(target),
 });
 const written = (point: EnvelopePoint): EnvelopePoint => ({ ...point, value: plain(point.value) });
@@ -114,8 +114,8 @@ function reshaped({ lane, first, last }: PickedPoints, shape: PointShape): Chang
 
 /** ボタンで足す点: 選んだ点のうしろの隙間に、いま鳴る値で (足しただけでは、音は変わらない)。隙間がなければ null。 */
 export function addPoint(lane: Lane, picked: PickedPoints | null): Added | null {
-  const { points, length, scale, stored } = lane;
-  const beat = freeBeat(points, picked?.last ?? null, length);
+  const { points, length, scale, stored, step } = lane;
+  const beat = freeBeat(points, picked?.last ?? null, length, step);
   return beat === null ? null : added(points, beat, lineAt(points, beat, scale, length)?.value ?? stored, scale);
 }
 
@@ -169,7 +169,7 @@ function stepping(picked: PickedPoints, next: (now: PickedPoints) => Points | nu
 
 /** 左右に 1 刻み動かす。続けて押せば、前のぶんが通ったあとの位置から進む。 */
 export const stepPoints = (picked: PickedPoints, direction: Direction, fine: boolean): Steps =>
-  stepping(picked, (now) => stepped(now.lane.points, now, direction, now.lane.length, fine));
+  stepping(picked, (now) => stepped(now.lane.points, now, direction, now.lane.length, fine, now.lane.step));
 /** 上下に 1 刻み動かす。 */
 export const raisePoints = (picked: PickedPoints, direction: Direction, fine: boolean): Steps =>
   stepping(picked, (now) => raised(now.lane.points, now, direction, fine, now.lane.scale));
