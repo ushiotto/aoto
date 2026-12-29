@@ -46,6 +46,7 @@ macos-x86_64 demo_eq_saturator c40bc013fcffc31d
 macos-x86_64 demo_master_chain b8e867d836409734
 macos-x86_64 demo_note_devices 44606e00f05e01ed
 macos-x86_64 demo_shaped 3dfc83f1aecd2cb1
+macos-x86_64 drum_kit c393520ebd22dab2
 macos-x86_64 sampler_riff 86ca4f4d7f432057
 macos-x86_64 solo_hat 1987773da6a5c8fd
 macos-x86_64 solo_kick e482def85a355dcd
