@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-use aoto_app::{Acknowledged, App, AudioAsk, Document, Error, Exporter, Exporting, Sound};
-use aoto_core::{
-    ActiveReport, Beats, ClipOrigin, Command, LaneReport, LaunchMode, LaunchReport, SceneRef,
-    Session,
+use aoto_app::{
+    Acknowledged, App, AudioAsk, Document, Error, Exporter, Exporting, RenderError, Sound,
 };
+use aoto_core::{
+    ActiveReport, Beats, ClipOrigin, Command, Identity, LaneReport, LaunchMode, LaunchReport,
+    SceneRef, Session,
+};
+use aoto_file::{ExportError, Identify as _};
 use aoto_ipc::{
-    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportWhat, Heard, JobId, JobKind,
-    JobState, Request,
+    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportWhat, FileIdentity, Heard, JobId,
+    JobKind, JobState, Request,
 };
 
 struct Thread(Sender<Exporting>);
@@ -301,11 +304,13 @@ fn what_is_playing_is_what_the_app_will_play() {
     let mut rig = Rig::new("playing");
     let one = rig.export(scene(1));
     let two = rig.export(scene(2));
-    let silence = {
-        let mut other = Rig::new("silence");
-        other.export(PLAYING)
+    assert!(one != two);
+    // 何も起動していなければ、無音を書かずに断る。
+    let nothing = |rig: &mut Rig| {
+        let refused = rig.start(PLAYING).expect_err("nothing to play");
+        matches!(refused, Error::Render(RenderError::NothingLaunched))
     };
-    assert!(one != two && one != silence);
+    assert!(nothing(&mut rig));
     let sound = Arc::clone(&rig.engine.0);
     let hears = |launch| sound.store(launch, Ordering::SeqCst);
     rig.run(Command::TransportStart);
@@ -315,10 +320,38 @@ fn what_is_playing_is_what_the_app_will_play() {
     rig.launch(2);
     assert!(rig.export(PLAYING) == two);
     rig.launch(2);
-    assert!(
-        rig.export(PLAYING) == silence,
-        "置き換えられた起動が書き出された"
-    );
+    assert!(nothing(&mut rig), "置き換えられた起動が書き出された");
     hears(1);
     assert!(rig.export(PLAYING) == one, "鳴っているものが書き出されない");
+}
+
+/// 書き出しているあいだに、その先へプロジェクトを保存したら、保存したほうが残る。先に何かが置いてあっても、なくても。
+#[test]
+fn a_project_saved_onto_the_target_of_an_export_stays() {
+    for occupied in [false, true] {
+        let mut rig = Rig::new("save-as");
+        if occupied {
+            rig.export(scene(2));
+        }
+        rig.start(scene(1)).expect("started");
+        let work = rig.works.recv().expect("the work");
+        let there = std::fs::read(rig.out()).ok();
+        let request = Request::Save {
+            path: Some(rig.out()),
+            overwrite: there.map(|bytes| FileIdentity {
+                bytes: bytes.len() as u64,
+                sha256: Identity::of(&bytes).sha256(),
+            }),
+            expected: aoto_ipc::Expected::NOTHING,
+        };
+        rig.app.execute(&request).expect("saved");
+        let saved = std::fs::read(rig.out()).expect("the project");
+        let refused = rig.app.execute(work.run()).expect_err("the file changed");
+        let Error::Job(why) = &refused else {
+            panic!("{refused:?}");
+        };
+        let changed = Error::Render(RenderError::File(ExportError::Changed { path: rig.out() }));
+        assert_eq!(why.to_string(), changed.to_string());
+        assert!(std::fs::read(rig.out()).expect("the project") == saved);
+    }
 }

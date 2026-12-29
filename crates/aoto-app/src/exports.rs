@@ -12,7 +12,7 @@ use std::sync::Arc;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{Launch, Project, Runtime};
 use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
-use aoto_file::{ExportError, Files, Progress};
+use aoto_file::{Before, ExportError, Files, Progress};
 use aoto_ipc::{
     ExportFormat, ExportOrder, ExportReport, ExportWhat, Job, JobId, JobKind, Request, SampleState,
     SampleStatus, View,
@@ -47,6 +47,11 @@ pub enum RenderError {
          Put a clip into the song with `aoto arrange-add <TRACK> <SCENE> <START>`"
     )]
     EmptySong,
+    #[error(
+        "nothing is launched, so this would be silent. Launch something first, \
+         say what to render with --scene <SCENE> and/or --clip <TRACK> <SCENE>, or render the song with --song"
+    )]
+    NothingLaunched,
     #[error(
         "this would be {seconds:.1} seconds long, and one WAV file (4 GiB) holds at most {most:.1} seconds \
          at this sample rate and format. Render less, or choose --format i24 or i16, or a lower --sample-rate"
@@ -175,6 +180,7 @@ impl Rendering<'_> {
     }
 
     /// `project` を鳴らして、書き出す。`source` は、`project` を読んだファイル (あれば)。そこには書き出さない。
+    /// `before` は、頼まれたときに、書き出す先にあったもの。
     ///
     /// # Errors
     ///
@@ -185,11 +191,11 @@ impl Rendering<'_> {
         (project, source): (&Project, Option<&Path>),
         runtime: &Runtime,
         samples: &Samples,
-        progress: &Arc<Progress>,
+        (progress, before): (&Arc<Progress>, Before),
     ) -> Result<Rendered, RenderError> {
         let (frames, bytes) = self.size(project)?;
         let file = aoto_file::Export::begin(files, self.out, source, bytes)?;
-        let file = file.watched_by(Arc::clone(progress), bytes);
+        let file = file.over(before)?.watched_by(Arc::clone(progress), bytes);
         let mut writer = WavWriter::new(file, CHANNELS, self.sample_rate, self.format)?;
         let mut ending = Ending::of(frames, self.sample_rate);
         let export = Export {
@@ -248,6 +254,7 @@ pub struct Exporting {
     source: Option<PathBuf>,
     runtime: Runtime,
     sounds: Sounds,
+    before: Before,
 }
 
 /// 終わった書き出し。
@@ -314,7 +321,13 @@ impl Exporting {
             format: wav(self.order.format),
         };
         let from = (&self.project, self.source.as_deref());
-        let done = rendering.write(self.files, from, &self.runtime, &samples, &self.progress);
+        let done = rendering.write(
+            self.files,
+            from,
+            &self.runtime,
+            &samples,
+            (&self.progress, self.before),
+        );
         let done = done.map_err(|error| match error {
             // 書いている途中でやめれば、書けなかったことになる。
             _ if self.progress.is_cancelled() => Error::Cancelled {
@@ -364,7 +377,11 @@ impl App {
             ExportWhat::Playing { .. } => {
                 let heard = self.sound.playhead(&self.document);
                 let runtime = heard.map(|heard| session.runtime_as_of(&heard.launches));
-                runtime.as_ref().unwrap_or(session.runtime()).outcomes()
+                let runtime = runtime.as_ref().unwrap_or(session.runtime()).outcomes();
+                if runtime.requests().is_empty() {
+                    return Err(RenderError::NothingLaunched.into());
+                }
+                runtime
             }
             ExportWhat::Launched { scene, clips, .. } => {
                 let clips = clips.iter().map(|clip| Launch::Clip {
@@ -421,6 +438,7 @@ impl App {
             source: self.document.path().map(Path::to_owned),
             runtime: self.heard_by(order)?,
             sounds,
+            before: Before::at(&order.out),
         };
         if !self.exports.has_thread() {
             self.jobs.named(id);

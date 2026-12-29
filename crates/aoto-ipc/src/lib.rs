@@ -654,8 +654,10 @@ impl Expected {
 pub enum RequestClass {
     /// 読むだけ。何も変えない。
     Read,
-    /// 何も変えないが、音声ファイルの中身をすべて読む。長くかかるので、起動中のアプリでは仕事になる
+    /// プロジェクトも再生も変えないが、長くかかる。起動中のアプリでは仕事になる
     /// (1 つしか動かないので、読むだけの依頼と違って `id` が要り、知らないうちに 2 度は始まらない)。
+    ///
+    /// 繰り返してよいという意味ではない: 音の書き出し ([`Request::Export`]) もここに入り、書き出す先のファイルを置き換える。
     Check,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
@@ -1587,7 +1589,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 62;
+pub const PROTOCOL_VERSION: u32 = 61;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

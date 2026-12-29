@@ -3136,6 +3136,7 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::TrackRemove { track: loops }),
         ok(Command::AssetRemove { asset: 1.into() }),
         ok(Command::ClipLaunch { track, scene: clip }),
+        (export(ExportWhat::Playing { bars: 0.02 }), true),
         ok(Command::SceneLaunch { scene }),
         ok(Command::TrackStop { track }),
         ok(Command::TrackStopNow { track }),
@@ -3759,7 +3760,6 @@ fn table() -> Vec<(Request, bool)> {
         (export(ExportWhat::Song { tail: -1.0 }), false),
         (export(launched(9)), false),
         (export(launched(1)), true),
-        (export(ExportWhat::Playing { bars: 0.02 }), true),
         (sound_outline("listed-now"), true),
         // 2 度めは、控えてあるもの。
         (sound_outline("listed-now"), true),

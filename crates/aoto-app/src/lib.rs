@@ -339,14 +339,16 @@ pub enum Error {
          Until it answers, no sound can be searched (restarting the app helps too). Everything else goes on"
     )]
     IndexNotAnswering,
-    /// 探す頼みが、もうたくさん並んでいる。始めていない。
+    /// 音を書き出せなかった。
     #[error(transparent)]
     Render(#[from] RenderError),
+    /// 書き出しが、もう進んでいる。始めていない。
     #[error(
         "aoto is already writing audio (job {job}), and writes one file at a time. Nothing was started. \
          Wait for it, or cancel it (`aoto --live job-cancel {job}`)"
     )]
     ExportRunning { job: JobId },
+    /// 探す頼みが、もうたくさん並んでいる。始めていない。
     #[error(
         "{MAX_SEARCHES} searches for sounds are waiting for their answers already. This one was not started. \
          Wait for one of them, and try again"

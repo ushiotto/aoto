@@ -72,6 +72,21 @@ pub enum ExportError {
     Cancelled,
 }
 
+/// 書き出しを頼まれたときに、その先にあったもの。
+///
+/// 書き始める ([`Export::begin`]) のは、頼まれてからしばらくあとのことがある (音を読む、前の書き出しの片付けを待つ)。そのあいだに
+/// 置かれたもの (保存したプロジェクトなど) を、頼んだ人が見ていた古いファイルのつもりで置き換えないためのもの。
+#[derive(Debug, Clone, Copy)]
+pub struct Before(Option<Stamp>);
+
+impl Before {
+    /// いま `path` にあるもの。見られないものは、ないとみなす: 書き始めるところで、理由と一緒に断られる。
+    #[must_use]
+    pub fn at(path: &Path) -> Self {
+        Self(std::fs::metadata(path).ok().as_ref().map(Stamp::of))
+    }
+}
+
 /// 書いている途中の書き出し。[`Write`] と [`Seek`] で書き、[`Export::finish`] で置く。手放すと、なかったことになる。
 #[derive(Debug)]
 pub struct Export<F: Files> {
@@ -240,6 +255,25 @@ impl<F: Files> Export<F> {
             set.map_err(io())?;
         }
         Ok(own)
+    }
+
+    /// 置き換えてよいのは、`before` のときにあったものだけ。
+    ///
+    /// # Errors
+    ///
+    /// そのあとで、誰かが書き換えたか、作ったか、消したとき。書きかけは残らない。
+    pub fn over(self, before: Before) -> Result<Self, ExportError> {
+        let is_same = match (before.0, &self.seen) {
+            (None, None) => true,
+            (Some(before), Some(seen)) => seen.is_untouched_since(&before),
+            _ => false,
+        };
+        if is_same {
+            return Ok(self);
+        }
+        Err(ExportError::Changed {
+            path: self.place.path().to_owned(),
+        })
     }
 
     /// `progress` に、`total` バイトのうちどこまで書いたかを見せる。やめると言われたら、次に書くところで失敗し、置かない。
