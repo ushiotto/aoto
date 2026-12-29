@@ -1,0 +1,60 @@
+import { expect, test } from "vitest";
+import { SONG_CUTS } from "../test/songCuts";
+import { placement } from "../test/songRoll";
+import { cutBy, cutText } from "./songCut";
+
+type Row = (typeof SONG_CUTS)[number];
+const songOf = ({ song }: Row) => song.map(([from, until], at) => placement(at, from, until));
+const cutsOf = ({ held, to: [start, end], ...row }: Row) =>
+  cutBy(songOf({ held, to: [start, end], ...row }), held, { start, end });
+
+/** 表の 1 行で、画面の式が言う、残るもの。 */
+function leftBy(row: Row) {
+  const cuts = new Map(cutsOf(row).map(({ own, left }) => [own.clip.id, left]));
+  return songOf(row)
+    .filter(({ clip }) => clip.id !== row.held)
+    .flatMap((own) => (cuts.get(own.clip.id) ?? [own]).map((rest) => [own.clip.id, rest.start, rest.end]));
+}
+
+/** 表の 1 行で、もとのまま残らないもの。動かすもの自身は、入らない。 */
+const touchedIn = ({ song, held, left }: Row) =>
+  song.flatMap(([from, until], at) => {
+    const isWhole = left.some(([own, start, end]) => own === at && start === from && end === until);
+    return at === held || isWhole ? [] : [at];
+  });
+
+test("what is shown as cut is what the app cuts, in every case of its table", () => {
+  expect(SONG_CUTS.length).toBeGreaterThan(100);
+  for (const row of SONG_CUTS) {
+    expect(leftBy(row), JSON.stringify(row)).toEqual(row.left);
+    // 動かすもの自身を「切る」と数えない: いたところへ少しだけ動かしても、何も失われない。
+    expect(cutsOf(row).map(({ own }) => own.clip.id)).toEqual(touchedIn(row));
+  }
+});
+
+test("what is lost is the rest of it, with a remainder too short to stay", () => {
+  const song = [placement(1, 0, 4), placement(2, 4, 8), placement(3, 8, 12)];
+  const lost = (start: number, end: number) =>
+    cutBy(song, null, { start, end }).map((cut) => [cut.own.clip.id, cut.lost]);
+  expect(lost(1, 2)).toEqual([[1, { start: 1, end: 2 }]]);
+  // 1 の頭に残る 1/32 拍は、短すぎて一緒に消える。
+  expect(lost(1 / 32, 9)).toEqual([
+    [1, { start: 0, end: 4 }],
+    [2, { start: 4, end: 8 }],
+    [3, { start: 8, end: 9 }],
+  ]);
+  // 終わりに残る 1/32 拍も。
+  expect(lost(1, 4 - 1 / 32)).toEqual([[1, { start: 1, end: 4 }]]);
+  expect(lost(12, 20)).toEqual([]);
+});
+
+test("the words count what is cut and what is gone, and say nothing when nothing is lost", () => {
+  const song = [placement(1, 0, 4), placement(2, 4, 8), placement(3, 8, 12)];
+  const words = (start: number, end: number) => cutText(cutBy(song, null, { start, end }));
+  expect([words(12, 16), words(1, 2), words(4, 8), words(2, 10)]).toEqual([
+    null,
+    "1 つを切る",
+    "1 つを消す",
+    "2 つを切る・1 つを消す",
+  ]);
+});

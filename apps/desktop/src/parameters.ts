@@ -9,4 +9,5 @@ export { RACK_LIMITS } from "./bindings/RACK_LIMITS";
 export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";
 export { SCALES } from "./bindings/SCALES";
 export { WARP_JOIN } from "./bindings/WARP_JOIN";
+export { MIN_PLACEMENT } from "./bindings/MIN_PLACEMENT";
 export { WARP_TEMPOS } from "./bindings/WARP_TEMPOS";
