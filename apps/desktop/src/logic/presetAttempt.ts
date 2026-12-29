@@ -3,7 +3,7 @@ import type { View } from "../types";
 import { within, type After } from "./closeWait";
 import type { Fate } from "./line";
 import type { Delivery } from "./outbox";
-import { objection, stated, type Stated } from "./premise";
+import { objection, stated, type Stated } from "./premiseFiles";
 import { READ_WAIT_MS, whyNot } from "./refusal";
 import type { DocumentRequest } from "./request";
 

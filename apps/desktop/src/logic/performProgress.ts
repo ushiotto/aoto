@@ -10,21 +10,20 @@ export const barAt = (beat: number, signature: TimeSignature) => Math.floor(beat
 const lastBar = ({ end }: PunchedRange, signature: TimeSignature) => Math.ceil(end / barOf(signature));
 
 /** 再生位置 `beats` が、録る範囲の外か。範囲がなければ、いつも中。 */
-const isOutside = (punch: PunchedRange | undefined, beats: number) =>
+export const isOutside = (punch: PunchedRange | undefined, beats: number) =>
   punch !== undefined && (beats < punch.start || beats >= punch.end);
 
-/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。`beats` は、いまの再生位置。 */
+/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。`outside` は、再生位置がいま、録る範囲の外か ({@link isOutside})。 */
 export function progressText(
   { began, knobs, punch }: SongRecording,
   clips: number,
   signature: TimeSignature,
-  beats: number,
+  outside: boolean,
 ): string {
   const until = punch === undefined ? "" : ` (小節 ${lastBar(punch, signature)} の終わりまで)`;
   const first = barAt(punch === undefined ? (began ?? 0) : Math.max(punch.start, began ?? 0), signature);
   if (began === undefined)
     return punch === undefined ? "再生すると録りはじめます" : `再生すると、小節 ${first} から録ります${until}`;
-  const outside = isOutside(punch, beats);
   if (outside && clips === 0) return `小節 ${first} から録ります${until}`;
   const where =
     outside && punch !== undefined ? `小節 ${barAt(punch.start, signature)} からまた録ります` : `小節 ${first} から`;

@@ -3,7 +3,7 @@ import type { Editor } from "../logic/editor";
 import { createJobs, type JobDeps, type Jobs } from "../logic/jobs";
 import { createLine, joined, type Line } from "../logic/line";
 import type { Delivery, Outbox } from "../logic/outbox";
-import type { Stated } from "../logic/premise";
+import type { Stated } from "../logic/premiseFiles";
 import type { AsideRequest } from "../logic/request";
 import type { JobId, View } from "../types";
 
@@ -40,7 +40,7 @@ export interface SendFile {
 
 /**
  * 文書の依頼 (新規・開く・保存・終える、前の起動の作業を取り戻す・捨てる) を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、確かめたときに
- * 見ていた表示だけ。受け取るのは、何を当てにしているかを確かめた依頼だけ (src/logic/premise.ts)。確かめて崩れていたら (null)、何も送らない。
+ * 見ていた表示だけ。受け取るのは、何を当てにしているかを確かめた依頼だけ (src/logic/premiseFiles.ts)。確かめて崩れていたら (null)、何も送らない。
  *
  * 音声ファイルを写す保存・取り戻しは、アプリの仕事になる。そのときは、列の外で終わりを待つ (列はもう空いていて、ほかの操作は進む)。
  */

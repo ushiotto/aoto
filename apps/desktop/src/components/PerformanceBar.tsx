@@ -4,7 +4,7 @@ import type { Performing } from "../hooks/usePerforming";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import { isUndoable, performedText } from "../logic/performing";
-import { progressText } from "../logic/performProgress";
+import { isOutside, progressText } from "../logic/performProgress";
 import { returnAll } from "../logic/songSource";
 import type { SongRecording, View } from "../types";
 import { OpButton } from "./OpButton";
@@ -27,12 +27,13 @@ export function PerformanceBar(props: Props) {
 function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
   const clips = useClipsSoFar(performed, view);
   const signature = view.project.transport.time_signature;
-  const said = usePlayhead(view, ({ beats }) => progressText(live, clips, signature, beats));
+  // 数は、届いたらすぐに出す: 描くたびに読むのは、範囲の外にいるかだけ。
+  const outside = usePlayhead(view, ({ beats }) => (isOutside(live.punch, beats) ? "outside" : ""));
   return (
     <section className="recording-bar live" aria-label="演奏の録音">
       <output className="recording-said">
         <span className="recording-title">曲に録る</span>
-        <span className="recording-notes">{said}</span>
+        <span className="recording-notes">{progressText(live, clips, signature, outside !== "")}</span>
       </output>
       {live.began !== undefined && (
         <OpButton

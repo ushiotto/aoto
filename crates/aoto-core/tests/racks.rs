@@ -396,7 +396,7 @@ fn the_walks_meet_racks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let turns = prop::collection::vec(rack_turn(), 40);
     let (mut held, mut most, mut inside, mut leaves, mut keyed, mut gone) = (0, 0, 0, 0, 0, 0);
-    for _ in 0..600 {
+    for _ in 0..900 {
         let turns = turns.new_tree(&mut runner).expect("turns").current();
         let mut session = crowded();
         for turn in &turns {

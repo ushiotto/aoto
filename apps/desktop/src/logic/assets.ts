@@ -2,7 +2,7 @@
 import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, View } from "../types";
 import { checkedFor, type Checked } from "./assetCheck";
 import { isNoteClip } from "./clips";
-import type { Aim } from "./premise";
+import type { Aim } from "./premiseFiles";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 import { formatText } from "./sampler";
 import { lacksSongs } from "./songContent";

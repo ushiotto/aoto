@@ -7,7 +7,7 @@ import type { Part, Plan, Slice, Survey } from "./mapParts";
 import { panelSurveys } from "./mapPanels";
 import { recordingSurveys } from "./mapRecording";
 import { sessionSurveys } from "./mapSession";
-import { chainSurveys, clipSurveys, routingSurveys, samplerSurveys, rackSurveys } from "./mapRacks";
+import { chainSurveys, clipSurveys, routingSurveys, samplerSurveys, rackSurveys, trackSurvey } from "./mapRacks";
 import { SCRIPTS } from "./scripts/index";
 
 /** 機能地図用の台本 (`map_*`) は、名前が `<track>` などになっていて、そのまま表に出る。表は、この順に並ぶ。 */
@@ -22,6 +22,7 @@ export const SURVEYS: readonly Survey[] = [
   ...clipSurveys(SCRIPTS.map_stopped),
   ...recordingSurveys(SCRIPTS.map_stopped),
   ...routingSurveys(SCRIPTS.map_routing),
+  trackSurvey(SCRIPTS.map_routing),
   ...overlaySurveys(SCRIPTS.map_stopped),
   ...markSurveys(SCRIPTS.map_stopped),
 ];

@@ -4,6 +4,7 @@
 export type Area =
   | "global"
   | "grid"
+  | "track"
   | "scene"
   | "song"
   | "roll"

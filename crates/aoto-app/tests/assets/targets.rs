@@ -403,6 +403,36 @@ fn an_import_follows_its_scene() {
     }
 }
 
+/// 写しているあいだにトラックを動かし、複製しても (#369)、頼んだトラックに入る。写しには入らない。
+#[test]
+fn an_import_follows_its_track() {
+    let slot = ImportTarget::Slot {
+        track: 1.into(),
+        scene: 2.into(),
+    };
+    let mut own = scene(slot);
+    let host = own.project().tracks[0].id;
+    let (_, work) = own.begin();
+    let last = own.project().tracks.len() + 1;
+    for command in [
+        Command::TrackDuplicate { track: 1.into() },
+        Command::TrackMove {
+            track: 1.into(),
+            position: last,
+        },
+    ] {
+        run(&mut own.app, &dispatch(command));
+    }
+    let before = own.project();
+    let project = own.app.execute(work.run()).expect("landed").project;
+    let changed = project.tracks.iter().zip(&before.tracks);
+    let changed: Vec<_> = changed.filter(|(now, was)| now != was).collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!((changed[0].0.id, project.tracks[last - 1].id), (host, host));
+    let clip = changed[0].0.clips[1].as_ref().expect("in the slot");
+    assert_eq!(clip.name, "snare.wav");
+}
+
 /// 編集と、そのあとでも音が入るか。
 type Edit<'a> = (&'a dyn Fn(&mut App), bool);
 

@@ -897,7 +897,7 @@ pub struct RenderPlan {
     launches: u64,
     /// フォローアクションの選び方の種。
     follow_seed: u32,
-    /// 処理の順 ([`crate::route`])。リターンもグループもなければ、プロジェクトの順。
+    /// 処理の順 ([`crate::route`])。リターンもグループもなければ、ID の順。
     tracks: Vec<TrackPlan>,
     /// 音がマスターのチェーンを出るまでの遅れ (どのトラックも同じ)。
     latency: u32,
