@@ -5,7 +5,7 @@
 use aoto_app::performance::Performance;
 use aoto_core::{
     Command, CommandError, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session,
-    SongPosition,
+    SongPosition, MIN_PLACEMENT, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::record::AskedAt;
@@ -73,7 +73,8 @@ fn band() -> Session {
     session.without_history()
 }
 
-/// `steps` をそれぞれのフレームでしながら鳴らした音と、並べたあとの文書。
+/// `steps` をそれぞれのフレームでしながら鳴らした音と、並べたあとの文書。音は、短すぎて曲に置けないもの (`MIN_PLACEMENT`) が鳴り始めるまで:
+/// その余韻は、曲にはない。
 fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
     let mut session = band();
     session.dispatch(&Command::TransportStart).expect("start");
@@ -115,6 +116,13 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
         .for_each(|mark| performance.hear(mark));
     assert!(performance.ended().is_some());
     let performed = performance.performed(session.project());
+    let stretches = performed.iter().flat_map(|own| &own.stretches);
+    let short = stretches.filter(|own| own.clip.is_some());
+    let short = short.filter(|own| own.end.checked_sub(own.start) < Some(MIN_PLACEMENT));
+    if let Some(from) = short.map(|own| own.start).min() {
+        let frame = from.ticks() * BEAT as u64 / TICKS_PER_BEAT;
+        sound.truncate(usize::try_from(frame).expect("small") * 2);
+    }
     if !performed.is_empty() {
         // 曲が空のトラックを止めただけなら、変えるものがない。
         match session.perform(&performed, &[]) {
@@ -263,6 +271,38 @@ fn the_last_turn_of_a_loop_is_what_the_song_keeps() {
     assert!(last.iter().any(|x| *x != 0.0));
     let song = song(&session, 4 * BEAT);
     assert_eq!(first_difference(last, &song[2 * BEAT..]), None);
+}
+
+/// 境の 1 フレームだけ鳴ったクリップは、短すぎて置けない。余韻は曲に入らず、その手前までは同じ音。
+#[test]
+fn a_clip_that_sounded_for_one_frame_is_left_out_with_its_tail() {
+    let quarter = LaunchQuantize::Quarter;
+    let other = Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: FollowUnit::Loops,
+        a: FollowDeed::Other,
+        chance_a: 100,
+        b: FollowDeed::Nothing,
+        chance_b: 0,
+    };
+    let steps = [
+        (0, Command::LaunchSetQuantize { quantize: quarter }),
+        (0, launch(1, 1)),
+        (0, Command::SceneRemove { scene: 2.into() }),
+        (3 * BEAT + 1, other),
+        (
+            4 * BEAT + 1,
+            Command::ClipClear {
+                track: 1.into(),
+                scene: 2.into(),
+            },
+        ),
+    ];
+    let (sound, session) = perform(&steps, 12 * BEAT);
+    assert_eq!(sound.len(), 4 * BEAT * 2);
+    assert_eq!(first_difference(&sound, &song(&session, 12 * BEAT)), None);
 }
 
 proptest! {

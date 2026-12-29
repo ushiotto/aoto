@@ -38,8 +38,10 @@ struct Held {
     /// つまみの値で鳴っていたところ。最後のものは、まだ続いているなら `open`。
     ours: Vec<(u64, u64)>,
     open: Option<u64>,
-    /// 点の上限に届いて、溜めるのをやめたところ。
+    /// 点の上限に届いて、溜めるのをやめたところ。あとの周が古い動きを置き換えて空いたら、また溜める。
     full: Option<u64>,
+    /// 溜めるのをやめていたあいだ。まだ曲に残っているものだけ。
+    missed: Vec<(u64, u64)>,
 }
 
 impl Held {
@@ -54,6 +56,7 @@ impl Held {
             ours: Vec::new(),
             open: None,
             full: None,
+            missed: Vec::new(),
         }
     }
 
@@ -69,7 +72,14 @@ impl Held {
         joined: bool,
         road: impl FnOnce() -> Vec<Passage>,
     ) {
-        if self.full.is_some() {
+        if let Some(from) = self.full {
+            let road = road();
+            if self.stroke.keep(&road) {
+                self.full = None;
+                self.missed.push((from, at));
+                self.missed.retain(|own| is_on(&road, *own));
+                self.stroke.push(Beats::from_ticks(at), value, false);
+            }
             return;
         }
         self.stroke.push(Beats::from_ticks(at), value, joined);
@@ -102,6 +112,12 @@ impl Held {
         all.flat_map(|own| ours().filter_map(|ours| part(own, ours)))
             .collect()
     }
+}
+
+/// 進んだ長さ `from` から `to` のあいだが、`road` に残っているか。
+fn is_on(road: &[Passage], (from, to): (u64, u64)) -> bool {
+    road.iter()
+        .any(|own| own.from.ticks() < to && from < own.to.ticks())
 }
 
 /// いまの文書と再生の状態。
@@ -290,7 +306,8 @@ impl Knobs {
             let Some(value) = now.project.stored(host, target) else {
                 continue;
             };
-            if own.stroke.value() != Some(value) {
+            // 溜めるのをやめていたら、値が同じでも、空いたかを見る。
+            if own.full.is_some() || own.stroke.value() != Some(value) {
                 own.push(at, value, false, || now.performance.road(at));
             }
             let Some(from) = own.open.filter(|_| now.line(host, target).is_some()) else {
@@ -339,7 +356,10 @@ impl Knobs {
             let end = Beats::from_ticks(own.full.unwrap_or(u64::MAX));
             let written = along_the_song(line, (own.before, value), &own.stroke, &heard, end);
             let (points, full) = match written {
-                Written::Whole(points) => (points, own.full.is_some()),
+                Written::Whole(points) => {
+                    let missed = own.missed.iter().any(|part| is_on(&heard, *part));
+                    (points, own.full.is_some() || missed)
+                }
                 Written::Until(_, points) => (points, true),
                 Written::Untouched => continue,
                 Written::Full => {
@@ -515,4 +535,83 @@ fn message(
         KnobLeftOutReason::Gone => "the track or the device is gone",
     };
     format!("{target} of {track}: {why}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aoto_core::MixParam;
+
+    /// 1 周の長さと、動きの間 (tick)。1 周で、点の上限の 3 倍動ける。
+    const STEP: u64 = 1_000;
+    const LAP: u64 = 3 * MAX_ENVELOPE_POINTS as u64 * STEP;
+
+    fn passage(from: u64, to: u64, at: u64) -> Passage {
+        let [from, to, at] = [from, to, at].map(Beats::from_ticks);
+        Passage { from, to, at }
+    }
+
+    /// 頭からループを回っているときの、どの拍を最後にいつ通ったか。
+    fn road(now: u64) -> Vec<Passage> {
+        let (lap, into) = (now / LAP * LAP, now % LAP);
+        let before = (lap > 0).then(|| passage(lap - LAP + into, lap, into));
+        before.into_iter().chain([passage(lap, now, 0)]).collect()
+    }
+
+    fn held() -> Held {
+        let hand = Hand {
+            command: 0,
+            track: Host::Master,
+            target: Automated::TrackMix {
+                param: MixParam::VolumeDb,
+            },
+            before: ParamValue::Number(0.0),
+            moved: true,
+            through: None,
+        };
+        Held::new(&hand, aoto_core::Session::default().position(), 0)
+    }
+
+    /// `from` から、`count` 回、間を空けずに動かす。
+    fn sweep(own: &mut Held, from: u64, count: u64) {
+        for turn in 0..count {
+            let at = from + turn * STEP;
+            let value = ParamValue::Number(if turn % 2 == 0 { -1.0 } else { -2.0 });
+            own.push(at, value, false, || road(at));
+        }
+    }
+
+    /// 1 周めで点が上限に届いても、あとの周が古い動きを置き換えたら、また溜める。書けなかったところも、置き換わったら言わない。
+    #[test]
+    fn a_later_lap_makes_room_for_new_movements() {
+        let mut own = held();
+        sweep(&mut own, 0, LAP / STEP);
+        assert!(own.full.is_some(), "1 周めで、いっぱい");
+        // 2 周めは 100 回だけ動かして、あとは持っているだけ。
+        sweep(&mut own, LAP, 100);
+        let last = ParamValue::Number(-7.0);
+        for at in [2 * LAP - STEP, 2 * LAP + 200 * STEP] {
+            own.push(at, last, false, || road(at));
+        }
+        assert_eq!(own.full, None);
+        assert_eq!(own.stroke.value(), Some(last));
+        let now = road(3 * LAP);
+        assert!(!own.missed.iter().any(|part| is_on(&now, *part)));
+        assert!(own.stroke.len() <= MAX_ENVELOPE_POINTS + 2);
+    }
+
+    /// 同じ周のあいだは空かない: 書けなかったところは、覚えている。何時間回しても、覚えるものは増えつづけない。
+    #[test]
+    fn what_was_missed_stays_known_and_nothing_grows() {
+        let mut own = held();
+        for lap in 0..20 {
+            sweep(&mut own, lap * LAP, LAP / STEP);
+            assert!(own.stroke.len() <= 2 * MAX_ENVELOPE_POINTS + 2);
+        }
+        let now = road(20 * LAP);
+        let open = own.full.map(|from| (from, u64::MAX));
+        let missed = own.missed.iter().copied().chain(open);
+        assert!(missed.into_iter().any(|part| is_on(&now, part)));
+        assert!(own.missed.len() <= 4_096, "{}", own.missed.len());
+    }
 }
