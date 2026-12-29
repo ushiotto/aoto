@@ -161,6 +161,7 @@ export type { PointShape } from "./PointShape";
 export type { PresetDone } from "./PresetDone";
 export type { PresetEntry } from "./PresetEntry";
 export type { PresetHost } from "./PresetHost";
+export type { PresetKind } from "./PresetKind";
 export type { PresetMisfit } from "./PresetMisfit";
 export type { PresetReport } from "./PresetReport";
 export type { PresetSeen } from "./PresetSeen";

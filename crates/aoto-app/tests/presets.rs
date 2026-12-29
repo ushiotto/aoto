@@ -21,8 +21,8 @@ use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
 use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
-    Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetSeen, PresetState,
-    Request, View,
+    Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetKind, PresetSeen,
+    PresetState, Request, View,
 };
 
 const ANY: Expected = Expected::NOTHING;
@@ -102,6 +102,7 @@ fn save(name: &str, track: impl Into<HostRef>, device: Option<usize>) -> Request
         name: name.to_owned(),
         track: track.into(),
         device: device.map(Into::into),
+        rack: None,
         overwrite: None,
         expected: ANY,
     }
@@ -124,6 +125,7 @@ fn load_at(
         replaces: replaces.map(Into::into),
         expected: ANY,
         chain: None,
+        replaces_rack: None,
     }
 }
 
@@ -217,11 +219,11 @@ fn the_library_requests_leave_the_project_alone() {
         .collect();
     assert_eq!(
         own.iter()
-            .map(|it| (it.name.as_str(), it.chain, it.state))
+            .map(|it| (it.name.as_str(), it.kind, it.state))
             .collect::<Vec<_>>(),
         [
-            ("One", true, PresetState::Ready),
-            ("Three", false, PresetState::Ready)
+            ("One", Some(PresetKind::Chain), PresetState::Ready),
+            ("Three", Some(PresetKind::Device), PresetState::Ready)
         ]
     );
     assert_eq!(own[0].devices, kinds(&project(&app).tracks[0].devices));
@@ -259,6 +261,7 @@ fn what_was_seen_in_one_library_never_reaches_the_same_name_in_another() {
         name: "Warm".to_owned(),
         track: 2.into(),
         device: None,
+        rack: None,
         overwrite: Some(overwrite),
         expected: ANY,
     };
@@ -1184,6 +1187,7 @@ fn a_stale_or_quitting_app_and_an_app_without_a_library_refuse() {
         name: "One".to_owned(),
         track: 1.into(),
         device: None,
+        rack: None,
         overwrite: None,
         expected,
     };

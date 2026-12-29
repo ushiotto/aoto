@@ -463,7 +463,7 @@ fn presets() -> PresetReport {
             name: String::new(),
             seen: Some(PresetSeen(String::new())),
             state: PresetState::Newer,
-            chain: false,
+            kind: Some(aoto_ipc::PresetKind::Device),
             devices: vec![aoto_core::DeviceKind::Gain],
             racks: 1,
             sound: Some(String::new()),
@@ -472,6 +472,7 @@ fn presets() -> PresetReport {
             misfits: vec![PresetMisfit {
                 hosts: vec![PresetHost::Master],
                 parts: vec![aoto_core::ChainPart::Audio],
+                rack: true,
                 reason: String::new(),
             }],
         }]),
@@ -902,6 +903,7 @@ fn samples() -> Vec<String> {
             name: String::new(),
             track: 0.into(),
             device: None,
+            rack: None,
             overwrite: None,
             expected: Expected::NOTHING,
         },
@@ -909,6 +911,7 @@ fn samples() -> Vec<String> {
             name: String::new(),
             track: 0.into(),
             device: Some(0.into()),
+            rack: Some(0.into()),
             overwrite: Some(PresetSeen(String::new())),
             expected,
         },
@@ -919,6 +922,7 @@ fn samples() -> Vec<String> {
             replaces: None,
             expected: Expected::NOTHING,
             chain: None,
+            replaces_rack: None,
         },
         Request::PresetLoad {
             name: String::new(),
@@ -927,6 +931,7 @@ fn samples() -> Vec<String> {
             replaces: Some(0.into()),
             expected,
             chain: None,
+            replaces_rack: Some(0.into()),
         },
         Request::PresetRename {
             from: String::new(),
