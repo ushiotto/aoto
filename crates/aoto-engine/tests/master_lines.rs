@@ -294,3 +294,27 @@ fn a_line_drawn_before_the_first_note_is_there_at_once() {
         assert!(apart(&expected, &play(stage, &[], 512)) > 0.05);
     }
 }
+
+/// 動かない線は、同じ値のつまみと 1 ビットも違わない (0 dB なら、線がないのとも)。つまみがどこにあっても。
+#[test]
+fn a_line_that_stays_is_the_knob_at_that_value_bit_for_bit() {
+    let knob = |volume_db: f32| Command::MasterSetVolume { volume_db };
+    for late in [false, true] {
+        let stage = band(late, 0.0, &[(0.0, 4.0)]);
+        let with = |commands: &[Command]| {
+            let mut own = stage.clone();
+            run(&mut own, commands);
+            bits(&play(own, &[], 512))
+        };
+        let plain = with(&[]);
+        for value in [0.0_f32, -6.0, -7.3, 5.1, -69.9, -70.0] {
+            let expected = with(&[knob(value)]);
+            assert_eq!(expected == plain, value == 0.0, "{value}");
+            let line = along(Host::Master, "track_mix/volume_db", &format!("0:{value}"));
+            for away in [0.0, -20.0] {
+                let drawn = with(&[knob(away), line.clone()]);
+                assert!(drawn == expected, "{late} {value} {away}");
+            }
+        }
+    }
+}
