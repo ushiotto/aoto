@@ -652,7 +652,7 @@ fn chain_rack_copied() -> Vec<Command> {
     let points = ["0:6", "2:18"].map(|own| own.parse().expect("a point"));
     commands.extend([
         Command::EnvelopeSet {
-            track: own,
+            track,
             scene: 1.into(),
             target: drive(),
             points: points.to_vec(),

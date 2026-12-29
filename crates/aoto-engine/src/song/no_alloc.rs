@@ -53,7 +53,7 @@ fn crossing() -> Session {
         };
         for command in [
             Command::EnvelopeSet {
-                track: own,
+                track: own.into(),
                 scene: 3.into(),
                 target,
                 points: points("0:-1 2:1"),
@@ -70,7 +70,7 @@ fn crossing() -> Session {
         run(
             &mut song,
             &Command::EnvelopeSet {
-                track: own,
+                track: own.into(),
                 scene: right.into(),
                 target,
                 points: points("0:1 2:-1"),

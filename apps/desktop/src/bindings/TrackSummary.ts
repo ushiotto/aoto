@@ -2,6 +2,7 @@
 import type { ClipSummary } from "./ClipSummary";
 import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
+import type { LineSummary } from "./LineSummary";
 import type { Rack } from "./Rack";
 import type { SongSummary } from "./SongSummary";
 import type { Strip } from "./Strip";
@@ -16,4 +17,8 @@ export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output:
 /**
  * 曲に配置があるときだけ。
  */
-song?: SongSummary, };
+song?: SongSummary, 
+/**
+ * 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
+ */
+lines?: Array<LineSummary>, };

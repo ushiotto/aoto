@@ -33,9 +33,8 @@ test("a copy goes right below its chain, muted, opens and has the focus; a full 
   expect(document.activeElement).toBe(copy);
   expect(copy?.getAttribute("aria-expanded")).toBe("true");
   expect(row(71)?.getAttribute("aria-expanded")).toBe("false");
-  const order = Array.from(document.querySelectorAll("[data-rack-chain]"), (own) =>
-    own.getAttribute("data-rack-chain"),
-  );
+  const rows = document.querySelectorAll<HTMLElement>("[data-rack-chain]");
+  const order = Array.from(rows, ({ dataset }) => dataset["rackChain"]);
   expect(order).toEqual(["71", String(NEW_CHAIN + 2), "72"]);
   expect(button("Bass ラック 1 チェーン 2 Clean をミュートする").getAttribute("aria-pressed")).toBe("true");
   expect(document.querySelectorAll(".rack-devices > li")).toHaveLength(2);
@@ -67,10 +66,11 @@ test("what stayed with the original is told in the copy until the next edit", as
   expect(document.querySelector(".chain-stayed")).toBeNull();
 });
 
-test("a copied device is its own: the ids are new", async () => {
+test("a copied device is its own: what is done to it does not touch the original", async () => {
   await openRacks([TWO]);
   press(COPY);
   await settled();
-  press("Bass 4 Drive");
-  expect(document.querySelector(`[data-device="${drive + COPIED}"]`)).not.toBeNull();
+  press("Bass 4 Drive をバイパスする");
+  await settled();
+  expect(sent()).toMatchObject({ type: "device_set_bypass", device: { id: drive + COPIED } });
 });

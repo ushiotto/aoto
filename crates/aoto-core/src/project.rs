@@ -11,15 +11,16 @@ use crate::devices::{
     DeviceKind, DeviceSettings, LEGACY_CHAIN, MAX_HISTORY_DEVICES,
 };
 use crate::envelope::{
-    check_envelopes, check_targets, with_point, without_point, Automated, Envelope, EnvelopeError,
-    EnvelopePoint, EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
+    check_envelopes, check_song_lines, check_targets, line_track, with_point, without_point,
+    Automated, Envelope, EnvelopeError, EnvelopePoint, EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
 };
 use crate::follow::FollowAction;
-use crate::history::Change;
+use crate::history::{line_change, Change};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef,
-    IdAllocator, LfoId, LfoRef, MacroId, MacroRef, MappingId, MappingRef, NoteId, NoteRef,
-    RackChainId, RackChainRef, RackId, RackRef, Raw, Ref, SceneId, SceneRef, TrackId, TrackRef,
+    IdAllocator, LfoId, LfoRef, LineHome, LineHomeRef, MacroId, MacroRef, MappingId, MappingRef,
+    NoteId, NoteRef, RackChainId, RackChainRef, RackId, RackRef, Raw, Ref, SceneId, SceneRef,
+    TrackId, TrackRef,
 };
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
@@ -433,6 +434,11 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Placement>>", optional))]
     pub song: Vec<Placement>,
+    /// 曲の時間に沿って、このトラックの値を動かす線 ([`crate::Envelope`])。拍は、曲の頭から。先ごとに 1 つで、先の順に並ぶ。配置とは
+    /// 別のもので、配置を動かしても動かない。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Envelope>>", optional))]
+    pub lines: Vec<Envelope>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -480,6 +486,7 @@ impl PartialEq for Track {
             clips,
             lfos,
             song,
+            lines,
         } = self;
         *id == other.id
             && *name == other.name
@@ -491,6 +498,7 @@ impl PartialEq for Track {
             && *clips == other.clips
             && *lfos == other.lfos
             && *song == other.song
+            && *lines == other.lines
     }
 }
 
@@ -536,6 +544,7 @@ impl Track {
             sends: Vec::new(),
             lfos: Vec::new(),
             song: Vec::new(),
+            lines: Vec::new(),
             devices: chain.map(|(id, kind)| Device::new(id, kind)).collect(),
             racks: Vec::new(),
             strip: Strip::default(),
@@ -554,6 +563,7 @@ impl Track {
             sends: Vec::new(),
             lfos: Vec::new(),
             song: Vec::new(),
+            lines: Vec::new(),
             devices: Vec::new(),
             racks: Vec::new(),
             strip: Strip::default(),
@@ -969,6 +979,10 @@ impl Project {
         check_targets(track).map_err(|(spot, error)| InvalidProject {
             location: spot.on(number),
             problem: error.to_string(),
+        })?;
+        check_song_lines(track).map_err(|error| InvalidProject {
+            location: here,
+            problem: format!("the envelopes along the song: {error}"),
         })?;
         check_lfos(track).map_err(|(lfo, error)| InvalidProject {
             location: here,
@@ -1866,6 +1880,9 @@ impl Project {
                 after: Some(Box::new(after)),
             })
         });
+        let song = track.into_iter().flat_map(|track| &track.lines);
+        let song = song.filter(|own| gone(own.target));
+        let song = song.map(|own| line_change(track_id, own.target, Some(own), None));
         clips
             .flat_map(|clip| {
                 let own = clip.envelopes.iter().filter(|own| gone(own.target));
@@ -1876,6 +1893,7 @@ impl Project {
                     after: None,
                 })
             })
+            .chain(song)
             .chain(lfos)
             .collect()
     }
@@ -1900,27 +1918,42 @@ impl Project {
         }])
     }
 
-    /// クリップのエンベロープ 1 つを、`edit` で書き換える変更。`edit` は、いまの点の並びを受け取る (なければ `None`)。
+    /// エンベロープ 1 つを、`edit` で書き換える変更。`edit` は、先といまの点の並びを受け取り (なければ `None`)、あとの点の並びを返す
+    /// (`None` なら、エンベロープを消す)。
     fn reshape(
         &self,
-        (track, scene): (TrackRef, ClipRef),
+        (track, home): (HostRef, LineHomeRef),
         target: EnvelopeTargetRef,
-        edit: impl FnOnce(Option<&[EnvelopePoint]>) -> Result<Vec<EnvelopePoint>, CommandError>,
+        edit: impl FnOnce(
+            Automated,
+            Option<&[EnvelopePoint]>,
+        ) -> Result<Option<Vec<EnvelopePoint>>, CommandError>,
     ) -> Result<Vec<Change>, CommandError> {
-        let (_, _, clip) = self.clip_position(track, scene)?;
+        let track = line_track(track)?;
+        let (kind, clip) = match home {
+            LineHome::Song => (LineHome::Song, None),
+            LineHome::Clip(clip) => (LineHome::Clip(()), Some(self.clip_position(track, clip)?.2)),
+        };
+        let own = self.track(track)?;
+        let lines = clip.map_or(&own.lines, |clip| &clip.envelopes);
         let target = self.envelope_target(track, target)?;
-        let before = clip.envelope(target);
-        let points = edit(before.map(|own| own.points.as_slice()))?;
-        if before.is_none() && clip.envelopes.len() >= MAX_ENVELOPES_PER_CLIP {
-            let found = clip.envelopes.len() + 1;
+        let before = lines.iter().find(|own| own.target == target);
+        let points = edit(target, before.map(|own| own.points.as_slice()))?;
+        if before.is_none() && points.is_some() && lines.len() >= MAX_ENVELOPES_PER_CLIP {
+            let found = lines.len() + 1;
             return Err(EnvelopeError::TooManyEnvelopes { found }.into());
         }
-        Ok(vec![Change::Envelope {
-            clip_id: clip.id,
-            target,
-            before: before.cloned(),
-            after: Some(Envelope::new(target, &points)?),
-        }])
+        let after = points.map(|points| Envelope::of(kind, target, &points));
+        let after = after.transpose()?;
+        Ok(match clip {
+            Some(clip) => vec![Change::Envelope {
+                clip_id: clip.id,
+                target,
+                before: before.cloned(),
+                after,
+            }],
+            None => vec![line_change(own.id, target, before, after.as_ref())],
+        })
     }
 
     /// `clip` の写しを、空いているスロット (0 始まりの `to_track` と `to_scene`) に置く変更。
@@ -2563,30 +2596,22 @@ impl Project {
                 scene,
                 target,
                 points,
-            } => self.reshape((*track, *scene), *target, |_| Ok(points.clone())),
+            } => self.reshape((*track, *scene), *target, |_, _| Ok(Some(points.clone()))),
             Command::EnvelopeClear {
                 track,
                 scene,
                 target,
-            } => {
-                let (_, _, clip) = self.clip_position(*track, *scene)?;
-                let target = self.envelope_target(*track, *target)?;
-                let before = clip.envelope(target);
-                let before = before.ok_or(EnvelopeError::NoEnvelope { target })?;
-                Ok(vec![Change::Envelope {
-                    clip_id: clip.id,
-                    target,
-                    before: Some(before.clone()),
-                    after: None,
-                }])
-            }
+            } => self.reshape((*track, *scene), *target, |target, before| {
+                before.ok_or(EnvelopeError::NoEnvelope { target })?;
+                Ok(None)
+            }),
             Command::EnvelopeSetPoint {
                 track,
                 scene,
                 target,
                 point,
-            } => self.reshape((*track, *scene), *target, |before| {
-                Ok(with_point(before.unwrap_or_default(), *point))
+            } => self.reshape((*track, *scene), *target, |_, before| {
+                Ok(Some(with_point(before.unwrap_or_default(), *point)))
             }),
             Command::EnvelopeMovePoint {
                 track,
@@ -2595,37 +2620,31 @@ impl Project {
                 point,
                 beat,
                 value,
-            } => {
-                let named = self.envelope_target(*track, *target)?;
-                self.reshape((*track, *scene), *target, |before| {
-                    let (rest, own) = without_point(named, before, *point)?;
-                    if let Some(taken) = rest.iter().find(|own| own.beat == *beat) {
-                        let found = taken.beat;
-                        return Err(EnvelopeError::OutOfOrder {
-                            found,
-                            after: found,
-                        }
-                        .into());
+            } => self.reshape((*track, *scene), *target, |named, before| {
+                let (rest, own) = without_point(named, before, *point)?;
+                if let Some(taken) = rest.iter().find(|own| own.beat == *beat) {
+                    let found = taken.beat;
+                    return Err(EnvelopeError::OutOfOrder {
+                        found,
+                        after: found,
                     }
-                    let moved = EnvelopePoint {
-                        beat: *beat,
-                        value: *value,
-                        ..own
-                    };
-                    Ok(with_point(&rest, moved))
-                })
-            }
+                    .into());
+                }
+                let moved = EnvelopePoint {
+                    beat: *beat,
+                    value: *value,
+                    ..own
+                };
+                Ok(Some(with_point(&rest, moved)))
+            }),
             Command::EnvelopeRemovePoint {
                 track,
                 scene,
                 target,
                 point,
-            } => {
-                let named = self.envelope_target(*track, *target)?;
-                self.reshape((*track, *scene), *target, |before| {
-                    Ok(without_point(named, before, *point)?.0)
-                })
-            }
+            } => self.reshape((*track, *scene), *target, |named, before| {
+                Ok(Some(without_point(named, before, *point)?.0))
+            }),
             Command::TempoSet { bpm } => {
                 check_tempo(*bpm)?;
                 Ok(vec![Change::Tempo {
@@ -3251,7 +3270,7 @@ fn validate_clip(track: usize, spot: Spot, clip: &Clip) -> Result<(), InvalidPro
         located(here, &n.start, check_start(n.start, clip.length_beats))?;
         located(here, &n.length, check_length(n.length))?;
     }
-    check_envelopes(clip).map_err(|error| InvalidProject {
+    check_envelopes(LineHome::Clip(()), &clip.envelopes).map_err(|error| InvalidProject {
         location: here,
         problem: error.to_string(),
     })
@@ -3492,7 +3511,7 @@ fn beats_in_the_song(beats: f64) -> Result<Beats, CommandError> {
 /// クリップ 1 つ (長さ、ノートの数、ノートの値、音の区間と値) が、コマンドの範囲に収まっているか。
 pub(crate) fn check_clip(clip: &Clip) -> Result<(), CommandError> {
     check_clip_length(clip.length_beats)?;
-    check_envelopes(clip)?;
+    check_envelopes(LineHome::Clip(()), &clip.envelopes)?;
     match &clip.content {
         ClipContent::Notes(notes) => {
             check_note_count(notes.len())?;

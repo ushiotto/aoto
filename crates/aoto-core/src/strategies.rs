@@ -12,12 +12,13 @@ use crate::{
     AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ChainPlace, ClipId, ClipParam,
     ClipRef, Command, CommandError, Device, DeviceId, DeviceKind, DeviceRef, EmptySlots,
     EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef,
-    Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroId,
-    MacroRef, MacroTarget, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef,
-    MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef, ParamId, ParamValue, PlacementRef,
-    PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId,
-    RackRef, Range, Ref, ResumeScope, SceneId, SceneRef, Session, SongPosition, TrackId, TrackRef,
-    WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, LineHome,
+    LineHomeRef, Macro, MacroId, MacroRef, MacroTarget, MapControl, MapSource, MapTarget,
+    MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
+    ParamId, ParamValue, PlacementRef, PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain,
+    RackChainId, RackChainRef, RackId, RackRef, Range, Ref, ResumeScope, SceneId, SceneRef,
+    Session, SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK,
+    MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -521,17 +522,29 @@ fn envelope_point(value: BoxedStrategy<ParamValue>) -> impl Strategy<Value = Env
     let beat = prop_oneof![
         8 => (0u8..24).prop_map(|step| f64::from(step) / 4.0),
         4 => 0.0f64..5.0,
-        1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5]),
+        1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5, 1_000_001.0]),
     ];
     let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::Linear)];
     (beat, value, shape).prop_map(|(beat, value, shape)| EnvelopePoint { beat, value, shape })
 }
 
-/// クリップのエンベロープを置く・消す・点を変える編集。
+/// クリップと曲の時間のエンベロープを置く・消す・点を変える編集。
 pub fn envelopes() -> impl Strategy<Value = Command> {
-    let on = || prop_oneof![6 => (1usize..5).prop_map(Ref::Position), 1 => track()];
-    let row = || (1usize..4).prop_map(|scene| ClipRef::Scene(Ref::Position(scene)));
-    let at = move || prop_oneof![6 => row(), 1 => clip()];
+    let on = || {
+        prop_oneof![
+            12 => (1usize..5).prop_map(HostRef::from),
+            2 => track().prop_map(Host::Track),
+            1 => Just(Host::Master),
+        ]
+    };
+    let row = || (1usize..4).prop_map(LineHomeRef::from);
+    let at = move || {
+        prop_oneof![
+            6 => row(),
+            1 => clip().prop_map(LineHome::Clip),
+            4 => Just(LineHome::Song),
+        ]
+    };
     let set = envelope_target().prop_flat_map(move |(target, value)| {
         // 値の取り合わせが、線の引けない先でも通るように、半分は、すべての点を hold にして順に並べる。
         let points = prop::collection::vec(envelope_point(value), 0..6);

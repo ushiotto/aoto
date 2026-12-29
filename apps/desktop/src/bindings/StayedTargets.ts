@@ -13,7 +13,7 @@ export type StayedTargets = { track: Host<TrackId>, rack: RackId,
  */
 chain: RackChainId, 
 /**
- * クリップのエンベロープ (1 つのクリップの、1 つのパラメータで 1)。
+ * エンベロープ (クリップのものと、曲に沿うもの)。1 つのクリップか曲の、1 つのパラメータで 1。
  */
 envelopes: number, 
 /**

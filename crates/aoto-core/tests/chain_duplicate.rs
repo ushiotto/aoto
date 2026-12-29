@@ -88,7 +88,7 @@ fn start() -> impl Strategy<Value = Start> {
         prop::collection::vec(chain, 1..=4),
         prop::collection::vec(0_usize..=8, 0..4),
         prop_oneof![4 => Just(0_usize), 1 => Just(1)],
-        prop::collection::vec((0_u8..3, 2_usize..17), 0..8),
+        prop::collection::vec((0_u8..4, 2_usize..17), 0..8),
     )
         .prop_map(|(effects, first, chains, macros, host, driven)| Start {
             effects,
@@ -136,9 +136,12 @@ impl Start {
             let (device, param) = ((*device).into(), ParamId::GainDb);
             let target = EnvelopeTarget::DeviceParam { device, param };
             let command = match how {
-                0 => Command::EnvelopeSet {
-                    track,
-                    scene: 1.into(),
+                // クリップのものと、曲に沿うもの。
+                0 | 3 => Command::EnvelopeSet {
+                    track: Host::Track(track),
+                    scene: if *how == 0 { "1" } else { "song" }
+                        .parse()
+                        .expect("a home"),
                     target,
                     points: vec![EnvelopePoint {
                         beat: 0.0,
@@ -196,7 +199,8 @@ fn within(chain: &RackChain, target: Automated) -> bool {
 /// 手で数えた、もとのチェーンに残るもの。
 fn staying(project: &Project, chain: &RackChain) -> [usize; 3] {
     let clips = project.tracks.iter().flat_map(|own| own.every_clip());
-    let envelopes = clips.flat_map(|clip| clip.envelopes.iter());
+    let song = project.tracks.iter().flat_map(|own| own.lines.iter());
+    let envelopes = clips.flat_map(|clip| clip.envelopes.iter()).chain(song);
     let lfos = project.tracks.iter().flat_map(|own| own.lfos.iter());
     let targets = lfos.flat_map(|lfo| lfo.targets.iter());
     let mapped = project.mappings.iter().filter(

@@ -74,6 +74,7 @@
 //! ([`Change::Racks`]) があれば、値も位置も、そこまで: 表は、そのときの位置ごと覚えているので、位置だけを越えさせると、Undo が古い位置を戻す。
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -81,14 +82,17 @@ use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSou
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
-use crate::envelope::{check_envelopes, check_targets, Automated, Envelope, EnvelopeError};
-use crate::ids::{AssetId, ClipId, DeviceId, Host, MacroId, Raw, TrackId, MAX_COUNTER};
+use crate::envelope::{
+    check_envelopes, check_song_lines, check_targets, put_line, Automated, Envelope, EnvelopeError,
+};
+use crate::ids::{AssetId, ClipId, DeviceId, Host, LineHome, MacroId, Raw, TrackId, MAX_COUNTER};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
 use crate::macros::{Macro, MacroTarget};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Monitor, Switch};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::points::PointsEdit;
 use crate::project::{
     check_clip, check_clip_length, check_devices, check_follows, check_note, check_note_count,
     check_tempo, check_track_count, Clip, ClipContent, Note, Project, SameBits, Scene, Track,
@@ -127,7 +131,7 @@ pub(crate) enum Direction {
 
 impl Direction {
     /// (適用する前の値, 適用したあとの値)。
-    fn pick<'a, T: ?Sized>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
+    pub(crate) fn pick<'a, T: ?Sized>(self, before: &'a T, after: &'a T) -> (&'a T, &'a T) {
         match self {
             Self::Forward => (before, after),
             Self::Back => (after, before),
@@ -334,6 +338,12 @@ pub(crate) enum Change {
         before: Option<Envelope>,
         after: Option<Envelope>,
     },
+    /// 曲の時間の線 ([`Track::lines`]) 1 つの書き換え。長くなるので、違う点だけを持つ。線を作る・消すのも、これ。
+    SongLine {
+        track_id: TrackId,
+        target: Automated,
+        edit: PointsEdit,
+    },
     NoteAdded {
         track: usize,
         #[serde(flatten)]
@@ -519,7 +529,55 @@ fn check_asset_exists(project: &Project, asset: AssetId) -> Result<(), CommandEr
 /// 変更を当てたあとの (か、これから入れる) `track` のエンベロープと LFO の先が、どれもそのトラックにあるか。
 fn check_track_targets(track: &Track) -> Result<(), CommandError> {
     check_targets(track).map_err(|(spot, problem)| broken(format!("{spot}: {problem}")))?;
+    check_song_lines(track).map_err(|problem| broken(format!("along the song: {problem}")))?;
     check_lfos(track).map_err(|(lfo, problem)| broken(format!("LFO {lfo}: {problem}")))
+}
+
+/// トラック `track_id` の、`target` を動かす曲の線を `before` から `after` にする変更。
+pub(crate) fn line_change(
+    track_id: TrackId,
+    target: Automated,
+    before: Option<&Envelope>,
+    after: Option<&Envelope>,
+) -> Change {
+    let before = before.map_or(&[][..], |own| own.points.as_slice());
+    let after = after.map_or(&[][..], |own| own.points.as_slice());
+    Change::SongLine {
+        track_id,
+        target,
+        edit: PointsEdit::new(before, after),
+    }
+}
+
+/// トラック `track_id` の、`target` を動かす曲の線に、`edit` を当てる。
+fn put_song_line(
+    project: &mut Project,
+    (track_id, target): (TrackId, Automated),
+    edit: &PointsEdit,
+    direction: Direction,
+) -> Result<(), CommandError> {
+    let track = track_by_id(project, track_id)?;
+    if track.stored(target).is_none() {
+        return Err(broken(EnvelopeError::NoSuchTarget { target }.to_string()));
+    }
+    let before = track.line(target).map(|own| Arc::clone(&own.points));
+    let before = before.unwrap_or_default();
+    let after = edit.applied(&before, direction).ok_or_else(|| {
+        broken(format!(
+            "the envelope of track {track_id} for {target} along the song is not the one that was recorded"
+        ))
+    })?;
+    let line = (!after.is_empty()).then(|| Envelope {
+        target,
+        points: Arc::new(after),
+    });
+    let own = track.lines.clone();
+    put_line(&mut track.lines, target, line);
+    let checked = check_envelopes(LineHome::Song, &track.lines);
+    if checked.is_err() {
+        track.lines = own;
+    }
+    checked
 }
 
 /// トラック `track_id` の `lfo` 番め (1 始まり) の LFO を `from` から `to` にする (`None` なら、ない)。
@@ -629,7 +687,7 @@ fn put_envelope(
     }
     let before = clip.envelopes.clone();
     clip.put_envelope(target, to.cloned());
-    let checked = check_envelopes(clip);
+    let checked = check_envelopes(LineHome::Clip(()), &clip.envelopes);
     if checked.is_err() {
         clip.envelopes = before;
     }
@@ -1017,6 +1075,7 @@ impl Change {
             | Self::ClipAudio { .. }
             | Self::ClipLaunch { .. }
             | Self::Envelope { .. }
+            | Self::SongLine { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
@@ -1598,6 +1657,14 @@ impl Change {
                 put_envelope(project, places, own, from.as_ref(), to.as_ref())
             }
             (
+                Self::SongLine {
+                    track_id,
+                    target,
+                    edit,
+                },
+                _,
+            ) => put_song_line(project, (*track_id, *target), edit, direction),
+            (
                 Self::Lfo {
                     track_id,
                     lfo,
@@ -1714,6 +1781,7 @@ impl Change {
             Self::ClipAudio { before, after, .. } => before == after,
             Self::ClipLaunch { before, after, .. } => before == after,
             Self::Envelope { before, after, .. } => before == after,
+            Self::SongLine { edit, .. } => edit.changes_nothing(),
             Self::Note { before, after, .. } => before == after,
             Self::AssetReplaced { before, after, .. } => before == after,
             Self::Lfo { before, after, .. } => before == after,
@@ -1778,6 +1846,9 @@ impl Change {
                 let (before, after) = (before.as_ref()?, after.as_ref()?);
                 Some(bit(before != after, 0))
             }
+            Self::SongLine { edit, .. } => edit
+                .keeps_the_line()
+                .then(|| bit(!edit.changes_nothing(), 0)),
             // 足す・消すのと、動かす先が増える・減るのは、値の書き換えではない。
             Self::Lfo { before, after, .. } => before.as_ref()?.differing(after.as_ref()?),
             Self::Note { before, after, .. } => {
@@ -2092,6 +2163,23 @@ impl Change {
                     after: newer.clone(),
                 })
             }
+            // 離れた点の書き換えは、違うノートの書き換えと同じで、別の段になる。
+            (
+                Self::SongLine {
+                    track_id,
+                    target,
+                    edit,
+                },
+                Self::SongLine {
+                    track_id: same_track,
+                    target: same_target,
+                    edit: newer,
+                },
+            ) if (track_id, target) == (same_track, same_target) => Some(Self::SongLine {
+                track_id: *track_id,
+                target: *target,
+                edit: edit.followed_by(newer)?,
+            }),
             (
                 Self::Lfo {
                     track_id,
@@ -2253,6 +2341,7 @@ impl Change {
                 .flatten()
                 .map(Envelope::heap_bytes)
                 .sum(),
+            Self::SongLine { edit, .. } => edit.heap_bytes(),
             Self::Lfo { before, after, .. } => [before, after]
                 .into_iter()
                 .flatten()
@@ -2331,6 +2420,7 @@ impl Change {
             | Self::ClipLaunch { .. }
             | Self::ClipAudio { .. }
             | Self::Envelope { .. }
+            | Self::SongLine { .. }
             | Self::Lfo { .. }
             | Self::NoteAdded { .. }
             | Self::NoteRemoved { .. }
@@ -2380,6 +2470,8 @@ fn track_bytes(track: &Track) -> usize {
         + track.clips.len() * size_of::<Option<Clip>>()
         + clips
         + track.song.iter().map(placement_bytes).sum::<usize>()
+        + size_of_val(track.lines.as_slice())
+        + track.lines.iter().map(Envelope::heap_bytes).sum::<usize>()
 }
 
 /// `changes` (1 つの段) を順に適用する (`Back` なら、逆順に逆向きで)。途中で失敗したら、適用したぶんを戻す。
@@ -2473,7 +2565,10 @@ impl Entry {
     /// つまみの値と、線の書き換えだけか。
     fn is_of_dials(&self) -> bool {
         let mut changes = self.changes.iter();
-        changes.all(|own| matches!(own, Change::Envelope { .. }) || dial_of(own).is_some())
+        changes.all(|own| {
+            matches!(own, Change::Envelope { .. } | Change::SongLine { .. })
+                || dial_of(own).is_some()
+        })
     }
 }
 
@@ -2484,6 +2579,7 @@ pub(crate) enum Dial {
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
+    Line(TrackId, Automated),
     Macro(MacroId),
     Master,
 }
@@ -2530,6 +2626,11 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
                 before: Some(_),
                 after: Some(_),
             } => Dial::Envelope(*clip_id, *target),
+            Change::SongLine {
+                track_id,
+                target,
+                edit,
+            } if edit.keeps_the_line() => Dial::Line(*track_id, *target),
             Change::MacroValue { macro_id, .. } => Dial::Macro(*macro_id),
             Change::MasterVolume { .. } => Dial::Master,
             _ => return None,
@@ -3213,6 +3314,7 @@ impl Ids {
             | Change::ClipLength { .. }
             | Change::ClipAudio { .. }
             | Change::Envelope { .. }
+            | Change::SongLine { .. }
             | Change::Note { .. }
             | Change::MappingChanged { .. }
             | Change::AssetReplaced { .. } => {}

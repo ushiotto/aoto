@@ -128,6 +128,14 @@ pub enum ExportFormat {
     I16,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde の skip_serializing_if は、参照で渡す"
+)]
+const fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 /// 書き出した結果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -144,6 +152,11 @@ pub struct ExportReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cut_off_db: Option<f64>,
+    /// 曲の時間の線 ([`aoto_core::Track::lines`]) のうち、書き出した音に入っていないものの数 (いまのエンジンは、まだどれも鳴らさない)。
+    /// なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<usize>", optional))]
+    pub silent_song_lines: usize,
     /// サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]

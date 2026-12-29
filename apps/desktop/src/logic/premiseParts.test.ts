@@ -77,3 +77,12 @@ test("an LFO is found by its ID on its own track", () => {
   expect(holdsLine(add, { seen, now: seen })).toBe(true);
   expect(holdsLine(add, { seen, now: project({ tracks: [] }) })).toBe(false);
 });
+
+test("a line along the song is never taken for the one that was seen: its points do not reach the window", () => {
+  const target = { type: "track_mix", param: "pan" } as const;
+  const lines = [{ target, points: 1 }];
+  const seen = project({ tracks: [{ ...track({ clips: [clip({ id: 51 })] }), id: 90, lines }] });
+  const clear = { type: "envelope_clear", track: { id: 90 }, scene: "song", target } as const;
+  expect(holdsLine(clear, { seen, now: seen })).toBe(false);
+  expect(holdsLine({ ...clear, track: "master", scene: { clip: 51 } }, { seen, now: seen })).toBe(false);
+});

@@ -513,7 +513,9 @@ button[aria-disabled="true"] {
   background: var(--ink);
 }
 
-.device-note {
+.device-note,
+.chain-stayed {
+  display: block;
   margin: 0;
   padding: 3px 8px;
   font-size: 11px;
@@ -813,8 +815,7 @@ button[aria-disabled="true"] {
   border: var(--bw) solid var(--dim);
 }
 
-.macro-loss,
-.chain-stayed {
+.macro-loss {
   display: block;
   padding: 4px 8px;
   font-size: 11px;

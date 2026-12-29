@@ -29,7 +29,7 @@ pub struct StayedTargets {
     pub rack: RackId,
     /// 複製してできたチェーン。
     pub chain: RackChainId,
-    /// クリップのエンベロープ (1 つのクリップの、1 つのパラメータで 1)。
+    /// エンベロープ (クリップのものと、曲に沿うもの)。1 つのクリップか曲の、1 つのパラメータで 1。
     pub envelopes: usize,
     /// LFO の先。
     pub lfo_targets: usize,
@@ -54,7 +54,8 @@ impl Project {
             .iter()
             .find(|track| Host::Track(track.id) == own.id);
         let clips = host.into_iter().flat_map(Track::every_clip);
-        let envelopes = clips.flat_map(|clip| &clip.envelopes);
+        let song = host.into_iter().flat_map(|own| &own.lines);
+        let envelopes = clips.flat_map(|clip| &clip.envelopes).chain(song);
         let lfos = host.into_iter().flat_map(|own| &own.lfos);
         let targets = lfos.flat_map(|lfo| &lfo.targets);
         let mapped = self.mappings.iter().filter(

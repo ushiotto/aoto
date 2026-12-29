@@ -64,7 +64,8 @@ function twinOf(devices: readonly Device[], rack: Rack, at: number): { devices: 
   if (original === undefined) return { devices: [...devices], rack };
   const holds = (id: number) => original.devices.includes(id);
   const last = devices.findLastIndex(({ id }) => holds(id));
-  const copies = devices.filter(({ id }) => holds(id)).map((own) => ({ ...own, id: own.id + COPIED }));
+  const moved = (id: number) => (holds(id) ? id + COPIED : id);
+  const copies = devices.filter(({ id }) => holds(id)).map((own) => Object.assign({}, own, { id: moved(own.id) }));
   const copy: RackChain = {
     ...original,
     id: NEW_CHAIN + rack.chains.length,
@@ -73,7 +74,8 @@ function twinOf(devices: readonly Device[], rack: Rack, at: number): { devices: 
   };
   const macros = rack.macros?.map((own) => {
     const twins = own.targets.filter(({ device }) => holds(device));
-    return { ...own, targets: [...own.targets, ...twins.map((to) => ({ ...to, device: to.device + COPIED }))] };
+    const copied = twins.map((to) => Object.assign({}, to, { device: moved(to.device) }));
+    return { ...own, targets: [...own.targets, ...copied] };
   });
   return {
     devices: devices.toSpliced(last + 1, 0, ...copies),

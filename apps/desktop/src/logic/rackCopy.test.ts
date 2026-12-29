@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { RACK_PLACES } from "../../visual/scripts/rack_places";
 import { RACK_LIMITS } from "../parameters";
-import { gainDevice } from "../test/deviceFixtures";
+import { saturatorDevice } from "../test/deviceFixtures";
 import { track } from "../test/fixtures";
 import { chainOfRack, rackOf } from "../test/rackFixtures";
 import { duplicateRefusal, stayedText } from "./rackEdit";
@@ -19,8 +19,8 @@ test("the button works exactly where the app copies the chain", () => {
   expect(new Set(seen.flat(2))).toEqual(new Set([true, false]));
 });
 
-const devices = (count: number) => Array.from({ length: count }, (_, at) => gainDevice(at + 1));
-const target = (device: number, param: "gain_db" | "pan" = "gain_db") => ({ device, param, from: 0, to: 1 }) as const;
+const devices = (count: number) => Array.from({ length: count }, (_, at) => saturatorDevice({ id: at + 1 }));
+const target = (device: number) => ({ device, param: "sat_drive_db", from: 0, to: 1 }) as const;
 
 test("each reason names its limit, and the macro that has no room", () => {
   const wide = chainOfRack(71, [1, 2, 3, 4, 5, 6, 7, 8]);
