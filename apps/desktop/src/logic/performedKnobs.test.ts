@@ -9,7 +9,12 @@ const SONG = project({ tracks: [track({ id: 10, name: "Bass" }), track({ id: 11,
 const PAN = { type: "track_mix", param: "pan" } as const;
 const CUTOFF = { type: "device_param", device: 12, param: "cutoff_hz" } as const;
 const told = (...left: Omit<KnobLeftOut, "message">[]) =>
-  leftOutNotes(SONG, recorded({ knobs_left_out: left.map((own) => ({ ...own, message: "" })) }));
+  leftOutNotes(
+    SONG,
+    recorded({
+      knobs_left_out: left.map(({ track: at, target, reason }) => ({ track: at, target, reason, message: "" })),
+    }),
+  );
 
 test("values are named by reason, and a clip's own line says how to write into it", () => {
   const notes = told(
