@@ -17,6 +17,14 @@
 //! 「保存したときの位置」と「いまの位置」が同じなら、保存してから何も変わっていない。
 //! revision からは決まらない (revision は Undo / Redo でも増える)。
 //!
+//! # 何も変えない編集
+//!
+//! 段に残すのは、前と後が (小数はビットまで) 違う変更だけ ([`Change::changes_nothing`])。1 つも残らない編集 (いまと同じ値の設定、
+//! 0 拍の移動、行って戻ったバッチ) は、通るが、履歴に触らない: 段も、位置も、Redo も、そのまま。どのコマンドかは見ない。
+//! 違う合言葉か、合言葉のないものなら、続いていたジェスチャーは終わる。
+//!
+//! ジェスチャーでまとめて、はじめの値に戻った段は、残る: 続きが、その段にまとまる。
+//!
 //! # 大きさの上限 ([`HISTORY_BYTE_BUDGET`])
 //!
 //! 編集のたびに、履歴の大きさ ([`History::bytes`]) が上限に収まるまで、いちばん古い変更から捨てる。
@@ -1668,6 +1676,63 @@ impl Change {
         }
     }
 
+    /// ノートの値の書き換えなら、そのノートの番号。
+    const fn note_number(&self) -> Option<usize> {
+        match self {
+            Self::Note { note, .. } => Some(*note),
+            _ => None,
+        }
+    }
+
+    /// 前と後が、保存したバイトまで同じか。当てても当てなくても、同じ状態になる: 段から外してよい。
+    ///
+    /// `==` は、小数をビットまで見る (`SameBits`)。素の小数と [`ParamValue`] だけは、ここで `same_bits` を呼ぶ。
+    fn changes_nothing(&self) -> bool {
+        match self {
+            Self::Tempo { before, after } | Self::ClipLength { before, after, .. } => {
+                before.same_bits(after)
+            }
+            Self::MacroValue { before, after, .. }
+            | Self::StripValue { before, after, .. }
+            | Self::MasterVolume { before, after } => before.same_bits(after),
+            Self::Param { before, after, .. } => before.same_bits(after),
+            Self::Transport { before, after } => before == after,
+            Self::Launch { before, after } => before == after,
+            Self::TrackName { before, after, .. } => before == after,
+            Self::DeviceMoved { from, to, .. } => from == to,
+            Self::DeviceBypass { before, after, .. } | Self::StripSwitch { before, after, .. } => {
+                before == after
+            }
+            Self::Sample { before, after, .. } => before == after,
+            Self::Key { before, after, .. } | Self::Output { before, after, .. } => before == after,
+            Self::Racks { before, after, .. } => before == after,
+            Self::Send { before, after, .. } => before == after,
+            Self::StripMonitor { before, after, .. } => before == after,
+            Self::Slot { before, after, .. } => before == after,
+            Self::Song { removed, added, .. } => removed == added,
+            Self::SongMoved { moved } => moved.iter().all(|own| own.before == own.after),
+            Self::ClipAudio { before, after, .. } => before == after,
+            Self::ClipLaunch { before, after, .. } => before == after,
+            Self::Envelope { before, after, .. } => before == after,
+            Self::Note { before, after, .. } => before == after,
+            Self::AssetReplaced { before, after, .. } => before == after,
+            Self::Lfo { before, after, .. } => before == after,
+            Self::MappingChanged { before, after, .. } => before == after,
+            Self::TrackAdded { .. }
+            | Self::TrackRemoved { .. }
+            | Self::DeviceAdded { .. }
+            | Self::DeviceRemoved { .. }
+            | Self::SceneAdded { .. }
+            | Self::SceneRemoved { .. }
+            | Self::NoteAdded { .. }
+            | Self::NoteRemoved { .. }
+            | Self::AssetAdded { .. }
+            | Self::AssetRemoved { .. }
+            | Self::MappingAdded { .. }
+            | Self::MappingRemoved { .. } => false,
+        }
+    }
+
     /// 値の書き換えなら、書き換えたパラメータの集まり (1 ビットが 1 つのパラメータ)。値が変わっていなければ 0。
     /// 足す・消す・入れ替える変更は `None`。
     ///
@@ -2375,23 +2440,30 @@ impl Entry {
     /// - どちらも、互いに違うつまみ ([`Dial`]) の書き換えだけの並びで、この段のつまみが `changes` にすべて入っていて、
     ///   つまみごとに 1 つにできる。`changes` にだけあるつまみは、そのまま足す。
     /// - どちらも、同じノートの書き換えが、同じ並び (クリップの並びの順) で続き、1 つずつ 1 つにできる (選んだノートを矢印で動かす)。
+    ///
+    /// `changes` にだけある、何も変えない変更は、数えない: この段に残さなかったものかもしれない。
     fn followed_by(&self, changes: &[Change]) -> Option<Vec<Change>> {
         if let ([mine], [next]) = (self.changes.as_slice(), changes) {
             return Some(vec![mine.followed_by(next)?]);
         }
-        if in_note_order(&self.changes)
-            && in_note_order(changes)
-            && self.changes.len() == changes.len()
-        {
-            let pairs = self.changes.iter().zip(changes);
-            return pairs.map(|(mine, next)| mine.followed_by(next)).collect();
+        if in_note_order(&self.changes) && in_note_order(changes) {
+            let mut mine = self.changes.iter().peekable();
+            let mut merged = Vec::with_capacity(changes.len());
+            for next in changes {
+                match mine.next_if(|own| own.note_number() == next.note_number()) {
+                    Some(own) => merged.push(own.followed_by(next)?),
+                    None if next.changes_nothing() => {}
+                    None => return None,
+                }
+            }
+            return mine.next().is_none().then_some(merged);
         }
         let mut mine = dials(&self.changes)?;
-        let merged = dials(changes)?.into_iter().map(|(dial, next)| {
+        let merged = dials(changes)?.into_iter().filter_map(|(dial, next)| {
             let before = mine.iter().position(|(own, _)| *own == dial);
             match before.map(|index| mine.swap_remove(index)) {
-                Some((_, before)) => before.followed_by(next),
-                None => Some(next.clone()),
+                Some((_, before)) => Some(before.followed_by(next)),
+                None => (!next.changes_nothing()).then(|| Some(next.clone())),
             }
         });
         let merged: Option<Vec<Change>> = merged.collect();
@@ -2473,12 +2545,8 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
 /// `changes` が、ノートの書き換えだけで、番号が増えていくか (だから、どれも違うノート)。いくつものノートをまとめて直すコマンドは、
 /// 名指しの順によらず、この順に並べる ([`crate::NotesRef`])。違う順のもの (`batch`) は、まとめない。
 fn in_note_order(changes: &[Change]) -> bool {
-    let number = |change: &Change| match change {
-        Change::Note { note, .. } => Some(*note),
-        _ => None,
-    };
-    changes.iter().all(|own| number(own).is_some())
-        && changes.is_sorted_by(|a, b| number(a) < number(b))
+    changes.iter().all(|own| own.note_number().is_some())
+        && changes.is_sorted_by(|a, b| a.note_number() < b.note_number())
 }
 
 /// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。
@@ -2495,6 +2563,11 @@ fn condensed(changes: impl IntoIterator<Item = Change>) -> Vec<Change> {
         }
     }
     kept
+}
+
+/// つまみ `turned` のうち、いちばん早く触り始めた位置。
+fn earliest(turned: &[(Dial, Position)]) -> Option<u64> {
+    turned.iter().map(|own| own.1 .0).min()
 }
 
 /// 新しい編集を、前の段にまとめる決まり。
@@ -2639,7 +2712,8 @@ impl History {
 
     /// 適用し終えた編集を、履歴に 1 段として残す。Redo は消える。`position` は [`History::fresh_position`] で取ったもの。
     ///
-    /// 前の段にまとめられるなら ([`Grouping`])、新しい段を作らずにまとめる。できなければ、新しい段にする。
+    /// 前の段にまとめられるなら ([`Grouping`])、新しい段を作らずにまとめる。できなければ、何かを変える変更だけで、新しい段にする。
+    /// 何も変えない編集なら、Redo も段も、そのまま (モジュールの説明の「何も変えない編集」)。
     /// そのあと、大きさが `budget` に収まるまで古い段を捨てる (いま残した段は捨てない)。
     pub(crate) fn record(
         &mut self,
@@ -2648,22 +2722,25 @@ impl History {
         grouping: Grouping<'_>,
         budget: usize,
     ) {
+        let (gesture, since, gathered) = match grouping {
+            Grouping::Gesture(gesture) => (gesture, None, Vec::new()),
+            Grouping::Since(turned) => (None, earliest(turned), self.gathered(turned)),
+        };
+        let continues = gesture.is_some() && self.gesture.as_deref() == gesture;
+        if gathered.is_empty() && changes.iter().all(Change::changes_nothing) {
+            // 違う合言葉を、続いていることにはしない: 直前の段は、その合言葉で作られていない。
+            self.gesture = self.gesture.take().filter(|_| continues);
+            return;
+        }
         self.next_position = position.0 + 1;
         self.bytes -= self
             .redo
             .drain(..)
             .map(|entry| entry.bytes())
             .sum::<usize>();
-        let gesture = match grouping {
-            Grouping::Gesture(gesture) => gesture,
-            Grouping::Since(turned) => {
-                let mut own = self.gathered(turned);
-                own.append(&mut changes);
-                changes = own;
-                None
-            }
-        };
-        let continues = gesture.is_some() && self.gesture.as_deref() == gesture;
+        if !gathered.is_empty() {
+            changes.splice(0..0, gathered);
+        }
         self.gesture = gesture.map(str::to_owned);
         let merged = self.undo.back_mut().filter(|_| continues);
         let merged = merged.and_then(|last| Some((last.followed_by(&changes)?, last)));
@@ -2675,9 +2752,19 @@ impl History {
             let after = last.bytes();
             self.bytes = self.bytes - before + after;
         } else {
+            changes.retain(|own| !own.changes_nothing());
             let entry = Entry { position, changes };
-            self.bytes += entry.bytes();
-            self.undo.push_back(entry);
+            if !entry.changes.is_empty() {
+                self.bytes += entry.bytes();
+                self.undo.push_back(entry);
+            } else if let Some(last) = self
+                .undo
+                .back_mut()
+                .filter(|own| Some(own.position.0) > since)
+            {
+                // 集めたつまみが、触る前の値に戻っていた。あいだの段は、集めたぶんを抜いた状態になったので、番号も新しくする。
+                last.position = position;
+            }
         }
         while self.bytes > budget && self.undo.len() > 1 {
             if let Some(oldest) = self.undo.pop_front() {
@@ -2690,8 +2777,7 @@ impl History {
     /// つまみ `turned` の、それぞれの位置よりあとの書き換えだけを、段から取り出して、まとめたもの。ほかの書き換えは、その段に残る。
     /// つまみと線の書き換えではない段があれば、そこまで: その前のものは、順を替えられない。
     fn gathered(&mut self, turned: &[(Dial, Position)]) -> Vec<Change> {
-        let since = turned.iter().map(|own| own.1 .0).min();
-        let since = since.unwrap_or(u64::MAX);
+        let since = earliest(turned).unwrap_or(u64::MAX);
         let own = self.undo.iter().rev();
         let own = own.take_while(|own| own.position.0 > since && own.is_of_dials());
         let from = self.undo.len() - own.count();
@@ -3287,7 +3373,7 @@ mod tests {
             let position = history.fresh_position().expect("position");
             history.record(
                 position,
-                tempo(1.0, f64::from(step)),
+                tempo(1.0, f64::from(step) + 2.0),
                 Grouping::Gesture(None),
                 1,
             );
@@ -3372,7 +3458,8 @@ mod tests {
                 }
             };
             for command in &commands {
-                if session.dispatch(command).is_err() {
+                let position = session.position();
+                if session.dispatch(command).is_err() || session.position() == position {
                     continue;
                 }
                 let step = &session.history.undo.back().expect("a step").changes;

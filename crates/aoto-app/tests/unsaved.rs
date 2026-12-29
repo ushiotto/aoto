@@ -321,6 +321,28 @@ fn work_then_crash(workspace: &Workspace, song: &Path) -> Session {
     app.document().session().clone()
 }
 
+/// 何も変えない編集は、保存したままの文書を「変更あり」にせず、記録も始めない。始まっている記録には書く: 当て直せば、revision まで同じ。
+#[test]
+fn an_edit_that_changes_nothing_leaves_a_saved_document_saved_and_an_unsaved_one_unsaved() {
+    let workspace = Workspace::new("same");
+    let song = workspace.song();
+    let mut app = workspace.app();
+    run(&mut app, &save(Some(&song), None));
+    let now = app.document().session().project().tempo;
+    let view = run(&mut app, &tempo(now));
+    assert!(!view.dirty);
+    assert_eq!(workspace.journals(), Vec::<String>::new());
+    assert!(run(&mut app, &tempo(now + 1.0)).dirty);
+    assert_eq!(workspace.journals().len(), 1);
+    assert!(run(&mut app, &tempo(now + 1.0)).dirty);
+    let lost = app.document().session().clone();
+    drop(app);
+    let mut app = workspace.app();
+    let view = run(&mut app, &Request::Show);
+    run(&mut app, &recover(&view.recovery[0], false));
+    assert_eq!(saved_form(app.document().session()), saved_form(&lost));
+}
+
 #[test]
 fn after_a_crash_the_next_run_reports_the_unsaved_work_and_recovers_exactly_the_last_edit() {
     let workspace = Workspace::new("recover");
@@ -495,8 +517,9 @@ fn saving_opening_and_starting_anew_drop_the_journal_of_the_work_they_end() {
         expected: Expected::NOTHING,
     };
     let other = workspace.file("other.aoto");
-    for end in [save(Some(&other), None), open(&song), new] {
-        run(&mut app, &tempo(123.0));
+    let ends = [save(Some(&other), None), open(&song), new];
+    for (end, bpm) in ends.into_iter().zip([123.0, 124.0, 125.0]) {
+        run(&mut app, &tempo(bpm));
         assert_eq!(workspace.journals().len(), 1, "{end:?}");
         // 通らなかった依頼は、記録を消さない。
         assert!(app.execute(&open(&workspace.file("missing.aoto"))).is_err());

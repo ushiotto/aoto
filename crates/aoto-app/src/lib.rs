@@ -2245,6 +2245,10 @@ impl App {
     fn journal(&mut self, entries: &[Entry]) {
         if let Some(recovery) = self.recovery.as_mut().ok().filter(|_| !entries.is_empty()) {
             let document = &self.document;
+            // 保存したままの文書に、何も変えない編集が通った。取り戻すものがないので、記録を始めない。
+            if recovery.is_idle() && !document.dirty() {
+                return;
+            }
             recovery.note(
                 document.id(),
                 &document.origin(),

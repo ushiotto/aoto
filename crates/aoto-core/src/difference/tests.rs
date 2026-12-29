@@ -359,9 +359,12 @@ fn compare(start: &Session, commands: Vec<Command>) -> Result<Vec<Value>, TestCa
     let mut raw: Vec<Change> = Vec::new();
     let mut passed = Vec::new();
     for command in commands {
+        let depth = one_by_one.undo_depth();
         if one_by_one.dispatch(&command).is_ok() {
-            let changes = last_step(&one_by_one).into_iter();
-            raw.extend(changes.map(|own| from_value(own).expect("a change")));
+            if one_by_one.undo_depth() > depth {
+                let changes = last_step(&one_by_one).into_iter();
+                raw.extend(changes.map(|own| from_value(own).expect("a change")));
+            }
             passed.push(command);
         }
     }
@@ -379,6 +382,11 @@ fn compare(start: &Session, commands: Vec<Command>) -> Result<Vec<Value>, TestCa
         &json_of(&session)["next_id"],
         &json_of(&one_by_one)["next_id"]
     );
+    if session.project() == start.project() {
+        prop_assert_eq!(session.position(), start.position());
+        prop_assert_eq!(session.history_bytes(), start.history_bytes());
+        return Ok(Vec::new());
+    }
     prop_assert_eq!(session.undo_depth(), start.undo_depth() + 1);
     let step = session.history_bytes() - start.history_bytes();
     let most = bound(start.project(), session.project());
@@ -662,9 +670,9 @@ fn a_step_that_cannot_be_joined_is_kept_and_counted() {
     assert_eq!(pending.close(session.project(), true), (wrong, 1));
 }
 
-/// 2 度触らない段は、何も作り直さない: 値の変わらない書き換えも、そのまま残る (次の段とまとめるのに使う)。
+/// 段に残るのは、何かを変える変更だけ。1 つも残らなければ、段にならない。
 #[test]
-fn a_step_that_touches_nothing_twice_is_kept_as_it_is() {
+fn a_step_keeps_only_what_changes_something() {
     let mut session = stage();
     let rename = |track: usize| Command::TrackRename {
         track: track.into(),
@@ -674,11 +682,14 @@ fn a_step_that_touches_nothing_twice_is_kept_as_it_is() {
     session
         .transact(&[rename(1), rename(2)], None, None)
         .expect("batch");
-    assert_eq!(last_step(&session).len(), 2);
+    let step = last_step(&session);
+    assert_eq!(step.len(), 1);
+    assert_eq!(step[0]["track"], 2);
+    let depth = session.undo_depth();
     session
         .transact(&[rename(1), rename(1)], None, None)
         .expect("batch");
-    assert_eq!(last_step(&session).len(), 0);
+    assert_eq!(session.undo_depth(), depth);
 }
 
 /// 乱数がめったに作らない順番。どれも、逆の順に当てると、途中の状態が断られる。

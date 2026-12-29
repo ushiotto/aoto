@@ -34,7 +34,7 @@ export const steppedPercent = (now: Quantizing, direction: Direction): Quantizin
 const isOn = (beat: number, step: number): boolean => Math.abs(beat / step - Math.round(beat / step)) < 1e-9;
 
 /**
- * `notes` を格子に寄せる。どれも動かないなら null: 何も変えない依頼も、アプリは Undo の 1 段に数えるので、送らない。
+ * `notes` を格子に寄せる。どれも動かないなら null: 何も変えない依頼は、続いているジェスチャーを切るだけなので、送らない。
  */
 export function quantizeCommand(
   target: ClipTarget,
