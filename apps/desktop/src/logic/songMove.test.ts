@@ -8,6 +8,7 @@ import {
   landingOf,
   landingWords,
   livePlace,
+  losesNothing,
   movePlacement,
   pullPlace,
   rowFrom,
@@ -39,6 +40,10 @@ const at = (to: Partial<Pointed>) => landing(pull(grip(10), to));
 const sentBy = (hold: PlaceHold) => {
   const to = landing(hold);
   return to && movePlacement(hold, to);
+};
+const harmless = (hold: PlaceHold, song: Project) => {
+  const to = landing(hold, song);
+  return to && losesNothing(song, hold, to);
 };
 const words = (hold: PlaceHold, song: Project = SONG) => {
   const to = landing(hold, song);
@@ -91,7 +96,7 @@ test("the words say what is lost, and nothing when nothing is", () => {
 
 test("on another track the lines without a knob there are counted, once the content is there", () => {
   const hold = pull(grip(10), { y: 40, track: 11 });
-  expect(words(hold)).toBe("→ T2・1 つを切る・先に無いつまみの線は消える");
+  expect(words(hold)).toBe("→ T2・1 つを切る・線があれば、先に無いつまみの分は消える");
   const points = [{ beat: 0, value: 0, shape: "linear" as const }];
   const known: Line = { target: { type: "track_mix", param: "volume_db" }, points };
   const lost: Line = { target: { type: "device_param", device: 9999, param: "gain_db" }, points };
@@ -128,4 +133,15 @@ test("two landings are the same only on the same track at the same start", () =>
   expect(sameLanding(at({ x: 210 }), at({ x: 310 }))).toBe(false);
   expect(sameLanding(at({ x: 210 }), at({ x: 210, track: 11 }))).toBe(false);
   expect([sameLanding(null, null), sameLanding(null, at({ x: 210 }))]).toEqual([true, false]);
+});
+
+test("a move loses nothing only when it cuts nothing, is not refused and is known to keep every line", () => {
+  const free = songProject(ONE, []);
+  const across = pull(grip(10, free), { y: 40, track: 11 });
+  expect(harmless(pull(grip(310), { x: 420 }), SONG)).toBe(true);
+  expect(harmless(pull(grip(310), { x: 10 }), SONG)).toBe(false);
+  expect(harmless(pull(grip(10), { y: 70, track: 99 }), SONG)).toBe(false);
+  // 中身が届いていなければ、線があるかもしれない。
+  expect(harmless(across, free)).toBe(false);
+  expect(harmless(across, { ...free, open: clip({ id: 1 }) })).toBe(true);
 });

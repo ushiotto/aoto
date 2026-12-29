@@ -5,6 +5,7 @@ import {
   landingOf,
   landingWords,
   livePlace,
+  losesNothing,
   movePlacement,
   pullPlace,
   rowFrom,
@@ -60,8 +61,9 @@ export function useSongMove(
         return null;
       }
       const landing = landingOf(last, tracks, scale);
-      // 見せていないところへは、置かない: 何が切られるかを、見ていない。
-      if (landing?.refusal !== null || !sameLanding(landing, shown)) return null;
+      if (landing?.refusal !== null) return null;
+      // すばやく離すと、まだ描いていないところへ置く。何かを失うなら、見せていないので、置かない。
+      if (!sameLanding(landing, shown) && !losesNothing(project, last, landing)) return null;
       const { track, start } = landing;
       return { to: { track: track.id, clip: clip.id, start }, action: { alone: movePlacement(last, landing) } };
     },

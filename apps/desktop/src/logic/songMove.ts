@@ -114,10 +114,14 @@ export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>
 function linesLost(project: Project, { own, home }: PlaceHold, { track }: Landing): string | null {
   if (track.id === home) return null;
   const clip = contentOf(project, own.clip.id);
-  if (clip === null) return "先に無いつまみの線は消える";
+  if (clip === null) return "線があれば、先に無いつまみの分は消える";
   const lost = (clip.envelopes ?? []).filter(({ target }) => storedIn(track, target) === undefined).length;
   return lost === 0 ? null : `線 ${lost} 本が消える`;
 }
+
+/** 置いても、何も失わない。線が消えるかどうか分からなければ、失うかもしれないので false。 */
+export const losesNothing = (project: Project, hold: PlaceHold, landing: Landing): boolean =>
+  landing.refusal === null && landing.cuts.length === 0 && linesLost(project, hold, landing) === null;
 
 /** 行き先に出す言葉。失うものも、置けない理由も、トラックが変わることも無ければ null。 */
 export function landingWords(project: Project, hold: PlaceHold, landing: Landing): string | null {

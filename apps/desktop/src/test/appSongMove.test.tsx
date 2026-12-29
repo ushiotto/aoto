@@ -149,7 +149,15 @@ test("a press without a move opens it, and a move does not", async () => {
   expect(sent()).toEqual([]);
 });
 
-test("let go at another place than the one shown, nothing is sent", async () => {
+test("a quick flick goes where it was let go when nothing is lost there", async () => {
+  await openSong();
+  down(lane(), 610, inRow(1));
+  up(lane(), 410, inRow(1));
+  await settled();
+  expect(sent()).toEqual([{ ...SENT, start: 16 }]);
+});
+
+test("let go at another place than the one shown, nothing unseen is cut", async () => {
   await openSong();
   down(lane(), 610, inRow(1));
   move(lane(), 410, inRow(1));
