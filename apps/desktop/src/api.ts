@@ -10,6 +10,7 @@ import type {
   JobEnd,
   Meters,
   MidiStatus,
+  PerformanceChange,
   PlayheadChange,
   ProtectionChange,
   ReadAnswer,
@@ -79,6 +80,18 @@ export const onRecordingChanged = (handler: (change: RecordingChange) => void): 
   listen<RecordingChange>("recording_changed", (e) => {
     handler(e.payload);
   });
+
+/**
+ * 録っている演奏の、曲に並ぶことになるものが替わった。鳴り続けているだけなら、届かない。番号が飛んでいたら、{@link wantPerformance}。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onPerformanceChanged = (handler: (change: PerformanceChange) => void): Promise<() => void> =>
+  listen<PerformanceChange>("performance_changed", (e) => {
+    handler(e.payload);
+  });
+
+/** 録っている演奏の全体を頼む。答えは、次の {@link onPerformanceChanged} (録っていなければ、来ない)。 */
+export const wantPerformance = (): Promise<void> => emit("performance_wanted");
 
 /**
  * 画面が始めた仕事が終わった (結果つき)。CLI が始めたものは、{@link onExternalChange} で届く。
@@ -169,6 +182,9 @@ export const pickAudioFile = () =>
 /** フォルダ (ライブラリの置き場所、音を探すところ) を選んでもらう。やめたら null。 */
 export const pickFolder = () => open({ multiple: false, directory: true });
 
-/** 保存していない変更を捨ててよいか確かめる。 */
-export const confirmDiscard = () =>
-  ask("保存していない変更があります。捨てて続けますか?", { title: "aoto", kind: "warning" });
+/** 保存していない変更を捨ててよいか確かめる。`problem` は、先に言っておくこと (演奏を曲に並べられなかった、など)。 */
+export const confirmDiscard = (problem: string | null) =>
+  ask(`${problem === null ? "" : `${problem}\n\n`}保存していない変更があります。捨てて続けますか?`, {
+    title: "aoto",
+    kind: "warning",
+  });

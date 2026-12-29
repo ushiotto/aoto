@@ -1,7 +1,7 @@
 //! 画面のスクリーンショット (apps/desktop/visual) が使う、文書の台本を、実際の `aoto_app::App` から作る。
 //!
 //! 録音の画面は `gui_dialogs/recording.rs`、プリセットの欄は `gui_dialogs/presets.rs`、音を探す欄は `gui_dialogs/sounds.rs`、
-//! 音の書き出しは `gui_dialogs/exports.rs`、トラックのバウンスは `gui_dialogs/bounces.rs`。
+//! 音の書き出しは `gui_dialogs/exports.rs`、トラックのバウンスは `gui_dialogs/bounces.rs`、演奏を曲に録る画面は `gui_dialogs/performances.rs`。
 //!
 //! 保存の競合と、前の起動が残した作業のダイアログは、ファイルを扱うアプリの答えで決まる。その答え (断りにある版の指紋、
 //! 並ぶ作業) を手で書かず、ここで本物のアプリを一時フォルダで動かして出す。毎回変わるもの (起動の名前、一時フォルダの場所、
@@ -27,6 +27,8 @@ use serde_json::{json, Value};
 mod bounces;
 #[path = "gui_dialogs/exports.rs"]
 mod exports;
+#[path = "gui_dialogs/performances.rs"]
+mod performances;
 #[path = "gui_dialogs/presets.rs"]
 mod presets;
 #[path = "gui_dialogs/recording.rs"]
@@ -827,6 +829,7 @@ fn text() -> String {
         .chain(&sounds::scripts())
         .chain(&exports::scripts())
         .chain(&bounces::scripts())
+        .chain(&performances::scripts())
         .map(|(name, script)| format!("  {name}: {script},\n"))
         .collect();
     format!(

@@ -69,6 +69,7 @@ export async function open(
     documentSteps: scripted?.steps ?? [],
     outlines: scripted?.outlines ?? [],
     ...(scripted?.input && { input: scripted.input }),
+    ...(scripted?.performed && { performed: scripted.performed }),
     lenient,
     received: [],
   };

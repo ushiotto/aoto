@@ -23,7 +23,7 @@ test("a dirty document asks, and sends nothing until the answer", async () => {
   const { closer, sent, last } = scene(DIRTY);
   closer.request();
   await tick();
-  expect(last()).toEqual({ phase: "confirm", path: "/music/song.aoto", error: null });
+  expect(last()).toEqual({ phase: "confirm", path: "/music/song.aoto", dirty: true, error: null });
   expect(sent).toEqual([]);
 });
 
@@ -83,11 +83,11 @@ test("a project without a file asks where to save; giving up the file dialog ret
   saveRequest.mockResolvedValueOnce(null);
   closer.request();
   await tick();
-  expect(last()).toEqual({ phase: "confirm", path: null, error: null });
+  expect(last()).toEqual({ phase: "confirm", path: null, dirty: true, error: null });
   closer.choose("save");
   await tick();
   expect(sent).toEqual([]);
-  expect(last()).toEqual({ phase: "confirm", path: null, error: null });
+  expect(last()).toEqual({ phase: "confirm", path: null, dirty: true, error: null });
 });
 
 test("a discard refused because the document changed since the question asks again, about the new state", async () => {
@@ -103,6 +103,7 @@ test("a discard refused because the document changed since the question asks aga
   expect(last()).toEqual({
     phase: "confirm",
     path: "/music/song.aoto",
+    dirty: true,
     error: "画面の外で変更されていたので、実行せずに読み直しました: revision is 4",
   });
   closer.choose("discard");
@@ -123,6 +124,7 @@ test("a quit refused as unsaved (edited between the read and the quit) asks inst
   expect(last()).toEqual({
     phase: "confirm",
     path: "/music/song.aoto",
+    dirty: true,
     error: "保存していない変更があるので、閉じませんでした: unsaved changes",
   });
   expect(states).not.toContainEqual({ phase: "closed" });

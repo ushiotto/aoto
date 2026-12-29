@@ -12,6 +12,12 @@ const at = (
   dialogs: { script, presses, slot: SLOT, shows: null },
 });
 
+/** 曲の画面で撮る、演奏の台本。 */
+const performed = (script: NonNullable<Shot["dialogs"]>["script"]): Pick<Shot, "script" | "dialogs"> => ({
+  script: "demo",
+  dialogs: { script, presses: ["Song"], shows: null },
+});
+
 export const RECORDING_SHOTS: Shot[] = [
   { name: "record-ready", shows: "録音の対象にしたトラックの空のスロット: 録音を始めるボタン", ...at("record_ready") },
   { name: "record-opening", shows: "入力を開いている。macOS の許可を求めることがあると言う", ...at("record_opening") },
@@ -85,6 +91,26 @@ export const RECORDING_SHOTS: Shot[] = [
       face: "Input",
       acts: [{ select: "入力デバイス", option: "既定 (BUILT-IN MICROPHONE)" }],
     },
+  },
+  {
+    name: "perform-waiting",
+    shows: "演奏を曲に録るボタンを押し、曲が動き出すのを待っている",
+    ...performed("perform_waiting"),
+  },
+  {
+    name: "perform-live",
+    shows: "演奏を曲に録っている: ループの 2 周め。起動したクリップは枠、止めたトラックは斜線、下の配置は薄い",
+    ...performed("perform_live"),
+  },
+  {
+    name: "perform-laid",
+    shows: "演奏を曲に並べた。曲を止めたので終わったことと、消えたクリップを写しから置いたことを言う",
+    ...performed("perform_laid"),
+  },
+  {
+    name: "perform-failed",
+    shows: "演奏を曲に並べられなかった。理由を言う",
+    ...performed("perform_failed"),
   },
   {
     name: "punch",

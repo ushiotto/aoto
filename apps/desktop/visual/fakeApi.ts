@@ -41,6 +41,9 @@ const tellJob = ({ view: { job, scan, export: exporting } }: Stage) => {
   hearJob({ ...(job && { job }), ...(scan && { scan }), ...(exporting && { export: exporting }) });
 };
 
+/** 録っている演奏の知らせ先。 */
+let hearPerformance: Parameters<typeof Api.onPerformanceChanged>[0] = () => {};
+
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
 function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
@@ -186,6 +189,15 @@ const fake: typeof Api = {
     return Promise.resolve(() => {});
   },
   onRecordingChanged: () => Promise.resolve(() => {}),
+  onPerformanceChanged(handler) {
+    hearPerformance = handler;
+    return Promise.resolve(() => {});
+  },
+  wantPerformance() {
+    const { performed: change } = stage();
+    if (change) hearPerformance(change);
+    return Promise.resolve();
+  },
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
@@ -225,6 +237,8 @@ export const {
   onJobChanged,
   onJobEnded,
   onRecordingChanged,
+  onPerformanceChanged,
+  wantPerformance,
   onSamplesChanged,
   onMeters,
   onCloseRequested,

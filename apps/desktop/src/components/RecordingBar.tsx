@@ -1,10 +1,12 @@
 import type { TakeActions } from "../hooks/useTakes";
 import type { MeterFeed } from "../hooks/useMeters";
 import { barText, lengthText, liveText } from "../logic/recordingText";
+import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import type { Recording, TakeResult, View } from "../types";
 import { LevelMeter } from "./LevelMeter";
 import { OpButton } from "./OpButton";
+import { PerformanceBar } from "./PerformanceBar";
 
 interface Props {
   view: View;
@@ -14,11 +16,22 @@ interface Props {
   meters: MeterFeed;
 }
 
+/** 録音の帯と、曲に録った演奏の結果の帯。 */
+export function RecordingBars({ run, ...bar }: Props & { run: (action: Action) => void }) {
+  const { view, putAway, takes } = bar;
+  return (
+    <>
+      <RecordingBar {...bar} />
+      <PerformanceBar view={view} putAway={putAway} performing={takes.performing} run={run} />
+    </>
+  );
+}
+
 /**
  * 録音の帯: 進んでいるあいだは、段階・届いている音の大きさ・書けた長さと、終えるボタン。終わったら、結果と、することを、片づけるまで出す。
  * 録音も結果も無ければ、何も出さない。
  */
-export function RecordingBar({ view, putAway, takes, meters }: Props) {
+function RecordingBar({ view, putAway, takes, meters }: Props) {
   const { recording, take } = view;
   const text = barText(view, putAway);
   if (text === null) return null;

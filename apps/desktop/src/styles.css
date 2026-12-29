@@ -3292,6 +3292,17 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
+/* 演奏を曲に録っているあいだのボタンと、進み。 */
+.transport .performing {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.performing-said {
+  flex: none;
+  font-size: 11px;
+}
+
 /* パンチの範囲と、メトロノームの設定を開くボタンと、その欄。欄は、うしろに並ぶものと入れ替わって、同じ場所に出る。 */
 .transport .click-open {
   padding: 0 6px;
@@ -3980,6 +3991,44 @@ body.mapping [data-map],
   inset: 4px auto 4px 0;
   border: 2px solid var(--accent);
   pointer-events: none;
+}
+
+/* 録っている演奏の、曲に並ぶことになるもの。枠だけで、下の配置は薄くなる (終えると切られる)。止めていたところは斜線。 */
+.song-performed {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.performed-span {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  padding: 0 5px;
+  line-height: 18px;
+  isolation: isolate;
+  border: 1px solid var(--warn);
+}
+
+.performed-span::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg);
+  opacity: 0.85;
+}
+
+.performed-span.growing {
+  border-right: 0;
+}
+
+.performed-span.rest::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(135deg, var(--dim) 0 1px, transparent 1px 6px);
 }
 
 /* 掴んで動かしている配置。もとのところは薄く、行き先は枠。 */

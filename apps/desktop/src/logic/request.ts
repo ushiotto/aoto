@@ -73,8 +73,17 @@ export type StopRequest = Extract<Request, { op: "record_stop" }> & { take: stri
  */
 export type ListenRequest = Extract<Request, { op: "monitor_listen" }> & { expected_document: DocumentId };
 
+/**
+ * 演奏を曲に録る・終えて並べる・捨てる依頼。文書を必ず書く。終える・捨てるなら、見ていた演奏の番号も: 送るまでに終わって、別の演奏に
+ * なっていたら、アプリが断る。
+ */
+export type PerformRequest = { expected_document: DocumentId } & (
+  | Extract<Request, { op: "song_record_start" }>
+  | (Extract<Request, { op: "song_record_stop" | "song_record_cancel" }> & { turn: number })
+);
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest;
+export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest | PerformRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
