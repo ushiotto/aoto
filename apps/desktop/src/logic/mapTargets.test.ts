@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
 import { bus, clip, project, track } from "../test/fixtures";
+import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
 import { chosenTarget, mapSlot, mappables, MAPPED_OPERATIONS, pointing, unseenTargets } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { OPERATIONS } from "./keymap";
 
 const SEND = { to: 20, level_db: -6, pre: false };
-const SONG = project({ tracks: [track({ clips: [clip(), null], sends: [SEND] }), bus("return")] });
+const RACK = { ...rackOf(70, chainOfRack(71, [1004])), macros: [macroOf(90)] };
+const SONG = project({ tracks: [track({ clips: [clip(), null], sends: [SEND], racks: [RACK] }), bus("return")] });
 
 test("everything that can be mapped has its own name, a label, and an operation of the screen", () => {
   const all = mappables(SONG);
@@ -56,4 +58,14 @@ test("audio tracks launch and stop their clips, but have nothing to arm", () => 
 
 test("only what has no part on the screen is offered by name", () => {
   expect(unseenTargets(SONG).map(([name]) => name)).toEqual(["play_stop", "track_stop/id:10"]);
+});
+
+test("a macro is named by its id, on a track and on the master", () => {
+  const master = { ...project().master, racks: [{ ...rackOf(80, chainOfRack(81, [1])), macros: [macroOf(95)] }] };
+  const song = { ...SONG, master };
+  expect(chosenTarget(song, "macro/id:10/id:90")).toEqual({ type: "macro", track: { id: 10 }, macro: { id: 90 } });
+  expect(chosenTarget(song, "macro/master/id:95")).toEqual({ type: "macro", track: "master", macro: { id: 95 } });
+  expect(chosenTarget(SONG, "macro/master/id:95")).toBeNull();
+  // CLI からは、番号でも指せる。
+  expect(targetText({ type: "macro", track: 1, macro: { rack: 1, macro: { id: 90 } } })).toBe("macro/1/1.id:90");
 });

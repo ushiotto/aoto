@@ -1,5 +1,5 @@
 import type { Action } from "../logic/action";
-import { invertRange, typedRange, type RangeShown } from "../logic/mapping";
+import { invertRange, typedRange, type RangeShown } from "../logic/mappingRange";
 import type { MappingId } from "../types";
 import { OpButton } from "./OpButton";
 import { RangeInputs } from "./TextFields";

@@ -353,3 +353,241 @@ fn a_line_of_one_target_takes_the_macro_back_and_leaves_the_other_target() {
     rig.run(Command::Redo);
     assert_eq!(rig.project(), after);
 }
+
+/// マクロ (先は Drive と Cutoff) につまみ 20 を、その先の Drive につまみ 21 を割り当てて、書きながら鳴らしているところ。
+fn two_controls() -> Rig {
+    let mut rig = stage(&[
+        (2, ParamId::DriveDb, 0.0, 24.0),
+        (4, ParamId::CutoffHz, 200.0, 8_000.0),
+    ]);
+    for (source, target) in [
+        ("1/cc/20", "macro/1/1.1"),
+        ("1/cc/21", "device_param/1/2/drive_db"),
+    ] {
+        rig.run(Command::MappingAdd {
+            source: source.parse().expect("source"),
+            target: target.parse().expect("target"),
+        });
+    }
+    rig
+}
+
+/// どちらのつまみも、いまの値を通り過ぎて、つかむ。
+fn catch_both(midi: &mut Midi, rig: &mut Rig) {
+    for controller in [20, 21] {
+        midi.turn(rig, controller, 0);
+        midi.turn(rig, controller, 127);
+    }
+}
+
+/// マクロの先の、いまの値。
+fn at_targets(project: &Project) -> Vec<ParamValue> {
+    let value = |own: &aoto_core::MacroTarget| {
+        let mut devices = project.tracks[0].devices.iter();
+        let device = devices.find(|device| device.id == own.device);
+        let found = device.and_then(|device| device.settings.get(own.param));
+        found.expect("a value")
+    };
+    turned(project).targets.iter().map(value).collect()
+}
+
+fn lines_of(project: &Project) -> Vec<Automated> {
+    let targets = turned(project).targets.iter();
+    let line = |own: &aoto_core::MacroTarget| Automated::DeviceParam {
+        device: own.device,
+        param: own.param,
+    };
+    targets.map(line).collect()
+}
+
+/// 書きながら、マクロと、その先の 1 つを、別々のつまみで一緒に回す。どの瞬間も、2 つが取り合う値は、あとに動いたほうのもので、書いた線は、
+/// そのとき聞こえていた値のとおり。どちらの動きも断られず、触ったことの全部が、Undo 1 回で戻る。
+#[test]
+fn a_macro_and_its_target_turned_by_two_controls_are_written_as_heard() {
+    let pairs = prop::collection::vec((any::<bool>(), 0u8..128, 0u8..128, 0u64..2), 4..12);
+    let mut runner = TestRunner::deterministic();
+    let mut lasts = [0; 2];
+    for round in 0..60 {
+        let pairs = pairs.new_tree(&mut runner).expect("pairs").current();
+        let mut rig = two_controls();
+        let (before, lines) = (rig.project(), lines_of(&rig.project()));
+        let targets = turned(&before).targets.clone();
+        let depth = rig.app.document().session().undo_depth();
+        let mut midi = Midi::default();
+        catch_both(&mut midi, &mut rig);
+        midi.apply(&mut rig);
+        let mut heard = Vec::new();
+        for (macro_last, on_macro, on_target, wait) in pairs {
+            let mut order = [(20, on_macro), (21, on_target)];
+            if macro_last {
+                order.reverse();
+            }
+            for (controller, value) in order {
+                rig.play(wait * BLOCK_MS);
+                midi.turn(&mut rig, controller, value);
+            }
+            midi.apply(&mut rig);
+            assert_eq!(rig.refused(), None, "{round}");
+            let now = rig.project();
+            let share = |own: usize, value| now.mappings[own].value_at(value).expect("value");
+            let position = share(0, on_macro).number().expect("a position");
+            assert_eq!(turned(&now).value.to_bits(), position.to_bits(), "{round}");
+            let by_macro = |at: usize| ParamValue::Number(targets[at].at(position));
+            let drive = [share(1, on_target), by_macro(0)][usize::from(macro_last)];
+            let values = at_targets(&now);
+            assert_eq!(values, [drive, by_macro(1)], "{round}");
+            lasts[usize::from(macro_last)] += 1;
+            // 次の動きまで、この値が鳴る。
+            rig.play(50);
+            heard.push((rig.sounded().expect("playing").elapsed, values));
+            rig.play(50);
+        }
+        rig.play(LATE_MS + LET_GO_MS + 200);
+        assert_eq!(rig.refused(), None, "{round}");
+        let written: Vec<_> = rig.lines().into_iter().map(|(_, target)| target).collect();
+        assert_eq!(written.len(), 2, "{round}: {written:?}");
+        for (beat, values) in &heard {
+            for (line, value) in lines.iter().zip(values) {
+                let value = f64::from(value.number().expect("number"));
+                let found = rig.at(*line, *beat).expect("a line");
+                assert!(
+                    (found - value).abs() <= value.abs() * 1e-3 + 0.01,
+                    "{round} {beat}: {found} {value}"
+                );
+            }
+        }
+        let after = rig.project();
+        assert_eq!(
+            rig.app.document().session().undo_depth(),
+            depth + 1,
+            "{round}"
+        );
+        rig.run(Command::Undo);
+        assert_eq!(rig.project(), before, "{round}");
+        rig.run(Command::Redo);
+        assert_eq!(rig.project(), after, "{round}");
+    }
+    println!("last: target, macro = {lasts:?}");
+    assert!(lasts.iter().all(|count| *count > 50), "{lasts:?}");
+}
+
+/// `rig` と同じプロジェクトで、書きながら鳴らしていて、編集があと 1 つしかできないところ。
+fn nearly_out_of_revisions(rig: &Rig) -> Rig {
+    let session = rig.app.document().session();
+    let mut file = serde_json::to_value(session).expect("json");
+    file["revision"] = (aoto_core::MAX_COUNTER - 1).into();
+    let mut rig = Rig::of(serde_json::from_value(file).expect("session"));
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    rig.play(20);
+    rig
+}
+
+/// 2 つに分けた依頼の、2 つめが断られたら (ここでは、revision を使い切って)、1 つめはそのまま残り、わけが返る。
+#[test]
+fn a_refused_second_request_leaves_the_first_and_says_why() {
+    let mut rig = nearly_out_of_revisions(&two_controls());
+    let mut midi = Midi::default();
+    catch_both(&mut midi, &mut rig);
+    midi.turn(&mut rig, 21, 64);
+    let ran = midi.run(&mut rig);
+    let [error] = &ran.failed[..] else {
+        panic!("{:?}", ran.failed);
+    };
+    assert!(error.to_string().contains("revisions"), "{error}");
+    assert_eq!(ran.done.len(), 1);
+    let now = rig.project();
+    assert_eq!(turned(&now).value.to_bits(), 1.0f32.to_bits());
+    assert_eq!(
+        at_targets(&now),
+        [24.0, 8_000.0].map(ParamValue::Number),
+        "マクロの動きは残る"
+    );
+}
+
+/// 通った依頼ごとに、コマンドの種類と、手の動きの時刻 (`from` から、ミリ秒)。
+fn told(ran: &Ran, from: u64) -> Vec<(Vec<&'static str>, Vec<u64>)> {
+    let name = |own: &Command| match own {
+        Command::MacroSet { .. } => "macro",
+        Command::DeviceSetParam { .. } => "target",
+        other => panic!("{other:?}"),
+    };
+    let touch = |(_, request): &(_, Request)| match request {
+        Request::Touch {
+            commands, moves, ..
+        } => (
+            commands.iter().map(name).collect(),
+            moves.iter().map(|own| own.at - from).collect(),
+        ),
+        other => panic!("{other:?}"),
+    };
+    ran.done.iter().map(touch).collect()
+}
+
+/// 分けた依頼は、いま動いたものだけを、動いた順に言う。前の依頼が書いたところより前の動きは、もう 1 度は言わない。
+#[test]
+fn split_requests_tell_only_what_moved_and_each_moment_once() {
+    let mut rig = two_controls();
+    let mut midi = Midi::default();
+    catch_both(&mut midi, &mut rig);
+    midi.apply(&mut rig);
+    let from = rig.now();
+    for (controller, value) in [(20, 100), (21, 30), (20, 90), (21, 40)] {
+        rig.play(10);
+        midi.turn(&mut rig, controller, value);
+    }
+    let ran = midi.run(&mut rig);
+    assert_eq!(
+        told(&ran, from),
+        [(vec!["macro"], vec![10, 30]), (vec!["target"], vec![40])]
+    );
+    // 片方だけが動いたら、もう片方のことは言わない。
+    for (controller, value, name) in [(20, 80, "macro"), (21, 50, "target")] {
+        rig.play(10);
+        let at = rig.now() - from;
+        midi.turn(&mut rig, controller, value);
+        let ran = midi.run(&mut rig);
+        assert_eq!(told(&ran, from), [(vec![name], vec![at])]);
+    }
+}
+
+/// 3 つに分けた依頼の 2 つめが断られたら、3 つめは送らない。
+#[test]
+fn nothing_follows_a_refused_request() {
+    let mut rig = two_controls();
+    let track = Host::Track(1.into());
+    rig.run(Command::MacroAdd {
+        track,
+        rack: 1.into(),
+        name: None,
+    });
+    rig.run(Command::MacroMap {
+        track,
+        r#macro: "1.2".parse().expect("macro"),
+        device: 4.into(),
+        param: ParamId::Resonance,
+        from: None,
+        to: None,
+    });
+    for (source, target) in [
+        ("1/cc/22", "macro/1/1.2"),
+        ("1/cc/23", "device_param/1/4/resonance"),
+    ] {
+        rig.run(Command::MappingAdd {
+            source: source.parse().expect("source"),
+            target: target.parse().expect("target"),
+        });
+    }
+    let mut rig = nearly_out_of_revisions(&rig);
+    let mut midi = Midi::default();
+    for controller in 20..24 {
+        midi.turn(&mut rig, controller, 0);
+        midi.turn(&mut rig, controller, 127);
+        midi.turn(&mut rig, controller, 64);
+    }
+    let ran = midi.run(&mut rig);
+    assert_eq!((ran.done.len(), ran.failed.len()), (1, 1));
+}
