@@ -32,6 +32,15 @@ test("a lane along the song shows the points of the open line, and says when the
   expect(songLaneOf(song, present(song.tracks[0]), "track_mix/none", HERE)).toBeNull();
 });
 
+test("with two lines on a track, the points of the open one are never drawn as the other", () => {
+  const song = songWith([at(0, 0)]);
+  const [bass, ...rest] = song.tracks;
+  const lines = [PAN, VOLUME].map((target) => ({ at: 0, target, points: 1 }));
+  const both = { ...song, tracks: [{ ...present(bass), lines }, ...rest] };
+  expect(songLane(both, VOLUME)).toBe("unread");
+  expect(songLane(both)).toHaveProperty("points", [at(0, 0)]);
+});
+
 test("the lane of now keeps the place it looks at, and is gone with its track or its points", () => {
   const song = songWith([at(0, 0)]);
   const known = { at: { track: 10, clip: "song" as const }, key: laneKey(PAN), ...HERE };
