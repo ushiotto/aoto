@@ -138,6 +138,26 @@ test("while the file is being chosen, a second press asks for nothing", async ()
   expect(sent()).toEqual([REQUEST]);
 });
 
+test("a refusal that comes after Escape is told in the bottom bar", async () => {
+  await open();
+  const refused = vi.fn<() => void>();
+  vi.mocked(api.execute).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        refused.mockImplementation(() => {
+          resolve({ ok: false, refusal: FULL });
+        });
+      }),
+  );
+  await press("書き出す…");
+  expect(sent()).toEqual([REQUEST]);
+  fireEvent.keyDown(dialog().getByRole("button", { name: "書き出す" }), { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  refused();
+  await settled();
+  expect(screen.getByRole("contentinfo").textContent).toContain("not enough space");
+});
+
 test("a range of the song is not carried over to another document", async () => {
   await open();
   choose("書き出すもの", "song");
