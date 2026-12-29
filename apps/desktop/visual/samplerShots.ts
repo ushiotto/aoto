@@ -1,7 +1,9 @@
 // サンプラーとオーディオクリップの欄と、音声ファイルの一覧を撮る状態。台本は visual/scripts/dialogs.ts (読み込みの状態は、アプリの答えで決まる)。
+import { PAD_SHOTS } from "./padShots";
 import type { Shot } from "./shots";
 
 export const SAMPLER_SHOTS: Shot[] = [
+  ...PAD_SHOTS,
   {
     name: "sampler",
     shows: "サンプラーの音: 波形の上に、鳴らす区間・ループ・クロスフェードのハンドルがある",

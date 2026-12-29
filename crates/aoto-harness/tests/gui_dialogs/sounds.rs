@@ -8,8 +8,8 @@ use aoto_file::Identify as _;
 use aoto_ipc::{Expected, ImportTarget, SoundQuery};
 
 use super::{
-    expecting, json, run, step, whole, App, Command, Holding, Identity, Place, Request, Value,
-    JOBS, NOW,
+    expecting, json, pads, run, step, whole, App, Command, Holding, Identity, Place, Request,
+    Value, JOBS, NOW,
 };
 
 /// 画面が 1 度に読む音の数 (src/logic/sounds.ts の `PAGE`)。
@@ -143,6 +143,32 @@ impl Shelf {
         self
     }
 
+    /// 1 番めのトラックが、パッドを 1 枚持つドラムの曲。
+    fn with_drums(mut self, name: &str, pad: &str) -> Self {
+        let kick = Command::PadAdd {
+            track: 1.into(),
+            note: 36,
+            asset: None,
+            low: None,
+            high: None,
+            name: Some(pad.to_owned()),
+        };
+        let add = Command::TrackAdd {
+            name: name.to_owned(),
+        };
+        let none = self.app.view().project.tracks.is_empty();
+        let first = none.then_some(add);
+        for command in first.into_iter().chain(pads::drums(name)).chain([kick]) {
+            let request = Request::Dispatch {
+                command,
+                expected: expecting(&self.app.view()),
+                gesture: None,
+            };
+            run(&mut self.app, &request);
+        }
+        self
+    }
+
     /// フォルダを調べている途中。
     fn scanning(mut self) -> Self {
         self.app = self.app.with_scanner(Still(Vec::new()));
@@ -180,7 +206,11 @@ impl Shelf {
 
 /// 一覧のはじめの音を選んで、波形を読み、`into` へ取り込む (無ければ、読むところまで)。`gone` なら、選ぶ前にファイルがなくなっている。
 fn chosen(name: &str, gone: bool, into: Option<ImportTarget>) -> Value {
-    let mut shelf = Shelf::new(name).scanned(&["shared"]);
+    chosen_in(Shelf::new(name).scanned(&["shared"]), gone, into)
+}
+
+/// `shelf` で、[`chosen`] と同じことをする。
+fn chosen_in(mut shelf: Shelf, gone: bool, into: Option<ImportTarget>) -> Value {
     let listed = run(&mut shelf.app, &search("")).sounds.expect("sounds");
     let sound = listed.page.expect("a page").sounds[0].clone();
     let path = PathBuf::from(&sound.path);
@@ -296,6 +326,23 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
             Shelf::new("sounds-map-audio")
                 .scanned(&["shared"])
                 .with_audio()
+                .script(&[]),
+        ),
+        (
+            "sounds_pads",
+            chosen_in(
+                Shelf::new("sounds-pads")
+                    .scanned(&["shared"])
+                    .with_drums("Kit", "Kick"),
+                false,
+                None,
+            ),
+        ),
+        (
+            "map_sounds_pads",
+            Shelf::new("sounds-map-pads")
+                .scanned(&["shared"])
+                .with_drums("<track>", "<pad>")
                 .script(&[]),
         ),
         (

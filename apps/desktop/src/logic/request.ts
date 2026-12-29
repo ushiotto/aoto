@@ -73,8 +73,14 @@ export type StopRequest = Extract<Request, { op: "record_stop" }> & { take: stri
  */
 export type ListenRequest = Extract<Request, { op: "monitor_listen" }> & { expected_document: DocumentId };
 
+/**
+ * ドラムのパッドを 1 度鳴らす依頼。何も変えない。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (パッドは ID で指すので、
+ * 同じ文書の中で別のものを鳴らすことはない)。
+ */
+export type PadPlayRequest = Extract<Request, { op: "pad_play" }> & { expected_document: DocumentId };
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
-export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest;
+export type AsideRequest = OutsideRequest | LearnRequest | StopRequest | ListenRequest | PadPlayRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る

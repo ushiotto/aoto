@@ -129,11 +129,19 @@ export async function showLane(page: Page, { target, point = 0 }: { target: stri
   expect(await takeReceived(page)).toEqual([]);
 }
 
-/** 運べるもの: スロットのクリップか、一覧の見つけた音。 */
-export const grippable = (page: Page, from: string | { sound: string }) =>
-  typeof from === "string"
-    ? page.getByRole("button", { name: from, exact: true })
-    : page.getByRole("option", { name: from.sound });
+/** 運べるもの (スロットのクリップか、一覧の見つけた音) と、行き先 (スロットか、ドラムのマス)。 */
+export const grippable = (page: Page, from: string | { sound: string } | { pad: string }) => {
+  if (typeof from === "string") return page.getByRole("button", { name: from, exact: true });
+  if ("pad" in from) return page.getByRole("option", { name: from.pad, exact: true });
+  return page.getByRole("option", { name: from.sound });
+};
+
+/** 画面だけのもの (欄を開くボタン、ドラムのマス) を押す。何も送らない。 */
+export async function pressQuietly(page: Page, what: string | { pad: string }) {
+  await takeReceived(page);
+  await grippable(page, what).click();
+  expect(await takeReceived(page)).toEqual([]);
+}
 
 /** `track` の行き先の欄を開く。何も送らない。 */
 export async function openRouting(page: Page, track: string) {

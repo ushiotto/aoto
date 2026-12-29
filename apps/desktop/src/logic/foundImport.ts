@@ -8,7 +8,7 @@ import { chosenSlot, openEmpty, slotIds, type Chosen, type Slot } from "./slots"
 import { soundRow } from "./sounds";
 
 export interface FoundTarget {
-  what: "slot" | "sampler" | "new_track" | "project";
+  what: "slot" | "sampler" | "pad" | "new_track" | "project";
   /** ボタンの文字: 押す前に、どこへ入るかが分かる。 */
   label: string;
   title: string;

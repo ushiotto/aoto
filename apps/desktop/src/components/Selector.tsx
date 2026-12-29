@@ -1,37 +1,38 @@
 import { useDriven } from "../hooks/useDriven";
 import type { Action } from "../logic/action";
-import { choicesOf, setParam, valueOf, type ChainHost } from "../logic/devices";
+import { choicesOf, valueOf } from "../logic/devices";
 import { isSwitch } from "../logic/eqCurve";
-import { mappable, type ScreenTarget } from "../logic/mapTargets";
+import { mappable } from "../logic/mapTargets";
 import { isPlace } from "../logic/sampler";
-import type { Device, ParamDescriptor } from "../types";
+import type { ParamDescriptor } from "../types";
 import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
+import type { ParamOwner } from "./ParamRows";
 
 interface Props {
   parameter: ParamDescriptor;
-  device: Device;
-  map: ScreenTarget;
+  owner: ParamOwner;
   label: string;
-  onChange: (command: (host: ChainHost) => Action) => void;
+  run: (action: Action) => void;
 }
 
 /** 選ぶパラメータ。切・入だけなら押しボタン、ほかは選択欄。 */
-export function Selector({ parameter, device, map, label, onChange }: Props) {
+export function Selector({ parameter, owner, label, run }: Props) {
+  const map = owner.target?.(parameter.id);
   const driven = useDriven(map);
   const options = choicesOf(parameter.id);
-  const value = options.find((option) => option === valueOf(device, parameter.id));
+  const value = options.find((option) => option === valueOf(owner.home, parameter.id));
   // 音の中の場所は、選ぶものではない (つまみだけが動かす)。
   const { id } = parameter;
   if (value === undefined || isPlace(id)) return null;
   const choose = (next: typeof value) => {
-    onChange((host) => setParam(host, device, id, next));
+    run(owner.set(id, next));
   };
   if (!isSwitch(parameter.id)) {
     return (
       <label className="dial-choice">
         <span className="dim">{parameter.label}</span>
-        <Choice label={label} value={value} options={options} map={map} onChange={choose} />
+        <Choice label={label} value={value} options={options} {...(map && { map })} onChange={choose} />
       </label>
     );
   }

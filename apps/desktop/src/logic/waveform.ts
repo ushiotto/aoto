@@ -3,7 +3,7 @@ import { SAMPLE_JOIN } from "../parameters";
 import type { AssetSource, SampleOutline } from "../types";
 import type { KnobParam } from "./chain";
 import { exact, showParam } from "./paramValue";
-import { secondsOf, secondsText, type Source } from "./sampler";
+import { secondsOf, secondsText, type Sampled } from "./sampler";
 
 type Points = SampleOutline["points"];
 type Sound = Pick<AssetSource, "frames" | "sample_rate">;
@@ -89,8 +89,9 @@ export interface Regions {
 }
 
 /** ループが効く設定か (ワンショットは、くり返さない)。 */
-export const isLooped = (sampler: Source): boolean => sampler.smp_loop === "enabled" && sampler.smp_mode !== "one_shot";
-const isReverse = (sampler: Source) => sampler.smp_reverse === "enabled";
+export const isLooped = (sampler: Sampled): boolean =>
+  sampler.smp_loop === "enabled" && sampler.smp_mode !== "one_shot";
+const isReverse = (sampler: Sampled) => sampler.smp_reverse === "enabled";
 
 /** ループのつなぎ方: 重ねる長さ (フレーム) と、重ねずに、つなぎ目の前後で音量を下げるか。 */
 export interface Join {
@@ -125,7 +126,7 @@ export function joinNote({ overlap, dipped }: Join, wantedMs: number, rate: numb
  * 動かしている途中の値でも描くので、アプリには尋ねず、ここで求める。エンジンの答えの表 (src/bindings/SAMPLE_REGIONS.ts) と
  * waveform.test.ts が突き合わせる。式は Rust のものが正で、ずれたらこちらを直す。
  */
-export function regionsOf(sampler: Source, { frames, sample_rate: rate }: Sound): Regions {
+export function regionsOf(sampler: Sampled, { frames, sample_rate: rate }: Sound): Regions {
   // エンジンの値は 32-bit float。
   const place = (share: number) => Math.round(Math.fround(share) * frames);
   const [start, end] = [place(sampler.smp_start), place(sampler.smp_end)];
@@ -148,7 +149,7 @@ export function regionsOf(sampler: Source, { frames, sample_rate: rate }: Sound)
 }
 
 /** 設定のとおりには鳴らないところ。 */
-export function regionNotes(sampler: Source, sound: Sound): string[] {
+export function regionNotes(sampler: Sampled, sound: Sound): string[] {
   const { played, loop, fadeMs, dipped } = regionsOf(sampler, sound);
   if (played === null) return ["鳴らす区間が空なので、鳴りません。始点を、終点より前に置いてください"];
   if (!isLooped(sampler)) return [];
@@ -179,7 +180,7 @@ export interface Handle extends WaveHandle {
 }
 
 /** いま動かせるハンドル。ループのものは、ループが効くときだけ。 */
-export function handlesOf(sampler: Source, sound: Sound): Handle[] {
+export function handlesOf(sampler: Sampled, sound: Sound): Handle[] {
   const edge = (param: "smp_start" | "smp_end" | "smp_loop_start" | "smp_loop_end") => ({
     param,
     at: sampler[param],

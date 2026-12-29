@@ -9,7 +9,7 @@ import { DeviceCard } from "./DeviceCard";
 import { DeviceReadings } from "./DeviceReadings";
 import { RackCard } from "./RackCard";
 
-type Shared = "view" | "host" | "audio" | "assets" | "run" | "grasp";
+type Shared = "view" | "host" | "audio" | "assets" | "hear" | "run" | "grasp";
 interface Props extends Pick<ComponentProps<typeof DeviceCard>, Shared> {
   /** つまみを見せているデバイス。 */
   opened: Device | undefined;
@@ -33,6 +33,7 @@ export function ChainList({
   audio,
   meters,
   assets,
+  hear,
   run,
   grasp,
   open,
@@ -55,6 +56,7 @@ export function ChainList({
       audio={audio}
       readings={<DeviceReadings device={device} prefix={nameOf(host, device)} audio={audio} meters={meters} />}
       assets={assets}
+      hear={hear}
       dragging={dragging}
       run={run}
       grasp={grasp}
