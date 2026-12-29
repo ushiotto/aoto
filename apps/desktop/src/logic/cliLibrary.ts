@@ -27,6 +27,7 @@ export function libraryLine(request: LibraryRequest): string {
     case "preset_save":
       return liveLine("preset-save", [request.name, argument(request.track)], optionWords(request), [
         ...(request.device === undefined ? [] : ["--device", argument(request.device)]),
+        ...(request.rack === undefined ? [] : ["--rack", argument(request.rack)]),
         ...(request.overwrite === undefined ? [] : ["--overwrite", request.overwrite]),
       ]);
     case "preset_list":
@@ -35,6 +36,7 @@ export function libraryLine(request: LibraryRequest): string {
       return liveLine("preset-load", [request.name, argument(request.track)], optionWords(request), [
         ...(request.position === undefined ? [] : ["--position", String(request.position)]),
         ...(request.replaces === undefined ? [] : ["--replaces", argument(request.replaces)]),
+        ...(request.replaces_rack === undefined ? [] : ["--replaces-rack", argument(request.replaces_rack)]),
         ...chainWords(request.chain),
       ]);
     case "preset_rename":
