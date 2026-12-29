@@ -39,7 +39,8 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
+    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_RACKS_PER_HOST,
+    MAX_SONG_BEATS, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -721,8 +722,8 @@ fn chain_parts() -> String {
 /// ラックとチェーンとマクロの数の上限。
 fn rack_limits() -> String {
     format!(
-        "{}/** ラックの数 (持ち主 1 つに) と、チェーンの数とマクロの数 (どちらもラック 1 つに) と、マクロ 1 つの先の数の上限。Rust の `MAX_RACKS_PER_HOST`、`MAX_CHAINS_PER_RACK`、`MAX_MACROS_PER_RACK`、`MAX_MACRO_TARGETS` の写し。 */\n\
-         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, chains: {MAX_CHAINS_PER_RACK}, macros: {MAX_MACROS_PER_RACK}, targets: {MAX_MACRO_TARGETS} }} as const;\n",
+        "{}/** ラックの数と音源でないデバイスの数 (どちらも持ち主 1 つに)、チェーンの数とマクロの数 (どちらもラック 1 つに)、マクロ 1 つの先の数の上限。Rust の `MAX_RACKS_PER_HOST`、`MAX_EFFECTS_PER_TRACK`、`MAX_CHAINS_PER_RACK`、`MAX_MACROS_PER_RACK`、`MAX_MACRO_TARGETS` の写し。 */\n\
+         export const RACK_LIMITS = {{ racks: {MAX_RACKS_PER_HOST}, effects: {MAX_EFFECTS_PER_TRACK}, chains: {MAX_CHAINS_PER_RACK}, macros: {MAX_MACROS_PER_RACK}, targets: {MAX_MACRO_TARGETS} }} as const;\n",
         header(),
     )
 }

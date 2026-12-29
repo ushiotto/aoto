@@ -15,8 +15,6 @@ interface Props extends Pick<ComponentProps<typeof RackLane>, "run" | "grasp" | 
   /** つまみの開いているデバイス。 */
   opened: RackLine["lead"] | undefined;
   dragging: ChainDragging;
-  /** いちばん新しい編集で、マクロが失った先。 */
-  dropped: ComponentProps<typeof RackMacros>["dropped"];
   /** 入ってきたデバイス。 */
   guest: Parameters<typeof useRackFold>[2];
   /** はじめに開いておくチェーン。 */
@@ -28,18 +26,7 @@ interface Props extends Pick<ComponentProps<typeof RackLane>, "run" | "grasp" | 
 }
 
 /** ラック 1 つ: 囲みの中に、マクロのつまみと、その下にチェーンの行が縦に並び、開いている 1 本だけが、道具と中のデバイスを見せる。 */
-export function RackCard({
-  host,
-  line,
-  opened,
-  dragging,
-  dropped,
-  guest,
-  lane: first,
-  land,
-  onRackPresets,
-  ...lane
-}: Props) {
+export function RackCard({ host, line, opened, dragging, guest, lane: first, land, onRackPresets, ...lane }: Props) {
   const { rack, number, lead } = line;
   const { drag } = dragging;
   const { open, toggle, show } = useRackFold(rack, opened, guest, first);
@@ -61,7 +48,7 @@ export function RackCard({
           onRackPresets(rack.id);
         }}
       />
-      <RackMacros host={host} line={line} work={work.macros} dropped={dropped} run={lane.run} grasp={lane.grasp} />
+      <RackMacros host={host} line={line} work={work.macros} run={lane.run} grasp={lane.grasp} />
       <ol className="rack-chains" aria-label={`${host.name} ラック ${number} のチェーン`}>
         {chainRows(host, number, rack).map(({ chain, ...rest }) => (
           <RackLane

@@ -150,8 +150,7 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
         Response::ok(Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
-            dropped_envelopes: Vec::new(),
-            dropped_macro_targets: Vec::new(),
+            aftermath: aoto_core::Aftermath::default(),
             view: view.clone(),
             path: None,
             dirty: false,

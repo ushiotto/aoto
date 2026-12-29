@@ -12,6 +12,12 @@ export const RACKS = [
   ),
   pointer("rack_remove", "ラックを、中のデバイスごと消す", ["rack_remove"], TAB_THEN_ENTER),
   pointer("rack_chain_add", "ラックにチェーンを足す (ミュートして足す)", ["rack_chain_add"], TAB_THEN_ENTER),
+  pointer(
+    "rack_chain_duplicate",
+    "ラックのチェーンを、すぐ下に複製する (ミュートして足す)",
+    ["rack_chain_duplicate"],
+    TAB_THEN_ENTER,
+  ),
   pointer("rack_chain_remove", "ラックのチェーンを消す", ["rack_chain_remove"], TAB_THEN_ENTER),
   pointer("rack_chain_rename", "ラックのチェーンの名前を変える", ["rack_chain_rename"], TAB_THEN_ENTER),
   pointer("rack_chain_mute", "ラックのチェーンをミュートする・戻す", ["rack_chain_set_mute"], TAB_THEN_ENTER),

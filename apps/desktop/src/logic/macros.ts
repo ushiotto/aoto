@@ -1,6 +1,6 @@
 // ラックのマクロ (1 つのつまみで、中のパラメータをいくつも回す) の見せ方と、直す操作。DOM に依存しない。
 import { RACK_LIMITS } from "../parameters";
-import type { DeviceId, DroppedMacroTarget, Macro, MacroId, MacroTarget, ParamId, Rack } from "../types";
+import type { DeviceId, Macro, MacroId, MacroTarget, ParamId, Rack } from "../types";
 import type { IntentCommand, ScreenCommand } from "./action";
 import { descriptor, gaugeOf } from "./chain";
 import { KIND_NAMES } from "./devices";
@@ -58,7 +58,8 @@ export interface MacroView {
   label: string;
 }
 
-const captionOf = ({ name }: Macro, index: number): string => (name === "" ? `M${index + 1}` : name);
+export const captionOf = ({ name }: Pick<Macro, "name">, index: number): string =>
+  name === "" ? `M${index + 1}` : name;
 
 /** `number` 番めのラックの、マクロの並び。 */
 export const macroViews = (host: ChainHost, number: number, rack: Rack): MacroView[] =>
@@ -84,6 +85,12 @@ const wordsOf = (param: ParamId) => {
   return { kind: KIND_NAMES[device], label };
 };
 
+/** デバイスの種類とパラメータ (`Filter Cutoff`)。デバイスが、もうないときの呼び方。 */
+export function paramText(param: ParamId): string {
+  const { kind, label } = wordsOf(param);
+  return `${kind} ${label}`;
+}
+
 /** デバイスの、チェーンの中の番号と種類。 */
 function deviceText({ devices }: ChainHost, id: DeviceId, param: ParamId): string {
   const index = devices.findIndex((device) => device.id === id);
@@ -98,18 +105,3 @@ export const targetRows = (host: ChainHost, { targets }: Macro): TargetRow[] =>
     name: `${deviceText(host, target.device, target.param)} ${wordsOf(target.param).label}`,
     unit: unitText(gaugeOf(target.param).unit),
   }));
-
-/**
- * いちばん新しい編集で、このラックのマクロが失った先のことわり。なければ空。デバイスは、もう無いか、ラックの外にいるので、種類で呼ぶ。
- * 次の編集で、答えの一覧ごと空になる。
- */
-export function lossText(dropped: readonly DroppedMacroTarget[], rack: Rack): string {
-  const lost = macrosOf(rack).flatMap((macro, index) => {
-    const names = dropped.flatMap(({ macro: id, param }) => {
-      const { kind, label } = wordsOf(param);
-      return id === macro.id ? [`${kind} ${label}`] : [];
-    });
-    return names.length === 0 ? [] : [`${captionOf(macro, index)}: ${names.join("、")}`];
-  });
-  return lost.length === 0 ? "" : `${lost.join("。")} が外れた。⌘Z で戻る`;
-}

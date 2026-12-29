@@ -1446,7 +1446,7 @@ impl Project {
     }
 
     /// [`rack_position`](Self::rack_position) と、ラックの中のチェーンの位置 (0 始まり)。
-    fn rack_chain_position(
+    pub(crate) fn rack_chain_position(
         &self,
         track: HostRef,
         rack: RackRef,
@@ -2868,6 +2868,9 @@ impl Project {
                     Ok(())
                 })
             }
+            Command::RackChainDuplicate { track, rack, chain } => {
+                self.duplicate_chain(*track, *rack, *chain, ids)
+            }
             Command::RackChainRemove { track, rack, chain } => {
                 let (own, index, at) = self.rack_chain_position(*track, *rack, *chain)?;
                 let mut after = own.racks.to_vec();
@@ -3087,14 +3090,14 @@ pub(crate) struct Chain<'a> {
     pub(crate) id: Host<TrackId>,
     /// 音源のあるチェーンか (トラックだけ)。
     plays: bool,
-    devices: &'a [Device],
-    racks: &'a [Rack],
+    pub(crate) devices: &'a [Device],
+    pub(crate) racks: &'a [Rack],
 }
 
 impl Chain<'_> {
     /// ラックの表を `after` にする変更。変わらなければ `None`。ラックを出入りするものは、どれもここを通るので、いなくなったデバイスを
     /// 指すマクロの先も、ここで外す。
-    fn rerack(&self, mut after: Vec<Rack>) -> Option<Change> {
+    pub(crate) fn rerack(&self, mut after: Vec<Rack>) -> Option<Change> {
         macros::release(&mut after);
         (after != self.racks).then(|| Change::Racks {
             track_id: self.id,

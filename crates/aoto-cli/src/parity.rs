@@ -1021,6 +1021,9 @@ fn command_arguments(command: &Command) -> Vec<String> {
             let words = [s(track), s(rack)].into_iter().chain(named).collect();
             ("rack-chain-add", words)
         }
+        Command::RackChainDuplicate { track, rack, chain } => {
+            ("rack-chain-duplicate", vec![s(track), s(rack), s(chain)])
+        }
         Command::RackChainRemove { track, rack, chain } => {
             ("rack-chain-remove", vec![s(track), s(rack), s(chain)])
         }
@@ -3506,6 +3509,21 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::DeviceRemove {
             track: Host::Master,
             device: 2.into(),
+        }),
+        ok(Command::RackChainDuplicate {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 1.into(),
+        }),
+        no(Command::RackChainDuplicate {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 9.into(),
+        }),
+        ok(Command::RackChainRemove {
+            track: Host::Master,
+            rack: 1.into(),
+            chain: 2.into(),
         }),
         ok(Command::RackChainRemove {
             track: Host::Master,
